@@ -1,4 +1,6 @@
 //! 共享资源声明和槽表，投影根槽上的移交与重初始化。是否占用由内核判断。
+mod factory;
+
 use super::output::Outputs;
 use super::{Block, Input, Mode, Op, Parameter, Source, Span, Step};
 use crate::host::{bytes, message, type_class};
@@ -151,13 +153,19 @@ impl Source<'_> {
         target: ExpressionId,
         value: ExpressionId,
         slots: &Slots,
-    ) -> Result<(Op, Span), String> {
+    ) -> Result<(Op, Span, Vec<Span>), String> {
         let assignment = self
             .typed
             .assignment(self.id(expr))
             .ok_or("missing Phase 2 assignment")?;
         let (local, ty) = self.local(target, slots)?;
-        let (constructed_ty, literal) = self.constructor(value)?;
+        let (constructed_ty, literal, prints) = if self.typed.construction(self.id(value)).is_some()
+        {
+            let (ty, literal) = self.constructor(value)?;
+            (ty, literal, Vec::new())
+        } else {
+            self.factory(value)?
+        };
         if !slots.locals[local].1.mutable
             || assignment.target() != self.id(target)
             || assignment.value() != self.id(value)
@@ -168,7 +176,7 @@ impl Source<'_> {
         {
             return Err("requires a direct same-type replacement on a root slot".into());
         }
-        Ok((Op::ReplaceFresh(local), literal))
+        Ok((Op::ReplaceFresh(local), literal, prints))
     }
 
     fn call_step(
@@ -246,7 +254,17 @@ impl Source<'_> {
                     operator: AssignmentOperator::Assign,
                     value,
                     ..
-                } => self.assign(*expression, *target, *value, slots)?,
+                } => {
+                    let (op, literal, prints) = self.assign(*expression, *target, *value, slots)?;
+                    if !prints.is_empty() {
+                        outputs
+                            .prints
+                            .entry(block)
+                            .or_default()
+                            .extend(prints.into_iter().map(|site| (steps.len(), site)));
+                    }
+                    (op, literal)
+                }
                 Expression::Call { .. } => {
                     if let Some(op) =
                         self.call_step(*expression, slots, block, steps.len(), outputs)?
