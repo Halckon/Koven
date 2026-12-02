@@ -114,6 +114,8 @@ scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56
 
 固定示例中的宿主，历史前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 #533 合入点 `2ff17b9e2c3dcf15f3ff0430eb044db180f8db14` 各通过 25 项。另取仅含字段测试的宿主 `c99b2143e6c6f818998e55e9fdc2400531872d15`，搭配自带三个测试入口的前端修订 `ae8453ba57f8523d1551524a8516118db8c847de`，Cargo 只发现预期的 `fields.rs`，9 项通过。
 
+固定主干宿主 `e6a3434229eec67324360694acf44fbd56906c6a`，用同一命令分别载入较早前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 #600 合入点 `9ffb63d766cabfa755d38098b565d8d33eedc2f5`。两次使用的 `crates/lang-frontend/src/` 源码树不同，均通过全部 74 项 Phase 2 宿主测试，零跳过。
+
 ## P1 首片输入和交接
 
 首片手写输入描述一个正常返回 `Unit` 的函数。局部编号等于声明次序，每个具名 Own 局部只属于函数根作用域。语句和终结点用同一输入源的半开字节区间定位。类型身份引用调用方交付的类型表。本片只接受按词法作用域清理的 MoveOnly 资源；纯内存 MoveOnly、Copyable 和未决能力各自保留身份，遇到使用这些类型的局部时报告范围外。当前适配层用手工事实模拟 Phase 2 交付。
@@ -297,6 +299,19 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 固定较早主干 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 的编译器（SHA-256 `f581b8de85ea2625a665600a150e4b1ab44623ffb6b26b58dde0a1cdd9277b72`）与 #526 合入点 `387614cdd27b201846d351a65388621b8ff8ee3f` 的编译器（`4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52`）。用两份工件分别检查 64 份 `String` 字段源码，变化项为父借用模式、两个字段的可写性、两个形参各自的模式和第二个实参选中的字段。另以源码锚点向 Rust 检查器交付相应的声明与调用输入。每份编译器均有 21 例接受、37 例首报 L0134、6 例首报 L0135，首条错误码及主位置、来源、所选形参三个区间与 Rust 逐例一致。较早实参为 Inout 时，L0135 的来源只覆盖其 `&`；为 Shared 时覆盖完整字段表达式。
 
 11 例在完整编译器中另有第二条 L0134。Rust 接口只交付首条拒绝。本片验收限于静态判定和来源位置；字段写入及条件析构的原生效果分别保留原有验证缺口。
+
+### 从 Phase 2 源码快照重放整值借用与交付
+
+从 #518 的 `move-after-shared-call.ko` 和 `move-during-shared-call.ko` 取得已通过名称和类型检查的源码快照。宿主按声明符号标识两个直接构造的局部，按所选二元 `Unit` 函数的形参和源码实参生成一次 Shared/Own 调用，将直接返回名称投影为该局部的最后一次 Move。这里只检验调用者中的局部可用性。可运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls` 重放。 [宿主与回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs)
+
+| 源码中的操作 | 独立内核与固定 v1 工件的观测 |
+|---|---|
+| 借用 original、交付 unrelated，再返回 original | 接受。 |
+| 借用 original、交付 original | 两者分别报 `LOAN_CONFLICT` 和 `L0135`，主区间 `209..217`，借用区间 `199..207`。v1 另外提供所选形参的声明区间 `65..85`。 |
+| 正例只将返回名改为 unrelated | 两者分别报 `MOVE_UNAVAILABLE` 和 `L0131`，主区间 `231..240`。v1 的先前移动标签位于 `209..218`。 |
+| 交换调用的两个局部，再返回仍可用的 unrelated | 接受。在可执行对照中读取返回值的 id，得到第二个构造值 2；原正例得到第一个构造值 1。 |
+
+四份固定编译器逐一检查原例、改名、不同名义类和反转交付等八个输入，32 次静态对照吻合。每份工件另对四个接受输入加上读取返回字段的 main，16 次原生运行均按返回身份输出。宿主范围为同文件、整值局部、直接位置实参和空的同步被调函数。投影到字段的借用另有专项验收。
 
 ### 从 Phase 2 源码快照取得字段重借输入
 
