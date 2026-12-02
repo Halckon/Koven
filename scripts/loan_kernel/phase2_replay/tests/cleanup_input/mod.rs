@@ -5,7 +5,7 @@ mod scoped;
 
 pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
 
-use crate::host::{bytes, function, message, with_source};
+use crate::host::{bytes, function, function_in_source, message, with_source_at};
 use koven_offline_kernel::input::{
     Block, Edge, Input, Mode, Op, Parameter, Span, Statement as Step,
 };
@@ -273,11 +273,15 @@ fn at_end(span: Span) -> Span {
 
 fn with_guarded_body<T>(
     source: &str,
+    entry_path: Option<&std::path::Path>,
     target: &str,
     project: impl FnOnce(&Source<'_>, DeclarationId, UnitSymbolId, StatementId) -> Result<T, String>,
 ) -> Result<T, String> {
-    with_source(source, |ast, names, typed| {
-        let decl = function(names, target)?;
+    with_source_at(source, entry_path, |ast, names, typed| {
+        let decl = match entry_path {
+            Some(_) => function_in_source(names, ast.source_id(), target)?,
+            None => function(names, target)?,
+        };
         let facts = Source {
             ast,
             names,
@@ -291,7 +295,7 @@ fn with_guarded_body<T>(
 }
 
 pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
-    with_guarded_body(source, target, |facts, _, guard, body| {
+    with_guarded_body(source, None, target, |facts, _, guard, body| {
         let mut slots = Slots::default();
         let mut before = Vec::new();
         let mut after = Vec::new();

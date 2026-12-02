@@ -12,33 +12,39 @@ use lang_frontend::{
 
 pub(in super::super::super) fn scoped_main_output_literals(
     source: &str,
+    path: &std::path::Path,
     target: &str,
 ) -> Result<Vec<Span>, String> {
-    with_guarded_body(source, target, |facts, selected, guard, body| {
-        let main = main_body(facts)?;
-        let (input, outputs) = project_body(facts, guard, body, source.len())?;
-        let branches = outputs.by_branch(&input)?;
-        let mut literals = Vec::new();
-        for &statement in facts.block(main)? {
-            let expr = facts.expr_statement(statement)?;
-            let (call, operand) = facts.unary_call(expr)?;
-            match call.target() {
-                UnitCallTarget::Declaration(id) if id == selected => {
-                    let Expression::Literal(LiteralKind::Boolean(value)) =
-                        facts.expression(operand)?.payload()
-                    else {
-                        return Err("expected a Boolean literal for the guarded target".into());
-                    };
-                    literals.extend(branches.get(value).ok_or("missing target branch")?);
+    with_guarded_body(
+        source,
+        Some(path),
+        target,
+        |facts, selected, guard, body| {
+            let main = main_body(facts)?;
+            let (input, outputs) = project_body(facts, guard, body, source.len())?;
+            let branches = outputs.by_branch(&input)?;
+            let mut literals = Vec::new();
+            for &statement in facts.block(main)? {
+                let expr = facts.expr_statement(statement)?;
+                let (call, operand) = facts.unary_call(expr)?;
+                match call.target() {
+                    UnitCallTarget::Declaration(id) if id == selected => {
+                        let Expression::Literal(LiteralKind::Boolean(value)) =
+                            facts.expression(operand)?.payload()
+                        else {
+                            return Err("expected a Boolean literal for the guarded target".into());
+                        };
+                        literals.extend(branches.get(value).ok_or("missing target branch")?);
+                    }
+                    _ if facts.is_string_print(call)? => {
+                        literals.push(facts.literal_text(operand)?);
+                    }
+                    _ => return Err("unexpected call target in main".into()),
                 }
-                _ if facts.is_string_print(call)? => {
-                    literals.push(facts.literal_text(operand)?);
-                }
-                _ => return Err("unexpected call target in main".into()),
             }
-        }
-        Ok(literals)
-    })
+            Ok(literals)
+        },
+    )
 }
 
 fn main_body(facts: &Source<'_>) -> Result<StatementId, String> {
