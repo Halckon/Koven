@@ -478,7 +478,12 @@ fn kind_allowed(only: Option<&[CodeActionKind]>, candidate: &CodeActionKind) -> 
 }
 
 fn ranges_overlap(a: Range, b: Range) -> bool {
-    !(a.end < b.start || b.end < a.start)
+    crate::code_actions_kernel::ranges_overlap_coords(
+        (a.start.line, a.start.character),
+        (a.end.line, a.end.character),
+        (b.start.line, b.start.character),
+        (b.end.line, b.end.character),
+    )
 }
 
 /// 返回已存在的 `(fqn, bound_local_name)` 精确导入集合，避免别名导入屏蔽原名自动导入。
@@ -547,42 +552,17 @@ fn insertion_after_header_span(
     nl: &'static str,
     blank_line_before: bool,
 ) -> Result<(Position, &'static str, &'static str), PositionMappingError> {
-    let bytes = text.as_bytes();
-    let mut cursor = header_end.min(bytes.len());
-    // Skip horizontal whitespace and an optional `;` immediately terminating the header.
-    while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b'\t') {
-        cursor += 1;
-    }
-    if bytes.get(cursor) == Some(&b';') {
-        cursor += 1;
-        while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b'\t') {
-            cursor += 1;
+    let (offset, mode) =
+        crate::code_actions_kernel::header_insertion_offset(text.as_bytes(), header_end);
+    let pos = utf16_position(sources, source_id, offset)?;
+    match mode {
+        crate::code_actions_kernel::HeaderInsertMode::AfterLineBreak => {
+            let prefix = if blank_line_before { nl } else { "" };
+            Ok((pos, prefix, nl))
         }
+        crate::code_actions_kernel::HeaderInsertMode::AtEof
+        | crate::code_actions_kernel::HeaderInsertMode::SameLineTrailing => Ok((pos, nl, nl)),
     }
-    // If the header ends cleanly at a line break or EOF, insert on the next line.
-    if cursor >= bytes.len() {
-        let pos = utf16_position(sources, source_id, bytes.len())?;
-        return Ok((pos, nl, nl));
-    }
-    if bytes[cursor] == b'\r' {
-        let next = if bytes.get(cursor + 1) == Some(&b'\n') {
-            cursor + 2
-        } else {
-            cursor + 1
-        };
-        let pos = utf16_position(sources, source_id, next)?;
-        let prefix = if blank_line_before { nl } else { "" };
-        return Ok((pos, prefix, nl));
-    }
-    if bytes[cursor] == b'\n' {
-        let pos = utf16_position(sources, source_id, cursor + 1)?;
-        let prefix = if blank_line_before { nl } else { "" };
-        return Ok((pos, prefix, nl));
-    }
-    // Same-line trailing item or block comment (e.g. `package app; fun main() {` or `package app /* ... */`):
-    // insert right at `cursor` wrapped in newlines so we never enter a function body or comment.
-    let pos = utf16_position(sources, source_id, cursor)?;
-    Ok((pos, nl, nl))
 }
 
 fn build_single_file_edit(
@@ -863,19 +843,10 @@ fn add_unused_import_actions(
             continue;
         }
         // Delete the full import line (including trailing newline when on its own line).
-        let bytes = text.as_bytes();
-        let mut end_byte = import.span.end();
-        while end_byte < bytes.len() && matches!(bytes[end_byte], b' ' | b'\t') {
-            end_byte += 1;
-        }
-        if bytes.get(end_byte) == Some(&b'\r') {
-            end_byte += 1;
-            if bytes.get(end_byte) == Some(&b'\n') {
-                end_byte += 1;
-            }
-        } else if bytes.get(end_byte) == Some(&b'\n') {
-            end_byte += 1;
-        }
+        let end_byte = crate::code_actions_kernel::unused_import_delete_end(
+            text.as_bytes(),
+            import.span.end(),
+        );
         let start_pos = utf16_position(sources, source_id, import.span.start())?;
         let end_pos = utf16_position(sources, source_id, end_byte)?;
         let edit = build_single_file_edit(
