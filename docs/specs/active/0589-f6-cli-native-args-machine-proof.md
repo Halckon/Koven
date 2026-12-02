@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-cli-kernel` 形式化验证（轨道 C 第七片） |
-| 前置 Spec | [SPEC-0588](0588-f6-cli-check-args-machine-proof.md) |
+| 前置 Spec | [SPEC-0588](../../archive/specs/0588-f6-cli-check-args-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0588](0588-f6-cli-check-args-machine-proof.md) 推进轨道 C，对 `crates/lang-cli/src/native_command.rs` 的子进程原始退出码/Unix 信号映射（Guide v0.46 D9：`0..=255` 原样保留、信号映射 `128 + signal`、缺失回退 `1`）与单文件 `kovenc run` 清理失败退出码守卫（仅在原状态为 `0` 时升级为 `2`，永不掩盖非零退出码）抽离至 `crates/lang-cli-kernel/src/native_args.rs`，补齐 Lean 4 + Kani 双轨机器证明（新增 6 条 Lean 4 定理 + 3 个 Kani harness）。不改变任何现有 `kovenc build` / `kovenc run` 行为或退出码。
+沿 [SPEC-0588](../../archive/specs/0588-f6-cli-check-args-machine-proof.md) 推进轨道 C，对 `crates/lang-cli/src/native_command.rs` 的子进程原始退出码/Unix 信号映射（Guide v0.46 D9：`0..=255` 原样保留、信号映射 `128 + signal`、缺失回退 `1`）与单文件 `kovenc run` 清理失败退出码守卫（仅在原状态为 `0` 时升级为 `2`，永不掩盖非零退出码）抽离至 `crates/lang-cli-kernel/src/native_args.rs`，补齐 Lean 4 + Kani 双轨机器证明（新增 6 条 Lean 4 定理 + 3 个 Kani harness）。不改变任何现有 `kovenc build` / `kovenc run` 行为或退出码。
 
 ### 1.1 证明对象与源码对应
 

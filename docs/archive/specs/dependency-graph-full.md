@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，534 份）"]
+subgraph Garchive["已完成（archive，550 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -543,22 +543,8 @@ subgraph Garchive["已完成（archive，534 份）"]
   S0564["S0564<br/>F6 第六十二片 type_checking/constant_evaluation 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明"]
   S0565["S0565<br/>F6 第六十三片 type_checking/map_iteration 与 map_iteration_validation 构造器双射、来源一致性及分量校验双轨证明"]
   S0566["S0566<br/>F6 第六十四片 declaration_index 顶层普通函数准入、函数形态投影与签名终点短路解析双轨证明"]
-end
-subgraph Gactive["现行 active"]
-  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
-  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
-  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
-  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
-  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
-  S0368["S0368<br/>可信文本扩展与 UTF-8 字节往返"]
-  S0390["S0390<br/>预置 Linux CI 工具链镜像"]
-  S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
-  S0392["S0392<br/>编译器分层复审与前端合同修复"]
-  S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
-  S0567["S0567<br/>v1 双宿主验收证据首片"]
   S0568["S0568<br/>F6 第六十六片 lang-lsp/semantic_tokens 增量 Delta 编码、差异窗口缩放与符号分类双轨证明"]
   S0569["S0569<br/>F6 第六十七片 lang-lsp/rename 偏移平移短路、编辑区间非重叠与切片边界双轨证明"]
-  S0570["S0570<br/>Result 丢弃诊断"]
   S0571["S0571<br/>F6 第六十九片 lang-lsp/signature_help 反向定界符扫描、未闭合括号恢复计数与调用前缀判定双轨证明"]
   S0572["S0572<br/>F6 第七十片 lang-lsp/workspace_manifest 十六进制解码、TOML 注释裁剪与 URI 字节分类双轨证明"]
   S0573["S0573<br/>F6 第七十一片 lang-lsp/source_set ADR-0021 头部元数据优先级、路径段校验与逻辑路径结构守卫双轨证明"]
@@ -573,9 +559,29 @@ subgraph Gactive["现行 active"]
   S0586["S0586<br/>F6 lang-cli-kernel/project_manifest 项目名字符集、Windows 盘符前缀与源码根校验双轨证明"]
   S0587["S0587<br/>F6 lang-cli-kernel/format_args 格式化子命令参数分类与 --check/输出退出码决策双轨证明"]
   S0588["S0588<br/>F6 lang-cli-kernel/check_args 检查子命令参数分类与退出码双射双轨证明"]
+end
+subgraph Gactive["现行 active"]
+  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
+  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
+  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
+  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
+  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
+  S0368["S0368<br/>可信文本扩展与 UTF-8 字节往返"]
+  S0390["S0390<br/>预置 Linux CI 工具链镜像"]
+  S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
+  S0392["S0392<br/>编译器分层复审与前端合同修复"]
+  S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
+  S0567["S0567<br/>v1 双宿主验收证据首片"]
+  S0570["S0570<br/>Result 丢弃诊断"]
   S0589["S0589<br/>F6 lang-cli-kernel/native_args 单文件子进程退出码映射与清理状态守卫双轨证明"]
   S0590["S0590<br/>F6 lang-cli-kernel/project_args 项目构建/运行固定参数分类与清理状态守卫双轨证明"]
   S0591["S0591<br/>F6 lang-cli-kernel/doc_and_source_set 文档导出与 source-set 参数分类及 ADR-0021 路径守卫双轨证明"]
+  S0592["S0592<br/>F6 lang-lsp/definition 半开/右边界匹配互斥、重命名基数门禁与引用声明过滤双轨证明"]
+  S0593["S0593<br/>F6 lang-lsp/navigation_extras 折叠尾行裁剪、连续行注释归并与最内层表达式偏序双轨证明"]
+  S0594["S0594<br/>F6 lang-lsp/ide_features 范围包含端点、类型格式化深度截断与声明头扫描状态机双轨证明"]
+  S0595["S0595<br/>F6 lang-lsp/completion Snippet 插入决策、成员与顶层可见性门禁及补全种类映射双轨证明"]
+  S0596["S0596<br/>F6 lang-lsp/unit_session Overlay 生命周期门禁与已关闭文档磁盘新鲜度路由双轨证明"]
+  S0597["S0597<br/>F6 lang-lsp/server 同步模式能力、全量变更守卫、单元通知路由与定义响应形态双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1720,6 +1726,7 @@ S0572 --> S0573
 S0573 --> S0574
 S0574 --> S0575
 S0575 --> S0576
+S0576 --> S0592
 S0577 --> S0568
 S0578 --> S0571
 S0583 --> S0584
@@ -1730,6 +1737,11 @@ S0587 --> S0588
 S0588 --> S0589
 S0589 --> S0590
 S0590 --> S0591
+S0592 --> S0593
+S0593 --> S0594
+S0594 --> S0595
+S0595 --> S0596
+S0596 --> S0597
 ```
 
 ## 节点链接
@@ -2270,6 +2282,22 @@ S0590 --> S0591
 | SPEC-0564 | archive | [0564-f6-constant-evaluation-machine-proof.md](0564-f6-constant-evaluation-machine-proof.md) |
 | SPEC-0565 | archive | [0565-f6-map-iteration-machine-proof.md](0565-f6-map-iteration-machine-proof.md) |
 | SPEC-0566 | archive | [0566-f6-declaration-index-machine-proof.md](0566-f6-declaration-index-machine-proof.md) |
+| SPEC-0568 | archive | [0568-f6-lsp-semantic-tokens-machine-proof.md](0568-f6-lsp-semantic-tokens-machine-proof.md) |
+| SPEC-0569 | archive | [0569-f6-lsp-rename-machine-proof.md](0569-f6-lsp-rename-machine-proof.md) |
+| SPEC-0571 | archive | [0571-f6-lsp-signature-help-machine-proof.md](0571-f6-lsp-signature-help-machine-proof.md) |
+| SPEC-0572 | archive | [0572-f6-lsp-workspace-manifest-machine-proof.md](0572-f6-lsp-workspace-manifest-machine-proof.md) |
+| SPEC-0573 | archive | [0573-f6-lsp-source-set-machine-proof.md](0573-f6-lsp-source-set-machine-proof.md) |
+| SPEC-0574 | archive | [0574-f6-lsp-symbols-machine-proof.md](0574-f6-lsp-symbols-machine-proof.md) |
+| SPEC-0575 | archive | [0575-f6-lsp-scope-query-machine-proof.md](0575-f6-lsp-scope-query-machine-proof.md) |
+| SPEC-0576 | archive | [0576-f6-lsp-code-actions-machine-proof.md](0576-f6-lsp-code-actions-machine-proof.md) |
+| SPEC-0577 | archive | [0577-f6-lsp-position-adapter-machine-proof.md](0577-f6-lsp-position-adapter-machine-proof.md) |
+| SPEC-0578 | archive | [0578-f6-lsp-diagnostic-adapter-machine-proof.md](0578-f6-lsp-diagnostic-adapter-machine-proof.md) |
+| SPEC-0583 | archive | [0583-f6-cli-args-machine-proof.md](0583-f6-cli-args-machine-proof.md) |
+| SPEC-0584 | archive | [0584-f6-cli-diagnostic-escape-machine-proof.md](0584-f6-cli-diagnostic-escape-machine-proof.md) |
+| SPEC-0585 | archive | [0585-f6-cli-run-control-machine-proof.md](0585-f6-cli-run-control-machine-proof.md) |
+| SPEC-0586 | archive | [0586-f6-cli-project-manifest-machine-proof.md](0586-f6-cli-project-manifest-machine-proof.md) |
+| SPEC-0587 | archive | [0587-f6-cli-format-args-machine-proof.md](0587-f6-cli-format-args-machine-proof.md) |
+| SPEC-0588 | archive | [0588-f6-cli-check-args-machine-proof.md](0588-f6-cli-check-args-machine-proof.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -2281,26 +2309,16 @@ S0590 --> S0591
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
-| SPEC-0568 | active | [0568-f6-lsp-semantic-tokens-machine-proof.md](../../specs/active/0568-f6-lsp-semantic-tokens-machine-proof.md) |
-| SPEC-0569 | active | [0569-f6-lsp-rename-machine-proof.md](../../specs/active/0569-f6-lsp-rename-machine-proof.md) |
 | SPEC-0570 | active | [0570-result-must-use.md](../../specs/active/0570-result-must-use.md) |
-| SPEC-0571 | active | [0571-f6-lsp-signature-help-machine-proof.md](../../specs/active/0571-f6-lsp-signature-help-machine-proof.md) |
-| SPEC-0572 | active | [0572-f6-lsp-workspace-manifest-machine-proof.md](../../specs/active/0572-f6-lsp-workspace-manifest-machine-proof.md) |
-| SPEC-0573 | active | [0573-f6-lsp-source-set-machine-proof.md](../../specs/active/0573-f6-lsp-source-set-machine-proof.md) |
-| SPEC-0574 | active | [0574-f6-lsp-symbols-machine-proof.md](../../specs/active/0574-f6-lsp-symbols-machine-proof.md) |
-| SPEC-0575 | active | [0575-f6-lsp-scope-query-machine-proof.md](../../specs/active/0575-f6-lsp-scope-query-machine-proof.md) |
-| SPEC-0576 | active | [0576-f6-lsp-code-actions-machine-proof.md](../../specs/active/0576-f6-lsp-code-actions-machine-proof.md) |
-| SPEC-0577 | active | [0577-f6-lsp-position-adapter-machine-proof.md](../../specs/active/0577-f6-lsp-position-adapter-machine-proof.md) |
-| SPEC-0578 | active | [0578-f6-lsp-diagnostic-adapter-machine-proof.md](../../specs/active/0578-f6-lsp-diagnostic-adapter-machine-proof.md) |
-| SPEC-0583 | active | [0583-f6-cli-args-machine-proof.md](../../specs/active/0583-f6-cli-args-machine-proof.md) |
-| SPEC-0584 | active | [0584-f6-cli-diagnostic-escape-machine-proof.md](../../specs/active/0584-f6-cli-diagnostic-escape-machine-proof.md) |
-| SPEC-0585 | active | [0585-f6-cli-run-control-machine-proof.md](../../specs/active/0585-f6-cli-run-control-machine-proof.md) |
-| SPEC-0586 | active | [0586-f6-cli-project-manifest-machine-proof.md](../../specs/active/0586-f6-cli-project-manifest-machine-proof.md) |
-| SPEC-0587 | active | [0587-f6-cli-format-args-machine-proof.md](../../specs/active/0587-f6-cli-format-args-machine-proof.md) |
-| SPEC-0588 | active | [0588-f6-cli-check-args-machine-proof.md](../../specs/active/0588-f6-cli-check-args-machine-proof.md) |
 | SPEC-0589 | active | [0589-f6-cli-native-args-machine-proof.md](../../specs/active/0589-f6-cli-native-args-machine-proof.md) |
 | SPEC-0590 | active | [0590-f6-cli-project-args-machine-proof.md](../../specs/active/0590-f6-cli-project-args-machine-proof.md) |
 | SPEC-0591 | active | [0591-f6-cli-doc-source-set-machine-proof.md](../../specs/active/0591-f6-cli-doc-source-set-machine-proof.md) |
+| SPEC-0592 | active | [0592-f6-lsp-definition-machine-proof.md](../../specs/active/0592-f6-lsp-definition-machine-proof.md) |
+| SPEC-0593 | active | [0593-f6-lsp-navigation-extras-machine-proof.md](../../specs/active/0593-f6-lsp-navigation-extras-machine-proof.md) |
+| SPEC-0594 | active | [0594-f6-lsp-ide-features-machine-proof.md](../../specs/active/0594-f6-lsp-ide-features-machine-proof.md) |
+| SPEC-0595 | active | [0595-f6-lsp-completion-machine-proof.md](../../specs/active/0595-f6-lsp-completion-machine-proof.md) |
+| SPEC-0596 | active | [0596-f6-lsp-unit-session-machine-proof.md](../../specs/active/0596-f6-lsp-unit-session-machine-proof.md) |
+| SPEC-0597 | active | [0597-f6-lsp-server-machine-proof.md](../../specs/active/0597-f6-lsp-server-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
