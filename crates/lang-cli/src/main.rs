@@ -68,7 +68,11 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(output) => return write_output(output, stdout, stderr),
     };
     let output = match arguments.split_first() {
-        Some((command, _)) if command == "help" || command == "--help" || command == "-h" => {
+        Some((command, _))
+            if command
+                .to_str()
+                .is_some_and(lang_cli_kernel::cli_args::is_help_command) =>
+        {
             let help = HELP.as_bytes().to_vec();
             #[cfg(feature = "d10-catalog-experiment")]
             let help = {
@@ -112,31 +116,33 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
 fn parse_global_options(
     arguments: &[OsString],
 ) -> Result<(MessageFormat, &[OsString]), CommandOutput> {
-    let Some(first) = arguments.first() else {
-        return Ok((MessageFormat::Human, arguments));
-    };
-    let first = first.to_string_lossy();
-    let Some(value) = first.strip_prefix("--message-format=") else {
-        if first == "--message-format" {
-            return Err(global_usage("expected a value after `--message-format=`"));
+    let first = arguments.first().map(|a| a.to_string_lossy());
+    let second = arguments.get(1).map(|a| a.to_string_lossy());
+    match lang_cli_kernel::cli_args::parse_global_message_format(
+        first.as_deref(),
+        second.as_deref(),
+    ) {
+        Ok((fmt, consumed)) => {
+            let message_format = match fmt {
+                lang_cli_kernel::cli_args::CliMessageFormat::Human => MessageFormat::Human,
+                lang_cli_kernel::cli_args::CliMessageFormat::Json => MessageFormat::Json,
+            };
+            Ok((message_format, &arguments[consumed..]))
         }
-        return Ok((MessageFormat::Human, arguments));
-    };
-    let message_format = match value {
-        "human" => MessageFormat::Human,
-        "json" => MessageFormat::Json,
-        _ => return Err(global_usage(format!("unknown message format {value}"))),
-    };
-    let remaining = &arguments[1..];
-    if remaining
-        .first()
-        .is_some_and(|argument| argument.to_string_lossy().starts_with("--message-format"))
-    {
-        return Err(global_usage(
+        Err(lang_cli_kernel::cli_args::GlobalOptionError::MissingValue) => {
+            Err(global_usage("expected a value after `--message-format=`"))
+        }
+        Err(lang_cli_kernel::cli_args::GlobalOptionError::UnknownFormat) => {
+            let value = first
+                .as_deref()
+                .and_then(|s| s.strip_prefix("--message-format="))
+                .unwrap_or_default();
+            Err(global_usage(format!("unknown message format {value}")))
+        }
+        Err(lang_cli_kernel::cli_args::GlobalOptionError::DuplicateOption) => Err(global_usage(
             "`--message-format` may only be specified once",
-        ));
+        )),
     }
-    Ok((message_format, remaining))
 }
 
 fn global_usage(message: impl AsRef<str>) -> CommandOutput {
@@ -144,14 +150,14 @@ fn global_usage(message: impl AsRef<str>) -> CommandOutput {
 }
 
 fn write_output(output: CommandOutput, stdout: &mut dyn Write, stderr: &mut dyn Write) -> ExitCode {
-    if stdout.write_all(&output.stdout).is_err()
-        || stderr.write_all(&output.stderr).is_err()
-        || stdout.flush().is_err()
-        || stderr.flush().is_err()
-    {
-        return ExitCode::from(2);
-    }
-    ExitCode::from(output.status)
+    let write_ok =
+        stdout.write_all(&output.stdout).is_ok() && stderr.write_all(&output.stderr).is_ok();
+    let flush_ok = write_ok && stdout.flush().is_ok() && stderr.flush().is_ok();
+    ExitCode::from(lang_cli_kernel::cli_args::exit_code_after_io(
+        write_ok,
+        flush_ok,
+        output.status,
+    ))
 }
 
 #[cfg(test)]

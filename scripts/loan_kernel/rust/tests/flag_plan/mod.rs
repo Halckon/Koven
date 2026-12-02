@@ -199,3 +199,61 @@ fn joined_calls_distinguish_which_owner_was_delivered_and_in_what_order() {
         &[],
     );
 }
+
+#[test]
+fn joined_old_origins_and_post_replacement_flag_survive_later_branches() {
+    let input = fixture(vec![
+        block(&[(Op::Init(1), 1)], Edge::Branch(1, 2)),
+        block(&[(Op::ReplaceFresh(1), 4)], Edge::Goto(3)),
+        block(&[], Edge::Goto(3)),
+        block(&[(Op::ReplaceFresh(1), 10)], Edge::Branch(4, 5)),
+        block(&[(Op::Move(1), 16)], Edge::Goto(5)),
+        block(&[(Op::ReplaceFresh(1), 20)], Edge::Branch(6, 7)),
+        block(&[(Op::Move(1), 24)], Edge::Goto(7)),
+        block(&[], Edge::Return),
+    ]);
+    let site = |block| ResourceId {
+        block,
+        init_index: 0,
+    };
+    let mut plan = generate(&input);
+    let old = &plan.overwrites[&(3, 0)];
+    assert!(old.always_owned);
+    assert_eq!(old.origins, [site(0), site(1)].into());
+    let later = &plan.overwrites[&(5, 0)];
+    assert!(!later.always_owned);
+    assert_eq!(later.origins, [site(3)].into());
+    let returned = &plan.returns[&7][0];
+    assert!(!returned.always_owned);
+    assert_eq!(returned.origins, [site(5)].into());
+    assert_eq!(verify_flags(&input, &plan), "accept");
+    assert_eq!(
+        plan.writes.remove(&5).unwrap(),
+        [FlagWrite {
+            statement: 0,
+            owner: 1,
+            owned: true
+        }]
+    );
+    assert_eq!(
+        verify_flags(&input, &plan),
+        "LEAK_ON_RETURN: 7 返回时 MoveOnly 局部 1 未消费也未析构"
+    );
+}
+
+#[test]
+fn the_ir2_bridge_rejects_an_extra_drop_outside_any_replacement_site() {
+    let input = fixture(vec![block(
+        &[(Op::Init(1), 1), (Op::ReplaceFresh(1), 8)],
+        Edge::Return,
+    )]);
+    for key in [(0, 2), (99, 0), (0, 0)] {
+        let mut plan = generate(&input);
+        plan.overwrites
+            .insert(key, plan.overwrites[&(0, 1)].clone());
+        assert!(
+            std::panic::catch_unwind(|| verify_flags(&input, &plan)).is_err(),
+            "{key:?}"
+        );
+    }
+}

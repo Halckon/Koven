@@ -567,6 +567,12 @@ subgraph Gactive["现行 active"]
   S0576["S0576<br/>F6 第七十四片 lang-lsp/code_actions 区间重叠代数、头部导入插入偏移与未使用导入整行删除边界双轨证明"]
   S0577["S0577<br/>F6 第六十五片 lang-lsp/position_adapter 行边界扫描、UTF-16 列步进与变更范围双轨证明"]
   S0578["S0578<br/>F6 第六十八片 lang-lsp/diagnostic_adapter 严重度双射、源码片段准入与关联标签路由双轨证明"]
+  S0583["S0583<br/>F6 轨道 C 首片 lang-cli-kernel/cli_args 零 LLVM 子 Crate 拆分与全局选项/退出码双轨证明"]
+  S0584["S0584<br/>F6 lang-cli-kernel/diagnostic_escape 源码名单行转义长度上下界与严重度标签双轨证明"]
+  S0585["S0585<br/>F6 lang-cli-kernel/run_control 取消信号位编码、SIGKILL 升级与 PGID 保护回收门禁双轨证明"]
+  S0586["S0586<br/>F6 lang-cli-kernel/project_manifest 项目名字符集、Windows 盘符前缀与源码根校验双轨证明"]
+  S0587["S0587<br/>F6 lang-cli-kernel/format_args 格式化子命令参数分类与 --check/输出退出码决策双轨证明"]
+  S0588["S0588<br/>F6 lang-cli-kernel/check_args 检查子命令参数分类与退出码双射双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1703,6 +1709,7 @@ S0563 --> S0564
 S0564 --> S0565
 S0565 --> S0566
 S0566 --> S0577
+S0566 --> S0583
 S0568 --> S0569
 S0569 --> S0578
 S0571 --> S0572
@@ -1712,6 +1719,11 @@ S0574 --> S0575
 S0575 --> S0576
 S0577 --> S0568
 S0578 --> S0571
+S0583 --> S0584
+S0584 --> S0585
+S0585 --> S0586
+S0586 --> S0587
+S0587 --> S0588
 ```
 
 ## 节点链接
@@ -2274,6 +2286,12 @@ S0578 --> S0571
 | SPEC-0576 | active | [0576-f6-lsp-code-actions-machine-proof.md](../../specs/active/0576-f6-lsp-code-actions-machine-proof.md) |
 | SPEC-0577 | active | [0577-f6-lsp-position-adapter-machine-proof.md](../../specs/active/0577-f6-lsp-position-adapter-machine-proof.md) |
 | SPEC-0578 | active | [0578-f6-lsp-diagnostic-adapter-machine-proof.md](../../specs/active/0578-f6-lsp-diagnostic-adapter-machine-proof.md) |
+| SPEC-0583 | active | [0583-f6-cli-args-machine-proof.md](../../specs/active/0583-f6-cli-args-machine-proof.md) |
+| SPEC-0584 | active | [0584-f6-cli-diagnostic-escape-machine-proof.md](../../specs/active/0584-f6-cli-diagnostic-escape-machine-proof.md) |
+| SPEC-0585 | active | [0585-f6-cli-run-control-machine-proof.md](../../specs/active/0585-f6-cli-run-control-machine-proof.md) |
+| SPEC-0586 | active | [0586-f6-cli-project-manifest-machine-proof.md](../../specs/active/0586-f6-cli-project-manifest-machine-proof.md) |
+| SPEC-0587 | active | [0587-f6-cli-format-args-machine-proof.md](../../specs/active/0587-f6-cli-format-args-machine-proof.md) |
+| SPEC-0588 | active | [0588-f6-cli-check-args-machine-proof.md](../../specs/active/0588-f6-cli-check-args-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
