@@ -582,6 +582,12 @@ subgraph Gactive["现行 active"]
   S0595["S0595<br/>F6 lang-lsp/completion Snippet 插入决策、成员与顶层可见性门禁及补全种类映射双轨证明"]
   S0596["S0596<br/>F6 lang-lsp/unit_session Overlay 生命周期门禁与已关闭文档磁盘新鲜度路由双轨证明"]
   S0597["S0597<br/>F6 lang-lsp/server 同步模式能力、全量变更守卫、单元通知路由与定义响应形态双轨证明"]
+  S0598["S0598<br/>F6 lang-cli-kernel/root_overlap 源码根逻辑祖先严格长度递增、反自反与对称重叠双轨证明"]
+  S0599["S0599<br/>F6 lang-cli-kernel/bootstrap_paths 单文件三路路径互斥与产物预检优先级双轨证明"]
+  S0600["S0600<br/>F6 lang-cli-kernel/standard_root 标准源根名称避让鸽巢上界与首个空闲后缀选择双轨证明"]
+  S0601["S0601<br/>F6 lang-cli-kernel/build_plan_args 单文件构建/运行参数分类与项目委派优先级双轨证明"]
+  S0602["S0602<br/>F6 lang-cli-kernel/linker_outcome 链接器取消优先与退出结果判定双轨证明"]
+  S0603["S0603<br/>F6 lang-cli-kernel/artifact_staging 私有 staging 归属校验与防误删清理决策双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1737,11 +1743,17 @@ S0587 --> S0588
 S0588 --> S0589
 S0589 --> S0590
 S0590 --> S0591
+S0591 --> S0598
 S0592 --> S0593
 S0593 --> S0594
 S0594 --> S0595
 S0595 --> S0596
 S0596 --> S0597
+S0598 --> S0599
+S0599 --> S0600
+S0600 --> S0601
+S0601 --> S0602
+S0602 --> S0603
 ```
 
 ## 节点链接
@@ -2319,6 +2331,12 @@ S0596 --> S0597
 | SPEC-0595 | active | [0595-f6-lsp-completion-machine-proof.md](../../specs/active/0595-f6-lsp-completion-machine-proof.md) |
 | SPEC-0596 | active | [0596-f6-lsp-unit-session-machine-proof.md](../../specs/active/0596-f6-lsp-unit-session-machine-proof.md) |
 | SPEC-0597 | active | [0597-f6-lsp-server-machine-proof.md](../../specs/active/0597-f6-lsp-server-machine-proof.md) |
+| SPEC-0598 | active | [0598-f6-cli-root-overlap-machine-proof.md](../../specs/active/0598-f6-cli-root-overlap-machine-proof.md) |
+| SPEC-0599 | active | [0599-f6-cli-bootstrap-paths-machine-proof.md](../../specs/active/0599-f6-cli-bootstrap-paths-machine-proof.md) |
+| SPEC-0600 | active | [0600-f6-cli-standard-root-machine-proof.md](../../specs/active/0600-f6-cli-standard-root-machine-proof.md) |
+| SPEC-0601 | active | [0601-f6-cli-build-plan-args-machine-proof.md](../../specs/active/0601-f6-cli-build-plan-args-machine-proof.md) |
+| SPEC-0602 | active | [0602-f6-cli-linker-outcome-machine-proof.md](../../specs/active/0602-f6-cli-linker-outcome-machine-proof.md) |
+| SPEC-0603 | active | [0603-f6-cli-artifact-staging-machine-proof.md](../../specs/active/0603-f6-cli-artifact-staging-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

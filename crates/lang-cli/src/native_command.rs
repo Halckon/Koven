@@ -24,9 +24,17 @@ pub(super) fn execute_build(
     arguments: &[OsString],
     message_format: MessageFormat,
 ) -> CommandOutput {
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == "--project")
+    if lang_cli_kernel::build_plan_args::classify_native_build_args(
+        arguments.len(),
+        arguments
+            .first()
+            .is_some_and(|argument| argument == "--project"),
+        false,
+        false,
+        false,
+        false,
+        false,
+    ) == lang_cli_kernel::build_plan_args::NativeBuildArgsKind::DelegateProject
     {
         return crate::project_command::execute_build(arguments, message_format);
     }
@@ -144,9 +152,17 @@ pub(super) fn execute_build(
 }
 
 pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == "--project")
+    if lang_cli_kernel::build_plan_args::classify_native_run_args(
+        arguments.len(),
+        arguments
+            .first()
+            .is_some_and(|argument| argument == "--project"),
+        false,
+        false,
+        false,
+        false,
+        false,
+    ) == lang_cli_kernel::build_plan_args::NativeRunArgsKind::DelegateProject
     {
         return crate::project_command::execute_run(arguments, message_format);
     }

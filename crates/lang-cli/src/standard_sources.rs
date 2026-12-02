@@ -64,7 +64,9 @@ fn available_standard_root(descriptors: &[UnitSourceDescriptor]) -> String {
         .collect::<BTreeSet<_>>();
     let mut root = STANDARD_ROOT.to_owned();
     // N 个占用 root 至多阻挡 N 个候选；原 root 加 N 个后缀必有空闲项。
-    for suffix in 1..=occupied.len() {
+    let max_candidates =
+        lang_cli_kernel::standard_root::standard_root_candidate_count(occupied.len());
+    for suffix in 1..max_candidates {
         if !occupied.contains(root.as_str()) {
             break;
         }

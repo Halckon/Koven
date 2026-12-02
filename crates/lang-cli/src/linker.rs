@@ -66,20 +66,30 @@ fn link_with_driver(
         driver: driver.to_path_buf(),
         kind: error.kind(),
     })?;
-    let output = match outcome {
-        RunOutcome::CancelledBeforeStart(signal) => return Err(LinkerError::Cancelled { signal }),
-        RunOutcome::Completed(output) => output,
+    let (cancelled_before, output) = match outcome {
+        RunOutcome::CancelledBeforeStart(signal) => (Some(signal), None),
+        RunOutcome::Completed(output) => (None, Some(output)),
     };
-    if let Some(signal) = control.and_then(RunControl::cancelled) {
-        return Err(LinkerError::Cancelled { signal });
-    }
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(LinkerError::Failure {
-            status: output.status.code(),
-            stderr: output.stderr,
-        })
+    let cancelled_after = control.and_then(RunControl::cancelled);
+    let process_success = output
+        .as_ref()
+        .is_some_and(|completed| completed.status.success());
+    match lang_cli_kernel::linker_outcome::decide_linker_outcome(
+        cancelled_before,
+        cancelled_after,
+        process_success,
+    ) {
+        lang_cli_kernel::linker_outcome::LinkerDecision::Ok => Ok(()),
+        lang_cli_kernel::linker_outcome::LinkerDecision::Cancelled(signal) => {
+            Err(LinkerError::Cancelled { signal })
+        }
+        lang_cli_kernel::linker_outcome::LinkerDecision::Failed => {
+            let output = output.expect("completed output on non-cancelled linker failure");
+            Err(LinkerError::Failure {
+                status: output.status.code(),
+                stderr: output.stderr,
+            })
+        }
     }
 }
 

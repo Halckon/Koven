@@ -302,16 +302,22 @@ pub(crate) fn bootstrap_and_run(target: BootstrapTarget<'_>) -> Result<(), Boots
 }
 
 fn validate_paths(target: BootstrapTarget<'_>) -> Result<(), BootstrapError> {
-    if target.source == target.object
-        || target.source == target.executable
-        || target.object == target.executable
-    {
-        return Err(BootstrapError::InvalidPaths);
-    }
-    for output in [target.object, target.executable] {
-        if output.exists() {
-            return Err(BootstrapError::OutputExists(output.to_path_buf()));
+    match lang_cli_kernel::bootstrap_paths::bootstrap_validate_state(
+        target.source == target.object,
+        target.source == target.executable,
+        target.object == target.executable,
+        target.object.exists(),
+        target.executable.exists(),
+    ) {
+        lang_cli_kernel::bootstrap_paths::BootstrapPathCheck::Ok => Ok(()),
+        lang_cli_kernel::bootstrap_paths::BootstrapPathCheck::InvalidPaths => {
+            Err(BootstrapError::InvalidPaths)
         }
+        lang_cli_kernel::bootstrap_paths::BootstrapPathCheck::ObjectExists => {
+            Err(BootstrapError::OutputExists(target.object.to_path_buf()))
+        }
+        lang_cli_kernel::bootstrap_paths::BootstrapPathCheck::ExecutableExists => Err(
+            BootstrapError::OutputExists(target.executable.to_path_buf()),
+        ),
     }
-    Ok(())
 }

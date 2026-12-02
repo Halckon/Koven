@@ -207,7 +207,14 @@ impl BuildArtifacts {
             }
             Err(error) => return Err(error),
         };
-        if !metadata.is_dir() || (metadata.dev(), metadata.ino()) != self.directory_identity {
+        if lang_cli_kernel::artifact_staging::decide_staging_cleanup(
+            true,
+            true,
+            metadata.is_dir(),
+            self.directory_identity,
+            (metadata.dev(), metadata.ino()),
+        ) != lang_cli_kernel::artifact_staging::StagingCleanupAction::RemoveDirectory
+        {
             let error = io::Error::other(format!(
                 "private build staging ownership changed; path left untouched: {}",
                 directory.display()

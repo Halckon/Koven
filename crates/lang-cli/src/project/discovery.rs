@@ -132,10 +132,10 @@ fn canonicalize_root(
 fn reject_logical_root_overlap(roots: &[String]) -> Result<(), ProjectLoadError> {
     for (index, left) in roots.iter().enumerate() {
         for right in &roots[index + 1..] {
-            if left.eq_ignore_ascii_case(right)
-                || is_logical_ancestor(&left.to_ascii_lowercase(), &right.to_ascii_lowercase())
-                || is_logical_ancestor(&right.to_ascii_lowercase(), &left.to_ascii_lowercase())
-            {
+            if lang_cli_kernel::root_overlap::roots_logically_overlap_bytes(
+                left.as_bytes(),
+                right.as_bytes(),
+            ) {
                 return Err(ProjectLoadError::OverlappingSourceRoots {
                     first: left.clone(),
                     second: right.clone(),
@@ -160,12 +160,6 @@ fn reject_physical_root_overlap(roots: &[CanonicalRoot]) -> Result<(), ProjectLo
         }
     }
     Ok(())
-}
-
-fn is_logical_ancestor(left: &str, right: &str) -> bool {
-    right
-        .strip_prefix(left)
-        .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 fn discover_root(

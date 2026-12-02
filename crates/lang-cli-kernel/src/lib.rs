@@ -58,3 +58,39 @@ pub mod project_args;
 mod project_args_kani;
 #[cfg(test)]
 mod project_args_tests;
+
+pub mod bootstrap_paths;
+#[cfg(kani)]
+mod bootstrap_paths_kani;
+#[cfg(test)]
+mod bootstrap_paths_tests;
+
+pub mod root_overlap;
+#[cfg(kani)]
+mod root_overlap_kani;
+#[cfg(test)]
+mod root_overlap_tests;
+
+pub mod standard_root;
+#[cfg(kani)]
+mod standard_root_kani;
+#[cfg(test)]
+mod standard_root_tests;
+
+pub mod artifact_staging;
+#[cfg(kani)]
+mod artifact_staging_kani;
+#[cfg(test)]
+mod artifact_staging_tests;
+
+pub mod build_plan_args;
+#[cfg(kani)]
+mod build_plan_args_kani;
+#[cfg(test)]
+mod build_plan_args_tests;
+
+pub mod linker_outcome;
+#[cfg(kani)]
+mod linker_outcome_kani;
+#[cfg(test)]
+mod linker_outcome_tests;

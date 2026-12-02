@@ -1155,11 +1155,17 @@
   <path d="M 828 8846 C 25432 8846, 25432 9002, 50036 9002" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 9048 C 50156 9080, 50156 9080, 50156 9112" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 9204 C 50156 9236, 50156 9236, 50156 9268" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 9360 C 50156 9392, 50156 9392, 50156 9424" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 9672 C 50156 9704, 50156 9704, 50156 9736" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 9828 C 50156 9860, 50156 9860, 50156 9892" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 9984 C 50156 10016, 50156 10016, 50156 10048" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 10140 C 50156 10172, 50156 10172, 50156 10204" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 10296 C 50156 10328, 50156 10328, 50156 10360" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 9516 C 50156 9548, 50420 9548, 50420 9580" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50420 9672 C 50420 9704, 50420 9704, 50420 9736" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50420 9828 C 50420 9860, 50420 9860, 50420 9892" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50420 9984 C 50420 10016, 50420 10016, 50420 10048" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50420 10140 C 50420 10172, 50420 10172, 50420 10204" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -3709,4 +3715,34 @@
   <text x="50156" y="10401" text-anchor="middle" font-size="13">F6 lang-lsp/se</text>
   <text x="50156" y="10419" text-anchor="middle" font-size="13">rver 同步模式能力、全量</text>
   <text x="50156" y="10437" text-anchor="middle" font-size="13">变更守卫、单元通知路由与定…</text>
+  <rect x="50036" y="9424" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="9447" text-anchor="middle" font-size="13" font-weight="600">SPEC-0598</text>
+  <text x="50156" y="9465" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
+  <text x="50156" y="9483" text-anchor="middle" font-size="13">rnel/root_over</text>
+  <text x="50156" y="9501" text-anchor="middle" font-size="13">lap 源码根逻辑祖先严格…</text>
+  <rect x="50300" y="9580" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50420" y="9603" text-anchor="middle" font-size="13" font-weight="600">SPEC-0599</text>
+  <text x="50420" y="9621" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
+  <text x="50420" y="9639" text-anchor="middle" font-size="13">rnel/bootstrap</text>
+  <text x="50420" y="9657" text-anchor="middle" font-size="13">_paths 单文件三路路…</text>
+  <rect x="50300" y="9736" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50420" y="9759" text-anchor="middle" font-size="13" font-weight="600">SPEC-0600</text>
+  <text x="50420" y="9777" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
+  <text x="50420" y="9795" text-anchor="middle" font-size="13">rnel/standard_</text>
+  <text x="50420" y="9813" text-anchor="middle" font-size="13">root 标准源根名称避让…</text>
+  <rect x="50300" y="9892" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50420" y="9915" text-anchor="middle" font-size="13" font-weight="600">SPEC-0601</text>
+  <text x="50420" y="9933" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
+  <text x="50420" y="9951" text-anchor="middle" font-size="13">rnel/build_pla</text>
+  <text x="50420" y="9969" text-anchor="middle" font-size="13">n_args 单文件构建/…</text>
+  <rect x="50300" y="10048" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50420" y="10071" text-anchor="middle" font-size="13" font-weight="600">SPEC-0602</text>
+  <text x="50420" y="10089" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
+  <text x="50420" y="10107" text-anchor="middle" font-size="13">rnel/linker_ou</text>
+  <text x="50420" y="10125" text-anchor="middle" font-size="13">tcome 链接器取消优先…</text>
+  <rect x="50300" y="10204" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50420" y="10227" text-anchor="middle" font-size="13" font-weight="600">SPEC-0603</text>
+  <text x="50420" y="10245" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
+  <text x="50420" y="10263" text-anchor="middle" font-size="13">rnel/artifact_</text>
+  <text x="50420" y="10281" text-anchor="middle" font-size="13">staging 私有 st…</text>
 </svg>
