@@ -118,10 +118,12 @@ pub(crate) fn prepare_project_unit(
     }
     // Classify only the IDs assigned to explicit user inputs, not root names
     // or path labels that the added embedded sources may also resemble.
-    let user_pair = match descriptors.as_slice() {
-        [first, second] => Some([first.source_id(), second.source_id()]),
-        _ => None,
-    };
+    let user_pair =
+        if lang_cli_kernel::project_path_guard::project_user_pair_enabled(descriptors.len()) {
+            Some([descriptors[0].source_id(), descriptors[1].source_id()])
+        } else {
+            None
+        };
     let (mut name_environment, mut type_environment) = standard_environments();
     crate::standard_sources::append_standard_sources(
         &mut sources,
@@ -173,7 +175,12 @@ fn validate_project_paths(
         .collect::<Result<Vec<_>, _>>()?;
     for output in outputs {
         if let Ok(output) = fs::canonicalize(output)
-            && (output == manifest || sources.contains(&output))
+            && lang_cli_kernel::project_path_guard::decide_project_output_guard(
+                output == manifest,
+                sources.contains(&output),
+                false,
+                false,
+            ) == lang_cli_kernel::project_path_guard::ProjectOutputGuard::OverlapsInput
         {
             return Err(ProjectBuildError::InvalidPaths(format!(
                 "project output overlaps manifest or source: {}",

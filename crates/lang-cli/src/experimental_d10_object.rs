@@ -48,24 +48,29 @@ fn diagnostics(sources: &SourceMap, values: &[Diagnostic]) -> Failure {
 }
 
 pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
-    let [source, entry_flag, entry, output_flag, output] = arguments else {
-        return usage("expected source, explicit --entry and -o object");
-    };
-    if entry_flag != "--entry"
-        || output_flag != "-o"
-        || [source, entry, output]
+    let values_valid = arguments.len() == 5
+        && [&arguments[0], &arguments[2], &arguments[4]]
             .iter()
-            .any(|value| value.is_empty() || value.to_string_lossy().starts_with('-'))
+            .all(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'));
+    if lang_cli_kernel::experimental_d10_args::classify_d10_object_args(
+        arguments.len(),
+        arguments.get(1).is_some_and(|flag| flag == "--entry"),
+        arguments.get(3).is_some_and(|flag| flag == "-o"),
+        values_valid,
+    ) != lang_cli_kernel::experimental_d10_args::D10ObjectArgsKind::Valid
     {
         return usage("expected source, explicit --entry and -o object");
     }
+    let [source, _, entry, _, output] = arguments else {
+        unreachable!("validated 5-argument form");
+    };
     let Some(entry) = entry.to_str() else {
         return usage("entry must be valid UTF-8");
     };
     match emit(Path::new(source), entry, Path::new(output)) {
         Ok(()) => CommandOutput::success(Vec::new()),
         Err(Failure::Diagnostics { human, json }) => CommandOutput {
-            status: 1,
+            status: lang_cli_kernel::experimental_d10_args::d10_failure_exit_code(true),
             stdout: Vec::new(),
             stderr: match message_format {
                 MessageFormat::Human => human.into_bytes(),

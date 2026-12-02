@@ -588,6 +588,12 @@ subgraph Gactive["现行 active"]
   S0601["S0601<br/>F6 lang-cli-kernel/build_plan_args 单文件构建/运行参数分类与项目委派优先级双轨证明"]
   S0602["S0602<br/>F6 lang-cli-kernel/linker_outcome 链接器取消优先与退出结果判定双轨证明"]
   S0603["S0603<br/>F6 lang-cli-kernel/artifact_staging 私有 staging 归属校验与防误删清理决策双轨证明"]
+  S0604["S0604<br/>F6 lang-cli-kernel/unit_entry_selection 单文件与项目编译单元入口选择多阶段优先级双轨证明"]
+  S0605["S0605<br/>F6 lang-cli-kernel/experimental_d10_args 实验对象命令参数分类、输出路径守卫与退出码双轨证明"]
+  S0606["S0606<br/>F6 lang-cli-kernel/project_path_guard 项目输出路径重叠/重入保护与双文件用户对判定双轨证明"]
+  S0607["S0607<br/>F6 lang-cli-kernel/discovery_entry_filter 项目源码发现目录项路由与根约束守卫双轨证明"]
+  S0608["S0608<br/>F6 lang-cli-kernel/machine_diagnostic_schema ADR-0014 机器诊断版本与标签双射双轨证明"]
+  S0609["S0609<br/>F6 lang-cli-kernel/unit_intake_gate 编译单元密封资源细化准入与 Display 补全门禁双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1754,6 +1760,12 @@ S0599 --> S0600
 S0600 --> S0601
 S0601 --> S0602
 S0602 --> S0603
+S0603 --> S0604
+S0604 --> S0605
+S0605 --> S0606
+S0606 --> S0607
+S0607 --> S0608
+S0608 --> S0609
 ```
 
 ## 节点链接
@@ -2337,6 +2349,12 @@ S0602 --> S0603
 | SPEC-0601 | active | [0601-f6-cli-build-plan-args-machine-proof.md](../../specs/active/0601-f6-cli-build-plan-args-machine-proof.md) |
 | SPEC-0602 | active | [0602-f6-cli-linker-outcome-machine-proof.md](../../specs/active/0602-f6-cli-linker-outcome-machine-proof.md) |
 | SPEC-0603 | active | [0603-f6-cli-artifact-staging-machine-proof.md](../../specs/active/0603-f6-cli-artifact-staging-machine-proof.md) |
+| SPEC-0604 | active | [0604-f6-cli-unit-entry-selection-machine-proof.md](../../specs/active/0604-f6-cli-unit-entry-selection-machine-proof.md) |
+| SPEC-0605 | active | [0605-f6-cli-experimental-d10-machine-proof.md](../../specs/active/0605-f6-cli-experimental-d10-machine-proof.md) |
+| SPEC-0606 | active | [0606-f6-cli-project-path-guard-machine-proof.md](../../specs/active/0606-f6-cli-project-path-guard-machine-proof.md) |
+| SPEC-0607 | active | [0607-f6-cli-discovery-filter-machine-proof.md](../../specs/active/0607-f6-cli-discovery-filter-machine-proof.md) |
+| SPEC-0608 | active | [0608-f6-cli-machine-diag-machine-proof.md](../../specs/active/0608-f6-cli-machine-diag-machine-proof.md) |
+| SPEC-0609 | active | [0609-f6-cli-unit-intake-gate-machine-proof.md](../../specs/active/0609-f6-cli-unit-intake-gate-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

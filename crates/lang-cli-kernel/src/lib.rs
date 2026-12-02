@@ -94,3 +94,39 @@ pub mod linker_outcome;
 mod linker_outcome_kani;
 #[cfg(test)]
 mod linker_outcome_tests;
+
+pub mod experimental_d10_args;
+#[cfg(kani)]
+mod experimental_d10_args_kani;
+#[cfg(test)]
+mod experimental_d10_args_tests;
+
+pub mod project_path_guard;
+#[cfg(kani)]
+mod project_path_guard_kani;
+#[cfg(test)]
+mod project_path_guard_tests;
+
+pub mod unit_entry_selection;
+#[cfg(kani)]
+mod unit_entry_selection_kani;
+#[cfg(test)]
+mod unit_entry_selection_tests;
+
+pub mod discovery_entry_filter;
+#[cfg(kani)]
+mod discovery_entry_filter_kani;
+#[cfg(test)]
+mod discovery_entry_filter_tests;
+
+pub mod machine_diagnostic_schema;
+#[cfg(kani)]
+mod machine_diagnostic_schema_kani;
+#[cfg(test)]
+mod machine_diagnostic_schema_tests;
+
+pub mod unit_intake_gate;
+#[cfg(kani)]
+mod unit_intake_gate_kani;
+#[cfg(test)]
+mod unit_intake_gate_tests;

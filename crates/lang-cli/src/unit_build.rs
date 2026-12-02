@@ -283,13 +283,28 @@ fn check_unit_frontend_for<'a>(
     let typed = check_compilation_unit_types(sources, &inputs, names, type_environment)
         .map_err(UnitBuildError::Type)?;
     let checked = check_typed_unit(snapshot, names, type_environment, typed, intake)?;
+    let product_kind = match &checked.products {
+        CheckedProducts::Basic { .. } => {
+            lang_cli_kernel::unit_intake_gate::CheckedProductKind::Basic
+        }
+        CheckedProducts::Constant { .. } => {
+            lang_cli_kernel::unit_intake_gate::CheckedProductKind::Constant
+        }
+        CheckedProducts::PreparedResource { .. } => {
+            lang_cli_kernel::unit_intake_gate::CheckedProductKind::PreparedResource
+        }
+        CheckedProducts::PreparedLoopResource { .. } => {
+            lang_cli_kernel::unit_intake_gate::CheckedProductKind::PreparedLoopResource
+        }
+    };
+    if !lang_cli_kernel::unit_intake_gate::should_run_display_completion(product_kind) {
+        return Ok(checked);
+    }
     let (typed, owned) = match &checked.products {
         CheckedProducts::Basic { typed, owned } => (typed.types(), owned.ownership()),
         CheckedProducts::Constant { typed, owned } => (typed.types(), owned.ownership()),
-        // The sealed intakes reject implicit Display work that could
-        // otherwise be lost behind the ordinary deferred gate.
         CheckedProducts::PreparedResource { .. } | CheckedProducts::PreparedLoopResource { .. } => {
-            return Ok(checked);
+            unreachable!("sealed intakes filtered by unit_intake_gate");
         }
     };
     if let Some(completed) =
@@ -561,33 +576,41 @@ fn select_single_entry(
                 && declaration.name() == name
         })
         .collect::<Vec<_>>();
-    if candidates.is_empty() {
-        return Err(UnitBuildError::SingleEntry(SingleEntryError::Missing(
-            name.to_owned(),
-        )));
-    }
-    if matches!(selection, SingleEntrySelection::Explicit(_)) {
-        return match candidates.as_slice() {
-            [entry] => Ok(NativeUnitEntry::NoArguments(entry.id())),
-            entries => Err(UnitBuildError::SingleEntry(SingleEntryError::Ambiguous {
+    let is_explicit = matches!(selection, SingleEntrySelection::Explicit(_));
+    let valid = if is_explicit {
+        Vec::new()
+    } else {
+        candidates
+            .iter()
+            .filter_map(|declaration| process_entry_shape(declaration.id(), typed))
+            .collect::<Vec<_>>()
+    };
+    match lang_cli_kernel::unit_entry_selection::decide_single_entry(
+        is_explicit,
+        candidates.len(),
+        valid.len(),
+    ) {
+        lang_cli_kernel::unit_entry_selection::SingleEntryDecision::Missing => Err(
+            UnitBuildError::SingleEntry(SingleEntryError::Missing(name.to_owned())),
+        ),
+        lang_cli_kernel::unit_entry_selection::SingleEntryDecision::InvalidConventionalShape => {
+            Err(UnitBuildError::SingleEntry(
+                SingleEntryError::InvalidConventionalShape(name.to_owned()),
+            ))
+        }
+        lang_cli_kernel::unit_entry_selection::SingleEntryDecision::Ambiguous(count) => {
+            Err(UnitBuildError::SingleEntry(SingleEntryError::Ambiguous {
                 name: name.to_owned(),
-                count: entries.len(),
-            })),
-        };
-    }
-    let valid = candidates
-        .into_iter()
-        .filter_map(|declaration| process_entry_shape(declaration.id(), typed))
-        .collect::<Vec<_>>();
-    match valid.as_slice() {
-        [entry] => Ok(*entry),
-        [] => Err(UnitBuildError::SingleEntry(
-            SingleEntryError::InvalidConventionalShape(name.to_owned()),
-        )),
-        entries => Err(UnitBuildError::SingleEntry(SingleEntryError::Ambiguous {
-            name: name.to_owned(),
-            count: entries.len(),
-        })),
+                count,
+            }))
+        }
+        lang_cli_kernel::unit_entry_selection::SingleEntryDecision::SelectSingle => {
+            if is_explicit {
+                Ok(NativeUnitEntry::NoArguments(candidates[0].id()))
+            } else {
+                Ok(valid[0])
+            }
+        }
     }
 }
 
