@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::{ResourceId, check_effects, replay_events, validate_path, visit_returns};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId};
-use crate::ownership::check_flow_input;
+use crate::ownership::check_validated_flow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Instance {
@@ -42,24 +42,40 @@ pub struct Replay<'a> {
 
 impl<'a> Replay<'a> {
     pub fn new(input: &'a Input) -> Result<Self, Failure> {
-        check_flow_input(input)?;
+        crate::graph::validate_input(input)?;
+        check_validated_flow(input)?;
         Ok(Self { input })
     }
 
     pub fn replay(&self, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
+        let mut events = Vec::new();
+        self.visit_path(path, |event| events.push(event))?;
+        Ok(events)
+    }
+
+    fn visit_path(&self, path: &[BlockId], mut emit: impl FnMut(Event)) -> Result<(), Failure> {
         validate_path(self.input, path)?;
         let mut state = TraceState::default();
         let mut visits = vec![0; self.input.blocks.len()];
         for (step, &id) in path.iter().enumerate() {
             check_effects(self.input, &self.input.blocks[id])?;
             visits[id] += 1;
-            state.visit(self.input, step, id, visits[id])?;
+            state.visit(self.input, step, id, visits[id], &mut emit)?;
         }
-        Ok(state.finish(self.input, path))
+        state.finish(self.input, path, emit);
+        Ok(())
     }
 
     pub fn verify(&self, path: &[BlockId], candidate: &[Event]) -> Result<(), Failure> {
-        if self.replay(path)? != candidate {
+        let mut remaining = candidate.iter();
+        let mut mismatch = false;
+        // 即使候选已不匹配，也要完成回放，让路径后续的输入错误保持优先。
+        self.visit_path(path, |event| {
+            if remaining.next() != Some(&event) {
+                mismatch = true;
+            }
+        })?;
+        if mismatch || remaining.next().is_some() {
             return Err(Failure::Invalid(
                 "resource trace does not match the selected path",
             ));
@@ -81,10 +97,10 @@ pub fn all_returns(input: &Input) -> Result<BTreeMap<Vec<BlockId>, Vec<Event>>, 
     visit_returns(
         input,
         &order,
-        TraceState::default(),
-        |step, id, state| state.visit(input, step, id, 1),
-        |path, state| {
-            let events = state.finish(input, &path);
+        (TraceState::default(), Vec::new()),
+        |step, id, (state, events)| state.visit(input, step, id, 1, |event| events.push(event)),
+        |path, (state, mut events)| {
+            state.finish(input, &path, |event| events.push(event));
             traces.insert(path, events);
             Ok(())
         },
@@ -95,7 +111,6 @@ pub fn all_returns(input: &Input) -> Result<BTreeMap<Vec<BlockId>, Vec<Event>>, 
 #[derive(Clone, Default)]
 struct TraceState {
     owners: BTreeMap<LocalId, Instance>,
-    events: Vec<Event>,
 }
 
 impl TraceState {
@@ -105,6 +120,7 @@ impl TraceState {
         step: usize,
         id: BlockId,
         occurrence: usize,
+        mut emit: impl FnMut(Event),
     ) -> Result<(), Failure> {
         replay_events(
             input,
@@ -112,7 +128,7 @@ impl TraceState {
             &mut self.owners,
             |site| Instance { site, occurrence },
             |statement, disposition, owner, instance| {
-                self.events.push(Event {
+                emit(Event {
                     step,
                     statement,
                     owner,
@@ -123,11 +139,11 @@ impl TraceState {
         )
     }
 
-    fn finish(mut self, input: &Input, path: &[BlockId]) -> Vec<Event> {
+    fn finish(self, input: &Input, path: &[BlockId], mut emit: impl FnMut(Event)) {
         let step = path.len() - 1;
         let statement = input.blocks[path[step]].statements.len();
         for (owner, instance) in self.owners.into_iter().rev() {
-            self.events.push(Event {
+            emit(Event {
                 step,
                 statement,
                 owner,
@@ -135,7 +151,6 @@ impl TraceState {
                 disposition: Disposition::Return,
             });
         }
-        self.events
     }
 }
 

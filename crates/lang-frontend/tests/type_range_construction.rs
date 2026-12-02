@@ -254,7 +254,11 @@ fn range_bounds_keep_unreachable_suffix_diagnostics() {
     }
 }
 
-fn assert_rejected_range_recovery(sources: &SourceMap, typed: &CompilationUnitTypes) {
+fn assert_rejected_range_recovery(
+    sources: &SourceMap,
+    typed: &CompilationUnitTypes,
+    expected_falls_through: bool,
+) {
     let arity = typed
         .diagnostics()
         .iter()
@@ -282,7 +286,10 @@ fn assert_rejected_range_recovery(sources: &SourceMap, typed: &CompilationUnitTy
         .find(|id| id.expression() == expression)
         .copied()
         .unwrap();
-    assert_eq!(typed.expression_falls_through(expression), Some(true));
+    assert_eq!(
+        typed.expression_falls_through(expression),
+        Some(expected_falls_through)
+    );
     assert!(
         typed
             .calls()
@@ -304,7 +311,7 @@ fn rejected_range_arity_does_not_publish_unreachable_loop_exits() {
         );
         let (sources, document, rooted) = checked(&text, true);
         for typed in [&document, &rooted] {
-            assert_rejected_range_recovery(&sources, typed);
+            assert_rejected_range_recovery(&sources, typed, false);
             let codes = typed
                 .diagnostics()
                 .iter()
@@ -325,13 +332,13 @@ fn rejected_range_arity_does_not_publish_unreachable_loop_exits() {
 
 #[test]
 fn rejected_range_arity_keeps_unreachable_suffix_diagnostics() {
-    for prefix in ["0", "return 7", "stop()"] {
+    for (prefix, falls_through) in [("0", true), ("return 7", false), ("stop()", false)] {
         let text = format!(
             "fun stop(): Nothing = stop()\nfun run(source: List<Int>): Int {{ rangeView(source, {prefix}, if (true) {{ val invalid: Int = \"bad\"; 0 }} else 0, 0); return 0 }}"
         );
         let (sources, document, rooted) = checked(&text, true);
         for typed in [&document, &rooted] {
-            assert_rejected_range_recovery(&sources, typed);
+            assert_rejected_range_recovery(&sources, typed, falls_through);
             let codes = typed
                 .diagnostics()
                 .iter()
@@ -343,5 +350,21 @@ fn rejected_range_arity_keeps_unreachable_suffix_diagnostics() {
                 Ok("\"bad\"")
             );
         }
+    }
+}
+
+#[test]
+fn rejected_range_recovery_propagates_completion_without_cascading_missing_return() {
+    let text = "fun badArityDiv(): Int { val v = rangeView(return 1) }
+                fun badSourceDiv(): Int { val v = rangeView(return 2, 0, 1) }
+                fun badArityComp(): Int { val v = rangeView(1) }";
+    let (_, document, rooted) = checked(text, true);
+    for typed in [&document, &rooted] {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0121", "L0162", "L0121", "L0088"]);
     }
 }

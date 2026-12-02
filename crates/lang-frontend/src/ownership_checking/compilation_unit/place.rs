@@ -2,7 +2,10 @@
 
 use crate::name_resolution::UnitSymbolId;
 
-use super::super::ElementIndexIdentity;
+use super::super::{
+    ElementIndexIdentity,
+    place_overlap_kernel::{legacy_projection_steps, ordered_places_overlap},
+};
 
 /// compilation-unit 中由根 binding、字段路径及完整逻辑索引路径组成的稳定 place。
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,6 +51,20 @@ impl UnitOwnershipPlace {
         &self.fields
     }
 
+    /// Prove that the whole path contains only fields. The root-only path is
+    /// the empty slice; an indexed path is never a partial field match.
+    #[must_use]
+    pub fn as_field_path(&self) -> Option<&[UnitSymbolId]> {
+        self.elements.is_empty().then_some(self.fields.as_slice())
+    }
+
+    /// Prove the whole path has a field-only prefix followed by a nonempty
+    /// index-only suffix ending at the element. Never truncate nested indices.
+    #[must_use]
+    pub fn as_terminal_element_path(&self) -> Option<(&[UnitSymbolId], &[ElementIndexIdentity])> {
+        (!self.elements.is_empty()).then_some((self.fields.as_slice(), self.elements.as_slice()))
+    }
+
     /// 返回 terminal 顺序容器逻辑索引；非 element place 返回 `None`。
     #[must_use]
     pub const fn element(&self) -> Option<ElementIndexIdentity> {
@@ -70,13 +87,11 @@ impl UnitOwnershipPlace {
     }
 
     pub(in crate::ownership_checking) fn overlaps(&self, other: &Self) -> bool {
-        super::super::place_overlap_kernel::places_overlap(
+        ordered_places_overlap(
             &self.root,
-            &self.fields,
-            &self.elements,
+            legacy_projection_steps(&self.fields, &self.elements),
             &other.root,
-            &other.fields,
-            &other.elements,
+            legacy_projection_steps(&other.fields, &other.elements),
         )
     }
 }
@@ -118,6 +133,16 @@ fn sequential_projections_compare_actual_known_and_dynamic_index_paths() {
     let [prefix, exact, sibling, dynamic] = places.as_slice() else {
         panic!("actual projection paths");
     };
+    assert!(places.iter().all(|place| place.as_field_path().is_none()));
+    use ElementIndexIdentity::{Known, Unknown};
+    for (place, indices) in [
+        (*prefix, &[Known(0)][..]),
+        (*exact, &[Known(0), Known(0)][..]),
+        (*sibling, &[Known(0), Known(1)][..]),
+        (*dynamic, &[Unknown, Known(0)][..]),
+    ] {
+        assert_eq!(place.as_terminal_element_path(), Some((&[][..], indices)));
+    }
     assert!(prefix.overlaps(exact));
     assert!(!exact.overlaps(sibling));
     assert!(exact.overlaps(dynamic));

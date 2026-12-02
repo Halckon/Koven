@@ -168,6 +168,8 @@ pub(super) fn analyze_inner_with_policy(
     #[cfg(feature = "d10-catalog-experiment")]
     let split_source_catalogs = std::mem::take(&mut dataflow.split_source_catalogs);
     let pending = dataflow.conditional_break_pending.take();
+    let alternate_cleanup_selected =
+        pending.is_some() || marker_residual.is_some() || nullable_recurrence.is_some();
     let owned = CompilationUnitOwnership::new(
         typed,
         bindings.into_values().collect(),
@@ -214,6 +216,12 @@ pub(super) fn analyze_inner_with_policy(
 
     // No alternate body is published on rejected or incomplete Units.
     let mut owned = owned;
+    // These named cleanup routes require their own ordinary post-product gates.
+    // The bounded resource retry may not adopt their potentially partitioned residue.
+    if alternate_cleanup_selected || !owned.nested_ranges.is_empty() {
+        owned.prepared_partial_resources.clear();
+        owned.prepared_loop_resources.clear();
+    }
     if !owned.nested_ranges.is_empty() && !owned.has_valid_ownership_model() {
         owned.nested_ranges.clear();
     }

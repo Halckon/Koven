@@ -20,6 +20,7 @@ use lang_frontend::{
 
 use super::Checker;
 
+mod borrowed_element;
 #[cfg(test)]
 mod compound_drop_work;
 mod runtime_statement;
@@ -257,7 +258,7 @@ impl Checker<'_, '_> {
             .inputs
             .has_shared_field_operand_loan(expression, receiver)
         {
-            let ok = self.shared_field_read_type(receiver, None) == Some(container_ty);
+            let ok = self.shared_container_size_field(receiver, container_ty);
             self.migrated |= ok;
             return ok;
         }
@@ -356,76 +357,6 @@ impl Checker<'_, '_> {
         }
         let index = descriptor.index().expression();
         let ok = self.is_int_index(index) && self.expression(index);
-        self.migrated |= ok;
-        ok
-    }
-
-    /// `f(xs[i])` where `f` borrows a MoveOnly element from a known local or Borrow container.
-    pub(super) fn borrowed_container_element(
-        &mut self,
-        call: ExpressionId,
-        value: ExpressionId,
-        parameter: UnitTypeId,
-    ) -> bool {
-        let Ok(call_node) = self.inputs.parsed.ast().expressions().get(call) else {
-            return false;
-        };
-        let display_target = self
-            .inputs
-            .shared_display_receiver(self.id(call), self.id(value));
-        if display_target.is_none() && self.span_has_control_transfer(call_node.span()) {
-            return false;
-        }
-        let root = self.ungrouped(value);
-        let id = self.id(root);
-        let Some(descriptor) = self.inputs.typed.element_place(id) else {
-            return false;
-        };
-        let Some(container_ty) = self.expression_type_of(descriptor.receiver()) else {
-            return false;
-        };
-        let element_ty = self.c(descriptor.element_type());
-        if descriptor.expression() != id
-            || descriptor.receiver().source_unit() != self.inputs.source_unit
-            || descriptor.index().source_unit() != self.inputs.source_unit
-            || element_ty != parameter
-            || self.unit(element_ty)
-            || self.container_element(container_ty) != Some(element_ty)
-            || self.expression_type_of(id) != Some(element_ty)
-        {
-            return false;
-        }
-        let symbol =
-            self.named_container_owner(descriptor.receiver().expression(), container_ty, true);
-        let temporary_ok = symbol.is_none() && {
-            let receiver_expr = descriptor.receiver().expression();
-            self.expression(receiver_expr)
-        };
-        if symbol.is_none() && !temporary_ok {
-            return false;
-        }
-        let loan_ok = self.inputs.owned.loans().iter().any(|loan| {
-            loan.call() == self.id(call)
-                && (loan.argument() == self.id(value) || loan.argument() == id)
-                && loan.kind() == LoanKind::Shared
-                && match (symbol, loan.target()) {
-                    (Some(sym), UnitLoanTarget::Place(place)) => {
-                        place.root() == sym
-                            && place.fields().is_empty()
-                            && place.element().is_some()
-                    }
-                    (None, UnitLoanTarget::Temporary(_)) => true,
-                    _ => false,
-                }
-        }) || display_target.is_some_and(|target| match (symbol, target) {
-            (Some(sym), UnitReceiverOwnershipTarget::Place(place)) => {
-                place.root() == sym && place.fields().is_empty() && place.element().is_some()
-            }
-            (None, UnitReceiverOwnershipTarget::Temporary(_)) => true,
-            _ => false,
-        });
-        let index = descriptor.index().expression();
-        let ok = loan_ok && self.is_int_index(index) && self.expression(index);
         self.migrated |= ok;
         ok
     }

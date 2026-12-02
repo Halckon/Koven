@@ -201,23 +201,89 @@ fn ordinary_factory_safe_int_add_preserves_checked_rhs_and_distinct_owners() {
     let source = OVERWRITE_SOURCE
         .replace(
             "fun observe",
-            "fun three(): Int = 3\nfun make(own n: Int): Node { if (n == 7) { println(\"rhs\") }; return Node() }\nfun observe",
+            "fun make(own n: Int): Node { if (n == 7) { println(\"rhs\") }; return Node() }\nfun observe",
         )
         .replace("x = Node()", "x = make(3 + 4)");
     let overflow = source.replace("3 + 4", "2147483647 + 1");
-    let call = source.replace("3 + 4", "three() + 4");
     assert_ne!(overflow, source);
-    assert_ne!(call, source);
     for rooted in [false, true] {
         assert_effectful_overwrite(&source, rooted, "make(3 + 4)", Some(7));
-        assert_computed_factory_stays_compatible(&overflow, rooted);
-        assert_computed_factory_stays_compatible(&call, rooted);
+        assert_computed_factory_route(&overflow, rooted, None);
     }
 }
 
-fn assert_computed_factory_stays_compatible(source: &str, rooted: bool) {
+#[test]
+fn ordinary_factory_checked_entry_scalar_preserves_success_abi_and_owner_frontier() {
+    let source = OVERWRITE_SOURCE
+        .replace(
+            "fun f(own input: Node?)",
+            "fun f(own input: Node?, own n: Int)",
+        )
+        .replace(
+            "fun observe",
+            r#"fun make(own n: Int): Node { if (n == 7) { println("rhs") }; return Node() }
+fun observe"#,
+        )
+        .replace("x = Node()", "x = make(n + 4)")
+        .replace("f(Node()); f(null)", "f(Node(), 3); f(null, 2147483647)");
+    for rooted in [false, true] {
+        assert_effectful_overwrite(&source, rooted, "make(n + 4)", Some(7));
+    }
+}
+
+#[test]
+fn ordinary_factory_producer_add_preserves_evaluation_and_owner_frontier() {
+    let source = OVERWRITE_SOURCE
+        .replace(
+            "fun observe",
+            r#"fun three(): Int { println("operand"); return 3 }
+fun make(own n: Int): Node { if (n == 7) { println("rhs") }; return Node() }
+fun observe"#,
+        )
+        .replace("x = Node()", "x = make(three() + 4)");
+    let dynamic_overflow = source.replace("return 3 }", "return 2147483647 }");
+    let value_input = source
+        .replace("fun three(): Int", "fun three(own input: Int): Int")
+        .replace("return 3 }", "return input }")
+        .replace("three() + 4", "three(3) + 4");
+    assert_ne!(dynamic_overflow, source);
+    let nested_input = value_input
+        .replace(
+            "fun three(",
+            r#"fun pick(): Int { println("pick"); return 3 }
+fun three("#,
+        )
+        .replace("three(3) + 4", "three(pick()) + 4");
+    assert_ne!(value_input, source);
+    assert_ne!(nested_input, value_input);
+    let deeper_input = nested_input
+        .replace("fun pick(): Int", "fun pick(own value: Int): Int")
+        .replace(
+            "println(\"pick\"); return 3",
+            "println(\"pick\"); return value",
+        )
+        .replace("three(pick())", "three(pick(3))");
+    assert_ne!(deeper_input, nested_input);
+    for rooted in [false, true] {
+        assert_effectful_overwrite(&source, rooted, "make(three() + 4)", Some(7));
+        // Verify both emitted edges without executing process Abort locally.
+        assert_computed_factory_route(&dynamic_overflow, rooted, Some(("three()", true)));
+        assert_effectful_overwrite(&value_input, rooted, "make(three(3) + 4)", Some(7));
+        assert_computed_factory_route(&nested_input, rooted, Some(("three(pick())", true)));
+        assert_effectful_overwrite(&nested_input, rooted, "make(three(pick()) + 4)", Some(7));
+        assert_computed_factory_route(&deeper_input, rooted, Some(("three(pick(3))", false)));
+    }
+}
+
+fn assert_computed_factory_route(source: &str, rooted: bool, producer: Option<(&str, bool)>) {
     use crate::{
-        native_tests::boxed_enum_tests::unit_source::UnitSource, ssa::verify::verify_program,
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
+        ssa::{
+            model::{
+                CheckedArithmeticOperator, EntityId, Operation, ScalarConstant, TerminatorKind,
+            },
+            verify::verify_program,
+        },
     };
     use lang_frontend::name_resolution::SymbolKind;
     let unit = if rooted {
@@ -228,15 +294,130 @@ fn assert_computed_factory_stays_compatible(source: &str, rooted: bool) {
     .expect("computed factory remains legal");
     let (lowered, routes) =
         observe_routing(|| unit.lower_entry(unit.declaration("main", SymbolKind::Function)));
-    let (program, entry) = lowered.expect("computed factory remains supported by Compatibility");
+    let (program, entry) = lowered.expect("computed factory remains supported");
     let f = program.modules[0]
         .functions
         .iter()
         .find(|f| f.name.contains(".f.d"))
         .unwrap();
-    assert!(!routes.contains(&f.name), "{routes:?}");
+    assert_eq!(
+        routes.contains(&f.name),
+        producer.is_some_and(|(_, refine)| refine),
+        "{routes:?}"
+    );
     verify_program(&program).unwrap();
     crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let Some((producer_text, _)) = producer else {
+        return;
+    };
+    // Distinguish the current routing gap from a type, ABI, ownership, or
+    // checked-arithmetic gap. The real producer's value reaches the checked
+    // addition; only the successful result may be delivered to the factory.
+    let exact_call = |source_text: &str| {
+        let rows = f
+            .instructions
+            .iter()
+            .filter(|row| {
+                matches!(row.operation, Operation::DirectCall { receiver: None, .. })
+                    && unit.sources().slice(row.origin.span()).unwrap() == source_text
+            })
+            .collect::<Vec<_>>();
+        let [row] = rows.as_slice() else {
+            panic!("one actual direct call for {source_text}");
+        };
+        *row
+    };
+    let producer = exact_call(producer_text);
+    if producer_text == "three(pick())" {
+        let Operation::DirectCall { arguments, .. } = &producer.operation else {
+            unreachable!();
+        };
+        let [operand @ EntityId::Value(_)] = arguments.as_slice() else {
+            panic!("real nested producer Value input");
+        };
+        assert_eq!(
+            unique_incoming_value_definition(f, *operand).id,
+            exact_call("pick()").id
+        );
+    }
+    let factory = exact_call(&format!("make({producer_text} + 4)"));
+    let Operation::DirectCall {
+        callee, arguments, ..
+    } = &factory.operation
+    else {
+        unreachable!();
+    };
+    let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
+        panic!("one physical ABI Value argument");
+    };
+    let definition = unique_incoming_value_definition(f, *argument);
+    let Operation::CheckedArithmetic {
+        operator: CheckedArithmeticOperator::Add,
+        left,
+        right,
+    } = definition.operation
+    else {
+        panic!("actual factory operand must come from checked Add");
+    };
+    let expected_producer = unique_incoming_value_definition(f, EntityId::Value(left));
+    assert_eq!(expected_producer.id, producer.id);
+    assert_eq!(
+        unique_incoming_value_definition(f, EntityId::Value(right)).operation,
+        Operation::Constant(ScalarConstant::Integer(4)),
+    );
+    let [_, EntityId::Value(failed)] = definition.results.as_slice() else {
+        panic!("checked Add supplies its actual failure flag");
+    };
+    let branch = f
+        .block(definition.block)
+        .unwrap()
+        .terminator
+        .as_ref()
+        .unwrap();
+    let TerminatorKind::Conditional {
+        condition,
+        when_true,
+        when_false,
+    } = &branch.kind
+    else {
+        panic!("overflow must branch before calling the factory");
+    };
+    assert_eq!(condition, failed);
+    let failure = f.block(when_true.target).unwrap();
+    assert!(
+        failure.instructions.is_empty(),
+        "Abort must not synthesize cleanup, factory argument delivery, or replacement",
+    );
+    assert!(matches!(
+        failure.terminator.as_ref().unwrap().kind,
+        TerminatorKind::Abort,
+    ));
+    let mut pending = vec![when_false.target];
+    let mut visited = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if visited.insert(id) {
+            pending.extend(
+                f.block(id)
+                    .unwrap()
+                    .terminator
+                    .as_ref()
+                    .unwrap()
+                    .kind
+                    .targets(),
+            );
+        }
+    }
+    assert!(
+        visited.contains(&factory.block),
+        "factory reachable only from checked success"
+    );
+    let module = &program.modules[0];
+    let target = module.function(*callee).unwrap();
+    let target_entry = target.block(target.entry_block().unwrap()).unwrap();
+    assert!(matches!(
+        target_entry.parameters.as_slice(),
+        [EntityId::Value(_)]
+    ));
 }
 
 fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value: Option<i128>) {
@@ -258,6 +439,24 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
     }
     .unwrap();
     let (typed, owned) = (unit.types(), unit.ownership());
+    if rhs_text == "make(n + 4)" {
+        use lang_frontend::type_checking::ParameterMode;
+        let caller = unit.declaration("f", SymbolKind::Function);
+        let signature = typed
+            .signatures()
+            .declaration(caller)
+            .unwrap()
+            .callable()
+            .unwrap();
+        let [_, scalar] = signature.parameters() else {
+            panic!("nullable owner and one scalar entry parameter");
+        };
+        assert_eq!(
+            scalar.mode(),
+            ParameterMode::Value,
+            "bare `n: Int` is Borrow, not the Value ABI required by this proof",
+        );
+    }
     let [when] = owned.nullable_whens() else {
         panic!("one real nullable When")
     };
@@ -389,6 +588,8 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
     };
     assert_eq!(rhs_call.origin.span(), span(rhs));
     let mut add = None;
+    let mut producer_call = None;
+    let mut nested_call = None;
     if let Some(expected) = value {
         let Operation::DirectCall {
             receiver: None,
@@ -401,7 +602,14 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
         let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
             panic!("one physical value operand");
         };
-        if rhs_text == "make(3 + 4)" {
+        if matches!(
+            rhs_text,
+            "make(3 + 4)"
+                | "make(n + 4)"
+                | "make(three() + 4)"
+                | "make(three(3) + 4)"
+                | "make(three(pick()) + 4)"
+        ) {
             use crate::ssa::model::CheckedArithmeticOperator;
             let operation = unique_incoming_value_definition(f, *argument);
             let Operation::CheckedArithmetic {
@@ -412,12 +620,89 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
             else {
                 panic!("real checked Add before the factory");
             };
-            for (operand, expected) in [(left, 3), (right, 4)] {
-                assert!(f.instructions.iter().any(|instruction| {
-                    instruction.results.as_slice() == [EntityId::Value(operand)]
-                        && instruction.operation
-                            == Operation::Constant(ScalarConstant::Integer(expected))
-                }));
+            assert_eq!(
+                unique_incoming_value_definition(f, EntityId::Value(right)).operation,
+                Operation::Constant(ScalarConstant::Integer(4)),
+            );
+            if rhs_text == "make(n + 4)" {
+                let entry = f.block(f.entry_block().unwrap()).unwrap();
+                let [_, parameter @ EntityId::Value(_)] = entry.parameters.as_slice() else {
+                    panic!("second formal slot is the physical Value ABI Int");
+                };
+                assert_eq!(
+                    unique_incoming_value_source(f, EntityId::Value(left)),
+                    PhysicalValueSource::Entry(*parameter),
+                    "actual Add consumes the caller-provided scalar, not a synthesized constant",
+                );
+            } else if matches!(
+                rhs_text,
+                "make(three() + 4)" | "make(three(3) + 4)" | "make(three(pick()) + 4)"
+            ) {
+                let producer =
+                    unit.declaration_span(unit.declaration("three", SymbolKind::Function));
+                let left_value = unique_incoming_value_definition(f, EntityId::Value(left));
+                let Operation::DirectCall {
+                    callee,
+                    receiver: None,
+                    arguments,
+                } = &left_value.operation
+                else {
+                    panic!("actual scalar producer defines the Add operand");
+                };
+                let source_call = if rhs_text == "make(three(3) + 4)" {
+                    let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
+                        panic!("producer's actual Value ABI argument");
+                    };
+                    assert_eq!(
+                        unique_incoming_value_definition(f, *argument).operation,
+                        Operation::Constant(ScalarConstant::Integer(3)),
+                    );
+                    "three(3)"
+                } else if rhs_text == "make(three(pick()) + 4)" {
+                    let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
+                        panic!("nested producer's actual Value ABI input");
+                    };
+                    let origin = unique_incoming_value_definition(f, *argument);
+                    let Operation::DirectCall {
+                        callee,
+                        receiver: None,
+                        arguments,
+                    } = &origin.operation
+                    else {
+                        panic!("actual inner producer feeds the outer Value ABI");
+                    };
+                    assert!(arguments.is_empty());
+                    assert_eq!(
+                        module.function(*callee).unwrap().origin.span(),
+                        unit.declaration_span(unit.declaration("pick", SymbolKind::Function))
+                    );
+                    assert_eq!(
+                        unit.sources().slice(origin.origin.span()).unwrap(),
+                        "pick()"
+                    );
+                    assert_eq!(f.instructions.iter().filter(|row| {
+                        matches!(row.operation, Operation::DirectCall { callee: target, .. } if target == *callee)
+                    }).count(), 1);
+                    nested_call = Some(origin.id);
+                    "three(pick())"
+                } else {
+                    assert!(arguments.is_empty());
+                    "three()"
+                };
+                assert_eq!(module.function(*callee).unwrap().origin.span(), producer);
+                assert_eq!(
+                    unit.sources().slice(left_value.origin.span()).unwrap(),
+                    source_call
+                );
+                assert_eq!(f.instructions.iter().filter(|row| {
+                    matches!(row.operation, Operation::DirectCall { callee: target, .. } if target == *callee)
+                }).count(), 1);
+                producer_call = Some(left_value.id);
+            } else {
+                assert_eq!(
+                    unique_incoming_value_definition(f, EntityId::Value(left)).operation,
+                    Operation::Constant(ScalarConstant::Integer(3)),
+                );
             }
             let [_, EntityId::Value(failed)] = operation.results.as_slice() else {
                 panic!("checked addition yields a failure flag");
@@ -499,6 +784,12 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
         }
         for id in &block.instructions {
             let instruction = f.instruction(*id).unwrap();
+            if Some(instruction.id) == producer_call || Some(instruction.id) == nested_call {
+                assert_eq!(
+                    seen_drop, *old_drop_precedes_factory,
+                    "observable producer must not move across the proved old owner frontier"
+                );
+            }
             if instruction.id == rhs_call.id {
                 assert_eq!(
                     seen_drop, *old_drop_precedes_factory,
@@ -523,6 +814,10 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
                 when_false,
             } if add == Some((block.id, *condition)) => {
                 assert!(!reaches(when_true.target, rhs_call.block));
+                assert!(
+                    f.block(when_true.target).unwrap().instructions.is_empty(),
+                    "ordinary Refine has the same non-unwinding Abort edge",
+                );
                 assert!(matches!(
                     f.block(when_true.target)
                         .unwrap()
@@ -547,16 +842,39 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     assert_success(
         &run_counted_allocations_in_order(&llvm, &[0, 1]),
-        b"rhs\nfresh\nskip\n",
+        if nested_call.is_some() {
+            b"pick\noperand\nrhs\nfresh\nskip\n"
+        } else if producer_call.is_some() {
+            b"operand\nrhs\nfresh\nskip\n"
+        } else {
+            b"rhs\nfresh\nskip\n"
+        },
     );
 }
 
-/// Trace a real SSA value through Copy or reachable incoming edge arguments,
-/// requiring every predecessor to resolve to the same physical definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum PhysicalValueSource {
+    Instruction(crate::ssa::model::InstructionId),
+    Entry(crate::ssa::model::EntityId),
+}
+
 fn unique_incoming_value_definition(
     function: &crate::ssa::model::Function,
     value: crate::ssa::model::EntityId,
 ) -> &crate::ssa::model::Instruction {
+    let PhysicalValueSource::Instruction(definition) =
+        unique_incoming_value_source(function, value)
+    else {
+        panic!("expected an instruction defining {value:?}");
+    };
+    function.instruction(definition).unwrap()
+}
+
+/// Trace the real SSA value through Copy/edge arguments to one physical origin.
+fn unique_incoming_value_source(
+    function: &crate::ssa::model::Function,
+    value: crate::ssa::model::EntityId,
+) -> PhysicalValueSource {
     use crate::ssa::model::{Edge, EntityId, Operation, TerminatorKind};
     let edges = |term: &TerminatorKind| -> Vec<Edge> {
         match term {
@@ -612,7 +930,7 @@ fn unique_incoming_value_definition(
             if let Operation::Copy { source } = instruction.operation {
                 pending.push(EntityId::Value(source));
             } else {
-                definitions.insert(instruction.id);
+                definitions.insert(PhysicalValueSource::Instruction(instruction.id));
             }
         } else {
             let (block, slot) = function
@@ -626,6 +944,10 @@ fn unique_incoming_value_definition(
                         .map(|slot| (block.id, slot))
                 })
                 .unwrap_or_else(|| panic!("missing physical definition for {value:?}"));
+            if function.entry_block() == Some(block) {
+                definitions.insert(PhysicalValueSource::Entry(value));
+                continue;
+            }
             let mut found = false;
             for edge in incoming.iter().filter(|edge| edge.target == block) {
                 found = true;
@@ -639,5 +961,5 @@ fn unique_incoming_value_definition(
         1,
         "{value:?} resolved to {definitions:?}"
     );
-    function.instruction(*definitions.first().unwrap()).unwrap()
+    *definitions.first().unwrap()
 }

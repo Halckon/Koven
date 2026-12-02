@@ -300,11 +300,26 @@ impl RefineInputs<'_> {
             authorize_range(prefix[0], left)? | authorize_range(prefix[1], right)?
         };
 
-        authorized.then(|| {
-            BTreeSet::from([
-                proof.control().expression().index(),
-                exit.expression().index(),
-            ])
-        })
+        let mut controls = BTreeSet::from([
+            proof.control().expression().index(),
+            exit.expression().index(),
+        ]);
+        if let Some(guard) = proof.guard() {
+            let node = self
+                .parsed
+                .ast()
+                .expressions()
+                .get(proof.control().expression())
+                .ok()?;
+            let Expression::If { condition, .. } = node.payload() else {
+                return None;
+            };
+            if guard != UnitExpressionId::new(self.source_unit, *condition)
+                || !controls.insert(guard.expression().index())
+            {
+                return None;
+            }
+        }
+        authorized.then_some(controls)
     }
 }

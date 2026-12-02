@@ -1,6 +1,6 @@
 # F6：局部机器证明前置设计与首片选型方案
 
-> **性质**：非规范前置设计与收口索引 · **状态**：26 片 F6 双轨证明全部完成并归档（`SPEC-0490`/`0492`/`0498`–`0500`/`0505`–`0510`/`0512`–`0526`） · **读取时机**：查阅 F6 证明范围、工具路线、证据边界与已归档切片账本时 · **唯一真源**：各归档 Spec 验收账本；本页维护总体选型与证据边界
+> **性质**：非规范前置设计与收口索引 · **状态**：64 片 F6 双轨证明全部完成并归档（`SPEC-0490`/`0492`/`0498`–`0500`/`0505`–`0510`/`0512`–`0526`/`0529`–`0566`，累计 390 条 Lean 4 模型定理 / 185 个 Kani harness） · **读取时机**：查阅 F6 证明范围、工具路线、证据边界与已归档切片账本时 · **唯一真源**：各归档 Spec 验收账本；本页维护总体选型与证据边界
 
 基点：`main@f3b9cc5ad28ffe8db95ff16a0ebda8b70f182ce7`，Guide v0.47。
 本设计严格遵守[主计划](../parser-formal-verification-plan.md#5-分阶段执行与退出条件)与[验证合同 §4](contracts/validation.md#4-文法证据与版本合同)：
@@ -78,7 +78,7 @@
 2. **工具路线**：已确认 **Lean 4（零 Mathlib 无限长定理）+ Kani（有界生产 Rust 符号检验）双轨并行**。
 3. **CI 策略**：不采用源码文本哈希门禁；采用 **路径触发的独立轻量 CI workflow** 直接运行双轨验证（先 advisory，对无关 PR 零开销）。
 
-## 5. 实施收口账本（26 片全量归档）
+## 5. 实施收口账本（64 片全量归档）
 
 截至 `main@e428bc5d`（PR #477 [F6 Lean 4 作业](https://github.com/Halckon/Koven/actions/runs/45797758634/job/139832703151) 与 [F6 Kani 作业](https://github.com/Halckon/Koven/actions/runs/45797758634/job/139832703749)，以及 PR #483、PR #486、PR #490、PR #491、PR #496 与 PR #499 连续扩展至 `main@e428bc5d`），全部 **26 个高价值纯解析内核切片（共 162 条 Lean 4 机器检查模型定理 + 71 条 Kani 直接 Rust harness）** 已完成实现、接入 [.github/workflows/parser-formal-f6.yml](../../../.github/workflows/parser-formal-f6.yml) 并验收归档。其中 92 条定理为 `proved (model, unbounded)`、8 条为 `proved (model, complete finite lattice)`（Slice 6 `SPEC-0508`）、62 条为 `proved (model, complete finite domain)`（Slice 12–26 有限枚举/布尔定理）；Kani 轨道保持 `validated (bounded Rust)`，二者均不升级为全输入生产 G4：
 
@@ -110,3 +110,43 @@
 | Slice 24 | [SPEC-0524](../../archive/specs/0524-f6-class-machine-proof.md) | `class` 分类器策略、成员上下文规则、名称/枚举边界与非法前缀 | 5 `finite domain` | 3 |
 | Slice 25 | [SPEC-0525](../../archive/specs/0525-f6-core-machine-proof.md) | `core` 递归深度守卫、逆向有效词法扫描与上下文传播 | 3 `unbounded` + 2 `finite domain` | 3 |
 | Slice 26 | [SPEC-0526](../../archive/specs/0526-f6-boundary-machine-proof.md) | `boundary` 起始集层级、`NameContext` 停止一致性、修饰符最小偏移与恢复映射 | 1 `unbounded` + 4 `finite domain` | 3 |
+| Slice 27 | [SPEC-0529](../../archive/specs/0529-f6-when-compound-machine-proof.md) | `when_boundary/compound` 复合选择器栈扫描、分组延续与元素动作 | 6（见 Spec 验收账本） | 3 |
+| Slice 28 | [SPEC-0530](../../archive/specs/0530-f6-declaration-recovery-machine-proof.md) | `recovery` 声明主恢复循环与 `trial/recovery` 类型列表闭合 | 6（见 Spec 验收账本） | 3 |
+| Slice 29 | [SPEC-0531](../../archive/specs/0531-f6-lexer-modes-machine-proof.md) | `lexer` 模式栈、插值花括号深度、转义分类与字符字面量闭合 | 6（见 Spec 验收账本） | 3 |
+| Slice 30 | [SPEC-0532](../../archive/specs/0532-f6-lexer-numeric-words-machine-proof.md) | `lexer/numeric_and_words` 数字下划线状态机、数值后缀、标识符字节与最长匹配符号/词表 | 6（见 Spec 验收账本） | 3 |
+| Slice 31 | [SPEC-0533](../../archive/specs/0533-f6-source-index-machine-proof.md) | `source` 行索引、换行查询、列检查点与 UTF-16 偏移 | 6（见 Spec 验收账本） | 3 |
+| Slice 32 | [SPEC-0534](../../archive/specs/0534-f6-formatting-machine-proof.md) | `formatting` 保守格式化分隔符栈、缩进与水平空白规则 | 6（见 Spec 验收账本） | 3 |
+| Slice 33 | [SPEC-0535](../../archive/specs/0535-f6-diagnostic-machine-proof.md) | `diagnostic` 错误码解析、单行文本校验、目录去重与排序秩 | 6（见 Spec 验收账本） | 3 |
+| Slice 34 | [SPEC-0536](../../archive/specs/0536-f6-name-resolution-machine-proof.md) | `name_resolution` 作用域链、插入重载与引用优先级 | 6（见 Spec 验收账本） | 3 |
+| Slice 35 | [SPEC-0537](../../archive/specs/0537-f6-argument-mapping-machine-proof.md) | `type_checking/argument_mapping` 实参映射与参数模式兼容性 | 6（见 Spec 验收账本） | 3 |
+| Slice 36 | [SPEC-0538](../../archive/specs/0538-f6-literal-value-machine-proof.md) | `type_checking/literal_value` 整数字面量幅值解码 | 6（见 Spec 验收账本） | 3 |
+| Slice 37 | [SPEC-0539](../../archive/specs/0539-f6-capture-rules-machine-proof.md) | `ownership_checking/capture_rules` 闭包捕获作用域、源码包含与传递能力半格 | 6（见 Spec 验收账本） | 3 |
+| Slice 38 | [SPEC-0540](../../archive/specs/0540-f6-integer-range-machine-proof.md) | `type_checking/integer_range` 整数内建与范围运算派发 | 6（见 Spec 验收账本） | 3 |
+| Slice 39 | [SPEC-0541](../../archive/specs/0541-f6-constant-value-machine-proof.md) | `type_checking/constant_value` 常量整数运算与字符串长度不变量 | 6（见 Spec 验收账本） | 3 |
+| Slice 40 | [SPEC-0542](../../archive/specs/0542-f6-place-overlap-machine-proof.md) | `ownership_checking/place_overlap` 逻辑 Place 重叠与元素索引别名 | 6（见 Spec 验收账本） | 3 |
+| Slice 41 | [SPEC-0543](../../archive/specs/0543-f6-borrow-return-machine-proof.md) | `type_checking/borrow_result` 借用返回来源与文本存储原语签名 | 6（见 Spec 验收账本） | 3 |
+| Slice 42 | [SPEC-0544](../../archive/specs/0544-f6-loan-conflict-machine-proof.md) | `ownership_checking/loan_conflict` 借用冲突矩阵与访问降级 | 6（见 Spec 验收账本） | 3 |
+| Slice 43 | [SPEC-0545](../../archive/specs/0545-f6-expression-use-machine-proof.md) | `type_checking/expression_use` 表达式语境与 `inout` 存储解包 | 6（见 Spec 验收账本） | 3 |
+| Slice 44 | [SPEC-0546](../../archive/specs/0546-f6-source-authority-machine-proof.md) | `type_checking/source_authority`、`rc` 与 `string` 来源授权与内建所有权模式 | 6（见 Spec 验收账本） | 3 |
+| Slice 45 | [SPEC-0547](../../archive/specs/0547-f6-flow-effects-machine-proof.md) | `type_checking/flow_effects` 布尔抽象代数、反向需求与流版本恢复 | 6（见 Spec 验收账本） | 3 |
+| Slice 46 | [SPEC-0548](../../archive/specs/0548-f6-nullable-when-machine-proof.md) | `type_checking/nullable_when` 与 `control_body` 域互斥与尾表达式解包 | 6（见 Spec 验收账本） | 3 |
+| Slice 47 | [SPEC-0549](../../archive/specs/0549-f6-when-prefix-jumps-machine-proof.md) | `type_checking/flow_effects`（`when_prefix` 与 `syntactic_jumps`）前缀扫描与语法必停 | 6（见 Spec 验收账本） | 3 |
+| Slice 48 | [SPEC-0550](../../archive/specs/0550-f6-result-source-machine-proof.md) | `type_checking/result_source` 与 `declaration_frontier` 载体来源准入与声明前沿 | 6（见 Spec 验收账本） | 3 |
+| Slice 49 | [SPEC-0551](../../archive/specs/0551-f6-handoff-gate-machine-proof.md) | `ownership_checking/handoff` 与 `const_handoff` 交接身份门 | 6（见 Spec 验收账本） | 3 |
+| Slice 50 | [SPEC-0552](../../archive/specs/0552-f6-constant-graph-machine-proof.md) | `type_checking/constant_graph` SCC 循环过滤与短路自环检测 | 6（见 Spec 验收账本） | 3 |
+| Slice 51 | [SPEC-0553](../../archive/specs/0553-f6-loop-no-carry-machine-proof.md) | `ownership_checking/loop_no_carry` 8 阶段生命周期状态机与锁存 | 6（见 Spec 验收账本） | 3 |
+| Slice 52 | [SPEC-0554](../../archive/specs/0554-f6-borrow-last-use-machine-proof.md) | `ownership_checking/borrow_last_use` 借用存活闭包、死绑定划分与直线表达式过滤 | 6（见 Spec 验收账本） | 3 |
+| Slice 53 | [SPEC-0555](../../archive/specs/0555-f6-element-index-machine-proof.md) | `ownership_checking/element_index` 有符号 `i128` 索引折叠与溢出拒绝 | 6（见 Spec 验收账本） | 3 |
+| Slice 54 | [SPEC-0556](../../archive/specs/0556-f6-extension-binding-machine-proof.md) | `type_checking/range_extension` 与 `text_extension` 宿主授权绑定与文本签名矩阵 | 6（见 Spec 验收账本） | 3 |
+| Slice 55 | [SPEC-0557](../../archive/specs/0557-f6-final-admission-machine-proof.md) | `type_checking/final_admission` 与 `check_ownership` 入口身份门及阻断错误扫描 | 6（见 Spec 验收账本） | 3 |
+| Slice 56 | [SPEC-0558](../../archive/specs/0558-f6-display-completion-machine-proof.md) | `analysis/unit_display_completion` 隐式 Display 补全身份门、资格门与调用派发过滤 | 6（见 Spec 验收账本） | 3 |
+| Slice 57 | [SPEC-0559](../../archive/specs/0559-f6-range-type-uses-machine-proof.md) | `type_checking/range_type_uses` N1a 使用位置门禁与短路求值 | 6（见 Spec 验收账本） | 3 |
+| Slice 58 | [SPEC-0560](../../archive/specs/0560-f6-unit-recovery-machine-proof.md) | `analysis/unit_recovery` 与 `unit_basic_ownership` 恢复分流及短路门禁 | 6（见 Spec 验收账本） | 3 |
+| Slice 59 | [SPEC-0561](../../archive/specs/0561-f6-canonical-table-machine-proof.md) | `type_checking/canonical` 规范化类型表槽位规划、后缀截断计数与索引边界 | 6（见 Spec 验收账本） | 3 |
+| Slice 60 | [SPEC-0562](../../archive/specs/0562-f6-cleanup-condition-machine-proof.md) | `ownership_checking/cleanup_condition` 多路决策 DAG 代数化简、均匀折叠与分支边界 | 6（见 Spec 验收账本） | 3 |
+| Slice 61 | [SPEC-0563](../../archive/specs/0563-f6-callable-provenance-machine-proof.md) | `ownership_checking/callable_provenance/graph` 平坦来源半格、高度界与均匀合并折叠 | 6（见 Spec 验收账本） | 3 |
+| Slice 62 | [SPEC-0564](../../archive/specs/0564-f6-constant-evaluation-machine-proof.md) | `type_checking/constant_evaluation` 逻辑二元短路、负整数字面量直通与求值步进分流 | 6（见 Spec 验收账本） | 3 |
+| Slice 63 | [SPEC-0565](../../archive/specs/0565-f6-map-iteration-machine-proof.md) | `type_checking/map_iteration` 与 `map_iteration_validation` 构造器双射、来源一致性及分量校验 | 6（见 Spec 验收账本） | 3 |
+| Slice 64 | [SPEC-0566](../../archive/specs/0566-f6-declaration-index-machine-proof.md) | `declaration_index` 顶层普通函数准入、函数形态投影与签名终点短路解析 | 6（见 Spec 验收账本） | 3 |
+
+> **轨道 A 后续扩展（Slice 27–64，`SPEC-0529`–`SPEC-0566`）**：在既有 26 片（162 条 Lean 4 定理 / 71 个 Kani harness）基础上新增 38 片前端纯算法内核（228 条 Lean 4 模型定理 / 114 个 Kani harness），累计达到 **64 片 / 390 条 Lean 4 模型定理 / 185 个 Kani harness**；其中 `SPEC-0529`–`0561` 已随既有 F6 PR 合入 `main`，`SPEC-0562`–`0566` 随 PR #511 验收并同批归档。各切片精确的 `unbounded` / `complete finite domain` 分类与 `#print axioms` 实测见对应归档 Spec 正文；双轨证据仍不宣称全输入生产 G4。

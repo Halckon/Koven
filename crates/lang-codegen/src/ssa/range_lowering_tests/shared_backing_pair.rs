@@ -880,79 +880,62 @@ mod mixed_cleanup;
 
 // The separate structural oracle checks SSA origins and exact edge cleanup.
 // Here both executions use the ordinary product and actual instrumented pointers.
-#[test]
-fn ordinary_mixed_borrow_and_range_arguments_release_original_native_pointers() {
-    let source = PAIRED_RANGE_RETURN_PROGRAM
-        .replace(
-            "fun paired(a: View<Int>, b: View<Int>, own flag: Int): Unit {}",
-            r#"fun paired(a: List<Int>, b: View<Int>, own flag: Int): Unit {
-                if (flag == 1) {
-                    if (a[0] == 7) { println("left-seven") }
-                    for (item in b) { if (item == 17) { println("right-seventeen") } }
-                }
-            }"#,
-        )
-        .replace("paired(take(id(xs), n),", "paired(id(xs),")
-        .replace(
-            "fun consume(own xs: List<Int>): Unit {}",
-            r#"fun consume(own xs: List<Int>): Unit {
-                if (xs.size == 2) { println("left moved") }
-                else if (xs.size == 3) { println("right moved") }
-                else { println("unexpected List") }
-            }"#,
-        )
-        .replace("listOf(17, 23)", "listOf(17, 23, 29)")
-        .replace(
-            "fun main(): Unit { run(true); run(false) }",
-            r#"fun main(): Unit {
-                run(true); println("early returned")
-                run(false); println("normal returned")
-            }"#,
-        );
-    let (program, entry) =
-        crate::ssa::range_lowering_tests::unit_with_provider_order(&source, "", false);
-    let module = program.module(entry.module()).unwrap();
-    let main = module.function(entry).unwrap();
-    let invocations = main
-        .instructions
-        .iter()
-        .filter_map(|instruction| match instruction.operation {
-            Operation::DirectCall { callee, .. }
-                if module.function(callee).unwrap().name.contains("run") =>
-            {
-                Some(callee)
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let [early, normal] = invocations.as_slice() else {
-        panic!("two actual launches")
-    };
-    assert_eq!(early, normal);
-    let run = module.function(*early).unwrap();
-    let formations = run
-        .instructions
-        .iter()
-        .filter_map(|instruction| match &instruction.operation {
-            Operation::ContainerConstruct { elements, .. } => Some(elements.len()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        formations,
-        [2, 3],
-        "actual left/right List formations ground allocation ordinals"
-    );
-    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-    let output = run_counted_allocations_in_order(&llvm, &[1, 0, 2, 3]);
-    assert_success(
-        &output,
-        b"early returned\nleft-seven\nright-seventeen\nleft moved\nright moved\nnormal returned\n",
-    );
-}
-
 #[path = "shared_backing_pair/early_same_backing.rs"]
 mod early_same_backing;
 
 #[path = "shared_backing_pair/early_mixed_single_backing.rs"]
 mod early_mixed_single_backing;
+
+fn assert_unsealed_pair_guard(
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    sources: &lang_frontend::source::SourceMap,
+    app: &lang_frontend::parser::ParsedFile,
+    unit: lang_frontend::name_resolution::SourceUnitId,
+    variant: &str,
+) {
+    use lang_frontend::{ownership_checking::UnitPreflightFacts, type_checking::UnitExpressionId};
+    let producers = app
+        .ast()
+        .expressions()
+        .iter()
+        .filter_map(|(id, node)| {
+            (sources.slice(node.span()) == Ok("id(xs)"))
+                .then_some((UnitExpressionId::new(unit, id), node.span()))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(producers.len(), 2, "{variant}");
+    let outer = app
+        .ast()
+        .expressions()
+        .iter()
+        .find_map(|(id, node)| {
+            sources
+                .slice(node.span())
+                .is_ok_and(|text| text.starts_with("paired("))
+                .then_some(UnitExpressionId::new(unit, id))
+        })
+        .expect("authored paired consumer");
+    assert!(owned.paired_range_retirement(outer).is_none(), "{variant}");
+    assert!(
+        owned.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code().to_string() == "L0164"
+                && producers
+                    .iter()
+                    .any(|(_, span)| *span == diagnostic.primary_span())
+        }),
+        "{variant}: {:?}",
+        owned.diagnostics()
+    );
+    assert!(owned.borrow_results().range_uses().is_empty(), "{variant}");
+    assert!(owned.borrow_results().call_uses().is_empty(), "{variant}");
+    assert!(owned.borrow_call_transports().is_empty(), "{variant}");
+    for (producer, _) in producers {
+        assert!(
+            owned.return_borrow_retirements_at(producer).is_empty(),
+            "{variant}"
+        );
+    }
+}
+
+#[path = "shared_backing_pair_native_mixed_borrow.rs"]
+mod native_mixed_borrow;

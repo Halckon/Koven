@@ -171,7 +171,12 @@ impl Replay<'_> {
         }
     }
 
-    fn value_use(&mut self, expr: ExpressionId, owner: usize) -> Result<ValueUse, String> {
+    fn append_call_uses(
+        &mut self,
+        expr: ExpressionId,
+        owner: usize,
+        uses: &mut Vec<ValueUse>,
+    ) -> Result<(), String> {
         let unit = self.root.source_unit();
         let node = self.ast.expressions().get(expr).map_err(message)?;
         let Expression::Call {
@@ -202,44 +207,57 @@ impl Replay<'_> {
         if call.return_type() != self.unit_type {
             return Err("call must return Unit".into());
         }
-        let ([argument], [actual]) = (call.arguments(), arguments.as_slice()) else {
-            return Err("requires a single argument".into());
-        };
-        if argument.mode() != ParameterMode::Value {
-            return Err("selected parameter must be Own".into());
+        if arguments.is_empty() || arguments.len() != call.arguments().len() {
+            return Err("requires explicitly supplied value arguments".into());
         }
-        let parameter = self
+        let signature = self
             .typed
             .signatures()
             .declaration(target)
             .and_then(|d| d.callable())
-            .and_then(|c| c.parameters().get(argument.parameter_index()))
             .ok_or("missing selected parameter")?;
-        let symbol = parameter.symbol().ok_or("missing parameter symbol")?;
-        let value = actual.value;
-        if self
-            .typed
-            .expression_type(UnitExpressionId::new(unit, value))
-            != Some(argument.parameter_type())
-        {
-            return Err("operand and instantiated parameter must have the same type".into());
+        // Phase 2 按源码顺序给出实参，再用所选形参的下标取声明和实例化类型。
+        for argument in call.arguments() {
+            if argument.mode() != ParameterMode::Value {
+                return Err("selected parameter must be Own".into());
+            }
+            if argument.crosses_thread() {
+                return Err("requires synchronous argument evaluation".into());
+            }
+            let parameter = signature
+                .parameters()
+                .get(argument.parameter_index())
+                .ok_or("missing selected parameter")?;
+            let symbol = parameter.symbol().ok_or("missing parameter symbol")?;
+            let value = arguments
+                .get(argument.argument_index())
+                .ok_or("missing source argument")?
+                .value;
+            if self
+                .typed
+                .expression_type(UnitExpressionId::new(unit, value))
+                != Some(argument.parameter_type())
+            {
+                return Err("operand and instantiated parameter must have the same type".into());
+            }
+            let (field, span) = self.operand(value, owner)?;
+            let ty = self.type_index(argument.parameter_type())?;
+            let parameter = intern(
+                &mut self.parameters,
+                (symbol, call.instance()),
+                ValueParameter {
+                    ty,
+                    mode: Mode::Own,
+                    span: bytes(parameter.span()),
+                },
+            );
+            uses.push(ValueUse {
+                field,
+                parameter,
+                span,
+            });
         }
-        let (field, span) = self.operand(value, owner)?;
-        let ty = self.type_index(argument.parameter_type())?;
-        let parameter = intern(
-            &mut self.parameters,
-            (symbol, call.instance()),
-            ValueParameter {
-                ty,
-                mode: Mode::Own,
-                span: bytes(parameter.span()),
-            },
-        );
-        Ok(ValueUse {
-            field,
-            parameter,
-            span,
-        })
+        Ok(())
     }
 }
 
@@ -281,7 +299,7 @@ pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, St
         let mut uses = Vec::new();
         for &statement in body(ast, decl.root())? {
             let expr = replay.statement_call(statement)?;
-            uses.push(replay.value_use(expr, owner)?);
+            replay.append_call_uses(expr, owner, &mut uses)?;
         }
         Ok(Input {
             source_len: source.len(),

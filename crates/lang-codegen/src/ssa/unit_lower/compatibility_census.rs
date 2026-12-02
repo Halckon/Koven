@@ -1,0 +1,140 @@
+//! Opt-in ordinary Unit SSA census; does not alter or force routing.
+use super::*;
+use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+use std::{cell::RefCell, collections::BTreeSet, path::Path};
+
+type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;
+
+thread_local! {
+    static COMPLETED: RefCell<Option<Counts>> = const { RefCell::new(None) };
+}
+
+pub(super) fn completed(path: &'static str, function: &crate::ssa::model::Function) {
+    COMPLETED.with(|slot| {
+        if let Some(counts) = slot.borrow_mut().as_mut() {
+            let span = function.origin.span();
+            counts.entry(path).or_default().insert((
+                function.name.clone(),
+                span.start(),
+                span.end(),
+            ));
+        }
+    });
+}
+
+#[test]
+#[ignore = "explicit ordinary Unit conformance route census (SSA only)"]
+fn census_conformance_ordinary_unit() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
+    let probes = std::fs::read_dir(corpus.join("probes"))
+        .unwrap()
+        .map(|p| p.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "ko"));
+    let programs = std::fs::read_dir(corpus.join("programs"))
+        .unwrap()
+        .map(|p| p.unwrap().path().join("main.ko"))
+        .filter(|p| p.is_file());
+    let mut cases = probes.chain(programs).collect::<Vec<_>>();
+    cases.sort();
+    assert!(!cases.is_empty());
+    let mut totals = BTreeMap::<(_, _), usize>::new();
+    for file in cases {
+        let relative = file.strip_prefix(&corpus).unwrap().to_str().unwrap();
+        let family = if relative.starts_with("probes/") {
+            "probes"
+        } else {
+            "programs"
+        };
+        let source = std::fs::read_to_string(&file).unwrap();
+        // Each conformance source is a separate compilation and has no package.
+        // Corpus directories are an inventory label, not a Koven package path.
+        let logical_file = file.file_name().unwrap().to_str().unwrap();
+        let unit = match UnitSource::analyze_rooted(logical_file, &source) {
+            Ok(unit) => unit,
+            Err(error) => {
+                *totals.entry((family, "frontend-rejected")).or_default() += 1;
+                let first = error
+                    .report
+                    .diagnostics
+                    .first()
+                    .map(|(stage, diagnostic)| format!("{stage}:{}", diagnostic.code()))
+                    .unwrap_or_else(|| "no diagnostic".into());
+                println!("case\t{relative}\tfrontend-rejected\t{first}");
+                continue;
+            }
+        };
+        let entries = unit
+            .names()
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .filter(|d| {
+                d.name() == "main"
+                    && d.kind() == SymbolKind::Function
+                    && unit.parsed().roots().contains(&d.root())
+            })
+            .map(|d| d.id())
+            .collect::<Vec<_>>();
+        let [entry] = entries.as_slice() else {
+            *totals.entry((family, "no-unique-main")).or_default() += 1;
+            println!("case\t{relative}\tno-unique-main");
+            continue;
+        };
+        COMPLETED.with(|slot| assert!(slot.replace(Some(BTreeMap::new())).is_none()));
+        let lowered = unit.lower_entry(*entry);
+        let completed = COMPLETED.with(|slot| slot.take().unwrap());
+        let (program, entry) = match lowered {
+            Ok(result) => result,
+            Err(error) => {
+                *totals.entry((family, "ssa-rejected")).or_default() += 1;
+                println!("case\t{relative}\tssa-rejected\t{:?}", error.kind);
+                continue;
+            }
+        };
+        if let Err(error) = crate::ssa::verify::verify_program(&program) {
+            *totals.entry((family, "ssa-invalid")).or_default() += 1;
+            println!("case\t{relative}\tssa-invalid\t{error:?}");
+            continue;
+        }
+        *totals.entry((family, "ssa-verified")).or_default() += 1;
+        let module = program.module(entry.module()).unwrap();
+        let count = completed.values().map(BTreeSet::len).sum::<usize>();
+        let observed = completed.values().flatten().collect::<BTreeSet<_>>();
+        assert_eq!(
+            count,
+            observed.len(),
+            "one route per observed instance: {relative}"
+        );
+        assert!(module.functions.len() >= count, "{relative}");
+        let unclassified = module.functions.len() - count;
+        *totals
+            .entry((family, "other-or-generated-instances"))
+            .or_default() += unclassified;
+        println!("case\t{relative}\tssa-verified\t{count}\t{unclassified}");
+        let mut compatibility = false;
+        for (path, entries) in completed {
+            compatibility |= matches!(path, "compatibility" | "legacy-no-refine-entry");
+            *totals.entry((family, path)).or_default() += entries.len();
+            for (name, start, end) in entries {
+                println!("instance\t{relative}\t{path}\t{name}\t{start}\t{end}");
+            }
+        }
+        if compatibility {
+            *totals
+                .entry((family, "verified-cases-using-legacy-body"))
+                .or_default() += 1;
+        }
+    }
+    assert!(
+        totals
+            .get(&("probes", "ssa-verified"))
+            .copied()
+            .unwrap_or(0)
+            > 0,
+        "the corpus must include successfully lowered probes"
+    );
+    for ((family, name), total) in totals {
+        println!("total\t{family}\t{name}\t{total}");
+    }
+}

@@ -117,6 +117,11 @@ fn replay_events<T>(
                     .ok_or(Failure::Invalid("checked transfer has no source resource"))?;
                 owners.insert(*to, resource);
             }
+            Op::CallSharedFieldOwn { .. } => {
+                return Err(Failure::Unsupported(
+                    "cleanup does not model projected calls",
+                ));
+            }
             Op::CallUnit { callee, arguments } => {
                 for (index, (param, arg)) in
                     input.callees[*callee].iter().zip(arguments).enumerate()
