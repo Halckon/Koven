@@ -1,6 +1,6 @@
 //! 重放 loop-resource-handoffs.ko 的资源操作。手写 CFG 使用单字节合成区间。
 use koven_offline_kernel::cleanup::ResourceId;
-use koven_offline_kernel::cleanup::trace::{self, Disposition};
+use koven_offline_kernel::cleanup::trace::{Disposition, Replay};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
 };
@@ -59,13 +59,14 @@ fn observe_cfg() -> Input {
 
 fn main() {
     let cfg = observe_cfg();
+    let checked = Replay::new(&cfg).expect("样例整图通过所有权检查");
     for rounds in 0..=2 {
         let mut path = vec![0, 1];
         for _ in 0..rounds {
             path.extend([2, 1]);
         }
         path.push(3);
-        let events = trace::replay(&cfg, &path).expect("样例路径可重放");
+        let events = checked.replay(&path).expect("样例路径可重放");
         assert_eq!(events.len(), rounds + 1);
         for event in events {
             let occurrence = event.instance.occurrence;

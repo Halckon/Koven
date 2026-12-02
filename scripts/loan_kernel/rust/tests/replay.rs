@@ -1,5 +1,6 @@
 //! 同一份类型化输入分别交给 Rust 和 Python，各自与手写的可观察结果比对。
 mod flag_plan;
+mod prior_move;
 #[path = "support/python_replay.rs"]
 mod python_replay;
 
@@ -237,7 +238,32 @@ fn whole_value_replay_matches_python_and_handwritten_expectations() {
             )]),
             "reject MOVE_UNAVAILABLE 0 9..11 none",
         ),
-        ("copyable local", copyable, "unsupported"),
+        (
+            "two failed transfers into the same empty slot are source errors",
+            fixture(vec![block(
+                &[(transfer.clone(), 9), (transfer.clone(), 21)],
+                Return,
+            )]),
+            "reject MOVE_UNAVAILABLE 0 9..11 none",
+        ),
+        (
+            "a maybe-empty source leaves the target maybe-empty",
+            fork(
+                &[(Move(0), 7)],
+                &[],
+                &[(transfer.clone(), 39), (Move(1), 21)],
+            ),
+            "reject MOVE_UNAVAILABLE 1 21..23 none",
+        ),
+        (
+            "the successful transfer path prevents reusing an occupied target",
+            fork(
+                &[(Move(0), 7)],
+                &[],
+                &[(transfer.clone(), 19), (transfer.clone(), 29)],
+            ),
+            "invalid-graph",
+        ),
     ] {
         assert_eq!(
             python_result(&input, "ownership"),
@@ -246,6 +272,16 @@ fn whole_value_replay_matches_python_and_handwritten_expectations() {
         );
         assert_eq!(rust_verdict(input), expected, "Rust: {name}");
     }
+    // 两个入口各自说明其能力范围。词法清理继续使用原有理由。
+    assert_eq!(python_result(&copyable, "ownership"), "unsupported");
+    assert_eq!(
+        ownership::check_flow(copyable.clone()),
+        Err(Failure::Unsupported("flow requires move-only locals"))
+    );
+    assert_eq!(
+        graph::validate(copyable).unwrap_err(),
+        Failure::Unsupported("only lexical resource locals are supported")
+    );
 }
 
 #[test]

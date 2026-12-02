@@ -1,0 +1,25 @@
+class Resource(val name: String) {
+    deinit() { println(this.name) }
+}
+
+fun consume(own resource: Resource): Unit {
+    println("consume")
+}
+
+fun atJoin(flag: Boolean): Unit {
+    val original = Resource("original")
+    val unrelated = Resource("unrelated")
+    if (flag) {
+        consume(original)
+        println("join")
+        return
+    }
+    println("join")
+}
+
+fun main(): Unit {
+    println("moved")
+    atJoin(true)
+    println("retained")
+    atJoin(false)
+}

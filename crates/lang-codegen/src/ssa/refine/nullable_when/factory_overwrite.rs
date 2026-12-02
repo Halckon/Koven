@@ -105,7 +105,13 @@ pub(in crate::ssa::refine) fn owned_class_factory_overwrite_target(
                 || !(matches!(
                     ast.expressions().get(argument.value).ok()?.payload(),
                     Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-                ) || safe_int_literal_add(inputs, argument.value, mapped.parameter_type()))
+                ) || safe_int_literal_add(inputs, argument.value, mapped.parameter_type())
+                    || checked_int_scalar_add(
+                        inputs,
+                        value_id,
+                        argument.value,
+                        mapped.parameter_type(),
+                    ))
                 || mapped.argument_index() != 0
                 || mapped.parameter_index() != 0
                 || mapped.mode() != lang_frontend::type_checking::ParameterMode::Value
@@ -247,4 +253,201 @@ fn safe_int_literal_add(
         .zip(magnitude(*right))
         .and_then(|(left, right)| left.checked_add(right))
         .is_some()
+}
+
+/// Bounded dynamic Add uses an entry scalar or a qualified Value-only
+/// producer. Only ordinary checked success exposes the factory argument.
+fn checked_int_scalar_add(
+    inputs: &RefineInputs<'_>,
+    factory: UnitExpressionId,
+    operand: lang_frontend::ast::ExpressionId,
+    int: lang_frontend::type_checking::UnitTypeId,
+) -> bool {
+    use lang_frontend::{
+        parser::{BinaryOperator, IntegerLiteralKind},
+        type_checking::ParameterMode,
+    };
+    let ast = inputs.parsed.ast();
+    let id = |expression| UnitExpressionId::new(inputs.source_unit, expression);
+    let typed = inputs.typed;
+    let Some((left, right)) = ast.expressions().get(operand).ok().and_then(|node| {
+        let Expression::Binary {
+            operator: BinaryOperator::Add,
+            left,
+            right,
+            ..
+        } = node.payload()
+        else {
+            return None;
+        };
+        Some((*left, *right))
+    }) else {
+        return false;
+    };
+    let Ok(name) = ast.expressions().get(left) else {
+        return false;
+    };
+    let left_admitted = match name.payload() {
+        Expression::Name => inputs
+            .references
+            .get(&(name.span().start(), name.span().end()))
+            .is_some_and(|symbol| {
+                inputs
+                    .parameters
+                    .iter()
+                    .zip(&inputs.modes)
+                    .any(|(parameter, mode)| parameter == symbol && *mode == ParameterMode::Value)
+            }),
+        Expression::Call { .. } => {
+            direct_int_producer_without_caller_actions(inputs, id(left), id(operand), int).is_some()
+        }
+        _ => false,
+    };
+    left_admitted
+        && ast.expressions().get(right).is_ok_and(|node| {
+            matches!(
+                node.payload(),
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+            )
+        })
+        && [left, right, operand].into_iter().all(|expression| {
+            typed.expression_type(id(expression)) == Some(int)
+                && typed.expression_falls_through(id(expression)) == Some(true)
+        })
+        && inputs.owned.call_argument_completed(id(operand))
+        && inputs.owned.call_may_dispatch(factory) == Some(true)
+}
+
+fn qualified_direct_int_producer<'a>(
+    inputs: &RefineInputs<'a>,
+    id: UnitExpressionId,
+    int: lang_frontend::type_checking::UnitTypeId,
+) -> Option<(
+    &'a [lang_frontend::parser::CallArgument],
+    &'a [lang_frontend::type_checking::UnitCallArgumentDescriptor],
+)> {
+    if id.source_unit() != inputs.source_unit {
+        return None;
+    }
+    let ast = inputs.parsed.ast();
+    let Expression::Call {
+        callee,
+        arguments,
+        type_arguments,
+        ..
+    } = ast.expressions().get(id.expression()).ok()?.payload()
+    else {
+        return None;
+    };
+    if !type_arguments.is_empty()
+        || !matches!(
+            ast.expressions().get(*callee).ok()?.payload(),
+            Expression::Name
+        )
+    {
+        return None;
+    }
+
+    let call = inputs.typed.call(id)?;
+    let UnitCallTarget::Declaration(declaration) = call.target() else {
+        return None;
+    };
+    let site = inputs.source_plan.call_site(inputs.source_token, id)?;
+    let key = site.dispatch_key()?;
+    if call.receiver().is_some()
+        || !call.instance().type_arguments().is_empty()
+        || call.aborts()
+        || call.prints_line()
+        || call.text_primitive().is_some()
+        || call.result_source() != CallableResultSource::Owned
+        || call.return_type() != int
+        || !site.delegation().is_empty()
+        || key.target() != UnitCallableTarget::Declaration(declaration)
+        || key.is_specialized()
+        || !inputs.function_ids.contains_key(key)
+        || inputs.owned.call_may_dispatch(id) != Some(true)
+        || inputs.typed.expression_type(id) != Some(int)
+        || inputs.typed.expression_falls_through(id) != Some(true)
+    {
+        return None;
+    }
+    Some((arguments, call.arguments()))
+}
+
+fn direct_int_producer_without_caller_actions(
+    inputs: &RefineInputs<'_>,
+    producer: UnitExpressionId,
+    sum: UnitExpressionId,
+    int: lang_frontend::type_checking::UnitTypeId,
+) -> Option<()> {
+    use lang_frontend::{
+        parser::IntegerLiteralKind,
+        type_checking::{ExpressionCategory, ParameterMode},
+    };
+    let (arguments, mapped) = qualified_direct_int_producer(inputs, producer, int)?;
+    // Compose the same nullary producer proof at a checked Value operand
+    // boundary. No caller owner/loan can be transferred at either site.
+    let operand = match (arguments, mapped) {
+        ([], []) => None,
+        ([raw], [mapped]) => {
+            let id = UnitExpressionId::new(inputs.source_unit, raw.value);
+            let expression = inputs.parsed.ast().expressions().get(raw.value).ok()?;
+            if raw.mode_marker.is_some()
+                || raw.named_prefix.is_some()
+                || mapped.argument_index() != 0
+                || mapped.parameter_index() != 0
+                || mapped.mode() != ParameterMode::Value
+                || mapped.parameter_type() != int
+                || mapped.category() != ExpressionCategory::Temporary
+                || mapped.crosses_thread()
+                || inputs.typed.expression_type(id) != Some(int)
+                || inputs.typed.expression_falls_through(id) != Some(true)
+                || !inputs.owned.call_argument_completed(id)
+            {
+                return None;
+            }
+            let needs_return = match expression.payload() {
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => false,
+                Expression::Call { .. } => {
+                    let ([], []) = qualified_direct_int_producer(inputs, id, int)? else {
+                        return None;
+                    };
+                    true
+                }
+                _ => return None,
+            };
+            Some((id, needs_return))
+        }
+        _ => return None,
+    };
+
+    let index = inputs.drop_index?;
+    let loans = inputs.owned.loans();
+    if index.call_loan_count(producer, loans) != 0
+        || operand
+            .is_some_and(|(id, needs_return)| needs_return && index.call_loan_count(id, loans) != 0)
+    {
+        return None;
+    }
+    let drops = inputs.owned.drops();
+    let ends = inputs.owned.direct_call_loan_ends();
+    for point in [
+        UnitDropPoint::CallReturn(producer),
+        UnitDropPoint::AfterExpression(producer),
+        UnitDropPoint::AfterBinaryOperands(sum),
+    ]
+    .into_iter()
+    .chain(operand.map(|(id, _)| UnitDropPoint::AfterExpression(id)))
+    .chain(
+        operand
+            .filter(|(_, needs_return)| *needs_return)
+            .map(|(id, _)| UnitDropPoint::CallReturn(id)),
+    ) {
+        if !index.emission_rows(point, drops).is_empty()
+            || !index.direct_call_end_rows(point, ends).is_empty()
+        {
+            return None;
+        }
+    }
+    Some(())
 }

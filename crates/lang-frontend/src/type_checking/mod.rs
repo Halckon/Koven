@@ -25,6 +25,11 @@ mod checker;
 mod compilation_unit;
 mod constant;
 mod constant_evaluation;
+mod constant_evaluation_kernel;
+#[cfg(kani)]
+mod constant_evaluation_kernel_kani;
+#[cfg(test)]
+mod constant_evaluation_kernel_tests;
 #[cfg(test)]
 mod constant_evaluation_tests;
 mod constant_graph;
@@ -65,6 +70,8 @@ mod flow_effects_kernel_tests;
 pub(crate) use final_admission::complete_file_types;
 #[cfg(test)]
 mod short_circuit_cost_tests;
+#[cfg(test)]
+mod single_flow_parity_tests;
 pub use final_admission::{
     FinalCompilationUnitTypes, FinalTypeAdmissionError, FinalTypeAdmissionInternalError,
     complete_compilation_unit_types,
@@ -87,6 +94,11 @@ mod literal_value_kernel;
 mod literal_value_kernel_kani;
 mod map_descriptor;
 mod map_iteration;
+pub(crate) mod map_iteration_kernel;
+#[cfg(kani)]
+mod map_iteration_kernel_kani;
+#[cfg(test)]
+mod map_iteration_kernel_tests;
 pub(crate) mod map_iteration_validation;
 mod map_with_descriptor;
 mod model;

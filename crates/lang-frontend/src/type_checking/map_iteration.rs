@@ -18,17 +18,10 @@ pub enum MapIterationKind {
 }
 impl MapIterationKind {
     pub(crate) const fn from_constructor(value: IntrinsicTypeConstructor) -> Option<Self> {
-        match value {
-            IntrinsicTypeConstructor::Map => Some(Self::Map),
-            IntrinsicTypeConstructor::MutableMap => Some(Self::MutableMap),
-            _ => None,
-        }
+        super::map_iteration_kernel::map_iteration_kind_from_constructor(value)
     }
     pub(crate) const fn constructor(self) -> IntrinsicTypeConstructor {
-        match self {
-            Self::Map => IntrinsicTypeConstructor::Map,
-            Self::MutableMap => IntrinsicTypeConstructor::MutableMap,
-        }
+        super::map_iteration_kernel::map_iteration_kind_to_constructor(self)
     }
 }
 

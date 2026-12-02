@@ -248,9 +248,92 @@ fn unit_conditional_resource_move_is_deferred_instead_of_released_early_or_lost(
         "{HEADER}fun consume(own consumed: Guard): Unit {{}}\nfun run(flag: Boolean): Unit {{ val guard = Guard(); if (flag) {{ consume(guard) }}; tick() }}"
     );
     assert_eq!(
-        unit_plans::resource_lifetime_deferrals(&text, Some("if (flag) { consume(guard) }")),
+        unit_plans::resource_lifetime_deferrals(&text, Some("if (flag) { consume(guard) }"), &[]),
         [true, true]
     );
+}
+
+#[test]
+fn asymmetric_observable_resource_at_common_return_defers_in_unit_ownership() {
+    // Adapt the kernel cleanup-conditional-after-join witness, retaining
+    // the unrelated owner and giving both arms a single explicit return.
+    let program = |branch: &str| {
+        format!(
+            r#"class Resource(val name: String) {{
+    deinit() {{ println(this.name) }}
+}}
+fun consume(own consumed: Resource): Unit {{ println("consume") }}
+fun atJoin(flag: Boolean): Unit {{
+    val original = Resource("original")
+    val unrelated = Resource("unrelated")
+    {branch}
+    println("join")
+    return
+}}
+fun main(): Unit {{
+    atJoin(true)
+    atJoin(false)
+}}"#
+        )
+    };
+    // Vary the moved side to discriminate a join mismatch from a problem
+    // restricted to the then arm or to the implicit else path. Drops for
+    // the consumed formal in its callee, print literals, and the unaffected
+    // owner remain valid; the asymmetric original must not publish a drop.
+    for branch in [
+        r#"if (flag) { consume(original) } else { println("retain") }"#,
+        r#"if (flag) { println("retain") } else { consume(original) }"#,
+    ] {
+        assert_eq!(
+            unit_plans::resource_lifetime_deferrals(
+                &program(branch),
+                Some(branch),
+                &[
+                    (
+                        "temporary-call-return",
+                        r#""consume""#,
+                        r#"println("consume")"#
+                    ),
+                    (
+                        "named-after-statement",
+                        "consumed",
+                        r#"{ println("consume") }"#
+                    ),
+                    (
+                        "temporary-call-return",
+                        r#""retain""#,
+                        r#"println("retain")"#
+                    ),
+                    ("temporary-call-return", r#""join""#, r#"println("join")"#),
+                    ("named-control-transfer", "unrelated", "return"),
+                ],
+            ),
+            [true, true],
+            "{branch}"
+        );
+    }
+
+    // Both symmetric ownership controls must pass in both layouts. Check
+    // the same common return, not just the absence of a diagnostic.
+    for (branch, expected) in [
+        (
+            r#"if (flag) { consume(original) } else { consume(original) }"#,
+            &["unrelated"][..],
+        ),
+        (
+            r#"if (flag) { println("then") } else { println("else") }"#,
+            &["unrelated", "original"][..],
+        ),
+    ] {
+        for drops in plans(&program(branch)) {
+            let at_return = drops
+                .iter()
+                .filter(|drop| drop.boundary == "transfer" && drop.text == "return")
+                .map(|drop| drop.name.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(at_return, expected, "{branch}: {drops:?}");
+        }
+    }
 }
 
 #[test]
@@ -259,7 +342,7 @@ fn loop_carried_resource_consumption_is_deferred_instead_of_dropped_twice() {
         "{HEADER}fun consume(own consumed: Guard): Unit {{}}\nfun run(flag: Boolean): Unit {{ val guard = Guard(); while (flag) {{ consume(guard); break }}; tick() }}"
     );
     assert_eq!(
-        unit_plans::resource_lifetime_deferrals(&text, None),
+        unit_plans::resource_lifetime_deferrals(&text, None, &[]),
         [true, true]
     );
 }

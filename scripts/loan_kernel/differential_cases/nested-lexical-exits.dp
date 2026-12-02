@@ -1,0 +1,17 @@
+type Resource deinit
+
+fun observe {
+  let root = Resource
+  {
+    let a = Resource
+    let b = Resource
+    {
+      let c = Resource
+      let d = Resource
+      if {
+        return
+      }
+    }
+    let tail = Resource
+  }
+}

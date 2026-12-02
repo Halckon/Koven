@@ -1,0 +1,549 @@
+//! Narrow Refine admission for a verified normal temporary String print.
+use super::*;
+use lang_frontend::{
+    ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget},
+    type_checking::{BuiltinType, CallableResultSource, ExpressionCategory},
+};
+
+impl Checker<'_, '_> {
+    pub(super) fn checked_owned_string_print(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+    ) -> bool {
+        let inputs = self.inputs;
+        let typed = inputs.typed;
+        let Some(index) = inputs.drop_index else {
+            return false;
+        };
+        let (Some(consumer), Some(producer), Some(string), Some(unit)) = (
+            typed.call(call),
+            typed.call(argument),
+            typed.types().builtin(BuiltinType::String),
+            typed.types().builtin(BuiltinType::Unit),
+        ) else {
+            return false;
+        };
+        if call.source_unit() != inputs.source_unit
+            || argument.source_unit() != inputs.source_unit
+            || !matches!(consumer.target(), UnitCallTarget::External(_))
+            || !consumer.prints_line()
+            || consumer.aborts()
+            || consumer.receiver().is_some()
+            || consumer.return_type() != unit
+            || consumer.result_source() != CallableResultSource::Owned
+            || !matches!(consumer.arguments(), [parameter] if parameter.mode() == ParameterMode::Borrow
+                && parameter.parameter_type() == string && parameter.argument_index() == 0
+                && parameter.parameter_index() == 0)
+            || !matches!(
+                producer.target(),
+                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+            )
+            || (producer.receiver().is_some()
+                && self
+                    .checked_named_receiver_owned_result(argument, producer)
+                    .is_none()
+                && self
+                    .checked_imported_static_receiver_owned_result(argument, producer)
+                    .is_none())
+            || producer.aborts()
+            || producer.result_source() != CallableResultSource::Owned
+            || producer.return_type() != string
+            || typed.expression_type(argument) != Some(string)
+            || typed.expression_category(argument) != Some(ExpressionCategory::Temporary)
+            || !inputs.owned.call_argument_completed(argument)
+            || ![call, argument].into_iter().all(|expr| {
+                inputs.owned.call_site_was_entered(expr)
+                    && inputs.owned.call_may_dispatch(expr) == Some(true)
+            })
+        {
+            return false;
+        }
+        let loans = inputs.owned.loans();
+        let Some(loan) = index.exact_call_loan(call, argument, loans) else {
+            return false;
+        };
+        if index.call_loan_count(call, loans) != 1
+            || loan.kind() != LoanKind::Shared
+            || loan.target() != &UnitLoanTarget::Temporary(argument)
+        {
+            return false;
+        }
+        let point = UnitDropPoint::CallReturn(call);
+        let ends = inputs.owned.direct_call_loan_ends();
+        let ([end], 1) = (
+            index.direct_call_end_rows(point, ends),
+            index.direct_call_end_count(call, ends),
+        ) else {
+            return false;
+        };
+        let Some(end) = ends.get(*end) else {
+            return false;
+        };
+        if end.point() != point
+            || end.loan() != loan
+            || end.preceding_drops() != 0
+            || end.preceding_call_loan_ends() != 0
+        {
+            return false;
+        }
+        let drops = inputs.owned.drops();
+        let [drop] = index.emission_rows(point, drops) else {
+            return false;
+        };
+        let Ok(node) = inputs.parsed.ast().expressions().get(argument.expression()) else {
+            return false;
+        };
+        drops.get(*drop).is_some_and(|row| {
+            row.point() == point
+                && row.target() == UnitDropTarget::Temporary(argument)
+                && row.value_origin() == node.span()
+                && !row.is_conditional_temporary()
+        })
+    }
+
+    /// The generic source still names an interface requirement. Only its existing
+    /// concrete, nondelegated override may reuse the imported root's Shared ABI.
+    fn checked_imported_static_receiver_owned_result(
+        &self,
+        call: UnitExpressionId,
+        producer: &lang_frontend::type_checking::UnitCallDescriptor,
+    ) -> Option<()> {
+        use lang_frontend::{
+            ownership_checking::{
+                OwnershipBindingKind, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+            },
+            parser::Expression,
+            type_checking::{
+                NominalKind, UnitCallReceiverOrigin, UnitCallableTarget, UnitTypeKind,
+            },
+        };
+        let inputs = self.inputs;
+        let [root] = inputs.parameters.as_slice() else {
+            return None;
+        };
+        let receiver = producer.receiver()?;
+        let UnitCallReceiverOrigin::Expression(source) = receiver.origin() else {
+            return None;
+        };
+        let UnitCallTarget::Symbol(requirement) = producer.target() else {
+            return None;
+        };
+        let typed = inputs.typed;
+        let UnitTypeKind::TypeParameter(parameter) = typed.types().get(receiver.ty())? else {
+            return None;
+        };
+        let concrete = *inputs.substitutions.get(parameter)?;
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(concrete)?
+        else {
+            return None;
+        };
+        if !arguments.is_empty()
+            || inputs.substitutions.len() != 1
+            || inputs.function_item.is_none()
+            || inputs.static_self.is_some()
+            || inputs.receiver.is_some()
+            || inputs.borrow_return.is_some()
+            || inputs.carrier_return.is_some()
+            || inputs.modes.as_slice() != [ParameterMode::Borrow]
+            || inputs.owned.binding_kind(*root) != Some(OwnershipBindingKind::Shared)
+            || typed.symbol_type(*root) != Some(receiver.ty())
+            || self.symbol_type(*root) != Some(concrete)
+            || source.source_unit() != inputs.source_unit
+            || !matches!(
+                inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(source.expression())
+                    .ok()?
+                    .payload(),
+                Expression::Name
+            )
+            || self.reference(source.expression()) != Some(*root)
+            || receiver.mode() != ParameterMode::Borrow
+            || receiver.is_qualified_super()
+            || !producer.arguments().is_empty()
+            || !producer.instance().type_arguments().is_empty()
+            || !self.closed_nonresource_class(concrete)
+            || typed.expression_falls_through(call) != Some(true)
+            || !inputs.owned.call_site_was_entered(call)
+            || inputs.owned.call_may_dispatch(call) != Some(true)
+        {
+            return None;
+        }
+        let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+        let requirement = UnitCallableTarget::Symbol(requirement);
+        let mut overrides = nominal
+            .static_dispatch_overrides()
+            .iter()
+            .filter(|row| row.requirement() == requirement);
+        let implementation = overrides.next()?;
+        let UnitTypeKind::Nominal {
+            declaration: interface,
+            arguments,
+        } = typed.types().get(implementation.requirement_owner())?
+        else {
+            return None;
+        };
+        if overrides.next().is_some()
+            || !arguments.is_empty()
+            || typed
+                .signatures()
+                .declaration(*interface)?
+                .nominal()?
+                .kind()
+                != NominalKind::Interface
+            || implementation.implementation_owner() != concrete
+            || !nominal.members().iter().any(|callable| {
+                callable.target() == implementation.implementation() && callable.has_body()
+            })
+        {
+            return None;
+        }
+        let site = inputs.source_plan.call_site(inputs.source_token, call)?;
+        let key = site.dispatch_key()?;
+        if !site.delegation().is_empty()
+            || key.is_specialized()
+            || key.target() != implementation.implementation()
+            || !inputs.function_ids.contains_key(key)
+        {
+            return None;
+        }
+        let index = inputs.single_receiver_facts?;
+        let fact = index.receiver(inputs.owned, call)?;
+        let end = index.unique_call_return_end(inputs.owned, call)?;
+        let point = UnitDropPoint::CallReturn(call);
+        let index = inputs.drop_index?;
+        (fact.source() == receiver.origin()
+            && fact.receiver_type() == receiver.ty()
+            && fact.kind() == UnitReceiverOwnershipKind::SharedLoan
+            && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
+                if place.is_root() && place.root() == *root)
+            && !fact.is_receiver_reservation()
+            && fact.activation_point().is_none()
+            && end.point() == point
+            && end.receiver() == fact
+            && index.call_loan_count(call, inputs.owned.loans()) == 0
+            && index.direct_call_end_count(call, inputs.owned.direct_call_loan_ends()) == 0
+            && [point, UnitDropPoint::AfterExpression(call)]
+                .into_iter()
+                .all(|point| index.emission_rows(point, inputs.owned.drops()).is_empty()))
+        .then_some(())
+    }
+
+    /// Validate normal last use of a named class receiver independently of
+    /// the separately owned result consumed by the surrounding expression.
+    pub(in crate::ssa::refine::subset) fn checked_named_receiver_owned_result(
+        &self,
+        call: UnitExpressionId,
+        producer: &lang_frontend::type_checking::UnitCallDescriptor,
+    ) -> Option<(
+        lang_frontend::name_resolution::UnitSymbolId,
+        lang_frontend::source::Span,
+        UnitTypeId,
+    )> {
+        use lang_frontend::{
+            name_resolution::SymbolKind,
+            ownership_checking::{UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget},
+            parser::Expression,
+            type_checking::{UnitCallReceiverOrigin, UnitCallableTarget},
+        };
+        let inputs = self.inputs;
+        let receiver = producer.receiver()?;
+        let UnitCallReceiverOrigin::Expression(origin) = receiver.origin() else {
+            return None;
+        };
+        let UnitCallTarget::Symbol(method) = producer.target() else {
+            return None;
+        };
+        let index = inputs.single_receiver_facts?;
+        let actual = index.receiver(inputs.owned, call)?;
+        let end = index.unique_call_return_end(inputs.owned, call)?;
+        let UnitReceiverOwnershipTarget::Place(place) = actual.target() else {
+            return None;
+        };
+        let symbol = place.root();
+        let owner = self.c(receiver.ty());
+        let declared = inputs
+            .names
+            .names()
+            .source_units()
+            .get(symbol.source_unit().index())?
+            .resolution()
+            .symbols()
+            .get(symbol.symbol().index())?;
+        let point = UnitDropPoint::CallReturn(call);
+        let site = inputs.source_plan.call_site(inputs.source_token, call)?;
+        let key = site.dispatch_key()?;
+        if origin.source_unit() != inputs.source_unit
+            || receiver.mode() != ParameterMode::Borrow
+            || receiver.is_qualified_super()
+            || !producer.arguments().is_empty()
+            || !producer.instance().type_arguments().is_empty()
+            || !self.closed_nonresource_class(owner)
+            || !place.is_root()
+            || self.reference(origin.expression()) != Some(symbol)
+            || self.symbol_type(symbol) != Some(owner)
+            || !matches!(
+                inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(origin.expression())
+                    .ok()?
+                    .payload(),
+                Expression::Name
+            )
+            || declared.kind() != SymbolKind::Variable
+            || producer.result_source() != CallableResultSource::Owned
+            || producer.aborts()
+            || !inputs.owned.call_site_was_entered(call)
+            || inputs.owned.call_may_dispatch(call) != Some(true)
+            || inputs.typed.expression_falls_through(call) != Some(true)
+            || inputs
+                .owned
+                .formed_owned_locals()
+                .binary_search(&symbol)
+                .is_err()
+            || actual.source() != receiver.origin()
+            || actual.receiver_type() != receiver.ty()
+            || actual.kind() != UnitReceiverOwnershipKind::SharedLoan
+            || actual.is_receiver_reservation()
+            || actual.activation_point().is_some()
+            || end.receiver() != actual
+            || end.point() != point
+            || !site.delegation().is_empty()
+            || key.is_specialized()
+            || key.target() != UnitCallableTarget::Symbol(method)
+            || !inputs.function_ids.contains_key(key)
+        {
+            return None;
+        }
+        let drops = inputs.owned.drops();
+        let [drop] = inputs.drop_index?.emission_rows(point, drops) else {
+            return None;
+        };
+        let drop = drops.get(*drop)?;
+        (drop.point() == point
+            && drop.target() == UnitDropTarget::Named(symbol)
+            && drop.value_origin() == declared.span()
+            && !drop.is_conditional_temporary())
+        .then_some((symbol, declared.span(), owner))
+    }
+}
+
+impl Checker<'_, '_> {
+    pub(in crate::ssa::refine::subset) fn imported_string_field_output(&self) -> Option<()> {
+        use super::super::RefineBody;
+        use lang_frontend::{
+            ownership_checking::OwnershipBindingKind,
+            parser::{Expression, Statement},
+            type_checking::UnitAggregateProjectionReceiver,
+        };
+        let inputs = self.inputs;
+        let ast = inputs.parsed.ast();
+        let typed = inputs.typed;
+        let [root] = inputs.parameters.as_slice() else {
+            return None;
+        };
+        let RefineBody::Block(body) = inputs.body else {
+            return None;
+        };
+        let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+            return None;
+        };
+        let [statement] = elements.as_slice() else {
+            return None;
+        };
+        let Statement::Expression { expression } = ast.statements().get(*statement).ok()?.payload()
+        else {
+            return None;
+        };
+        let Expression::Call { arguments, .. } = ast.expressions().get(*expression).ok()?.payload()
+        else {
+            return None;
+        };
+        let [argument] = arguments.as_slice() else {
+            return None;
+        };
+        let call = self.id(*expression);
+        let arg = self.id(argument.value);
+        let owner = self.symbol_type(*root)?;
+        let string = typed.types().builtin(BuiltinType::String)?;
+        let consumer = typed.call(call)?;
+        let projection = typed.aggregate_projection(arg)?;
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return None;
+        };
+        if inputs.function_item.is_none()
+            || inputs.receiver.is_some()
+            || inputs.static_self.is_some()
+            || inputs.borrow_return.is_some()
+            || inputs.carrier_return.is_some()
+            || !inputs.substitutions.is_empty()
+            || !self.unit(inputs.return_type)
+            || inputs.modes.as_slice() != [ParameterMode::Borrow]
+            || inputs.owned.binding_kind(*root) != Some(OwnershipBindingKind::Shared)
+            || !self.closed_nonresource_class(owner)
+            || !self.class_field(owner, projection.field())
+            || projection.ty() != string
+            || typed.expression_category(arg) != Some(ExpressionCategory::Place)
+            || receiver.source_unit() != inputs.source_unit
+            || self.reference(receiver.expression()) != Some(*root)
+            || !matches!(
+                ast.expressions().get(receiver.expression()).ok()?.payload(),
+                Expression::Name
+            )
+            || consumer.expression() != call
+            || !matches!(consumer.target(), UnitCallTarget::External(_))
+            || !consumer.prints_line()
+            || consumer.aborts()
+            || consumer.receiver().is_some()
+            || consumer.result_source() != CallableResultSource::Owned
+            || !self.unit(consumer.return_type())
+            || !matches!(consumer.arguments(), [parameter] if parameter.mode() == ParameterMode::Borrow
+                && parameter.parameter_type() == string && parameter.argument_index() == 0
+                && parameter.parameter_index() == 0)
+            || !inputs.owned.call_argument_completed(arg)
+            || !inputs.owned.call_site_was_entered(call)
+            || inputs.owned.call_may_dispatch(call) != Some(true)
+        {
+            return None;
+        }
+        let index = inputs.drop_index?;
+        let loans = inputs.owned.loans();
+        let loan = index.exact_call_loan(call, arg, loans)?;
+        let UnitLoanTarget::Place(place) = loan.target() else {
+            return None;
+        };
+        let point = UnitDropPoint::CallReturn(call);
+        let drops = inputs.owned.drops();
+        let ends = inputs.owned.direct_call_loan_ends();
+        let ([end], 1) = (
+            index.direct_call_end_rows(point, ends),
+            index.direct_call_end_count(call, ends),
+        ) else {
+            return None;
+        };
+        let end = ends.get(*end)?;
+        (index.call_loan_count(call, loans) == 1
+            && loan.kind() == LoanKind::Shared
+            && place.root() == *root
+            && place.as_field_path() == Some(&[projection.field()][..])
+            && end.point() == point
+            && end.loan() == loan
+            && end.preceding_drops() == 0
+            && end.preceding_call_loan_ends() == 0
+            && index.emission_rows(point, drops).is_empty())
+        .then_some(())
+    }
+}
+
+impl Checker<'_, '_> {
+    /// Observation through the callee's imported ABI loan does not form a
+    /// caller-local child to close. Prove the exact shared root, then keep
+    /// the ordinary print and its SSA lifetime behavior unchanged.
+    pub(in crate::ssa::refine::subset) fn imported_string_root_output(&self) -> Option<()> {
+        use super::super::RefineBody;
+        use lang_frontend::{
+            ownership_checking::OwnershipBindingKind,
+            parser::{Expression, Statement},
+        };
+        let inputs = self.inputs;
+        let [root] = inputs.parameters.as_slice() else {
+            return None;
+        };
+        if inputs.function_item.is_none()
+            || inputs.receiver.is_some()
+            || inputs.static_self.is_some()
+            || inputs.borrow_return.is_some()
+            || inputs.carrier_return.is_some()
+            || !inputs.substitutions.is_empty()
+            || !self.unit(inputs.return_type)
+            || inputs.modes.as_slice() != [ParameterMode::Borrow]
+            || inputs.owned.binding_kind(*root) != Some(OwnershipBindingKind::Shared)
+            || !self.symbol_type(*root).is_some_and(|ty| self.string(ty))
+        {
+            return None;
+        }
+        let RefineBody::Block(body) = inputs.body else {
+            return None;
+        };
+        let ast = inputs.parsed.ast();
+        let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+            return None;
+        };
+        let [stmt] = elements.as_slice() else {
+            return None;
+        };
+        let Statement::Expression { expression } = ast.statements().get(*stmt).ok()?.payload()
+        else {
+            return None;
+        };
+        let Expression::Call {
+            arguments,
+            type_arguments,
+            ..
+        } = ast.expressions().get(*expression).ok()?.payload()
+        else {
+            return None;
+        };
+        let [arg] = arguments.as_slice() else {
+            return None;
+        };
+        let call = self.id(*expression);
+        let operand = self.id(arg.value);
+        let consumer = inputs.typed.call(call)?;
+        let string = inputs.typed.types().builtin(BuiltinType::String)?;
+        if arg.mode_marker.is_some()
+            || arg.named_prefix.is_some()
+            || !type_arguments.is_empty()
+            || !matches!(
+                ast.expressions().get(arg.value).ok()?.payload(),
+                Expression::Name
+            )
+            || self.reference(arg.value) != Some(*root)
+            || self.expression_type(arg.value) != Some(string)
+            || inputs.typed.expression_category(operand) != Some(ExpressionCategory::Place)
+            || inputs.typed.non_null_use(operand).is_some()
+            || consumer.expression() != call
+            || !matches!(consumer.target(), UnitCallTarget::External(_))
+            || !consumer.prints_line()
+            || consumer.aborts()
+            || consumer.receiver().is_some()
+            || consumer.result_source() != CallableResultSource::Owned
+            || !self.unit(consumer.return_type())
+            || !matches!(consumer.arguments(), [parameter] if parameter.mode() == ParameterMode::Borrow
+                && parameter.parameter_type() == string && parameter.argument_index() == 0
+                && parameter.parameter_index() == 0 && parameter.category() == ExpressionCategory::Place
+                && !parameter.crosses_thread())
+            || !inputs.owned.call_argument_completed(operand)
+            || !inputs.owned.call_site_was_entered(call)
+            || inputs.owned.call_may_dispatch(call) != Some(true)
+            || inputs.typed.expression_falls_through(call) != Some(true)
+        {
+            return None;
+        }
+        let index = inputs.drop_index?;
+        let loans = inputs.owned.loans();
+        let loan = index.exact_call_loan(call, operand, loans)?;
+        let ends = inputs.owned.direct_call_loan_ends();
+        let drops = inputs.owned.drops();
+        (index.call_loan_count(call, loans) == 1
+            && loan.kind() == LoanKind::Shared
+            && matches!(loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == *root)
+            && index.direct_call_end_count(call, ends) == 0
+            && [UnitDropPoint::CallReturn(call), UnitDropPoint::AfterExpression(operand),
+                UnitDropPoint::AfterExpression(call), UnitDropPoint::AfterStatement(
+                    lang_frontend::type_checking::UnitStatementId::new(inputs.source_unit, *stmt)),
+                UnitDropPoint::AfterStatement(lang_frontend::type_checking::UnitStatementId::new(
+                    inputs.source_unit, body))]
+                .into_iter().all(|point| index.emission_rows(point, drops).is_empty()
+                    && index.direct_call_end_rows(point, ends).is_empty()))
+            .then_some(())
+    }
+}

@@ -1,4 +1,5 @@
 //! AST dispatch after typed operations and the direct short-circuit chain.
+use super::super::places::MemberPlaceRoute;
 use super::{
     AccessKind, Checker, Expression, ExpressionId, ExpressionUse, Flows, OwnershipCheckingError,
     State,
@@ -352,45 +353,50 @@ impl Checker<'_> {
             }
             return Ok(flows);
         }
-        let mut state = state;
-        if let Some(place) = self.place(id)? {
-            match usage {
-                ExpressionUse::Read => {
-                    self.access_place(&place, AccessKind::Read, name_span, None, &mut state)?;
-                }
-                ExpressionUse::Consume { parameter_span } => {
-                    self.consume_place(&place, id, name_span, parameter_span, &mut state)?;
-                }
-                ExpressionUse::Place { parameter_span } => {
-                    self.ensure_available(&place, name_span, parameter_span, &state)?;
-                }
+        if matches!(
+            usage,
+            ExpressionUse::Consume {
+                parameter_span: None
             }
-            Ok(Flows::next(state))
-        } else if self
-            .typed
-            .aggregate_projection(self.unit_expression(id))
-            .is_some()
-            && self.element_place_descriptor(receiver)?.is_some()
+        ) && self.active_indexed_copy_use == Some(id)
+            && let Some((descriptor, element)) = self.indexed_copy_field(id, receiver, &state)?
         {
-            // 与单文件所有权检查保持一致：元素后的聚合字段投影仍是 Place，
-            // 其精确 drop 计划由 liveness 标记为 IndexPlace 暂缓。
-            self.check_expression(
+            return self.check_indexed_copy_field(id, name_span, descriptor, element, state);
+        }
+        let mut state = state;
+        match self.member_place_route(id, receiver)? {
+            MemberPlaceRoute::Named(place) => {
+                match usage {
+                    ExpressionUse::Read => {
+                        self.access_place(&place, AccessKind::Read, name_span, None, &mut state)?;
+                    }
+                    ExpressionUse::Consume { parameter_span } => {
+                        self.consume_place(&place, id, name_span, parameter_span, &mut state)?;
+                    }
+                    ExpressionUse::Place { parameter_span } => {
+                        self.ensure_available(&place, name_span, parameter_span, &state)?;
+                    }
+                }
+                Ok(Flows::next(state))
+            }
+            MemberPlaceRoute::IndexedFieldNeedsProof(_) => self.check_expression(
                 receiver,
                 state,
                 ExpressionUse::Place {
                     parameter_span: None,
                 },
-            )
-        } else {
-            let diagnostic_count = self.diagnostics.len();
-            let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
-            if flows.next.is_some()
-                && self.diagnostics.len() == diagnostic_count
-                && let ExpressionUse::Consume { parameter_span } = usage
-            {
-                self.reject_unrooted_field_move(id, name_span, parameter_span)?;
+            ),
+            MemberPlaceRoute::Unrooted => {
+                let diagnostic_count = self.diagnostics.len();
+                let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
+                if flows.next.is_some()
+                    && self.diagnostics.len() == diagnostic_count
+                    && let ExpressionUse::Consume { parameter_span } = usage
+                {
+                    self.reject_unrooted_field_move(id, name_span, parameter_span)?;
+                }
+                Ok(flows)
             }
-            Ok(flows)
         }
     }
 }

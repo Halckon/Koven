@@ -97,7 +97,7 @@ pub(crate) fn replace_span_with_spaces(
     start: usize,
     end: usize,
 ) -> Option<String> {
-    if start > end || end > orig_text.len() {
+    if !crate::scope_query_kernel::replace_span_bounds_valid(start, end, orig_text.len()) {
         return None;
     }
     let mut out = String::with_capacity(orig_text.len());
@@ -111,7 +111,7 @@ pub(crate) fn replace_span_with_spaces(
 
 /// 将 `orig_text[start..end]` 替换为以 `0` 开头的等长空白占位（保留换行）。
 pub(crate) fn replace_span_with_zero(orig_text: &str, start: usize, end: usize) -> Option<String> {
-    if start > end || end > orig_text.len() {
+    if !crate::scope_query_kernel::replace_span_bounds_valid(start, end, orig_text.len()) {
         return None;
     }
     let mut out = String::with_capacity(orig_text.len());
@@ -226,22 +226,8 @@ pub(crate) fn skip_angle_brackets_backwards(tokens: &[Lexeme], gt_idx: usize) ->
     let mut i = gt_idx;
     while i > 0 && depth > 0 {
         i -= 1;
-        match tokens[i].kind() {
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => depth += 1,
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Less)) => depth -= 1,
-            LexemeKind::Token(TokenKind::Identifier)
-            | LexemeKind::Token(TokenKind::Keyword(_))
-            | LexemeKind::Token(TokenKind::Symbol(
-                Symbol::Comma
-                | Symbol::Dot
-                | Symbol::Question
-                | Symbol::LeftParen
-                | Symbol::RightParen
-                | Symbol::Arrow
-                | Symbol::Ampersand,
-            )) => {}
-            _ => return None,
-        }
+        let step_tok = crate::scope_query_kernel::classify_angle_scan_token(tokens[i].kind());
+        depth = crate::scope_query_kernel::step_angle_brackets_backwards(depth, step_tok)?;
     }
     if depth != 0 || i == 0 {
         return None;
@@ -275,7 +261,7 @@ pub(crate) fn is_inside_nominal_decl(
         .and_then(|p| p.ast().items().get(decl.root()).ok())
         .is_some_and(|item| {
             let span = item.span();
-            span.start() <= cursor_offset && cursor_offset <= span.end()
+            crate::scope_query_kernel::span_contains_offset(span.start(), span.end(), cursor_offset)
         })
 }
 
@@ -299,12 +285,11 @@ pub(crate) fn expression_type_ending_at(
         };
         let exact_start = expr_start == Some(span.start());
         let len = span.len();
-        let replace = match best {
-            None => true,
-            Some((best_exact, best_len, _)) => {
-                (exact_start && !best_exact) || (exact_start == best_exact && len > best_len)
-            }
-        };
+        let replace = crate::scope_query_kernel::should_replace_best_expr(
+            best.map(|(best_exact, best_len, _)| (best_exact, best_len)),
+            exact_start,
+            len,
+        );
         if replace {
             best = Some((exact_start, len, ty));
         }
@@ -361,15 +346,7 @@ pub(crate) fn local_symbols_in_scope<'a>(
             if sym.scope() != sid || sym.span().start() >= offset {
                 continue;
             }
-            if !matches!(
-                sym.kind(),
-                FrontSymbolKind::Variable
-                    | FrontSymbolKind::ValueParameter
-                    | FrontSymbolKind::ForBinding
-                    | FrontSymbolKind::LambdaParameter
-                    | FrontSymbolKind::Constant
-                    | FrontSymbolKind::TypeParameter
-            ) {
+            if !crate::scope_query_kernel::is_visible_local_symbol_kind(sym.kind()) {
                 continue;
             }
             if matches!(

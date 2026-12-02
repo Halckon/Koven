@@ -27,11 +27,12 @@ impl Checker<'_> {
                 "Map.withValue expects exactly 2 arguments",
                 span,
             )?;
-            self.check_construction_operands(arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_falls_through,
-            });
+            return self.check_rejected_map_method_operands(
+                expression,
+                receiver,
+                receiver_falls_through,
+                arguments,
+            );
         }
         let unit = self.builtin(BuiltinType::Unit);
         let action_type = self.types.intern(TypeKind::Function {
@@ -42,12 +43,16 @@ impl Checker<'_> {
             }],
             return_type: unit,
         });
-        let mut falls_through = receiver_falls_through;
+        let mut ordinary = receiver_falls_through;
         let mut reachable = self.pending_expression_exit(receiver, receiver_falls_through);
         for (argument, expected) in arguments.iter().zip([key_type, action_type]) {
-            let result =
-                self.check_pending_operand(argument.value, Some(expected), None, &mut reachable)?;
-            falls_through &= result.falls_through;
+            let result = self.check_operand_flow(
+                argument.value,
+                Some(expected),
+                None,
+                &mut ordinary,
+                &mut reachable,
+            )?;
             if !self.is_error(result.ty)
                 && !self.is_deferred(result.ty)
                 && !self.assignable(result.ty, expected)
@@ -60,6 +65,7 @@ impl Checker<'_> {
                 )?;
             }
         }
+        self.note_pending_exit(expression, reachable);
         self.map_descriptors
             .with_values
             .push(MapWithValueDescriptor::new(
@@ -73,7 +79,7 @@ impl Checker<'_> {
             ));
         Ok(ExprCheck {
             ty: self.builtin(BuiltinType::Boolean),
-            falls_through,
+            falls_through: ordinary,
         })
     }
 }

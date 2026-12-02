@@ -687,3 +687,53 @@ fn missing_pattern_closer_stops_single_and_project_before_recovery_and_output() 
         }
     }
 }
+
+#[test]
+fn discarded_result_reports_the_same_error_in_single_and_project_check() {
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let source = directory.join("src/main.ko");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"must-use\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    for (statement, rejected) in [("make()", true), ("val ignored = make()", false)] {
+        fs::write(
+            &source,
+            format!(
+                "fun make(): Result<Int, String> = Ok(1)\nfun main() {{\n    {statement}\n}}\n"
+            ),
+        )
+        .unwrap();
+        for output in [
+            kovenc([OsStr::new("check"), source.as_os_str()]),
+            kovenc([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+        ] {
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.code(), Some(i32::from(rejected)), "{stderr}");
+            assert!(output.stdout.is_empty());
+            if rejected {
+                assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+                assert!(
+                    stderr.starts_with("error[L0171] ")
+                        && stderr.contains("main.ko:3:5-3:11: Result value must be used"),
+                    "{stderr}"
+                );
+                assert!(
+                    stderr.contains(
+                        "propagate with `?`, handle with `when`, or bind to a local `val`"
+                    ),
+                    "{stderr}"
+                );
+            } else {
+                assert!(stderr.is_empty(), "{stderr}");
+            }
+        }
+    }
+}
