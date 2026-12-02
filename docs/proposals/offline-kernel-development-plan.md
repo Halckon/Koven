@@ -110,6 +110,14 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 另以 `cf2dcb55e4de04e5719f249bb92e823dcf687c4d` 的 [#519 原件](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)核对条件析构。保持调用与构造不变，分别选择省略假臂、显式空假臂或含 `println("retain arm")` 的假臂，并分别选择隐式结束或在共同出口的 `println("join")` 后加 `return`。显式空假臂配合显式返回时，原生输出 9 行、71 字节；打印假臂配合显式返回时输出 10 行、82 字节。两者的 `check` 与 `run` 都退出 0，输出符合各自的逐字节预期。其余四种写法（含原件）两条命令都以 `ownership analysis contains deferred codegen facts` 退出 2，stdout 为空。这六例单独记录。
 
+### 共享借用与移动冲突的原因重放
+
+运行 `python3 -B -m scripts.loan_kernel.ir1_shared_conflict_replay --compiler <kovenc路径>`。重放前用 Git 对照 #518 合入点 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 的两对原件，报告中的 SHA-256 标识实际输入。选择将同一局部作为 Shared、Own 实参的两个 L0135 拒例，第一实参分别为整值和单层字段。每例保留原样并另测在逗号后换行的写法。换行后移动在第 9 行，起借仍在第 8 行，消费形参声明在第 3 行。
+
+v1 的主区间指向移动实参，两个不同角色的标签分别定位最初借用的表达式和选中的 `own second: Resource` 声明。K1 只给出移动行、起借行和 shared 权限。从 `.lk` 独立构建的 Python 图以 LoanBegin 和 Move 提供根、字段投影及字节区间。四组比较单独计数，#518 的历史分母继续为判定 10 例、拒例诊断 5 例。
+
+在主干 `0f4f642ac8ec702af4e371ea91a38713b6ba46c7`（#593，工件 SHA-256 `a86cee1e51abd66b236246e542d05ec11c7767fb81196e73a563bb052e577b81`）与上节 #600 的固定编译器上分别得到 4/4。对原样输出分别移除形参标签、互换标签角色、重复起借标签，或将 K1 消息改为第 1 行的 exclusive 借用。两份工件、两个案例共 16 次变异，历史诊断项均匹配，新增原因检查均报告差异。
+
 ### 在同一宿主上轮换 v1 前端
 
 运行 `scripts/loan_kernel/replay_phase2_baseline.sh <宿主修订> <v1前端修订>`。两个参数接受本地 Git 可解析的提交或 tag，命令打印各自的完整提交 SHA。第一次选择已验证的宿主，之后只改第二个参数即可比较前端版本。
@@ -121,6 +129,8 @@ scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56
 宿主提交提供整个 `scripts/loan_kernel/`（含独立 Cargo 锁文件）及树外的 `partial-move.ko` 字段语料。其他文件来自前端提交，包含根 Cargo 配置、Rust 工具链声明和编译时引用的标准库。命令在临时目录运行宿主的 `cargo test --locked --offline`，需要本机已有相应工具链和依赖。依赖或源码接口不兼容时，保留 Cargo 的失败状态。完整编译器的诊断与原生执行由各自的固定工件另行重放。 [轮换命令](../../scripts/loan_kernel/replay_phase2_baseline.sh)
 
 固定示例中的宿主，历史前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 #533 合入点 `2ff17b9e2c3dcf15f3ff0430eb044db180f8db14` 各通过 25 项。另取仅含字段测试的宿主 `c99b2143e6c6f818998e55e9fdc2400531872d15`，搭配自带三个测试入口的前端修订 `ae8453ba57f8523d1551524a8516118db8c847de`，Cargo 只发现预期的 `fields.rs`，9 项通过。
+
+固定主干宿主 `e6a3434229eec67324360694acf44fbd56906c6a`，用同一命令分别载入较早前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 #600 合入点 `9ffb63d766cabfa755d38098b565d8d33eedc2f5`。两次使用的 `crates/lang-frontend/src/` 源码树不同，均通过全部 74 项 Phase 2 宿主测试，零跳过。
 
 ## P1 首片输入和交接
 
@@ -234,9 +244,9 @@ Rust/Python 全路径清理差分显式使用相同预算。十个串联菱形�
 
 ### 从真实条件消费源码推导出口清理
 
-单文件 Phase 2 宿主按已解析的声明、类型与字节区间，把带一个具名 Boolean 条件的 Unit 函数投影为四块正常控制流图。首片支持根作用域中的单字段词法资源、同步 Own 消费，以及同一块内已明确移交该槽后的重新构造。宿主核实资源析构只打印自身存储的 String 字段，消费函数体为空或只做标准字面量打印。遇到未知效果、复杂条件或插值时退出。投影只使用 AST、名称和基础 Phase 2 类型事实；所有权、标志和析构顺序由内核计算。[源码适配](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/mod.rs)
+单文件 Phase 2 宿主按已解析的声明、类型与字节区间，把带一个具名 Boolean 条件的 Unit 函数投影为四块正常控制流图。首片支持根作用域中的单字段词法资源、同步 Own 消费，以及直接构造新资源的根槽赋值。宿主核实资源析构只打印自身存储的 String 字段，消费函数体为空或只做标准字面量打印。遇到未知效果、复杂条件或插值时退出。投影只使用 AST、名称和基础 Phase 2 类型事实；所有权、标志和析构顺序由内核计算。[源码适配](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/mod.rs)
 
-在条件消费主例中，共同出口先析构 `unrelated`，只有保留路径再析构 `original`。在消费后重新初始化的对照中，两条路径都持有 `original`，无需标志；实际清理动作分别指回初始声明和替代赋值的源码区间。连续两次移交时，内核在第二个实参报 `MOVE_UNAVAILABLE`。仍存活的 `var` 可在 v1 中被覆盖并析构旧值；宿主会将这种赋值报告为超出当前投影范围。[正反例](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
+在条件消费主例中，共同出口先析构 `unrelated`，只有保留路径再析构 `original`。在消费后重新初始化的对照中，两条路径都持有 `original`，无需标志；实际清理动作分别指回初始声明和替代赋值的源码区间。连续两次移交时，内核在第二个实参报 `MOVE_UNAVAILABLE`。最初的宿主只接受同块移交后的赋值。现在也能投影仍存活的可变槽及不同路径占用状态发生分歧的赋值。[正反例](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
 
 对 #519 原件分别变换假臂（省略、空块、单次字面量打印）和共同出口（隐式、显式无值 `return`），六种写法得到同一组按路径的析构动作。显式假臂取对应臂的源码范围，显式返回取 `return` 关键字范围。省略时分别取真臂或函数体末尾的零宽位置。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test source_cleanup explicit_exit` 可核对源码位置和两条清理路径。#593 编译器上仅显式假臂配合显式返回的两例原生通过，其他四例仍报 deferred。[六格回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/explicit_exit.rs) · [原生基线记录](https://github.com/Halckon/Koven/pull/612)
 
@@ -258,6 +268,16 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 两项跨语言回归把同一批源码生成的 Rust 出口计划交给 Python IR2 析构检查器。两份原计划均通过。删除条件消费臂的标志清除后，检查器在共同出口报告槽 0 的 `DOUBLE_DROP`。删除重初始化例中槽 0 的出口析构后，检查器在同一出口报告 `LEAK_ON_RETURN`。[差分测试](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
 
 另在临时矩阵中对两个可变根槽分别选择保留、移交、移交后重新构造，并交换两槽的操作顺序，去重后得到 13 份源码。26 条离线路径的标志、逆序持有者和初始化区间均与逐例预期相符。两份 P0 编译器各有 5 例可运行且输出逐字节匹配，其余 8 例的静态检查和原生运行都返回相同的 deferred 错误。
+
+### 覆盖时析构旧实例
+
+`ReplaceFresh` 表示同类型新资源的 RHS 已正常完成，即将提交给指定可变槽。声明仍用 `Init`。内核根据赋值点的占用状态决定是否析构旧值；新值的身份取自这次赋值的位置。具体轨迹用 `Overwrite` 记录被替换的旧实例，返回清理接口只列出出口仍持有的实例。[覆盖轨迹回归](../../scripts/loan_kernel/rust/tests/fresh_replacement.rs)
+
+在条件移交后合流再赋值，两条路径在共同出口都持有新实例。只有保留旧实例的路径在赋值点执行析构，因此标志要在提交新值前查询。Rust 计划同时给出覆盖位置、旧值来源、占用条件与后续标志写入。Python IR2 执行计划时，遗漏提交前的析构会报 `OVERWRITE_WITHOUT_DROP`，改成无条件析构会报 `DOUBLE_DROP`。在后续还有条件出口的图上，删掉赋值后的置位会报 `LEAK_ON_RETURN`。[标志与来源测试](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)
+
+两份固定 P0 编译器均静默通过连续覆盖源码的静态检查，原生运行的 10 行输出逐字节吻合。在覆盖路径上旧实例依次打印 `original`、`first`，合流后依次打印 `join`、`unrelated`、`replacement`。对条件移交后在合流点覆盖的同一份回归源码，两者的 `check` 和 `run` 均以 `deferred codegen facts` 退出 2；其原生顺序仍缺证据。
+
+单文件源码宿主只将已解析的直接资源构造映射为该操作。函数调用、返回已有实例、自赋值、失败返回以及字段或 Inout 写入仍需分别建模。普通工厂 RHS 和 RHS 自身移交旧实例的顺序已有[独立原生样例](https://github.com/Halckon/Koven/blob/ff37dfb70e4af848e5d9260bda7f88565399916b/scripts/loan_kernel/differential_cases/cleanup-live-replacement.ko)。
 
 ## 一层 Shared 包装的被调方来源
 

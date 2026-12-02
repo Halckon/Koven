@@ -40,7 +40,8 @@ impl Outputs {
                         literals.push(*literal);
                     }
                     match event.disposition {
-                        Disposition::StorageDead | Disposition::Return => {}
+                        Disposition::Overwrite | Disposition::StorageDead | Disposition::Return => {
+                        }
                         Disposition::Own { argument: 0 } => {
                             let Op::CallUnit { callee, .. } =
                                 &input.blocks[*block].statements[event.statement].op

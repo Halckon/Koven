@@ -14,8 +14,8 @@ Architecture 只描述当前仓库已经落地的结构，不保存决策历史�
          → typed SSA → LLVM IR → object → linker → 本机可执行文件
 ```
 
-五个 workspace member 保持单向依赖：frontend 提供语言事实，codegen 消费事实并封装 LLVM，
-CLI 编排构建/链接/运行，LSP 复用 frontend，lang-std 提供 Koven 标准库源码。
+六个 workspace member 保持单向依赖：frontend 提供语言事实，codegen 消费事实并封装 LLVM，
+CLI 编排构建/链接/运行并复用无 LLVM 的 `lang-cli-kernel` 纯内核，LSP 复用 frontend，lang-std 提供 Koven 标准库源码。
 
 ## 当前成熟度
 

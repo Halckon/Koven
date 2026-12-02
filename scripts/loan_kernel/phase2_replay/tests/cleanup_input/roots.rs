@@ -151,8 +151,7 @@ impl Source<'_> {
         target: ExpressionId,
         value: ExpressionId,
         slots: &Slots,
-        prior: &[Step],
-    ) -> Result<(usize, Span), String> {
+    ) -> Result<(Op, Span), String> {
         let assignment = self
             .typed
             .assignment(self.id(expr))
@@ -169,23 +168,7 @@ impl Source<'_> {
         {
             return Err("requires a direct same-type replacement on a root slot".into());
         }
-        // Init 不能表示覆盖仍存活值时的旧值析构。只接受同块内该槽最后一次操作是 Own 移交的赋值。
-        let handed_off = prior.iter().rev().find_map(|step| match &step.op {
-            Op::Init(owner) if *owner == local => Some(false),
-            Op::CallUnit { callee, arguments }
-                if arguments.iter().any(|arg| arg.local == local) =>
-            {
-                Some(slots.callees[*callee].1.mode == Mode::Own)
-            }
-            _ => None,
-        });
-        if handed_off != Some(true) {
-            return Err(
-                "replacement requires a preceding Own handoff of this slot in the same block"
-                    .into(),
-            );
-        }
-        Ok((local, literal))
+        Ok((Op::ReplaceFresh(local), literal))
     }
 
     fn call_step(
@@ -252,9 +235,10 @@ impl Source<'_> {
     ) -> Result<(), String> {
         let node = self.statement(id)?;
         let span = bytes(node.span());
-        let (slot, literal) = match node.payload() {
+        let (op, literal) = match node.payload() {
             Statement::LocalVariable { declaration } if root_scope => {
-                self.declare(*declaration, false, slots)?
+                let (slot, literal) = self.declare(*declaration, false, slots)?;
+                (Op::Init(slot), literal)
             }
             Statement::Expression { expression } => match self.expression(*expression)?.payload() {
                 Expression::Assignment {
@@ -262,7 +246,7 @@ impl Source<'_> {
                     operator: AssignmentOperator::Assign,
                     value,
                     ..
-                } => self.assign(*expression, *target, *value, slots, steps)?,
+                } => self.assign(*expression, *target, *value, slots)?,
                 Expression::Call { .. } => {
                     if let Some(op) =
                         self.call_step(*expression, slots, block, steps.len(), outputs)?
@@ -286,10 +270,7 @@ impl Source<'_> {
             },
             literal,
         );
-        steps.push(Step {
-            op: Op::Init(slot),
-            span,
-        });
+        steps.push(Step { op, span });
         Ok(())
     }
 }

@@ -6,9 +6,10 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-MEMBERS = frozenset({"lang-frontend", "lang-codegen", "lang-cli", "lang-lsp", "lang-std"})
+MEMBERS = frozenset({"lang-frontend", "lang-codegen", "lang-cli", "lang-cli-kernel", "lang-lsp", "lang-std"})
 EDGES = frozenset({("lang-codegen", "lang-frontend"), ("lang-cli", "lang-codegen"),
-                   ("lang-cli", "lang-frontend"), ("lang-lsp", "lang-frontend")})
+                   ("lang-cli", "lang-frontend"), ("lang-cli", "lang-cli-kernel"),
+                   ("lang-lsp", "lang-frontend")})
 
 
 def check_metadata(metadata):
@@ -16,8 +17,8 @@ def check_metadata(metadata):
     ids = metadata["workspace_members"]
     packages = [p for p in metadata["packages"] if p["id"] in ids]
     names = [p["name"] for p in packages]
-    if len(ids) != 5 or len(names) != 5 or set(names) != MEMBERS:
-        errors.append("workspace must contain exactly the five approved members")
+    if len(ids) != 6 or len(names) != 6 or set(names) != MEMBERS:
+        errors.append("workspace must contain exactly the six approved members")
     paths = {}
     for package in packages:
         try:
@@ -62,4 +63,4 @@ if __name__ == "__main__":
     errors = check_metadata(json.loads(result.stdout))
     if errors:
         raise SystemExit("\n".join(errors))
-    print("Direct declarations: 5 members, 4 allowed edges; transitive/patch/config/lock freshness not checked.")
+    print("Direct declarations: 6 members, 5 allowed edges; transitive/patch/config/lock freshness not checked.")
