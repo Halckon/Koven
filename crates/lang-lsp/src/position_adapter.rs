@@ -18,10 +18,9 @@ pub(crate) fn utf16_position(
     offset: usize,
 ) -> Result<Position, PositionMappingError> {
     let (line, column) = sources.position_utf16(source_id, offset)?;
-    Ok(Position::new(
-        u32::try_from(line).map_err(|_| PositionMappingError::PositionOverflow)?,
-        u32::try_from(column).map_err(|_| PositionMappingError::PositionOverflow)?,
-    ))
+    let (line, column) = crate::position_adapter_kernel::u32_position_in_bounds(line, column)
+        .ok_or(PositionMappingError::PositionOverflow)?;
+    Ok(Position::new(line, column))
 }
 
 /// 把打开 buffer 中的 0-based UTF-16 cursor 转回 UTF-8 byte boundary。
@@ -57,7 +56,7 @@ pub(crate) fn apply_content_changes(
         };
         let start_byte = utf16_pos_in_text(&text, range.start)?;
         let end_byte = utf16_pos_in_text(&text, range.end)?;
-        if start_byte > end_byte {
+        if !crate::position_adapter_kernel::change_byte_range_valid(start_byte, end_byte) {
             return Err(PositionMappingError::InvalidChangeRange);
         }
         text.replace_range(start_byte..end_byte, &change.text);
@@ -82,12 +81,12 @@ fn utf16_pos_in_text(text: &str, pos: Position) -> Result<usize, PositionMapping
     let (content_end, _) = next_line_bounds(bytes, line_start);
     let mut utf16 = 0usize;
     for (rel, ch) in text[line_start..content_end].char_indices() {
-        if utf16 == target_col {
-            return Ok(line_start + rel);
-        }
-        utf16 += ch.len_utf16();
-        if utf16 > target_col {
-            return Err(PositionMappingError::InsideSurrogatePair);
+        match crate::position_adapter_kernel::utf16_column_step(utf16, ch.len_utf16(), target_col) {
+            crate::position_adapter_kernel::Utf16ColumnStep::Hit => return Ok(line_start + rel),
+            crate::position_adapter_kernel::Utf16ColumnStep::SplitSurrogate => {
+                return Err(PositionMappingError::InsideSurrogatePair);
+            }
+            crate::position_adapter_kernel::Utf16ColumnStep::Advance(next) => utf16 = next,
         }
     }
     if utf16 == target_col {
@@ -98,22 +97,7 @@ fn utf16_pos_in_text(text: &str, pos: Position) -> Result<usize, PositionMapping
 }
 
 fn next_line_bounds(bytes: &[u8], start: usize) -> (usize, usize) {
-    let mut i = start;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\r' => {
-                let next = if bytes.get(i + 1) == Some(&b'\n') {
-                    i + 2
-                } else {
-                    i + 1
-                };
-                return (i, next);
-            }
-            b'\n' => return (i, i + 1),
-            _ => i += 1,
-        }
-    }
-    (bytes.len(), bytes.len())
+    crate::position_adapter_kernel::next_line_bounds(bytes, start)
 }
 
 #[derive(Debug)]

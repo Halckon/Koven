@@ -32,12 +32,14 @@ class CleanupResult:
 
 
 def _reachable_dag(
-    graph: ir0_graph.OwnershipGraph,
+    graph: ir0_graph.OwnershipGraph, max_path_prefixes: int | None,
 ) -> dict[str, ir0_graph.BasicBlock] | CleanupResult:
     ownership = ir1_ownership.analyze(graph)
     if ownership.verdict != "accept":
         detail = ownership.detail or "所有权分析拒绝了输入图"
         code = "OWNERSHIP_REJECT" if ownership.verdict == "reject" else "OWNERSHIP_INPUT"
+        if ownership.structure_code == "STRUCT_BLOCK_ID":
+            code = "BLOCK_ID_MISMATCH"
         return CleanupResult(ownership.verdict, code=code, detail=detail)
 
     blocks = {}
@@ -49,8 +51,6 @@ def _reachable_dag(
         if name in blocks:
             continue
         block = blocks[name] = graph.blocks[name]
-        if block.block_id != name:
-            return CleanupResult("invalid-graph", code="BLOCK_ID_MISMATCH", detail=f"CFG 块 {name} 自报 ID {block.block_id}")
         if block.terminator.kind not in ("Goto", "Branch", "Return"):
             return CleanupResult("unsupported", code="UNSUPPORTED_TERMINATOR", detail=block.terminator.kind)
         for stmt in block.stmts:
@@ -64,6 +64,25 @@ def _reachable_dag(
         sorter.prepare()
     except CycleError:
         return CleanupResult("unsupported", code="CYCLIC_GRAPH", detail="回边需要区分各轮 Init 的动态身份")
+    if max_path_prefixes is not None:
+        # 每个前驱传递到此块的前缀数，按入口到出口的拓扑顺序扣费。
+        remaining = max_path_prefixes
+        counts = {graph.entry: 1}
+        while sorter.is_active():
+            ready = sorter.get_ready()
+            for name in ready:
+                prefixes = counts.pop(name)
+                remaining -= prefixes
+                if remaining < 0:
+                    # 普通所有权和 DAG 切片已通过，只需补查逐路径重放本会发现的 Init 覆盖。
+                    strict = ir1_ownership.analyze(graph, require_empty_init=True)
+                    if strict.verdict == "invalid-graph":
+                        return CleanupResult("invalid-graph", code="INIT_OVERWRITE", detail=strict.detail)
+                    return CleanupResult("unsupported", code="PATH_PREFIX_BUDGET",
+                                         detail=f"可达路径前缀超过 {max_path_prefixes}")
+                for successor in dict.fromkeys(blocks[name].terminator.successors()):
+                    counts[successor] = counts.get(successor, 0) + prefixes
+            sorter.done(*ready)
     return blocks
 
 
@@ -94,24 +113,30 @@ def _at_boundary(
     return None
 
 
-def _walk(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...] | None) -> CleanupResult:
-    blocks = _reachable_dag(graph)
+def _walk(
+    graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...] | None, *, max_path_prefixes: int | None = None,
+) -> CleanupResult:
+    blocks = _reachable_dag(graph, max_path_prefixes)
     if isinstance(blocks, CleanupResult):
         return blocks
     candidate = None
     if actions is not None:
+        actions = tuple(actions)
         candidate = defaultdict(list)
         for action in actions:
             candidate[(action.path, action.statement_index)].append(action)
 
     plan: list[CleanupAction] = []
-    pending: list[tuple[tuple[str, ...], dict[str, ResourceId], set[ResourceId]]] = [((graph.entry,), {}, set())]
+    pending: list[tuple[list[str], dict[str, ResourceId], set[ResourceId]]] = [([graph.entry], {}, set())]
     while pending:
         path, owners, cleaned = pending.pop()
         block = blocks[path[-1]]
+        boundary_path = None
         for index, stmt in enumerate(block.stmts):
             if stmt.kind == "StorageDead":
-                error = _at_boundary(path, index, {stmt.local}, owners, cleaned, plan, candidate)
+                if boundary_path is None:
+                    boundary_path = tuple(path)
+                error = _at_boundary(boundary_path, index, {stmt.local}, owners, cleaned, plan, candidate)
                 if error is not None:
                     return error
             elif stmt.kind == "Init":
@@ -128,22 +153,34 @@ def _walk(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...] | 
                     owners[stmt.destination.root] = resource
 
         if block.terminator.kind == "Return":
-            error = _at_boundary(path, len(block.stmts), set(owners), owners, cleaned, plan, candidate)
+            error = _at_boundary(boundary_path or tuple(path), len(block.stmts), set(owners), owners, cleaned, plan, candidate)
             if error is not None:
                 return error
-        for successor in reversed(tuple(dict.fromkeys(block.terminator.successors()))):
-            pending.append(((*path, successor), owners.copy(), cleaned.copy()))
+        successors = tuple(dict.fromkeys(block.terminator.successors()))
+        if successors:
+            # 首条边接管当前路径和资源状态，只有待另行访问的分支需要快照。
+            for sibling in reversed(successors[1:]):
+                pending.append((path + [sibling], owners.copy(), cleaned.copy()))
+            path.append(successors[0])
+            pending.append((path, owners, cleaned))
 
     if candidate:
         return CleanupResult("invalid-plan", code="UNKNOWN_BOUNDARY", detail="候选动作不对应可达清理边界")
     return CleanupResult("accept", tuple(plan if actions is None else actions))
 
 
-def plan_cleanup(graph: ir0_graph.OwnershipGraph) -> CleanupResult:
+def plan_cleanup(graph: ir0_graph.OwnershipGraph, *, max_path_prefixes: int | None = None) -> CleanupResult:
     """枚举路径上的 StorageDead/Return 清理义务，动作顺序只用于确定性展示。"""
-    return _walk(graph, actions=None)
+    return _walk(graph, actions=None, max_path_prefixes=max_path_prefixes)
 
 
 def verify_cleanup(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...]) -> CleanupResult:
     """执行候选清理动作并检查资源归属与清理次数。"""
-    return _walk(graph, actions)
+    result = _walk(graph, actions)
+    if result.verdict == "accept":
+        # 位置信息可能以数值相等命中边界和资源。先保留错图、错 owner、重复动作等既有诊断。
+        for action in result.actions:
+            if type(action.statement_index) is not int or type(action.resource.init_index) is not int:
+                return CleanupResult("invalid-plan", code="INVALID_COORDINATE",
+                                     detail="清理边界与初始化位置必须是整数")
+    return result

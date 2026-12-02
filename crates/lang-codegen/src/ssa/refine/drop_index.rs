@@ -7,6 +7,7 @@ mod borrow_return_origins;
 mod construction_work;
 mod direct_call_ends;
 mod exact_call_loans;
+mod forwarded_sources;
 #[cfg(test)]
 pub(super) mod guarded_capture_work;
 #[cfg(test)]
@@ -76,7 +77,9 @@ pub(in crate::ssa) struct RefineDropIndex {
     assignments: OnceCell<HashMap<UnitExpressionId, usize>>,
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
     argument_contracts: OnceCell<argument_contracts::Rows>,
+    value_deliveries: OnceCell<argument_contracts::Rows>,
     borrow_return_origins: OnceCell<borrow_return_origins::Rows>,
+    forwarded_sources: OnceCell<forwarded_sources::Rows>,
     direct_call_ends: OnceCell<direct_call_ends::Rows>,
     temporary_regions: OnceCell<temporary_regions::Rows>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,

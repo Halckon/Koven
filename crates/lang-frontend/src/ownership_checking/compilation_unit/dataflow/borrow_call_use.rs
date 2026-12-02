@@ -21,6 +21,46 @@ pub(super) mod normal_member;
 pub(super) mod return_argument_probe;
 pub(super) mod return_argument_shape;
 
+pub(super) type DirectBorrowUse = BorrowCallUseFact<
+    UnitExpressionId,
+    crate::name_resolution::UnitSymbolId,
+    LoanTarget,
+    DropPoint,
+>;
+type ReturnCandidate = (ExpressionId, ExpressionId, Option<ExpressionId>);
+
+/// An actual direct handoff in local flow, not yet a planner fact.
+pub(super) struct StagedBorrowCallUse {
+    use_fact: DirectBorrowUse,
+    early: Option<ReturnCandidate>,
+}
+
+impl StagedBorrowCallUse {
+    /// The pending first argument can borrow the exact already-transferred
+    /// backing, without making the use visible to the drop planner.
+    pub(super) fn member_child_use(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+    ) -> Option<&DirectBorrowUse> {
+        (self.early.is_some()
+            && self.use_fact.call() == call
+            && self.use_fact.argument() == argument
+            && self.use_fact.end_point() == DropPoint::CallReturn(call)
+            && matches!(self.use_fact.origin(), LoanTarget::Place(place) if place.is_root()))
+        .then_some(&self.use_fact)
+    }
+
+    pub(super) fn publish(self, checker: &mut Checker<'_>) {
+        if let Some(control) = self.early {
+            checker
+                .return_borrow_candidates
+                .insert((self.use_fact.call(), self.use_fact.argument()), control);
+        }
+        checker.borrow_results.call_uses.push(self.use_fact);
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn borrow_call_argument(
         &self,
@@ -119,8 +159,25 @@ impl Checker<'_> {
         loan_start: usize,
         flows: &mut Flows,
     ) -> Result<(), OwnershipCheckingError> {
+        if let Some(staged) =
+            self.stage_borrow_call_use(call, argument, expression, copies, loan_start, flows)?
+        {
+            staged.publish(self);
+        }
+        Ok(())
+    }
+
+    pub(super) fn stage_borrow_call_use(
+        &mut self,
+        call: ExpressionId,
+        argument: ExpressionId,
+        expression: ExpressionId,
+        copies: bool,
+        loan_start: usize,
+        flows: &mut Flows,
+    ) -> Result<Option<StagedBorrowCallUse>, OwnershipCheckingError> {
         let Some(state) = flows.next.as_mut() else {
-            return Ok(());
+            return Ok(None);
         };
         let source = self.borrowed_call_source(expression);
         let place = source
@@ -165,19 +222,23 @@ impl Checker<'_> {
             self.loans.iter().find(matches)
         });
         let Some((place, source_loan)) = place.zip(source_loan) else {
-            return self.emit_borrow_binding_diagnostic(
-                codes::UNSUPPORTED_BORROW_FLOW,
-                "borrow argument has no proven stable source loan",
-                self.parsed.ast().expressions().get(expression)?.span(),
-            );
+            return self
+                .emit_borrow_binding_diagnostic(
+                    codes::UNSUPPORTED_BORROW_FLOW,
+                    "borrow argument has no proven stable source loan",
+                    self.parsed.ast().expressions().get(expression)?.span(),
+                )
+                .map(|()| None);
         };
         let origin = self.canonical_borrow_place(&place, state);
         if !self.borrow_call_source_supported(&origin) {
-            return self.emit_borrow_binding_diagnostic(
-                codes::UNSUPPORTED_BORROW_FLOW,
-                "borrow argument receiver or inout source continuation is not yet proven",
-                self.parsed.ast().expressions().get(expression)?.span(),
-            );
+            return self
+                .emit_borrow_binding_diagnostic(
+                    codes::UNSUPPORTED_BORROW_FLOW,
+                    "borrow argument receiver or inout source continuation is not yet proven",
+                    self.parsed.ast().expressions().get(expression)?.span(),
+                )
+                .map(|()| None);
         }
         let parent = state
             .borrow_bindings
@@ -205,11 +266,13 @@ impl Checker<'_> {
                 .count()
                 != 1
         {
-            return self.emit_borrow_binding_diagnostic(
-                codes::UNSUPPORTED_BORROW_FLOW,
-                "selected borrow transport requires exactly one original active loan",
-                self.parsed.ast().expressions().get(expression)?.span(),
-            );
+            return self
+                .emit_borrow_binding_diagnostic(
+                    codes::UNSUPPORTED_BORROW_FLOW,
+                    "selected borrow transport requires exactly one original active loan",
+                    self.parsed.ast().expressions().get(expression)?.span(),
+                )
+                .map(|()| None);
         }
         let mut transferred = false;
         state.loans.retain_mut(|loan| {
@@ -233,11 +296,13 @@ impl Checker<'_> {
             true
         });
         if !transferred {
-            return self.emit_borrow_binding_diagnostic(
-                codes::UNSUPPORTED_BORROW_FLOW,
-                "borrow argument source handoff is not proven",
-                self.parsed.ast().expressions().get(expression)?.span(),
-            );
+            return self
+                .emit_borrow_binding_diagnostic(
+                    codes::UNSUPPORTED_BORROW_FLOW,
+                    "borrow argument source handoff is not proven",
+                    self.parsed.ast().expressions().get(expression)?.span(),
+                )
+                .map(|()| None);
         }
         if scoped {
             super::inline_range_custody::nested_range_binding::record_transport(
@@ -248,28 +313,24 @@ impl Checker<'_> {
                 LoanTarget::Place(origin),
                 begin,
             );
-            return Ok(());
+            return Ok(None);
         }
-        if let Some(control) = early {
-            self.return_borrow_candidates.insert(
-                (self.unit_expression(call), self.unit_expression(argument)),
-                control,
-            );
-        }
-        self.borrow_results.call_uses.push(BorrowCallUseFact {
-            expression: self.unit_expression(expression),
-            call: self.unit_expression(call),
-            argument: self.unit_expression(argument),
-            source_loan,
-            origin: LoanTarget::Place(origin),
-            parent,
-            end_point: if copies {
-                DropPoint::AfterExpression(self.unit_expression(argument))
-            } else {
-                DropPoint::CallReturn(self.unit_expression(call))
+        Ok(Some(StagedBorrowCallUse {
+            early,
+            use_fact: BorrowCallUseFact {
+                expression: self.unit_expression(expression),
+                call: self.unit_expression(call),
+                argument: self.unit_expression(argument),
+                source_loan,
+                origin: LoanTarget::Place(origin),
+                parent,
+                end_point: if copies {
+                    DropPoint::AfterExpression(self.unit_expression(argument))
+                } else {
+                    DropPoint::CallReturn(self.unit_expression(call))
+                },
             },
-        });
-        Ok(())
+        }))
     }
 
     pub(super) fn borrow_call_use(

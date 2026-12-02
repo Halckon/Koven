@@ -9,7 +9,9 @@ use crate::{
 
 use super::flow::merge_flow_versions;
 use super::while_flow::PendingControlSite;
-use super::{BodyChecker, CompilationUnitTypeError, ExpressionCheck, UnitExpressionId};
+use super::{
+    BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionExpected, UnitExpressionId,
+};
 
 impl BodyChecker<'_> {
     pub(super) fn check_while_statement(
@@ -187,6 +189,7 @@ impl BodyChecker<'_> {
         expected: Option<UnitTypeId>,
         expected_span: Option<Span>,
         return_type: UnitTypeId,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let source = expression.source_unit();
         let boolean = self.builtin(BuiltinType::Boolean);
@@ -260,30 +263,38 @@ impl BodyChecker<'_> {
                 expected_span,
                 return_type,
                 else_branch.is_some().then_some(&mut then_pending),
+                unit_lambda_tail,
             )
         })?;
         let then_versions = self.flow_versions.clone();
         let then_falls =
             then_reachable && self.has_pending_statement_exit(source, then_branch, then_result);
+        let then_falls_through = ordinary_then && then_result.falls_through;
         let Some(else_branch) = else_branch else {
-            if then_result.falls_through {
-                let false_path = restored_false_path.unwrap_or_else(|| {
-                    baseline.with_conditions(self.signatures.types(), &false_facts)
-                });
-                self.flow_facts = self.flow_facts.intersect(&false_path);
-            } else if let Some(false_path) = restored_false_path {
-                self.flow_facts = false_path;
-            } else {
-                // Release the then facts before applying the false-edge
-                // conditions to the baseline.
-                self.flow_facts = baseline;
-                self.flow_facts
-                    .apply_conditions(self.signatures.types(), &false_facts);
+            match (then_falls_through, ordinary_else) {
+                (true, true) => {
+                    let false_path = restored_false_path.unwrap_or_else(|| {
+                        baseline.with_conditions(self.signatures.types(), &false_facts)
+                    });
+                    self.flow_facts = self.flow_facts.intersect(&false_path);
+                }
+                (true, false) => {}
+                (false, true) => {
+                    if let Some(false_path) = restored_false_path {
+                        self.flow_facts = false_path;
+                    } else {
+                        self.flow_facts = baseline;
+                        self.flow_facts
+                            .apply_conditions(self.signatures.types(), &false_facts);
+                    }
+                }
+                (false, false) => self.flow_facts = baseline,
             }
-            self.flow_versions = if then_result.falls_through {
-                merge_flow_versions(&then_versions, &false_versions)
-            } else {
-                false_versions
+            self.flow_versions = match (then_falls_through, ordinary_else) {
+                (true, true) => merge_flow_versions(&then_versions, &false_versions),
+                (true, false) => then_versions.clone(),
+                (false, true) => false_versions,
+                (false, false) => baseline_versions,
             };
             let then_pending = then_falls.then(|| then_versions.pending_keys());
             self.flow_versions.set_pending_keys(
@@ -321,6 +332,7 @@ impl BodyChecker<'_> {
                 expected_span,
                 return_type,
                 Some(&mut else_pending),
+                unit_lambda_tail,
             )
         })?;
         let else_facts = self.flow_facts.clone();
@@ -355,13 +367,14 @@ impl BodyChecker<'_> {
                     .flatten(),
             )
             .collect();
-        self.flow_facts = match (then_result.falls_through, else_result.falls_through) {
+        let else_falls_through = ordinary_else && else_result.falls_through;
+        self.flow_facts = match (then_falls_through, else_falls_through) {
             (true, true) => then_facts.intersect(&else_facts),
             (true, false) => then_facts,
             (false, true) => else_facts,
             (false, false) => baseline,
         };
-        self.flow_versions = match (then_result.falls_through, else_result.falls_through) {
+        self.flow_versions = match (then_falls_through, else_falls_through) {
             (true, true) => merge_flow_versions(&then_versions, &else_versions),
             (true, false) => then_versions,
             (false, true) => else_versions,
@@ -412,7 +425,7 @@ impl BodyChecker<'_> {
         })
     }
 
-    pub(super) fn check_value_body(
+    pub(super) fn check_lambda_value_body(
         &mut self,
         source: SourceUnitId,
         statement: StatementId,
@@ -427,9 +440,11 @@ impl BodyChecker<'_> {
             expected_span,
             return_type,
             None,
+            expected == Some(self.builtin(BuiltinType::Unit)),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_value_body_with_replacement(
         &mut self,
         source: SourceUnitId,
@@ -438,6 +453,7 @@ impl BodyChecker<'_> {
         expected_span: Option<Span>,
         return_type: UnitTypeId,
         replacement_pending: Option<&mut bool>,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let node = self
             .file(source)
@@ -458,6 +474,7 @@ impl BodyChecker<'_> {
                     expected_span,
                     return_type,
                     replacement_pending,
+                    unit_lambda_tail,
                 ),
             Statement::Expression { expression } => {
                 let result = self.check_value_tail(
@@ -467,6 +484,7 @@ impl BodyChecker<'_> {
                     expected_span,
                     return_type,
                     replacement_pending,
+                    unit_lambda_tail,
                 )?;
                 let pending_exit = self.has_pending_expression_exit(source, expression, result)?;
                 self.note_pending_statement_exit(source, statement, pending_exit);
@@ -491,6 +509,7 @@ impl BodyChecker<'_> {
         expected_span: Option<Span>,
         return_type: UnitTypeId,
         replacement_pending: Option<&mut bool>,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let unit = self.builtin(BuiltinType::Unit);
         let Some((&last, prefix)) = elements.split_last() else {
@@ -526,6 +545,7 @@ impl BodyChecker<'_> {
                     expected_span,
                     return_type,
                     replacement_pending,
+                    unit_lambda_tail,
                 )
             } else {
                 checker.check_statement(source, last, return_type, expected_span)
@@ -546,6 +566,7 @@ impl BodyChecker<'_> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_value_tail(
         &mut self,
         source: SourceUnitId,
@@ -554,10 +575,23 @@ impl BodyChecker<'_> {
         expected_span: Option<Span>,
         return_type: UnitTypeId,
         replacement_pending: Option<&mut bool>,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let result =
-            self.check_expression(source, expression, expected, expected_span, return_type)?;
+        let expectation = expected.map(|ty| {
+            if unit_lambda_tail {
+                ExpressionExpected::UnitLambdaTail(ty)
+            } else {
+                ExpressionExpected::Canonical(ty)
+            }
+        });
+        let result = self.check_expression_with_expectation(
+            source,
+            expression,
+            expectation,
+            expected_span,
+            return_type,
+        )?;
         if let Some(pending) = replacement_pending {
             *pending = self.replacement_value_pending(
                 UnitExpressionId::new(source, expression),

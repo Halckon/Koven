@@ -1,5 +1,7 @@
 //! Unified single-run selection of existing source contracts; no driver or identity fault tests.
 #![cfg(feature = "d10-catalog-experiment")]
+#[path = "support/d10_named_entry_ends.rs"]
+mod d10_named_entry_ends;
 use lang_frontend::{
     lexer::lex,
     name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
@@ -79,22 +81,31 @@ fn named_entry_selects_one_original_bound_from_one_final_owned() {
             ));
             assert_eq!(unit.ownership().drops().len(), 4);
             assert_eq!(unit.ownership().loans().len(), 6);
-            assert_eq!(unit.ownership().direct_call_loan_ends().len(), 2);
             assert_eq!(unit.ownership().ownership_primitives().len(), 2);
-            match bound.view() {
+            let ends = match bound.view() {
                 NamedEntryView::BeforeChild(original) => {
                     assert_eq!(expected, Some(NamedEntryOrder::BeforeChild));
                     assert!(original.matches(&unit));
                     assert!(std::ptr::eq(original.ownership(), bound.ownership()));
                     assert_eq!(original.entry(), bound.entry());
+                    original.ends()
                 }
                 NamedEntryView::AfterChild(original) => {
                     assert_eq!(expected, Some(NamedEntryOrder::AfterChild));
                     assert!(original.matches(&unit));
                     assert!(std::ptr::eq(original.ownership(), bound.ownership()));
                     assert_eq!(original.entry(), bound.entry());
+                    original.ends()
                 }
-            }
+            };
+            d10_named_entry_ends::assert_ends(
+                &sources,
+                &names,
+                std::slice::from_ref(&parsed),
+                unit.ownership(),
+                ends,
+                false,
+            );
         }
     }
 }

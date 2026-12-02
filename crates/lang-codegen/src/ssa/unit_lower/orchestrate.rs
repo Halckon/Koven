@@ -46,6 +46,65 @@ mod root_set;
 pub(in crate::ssa) use root_set::lower_roots;
 use root_set::lower_unit_impl;
 
+pub(crate) fn lower_prepared_resource_unit(
+    view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
+    entry: DeclarationId,
+) -> Result<(Program, FunctionId), LoweringError> {
+    let (program, roots) = lower_unit_roots_with_partial(
+        (view.sources(), view.inputs()),
+        view.names(),
+        view.types(),
+        view.ownership(),
+        None,
+        (&[entry], false),
+        Some(view),
+        None,
+        #[cfg(test)]
+        None,
+    )?;
+    let id = roots.get(&entry).copied().ok_or(LoweringError {
+        kind: LoweringErrorKind::MissingFact,
+        span: None,
+    })?;
+    Ok((program, id))
+}
+
+pub(crate) fn lower_prepared_loop_resource_unit(
+    view: &lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'_, '_>,
+    entry: DeclarationId,
+) -> Result<(Program, FunctionId), LoweringError> {
+    let (program, roots) = lower_unit_roots_with_partial(
+        (view.sources(), view.inputs()),
+        view.names(),
+        view.types(),
+        view.ownership(),
+        None,
+        (&[entry], false),
+        None,
+        Some(view),
+        #[cfg(test)]
+        None,
+    )?;
+    let id = roots.get(&entry).copied().ok_or(LoweringError {
+        kind: LoweringErrorKind::MissingFact,
+        span: None,
+    })?;
+    Ok((program, id))
+}
+
+enum EitherCallerSet<'a, 'v, 'p: 'v> {
+    Return(&'a lang_frontend::ownership_checking::PreparedResourceRefineView<'v, 'p>),
+    Loop(&'a lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'v, 'p>),
+}
+impl EitherCallerSet<'_, '_, '_> {
+    fn contains(&self, item: &UnitItemId) -> bool {
+        match self {
+            Self::Return(view) => view.callers().contains_key(item),
+            Self::Loop(view) => view.callers().contains_key(item),
+        }
+    }
+}
+
 // One assembly transaction for all roots; production still calls the singleton adapter.
 fn lower_unit_roots_impl(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
@@ -56,6 +115,52 @@ fn lower_unit_roots_impl(
     roots: (&[DeclarationId], bool),
     #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
 ) -> Result<(Program, BTreeMap<DeclarationId, FunctionId>), LoweringError> {
+    lower_unit_roots_with_partial(
+        source_inputs,
+        names,
+        typed,
+        owned,
+        constant_owned,
+        roots,
+        None,
+        None,
+        #[cfg(test)]
+        capture,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_unit_roots_with_partial(
+    source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitLoweringFacts,
+    constant_owned: Option<&ConstEnabledOwnedUnit>,
+    roots: (&[DeclarationId], bool),
+    partial_resource: Option<
+        &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
+    >,
+    loop_resource: Option<
+        &lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'_, '_>,
+    >,
+    #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
+) -> Result<(Program, BTreeMap<DeclarationId, FunctionId>), LoweringError> {
+    // The shared driver accepts a sealed query trait, which is implemented by
+    // the raw ownership product as well as read-only adapters. Never route a
+    // deferred resource to either normal Refine or Compatibility through it.
+    if partial_resource.is_some() && loop_resource.is_some()
+        || partial_resource.is_none()
+            && loop_resource.is_none()
+            && owned.deferred().iter().any(|fact| {
+                fact.reason()
+                    == lang_frontend::ownership_checking::OwnershipDeferredReason::ResourceLifetime
+            })
+    {
+        return Err(LoweringError {
+            kind: LoweringErrorKind::InvalidModel,
+            span: None,
+        });
+    }
     let (entries, top_level_only) = roots;
     #[cfg(test)]
     let branch_publication = crate::ssa::refine::branch_receipt::UnitPublication::begin();
@@ -184,7 +289,30 @@ fn lower_unit_roots_impl(
     let guarded_captures = closure::guarded_layout::refine_captures(&guarded_plans)?;
     let previous_choice_callers =
         closure::previous_choice_preflight::index(&previous_choices, &plans)?;
+    if let Some((expected, owns)) = partial_resource
+        .map(|view| (view.callers().len(), EitherCallerSet::Return(view)))
+        .or_else(|| loop_resource.map(|view| (view.callers().len(), EitherCallerSet::Loop(view))))
+    {
+        let mut consumers = std::collections::BTreeSet::new();
+        for plan in &plans {
+            let item = UnitItemId::new(plan.instance.source_unit(), plan.function_item);
+            if owns.contains(&item) && !consumers.insert(item) {
+                return Err(lowering_error(
+                    LoweringErrorKind::InvalidModel,
+                    plan.instance.span(),
+                ));
+            }
+        }
+        if consumers.len() != expected {
+            return Err(LoweringError {
+                kind: LoweringErrorKind::MissingFact,
+                span: None,
+            });
+        }
+    }
     let body_context = super::planned_body::PlannedBodyContext {
+        partial_resource: partial_resource.map(|view| view.callers()),
+        loop_resource: loop_resource.map(|view| view.callers()),
         sources,
         parsed_by_source: &parsed_by_source,
         while_scopes: &while_scopes,
@@ -345,6 +473,8 @@ pub(super) fn emit_thunk(
         .parameters
         .clone();
     let inputs = crate::ssa::refine::RefineInputs {
+        partial_resource: None,
+        loop_resource: None,
         sources: context.sources,
         parsed,
         while_scopes: &context.while_scopes[plan.source_unit.index()],

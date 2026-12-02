@@ -1,4 +1,4 @@
-//! 单个 Unit 返回函数的中立输入。局部均为具名、根作用域的 Own 槽。
+//! 单个 Unit 返回函数的中立输入。局部均为具名的 Own 槽。
 //! 类型表来自类型化输入；槽按声明顺序编号，字节区间相对同一份输入源。
 pub type LocalId = usize;
 pub type BlockId = usize;
@@ -22,6 +22,8 @@ pub enum TypeClass {
 pub struct Local {
     pub ty: usize,
     pub mutable: bool,
+    /// 根槽从入口开放；显式寿命槽由 StorageLive 开启、StorageDead 关闭。
+    pub scoped: bool,
 }
 
 /// Phase 2 已解析的形参传递模式。
@@ -32,13 +34,29 @@ pub enum Mode {
     Own,
 }
 
+/// 已选值形参。类型索引属于当前中立输入，诊断区间涵盖整个形参声明。
+#[derive(Clone, Copy, Debug)]
+pub struct ValueParameter {
+    pub ty: usize,
+    pub mode: Mode,
+    pub span: Span,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Parameter {
     pub ty: usize,
     pub mode: Mode,
 }
 
-/// 直接局部实参及其在调用表达式中的源码区间。
+#[derive(Clone, Copy, Debug)]
+pub struct Field {
+    /// 所属的实例化类型与字段实例化后的类型，均为 types 中的索引。
+    pub owner: usize,
+    pub ty: usize,
+    pub span: Span,
+}
+
+/// 实参的根局部及完整表达式区间。直接调用使用整值，字段调用另外保留所选字段。
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
     pub local: LocalId,
@@ -47,11 +65,19 @@ pub struct Argument {
 
 #[derive(Clone, Debug)]
 pub enum Op {
+    StorageLive(LocalId),
+    StorageDead(LocalId),
     Init(LocalId),
     Move(LocalId),
     Transfer {
         from: LocalId,
         to: LocalId,
+    },
+    /// 同步二元 Unit 调用。位置 0 共享借用根的一级字段，位置 1 按值交付整个局部。
+    CallSharedFieldOwn {
+        callee: usize,
+        arguments: [Argument; 2],
+        field: Field,
     },
     CallUnit {
         callee: usize,
