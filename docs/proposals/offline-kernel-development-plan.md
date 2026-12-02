@@ -198,6 +198,8 @@ Rust/Python 全路径清理差分显式使用相同预算。十个串联菱形�
 
 在条件消费主例中，共同出口先析构 `unrelated`，只有保留路径再析构 `original`。在消费后重新初始化的对照中，两条路径都持有 `original`，无需标志；实际清理动作分别指回初始声明和替代赋值的源码区间。连续两次移交时，内核在第二个实参报 `MOVE_UNAVAILABLE`。仍存活的 `var` 可在 v1 中被覆盖并析构旧值；宿主会将这种赋值报告为超出当前投影范围。[正反例](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
 
+对 #519 原件分别变换假臂（省略、空块、单次字面量打印）和共同出口（隐式、显式无值 `return`），六种写法得到同一组按路径的析构动作。显式假臂取对应臂的源码范围，显式返回取 `return` 关键字范围。省略时分别取真臂或函数体末尾的零宽位置。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test source_cleanup explicit_exit` 可核对源码位置和两条清理路径。#593 编译器上仅显式假臂配合显式返回的两例原生通过，其他四例仍报 deferred。[六格回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/explicit_exit.rs) · [原生基线记录](https://github.com/Halckon/Koven/pull/612)
+
 宿主提交 `e496c7bf9ecc91adc39a04fdbf99a82b4fe68fb7` 分别配合前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `7ef825c1a5ca9c07f7d51dc4504a80542627b966` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml`，各通过字段 9 项、源码清理 7 项。两份 P0 编译器对重初始化例及其改名变体均输出冻结的 10 行，原始条件消费例的 `check` 和 `run` 仍报 `deferred codegen facts`。[重初始化源码](../../scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.ko) · [冻结的原生输出](https://github.com/Halckon/Koven/blob/dc1dfd8405be99af148323038d7c5f9419266964/scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.stdout)
 
 两项跨语言回归把同一批源码生成的 Rust 出口计划交给 Python IR2 析构检查器。两份原计划均通过。删除条件消费臂的标志清除后，检查器在共同出口报告槽 0 的 `DOUBLE_DROP`。删除重初始化例中槽 0 的出口析构后，检查器在同一出口报告 `LEAK_ON_RETURN`。[差分测试](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
