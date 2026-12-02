@@ -922,6 +922,37 @@ def _libz_comparison_host(producer, consumer):
         for row in consumer['libraries']]}
 
 
+def _darwin_zstd_comparison_host(producer, consumer):
+    """Ignore only Homebrew arm64 libzstd version/bytes in a comparison copy, not evidence."""
+    name = '/opt/homebrew/opt/zstd/lib/libzstd.1.dylib'
+    resolved_pattern = r'/opt/homebrew/Cellar/zstd/[^/]+/lib/libzstd\.1(?:\.[^/]+)*\.dylib'
+    rows = []
+    for host in (producer, consumer):
+        if (host.get('system'), host.get('arch')) != ('Darwin', 'arm64'):
+            return consumer
+        libraries = host.get('libraries', [])
+        names = [row.get('name') for row in libraries]
+        if len(names) != len(set(names)):
+            return consumer
+        selected = [row for row in libraries if row.get('name') == name]
+        if len(selected) != 1:
+            return consumer
+        row = selected[0]
+        if (not isinstance(row.get('resolved'), str)
+                or not re.fullmatch(resolved_pattern, row['resolved'])
+                or not isinstance(row.get('sha256'), str)
+                or not re.fullmatch('[0-9a-f]{64}', row['sha256'])):
+            return consumer
+        rows.append(row)
+    left, right = rows
+    if {**right, 'resolved': left['resolved'], 'sha256': left['sha256']} != left:
+        return consumer
+    return {**consumer, 'libraries': [
+        {**row, 'resolved': left['resolved'], 'sha256': left['sha256']}
+        if row['name'] == name else row
+        for row in consumer['libraries']]}
+
+
 def compare_hosts(producer, consumer):
     """Match the actual closure, rather than trusting an installed package name."""
     errors = []
@@ -929,6 +960,7 @@ def compare_hosts(producer, consumer):
         if producer.get(key) != consumer.get(key):
             errors.append(f'host {key} differs from the candidate')
     consumer = _libz_comparison_host(producer, consumer)
+    consumer = _darwin_zstd_comparison_host(producer, consumer)
     expected = [(row['name'], row.get('resolved'), row['sha256']) for row in producer.get('libraries', [])]
     actual = [(row['name'], row.get('resolved'), row['sha256']) for row in consumer.get('libraries', [])]
     if not expected or sorted(expected) != sorted(actual):
