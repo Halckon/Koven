@@ -68,6 +68,8 @@ pub enum Op {
     StorageLive(LocalId),
     StorageDead(LocalId),
     Init(LocalId),
+    /// RHS 已正常交付该点构造的新实例。回收可变槽仍持有的旧值，再安装新实例。
+    ReplaceFresh(LocalId),
     Move(LocalId),
     Transfer {
         from: LocalId,

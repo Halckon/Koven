@@ -8,6 +8,7 @@ use crate::ownership::Checked;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResourceId {
     pub block: BlockId,
+    /// 产生新实例的 Init 或 ReplaceFresh 在块内的位置。
     pub init_index: usize,
 }
 
@@ -17,7 +18,8 @@ pub struct Action {
     pub resource: ResourceId,
 }
 
-/// 每条可达的完整返回路径都占一项，即使该路径没有资源需要析构。
+/// 每条可达的完整返回路径都占一项，记录 Return 处的析构动作，允许为空。
+/// 语句处的覆盖析构由 trace::replay 记录。
 pub type Plan = BTreeMap<Vec<BlockId>, Vec<Action>>;
 
 mod flags;
@@ -73,7 +75,7 @@ fn replay_block<T: From<ResourceId>>(
     replay_events(input, id, owners, T::from, |_, _, _, _| {})
 }
 
-// 回调保留交付或离开作用域的语句、动作、持有槽及该次资源身份。
+// 回调保留交付或析构的语句、动作、持有槽及该次资源身份。
 fn replay_events<T>(
     input: &Input,
     id: BlockId,
@@ -96,14 +98,17 @@ fn replay_events<T>(
                     );
                 }
             }
-            Op::Init(local) => {
-                owners.insert(
-                    *local,
-                    init(ResourceId {
-                        block: id,
-                        init_index,
-                    }),
-                );
+            Op::Init(local) | Op::ReplaceFresh(local) => {
+                let fresh = init(ResourceId {
+                    block: id,
+                    init_index,
+                });
+                if matches!(stmt.op, Op::ReplaceFresh(_))
+                    && let Some(old) = owners.remove(local)
+                {
+                    emit(init_index, trace::Disposition::Overwrite, *local, old);
+                }
+                owners.insert(*local, fresh);
             }
             Op::Move(local) => {
                 let resource = owners
@@ -213,8 +218,8 @@ fn validate_path(input: &Input, path: &[BlockId]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// 仅重放指定的完整入口至 Return 路径。调用者可借此取得该路径的义务，
-/// 全图预算及其他分支的调用效果由全图 plan/verify 单独检查。
+/// 返回指定完整路径在 Return 处的析构动作。沿途的覆盖析构可通过 trace::replay 查询。
+/// 全图预算及其他分支的调用效果由 plan/verify 检查。
 pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Failure> {
     let input = checked.graph().input();
     validate_path(input, path)?;
@@ -226,6 +231,7 @@ pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Fai
     Ok(return_actions(&owners))
 }
 
+/// 为每条可达正常返回路径收集出口析构动作。
 pub fn plan(checked: &Checked) -> Result<Plan, Failure> {
     let mut plan = Plan::new();
     visit_return_owners(checked, |path, owners| {
@@ -235,7 +241,7 @@ pub fn plan(checked: &Checked) -> Result<Plan, Failure> {
     Ok(plan)
 }
 
-/// 从 Checked 重建每个出口的 owner 表，直接验证候选动作与该路径的义务。
+/// 从 Checked 重建每个出口的 owner 表，验证各条路径的出口动作。
 pub fn verify(checked: &Checked, candidate: &Plan) -> Result<(), Failure> {
     let mut verified_paths = 0;
     visit_return_owners(checked, |path, owners| {
