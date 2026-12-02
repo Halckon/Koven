@@ -31,6 +31,8 @@ class PreviewDependencySetup(unittest.TestCase):
         consumer = (ROOT / 'scripts/install_preview_dependencies.sh').read_text()
         self.assertIn('bash scripts/install_ci_llvm.sh', producer)
         self.assertIn('bash "$script_directory/install_ci_llvm.sh"', consumer)
+        self.assertIn('/opt/homebrew/bin/brew upgrade zstd', producer)
+        self.assertIn('/opt/homebrew/bin/brew upgrade zstd', consumer)
 
 
 if __name__ == '__main__':

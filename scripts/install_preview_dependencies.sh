@@ -9,6 +9,7 @@ case "$(uname -s)/$(uname -m)" in
       exit 1
     }
     /opt/homebrew/bin/brew install llvm@21
+    /opt/homebrew/bin/brew upgrade zstd
     /usr/bin/xcrun --find clang >/dev/null
     /usr/bin/xcrun --show-sdk-path >/dev/null
     [[ "$(/opt/homebrew/opt/llvm@21/bin/llvm-config --version)" == 21.1.* ]] || {

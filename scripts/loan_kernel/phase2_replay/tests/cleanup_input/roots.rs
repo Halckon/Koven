@@ -1,5 +1,5 @@
-//! 只投影已解析根槽的操作。是否占用、是否允许重初始化由内核判断。
-use super::{Mode, Op, Parameter, Source, Step};
+//! 共享资源声明和槽表，投影根槽上的移交与重初始化。是否占用由内核判断。
+use super::{Block, Input, Mode, Op, Parameter, Source, Span, Step};
 use crate::host::{bytes, message, type_class};
 use koven_offline_kernel::input::{Argument, Local, TypeClass};
 use lang_frontend::{
@@ -14,9 +14,26 @@ use lang_frontend::{
 
 #[derive(Default)]
 pub(super) struct Slots {
-    pub(super) types: Vec<(UnitTypeId, TypeClass)>,
-    pub(super) locals: Vec<(UnitSymbolId, Local)>,
-    pub(super) callees: Vec<(DeclarationId, Parameter)>,
+    types: Vec<(UnitTypeId, TypeClass)>,
+    locals: Vec<(UnitSymbolId, Local)>,
+    callees: Vec<(DeclarationId, Parameter)>,
+}
+
+impl Slots {
+    pub(super) fn into_input(self, source_len: usize, blocks: Vec<Block>) -> Input {
+        Input {
+            source_len,
+            entry: 0,
+            types: self.types.into_iter().map(|(_, class)| class).collect(),
+            locals: self.locals.into_iter().map(|(_, local)| local).collect(),
+            callees: self
+                .callees
+                .into_iter()
+                .map(|(_, param)| vec![param])
+                .collect(),
+            blocks,
+        }
+    }
 }
 
 /// 写入顺序也是内核使用的稳定编号。
@@ -30,8 +47,12 @@ fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {
 
 impl Source<'_> {
     fn constructor(&self, expr: ExpressionId) -> Result<UnitTypeId, String> {
+        self.constructor_with_literal(expr).map(|(ty, _)| ty)
+    }
+
+    fn constructor_with_literal(&self, expr: ExpressionId) -> Result<(UnitTypeId, Span), String> {
         let value = self.direct_operand(expr)?;
-        self.literal_text(value)?;
+        let literal = self.literal_text(value)?;
         let ctor = self
             .typed
             .construction(self.id(expr))
@@ -57,10 +78,15 @@ impl Source<'_> {
             return Err("constructor type or literal field mapping differs from the source".into());
         }
         super::resource::check(self, owner)?;
-        Ok(ty)
+        Ok((ty, literal))
     }
 
-    fn declare(&self, declaration: ItemId, slots: &mut Slots) -> Result<Op, String> {
+    pub(super) fn declare(
+        &self,
+        declaration: ItemId,
+        scoped: bool,
+        slots: &mut Slots,
+    ) -> Result<(usize, Span), String> {
         let Item::Variable {
             kind,
             name: NameMarker::Present(name),
@@ -74,15 +100,15 @@ impl Source<'_> {
             .map_err(message)?
             .payload()
         else {
-            return Err("requires a named root variable".into());
+            return Err("requires a named local variable".into());
         };
         let mutable = match kind {
             VariableKind::Var => true,
             VariableKind::Val => false,
-            VariableKind::BorrowVal(_) => return Err("requires an owning root variable".into()),
+            VariableKind::BorrowVal(_) => return Err("requires an owning local variable".into()),
         };
         let symbol = self.symbol_at(*name, SymbolKind::Variable)?;
-        let ty = self.constructor(*initializer)?;
+        let (ty, literal) = self.constructor_with_literal(*initializer)?;
         let class = type_class(self.typed, ty)?;
         if class != TypeClass::LexicalResource
             || self.typed.symbol_type(symbol) != Some(ty)
@@ -99,10 +125,10 @@ impl Source<'_> {
             Local {
                 ty,
                 mutable,
-                scoped: false,
+                scoped,
             },
         ));
-        Ok(Op::Init(local))
+        Ok((local, literal))
     }
 
     fn local(&self, expr: ExpressionId, slots: &Slots) -> Result<(usize, UnitTypeId), String> {
@@ -127,7 +153,6 @@ impl Source<'_> {
         target: ExpressionId,
         value: ExpressionId,
         slots: &Slots,
-        prior: &[Step],
     ) -> Result<Op, String> {
         let assignment = self
             .typed
@@ -144,23 +169,7 @@ impl Source<'_> {
         {
             return Err("requires a direct same-type replacement on a root slot".into());
         }
-        // Init 不能表示覆盖仍存活值时的旧值析构。只接受同块内该槽最后一次操作是 Own 移交的赋值。
-        let handed_off = prior.iter().rev().find_map(|step| match &step.op {
-            Op::Init(owner) if *owner == local => Some(false),
-            Op::CallUnit { callee, arguments }
-                if arguments.iter().any(|arg| arg.local == local) =>
-            {
-                Some(slots.callees[*callee].1.mode == Mode::Own)
-            }
-            _ => None,
-        });
-        if handed_off != Some(true) {
-            return Err(
-                "replacement requires a preceding Own handoff of this slot in the same block"
-                    .into(),
-            );
-        }
-        Ok(Op::Init(local))
+        Ok(Op::ReplaceFresh(local))
     }
 
     fn call_step(&self, expr: ExpressionId, slots: &mut Slots) -> Result<Option<Op>, String> {
@@ -210,7 +219,8 @@ impl Source<'_> {
         let node = self.statement(id)?;
         let op = match node.payload() {
             Statement::LocalVariable { declaration } if root_scope => {
-                Some(self.declare(*declaration, slots)?)
+                let (slot, _) = self.declare(*declaration, false, slots)?;
+                Some(Op::Init(slot))
             }
             Statement::Expression { expression } => match self.expression(*expression)?.payload() {
                 Expression::Assignment {
@@ -218,7 +228,7 @@ impl Source<'_> {
                     operator: AssignmentOperator::Assign,
                     value,
                     ..
-                } => Some(self.assign(*expression, *target, *value, slots, steps)?),
+                } => Some(self.assign(*expression, *target, *value, slots)?),
                 Expression::Call { .. } => self.call_step(*expression, slots)?,
                 _ => return Err("unsupported expression in a normal cleanup path".into()),
             },

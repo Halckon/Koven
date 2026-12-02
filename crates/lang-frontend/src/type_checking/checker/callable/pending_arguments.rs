@@ -229,6 +229,7 @@ impl Checker<'_> {
             }
         }
         if deferred || !valid {
+            self.note_pending_exit(expression, reaches_argument);
             let recovery = if rejected {
                 CallRecovery::Rejected
             } else {
@@ -241,7 +242,7 @@ impl Checker<'_> {
                 } else {
                     self.error_type()
                 },
-                falls_through: true,
+                falls_through: ordinary_falls_through,
             });
         }
         self.record_call(

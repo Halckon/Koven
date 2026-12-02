@@ -868,98 +868,126 @@ fn pr515_map_require_and_with_value_isolate_dead_breaks() {
 }
 
 #[test]
-fn pending_unary_postfix_for_nothing_and_mismatched_lambda_boundary_match_in_unit() {
-    let ok = "class Boxed(val v: Int)
-              fun pendingWrappedOperands(c: Boolean): Int {
-                  val a = (if (if (c) { true } else { return 1 }) { return 2 } else { Boxed(1) }).v
-                  val b = (if (if (c) { true } else { return 3 }) { return 4 } else { 1 }) as Int
-                  val d = (if (if (c) { true } else { return 5 }) { return 6 } else { Boxed(1) }) is Boxed
-                  return a + b + (if (d) { 1 } else { 0 })
-              }";
-    let (_, _, entries) = checked_entries(ok);
+fn non_nullable_elvis_recovery_isolates_dead_break_in_both_unit_entries() {
+    let dead = "fun divergingNonNullableElvis(): Int {
+                    loop {
+                        val x = (return 1) ?: break
+                    }
+                }";
+    let (_, _, entries) = checked_entries(dead);
     for (_, _, typed) in entries {
-        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-        assert!(typed.validate().is_ok());
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0085"]);
     }
 
-    let neg = "fun fail(): Nothing = fail()
-               fun forReturnSource(): Int {
-                   for (x in (return 1)) { val y = x }
-               }
-               fun forNothingSource(): Int {
-                   for (x in fail()) { val y = x }
-               }
-               fun forDeadBreak(): Int {
-                   loop {
-                       for (x in (return 1)) { break }
-                       break
-                   }
-               }
-               fun take(f: () -> Int): Int = f()
-               fun badReturnInMismatchedLambda(): Int = take({ x -> return 1 })
-               fun badBreakInMismatchedLambda(): Int {
-                   loop {
-                       take({ x -> break })
-                   }
-                   return 0
-               }
-               fun reachableForBreak(): Int {
-                   loop {
-                       for (x in 1..3) {
-                           val y = x
-                       }
-                       break
-                   }
-               }";
-    let (_, _, entries) = checked_entries(neg);
+    let reachable = "fun completingNonNullableElvis(): Int {
+                         loop {
+                             val x = 1 ?: break
+                         }
+                     }";
+    let (_, _, entries) = checked_entries(reachable);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0085", "L0088"]);
+    }
+}
+
+#[test]
+fn failed_unique_call_and_builtin_member_recovery_preserve_completion_in_both_unit_entries() {
+    let failed_call_diverging = "fun sink(a: Int, b: Int): Int = a + b
+                                 fun badArgWithReturn(): Int {
+                                     val n = sink(\"bad\", return 1)
+                                 }";
+    let (_, _, entries) = checked_entries(failed_call_diverging);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0084"]);
+    }
+
+    let failed_call_completing = "fun sink(a: Int, b: Int): Int = a + b
+                                  fun badArgCompleting(): Int {
+                                      val n = sink(\"bad\", 1)
+                                  }";
+    let (_, _, entries) = checked_entries(failed_call_completing);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0084", "L0088"]);
+    }
+
+    let builtin_dead = "fun makeStr(x: Int): String = \"ok\"
+                        fun makeInt(x: Int): Int = x
+                        fun takeStr(s: String, x: Int): Int = x
+                        fun deadBreakStringClone(): Int {
+                            loop { val s = makeStr(return 1).clone(break) }
+                        }
+                        fun deadBreakIntToLong(): Int {
+                            loop { val n = makeInt(return 1).toLong(break) }
+                        }
+                        fun deadBreakAfterClone(): Int {
+                            loop { val n = takeStr(makeStr(return 1).clone(), break) }
+                        }";
+    let (_, _, entries) = checked_entries(builtin_dead);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0121", "L0121"]);
+    }
+
+    let builtin_reachable = "fun reachableStringCloneBreak(): Int {
+                                 loop { val s = \"ok\".clone(break) }
+                             }
+                             fun reachableIntToLongBreak(): Int {
+                                 loop { val n = 1.toLong(break) }
+                             }";
+    let (_, _, entries) = checked_entries(builtin_reachable);
     for (_, _, typed) in entries {
         assert_eq!(
             crate::codes(typed.diagnostics()),
-            [
-                "L0159", "L0159", "L0159", "L0084", "L0084", "L0142", "L0088"
-            ]
+            ["L0121", "L0088", "L0121", "L0088"]
         );
     }
 }
 
 #[test]
-fn composite_boolean_required_rhs_and_diverging_value_branch_join_match_in_unit() {
-    let ok = "fun pred(x: Int): Boolean = x > 0
-              fun makeInt(x: Int): Int = x
-              fun alwaysTrueAndReturn(flag: Boolean): Int {
-                  val b = (flag || true) && pred(return 1)
-              }
-              fun alwaysFalseOrReturn(flag: Boolean): Int {
-                  val b = (flag && false) || pred(return 2)
-              }
-              fun negatedFalseAndReturn(flag: Boolean): Int {
-                  val b = !(flag && false) && pred(return 3)
-              }
-              fun ifDivergingCallJoinsString(flag: Boolean): String =
-                  if (flag) { makeInt(return \"early\") } else { \"ok\" }
-              fun ifInfiniteLoopJoinsString(flag: Boolean): String =
-                  if (flag) { loop {} } else { \"ok\" }
-              fun whenDivergingCallJoinsString(flag: Boolean): String = when (flag) {
-                  true -> makeInt(return \"early\")
-                  false -> \"ok\"
-              }";
-    let (_, _, entries) = checked_entries(ok);
+fn rc_share_map_consume_and_mutable_list_recovery_isolate_dead_breaks_in_unit() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        },
+        source::SourceMap,
+        type_checking::check_compilation_unit_types,
+    };
+
+    let rc_text = "fun makeRc(x: Int): Rc<Int> = Rc(x)
+                   fun deadRcShare(): Int { loop { val r = makeRc(return 1).share(break) } }
+                   fun reachableRcShare(r: Rc<Int>): Int { loop { val x = r.share(break) } }";
+    let (_, _, entries) = checked_entries(rc_text);
     for (_, _, typed) in entries {
-        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-        assert!(typed.validate().is_ok());
+        assert_eq!(
+            crate::codes(typed.diagnostics()),
+            ["L0121", "L0121", "L0088"]
+        );
     }
 
-    let neg = "fun pred(x: Int): Boolean = x > 0
-               fun makeInt(x: Int): Int = x
-               fun optionalRhsStillNeedsReturn(flag: Boolean): Int {
-                   val b = (flag || false) && pred(return 1)
-               }
-               fun ifCompletingIntMismatch(flag: Boolean): String {
-                   val s = if (flag) { makeInt(1) } else { \"ok\" }
-                   return s
-               }";
-    let (_, _, entries) = checked_entries(neg);
-    for (_, _, typed) in entries {
-        assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0089"]);
-    }
+    let map_list_text = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                         fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+                         fun takeInt(a: Int, b: Int): Int = b
+                         fun deadMapConsume(): Int { loop { val m = makeMap(return 2).consume(break) } }
+                         fun deadListClear(): Int { loop { makeList(return 3).clear(break) } }
+                         fun deadAfterRemoveLast(): Int {
+                             loop { val n = takeInt(makeList(return 4).removeLast(), break) }
+                         }
+                         fun reachableMapConsume(m: MutableMap<Int, Int>): Int { loop { val x = m.consume(break) } }
+                         fun reachableListClear(xs: MutableList<Int>): Int { loop { xs.clear(break) } }";
+    let mut sources = SourceMap::new();
+    let source = sources
+        .add_source("flow_rc_map_list.ko", map_list_text)
+        .expect("source");
+    let parsed = super::super::parse_file_twice(&sources, source, "flow_rc_map_list");
+    let (name_env, type_env) = map_environments();
+    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+        .expect("names")
+        .validate()
+        .expect("valid names");
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_env).expect("unit");
+    assert_eq!(
+        crate::codes(typed.diagnostics()),
+        ["L0121", "L0121", "L0121", "L0088", "L0121", "L0088"]
+    );
 }

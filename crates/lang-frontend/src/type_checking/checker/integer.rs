@@ -38,6 +38,7 @@ impl Checker<'_> {
             return Ok(None);
         };
         let receiver_result = self.check_expression(receiver, None, None)?;
+        let receiver_exits = self.pending_expression_exit(receiver, receiver_result.falls_through);
         if !matches!(
             self.kind(receiver_result.ty),
             TypeKind::Builtin(
@@ -60,7 +61,10 @@ impl Checker<'_> {
                     &format!("receiver has no {member} member"),
                     name_span,
                 )?;
-                self.check_construction_operands(arguments)?;
+                self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                    checker.check_construction_operands(arguments)
+                })?;
+                self.note_pending_exit(expression, receiver_exits);
                 return Ok(Some(ExprCheck {
                     ty: self.error_type(),
                     falls_through: receiver_result.falls_through,
@@ -68,13 +72,16 @@ impl Checker<'_> {
             }
             return Ok(None);
         }
+        self.note_pending_exit(expression, receiver_exits);
         if !type_arguments.is_empty() {
             self.emit(
                 self.type_argument_arity_code,
                 &format!("integer {member} accepts no type arguments"),
                 name_span,
             )?;
-            self.check_construction_operands(arguments)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_construction_operands(arguments)
+            })?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,
@@ -83,7 +90,9 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&[], arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_construction_operands(arguments)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_construction_operands(arguments)
+            })?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,

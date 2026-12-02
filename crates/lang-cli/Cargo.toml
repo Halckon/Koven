@@ -12,6 +12,7 @@ d10-catalog-experiment = ["lang-frontend/d10-catalog-experiment", "lang-codegen/
 [dependencies]
 libc.workspace = true
 fluent-uri.workspace = true
+lang-cli-kernel.workspace = true
 lang-codegen.workspace = true
 lang-frontend.workspace = true
 serde_json.workspace = true

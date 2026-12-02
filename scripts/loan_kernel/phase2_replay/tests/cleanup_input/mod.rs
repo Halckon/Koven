@@ -1,98 +1,45 @@
-//! 将一个 Boolean 条件下根资源的直接构造、移交和重新初始化投影到正常返回图。
+//! 从已验证的 Phase 2 事实投影根槽移交、重初始化或嵌套词法域退出。
 mod resource;
 mod roots;
+mod scoped;
+#[path = "../host/source.rs"]
+mod source;
 
-use crate::host::{bytes, function, message, with_source};
+pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
+use source::Source;
+
+use crate::host::{bytes, function, function_in_source, with_source_at};
 use koven_offline_kernel::input::{
     Block, Edge, Input, Mode, Op, Parameter, Span, Statement as Step,
 };
 use lang_frontend::{
-    ast::{AstNode, ExpressionId, ItemId, StatementId},
-    name_resolution::{
-        CompilationUnitNames, DeclarationId, SourceUnitId, SymbolKind, UnitDeclaration,
-        UnitReferenceTarget, UnitSymbolId,
-    },
+    ast::{ExpressionId, StatementId},
+    name_resolution::{DeclarationId, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
         Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
-        StringPart, SyntaxAst,
+        StringPart,
     },
-    source::Span as SourceSpan,
     type_checking::{
-        BuiltinType, CallableResultSource, CompilationUnitTypes, ParameterMode, UnitCallDescriptor,
-        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeRefId,
+        BuiltinType, CallableResultSource, ParameterMode, UnitCallDescriptor, UnitCallTarget,
+        UnitTypeId, UnitTypeRefId,
     },
 };
 use roots::Slots;
 
-struct Source<'a> {
-    ast: &'a SyntaxAst,
-    names: &'a CompilationUnitNames,
-    typed: &'a CompilationUnitTypes,
-    unit: SourceUnitId,
-}
-
 impl<'a> Source<'a> {
-    fn id(&self, expr: ExpressionId) -> UnitExpressionId {
-        UnitExpressionId::new(self.unit, expr)
+    fn control_arm<'s>(&'s self, id: &'s StatementId) -> Result<(&'s [StatementId], Span), String> {
+        let node = self.statement(*id)?;
+        let elements = match node.payload() {
+            Statement::ControlBody { elements } => elements.as_slice(),
+            _ => std::slice::from_ref(id),
+        };
+        Ok((elements, bytes(node.span())))
     }
 
-    fn item(&self, mut item: ItemId) -> Result<&'a Item, String> {
-        loop {
-            match self.ast.items().get(item).map_err(message)?.payload() {
-                Item::Modified { declaration, .. } => item = *declaration,
-                payload => return Ok(payload),
-            }
-        }
-    }
-
-    fn expression(&self, expr: ExpressionId) -> Result<&'a AstNode<Expression>, String> {
-        self.ast.expressions().get(expr).map_err(message)
-    }
-
-    fn statement(&self, id: StatementId) -> Result<&'a AstNode<Statement>, String> {
-        self.ast.statements().get(id).map_err(message)
-    }
-
-    fn block(&self, id: StatementId) -> Result<&'a [StatementId], String> {
-        match self.statement(id)?.payload() {
-            Statement::Block { elements } => Ok(elements),
-            _ => Err("expected a function block".into()),
-        }
-    }
-
-    fn expr_statement(&self, id: StatementId) -> Result<ExpressionId, String> {
-        match self.statement(id)?.payload() {
-            Statement::Expression { expression } => Ok(*expression),
-            _ => Err("requires a direct expression statement".into()),
-        }
-    }
-
-    fn builtin(&self, kind: BuiltinType) -> Result<UnitTypeId, String> {
-        self.typed
-            .types()
-            .builtin(kind)
-            .ok_or_else(|| format!("missing {kind:?} type"))
-    }
-
-    fn symbol_at(&self, name: SourceSpan, kind: SymbolKind) -> Result<UnitSymbolId, String> {
-        self.names.source_units()[self.unit.index()]
-            .resolution()
-            .symbols()
-            .iter()
-            .find(|s| s.span() == name && s.kind() == kind)
-            .map(|s| UnitSymbolId::new(self.unit, s.id()))
-            .ok_or_else(|| format!("missing {kind:?} declaration"))
-    }
-
-    fn named_symbol(&self, expr: ExpressionId) -> Result<UnitSymbolId, String> {
-        let node = self.expression(expr)?;
-        if matches!(node.payload(), Expression::Name)
-            && let [r] = self.names.references_at(self.unit, node.span())
-            && let UnitReferenceTarget::Symbol(symbol) = r.target()
-        {
-            return Ok(*symbol);
-        }
-        Err("expected a resolved direct local name".into())
+    fn is_guard(&self, condition: ExpressionId, guard: UnitSymbolId) -> Result<bool, String> {
+        Ok(self.named_symbol(condition)? == guard
+            && self.typed.expression_type(self.id(condition))
+                == Some(self.builtin(BuiltinType::Boolean)?))
     }
 
     /// caller 与 sink 都必须是已解析、非泛型、单形参的顶层 Unit 块函数。
@@ -211,23 +158,29 @@ impl<'a> Source<'a> {
 
     fn print_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
         let (call, value) = self.unary_call(expr)?;
-        let arg = call.arguments()[0];
-        if matches!(call.target(), UnitCallTarget::External(_))
-            && call.prints_line()
-            && arg.mode() == ParameterMode::Borrow
-            && arg.parameter_type() == self.builtin(BuiltinType::String)?
-        {
+        if self.is_string_print(call)? {
             Ok(value)
         } else {
             Err("expected the compiler-bound String println".into())
         }
     }
 
-    fn literal_text(&self, expr: ExpressionId) -> Result<(), String> {
-        if matches!(self.expression(expr)?.payload(), Expression::String { parts }
+    fn is_string_print(&self, call: &UnitCallDescriptor) -> Result<bool, String> {
+        let [arg] = call.arguments() else {
+            return Ok(false);
+        };
+        Ok(matches!(call.target(), UnitCallTarget::External(_))
+            && call.prints_line()
+            && arg.mode() == ParameterMode::Borrow
+            && arg.parameter_type() == self.builtin(BuiltinType::String)?)
+    }
+
+    fn literal_text(&self, expr: ExpressionId) -> Result<Span, String> {
+        let node = self.expression(expr)?;
+        if matches!(node.payload(), Expression::String { parts }
             if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
         {
-            Ok(())
+            Ok(bytes(node.span()))
         } else {
             Err("expected a plain string literal".into())
         }
@@ -256,9 +209,17 @@ fn at_end(span: Span) -> Span {
     }
 }
 
-pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
-    with_source(source, |ast, names, typed| {
-        let decl = function(names, target)?;
+fn with_guarded_body<T>(
+    source: &str,
+    entry_path: Option<&std::path::Path>,
+    target: &str,
+    project: impl FnOnce(&Source<'_>, DeclarationId, UnitSymbolId, StatementId) -> Result<T, String>,
+) -> Result<T, String> {
+    with_source_at(source, entry_path, |ast, names, typed| {
+        let decl = match entry_path {
+            Some(_) => function_in_source(names, ast.source_id(), target)?,
+            None => function(names, target)?,
+        };
         let facts = Source {
             ast,
             names,
@@ -267,11 +228,29 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
         };
         let boolean = facts.builtin(BuiltinType::Boolean)?;
         let (guard, body) = facts.unary_body(decl, ParameterMode::Borrow, boolean)?;
+        project(&facts, decl.id(), guard, body)
+    })
+}
+
+pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
+    with_guarded_body(source, None, target, |facts, _, guard, body| {
         let mut slots = Slots::default();
         let mut before = Vec::new();
         let mut after = Vec::new();
         let mut branch = None;
-        for &id in facts.block(body)? {
+        let statements = facts.block(body)?;
+        let (statements, exit) = if let [prefix @ .., tail] = statements
+            && let Statement::Expression { expression } = facts.statement(*tail)?.payload()
+            && let Expression::Return {
+                keyword_span,
+                value: None,
+            } = facts.expression(*expression)?.payload()
+        {
+            (prefix, bytes(*keyword_span))
+        } else {
+            (statements, at_end(bytes(facts.statement(body)?.span())))
+        };
+        for &id in statements {
             if let Statement::Expression { expression } = facts.statement(id)?.payload()
                 && let Expression::If {
                     condition,
@@ -280,30 +259,36 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                     ..
                 } = facts.expression(*expression)?.payload()
             {
-                if branch.is_some()
-                    || else_branch.is_some()
-                    || facts.named_symbol(*condition)? != guard
-                    || typed.expression_type(facts.id(*condition)) != Some(boolean)
-                {
-                    return Err("requires one if on the selected Boolean guard without else".into());
+                if branch.is_some() || !facts.is_guard(*condition, guard)? {
+                    return Err("requires one if on the selected Boolean guard".into());
                 }
-                let arm_node = facts.statement(*then_branch)?;
-                let elements = match arm_node.payload() {
-                    Statement::ControlBody { elements } => elements.as_slice(),
-                    _ => std::slice::from_ref(then_branch),
-                };
+                let (elements, then_span) = facts.control_arm(then_branch)?;
                 let mut arm = Vec::new();
                 for &id in elements {
                     facts.project_statement(id, false, &mut slots, &mut arm)?;
                 }
+                let false_span = if let Some(id) = else_branch {
+                    let (elements, span) = facts.control_arm(id)?;
+                    match elements {
+                        [] => {}
+                        [print] => {
+                            let operand = facts.print_operand(facts.expr_statement(*print)?)?;
+                            facts.literal_text(operand)?;
+                        }
+                        _ => return Err("else requires an empty arm or one literal println".into()),
+                    }
+                    span
+                } else {
+                    at_end(bytes(facts.expression(*expression)?.span()))
+                };
                 branch = Some((
                     bytes(facts.expression(*condition)?.span()),
                     Block {
                         statements: arm,
                         edge: Edge::Goto(3),
-                        span: bytes(arm_node.span()),
+                        span: then_span,
                     },
-                    at_end(bytes(facts.expression(*expression)?.span())),
+                    false_span,
                 ));
             } else {
                 let steps = if branch.is_some() {
@@ -315,17 +300,9 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
             }
         }
         let (condition, then_block, false_edge) = branch.ok_or("missing caller branch")?;
-        Ok(Input {
-            source_len: source.len(),
-            entry: 0,
-            types: slots.types.into_iter().map(|(_, class)| class).collect(),
-            locals: slots.locals.into_iter().map(|(_, local)| local).collect(),
-            callees: slots
-                .callees
-                .into_iter()
-                .map(|(_, parameter)| vec![parameter])
-                .collect(),
-            blocks: vec![
+        Ok(slots.into_input(
+            source.len(),
+            vec![
                 Block {
                     statements: before,
                     edge: Edge::Branch(1, 2),
@@ -340,9 +317,9 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                 Block {
                     statements: after,
                     edge: Edge::Return,
-                    span: at_end(bytes(facts.statement(body)?.span())),
+                    span: exit,
                 },
             ],
-        })
+        ))
     })
 }
