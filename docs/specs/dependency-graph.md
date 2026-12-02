@@ -20,6 +20,8 @@ subgraph Gactive["现行 active"]
   S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
+  S0567["S0567<br/>v1 双宿主验收证据首片"]
+  S0570["S0570<br/>Result 丢弃诊断"]
   S0583["S0583<br/>F6 轨道 C 首片 lang-cli-kernel/cli_args 零 LLVM 子 Crate 拆分与全局选项/退出码双轨证明"]
   S0584["S0584<br/>F6 lang-cli-kernel/diagnostic_escape 源码名单行转义长度上下界与严重度标签双轨证明"]
   S0585["S0585<br/>F6 lang-cli-kernel/run_control 取消信号位编码、SIGKILL 升级与 PGID 保护回收门禁双轨证明"]
@@ -54,6 +56,7 @@ ARCH --> S0338
 ARCH --> S0339
 ARCH --> S0340
 ARCH --> S0341
+ARCH --> S0570
 ARCH --> S0583
 ```
 
@@ -71,6 +74,8 @@ ARCH --> S0583
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
+| SPEC-0567 | active | [0567-v1-release-evidence.md](active/0567-v1-release-evidence.md) |
+| SPEC-0570 | active | [0570-result-must-use.md](active/0570-result-must-use.md) |
 | SPEC-0583 | active | [0583-f6-cli-args-machine-proof.md](active/0583-f6-cli-args-machine-proof.md) |
 | SPEC-0584 | active | [0584-f6-cli-diagnostic-escape-machine-proof.md](active/0584-f6-cli-diagnostic-escape-machine-proof.md) |
 | SPEC-0585 | active | [0585-f6-cli-run-control-machine-proof.md](active/0585-f6-cli-run-control-machine-proof.md) |

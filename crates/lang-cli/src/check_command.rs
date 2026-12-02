@@ -10,7 +10,7 @@ use crate::{
     bootstrap::{BootstrapError, prepare_single_source},
     format::CommandOutput,
     project_build::{ProjectBuildError, prepare_project_unit},
-    unit_build::{UnitBuildError, check_unit_frontend},
+    unit_build::{UnitBuildError, check_project_unit_frontend, check_single_unit_frontend},
 };
 
 const CHECK_USAGE: &str = "usage: kovenc check <source.ko> [--source-root <dir>]\n       kovenc check --project <project.toml>\n";
@@ -77,14 +77,14 @@ pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> 
 
 fn check_single(source: &Path, source_root: Option<&Path>) -> Result<(), CheckFailure> {
     let prepared = prepare_single_source(source, source_root).map_err(single_failure)?;
-    check_unit_frontend(&prepared.snapshot, &prepared.types)
+    check_single_unit_frontend(&prepared.snapshot, &prepared.types)
         .map(|_| ())
         .map_err(unit_failure)
 }
 
 fn check_project(manifest: &Path) -> Result<(), CheckFailure> {
-    let (snapshot, types) = prepare_project_unit(manifest, &[]).map_err(project_failure)?;
-    check_unit_frontend(&snapshot, &types)
+    let prepared = prepare_project_unit(manifest, &[]).map_err(project_failure)?;
+    check_project_unit_frontend(&prepared.snapshot, &prepared.types, prepared.user_pair)
         .map(|_| ())
         .map_err(unit_failure)
 }

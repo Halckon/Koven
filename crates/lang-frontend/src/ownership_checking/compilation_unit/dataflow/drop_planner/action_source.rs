@@ -38,10 +38,11 @@ use crate::ownership_checking::{
     BorrowBindingEndFact, UnitBorrowCallHandoffFact, UnitDropPoint, UnitIterationCleanupAction,
     UnitLoanFact,
 };
+use crate::type_checking::UnitExpressionId;
 pub(super) use bounded_forward::{BoundedCause, BoundedState};
 pub(super) use nested_forward_lineage::NestedForwardCause;
 pub(super) use nested_forward_regions::ContinuationToken;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 type BindingEnd = BorrowBindingEndFact<UnitSymbolId, UnitDropPoint>;
 
 #[derive(Clone, Debug)]
@@ -84,6 +85,7 @@ pub(super) struct ActionSource {
     loop_returns: Vec<loop_invariant::Returned>,
     records: Vec<Record>,
     cleanups: usize,
+    owned_string_receiver_retirements: BTreeMap<UnitExpressionId, Option<StringReceiverRetirement>>,
     regions: Vec<crate::ownership_checking::compilation_unit::loan_region_validation::Candidate>,
     binding_regions:
         Vec<crate::ownership_checking::compilation_unit::loan_binding_region_validation::Candidate>,
@@ -110,6 +112,12 @@ pub(super) struct ActionSource {
     nested_handoffs: Vec<(usize, NestedForwardCause)>,
     branch_entries: Vec<(crate::ownership_checking::UnitLoanForwardBranch, usize)>,
     pub(super) enabled: bool,
+}
+
+#[derive(Clone, Copy)]
+enum StringReceiverRetirement {
+    Owned { root: UnitSymbolId, dropped: bool },
+    Imported,
 }
 
 enum Record {
@@ -155,6 +163,7 @@ impl Default for ActionSource {
             loop_invariants: Vec::new(),
             loop_returns: Vec::new(),
             cleanups: 0,
+            owned_string_receiver_retirements: BTreeMap::new(),
             regions: Vec::new(),
             binding_regions: Vec::new(),
             active_binding_region: None,
@@ -219,6 +228,28 @@ impl ActionSource {
         cleanup: (PlannerDropPoint, UnitIterationCleanupAction),
         cause: Option<BindingDropCause>,
     ) {
+        if !self.owned_string_receiver_retirements.is_empty()
+            && let PlannerDropPoint::CallReturn(local) = cleanup.0
+            && let UnitIterationCleanupAction::Drop(ref drop) = cleanup.1
+            && let UnitDropPoint::CallReturn(call) = drop.point()
+            && call.expression() == local
+            && let Some(state) = self.owned_string_receiver_retirements.get_mut(&call)
+        {
+            *state = match *state {
+                Some(StringReceiverRetirement::Owned {
+                    root,
+                    dropped: false,
+                }) if drop.target() == crate::ownership_checking::UnitDropTarget::Named(root)
+                    && !drop.is_conditional_temporary() =>
+                {
+                    Some(StringReceiverRetirement::Owned {
+                        root,
+                        dropped: true,
+                    })
+                }
+                _ => None,
+            };
+        }
         let handle = self.next_handle();
         self.records.push(Record::Cleanup(cleanup));
         self.cleanups += 1;
@@ -274,6 +305,45 @@ impl ActionSource {
     ) {
         // Kept with observation disabled: the legacy table is a projection of this source.
         self.records.push(Record::ReceiverEnd(end));
+    }
+
+    pub(super) fn observe_owned_string_receiver_end(
+        &mut self,
+        call: UnitExpressionId,
+        root: UnitSymbolId,
+    ) {
+        self.observe_string_receiver_end(
+            call,
+            StringReceiverRetirement::Owned {
+                root,
+                dropped: false,
+            },
+        );
+    }
+
+    pub(super) fn observe_imported_string_receiver_end(&mut self, call: UnitExpressionId) {
+        self.observe_string_receiver_end(call, StringReceiverRetirement::Imported);
+    }
+
+    fn observe_string_receiver_end(
+        &mut self,
+        call: UnitExpressionId,
+        retired: StringReceiverRetirement,
+    ) {
+        self.owned_string_receiver_retirements
+            .entry(call)
+            .and_modify(|row| *row = None)
+            .or_insert(Some(retired));
+    }
+
+    pub(super) fn string_receiver_retired(&self, call: UnitExpressionId) -> bool {
+        matches!(
+            self.owned_string_receiver_retirements.get(&call),
+            Some(Some(
+                StringReceiverRetirement::Owned { dropped: true, .. }
+                    | StringReceiverRetirement::Imported
+            ))
+        )
     }
 
     pub(super) fn receiver_return_ends(
