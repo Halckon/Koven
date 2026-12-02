@@ -1,7 +1,7 @@
 //! 读取同一份通过语法、名称及基础 Phase 2 校验的源码快照。
 use koven_offline_kernel::input::{Span, TypeClass};
 use lang_frontend::{
-    analysis::{UnitSourceDescriptor, analyze_unit_names},
+    analysis::{UnitNameSnapshot, UnitSourceDescriptor, analyze_unit_names},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration},
     parser::SyntaxAst,
     source::{SourceMap, Span as SourceSpan},
@@ -63,18 +63,30 @@ pub(super) fn with_source<T>(
     let id = sources
         .add_source("phase2-replay.ko", source)
         .map_err(message)?;
-    let (name_env, type_env) = standard_environments();
-    let snap = analyze_unit_names(
+    with_snapshot(
         sources,
         vec![UnitSourceDescriptor::memory_document(id)],
-        name_env,
+        |snap, typed| {
+            let [parsed] = snap.parsed_files() else {
+                return Err("requires a single source file".into());
+            };
+            project(parsed.ast(), snap.names(), typed)
+        },
     )
-    .map_err(message)?;
-    let [parsed] = snap.parsed_files() else {
-        return Err("requires a single source file".into());
-    };
-    if !parsed.diagnostics().is_empty() {
-        return Err(format!("syntax diagnostics: {:?}", parsed.diagnostics()));
+}
+
+/// 在同一组文件上取得已验证的名称和基础类型，所有表达式身份均来自这份快照。
+pub(super) fn with_snapshot<T>(
+    sources: SourceMap,
+    descriptors: Vec<UnitSourceDescriptor>,
+    project: impl FnOnce(&UnitNameSnapshot, &CompilationUnitTypes) -> Result<T, String>,
+) -> Result<T, String> {
+    let (name_env, type_env) = standard_environments();
+    let snap = analyze_unit_names(sources, descriptors, name_env).map_err(message)?;
+    for parsed in snap.parsed_files() {
+        if !parsed.diagnostics().is_empty() {
+            return Err(format!("syntax diagnostics: {:?}", parsed.diagnostics()));
+        }
     }
     let names = snap.names();
     if !names.diagnostics().is_empty() {
@@ -93,7 +105,5 @@ pub(super) fn with_source<T>(
     let validated = typed
         .validate()
         .map_err(|_| "incomplete basic Phase 2 facts")?;
-    let typed = validated.types();
-
-    project(parsed.ast(), names, typed)
+    project(&snap, validated.types())
 }
