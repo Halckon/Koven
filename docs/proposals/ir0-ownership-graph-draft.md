@@ -196,6 +196,16 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 缺少语料文件或固定参考哈希不符时，运行器以配置错误退出。
 [变异回归](../../scripts/tests/test_kernel_differential.py)覆盖移除 `LoanEnd`、错绑 owner 和调换诊断位置。
 
+另可运行 `python3 -m scripts.loan_kernel.ir1_move_witness_replay --compiler "$KOVENC"`，核对上述十例中三个 L0131 拒例的先前消费位置。此命令单列结果。三方均可核对失效变量名；先前消费的字节范围由 v1 的 `value was moved here` 标签和独立图分别给出，K8 消息只提供变量名。#518 原 D2 仍按五项及其原有字段重放。
+
+| 源码对 | 图上先前消费 → 本次访问（.lk） | v1 先前消费 → 本次访问（.ko） |
+|---|---|---|
+| `use-after-move` | `99..112 → 124..137` | `103..111 → 123..131` |
+| `use-after-conditional-move` | `148..161 → 179..192` | `168..176 → 194..202` |
+| `use-after-loop-backedge` | `180..193 → 180..193` | `200..208 → 200..208` |
+
+以上均为各自产物中的半开 UTF-8 字节区间。在四份固定编译器上各三例吻合。循环中同一条转移语句可以在上一次迭代成功、本次失败。查询只在严格整值图恰有一个 `MOVE_UNAVAILABLE` 时追踪该根，从入口沿未发生失败的前缀传播，按块与语句序号区分消费点。合流中部分路径仍持值时，只有实际失败的路径参与来源比较。不同消费点、未初始化分支或重新开启的存储使来源不能唯一确定时，单列为未比较。可运行 `python3 -m unittest scripts.tests.test_ir1_move_witness scripts.tests.test_ir1_move_witness_replay` 复验；移除、改写或重复 v1 标签，以及将图来源换成错误位置均能触发差异。
+
 ### 2.8 A09 架构裁决候选
 
 本候选以 [ADR-0032](../adr/accepted/0032-ownership-refinement-layer.md) 的细化与 SSA 构造边界为基线。
@@ -244,6 +254,8 @@ Rust 的 `field_values` 已按宿主提供的声明身份核对一级字段的�
 
 两方探针的参考演算为 `not_applicable`，正式 v2 为 `not_implemented`。当前验收保留错图、用户拒绝、范围外及工具失败的区别。真实类型化 Unit、包装转发、`Inout` 返回来源、合流后标志控制的清理、循环析构身份、部分移出及失败边均在该固定基线范围外。此基线是 J30 准入前的离线证据。
 
+从 #593 的主干合入提交 `0f4f642ac8ec702af4e371ea91a38713b6ba46c7` 取干净的 `git archive`，在 macOS arm64 上使用 Rust 1.96.0、LLVM 21.1.8 和独立的 `CARGO_TARGET_DIR`，以 `CARGO_PROFILE_DEV_DEBUG=0 cargo build --offline --locked -p lang-cli --bin kovenc` 构建。实测二进制 SHA-256 为 `a86cee1e51abd66b236246e542d05ec11c7767fb81196e73a563bb052e577b81`。在该归档运行 `python3 -B -m scripts.loan_kernel.kernel_differential --compiler "$KOVENC" --compiler-revision 0f4f642ac8ec702af4e371ea91a38713b6ba46c7`，表中第一行的三方判定（D1）仍为 10/10，各五次接受、五次拒绝，五个负例的既定诊断对照（D2）为 5/5。[合入提交](https://github.com/Halckon/Koven/commit/0f4f642ac8ec702af4e371ea91a38713b6ba46c7)
+
 ### 2.10 同一出口的条件析构验证
 
 与 §2.9 的两个独立返回出口相比，本例有唯一的 `join → Return`。`original` 和 `unrelated` 都带 `deinit`，第一臂把 `original` 移交给拥有参数，另一臂保留。独立图仅在保留路径为 `original` 产生清理义务，对 `unrelated` 在两条路径都产生义务。手写候选在 `join` 按声明逆序放置析构动作，`original` 由自己的 `DropFlag` 控制。图级检查接受候选，对错用另一 owner 的标志、移出后未清空标志、漏析构、双析构均给出拒绝。旧 IR2 校验器只核对手写候选，独立路径义务生成在禁用它与旧 checker 时运行。单独的参考演算对照也给出先无条件析构 `unrelated`、再按 `if_owned` 析构 `original` 的计划。重放命令为 `python3 -m unittest scripts.tests.test_ir1_cleanup`。 [图级回归](../../scripts/tests/test_ir1_cleanup.py) · [参考演算语料](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.lk)
@@ -278,7 +290,51 @@ output=$(mktemp)
 
 轮换 v1 工件时，可在仓库根目录运行 `python3 -m scripts.loan_kernel.cleanup_drift_replay --compiler "$KOVENC"`，用同一编译器分别检查并执行原例和提前返回正控。报告包含编译器、样例、预期输出的 SHA-256 和四条命令的实际结果。正控输出须逐字节匹配上述九行。原例的两条命令都报告各自已知的 deferred 错误时记为 `KNOWN_DEFERRED`，两条命令都成功且输出次序与正控一致时记为 `RECOVERED`。这两种结果的命令退出码均为 0，调用方通过 JSON 的 `status` 区分。部分恢复、错误原因改变或输出内容不同均报 `FAILED` 并以非零退出。
 
+用 §2.9 的 #593 工件重放，原件（SHA-256 `81d8a0cc78a02286cfc7da466e15517556a9a1dfedaa9aa4574e978266b9af23`）仍为 `KNOWN_DEFERRED`。提前返回正控的 `check` / `run` 都退出 0，九行输出逐字节匹配。六格实验的每份源码均从原件复制，只修改 `atJoin` 的两个位置。先在 `if` 的消费臂右花括号后按表中每行选择 `else` 写法，再在共同的 `println("join")` 后按列决定是否另起一行写 `return`。在临时目录分别对每份文件执行 `kovenc check` 和 `kovenc run`，表中为两个命令的退出码。
+
+| 消费臂后的写法 | 自然到达函数末尾 | 共同出口显式写 `return` |
+|---|---|---|
+| 省略 `else` | 2 / 2（原件） | 2 / 2 |
+| `else {}` | 2 / 2 | 0 / 0 |
+| `else { println("retain arm") }` | 2 / 2 | 0 / 0 |
+
+四格退出 2 时 stdout 均为空，stderr 均报告 `ownership analysis contains deferred codegen facts`。两格成功时 stderr 均为空，`check` 无输出。空 `else` 的 `run` 依次打印九行 `moved → consume → original → join → unrelated → retained → join → unrelated → original`。打印型 `else` 在 `retained` 下一行多打印 `retain arm`。两者均以换行结束。用旧提交 `728508a6a9945587526865b741e373752c982a1c` 的工件重放相同的六份输入，六格都是 2 / 2。两份工件之间可观察到的恢复仅限表中带显式 `else` 和尾部 `return` 的两格。[原件](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko) · [九行预期输出](../../scripts/loan_kernel/differential_cases/cleanup-conditional-early-return-control.stdout)
+
 在原始 `.lk` 的参考生成图上，沿两个调用的正常边分别重放消费臂与保留臂，按实际 `SetFlag` 写入决定每条 `Drop` 是否执行。Rust 回归将共同出口的守卫、动作顺序及两臂的实际 owner 序列与生成图逐项比较。消费臂只有 `unrelated`，保留臂依次为 `unrelated`、`original`。交换出口两条 `Drop` 后，旧 IR2 校验器仍接受，但顺序对照会失败。调用失败边和原生运行各自保留独立的验收范围。 [生成图观察器](../../scripts/loan_kernel/rust/tests/generated_drop_oracle.py) · [Rust 对照](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
+
+#### 两个 owner 在同一出口的清理
+
+在同一份 `atJoin` 源码中，只更换 `if` 的两臂，保留两个带名析构输出的资源和公共的 `println("join")`。四份[已固定的 v1 工件](offline-kernel-development-plan.md)分别运行以下三组 `kovenc check` 和 `kovenc run`，同组结论一致。表中列出输入 SHA-256 的前 12 位，左右分别对应 `atJoin(true)` 与 `atJoin(false)`。
+
+| 两臂交付的资源（按顺序） | 控制流 | 输入 SHA-256 前缀 | v1 观测 |
+|---|---|---|---|
+| original ／ unrelated | 公共出口 | `95cda3dbdfd7` | 两个命令均退出 2，stdout 为空，各自报告原例的 deferred codegen facts。 |
+| original ／ unrelated | 左臂打印 join 后提前返回 | `715d516b20ba` | 两个命令均成功。左臂在 join 后析构 unrelated，右臂在 join 后析构 original。 |
+| original、unrelated ／ unrelated、original | 公共出口 | `47d5cd2c407f` | 两个命令均成功。每次 consume 后立即打印对应资源名，顺序随分支反转。两次 join 后均无额外析构。 |
+
+第一组两臂的消费次数相同，到达出口时留下的资源身份不同。第二组给出了这两个资源各自的实际析构输出。第一组公共出口的原生析构次序仍待验证。第三组保留公共出口且消费顺序不同，在两臂都已交付全部资源时能实际运行。
+
+[Rust 回归](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)在两张手写中立图上检查四条路径的初始化身份、Own 实参交付顺序以及出口留下的资源。第一组的公共出口按 unrelated、original 的逆声明序分别检查两个持有标志；第三组的公共出口没有清理动作。两份标志计划也通过 Python IR2 核验。可用 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test replay joined_calls_distinguish` 复验。
+
+用下列片段从仓库根目录生成三份控制源码，随后在输出目录对各文件运行固定工件的 `check` 和 `run`。文件使用 LF 换行。
+
+```python
+from pathlib import Path
+from tempfile import mkdtemp
+
+src = Path("scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko").read_bytes()
+old = b"    if (flag) {\n        consume(original)\n    }"
+assert src.count(old) == 1
+out = Path(mkdtemp())
+for name, left, right in [
+    ("split", "consume(original)", "consume(unrelated)"),
+    ("early", 'consume(original)\n        println("join")\n        return', "consume(unrelated)"),
+    ("empty", "consume(original)\n        consume(unrelated)", "consume(unrelated)\n        consume(original)"),
+]:
+    arms = f"    if (flag) {{\n        {left}\n    }} else {{\n        {right}\n    }}"
+    (out / (name + ".ko")).write_bytes(src.replace(old, arms.encode()))
+print(out)
+```
 
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
 

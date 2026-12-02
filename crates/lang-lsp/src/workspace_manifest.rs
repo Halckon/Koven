@@ -167,21 +167,7 @@ fn parse_minimal_manifest(text: &str) -> Result<Vec<String>, WorkspaceManifestEr
 }
 
 fn strip_toml_comment(line: &str) -> &str {
-    let mut in_quotes = false;
-    let mut escape = false;
-    for (idx, ch) in line.char_indices() {
-        if escape {
-            escape = false;
-            continue;
-        }
-        match ch {
-            '\\' if in_quotes => escape = true,
-            '"' => in_quotes = !in_quotes,
-            '#' if !in_quotes => return &line[..idx],
-            _ => {}
-        }
-    }
-    line
+    &line[..crate::workspace_manifest_kernel::strip_toml_comment_len(line.as_bytes())]
 }
 
 fn parse_toml_string(raw: &str) -> Result<String, WorkspaceManifestError> {
@@ -237,12 +223,7 @@ fn collect_ko_files(
 }
 
 pub(crate) fn file_uri_to_path(uri: &Uri) -> Option<PathBuf> {
-    let raw = uri.as_str();
-    let rest = raw.strip_prefix("file://")?;
-    let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
-    if !path_part.starts_with('/') {
-        return None;
-    }
+    let path_part = crate::workspace_manifest_kernel::file_uri_path_part(uri.as_str())?;
     let decoded = percent_decode(path_part)?;
     Some(PathBuf::from(decoded))
 }
@@ -266,12 +247,7 @@ fn percent_decode(input: &str) -> Option<String> {
 }
 
 fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+    crate::workspace_manifest_kernel::hex_val(b)
 }
 
 fn path_to_file_uri(path: &Path) -> Result<String, WorkspaceManifestError> {
@@ -280,7 +256,7 @@ fn path_to_file_uri(path: &Path) -> Result<String, WorkspaceManifestError> {
         .ok_or_else(|| WorkspaceManifestError(format!("non-UTF-8 path: {}", path.display())))?;
     let mut encoded = String::from("file://");
     for byte in text.as_bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(*byte, b'/' | b'-' | b'_' | b'.' | b'~') {
+        if crate::workspace_manifest_kernel::is_uri_unreserved_byte(*byte) {
             encoded.push(*byte as char);
         } else {
             encoded.push_str(&format!("%{byte:02X}"));

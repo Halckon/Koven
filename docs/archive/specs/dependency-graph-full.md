@@ -556,7 +556,17 @@ subgraph Gactive["现行 active"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
   S0567["S0567<br/>v1 双宿主验收证据首片"]
+  S0568["S0568<br/>F6 第六十六片 lang-lsp/semantic_tokens 增量 Delta 编码、差异窗口缩放与符号分类双轨证明"]
+  S0569["S0569<br/>F6 第六十七片 lang-lsp/rename 偏移平移短路、编辑区间非重叠与切片边界双轨证明"]
   S0570["S0570<br/>Result 丢弃诊断"]
+  S0571["S0571<br/>F6 第六十九片 lang-lsp/signature_help 反向定界符扫描、未闭合括号恢复计数与调用前缀判定双轨证明"]
+  S0572["S0572<br/>F6 第七十片 lang-lsp/workspace_manifest 十六进制解码、TOML 注释裁剪与 URI 字节分类双轨证明"]
+  S0573["S0573<br/>F6 第七十一片 lang-lsp/source_set ADR-0021 头部元数据优先级、路径段校验与逻辑路径结构守卫双轨证明"]
+  S0574["S0574<br/>F6 第七十二片 lang-lsp/symbols 声明命名空间去重、外层成员 Span 偏序与符号种类双射双轨证明"]
+  S0575["S0575<br/>F6 第七十三片 lang-lsp/scope_query 表达式最佳候选严格偏序、边界守卫与尖括号反向步进双轨证明"]
+  S0576["S0576<br/>F6 第七十四片 lang-lsp/code_actions 区间重叠代数、头部导入插入偏移与未使用导入整行删除边界双轨证明"]
+  S0577["S0577<br/>F6 第六十五片 lang-lsp/position_adapter 行边界扫描、UTF-16 列步进与变更范围双轨证明"]
+  S0578["S0578<br/>F6 第六十八片 lang-lsp/diagnostic_adapter 严重度双射、源码片段准入与关联标签路由双轨证明"]
   S0583["S0583<br/>F6 轨道 C 首片 lang-cli-kernel/cli_args 零 LLVM 子 Crate 拆分与全局选项/退出码双轨证明"]
   S0584["S0584<br/>F6 lang-cli-kernel/diagnostic_escape 源码名单行转义长度上下界与严重度标签双轨证明"]
   S0585["S0585<br/>F6 lang-cli-kernel/run_control 取消信号位编码、SIGKILL 升级与 PGID 保护回收门禁双轨证明"]
@@ -1698,7 +1708,17 @@ S0562 --> S0563
 S0563 --> S0564
 S0564 --> S0565
 S0565 --> S0566
+S0566 --> S0577
 S0566 --> S0583
+S0568 --> S0569
+S0569 --> S0578
+S0571 --> S0572
+S0572 --> S0573
+S0573 --> S0574
+S0574 --> S0575
+S0575 --> S0576
+S0577 --> S0568
+S0578 --> S0571
 S0583 --> S0584
 S0584 --> S0585
 S0585 --> S0586
@@ -2255,7 +2275,17 @@ S0587 --> S0588
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
+| SPEC-0568 | active | [0568-f6-lsp-semantic-tokens-machine-proof.md](../../specs/active/0568-f6-lsp-semantic-tokens-machine-proof.md) |
+| SPEC-0569 | active | [0569-f6-lsp-rename-machine-proof.md](../../specs/active/0569-f6-lsp-rename-machine-proof.md) |
 | SPEC-0570 | active | [0570-result-must-use.md](../../specs/active/0570-result-must-use.md) |
+| SPEC-0571 | active | [0571-f6-lsp-signature-help-machine-proof.md](../../specs/active/0571-f6-lsp-signature-help-machine-proof.md) |
+| SPEC-0572 | active | [0572-f6-lsp-workspace-manifest-machine-proof.md](../../specs/active/0572-f6-lsp-workspace-manifest-machine-proof.md) |
+| SPEC-0573 | active | [0573-f6-lsp-source-set-machine-proof.md](../../specs/active/0573-f6-lsp-source-set-machine-proof.md) |
+| SPEC-0574 | active | [0574-f6-lsp-symbols-machine-proof.md](../../specs/active/0574-f6-lsp-symbols-machine-proof.md) |
+| SPEC-0575 | active | [0575-f6-lsp-scope-query-machine-proof.md](../../specs/active/0575-f6-lsp-scope-query-machine-proof.md) |
+| SPEC-0576 | active | [0576-f6-lsp-code-actions-machine-proof.md](../../specs/active/0576-f6-lsp-code-actions-machine-proof.md) |
+| SPEC-0577 | active | [0577-f6-lsp-position-adapter-machine-proof.md](../../specs/active/0577-f6-lsp-position-adapter-machine-proof.md) |
+| SPEC-0578 | active | [0578-f6-lsp-diagnostic-adapter-machine-proof.md](../../specs/active/0578-f6-lsp-diagnostic-adapter-machine-proof.md) |
 | SPEC-0583 | active | [0583-f6-cli-args-machine-proof.md](../../specs/active/0583-f6-cli-args-machine-proof.md) |
 | SPEC-0584 | active | [0584-f6-cli-diagnostic-escape-machine-proof.md](../../specs/active/0584-f6-cli-diagnostic-escape-machine-proof.md) |
 | SPEC-0585 | active | [0585-f6-cli-run-control-machine-proof.md](../../specs/active/0585-f6-cli-run-control-machine-proof.md) |

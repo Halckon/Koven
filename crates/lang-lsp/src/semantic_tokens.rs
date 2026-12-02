@@ -10,7 +10,7 @@ use lang_frontend::{
     },
     parser::{ClassifierKind, Item, NameMarker, ParsedFile, VariableKind},
     source::{SourceId, Span},
-    type_checking::{CompilationUnitTypes, NominalKind},
+    type_checking::CompilationUnitTypes,
 };
 use lsp_types::{
     SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensDelta,
@@ -32,7 +32,6 @@ const TT_TYPE_PARAMETER: u32 = 5;
 const TT_FUNCTION: u32 = 6;
 const TT_METHOD: u32 = 7;
 const TT_PROPERTY: u32 = 8;
-const TT_PARAMETER: u32 = 9;
 const TT_VARIABLE: u32 = 10;
 const TT_TYPE: u32 = 11;
 
@@ -264,22 +263,12 @@ pub(crate) fn semantic_tokens_full(
 
     // 6. Delta-encode in strictly increasing `(line, col)` order, dropping any overlapping spans.
     let mut data = Vec::with_capacity(raw.len());
-    let mut prev_line = 0u32;
-    let mut prev_col = 0u32;
-    let mut prev_end = 0u32;
-    let mut has_prev = false;
+    let mut prev = None;
     for ((line, col), (length, token_type, token_modifiers_bitset)) in raw {
-        if length == 0 {
+        let Some((delta_line, delta_start, next_prev)) =
+            crate::semantic_tokens_kernel::delta_encode_step(prev, line, col, length)
+        else {
             continue;
-        }
-        if has_prev && line == prev_line && col < prev_end {
-            continue;
-        }
-        let delta_line = if has_prev { line - prev_line } else { line };
-        let delta_start = if has_prev && delta_line == 0 {
-            col - prev_col
-        } else {
-            col
         };
         data.push(SemanticToken {
             delta_line,
@@ -288,10 +277,7 @@ pub(crate) fn semantic_tokens_full(
             token_type,
             token_modifiers_bitset,
         });
-        prev_line = line;
-        prev_col = col;
-        prev_end = col + length;
-        has_prev = true;
+        prev = Some(next_prev);
     }
 
     Ok(SemanticTokens {
@@ -368,11 +354,15 @@ pub(crate) fn diff_semantic_tokens(
         .take(max_suffix)
         .take_while(|(a, b)| a == b)
         .count();
-    let delete_tokens = prev.len() - prefix - suffix;
-    let insert_slice = &next[prefix..next.len() - suffix];
+    let Some((start_slot, delete_slots, ins_start, ins_end)) =
+        crate::semantic_tokens_kernel::diff_token_window(prev.len(), next.len(), prefix, suffix)
+    else {
+        return Vec::new();
+    };
+    let insert_slice = &next[ins_start..ins_end];
     vec![SemanticTokensEdit {
-        start: (prefix * 5) as u32,
-        delete_count: (delete_tokens * 5) as u32,
+        start: start_slot as u32,
+        delete_count: delete_slots as u32,
         data: (!insert_slice.is_empty()).then(|| insert_slice.to_vec()),
     }]
 }
@@ -539,13 +529,10 @@ fn classify_declaration(
                 .and_then(|t| t.signatures().declaration(decl.id()))
                 .and_then(|s| s.nominal())
             {
-                return match nominal.kind() {
-                    NominalKind::Interface => (TT_INTERFACE, 0),
-                    NominalKind::EnumClass => (TT_ENUM, 0),
-                    NominalKind::Class | NominalKind::ValueClass | NominalKind::Object => {
-                        (TT_CLASS, 0)
-                    }
-                };
+                return (
+                    crate::semantic_tokens_kernel::nominal_kind_token_type(nominal.kind()),
+                    0,
+                );
             }
             if let Some(parsed) = parsed_files
                 .iter()
@@ -583,22 +570,6 @@ fn classify_local_symbol(
     span: Span,
     mutable_spans: &[Span],
 ) -> Option<(u32, u32)> {
-    match kind {
-        FrontSymbolKind::ValueParameter | FrontSymbolKind::LambdaParameter => {
-            Some((TT_PARAMETER, 0))
-        }
-        FrontSymbolKind::TypeParameter => Some((TT_TYPE_PARAMETER, 0)),
-        FrontSymbolKind::ForBinding | FrontSymbolKind::Constant => {
-            Some((TT_VARIABLE, MOD_READONLY))
-        }
-        FrontSymbolKind::Variable => {
-            let m = if mutable_spans.contains(&span) {
-                0
-            } else {
-                MOD_READONLY
-            };
-            Some((TT_VARIABLE, m))
-        }
-        _ => None,
-    }
+    let is_mutable = kind == FrontSymbolKind::Variable && mutable_spans.contains(&span);
+    crate::semantic_tokens_kernel::local_symbol_token_class(kind, is_mutable)
 }

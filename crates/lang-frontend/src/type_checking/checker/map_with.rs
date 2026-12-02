@@ -27,11 +27,12 @@ impl Checker<'_> {
                 "Map.withValue expects exactly 2 arguments",
                 span,
             )?;
-            self.check_construction_operands(arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_falls_through,
-            });
+            return self.check_rejected_map_method_operands(
+                expression,
+                receiver,
+                receiver_falls_through,
+                arguments,
+            );
         }
         let unit = self.builtin(BuiltinType::Unit);
         let action_type = self.types.intern(TypeKind::Function {

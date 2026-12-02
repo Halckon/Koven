@@ -80,7 +80,10 @@ impl BodyChecker<'_> {
                 "this type identity cannot be constructed",
                 callee_span,
             )?;
-            return Ok(Some(self.failed_construction()));
+            return Ok(Some(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: self.call_operands_fall_through(source, callee, arguments)?,
+            }));
         }
         if matches!(target, Target::Box | Target::Rc) {
             let expected = expectation
@@ -128,7 +131,11 @@ impl BodyChecker<'_> {
                         arguments,
                         return_type,
                     )?;
-                    return Ok(Some(self.failed_construction()));
+                    return Ok(Some(ExpressionCheck {
+                        ty: self.error_type(),
+                        falls_through: self
+                            .call_operands_fall_through(source, callee, arguments)?,
+                    }));
                 }
             };
         // Resolve an explicit Result constructor before applying the Unit-lambda discard rule.
@@ -152,7 +159,10 @@ impl BodyChecker<'_> {
             return_type,
         )?
         else {
-            return Ok(Some(self.failed_construction()));
+            return Ok(Some(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: self.call_operands_fall_through(source, callee, arguments)?,
+            }));
         };
         let result_type = self.substitute_type(shape.result_template, &instance.substitutions)?;
         self.finish_construction(
@@ -875,6 +885,7 @@ impl BodyChecker<'_> {
                 },
             ));
         }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
         let falls_through = flow.falls_through();
         if !valid || self.diagnostics.len() != diagnostics {
             return Ok(ExpressionCheck {
