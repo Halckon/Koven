@@ -200,13 +200,21 @@ pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure>
     verdict(first)
 }
 
-/// 核对所有可达操作的存储寿命和整值可用性，包括可达回边；成功不交付析构所需的动态资源身份。
+/// 检查 PureMoveOnly 和词法资源的存储与整值可用性，支持回边。
 pub fn check_flow(input: Input) -> Result<(), Failure> {
-    check_flow_input(&input)
+    crate::graph::validate_structure(&input)?;
+    if input.locals.iter().any(|local| {
+        !matches!(
+            input.types[local.ty],
+            crate::input::TypeClass::PureMoveOnly | crate::input::TypeClass::LexicalResource
+        )
+    }) {
+        return Err(Failure::Unsupported("flow requires move-only locals"));
+    }
+    check_validated_flow(&input)
 }
 
-pub(crate) fn check_flow_input(input: &Input) -> Result<(), Failure> {
-    crate::graph::validate_input(input)?;
+pub(crate) fn check_validated_flow(input: &Input) -> Result<(), Failure> {
     let mut incoming = vec![None; input.blocks.len()];
     incoming[input.entry] = Some(FlowState::entry(input));
     let mut pending = VecDeque::from([input.entry]);
@@ -344,6 +352,31 @@ mod tests {
             entry: 0,
             blocks,
         }
+    }
+
+    #[test]
+    fn pure_move_only_values_do_not_grant_lexical_cleanup_eligibility() {
+        let mut input = scoped_input(vec![block(&[(Op::Init(0), 1)], Edge::Return)]);
+        input.types.push(TypeClass::PureMoveOnly);
+        input.locals[0].ty = 1;
+        assert_eq!(check_flow(input.clone()), Ok(()));
+        assert!(matches!(
+            validate(input.clone()),
+            Err(Failure::Unsupported(_))
+        ));
+        assert!(matches!(
+            crate::cleanup::trace::Replay::new(&input),
+            Err(Failure::Unsupported(_))
+        ));
+        for class in [TypeClass::Copyable, TypeClass::Unknown, TypeClass::Error] {
+            input.types[1] = class;
+            assert!(matches!(
+                check_flow(input.clone()),
+                Err(Failure::Unsupported(_))
+            ));
+        }
+        input.blocks.push(block(&[(Op::Move(9), 5)], Edge::Return));
+        assert!(matches!(check_flow(input), Err(Failure::Invalid(_))));
     }
 
     #[test]
