@@ -247,7 +247,31 @@ impl SingleReceiverFacts {
         call: UnitExpressionId,
         mut matches: impl FnMut(&UnitReceiverCallReturnEndFact) -> bool,
     ) -> bool {
-        let index = self.ends.get_or_init(|| {
+        let index = self.return_end_index(owned);
+        index.get(&call).into_iter().flatten().any(|&slot| {
+            owned
+                .receiver_call_return_ends()
+                .get(slot)
+                .is_some_and(|end| end.point() == UnitDropPoint::CallReturn(call) && matches(end))
+        })
+    }
+
+    pub(super) fn unique_call_return_end<'a>(
+        &self,
+        owned: &'a dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+    ) -> Option<&'a UnitReceiverCallReturnEndFact> {
+        let [slot] = self.return_end_index(owned).get(&call)?.as_slice() else {
+            return None;
+        };
+        owned.receiver_call_return_ends().get(*slot)
+    }
+
+    fn return_end_index(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+    ) -> &HashMap<UnitExpressionId, Vec<usize>> {
+        self.ends.get_or_init(|| {
             let mut index = HashMap::<_, Vec<_>>::new();
             for (slot, end) in owned.receiver_call_return_ends().iter().enumerate() {
                 #[cfg(test)]
@@ -257,12 +281,6 @@ impl SingleReceiverFacts {
                 }
             }
             index
-        });
-        index.get(&call).into_iter().flatten().any(|&slot| {
-            owned
-                .receiver_call_return_ends()
-                .get(slot)
-                .is_some_and(|end| end.point() == UnitDropPoint::CallReturn(call) && matches(end))
         })
     }
 

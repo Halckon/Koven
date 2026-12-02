@@ -1,6 +1,6 @@
 //! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
 use crate::Failure;
-use crate::input::{Argument, BlockId, Edge, Input, Op, Span, TypeClass};
+use crate::input::{Argument, BlockId, Edge, Field, Input, Mode, Op, Span, TypeClass};
 
 #[derive(Debug)]
 pub struct Validated {
@@ -43,6 +43,7 @@ fn validate_call(
     callee: usize,
     args: &[Argument],
     span: Span,
+    borrowed_field: Option<&Field>,
 ) -> Result<(), Failure> {
     let params = input
         .callees
@@ -53,13 +54,40 @@ fn validate_call(
             "call argument count differs from signature",
         ));
     }
+    if let Some(field) = borrowed_field {
+        validate_span(field.span, input.source_len)?;
+        if field.span.start == field.span.end
+            || field.owner >= input.types.len()
+            || field.ty >= input.types.len()
+        {
+            return Err(Failure::Invalid("invalid projected field declaration"));
+        }
+        if !matches!(params.as_slice(), [shared, own] if shared.mode == Mode::Shared && own.mode == Mode::Own)
+        {
+            return Err(Failure::Invalid(
+                "projected call requires a shared field and an owned root",
+            ));
+        }
+    }
     let mut previous_end = span.start;
-    for (param, arg) in params.iter().zip(args) {
+    for (i, (param, arg)) in params.iter().zip(args).enumerate() {
         let local = input
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
-        if local.ty != param.ty {
+        let ty = if i == 0
+            && let Some(field) = borrowed_field
+        {
+            if local.ty != field.owner {
+                return Err(Failure::Invalid(
+                    "projected field belongs to a different owner type",
+                ));
+            }
+            field.ty
+        } else {
+            local.ty
+        };
+        if ty != param.ty {
             return Err(Failure::Invalid("argument type differs from parameter"));
         }
         if arg.span.start < previous_end
@@ -73,8 +101,13 @@ fn validate_call(
     Ok(())
 }
 
-/// 检查全部块的结构、引用、源码位置及当前支持的类型能力。
-pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
+/// 结构和位置检查覆盖所有块，包括不可达块。
+pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
+    validate_operations(input, true)
+}
+
+fn validate_operations(input: &Input, allow_field_calls: bool) -> Result<(), Failure> {
+    let mut outside_profile = Vec::new();
     if input.entry >= input.blocks.len() {
         return Err(Failure::Invalid("invalid entry block"));
     }
@@ -93,7 +126,8 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     {
         return Err(Failure::Invalid("invalid parameter type"));
     }
-    for block in &input.blocks {
+    for (id, block) in input.blocks.iter().enumerate() {
+        let mut unsupported = None;
         validate_span(block.span, input.source_len)?;
         if block.edge.successors().any(|id| id >= input.blocks.len()) {
             return Err(Failure::Invalid("invalid successor block"));
@@ -101,6 +135,11 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
         for statement in &block.statements {
             validate_span(statement.span, input.source_len)?;
             match statement.op {
+                Op::StorageLive(id) | Op::StorageDead(id) => {
+                    if !input.locals.get(id).is_some_and(|local| local.scoped) {
+                        return Err(Failure::Invalid("存储边界要求已声明的显式寿命局部"));
+                    }
+                }
                 Op::Init(id) | Op::Move(id) => {
                     if id >= input.locals.len() {
                         return Err(Failure::Invalid("invalid local"));
@@ -118,15 +157,50 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
                         ));
                     }
                 }
+                Op::CallSharedFieldOwn {
+                    callee,
+                    ref arguments,
+                    ref field,
+                } => {
+                    validate_call(input, callee, arguments, statement.span, Some(field))?;
+                    if !allow_field_calls {
+                        unsupported = Some("cleanup does not model projected calls");
+                    } else if input.types[field.ty] != TypeClass::Copyable {
+                        unsupported = Some("shared field call requires a resolved Copyable field");
+                    }
+                }
                 Op::CallUnit {
                     callee,
                     ref arguments,
                 } => {
-                    validate_call(input, callee, arguments, statement.span)?;
+                    validate_call(input, callee, arguments, statement.span, None)?;
                 }
             }
         }
+        if let Some(reason) = unsupported {
+            outside_profile.push((id, reason));
+        }
     }
+    // 所有块的引用和区间均已查过。仅在有范围外的操作时才检查它们是否可达。
+    if !outside_profile.is_empty() {
+        let mut reached = vec![false; input.blocks.len()];
+        let mut work = vec![input.entry];
+        while let Some(id) = work.pop() {
+            if !reached[id] {
+                reached[id] = true;
+                work.extend(input.blocks[id].edge.successors());
+            }
+        }
+        if let Some((_, reason)) = outside_profile.into_iter().find(|(id, _)| reached[*id]) {
+            return Err(Failure::Unsupported(reason));
+        }
+    }
+    Ok(())
+}
+
+/// 清理查询只接受需要词法析构的资源槽。
+pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
+    validate_operations(input, false)?;
     if input
         .locals
         .iter()
@@ -141,13 +215,21 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
 
 /// 交付无环所有权分析需要的可达拓扑序。
 pub fn validate(input: Input) -> Result<Validated, Failure> {
-    validate_input(&input)?;
-    let order = reachable_order(&input)?;
+    let order = dag_order(&input)?;
+    if order.iter().any(|&id| {
+        input.blocks[id]
+            .statements
+            .iter()
+            .any(|stmt| matches!(stmt.op, Op::StorageLive(_) | Op::StorageDead(_)))
+    }) {
+        return Err(Failure::Unsupported("DAG 返回清理不表示显式存储边界"));
+    }
     Ok(Validated { input, order })
 }
 
 /// 显式 DFS 栈保存当前路径的后继迭代器。逆后序保证前驱先于合流块。
-fn reachable_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+pub(crate) fn dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+    validate_input(input)?;
     #[derive(Clone, Copy)]
     enum Visit {
         Unseen,
@@ -194,6 +276,7 @@ mod tests {
             locals: vec![
                 Local {
                     ty: 0,
+                    scoped: false,
                     mutable: true
                 };
                 2

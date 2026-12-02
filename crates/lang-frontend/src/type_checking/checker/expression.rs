@@ -34,7 +34,11 @@ impl Checker<'_> {
             }
             return Ok(ExprCheck {
                 ty,
-                falls_through: !matches!(self.kind(ty), TypeKind::Builtin(BuiltinType::Nothing)),
+                falls_through: !self
+                    .iteration_recovery
+                    .ordinary_abrupt_expressions
+                    .contains(&id.index())
+                    && !matches!(self.kind(ty), TypeKind::Builtin(BuiltinType::Nothing)),
             });
         }
         let recovery_before = self.iteration_recovery.revision;
@@ -220,6 +224,11 @@ impl Checker<'_> {
             None => true,
         };
         self.note_pending_exit(id, result.falls_through && reaches_exit);
+        if !result.falls_through {
+            self.iteration_recovery
+                .ordinary_abrupt_expressions
+                .insert(id.index());
+        }
         if let Some(expected) = expected
             && !self.assignable(result.ty, expected)
             && !self.is_deferred(result.ty)
@@ -362,12 +371,12 @@ impl Checker<'_> {
         operator_span: Span,
         type_ref: TypeRefId,
     ) -> Result<ExprCheck, TypeCheckingError> {
-        let actual = self.check_expression(expression, None, None)?.ty;
+        let actual = self.check_expression(expression, None, None)?;
         let target = self.resolve_type_test_ref(type_ref)?;
-        let valid = if self.is_error(actual) || self.is_error(target) {
+        let valid = if self.is_error(actual.ty) || self.is_error(target) {
             true
         } else {
-            self.valid_type_test_relation(actual, target)
+            self.valid_type_test_relation(actual.ty, target)
         };
         if !valid {
             self.emit_with_label(
@@ -380,7 +389,7 @@ impl Checker<'_> {
         }
         Ok(ExprCheck {
             ty: self.builtin(BuiltinType::Boolean),
-            falls_through: true,
+            falls_through: actual.falls_through,
         })
     }
 
