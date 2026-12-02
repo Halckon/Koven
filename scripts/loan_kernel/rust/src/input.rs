@@ -48,7 +48,15 @@ pub struct Parameter {
     pub mode: Mode,
 }
 
-/// 直接局部实参及其在调用表达式中的源码区间。
+#[derive(Clone, Copy, Debug)]
+pub struct Field {
+    /// 所属的实例化类型与字段实例化后的类型，均为 types 中的索引。
+    pub owner: usize,
+    pub ty: usize,
+    pub span: Span,
+}
+
+/// 实参的根局部及完整表达式区间。直接调用使用整值，字段调用另外保留所选字段。
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
     pub local: LocalId,
@@ -64,6 +72,12 @@ pub enum Op {
     Transfer {
         from: LocalId,
         to: LocalId,
+    },
+    /// 同步二元 Unit 调用。位置 0 共享借用根的一级字段，位置 1 按值交付整个局部。
+    CallSharedFieldOwn {
+        callee: usize,
+        arguments: [Argument; 2],
+        field: Field,
     },
     CallUnit {
         callee: usize,

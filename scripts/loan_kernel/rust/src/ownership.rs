@@ -1,7 +1,7 @@
 //! 整值所有权分析。无环入口交付返回清理资格，工作列表入口检查存储寿命与值可用性。
 use crate::Failure;
 use crate::graph::Validated;
-use crate::input::{Block, BlockId, Edge, Input, LocalId, Op, Span};
+use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Op, Span};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -65,6 +65,7 @@ impl FlowState {
             Op::StorageDead(id) | Op::Init(id) | Op::Move(id) => open(*id),
             Op::Transfer { from, to } => open(*from) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
+            Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
         };
         if !valid {
             return Err(Failure::Invalid("局部的存储开闭状态不允许此操作"));
@@ -117,6 +118,16 @@ fn transfer_block(
         {
             reject("MOVE_UNAVAILABLE", from, stmt.span, None);
         }
+        // 对这一对操作数，字段借用与后续整值交付重叠当且仅当它们来自同一根。
+        let mut call = |callee: usize, arguments: &[Argument]| {
+            crate::loan::check_call(
+                &input.callees[callee],
+                arguments,
+                &input.locals,
+                slots,
+                &mut reject,
+            );
+        };
         match &stmt.op {
             Op::StorageLive(id) => {
                 set_slot(&mut state.storage, *id, Availability::Present);
@@ -126,13 +137,10 @@ fn transfer_block(
                 set_slot(&mut state.storage, *id, Availability::Empty);
                 set_slot(slots, *id, Availability::Empty);
             }
-            Op::CallUnit { callee, arguments } => crate::loan::check_call(
-                &input.callees[*callee],
-                arguments,
-                &input.locals,
-                slots,
-                &mut reject,
-            ),
+            Op::CallUnit { callee, arguments } => call(*callee, arguments),
+            Op::CallSharedFieldOwn {
+                callee, arguments, ..
+            } => call(*callee, arguments),
             Op::Init(to) => set_slot(slots, *to, Availability::Present),
             Op::Move(from) => set_slot(slots, *from, Availability::Empty),
             Op::Transfer { from, to } => {
