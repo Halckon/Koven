@@ -12,6 +12,7 @@
 | `crates/lang-frontend/` | Source/Span、Lexer、AST/Parser、名称/类型/所有权、格式化、诊断；不依赖 LLVM |
 | `crates/lang-codegen/` | typed SSA、verifier、LLVM、目标文件与 native runtime 边界；不重推语言语义 |
 | `crates/lang-cli/` | 流水线编排、项目发现、诊断渲染、链接与进程退出；不承载核心算法 |
+| `crates/lang-cli-kernel/` | `lang-cli` 零外部/零 LLVM 依赖的纯算法共享内核，供 CLI 与 F6 证明共用 |
 | `crates/lang-lsp/` | LSP 协议、位置适配、复用 frontend 诊断；不复制检查器 |
 | `crates/lang-std/` | `koven/**/*.ko` 标准库实现真源；Rust target 只承载 Cargo 边界 |
 | `docs/guide/` | 现行语言语义与强制 Phase 规范；唯一真源，当前 v0.47 |
@@ -42,6 +43,7 @@
 | Lexer、Parser、类型或所有权 | [lang-frontend](crates/lang-frontend/AGENTS.md) |
 | SSA、LLVM、native 或 runtime | [lang-codegen](crates/lang-codegen/AGENTS.md) |
 | CLI / project | [lang-cli](crates/lang-cli/AGENTS.md) |
+| CLI 纯内核 | [lang-cli-kernel](crates/lang-cli-kernel/AGENTS.md) |
 | LSP | [lang-lsp](crates/lang-lsp/AGENTS.md) |
 | 标准库 | [lang-std](crates/lang-std/AGENTS.md) |
 | 文档、Spec、ADR | [docs 治理](docs/AGENTS.md) |
@@ -70,7 +72,7 @@
      → typed SSA → LLVM IR → 目标文件 → 本机可执行文件
 ```
 
-- workspace 固定为 `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-lsp`、`lang-std`；新增 member
+- workspace 固定为 `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-cli-kernel`、`lang-lsp`、`lang-std`；新增 member
   需要独立架构决策。
 - AST、阶段产物与诊断保留可追溯 `Span`；阶段通过明确输入/产物通信，不使用隐式全局状态。
 - LLVM 细节只存在于 `lang-codegen`；语言语义真源在 guide，不在任何实现层。

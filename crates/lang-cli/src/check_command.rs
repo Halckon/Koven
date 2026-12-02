@@ -21,25 +21,37 @@ enum CheckFailure {
 }
 
 pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
-    let result = match arguments {
-        [project_flag, manifest] if project_flag == "--project" && !is_option(manifest) => {
-            check_project(Path::new(manifest))
+    let first_is_option = arguments.first().is_some_and(is_option);
+    let first_is_project = arguments.first().is_some_and(|arg| arg == "--project");
+    let first_is_source_root = arguments.first().is_some_and(|arg| arg == "--source-root");
+    let second_is_option = arguments.get(1).is_some_and(is_option);
+    let second_is_source_root = arguments.get(1).is_some_and(|arg| arg == "--source-root");
+    let third_is_option = arguments.get(2).is_some_and(is_option);
+    let result = match lang_cli_kernel::check_args::classify_check_args(
+        arguments.len(),
+        first_is_option,
+        first_is_project,
+        first_is_source_root,
+        second_is_option,
+        second_is_source_root,
+        third_is_option,
+    ) {
+        lang_cli_kernel::check_args::CheckArgsDecision::ProjectManifest => {
+            check_project(Path::new(&arguments[1]))
         }
-        [source] if !is_option(source) => check_single(Path::new(source), None),
-        [source, root_flag, root]
-            if root_flag == "--source-root" && !is_option(source) && !is_option(root) =>
-        {
-            check_single(Path::new(source), Some(Path::new(root)))
+        lang_cli_kernel::check_args::CheckArgsDecision::SingleSource => {
+            check_single(Path::new(&arguments[0]), None)
         }
-        [argument, ..]
-            if is_option(argument) && argument != "--project" && argument != "--source-root" =>
-        {
+        lang_cli_kernel::check_args::CheckArgsDecision::SingleSourceWithRoot => {
+            check_single(Path::new(&arguments[0]), Some(Path::new(&arguments[2])))
+        }
+        lang_cli_kernel::check_args::CheckArgsDecision::UnknownOption => {
             return usage(format!(
                 "unknown check option {}",
-                argument.to_string_lossy()
+                arguments[0].to_string_lossy()
             ));
         }
-        _ => {
+        lang_cli_kernel::check_args::CheckArgsDecision::InvalidUsage => {
             return usage(
                 "expected source and optional `--source-root <dir>`, or `--project <project.toml>`",
             );
@@ -48,7 +60,9 @@ pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> 
     match result {
         Ok(()) => CommandOutput::success(Vec::new()),
         Err(CheckFailure::Diagnostics { human, json }) => CommandOutput {
-            status: 1,
+            status: lang_cli_kernel::check_args::check_exit_code(
+                lang_cli_kernel::check_args::CheckOutcomeKind::Diagnostics,
+            ),
             stdout: Vec::new(),
             stderr: match message_format {
                 MessageFormat::Human => human.into_bytes(),
