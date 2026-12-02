@@ -238,6 +238,16 @@ Rust 的 `field_values` 已按宿主提供的声明身份核对一级字段的�
 
 后续离线对照沿指定轨迹逐项核对离域清理。两份固定编译器实测了具名资源的循环转移和嵌套作用域的正常离域与提前返回。嵌套样例的两条路径分别由逐事件 Rust 重放和独立 Python 词法顺序推导核对。一般 Koven 源码的作用域边界仍由宿主提供。[嵌套离域与提前返回](offline-kernel-development-plan.md#嵌套作用域的正常离域与提前返回)
 
+**主干 `469cb08c32a7c583be77379c77d26d6ad58f2492` 的宿主边界。** 下表标明哪些输入已由宿主从 Phase 2 名称和基础类型快照提取，哪些仍由测试手工提供。Rust 内核负责判定。轮换 v1 前端时，分别重放这些入口可以定位调用绑定、字段身份或文件归属的变化。
+
+| 输入 | 已进入主干的证据 | 后续需独立验证 |
+|---|---|---|
+| 单文件直接调用 | 宿主把两个整值实参映射到局部和形参，并保留返回处移动的区间。方法接收者另有预留、实参求值和激活的回归。[整值调用](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs) · [接收者](../../scripts/loan_kernel/phase2_replay/tests/receiver.rs) | 将直线位置调用的结论扩展到具名实参或控制流时，需要核对具体求值顺序与可达路径。 |
+| 单层字段 | 64 份字段重借源码在宿主、Rust 与固定 v1 工件之间核对首条判定。共享字段与随后整值交付的组合另有手写中立输入回归。[字段矩阵](offline-kernel-development-plan.md#更换编译器后重放-64-份字段重借源码) · [组合调用](../../scripts/loan_kernel/rust/tests/shared_field_own.rs) | 从真实源码为该组合同时提取所选字段、被交付的根及形参声明位置。 |
+| 双文件返回借用 | 在同一快照按文件选择 leaf 与 wrapper，并核对正常返回的来源。更换文件加载顺序时，字节区间仍隶属原文件。[双文件宿主](../../scripts/loan_kernel/phase2_replay/tests/origin_input/project.rs) · [项目回归](../../scripts/loan_kernel/phase2_replay/tests/origins.rs) | 从同一双文件快照提取调用方事件，验证最后使用和提前移动。 |
+
+J30 的生产准入仍需独立裁决。基线轮换沿用 §2.9 的十例分母，§2.10 的共同出口原件保留单独的原生验收结果。
+
 ### 2.9 #518 首批离线切片验收基线
 
 固定原型为 [#518](https://github.com/Halckon/Koven/pull/518) 的 head `c4737f091585904ab87b5412a664b6c1321f6039`，与主干合入点 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 的文件树一致。规则档位为 Guide v0.47 的 `V1_COMPAT`。重放使用 §2.6 固定的 macOS arm64 对照编译器，来源提交为 `5d9796386b09a5a513270e3e1a468f542920c33d`，Rust 1.96.0、LLVM 21.1.8，二进制 SHA-256 为 `4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52`。语料分母取固定提交中的 `CASES` 与各探针的 `FIXTURES`。报告记录用例输入身份，版本化原型由提交固定。
