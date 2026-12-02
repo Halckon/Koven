@@ -71,13 +71,16 @@ impl Checker<'_> {
             return Ok(None);
         };
         if matches!(target, Target::Invalid) {
-            self.check_construction_operands(arguments)?;
+            let falls_through = self.check_construction_operands(arguments)?;
             self.emit(
                 self.invalid_construction_target_code,
                 "this type identity cannot be constructed",
                 self.ast().expressions().get(callee)?.span(),
             )?;
-            return Ok(Some(self.failed_construction()));
+            return Ok(Some(ExprCheck {
+                ty: self.error_type(),
+                falls_through,
+            }));
         }
         if let Target::Box = target {
             return self
@@ -117,8 +120,11 @@ impl Checker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_construction_operands(arguments)?;
-                return Ok(Some(self.failed_construction()));
+                let falls_through = self.check_construction_operands(arguments)?;
+                return Ok(Some(ExprCheck {
+                    ty: self.error_type(),
+                    falls_through,
+                }));
             }
         };
         let Some(instance) = self.infer_construction_instance(
@@ -132,7 +138,13 @@ impl Checker<'_> {
             expected,
         )?
         else {
-            return Ok(Some(self.failed_construction()));
+            let falls_through = arguments
+                .iter()
+                .all(|argument| self.ordinary_checked_exit(argument.value));
+            return Ok(Some(ExprCheck {
+                ty: self.error_type(),
+                falls_through,
+            }));
         };
         let result_type = self.substitute_type(shape.result_template, &instance.substitutions)?;
         self.finish_construction(
@@ -548,6 +560,7 @@ impl Checker<'_> {
                 ),
             ));
         }
+        self.note_pending_exit(expression, reachable);
         if !valid {
             return Ok(ExprCheck {
                 ty: self.error_type(),
@@ -615,8 +628,7 @@ impl Checker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         let element = match type_arguments {
@@ -636,8 +648,7 @@ impl Checker<'_> {
                     "Box constructor accepts exactly one type argument",
                     self.ast().expressions().get(callee)?.span(),
                 )?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         let valid = matches!(self.kind(element), TypeKind::Nominal { nominal, .. }
@@ -648,7 +659,13 @@ impl Checker<'_> {
                 "Box type argument must be a concrete value class or enum class instance",
                 self.ast().expressions().get(arguments[0].value)?.span(),
             )?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(arguments[0].value, None, None)?;
+            let exits = self.pending_expression_exit(arguments[0].value, checked.falls_through);
+            self.note_pending_exit(expression, exits);
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let result_type = self.types.intern(TypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Box,
@@ -689,8 +706,7 @@ impl Checker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         let payload = match type_arguments {
@@ -710,8 +726,7 @@ impl Checker<'_> {
                     "Rc constructor accepts at most one type argument",
                     self.ast().expressions().get(callee)?.span(),
                 )?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         if !self.is_error(payload) && !self.is_structurally_storable_type(payload) {
@@ -720,10 +735,22 @@ impl Checker<'_> {
                 "Rc payload type is not structurally storable",
                 self.ast().expressions().get(arguments[0].value)?.span(),
             )?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(arguments[0].value, None, None)?;
+            let exits = self.pending_expression_exit(arguments[0].value, checked.falls_through);
+            self.note_pending_exit(expression, exits);
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         if self.is_error(payload) || self.is_deferred(payload) {
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(arguments[0].value, None, None)?;
+            let exits = self.pending_expression_exit(arguments[0].value, checked.falls_through);
+            self.note_pending_exit(expression, exits);
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let result_type = self.types.intern(TypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Rc,
@@ -747,20 +774,30 @@ impl Checker<'_> {
     pub(super) fn check_construction_operands(
         &mut self,
         arguments: &[CallArgument],
-    ) -> Result<(), TypeCheckingError> {
+    ) -> Result<bool, TypeCheckingError> {
         let mut ordinary = true;
         let mut reachable = true;
         for argument in arguments {
             self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
         }
-        Ok(())
+        Ok(ordinary)
     }
 
-    fn failed_construction(&mut self) -> ExprCheck {
-        ExprCheck {
-            ty: self.error_type(),
-            falls_through: true,
+    fn failed_construction_with_operands(
+        &mut self,
+        expression: ExpressionId,
+        arguments: &[CallArgument],
+    ) -> Result<ExprCheck, TypeCheckingError> {
+        let mut ordinary = true;
+        let mut reachable = true;
+        for argument in arguments {
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
         }
+        self.note_pending_exit(expression, reachable);
+        Ok(ExprCheck {
+            ty: self.error_type(),
+            falls_through: ordinary,
+        })
     }
 
     /// 无 payload enum case 是值表达式，不经过普通 call 分派。

@@ -111,9 +111,13 @@ impl Checker<'_> {
         if let Some(recovery) = recovery {
             self.call_recoveries.insert(expression.index(), recovery);
         }
+        let non_bottom = !self.is_builtin(ty, BuiltinType::Nothing);
+        let pending_exit =
+            self.pending_expression_exit(operand, checked.falls_through) && non_bottom;
+        self.note_pending_exit(expression, pending_exit);
         Ok(ExprCheck {
             ty,
-            falls_through: checked.falls_through,
+            falls_through: checked.falls_through && non_bottom,
         })
     }
 

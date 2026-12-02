@@ -475,3 +475,35 @@ fn text_storage_rejects_bad_operands_and_does_not_hijack_source_names() {
     assert!(memory.calls().iter().all(|c| c.text_primitive().is_none()));
     assert!(unit.calls().iter().all(|c| c.text_primitive().is_none()));
 }
+
+#[test]
+fn text_primitive_recovery_isolates_dead_breaks_and_propagates_completion() {
+    let dead = "fun deadBreakArity(): Int {
+                    loop { val n = textByteLength(return 1, break) }
+                }
+                fun deadBreakTypeArgs(): Int {
+                    loop { val n = textByteLength<Int>(return 2) }
+                }";
+    let (_, memory, unit) = checked(dead, true);
+    for typed in [&memory, &unit] {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0121", "L0091"]);
+    }
+
+    let reachable = "fun reachableBreakArity(): Int {
+                         loop { val n = textByteLength(\"ok\", break) }
+                     }";
+    let (_, memory, unit) = checked(reachable, true);
+    for typed in [&memory, &unit] {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0121", "L0088"]);
+    }
+}
