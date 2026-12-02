@@ -1,5 +1,6 @@
 //! SPEC-0266: export actual Koven IR for bounded, Linux-only sanitizer execution.
 use crate::test_support::diagnostics::assert_diagnostic;
+mod conformance;
 mod map_provider {
     //! CI-only export of MemoryDocument/rooted Unit Resource Map IR; no synthetic damaged IR.
     use super::*;

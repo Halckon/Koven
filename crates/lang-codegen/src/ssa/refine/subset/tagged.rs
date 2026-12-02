@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lang_frontend::{
     ast::{ExpressionId, TypeRefId},
@@ -15,13 +15,37 @@ use super::Checker;
 use crate::ssa::unit_plan::resolve_enum_runtime_payload_types;
 
 impl Checker<'_, '_> {
-    /// A concrete Copyable `enum class` whose payloads are all scalars.
+    /// A concrete Copyable enum whose inline payloads have finite tagged or scalar layouts.
     pub(super) fn enum_type(&self, ty: UnitTypeId) -> bool {
-        self.enum_signature(ty).is_some()
-            && self.copyability_of(ty) == Copyability::Copyable
-            && self
-                .enum_payload_types(ty)
-                .is_some_and(|cases| cases.iter().flatten().all(|payload| self.scalar(*payload)))
+        self.copyable_enum_type_seen(ty, &mut BTreeSet::new(), &mut BTreeMap::new())
+    }
+
+    fn copyable_enum_type_seen(
+        &self,
+        ty: UnitTypeId,
+        active: &mut BTreeSet<UnitTypeId>,
+        completed: &mut BTreeMap<UnitTypeId, bool>,
+    ) -> bool {
+        if let Some(&supported) = completed.get(&ty) {
+            return supported;
+        }
+        let Some(cases) = self
+            .enum_signature(ty)
+            .filter(|_| self.copyability_of(ty) == Copyability::Copyable)
+            .and_then(|_| self.enum_payload_types(ty))
+        else {
+            return false;
+        };
+        // A repeated type would require infinite inline storage.
+        if !active.insert(ty) {
+            return false;
+        }
+        let supported = cases.into_iter().flatten().all(|payload| {
+            self.scalar(payload) || self.copyable_enum_type_seen(payload, active, completed)
+        });
+        active.remove(&ty);
+        completed.insert(ty, supported);
+        supported
     }
 
     /// A concrete MoveOnly `enum class` whose payloads are supported storage types.
@@ -334,6 +358,20 @@ impl Checker<'_, '_> {
         };
         self.migrated = true;
         self.payload_case(root, projection.field()).is_some()
+    }
+
+    /// A size operation's shared loan reads the existing field of its narrowed
+    /// variant, not an independently owned temporary container.
+    pub(super) fn shared_container_size_field(
+        &mut self,
+        receiver: ExpressionId,
+        container_type: UnitTypeId,
+    ) -> bool {
+        self.inputs
+            .typed
+            .aggregate_projection(self.id(self.ungrouped(receiver)))
+            .and_then(|projection| self.borrowed_enum_payload(projection))
+            .unwrap_or_else(|| self.shared_field_read_type(receiver, None) == Some(container_type))
     }
 
     /// A named boxed-enum owner narrowed to the case declaring this borrowed payload.

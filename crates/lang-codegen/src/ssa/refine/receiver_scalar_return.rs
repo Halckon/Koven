@@ -17,6 +17,7 @@ use lang_frontend::{
 pub(super) struct ReceiverScalarReturn<'a> {
     pub(super) root: UnitSymbolId,
     pub(super) entry_scalar: Option<EntryScalarArgument>,
+    pub(super) computed_scalar: Option<UnitExpressionId>,
     pub(super) receiver: &'a UnitReceiverOwnershipFact,
 }
 
@@ -115,6 +116,7 @@ impl<'a> RefineInputs<'a> {
             return None;
         }
         let mut entry_scalar = None;
+        let mut computed_scalar = None;
         if let Some(second) = second {
             use lang_frontend::ownership_checking::UnitDropTarget;
             let entry = match transaction.member_scalar().map(|scalar| scalar.target()) {
@@ -190,17 +192,30 @@ impl<'a> RefineInputs<'a> {
             else {
                 return None;
             };
-            let selector = ast.expressions().get(*condition).ok()?;
-            if !matches!(selector.payload(), Expression::Name)
-                || self
-                    .references
-                    .get(&(selector.span().start(), selector.span().end()))
-                    != self.parameters.get(1)
-                || self
-                    .typed
-                    .expression_type(UnitExpressionId::new(self.source_unit, *condition))
-                    .and_then(|ty| self.typed.types().get(ty))
-                    != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+            let condition_id = UnitExpressionId::new(self.source_unit, *condition);
+            if let Some(authenticated) = early.member_guard() {
+                if authenticated != condition_id
+                    || entry.is_some()
+                    || second_map.mode() != ParameterMode::Value
+                {
+                    return None;
+                }
+            } else {
+                let selector = ast.expressions().get(*condition).ok()?;
+                if !matches!(selector.payload(), Expression::Name)
+                    || self
+                        .references
+                        .get(&(selector.span().start(), selector.span().end()))
+                        != self.parameters.get(1)
+                {
+                    return None;
+                }
+            }
+            if self
+                .typed
+                .expression_type(condition_id)
+                .and_then(|ty| self.typed.types().get(ty))
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
             {
                 return None;
             }
@@ -224,23 +239,37 @@ impl<'a> RefineInputs<'a> {
                 return None;
             };
             let leaf = ast.expressions().get(*literal).ok()?;
+            let leaf_id = UnitExpressionId::new(self.source_unit, *literal);
             let valid_value = match entry {
                 Some(symbol) => {
-                    let expression = UnitExpressionId::new(self.source_unit, *literal);
                     matches!(leaf.payload(), Expression::Name)
                         && self
                             .references
                             .get(&(leaf.span().start(), leaf.span().end()))
                             == Some(&symbol)
-                        && self.typed.expression_type(expression)
-                            == Some(second_map.parameter_type())
-                        && self.typed.expression_category(expression)
+                        && self.typed.expression_type(leaf_id) == Some(second_map.parameter_type())
+                        && self.typed.expression_category(leaf_id)
                             == Some(ExpressionCategory::Place)
                 }
-                None => matches!(
-                    leaf.payload(),
-                    Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-                ),
+                None => {
+                    if second_map.mode() == ParameterMode::Borrow
+                        && self.typed.is_checked_int_literal_addition(
+                            self.source_unit,
+                            self.parsed,
+                            *literal,
+                        )
+                    {
+                        computed_scalar = Some(leaf_id);
+                        true
+                    } else {
+                        matches!(
+                            leaf.payload(),
+                            Expression::Literal(LiteralKind::Integer(
+                                IntegerLiteralKind::Unsuffixed
+                            ))
+                        )
+                    }
+                }
             };
             if *exit != early.exit().expression()
                 || !matches!(
@@ -255,7 +284,7 @@ impl<'a> RefineInputs<'a> {
                 symbol,
                 control,
                 exit: early.exit(),
-                leaf: UnitExpressionId::new(self.source_unit, *literal),
+                leaf: leaf_id,
             });
         }
         let site = self.source_plan.call_site(self.source_token, id)?;
@@ -304,6 +333,7 @@ impl<'a> RefineInputs<'a> {
             root,
             receiver: member,
             entry_scalar,
+            computed_scalar,
         })
     }
 }
@@ -466,6 +496,7 @@ impl<'a> RefineInputs<'a> {
             root,
             receiver: fact,
             entry_scalar: None,
+            computed_scalar: None,
         })
     }
 }

@@ -261,13 +261,44 @@ fun main(): Unit { f(Node()); f(null) }
 
 #[test]
 fn ordinary_longer_read_then_clear_preserves_real_fresh_guard_and_old_owner() {
-    verify_read_then_clear_fresh_guard(FRESH_GUARD_SOURCE);
+    verify_read_then_clear_fresh_guard(FRESH_GUARD_SOURCE, b"unexpected node\nclear\nskip\n");
     let extra = FRESH_GUARD_SOURCE.replace(
         "            println(\"clear\")",
         "            println(\"extra\")\n            println(\"clear\")",
     );
-    let (result, routes) = super::super::routing::routes_from_entry(&extra, "main");
-    let program = result.expect("extra statement remains a legal Compatibility control");
+    assert_ne!(extra, FRESH_GUARD_SOURCE);
+    verify_read_then_clear_fresh_guard(&extra, b"unexpected node\nextra\nclear\nskip\n");
+}
+
+#[test]
+fn ordinary_static_output_after_clear_does_not_restore_the_old_view() {
+    let before_guard = FRESH_GUARD_SOURCE.replace(
+        "            if (x != null)",
+        "            println(\"between\")\n            if (x != null)",
+    );
+    assert_ne!(before_guard, FRESH_GUARD_SOURCE);
+    verify_read_then_clear_fresh_guard_impl(
+        &before_guard,
+        b"unexpected node\nbetween\nclear\nskip\n",
+        Some(r#"println("between")"#),
+    );
+
+    let direct = format!(
+        "fun checkpoint(): Unit {{ println(\"between\") }}\n{}",
+        before_guard.replace(r#"println("between")"#, "checkpoint()"),
+    );
+    verify_read_then_clear_fresh_guard_impl(
+        &direct,
+        b"unexpected node\nbetween\nclear\nskip\n",
+        Some("checkpoint()"),
+    );
+
+    let arbitrary = format!(
+        "fun hidden(): Unit {{ println(\"between\") }}\nfun checkpoint(): Unit {{ hidden() }}\n{}",
+        before_guard.replace(r#"println("between")"#, "checkpoint()"),
+    );
+    let (result, routes) = super::super::routing::routes_from_entry(&arbitrary, "main");
+    let program = result.expect("unknown caller effect remains a legal Compatibility control");
     let caller = program.modules[0]
         .functions
         .iter()
@@ -275,19 +306,28 @@ fn ordinary_longer_read_then_clear_preserves_real_fresh_guard_and_old_owner() {
         .unwrap();
     assert!(
         !routes.contains(&caller.name),
-        "extra unrelated continuation cannot borrow the proof"
+        "ordinary call has no certified intervening-effect contract"
     );
     crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
 }
 
 #[test]
 fn ordinary_grouped_fresh_null_guard_observes_only_the_replaced_wrapper() {
     let grouped = FRESH_GUARD_SOURCE.replace("if (x != null)", "if ((x != null))");
     assert_ne!(grouped, FRESH_GUARD_SOURCE);
-    verify_read_then_clear_fresh_guard(&grouped);
+    verify_read_then_clear_fresh_guard(&grouped, b"unexpected node\nclear\nskip\n");
 }
 
-fn verify_read_then_clear_fresh_guard(source: &str) {
+fn verify_read_then_clear_fresh_guard(source: &str, expected_stdout: &[u8]) {
+    verify_read_then_clear_fresh_guard_impl(source, expected_stdout, None);
+}
+
+fn verify_read_then_clear_fresh_guard_impl(
+    source: &str,
+    expected_stdout: &[u8],
+    intervening: Option<&str>,
+) {
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     use crate::ssa::model::{EntityId, Operation, TerminatorKind};
     use lang_frontend::{name_resolution::SymbolKind, type_checking::UnitExpressionId};
@@ -488,6 +528,52 @@ fn verify_read_then_clear_fresh_guard(source: &str) {
         let [(guard, fresh_view)] = guards.as_slice() else {
             panic!("one actual fresh nullable guard, not a folded Boolean");
         };
+        if let Some(intervening) = intervening {
+            let direct_target = (intervening == "checkpoint()").then(|| {
+                let target = unit.declaration("checkpoint", SymbolKind::Function);
+                let span = unit.declaration_span(target);
+                let function = module
+                    .functions
+                    .iter()
+                    .find(|f| f.origin.span() == span)
+                    .expect("the actual closed effect callable was emitted");
+                assert_eq!(
+                    function
+                        .instructions
+                        .iter()
+                        .filter(|inst| matches!(inst.operation, Operation::PrintString { .. }))
+                        .count(),
+                    1
+                );
+                function.id
+            });
+            let [output] = effects
+                .iter()
+                .enumerate()
+                .filter_map(|(index, row)| {
+                    let expected = match direct_target {
+                        Some(target) => matches!(&row.operation,
+                            Operation::DirectCall { callee, receiver: None, arguments }
+                                if *callee == target && arguments.is_empty()
+                                    && row.results.is_empty()),
+                        None => matches!(row.operation, Operation::PrintString { .. }),
+                    };
+                    (expected && unit.sources().slice(row.origin.span()) == Ok(intervening))
+                        .then_some(index)
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual independently proved effect after clear in the old When arm");
+            };
+            assert!(cleared < output);
+            assert!(
+                old_block.terminator.as_ref().is_some_and(|term| matches!(
+                    &term.kind,
+                    TerminatorKind::NullableBranch { owner, view, .. } if (*owner, *view) == *guard
+                )),
+                "new wrapper guard must execute only after that output"
+            );
+        }
         let guard_value = EntityId::Value(guard.0);
         // A direct value or one explicit incoming CFG block parameter may carry the new wrapper.
         let carries_storage = guard_value == *storage || f.blocks.iter().any(|block| {
@@ -527,6 +613,6 @@ fn verify_read_then_clear_fresh_guard(source: &str) {
             assert_success, run_counted_allocations_in_order,
         };
         let output = run_counted_allocations_in_order(&llvm, &[0]);
-        assert_success(&output, b"unexpected node\nclear\nskip\n");
+        assert_success(&output, expected_stdout);
     }
 }

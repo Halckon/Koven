@@ -255,16 +255,18 @@ pub(crate) mod borrow_string_tests {
             )
         });
         result.expect("Borrow String operations emit a native object");
-        for migrated in [".same.d", ".different.d", ".decorated.d", ".prefix.d"] {
+        for migrated in [
+            ".same.d",
+            ".different.d",
+            ".decorated.d",
+            ".prefix.d",
+            ".mixed.d",
+        ] {
             assert!(
                 routes.iter().any(|name| name.contains(migrated)),
                 "{migrated}: {routes:?}"
             );
         }
-        assert!(
-            !routes.iter().any(|name| name.contains(".mixed.d")),
-            "{routes:?}"
-        );
         crate::test_support::assert_native_object(&fs::read(&object).unwrap());
         let linked = Command::new(crate::test_support::clang())
             .arg(&object)

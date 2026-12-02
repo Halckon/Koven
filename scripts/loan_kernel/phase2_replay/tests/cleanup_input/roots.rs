@@ -1,5 +1,5 @@
-//! 只投影已解析根槽的操作。是否占用、是否允许重初始化由内核判断。
-use super::{Mode, Op, Parameter, Source, Step};
+//! 共享资源声明和槽表，投影根槽上的移交与重初始化。是否占用由内核判断。
+use super::{Block, Input, Mode, Op, Parameter, Source, Step};
 use crate::host::{bytes, message, type_class};
 use koven_offline_kernel::input::{Argument, Local, TypeClass};
 use lang_frontend::{
@@ -14,9 +14,26 @@ use lang_frontend::{
 
 #[derive(Default)]
 pub(super) struct Slots {
-    pub(super) types: Vec<(UnitTypeId, TypeClass)>,
-    pub(super) locals: Vec<(UnitSymbolId, Local)>,
-    pub(super) callees: Vec<(DeclarationId, Parameter)>,
+    types: Vec<(UnitTypeId, TypeClass)>,
+    locals: Vec<(UnitSymbolId, Local)>,
+    callees: Vec<(DeclarationId, Parameter)>,
+}
+
+impl Slots {
+    pub(super) fn into_input(self, source_len: usize, blocks: Vec<Block>) -> Input {
+        Input {
+            source_len,
+            entry: 0,
+            types: self.types.into_iter().map(|(_, class)| class).collect(),
+            locals: self.locals.into_iter().map(|(_, local)| local).collect(),
+            callees: self
+                .callees
+                .into_iter()
+                .map(|(_, param)| vec![param])
+                .collect(),
+            blocks,
+        }
+    }
 }
 
 /// 写入顺序也是内核使用的稳定编号。
@@ -60,7 +77,12 @@ impl Source<'_> {
         Ok(ty)
     }
 
-    fn declare(&self, declaration: ItemId, slots: &mut Slots) -> Result<Op, String> {
+    pub(super) fn declare(
+        &self,
+        declaration: ItemId,
+        scoped: bool,
+        slots: &mut Slots,
+    ) -> Result<usize, String> {
         let Item::Variable {
             kind,
             name: NameMarker::Present(name),
@@ -74,12 +96,12 @@ impl Source<'_> {
             .map_err(message)?
             .payload()
         else {
-            return Err("requires a named root variable".into());
+            return Err("requires a named local variable".into());
         };
         let mutable = match kind {
             VariableKind::Var => true,
             VariableKind::Val => false,
-            VariableKind::BorrowVal(_) => return Err("requires an owning root variable".into()),
+            VariableKind::BorrowVal(_) => return Err("requires an owning local variable".into()),
         };
         let symbol = self.symbol_at(*name, SymbolKind::Variable)?;
         let ty = self.constructor(*initializer)?;
@@ -99,10 +121,10 @@ impl Source<'_> {
             Local {
                 ty,
                 mutable,
-                scoped: false,
+                scoped,
             },
         ));
-        Ok(Op::Init(local))
+        Ok(local)
     }
 
     fn local(&self, expr: ExpressionId, slots: &Slots) -> Result<(usize, UnitTypeId), String> {
@@ -193,7 +215,7 @@ impl Source<'_> {
         let node = self.statement(id)?;
         let op = match node.payload() {
             Statement::LocalVariable { declaration } if root_scope => {
-                Some(self.declare(*declaration, slots)?)
+                Some(Op::Init(self.declare(*declaration, false, slots)?))
             }
             Statement::Expression { expression } => match self.expression(*expression)?.payload() {
                 Expression::Assignment {

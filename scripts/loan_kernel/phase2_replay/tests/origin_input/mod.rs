@@ -1,4 +1,7 @@
 //! 从 leaf 的字段与 wrapper 的全部返回读取来源。第三个布尔形参只能作为分支条件。
+mod initializer;
+pub(super) use initializer::initializer_origin;
+
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
     input::Mode,
@@ -98,7 +101,7 @@ impl<'a> Source<'a> {
         {
             return Ok(*symbol);
         }
-        Err("operand must be a resolved parameter name".into())
+        Err("operand must be a resolved name".into())
     }
 
     fn symbol_span(&self, symbol: UnitSymbolId) -> Result<Span, String> {
@@ -307,32 +310,35 @@ impl<'a> Source<'a> {
         }
     }
 
-    fn forward(
+    /// 按形参顺序保留每个实际名称及其本次出现位置，两个位置可绑定同一 symbol。
+    fn direct_arguments(
         &self,
         id: ExpressionId,
-        leaf: &Callee<'_>,
-        wrapper_roles: &[UnitSymbolId; 2],
-    ) -> Result<Forward, String> {
-        let node = self.expression(id)?;
+        target: &Callee<'_>,
+    ) -> Result<[(UnitSymbolId, Span); 2], String> {
         let Expression::Call {
             callee, arguments, ..
-        } = node.payload()
+        } = self.expression(id)?.payload()
         else {
-            return Err("wrapper must return a leaf call".into());
+            return Err("expected a direct borrow-return call".into());
         };
         let call = self
             .typed
             .call(UnitExpressionId::new(self.unit, id))
-            .ok_or("missing selected leaf call")?;
+            .ok_or("missing selected call")?;
         if !matches!(self.expression(*callee)?.payload(), Expression::Name)
             || call.receiver().is_some()
-            || call.target() != UnitCallTarget::Declaration(leaf.declaration.id())
-            || call.borrow_return() != leaf.signature.borrow_return()
+            || call.target() != UnitCallTarget::Declaration(target.declaration.id())
+            || call.borrow_return() != target.signature.borrow_return()
+            || call.return_type() != target.signature.return_type()
         {
-            return Err("wrapper must forward the selected leaf directly".into());
+            return Err("expected a direct call to the selected borrow-return function".into());
         }
-        if arguments.len() != 2 || call.arguments().len() != 2 {
-            return Err("expected two forwarded arguments".into());
+        if target.signature.parameters().len() != 2
+            || arguments.len() != 2
+            || call.arguments().len() != 2
+        {
+            return Err("expected two Shared arguments".into());
         }
         let mut mapping = [None; 2];
         for arg in call.arguments() {
@@ -341,14 +347,12 @@ impl<'a> Source<'a> {
                 .ok_or("missing source argument")?
                 .value;
             let sym = self.symbol(actual)?;
-            let role = wrapper_roles
-                .iter()
-                .position(|&p| p == sym)
-                .ok_or("forwarded argument must be a wrapper origin parameter")?;
             let slot = mapping
                 .get_mut(arg.parameter_index())
-                .ok_or("invalid leaf parameter index")?;
-            if slot.replace(role).is_some()
+                .ok_or("invalid parameter index")?;
+            if slot
+                .replace((sym, self.expression(actual)?.span()))
+                .is_some()
                 || arg.mode() != ParameterMode::Borrow
                 || self.typed.symbol_type(sym) != Some(arg.parameter_type())
             {
@@ -356,17 +360,37 @@ impl<'a> Source<'a> {
             }
         }
         let [Some(first), Some(second)] = mapping else {
-            return Err("unmapped leaf argument".into());
+            return Err("unmapped Shared argument".into());
+        };
+        Ok([first, second])
+    }
+
+    fn forward(
+        &self,
+        id: ExpressionId,
+        leaf: &Callee<'_>,
+        wrapper_roles: &[UnitSymbolId; 2],
+    ) -> Result<Forward, String> {
+        let [first, second] = self.direct_arguments(id, leaf)?;
+        let role = |symbol| {
+            wrapper_roles
+                .iter()
+                .position(|&p| p == symbol)
+                .ok_or("forwarded argument must be a wrapper origin parameter")
         };
         Ok(Forward {
-            arguments: [first, second],
-            span: bytes(node.span()),
+            arguments: [role(first.0)?, role(second.0)?],
+            span: bytes(self.expression(id)?.span()),
         })
     }
 }
 
-/// 仅提取两个具名函数的来源，与调用方借用存活期无关。
-pub(super) fn from_source(source: &str, leaf: &str, wrapper: &str) -> Result<Input, String> {
+fn with_origin<T>(
+    source: &str,
+    leaf: &str,
+    wrapper: &str,
+    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input) -> Result<T, String>,
+) -> Result<T, String> {
     with_source(source, |ast, names, typed| {
         let leaf_decl = function(names, leaf)?;
         let wrapper_decl = function(names, wrapper)?;
@@ -393,7 +417,7 @@ pub(super) fn from_source(source: &str, leaf: &str, wrapper: &str) -> Result<Inp
             .into_iter()
             .map(|id| facts.forward(id, &leaf, &wrapper_roles))
             .collect::<Result<_, _>>()?;
-        Ok(Input {
+        let input = Input {
             source_len: source.len(),
             types: types
                 .into_iter()
@@ -404,6 +428,12 @@ pub(super) fn from_source(source: &str, leaf: &str, wrapper: &str) -> Result<Inp
             returned,
             wrapper: wrapper_sig,
             exits,
-        })
+        };
+        project(&facts, &wrapper, input)
     })
+}
+
+/// 仅提取两个具名函数的来源，与调用方借用存活期无关。
+pub(super) fn from_source(source: &str, leaf: &str, wrapper: &str) -> Result<Input, String> {
+    with_origin(source, leaf, wrapper, |_, _, input| Ok(input))
 }

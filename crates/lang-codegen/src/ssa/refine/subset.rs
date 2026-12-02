@@ -12,6 +12,7 @@ mod field;
 mod heap;
 mod imported_receiver_route;
 mod map;
+mod named_owned_forward;
 pub(super) mod named_route;
 mod nullable_when;
 mod owned_receiver_sequence_route;
@@ -20,6 +21,7 @@ mod range_borrow;
 #[cfg(test)]
 mod reference_scaling_probe;
 mod scalar_text;
+mod selected_string_output;
 mod when_control;
 mod while_route;
 mod whole_nominal_exit;
@@ -354,16 +356,29 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         && checker.drops_supported()
         && (checker.nullable
             || checker.migrated
+            || inputs.loop_resource.is_some()
             || checker.bounded_receiver_route()
             || checker.imported_receiver_route().is_some()
             || checker.owned_receiver_sequence_route().is_some()
             || checker.bounded_named_call().is_some()
             || checker.bounded_named_class_call().is_some()
+            || checker.bounded_constructed_local_borrow().is_some()
+            || checker.closed_branch_named_string_borrow().is_some()
+            || checker.closed_named_class_moves().is_some()
             || checker.bounded_temporary_call().is_some()
+            || checker.bounded_constructed_generic_borrow().is_some()
             || checker.linear_scalar_body()
+            || checker.borrowed_receiver_field_arithmetic().is_some()
+            || checker.constructed_receiver_scalar_condition().is_some()
+            || checker.borrowed_value_receiver_call_arithmetic().is_some()
+            || checker.borrowed_receiver_static_string()
+            || checker.closed_string_local_output().is_some()
+            || checker.imported_string_field_output().is_some()
+            || checker.imported_string_root_output().is_some()
             || checker.direct_owned_parameter_identity()
             || checker.empty_owned_class_sink()
-            || checker.closed_string_binary_return());
+            || checker.closed_string_binary_return()
+            || checker.qualified_super_string_concat().is_some());
     (accepted, signature && checker.loop_route_retry)
 }
 
