@@ -305,7 +305,7 @@ fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
         source.replace("passthrough(original)", "passthrough(sibling)"),
         source.replace(
             "return previous",
-            "val saved = Resource(\"fresh\"); return saved",
+            "val saved = Resource(\"fresh\"); return Resource(\"another\")",
         ),
     ] {
         host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
