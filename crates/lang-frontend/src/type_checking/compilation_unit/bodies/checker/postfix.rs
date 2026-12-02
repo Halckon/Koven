@@ -8,7 +8,9 @@ use crate::{
     type_checking::{BuiltinType, DeferredReason, UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
-use super::{BodyChecker, CompilationUnitTypeError, ExpressionCheck};
+use super::{
+    BodyChecker, CompilationUnitTypeError, ExpressionCheck, while_flow::PendingControlSite,
+};
 
 impl BodyChecker<'_> {
     pub(super) fn check_super_member(
@@ -78,9 +80,16 @@ impl BodyChecker<'_> {
                 self.error_type()
             }
         };
+        let non_bottom = !self.is_builtin(ty, BuiltinType::Nothing);
+        let pending_exit =
+            self.has_pending_expression_exit(source, operand, checked)? && non_bottom;
+        self.note_pending_exit(
+            PendingControlSite::Expression(UnitExpressionId::new(source, expression)),
+            pending_exit,
+        );
         Ok(ExpressionCheck {
             ty,
-            falls_through: checked.falls_through && !self.is_builtin(ty, BuiltinType::Nothing),
+            falls_through: checked.falls_through && non_bottom,
         })
     }
 

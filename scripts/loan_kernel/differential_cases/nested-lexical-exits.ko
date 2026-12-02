@@ -1,0 +1,28 @@
+class Resource(val id: String) {
+    deinit() { println(this.id) }
+}
+
+fun observe(early: Boolean): Unit {
+    val root = Resource("root")
+    block {
+        val a = Resource("a")
+        val b = Resource("b")
+        block {
+            val c = Resource("c")
+            val d = Resource("d")
+            if (early) {
+                println("early")
+                return
+            }
+            println("fallthrough")
+        }
+        val tail = Resource("tail")
+        println("after-inner")
+    }
+    println("after-outer")
+}
+
+fun main(): Unit {
+    observe(false)
+    observe(true)
+}

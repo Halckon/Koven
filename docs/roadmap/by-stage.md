@@ -4,7 +4,7 @@
 
 <!-- 生成文件：请编辑 docs/roadmap/v1.json 后运行 python3 scripts/gen_roadmap.py，不要手改本页。 -->
 
-基线：488497a9 + SPEC-0392 F5/F7 未提交工作树（macOS 单宿主，非 main/PR CI）· Guide v0.47 · 更新：2026-11-11 · 其他视图：[按领域](by-area.md) · [按 Phase](by-phase.md) · 维护规则见 [README](README.md)
+基线：5d979638 · Guide v0.47 · 更新：2026-11-30 · 其他视图：[按领域](by-area.md) · [按 Phase](by-phase.md) · 维护规则见 [README](README.md)
 
 **v1 的定义**：能写真实命令行工具的语言：单进程、同步 IO；被接受的程序内存安全、资源确定性释放；合法程序要么正确运行，要么得到明确的“未实现”诊断；AArch64 macOS 与 x86_64 Linux glibc。
 
@@ -16,27 +16,26 @@
 | P0 止血 | 7 | 0 | 3 | 0 | 0 | 0 | 10 |
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
 | P2 补齐现有 Guide 能力 | 1 | 7 | 0 | 2 | 0 | 0 | 10 |
-| P3 语言增量 | 8 | 1 | 0 | 18 | 0 | 0 | 27 |
+| P3 语言增量 | 8 | 1 | 1 | 17 | 0 | 0 | 27 |
 | P4 文本与 IO | 0 | 0 | 0 | 5 | 0 | 0 | 5 |
-| P5 验收与发布 | 0 | 4 | 0 | 2 | 0 | 0 | 6 |
+| P5 验收与发布 | 0 | 3 | 2 | 1 | 0 | 0 | 6 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 11 | 11 |
 
 v1 范围内 84 项（必做 75，其中已交付 38）；X 阶段只列边界，不计入 v1。
 
 ## 最近一次实测
 
-口径：2026-11-07 · 488497a9 + SPEC-0392 F5/F7 未提交工作树 · macOS arm64 · 154 probe + 6 验收程序（single/project）
+口径：2026-11-30 · main 5d979638 · CI 双宿主 macOS arm64 / Linux x86_64 · 164 probe + 10 验收程序（single/project）
 
 | 指标 | 结果 |
 |---|---|
-| 74 个合法基础程序（v0.44 同口径）：project / 单文件 / 两种模式都可 | 58 / 58 / 58；P2 的 ≥70 门槛未满足 |
-| 应拒绝程序（基础 8 个 / 全集 14 个）：两种模式都得到预期前端诊断 | 8 / 8（全集 14 / 14） |
-| 154 probe：project / 单文件可运行（含 121 pass_run + 3 pass_abort） | 124 / 124；能力通过 138 / 154，其余 16 个 known_unimplemented |
-| 154 probe + 6 程序：两种模式结果不一致 | 0 |
-| 154 probe + 6 程序 × 2：内部错误、回归、错误输出 | 均为 0 |
-| 六个验收程序可运行 | 0 / 6；全部为两模式一致的 known_unimplemented |
+| P2 固定 A 组，两种模式都可运行 | 62 / 74（P2 门槛 ≥70） |
+| 应拒绝探针，两种模式都得到预期前端诊断 | 18 / 18，其中 P2 固定 B 组 7 / 7 |
+| 164 probe：成功运行 / 前端拒绝 / 预期 abort | 127 / 18 / 3，能力通过 148 / 164，另有 16 个 known_unimplemented |
+| 164 probe + 10 程序：两模式差异、内部错误、基线回归或错误输出 | 均为 0，两宿主比较一致 |
+| 十个验收程序可运行 | 2 / 10（raii_state_machine、varint_codec），剩余 8 个 known_unimplemented |
 
-本轮复用 scripts/conformance_gate.py 强 oracle，gate 通过允许已登记的 known_unimplemented，不等于全部能力通过。工具身份与 SHA256、命令及边界见 SPEC-0392；原始 evidence 在仓外，尚无本轮持久 PR/CI 来源。Linux、sanitizer 与发布验收未运行，不以本机结果替代双宿主 CI。旧 2026-10-27 main 8b656340 的 137/154 为历史双宿主基线；跨提交与宿主的差异不能归因于本轮修复，不改旧验收原义。
+SPEC-0567 对主干 CI 46340044170 的原始双宿主包逐条离线复验。回归门禁允许已登记的未实现项，v1 发布能力与整矩阵 Linux ASan/LSan 仍待闭环。此前 137/154 双宿主与 138/154 单宿主来自不同提交和语料范围。
 
 ## 决策
 
@@ -154,7 +153,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ✅ 已交付 | L13b | MutableMap.consume 整体移交为只读 Map | v1 必做 | 集合与迭代 | 已定义 | 2,3,4 | [0291](../specs/active/0291-readonly-map-construction.md) | consume 已交付；0291 其余待项仍 active。 |
 | ✅ 已交付 | L15 | while 保守流事实：条件为真的 body 事实与写入/回边/break 失效 | v1 必做 | 控制流 | 已定义 | 2 | [0330](../archive/specs/0330-while-conservative-flow.md) | while 保守流事实已交付；`while (x != null)`（Int?，v13）已随 SPEC-0350 通过。 |
 | ☐ 未开始 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | v1 必做 | 集合与迭代 | 需新增 | 2,3,4,5 | [collection-api-followups](../proposals/collection-api-followups.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 依赖 S1 与 N04。 |
-| ☐ 未开始 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | v1 必做 | 空安全与错误值 | 需新增 | 2 | — | — |
+| ▶ 进行中 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | v1 必做 | 空安全与错误值 | 已定义 | 2 | — | — |
 | ☐ 未开始 | L18 | value class 局部解构改为按字段名匹配（D15） | v1 必做 | 类型、泛型与声明 | 需新增 | 1,2 | — | — |
 | ✅ 已交付 | L19 | companion 语法改为 `companion { }`，语义不变（不产生对象）（D13） | v1 必做 | 类、接口与成员 | 需新增 | 1,2 | [0342](../archive/specs/0342-companion-block-syntax.md) | — |
 | ☐ 未开始 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | v1 必做 | 空安全与错误值 | 需新增 | 2,4,5 | [v0.46-language-decisions](../proposals/v0.46-language-decisions.md) | 错误模型决策（2026-10-22）：不引入异常与 try/catch。 |
@@ -181,13 +180,13 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 
 ## P5 验收与发布
 
-六个验收程序、conformance 矩阵、sanitizer 门禁与文档按实测重写，发布 v1.0。
+十个验收程序、conformance 矩阵、sanitizer 门禁与文档按实测重写，发布 v1.0。
 
 | 状态 | ID | 内容 | 优先级 | 领域 | Guide | Phase | Spec / 依据 | 备注 |
 |---|---|---|---|---|---|---|---|---|
-| ☐ 未开始 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | v1 必做 | 验收、发布与文档 | — | 6 | — | 源码与 expected.txt 已入库并接入 scripts/conformance_gate.py 强 oracle；当前目录登记 2 / 10 为 run_ok，其余 8 项仍为 known_unimplemented，与 conformance/README.md 保持同一 V1 验收范围。 |
-| ◐ 部分 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | v1 必做 | 验收、发布与文档 | — | 2,3,4 | [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 以下 137/154 是 2026-10-27 历史基线；2026-11-07 本机 138/154 与宿主边界见 meta.metrics。V2 前六片已落地：conformance/expectations.json + conformance/ORACLE_AUDIT.md + scripts/conformance_gate.py + scripts/tests/test_conformance_gate.py 已接入 scripts/check_docs.py 结构门禁与 .github/workflows/ci.yml 双宿主（macos-14 / ubuntu-24.04）回归门禁，覆盖 Guide 01–13 全部 13 个规范章节归属映射（guide_chapter）、逐探针语义推导账本（oracle_derivation）、前端错误码目录（diagnostic.rs）交叉核验，以及全部 17 个 known_unimplemented probe 与 6 个验收程序的路线图阻塞项（roadmap_blockers: N01–N08, L1, L2, L7, S6, T1）实测双向对账校验（154 probe 能力通过 137/154，两模式差异 0，内部错误 0）。本轮后续待清零 16 个 known_unimplemented probe 并补齐每章正反例；此前 17 个仅为历史口径。 |
-| ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | v1 必做 | 安全验证 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) | — |
+| ▶ 进行中 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | v1 必做 | 验收、发布与文档 | — | 6 | [0567](../specs/active/0567-v1-release-evidence.md) | 主干双宿主已有 2 / 10 运行证据，八个程序的阻塞与首败阶段见 SPEC-0567。全部程序的运行与 sanitizer 尚待验收。 |
+| ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | v1 必做 | 验收、发布与文档 | — | 2,3,4 | [0567](../specs/active/0567-v1-release-evidence.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 回归门禁覆盖 Guide 01–13，主干双宿主 148 / 164 能力通过，离线全语料对账见 SPEC-0567。剩余 16 个探针需逐项解封，按 D16 Z9 分离目标期望与未实现登记。 |
+| ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | v1 必做 | 安全验证 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) | 已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。raii_state_machine 和 varint_codec 的两种 rooted Unit 输入已通过 Linux ASan/LSan，见 SPEC-0567。全矩阵及其余八个程序仍待覆盖。 |
 | ☐ 未开始 | V4 | M4b 随机生成扩展到 E3 之后的通用 lowering | v1 建议 | 安全验证 | — | 4 | [0269](../archive/specs/0269-generated-resource-programs.md) [native-safety-validation](../proposals/native-safety-validation.md) | — |
 | ◐ 部分 | V5 | README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子 | v1 必做 | 验收、发布与文档 | — | — | — | README 与 tour 已于 10-15 按实测改写。 |
 | ◐ 部分 | V6 | v1.0 发行：双宿主安装包、使用材料与已知限制 | v1 必做 | 验收、发布与文档 | — | 6 | [0272](../archive/specs/0272-preview-candidate-package.md) [measurement-distribution](../proposals/measurement-distribution.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | — |

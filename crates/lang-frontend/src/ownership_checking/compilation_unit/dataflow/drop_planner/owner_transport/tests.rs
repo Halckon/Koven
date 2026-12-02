@@ -23,10 +23,12 @@ mod closed_while;
 mod closed_while_conditional;
 mod closed_while_fallthrough;
 mod combination;
+mod conditional_resource_own_call;
 mod control_tail;
 #[cfg(feature = "d10-catalog-experiment")]
 mod dual_parent_after_child;
 mod finite_selected_owned;
+mod imported_bound_string_print;
 mod invariant_break;
 mod invariant_break_suffix;
 mod invariant_continue;

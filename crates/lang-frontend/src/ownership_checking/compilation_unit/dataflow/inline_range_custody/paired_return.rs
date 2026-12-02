@@ -6,6 +6,19 @@ impl Checker<'_> {
         &self,
         consumer: ExpressionId,
     ) -> Option<([&CallArgument; 2], UnitExpressionId, UnitExpressionId)> {
+        let outer = self.unit_expression(consumer);
+        let exact_comparison = self.paired_guard_receipts.contains_key(&outer)
+            || self
+                .active_same_backing_scope()
+                .is_some_and(|scope| scope.consumer() == outer);
+        self.paired_range_return_shape(consumer, exact_comparison)
+    }
+
+    fn paired_range_return_shape(
+        &self,
+        consumer: ExpressionId,
+        allow_exact_comparison: bool,
+    ) -> Option<([&CallArgument; 2], UnitExpressionId, UnitExpressionId)> {
         let ast = self.parsed.ast();
         let expression = |id| ast.expressions().get(id).ok().map(|row| row.payload());
         let Expression::Call { arguments, .. } = expression(consumer)? else {
@@ -55,7 +68,8 @@ impl Checker<'_> {
         else {
             return None;
         };
-        if !matches!(expression(*condition)?, Expression::Name)
+        if !(matches!(expression(*condition)?, Expression::Name)
+            || (allow_exact_comparison && self.exact_true_comparison_guard(*condition).is_some()))
             || self
                 .typed
                 .expression_type(self.unit_expression(*condition))
@@ -318,6 +332,74 @@ impl Checker<'_> {
             .get(&self.active_same_backing_item?)
     }
 
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn paired_direct_guard(
+        &self,
+        outer: UnitExpressionId,
+    ) -> Option<(UnitExpressionId, UnitExpressionId)> {
+        let scope = self.active_same_backing_scope()?;
+        if scope.consumer() != outer || scope.mixed() {
+            return None;
+        }
+        let (_, control, _) = self.paired_range_return_site(outer.expression())?;
+        let node = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(control.expression())
+            .ok()?;
+        let Expression::If { condition, .. } = node.payload() else {
+            return None;
+        };
+        let candidate = self.neutral_guard_candidate(*condition)?;
+        Some((control, candidate.guard))
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn rollback_paired_direct_guard(
+        &mut self,
+        call: UnitExpressionId,
+        arguments: &[CallArgument],
+        loan_start: usize,
+        delivery_start: usize,
+    ) -> Result<(), OwnershipCheckingError> {
+        self.loans.truncate(loan_start);
+        #[cfg(feature = "d10-catalog-experiment")]
+        self.loan_producers.rollback(loan_start);
+        self.value_deliveries.truncate(delivery_start);
+        if let Some(item) = self.active_same_backing_item
+            && self
+                .same_backing_ranges
+                .get(&item)
+                .is_some_and(|scope| scope.consumer() == call)
+        {
+            self.same_backing_ranges.remove(&item);
+        }
+        self.mixed_single_backing_sites.remove(&call);
+        self.mixed_range_returns.remove(&call);
+        self.entered_calls.remove(&call);
+        for argument in arguments {
+            let operand = self.unit_expression(argument.value);
+            self.completed_arguments.remove(&operand);
+        }
+        for argument in &arguments[..2] {
+            let producer = self.borrowed_call_source(argument.value);
+            for expr in Some(argument.value).into_iter().chain(producer) {
+                let id = self.unit_expression(expr);
+                self.entered_calls.remove(&id);
+                self.call_dispatch.remove(&id);
+                let Expression::Call { arguments, .. } =
+                    self.parsed.ast().expressions().get(expr)?.payload()
+                else {
+                    continue;
+                };
+                for arg in arguments {
+                    let operand = self.unit_expression(arg.value);
+                    self.completed_arguments.remove(&operand);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// One lexical pass per source, after local kinds are known. The exact
     /// item owns its bounded journal; actual formation remains checker-owned.
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn same_backing_candidates(
@@ -347,7 +429,7 @@ impl Checker<'_> {
             if ![formed, count].iter().all(|id| matches!(ast.statements().get(**id).ok().map(|node| node.payload()),
                 Some(Statement::LocalVariable { .. }))) { return None; }
             let outer = expression(*pair)?;
-            let ([first, second], _, _) = self.paired_range_return_site(outer)?;
+            let ([first, second], _, _) = self.paired_range_return_shape(outer, true)?;
             let backing = |carrier| {
                 // At lexical selection time the count declaration has not
                 // executed. Match the checked carrier origin only; the real

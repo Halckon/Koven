@@ -3,6 +3,7 @@ members = [
     "crates/lang-frontend",
     "crates/lang-codegen",
     "crates/lang-cli",
+    "crates/lang-cli-kernel",
     "crates/lang-lsp",
     "crates/lang-std",
 ]
@@ -19,6 +20,7 @@ license = "MIT OR Apache-2.0"
 libc = { version = "=0.2.191", default-features = false }
 fluent-uri = { version = "=0.1.4", default-features = false, features = ["unstable"] }
 inkwell = { version = "0.11.0", default-features = false, features = ["llvm21-1-prefer-dynamic", "target-aarch64", "target-x86", "no-libffi-linking"] }
+lang-cli-kernel = { path = "crates/lang-cli-kernel" }
 lang-codegen = { path = "crates/lang-codegen" }
 lang-frontend = { path = "crates/lang-frontend" }
 lsp-server = "0.10.0"
@@ -29,6 +31,7 @@ toml = { version = "=1.2.2", default-features = false, features = ["std", "parse
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 all = "warn"

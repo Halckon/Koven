@@ -59,9 +59,10 @@ impl CompilationUnitOwnership {
             let IterationSource::BorrowedSource(origin) = plan.source_kind() else {
                 return false;
             };
-            if matches!(origin, UnitLoanTarget::Temporary(_))
-                != (plan.source_access() == UnitIterationSourceAccess::Temporary)
-            {
+            if !crate::type_checking::map_iteration_kernel::map_iteration_source_access_consistent(
+                matches!(origin, UnitLoanTarget::Temporary(_)),
+                plan.source_access() == UnitIterationSourceAccess::Temporary,
+            ) {
                 return false;
             }
             for ((binding, loan), (symbol, component)) in
@@ -72,15 +73,18 @@ impl CompilationUnitOwnership {
                         .zip([MapIterationComponent::Key, MapIterationComponent::Value]),
                 )
             {
-                if binding.symbol() != symbol
-                    || binding.kind() != OwnershipBindingKind::Shared
-                    || !self.bindings.contains(binding)
-                    || loan.statement() != statement
-                    || loan.source() != descriptor.source()
-                    || loan.binding() != symbol
-                    || loan.component() != component
-                    || loan.origin() != origin
-                {
+                if !crate::type_checking::map_iteration_kernel::map_iteration_component_entry_valid_by(
+                    binding.symbol() == symbol,
+                    binding.kind() == OwnershipBindingKind::Shared,
+                    || self.bindings.contains(binding),
+                    || {
+                        loan.statement() == statement
+                            && loan.source() == descriptor.source()
+                            && loan.binding() == symbol
+                            && loan.component() == component
+                            && loan.origin() == origin
+                    },
+                ) {
                     return false;
                 }
             }

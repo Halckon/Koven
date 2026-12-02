@@ -33,6 +33,9 @@ mod runtime_constructor;
 #[path = "project_cli/finite_owned_loop.rs"]
 mod finite_owned_loop;
 
+#[path = "project_cli/conditional_resource.rs"]
+mod conditional_resource;
+
 use std::{
     ffi::OsStr,
     fs,

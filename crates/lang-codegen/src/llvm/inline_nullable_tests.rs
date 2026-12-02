@@ -746,3 +746,227 @@ fn null_only_value_has_a_tagged_call_abi_and_rejects_wrapping_a_payload() {
     };
     verify_program(&program).expect_err("null-only values cannot wrap a payload");
 }
+
+#[test]
+fn nullable_heap_transport_drops_conditional_resource_at_actual_common_exit() {
+    use crate::ssa::model::Module;
+
+    fn resource(module: &mut Module, name: &str, output: &str) -> (SsaTypeId, SsaTypeId) {
+        let owner = module.declare_heap_owner(name).unwrap();
+        let payload = module
+            .add_aggregate_type(format!("{name}.fields"), vec![])
+            .unwrap();
+        module.define_heap_owner(owner, payload).unwrap();
+        let receiver = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: owner,
+        };
+        let deinit = module
+            .add_instance_function(format!("{name}.deinit"), receiver, vec![], origin())
+            .unwrap();
+        let body = module.function_mut(deinit).unwrap();
+        let entry = body.add_block(vec![receiver], origin()).unwrap();
+        print(body, entry, output);
+        finish(body, entry, TerminatorKind::Return { values: vec![] });
+        module.set_deinit(owner, deinit).unwrap();
+        (owner, payload)
+    }
+
+    let mut program = Program::default();
+    let module_id = program.add_module("conditional-resource");
+    let module = program.module_mut(module_id).unwrap();
+    let boolean = module.intern_type(SsaTypeKind::Boolean);
+    let (original, original_payload) = resource(module, "Original", "original\n");
+    let (unrelated, unrelated_payload) = resource(module, "Unrelated", "unrelated\n");
+    let optional = module.add_nullable_handle_type(original).unwrap();
+
+    let consume = module.add_function("consume", vec![], origin()).unwrap();
+    let body = module.function_mut(consume).unwrap();
+    let entry = body
+        .add_block(vec![EntityType::Value(original)], origin())
+        .unwrap();
+    let consumed = value(body.block(entry).unwrap().parameters[0]);
+    print(body, entry, "consume\n");
+    emit(body, entry, Operation::Drop { owner: consumed }, vec![]);
+    finish(body, entry, TerminatorKind::Return { values: vec![] });
+
+    let choose = module.add_function("choose", vec![], origin()).unwrap();
+    let body = module.function_mut(choose).unwrap();
+    let entry = body
+        .add_block(vec![EntityType::Value(boolean)], origin())
+        .unwrap();
+    let condition = value(body.block(entry).unwrap().parameters[0]);
+    let mut create = |owner, payload| {
+        let fields = emit_value(
+            body,
+            entry,
+            Operation::AggregateConstruct {
+                aggregate: payload,
+                fields: vec![],
+            },
+            payload,
+        );
+        emit_value(
+            body,
+            entry,
+            Operation::HeapAllocate {
+                owner,
+                payload: fields,
+            },
+            owner,
+        )
+    };
+    let original_value = create(original, original_payload);
+    let unrelated_value = create(unrelated, unrelated_payload);
+    let branch_types = vec![EntityType::Value(original), EntityType::Value(unrelated)];
+    let moving = body.add_block(branch_types.clone(), origin()).unwrap();
+    let retaining = body.add_block(branch_types, origin()).unwrap();
+    let common = body
+        .add_block(
+            vec![EntityType::Value(optional), EntityType::Value(unrelated)],
+            origin(),
+        )
+        .unwrap();
+    let arguments = vec![
+        EntityId::Value(original_value),
+        EntityId::Value(unrelated_value),
+    ];
+    finish(
+        body,
+        entry,
+        TerminatorKind::Conditional {
+            condition,
+            when_true: Edge {
+                target: moving,
+                arguments: arguments.clone(),
+            },
+            when_false: Edge {
+                target: retaining,
+                arguments,
+            },
+        },
+    );
+
+    let [moved, later] = body.block(moving).unwrap().parameters.as_slice() else {
+        panic!("moving edge owner values");
+    };
+    let (moved, later) = (*moved, *later);
+    emit(
+        body,
+        moving,
+        Operation::DirectCall {
+            callee: consume,
+            receiver: None,
+            arguments: vec![moved],
+        },
+        vec![],
+    );
+    let absent = emit_value(
+        body,
+        moving,
+        Operation::NullableNull { nullable: optional },
+        optional,
+    );
+    finish(
+        body,
+        moving,
+        TerminatorKind::Branch(Edge {
+            target: common,
+            arguments: vec![EntityId::Value(absent), later],
+        }),
+    );
+
+    let [retained, later] = body.block(retaining).unwrap().parameters.as_slice() else {
+        panic!("retaining edge owner values");
+    };
+    let (retained, later) = (value(*retained), *later);
+    print(body, retaining, "retain\n");
+    let present = emit_value(
+        body,
+        retaining,
+        Operation::NullableWrap {
+            nullable: optional,
+            owner: retained,
+        },
+        optional,
+    );
+    finish(
+        body,
+        retaining,
+        TerminatorKind::Branch(Edge {
+            target: common,
+            arguments: vec![EntityId::Value(present), later],
+        }),
+    );
+    let [conditional_original, unrelated] = body.block(common).unwrap().parameters.as_slice()
+    else {
+        panic!("the common exit receives normalized carrier and unchanged owner");
+    };
+    let (conditional_original, unrelated) = (value(*conditional_original), value(*unrelated));
+    print(body, common, "join\n");
+    // Same lexical order on both edges; None has no user deinit or free.
+    emit(body, common, Operation::Drop { owner: unrelated }, vec![]);
+    emit(
+        body,
+        common,
+        Operation::Drop {
+            owner: conditional_original,
+        },
+        vec![],
+    );
+    finish(body, common, TerminatorKind::Return { values: vec![] });
+
+    let main = module.add_function("app", vec![], origin()).unwrap();
+    let body = module.function_mut(main).unwrap();
+    let entry = body.add_block(vec![], origin()).unwrap();
+    for flag in [true, false] {
+        let flag = emit_value(
+            body,
+            entry,
+            Operation::Constant(ScalarConstant::Boolean(flag)),
+            boolean,
+        );
+        emit(
+            body,
+            entry,
+            Operation::DirectCall {
+                callee: choose,
+                receiver: None,
+                arguments: vec![EntityId::Value(flag)],
+            },
+            vec![],
+        );
+    }
+    finish(body, entry, TerminatorKind::Return { values: vec![] });
+    verify_program(&program).expect("one affine custody value on both incoming edges");
+    let llvm = render_verified_program_with_entry(&program, main).expect("valid native transport");
+    run_counted(
+        &llvm,
+        4,
+        b"consume\noriginal\njoin\nunrelated\nretain\njoin\nunrelated\noriginal\n",
+    );
+
+    // One precise mutation: republish the consumed owner on the moving edge.
+    // The carrier shape and edge typing are otherwise unchanged.
+    let body = program
+        .module_mut(module_id)
+        .unwrap()
+        .function_mut(choose)
+        .unwrap();
+    let instruction = body
+        .instructions
+        .iter_mut()
+        .find(|instruction| {
+            instruction.block == moving
+                && matches!(instruction.operation, Operation::NullableNull { .. })
+        })
+        .expect("the moved edge carries absence");
+    instruction.operation = Operation::NullableWrap {
+        nullable: optional,
+        owner: value(moved),
+    };
+    assert!(
+        verify_program(&program).is_err(),
+        "a consumed resource cannot reach common cleanup"
+    );
+}

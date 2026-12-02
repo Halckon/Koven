@@ -1,15 +1,18 @@
 //! 读取同一份通过语法、名称及基础 Phase 2 校验的源码快照。
+mod entry;
+
 use koven_offline_kernel::input::{Span, TypeClass};
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor, analyze_unit_names},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration},
     parser::SyntaxAst,
-    source::{SourceMap, Span as SourceSpan},
+    source::{SourceId, SourceMap, Span as SourceSpan},
     type_checking::{
-        CompilationUnitTypes, Copyability, UnitTypeId, check_compilation_unit_types,
-        standard_environments,
+        CompilationUnitTypes, Copyability, TypeEnvironment, UnitTypeId,
+        check_compilation_unit_types, standard_environments,
     },
 };
+use std::path::Path;
 
 pub(super) fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
@@ -41,11 +44,20 @@ pub(super) fn function<'a>(
     names: &'a CompilationUnitNames,
     name: &str,
 ) -> Result<&'a UnitDeclaration, String> {
-    let mut candidates = names
-        .index()
-        .declarations()
-        .iter()
-        .filter(|d| d.kind() == SymbolKind::Function && d.name() == name);
+    let [user] = names.index().source_units() else {
+        return Err("function lookup requires a single source unit".into());
+    };
+    function_in_source(names, user.source_id(), name)
+}
+
+pub(super) fn function_in_source<'a>(
+    names: &'a CompilationUnitNames,
+    user: SourceId,
+    name: &str,
+) -> Result<&'a UnitDeclaration, String> {
+    let mut candidates = names.index().declarations().iter().filter(|d| {
+        d.name_span().source_id() == user && d.kind() == SymbolKind::Function && d.name() == name
+    });
     let decl = candidates
         .next()
         .ok_or_else(|| format!("missing function {name}"))?;
@@ -59,19 +71,35 @@ pub(super) fn with_source<T>(
     source: &str,
     project: impl FnOnce(&SyntaxAst, &CompilationUnitNames, &CompilationUnitTypes) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_source_at(source, None, project)
+}
+
+pub(super) fn with_source_at<T>(
+    source: &str,
+    entry_path: Option<&Path>,
+    project: impl FnOnce(&SyntaxAst, &CompilationUnitNames, &CompilationUnitTypes) -> Result<T, String>,
+) -> Result<T, String> {
     let mut sources = SourceMap::new();
     let id = sources
         .add_source("phase2-replay.ko", source)
         .map_err(message)?;
+    let project_user = |snap: &UnitNameSnapshot, typed: &CompilationUnitTypes| {
+        let parsed = snap
+            .parsed_files()
+            .iter()
+            .find(|p| p.source_id() == id)
+            .ok_or("missing user source in the analyzed snapshot")?;
+        project(parsed.ast(), snap.names(), typed)
+    };
+    if let Some(path) = entry_path {
+        let (name_env, type_env) = standard_environments();
+        let snap = entry::snapshot(sources, id, path, name_env)?;
+        return with_validated_types(snap, &type_env, project_user);
+    }
     with_snapshot(
         sources,
         vec![UnitSourceDescriptor::memory_document(id)],
-        |snap, typed| {
-            let [parsed] = snap.parsed_files() else {
-                return Err("requires a single source file".into());
-            };
-            project(parsed.ast(), snap.names(), typed)
-        },
+        project_user,
     )
 }
 
@@ -83,6 +111,14 @@ pub(super) fn with_snapshot<T>(
 ) -> Result<T, String> {
     let (name_env, type_env) = standard_environments();
     let snap = analyze_unit_names(sources, descriptors, name_env).map_err(message)?;
+    with_validated_types(snap, &type_env, project)
+}
+
+fn with_validated_types<T>(
+    snap: UnitNameSnapshot,
+    type_env: &TypeEnvironment,
+    project: impl FnOnce(&UnitNameSnapshot, &CompilationUnitTypes) -> Result<T, String>,
+) -> Result<T, String> {
     for parsed in snap.parsed_files() {
         if !parsed.diagnostics().is_empty() {
             return Err(format!("syntax diagnostics: {:?}", parsed.diagnostics()));
@@ -96,7 +132,7 @@ pub(super) fn with_snapshot<T>(
         snap.sources(),
         &snap.inputs(),
         snap.validated_names().ok_or("names did not validate")?,
-        &type_env,
+        type_env,
     )
     .map_err(message)?;
     if !typed.diagnostics().is_empty() {

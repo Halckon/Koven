@@ -224,6 +224,67 @@ impl CompilationUnitTypes {
             .find(|projection| projection.expression() == expression)
     }
 
+    /// Resolve the ordered typed path only; this does not grant a borrow or cleanup.
+    /// The narrow checked reader permits one List address, optionally one owned
+    /// class field hop, then a Copy Int field. No projection is flattened.
+    #[doc(hidden)]
+    pub fn bounded_indexed_copy_field_path(
+        &self,
+        member: UnitExpressionId,
+    ) -> Option<(
+        UnitElementPlaceDescriptor,
+        Option<UnitAggregateProjectionDescriptor>,
+        UnitAggregateProjectionDescriptor,
+    )> {
+        use crate::type_checking::{
+            BuiltinType, NominalKind, SequentialContainerKind,
+            UnitAggregateProjectionReceiver::Expression, UnitTypeKind,
+        };
+        let leaf = self.aggregate_projection(member)?;
+        let Expression(receiver) = leaf.receiver() else {
+            return None;
+        };
+        let class = |ty| {
+            let Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) = self.types().get(ty)
+            else {
+                return false;
+            };
+            arguments.is_empty()
+                && self
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|row| row.nominal())
+                    .is_some_and(|row| row.kind() == NominalKind::Class)
+        };
+        let (address, intermediate) = if let Some(address) = self.element_place(receiver) {
+            (address, None)
+        } else {
+            let field = self.aggregate_projection(receiver)?;
+            let Expression(element) = field.receiver() else {
+                return None;
+            };
+            if !class(field.ty()) || self.expression_type(receiver) != Some(field.ty()) {
+                return None;
+            }
+            (self.element_place(element)?, Some(field))
+        };
+        let element = address.expression();
+        let int = self.types().builtin(BuiltinType::Int)?;
+        ([receiver, element, address.receiver(), address.index()]
+            .into_iter()
+            .all(|id| id.source_unit() == member.source_unit())
+            && address.container() == SequentialContainerKind::List
+            && self.expression_type(element) == Some(address.element_type())
+            && class(address.element_type())
+            && leaf.ty() == int
+            && self.expression_type(member) == Some(int)
+            && self.expression_type(address.index()) == Some(int))
+        .then_some((address, intermediate, leaf))
+    }
+
     /// 返回源码稳定顺序的 String intrinsic 操作。
     #[must_use]
     pub fn string_operations(&self) -> &[UnitStringOperationDescriptor] {

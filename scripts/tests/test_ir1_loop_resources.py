@@ -10,7 +10,7 @@ import tempfile
 from unittest import TestCase
 from unittest.mock import patch
 
-from scripts.loan_kernel import ir0_graph as G, ir1_loop_resources as loop, ir1_ownership, ir1_straight_line
+from scripts.loan_kernel import drop_plan, ir0_graph as G, ir1_loop_resources as loop, ir1_ownership, ir1_straight_line
 from scripts.loan_kernel.kernel_differential import CORPUS, sha256
 
 
@@ -122,6 +122,20 @@ class LoopResourceTests(TestCase):
                 result = loop.replay(graph, steps, proposed)
                 self.assertEqual("invalid-plan", result.verdict, result.detail)
 
+    def test_event_coordinates_must_be_integers_even_when_their_values_compare_equal(self):
+        graph, steps = fixture(), path(1)
+        event, = loop.replay(graph, steps).drops
+        self.assertEqual("accept", loop.replay(graph, steps, (event,)).verdict)
+        for candidate in (
+            replace(event, step=True),
+            replace(event, step=1.0),
+            replace(event, statement_index=float(event.statement_index)),
+            replace(event, resource=replace(event.resource, init_index=True)),
+            replace(event, resource=replace(event.resource, occurrence=1.0)),
+        ):
+            with self.subTest(candidate=candidate):
+                self.assertEqual("invalid-plan", loop.replay(graph, steps, (candidate,)).verdict)
+
     def test_whole_graph_rejected_before_even_the_zero_iteration_path(self):
         graph = fixture()
         body = graph.blocks["body"]
@@ -230,6 +244,30 @@ class LoopResourceTests(TestCase):
         result = loop.replay(graph, path(1))
         self.assertEqual(("invalid-graph", ()), (result.verdict, result.drops))
         self.assertIn("fresh", result.detail)
+
+    def test_nested_exits_match_native_drop_order_on_each_path(self):
+        source = CORPUS / "nested-lexical-exits.dp"
+        types, functions = drop_plan.parse(source.read_text(encoding="utf-8"))
+        plan = drop_plan.Planner(types, drop_plan.Policy()).plan(functions["observe"])
+        verifier = drop_plan.Verifier(types, explore_failure=False)
+        self.assertEqual({}, verifier.run_all(plan))
+        self.assertCountEqual([[(0, 2)], [(1, 2)]], [choices for choices, _ in verifier.traces])
+
+        lines = source.with_suffix(".stdout").read_text(encoding="utf-8").splitlines()
+        early = lines.index("early")
+        native = {"fallthrough": lines[:early], "early": lines[early:]}
+        for choices, actions in verifier.traces:
+            path_name = "early" if choices == [(0, 2)] else "fallthrough"
+            with self.subTest(path=path_name):
+                suffix = ":drop(Resource)"
+                self.assertTrue(all(action.endswith(suffix) for action in actions), actions)
+                owners = [action.removesuffix(suffix) for action in actions]
+                expected = [path_name, *owners]
+                if path_name == "fallthrough":
+                    # 两个内层声明先离域，函数根槽在 after-outer 之后离域。
+                    expected = [path_name, *owners[:2], "after-inner",
+                                *owners[2:-1], "after-outer", *owners[-1:]]
+                self.assertEqual(expected, native[path_name])
 
     def test_native_observation_includes_the_drop_before_entering_the_next_iteration(self):
         self.assertEqual(

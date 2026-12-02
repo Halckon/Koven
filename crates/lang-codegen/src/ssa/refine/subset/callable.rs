@@ -6,6 +6,7 @@ mod capture;
 mod conditional_target;
 mod direct_unwind;
 mod joins;
+mod owned_string_print;
 
 use lang_frontend::{
     ast::ExpressionId,
@@ -822,6 +823,15 @@ impl Checker<'_, '_> {
                 && self.string(parameter)
                 && let Some(admitted) = self.string_proof_operand(value)
             {
+                return admitted;
+            }
+            if descriptor.prints_line()
+                && mode == ParameterMode::Borrow
+                && self.string(parameter)
+                && self.checked_owned_string_print(self.id(call), self.id(value))
+            {
+                let admitted = self.expression(value);
+                self.migrated |= admitted;
                 return admitted;
             }
             if let Some(admitted) = self.nullable_when_argument(call, value, mode, parameter) {
