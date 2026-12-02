@@ -410,3 +410,57 @@ fn prefix_type_test_nothing_and_diverging_write_isolation_parity() {
         ["L0085", "L0085", "L0106", "L0084", "L0084"]
     );
 }
+
+#[test]
+fn binary_range_and_when_nothing_operands_parity() {
+    let ok = "class Boxed(val v: Int)
+              fun fail(): Nothing = fail()
+              fun logicalLeftNothing(flag: Boolean): Int { val b = (return 1) && flag }
+              fun logicalRightNothing(flag: Boolean): Int {
+                  val b = (flag || true) && (return 2)
+              }
+              fun logicalOrFail(flag: Boolean): Int {
+                  val b = (flag && false) || fail()
+              }
+              fun arithmeticNothing(): Int { val n = (return 1) + 2 }
+              fun arithmeticRightNothing(): Int { val n = 1 - (return 2) }
+              fun bitwiseNothing(): Int { val n = (return 1) and 3 }
+              fun compareNothing(): Int { val b = (return 1) < 2 }
+              fun rangeLeftNothing(): Int { val r = (return 1)..5 }
+              fun rangeRightNothing(): Int { val r = 1..<fail() }
+              fun rangeContainsNothing(): Int { val b = (return 1) in 1..5 }
+              fun whenSubjectlessNothing(): Int = when {
+                  (return 1) -> 2
+                  else -> 3
+              }
+              fun whenSubjectlessFail(): Int = when {
+                  fail() -> 2
+                  else -> 3
+              }
+              fun whenDivergingSubjectTypeTest(): Int = when (return 1) {
+                  is Boxed -> 2
+                  else -> 3
+              }";
+    assert!(single_diagnostic_codes(ok).is_empty());
+
+    let neg = "class Boxed(val v: Int)
+               fun badLogicalWithNothing(): Int {
+                   val b = 1 && (return 1)
+                   return 0
+               }
+               fun badAddBoolNothing(): Int { val n = true + (return 1) }
+               fun badSubStringNothing(): Int { val n = \"a\" - (return 1) }
+               fun badRangeStringNothing(): Int { val r = \"a\"..(return 1) }
+               fun badWhenSubjectlessInt(): Int = when {
+                   1 -> 2
+                   else -> 3
+               }
+               fun badWhenIntTypeTest(): Int = when (1) {
+                   is Boxed -> 2
+                   else -> 3
+               }";
+    assert_eq!(
+        single_diagnostic_codes(neg),
+        ["L0085", "L0085", "L0085", "L0085", "L0107", "L0106"]
+    );
+}

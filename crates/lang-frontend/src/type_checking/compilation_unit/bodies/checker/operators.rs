@@ -501,9 +501,10 @@ impl BodyChecker<'_> {
                 .flat_map(|keys| keys.iter().copied()),
         );
         let boolean = self.builtin(BuiltinType::Boolean);
-        let ty = if self.is_builtin(left_result.ty, BuiltinType::Boolean)
-            && self.is_builtin(right_result.ty, BuiltinType::Boolean)
-        {
+        let boolean_or_nothing = |ty| {
+            self.is_builtin(ty, BuiltinType::Boolean) || self.is_builtin(ty, BuiltinType::Nothing)
+        };
+        let ty = if boolean_or_nothing(left_result.ty) && boolean_or_nothing(right_result.ty) {
             boolean
         } else if self.is_error(left_result.ty) || self.is_error(right_result.ty) {
             self.error_type()
@@ -645,32 +646,40 @@ impl BodyChecker<'_> {
             return Ok(result);
         }
         let boolean = self.builtin(BuiltinType::Boolean);
+        let unified = if self.is_builtin(left_result.ty, BuiltinType::Nothing) {
+            Some(right_result.ty)
+        } else if self.is_builtin(right_result.ty, BuiltinType::Nothing)
+            || left_result.ty == right_result.ty
+        {
+            Some(left_result.ty)
+        } else {
+            None
+        };
+        let is_nothing = |ty| self.is_builtin(ty, BuiltinType::Nothing);
         let result = match operator {
             BinaryOperator::Multiply
             | BinaryOperator::Divide
             | BinaryOperator::Remainder
-            | BinaryOperator::Subtract => (left_result.ty == right_result.ty
-                && self.is_numeric(left_result.ty))
-            .then_some(left_result.ty),
-            BinaryOperator::Add => (left_result.ty == right_result.ty
-                && (self.is_numeric(left_result.ty)
-                    || self.is_builtin(left_result.ty, BuiltinType::String)))
-            .then_some(left_result.ty),
+            | BinaryOperator::Subtract => {
+                unified.filter(|&ty| self.is_numeric(ty) || is_nothing(ty))
+            }
+            BinaryOperator::Add => unified.filter(|&ty| {
+                self.is_numeric(ty) || self.is_builtin(ty, BuiltinType::String) || is_nothing(ty)
+            }),
             BinaryOperator::BitwiseAnd
             | BinaryOperator::BitwiseXor
             | BinaryOperator::BitwiseOr
             | BinaryOperator::Shl
             | BinaryOperator::Shr
-            | BinaryOperator::Ushr => (left_result.ty == right_result.ty
-                && self.is_integer(left_result.ty))
-            .then_some(left_result.ty),
+            | BinaryOperator::Ushr => unified.filter(|&ty| self.is_integer(ty) || is_nothing(ty)),
             BinaryOperator::Less
             | BinaryOperator::Greater
             | BinaryOperator::LessEqual
-            | BinaryOperator::GreaterEqual => (left_result.ty == right_result.ty
-                && (self.is_numeric(left_result.ty)
-                    || self.is_builtin(left_result.ty, BuiltinType::Char)))
-            .then_some(boolean),
+            | BinaryOperator::GreaterEqual => unified
+                .filter(|&ty| {
+                    self.is_numeric(ty) || self.is_builtin(ty, BuiltinType::Char) || is_nothing(ty)
+                })
+                .map(|_| boolean),
             BinaryOperator::Equal | BinaryOperator::NotEqual => (self
                 .assignable(left_result.ty, right_result.ty)
                 || self.assignable(right_result.ty, left_result.ty))

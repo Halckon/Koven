@@ -1,5 +1,8 @@
 use super::*;
-use crate::{parser::BinaryOperator, type_checking::integer_range::select_range_operation};
+use crate::{
+    parser::BinaryOperator,
+    type_checking::integer_range::{diverging_range_result, select_range_operation},
+};
 
 impl Checker<'_> {
     #[allow(clippy::too_many_arguments)]
@@ -17,9 +20,9 @@ impl Checker<'_> {
             TypeKind::Builtin(builtin) => Some(*builtin),
             _ => None,
         };
-        let Some(selected) =
-            select_range_operation(operator, builtin(left_result.ty), builtin(right_result.ty))
-        else {
+        let left_builtin = builtin(left_result.ty);
+        let right_builtin = builtin(right_result.ty);
+        let Some(selected) = select_range_operation(operator, left_builtin, right_builtin) else {
             return Ok(None);
         };
         let ty = if self.is_error(left_result.ty) || self.is_error(right_result.ty) {
@@ -37,6 +40,8 @@ impl Checker<'_> {
                     kind,
                 ));
             ty
+        } else if let Some(result) = diverging_range_result(operator, left_builtin, right_builtin) {
+            self.builtin(result)
         } else {
             self.emit_binary_operand_error(span, left, left_result.ty, right, right_result.ty)?;
             self.error_type()

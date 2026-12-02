@@ -91,3 +91,68 @@ fn prefix_type_test_nothing_and_diverging_write_isolation_match_in_unit() {
         assert_eq!(codes, ["L0085", "L0085", "L0106", "L0084", "L0084"]);
     }
 }
+
+#[test]
+fn binary_range_and_when_nothing_operands_match_in_unit() {
+    let ok = "class Boxed(val v: Int)
+              fun fail(): Nothing = fail()
+              fun logicalLeftNothing(flag: Boolean): Int { val b = (return 1) && flag }
+              fun logicalRightNothing(flag: Boolean): Int {
+                  val b = (flag || true) && (return 2)
+              }
+              fun logicalOrFail(flag: Boolean): Int {
+                  val b = (flag && false) || fail()
+              }
+              fun arithmeticNothing(): Int { val n = (return 1) + 2 }
+              fun arithmeticRightNothing(): Int { val n = 1 - (return 2) }
+              fun bitwiseNothing(): Int { val n = (return 1) and 3 }
+              fun compareNothing(): Int { val b = (return 1) < 2 }
+              fun rangeLeftNothing(): Int { val r = (return 1)..5 }
+              fun rangeRightNothing(): Int { val r = 1..<fail() }
+              fun rangeContainsNothing(): Int { val b = (return 1) in 1..5 }
+              fun whenSubjectlessNothing(): Int = when {
+                  (return 1) -> 2
+                  else -> 3
+              }
+              fun whenSubjectlessFail(): Int = when {
+                  fail() -> 2
+                  else -> 3
+              }
+              fun whenDivergingSubjectTypeTest(): Int = when (return 1) {
+                  is Boxed -> 2
+                  else -> 3
+              }";
+    let (_, _, entries) = checked_entries(ok);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+
+    let neg = "class Boxed(val v: Int)
+               fun badLogicalWithNothing(): Int {
+                   val b = 1 && (return 1)
+                   return 0
+               }
+               fun badAddBoolNothing(): Int { val n = true + (return 1) }
+               fun badSubStringNothing(): Int { val n = \"a\" - (return 1) }
+               fun badRangeStringNothing(): Int { val r = \"a\"..(return 1) }
+               fun badWhenSubjectlessInt(): Int = when {
+                   1 -> 2
+                   else -> 3
+               }
+               fun badWhenIntTypeTest(): Int = when (1) {
+                   is Boxed -> 2
+                   else -> 3
+               }";
+    let (_, _, entries) = checked_entries(neg);
+    for (_, _, typed) in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect();
+        assert_eq!(
+            codes,
+            ["L0085", "L0085", "L0085", "L0085", "L0107", "L0106"]
+        );
+    }
+}

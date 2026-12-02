@@ -797,8 +797,11 @@ impl Checker<'_> {
             }
             self.flow_facts = baseline;
             self.flow_versions = baseline_versions;
-            let valid = self.is_builtin(left_result.ty, BuiltinType::Boolean)
-                && self.is_builtin(right_result.ty, BuiltinType::Boolean);
+            let boolean_or_nothing = |ty| {
+                self.is_builtin(ty, BuiltinType::Boolean)
+                    || self.is_builtin(ty, BuiltinType::Nothing)
+            };
+            let valid = boolean_or_nothing(left_result.ty) && boolean_or_nothing(right_result.ty);
             let ty = if valid {
                 self.builtin(BuiltinType::Boolean)
             } else if self.is_error(left_result.ty) || self.is_error(right_result.ty) {
@@ -840,48 +843,7 @@ impl Checker<'_> {
         )? {
             return Ok(result);
         }
-        let boolean = self.builtin(BuiltinType::Boolean);
-        let result = match operator {
-            BinaryOperator::Multiply
-            | BinaryOperator::Divide
-            | BinaryOperator::Remainder
-            | BinaryOperator::Subtract => (left_result.ty == right_result.ty
-                && self.is_numeric(left_result.ty))
-            .then_some(left_result.ty),
-            BinaryOperator::Add => (left_result.ty == right_result.ty
-                && (self.is_numeric(left_result.ty)
-                    || self.is_builtin(left_result.ty, BuiltinType::String)))
-            .then_some(left_result.ty),
-            BinaryOperator::BitwiseAnd
-            | BinaryOperator::BitwiseXor
-            | BinaryOperator::BitwiseOr
-            | BinaryOperator::Shl
-            | BinaryOperator::Shr
-            | BinaryOperator::Ushr => (left_result.ty == right_result.ty
-                && self.is_integer(left_result.ty))
-            .then_some(left_result.ty),
-            BinaryOperator::Less
-            | BinaryOperator::Greater
-            | BinaryOperator::LessEqual
-            | BinaryOperator::GreaterEqual => (left_result.ty == right_result.ty
-                && (self.is_numeric(left_result.ty)
-                    || self.is_builtin(left_result.ty, BuiltinType::Char)))
-            .then_some(boolean),
-            BinaryOperator::Equal | BinaryOperator::NotEqual => (self
-                .assignable(left_result.ty, right_result.ty)
-                || self.assignable(right_result.ty, left_result.ty))
-            .then_some(boolean),
-            BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr => (self
-                .is_builtin(left_result.ty, BuiltinType::Boolean)
-                && self.is_builtin(right_result.ty, BuiltinType::Boolean))
-            .then_some(boolean),
-            BinaryOperator::InclusiveRange
-            | BinaryOperator::ExclusiveRange
-            | BinaryOperator::To
-            | BinaryOperator::In
-            | BinaryOperator::NotIn
-            | BinaryOperator::Elvis => Some(self.deferred(DeferredReason::Call)),
-        };
+        let result = self.eager_binary_result_type(operator, left_result.ty, right_result.ty);
         let ty = if let Some(result) = result {
             result
         } else if self.is_error(left_result.ty) || self.is_error(right_result.ty) {

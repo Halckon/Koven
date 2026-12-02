@@ -96,6 +96,40 @@ pub(crate) const fn range_endpoint(builtin: BuiltinType) -> Option<BuiltinType> 
     }
 }
 
+pub(crate) fn diverging_range_result(
+    operator: BinaryOperator,
+    left: Option<BuiltinType>,
+    right: Option<BuiltinType>,
+) -> Option<BuiltinType> {
+    let left_nothing = left == Some(BuiltinType::Nothing);
+    let right_nothing = right == Some(BuiltinType::Nothing);
+    if !left_nothing && !right_nothing {
+        return None;
+    }
+    match operator {
+        BinaryOperator::InclusiveRange | BinaryOperator::ExclusiveRange => {
+            let other = if left_nothing { right } else { left };
+            matches!(
+                other,
+                Some(BuiltinType::Int | BuiltinType::Long | BuiltinType::Nothing)
+            )
+            .then_some(BuiltinType::Nothing)
+        }
+        BinaryOperator::In | BinaryOperator::NotIn
+            if left_nothing && right.and_then(range_endpoint).is_some() =>
+        {
+            Some(BuiltinType::Boolean)
+        }
+        BinaryOperator::Equal | BinaryOperator::NotEqual
+            if (left_nothing && right.and_then(range_endpoint).is_some())
+                || (right_nothing && left.and_then(range_endpoint).is_some()) =>
+        {
+            Some(BuiltinType::Boolean)
+        }
+        _ => None,
+    }
+}
+
 /// None means an unrelated binary operation; Some(None) is an invalid Range pair.
 pub(crate) fn select_range_operation(
     operator: BinaryOperator,

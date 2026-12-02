@@ -17247,3 +17247,28 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：71 + 169 + 320 + 138 = 698 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
 - `python3 scripts/check_docs.py`：通过。
+
+## 639. E5 双入口逻辑 `&&` / `||` 对 `Nothing` 操作数的 `L0085` 豁免
+
+沿 E5 复审定位双入口共享缺口：Unit `compilation_unit/bodies/checker/operators.rs::check_logical_binary_after_left`（931 行）与 Single `checker/expression.rs::check_binary`（947 行）仅接受严格 `BuiltinType::Boolean` 操作数，导致 `(return 1) && flag`、`(flag || true) && (return 2)`、`(flag && false) || fail()` 等合法底类型短路表达式误报 `L0085`。
+
+修复在双入口将逻辑运算操作数校验扩展为允许 `Boolean` 或 `Nothing`，同时保留静态结果类型 `Boolean` 与原有 `falls_through` 传播合同，非 `Boolean`/`Nothing` 混合（如 `1 && (return 1)`）仍报 `L0085`。
+
+## 640. E5 双入口急切二元运算与整数区间对 `Nothing` 操作数的 `L0085` 豁免
+
+沿 E5 复审定位双入口共享缺口：算术（`+`/`-`/`*`/`/`/`%`）、位运算（`and`/`xor`/`or`/`shl`/`shr`/`ushr`）、顺序比较（`<`/`>`/`<=`/`>=`）与整数区间（`..`/`..<`/`in`/`!in`/`==`/`!=`）均未豁免 `BuiltinType::Nothing` 操作数，导致 `(return 1) + 2`、`1 - (return 2)`、`(return 1) and 3`、`(return 1) < 2`、`(return 1)..5`、`1..<fail()`、`(return 1) in 1..5` 等发散表达式误报 `L0085`。
+
+修复在共享 `type_checking/integer_range.rs`（197 行）新增 `diverging_range_result`，并接入 Unit `checker/integer_range.rs`（62 行）与 Single `checker/integer_range.rs`（54 行）（发散区间不发布 `IntegerRangeOperationDescriptor`）；在 Unit `operators.rs::check_value_binary` 与 Single `checker/pending_operands.rs::eager_binary_result_type`（228 行，供 `checker/expression.rs` 调用）对单侧/双侧 `Nothing` 操作数校验另一侧类型合法性并豁免 `L0085`，保留非法组合（如 `true + (return 1)`、`"a" - (return 1)`、`"a"..(return 1)`）的 `L0085` 诊断。
+
+## 641. E5 双入口 `when` subjectless `Nothing` 条件与发散 `Nothing` subject 的 `is T` 豁免
+
+沿 E5 复审定位双入口共享缺口：Unit `compilation_unit/bodies/checker/when/selector.rs`（229 行）与 Single `checker/when.rs`（975 行）在 subjectless `when` 中仅接受 `Boolean` 条件，导致 `when { (return 1) -> 2; else -> 3 }`、`when { fail() -> 2; else -> 3 }` 误报 `L0107`；同时 `WhenCondition::TypeTest` 未豁免 `Nothing`（或 `Error`）subject，导致 `when (return 1) { is Boxed -> 2; else -> 3 }` 误报 `L0106`。
+
+修复在双入口同步豁免 subjectless `Nothing` 条件与发散 `Nothing`/`Error` subject 的 `TypeTest` 关系检查，保留 `when { 1 -> 2; else -> 3 }` 的 `L0107` 与 `when (1) { is Boxed -> 2; else -> 3 }` 的 `L0106` 负控。在 `tests/type_checking/nominal_unit/flow_e5.rs`（155 行）与 `single_flow_parity_tests.rs`（466 行）补齐 `§639`–`§641` 的全部双入口正反回归测试。
+
+本批（`§639`–`§641`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改 `.rs` 文件均 ≤ 1000 行（最大为 Single `checker/when.rs` 975 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：12 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test integer_range_values`：71 + 9 + 169 + 320 + 139 = 708 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
+- `python3 scripts/check_docs.py`：通过。
