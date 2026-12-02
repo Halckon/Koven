@@ -102,7 +102,11 @@ impl BodyChecker<'_> {
             PrefixOperator::Not => self.is_builtin(operand_result.ty, BuiltinType::Boolean),
             PrefixOperator::Plus | PrefixOperator::Minus => self.is_numeric(operand_result.ty),
         };
-        if !valid && !self.is_error(operand_result.ty) {
+        if !valid
+            && !self.is_error(operand_result.ty)
+            && !self.is_deferred(operand_result.ty)
+            && !self.is_builtin(operand_result.ty, BuiltinType::Nothing)
+        {
             let operand_span = self
                 .file(source)
                 .ast()
@@ -442,7 +446,7 @@ impl BodyChecker<'_> {
         if let Some(baseline) = baseline {
             self.flow_facts = baseline;
         }
-        let mut writes = if rhs_bypassed {
+        let mut writes = if rhs_bypassed || !left_result.falls_through {
             BTreeSet::new()
         } else if let Some(writes) =
             right_writes.take_if(|writes| writes.body_path_reachable == self.body_path_reachable)

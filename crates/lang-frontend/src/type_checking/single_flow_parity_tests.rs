@@ -328,3 +328,85 @@ fn composite_boolean_required_rhs_and_diverging_value_branch_join_parity() {
                }";
     assert_eq!(single_diagnostic_codes(neg), ["L0088", "L0089"]);
 }
+
+#[test]
+fn prefix_type_test_nothing_and_diverging_write_isolation_parity() {
+    let ok = "class Boxed(val v: Int)
+              fun fail(): Nothing = fail()
+              fun pred(x: Int): Boolean = x > 0
+              fun useInt(x: Int): Int = x
+              fun clear(inout slot: Int?): Boolean {
+                  slot = null
+                  return true
+              }
+              fun prefixNotReturn(): Int { val b = !(return 1) }
+              fun prefixMinusReturn(): Int { val n = -(return 2) }
+              fun prefixPlusReturn(): Int { val n = +(return 3) }
+              fun prefixNotNothing(): Int { val b = !fail() }
+              fun prefixMinusLoop(flag: Boolean): Int { val n = -(if (flag) { loop {} } else { return 0 }) }
+              fun typeTestReturn(): Int { val b = (return 4) is Boxed }
+              fun typeTestNotNothing(): Int { val b = fail() !is Boxed }
+              fun divergingLogicalLhsIsolatesDeadRhsWrite(input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      val b = pred(return x) && clear(&x)
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun divergingLogicalOrLhsIsolatesDeadRhsWrite(input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      val b = pred(return x) || clear(&x)
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun divergingAssignmentKeepsNarrowing(input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      x = (return x)
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun nothingAssignmentKeepsNarrowing(input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      x = fail()
+                      return useInt(x)
+                  }
+                  return 0
+              }";
+    assert!(single_diagnostic_codes(ok).is_empty());
+
+    let neg = "class Boxed(val v: Int)
+               fun useInt(x: Int): Int = x
+               fun clear(inout slot: Int?): Boolean {
+                   slot = null
+                   return true
+               }
+               fun badPrefixNot(): Boolean = !1
+               fun badPrefixMinus(): Int = -\"bad\"
+               fun badTypeTest(): Boolean = 1 is Boxed
+               fun reachableLogicalRhsInvalidates(flag: Boolean, input: Int?): Int {
+                   var x = input
+                   if (x != null) {
+                       val b = flag && clear(&x)
+                       return useInt(x)
+                   }
+                   return 0
+               }
+               fun reachableAssignmentInvalidates(input: Int?): Int {
+                   var x = input
+                   if (x != null) {
+                       x = null
+                       return useInt(x)
+                   }
+                   return 0
+               }";
+    assert_eq!(
+        single_diagnostic_codes(neg),
+        ["L0085", "L0085", "L0106", "L0084", "L0084"]
+    );
+}

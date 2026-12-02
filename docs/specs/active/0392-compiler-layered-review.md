@@ -17216,3 +17216,34 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：全部通过（其中 `type_checking` 137 passed、0 failed）；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
 - `python3 scripts/check_docs.py`：通过。
+
+## 635. E5 双入口一元运算符 `Nothing`/发散操作数与 Unit `is_deferred` 豁免
+
+沿 E5 控制流复审定位双入口共享缺口：Unit `compilation_unit/bodies/checker/operators.rs::check_prefix`（920 行）与 Single `checker/expression.rs::check_prefix`（985 行）在校验 `!`、`+`、`-` 操作数时未豁免 `BuiltinType::Nothing`，导致 `!(return 1)`、`-(return 2)`、`+(return 3)`、`!fail()` 等发散操作数误报 `L0085`；同时 Unit 侧缺少 `is_deferred` 豁免（Single 侧已有）。
+
+修复在双入口 `check_prefix` 对 `BuiltinType::Nothing` 豁免 `L0085`（直接透传 `operand_result`），并在 Unit 侧同步补齐 `is_deferred` 豁免，保留非 `Nothing` 非法操作数（如 `!1`、`-"bad"`）的 `L0085` 诊断。
+
+## 636. E5 双入口 `is` / `!is` 类型测试对 `Nothing` 操作数豁免 `L0106`
+
+沿 E5 复审定位双入口共享缺口：Unit `compilation_unit/bodies/checker/flow.rs::check_type_test`（666 行）与 Single `checker/expression.rs::check_type_test` 在校验 `valid_type_test_relation` 时未豁免 `BuiltinType::Nothing`，导致 `(return 4) is Boxed`、`fail() !is Boxed` 等发散左操作数误报 `L0106`。
+
+修复在双入口 `check_type_test` 对 `BuiltinType::Nothing` 豁免 `L0106`，仍保留目标 `type_ref` 解析检查与非兼容可达类型（如 `1 is Boxed`）的 `L0106` 诊断。
+
+## 637. E5 双入口发散逻辑左式的死 RHS 写入隔离
+
+沿 E5 复审定位双入口共享缺口：Unit `operators.rs::check_logical_binary_after_left` 与 Single `expression.rs::check_binary` 在合并 `&&`/`||` 右侧写入到外层流事实时仅判断 `rhs_is_bypassed(left, operator)`，当左操作数自身发散（`!left_result.falls_through`，如 `pred(return x) && clear(&x)`、`pred(return x) || clear(&x)`）时仍会扫描死 RHS 写入并失效外层非空收窄事实。
+
+修复在双入口将死 RHS 写入过滤条件扩展为 `rhs_bypassed || !left_result.falls_through`（Single 为 `left_result.falls_through && !rhs_is_bypassed(...)`），保留可达右侧写入（如 `flag && clear(&x)`）的正常失效语义。
+
+## 638. E5 双入口发散赋值表达式的流事实隔离
+
+沿 E5 复审定位双入口共享缺口：Unit `compilation_unit/bodies/checker/assignment.rs::check_assignment`（405 行）与 Single `checker/assignment.rs::check_assignment_expression`（149 行）在赋值表达式检查结束后无条件清除目标 `stable_flow_key` 的收窄事实并递增版本号，导致未实际写回的发散赋值（如 `x = (return x)`、`x = fail()`）污染后续流状态。
+
+修复在双入口仅当 `falls_through` 为真时才失效目标 `flow_key` 并递增版本号，保留正常赋值（如 `x = null`）的失效语义。在新增的 `tests/type_checking/nominal_unit/flow_e5.rs`（93 行，注册于 `nominal_unit.rs` 174 行）与 `single_flow_parity_tests.rs`（412 行）同步补齐 `§635`–`§638` 的全部正反回归测试。
+
+本批（`§635`–`§638`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改与新增 `.rs` 文件均 ≤ 1000 行（最大为 Single `expression.rs` 985 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：11 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：71 + 169 + 320 + 138 = 698 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
+- `python3 scripts/check_docs.py`：通过。

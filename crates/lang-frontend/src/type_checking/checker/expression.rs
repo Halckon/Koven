@@ -373,7 +373,10 @@ impl Checker<'_> {
     ) -> Result<ExprCheck, TypeCheckingError> {
         let actual = self.check_expression(expression, None, None)?;
         let target = self.resolve_type_test_ref(type_ref)?;
-        let valid = if self.is_error(actual.ty) || self.is_error(target) {
+        let valid = if self.is_error(actual.ty)
+            || self.is_error(target)
+            || self.is_builtin(actual.ty, BuiltinType::Nothing)
+        {
             true
         } else {
             self.valid_type_test_relation(actual.ty, target)
@@ -695,7 +698,11 @@ impl Checker<'_> {
             PrefixOperator::Not => self.is_builtin(operand_result.ty, BuiltinType::Boolean),
             PrefixOperator::Plus | PrefixOperator::Minus => self.is_numeric(operand_result.ty),
         };
-        if !valid && !self.is_error(operand_result.ty) && !self.is_deferred(operand_result.ty) {
+        if !valid
+            && !self.is_error(operand_result.ty)
+            && !self.is_deferred(operand_result.ty)
+            && !self.is_builtin(operand_result.ty, BuiltinType::Nothing)
+        {
             let operand_span = self.ast().expressions().get(operand)?.span();
             self.emit_operand_error(operator_span, operand_span)?;
             return Ok(ExprCheck {
@@ -772,9 +779,10 @@ impl Checker<'_> {
             }
             let right_result =
                 self.check_pending_logical_rhs(expression, left, operator, right, left_result)?;
-            if !self
-                .syntactic_boolean_outcomes
-                .rhs_is_bypassed(left, operator)
+            if left_result.falls_through
+                && !self
+                    .syntactic_boolean_outcomes
+                    .rhs_is_bypassed(left, operator)
             {
                 let writes = self.expression_flow_writes(right)?;
                 baseline.retain(|key, _| !writes.contains(key));
