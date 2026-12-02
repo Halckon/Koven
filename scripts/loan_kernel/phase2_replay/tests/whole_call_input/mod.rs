@@ -17,6 +17,9 @@ use lang_frontend::{
     },
 };
 
+mod moves;
+pub(super) use moves::project_moves;
+
 #[path = "../host/source.rs"]
 mod source;
 use source::Source;
@@ -104,8 +107,10 @@ impl<'a> Source<'a> {
         Ok(arguments)
     }
 
-    /// 仅投影直接 Int 字面量构造；所选类不能带有其他初始化效果。
-    fn root(&self, statement: StatementId) -> Result<Root, String> {
+    fn val_initializer(
+        &self,
+        statement: StatementId,
+    ) -> Result<(UnitSymbolId, ExpressionId), String> {
         let Statement::LocalVariable { declaration } = self.statement(statement)?.payload() else {
             return Err("expected a local declaration".into());
         };
@@ -124,12 +129,26 @@ impl<'a> Source<'a> {
             return Err("expected a named immutable owning local".into());
         };
         let symbol = self.symbol_at(*name, SymbolKind::Variable)?;
-        let [operand] = self.arguments(*initializer)? else {
+        Ok((symbol, *initializer))
+    }
+
+    fn root(&self, statement: StatementId) -> Result<Root, String> {
+        let (symbol, initializer) = self.val_initializer(statement)?;
+        self.constructed_root(symbol, initializer)
+    }
+
+    /// 仅投影直接 Int 字面量构造；所选类不能带有其他初始化效果。
+    fn constructed_root(
+        &self,
+        symbol: UnitSymbolId,
+        initializer: ExpressionId,
+    ) -> Result<Root, String> {
+        let [operand] = self.arguments(initializer)? else {
             return Err("expected one constructor argument".into());
         };
         let ctor = self
             .typed
-            .construction(self.id(*initializer))
+            .construction(self.id(initializer))
             .ok_or("missing nominal construction")?;
         let UnitConstructionTarget::Nominal(owner) = ctor.target() else {
             return Err("expected a nominal class".into());
