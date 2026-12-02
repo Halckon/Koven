@@ -148,6 +148,34 @@ fn prior_move_uses_the_assignment_operand_bytes_before_the_later_call() {
 }
 
 #[test]
+fn correlated_assignment_keeps_the_target_available_and_traces_only_a_unique_failed_rhs() {
+    let base = REINITIALIZED.replace(
+        "if (flag) {\n        consume(original)\n        original = Resource(\"replacement\")\n    }",
+        "consume(original)\n    if (flag) { original = unrelated }\n    original = unrelated",
+    );
+    let start = base.find("= unrelated").unwrap() + 2;
+    let prior = Span {
+        start,
+        end: start + "unrelated".len(),
+    };
+    for (last, expected) in [
+        ("println(\"join\")", Some(prior)),
+        ("consume(original)", Some(prior)),
+        ("consume(unrelated)", None),
+    ] {
+        let source = base.replace("println(\"join\")", last);
+        let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+        let rhs = source.rfind("= unrelated").unwrap() + 2;
+        assert!(
+            matches!(ownership::check_flow(input.clone()), Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE", span, ..
+        }) if span.start == rhs && span.end == rhs + "unrelated".len())
+        );
+        assert_eq!(ownership::unique_prior_move(&input), Ok(expected), "{last}");
+    }
+}
+
+#[test]
 fn moving_a_distinct_rhs_at_a_join_drops_only_a_target_the_arm_did_not_consume() {
     let source = source("consume(original)", "    original = unrelated\n");
     let input = cleanup_input::from_source(&source, "atJoin").unwrap();
