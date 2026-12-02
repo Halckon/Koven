@@ -26,11 +26,12 @@ impl Checker<'_> {
                 "Map.requireValue expects exactly 1 argument",
                 call_span,
             )?;
-            self.check_construction_operands(arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_falls_through,
-            });
+            return self.check_rejected_map_method_operands(
+                call_expression,
+                receiver,
+                receiver_falls_through,
+                arguments,
+            );
         }
 
         let arg = &arguments[0];

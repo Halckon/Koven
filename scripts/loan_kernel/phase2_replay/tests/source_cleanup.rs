@@ -1,0 +1,357 @@
+//! 真实条件消费及重初始化源码通过 Phase 2 后，独立内核决定出口动作。
+mod cleanup_input;
+#[path = "source_cleanup/explicit_exit.rs"]
+mod explicit_exit;
+mod host;
+#[path = "../../rust/tests/support/python_replay.rs"]
+mod python_replay;
+#[path = "source_cleanup/scoped_exits.rs"]
+mod scoped_exits;
+#[path = "source_cleanup/scoped_main.rs"]
+mod scoped_main;
+#[path = "source_cleanup/scoped_output.rs"]
+mod scoped_output;
+
+use koven_offline_kernel::{
+    cleanup::{self, Action, FlagWrite, ResourceId},
+    graph,
+    input::Op,
+    ownership,
+};
+
+const CONDITIONAL: &str =
+    include_str!("../../differential_cases/cleanup-conditional-after-join.ko");
+const REINITIALIZED: &str =
+    include_str!("../../differential_cases/cleanup-reinitialized-after-join.ko");
+
+fn action(owner: usize, block: usize, init_index: usize) -> Action {
+    Action {
+        owner,
+        resource: ResourceId { block, init_index },
+    }
+}
+
+fn origin_text<'a>(source: &'a str, graph: &ownership::Checked, action: Action) -> &'a str {
+    let id = action.resource;
+    let stmt = &graph.graph().input().blocks[id.block].statements[id.init_index];
+    assert!(matches!(stmt.op, Op::Init(_) | Op::ReplaceFresh(_)));
+    &source[stmt.span.start..stmt.span.end]
+}
+
+#[test]
+fn consuming_one_root_in_the_guarded_arm_needs_one_flag_at_the_join() {
+    let input = cleanup_input::from_source(CONDITIONAL, "atJoin").unwrap();
+    let Op::CallUnit { arguments, .. } = &input.blocks[1].statements[0].op else {
+        panic!("expected the resolved resource consumer");
+    };
+    let arg = arguments[0];
+    assert_eq!(arg.local, 0);
+    assert_eq!(
+        arg.span.start,
+        CONDITIONAL.find("consume(original)").unwrap() + "consume(".len()
+    );
+    assert_eq!(&CONDITIONAL[arg.span.start..arg.span.end], "original");
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let plan = cleanup::return_flags(&checked).unwrap();
+    assert_eq!(plan.flags.into_iter().collect::<Vec<_>>(), [0]);
+    assert_eq!(plan.writes.len(), 2);
+    assert_eq!(
+        plan.writes[&0],
+        [FlagWrite {
+            statement: 0,
+            owner: 0,
+            owned: true
+        }]
+    );
+    assert_eq!(
+        plan.writes[&1],
+        [FlagWrite {
+            statement: 0,
+            owner: 0,
+            owned: false
+        }]
+    );
+    let slots = &plan.returns[&3];
+    assert_eq!(
+        slots
+            .iter()
+            .map(|s| (s.owner, s.always_owned))
+            .collect::<Vec<_>>(),
+        [(1, true), (0, false)]
+    );
+    assert_eq!(
+        cleanup::plan_path(&checked, &[0, 1, 3]).unwrap(),
+        [action(1, 0, 1)]
+    );
+    assert_eq!(
+        cleanup::plan_path(&checked, &[0, 2, 3]).unwrap(),
+        [action(1, 0, 1), action(0, 0, 0)]
+    );
+}
+
+#[test]
+fn the_mutable_root_has_two_actual_constructors_and_needs_no_exit_flag() {
+    let input = cleanup_input::from_source(REINITIALIZED, "atJoin").unwrap();
+    assert!(input.locals[0].mutable);
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let plan = cleanup::return_flags(&checked).unwrap();
+    assert!(plan.flags.is_empty() && plan.writes.is_empty() && plan.overwrites.is_empty());
+    let slot = &plan.returns[&3][1];
+    assert!(slot.owner == 0 && slot.always_owned);
+    assert_eq!(
+        slot.origins.iter().copied().collect::<Vec<_>>(),
+        [action(0, 0, 0).resource, action(0, 1, 1).resource]
+    );
+    assert_eq!(
+        cleanup::plan_path(&checked, &[0, 1, 3]).unwrap(),
+        [action(1, 0, 1), action(0, 1, 1)]
+    );
+    assert_eq!(
+        cleanup::plan_path(&checked, &[0, 2, 3]).unwrap(),
+        [action(1, 0, 1), action(0, 0, 0)]
+    );
+    for (arm, original) in [
+        (1, "original = Resource(\"replacement\")"),
+        (2, "var original = Resource(\"original\")"),
+    ] {
+        let actions = cleanup::plan_path(&checked, &[0, arm, 3]).unwrap();
+        let sites: Vec<_> = actions
+            .into_iter()
+            .map(|a| origin_text(REINITIALIZED, &checked, a))
+            .collect();
+        assert_eq!(sites, ["val unrelated = Resource(\"unrelated\")", original]);
+    }
+}
+
+#[test]
+fn visibility_and_a_single_statement_arm_preserve_the_same_exit() {
+    let one_statement = CONDITIONAL.replace(
+        "if (flag) {\n        consume(original)\n    }",
+        "if (flag) consume(original)",
+    );
+    for visibility in ["private", "public"] {
+        let source = format!("{visibility} {one_statement}");
+        host::with_source(&source, |_, _, _| Ok(())).unwrap();
+        let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+        let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+        assert_eq!(
+            cleanup::plan_path(&checked, &[0, 1, 3]).unwrap(),
+            [action(1, 0, 1)]
+        );
+        assert_eq!(
+            cleanup::plan_path(&checked, &[0, 2, 3]).unwrap(),
+            [action(1, 0, 1), action(0, 0, 0)]
+        );
+    }
+}
+
+#[test]
+fn declaration_order_and_resolved_identities_control_the_written_flag() {
+    let source = CONDITIONAL
+        .replace("Resource", "Payload")
+        .replace("consume", "receive")
+        .replace("atJoin", "observe")
+        .replace("name", "label")
+        .replace(
+            "    val original = Payload(\"original\")\n    val unrelated = Payload(\"unrelated\")",
+            "    val unrelated = Payload(\"unrelated\")\n    val original = Payload(\"original\")",
+        );
+    let input = cleanup_input::from_source(&source, "observe").unwrap();
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let plan = cleanup::return_flags(&checked).unwrap();
+    assert_eq!(plan.flags.into_iter().collect::<Vec<_>>(), [1]);
+    assert_eq!(
+        cleanup::plan_path(&checked, &[0, 1, 3]).unwrap(),
+        [action(0, 0, 0)]
+    );
+    assert_eq!(
+        cleanup::plan_path(&checked, &[0, 2, 3]).unwrap(),
+        [action(1, 0, 1), action(0, 0, 0)]
+    );
+}
+
+#[test]
+fn each_live_replacement_drops_the_previous_instance_exactly_once() {
+    use cleanup::trace::{Disposition, replay};
+    let source = REINITIALIZED
+        .replace("        consume(original)\n", "")
+        .replace(
+            "        original = Resource(\"replacement\")",
+            "        original = Resource(\"first\")\n        original = Resource(\"replacement\")",
+        );
+    let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let input = checked.graph().input();
+    let events = replay(input, &[0, 1, 3]).unwrap();
+    let sites = events
+        .iter()
+        .map(|event| {
+            let action = Action {
+                owner: event.owner,
+                resource: event.instance.site,
+            };
+            (event.disposition, origin_text(&source, &checked, action))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sites,
+        [
+            (
+                Disposition::Overwrite,
+                "var original = Resource(\"original\")"
+            ),
+            (Disposition::Overwrite, "original = Resource(\"first\")"),
+            (
+                Disposition::Return,
+                "val unrelated = Resource(\"unrelated\")"
+            ),
+            (Disposition::Return, "original = Resource(\"replacement\")"),
+        ]
+    );
+    let plan = cleanup::return_flags(&checked).unwrap();
+    assert!(plan.flags.is_empty());
+    assert_eq!(plan.overwrites.len(), 2);
+    assert!(plan.overwrites.values().all(|slot| slot.always_owned));
+    assert_eq!(python_replay::verify_flags(input, &plan), "accept");
+    for rhs in ["original", "factory()", "passing(original)"] {
+        let source = REINITIALIZED
+            .replace("        consume(original)\n", "")
+            .replace(
+                "original = Resource(\"replacement\")",
+                &format!("original = {rhs}"),
+            )
+            + "\nfun factory(): Resource { return Resource(\"new\") }\nfun passing(own previous: Resource): Resource { return previous }\n";
+        host::with_source(&source, |_, _, _| Ok(())).unwrap();
+        assert!(
+            cleanup_input::from_source(&source, "atJoin").is_err(),
+            "{rhs}"
+        );
+    }
+    let immutable = REINITIALIZED.replace("var original", "val original");
+    assert!(cleanup_input::from_source(&immutable, "atJoin").is_err());
+}
+
+#[test]
+fn a_second_handoff_reaches_the_kernel_with_its_actual_argument_span() {
+    let source = format!("// 资源\n{CONDITIONAL}").replace(
+        "        consume(original)",
+        "        consume(original)\n        consume(original)",
+    );
+    let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+    let start = source.rfind("consume(original)").unwrap() + "consume(".len();
+    let error = ownership::analyze(graph::validate(input).unwrap()).unwrap_err();
+    assert_eq!(
+        error,
+        koven_offline_kernel::Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 0,
+            span: koven_offline_kernel::input::Span {
+                start,
+                end: start + "original".len()
+            },
+            conflict: None,
+        }
+    );
+}
+
+#[test]
+fn unknown_effects_cannot_disappear_while_projecting_a_well_typed_source() {
+    let helper = "\nfun extra(): Unit { println(\"extra\") }\n";
+    for (label, source) in [
+        (
+            "unmodeled sink",
+            CONDITIONAL.replace("println(\"consume\")", "extra()") + helper,
+        ),
+        (
+            "unmodeled deinit",
+            CONDITIONAL.replace("println(this.name)", "extra()") + helper,
+        ),
+        (
+            "unmodeled join",
+            CONDITIONAL.replace("println(\"join\")", "extra()") + helper,
+        ),
+        (
+            "guard expression",
+            CONDITIONAL.replace("if (flag)", "if (true)"),
+        ),
+        (
+            "constructor interpolation",
+            CONDITIONAL.replace("Resource(\"original\")", "Resource(\"value=${flag}\")"),
+        ),
+        (
+            "shadowed println",
+            format!("fun println(borrow text: String): Unit {{}}\n{CONDITIONAL}"),
+        ),
+        (
+            "ordinary MoveOnly",
+            CONDITIONAL.replace("    deinit() { println(this.name) }\n", ""),
+        ),
+    ] {
+        host::with_source(&source, |_, _, _| Ok(())).unwrap_or_else(|e| panic!("{label}: {e}"));
+        assert!(
+            cleanup_input::from_source(&source, "atJoin").is_err(),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn the_ir2_checker_requires_the_source_consumers_flag_clear() {
+    let input = cleanup_input::from_source(CONDITIONAL, "atJoin").unwrap();
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let input = checked.graph().input();
+    let mut plan = cleanup::return_flags(&checked).unwrap();
+    assert_eq!(python_replay::verify_flags(input, &plan), "accept");
+    plan.writes.get_mut(&1).unwrap().retain(|w| w.owned);
+    assert_eq!(
+        python_replay::verify_flags(input, &plan),
+        "DOUBLE_DROP: 3 对状态为 Moved 的 0 执行重复析构"
+    );
+}
+
+#[test]
+fn the_ir2_checker_requires_the_reinitialized_owner_at_the_common_return() {
+    let input = cleanup_input::from_source(REINITIALIZED, "atJoin").unwrap();
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let input = checked.graph().input();
+    let mut plan = cleanup::return_flags(&checked).unwrap();
+    assert_eq!(python_replay::verify_flags(input, &plan), "accept");
+    plan.returns.get_mut(&3).unwrap().retain(|s| s.owner != 0);
+    assert_eq!(
+        python_replay::verify_flags(input, &plan),
+        "LEAK_ON_RETURN: 3 返回时 MoveOnly 局部 0 未消费也未析构"
+    );
+}
+
+#[test]
+fn replacing_after_the_join_drops_only_the_path_still_holding_the_old_value() {
+    let source = CONDITIONAL.replace("val original", "var original").replace(
+        "    println(\"join\")",
+        "    original = Resource(\"replacement\")\n    println(\"join\")",
+    );
+    let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let input = checked.graph().input();
+    let mut plan = cleanup::return_flags(&checked).unwrap();
+    assert_eq!(plan.flags.iter().copied().collect::<Vec<_>>(), [0]);
+    assert_eq!(plan.overwrites.len(), 1);
+    let slot = &plan.overwrites[&(3, 0)];
+    assert_eq!((slot.owner, slot.always_owned), (0, false));
+    assert_eq!(
+        plan.returns[&3][1].origins,
+        [action(0, 3, 0).resource].into()
+    );
+    assert!(plan.returns[&3][1].always_owned);
+    assert_eq!(python_replay::verify_flags(input, &plan), "accept");
+    let mut old = plan.overwrites.remove(&(3, 0)).unwrap();
+    assert_eq!(
+        python_replay::verify_flags(input, &plan),
+        "OVERWRITE_WITHOUT_DROP: 3 Assign 覆盖未先析构的 0"
+    );
+    old.always_owned = true;
+    plan.overwrites.insert((3, 0), old);
+    assert_eq!(
+        python_replay::verify_flags(input, &plan),
+        "DOUBLE_DROP: 3 对状态为 Moved 的 0 执行重复析构"
+    );
+}

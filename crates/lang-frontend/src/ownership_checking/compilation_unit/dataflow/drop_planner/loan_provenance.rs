@@ -22,31 +22,63 @@ pub(super) struct BorrowForwardIndex {
 struct ForwardedBorrowCall {
     source: BorrowSourceLoan<UnitExpressionId>,
     origin: Option<usize>,
+    exact_origin: Option<usize>,
+    ambiguous: bool,
 }
 
 impl BorrowForwardIndex {
     fn collect(checker: &Checker<'_>) -> Self {
+        Self::from_facts(
+            checker.borrow_results.forwarded_source_loans(),
+            &checker.borrow_return_origins,
+            |origin| {
+                // The source facts already prove the typed call. Strip groups
+                // for the broader Partial lookup, not for Complete admission.
+                borrow_result_call(checker.parsed, origin.expression(), |_| true)
+                    .map(|call| checker.unit_expression(call))
+            },
+        )
+    }
+
+    fn from_facts(
+        sources: &[BorrowSourceLoan<UnitExpressionId>],
+        origins: &[UnitBorrowReturnOrigin],
+        mut normalized_call: impl FnMut(UnitExpressionId) -> Option<UnitExpressionId>,
+    ) -> Self {
         let mut by_call = BTreeMap::new();
-        for &source in checker.borrow_results.forwarded_source_loans() {
-            by_call.entry(source.call()).or_insert(ForwardedBorrowCall {
-                source,
-                origin: None,
-            });
+        for &source in sources {
+            by_call
+                .entry(source.call())
+                .and_modify(|entry: &mut ForwardedBorrowCall| entry.ambiguous = true)
+                .or_insert(ForwardedBorrowCall {
+                    source,
+                    origin: None,
+                    exact_origin: None,
+                    ambiguous: false,
+                });
         }
         if !by_call.is_empty() {
-            for (index, origin) in checker.borrow_return_origins.iter().enumerate() {
-                // The forwarded facts already prove the typed source. Only
-                // unwrap groups here, then require membership in that set.
-                if let Some(call) =
-                    borrow_result_call(checker.parsed, origin.expression().expression(), |_| true)
-                    && let Some(entry) = by_call.get_mut(&checker.unit_expression(call))
+            for (index, origin) in origins.iter().enumerate() {
+                let key = origin.expression();
+                if let Some(entry) = by_call.get_mut(&key) {
+                    entry.ambiguous |= entry.exact_origin.replace(index).is_some();
+                }
+                if let Some(call) = normalized_call(key)
+                    && let Some(entry) = by_call.get_mut(&call)
                 {
-                    // Keep the original first matching return origin for this call.
                     entry.origin.get_or_insert(index);
                 }
             }
         }
         Self { by_call }
+    }
+
+    fn unique_exact(
+        &self,
+        call: UnitExpressionId,
+    ) -> Option<(BorrowSourceLoan<UnitExpressionId>, usize)> {
+        let entry = self.by_call.get(&call)?;
+        (!entry.ambiguous).then_some((entry.source, entry.exact_origin?))
     }
 }
 
@@ -143,6 +175,17 @@ impl DropPlanner<'_, '_> {
         ))
     }
 
+    pub(super) fn unique_exact_forwarded_borrow(
+        &self,
+        call: UnitExpressionId,
+    ) -> Option<(BorrowSourceLoan<UnitExpressionId>, &UnitBorrowReturnOrigin)> {
+        let (source, origin) = self
+            .borrow_forward_index
+            .get_or_init(|| BorrowForwardIndex::collect(self.checker))
+            .unique_exact(call)?;
+        Some((source, &self.checker.borrow_return_origins[origin]))
+    }
+
     pub(super) fn is_observable_owned_loan_root(&self, root: UnitSymbolId) -> bool {
         let provenance = self.loan_provenance();
         (provenance.formed_owned.contains(&root)
@@ -186,6 +229,63 @@ mod tests {
     use super::*;
     use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
     use std::cell::Cell;
+
+    #[test]
+    fn unique_forward_region_reuses_the_index_without_admitting_duplicate_facts() {
+        use crate::ownership_checking::UnitLoanActionCoverage;
+
+        let fixture = Fixture::new(&[(
+            "forward.ko",
+            r#"
+fun view(s: String): borrow String from s = s
+fun wrap(s: String): borrow String from s = view(s)
+fun consume(item: String): Unit {}
+fun run(): Unit { val owner = "kept"; borrow val item = wrap(owner); consume(item) }
+"#,
+        )]);
+        let shared = fixture.shared();
+        let raw = fixture.dataflow(&fixture.parts(&shared));
+        assert!(raw.diagnostics.is_empty(), "{:?}", raw.diagnostics);
+        let call = UnitExpressionId::new(fixture.source(0), fixture.expression(0, "view(s)"));
+        let [region] = raw
+            .loan_action_observations
+            .iter()
+            .flat_map(|catalog| catalog.forward_regions())
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("the ordinary planner publishes one live forward region");
+        };
+        assert_eq!(region.body(), call);
+        assert_eq!(region.coverage(), UnitLoanActionCoverage::Complete);
+
+        let sources = raw.borrow_results.forwarded_source_loans();
+        let origins = &raw.borrow_return_origins;
+        let expected_source = sources.iter().find(|source| source.call() == call).unwrap();
+        let exact_ordinal = origins
+            .iter()
+            .position(|origin| origin.expression() == call)
+            .unwrap();
+        let index = BorrowForwardIndex::from_facts(sources, origins, Some);
+        assert_eq!(
+            index.unique_exact(call),
+            Some((*expected_source, exact_ordinal))
+        );
+
+        for duplicate_source in [true, false] {
+            let mut sources = sources.to_vec();
+            let mut origins = origins.clone();
+            if duplicate_source {
+                sources.push(*expected_source);
+            } else {
+                origins.push(origins[exact_ordinal].clone());
+            }
+            let index = BorrowForwardIndex::from_facts(&sources, &origins, Some);
+            assert!(index.unique_exact(call).is_none());
+            let partial = &index.by_call[&call];
+            assert_eq!(partial.source, *expected_source);
+            assert_eq!(partial.origin, Some(exact_ordinal));
+        }
+    }
 
     #[test]
     fn binding_lookup_preserves_source_identity_and_ordered_first_match() {

@@ -81,10 +81,14 @@ impl BodyChecker<'_> {
                 "range construction requires source, begin and end",
                 span,
             )?;
-            self.check_call_arguments_without_expected(source, arguments, return_type)?;
+            let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
+            for argument in arguments {
+                flow.check(self, source, argument.value, None, None, return_type)?;
+            }
+            flow.record_completion(self, UnitExpressionId::new(source, expression));
             return Ok(Some(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: flow.falls_through(),
             }));
         }
         for argument in arguments {

@@ -117,12 +117,17 @@ name = "lang-cli"
 version = "0.1.0"
 dependencies = [
  "fluent-uri",
+ "lang-cli-kernel",
  "lang-codegen",
  "lang-frontend",
  "libc",
  "serde_json",
  "toml",
 ]
+
+[[package]]
+name = "lang-cli-kernel"
+version = "0.1.0"
 
 [[package]]
 name = "lang-codegen"

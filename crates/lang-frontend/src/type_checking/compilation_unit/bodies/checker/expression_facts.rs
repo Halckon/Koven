@@ -20,6 +20,7 @@ use super::{
 #[derive(Clone, Copy)]
 pub(super) enum ExpressionExpected<'a> {
     Canonical(UnitTypeId),
+    UnitLambdaTail(UnitTypeId),
     Candidate(&'a CandidateTypes, UnitTypeId),
 }
 
@@ -29,7 +30,7 @@ impl ExpressionExpected<'_> {
         checker: &mut BodyChecker<'_>,
     ) -> Result<UnitTypeId, CompilationUnitTypeError> {
         match self {
-            Self::Canonical(ty) => Ok(ty),
+            Self::Canonical(ty) | Self::UnitLambdaTail(ty) => Ok(ty),
             Self::Candidate(types, ty) => {
                 types.materialize_expected(checker.signatures.types_mut(), ty)
             }
@@ -39,14 +40,14 @@ impl ExpressionExpected<'_> {
     pub(super) fn kind<'a>(&'a self, checker: &'a BodyChecker<'_>) -> Option<&'a UnitTypeKind> {
         let types = checker.signatures.types();
         match self {
-            Self::Canonical(ty) => types.get(*ty),
+            Self::Canonical(ty) | Self::UnitLambdaTail(ty) => types.get(*ty),
             Self::Candidate(candidate, ty) => candidate.kind(types, *ty),
         }
     }
 
     pub(super) fn child(self, ty: UnitTypeId) -> Self {
         match self {
-            Self::Canonical(_) => Self::Canonical(ty),
+            Self::Canonical(_) | Self::UnitLambdaTail(_) => Self::Canonical(ty),
             Self::Candidate(candidate, _) => Self::Candidate(candidate, ty),
         }
     }
@@ -72,7 +73,7 @@ impl ExpressionExpected<'_> {
             | Expression::When { .. } => true,
             _ => false,
         };
-        if matches!(self, Self::Canonical(_)) || contextual {
+        if !matches!(self, Self::Candidate(..)) || contextual {
             return self.resolve(checker).map(Some);
         }
         Ok(None)

@@ -32,13 +32,12 @@ impl Checker<'_> {
                 "read-only Map does not support 'consume'",
                 name_span,
             )?;
-            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
-                checker.check_construction_operands(arguments)
-            })?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_result.falls_through,
-            });
+            return self.check_rejected_map_method_operands(
+                expression,
+                receiver,
+                receiver_result.falls_through,
+                arguments,
+            );
         }
         if !arguments.is_empty() {
             self.emit(
@@ -46,13 +45,12 @@ impl Checker<'_> {
                 "MutableMap.consume expects no arguments",
                 call_span,
             )?;
-            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
-                checker.check_construction_operands(arguments)
-            })?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_result.falls_through,
-            });
+            return self.check_rejected_map_method_operands(
+                expression,
+                receiver,
+                receiver_result.falls_through,
+                arguments,
+            );
         }
         let result_type = self.types.intern(TypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Map,

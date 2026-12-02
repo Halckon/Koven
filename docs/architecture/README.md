@@ -14,8 +14,8 @@ Architecture 只描述当前仓库已经落地的结构，不保存决策历史�
          → typed SSA → LLVM IR → object → linker → 本机可执行文件
 ```
 
-五个 workspace member 保持单向依赖：frontend 提供语言事实，codegen 消费事实并封装 LLVM，
-CLI 编排构建/链接/运行，LSP 复用 frontend，lang-std 提供 Koven 标准库源码。
+六个 workspace member 保持单向依赖：frontend 提供语言事实，codegen 消费事实并封装 LLVM，
+CLI 编排构建/链接/运行并复用无 LLVM 的 `lang-cli-kernel` 纯内核，LSP 复用 frontend，lang-std 提供 Koven 标准库源码。
 
 ## 当前成熟度
 
@@ -64,7 +64,7 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | 普通 Borrow 参数的精确 caller 路由与 Complete3 生产核验 | [Named loan production receipts](named-loan-production-receipts.md) |
 | 单/双临时 String caller 的精确路由与非空 Complete1 核验 | [Temporary loan production receipts](temporary-loan-production-receipts.md) |
 | unit planning、typed SSA、LLVM、runtime | [SSA、Codegen 与 Runtime](ssa-codegen-runtime.md)、[中立 lowering 支撑](lowering-support.md) |
-| 所有权细化层、子集分流与 inline nullable 表示 | [所有权细化层](ownership-refinement.md)、[E3 当前对账](ownership-refinement-status.md)、[终态差距快照](ownership-refinement-gaps.md)、[生命周期事实审计](ownership-lifetime-audit.md) |
+| 所有权细化层、子集分流与 inline nullable 表示 | [所有权细化层](ownership-refinement.md)、[E3 当前对账](ownership-refinement-status.md)、[终态差距快照](ownership-refinement-gaps.md)、[生命周期事实审计](ownership-lifetime-audit.md)、[索引后复制字段读取](indexed-copy-field-read.md) |
 | D10/E2/E3 退役阻塞和暂留证据 | [Unit 管线退役阻塞账本](unit-retirement-blockers.md)、[D10 闭包与旧入口证据](unit-retirement-d10-evidence.md)、[E2 借用交接证据](unit-retirement-e2-evidence.md) |
 | N1a 连续范围的类型、来源与阶段能力门 | [范围 carrier](range-carrier.md) |
 | 普通借用结果的短期同步实参消费与source终止 | [同步Borrow实参](synchronous-borrow-result-arguments.md)、[Range 内联借用来源](inline-range-borrow-result-sources.md) |

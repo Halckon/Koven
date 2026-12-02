@@ -21,10 +21,10 @@ impl Checker<'_> {
                 "list-form container construction accepts at most one type argument",
                 call_span,
             )?;
-            self.check_call_operands(callee, arguments)?;
+            let falls_through = self.check_call_operands(call.expression, callee, arguments)?;
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through,
             });
         }
         if let Some(invalid) = arguments
@@ -126,6 +126,7 @@ impl Checker<'_> {
         {
             valid = false;
         }
+        self.note_pending_exit(call.expression, reachable);
         self.finish_container_construction(
             call,
             CheckedConstruction {
@@ -157,10 +158,10 @@ impl Checker<'_> {
                 "core container construction requires exactly one type argument",
                 call_span,
             )?;
-            self.check_call_operands(callee, arguments)?;
+            let falls_through = self.check_call_operands(call.expression, callee, arguments)?;
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through,
             });
         }
         let element = self.resolve_type_ref(type_arguments[0])?;
@@ -181,7 +182,7 @@ impl Checker<'_> {
                 "core container construction has the wrong number of arguments",
                 call_span,
             )?;
-            self.check_call_operands(callee, arguments)?;
+            falls_through = self.check_call_operands(call.expression, callee, arguments)?;
             valid = false;
         } else {
             let int = self.builtin(BuiltinType::Int);

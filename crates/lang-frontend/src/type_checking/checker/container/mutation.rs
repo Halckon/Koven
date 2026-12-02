@@ -2,20 +2,9 @@
 use super::*;
 
 impl Checker<'_> {
-    fn check_receiver_recovery_operands(
-        &mut self,
-        receiver: ExpressionId,
-        falls_through: bool,
-        arguments: &[CallArgument],
-    ) -> Result<(), TypeCheckingError> {
-        let receiver_exits = self.pending_expression_exit(receiver, falls_through);
-        self.check_loop_paths(falls_through, receiver_exits, |checker| {
-            checker.check_construction_operands(arguments)
-        })
-    }
-
     fn prepare_mutable_list_call(
         &mut self,
+        expression: ExpressionId,
         callee: ExpressionId,
         expected_name: &'static str,
         type_arguments: &[TypeRefId],
@@ -44,7 +33,8 @@ impl Checker<'_> {
                 &format!("sequential container does not support '{expected_name}'"),
                 name_span,
             )?;
-            self.check_receiver_recovery_operands(
+            let checked = self.check_rejected_map_method_operands(
+                expression,
                 receiver,
                 receiver_result.falls_through,
                 arguments,
@@ -53,7 +43,7 @@ impl Checker<'_> {
                 receiver,
                 self.error_type(),
                 self.error_type(),
-                receiver_result.falls_through,
+                checked.falls_through,
             )));
         }
         if !type_arguments.is_empty() {
@@ -62,7 +52,8 @@ impl Checker<'_> {
                 &format!("MutableList.{expected_name} accepts no type arguments"),
                 name_span,
             )?;
-            self.check_receiver_recovery_operands(
+            let checked = self.check_rejected_map_method_operands(
+                expression,
                 receiver,
                 receiver_result.falls_through,
                 arguments,
@@ -71,7 +62,7 @@ impl Checker<'_> {
                 receiver,
                 self.error_type(),
                 self.error_type(),
-                receiver_result.falls_through,
+                checked.falls_through,
             )));
         }
         Ok(Some((
@@ -91,7 +82,7 @@ impl Checker<'_> {
         arguments: &[CallArgument],
     ) -> Result<Option<ExprCheck>, TypeCheckingError> {
         let Some((receiver, receiver_ty, element_type, falls_through)) =
-            self.prepare_mutable_list_call(callee, "add", type_arguments, arguments)?
+            self.prepare_mutable_list_call(expression, callee, "add", type_arguments, arguments)?
         else {
             return Ok(None);
         };
@@ -110,11 +101,9 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
-            return Ok(Some(ExprCheck {
-                ty: self.error_type(),
-                falls_through,
-            }));
+            return self
+                .check_rejected_map_method_operands(expression, receiver, falls_through, arguments)
+                .map(Some);
         }
         let element_arg = &arguments[0];
         let mut ordinary = falls_through;
@@ -173,7 +162,7 @@ impl Checker<'_> {
         arguments: &[CallArgument],
     ) -> Result<Option<ExprCheck>, TypeCheckingError> {
         let Some((receiver, receiver_ty, element_type, falls_through)) =
-            self.prepare_mutable_list_call(callee, "clear", type_arguments, arguments)?
+            self.prepare_mutable_list_call(expression, callee, "clear", type_arguments, arguments)?
         else {
             return Ok(None);
         };
@@ -187,11 +176,9 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
-            return Ok(Some(ExprCheck {
-                ty: self.error_type(),
-                falls_through,
-            }));
+            return self
+                .check_rejected_map_method_operands(expression, receiver, falls_through, arguments)
+                .map(Some);
         }
         let receiver_exits = self.pending_expression_exit(receiver, falls_through);
         self.note_pending_exit(expression, receiver_exits);
@@ -225,8 +212,8 @@ impl Checker<'_> {
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
     ) -> Result<Option<ExprCheck>, TypeCheckingError> {
-        let Some((receiver, receiver_ty, element_type, falls_through)) =
-            self.prepare_mutable_list_call(callee, "removeAt", type_arguments, arguments)?
+        let Some((receiver, receiver_ty, element_type, falls_through)) = self
+            .prepare_mutable_list_call(expression, callee, "removeAt", type_arguments, arguments)?
         else {
             return Ok(None);
         };
@@ -246,11 +233,9 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
-            return Ok(Some(ExprCheck {
-                ty: self.error_type(),
-                falls_through,
-            }));
+            return self
+                .check_rejected_map_method_operands(expression, receiver, falls_through, arguments)
+                .map(Some);
         }
         let index_arg = &arguments[0];
         let mut ordinary = falls_through;
@@ -302,14 +287,21 @@ impl Checker<'_> {
 
     fn check_container_endpoint_removal_call(
         &mut self,
+        expression: ExpressionId,
         call_span: Span,
         callee: ExpressionId,
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
         expected_name: &'static str,
     ) -> Result<Option<(ExpressionId, TypeId, TypeId, bool)>, TypeCheckingError> {
-        let Some((receiver, receiver_ty, element_type, falls_through)) =
-            self.prepare_mutable_list_call(callee, expected_name, type_arguments, arguments)?
+        let Some((receiver, receiver_ty, element_type, falls_through)) = self
+            .prepare_mutable_list_call(
+                expression,
+                callee,
+                expected_name,
+                type_arguments,
+                arguments,
+            )?
         else {
             return Ok(None);
         };
@@ -325,12 +317,17 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
+            let checked = self.check_rejected_map_method_operands(
+                expression,
+                receiver,
+                falls_through,
+                arguments,
+            )?;
             return Ok(Some((
                 receiver,
                 self.error_type(),
                 self.error_type(),
-                falls_through,
+                checked.falls_through,
             )));
         }
         let function = self.types.intern(TypeKind::Function {
@@ -353,6 +350,7 @@ impl Checker<'_> {
     ) -> Result<Option<ExprCheck>, TypeCheckingError> {
         let Some((receiver, container_ty, element_type, falls_through)) = self
             .check_container_endpoint_removal_call(
+                expression,
                 call_span,
                 callee,
                 type_arguments,
@@ -391,6 +389,7 @@ impl Checker<'_> {
     ) -> Result<Option<ExprCheck>, TypeCheckingError> {
         let Some((receiver, container_ty, element_type, falls_through)) = self
             .check_container_endpoint_removal_call(
+                expression,
                 call_span,
                 callee,
                 type_arguments,
@@ -427,8 +426,8 @@ impl Checker<'_> {
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
     ) -> Result<Option<ExprCheck>, TypeCheckingError> {
-        let Some((receiver, receiver_ty, element_type, falls_through)) =
-            self.prepare_mutable_list_call(callee, "insertAt", type_arguments, arguments)?
+        let Some((receiver, receiver_ty, element_type, falls_through)) = self
+            .prepare_mutable_list_call(expression, callee, "insertAt", type_arguments, arguments)?
         else {
             return Ok(None);
         };
@@ -456,11 +455,9 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
-            return Ok(Some(ExprCheck {
-                ty: self.error_type(),
-                falls_through,
-            }));
+            return self
+                .check_rejected_map_method_operands(expression, receiver, falls_through, arguments)
+                .map(Some);
         }
         let index_arg = &arguments[0];
         let mut ordinary = falls_through;

@@ -1,16 +1,18 @@
 """Detection evidence must reject ordinary failure, missing wiring and empty tests."""
-import importlib.util
 import contextlib
 import errno
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 SPEC = importlib.util.spec_from_file_location("sanitizers", ROOT / "scripts/check_native_sanitizers.py")
 GATE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GATE)
@@ -429,6 +431,84 @@ int main(int argc, char **argv) {
                     self.assertEqual(result.stdout, b"", "entry cannot run when thread creation fails")
                 with self.assertRaises(AssertionError):
                     GATE.assert_detected(result, "LeakSanitizer", "detected memory leaks")
+
+
+class ConformanceSanitizerTests(unittest.TestCase):
+    def test_requires_all_original_program_and_mode_inputs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            export = Path(temporary)
+            for program, method in (("raii_state_machine", "Session.apply"), ("varint_codec", "Reader.next")):
+                fixture = ROOT / "conformance/programs" / program
+                original = (fixture / "main.ko").read_bytes()
+                for mode, source in (("single", original), ("project", b"package app\n" + original)):
+                    case = export / f"{program}-{mode}"
+                    case.mkdir()
+                    (case / "main.ko").write_bytes(source)
+                    (case / "expected.txt").write_bytes((fixture / "expected.txt").read_bytes())
+                    for name in ("raw.ll", "asan.ll"):
+                        (case / name).write_text(name + "\n")
+                    (case / "functions.txt").write_text(f"f7.sample.{method}.s16\n")
+
+            actual = GATE.conformance_identities(export)
+            self.assertEqual({row["case"] for row in actual}, {
+                "raii_state_machine-single", "raii_state_machine-project",
+                "varint_codec-single", "varint_codec-project",
+            })
+            project = next(row for row in actual if row["case"] == "varint_codec-project")
+            self.assertEqual(project["project_transform"]["target_relpath"], "src/app/main.ko")
+            self.assertNotIn("project_toml_sha256", project["project_transform"])
+            self.assertEqual(project["project_transform"]["transformed_source_sha256"],
+                             project["files"]["main.ko"])
+            self.assertEqual(project["asan_witness"], "f7.sample.Reader.next.s16")
+
+            case = export / "varint_codec-project"
+            for name in ("main.ko", "expected.txt"):
+                path = case / name
+                original = path.read_bytes()
+                with self.subTest(changed=name):
+                    path.write_bytes(original + b"\n")
+                    with self.assertRaisesRegex(AssertionError, name):
+                        GATE.conformance_identities(export)
+                    path.write_bytes(original)
+
+            case.rename(export / "duplicate-single")
+            with self.assertRaisesRegex(AssertionError, "exactly"):
+                GATE.conformance_identities(export)
+
+    def test_both_detectors_require_clean_byte_exact_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            raw = directory / "raw.ll"
+            raw.write_text("define i32 @main() {\n  ret i32 0\n}\n")
+            marked = directory / "asan.ll"
+            adapter = directory / "lsan-entry.c"
+            expected = b"line\n"
+            clean = subprocess.CompletedProcess([], 0, expected, b"")
+            wrong = (subprocess.CompletedProcess([], 0, b"line\r\n", b""),
+                     subprocess.CompletedProcess([], 0, expected, b"unexpected\n"),
+                     subprocess.CompletedProcess([], 1, expected, b""))
+
+            def check():
+                GATE.check_clean_llvm(directory, "case", raw, marked, expected, "clang",
+                                      "llvm-symbolizer", {"ASAN_OPTIONS": "detect_leaks=0"}, adapter)
+
+            with mock.patch.object(GATE, "checked") as build, \
+                    mock.patch.object(GATE, "run", side_effect=[clean, clean]) as run:
+                check()
+                asan, lsan = (call.args[0] for call in build.call_args_list)
+                self.assertIn("-fsanitize=address", asan)
+                self.assertIn(marked, asan)
+                self.assertIn("-fsanitize=leak", lsan)
+                self.assertIn(raw, lsan)
+                self.assertIn(adapter, lsan)
+                self.assertEqual([call.args[2] for call in run.call_args_list],
+                                 ["run-case-asan", "run-case-lsan"])
+            for failure in wrong:
+                for results in ([failure, clean], [clean, failure]):
+                    with self.subTest(results=results), mock.patch.object(GATE, "checked"), \
+                            mock.patch.object(GATE, "run", side_effect=results):
+                        with self.assertRaisesRegex(AssertionError, "differs from its independent oracle"):
+                            check()
 
 
 class StaticProviderSelectionContracts(unittest.TestCase):

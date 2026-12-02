@@ -301,6 +301,24 @@ class KernelDifferential(unittest.TestCase):
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", record)):
             self.assertEqual("ERROR", differential.v1_check(Path("kovenc"), Path("owner.ko"))["verdict"])
 
+    def test_duplicate_diagnostic_keys_are_protocol_errors_at_every_depth(self):
+        header = b'{"schema":"koven.diagnostic","version":1,"severity":"error","code":"L0131"'
+        for extra in (
+            b',"code":"L0080"',
+            b',"code":"L0131"',
+            br',"\u0063ode":"L0131"',
+            b',"primary":{"byte_start":4,"byte_start":7}',
+            b',"details":[{"kind":"label","location":{"source":"a.ko","source":"b.ko"}}]',
+        ):
+            stderr = header + b'}\n' + header + extra + b'}'
+            with self.subTest(extra=extra), patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", stderr),
+            ):
+                self.assertEqual("ERROR", differential.v1_check(Path("kovenc"), Path("owner.ko"))["verdict"])
+
+    def test_key_uniqueness_is_local_to_each_json_object(self):
+        self.assertEqual([{"start": 1}, {"start": 2}], differential.load_unique_json(b'[{"start":1},{"start":2}]'))
+
     def test_compiler_revision_changes_only_the_compiler_label(self):
         accepted = {"verdict": "ACCEPT", "diagnostics": []}
         revision = "7c90d95cd58c89404e4cf23fe7753bf3974709dd"

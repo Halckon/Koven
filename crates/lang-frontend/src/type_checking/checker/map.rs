@@ -90,11 +90,7 @@ impl Checker<'_> {
                     "cannot infer Map key and value types without type arguments or contextual type",
                     call.span,
                 )?;
-                self.check_construction_operands(call.arguments)?;
-                return Ok(ExprCheck {
-                    ty: self.error_type(),
-                    falls_through: true,
-                });
+                return self.failed_map_construction(call.expression, call.arguments);
             }
         } else {
             self.emit(
@@ -102,19 +98,11 @@ impl Checker<'_> {
                 "map construction accepts exactly two type arguments",
                 call.span,
             )?;
-            self.check_construction_operands(call.arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(call.expression, call.arguments);
         };
 
         if self.is_error(key_type) || self.is_error(value_type) {
-            self.check_construction_operands(call.arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(call.expression, call.arguments);
         }
 
         if !self.is_hashable_type(key_type) {
@@ -128,11 +116,7 @@ impl Checker<'_> {
                 "Map key type must be Hashable",
                 key_span,
             )?;
-            self.check_construction_operands(call.arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(call.expression, call.arguments);
         }
 
         if !self.is_structurally_storable_type(value_type) {
@@ -146,11 +130,7 @@ impl Checker<'_> {
                 "container value type is not structurally storable",
                 val_span,
             )?;
-            self.check_construction_operands(call.arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(call.expression, call.arguments);
         }
 
         if !call.arguments.is_empty() {
@@ -159,7 +139,7 @@ impl Checker<'_> {
                 "mapOf and mutableMapOf do not accept arguments in v1",
                 call.span,
             )?;
-            self.check_construction_operands(call.arguments)?;
+            return self.failed_map_construction(call.expression, call.arguments);
         }
 
         let map_ty = self.types.intern(TypeKind::Intrinsic {
@@ -180,6 +160,42 @@ impl Checker<'_> {
         Ok(ExprCheck {
             ty: map_ty,
             falls_through: true,
+        })
+    }
+
+    fn failed_map_construction(
+        &mut self,
+        expression: ExpressionId,
+        arguments: &[CallArgument],
+    ) -> Result<ExprCheck, TypeCheckingError> {
+        let mut ordinary = true;
+        let mut reachable = true;
+        for argument in arguments {
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+        }
+        self.note_pending_exit(expression, reachable);
+        Ok(ExprCheck {
+            ty: self.error_type(),
+            falls_through: ordinary,
+        })
+    }
+
+    pub(super) fn check_rejected_map_method_operands(
+        &mut self,
+        expression: ExpressionId,
+        receiver: ExpressionId,
+        receiver_falls_through: bool,
+        arguments: &[CallArgument],
+    ) -> Result<ExprCheck, TypeCheckingError> {
+        let mut ordinary = receiver_falls_through;
+        let mut reachable = self.pending_expression_exit(receiver, receiver_falls_through);
+        for argument in arguments {
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+        }
+        self.note_pending_exit(expression, reachable);
+        Ok(ExprCheck {
+            ty: self.error_type(),
+            falls_through: ordinary,
         })
     }
 
@@ -264,11 +280,14 @@ impl Checker<'_> {
                 "Map methods do not accept type arguments",
                 call_span,
             )?;
-            self.check_construction_operands(arguments)?;
-            return Ok(Some(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_result.falls_through,
-            }));
+            return self
+                .check_rejected_map_method_operands(
+                    expression,
+                    receiver,
+                    receiver_result.falls_through,
+                    arguments,
+                )
+                .map(Some);
         }
 
         match name {
@@ -334,11 +353,14 @@ impl Checker<'_> {
                         "read-only Map does not support 'put'; use MutableMap",
                         name_span,
                     )?;
-                    self.check_construction_operands(arguments)?;
-                    return Ok(Some(ExprCheck {
-                        ty: self.error_type(),
-                        falls_through: receiver_result.falls_through,
-                    }));
+                    return self
+                        .check_rejected_map_method_operands(
+                            expression,
+                            receiver,
+                            receiver_result.falls_through,
+                            arguments,
+                        )
+                        .map(Some);
                 }
                 let check = self.check_map_put_call(
                     expression,
@@ -358,11 +380,14 @@ impl Checker<'_> {
                         "read-only Map does not support 'remove'; use MutableMap",
                         name_span,
                     )?;
-                    self.check_construction_operands(arguments)?;
-                    return Ok(Some(ExprCheck {
-                        ty: self.error_type(),
-                        falls_through: receiver_result.falls_through,
-                    }));
+                    return self
+                        .check_rejected_map_method_operands(
+                            expression,
+                            receiver,
+                            receiver_result.falls_through,
+                            arguments,
+                        )
+                        .map(Some);
                 }
                 let check = self.check_map_remove_call(
                     expression,
@@ -396,11 +421,12 @@ impl Checker<'_> {
                 "Map.get expects exactly 1 argument",
                 call_span,
             )?;
-            self.check_construction_operands(arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_falls_through,
-            });
+            return self.check_rejected_map_method_operands(
+                call_expression,
+                receiver,
+                receiver_falls_through,
+                arguments,
+            );
         }
 
         let arg = &arguments[0];
@@ -511,11 +537,12 @@ impl Checker<'_> {
                 "Map.contains expects exactly 1 argument",
                 call_span,
             )?;
-            self.check_construction_operands(arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_falls_through,
-            });
+            return self.check_rejected_map_method_operands(
+                call_expression,
+                receiver,
+                receiver_falls_through,
+                arguments,
+            );
         }
 
         let arg = &arguments[0];
@@ -572,11 +599,12 @@ impl Checker<'_> {
                 "MutableMap.put expects exactly 2 arguments (key, value)",
                 call_span,
             )?;
-            self.check_construction_operands(arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_falls_through,
-            });
+            return self.check_rejected_map_method_operands(
+                call_expression,
+                receiver,
+                receiver_falls_through,
+                arguments,
+            );
         }
 
         let key_arg = &arguments[0];
@@ -658,11 +686,12 @@ impl Checker<'_> {
                 "MutableMap.remove expects exactly 1 argument",
                 call_span,
             )?;
-            self.check_construction_operands(arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: receiver_falls_through,
-            });
+            return self.check_rejected_map_method_operands(
+                call_expression,
+                receiver,
+                receiver_falls_through,
+                arguments,
+            );
         }
 
         let key_arg = &arguments[0];

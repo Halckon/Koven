@@ -164,10 +164,15 @@ impl Checker<'_> {
                 "intrinsic 'replace' requires exactly 2 arguments",
                 call_span,
             )?;
-            self.check_construction_operands(arguments)?;
+            let mut ordinary = true;
+            let mut reachable = true;
+            for argument in arguments {
+                self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+            }
+            self.note_pending_exit(expression, reachable);
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             });
         }
         for argument in arguments {
@@ -353,10 +358,15 @@ impl Checker<'_> {
                 "intrinsic 'swap' requires exactly 2 arguments",
                 call_span,
             )?;
-            self.check_construction_operands(arguments)?;
+            let mut ordinary = true;
+            let mut reachable = true;
+            for argument in arguments {
+                self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+            }
+            self.note_pending_exit(expression, reachable);
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             });
         }
         for argument in arguments {

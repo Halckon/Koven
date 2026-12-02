@@ -77,10 +77,15 @@ impl Checker<'_> {
                 "range construction requires source, begin and end",
                 span,
             )?;
-            self.check_construction_operands(arguments)?;
+            let mut ordinary = true;
+            let mut reachable = true;
+            for argument in arguments {
+                self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+            }
+            self.note_pending_exit(expression, reachable);
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             }));
         }
         for argument in arguments {

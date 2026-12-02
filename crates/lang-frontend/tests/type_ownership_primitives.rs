@@ -531,7 +531,11 @@ fn rejected_primitive_with_a_deferred_operand_does_not_kill_the_narrowing() {
     }
 }
 
-fn assert_rejected_primitive_recovery(text: &str, expected_codes: &[&str]) {
+fn assert_rejected_primitive_recovery(
+    text: &str,
+    expected_codes: &[&str],
+    expected_falls_through: bool,
+) {
     let mut sources = SourceMap::new();
     let (_, parsed) = parse(&mut sources, "recovery.ko", text);
     unit_with_contract(&[("recovery.ko", text)], false, |typed| {
@@ -559,7 +563,10 @@ fn assert_rejected_primitive_recovery(text: &str, expected_codes: &[&str]) {
             .find(|id| id.expression() == calls[0].0)
             .copied()
             .expect("single-source rejected expression");
-        assert_eq!(typed.expression_falls_through(expression), Some(true));
+        assert_eq!(
+            typed.expression_falls_through(expression),
+            Some(expected_falls_through)
+        );
         assert!(typed.ownership_primitives().is_empty());
         assert!(typed.call(expression).is_none());
         assert_eq!(
@@ -593,7 +600,7 @@ fn assert_rejected_primitive_loop_exits(primitive: &str) {
         let text = format!(
             "fun stop(): Nothing = stop()\nfun run(): Int {{ loop {{ {primitive}({prefix}, break, 0) }} }}"
         );
-        assert_rejected_primitive_recovery(&text, &expected);
+        assert_rejected_primitive_recovery(&text, &expected, false);
     }
 }
 
@@ -610,11 +617,11 @@ fn rejected_swap_arity_does_not_publish_unreachable_loop_exits() {
 #[test]
 fn rejected_primitive_arity_keeps_unreachable_suffix_diagnostics() {
     for primitive in ["replace", "swap"] {
-        for prefix in ["0", "return 7", "stop()"] {
+        for (prefix, falls_through) in [("0", true), ("return 7", false), ("stop()", false)] {
             let text = format!(
                 "fun stop(): Nothing = stop()\nfun run(): Int {{ {primitive}({prefix}, if (true) {{ val invalid: Int = \"bad\"; 0 }} else 0, 0); return 0 }}"
             );
-            assert_rejected_primitive_recovery(&text, &["L0121", "L0084"]);
+            assert_rejected_primitive_recovery(&text, &["L0121", "L0084"], falls_through);
         }
     }
 }

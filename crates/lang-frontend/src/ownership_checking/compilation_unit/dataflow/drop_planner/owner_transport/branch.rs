@@ -86,6 +86,13 @@ impl DropPlanner<'_, '_> {
             self.owner_observation_active()
                 .then_some(observation.events.len())
         });
+        if reaches_then
+            && reaches_else
+            && let Some(otherwise) = else_branch
+        {
+            self.partial_resource
+                .begin_if(self.checker, id, [then_branch, otherwise], state);
+        }
         let base = state.clone();
         let branch_plan = base.branch_forward_plan;
         let nested_plan = base.nested_forward;
@@ -402,6 +409,23 @@ impl DropPlanner<'_, '_> {
             reaches_then && reaches_else && !then_terminated && !else_terminated,
             &self.facts,
         );
+        if reaches_then
+            && reaches_else
+            && !then_terminated
+            && !else_terminated
+            && let Some(otherwise) = else_branch
+        {
+            self.partial_resource.observe_if(
+                self.checker,
+                id,
+                [then_branch, otherwise],
+                state,
+                &branch_states,
+                self.facts.len(),
+            );
+        }
+        self.partial_resource
+            .discard_unsealed_if(self.checker.unit_expression(id));
         *state = self.merge_resource_states(id, branch_states);
         self.resume_single_join(single_resume, state);
         self.resume_multi_join(multi_resume, state);
@@ -464,7 +488,15 @@ impl DropPlanner<'_, '_> {
         self.observe_nested_return(id, state, false);
         self.observe_bounded_return(id, state, false);
         self.finish_return_iterations(id, state);
+        let partial = self
+            .partial_resource
+            .take_return(self.checker, id, state, &self.facts)
+            .map(|candidate| (candidate, self.facts.len()));
         self.drop_all(PlannerDropPoint::ControlTransfer(id), state);
+        if let Some((candidate, start)) = partial {
+            self.partial_resource
+                .seal_return(self.checker, id, candidate, &self.facts[start..]);
+        }
         self.finish_conditional_return(id, state);
         self.finish_open_loop_return(id, state);
         if let Some(consumer) = return_consumer

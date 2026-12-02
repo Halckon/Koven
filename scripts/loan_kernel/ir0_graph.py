@@ -238,7 +238,9 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
             if stmt.kind == "Drop" and stmt.drop_policy not in DROP_POLICIES:
                 errors.append(f"STRUCT_DROP_POLICY: {bb_id}[{idx}] 非法析构策略 {stmt.drop_policy}")
             if stmt.kind == "LoanBegin":
-                if stmt.place is not None:
+                if stmt.place is None:
+                    errors.append(f"STRUCT_LOAN: {bb_id}[{idx}] LoanBegin 缺少被借用的 place")
+                else:
                     path = stmt.place.projections
                     if not isinstance(path, tuple) or not all(isinstance(name, str) and name for name in path):
                         errors.append(f"STRUCT_FIELD: {bb_id}[{idx}] LoanBegin 字段路径形状无效")
@@ -377,6 +379,19 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
                 if conflict is not None:
                     violations.append(f"COPY_WHILE_EXCL_BORROWED: {bb_id} Copy {root} 与独占 loan {conflict} 冲突")
             elif stmt.kind == "LoanBegin" and stmt.place is not None:
+                if stmt.loan in loans:
+                    violations.append(f"LOAN_BEGIN_ACTIVE: {bb_id} 重复开启活跃 loan {stmt.loan}")
+                    continue
+                if stmt.parent_loan is not None:
+                    parent = loans.get(stmt.parent_loan)
+                    if parent is None:
+                        violations.append(f"LOAN_PARENT_MISSING: {bb_id} 重借 {stmt.loan} 的父 loan {stmt.parent_loan} 未开启")
+                        continue
+                    parent_place = parent[1]
+                    if (not places_overlap(parent_place, stmt.place)
+                            or len(parent_place.projections) > len(stmt.place.projections)):
+                        violations.append(f"LOAN_PARENT_PLACE: {bb_id} 重借 {stmt.loan} 超出父 loan {stmt.parent_loan} 的位置")
+                        continue
                 need_excl = stmt.loan_kind in ("Exclusive", "Reserved")
                 conflict = active_conflicts(loans, stmt.place, need_excl=need_excl, through_parent=stmt.parent_loan)
                 if conflict is not None:
@@ -397,7 +412,15 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
                         )
                     loans[stmt.loan] = ("Exclusive", lplace, parent)
             elif stmt.kind == "LoanEnd":
-                loans.pop(stmt.loan, None)
+                current = loans.get(stmt.loan)
+                if current is None:
+                    violations.append(f"LOAN_END_MISSING: {bb_id} 结束未开启的 loan {stmt.loan}")
+                elif current[0] == "Reserved":
+                    violations.append(f"LOAN_END_RESERVED: {bb_id} 在激活前结束预留 loan {stmt.loan}")
+                elif any(parent == stmt.loan for _, _, parent in loans.values()):
+                    violations.append(f"LOAN_END_WITH_CHILD: {bb_id} 结束 {stmt.loan} 时仍有活跃子 loan")
+                else:
+                    del loans[stmt.loan]
             elif stmt.kind == "SetFlag" and stmt.drop_flag is not None and stmt.flag_value is not None:
                 flags[stmt.drop_flag] = stmt.flag_value
             elif stmt.kind == "Drop" and stmt.place is not None:

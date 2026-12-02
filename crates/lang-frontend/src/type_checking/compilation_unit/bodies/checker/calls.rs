@@ -309,7 +309,7 @@ impl BodyChecker<'_> {
                 )?;
                 return Ok(ExpressionCheck {
                     ty: self.error_type(),
-                    falls_through: true,
+                    falls_through: self.call_operands_fall_through(source, callee, arguments)?,
                 });
             }
         }
@@ -345,7 +345,7 @@ impl BodyChecker<'_> {
             })?;
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: self.call_operands_fall_through(source, callee, arguments)?,
             });
         }
         self.check_loop_paths(ordinary, callee_exits, |checker| {

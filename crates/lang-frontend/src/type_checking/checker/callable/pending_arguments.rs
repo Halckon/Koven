@@ -133,20 +133,20 @@ impl Checker<'_> {
         &mut self,
         callee: ExpressionId,
         arguments: &[CallArgument],
-    ) -> Result<(), TypeCheckingError> {
+    ) -> Result<bool, TypeCheckingError> {
         let mut ordinary = self.ordinary_call_receiver_exit(callee)?;
         let mut reachable = self.pending_call_receiver_exit(callee)?;
         for argument in arguments {
             self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
         }
-        Ok(())
+        Ok(ordinary)
     }
 
     pub(super) fn check_deferred_arguments(
         &mut self,
         callee: ExpressionId,
         arguments: &[CallArgument],
-    ) -> Result<(), TypeCheckingError> {
+    ) -> Result<bool, TypeCheckingError> {
         self.check_expression(callee, None, None)?;
         self.check_pending_untyped_arguments(callee, arguments)
     }
