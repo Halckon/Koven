@@ -40,6 +40,14 @@ v1 推进时，先在同一套图、语料和预期上重放旧、新两份编�
 
 另用 `Holder(val n: Int, val m: Int)` 作原生对照。两参版按 `one, whole` 声明，三参版按 `one, whole, two` 声明，分别传入 `h.n`、`h` 和 `h.m`。每版再倒转形参声明顺序，对两种声明各测试位置调用与所有全具名排列，共 20 个程序。四份固定 v1 编译器每份接受 7 例、拒绝 13 例。宿主报告的首个拒绝均与 v1 的 L0131 及三个字节区间一致。接受例均用 `Holder(17, 29)` 实际运行，28 次执行都退出 0，二参版输出一行 `17`，三参版依次输出 `17`、`29`，stderr 为空。这个对照验证传入值和求值次序，析构时机另行验证。
 
+### 入口重放的标准声明
+
+`scoped_print_witness --from-main` 装载[所选前端基线的标准 Result 声明](../../crates/lang-std/koven/core/result.ko)。[入口宿主](../../scripts/loan_kernel/phase2_replay/tests/host/entry.rs)仅授权该标准源的 `SourceId`，按用户 `SourceId` 取回语法树，并用传入文件路径校验包名。手动指定 Boolean 序列仍使用单用户文件快照。
+
+三份固定编译器各运行八组入口程序。五组能生成见证，覆盖标准 Result helper、返回 `Result<Int,String>` 的普通重载、同名函数、同名局部和带包的源码，15 对原程序与见证的 stdout、stderr、退出码逐一相同。另两组分别在宿主和编译器上报告 L0150（用户同名类型）与 L0146（包路径不匹配）。最后一组同时声明零参 Unit 入口和返回 `Result<Unit,String>` 的 argv 重载，固定编译器都运行零参入口，宿主明确报告超出 Unit 入口范围。标准 Display 候选及 Result 退出行为仍待独立验收。
+
+固定宿主提交为 `9b38f861f38db9bf9fde0d9d6082b69649231a08`。同一宿主与前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570`、`b8fd9bcd5157ac9d7091819ff96159434fa155bb` 分别重放，各通过 9 项字段和 26 项源码清理测试，零跳过。
+
 ## 依赖与实施顺序
 
 ```mermaid
@@ -579,7 +587,7 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 
 [Phase 2 宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/scoped.rs)从已解析的 Boolean 形参、名义资源构造和局部声明生成无环图。每个嵌套声明进入当前词法作用域。正常离域时按声明逆序关闭本层槽，提前返回时由内向外关闭当时已开放的槽。根资源由返回处清理。切片接受单个无 else 的提前返回分支以及直接打印字符串常量的内建调用。
 
-[回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_exits.rs)通过 `trace::all_returns` 枚举正常与提前返回两条路径，以构造语句的源码区间识别资源实例，再核对每个关闭点和动作次序。原例正常路径依次析构 `d, c, tail, b, a, root`，提前路径依次析构 `d, c, b, a, root`。在提前臂声明 `arm` 时，只有提前路径多出第一次析构 `arm`。宿主核对资源事件，普通打印与析构的完整交错另由原生执行观察。
+[回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_exits.rs)通过 `trace::all_returns` 枚举正常与提前返回两条路径，以构造语句的源码区间识别资源实例，再核对每个关闭点和动作次序。原例正常路径依次析构 `d, c, tail, b, a, root`，提前路径依次析构 `d, c, b, a, root`。在提前臂声明 `arm` 时，只有提前路径多出第一次析构 `arm`。此项回归核对资源事件。普通打印与析构的完整交错由下节另行重放。
 
 以[固定源码](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)分别交换外层 `a/b` 和内层 `c/d` 的声明顺序，包含原例共四份。另两份分别让内层声明遮蔽外层同名槽、在提前臂增加资源。三份固定编译器分别执行这六份源码的 `check` 与 `run`。18 次原生运行的 stdout 均逐字节符合预期，前五份各 15 行，分支局部资源一份 16 行，stderr 均为空。将宿主的关闭顺序改为声明正序时，原例及声明交换回归都失败。[原例预期](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.stdout)
 
@@ -589,3 +597,34 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a7366c589a bff0be0eef54f5d18b2581f1d2ee5301ee609570
 scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a7366c589a 6c54720616bfd6d5936f198bc7d61dd856d9f0b8
 ```
+
+### 对照普通打印与析构的执行次序
+
+[离线宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/scoped/output.rs)把每次普通打印的实参区间记在所在块的下一条所有权操作之前。同一位置的打印保留源码次序。宿主沿内核实际选出的清理路径，将每次析构关联到被释放实例的构造实参，再依执行顺序给出所有输出字面量的区间。把原例的 `fallthrough` 移出内层块后，正常路径从 `fallthrough, d, c` 变为 `d, c, fallthrough`。提前路径的输出相同。[顺序回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_output.rs)
+
+[重放示例](../../scripts/loan_kernel/phase2_replay/examples/scoped_print_witness.rs)用已验证的原始字面量生成只含 `println` 的 Koven 对照程序，转义交由同一个固定编译器处理。`--from-main` 从同一份单文件 Phase 2 快照读取零参 `Unit` 入口，按语句顺序展开位置实参为 Boolean 字面量的目标调用，并保留入口自身的常量打印。指定 `false true` 等实参仍可单独重放所选函数的调用序列。在仓库根目录设置 `KOVENC` 为固定工件的绝对路径，以下命令比较同一工件上两份程序的退出结果和输出。
+
+```sh
+(
+  set -e
+  source_file=scripts/loan_kernel/differential_cases/nested-lexical-exits.ko
+  replay_dir=$(mktemp -d)
+  cargo run --quiet --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml \
+    --example scoped_print_witness -- "$source_file" observe --from-main > "$replay_dir/witness.ko"
+  "$KOVENC" run "$source_file" > "$replay_dir/original.stdout"
+  "$KOVENC" run "$replay_dir/witness.ko" > "$replay_dir/witness.stdout"
+  cmp "$replay_dir/original.stdout" "$replay_dir/witness.stdout"
+)
+```
+
+六组源码分别覆盖原例、移动打印、连续同值打印、Unicode 与转义、提前臂局部资源、倒序调用。三份固定 macOS arm64 工件各执行六对原例和生成程序。18 对均退出 0、stderr 为空，stdout 逐字节相同且与各变体预期吻合。此切片沿用上一节的类型和控制流范围。
+
+固定宿主与示例提交为 `997c816d23555a5e642518fe130da4b061f676de`。用上节轮换脚本分别选择前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `b8fd9bcd5157ac9d7091819ff96159434fa155bb`，两次独立构建各通过 9 项字段测试和 17 项源码清理测试。
+
+[入口回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_main.rs)覆盖正常、倒序和重复调用，入口穿插打印，私有顶层入口与同名成员，空入口及纯打印入口。参数为 Boolean 的普通重载、返回 Int 或用户泛型类型的重载均可与零参入口共存；宿主使用前端的内建 Result 声明身份区分标准类型。零参 Unit 与接收 `Array<String>` 的 Unit 入口同时存在时报告歧义。正式 Result 入口和项目入口另有运行合同。
+
+在三份固定工件上各重放九组入口正例，27 对原程序和生成程序的退出码、stderr 与 stdout 全部吻合。另有五份边界源码。调用其他函数、使用计算得到的 guard、入口含局部声明三例可原生运行，宿主均报告超出当前范围。只有成员 main、存在两个可用 Unit 入口两例，三个工件的原程序均退出 2，宿主也拒绝生成。投影只读取通过基础类型检查的快照；验收整程序可执行性时仍须实际运行原程序。
+
+早期入口基线只读用户文件。当时 `Result.Err` 在名称解析阶段停止，用户声明同名 `Result` 时只有固定编译器报告标准库冲突。新宿主的验收见[入口重放的标准声明](#入口重放的标准声明)。
+
+固定入口重放宿主为 `b09e275e41417644012e3c5801d49c64ac4e31ba`，在上述两份前端提交上各通过 9 项字段测试和 23 项源码清理测试。

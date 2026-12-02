@@ -5,6 +5,10 @@ mod host;
 mod python_replay;
 #[path = "source_cleanup/scoped_exits.rs"]
 mod scoped_exits;
+#[path = "source_cleanup/scoped_main.rs"]
+mod scoped_main;
+#[path = "source_cleanup/scoped_output.rs"]
+mod scoped_output;
 
 use koven_offline_kernel::{
     cleanup::{self, Action, FlagWrite, ResourceId},
