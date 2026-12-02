@@ -147,36 +147,29 @@ impl Source<'_> {
         Ok((index, ty))
     }
 
-    fn assign(
+    fn replacement_target(
         &self,
         expr: ExpressionId,
         target: ExpressionId,
         value: ExpressionId,
         slots: &Slots,
-    ) -> Result<(Op, Span, Vec<Span>), String> {
+    ) -> Result<(usize, UnitTypeId), String> {
         let assignment = self
             .typed
             .assignment(self.id(expr))
             .ok_or("missing Phase 2 assignment")?;
         let (local, ty) = self.local(target, slots)?;
-        let (constructed_ty, literal, prints) = if self.typed.construction(self.id(value)).is_some()
-        {
-            let (ty, literal) = self.constructor(value)?;
-            (ty, literal, Vec::new())
-        } else {
-            self.factory(value)?
-        };
         if !slots.locals[local].1.mutable
             || assignment.target() != self.id(target)
             || assignment.value() != self.id(value)
             || assignment.operator() != AssignmentOperator::Assign
             || !assignment.falls_through()
             || assignment.target_type() != ty
-            || constructed_ty != ty
+            || self.typed.expression_type(self.id(value)) != Some(ty)
         {
             return Err("requires a direct same-type replacement on a root slot".into());
         }
-        Ok((Op::ReplaceFresh(local), literal, prints))
+        Ok((local, ty))
     }
 
     fn call_step(
@@ -255,15 +248,18 @@ impl Source<'_> {
                     value,
                     ..
                 } => {
-                    let (op, literal, prints) = self.assign(*expression, *target, *value, slots)?;
-                    if !prints.is_empty() {
-                        outputs
-                            .prints
-                            .entry(block)
-                            .or_default()
-                            .extend(prints.into_iter().map(|site| (steps.len(), site)));
+                    let (local, ty) =
+                        self.replacement_target(*expression, *target, *value, slots)?;
+                    let (constructed_ty, literal) =
+                        if self.typed.construction(self.id(*value)).is_some() {
+                            self.constructor(*value)?
+                        } else {
+                            self.factory(*value, slots, block, steps, outputs)?
+                        };
+                    if constructed_ty != ty {
+                        return Err("replacement must construct the exact target type".into());
                     }
-                    (op, literal)
+                    (Op::ReplaceFresh(local), literal)
                 }
                 Expression::Call { .. } => {
                     if let Some(op) =
