@@ -51,16 +51,30 @@ impl CommandOutput {
 }
 
 pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
-    let (check, path) = match arguments {
-        [path] if path != "--check" && !is_option(path) => (false, PathBuf::from(path)),
-        [option, path] if option == "--check" && !is_option(path) => (true, PathBuf::from(path)),
-        [option, ..] if is_option(option) && option != "--check" => {
+    let first_is_option = arguments.first().is_some_and(is_option);
+    let first_is_check = arguments.first().is_some_and(|arg| arg == "--check");
+    let second_is_option = arguments.get(1).is_some_and(is_option);
+    let (check, path) = match lang_cli_kernel::format_args::classify_format_args(
+        arguments.len(),
+        first_is_option,
+        first_is_check,
+        second_is_option,
+    ) {
+        lang_cli_kernel::format_args::FormatArgsDecision::FormatSingle => {
+            (false, PathBuf::from(&arguments[0]))
+        }
+        lang_cli_kernel::format_args::FormatArgsDecision::CheckSingle => {
+            (true, PathBuf::from(&arguments[1]))
+        }
+        lang_cli_kernel::format_args::FormatArgsDecision::UnknownOption => {
             return CommandOutput::usage(format!(
                 "unknown format option {}",
-                option.to_string_lossy()
+                arguments[0].to_string_lossy()
             ));
         }
-        _ => return CommandOutput::usage("expected exactly one source path"),
+        lang_cli_kernel::format_args::FormatArgsDecision::ExpectedSinglePath => {
+            return CommandOutput::usage("expected exactly one source path");
+        }
     };
 
     let bytes = match fs::read(&path) {
@@ -113,14 +127,16 @@ pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> 
         }
     };
 
-    if check {
-        if formatted == source {
+    let (outcome, _) =
+        lang_cli_kernel::format_args::decide_format_outcome(check, formatted == source);
+    match outcome {
+        lang_cli_kernel::format_args::FormatCheckOutcome::CheckClean => {
             CommandOutput::success(Vec::new())
-        } else {
-            CommandOutput::differs()
         }
-    } else {
-        CommandOutput::success(formatted.into_bytes())
+        lang_cli_kernel::format_args::FormatCheckOutcome::CheckDiffers => CommandOutput::differs(),
+        lang_cli_kernel::format_args::FormatCheckOutcome::EmitFormatted => {
+            CommandOutput::success(formatted.into_bytes())
+        }
     }
 }
 

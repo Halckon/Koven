@@ -102,23 +102,11 @@ fn resolve_location(
 }
 
 fn escape_source_name(name: &str) -> String {
-    let mut escaped = String::with_capacity(name.len());
-    for character in name.chars() {
-        match character {
-            '\\' => escaped.push_str("\\\\"),
-            '\r' => escaped.push_str("\\r"),
-            '\n' => escaped.push_str("\\n"),
-            other => escaped.push(other),
-        }
-    }
-    escaped
+    lang_cli_kernel::diagnostic_escape::escape_source_name(name)
 }
 
 fn severity_name(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-    }
+    lang_cli_kernel::diagnostic_escape::severity_label(matches!(severity, Severity::Error))
 }
 
 #[cfg(test)]
