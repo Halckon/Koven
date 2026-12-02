@@ -226,7 +226,7 @@ fn each_live_replacement_drops_the_previous_instance_exactly_once() {
     assert_eq!(plan.overwrites.len(), 2);
     assert!(plan.overwrites.values().all(|slot| slot.always_owned));
     assert_eq!(python_replay::verify_flags(input, &plan), "accept");
-    for rhs in ["original", "passing(original)"] {
+    for rhs in ["original", "passing(unrelated)"] {
         let source = REINITIALIZED
             .replace("        consume(original)\n", "")
             .replace(
