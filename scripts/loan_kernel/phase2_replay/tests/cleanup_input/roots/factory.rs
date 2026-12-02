@@ -1,11 +1,12 @@
 //! 从实际调用目标读取工厂的打印及返回资源的来源。
 use super::{BlockId, Local, Op, Outputs, Slots, Source, Span, Step, bytes};
+use koven_offline_kernel::cleanup::ResourceId;
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::SymbolKind,
     parser::{
-        Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker,
-        ValueParameter,
+        Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
+        ValueParameter, VariableKind,
     },
     type_checking::{
         CallableResultSource, ExpressionCategory, ParameterMode, UnitCallDescriptor,
@@ -14,7 +15,7 @@ use lang_frontend::{
 };
 
 impl Source<'_> {
-    /// 返回新构造的字面量，或在直接归还时将原实例移回调用方的槽。
+    /// 直接构造返回字面量；返回具名实例时，在此处把已有实例移交给调用方。
     pub(super) fn factory(
         &self,
         expr: ExpressionId,
@@ -91,7 +92,40 @@ impl Source<'_> {
         };
         let formal = binding.map(|(_, formal)| formal);
         let mut consumed = false;
+        let mut result_local = None;
         for &statement in prefix {
+            let node = self.statement(statement)?;
+            if let Statement::LocalVariable { declaration } = node.payload() {
+                let Item::Variable {
+                    kind: VariableKind::Val,
+                    initializer,
+                    ..
+                } = self.item(*declaration)?
+                else {
+                    return Err("factory result local must be an owning val".into());
+                };
+                if result_local.is_some() {
+                    return Err("factory permits only one result local".into());
+                }
+                let (local, literal) = self.declare(*declaration, true, slots)?;
+                steps.push(Step {
+                    op: Op::StorageLive(local),
+                    span: bytes(node.span()),
+                });
+                outputs.constructors.insert(
+                    ResourceId {
+                        block: block_id,
+                        init_index: steps.len(),
+                    },
+                    literal,
+                );
+                steps.push(Step {
+                    op: Op::Init(local),
+                    span: bytes(self.expression(*initializer)?.span()),
+                });
+                result_local = Some(local);
+                continue;
+            }
             let expression = self.expr_statement(statement)?;
             if let Some(op) = self.call_step(expression, slots, block_id, steps.len(), outputs)? {
                 if consumed
@@ -107,14 +141,35 @@ impl Source<'_> {
                 consumed = true;
             }
         }
+        let exit = self.expression(self.expr_statement(*last)?)?;
         let Expression::Return {
             keyword_span,
             value: Some(value),
-        } = self.expression(self.expr_statement(*last)?)?.payload()
+        } = exit.payload()
         else {
             return Err("factory must end with a direct return".into());
         };
-        let result = if let Some((source, formal)) = binding
+        let result = if let Some(local) = result_local {
+            let source = self.assignment_operand(*value, slots, ty)?;
+            if source.local != local || (formal.is_some() && !consumed) {
+                return Err(
+                    "factory must return its constructed local after consuming its Own formal"
+                        .into(),
+                );
+            }
+            steps.push(Step {
+                op: Op::ReplaceFrom {
+                    source,
+                    to: target_local,
+                },
+                span: bytes(exit.span()),
+            });
+            steps.push(Step {
+                op: Op::StorageDead(local),
+                span: bytes(*keyword_span),
+            });
+            None
+        } else if let Some((source, formal)) = binding
             && !consumed
         {
             let (returned, returned_ty) = self.local(*value, slots)?;

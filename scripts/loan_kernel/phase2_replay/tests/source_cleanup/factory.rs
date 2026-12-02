@@ -56,8 +56,8 @@ fn well_typed_factories_with_unmodeled_effects_do_not_gain_replacement_evidence(
             + "\nfun sideEffect(): Unit {}\n",
         source.replace(
             "return Resource(\"fresh result\")",
-            "val saved = Resource(\"fresh result\")\n    return saved",
-        ),
+            "val saved = Resource(\"fresh result\")\n    sideEffect()\n    return saved",
+        ) + "\nfun sideEffect(): Unit {}\n",
         source
             .replace("original = fresh()", "original = afterHandoff(original)")
             .replace("consume(previous)", "println(\"retained until return\")"),

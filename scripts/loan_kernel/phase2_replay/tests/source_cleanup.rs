@@ -4,6 +4,8 @@ mod cleanup_input;
 mod explicit_exit;
 #[path = "source_cleanup/factory.rs"]
 mod factory;
+#[path = "source_cleanup/factory_local.rs"]
+mod factory_local;
 #[path = "source_cleanup/guarded_output.rs"]
 mod guarded_output;
 mod host;
