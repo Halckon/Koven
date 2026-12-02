@@ -39,6 +39,20 @@ ASAP 与 loan 结束顺序继续有回归证据。开放的 opaque closure 仍�
 
 这不是允许分支末提前释放资源，也不增加 NLL 或新的借用语义。
 
+### 不对称分支后共同退出：仍未交付
+
+`merge_resource_states` 在实际 `if` 识别继续路径的资源持有状态不一致并发出
+`ResourceLifetime`；`merge_value_states` 只保留各继续路径共有的值。后续共同
+`return` 无法从这份状态恢复仅一条路径仍持有的资源。因此 SSA 不应补发无条件
+`Drop`，也不能把析构提前到分支末：前者可能重复释放，后者改变可观察的析构时机。
+
+解除此限制需要前端为同一声明及世代保留分支限定的资源清理义务，再由 SSA 在共同
+退出消费该凭据，与始终存在的资源按原声明逆序组合。这不等同于临时值的条件清理。
+继续使用 `asymmetric_observable_resource_at_common_return_defers_in_unit_ownership`
+作当前边界；将来迁移时，应在两种 Unit 布局分别验证：消费分支在合流前交付资源，
+保留分支在合流后按词法顺序析构；两路都恰好析构原资源一次。另保留已移动路径参与
+合流时的读后移动诊断，以及 Abort 不展开的行为。
+
 ## SSA 与 LLVM
 
 SSA `Module::set_deinit` 关联具体 HeapOwner 和隐藏函数；verifier 重新检查同一 module 的精确 owner、

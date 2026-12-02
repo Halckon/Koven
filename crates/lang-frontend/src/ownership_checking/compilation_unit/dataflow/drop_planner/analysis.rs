@@ -154,14 +154,37 @@ pub(super) fn finish_analyzed_planner(
         })
         .map(|(point, action)| (point.into_unit(checker.source_unit), action.clone()))
         .collect();
-    deferred.extend(planner.resource_deferred.iter().copied());
-    if !planner.resource_deferred.is_empty() {
+    let prepared_loop_resources = std::mem::take(&mut planner.partial_resource.loop_receipts);
+    let prepared_partial_resources = std::mem::take(&mut planner.partial_resource).into_receipts();
+    // All markers must match before keeping any normal facts from this source.
+    // A duplicate control, unmatched marker, or foreign receipt fails as before.
+    let mut exact_markers = std::collections::BTreeMap::new();
+    let matched = prepared_partial_resources.iter().all(|(control, proof)| {
+        proof.validates(*control, checker.typed)
+            && proof.markers().all(|marker| {
+                marker.expression().source_unit() == checker.source_unit
+                    && exact_markers.insert(marker.expression(), marker).is_none()
+            })
+    }) && prepared_loop_resources.iter().all(|(control, row)| {
+        row.validates(*control, checker.typed, checker.parsed)
+            && exact_markers.insert(*control, row.marker).is_none()
+    }) && planner.resource_deferred.len() == exact_markers.len()
+        && planner
+            .resource_deferred
+            .iter()
+            .all(|marker| exact_markers.remove(&marker.expression()) == Some(*marker));
+
+    if !matched {
+        deferred.extend(planner.resource_deferred.iter().copied());
         return Ok(Analysis {
             owner_observations: planner.owner_observations,
             deferred,
             ..Analysis::default()
         });
     }
+    // No existing alternate lane may claim evidence while this new boundary
+    // is deferred. Keep these original ResourceLifetime markers in recovery.
+    deferred.extend(prepared_loop_resources.values().map(|row| row.marker));
     let direct_shared = planner.direct_exhaustion.take().and_then(|watch| {
         let mut receipt = watch.result?.ok()?;
         receipt.seal_reader_returns(&planner.iteration_actions)?;
@@ -204,7 +227,12 @@ pub(super) fn finish_analyzed_planner(
     if deferred.is_empty() && checker.diagnostics.is_empty() && checker.checker_deferred.is_empty()
     {
         for scope in checker.same_backing_ranges.values() {
-            scope.seal();
+            scope.seal(
+                checker
+                    .paired_guard_receipts
+                    .get(&scope.consumer())
+                    .copied(),
+            );
         }
     }
     let conditional_range_seals = planner.seal_conditional_ranges(&drops);
@@ -362,5 +390,7 @@ pub(super) fn finish_analyzed_planner(
         drops,
         conditional_receiver_drops,
         deferred,
+        prepared_partial_resources,
+        prepared_loop_resources,
     })
 }

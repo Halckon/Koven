@@ -1,0 +1,19 @@
+class Holder(val name: String)
+fun consume(own h: Holder): Unit { println(h.name) }
+fun leaf(borrow spare: Holder, borrow selected: Holder): borrow String from selected = selected.name
+fun nameOf(borrow source: Holder, borrow second: Holder): borrow String from source = leaf(second, source)
+
+fun probe(flag: Boolean): Unit {
+    val source = Holder("borrowed")
+    val other = Holder("other")
+    borrow val view = nameOf(source, other)
+    if (flag) {
+        println(view)
+    } else {
+        consume(source)
+    }
+}
+fun main(): Unit {
+    probe(true)
+    probe(false)
+}

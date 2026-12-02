@@ -386,13 +386,42 @@ impl Checker<'_> {
                     Phase::Delivered { .. } | Phase::RangeFirstDelivered { .. }
                 )
             });
-        if succeeded && delivered {
+        let accepted = succeeded && delivered;
+        #[cfg(test)]
+        let accepted = accepted && !super::reject_completed_transaction();
+        if accepted {
             return Ok(());
         }
+        // The prefix and conditionally evaluated operands belong only to this
+        // registered item. Revoke their dispatch and completed-argument facts
+        // with the private custody rows; a rejected escrow cannot reach planning.
+        let site = self
+            .conditional_scope
+            .as_ref()
+            .and_then(|tracker| tracker.rows.get(&call))
+            .map(|row| row.site.clone());
         self.conditional_scope.as_mut().unwrap().rollback(base[3]);
         self.loans.truncate(base[0]);
         self.borrow_results.call_uses.truncate(base[1]);
         self.rollback_range_uses(base[2]);
+        if let Some(site) = site {
+            for call in [site.outer, site.list[0], site.carrier, site.upstream[0]] {
+                self.entered_calls.remove(&call);
+                self.call_dispatch.remove(&call);
+                if let Expression::Call { arguments, .. } = self
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(call.expression())?
+                    .payload()
+                {
+                    for argument in arguments {
+                        self.completed_arguments
+                            .remove(&Expr::new(self.source_unit, argument.value));
+                    }
+                }
+            }
+        }
         if needs_diagnostic {
             self.emit_borrow_binding_diagnostic(
                 crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,

@@ -83,11 +83,15 @@ impl UnitExpressionLowerer<'_> {
         let UnitLoanTarget::Place(place) = loan_target else {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         };
-        let [symbol] = place.fields() else {
+        // Preserve the historical diagnostic for a raw field count mismatch,
+        // but only a whole field-only shape can authorize a child loan.
+        if place.fields().len() != 1 {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        let Some([symbol]) = place.as_field_path() else {
+            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         };
-        if place.element().is_some()
-            || projection.kind() != UnitAggregateProjectionKind::Field
+        if projection.kind() != UnitAggregateProjectionKind::Field
             || projection.expression() != id
             || projection.field() != *symbol
             || self.direct_name_symbol(receiver.expression(), span)? != Some(place.root())
@@ -166,12 +170,9 @@ impl UnitExpressionLowerer<'_> {
         target: SsaTypeId,
         span: Span,
     ) -> Result<PlaceId, LoweringError> {
-        let [symbol] = place.fields() else {
+        let Some([symbol]) = place.as_field_path() else {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
         };
-        if place.element().is_some() {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        }
         let id = UnitExpressionId::new(self.source_unit, expression);
         let projection = self
             .typed

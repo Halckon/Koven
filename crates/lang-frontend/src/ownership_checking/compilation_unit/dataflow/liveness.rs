@@ -13,6 +13,7 @@ use crate::{
 };
 
 use super::super::constant::UnitShortCircuitRhs;
+use super::places::MemberPlaceRoute;
 use super::{Checker, ExpressionUse, OwnershipCheckingError, UnitCallArgumentOwnershipKind};
 
 mod root_planning;
@@ -715,26 +716,38 @@ impl Builder<'_, '_> {
                 }
             }
             Expression::Member { receiver, .. } => {
-                if let Some(place) = self.checker.place(id)? {
-                    let mut live = live_after;
-                    if self.checker.is_move_only_variable(place.root()) {
-                        live.insert(place.root());
-                    }
-                    Ok(live)
-                } else {
-                    if self
-                        .checker
-                        .typed
-                        .aggregate_projection(self.checker.unit_expression(id))
-                        .is_some()
-                        && self.checker.element_place_descriptor(receiver)?.is_some()
-                    {
-                        let expression = self.checker.unit_expression(id);
-                        if !self.deferred.contains(&expression) {
-                            self.deferred.push(expression);
+                let member = self.checker.unit_expression(id);
+                if self.checker.indexed_copy_reads.contains_key(&member)
+                    && let Some((address, _, _)) =
+                        self.checker.typed.bounded_indexed_copy_field_path(member)
+                {
+                    // The intermediate field receiver is part of one sealed read,
+                    // not a separately admitted borrowed or owned expression.
+                    return self.expression(
+                        address.expression().expression(),
+                        ExpressionUse::Read,
+                        live_after,
+                    );
+                }
+                match self.checker.member_place_route(id, receiver)? {
+                    MemberPlaceRoute::Named(place) => {
+                        let mut live = live_after;
+                        if self.checker.is_move_only_variable(place.root()) {
+                            live.insert(place.root());
                         }
+                        Ok(live)
                     }
-                    self.expression(receiver, ExpressionUse::Read, live_after)
+                    MemberPlaceRoute::IndexedFieldNeedsProof(member) => {
+                        if !self.checker.indexed_copy_reads.contains_key(&member)
+                            && !self.deferred.contains(&member)
+                        {
+                            self.deferred.push(member);
+                        }
+                        self.expression(receiver, ExpressionUse::Read, live_after)
+                    }
+                    MemberPlaceRoute::Unrooted => {
+                        self.expression(receiver, ExpressionUse::Read, live_after)
+                    }
                 }
             }
             Expression::Call {

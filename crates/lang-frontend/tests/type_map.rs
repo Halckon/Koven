@@ -610,3 +610,168 @@ fn map_size_is_not_an_assignment_place() {
         }
     }
 }
+
+#[test]
+fn map_factory_recovery_propagates_completion_and_isolates_dead_breaks() {
+    let diverging = "fun badMapArgs(): Int {
+                         val m = mapOf<Int, Int>(return 1)
+                     }
+                     fun deadBreakMapArgs(): Int {
+                         loop { val m = mutableMapOf<Int, Int>(return 2, break) }
+                     }";
+    let (_, entries) = checked_entries(diverging);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0121", "L0121"]);
+    }
+
+    let completing = "fun badMapArgsCompleting(): Int {
+                          val m = mapOf<Int, Int>(1)
+                      }
+                      fun reachableBreakMapArgs(): Int {
+                          loop { val m = mutableMapOf<Int, Int>(1, break) }
+                      }";
+    let (_, entries) = checked_entries(completing);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0121", "L0088", "L0121", "L0088"]);
+    }
+}
+
+#[test]
+fn map_method_recovery_isolates_dead_operands_and_propagates_completion() {
+    let diverging = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                     fun makeRo(x: Int): Map<Int, Int> = mapOf<Int, Int>()
+                     fun deadGetArity(): Int {
+                         loop { val v = makeMap(return 1).get(break, 2) }
+                     }
+                     fun deadReadOnlyPut(): Int {
+                         loop { makeRo(return 2).put(break, 1) }
+                     }
+                     fun deadTypeArgs(): Int {
+                         loop { val v = makeMap(return 3).get<Int>(break) }
+                     }
+                     fun deadRequireArity(): Int {
+                         loop { val v = makeMap(return 4).requireValue(break, 1) }
+                     }
+                     fun deadWithArity(): Int {
+                         loop { val ok = makeMap(return 5).withValue(break) }
+                     }
+                     fun divergingGetArityArg(m: Map<Int, Int>): Int {
+                         val v = m.get(return 6, 2)
+                     }";
+    let (_, entries) = checked_entries(diverging);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert!(
+            !codes.iter().any(|c| c == "L0088"),
+            "diverging map method recovery must not cascade L0088: {codes:?}"
+        );
+        assert_eq!(
+            codes,
+            ["L0121", "L0130", "L0091", "L0121", "L0121", "L0121"]
+        );
+    }
+
+    let completing = "fun reachableGetArityBreak(m: Map<Int, Int>): Int {
+                          loop { val v = m.get(1, break) }
+                      }
+                      fun completingGetArity(m: Map<Int, Int>): Int {
+                          val v = m.get(1, 2)
+                      }
+                      fun reachableReadOnlyPutBreak(m: Map<Int, Int>): Int {
+                          loop { m.put(1, break) }
+                      }";
+    let (_, entries) = checked_entries(completing);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(
+            codes,
+            ["L0121", "L0088", "L0121", "L0088", "L0130", "L0088"]
+        );
+    }
+}
+
+#[test]
+fn map_consume_and_mutable_list_recovery_isolate_dead_operands_and_propagate_completion() {
+    let diverging = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                     fun makeRo(x: Int): Map<Int, Int> = mapOf<Int, Int>()
+                     fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+                     fun makeRoList(x: Int): List<Int> = listOf<Int>()
+                     fun deadConsumeRo(): Int {
+                         loop { val m = makeRo(return 1).consume(break) }
+                     }
+                     fun deadConsumeArity(): Int {
+                         loop { val m = makeMap(return 2).consume(break) }
+                     }
+                     fun deadAddRo(): Int {
+                         loop { makeRoList(return 3).add(break) }
+                     }
+                     fun deadAddTypeArgs(): Int {
+                         loop { makeList(return 4).add<Int>(break) }
+                     }
+                     fun deadAddArity(): Int {
+                         loop { makeList(return 5).add(break, 2) }
+                     }
+                     fun deadInsertArity(): Int {
+                         loop { makeList(return 6).insertAt(break) }
+                     }
+                     fun deadRemoveLastArity(): Int {
+                         loop { val x = makeList(return 7).removeLast(break) }
+                     }
+                     fun divergingAddArityArg(xs: MutableList<Int>): Int {
+                         xs.add(return 8, 2)
+                     }";
+    let (_, entries) = checked_entries(diverging);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert!(
+            !codes.iter().any(|c| c == "L0088"),
+            "diverging consume/MutableList recovery must not cascade L0088: {codes:?}"
+        );
+        assert_eq!(codes.len(), 8, "{codes:?}");
+    }
+
+    let completing = "fun reachableConsumeArityBreak(m: MutableMap<Int, Int>): Int {
+                          loop { val r = m.consume(break) }
+                      }
+                      fun reachableAddArityBreak(xs: MutableList<Int>): Int {
+                          loop { xs.add(1, break) }
+                      }
+                      fun completingRemoveLastArity(xs: MutableList<Int>): Int {
+                          val x = xs.removeLast(1)
+                      }";
+    let (_, entries) = checked_entries(completing);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(
+            codes.iter().filter(|c| c.as_str() == "L0088").count(),
+            3,
+            "{codes:?}"
+        );
+    }
+}

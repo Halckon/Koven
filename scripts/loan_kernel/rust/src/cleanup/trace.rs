@@ -1,10 +1,10 @@
 //! 对一条有限正常返回轨迹，记录整值资源每次构造后的交付及返回处的本地清理义务。
 use std::collections::BTreeMap;
 
-use super::{ResourceId, check_effects, replay_with_handoffs, validate_path};
+use super::{ResourceId, check_effects, replay_events, validate_path, visit_returns};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId};
-use crate::ownership::check_flow_input;
+use crate::ownership::check_validated_flow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Instance {
@@ -16,7 +16,11 @@ pub struct Instance {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disposition {
     Move,
-    Own { argument: usize },
+    Own {
+        argument: usize,
+    },
+    /// 显式作用域结束，回收当前仍由该槽持有的实例。
+    StorageDead,
     Return,
 }
 
@@ -31,27 +35,100 @@ pub struct Event {
     pub disposition: Disposition,
 }
 
-/// 先验证整图可用性和完整路径，再按执行次序记录外部交付与返回义务。
+/// 保存已通过整图所有权检查的不可变输入。每次重放独立计算实例和义务。
+pub struct Replay<'a> {
+    input: &'a Input,
+}
+
+impl<'a> Replay<'a> {
+    pub fn new(input: &'a Input) -> Result<Self, Failure> {
+        crate::graph::validate_input(input)?;
+        check_validated_flow(input)?;
+        Ok(Self { input })
+    }
+
+    pub fn replay(&self, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
+        let mut events = Vec::new();
+        self.visit_path(path, |event| events.push(event))?;
+        Ok(events)
+    }
+
+    fn visit_path(&self, path: &[BlockId], mut emit: impl FnMut(Event)) -> Result<(), Failure> {
+        validate_path(self.input, path)?;
+        let mut state = TraceState::default();
+        let mut visits = vec![0; self.input.blocks.len()];
+        for (step, &id) in path.iter().enumerate() {
+            check_effects(self.input, &self.input.blocks[id])?;
+            visits[id] += 1;
+            state.visit(self.input, step, id, visits[id], &mut emit)?;
+        }
+        state.finish(self.input, path, emit);
+        Ok(())
+    }
+
+    pub fn verify(&self, path: &[BlockId], candidate: &[Event]) -> Result<(), Failure> {
+        let mut remaining = candidate.iter();
+        let mut mismatch = false;
+        // 即使候选已不匹配，也要完成回放，让路径后续的输入错误保持优先。
+        self.visit_path(path, |event| {
+            if remaining.next() != Some(&event) {
+                mismatch = true;
+            }
+        })?;
+        if mismatch || remaining.next().is_some() {
+            return Err(Failure::Invalid(
+                "resource trace does not match the selected path",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// 验证整图后重放单条路径。多次查询同图可复用 Replay。
 pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
-    check_flow_input(input)?;
-    validate_path(input, path)?;
-    let mut owners = BTreeMap::new();
-    let mut visits = vec![0; input.blocks.len()];
-    let mut events = Vec::new();
-    for (step, &id) in path.iter().enumerate() {
-        let block = &input.blocks[id];
-        check_effects(input, block)?;
-        visits[id] += 1;
-        let occurrence = visits[id];
-        replay_with_handoffs(
+    Replay::new(input)?.replay(path)
+}
+
+/// 枚举预算内每条完整的无环返回路径，保留途中交付、显式离域和返回事件，以及无事件路径。
+pub fn all_returns(input: &Input) -> Result<BTreeMap<Vec<BlockId>, Vec<Event>>, Failure> {
+    let order = crate::graph::dag_order(input)?;
+    crate::ownership::check_dag(input, &order)?;
+    let mut traces = BTreeMap::new();
+    visit_returns(
+        input,
+        &order,
+        (TraceState::default(), Vec::new()),
+        |step, id, (state, events)| state.visit(input, step, id, 1, |event| events.push(event)),
+        |path, (state, mut events)| {
+            state.finish(input, &path, |event| events.push(event));
+            traces.insert(path, events);
+            Ok(())
+        },
+    )?;
+    Ok(traces)
+}
+
+#[derive(Clone, Default)]
+struct TraceState {
+    owners: BTreeMap<LocalId, Instance>,
+}
+
+impl TraceState {
+    fn visit(
+        &mut self,
+        input: &Input,
+        step: usize,
+        id: BlockId,
+        occurrence: usize,
+        mut emit: impl FnMut(Event),
+    ) -> Result<(), Failure> {
+        replay_events(
             input,
             id,
-            &mut owners,
+            &mut self.owners,
             |site| Instance { site, occurrence },
-            |statement, argument, owner, instance| {
-                let disposition =
-                    argument.map_or(Disposition::Move, |argument| Disposition::Own { argument });
-                events.push(Event {
+            |statement, disposition, owner, instance| {
+                emit(Event {
                     step,
                     statement,
                     owner,
@@ -59,28 +136,25 @@ pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
                     disposition,
                 });
             },
-        )?;
+        )
     }
-    let step = path.len() - 1;
-    let statement = input.blocks[path[step]].statements.len();
-    for (owner, instance) in owners.into_iter().rev() {
-        events.push(Event {
-            step,
-            statement,
-            owner,
-            instance,
-            disposition: Disposition::Return,
-        });
+
+    fn finish(self, input: &Input, path: &[BlockId], mut emit: impl FnMut(Event)) {
+        let step = path.len() - 1;
+        let statement = input.blocks[path[step]].statements.len();
+        for (owner, instance) in self.owners.into_iter().rev() {
+            emit(Event {
+                step,
+                statement,
+                owner,
+                instance,
+                disposition: Disposition::Return,
+            });
+        }
     }
-    Ok(events)
 }
 
 /// 同一实例的交付地点、所在轮次、持有者及动作次序都必须与候选一致。
 pub fn verify(input: &Input, path: &[BlockId], candidate: &[Event]) -> Result<(), Failure> {
-    if replay(input, path)? != candidate {
-        return Err(Failure::Invalid(
-            "resource trace does not match the selected path",
-        ));
-    }
-    Ok(())
+    Replay::new(input)?.verify(path, candidate)
 }

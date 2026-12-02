@@ -7,6 +7,7 @@ mod borrow_result;
 mod call_contract;
 mod callable_provenance;
 pub(super) mod callback_prefix;
+mod checker_init;
 mod closure;
 #[cfg(test)]
 mod closure_lifecycle_probe;
@@ -14,6 +15,7 @@ mod construction;
 mod loan_producers;
 mod loop_spans;
 mod nested_borrow_return;
+mod neutral_guard;
 pub(super) mod replacement_choice;
 #[cfg(test)]
 use construction::collect_construction_descriptors;
@@ -22,6 +24,7 @@ pub(super) mod conditional_alias;
 mod container;
 mod control;
 pub(super) mod drop_planner;
+mod indexed_copy_field;
 pub use drop_planner::alternative_terminal_lane::Plan as AlternativeOwnedTerminalPlan;
 mod elvis;
 mod escape_witness;
@@ -225,6 +228,9 @@ pub(super) fn analyze(
     let mut iteration_required_exits = Vec::new();
     let mut conditional_receiver_drops = Vec::new();
     let mut deferred = Vec::new();
+    let mut indexed_copy_reads = BTreeMap::new();
+    let mut prepared_partial_resources = BTreeMap::new();
+    let mut prepared_loop_resources = BTreeMap::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let analysis_owner = std::sync::Arc::new(());
     #[cfg(feature = "d10-catalog-experiment")]
@@ -420,6 +426,31 @@ pub(super) fn analyze(
         exclusive_call_prefix_ends.extend(drop_analysis.exclusive_call_prefix_ends);
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
+        if !checker.indexed_copy_reads.is_empty() {
+            let mut unique_named_drops = BTreeMap::new();
+            for fact in &drop_analysis.drops {
+                if let super::UnitDropTarget::Named(root) = fact.target() {
+                    let exact = (!fact.is_conditional_temporary()).then_some(fact.point());
+                    unique_named_drops
+                        .entry(root)
+                        .and_modify(|previous| *previous = None)
+                        .or_insert(exact);
+                }
+            }
+            for (&member, &root) in &checker.indexed_copy_reads {
+                if unique_named_drops.get(&root)
+                    == Some(&Some(super::UnitDropPoint::AfterExpression(member)))
+                    && !indexed_copy_reads.contains_key(&member)
+                {
+                    indexed_copy_reads.insert(member, root);
+                } else {
+                    deferred.push(super::UnitOwnershipDeferredFact::new(
+                        member,
+                        crate::ownership_checking::OwnershipDeferredReason::IndexPlace,
+                    ));
+                }
+            }
+        }
         drops.extend(drop_analysis.drops);
         nested_callable_choices.extend(drop_analysis.nested_callable_choices);
         conditional_aliases.extend(drop_analysis.conditional_aliases);
@@ -429,6 +460,8 @@ pub(super) fn analyze(
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);
+        prepared_partial_resources.extend(drop_analysis.prepared_partial_resources);
+        prepared_loop_resources.extend(drop_analysis.prepared_loop_resources);
         deferred.extend(checker.checker_deferred);
         ownership_primitives.extend(checker.ownership_primitives);
         field_replacements.extend(checker.field_replacements);
@@ -478,6 +511,9 @@ pub(super) fn analyze(
             .collect();
     if !deferred.is_empty() {
         conditional_receiver_deliveries.clear();
+    }
+    if !deferred.is_empty() || !diagnostics.is_empty() || !typed.has_valid_type_facts() {
+        indexed_copy_reads.clear();
     }
     field_replacements.sort_by_key(|plan| plan.descriptor().expression());
     field_replacements.dedup_by_key(|plan| plan.descriptor().expression());
@@ -560,6 +596,9 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        indexed_copy_reads,
+        prepared_partial_resources,
+        prepared_loop_resources,
         conditional_break_pending,
         named_direct,
         rotation,
@@ -669,8 +708,11 @@ struct Checker<'a> {
     guarded_capture_inputs: BTreeMap<UnitExpressionId, Option<guarded_capture_incoming::Pair>>,
     nested_shared: Option<drop_planner::nested_shared::Request>,
     nullable_recurrence: std::cell::RefCell<Option<Box<drop_planner::nullable_recurrence::Watch>>>,
+    active_indexed_copy_use: Option<ExpressionId>,
+    indexed_copy_reads: BTreeMap<UnitExpressionId, UnitSymbolId>,
     test_state: flow::CheckerTestState,
     same_backing_ranges: BTreeMap<crate::type_checking::UnitItemId, drop_planner::SameBackingScope>,
+    paired_guard_receipts: BTreeMap<UnitExpressionId, UnitExpressionId>,
     active_same_backing_item: Option<crate::type_checking::UnitItemId>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
     conditional_scope: Option<inline_range_custody::conditional_custody_tracker::Tracker>,
@@ -709,6 +751,7 @@ struct Checker<'a> {
     completed_arguments: std::collections::BTreeSet<UnitExpressionId>,
     visited_lambdas: std::collections::BTreeSet<UnitExpressionId>,
     constant_control: bool,
+    exact_guard_scope: Option<neutral_guard::ExactGuardScope>,
     short_circuits: BTreeMap<UnitExpressionId, super::constant::UnitShortCircuitPlan>,
     constant_materializations:
         BTreeMap<UnitExpressionId, super::constant::UnitConstantMaterializationPlan>,
@@ -742,6 +785,7 @@ struct Checker<'a> {
     range_use_slots: BTreeMap<UnitExpressionId, usize>,
     range_producers: crate::ownership_checking::range_producer::UnitRangeProducers,
     normal_member_receivers: borrow_call_use::normal_member::Receivers,
+    member_return_guards: BTreeMap<(UnitExpressionId, UnitExpressionId), UnitExpressionId>,
     range_join_arm: Option<traversal::RangeJoinArm>,
     alias_range_replacement: Option<traversal::alias_range_replacement::Site>,
     independent_range_arm: Option<traversal::IndependentRangeArm>,
@@ -779,205 +823,6 @@ struct Checker<'a> {
     field_replacements: Vec<crate::ownership_checking::UnitFieldReplaceOwnershipPlan>,
     checker_deferred: Vec<UnitOwnershipDeferredFact>,
     nullable_whens: nullable_when::Collection,
-}
-impl<'a> Checker<'a> {
-    /// Only Phase 2 selected uses are values; their namespace is never evaluated.
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        sources: &'a SourceMap,
-        parsed: &'a ParsedFile,
-        source_unit: SourceUnitId,
-        names: &'a CompilationUnitNames,
-        typed: &'a CompilationUnitTypes,
-        bindings: &'a BTreeMap<UnitSymbolId, UnitOwnershipBindingDescriptor>,
-        field_kinds: &'a BTreeMap<UnitSymbolId, VariableKind>,
-        contracts: &[UnitCallArgumentOwnershipContract],
-        receiver_contracts: &[UnitCallReceiverOwnershipContract],
-        capture_index: &'a closure::CaptureIndex<'a>,
-        closures: &'a [UnitClosureDescriptor],
-        transferabilities: &'a [Transferability],
-        construction_descriptors: &'a BTreeMap<UnitExpressionId, UnitConstructionDescriptor>,
-        codes: Codes,
-        diagnostics: &'a mut Vec<Diagnostic>,
-        loans: &'a mut Vec<UnitLoanFact>,
-        value_deliveries: &'a mut Vec<UnitValueDeliveryFact>,
-        receiver_facts: &'a mut Vec<UnitReceiverOwnershipFact>,
-        conditional_receiver_deliveries: &'a mut Vec<UnitConditionalReceiverDeliveryFact>,
-        rc_effects: &'a mut Vec<UnitRcOwnershipEffect>,
-        construction_plans: &'a mut Vec<UnitConstructionOwnershipPlan>,
-        non_null_assertions: &'a mut Vec<UnitNonNullAssertionOwnershipPlan>,
-        callable_sources: &'a mut callable_provenance::Collection,
-    ) -> Result<Self, OwnershipCheckingError> {
-        sources.source_text(parsed.source_id())?;
-        let resolution = names
-            .source_units()
-            .get(source_unit.index())
-            .filter(|source| source.source_unit() == source_unit)
-            .ok_or(OwnershipCheckingError::InvalidUnitSource {
-                source_unit: source_unit.index(),
-            })?
-            .resolution();
-        let mut symbols_by_span = BTreeMap::new();
-        for symbol in resolution.symbols().iter() {
-            symbols_by_span.insert(
-                span_key(symbol.span()),
-                UnitSymbolId::new(source_unit, symbol.id()),
-            );
-        }
-        let mut references_by_span = BTreeMap::new();
-        for reference in names
-            .references()
-            .iter()
-            .filter(|reference| reference.source_unit() == source_unit)
-        {
-            let symbol = match reference.target() {
-                UnitReferenceTarget::Symbol(symbol) => Some(*symbol),
-                UnitReferenceTarget::Declaration(declaration) => {
-                    names.declaration_symbol(*declaration)
-                }
-                _ => None,
-            };
-            if let Some(symbol) = symbol {
-                references_by_span.insert(span_key(reference.span()), symbol);
-            }
-        }
-        let mut contracts_by_call = BTreeMap::<_, Vec<_>>::new();
-        for contract in contracts
-            .iter()
-            .copied()
-            .filter(|contract| contract.call().source_unit() == source_unit)
-        {
-            contracts_by_call
-                .entry(contract.call())
-                .or_default()
-                .push(contract);
-        }
-        let mut receiver_contracts_by_call = BTreeMap::new();
-        for contract in receiver_contracts
-            .iter()
-            .copied()
-            .filter(|contract| contract.call().source_unit() == source_unit)
-        {
-            if receiver_contracts_by_call
-                .insert(contract.call(), contract)
-                .is_some()
-            {
-                return Err(OwnershipCheckingError::InvalidUnitCall {
-                    source_unit: contract.call().source_unit().index(),
-                    expression: contract.call().expression().index(),
-                });
-            }
-        }
-        let source_loan_base = loans.len();
-        let source_delivery_base = value_deliveries.len();
-        let source_receiver_base = receiver_facts.len();
-        Ok(Self {
-            source_loan_base,
-            source_delivery_base,
-            fresh_list_body: Default::default(),
-            source_receiver_base,
-            #[cfg(feature = "d10-catalog-experiment")]
-            loan_producers: loan_producers::Collection::new(source_loan_base),
-            list_forms: None,
-            callable_sources,
-            iterations: BTreeMap::new(),
-            map_iterations: BTreeMap::new(),
-            entered_calls: std::collections::BTreeSet::new(),
-            interpolation_evaluations: BTreeMap::new(),
-            call_dispatch: BTreeMap::new(),
-            completed_arguments: std::collections::BTreeSet::new(),
-            visited_lambdas: std::collections::BTreeSet::new(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            analysis_owner: std::sync::Arc::new(()),
-            constant_control: false,
-            short_circuits: BTreeMap::new(),
-            constant_materializations: BTreeMap::new(),
-            sources,
-            parsed,
-            parsed_sources: None,
-            source_unit,
-            names,
-            typed,
-            bindings,
-            capture_index,
-            closures,
-            transferabilities,
-            construction_descriptors,
-            references_by_span,
-            symbols_by_span,
-            variable_kinds: BTreeMap::new(),
-            field_kinds,
-            contracts_by_call,
-            receiver_contracts_by_call,
-            current_receiver: None,
-            checking_borrow_return: false,
-            nested_borrow_returns: Default::default(),
-            nested_range: Default::default(),
-            allowed_borrow_call: None,
-            inline_range: None,
-            no_carry: None,
-            no_carry_prefix: Default::default(),
-            no_carry_proofs: Vec::new(),
-            borrow_results: Default::default(),
-            nested_shared: None,
-            nullable_recurrence: Default::default(),
-            test_state: Default::default(),
-            same_backing_ranges: BTreeMap::new(),
-            active_same_backing_item: None,
-            range_use_slots: BTreeMap::new(),
-            conditional_alias: Default::default(),
-            replacement_choice: Default::default(),
-            conditional_for_escape: None,
-            conditional_while_zero: None,
-            callback_prefix: Default::default(),
-            named_callable_prefix: None,
-            named_callable_prefixes: BTreeMap::new(),
-            computed_callee_site: None,
-            computed_callee_retirements: BTreeMap::new(),
-            guarded_capture_site: None,
-            guarded_capture_inputs: BTreeMap::new(),
-            borrow_call_admission: std::cell::OnceCell::new(),
-            conditional_scope: None,
-            mixed_single_backing_sites: BTreeMap::new(),
-            mixed_range_tails: std::cell::OnceCell::new(),
-            mixed_range_returns: BTreeMap::new(),
-            list_return_pairs: std::cell::RefCell::default(),
-            direct_return_borrow_callers: std::cell::OnceCell::new(),
-            return_borrow_candidates: BTreeMap::new(),
-            loop_spans: loop_spans::LoopSpans::default(),
-            range_producers: Default::default(),
-            normal_member_receivers: Default::default(),
-            range_join_arm: None,
-            alias_range_replacement: None,
-            independent_range_arm: None,
-            current_borrow_return: None,
-            borrow_return_origins: Vec::new(),
-            expression_live_after: Vec::new(),
-            branch_capture_releases: BTreeMap::new(),
-            branch_release_holders: BTreeSet::new(),
-            call_capture_sources: BTreeMap::new(),
-            if_branch_live_in: BTreeMap::new(),
-            when_entry_live_in: BTreeMap::new(),
-            statement_live_after: Vec::new(),
-            non_fallthrough_whiles: Default::default(),
-            loop_has_exit: BTreeMap::new(),
-            codes,
-            diagnostics,
-            formed_owned_locals: Vec::new(),
-            loans,
-            value_deliveries,
-            receiver_facts,
-            receiver_activations: Vec::new(),
-            conditional_receiver_deliveries,
-            rc_effects,
-            construction_plans,
-            non_null_assertions,
-            ownership_primitives: Vec::new(),
-            field_replacements: Vec::new(),
-            checker_deferred: Vec::new(),
-            nullable_whens: Default::default(),
-        })
-    }
 }
 #[cfg(test)]
 mod tests;

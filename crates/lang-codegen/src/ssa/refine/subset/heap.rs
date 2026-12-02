@@ -1,5 +1,6 @@
 //! Subset rules for class construction, field reads and `!!`; they mirror the builder.
 mod box_storage;
+mod direct_field;
 mod mixed_constructor_exit;
 mod temporary_field;
 mod terminated_construction;
@@ -104,11 +105,15 @@ impl Checker<'_, '_> {
                 self.push_demand(field, seen, ordered);
             }
         }
-        if self.box_enum_type(ty)
+        let boxed_enum = self.box_enum_type(ty);
+        if (boxed_enum || self.enum_type(ty))
             && let Some(cases) = self.enum_payload_types(ty)
         {
             for payload in cases.into_iter().flatten() {
-                self.push_demand(payload, seen, ordered);
+                // Preserve the previous scalar demand order for Copyable enums.
+                if boxed_enum || !self.scalar(payload) {
+                    self.push_demand(payload, seen, ordered);
+                }
             }
         }
         if let Some(UnitTypeKind::Nullable(inner)) = self.kind(ty) {
@@ -232,7 +237,7 @@ impl Checker<'_, '_> {
                     ))
             })
             && matches!(arguments.as_slice(), [prefix, last]
-                if self.checked_constructor_arms_route(id, prefix.argument(), last.argument()));
+                if self.checked_constructor_arms_route(plan, prefix.argument(), last.argument()));
         let supported = arguments
             .into_iter()
             .zip(plan.deliveries().to_vec())
@@ -278,6 +283,24 @@ impl Checker<'_, '_> {
         let Some(projection) = typed.aggregate_projection(id) else {
             return false;
         };
+        if let Some((owner, field, address, intermediate)) = self.inputs.indexed_copy_field(id) {
+            let receiver = address.receiver().expression();
+            let index = address.index().expression();
+            let Some(container) = self.expression_type(receiver) else {
+                return false;
+            };
+            let element = self.c(address.element_type());
+            let parent = intermediate.map_or(element, |field| self.c(field.ty()));
+            let admitted = field == projection
+                && intermediate.is_none_or(|field| self.class_field(element, field.field()))
+                && self.class_field(parent, field.field())
+                && self.container_element(container) == Some(element)
+                && self.named_container_owner(receiver, container, false) == Some(owner)
+                && self.is_int_index(index)
+                && self.expression(index);
+            self.migrated |= admitted;
+            return admitted;
+        }
         if projection.kind() != UnitAggregateProjectionKind::Field
             || self.expression_type_of(id) != Some(self.c(projection.ty()))
             || !self.storage_type(self.c(projection.ty()))
@@ -377,44 +400,6 @@ impl Checker<'_, '_> {
             self.migrated = true;
         }
         true
-    }
-
-    /// `field` is a field of the plain class `owner`.
-    /// An ordinary scalar getter can read directly through its sole imported loan.
-    /// The usual projection check still validates the field and receiver layout.
-    fn direct_borrowed_scalar_field(
-        &self,
-        expression: ExpressionId,
-        receiver: UnitAggregateProjectionReceiver,
-        owner: UnitTypeId,
-        field: UnitTypeId,
-    ) -> bool {
-        let inputs = self.inputs;
-        let UnitAggregateProjectionReceiver::Expression(receiver) = receiver else {
-            return false;
-        };
-        let [parameter] = inputs.parameters.as_slice() else {
-            return false;
-        };
-        inputs.function_item.is_some()
-            && inputs.receiver.is_none()
-            && inputs.static_self.is_none()
-            && inputs.borrow_return.is_none()
-            && inputs.carrier_return.is_none()
-            && inputs.substitutions.is_empty()
-            && matches!(inputs.body, super::RefineBody::Expression(body) if body == expression)
-            && inputs.modes.as_slice() == [ParameterMode::Borrow]
-            && inputs.owned.binding_kind(*parameter) == Some(OwnershipBindingKind::Shared)
-            && receiver.source_unit() == inputs.source_unit
-            && self.reference(self.ungrouped(receiver.expression())) == Some(*parameter)
-            && self.symbol_type(*parameter) == Some(owner)
-            && inputs.typed.is_resource_type(owner) == Some(false)
-            && matches!(
-                self.kind(owner),
-                Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
-            )
-            && self.scalar(field)
-            && inputs.return_type == field
     }
 
     pub(super) fn class_field(

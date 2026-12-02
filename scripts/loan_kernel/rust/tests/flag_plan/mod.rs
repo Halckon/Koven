@@ -1,0 +1,201 @@
+use super::python_replay::verify_flags;
+use super::{block, fixture};
+use koven_offline_kernel::cleanup::trace::{Disposition, Event, Instance, all_returns};
+use koven_offline_kernel::cleanup::{
+    FlagWrite, OwnerResources, ResourceId, ReturnFlagPlan, return_flags,
+};
+use koven_offline_kernel::input::{Argument, Edge, Input, Mode, Op, Parameter, Span};
+use koven_offline_kernel::{graph, ownership};
+
+fn generate(input: &Input) -> ReturnFlagPlan {
+    let checked = ownership::analyze(graph::validate(input.clone()).unwrap()).unwrap();
+    return_flags(&checked).unwrap()
+}
+
+#[test]
+fn a_conditional_replacement_needs_both_the_call_clear_and_the_new_init_write() {
+    let call = Op::CallUnit {
+        callee: 0,
+        arguments: vec![
+            Argument {
+                local: 1,
+                span: Span { start: 10, end: 11 },
+            },
+            Argument {
+                local: 0,
+                span: Span { start: 11, end: 12 },
+            },
+        ],
+    };
+    let mut input = fixture(vec![
+        block(&[(Op::Init(1), 1), (Op::Init(0), 4)], Edge::Branch(1, 4)),
+        block(&[(call, 10)], Edge::Branch(2, 3)),
+        block(&[(Op::Init(1), 20), (Op::Move(0), 24)], Edge::Goto(4)),
+        block(&[], Edge::Goto(4)),
+        block(&[], Edge::Return),
+    ]);
+    input.callees.push(
+        [Mode::Own, Mode::Shared]
+            .map(|mode| Parameter { ty: 0, mode })
+            .into(),
+    );
+    let mut plan = generate(&input);
+    assert_eq!(verify_flags(&input, &plan), "accept");
+
+    let clear = plan.writes.remove(&1).unwrap();
+    assert_eq!(
+        verify_flags(&input, &plan),
+        "DOUBLE_DROP: 4 对状态为 Moved 的 1 执行重复析构"
+    );
+    plan.writes.insert(1, clear);
+    // 同一个调用的 Shared 实参 0 仍可能在出口存活，清错它会泄漏。
+    plan.writes.get_mut(&1).unwrap().push(FlagWrite {
+        statement: 0,
+        owner: 0,
+        owned: false,
+    });
+    assert_eq!(
+        verify_flags(&input, &plan),
+        "LEAK_ON_RETURN: 4 返回时 MoveOnly 局部 0 未消费也未析构"
+    );
+    plan.writes.get_mut(&1).unwrap().pop().unwrap();
+    plan.writes.get_mut(&2).unwrap().retain(|w| w.owner != 1);
+    assert_eq!(
+        verify_flags(&input, &plan),
+        "LEAK_ON_RETURN: 4 返回时 MoveOnly 局部 1 未消费也未析构"
+    );
+}
+
+#[test]
+fn a_conditional_drop_after_the_final_call_skips_the_uninitialized_arm() {
+    let call = Op::CallUnit {
+        callee: 0,
+        arguments: vec![Argument {
+            local: 0,
+            span: Span { start: 30, end: 32 },
+        }],
+    };
+    let mut input = fixture(vec![
+        block(&[], Edge::Branch(1, 2)),
+        block(&[(Op::Init(0), 1)], Edge::Branch(2, 3)),
+        block(&[], Edge::Return),
+        block(&[], Edge::Branch(4, 5)),
+        block(&[(Op::Init(1), 10)], Edge::Goto(5)),
+        // 槽 0 在出口 2 条件持有。这里的两条标志写入不占原始调用的语句编号。
+        block(
+            &[(Op::Move(0), 20), (Op::Init(0), 24), (call, 30)],
+            Edge::Return,
+        ),
+    ]);
+    input.callees.push(vec![Parameter {
+        ty: 0,
+        mode: Mode::Shared,
+    }]);
+    let mut plan = generate(&input);
+    assert_eq!(verify_flags(&input, &plan), "accept");
+    let optional = plan
+        .returns
+        .get_mut(&5)
+        .unwrap()
+        .iter_mut()
+        .find(|s| s.owner == 1)
+        .unwrap();
+    optional.always_owned = true;
+    assert_eq!(
+        verify_flags(&input, &plan),
+        "DROP_UNINIT: 5/after/2 析构未初始化的 1"
+    );
+}
+
+#[test]
+fn the_ir2_verifier_reports_its_transfer_boundary() {
+    let input = fixture(vec![
+        block(&[(Op::Init(1), 1)], Edge::Branch(1, 2)),
+        block(&[(Op::Transfer { from: 1, to: 0 }, 10)], Edge::Goto(2)),
+        block(&[], Edge::Return),
+    ]);
+    assert_eq!(
+        verify_flags(&input, &generate(&input)),
+        "IR2_UNSUPPORTED_TRANSFER: 旧析构校验器尚不支持 Transfer"
+    );
+}
+
+#[test]
+fn joined_calls_distinguish_which_owner_was_delivered_and_in_what_order() {
+    let consume = |local, start| {
+        let span = Span {
+            start,
+            end: start + 1,
+        };
+        (
+            Op::CallUnit {
+                callee: 0,
+                arguments: vec![Argument { local, span }],
+            },
+            start,
+        )
+    };
+    let mut input = fixture(vec![
+        block(&[(Op::Init(0), 1), (Op::Init(1), 5)], Edge::Branch(1, 2)),
+        block(&[consume(0, 10)], Edge::Goto(3)),
+        block(&[consume(1, 30)], Edge::Goto(3)),
+        block(&[], Edge::Return),
+    ]);
+    input.callees.push(vec![Parameter {
+        ty: 0,
+        mode: Mode::Own,
+    }]);
+
+    let site = |owner| ResourceId {
+        block: 0,
+        init_index: owner,
+    };
+    let event = |step, statement, owner, disposition| Event {
+        step,
+        statement,
+        owner,
+        disposition,
+        instance: Instance {
+            site: site(owner),
+            occurrence: 1,
+        },
+    };
+    let own = |statement, owner| event(1, statement, owner, Disposition::Own { argument: 0 });
+    let at_return = |owner| event(2, 0, owner, Disposition::Return);
+    let check = |input: &Input, left, right, optional: &[usize]| {
+        assert_eq!(
+            all_returns(input).unwrap(),
+            [(vec![0, 1, 3], left), (vec![0, 2, 3], right)].into()
+        );
+        let plan = generate(input);
+        let guards = optional
+            .iter()
+            .map(|&owner| OwnerResources {
+                owner,
+                always_owned: false,
+                origins: [site(owner)].into(),
+            })
+            .collect();
+        assert_eq!(plan.returns, [(3, guards)].into());
+        assert_eq!(plan.flags, optional.iter().copied().collect());
+        assert_eq!(verify_flags(input, &plan), "accept");
+    };
+
+    // 每臂只交付一个。共同出口逆声明序检查两个条件槽，每条路径只清理剩下的一个。
+    check(
+        &input,
+        vec![own(0, 0), at_return(1)],
+        vec![own(0, 1), at_return(0)],
+        &[1, 0],
+    );
+
+    // 两臂都交付两个。共同出口都为空，只有完整事件序列能区分两次调用的次序。
+    input.blocks[1] = block(&[consume(0, 10), consume(1, 20)], Edge::Goto(3));
+    input.blocks[2] = block(&[consume(1, 30), consume(0, 40)], Edge::Goto(3));
+    check(
+        &input,
+        vec![own(0, 0), own(1, 1)],
+        vec![own(0, 1), own(1, 0)],
+        &[],
+    );
+}
