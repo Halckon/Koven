@@ -86,7 +86,7 @@ pub(crate) fn arm_local_paths(
             let (&branch, join) = rest.split_first().ok_or("missing caller branch")?;
             let [then_arm, else_arm] = facts
                 .guarded_arms(branch, guard)?
-                .ok_or("expected a direct if/else after owner initialization")?;
+                .ok_or("expected a direct if after owner initialization")?;
             let owners = facts.caller_owners(prefix, &mut origin, &mut types)?;
             let proof =
                 return_origin::check(&origin).map_err(|e| format!("callee origin: {e:?}"))?;

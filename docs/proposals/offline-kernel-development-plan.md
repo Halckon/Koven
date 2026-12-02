@@ -361,6 +361,12 @@ python3 -m scripts.loan_kernel.field_reborrow_matrix --compiler /path/to/kovenc
 
 [234 份组合回归](../../scripts/loan_kernel/phase2_replay/tests/arm_local_cases/matrix.rs)逐一核对起借位置、借用判定和未起借路径上两个局部的结果。固定 `728508a6` 与 `9ffb63d7` 各在静态检查中接受 104 份、拒绝 130 份。每份拒例的首个错误码及三个字节区间均与路径结果吻合，20 份还有后续错误。两份工件运行原始 `caller-arm-local.ko`、仅调用 true、仅调用 false 三个入口时均在原生构建阶段报 `UnsupportedNode`，没有执行产物可用于验证两臂的实际输出。
 
+### 省略 else 时的合流后缀
+
+单层 Boolean `if` 省略 `else` 时，假路径直接执行合流后缀。在分支外起借时，两条路径仍共用外层词法终点。只在 then 臂起借时，假路径仅按实际执行的整值消费更新局部状态。仓内逐路径矩阵覆盖 320 份[分支外起借](../../scripts/loan_kernel/phase2_replay/tests/branch_cases/matrix.rs)和 273 份[臂内起借](../../scripts/loan_kernel/phase2_replay/tests/arm_local_cases/matrix.rs)输入。
+
+其中省略 else 的 103 份源码在三份 P0 工件及 `9ffb63d7` 上均得到 41 份接受、39 份首报 L0135、23 份首报 L0131。62 个首错的三个字节区间均匹配对应路径，另有 16 份源码产生后续错误。四份工件运行从 `caller-arm-local.ko` 去掉 else 的程序，分别调用真、假、真后接假时，依次打印一行 `borrowed`、无输出、一行 `borrowed`。在合流处追加 `consume(source)` 后，四份工件静态检查均通过，原生构建均报 `UnsupportedNode`。
+
 ## P2 扩展证据与迁移边界
 
 三个扩展先用现有 Python 分析入口和固定编译器取证，保持与 Rust 切片的独立性。下列命令从仓库根目录运行，末尾均追加 `--compiler <kovenc 路径>`。使用的两份工件见 P0 首轮验证表。扩展用例单独计数。

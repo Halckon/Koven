@@ -82,14 +82,15 @@ fn every_arm_local_path_keeps_the_borrow_and_each_unborrowed_owner_witness() {
     let (_, main) = rest.split_once("    }\n}\nfun main").unwrap();
     let formal = "own h: Holder";
     let parameter = at(prefix.find(formal).unwrap(), formal);
-    for bound in 0..2 {
+    for (bound, has_else) in [(0, true), (1, true), (0, false)] {
+        let other_words: &[&str] = if has_else { &["", "s", "o"] } else { &[""] };
         for word in WORDS {
-            for other in ["", "s", "o"] {
+            for &other in other_words {
                 for join in ["", "s", "o"] {
                     let mut source = format!("{prefix}    if (flag) {{\n");
                     let mut paths = [Vec::new(), Vec::new()];
                     for (arm, moves) in paths.iter_mut().enumerate() {
-                        if arm == 1 {
+                        if arm == 1 && has_else {
                             source.push_str("    } else {\n");
                         }
                         let ops = if arm == bound {
@@ -115,7 +116,7 @@ fn every_arm_local_path_keeps_the_borrow_and_each_unborrowed_owner_witness() {
                             expected_borrow(&source, &paths[bound], parameter),
                             Vec::from(owners),
                         )),
-                        "bound={bound} word={word:?} other={other:?} join={join:?}"
+                        "bound={bound} else={has_else} word={word:?} other={other:?} join={join:?}"
                     );
                 }
             }
