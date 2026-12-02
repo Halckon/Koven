@@ -62,6 +62,145 @@ fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
     );
 }
 
+#[test]
+fn ordinary_literal_string_array_conditional_break_closes_the_borrowed_element_before_owner() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::model::{EntityId, Operation},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    const BODY: &str = r#"fun f(own stop: Boolean): Unit {
+    for (label in arrayOf("one", "two")) {
+        println(label)
+        if (stop) { break }
+    }
+}"#;
+    let source = format!("{BODY}\nfun main(): Unit {{ f(true); println(\"between\"); f(false) }}");
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("literal-string-break.ko", &source)
+        } else {
+            UnitSource::analyze("literal-string-break.ko", &source)
+        }
+        .unwrap();
+        let entry = unit.declaration("main", SymbolKind::Function);
+        let (lowered, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(entry));
+        let (program, entry) = lowered.expect("the owned temporary has checked cleanup");
+        let f = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        assert!(routes.contains(&f.name), "{routes:?}");
+        let [owner] = f
+            .instructions
+            .iter()
+            .filter_map(|row| match (&row.operation, row.results.as_slice()) {
+                (Operation::ContainerConstruct { .. }, [EntityId::Value(owner)]) => Some(*owner),
+                _ => None,
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one original literal array owner");
+        };
+        assert_sequential_provider_break_and_exhaustion(f, owner);
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        assert_success(
+            &run_counted_allocations_in_order(&llvm, &[0, 1]),
+            b"one\nbetween\none\ntwo\n",
+        );
+    }
+    let return_source = BODY.replace(
+        "if (stop) { break }",
+        r#"if (stop) { return }; if (label == "one") { continue }; if (label == "two") { break }"#,
+    );
+    assert_ne!(return_source, BODY);
+    let (lowered, refine) = route(&return_source);
+    assert!(
+        !refine,
+        "a mixed Return/Continue/Break body remains outside the bounded lane"
+    );
+    let program = lowered.expect("the independently mixed exits are still legal");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
+#[test]
+fn ordinary_literal_string_array_continue_releases_the_element_before_advancing() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::{
+            borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
+            model::{EntityId, Operation},
+        },
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    const SOURCE: &str = r#"fun f(own skip: Boolean): Unit {
+    for (label in arrayOf("one", "two")) {
+        println(label)
+        if (skip) { continue }
+        println("tail")
+    }
+}
+fun main(): Unit { f(true); println("between"); f(false) }"#;
+    let text = format!("package p\n{SOURCE}");
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("p/literal-string-continue.ko", &text)
+        } else {
+            UnitSource::analyze("p/literal-string-continue.ko", &text)
+        }
+        .unwrap();
+        let entry = unit.declaration("main", SymbolKind::Function);
+        let (lowered, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(entry));
+        let (program, entry) =
+            lowered.expect("ordinary temporary provider with exact continue cleanup");
+        let f = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        assert!(routes.contains(&f.name), "{routes:?}");
+        let [construct] = f
+            .instructions
+            .iter()
+            .filter(|row| matches!(row.operation, Operation::ContainerConstruct { .. }))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one original temporary owner");
+        };
+        let [EntityId::Value(owner)] = construct.results.as_slice() else {
+            panic!("actual array owner");
+        };
+        let preheader = instructions(f, construct.block).unwrap();
+        let root = preheader
+            .iter()
+            .find_map(|row| match (&row.operation, row.results.as_slice()) {
+                (Operation::RootPlace { owner: candidate }, [EntityId::Place(place)])
+                    if candidate == owner =>
+                {
+                    Some(*place)
+                }
+                _ => None,
+            })
+            .expect("root place for that exact Array");
+        assert_sequential_provider_continue_and_exhaustion(f, *owner, root, &preheader, SOURCE);
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        assert_success(
+            &run_counted_allocations_in_order(&llvm, &[0, 1]),
+            b"one\ntwo\nbetween\none\ntail\ntwo\ntail\n",
+        );
+    }
+}
+
 fn assert_sequential_provider_break_and_exhaustion(
     function: &crate::ssa::model::Function,
     owner: crate::ssa::model::ValueId,
@@ -441,6 +580,16 @@ fn assert_sequential_provider_continue_and_exhaustion(
         unreachable!()
     };
     let on_back = instructions(function, back.id).unwrap();
+    assert!(
+        on_back.iter().all(|row| match row.operation {
+            Operation::BorrowEnd { loan } =>
+                !from_same_producer(function, EntityId::Loan(loan), source),
+            Operation::Drop { owner: dropped } =>
+                !from_same_producer(function, EntityId::Value(dropped), EntityId::Value(owner)),
+            _ => true,
+        }),
+        "the continuing edge retains custody of the original provider"
+    );
     let closes = on_back
         .iter()
         .enumerate()

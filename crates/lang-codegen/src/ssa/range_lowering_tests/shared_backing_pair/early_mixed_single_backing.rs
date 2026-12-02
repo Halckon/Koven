@@ -27,7 +27,11 @@ fn ordinary_mixed_single_backing_early_return_moves_or_frees_the_one_list() {
     check_cases(&[
         (false, "exact"),
         (true, "exact"),
+        (false, "exact-comparison"),
+        (true, "exact-comparison"),
         (false, "wrong-control"),
+        (false, "unsealed-comparison"),
+        (true, "effectful-guard"),
         (false, "wrong-provider"),
         (false, "wrong-tail"),
         (false, "unrelated"),
@@ -74,6 +78,12 @@ fn check_cases(cases: &[(bool, &str)]) {
                 )
                 .replace("take(id(xs), n)", "drop(id(xs), n)"),
             "wrong-tail" => APP.replace("    consume(xs)", "    consume(listOf(0))"),
+            "exact-comparison" => APP.replace("if (stop)", "if (stop == true)"),
+            "unsealed-comparison" => APP.replace("if (stop)", "if (stop != true)"),
+            "effectful-guard" => {
+                APP.replace("if (stop)", "if (guardEffect(stop))")
+                    + "\nfun guardEffect(flag: Boolean): Boolean { println(\"guard\"); return flag }"
+            }
             _ => APP.to_owned(),
         };
         let source = if coexist {
@@ -160,8 +170,11 @@ fun scanHomogeneous(stop: Boolean): Unit {
         let run = item("run");
         let owned =
             check_compilation_unit_ownership(&sources, &inputs, &names, &env, &typed).unwrap();
-        if !matches!(variant, "exact" | "coexist") {
+        if !matches!(variant, "exact" | "exact-comparison" | "coexist") {
             assert!(owned.same_backing_range(run).is_none());
+            if matches!(variant, "unsealed-comparison" | "effectful-guard") {
+                assert_unsealed_pair_guard(&owned, &sources, &app, unit, variant);
+            }
             let code = if unrelated { "L0131" } else { "L0164" };
             assert!(
                 owned
@@ -185,6 +198,9 @@ fun scanHomogeneous(stop: Boolean): Unit {
             .ownership()
             .same_backing_range(run)
             .expect("selected actual ordinary receipt");
+        let guard = (variant == "exact-comparison")
+            .then(|| UnitExpressionId::new(unit, lookup("stop == true")));
+        assert_eq!(pair.guard(), guard);
         let move_call = app.ast().expressions().get(lookup("consume(xs)")).unwrap();
         let Expression::Call { arguments, .. } = move_call.payload() else {
             panic!("actual owning argument");
@@ -213,6 +229,50 @@ fun scanHomogeneous(stop: Boolean): Unit {
         let ([list_source, list_child], [upstream, range_source, range_child]) =
             pair.mixed_chains().expect("typed mixed topology");
         assert!(pair.chains().is_none());
+        let facts = owned.ownership().borrow_results();
+        let mut right = facts
+            .range_uses()
+            .iter()
+            .filter(|fact| fact.expression() == range_child.argument());
+        let row = right
+            .next()
+            .expect("right carrier published after acquiring its real child");
+        assert!(right.next().is_none());
+        assert_eq!(
+            row.site(),
+            lang_frontend::ownership_checking::RangeUseSite::Call(pair.consumer())
+        );
+        let edge =
+            |fact: &lang_frontend::ownership_checking::UnitLoanFact| (fact.call(), fact.argument());
+        let source = row.source_loan();
+        let parent = row
+            .upstream_source_loan()
+            .expect("actual right upstream loan");
+        assert_eq!((source.call(), source.argument()), edge(range_source));
+        assert_eq!((parent.call(), parent.argument()), edge(upstream));
+        assert_eq!(row.origin(), range_child.target());
+        assert!(
+            facts
+                .range_uses()
+                .iter()
+                .all(|fact| fact.expression() != list_child.argument())
+        );
+        let left = facts
+            .call_uses()
+            .iter()
+            .find(|fact| fact.call() == pair.consumer() && fact.argument() == list_child.argument())
+            .expect("left returned List retains its separate use");
+        assert_ne!(left.source_loan(), parent);
+        assert_eq!(
+            (left.source_loan().call(), left.source_loan().argument()),
+            edge(list_source)
+        );
+        assert_eq!(
+            left.origin(),
+            row.origin(),
+            "distinct chains share the actual backing"
+        );
+
         let ids = [list_source, list_child, upstream, range_source, range_child]
             .map(|fact| (fact.call(), fact.argument()));
         assert_eq!(
@@ -230,6 +290,48 @@ fun scanHomogeneous(stop: Boolean): Unit {
             span(exit),
             true,
         );
+        if guard.is_some() {
+            use crate::ssa::model::{
+                ComparisonOperator, EntityId, Operation, ScalarConstant, TerminatorKind,
+            };
+            let module = program.module(entry.module()).unwrap();
+            let main = module.function(entry).unwrap();
+            let runs: Vec<_> = main
+                .instructions
+                .iter()
+                .filter_map(|inst| {
+                    let Operation::DirectCall { callee, .. } = inst.operation else {
+                        return None;
+                    };
+                    let body = module.function(callee)?;
+                    body.instructions
+                        .iter()
+                        .any(|instruction| {
+                            instruction.origin.span() == span(range_child.argument())
+                                && matches!(instruction.operation, Operation::RangeCall { .. })
+                        })
+                        .then_some(callee)
+                })
+                .collect();
+            let [early, normal] = runs.as_slice() else {
+                panic!("two calls reach the actual mixed body");
+            };
+            assert_eq!(early, normal);
+            let run = module.function(*early).unwrap();
+            let comparisons: Vec<_> = run.instructions.iter().filter(|inst| {
+                matches!(inst.operation, Operation::Compare { operator: ComparisonOperator::Equal, right, .. }
+                    if run.instructions.iter().any(|c| c.results.as_slice() == [EntityId::Value(right)]
+                        && c.operation == Operation::Constant(ScalarConstant::Boolean(true))))
+            }).collect();
+            let [compare] = comparisons.as_slice() else {
+                panic!("one equality at the authored guard");
+            };
+            let [EntityId::Value(condition)] = compare.results.as_slice() else {
+                panic!("guard result");
+            };
+            assert!(run.blocks.iter().filter_map(|block| block.terminator.as_ref()).any(|term|
+                matches!(term.kind, TerminatorKind::Conditional { condition: actual, .. } if actual == *condition)));
+        }
         if coexist {
             let other_id = item("scanHomogeneous");
             let other = owned

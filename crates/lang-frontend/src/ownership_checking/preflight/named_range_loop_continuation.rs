@@ -18,6 +18,11 @@ pub struct NamedRangeLoopContinuation {
     owner_argument: UnitExpressionId,
     element: UnitSymbolId,
     transfer: Option<NamedRangeLoopTransfer<UnitExpressionId>>,
+    transfer_guard: Option<(
+        UnitExpressionId,
+        UnitExpressionId,
+        NamedRangeLoopTransfer<UnitExpressionId>,
+    )>,
 }
 
 impl NamedRangeLoopContinuation {
@@ -38,6 +43,39 @@ impl NamedRangeLoopContinuation {
             && self.transfer == tail_continue.map(NamedRangeLoopTransfer::Continue)
             && self.owner_operand.source_id() == enclosing_span.source_id()
             && self.owner_operand.start() > enclosing_span.end()
+    }
+
+    /// Match the first sequential provider, including a still-local Break
+    /// when present. Its element and source expire, not the named descriptor.
+    pub fn preceding_provider_element(
+        self,
+        binding: UnitSymbolId,
+        source: UnitExpressionId,
+        body: UnitStatementId,
+        enclosing: UnitStatementId,
+        enclosing_span: Span,
+        break_: Option<UnitExpressionId>,
+    ) -> Option<UnitSymbolId> {
+        (self.binding == binding
+            && self.source == source
+            && self.body == body
+            && self.enclosing == enclosing
+            && self.transfer == break_.map(NamedRangeLoopTransfer::Break)
+            && self.owner_operand.source_id() == enclosing_span.source_id()
+            && self.owner_operand.start() > enclosing_span.end())
+        .then_some(self.element)
+    }
+
+    /// The source-qualified comparison actually checked for this loop's
+    /// Break or Continue; available only after the final edge cleanup is certified.
+    pub fn exact_transfer_guard(
+        self,
+        control: UnitExpressionId,
+        condition: UnitExpressionId,
+        transfer: NamedRangeLoopTransfer<UnitExpressionId>,
+    ) -> bool {
+        self.transfer_guard == Some((control, condition, transfer))
+            && self.transfer == Some(transfer)
     }
 
     /// Verify one exact derived-descriptor loop jump and actual later owning
@@ -86,6 +124,12 @@ pub(super) fn certify(
         return HashMap::new();
     }
     let mut bindings = HashMap::new();
+    // Index once for all candidate loops: a source-loan key is not proof
+    // unless the actual Unit recorded exactly one shared loan for it.
+    let mut loans = HashMap::new();
+    for loan in owned.loans() {
+        insert_unique(&mut loans, (loan.call(), loan.argument()), loan);
+    }
     let mut ends = HashMap::new();
     let mut moves = HashMap::new();
     let mut drops = HashSet::new();
@@ -129,7 +173,18 @@ pub(super) fn certify(
                 || fact.initializer().source_unit() != unit
                 || fact.parent().is_some()
                 || fact.upstream_range_source().is_some()
-                || fact.source_loan().is_none()
+            {
+                return None;
+            }
+            let source_loan = fact.source_loan()?;
+            let checked = loans
+                .get(&(source_loan.call(), source_loan.argument()))
+                .copied()
+                .flatten()?;
+            if source_loan.call() != fact.initializer()
+                || source_loan.argument().source_unit() != unit
+                || checked.kind() != LoanKind::Shared
+                || checked.target() != fact.origin()
             {
                 return None;
             }
@@ -222,6 +277,22 @@ pub(super) fn certify(
                     owner_argument: owner_move.argument(),
                     element: element.symbol(),
                     transfer,
+                    transfer_guard: plan.named_range_transfer_guard().filter(
+                        |&(control, condition, exact)| {
+                            let (NamedRangeLoopTransfer::Continue(jump)
+                            | NamedRangeLoopTransfer::Break(jump)) = exact
+                            else {
+                                return false;
+                            };
+                            transfer == Some(exact)
+                                && [control, condition, jump]
+                                    .iter()
+                                    .all(|id| id.source_unit() == unit)
+                                && control != condition
+                                && condition != jump
+                                && control != jump
+                        },
+                    ),
                 },
             ))
         })

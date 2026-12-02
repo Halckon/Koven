@@ -57,6 +57,7 @@ pub(in crate::ownership_checking::compilation_unit) mod nullable_recurrence;
 mod owner_cleanup;
 mod owner_transport;
 pub(in crate::ownership_checking::compilation_unit) mod paired_range_association;
+mod partial_resource;
 mod skipped_direct;
 pub(super) use paired_range_association::same_backing::Scope as SameBackingScope;
 pub(super) mod nested_range_binding;
@@ -191,6 +192,8 @@ pub(super) struct Analysis {
     pub(super) drops: Vec<UnitDropFact>,
     pub(super) conditional_receiver_drops: Vec<UnitConditionalReceiverDropFact>,
     pub(super) deferred: Vec<UnitOwnershipDeferredFact>,
+    pub(super) prepared_partial_resources: BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
+    pub(super) prepared_loop_resources: BTreeMap<UnitExpressionId, super::super::PreparedLoopResource>,
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -319,6 +322,7 @@ struct DropPlanner<'a, 'checker> {
     )>,
     planned_iterations: std::collections::BTreeSet<UnitStatementId>,
     resource_deferred: Vec<UnitOwnershipDeferredFact>,
+    partial_resource: partial_resource::Preparation,
     call_return_copy_source: Option<UnitSymbolId>,
     reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
@@ -448,6 +452,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             iteration_exits: Vec::new(),
             planned_iterations: std::collections::BTreeSet::new(),
             resource_deferred: Vec::new(),
+            partial_resource: Default::default(),
             call_return_copy_source: None,
             reselected_assignment: None,
             rc_projection_scope: None,

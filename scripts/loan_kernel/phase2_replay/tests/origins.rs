@@ -138,3 +138,100 @@ fn extra_statements_or_a_different_selected_leaf_prevent_a_wrapper_proof() {
         assert!(from_source(source, "leaf", "nameOf").is_err());
     }
 }
+
+fn initializer(source: &str) -> Result<(Span, Span, Span), String> {
+    origin_input::initializer_origin(source, "leaf", "nameOf", "main", "view")
+}
+
+fn at(start: usize, name: &str) -> Span {
+    Span {
+        start,
+        end: start + name.len(),
+    }
+}
+
+#[test]
+fn both_caller_lifetimes_initialize_from_the_same_binding_and_field() {
+    for source in [LAST_USE, LIVE_SOURCE] {
+        assert_eq!(
+            initializer(source).unwrap(),
+            (at(320, "source"), at(409, "source"), at(17, "name"))
+        );
+    }
+}
+
+#[test]
+fn a_second_parameter_origin_selects_its_binding_even_when_supplied_first() {
+    let source = LAST_USE
+        .replace(
+            "from source = leaf(second, source)",
+            "from second = leaf(source, second)",
+        )
+        .replace(
+            "nameOf(source, other)",
+            "nameOf(second = other, source = source)",
+        );
+    let name = source.find("val other =").unwrap() + "val ".len();
+    let operand = source.find("second = other").unwrap() + "second = ".len();
+    assert_eq!(
+        initializer(&source).unwrap(),
+        (at(name, "other"), at(operand, "other"), at(17, "name"))
+    );
+}
+
+#[test]
+fn an_aliased_argument_keeps_its_own_occurrence_as_the_origin() {
+    let source = LAST_USE.replace(
+        "nameOf(source, other)",
+        "nameOf(second = source, source = source)",
+    );
+    let operand = source.find("source = source)").unwrap() + "source = ".len();
+    assert_eq!(
+        initializer(&source).unwrap(),
+        (at(320, "source"), at(operand, "source"), at(17, "name"))
+    );
+}
+
+#[test]
+fn the_initializer_requires_the_proved_wrapper_and_its_named_local_operands() {
+    let other = LAST_USE.replace("fun main()", "fun alternate(borrow source: Holder, borrow second: Holder): borrow String from source = leaf(second, source)\nfun main()")
+        .replace("view = nameOf(", "view = alternate(");
+    let temporary = LAST_USE.replace(
+        "nameOf(source, other)",
+        "nameOf(source, Holder(\"temporary\"))",
+    );
+    let invalid_leaf = LAST_USE.replace(
+        "from selected = selected.name",
+        "from selected = spare.name",
+    );
+    for source in [&other, &temporary, &invalid_leaf] {
+        assert!(initializer(source).is_err());
+    }
+}
+
+#[test]
+fn same_spelled_names_in_another_class_or_function_cannot_supply_the_origin() {
+    let prefix =
+        "class Other(val name: String)\nfun shadow(): Unit { val source = Other(\"other\") }\n";
+    let source = format!("{prefix}{LAST_USE}");
+    let shift = prefix.len();
+    assert_eq!(
+        initializer(&source).unwrap(),
+        (
+            at(shift + 320, "source"),
+            at(shift + 409, "source"),
+            at(shift + 17, "name")
+        )
+    );
+}
+
+#[test]
+fn a_proved_three_argument_wrapper_is_outside_the_two_operand_initializer_query() {
+    let source = LAST_USE.replace(
+        "borrow second: Holder): borrow String from source = leaf(second, source)",
+        "borrow second: Holder, flag: Boolean): borrow String from source {\nif (flag) { return leaf(second, source) }\nreturn leaf(second, source)\n}",
+    ).replace("nameOf(source, other)", "nameOf(source, other, true)");
+    let input = from_source(&source, "leaf", "nameOf").unwrap();
+    assert_eq!(check(&input).unwrap().source_parameter(), 0);
+    assert!(initializer(&source).is_err());
+}

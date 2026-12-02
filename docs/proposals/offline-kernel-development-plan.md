@@ -34,7 +34,11 @@ v1 推进时，先在同一套图、语料和预期上重放旧、新两份编�
 
 首次取证使用主干 `52d69cccdedefe475bf47aee52cb3648d342b91f` 的前端。四份既有源码都通过 Phase 2。内核得到两例接受、两例拒绝，两份 P0 固定编译器的静态诊断与下文字段表一致。将 `first` 改名为 `payload`，再在读取前加入中文注释后，L0132 主区间随源码变为 `192..199`，字段声明和形参变为 `45..52`、`81..99`。交换泛型类型实参，使同一字段实例化为 Int 时，内核和两个编译器都接受。
 
-此重放覆盖一个已初始化的 MoveOnly 根、一级普通字段和单个 Own 实参。它验证正常调用路径上的复制与交付。原生析构时机、跨 Unit 和生产阶段交接继续按各自的验收记录推进。轮换 v1 时先用 Git 核对两次检出中的宿主、内核和四份语料是否相同，再运行同一命令。记录有变化的输入，保留 P0 的编译器差分作为独立对照。专用原型 CI 随离线切片变更运行。仅前端源码或 manifest 变更时，由 v1 基线轮换在目标提交重放，或使用专用工作流的手动入口。
+上述固定提交覆盖一个已初始化的 MoveOnly 根、一级普通字段和单个 Own 实参。它验证正常调用路径上的复制与交付。原生析构时机、跨 Unit 和生产阶段交接继续按各自的验收记录推进。轮换 v1 时先用 Git 核对两次检出中的宿主、内核和四份语料是否相同，再运行同一命令。记录有变化的输入，保留 P0 的编译器差分作为独立对照。专用原型 CI 随离线切片变更运行。仅前端源码或 manifest 变更时，由 v1 基线轮换在目标提交重放，或使用专用工作流的手动入口。
+
+后续字段宿主沿同一根读取非空直接调用中的各个显式 Own 实参，按源码顺序提交用途，按已解析的形参下标取得实例化类型和声明区间。`both(value = h.n, all = h)` 先复制 Int 字段，再移交整值；交换为 `both(all = h, value = h.n)` 时，字段读取命中 L0131，两个关联区间分别指向先前交付的 `h` 和 `value` 形参。任一实参超出范围就不能提交该调用的投影。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test fields field_cases` 可复验混合及逆序具名调用、同类型泛型形参、L0132 与范围外实参。
+
+另用 `Holder(val n: Int, val m: Int)` 作原生对照。两参版按 `one, whole` 声明，三参版按 `one, whole, two` 声明，分别传入 `h.n`、`h` 和 `h.m`。每版再倒转形参声明顺序，对两种声明各测试位置调用与所有全具名排列，共 20 个程序。四份固定 v1 编译器每份接受 7 例、拒绝 13 例。宿主报告的首个拒绝均与 v1 的 L0131 及三个字节区间一致。接受例均用 `Holder(17, 29)` 实际运行，28 次执行都退出 0，二参版输出一行 `17`，三参版依次输出 `17`、`29`，stderr 为空。这个对照验证传入值和求值次序，析构时机另行验证。
 
 ### 入口重放的标准声明
 
@@ -263,6 +267,10 @@ Rust 的 `return_origin::check` 从 leaf 实际返回的稳定字段出发，核
 
 两份固定编译器都复现了上文两例 L0162 的主区间与关联区间。修正第二个分支后，两者与离线内核都接受。只将第一个分支改为具名实参并重排，两者与内核都将错误调用定位到 `310..330`，关联声明仍为 `151..157`。两份含 caller 的源码各自获得相同的被调方证明；编译器检查完整文件时，last-use 通过，live-source 在调用方的 `436..442` 报 L0135。
 
+调用方初始化来源的重放提交为 `00aba9c6fa49c961286c3c62e8fbdb9cd762a82a`，沿用以上 `--test origins` 命令。对指定的 `borrow val`，宿主在同一快照中核对被调方证明、初始化调用目标、两个局部实参与它们绑定的形参。last-use 和 live-source 都选中声明 `320..326` 的局部、实参 `409..415` 和字段声明 `17..21`。具名实参换序或两实参指向同一局部时，仍能保留被选中那一次出现的位置。查询限于二实参和当前块内先前声明的普通局部；三实参 guard、调用方最后一次使用与原生执行各自保留独立的验证边界。
+
+以 live-source 为种子，分别改变 wrapper 声明且实际返回的来源形参、两具名实参的先后、每个实参选用的局部，以及读取结果前移动的局部。这五个二值选择组成 32 份源码。初始化查询均指向实际选中的局部和对应实参位置。两份固定编译器各接受 16 例、拒绝 16 例。每个 L0135 的起借标签均与该次查询返回的实参区间相同。
+
 用 P0 两份固定 `kovenc` 重放以下命令，静态差分各 4/4。另将 [last-use 正例](../../scripts/loan_kernel/differential_cases/wrapper-origin-last-use.ko)复制至临时目录分别执行 `kovenc run wrapper-origin-last-use.ko`，两者均退出 2、stdout 为空，报 `native object UnsupportedSource: frontend lowering failed with UnsupportedNode`。此样例的原生输出和执行时来源仍是缺口。
 
 ```sh
@@ -273,6 +281,8 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 `return_origin::caller::check` 消费前述被调方证明，宿主将调用关联到已验证的 wrapper，内核在正常返回边把所选形参映射到 caller 的具体实参和 owner。验证限于单个显式绑定及完整的直线使用序列，移动均为传给已解析 Own 形参的具名 MoveOnly 整值。输入提供每次使用所在的完整语句和显式终止边；零使用绑定的终止边位于 initializer 完成处。同一条只读调用中多次出现绑定时，各实参按源码顺序检查，借用持续到整条调用完成。无关 Shared 实参的调用期借用在正常返回后结束，两个实参指向同一 owner 时仍保留被选中位置的身份。
 
+具名双实参可能按与形参声明相反的顺序出现。`caller::check_with_order` 接收宿主解析的求值顺序，并在调用范围内按该顺序校验两个实参的非空字节区间互不重叠。`Input.arguments` 始终按形参存放，因此即使两个实参指向同一局部，冲突也定位至 `from` 指定的那次出现。原 `caller::check` 沿用声明顺序。
+
 [真实来源与字节锚点对照](../../scripts/loan_kernel/rust/tests/wrapper_origins.rs)在标准 last-use 样例中核对 `view` 使用后的语句结束位置 460，此后可移动来源。活跃期间移动来源命中 L0135，主区间 `436..442`，来源实参 `409..415`，消费形参 `43..56`。两份固定编译器都接受去掉唯一使用的变体。将来源改为第二个形参并让两个实参引用同一 owner，编译器均将冲突关联到第二处 `417..423`。在成功样例最后再消费一次来源则均命中 L0131，主区间 `493..499`，此前移动 `473..479`，消费形参 `43..56`。这些是静态 `check` 证据。通用 CFG 活性推导与前述原生 lowering 缺口分别保留。
 
 ### 一级字段重借的 Rust 首诊断
@@ -282,6 +292,12 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 固定较早主干 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 的编译器（SHA-256 `f581b8de85ea2625a665600a150e4b1ab44623ffb6b26b58dde0a1cdd9277b72`）与 #526 合入点 `387614cdd27b201846d351a65388621b8ff8ee3f` 的编译器（`4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52`）。用两份工件分别检查 64 份 `String` 字段源码，变化项为父借用模式、两个字段的可写性、两个形参各自的模式和第二个实参选中的字段。另以源码锚点向 Rust 检查器交付相应的声明与调用输入。每份编译器均有 21 例接受、37 例首报 L0134、6 例首报 L0135，首条错误码及主位置、来源、所选形参三个区间与 Rust 逐例一致。较早实参为 Inout 时，L0135 的来源只覆盖其 `&`；为 Shared 时覆盖完整字段表达式。
 
 11 例在完整编译器中另有第二条 L0134。Rust 接口只交付首条拒绝。本片验收限于静态判定和来源位置；字段写入及条件析构的原生效果分别保留原有验证缺口。
+
+### 从 Phase 2 源码快照取得字段重借输入
+
+固定提交 `24a92099fae9e6b3f238a064ce116e0352e3d739` 后，运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test field_reborrow`。九项[定向测试](../../scripts/loan_kernel/phase2_replay/tests/field_reborrow.rs)在同一份已通过名称和基础类型检查的快照中解析父形参、普通 class、两个实参和所选形参。宿主用字段符号和声明名称区间定位主构造器中的 `val` 或 `var`，用已解析投影的类型处理具体泛型实例。隐式 `borrow`、交换读写次序、多字节前缀和字段改名均有回归。
+
+四份原始源码各自产生完整输入，内核接受不同字段的读写；同字段冲突命中 L0135，只读父借用和只读字段命中 L0134。再把前述 64 份源码逐一交给宿主，得到的字段身份、可写性、形参和实参区间均与源码吻合，全部首条判定与位置复现两份固定编译器的结果。宿主仅检查所选 caller 中这一次调用的入参，目标函数取已解析签名。宿主读取的 Phase 2 产物和现有解析器均来自生产前端的只读 API。固定同一内核、宿主和语料，分别取较早主干 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 与 #538 合入点 `6504c641de949e6026f8f9a134457f040152a4e3` 的前端源码，在干净目录执行宿主全套测试，各通过 25 项，其中 9 项为本片。
 
 ## P2 扩展证据与迁移边界
 
@@ -315,7 +331,9 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 再把两个源文件分别改名为 `src/app/Same.ko` 和 `src/lib/Same.ko`，在各自干净副本重放三例。负例各产生一条诊断，主位置和标签均指向对应包内的完整相对路径，字节区间与表中一致。使用 P0 记录的三份编译器工件（SHA-256 前缀依次为 `4b907093`、`f277132a`、`f581b8de`），每份六次，共 18 次项目静态检查。
 
-离线 Rust 包装来源输入目前只保存单一源码长度。后续跨文件投影须同时核对主诊断与来源标签的文件身份和文件内区间，以上六例作为迁移对照。
+离线 Rust 查询 `return_origin::check_units` 接受两份源码长度和已解析的声明、实参绑定及返回位置。它按所属文件验证每个区间。错叶函数时主区间与来源标签属于 leaf，错实参时两者属于 wrapper。宿主负责把这两个角色映射到文件身份，并确保字段声明来自 leaf 文件。原单文件入口仍为后续调用方查询交付借用证明。
+
+在仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test cross_unit_origins`。测试手工提供双文件项目的类型与绑定事实，核对上述正反例、两文件中的相同数字区间，以及在另一文件长度内有效的越界区间。跨文件 Phase 2 投影和按完整逻辑路径呈现诊断是下一步。
 
 ### 一层 Shared 包装的原生对照
 
@@ -331,6 +349,26 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 从仓库根目录运行 `python3 -m scripts.tests.test_ir1_wrapper_origins --compiler <kovenc>`。这两次成功取证单独计数。原样例的工具错误继续保留；这里的运行结果只覆盖使用固定标记的消费函数。
 
 本轮本地验收在 macOS arm64 上通过 Rust 25 项单元测试、5 项宿主集成测试、rustfmt 和全 target Clippy。专用工作流列出的 Python 39 组测试在 3.9.6 和 3.12.13 上各通过 360 项，均无跳过。以上为本地结果。
+
+### 跨文件返回借用的原生观察
+
+在[双文件项目](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/project.toml)的临时副本根目录运行以下命令。`Observe.ko` 放在源根之外，追加到包装函数所在文件后，项目仍只有两个源码单元。两个入口以相同顺序构造保存 `"first"` 和 `"second"` 的对象，固定布尔值为 `true`，只交换传给观察函数的两个对象实参。观察函数先消费无关对象，打印借用结果，再消费来源对象。
+
+```sh
+cat Observe.ko >> src/app/Wrap.ko
+"$KOVENC" check --project project.toml
+"$KOVENC" run --project project.toml --entry app.observeFirst
+"$KOVENC" run --project project.toml --entry app.observeSecond
+```
+
+先保留原有 `nameOf` 的两个返回出口。再在相同副本上仅将 `nameOf` 的整个块函数体替换为 `= leaf(second, source)`，保留三个形参和调用点，重跑后三条命令。P0 三份固定编译器的观测一致。
+
+| 包装函数体 | 静态检查 | 两个入口分别执行的结果 |
+|---|---|---|
+| 带条件的两个返回出口 | 退出 0、无输出 | 均在构建阶段退出 1，stdout 为空，报告 `frontend lowering failed with UnsupportedNode`。 |
+| 直接返回叶函数的借用 | 退出 0、无输出 | 均退出 0，stderr 为空。第一个入口依次输出 `taken`、`first`、`taken`，第二个入口中间一行为 `second`。每行以 LF 结束。 |
+
+这个对照覆盖表达式体的跨包原生返回。带条件的包装函数仍缺原生运行证据。[观察入口源码](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/Observe.ko)
 
 ## 普通可变资源槽的覆盖赋值对照
 

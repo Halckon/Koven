@@ -4,6 +4,7 @@ mod adjacent;
 mod adjacent_borrow_results;
 mod borrow_call_index;
 mod borrow_call_rollback;
+mod neutral_guard;
 mod normalization;
 mod publication;
 mod range_use_rollback;

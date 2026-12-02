@@ -11,6 +11,7 @@ use crate::{
     },
 };
 
+use super::super::call_operand_flow::CallOperandFlow;
 use super::{BodyChecker, ExpressionCheck};
 
 impl BodyChecker<'_> {
@@ -52,11 +53,13 @@ impl BodyChecker<'_> {
                     "cannot infer Map key and value types without type arguments or contextual type",
                     call_span,
                 )?;
-                self.check_construction_operands(source, arguments, return_type)?;
-                return Ok(ExpressionCheck {
-                    ty: self.error_type(),
-                    falls_through: true,
-                });
+                return self.failed_map_construction(
+                    source,
+                    expression,
+                    &[],
+                    arguments,
+                    return_type,
+                );
             }
         } else {
             self.emit(
@@ -64,24 +67,17 @@ impl BodyChecker<'_> {
                 "map construction accepts exactly two type arguments",
                 call_span,
             )?;
-            self.check_rejected_construction_operands(
+            return self.failed_map_construction(
                 source,
+                expression,
                 type_arguments,
                 arguments,
                 return_type,
-            )?;
-            return Ok(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            );
         };
 
         if self.is_error(key_type) || self.is_error(value_type) {
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(source, expression, &[], arguments, return_type);
         }
 
         if !self.is_hashable_type(key_type)
@@ -106,11 +102,7 @@ impl BodyChecker<'_> {
                 "Map key type must be Hashable",
                 key_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(source, expression, &[], arguments, return_type);
         }
 
         if !self.could_be_structurally_storable_type(value_type) {
@@ -129,11 +121,7 @@ impl BodyChecker<'_> {
                 "container value type is not structurally storable",
                 val_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(source, expression, &[], arguments, return_type);
         }
 
         if !arguments.is_empty() {
@@ -142,8 +130,7 @@ impl BodyChecker<'_> {
                 "mapOf and mutableMapOf do not accept arguments in v1",
                 call_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(self.failed_construction());
+            return self.failed_map_construction(source, expression, &[], arguments, return_type);
         }
 
         if self.contains_unresolved_call_type(key_type)
@@ -175,6 +162,28 @@ impl BodyChecker<'_> {
         Ok(ExpressionCheck {
             ty: map_ty,
             falls_through: true,
+        })
+    }
+
+    fn failed_map_construction(
+        &mut self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+        type_arguments: &[TypeRefId],
+        arguments: &[CallArgument],
+        return_type: UnitTypeId,
+    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        for &type_ref in type_arguments {
+            self.resolve_body_type_ref(source, type_ref)?;
+        }
+        let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
+        for argument in arguments {
+            flow.check(self, source, argument.value, None, None, return_type)?;
+        }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
+        Ok(ExpressionCheck {
+            ty: self.error_type(),
+            falls_through: flow.falls_through(),
         })
     }
 }
