@@ -119,6 +119,31 @@ class ConformanceGateSelfTests(unittest.TestCase):
         }
         self.expectations_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
+    def test_complete_evidence_rejects_identically_partial_host_bundles(self) -> None:
+        kovenc = _make_mock_compiler(self.root / "kovenc", 'print("hello")\n')
+        bundles = [self.root / "macos", self.root / "linux"]
+        for bundle in bundles:
+            gate.evaluate_suite(
+                kovenc=kovenc,
+                corpus_root=self.corpus,
+                expectations_path=self.expectations_path,
+                compiler_commit="05b1f3b6",
+                selected_probes=["p01_ok"],
+                include_programs=False,
+                evidence_dir=bundle,
+            )
+
+        options = ["--corpus", str(self.corpus), "--expectations", str(self.expectations_path)]
+        compare = ["--compare-evidence", *map(str, bundles), *options]
+        self.assertEqual(gate.main(compare), 0)
+        for command in (compare, ["--verify-evidence", str(bundles[0]), *options]):
+            with self.subTest(command=command[0]), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(gate.main([*command, "--require-complete"]), 1)
+                self.assertIn("missing probes:", stderr.getvalue())
+                self.assertIn("p02_diag", stderr.getvalue())
+                self.assertIn("missing programs:", stderr.getvalue())
+                self.assertIn("word_count", stderr.getvalue())
+
     def test_1_all_expected_cases_pass_and_raw_evidence_files_written(self) -> None:
         kovenc = _make_mock_compiler(
             self.root / "kovenc",
@@ -191,6 +216,7 @@ sys.exit(1)
                 [
                     "--verify-evidence",
                     str(evidence_dir),
+                    "--require-complete",
                     "--corpus",
                     str(self.corpus),
                     "--expectations",
@@ -724,22 +750,21 @@ sys.exit(1)
             baseline_path=self.baseline_path,
         )
         self.assertTrue(parity["parity_passed"])
-        self.assertEqual(
-            gate.main(
-                [
-                    "--compare-evidence",
-                    str(ev_seq),
-                    str(ev_par),
-                    "--corpus",
-                    str(self.corpus),
-                    "--expectations",
-                    str(self.expectations_path),
-                    "--baseline",
-                    str(self.baseline_path),
-                ]
-            ),
-            0,
-        )
+        compare = [
+            "--compare-evidence",
+            str(ev_seq),
+            str(ev_par),
+            "--corpus",
+            str(self.corpus),
+            "--expectations",
+            str(self.expectations_path),
+            "--baseline",
+            str(self.baseline_path),
+        ]
+        self.assertEqual(gate.main(compare), 0)
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(gate.main([*compare, "--require-complete"]), 1)
+        self.assertIn("requires distinct host systems", stderr.getvalue())
 
         # Verify DocsChecker.check_conformance_corpus detects tampered expectations.json
         checker = DocsChecker(self.root)

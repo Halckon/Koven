@@ -51,12 +51,16 @@ impl Checker<'_> {
         escaping: bool,
     ) -> Result<Flows, OwnershipCheckingError> {
         let candidate = self.prefix_plan(control);
-        let original = candidate.as_ref().map(|_| self.resource_snapshot(&state));
-        let mut unchanged = true;
-        let mut prefix = self.check_expression(condition, state, ExpressionUse::Read)?;
-        if let Some(entry) = &original {
-            unchanged &= self.prefix_unchanged(entry, &prefix);
+        let scoped_guard = self.observes_exact_guard(control, condition);
+        let evaluation =
+            self.evaluate_guard_once(condition, state, candidate.is_some() || scoped_guard)?;
+        let mut unchanged = candidate.is_none()
+            || evaluation.preserves_legacy_prefix(self.unit_expression(condition));
+        if scoped_guard {
+            self.record_exact_guard(control, condition, evaluation.exact);
         }
+        let original = evaluation.entry;
+        let mut prefix = evaluation.flows;
         let Some(base) = prefix.next.take() else {
             return Ok(prefix);
         };

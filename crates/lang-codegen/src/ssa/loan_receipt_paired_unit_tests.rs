@@ -32,7 +32,59 @@ fun launch(): Unit { run(Node()) }";
     check_receiver_sequence::<3>(BODY);
 }
 
+#[test]
+fn owned_shared_receiver_sequence_accepts_caller_neutral_value_abi() {
+    const BODY: &str = r#"
+class Node {
+    fun touch(own marker: Int): Int {
+        if (marker == 9) { println("nine") } else { println("wrong") }
+        return marker
+    }
+    fun other(): Int { println("last"); return 2 }
+}
+fun run(own node: Node): Unit { node.touch(9); node.other() }
+fun launch(): Unit { run(Node()) }"#;
+    check_receiver_sequence_with_value::<2>(BODY, Some((0, 9)), b"nine\nlast\nnine\nlast\n");
+
+    let computed = format!(
+        "package p\nfun pick(): Int = 9\n{}",
+        BODY.replace("node.touch(9)", "node.touch(pick())")
+    );
+    let mut sources = SourceMap::new();
+    let (source, file) = unit_lower_test_support::parsed(&mut sources, "p/main.ko", &computed);
+    let (environment, types) = standard_environments();
+    for input in [
+        SourceUnitInput::new("root", "p/main.ko", source, &file),
+        SourceUnitInput::memory_document(source, &file),
+    ] {
+        let inputs = [input];
+        let (names, typed, owned) =
+            unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+        let entry = unit_lower_test_support::declaration(&names, "p", "launch");
+        let (lowered, routes) = crate::ssa::refine::observe_routing(|| {
+            crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+                &sources, &inputs, &names, &types, &typed, &owned, entry,
+            )
+        });
+        let (program, entry) = lowered.expect("a computed Value operand remains legal");
+        assert!(
+            !routes.iter().any(|name| name.starts_with("koven.p.run.d")),
+            "{routes:?}"
+        );
+        verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
+
 fn check_receiver_sequence<const N: usize>(body: &str) {
+    check_receiver_sequence_with_value::<N>(body, None, b"");
+}
+
+fn check_receiver_sequence_with_value<const N: usize>(
+    body: &str,
+    value_call: Option<(usize, i128)>,
+    stdout: &[u8],
+) {
     let mut sources = SourceMap::new();
     let (left, left_file) =
         unit_lower_test_support::parsed(&mut sources, "p/run.ko", &format!("package p{body}"));
@@ -85,7 +137,7 @@ fn check_receiver_sequence<const N: usize>(body: &str) {
             assert!(callers.next().is_none());
             assert!(routes.contains(&caller.name), "actual route: {routes:?}");
             assert!(receipts.iter().all(|receipt| receipt.caller != caller.id()));
-            assert_lifecycle(&sources, facts, calls, caller, module);
+            assert_lifecycle(&sources, facts, calls, caller, module, value_call);
         }
         verify_program(&program).unwrap();
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
@@ -106,7 +158,7 @@ fn check_receiver_sequence<const N: usize>(body: &str) {
     let (_, llvm) = first_output.unwrap();
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
-    crate::native_tests::boxed_enum_tests::assert_success(&output, b"");
+    crate::native_tests::boxed_enum_tests::assert_success(&output, stdout);
 }
 
 fn receiver_calls<const N: usize>(
@@ -160,7 +212,9 @@ fn assert_lifecycle<const N: usize>(
     calls: [UnitExpressionId; N],
     caller: &Function,
     module: &Module,
+    value_call: Option<(usize, i128)>,
 ) {
+    use crate::ssa::model::ScalarConstant;
     let [block] = caller.blocks.as_slice() else {
         panic!("one ordinary caller block");
     };
@@ -209,7 +263,31 @@ fn assert_lifecycle<const N: usize>(
                 ref arguments,
             } => {
                 assert_eq!(loans.get(next), Some(&loan));
-                assert!(arguments.is_empty());
+                if let Some((_, expected)) = value_call.filter(|(ordinal, _)| *ordinal == next) {
+                    let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
+                        panic!("one actual Value operand independent from the receiver loan");
+                    };
+                    let [delivery] = block
+                        .instructions
+                        .iter()
+                        .take_while(|&&id| id != instruction.id)
+                        .filter_map(|&id| caller.instruction(id))
+                        .filter(|row| row.results.as_slice() == [*argument])
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("one Value producer before actual method dispatch");
+                    };
+                    assert_eq!(
+                        delivery.operation,
+                        Operation::Constant(ScalarConstant::Integer(expected))
+                    );
+                    assert_eq!(
+                        sources.slice(delivery.origin.span()).unwrap(),
+                        expected.to_string()
+                    );
+                } else {
+                    assert!(arguments.is_empty());
+                }
                 let fact = owned
                     .receiver_fact(calls[next])
                     .expect("this caller's real fact");
@@ -222,8 +300,9 @@ fn assert_lifecycle<const N: usize>(
                     .rsplit_once('.')
                     .unwrap()
                     .1
-                    .strip_suffix("()")
-                    .unwrap();
+                    .split_once('(')
+                    .unwrap()
+                    .0;
                 assert!(
                     sources
                         .slice(dispatched)

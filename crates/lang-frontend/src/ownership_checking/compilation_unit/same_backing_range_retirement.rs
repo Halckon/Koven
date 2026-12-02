@@ -41,6 +41,7 @@ pub struct Receipt {
     pub(super) owner_drop: UnitDropFact,
     pub(super) owner_move: UnitExpressionId,
     pub(super) typed_mixed_move: Option<UnitValueDeliveryFact>,
+    pub(super) guard: Option<UnitExpressionId>,
 }
 
 impl Receipt {
@@ -55,6 +56,10 @@ impl Receipt {
     /// Exact conditional final argument.
     pub fn control(&self) -> UnitExpressionId {
         self.early.control
+    }
+    /// Authenticated authored condition, only on the exact nonmixed comparison.
+    pub fn guard(&self) -> Option<UnitExpressionId> {
+        self.guard
     }
     /// Actual bare return while evaluating the final argument.
     pub fn early_point(&self) -> UnitDropPoint {

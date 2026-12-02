@@ -9,8 +9,10 @@ source 函数、无捕获指针和 concrete closure 的参数/返回签名分别
 thunk body；同签名的不同 lambda 不共用环境布局。capture 字段按已发布 mode 与只读具体类型
 映射，运行期环境值不进入 instance key，也不在 frontend 类型 arena 新增类型。
 
-single 的布局/形成/签名位于 `lower_frontend/source_closure/`；unit 的具体 ABI 位于
-`unit_lower/callable_abi.rs` 和 `unit_lower/closure/`。unit 将选定 runtime initializer token
+历史 single 见证的布局、形成与签名位于 `lower_frontend/source_closure/`；Unit 的具体 ABI
+入口为 [`call_lifetimes::callable_abi`](../../crates/lang-codegen/src/ssa/unit_lower/call_lifetimes.rs)
+与 [`unit_lower/closure`](../../crates/lang-codegen/src/ssa/unit_lower/closure/)。
+下文的“两入口”验收为相应交付时的历史证据，不等于今天还有两条生产管线。Unit 将选定 runtime initializer token
 冻结在 plan 中，仅选定 lambda 的 Resource/deinit 需求进入已有 nominal worklist。
 正常无捕获 factory 返回沿 source memo 查找，不按 Fn 类型猜测返回来源。
 
@@ -23,6 +25,20 @@ lambda 与已验证 factory。unit 对确有 canonical Function、sealed selecte
 实际发布的 Lambda origin，return 后不可运行的 lambda 不产生 thunk；可运行 nested
 lambda 仍是明确拒绝边界。具体构造 storage 使用结构化 descriptor demand 与相应
 ownership construction/loan 计划，类型元信息不当作 runtime layout demand。
+
+## KovenNative 物理边界与通用交付差距
+
+[通常的 `FnAbiPlan`](../../crates/lang-codegen/src/abi.rs) 紧随已验证 SSA，为 KovenNative
+调用区分普通 Value、LoanAddress 与受限 ScopedOwner；借用或 Range 返回另外保留原来源形参
+的序号。这个表示不重新推导所有权，也没有实现 C ABI 策略。
+
+已支持的 `ScopedOwningCallable` 不是任意可逃逸的 owning callable。
+[SSA 验证器](../../crates/lang-codegen/src/ssa/verify/scoped_owning_callable.rs)仅接纳受封闭验证的
+实际具体环境与同步直达交付形状，[LLVM 适配器](../../crates/lang-codegen/src/llvm/adapter/scoped_owning_callable.rs)
+消费已验证方案，并管理受限 backing slot 的存活期。
+[普通 owning 形参的近例](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/callable_slots.rs)
+`fun run(own cb: move () -> Unit) { val used = cb() }` 则通过前端，在无可核验具体交付来源时
+于形参处返回 `UnsupportedNode`；不能把只借用的 callable view 当作拥有的环境来调用或释放。
 
 ## 求值、借用与清理
 

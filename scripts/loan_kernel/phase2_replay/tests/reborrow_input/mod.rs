@@ -1,0 +1,302 @@
+//! 将所选函数唯一一次直接调用的一级字段借用，投影为离线内核的输入。
+use crate::host::{bytes, function, message, type_class, with_source};
+use koven_offline_kernel::{
+    field_reborrow::{Argument, FieldDecl, Input},
+    field_values::{Field, ValueParameter},
+    input::{Mode, Span},
+};
+use lang_frontend::{
+    ast::{ExpressionId, ItemId, StatementId},
+    name_resolution::{
+        CompilationUnitNames, SourceUnitId, Symbol, SymbolKind, UnitDeclaration,
+        UnitReferenceTarget, UnitSymbolId,
+    },
+    parser::{
+        CallArgument, Expression, FunctionBody, FunctionForm, Item, NameMarker,
+        ParameterModeMarker, Statement, SyntaxAst, VariableKind,
+    },
+    type_checking::{
+        BuiltinType, CallableResultSource, CompilationUnitTypes, ExpressionCategory, NominalKind,
+        ParameterMode, UnitAggregateProjectionReceiver, UnitCallTarget, UnitCallableSignature,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
+    },
+};
+
+fn mode(value: ParameterMode) -> Result<Mode, String> {
+    match value {
+        ParameterMode::Borrow => Ok(Mode::Shared),
+        ParameterMode::Inout => Ok(Mode::Inout),
+        ParameterMode::Value => Err("requires a borrow or inout parameter".into()),
+    }
+}
+
+fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {
+    rows.iter()
+        .position(|(found, _)| *found == key)
+        .unwrap_or_else(|| {
+            rows.push((key, value));
+            rows.len() - 1
+        })
+}
+
+struct Snapshot<'a> {
+    ast: &'a SyntaxAst,
+    names: &'a CompilationUnitNames,
+    typed: &'a CompilationUnitTypes,
+    unit: SourceUnitId,
+    unit_type: UnitTypeId,
+}
+
+impl<'a> Snapshot<'a> {
+    fn item(&self, mut id: ItemId) -> Result<&'a Item, String> {
+        loop {
+            match self.ast.items().get(id).map_err(message)?.payload() {
+                Item::Modified { declaration, .. } => id = *declaration,
+                item => return Ok(item),
+            }
+        }
+    }
+
+    fn statement(&self, id: StatementId) -> Result<&Statement, String> {
+        Ok(self.ast.statements().get(id).map_err(message)?.payload())
+    }
+
+    fn symbol(&self, id: UnitSymbolId, kind: SymbolKind) -> Result<&'a Symbol, String> {
+        self.names
+            .source_units()
+            .get(self.unit.index())
+            .and_then(|u| u.resolution().symbols().get(id.symbol().index()))
+            .filter(|s| id.source_unit() == self.unit && s.kind() == kind && !s.is_synthetic())
+            .ok_or_else(|| "missing source declaration for symbol".into())
+    }
+
+    fn callable(&self, decl: &UnitDeclaration) -> Result<&'a UnitCallableSignature, String> {
+        self.typed
+            .signatures()
+            .declaration(decl.id())
+            .and_then(|d| d.callable())
+            .filter(|s| {
+                decl.source_unit() == self.unit
+                    && decl.kind() == SymbolKind::Function
+                    && s.type_parameters().is_empty()
+                    && s.receiver().is_none()
+                    && s.result_source() == CallableResultSource::Owned
+                    && s.return_type() == self.unit_type
+            })
+            .ok_or_else(|| "requires a concrete ordinary Unit-returning function".into())
+    }
+
+    fn only_expression(&self, caller: &UnitDeclaration) -> Result<ExpressionId, String> {
+        let Item::Function {
+            form:
+                FunctionForm::ImplicitUnitBlock(block)
+                | FunctionForm::Explicit {
+                    body: FunctionBody::Block(block),
+                    ..
+                },
+            extension_receiver: None,
+            ..
+        } = self.item(caller.root())?
+        else {
+            return Err("caller must have a block body".into());
+        };
+        if let Statement::Block { elements } = self.statement(*block)?
+            && let [statement] = elements.as_slice()
+            && let Statement::Expression { expression } = self.statement(*statement)?
+        {
+            return Ok(*expression);
+        }
+        Err("caller must contain exactly one call statement".into())
+    }
+
+    /// 主构造器的 AST 保存 val/var。用同一 owner 和声明名称区间与真实字段符号相连。
+    fn field_decl(
+        &self,
+        owner: UnitTypeId,
+        id: UnitSymbolId,
+        ty: usize,
+    ) -> Result<FieldDecl, String> {
+        let Some(UnitTypeKind::Nominal { declaration, .. }) = self.typed.types().get(owner) else {
+            return Err("parent must have a source class type".into());
+        };
+        let field = self
+            .typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|d| d.nominal())
+            .filter(|n| n.kind() == NominalKind::Class)
+            .and_then(|n| n.fields().iter().find(|f| f.symbol() == id))
+            .ok_or("projected field must belong to the ordinary parent class")?;
+        let decl = &self.names.index().declarations()[declaration.index()];
+        let Item::Classifier(classifier) = self.item(decl.root())? else {
+            return Err("missing class declaration".into());
+        };
+        let symbol = self.symbol(id, SymbolKind::Field)?;
+        let syntax = classifier
+            .primary_constructor
+            .as_ref()
+            .and_then(|constructor| {
+                constructor
+                    .fields
+                    .iter()
+                    .find(|f| f.name == NameMarker::Present(field.span()))
+            })
+            .filter(|_| field.span() == symbol.span())
+            .ok_or("missing constructor field declaration")?;
+        let mutable = match syntax.kind {
+            VariableKind::Var => true,
+            VariableKind::Val => false,
+            _ => return Err("requires a val or var field".into()),
+        };
+        Ok(FieldDecl {
+            field: Field {
+                owner: 0,
+                ty,
+                span: bytes(symbol.span()),
+            },
+            mutable,
+        })
+    }
+
+    fn argument(
+        &self,
+        actual: &CallArgument,
+        root: UnitSymbolId,
+        expected: UnitTypeId,
+    ) -> Result<(UnitSymbolId, Span, Option<Span>), String> {
+        let member = self.ast.expressions().get(actual.value).map_err(message)?;
+        let Expression::Member {
+            receiver,
+            safe: false,
+            ..
+        } = member.payload()
+        else {
+            return Err("requires a direct ordinary field projection".into());
+        };
+        let base = self.ast.expressions().get(*receiver).map_err(message)?;
+        if !matches!(base.payload(), Expression::Name)
+            || !matches!(self.names.references_at(self.unit, base.span()), [r] if r.target() == &UnitReferenceTarget::Symbol(root))
+        {
+            return Err("field receiver must be the selected parent".into());
+        }
+        let receiver = UnitAggregateProjectionReceiver::Expression(UnitExpressionId::new(
+            self.unit, *receiver,
+        ));
+        let projection = self
+            .typed
+            .aggregate_projection(UnitExpressionId::new(self.unit, actual.value))
+            .filter(|p| p.receiver() == receiver && p.ty() == expected)
+            .ok_or("missing typed field projection for this argument")?;
+        let ampersand = match actual.mode_marker {
+            None => None,
+            Some(ParameterModeMarker::Inout(span)) => Some(bytes(span)),
+            _ => return Err("unexpected actual mode marker".into()),
+        };
+        Ok((projection.field(), bytes(member.span()), ampersand))
+    }
+}
+
+pub(super) fn from_source(source: &str, caller: &str) -> Result<Input, String> {
+    with_source(source, |ast, names, typed| {
+        let caller = function(names, caller)?;
+        let unit = caller.source_unit();
+        let snap = Snapshot {
+            ast,
+            names,
+            typed,
+            unit,
+            unit_type: typed
+                .types()
+                .builtin(BuiltinType::Unit)
+                .ok_or("missing Unit")?,
+        };
+        let [parent] = snap.callable(caller)?.parameters() else {
+            return Err("requires one parent parameter".into());
+        };
+        let root = parent.symbol().ok_or("missing parent symbol")?;
+        let parent_name = snap.symbol(root, SymbolKind::ValueParameter)?.span();
+        let owner = parent.ty();
+        let mut types = vec![(owner, type_class(typed, owner)?)];
+        let mut fields = Vec::new();
+        let parent = ValueParameter {
+            mode: mode(parent.mode())?,
+            ty: 0,
+            span: bytes(parent_name),
+        };
+
+        let expr = snap.only_expression(caller)?;
+        let Expression::Call {
+            callee,
+            arguments,
+            type_arguments_span: None,
+            ..
+        } = ast.expressions().get(expr).map_err(message)?.payload()
+        else {
+            return Err("requires a direct call".into());
+        };
+        let call = typed
+            .call(UnitExpressionId::new(unit, expr))
+            .ok_or("missing selected call")?;
+        let UnitCallTarget::Declaration(target) = call.target() else {
+            return Err("requires a top-level source callee".into());
+        };
+        if call.receiver().is_some()
+            || !matches!(
+                ast.expressions().get(*callee).map_err(message)?.payload(),
+                Expression::Name
+            )
+        {
+            return Err("requires a direct top-level call".into());
+        }
+        let parameters = snap
+            .callable(&names.index().declarations()[target.index()])?
+            .parameters();
+        if parameters.len() != 2 || arguments.len() != 2 || call.arguments().len() != 2 {
+            return Err("requires two source arguments and two selected parameters".into());
+        }
+        let mut bind = |i: usize| -> Result<_, String> {
+            let (actual, binding, formal) = (&arguments[i], &call.arguments()[i], &parameters[i]);
+            if actual.named_prefix.is_some()
+                || binding.argument_index() != i
+                || binding.parameter_index() != i
+                || binding.category() != ExpressionCategory::Place
+                || binding.mode() != formal.mode()
+                || binding.parameter_type() != formal.ty()
+            {
+                return Err(
+                    "requires two positional field places bound to their declared parameters"
+                        .into(),
+                );
+            }
+            snap.symbol(
+                formal.symbol().ok_or("missing selected parameter")?,
+                SymbolKind::ValueParameter,
+            )?;
+            let (id, place, ampersand) = snap.argument(actual, root, formal.ty())?;
+            let ty = intern(&mut types, formal.ty(), type_class(typed, formal.ty())?);
+            let field = intern(&mut fields, id, snap.field_decl(owner, id, ty)?);
+            Ok((
+                Argument {
+                    field,
+                    place,
+                    ampersand,
+                },
+                ValueParameter {
+                    mode: mode(formal.mode())?,
+                    ty,
+                    span: bytes(formal.span()),
+                },
+            ))
+        };
+        let (first, first_parameter) = bind(0)?;
+        let (second, second_parameter) = bind(1)?;
+        Ok(Input {
+            source_len: source.len(),
+            types: types.into_iter().map(|(_, class)| class).collect(),
+            parent,
+            fields: fields.into_iter().map(|(_, field)| field).collect(),
+            parameters: [first_parameter, second_parameter],
+            arguments: [first, second],
+        })
+    })
+}
