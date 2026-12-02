@@ -315,7 +315,37 @@ pub(super) fn guarded_main_output_literals(
     path: &std::path::Path,
     target: &str,
 ) -> Result<Vec<Span>, String> {
-    scoped::main_output(source, path, target, guarded_body)
+    scoped::main_output(source, path, target, guarded_body, false)
+}
+
+/// 入口可在 Boolean 调用之间执行已验证的零参数直线 Unit 调用。
+pub(super) fn replacement_main_output_literals(
+    source: &str,
+    path: &std::path::Path,
+    target: &str,
+) -> Result<Vec<Span>, String> {
+    scoped::main_output(source, path, target, guarded_body, true)
+}
+
+/// 将函数尾部的显式 Unit return 或自然结束作为同一个正常出口。
+fn normal_statements<'a>(
+    facts: &Source<'a>,
+    body: StatementId,
+) -> Result<(&'a [StatementId], Span), String> {
+    let statements = facts.block(body)?;
+    Ok(
+        if let [prefix @ .., tail] = statements
+            && let Statement::Expression { expression } = facts.statement(*tail)?.payload()
+            && let Expression::Return {
+                keyword_span,
+                value: None,
+            } = facts.expression(*expression)?.payload()
+        {
+            (prefix, bytes(*keyword_span))
+        } else {
+            (statements, at_end(bytes(facts.statement(body)?.span())))
+        },
+    )
 }
 
 fn guarded_body(
@@ -329,18 +359,7 @@ fn guarded_body(
     let mut before = Vec::new();
     let mut after = Vec::new();
     let mut branch = None;
-    let statements = facts.block(body)?;
-    let (statements, exit) = if let [prefix @ .., tail] = statements
-        && let Statement::Expression { expression } = facts.statement(*tail)?.payload()
-        && let Expression::Return {
-            keyword_span,
-            value: None,
-        } = facts.expression(*expression)?.payload()
-    {
-        (prefix, bytes(*keyword_span))
-    } else {
-        (statements, at_end(bytes(facts.statement(body)?.span())))
-    };
+    let (statements, exit) = normal_statements(facts, body)?;
     for &id in statements {
         if let Statement::Expression { expression } = facts.statement(id)?.payload()
             && let Expression::If {

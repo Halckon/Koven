@@ -9,6 +9,8 @@ mod guarded_output;
 mod host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
+#[path = "source_cleanup/replacement_main.rs"]
+mod replacement_main;
 #[path = "source_cleanup/scoped_exits.rs"]
 mod scoped_exits;
 #[path = "source_cleanup/scoped_main.rs"]
