@@ -129,9 +129,17 @@ impl BodyChecker<'_> {
         expected_span: Option<Span>,
         return_type: UnitTypeId,
         normal_writes: Option<&mut Option<LogicalNormalWrites>>,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         if expression.operator == BinaryOperator::Elvis {
-            return self.check_elvis(source, expression, expected, expected_span, return_type);
+            return self.check_elvis(
+                source,
+                expression,
+                expected,
+                expected_span,
+                return_type,
+                unit_lambda_tail,
+            );
         }
         let BinaryExpression {
             expression,
@@ -419,11 +427,17 @@ impl BodyChecker<'_> {
         if let Some(pending) = &rhs_pending {
             self.flow_versions.set_pending_keys(pending.iter().copied());
         }
+        let (left_yes, left_no) =
+            self.parts
+                .structural_boolean_outcomes_at(source, self.file(source), left);
+        let ordinary_reaches_right = if operator == BinaryOperator::LogicalAnd {
+            left_yes
+        } else {
+            left_no
+        };
         let mut right_writes = None;
-        let right_result = self.check_loop_paths(
-            left_result.falls_through,
-            rhs_pending.is_some(),
-            |checker| {
+        let right_result =
+            self.check_loop_paths(ordinary_reaches_right, rhs_pending.is_some(), |checker| {
                 checker.check_expression_with_normal_writes(
                     source,
                     right,
@@ -432,8 +446,7 @@ impl BodyChecker<'_> {
                     return_type,
                     Some(&mut right_writes),
                 )
-            },
-        );
+            });
         let right_versions = std::mem::replace(&mut self.flow_versions, baseline_versions);
         if let Some(baseline) = baseline {
             self.flow_facts = baseline;
@@ -708,6 +721,7 @@ impl BodyChecker<'_> {
         expected: Option<UnitTypeId>,
         expected_span: Option<Span>,
         return_type: UnitTypeId,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let BinaryExpression {
             expression,
@@ -742,15 +756,33 @@ impl BodyChecker<'_> {
             }
         };
         let right_expected = inner.filter(|inner| !self.is_builtin(*inner, BuiltinType::Nothing));
-        let bypass =
-            left_can_bypass_right.then(|| (self.flow_facts.clone(), self.flow_versions.clone()));
+        let right_yields_entire_result = inner.is_some() && right_expected.is_none();
+        let right_expectation = right_expected.or(expected).map(|ty| {
+            if right_yields_entire_result && unit_lambda_tail {
+                super::ExpressionExpected::UnitLambdaTail(ty)
+            } else {
+                super::ExpressionExpected::Canonical(ty)
+            }
+        });
+        let bypass = left_can_bypass_right.then(|| {
+            let mut facts = self.flow_facts.clone();
+            if let Some(inner) = right_expected
+                && !self.is_error(inner)
+                && !self.is_deferred(inner)
+                && let Some(key) = self.stable_flow_key(source, left)
+            {
+                let additions = std::collections::BTreeMap::from([(key, inner)]);
+                facts = facts.with_conditions(self.signatures.types(), &additions);
+            }
+            (facts, self.flow_versions.clone())
+        });
         let left_completes = self.has_pending_expression_exit(source, left, left_result)?;
         let right_result =
             self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
-                checker.check_expression(
+                checker.check_expression_with_expectation(
                     source,
                     right,
-                    right_expected.or(expected),
+                    right_expectation,
                     expected_span,
                     return_type,
                 )

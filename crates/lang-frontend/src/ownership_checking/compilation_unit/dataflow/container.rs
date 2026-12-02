@@ -2,7 +2,7 @@
 
 use crate::{
     diagnostic::{Diagnostic, Severity},
-    type_checking::Copyability,
+    type_checking::{Copyability, UnitElementPlaceDescriptor},
 };
 
 use super::{
@@ -10,33 +10,35 @@ use super::{
 };
 
 impl Checker<'_> {
+    /// Evaluate only the address: receiver as a place, then the index as a
+    /// read on its normal edge. Callers still must check the requested
+    /// access separately, and cannot use an error or abnormal edge as proof.
+    pub(super) fn evaluate_element_address(
+        &mut self,
+        address: UnitElementPlaceDescriptor,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let flows = self.check_expression(
+            address.receiver().expression(),
+            state,
+            ExpressionUse::Place {
+                parameter_span: None,
+            },
+        )?;
+        self.chain_expression(flows, address.index().expression(), ExpressionUse::Read)
+    }
+
     pub(super) fn check_element_expression(
         &mut self,
         expression: crate::ast::ExpressionId,
         state: State,
         usage: ExpressionUse,
     ) -> Result<Flows, OwnershipCheckingError> {
-        let Some(descriptor) = self.element_place_descriptor(expression)? else {
+        let Some(descriptor) = self.qualified_element_address(expression)? else {
             return Ok(Flows::next(state));
         };
-        if descriptor.receiver().source_unit() != self.source_unit
-            || descriptor.index().source_unit() != self.source_unit
-        {
-            return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
-                source_unit: self.source_unit.index(),
-                expression: expression.index(),
-            });
-        }
         let diagnostic_count = self.diagnostics.len();
-        let flows = self.check_expression(
-            descriptor.receiver().expression(),
-            state,
-            ExpressionUse::Place {
-                parameter_span: None,
-            },
-        )?;
-        let mut flows =
-            self.chain_expression(flows, descriptor.index().expression(), ExpressionUse::Read)?;
+        let mut flows = self.evaluate_element_address(descriptor, state)?;
         let Some(state) = flows.next.as_mut() else {
             return Ok(flows);
         };

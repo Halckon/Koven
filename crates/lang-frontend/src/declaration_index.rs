@@ -1,7 +1,7 @@
 //! Syntax-only declaration views retaining the parser's source identity.
 use crate::{
     ast::AstError,
-    parser::{FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, ParsedFile},
+    parser::{Item, NameMarker, ParameterModeMarker, ParsedFile},
     source::Span,
 };
 
@@ -50,8 +50,8 @@ pub fn index_declarations(parsed: &ParsedFile) -> Result<DeclarationIndex, AstEr
             node = ast.items().get(*declaration)?;
         }
         let Item::Function {
-            name: NameMarker::Present(name),
-            extension_receiver: None,
+            name,
+            extension_receiver,
             parameters,
             form,
             ..
@@ -60,16 +60,21 @@ pub fn index_declarations(parsed: &ParsedFile) -> Result<DeclarationIndex, AstEr
             index.omitted.push(outer.span());
             continue;
         };
-        let body = match form {
-            FunctionForm::ImplicitUnitAbsent => FunctionBody::Absent,
-            FunctionForm::ImplicitUnitBlock(id) => FunctionBody::Block(*id),
-            FunctionForm::Explicit { body, .. } => *body,
+        if !crate::declaration_index_kernel::should_export_ordinary_function(
+            matches!(name, NameMarker::Present(_)),
+            extension_receiver.is_some(),
+        ) {
+            index.omitted.push(outer.span());
+            continue;
+        }
+        let NameMarker::Present(name) = name else {
+            unreachable!("should_export_ordinary_function verified NameMarker::Present");
         };
-        let signature_end = match body {
-            FunctionBody::Absent => node.span().end(),
-            FunctionBody::Expression { equals_span, .. } => equals_span.start(),
-            FunctionBody::Block(id) => ast.statements().get(id)?.span().start(),
-        };
+        let signature_end = crate::declaration_index_kernel::resolve_signature_end_by(
+            crate::declaration_index_kernel::signature_end_source(form),
+            node.span().end(),
+            |id| Ok(ast.statements().get(id)?.span().start()),
+        )?;
         let mut exported = Vec::new();
         for parameter in parameters {
             let NameMarker::Present(name) = parameter.name else {

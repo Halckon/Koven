@@ -23,9 +23,15 @@ fn direct_inline_range_iteration_continue_retires_only_its_element() {
 }
 
 #[test]
-fn direct_inline_range_iteration_prefix_continue_skips_observe_and_retires_only_its_element() {
-    for app_first in [true, false] {
-        assert_direct_iteration_shape(Some("continue"), app_first, false, true);
+fn direct_inline_range_iteration_prefix_jumps_skip_observer_and_retire_the_exact_scope() {
+    for (jump, guard) in [
+        ("continue", "stop"),
+        ("return", "stop"),
+        ("return", "stop == true"),
+    ] {
+        for app_first in [true, false] {
+            assert_direct_iteration_shape(Some(jump), app_first, false, true, guard);
+        }
     }
 }
 
@@ -39,6 +45,13 @@ fn direct_inline_range_iteration_early_return_ends_ephemeral_range_and_owner() {
 fn direct_inline_range_iteration_else_return_uses_only_its_actual_terminal_edge() {
     assert_direct_iteration_arm(Some("return"), true, true);
     assert_direct_iteration_arm(Some("return"), false, true);
+}
+
+#[test]
+fn direct_inline_range_iteration_grouped_guard_preserves_false_return_cleanup() {
+    for app_first in [true, false] {
+        assert_direct_iteration_shape(Some("return"), app_first, true, false, "((stop))");
+    }
 }
 
 #[test]
@@ -224,6 +237,7 @@ fn direct_inline_range_iteration_valued_return_rejects_unproved_neighbors() {
         ("if (stop) { return 7 }; observe(item)", "return 9"),
         ("observe(item); if (stop) { return 7 }", "return 4 + 5"),
         ("observe(item); if (!stop) { return 7 }", "return 9"),
+        ("observe(item); if (((!stop))) { return 7 }", "return 9"),
     ] {
         let source = format!(
             "{provider}
@@ -264,14 +278,15 @@ fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
 }
 
 fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bool) {
-    assert_direct_iteration_shape(jump, app_first, else_arm, false);
+    assert_direct_iteration_shape(jump, app_first, else_arm, false, "stop");
 }
 
 fn assert_direct_iteration_shape(
     jump: Option<&str>,
     app_first: bool,
     else_arm: bool,
-    prefix_continue: bool,
+    prefix_jump: bool,
+    guard: &str,
 ) {
     let source = "package app
         import koven.algorithms.take
@@ -283,10 +298,11 @@ fn assert_direct_iteration_shape(
             for (item in take(id(xs), n)) { observe(item) }
         }
         fun main(): Unit { run(0); run(2) }";
-    let source = if prefix_continue {
+    let source = if prefix_jump {
+        let jump = jump.expect("one prefix transfer");
         source
             .replace("run(count: Int)", "run(count: Int, stop: Boolean)")
-            .replace("{ observe(item) }", "{ if (stop) { continue }; observe(item) }")
+            .replace("{ observe(item) }", &format!("{{ if (stop) {{ {jump} }}; observe(item) }}"))
             .replace("run(0); run(2)", "run(0, true); println(\"zero\"); run(2, false); println(\"full\"); run(2, true); println(\"jump\")")
     } else if let Some(jump) = jump {
         source
@@ -297,10 +313,12 @@ fn assert_direct_iteration_shape(
         source.to_owned()
     };
     let source = if jump == Some("return") {
-        source.replace(
-            "if (stop) { return } }",
-            "if (stop) { return } }; println(\"after loop\")",
-        )
+        let tail = if prefix_jump {
+            "observe(item) }"
+        } else {
+            "if (stop) { return } }"
+        };
+        source.replace(tail, &format!("{tail}; println(\"after loop\")"))
     } else {
         source
     };
@@ -385,6 +403,7 @@ fn assert_direct_iteration_shape(
     } else {
         source
     };
+    let source = source.replace("if (stop)", &format!("if ({guard})"));
     let (program, entry) = unit_with_provider_order(&source, "", app_first);
     let module = program.module(entry.module()).unwrap();
     let body = module
@@ -587,11 +606,14 @@ fn assert_direct_iteration_shape(
         let [_, stop, ..] = body.blocks[0].parameters.as_slice() else {
             panic!("count and stop are distinct products");
         };
-        assert!(body.instructions.iter().any(|inst| {
-            inst.results.as_slice() == [EntityId::Value(*condition)]
-                && matches!(inst.operation, Operation::Read { source: PlaceAccess::Loan(flag) }
+        let read = |value| {
+            body.instructions.iter().any(|inst| {
+                inst.results.as_slice() == [EntityId::Value(value)]
+                    && matches!(inst.operation, Operation::Read { source: PlaceAccess::Loan(flag) }
                     if borne_by(EntityId::Loan(flag), *stop))
-        }));
+            })
+        };
+        super::assert_iteration_guard(body, *condition, guard == "stop == true", read);
         let linear = |from| {
             let mut blocks = Vec::new();
             let mut current = from;
@@ -780,22 +802,21 @@ fn assert_direct_iteration_shape(
                 leaving.iter().all(|op| retirement(op).is_none()),
                 "the picked continue must not end its Range, provider or backing List"
             );
-            if prefix_continue {
-                let observes = |op: &Operation| {
-                    matches!(op, Operation::DirectCall { callee, .. }
-                        if module.function(*callee).is_some_and(|f| f.name.contains("observe")))
-                };
-                assert!(!entered.iter().chain(&leaving).any(|op| observes(op)));
-                let [observe] = continued
+        }
+        if prefix_jump {
+            let observes = |op: &Operation| {
+                matches!(op, Operation::DirectCall { callee, .. }
+                if module.function(*callee).is_some_and(|f| f.name.contains("observe")))
+            };
+            assert!(
+                !entered
                     .iter()
-                    .enumerate()
-                    .filter_map(|(index, op)| observes(op).then_some(index))
-                    .collect::<Vec<_>>()[..]
-                else {
-                    panic!("only the fallthrough path calls observe once");
-                };
-                assert!(observe < continued.iter().position(|op| ends_element(op)).unwrap());
-            }
+                    .chain(&path_ops(&leaving_path))
+                    .any(|op| observes(op))
+            );
+            let end = continued.iter().position(|op| ends_element(op)).unwrap();
+            assert_eq!(continued.iter().filter(|op| observes(op)).count(), 1);
+            assert!(continued[..end].iter().any(|op| observes(op)));
         }
         assert!(continued.iter().all(|op| retirement(op).is_none()));
         assert_eq!(continued.iter().filter(|op| ends_element(op)).count(), 1);
@@ -818,8 +839,6 @@ fn assert_direct_iteration_shape(
         assert!(entered.iter().any(|op| ends_element(op)));
     }
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-    // The second provider order tests real source IDs through SSA and LLVM;
-    // native execution of this same fixture only needs the first order.
     if !app_first {
         return;
     }
@@ -830,7 +849,9 @@ fn assert_direct_iteration_shape(
             &[0, 1, 2]
         };
         let output = run_counted_allocations_in_order(&llvm, releases);
-        let expected: &[u8] = if prefix_continue {
+        let expected: &[u8] = if prefix_jump && jump == "return" {
+            b"after loop\nzero\n7\n9\nafter loop\nfull\njump\n"
+        } else if prefix_jump {
             b"zero\n7\n9\nfull\njump\n"
         } else if jump == "break" {
             b"zero\n7\n9\nfull\n7\njump\n"
@@ -932,6 +953,7 @@ fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
         "observe(item); if (!stop) { continue }",
         "if (stop) { break }; observe(item)",
         "if (!stop) { continue }; observe(item)",
+        "if (effectGuard(stop)) { return }; observe(item)",
         "if (stop) { continue } else {}; observe(item)",
         "observe(item); if (!stop) { return }",
         "observe(item); if (!stop) {} else { return }",
@@ -939,7 +961,7 @@ fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
         "observe(item); if (stop) { observe(item) } else { break }",
         "observe(item); if (!stop) {} else { continue }",
         "observe(item); if (stop) {} else { observe(item); continue }",
-        "if (stop) { return }; observe(item)",
+        "if (stop) { return } else {}; observe(item)",
         "observe(item); if (stop) { observe(item); return }",
         "observe(item); if (!stop) { break }",
     ] {
@@ -947,6 +969,7 @@ fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
             "{provider}
             fun id(xs: List<Int>): borrow List<Int> from xs = xs
             fun observe(item: Int): Unit {{}}
+            fun effectGuard(flag: Boolean): Boolean {{ println(\"guard\"); return flag }}
             fun run(stop: Boolean): Unit {{
                 val xs = listOf(7, 9)
                 val n: Int = 2

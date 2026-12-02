@@ -1,7 +1,14 @@
 //! Unit ownership fact publication, provenance, queries and validation.
+mod validation;
 use super::*;
 
 impl CompilationUnitOwnership {
+    /// Root proved readable at this indexed Copy field site, with exact cleanup.
+    #[must_use]
+    pub fn indexed_copy_field_owner(&self, member: UnitExpressionId) -> Option<UnitSymbolId> {
+        self.indexed_copy_reads.get(&member).copied()
+    }
+
     /// Whole-callable narrow owner transport observations; Unsupported is not a language error.
     #[must_use]
     pub fn owner_observations(&self) -> &[UnitOwnerObservation] {
@@ -191,7 +198,30 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
+        // Keep the public rejection boundary even though covered administrative
+        // markers no longer suppress unrelated planner products.
+        let covered_resource_markers = dataflow
+            .prepared_partial_resources
+            .values()
+            .flat_map(|row| row.markers())
+            .collect::<Vec<_>>();
+        let prepared_partial_resources = if successful {
+            dataflow
+                .prepared_partial_resources
+                .into_iter()
+                .filter(|(control, row)| row.validates(*control, typed))
+                .collect()
+        } else {
+            Default::default()
+        };
+        let prepared_loop_resources = if successful {
+            dataflow.prepared_loop_resources
+        } else {
+            Default::default()
+        };
         Self {
+            prepared_partial_resources,
+            prepared_loop_resources,
             held_rotation: dataflow.rotation,
             named_direct: dataflow.named_direct,
 
@@ -523,11 +553,16 @@ impl CompilationUnitOwnership {
             rc_effects: dataflow.rc_effects,
             construction_plans: dataflow.construction_plans,
             drops: dataflow.drops,
+            indexed_copy_reads: dataflow.indexed_copy_reads,
             conditional_receiver_drops: dataflow.conditional_receiver_drops,
             captures,
             closures: capture.closures,
             transferabilities: capture.transferabilities,
-            deferred: dataflow.deferred,
+            deferred: {
+                let mut deferred = dataflow.deferred;
+                deferred.extend(covered_resource_markers);
+                deferred
+            },
         }
     }
 
@@ -959,40 +994,5 @@ impl CompilationUnitOwnership {
     #[must_use]
     pub fn closures(&self) -> &[UnitClosureDescriptor] {
         &self.closures
-    }
-
-    /// 查询一个 unit-global 类型的结构化跨线程转移能力。
-    #[must_use]
-    pub fn transferability(&self, ty: UnitTypeId) -> Option<Transferability> {
-        self.transferabilities.get(ty.index()).copied()
-    }
-
-    /// 返回阻止 validated codegen gate 的显式 recovery 边界。
-    #[must_use]
-    pub fn deferred(&self) -> &[UnitOwnershipDeferredFact] {
-        &self.deferred
-    }
-
-    /// 无 ownership error、drop plan 完整且不含常量来源时才发布基础 codegen view。
-    pub fn validate(self) -> Result<ValidatedCompilationUnitOwnership, Box<Self>> {
-        if !self.has_valid_ownership_model() {
-            Err(Box::new(self))
-        } else {
-            Ok(ValidatedCompilationUnitOwnership(self))
-        }
-    }
-
-    pub(super) fn has_valid_ownership_model(&self) -> bool {
-        let has_error = self
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.severity() == Severity::Error);
-        self.provenance.typed_basic_is_valid
-            && !has_error
-            && self.deferred.is_empty()
-            && !self.provenance.requires_constant_capability
-            && self.ownership_primitives_are_valid()
-            && self.field_replacements_are_valid()
-            && self.iterations_are_valid()
     }
 }

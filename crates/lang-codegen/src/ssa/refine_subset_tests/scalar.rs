@@ -3,61 +3,10 @@ use super::*;
 use crate::{ssa::model::FunctionId, test_support::diagnostics::assert_eq_diagnostic};
 
 #[test]
-fn linear_scalar_functions_refine_without_another_family_trigger() {
-    let mut sources = vec![
-        "fun f(): Int = 1".to_owned(),
-        "fun f(own x: Int): Int = x + 1".to_owned(),
-        "fun f(x: Long): Long = -x".to_owned(),
-        "fun f(b: Boolean): Boolean = !b".to_owned(),
-        "fun f(x: Int): Boolean = x >= 1".to_owned(),
-        "fun f(): Unit {}".to_owned(),
-        "fun f(): Unit { return }".to_owned(),
-        "fun f(x: Int): Int { var total = x; val next = total + 1; total = next; return total }"
-            .to_owned(),
-    ];
-    for ty in [
-        "Byte", "Short", "Int", "Long", "UByte", "UShort", "UInt", "ULong",
-    ] {
-        let suffix = if ty.starts_with('U') { "u" } else { "" };
-        sources.push(format!(
-            "fun f(x: {ty}): {ty} {{ val one: {ty} = 1{suffix}; return (x + one) }}"
-        ));
-    }
-    for source in sources {
-        let (result, routed) = route(&source);
-        let program = result.unwrap_or_else(|error| panic!("{source}: {error:?}"));
-        assert!(
-            routed,
-            "a supported linear scalar body must refine: {source}"
-        );
-        crate::ssa::verify::verify_program(&program).expect("complete SSA/ownership verifier");
-        crate::llvm::render_verified_program(&program).expect("scalar LLVM verifies");
-    }
-}
-
-#[test]
-fn scalar_calls_and_control_flow_refine_without_another_trigger() {
-    for source in [
-        "fun g(): Int = 1\nfun f(): Int = g()",
-        "fun f(c: Boolean): Int = if (c) 1 else 0",
-        "fun f(a: Boolean, b: Boolean): Boolean = a && b",
-        "fun f(): Int { var i = 0; while (i < 2) { i = i + 1 }; return i }",
-    ] {
-        let (result, routed) = route(source);
-        let program =
-            result.unwrap_or_else(|error| panic!("scalar source failed: {source}: {error:?}"));
-        assert!(routed, "scalar call/control must refine: {source}");
-        crate::ssa::verify::verify_program(&program).expect("complete SSA/ownership verifier");
-        crate::llvm::render_verified_program(&program).expect("scalar LLVM verifies");
-    }
-}
-
-#[test]
 fn scalar_trigger_preserves_non_scalar_signature_boundaries() {
     for source in [
         "class Token()\nfun f(t: Token): Int = 1",
         "fun f(s: String): Int = 1",
-        "fun f(own s: String): Int = 1",
     ] {
         let (result, routed) = route(source);
         let program =
@@ -80,16 +29,16 @@ fn non_scalar_signatures_project_routing_and_native_output_are_stable() {
     let mut expected = None;
     for reverse in [false, true] {
         let (program, _, routed) = lower_project(helper, consumer, reverse);
-        for name in [
-            "koven.p.borrow_token.d",
-            "koven.p.borrow_str.d",
-            "koven.p.own_str.d",
-        ] {
+        for name in ["koven.p.borrow_token.d", "koven.p.borrow_str.d"] {
             assert!(
                 !routed.iter().any(|r| r.starts_with(name)),
                 "{name}: {routed:?}"
             );
         }
+        assert!(
+            routed.iter().any(|r| r.starts_with("koven.p.own_str.d")),
+            "only the owned String has a checked entry retirement: {routed:?}"
+        );
         crate::ssa::verify::verify_program(&program).expect("complete SSA/ownership verifier");
         let llvm = crate::llvm::render_verified_program(&program).expect("non-scalar project LLVM");
         let actual = (render_program(&program), llvm);
@@ -987,3 +936,8 @@ fn empty_owned_packet_sink_refines_and_drops_the_entry_owner_once() {
         );
     }
 }
+
+#[path = "scalar_conformance_linear.rs"]
+mod conformance_linear;
+#[path = "scalar_conformance_receivers.rs"]
+mod conformance_receivers;

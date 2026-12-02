@@ -71,17 +71,7 @@ impl Plans {
                 {
                     return Err(fail());
                 }
-                let sources = inputs
-                    .owned
-                    .borrow_results()
-                    .forwarded_source_loans()
-                    .iter()
-                    .filter(|s| s.call() == call)
-                    .copied()
-                    .collect::<Vec<_>>();
-                let [source_loan] = sources.as_slice() else {
-                    return Err(fail());
-                };
+                let source_loan = inputs.unique_forwarded_source(call).ok_or_else(fail)?;
                 if source_loan.argument() != loan.argument()
                     || inputs
                         .owned
