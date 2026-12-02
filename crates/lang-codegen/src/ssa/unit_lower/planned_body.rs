@@ -6,6 +6,12 @@ use lang_frontend::ownership_checking::UnitLoweringFacts;
 
 pub(super) struct PlannedBodyContext<'a> {
     pub(super) sources: &'a SourceMap,
+    pub(super) partial_resource: Option<
+        &'a BTreeMap<UnitItemId, &'a lang_frontend::ownership_checking::PreparedPartialResource>,
+    >,
+    pub(super) loop_resource: Option<
+        &'a BTreeMap<UnitItemId, &'a lang_frontend::ownership_checking::PreparedLoopResource>,
+    >,
     pub(super) non_null_use_spans: &'a BTreeMap<(UnitSymbolId, usize), Span>,
     pub(super) parsed_by_source: &'a [&'a ParsedFile],
     pub(super) while_scopes: &'a [crate::ssa::refine::WhileScopes],
@@ -40,6 +46,29 @@ impl PlannedBodyContext<'_> {
         let scoped = self.source_plan.scoped_worker(plan.instance.key());
         let scoped_owner_type = module.scoped_owning_callable_type();
         let item = UnitItemId::new(plan.instance.source_unit(), plan.function_item);
+        let partial_resource = self
+            .partial_resource
+            .and_then(|rows| rows.get(&item).copied());
+        let loop_resource = self.loop_resource.and_then(|rows| rows.get(&item).copied());
+        let prepared_resource = partial_resource.is_some() || loop_resource.is_some();
+        if prepared_resource
+            && (scoped.is_some()
+                || self.owned.nullable_owned_loop(self.typed, item).is_some()
+                || self.owned.scoped_nested_callable(item).is_some()
+                || self.owned.conditional_break(self.typed, item).is_some()
+                || closure::rotating_outer::checked_shared::selected(
+                    self.owned,
+                    self.typed,
+                    &plan.instance,
+                )
+                .is_some()
+                || self.owned.requires_named_owned_body(item))
+        {
+            return Err(lowering_error(
+                LoweringErrorKind::InvalidModel,
+                plan.instance.span(),
+            ));
+        }
         if let Some(receipt) = self.owned.nullable_owned_loop(self.typed, item) {
             return closure::local_nullable::lower(self, module, types, &plan, receipt);
         }
@@ -88,6 +117,12 @@ impl PlannedBodyContext<'_> {
                 UnitItemId::new(plan.instance.source_unit(), plan.function_item),
             )
         {
+            if prepared_resource {
+                return Err(lowering_error(
+                    LoweringErrorKind::InvalidModel,
+                    plan.instance.span(),
+                ));
+            }
             return closure::rotating_outer::checked_shared::direct::lower(
                 self, module, types, plan, receipt,
             );
@@ -209,6 +244,93 @@ impl PlannedBodyContext<'_> {
                 }
             };
             let inputs = crate::ssa::refine::RefineInputs {
+                partial_resource: partial_resource.map(|proof| {
+                    let fail = || lowering_error(LoweringErrorKind::InvalidModel, plan.instance.span());
+                    let key = source_plan.call_site(plan.instance.source_token(), proof.call())
+                        .and_then(|call| call.dispatch_key()).ok_or_else(fail)?;
+                    if key.target() != UnitCallableTarget::Declaration(proof.callee()) {
+                        return Err(fail());
+                    }
+                    let callee = function_ids.get(key).copied().ok_or_else(fail)?;
+                    let call_span = parsed.ast().expressions().get(proof.call().expression())
+                        .map_err(|_| fail())?.span();
+                    let ordinary = proof.ordinary();
+                    let lang_frontend::ownership_checking::UnitDropTarget::Named(other) = ordinary.target()
+                        else { return Err(fail()); };
+                        let reinit = proof.nested_reinit().map(|(control, replacement_arm, assignment, formation)| {
+                            let arena = parsed.ast().expressions();
+                            if ![control, assignment, formation].into_iter().all(|id| id.source_unit() == item.source_unit()) {
+                                return Err(fail());
+                            }
+                            Ok(crate::ssa::refine::build::partial_resource::ReinitResourceInput {
+                                control, replacement_arm,
+                                assignment: arena.get(assignment.expression()).map_err(|_| fail())?.span(),
+                                formation: arena.get(formation.expression()).map_err(|_| fail())?.span(),
+                            })
+                        }).transpose()?;
+                    let early = proof.early_exit().map(|(control, drop)| {
+                        if control.source_unit() != item.source_unit()
+                            || reinit.is_some_and(|nested| nested.control == control)
+                            || drop.target() != ordinary.target()
+                            || drop.value_origin() != ordinary.value_origin() {
+                            return Err(fail());
+                        }
+                        Ok(crate::ssa::refine::build::partial_resource::PartialResourceEarlyInput {
+                            control, point: drop.point(),
+                        })
+                    }).transpose()?;
+                    let additional_control = proof.additional_column().and_then(|column| column.separate_split().map(|(control, _)| control));
+                    let additional = proof.additional_column().map(|column| {
+                        let key = source_plan.call_site(plan.instance.source_token(), column.call())
+                            .and_then(|row| row.dispatch_key()).ok_or_else(fail)?;
+                        if column.rank() != 0 || column.root() == proof.root()
+                            || column.call().source_unit() != item.source_unit()
+                            || key.target() != UnitCallableTarget::Declaration(column.callee()) {
+                            return Err(fail());
+                        }
+                        let callee = function_ids.get(key).copied().ok_or_else(fail)?;
+                        let call_span = parsed.ast().expressions().get(column.call().expression())
+                            .map_err(|_| fail())?.span();
+                        Ok((column.resource(), crate::ssa::refine::build::partial_resource::PartialResourceEdgeContract {
+                            root: column.root(), absent_arm: column.separate_split().map_or(proof.absent_arm(), |(_, arm)| arm), callee, call_span,
+                            point: ordinary.point(), ordinary: other, ordinary_origin: ordinary.value_origin(),
+                        }))
+                    }).transpose()?;
+                    Ok(crate::ssa::refine::PartialResourceInput {
+                        control: proof.control(), additional, additional_control,
+                        resource: proof.resource(),
+                            reinit,
+                        early,
+                        edge: crate::ssa::refine::build::partial_resource::PartialResourceEdgeContract {
+                            root: proof.root(), absent_arm: proof.absent_arm(), callee, call_span,
+                            point: lang_frontend::ownership_checking::UnitDropPoint::ControlTransfer(proof.returned()),
+                            ordinary: other, ordinary_origin: ordinary.value_origin(),
+                        },
+                    })
+                }).transpose()?,
+                loop_resource: loop_resource.map(|proof| {
+                    use crate::ssa::refine::build::partial_resource::{LoopResourceInput, ResourceMoveEdge};
+                    let fail = || lowering_error(LoweringErrorKind::InvalidModel, plan.instance.span());
+                    let key = source_plan.call_site(plan.instance.source_token(), proof.call())
+                        .and_then(|row| row.dispatch_key()).ok_or_else(fail)?;
+                    if proof.callable() != item || key.target() != UnitCallableTarget::Declaration(proof.callee()) {
+                        return Err(fail());
+                    }
+                    let callee = function_ids.get(key).copied().ok_or_else(fail)?;
+                    let span = |id: lang_frontend::type_checking::UnitExpressionId| {
+                        if id.source_unit() != item.source_unit() { return Err(fail()); }
+                        Ok(parsed.ast().expressions().get(id.expression()).map_err(|_| fail())?.span())
+                    };
+                    Ok(LoopResourceInput {
+                        statement: proof.loop_statement(), body: proof.body(),
+                        cleanup: proof.cleanup(), condition: proof.condition(),
+                        control: proof.control(), formed: proof.formed(), original: proof.original(),
+                        formation_span: span(proof.formed())?, resource: proof.resource(),
+                        edge: ResourceMoveEdge {
+                            root: proof.root(), absent_arm: proof.absent_arm(), callee, call_span: span(proof.call())?,
+                        },
+                    })
+                }).transpose()?,
                 sources,
                 parsed,
                 while_scopes: &while_scopes[plan.instance.source_unit().index()],
@@ -268,7 +390,7 @@ impl PlannedBodyContext<'_> {
                 let function = module.functions.get_mut(plan.id.index()).ok_or_else(|| {
                     lowering_error(LoweringErrorKind::MissingFact, plan.instance.span())
                 })?;
-                return crate::ssa::refine::lower_scoped_worker(
+                let result = crate::ssa::refine::lower_scoped_worker(
                     &inputs,
                     function,
                     entry,
@@ -276,9 +398,16 @@ impl PlannedBodyContext<'_> {
                     &refine_types,
                     receipt,
                 );
+                #[cfg(test)]
+                if result.is_ok() {
+                    super::compatibility_census::completed("scoped-worker", function);
+                }
+                return result;
             }
             let route = crate::ssa::refine::route(&inputs);
-            if (pending_owned_body || scoped_caller) && !matches!(route, CallableRoute::Refine) {
+            if (pending_owned_body || scoped_caller || prepared_resource)
+                && !matches!(route, CallableRoute::Refine)
+            {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,
                     inputs.span,
@@ -360,6 +489,8 @@ impl PlannedBodyContext<'_> {
                         &refine_types,
                     );
                 }
+                #[cfg(test)]
+                let owned_nested = selected.is_some();
                 crate::ssa::refine::lower_routed(
                     &inputs,
                     function,
@@ -368,10 +499,19 @@ impl PlannedBodyContext<'_> {
                     &refine_types,
                     selected,
                 )?;
+                #[cfg(test)]
+                super::compatibility_census::completed(
+                    if owned_nested {
+                        "owned-nested"
+                    } else {
+                        "refine"
+                    },
+                    function,
+                );
                 return Ok(());
             }
         }
-        if scoped.is_some() || scoped_caller {
+        if scoped.is_some() || scoped_caller || prepared_resource {
             return Err(lowering_error(
                 LoweringErrorKind::UnsupportedNode,
                 plan.instance.span(),
@@ -541,6 +681,8 @@ impl PlannedBodyContext<'_> {
             FunctionPlanBody::Block(statement) => (lowerer.lower_statement(statement)?, None),
         };
         if result == LoweredValue::Diverged {
+            #[cfg(test)]
+            record_completed_legacy(compatibility, lowerer.function);
             return Ok(());
         }
         if let (Some(expression), LoweredValue::Value(value)) = (result_expression, result) {
@@ -571,8 +713,22 @@ impl PlannedBodyContext<'_> {
             )
             .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, plan.instance.span()))?;
 
+        #[cfg(test)]
+        record_completed_legacy(compatibility, lowerer.function);
         Ok(())
     }
+}
+
+#[cfg(test)]
+fn record_completed_legacy(explicit_compatibility: bool, function: &crate::ssa::model::Function) {
+    super::compatibility_census::completed(
+        if explicit_compatibility {
+            "compatibility"
+        } else {
+            "legacy-no-refine-entry"
+        },
+        function,
+    );
 }
 
 /// Index original typed narrowed uses for both ordinary and experimental body routes.

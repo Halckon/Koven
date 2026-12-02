@@ -90,7 +90,7 @@ fun entry(): Unit {
 }
 "#;
 
-    let lower = |provider, reverse, loop_refined| {
+    let lower = |provider, reverse| {
         let (result, mut routes) = routes_with_sibling(caller, provider, reverse);
         let program = result.expect("cross-file resource writeback must lower");
         crate::ssa::verify::verify_program(&program).expect("ownership and SSA verification");
@@ -123,26 +123,19 @@ fun entry(): Unit {
         }
         assert!(routes.contains(&entry.name), "{routes:?}");
         assert!(routes.contains(&change.name), "{routes:?}");
-        assert_eq!(
-            routes.contains(&loop_messages.name),
-            loop_refined,
-            "{routes:?}"
-        );
+        assert!(routes.contains(&loop_messages.name), "{routes:?}");
         routes.sort();
         (render_program(&program), routes)
     };
-    assert_eq!(lower(provider, false, true), lower(provider, true, true));
-    // A real Break edge lacks the normal fallthrough/cleanup-only contract.
+    assert_eq!(lower(provider, false), lower(provider, true));
+    // A terminal Break uses its own checked provider exit rather than exhaustion.
     let break_provider = provider.replace("{ println(s) }", "{ println(s); break }");
     assert_ne!(break_provider, provider);
-    assert_eq!(
-        lower(&break_provider, false, false),
-        lower(&break_provider, true, false)
-    );
+    assert_eq!(lower(&break_provider, false), lower(&break_provider, true));
 }
 
 #[test]
-fn nullable_float_equality_uses_both_routes_and_guards_payload_reads() {
+fn nullable_float_equality_guards_payload_reads_with_and_without_break() {
     for (source, refined) in [
         ("fun f(a: Double?, b: Double): Boolean = a == b", Some(true)),
         (
@@ -160,7 +153,7 @@ fn nullable_float_equality_uses_both_routes_and_guards_payload_reads() {
         break
     }
 }"#,
-            Some(false),
+            Some(true),
         ),
     ] {
         let (program, routed) = route(source);
@@ -204,14 +197,23 @@ fun main(): Unit {{
         let program = program.expect("both continuing branches reach an inline nullable join");
         crate::ssa::verify::verify_program(&program).expect("nullable float join SSA verifies");
 
-        // A real Break requires a different cleanup plan; retain an ordinary
-        // Compatibility check without assuming which lowering owns the original.
-        let break_source = source.replace(r#"{ println("null") }"#, "{ println(\"null\") }; break");
+        // Both the nullable join and the earlier loop guard are still used.
+        // The independently sealed String provider now admits the terminal
+        // Break; use two labels so the break arm cannot accidentally keep looping.
+        let break_source = source
+            .replace(r#"{ println("null") }"#, "{ println(\"null\") }; break")
+            .replace(r#"arrayOf("loop")"#, r#"arrayOf("loop", "tail")"#);
         assert_ne!(break_source, source);
-        let (fallback, refined) = route(&break_source);
-        assert!(!refined, "{ty} with Break uses Compatibility");
-        crate::ssa::verify::verify_program(&fallback.expect("valid nullable join with Break"))
+        let (breaking, refined) = route(&break_source);
+        assert!(refined, "{ty} with sealed terminal Break should Refine");
+        crate::ssa::verify::verify_program(&breaking.expect("valid nullable join with Break"))
             .unwrap();
+        let break_run = crate::native_tests::emit_link_and_run(
+            "nullable-float-join-break.ko",
+            &break_source,
+            "main",
+        );
+        crate::native_tests::boxed_enum_tests::assert_success(&break_run, b"loop\nnull\nloop\n");
         let run = crate::native_tests::emit_link_and_run("nullable-float-join.ko", &source, "main");
         crate::native_tests::boxed_enum_tests::assert_success(&run, b"loop\nnull\nloop\n");
     }
@@ -338,10 +340,21 @@ fun f(): Unit {
     let original = original.expect("original nested class projection lowers");
     let break_source = source.replace("{ println(label) }", "{ println(label) }; break");
     assert_ne!(break_source, source);
-    let (fallback, refined) = route(&break_source);
-    assert!(!refined, "exercise Compatibility with a real Break edge");
-    let fallback = fallback.expect("lower the nested class projection with Break");
-    for (program, expected_projections) in [(original, 3), (fallback, 2)] {
+    let (breaking, refined) = route(&break_source);
+    assert!(
+        refined,
+        "one sealed terminal Break closes the same provider"
+    );
+    let breaking = breaking.expect("Refine lowers the nested class projection with Break");
+    let fallback_source =
+        break_source.replace("fun f(): Unit {", "fun f(): Unit { while (false) {};");
+    let (fallback, refined) = route(&fallback_source);
+    assert!(
+        !refined,
+        "preserve a live Compatibility projection oracle outside the standalone loop"
+    );
+    let fallback = fallback.expect("Compatibility lowers the same projection and Break");
+    for (program, expected_projections) in [(original, 3), (breaking, 3), (fallback, 2)] {
         crate::ssa::verify::verify_program(&program).expect("complete SSA verification");
         let function = program.modules[0]
             .functions
@@ -807,3 +820,6 @@ fun main(): Unit {
         currents
     );
 }
+
+#[path = "routing_indexed_fields.rs"]
+mod indexed_fields;

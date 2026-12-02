@@ -1,6 +1,8 @@
 //! 从 leaf 的字段与 wrapper 的全部返回读取来源。第三个布尔形参只能作为分支条件。
+mod caller;
 mod initializer;
 mod project;
+pub(super) use caller::caller_outcome;
 pub(super) use initializer::initializer_origin;
 pub(super) use project::from_project;
 
@@ -397,7 +399,7 @@ fn assemble<S>(
     wrapper_source: &Source<'_>,
     wrapper: &Callee<'_>,
     source_len: S,
-) -> Result<Input<S>, String> {
+) -> Result<(Input<S>, Vec<UnitTypeId>), String> {
     if leaf.signature.return_type() != wrapper.signature.return_type() {
         return Err("wrapper and leaf must return the same type".into());
     }
@@ -410,25 +412,26 @@ fn assemble<S>(
         .into_iter()
         .map(|id| wrapper_source.forward(id, leaf, &wrapper_roles))
         .collect::<Result<_, _>>()?;
-    Ok(Input {
+    let input = Input {
         source_len,
         types: types
-            .into_iter()
-            .map(|ty| type_class(leaf_source.typed, ty))
+            .iter()
+            .map(|&ty| type_class(leaf_source.typed, ty))
             .collect::<Result<_, _>>()?,
         fields: vec![field],
         leaf: leaf_sig,
         returned,
         wrapper: wrapper_sig,
         exits,
-    })
+    };
+    Ok((input, types))
 }
 
 fn with_origin<T>(
     source: &str,
     leaf: &str,
     wrapper: &str,
-    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input) -> Result<T, String>,
+    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input, Vec<UnitTypeId>) -> Result<T, String>,
 ) -> Result<T, String> {
     with_source(source, |ast, names, typed| {
         let leaf_decl = function(names, leaf)?;
@@ -444,12 +447,12 @@ fn with_origin<T>(
         };
         let leaf = facts.callee(leaf_decl)?;
         let wrapper = facts.callee(wrapper_decl)?;
-        let input = assemble(&facts, &leaf, &facts, &wrapper, source.len())?;
-        project(&facts, &wrapper, input)
+        let (input, types) = assemble(&facts, &leaf, &facts, &wrapper, source.len())?;
+        project(&facts, &wrapper, input, types)
     })
 }
 
 /// 仅提取两个具名函数的来源，与调用方借用存活期无关。
 pub(super) fn from_source(source: &str, leaf: &str, wrapper: &str) -> Result<Input, String> {
-    with_origin(source, leaf, wrapper, |_, _, input| Ok(input))
+    with_origin(source, leaf, wrapper, |_, _, input, _| Ok(input))
 }

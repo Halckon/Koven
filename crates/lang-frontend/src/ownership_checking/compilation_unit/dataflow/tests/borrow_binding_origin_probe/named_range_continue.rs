@@ -110,6 +110,28 @@ fun main(): Unit {{
             assert!(product.named_range_loop_reuse_controls().is_empty());
         }
 
+        use crate::ownership_checking::{BorrowSourceLoan, UnitPreflightFacts};
+        assert!(
+            owned
+                .named_range_observer_continuations()
+                .contains_key(&stmt),
+            "the actual Continue closes only its own element"
+        );
+        let mut detached_source = owned.clone();
+        let claimed_source = binding.source_loan().unwrap();
+        // The original carrier call and all loop-edge actions are unchanged;
+        // only the claimed source argument now points at a same-file jump.
+        detached_source.borrow_results.bindings[0].source_loan = Some(BorrowSourceLoan {
+            call: claimed_source.call(),
+            argument: jump,
+        });
+        assert!(
+            !detached_source
+                .named_range_observer_continuations()
+                .contains_key(&stmt),
+            "a genuine Continue edge cannot authorize an unrecorded source loan"
+        );
+
         let jump_edge = plan
             .exits()
             .iter()

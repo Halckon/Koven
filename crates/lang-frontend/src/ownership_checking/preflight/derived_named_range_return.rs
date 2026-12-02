@@ -14,6 +14,7 @@ pub struct DerivedNamedRangeReturn {
     owner: UnitSymbolId,
     delivery: (UnitExpressionId, UnitExpressionId),
     element: UnitSymbolId,
+    guard: Option<(UnitExpressionId, UnitExpressionId)>,
 }
 
 impl DerivedNamedRangeReturn {
@@ -34,6 +35,17 @@ impl DerivedNamedRangeReturn {
             && self.scopes == scopes
             && self.delivery == delivery)
             .then_some(self.element)
+    }
+
+    /// The exact authored comparison on this already-certified bare Return.
+    /// Matching only a jump does not authorize another If or condition.
+    pub fn exact_return_guard(
+        self,
+        control: UnitExpressionId,
+        condition: UnitExpressionId,
+        jump: UnitExpressionId,
+    ) -> bool {
+        self.jump == jump && self.guard == Some((control, condition))
     }
 
     /// Actual loop, child/parent in retirement order, single backing, and element.
@@ -240,6 +252,17 @@ pub(super) fn certify(
                     owner,
                     delivery: (moved.call(), moved.argument()),
                     element: element.symbol(),
+                    guard: plan.named_range_transfer_guard().and_then(
+                        |(control, condition, transfer)| {
+                            (transfer == NamedRangeLoopTransfer::Return(jump)
+                                && control.source_unit() == unit
+                                && condition.source_unit() == unit
+                                && control != condition
+                                && condition != jump
+                                && control != jump)
+                                .then_some((control, condition))
+                        },
+                    ),
                 },
             ))
         })

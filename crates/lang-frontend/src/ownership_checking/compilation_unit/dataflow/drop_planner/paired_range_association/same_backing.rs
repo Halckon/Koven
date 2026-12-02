@@ -232,15 +232,20 @@ impl Scope {
 
     // Called once after the original planner walk, before the ordinary
     // mismatch diagnostic cancels this still-inaccessible scoped result.
-    pub(in super::super) fn seal(&self) {
+    pub(in super::super) fn seal(&self, guard: Option<UnitExpressionId>) {
         let journal = self.journal.borrow();
         if journal.failed || self.deliveries.get() != 1 {
             return;
         }
-        *self.sealed.borrow_mut() = self.checked(&journal.rows, journal.owner);
+        *self.sealed.borrow_mut() = self.checked(&journal.rows, journal.owner, guard);
     }
 
-    fn checked(&self, rows: &[Actual], owner: Option<UnitSymbolId>) -> Option<Receipt> {
+    fn checked(
+        &self,
+        rows: &[Actual],
+        owner: Option<UnitSymbolId>,
+        guard: Option<UnitExpressionId>,
+    ) -> Option<Receipt> {
         use Actual::*;
         let [
             Terminal(early),
@@ -260,6 +265,7 @@ impl Scope {
         };
         let unit = self.consumer.source_unit();
         if exit.source_unit() != unit
+            || guard.is_some_and(|guard| guard.source_unit() != unit)
             || moved.source_unit() != unit
             || early.control.source_unit() != unit
             || Some(early.owner) != owner
@@ -287,6 +293,7 @@ impl Scope {
             owner_drop: *dropped,
             owner_move: *moved,
             typed_mixed_move: self.actual_mixed_move.borrow().clone(),
+            guard,
         })
     }
 }

@@ -14,6 +14,253 @@ const MAIN: &str = "fun main(): Unit { println(\"root\") }\n";
 const PACKAGE_MAIN: &str = "package a.b\nfun main(): Unit { println(\"root\") }\n";
 const MISMATCH: &str = "package declaration does not match logical source path";
 
+const PARTIAL_RESOURCE_BODY: &str = r#"
+class Guard(val label: String) { deinit() { println(this.label) } }
+fun sink(own item: Guard): Unit { println("consume") }
+fun work(flag: Boolean): Unit {
+    val original = Guard("original")
+    val unrelated = Guard("unrelated")
+    if (flag) { sink(original) } else { println("retain") }
+    println("join")
+    return
+}
+"#;
+
+#[test]
+fn single_file_run_uses_the_sealed_partial_resource_refine_handoff() {
+    let directory = Directory::new();
+    let source = format!(
+        "{PARTIAL_RESOURCE_BODY}\nfun main(): Unit {{\n    work(true)\n    work(false)\n}}\n"
+    );
+    directory.write("partial.ko", &source);
+    let positive = directory.invoke("human", &["run", "partial.ko"]);
+    assert_output(
+        &positive,
+        0,
+        "consume\noriginal\njoin\nunrelated\nretain\njoin\nunrelated\noriginal\n",
+        "",
+    );
+
+    let unknown = source.replace(r#"println("join")"#, "unknownEffect()")
+        + "\nfun unknownEffect(): Unit { println(\"join\") }";
+    directory.write("opaque.ko", &unknown);
+    let negative = directory.invoke("human", &["run", "opaque.ko"]);
+    assert!(!negative.status.success(), "{negative:?}");
+    assert!(negative.stdout.is_empty(), "{negative:?}");
+    assert!(
+        String::from_utf8_lossy(&negative.stderr)
+            .contains("ownership analysis contains deferred codegen facts"),
+        "{negative:?}"
+    );
+    directory.assert_no_temporaries();
+}
+
+#[test]
+fn single_file_check_accepts_exact_resource_proof_but_does_not_claim_native_entry() {
+    let directory = Directory::new();
+    directory.write("partial.ko", PARTIAL_RESOURCE_BODY);
+    let checked = directory.invoke("human", &["check", "partial.ko"]);
+    assert_output(&checked, 0, "", "");
+
+    // The exact same file has no process entry. Check remains frontend-only.
+    let built = directory.invoke("human", &["build", "partial.ko", "-o", "program"]);
+    assert!(!built.status.success(), "{built:?}");
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains("entry `main` was not found"),
+        "{built:?}"
+    );
+    assert!(!directory.path().join("program").exists());
+
+    let unknown = PARTIAL_RESOURCE_BODY.replace(r#"println("join")"#, "unknownEffect()")
+        + "\nfun unknownEffect(): Unit { println(\"join\") }";
+    directory.write("opaque.ko", &unknown);
+    let rejected = directory.invoke("human", &["check", "opaque.ko"]);
+    assert_output(
+        &rejected,
+        2,
+        "",
+        "error: check failed: ownership analysis contains deferred codegen facts\n",
+    );
+    directory.assert_no_temporaries();
+}
+
+#[test]
+fn single_file_resource_reinit_drops_only_the_generation_selected_on_each_path() {
+    let directory = Directory::new();
+    let source = r#"
+class Guard(val label: String) { deinit() { println(this.label) } }
+fun sink(own item: Guard): Unit { println("consume") }
+fun work(take: Boolean, reinit: Boolean): Unit {
+    var original = Guard("original")
+    val unrelated = Guard("unrelated")
+    if (take) {
+        sink(original)
+        if (reinit) { original = Guard("replacement") } else { println("absent") }
+    } else { println("retain") }
+    println("join")
+    return
+}
+fun main(): Unit {
+    work(false, false)
+    work(true, false)
+    work(true, true)
+}
+"#;
+    directory.write("reinit.ko", source);
+    let run = directory.invoke("human", &["run", "reinit.ko"]);
+    assert_output(
+        &run,
+        0,
+        "retain\njoin\nunrelated\noriginal\nconsume\noriginal\nabsent\njoin\nunrelated\nconsume\noriginal\njoin\nunrelated\nreplacement\n",
+        "",
+    );
+
+    let rejected = source.replace("sink(original)", "sink(original)\n        sink(original)");
+    directory.write("double-move.ko", &rejected);
+    let denied = directory.invoke("human", &["check", "double-move.ko"]);
+    assert_eq!(denied.status.code(), Some(1), "{denied:?}");
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("L0131"),
+        "{denied:?}"
+    );
+    directory.assert_no_temporaries();
+}
+
+#[test]
+fn single_file_conditional_resource_retires_once_at_each_normal_return() {
+    let directory = Directory::new();
+    let source = r#"
+class Guard(val label: String) { deinit() { println(this.label) } }
+fun sink(own item: Guard): Unit { println("consume") }
+fun work(take: Boolean, early: Boolean): Unit {
+    val original = Guard("original")
+    val unrelated = Guard("unrelated")
+    if (take) { sink(original) } else { println("retain") }
+    if (early) {
+        println("early")
+        return
+    }
+    println("late")
+    return
+}
+fun main(): Unit {
+    work(false, true)
+    work(true, true)
+    work(false, false)
+    work(true, false)
+}
+"#;
+    directory.write("early.ko", source);
+    let run = directory.invoke("human", &["run", "early.ko"]);
+    assert_output(
+        &run,
+        0,
+        "retain\nearly\nunrelated\noriginal\nconsume\noriginal\nearly\nunrelated\nretain\nlate\nunrelated\noriginal\nconsume\noriginal\nlate\nunrelated\n",
+        "",
+    );
+
+    let unknown = source.replace(r#"println("early")"#, "opaque()")
+        + "\nfun opaque(): Unit { println(\"early\") }";
+    directory.write("opaque-early.ko", &unknown);
+    let refused = directory.invoke("human", &["check", "opaque-early.ko"]);
+    assert_output(
+        &refused,
+        2,
+        "",
+        "error: check failed: ownership analysis contains deferred codegen facts\n",
+    );
+    directory.assert_no_temporaries();
+}
+
+#[test]
+fn single_file_reinit_composes_with_both_independent_normal_exits() {
+    let directory = Directory::new();
+    let source = r#"
+class Guard(val label: String) { deinit() { println(this.label) } }
+fun sink(own item: Guard): Unit { println("consume") }
+fun work(take: Boolean, reinit: Boolean, early: Boolean): Unit {
+    var original = Guard("original")
+    val unrelated = Guard("unrelated")
+    if (take) {
+        sink(original)
+        if (reinit) { original = Guard("replacement") } else { println("absent") }
+    } else { println("retain") }
+    if (early) {
+        println("early")
+        return
+    }
+    println("late")
+    return
+}
+fun main(): Unit {
+    work(false, false, true)
+    work(true, true, true)
+    work(true, false, true)
+    work(false, false, false)
+    work(true, true, false)
+    work(true, false, false)
+}
+"#;
+    directory.write("resource-composition.ko", source);
+    let observed = directory.invoke("human", &["run", "resource-composition.ko"]);
+    assert_output(
+        &observed,
+        0,
+        concat!(
+            "retain
+early
+unrelated
+original
+",
+            "consume
+original
+early
+unrelated
+replacement
+",
+            "consume
+original
+absent
+early
+unrelated
+",
+            "retain
+late
+unrelated
+original
+",
+            "consume
+original
+late
+unrelated
+replacement
+",
+            "consume
+original
+absent
+late
+unrelated
+",
+        ),
+        "",
+    );
+
+    let coupled = source.replace("if (early)", "if (reinit)");
+    directory.write("coupled-resource-selector.ko", &coupled);
+    let rejected = directory.invoke("human", &["check", "coupled-resource-selector.ko"]);
+    assert_output(
+        &rejected,
+        2,
+        "",
+        "error: check failed: ownership analysis contains deferred codegen facts
+",
+    );
+    directory.assert_no_temporaries();
+}
+
+#[path = "single_unit_cli/conditional_resource_columns.rs"]
+mod conditional_resource_columns;
+
 #[test]
 fn enum_discriminant_support_runs_in_both_cli_modes() {
     // These are unchanged complete uploaded sources, shared with the ordinary SSA test.

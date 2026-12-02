@@ -18,7 +18,34 @@ use super::{
     UnitCallArgumentOwnershipContract, UnitOwnershipPlace, add_parameter_label, span_key,
 };
 
+/// A member's current ownership route, independent of its requested use.
+pub(super) enum MemberPlaceRoute {
+    Named(UnitOwnershipPlace),
+    IndexedFieldNeedsProof(UnitExpressionId),
+    Unrooted,
+}
+
 impl Checker<'_> {
+    /// Classify the existing post-index frontier once for both checking and
+    /// liveness. An indexed receiver is not evidence that its member can be
+    /// read, borrowed, or retired as a named place.
+    pub(super) fn member_place_route(
+        &self,
+        member: ExpressionId,
+        receiver: ExpressionId,
+    ) -> Result<MemberPlaceRoute, OwnershipCheckingError> {
+        if let Some(place) = self.place(member)? {
+            return Ok(MemberPlaceRoute::Named(place));
+        }
+        let member = self.unit_expression(member);
+        if self.typed.aggregate_projection(member).is_some()
+            && self.element_place_descriptor(receiver)?.is_some()
+        {
+            return Ok(MemberPlaceRoute::IndexedFieldNeedsProof(member));
+        }
+        Ok(MemberPlaceRoute::Unrooted)
+    }
+
     pub(super) fn is_move_only_variable(&self, symbol: UnitSymbolId) -> bool {
         if !matches!(
             self.symbol_kind(symbol),
@@ -335,6 +362,28 @@ impl Checker<'_> {
         }
     }
 
+    /// Return the qualified address operands before ownership performs any
+    /// receiver or index effects. A descriptor is not permission to load an
+    /// element or to keep an element-backed field alive after the load.
+    pub(super) fn qualified_element_address(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<Option<crate::type_checking::UnitElementPlaceDescriptor>, OwnershipCheckingError>
+    {
+        let Some(descriptor) = self.element_place_descriptor(expression)? else {
+            return Ok(None);
+        };
+        if descriptor.receiver().source_unit() != self.source_unit
+            || descriptor.index().source_unit() != self.source_unit
+        {
+            return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
+                source_unit: self.source_unit.index(),
+                expression: expression.index(),
+            });
+        }
+        Ok(Some(descriptor))
+    }
+
     pub(super) fn temporary_element_owner(
         &self,
         expression: ExpressionId,
@@ -497,17 +546,9 @@ impl Checker<'_> {
                 }
             }
             Expression::Index { .. } => {
-                let Some(descriptor) = self.element_place_descriptor(expression)? else {
+                let Some(descriptor) = self.qualified_element_address(expression)? else {
                     return Ok(None);
                 };
-                if descriptor.receiver().source_unit() != self.source_unit
-                    || descriptor.index().source_unit() != self.source_unit
-                {
-                    return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
-                        source_unit: self.source_unit.index(),
-                        expression: expression.index(),
-                    });
-                }
                 let Some(mut place) = self.place(descriptor.receiver().expression())? else {
                     return Ok(None);
                 };

@@ -2,14 +2,17 @@
 use super::{DropPlanner, PlannerDropPoint, ValueState};
 use crate::{
     ast::ExpressionId,
-    name_resolution::SymbolKind,
+    name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{
         BorrowBindingStorage, OwnershipBindingKind, UnitIterationCleanupAction as Action,
         UnitLoanTarget, UnitReceiverCallPrefixEndFact, UnitReceiverCallReturnEndFact,
         UnitReceiverOwnershipFact, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
     parser::Expression,
-    type_checking::{CallableResultSource, UnitCallReceiverOrigin, UnitCallTarget, UnitTypeKind},
+    type_checking::{
+        BuiltinType, CallableResultSource, NominalKind, ParameterMode, UnitCallReceiverOrigin,
+        UnitCallTarget, UnitTypeKind,
+    },
 };
 use std::collections::BTreeMap;
 
@@ -52,6 +55,163 @@ impl DropPlanner<'_, '_> {
         if pending.next().is_none() && receiver == *witness {
             self.iteration_actions.activate_receiver(receiver.clone());
         }
+    }
+
+    /// This is only a prospective producer. ActionSource must still observe
+    /// the real receiver End followed by the matching ordinary named Drop.
+    fn owned_string_result_named_receiver(
+        &self,
+        fact: &UnitReceiverOwnershipFact,
+    ) -> Option<UnitSymbolId> {
+        let call = fact.call();
+        let typed = self.checker.typed;
+        let descriptor = typed.call(call)?;
+        let receiver = descriptor.receiver()?;
+        let UnitCallReceiverOrigin::Expression(origin) = receiver.origin() else {
+            return None;
+        };
+        let UnitReceiverOwnershipTarget::Place(place) = fact.target() else {
+            return None;
+        };
+        let root = place.root();
+        if call.source_unit() != self.checker.source_unit
+            || origin.source_unit() != call.source_unit()
+            || fact.source() != receiver.origin()
+            || fact.kind() != UnitReceiverOwnershipKind::SharedLoan
+            || fact.is_receiver_reservation()
+            || fact.activation_point().is_some()
+            || fact.receiver_type() != receiver.ty()
+            || receiver.mode() != ParameterMode::Borrow
+            || receiver.is_qualified_super()
+            || !matches!(descriptor.target(), UnitCallTarget::Symbol(_))
+            || !descriptor.instance().type_arguments().is_empty()
+            || !descriptor.arguments().is_empty()
+            || descriptor.aborts()
+            || descriptor.result_source() != CallableResultSource::Owned
+            || typed.types().builtin(BuiltinType::String) != Some(descriptor.return_type())
+            || self.checker.call_dispatch.get(&call) != Some(&true)
+            || !self.checker.entered_calls.contains(&call)
+            || !place.is_root()
+            || self.checker.symbol_kind(root) != Some(SymbolKind::Variable)
+            || !self.is_observable_owned_loan_root(root)
+            || typed.symbol_type(root) != Some(receiver.ty())
+            || typed.is_resource_type(receiver.ty()) != Some(false)
+            || !self
+                .checker
+                .parsed
+                .ast()
+                .expressions()
+                .get(origin.expression())
+                .is_ok_and(|node| matches!(node.payload(), Expression::Name))
+        {
+            return None;
+        }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(receiver.ty())?
+        else {
+            return None;
+        };
+        (arguments.is_empty()
+            && typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|nominal| nominal.kind() == NominalKind::Class))
+        .then_some(root)
+    }
+
+    /// An imported Shared formal of an interface-bounded type parameter.
+    /// Its actual receiver reborrow may retire without dropping the parent.
+    fn imported_bound_string_receiver(
+        &self,
+        fact: &UnitReceiverOwnershipFact,
+    ) -> Option<UnitSymbolId> {
+        use crate::type_checking::{UnitCallableTarget, UnitTypeParameterBound};
+        let call = fact.call();
+        let typed = self.checker.typed;
+        let descriptor = typed.call(call)?;
+        let receiver = descriptor.receiver()?;
+        let (
+            UnitCallReceiverOrigin::Expression(origin),
+            UnitReceiverOwnershipTarget::Place(place),
+            UnitCallTarget::Symbol(member),
+        ) = (receiver.origin(), fact.target(), descriptor.target())
+        else {
+            return None;
+        };
+        let root = place.root();
+        if call.source_unit() != self.checker.source_unit
+            || origin.source_unit() != call.source_unit()
+            || root.source_unit() != call.source_unit()
+            || descriptor.expression() != call
+            || fact.source() != receiver.origin()
+            || fact.receiver_type() != receiver.ty()
+            || fact.kind() != UnitReceiverOwnershipKind::SharedLoan
+            || fact.is_receiver_reservation()
+            || fact.activation_point().is_some()
+            || receiver.mode() != ParameterMode::Borrow
+            || receiver.is_qualified_super()
+            || !place.is_root()
+            || self.checker.symbol_kind(root) != Some(SymbolKind::ValueParameter)
+            || !self
+                .checker
+                .bindings
+                .get(&root)
+                .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Shared)
+            || typed.symbol_type(root) != Some(receiver.ty())
+            || !self
+                .checker
+                .parsed
+                .ast()
+                .expressions()
+                .get(origin.expression())
+                .is_ok_and(|node| matches!(node.payload(), Expression::Name))
+            || !self
+                .checker
+                .place(origin.expression())
+                .is_ok_and(|operand| operand.as_ref() == Some(place))
+            || !descriptor.instance().type_arguments().is_empty()
+            || !descriptor.arguments().is_empty()
+            || descriptor.aborts()
+            || descriptor.result_source() != CallableResultSource::Owned
+            || typed.types().builtin(BuiltinType::String) != Some(descriptor.return_type())
+            || self.checker.call_dispatch.get(&call) != Some(&true)
+            || !self.checker.entered_calls.contains(&call)
+        {
+            return None;
+        }
+        let UnitTypeKind::TypeParameter(formal) = typed.types().get(receiver.ty())? else {
+            return None;
+        };
+        let UnitTypeParameterBound::Interface(bound) =
+            typed.signatures().type_parameter(*formal)?.bound()
+        else {
+            return None;
+        };
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(bound)?
+        else {
+            return None;
+        };
+        let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+        if nominal.kind() != NominalKind::Interface || !arguments.is_empty() {
+            return None;
+        }
+        // This deliberately bounded contract has one abstract member.
+        // Do not scan the nominal's member catalogue for each call.
+        let [signature] = nominal.members() else {
+            return None;
+        };
+        (signature.target() == UnitCallableTarget::Symbol(member) && !signature.has_body()
+            && signature.parameters().is_empty()
+            && signature.type_parameters().is_empty() && signature.return_type() == descriptor.return_type()
+            && signature.result_source() == CallableResultSource::Owned
+            && signature.receiver().is_some_and(|borrow| borrow.mode() == ParameterMode::Borrow
+                && matches!(typed.types().get(borrow.ty()), Some(UnitTypeKind::StaticSelf(owner)) if *owner == bound))).then_some(root)
     }
 
     fn has_named_receiver_place_syntax(&self, mut operand: ExpressionId) -> bool {
@@ -285,6 +445,15 @@ impl DropPlanner<'_, '_> {
                     if self.observes_bounded_receiver(&receiver)
                         || self.observes_exclusive_root_return(&receiver) =>
                 {
+                    if let Some(root) = self.owned_string_result_named_receiver(&receiver) {
+                        self.iteration_actions
+                            .observe_owned_string_receiver_end(call, root);
+                    } else if let Some(root) = self.imported_bound_string_receiver(&receiver)
+                        && !state.values.iter().any(|value| value.symbol == root)
+                    {
+                        self.iteration_actions
+                            .observe_imported_string_receiver_end(call);
+                    }
                     self.iteration_actions
                         .end_receiver(UnitReceiverCallReturnEndFact { receiver });
                 }
