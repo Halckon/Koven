@@ -28,6 +28,7 @@ mod entry_lifecycle;
 mod expression;
 mod field_assignment;
 mod guarded_capture;
+mod indexed_copy_field;
 mod interpolation;
 mod named_callable;
 pub(super) mod named_rotation;
@@ -55,6 +56,7 @@ mod no_carry;
 mod normal_header_return;
 mod open_loop_return;
 mod owner_consumer;
+pub(in crate::ssa) mod partial_resource;
 #[cfg(test)]
 pub(crate) use crate::ssa::lower_frontend_tests::boxed_signature_storage_tests::owner_consumer_test_support;
 mod range_borrow;
@@ -107,6 +109,11 @@ pub(super) struct Builder<'i, 'a> {
     checked_edge_receipts: Vec<checked_edge_receipt::Receipt>,
     types: &'i RefineTypes<'i>,
     body: RefinedBody,
+    partial_resource_carrier: Option<partial_resource::PartialResourceCarrier>,
+    partial_resource_reinit: Option<partial_resource::PartialReinitCarrier>,
+    partial_resource_consumed: bool,
+    partial_resource_early: Option<partial_resource::PartialResourceEarlyFlow>,
+    loop_resource: partial_resource::LoopResourcePhase,
     /// `None` after a terminator: the rest of the sequence is unreachable.
     block: Option<BlockRef>,
     bindings: BTreeMap<UnitSymbolId, Slot>,
@@ -184,6 +191,11 @@ pub(super) fn build(
         checked_expression_edges: 0,
         checked_edge_receipts: Vec::new(),
         types,
+        partial_resource_carrier: None,
+        partial_resource_reinit: None,
+        partial_resource_consumed: false,
+        partial_resource_early: None,
+        loop_resource: partial_resource::LoopResourcePhase::Idle,
         body: RefinedBody {
             #[cfg(feature = "d10-catalog-experiment")]
             entry_borrows: Vec::new(),
@@ -260,6 +272,9 @@ pub(super) fn build(
     builder.block = Some(entry);
     let unit_return = builder.is_unit(inputs.return_type);
     if let RefineBody::Lambda(thunk) = &inputs.body {
+        if inputs.partial_resource.is_some() || inputs.loop_resource.is_some() {
+            return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+        }
         builder.bind_thunk_entry(thunk, entities)?;
         builder.lower_thunk_body(thunk, unit_return)?;
         builder.check_all_drops_consumed()?;
@@ -326,6 +341,19 @@ pub(super) fn build(
             }
         }
         RefineBody::Lambda(_) => unreachable!(),
+    }
+    let valid_loop = match builder.loop_resource {
+        partial_resource::LoopResourcePhase::Idle => inputs.loop_resource.is_none(),
+        partial_resource::LoopResourcePhase::Closed => inputs.loop_resource.is_some(),
+        _ => false,
+    };
+    if !valid_loop
+        || builder.partial_resource_early.is_some()
+        || builder.partial_resource_carrier.is_some()
+        || builder.partial_resource_reinit.is_some()
+        || inputs.partial_resource.is_some() != builder.partial_resource_consumed
+    {
+        return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
     }
     builder.check_all_drops_consumed()?;
     builder.finish_owner_plan()?;

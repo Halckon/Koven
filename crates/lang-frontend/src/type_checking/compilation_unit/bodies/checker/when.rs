@@ -46,6 +46,7 @@ impl BodyChecker<'_> {
         expected: Option<UnitTypeId>,
         expected_span: Option<Span>,
         return_type: UnitTypeId,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let value_use = self.expression_use(source, expression) == ExpressionUse::Value;
         let deferred = self.deferred_facts.len();
@@ -418,6 +419,7 @@ impl BodyChecker<'_> {
                     expected_span,
                     return_type,
                     value_use.then_some(&mut branch_pending),
+                    unit_lambda_tail,
                 )
             });
             self.active_nullable_whens.truncate(frame_base);

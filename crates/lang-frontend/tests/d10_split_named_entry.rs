@@ -1,5 +1,7 @@
 //! Real shared-analysis split-source handoff, no independently rerun checker or nonce injection.
 #![cfg(feature = "d10-catalog-experiment")]
+#[path = "support/d10_named_entry_ends.rs"]
+mod d10_named_entry_ends;
 use lang_frontend::{
     lexer::lex,
     name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
@@ -65,16 +67,23 @@ fn check(texts: &[(&str, &str)], expected: Option<experiment::NamedEntryOrder>) 
         (
             owned.loans().len(),
             owned.drops().len(),
-            owned.direct_call_loan_ends().len(),
             owned.call_argument_contracts().len()
         ),
-        (6, 4, 2, 8)
+        (6, 4, 8)
     );
     let view =
         owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, bound.ownership())
             .unwrap();
     assert!(bound.matches(&view));
     let wrapper_first = bound.entry().source_unit().index() < bound.callee().source_unit().index();
+    d10_named_entry_ends::assert_ends(
+        &sources,
+        &names,
+        &parsed,
+        owned,
+        bound.ends(),
+        wrapper_first,
+    );
     let first_source = if wrapper_first {
         bound.entry().source_unit()
     } else {

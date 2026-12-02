@@ -1,5 +1,5 @@
 /-!
-F6 Slice 68 (`SPEC-0570`): `lang-lsp/diagnostic_adapter` severity bijection,
+F6 Slice 68 (`SPEC-0578`): `lang-lsp/diagnostic_adapter` severity bijection,
 snippet eligibility gate, and related-label routing.
 
 Evidence level: 2 `proved (model, unbounded)` + 4 `proved (model, complete finite domain)`

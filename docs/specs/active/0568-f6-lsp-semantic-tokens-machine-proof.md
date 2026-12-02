@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-lsp` 形式化验证 F6 第六十六片 |
-| 前置 Spec | [SPEC-0567](0567-f6-lsp-position-adapter-machine-proof.md) |
+| 前置 Spec | [SPEC-0577](0577-f6-lsp-position-adapter-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0567](0567-f6-lsp-position-adapter-machine-proof.md) 推进轨道 B，对 `crates/lang-lsp/src/semantic_tokens.rs` 的增量 delta 编码、差异编辑窗口缩放及符号种类分类提取零堆分配共享纯内核 `crates/lang-lsp/src/semantic_tokens_kernel.rs`，补齐双轨机器证明（累计至 66 片 / 402 条 Lean 4 定理 / 191 个 Kani harness）。不改变任何现有 LSP 语义高亮输出。
+沿 [SPEC-0577](0577-f6-lsp-position-adapter-machine-proof.md) 推进轨道 B，对 `crates/lang-lsp/src/semantic_tokens.rs` 的增量 delta 编码、差异编辑窗口缩放及符号种类分类提取零堆分配共享纯内核 `crates/lang-lsp/src/semantic_tokens_kernel.rs`，补齐双轨机器证明（累计至 66 片 / 402 条 Lean 4 定理 / 191 个 Kani harness）。不改变任何现有 LSP 语义高亮输出。
 
 ### 1.1 证明对象与源码对应
 

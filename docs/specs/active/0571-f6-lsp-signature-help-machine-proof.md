@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-lsp` 形式化验证 F6 第六十九片 |
-| 前置 Spec | [SPEC-0570](0570-f6-lsp-diagnostic-adapter-machine-proof.md) |
+| 前置 Spec | [SPEC-0578](0578-f6-lsp-diagnostic-adapter-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0570](0570-f6-lsp-diagnostic-adapter-machine-proof.md) 推进轨道 B，对 `crates/lang-lsp/src/signature_help.rs` 的反向定界符深度扫描、Pass 3 未闭合括号恢复计数以及成员调用分隔符/具名实参前缀判定提取零堆分配共享纯内核 `crates/lang-lsp/src/signature_help_kernel.rs`，补齐双轨机器证明（累计至 69 片 / 420 条 Lean 4 定理 / 200 个 Kani harness）。不改变任何现有 `textDocument/signatureHelp` 行为。
+沿 [SPEC-0578](0578-f6-lsp-diagnostic-adapter-machine-proof.md) 推进轨道 B，对 `crates/lang-lsp/src/signature_help.rs` 的反向定界符深度扫描、Pass 3 未闭合括号恢复计数以及成员调用分隔符/具名实参前缀判定提取零堆分配共享纯内核 `crates/lang-lsp/src/signature_help_kernel.rs`，补齐双轨机器证明（累计至 69 片 / 420 条 Lean 4 定理 / 200 个 Kani harness）。不改变任何现有 `textDocument/signatureHelp` 行为。
 
 ### 1.1 证明对象与源码对应
 

@@ -1,4 +1,4 @@
-# SPEC-0570：F6 第六十八片 `lang-lsp/diagnostic_adapter` 严重度双射、源码片段准入与关联标签路由双轨证明
+# SPEC-0578：F6 第六十八片 `lang-lsp/diagnostic_adapter` 严重度双射、源码片段准入与关联标签路由双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第六十八片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 

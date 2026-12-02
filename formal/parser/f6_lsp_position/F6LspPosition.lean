@@ -1,5 +1,5 @@
 /-!
-F6 Slice 65 (`SPEC-0567`): `lang-lsp/position_adapter` line-bounds scanning,
+F6 Slice 65 (`SPEC-0577`): `lang-lsp/position_adapter` line-bounds scanning,
 UTF-16 column step, and byte-range / u32-position guards.
 
 Evidence level: `proved (model, unbounded)` for all 6 theorems (zero Mathlib, zero `sorry`).

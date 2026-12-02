@@ -675,7 +675,9 @@ mod unit_type_origin_bridge_tests {
 
 pub use native::{
     NativeObjectError, NativeObjectErrorKind, NativeUnitEntry, emit_native_const_owned_unit_object,
-    emit_native_constant_unit_object, emit_native_owned_unit_object, emit_native_unit_object,
+    emit_native_constant_unit_object, emit_native_owned_unit_object,
+    emit_native_prepared_loop_resource_unit_object, emit_native_prepared_resource_unit_object,
+    emit_native_unit_object,
 };
 
 mod llvm;

@@ -989,3 +989,6 @@ mod provider_loop_edges;
 
 #[path = "temporary_sequential_for/factory_array_unit_return.rs"]
 mod factory_array_unit_return;
+
+#[path = "temporary_sequential_for/literal_array_value_return.rs"]
+mod literal_array_value_return;

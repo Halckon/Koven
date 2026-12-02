@@ -7,6 +7,35 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+thread_local! {
+    static REJECT_COMPLETED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn reject_completed_transaction() -> bool {
+    REJECT_COMPLETED.with(|flag| flag.replace(false))
+}
+
+#[cfg(test)]
+pub(in crate::ownership_checking::compilation_unit::dataflow) fn reject_completed_for_test<T>(
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            REJECT_COMPLETED.with(|flag| flag.set(self.0));
+        }
+    }
+    let _reset = Reset(REJECT_COMPLETED.with(|flag| flag.replace(true)));
+    let result = run();
+    assert!(
+        !REJECT_COMPLETED.with(|flag| flag.get()),
+        "actual transaction must complete before the injected rejection"
+    );
+    result
+}
+
 pub(in crate::ownership_checking::compilation_unit::dataflow) type RangeUse =
     RangeUseFact<Expr, UnitLoanTarget>;
 

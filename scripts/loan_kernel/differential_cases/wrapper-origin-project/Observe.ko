@@ -1,0 +1,20 @@
+fun consume(own item: Holder): Unit { println("taken") }
+
+fun observe(own first: Holder, own other: Holder, flag: Boolean): Unit {
+    borrow val view = nameOf(first, other, flag)
+    consume(other)
+    println(view)
+    consume(first)
+}
+
+fun observeFirst(): Unit {
+    val a = Holder("first")
+    val b = Holder("second")
+    observe(a, b, true)
+}
+
+fun observeSecond(): Unit {
+    val a = Holder("first")
+    val b = Holder("second")
+    observe(b, a, true)
+}

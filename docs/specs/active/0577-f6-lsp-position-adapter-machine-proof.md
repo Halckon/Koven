@@ -1,4 +1,4 @@
-# SPEC-0567：F6 第六十五片 `lang-lsp/position_adapter` 行边界扫描、UTF-16 列步进与变更范围双轨证明
+# SPEC-0577：F6 第六十五片 `lang-lsp/position_adapter` 行边界扫描、UTF-16 列步进与变更范围双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第六十五片（轨道 B `lang-lsp` 首片）局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
