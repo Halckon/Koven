@@ -83,11 +83,11 @@ pub struct Input<S = usize> {
 
 /// 借用已核对的包装签名，并保留 leaf 返回字段的身份。
 #[derive(Debug)]
-pub struct Proof<'a> {
-    input: &'a Input,
+pub struct Proof<'a, S = usize> {
+    input: &'a Input<S>,
 }
 
-impl Proof<'_> {
+impl<S> Proof<'_, S> {
     pub fn source_parameter(&self) -> usize {
         self.input.wrapper.from
     }
@@ -175,7 +175,7 @@ fn mismatch(unit: OriginUnit, signature: &Signature, actual: usize, span: Span) 
     }
 }
 
-fn check_origins<S>(input: &Input<S>, lengths: UnitLengths) -> Result<(), UnitFailure> {
+fn prove<S>(input: &Input<S>, lengths: UnitLengths) -> Result<Proof<'_, S>, UnitFailure> {
     let field = input.validate(lengths)?;
     if !(1..=2).contains(&input.exits.len()) || !field.stable {
         return Err(UnitFailure::Unsupported(
@@ -214,12 +214,17 @@ fn check_origins<S>(input: &Input<S>, lengths: UnitLengths) -> Result<(), UnitFa
     {
         return Err(mismatch(OriginUnit::Wrapper, &input.wrapper, actual, span));
     }
-    Ok(())
+    Ok(Proof { input })
 }
 
 /// 以各自文件的字节区间核对 leaf 和 wrapper 的返回来源。
 pub fn check_units(input: &Input<UnitLengths>) -> Result<(), UnitFailure> {
-    check_origins(input, input.source_len)
+    prove_units(input).map(|_| ())
+}
+
+/// 返回借用双文件输入的证明；字段声明取自 leaf，包装签名取自 wrapper。
+pub fn prove_units(input: &Input<UnitLengths>) -> Result<Proof<'_, UnitLengths>, UnitFailure> {
+    prove(input, input.source_len)
 }
 
 /// 只有同源的实际 leaf 返回与每个正常转发出口都符合各自的 from 声明才交付证明。
@@ -228,7 +233,7 @@ pub fn check(input: &Input) -> Result<Proof<'_>, Failure> {
         leaf: input.source_len,
         wrapper: input.source_len,
     };
-    check_origins(input, lengths).map_err(|error| match error {
+    prove(input, lengths).map_err(|error| match error {
         UnitFailure::Invalid(reason) => Failure::Invalid(reason),
         UnitFailure::Unsupported(reason) => Failure::Unsupported(reason),
         UnitFailure::Mismatch {
@@ -242,8 +247,7 @@ pub fn check(input: &Input) -> Result<Proof<'_>, Failure> {
             span,
             conflict: Some(declared),
         },
-    })?;
-    Ok(Proof { input })
+    })
 }
 
 #[cfg(test)]
