@@ -17342,3 +17342,25 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 ## 639–641. E5 逻辑/急切二元运算、整数区间与 `when` 现行 `L0085`/`L0106`/`L0107` 边界复核（撤回 `Nothing` 豁免）
 
 按现行 Guide 运算符、区间与 `when` 规范（以及 `range_lowering_tests/local_short_circuit_boundary.rs` 既有契约）及评审决议：撤销原 `§639`–`§641` 中在 `&&`/`||`、急切二元运算、整数区间（`..`/`..<`/`in`/`!in`）、subjectless `when` 与 `when` `TypeTest` 放宽 `BuiltinType::Nothing` 源码准入的改动，完整恢复 `L0085`/`L0106`/`L0107` 的现行边界并保留既有 `==`/`!=` 及 subjectful `when` 等值例外。在 `nominal_unit/flow_e5.rs` 与 `single_flow_parity_tests.rs` 用同一组正反例核对 Unit 与 Single 一致性。
+
+## 642. E5 `flow_effects` 急切二元运算、块语句与 `for` 源发散后的死写入截断
+
+沿 E5 控制流复审定位共享写入扫描缺口：`crates/lang-frontend/src/type_checking/flow_effects.rs`（995 行）的 `collect_mutation_targets` 在三处路径未按发散前置条件截断死写入扫描：
+- `Expression::Binary` 急切二元运算默认分支无条件压入 `Pending::Expression(*right)`，导致 `flag && ((return x) == clearInt(&x))` 等表达式的死右操作数写入污染外层非空收窄；
+- `Statement::Block` / `LambdaBody` / `ControlBody` 仅在 `syntactic_jumps` 存在时截断后续语句，正常写入扫描（`collect_normal_expression_mutation_targets`）未按 `!branch_completes(element)` 截断死尾语句写入；
+- `Statement::For` 在 `track_loop_writes` 模式下无条件压入死循环体，未检查 `!operand_stops(*source)`。
+
+修复在三处统一按 `operand_stops` / `!branch_completes` 截断发散之后的死写入扫描，不改变任何源码类型准入边界。
+
+## 643. E5 双入口逻辑条件右侧发散时的短路旁路收窄证明保留
+
+沿 E5 复审定位双入口共享缺口：Unit `compilation_unit/bodies/checker/flow.rs::join_logical_condition_facts`（676 行）与 Single `checker/flow.rs::condition_facts`（648 行）在计算 `&&` 的 `when_false` 与 `||` 的 `when_true` 时，始终将左操作数短路旁路事实与右操作数路径取交集；当右操作数必然发散（如 `if (x == null && pred(return 0))` 的 `else`/后续路径，或 `if (x != null || pred(return 0))` 的 `then` 路径）时，右操作数无法产出对应布尔结果，导致左操作数的非空收窄事实被空交集抹除并误报 `L0084`。
+
+修复在双入口读取 `structural_boolean_outcomes_at` / `ordinary_boolean_outcomes`（保持不折叠字面量的普通完成合同），仅当右侧可产生 `false`（对 `&&`）或 `true`（对 `||`）时才与右侧路径求交，否则直接保留左操作数短路旁路收窄事实。在 `tests/type_checking/nominal_unit/flow_e5.rs`（275 行）与 `single_flow_parity_tests.rs`（859 行）补齐 `§642`–`§643` 正例及可达右侧仍报 `L0084` 的负控。
+
+本批（`§642`–`§643`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改 `.rs` 文件均 ≤ 1000 行（最大为 `flow_effects.rs` 995 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：17 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test while_flow_facts`：71 + 169 + 320 + 144 + 29 = 733 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
+- `python3 scripts/check_docs.py`：通过。

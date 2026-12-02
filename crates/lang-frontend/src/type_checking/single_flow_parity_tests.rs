@@ -768,3 +768,92 @@ fn binary_range_and_when_nothing_operands_parity() {
         ]
     );
 }
+
+#[test]
+fn dead_write_scan_and_diverging_rhs_condition_narrowing_parity() {
+    let ok = "fun pred(x: Int): Boolean = x > 0
+              fun useInt(x: Int): Int = x
+              fun clearInt(inout slot: Int?): Int {
+                  slot = null
+                  return 1
+              }
+              fun deadBinaryRhsWriteKeepsNarrowing(flag: Boolean, input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      if (flag && ((return x) == clearInt(&x))) {
+                          return 0
+                      }
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun deadBlockTailWriteKeepsNarrowing(flag: Boolean, input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      val cond = flag && if (true) {
+                          return x
+                          clearInt(&x)
+                          true
+                      } else {
+                          false
+                      }
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun deadForBodyWriteKeepsNarrowing(flag: Boolean, input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      val cond = flag && if (true) {
+                          for (i in 1..3) {
+                              return x
+                              clearInt(&x)
+                          }
+                          true
+                      } else {
+                          false
+                      }
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun andDivergingRhsKeepsFalseBypassNarrowing(x: Int?): Int {
+                  if (x == null && pred(return 0)) {
+                      return 1
+                  } else {
+                      return useInt(x)
+                  }
+              }
+              fun andDivergingRhsWithoutElseKeepsNarrowing(x: Int?): Int {
+                  if (x == null && pred(return 0)) {
+                      return 1
+                  }
+                  return useInt(x)
+              }
+              fun orDivergingRhsKeepsTrueBypassNarrowing(x: Int?): Int {
+                  if (x != null || pred(return 0)) {
+                      return useInt(x)
+                  } else {
+                      return 1
+                  }
+              }";
+    assert!(single_diagnostic_codes(ok).is_empty());
+
+    let neg = "fun pred(x: Int): Boolean = x > 0
+               fun useInt(x: Int): Int = x
+               fun andCompletingRhsStillNeedsNullCheck(x: Int?): Int {
+                   if (x == null && pred(1)) {
+                       return 1
+                   } else {
+                       return useInt(x)
+                   }
+               }
+               fun orCompletingRhsStillNeedsNullCheck(x: Int?): Int {
+                   if (x != null || pred(1)) {
+                       return useInt(x)
+                   } else {
+                       return 1
+                   }
+               }";
+    assert_eq!(single_diagnostic_codes(neg), ["L0084", "L0084"]);
+}

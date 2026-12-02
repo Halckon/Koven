@@ -486,8 +486,13 @@ impl Checker<'_> {
                 let writes = self.expression_flow_writes(right)?;
                 left_true.retain(|key, _| !writes.contains(key));
                 let when_true = extend_facts(&self.types, &left_true, &right_true);
-                let right_false_path = extend_facts(&self.types, &left_true, &right_false);
-                let when_false = intersect_facts(&left_false, &right_false_path);
+                let (_, right_no) = self.ordinary_boolean_outcomes(right);
+                let when_false = if right_no {
+                    let right_false_path = extend_facts(&self.types, &left_true, &right_false);
+                    intersect_facts(&left_false, &right_false_path)
+                } else {
+                    left_false
+                };
                 Ok((when_true, when_false))
             }
             Expression::Binary {
@@ -500,8 +505,13 @@ impl Checker<'_> {
                 let (right_true, right_false) = self.condition_facts(right)?;
                 let writes = self.expression_flow_writes(right)?;
                 left_false.retain(|key, _| !writes.contains(key));
-                let right_true_path = extend_facts(&self.types, &left_false, &right_true);
-                let when_true = intersect_facts(&left_true, &right_true_path);
+                let (right_yes, _) = self.ordinary_boolean_outcomes(right);
+                let when_true = if right_yes {
+                    let right_true_path = extend_facts(&self.types, &left_false, &right_true);
+                    intersect_facts(&left_true, &right_true_path)
+                } else {
+                    left_true
+                };
                 let when_false = extend_facts(&self.types, &left_false, &right_false);
                 Ok((when_true, when_false))
             }

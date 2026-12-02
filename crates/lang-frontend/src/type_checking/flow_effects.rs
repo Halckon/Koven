@@ -729,7 +729,10 @@ fn collect_mutation_targets(
                             pending
                                 .push(Pending::Conditional(ConditionalSite::RightOperand(*right)));
                         }
-                        _ => pending.push(Pending::Expression(*right)),
+                        _ if !operand_stops(*left, &mut syntactic_jumps)? => {
+                            pending.push(Pending::Expression(*right));
+                        }
+                        _ => {}
                     }
                     pending.push(Pending::Expression(*left));
                 }
@@ -797,9 +800,12 @@ fn collect_mutation_targets(
                     let first_statement = pending.len();
                     for &element in elements {
                         pending.push(Pending::Statement(element));
-                        if let Some(jumps) = &mut syntactic_jumps
-                            && jumps.statement_stops(element)?
-                        {
+                        let stops = if let Some(jumps) = &mut syntactic_jumps {
+                            jumps.statement_stops(element)?
+                        } else {
+                            !branch_completes(element)?
+                        };
+                        if stops {
                             break;
                         }
                     }
@@ -836,7 +842,7 @@ fn collect_mutation_targets(
                     pending.push(Pending::Expression(*condition));
                 }
                 Statement::For { source, body, .. } => {
-                    if track_loop_writes || !operand_stops(*source, &mut syntactic_jumps)? {
+                    if !operand_stops(*source, &mut syntactic_jumps)? {
                         pending.push(Pending::EnterLoop(*body));
                     }
                     pending.push(Pending::Expression(*source));
