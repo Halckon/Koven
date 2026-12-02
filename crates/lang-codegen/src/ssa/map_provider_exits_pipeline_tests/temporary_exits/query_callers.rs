@@ -333,6 +333,17 @@ fn caller_edge(
     carried: &[(ValueId, ValueId)],
     uses: &mut Uses,
 ) -> Result<Vec<(ValueId, ValueId)>, Failure> {
+    let target = g.block(edge.target)?;
+    // Refine can keep the scanner result as its original dominating SSA
+    // value rather than materializing an unused block parameter. This
+    // alternate requires an entirely parameterless edge and unchanged births;
+    // the enclosing caller still checks the full predecessor graph and uses.
+    if edge.arguments.is_empty()
+        && target.parameters.is_empty()
+        && carried.iter().all(|&(current, birth)| current == birth)
+    {
+        return Ok(carried.to_vec());
+    }
     let expected = carried
         .iter()
         .map(|(current, _)| EntityId::Value(*current))
@@ -344,7 +355,6 @@ fn caller_edge(
         "temporary exits SSA caller exact complete current scalar edge",
         (edge, carried),
     )?;
-    let target = g.block(edge.target)?;
     let mut output = Vec::new();
     for &(current, birth) in carried {
         let EntityId::Value(next) = g.transported(edge, EntityId::Value(current))? else {

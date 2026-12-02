@@ -2,7 +2,7 @@
 use super::*;
 use lang_frontend::{
     name_resolution::{DeclarationId, UnitSymbolId},
-    parser::StringPart,
+    parser::{FunctionBody, FunctionForm, Item, StringPart},
     type_checking::UnitNullableWhenDescriptor,
 };
 
@@ -12,14 +12,14 @@ pub(super) fn check(
     observer: DeclarationId,
     root: UnitSymbolId,
     old_control: UnitExpressionId,
-    guard: ExpressionId,
-    print: ExpressionId,
+    tail: &FreshClearTail,
 ) -> Option<()> {
     let index = inputs.drop_index?;
     let ast = inputs.parsed.ast();
     let id = |expr| UnitExpressionId::new(inputs.source_unit, expr);
     let expr = |expr| ast.expressions().get(expr).ok();
     let typed = inputs.typed;
+    let guard = tail.guard;
     let Expression::If {
         condition,
         then_branch,
@@ -119,8 +119,8 @@ pub(super) fn check(
 
     // This fact is a different source-qualified operand and a real normal
     // end; the old plan has exactly one different observer. No lexical/typed
-    // generation is invented: the two adjacent source statements have no write
-    // between the checked clear and this exact new control.
+    // generation is invented: any intervening source statements are checked
+    // below as independent intrinsics with no access to the replacement.
     let point = UnitDropPoint::CallReturn(call_id);
     let facts = inputs.owned.direct_call_loan_ends();
     let [end] = index.direct_call_end_rows(point, facts) else {
@@ -135,27 +135,198 @@ pub(super) fn check(
         return None;
     }
 
+    for &(statement, effect) in &tail.prefix {
+        if static_output(inputs, effect, Some(statement)).is_none() {
+            closed_static_output_call(inputs, effect, statement)?;
+        }
+    }
+    for &effect in &tail.suffix {
+        static_output(inputs, effect, None)?;
+    }
+    Some(())
+}
+
+/// A nullary local procedure can retain its real direct dispatch if every
+/// statement in its resolved definition is certified by the same closed
+/// static-output rule. This is a body proof, not an inferred effect from
+/// the name, the Unit result, or the absence of arguments.
+fn closed_static_output_call(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    statement: UnitStatementId,
+) -> Option<()> {
+    let ast = inputs.parsed.ast();
+    let id = UnitExpressionId::new(inputs.source_unit, expression);
+    let Expression::Call {
+        callee,
+        arguments,
+        type_arguments,
+        ..
+    } = ast.expressions().get(expression).ok()?.payload()
+    else {
+        return None;
+    };
+    let typed = inputs.typed;
+    let call = typed.call(id)?;
+    let UnitCallTarget::Declaration(target) = call.target() else {
+        return None;
+    };
+    let site = inputs.source_plan.call_site(inputs.source_token, id)?;
+    let key = site.dispatch_key()?;
+    if !matches!(
+        ast.expressions().get(*callee).ok()?.payload(),
+        Expression::Name
+    ) || !arguments.is_empty()
+        || !type_arguments.is_empty()
+        || !call.arguments().is_empty()
+        || !call.instance().type_arguments().is_empty()
+        || call.receiver().is_some()
+        || call.aborts()
+        || call.result_source() != CallableResultSource::Owned
+        || typed.types().get(call.return_type()) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+        || typed.expression_falls_through(id) != Some(true)
+        || inputs.owned.call_may_dispatch(id) != Some(true)
+        || !site.delegation().is_empty()
+        || key.is_specialized()
+        || key.target() != UnitCallableTarget::Declaration(target)
+        || !inputs.function_ids.contains_key(key)
+    {
+        return None;
+    }
+    let declared = inputs
+        .names
+        .names()
+        .index()
+        .declarations()
+        .get(target.index())?;
+    if declared.id() != target || declared.source_unit() != inputs.source_unit {
+        return None;
+    }
+    let Item::Function {
+        extension_receiver: None,
+        parameters,
+        type_parameters,
+        form:
+            FunctionForm::ImplicitUnitBlock(body)
+            | FunctionForm::Explicit {
+                body: FunctionBody::Block(body),
+                ..
+            },
+        ..
+    } = ast.items().get(declared.root()).ok()?.payload()
+    else {
+        return None;
+    };
+    if !parameters.is_empty() || !type_parameters.is_empty() {
+        return None;
+    }
+    let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+        return None;
+    };
+    if elements.is_empty() {
+        return None;
+    }
+    for &local in elements {
+        let Statement::Expression { expression } = ast.statements().get(local).ok()?.payload()
+        else {
+            return None;
+        };
+        static_output(
+            inputs,
+            *expression,
+            Some(UnitStatementId::new(inputs.source_unit, local)),
+        )?;
+    }
+    let index = inputs.drop_index?;
+    let loans = inputs.owned.loans();
+    let ends = inputs.owned.direct_call_loan_ends();
+    if index.call_loan_count(id, loans) != 0 || index.direct_call_end_count(id, ends) != 0 {
+        return None;
+    }
+    [
+        UnitDropPoint::CallReturn(id),
+        UnitDropPoint::AfterExpression(id),
+        UnitDropPoint::AfterStatement(statement),
+    ]
+    .into_iter()
+    .all(|point| {
+        index.emission_rows(point, inputs.owned.drops()).is_empty()
+            && index.direct_call_end_rows(point, ends).is_empty()
+    })
+    .then_some(())
+}
+
+/// The fundamental independently certified effect is this typed intrinsic. Its
+/// sole operand contains no references or interpolation, and before the
+/// fresh guard any lowering facts may concern only its own literal.
+pub(in crate::ssa::refine) fn static_output(
+    inputs: &RefineInputs<'_>,
+    effect: ExpressionId,
+    before_guard: Option<UnitStatementId>,
+) -> Option<()> {
+    let ast = inputs.parsed.ast();
+    let id = |expr| UnitExpressionId::new(inputs.source_unit, expr);
     let Expression::Call {
         arguments,
         type_arguments,
         ..
-    } = expr(print)?.payload()
+    } = ast.expressions().get(effect).ok()?.payload()
     else {
         return None;
     };
     let [argument] = arguments.as_slice() else {
         return None;
     };
-    let Expression::String { parts } = expr(argument.value)?.payload() else {
+    let Expression::String { parts } = ast.expressions().get(argument.value).ok()?.payload() else {
         return None;
     };
+    let call = inputs.typed.call(id(effect))?;
     if argument.mode_marker.is_some()
         || argument.named_prefix.is_some()
         || !type_arguments.is_empty()
         || !parts.iter().all(|part| matches!(part, StringPart::Text(_)))
-        || !typed.call(id(print))?.prints_line()
+        || !call.prints_line()
     {
         return None;
+    }
+    if let Some(statement) = before_guard {
+        let literal = id(argument.value);
+        let effect = id(effect);
+        if call.receiver().is_some()
+            || call.aborts()
+            || call.result_source() != CallableResultSource::Owned
+            || inputs.typed.types().get(call.return_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || inputs.typed.expression_falls_through(effect) != Some(true)
+            || inputs.typed.expression_falls_through(literal) != Some(true)
+        {
+            return None;
+        }
+        let index = inputs.drop_index?;
+        let drops = inputs.owned.drops();
+        let ends = inputs.owned.direct_call_loan_ends();
+        for point in [
+            UnitDropPoint::AfterExpression(literal),
+            UnitDropPoint::CallReturn(effect),
+            UnitDropPoint::AfterExpression(effect),
+            UnitDropPoint::AfterStatement(statement),
+        ] {
+            for &row in index.emission_rows(point, drops) {
+                if drops.get(row)?.target() != UnitDropTarget::Temporary(literal) {
+                    return None;
+                }
+            }
+            for &row in index.direct_call_end_rows(point, ends) {
+                let loan = ends.get(row)?.loan();
+                if loan.kind() != SourceLoanKind::Shared
+                    || loan.call() != effect
+                    || loan.argument() != literal
+                    || loan.target() != &UnitLoanTarget::Temporary(literal)
+                {
+                    return None;
+                }
+            }
+        }
     }
     Some(())
 }

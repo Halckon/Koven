@@ -111,6 +111,74 @@ pub fn owned_compilation_unit_view<'view, 'parsed: 'view>(
     })
 }
 
+/// Independently sealed intake for the bounded Refine-only resource route.
+#[doc(hidden)]
+pub struct PreparedResourceRefineView<'v, 'p: 'v> {
+    sources: &'v SourceMap,
+    inputs: &'v [SourceUnitInput<'p>],
+    names: &'v ValidatedCompilationUnitNames,
+    typed: &'v ValidatedCompilationUnitTypes,
+    owned: &'v super::CompilationUnitOwnership,
+    callers: std::collections::BTreeMap<
+        crate::type_checking::UnitItemId,
+        &'v super::PreparedPartialResource,
+    >,
+}
+impl<'v, 'p: 'v> PreparedResourceRefineView<'v, 'p> {
+    pub fn sources(&self) -> &'v SourceMap {
+        self.sources
+    }
+    pub fn inputs(&self) -> &'v [SourceUnitInput<'p>] {
+        self.inputs
+    }
+    pub fn names(&self) -> &'v ValidatedCompilationUnitNames {
+        self.names
+    }
+    pub fn types(&self) -> &'v crate::type_checking::CompilationUnitTypes {
+        self.typed.types()
+    }
+    pub fn ownership(&self) -> &'v super::CompilationUnitOwnership {
+        self.owned
+    }
+    pub fn callers(
+        &self,
+    ) -> &std::collections::BTreeMap<
+        crate::type_checking::UnitItemId,
+        &'v super::PreparedPartialResource,
+    > {
+        &self.callers
+    }
+}
+
+/// Never upgrades a raw ownership product into ordinary or constant authority.
+#[doc(hidden)]
+pub fn prepared_resource_refine_view<'v, 'p: 'v>(
+    sources: &'v SourceMap,
+    inputs: &'v [SourceUnitInput<'p>],
+    names: &'v ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &'v ValidatedCompilationUnitTypes,
+    owned: &'v super::CompilationUnitOwnership,
+) -> Result<Option<PreparedResourceRefineView<'v, 'p>>, OwnedCompilationUnitViewError> {
+    validate_source_analysis(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed.types().signatures(),
+    )?;
+    Ok(owned
+        .checked_partial_resource_callers(typed)
+        .map(|callers| PreparedResourceRefineView {
+            sources,
+            inputs,
+            names,
+            typed,
+            owned,
+            callers,
+        }))
+}
+
 /// Basic 与 const handoff 共用来源门；不授予任一类型或所有权能力。
 /// 保留先验证输入、再比较分析身份的错误仲裁，且只重建一次 index。
 pub(super) fn validate_source_analysis(
@@ -127,4 +195,71 @@ pub(super) fn validate_source_analysis(
     let signatures_ok =
         index_matches && signatures.is_compatible_with_index(&rebuilt, names, environment);
     super::handoff_kernel::validate_source_analysis_gate(true, index_matches, signatures_ok)
+}
+
+/// Staged backend-only capability for normal loop-body ownership cleanup.
+#[doc(hidden)]
+pub struct PreparedLoopResourceRefineView<'v, 'p: 'v> {
+    sources: &'v SourceMap,
+    inputs: &'v [SourceUnitInput<'p>],
+    names: &'v ValidatedCompilationUnitNames,
+    typed: &'v ValidatedCompilationUnitTypes,
+    owned: &'v super::CompilationUnitOwnership,
+    callers: std::collections::BTreeMap<
+        crate::type_checking::UnitItemId,
+        &'v super::PreparedLoopResource,
+    >,
+}
+impl<'v, 'p: 'v> PreparedLoopResourceRefineView<'v, 'p> {
+    pub fn sources(&self) -> &'v SourceMap {
+        self.sources
+    }
+    pub fn inputs(&self) -> &'v [SourceUnitInput<'p>] {
+        self.inputs
+    }
+    pub fn names(&self) -> &'v ValidatedCompilationUnitNames {
+        self.names
+    }
+    pub fn types(&self) -> &'v crate::type_checking::CompilationUnitTypes {
+        self.typed.types()
+    }
+    pub fn ownership(&self) -> &'v super::CompilationUnitOwnership {
+        self.owned
+    }
+    pub fn callers(
+        &self,
+    ) -> &std::collections::BTreeMap<
+        crate::type_checking::UnitItemId,
+        &'v super::PreparedLoopResource,
+    > {
+        &self.callers
+    }
+}
+
+#[doc(hidden)]
+pub fn prepared_loop_resource_refine_view<'v, 'p: 'v>(
+    sources: &'v SourceMap,
+    inputs: &'v [SourceUnitInput<'p>],
+    names: &'v ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &'v ValidatedCompilationUnitTypes,
+    owned: &'v super::CompilationUnitOwnership,
+) -> Result<Option<PreparedLoopResourceRefineView<'v, 'p>>, OwnedCompilationUnitViewError> {
+    validate_source_analysis(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed.types().signatures(),
+    )?;
+    Ok(owned
+        .checked_loop_resource_callers(typed, inputs)
+        .map(|callers| PreparedLoopResourceRefineView {
+            sources,
+            inputs,
+            names,
+            typed,
+            owned,
+            callers,
+        }))
 }

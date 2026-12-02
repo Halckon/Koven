@@ -2,6 +2,7 @@
 #[path = "read_then_clear/fresh_guard.rs"]
 mod fresh_guard;
 use super::*;
+pub(in crate::ssa::refine) use fresh_guard::static_output;
 use lang_frontend::{
     ownership_checking::{LoanKind as SourceLoanKind, UnitDropTarget},
     type_checking::{CallableResultSource, UnitCallTarget, UnitCallableTarget},
@@ -195,16 +196,23 @@ pub(in crate::ssa::refine) fn owned_class_observe_then_clear_target(
     {
         return None;
     }
-    if let Some([guard, print]) = tail {
-        fresh_guard::check(inputs, desc, observer, root, control, guard, print)?;
+    if let Some(tail) = tail {
+        fresh_guard::check(inputs, desc, observer, root, control, &tail)?;
     }
     Some(id(*target))
 }
 
-type ClearArm = ([ExpressionId; 2], Option<[ExpressionId; 2]>);
+struct FreshClearTail {
+    prefix: Vec<(UnitStatementId, ExpressionId)>,
+    guard: ExpressionId,
+    suffix: Vec<ExpressionId>,
+}
+
+type ClearArm = ([ExpressionId; 2], Option<FreshClearTail>);
 
 fn direct_arm(inputs: &RefineInputs<'_>, body: UnitStatementId) -> Option<ClearArm> {
-    let statements = inputs.parsed.ast().statements();
+    let ast = inputs.parsed.ast();
+    let statements = ast.statements();
     let Statement::ControlBody { elements } = statements.get(body.statement()).ok()?.payload()
     else {
         return None;
@@ -213,12 +221,39 @@ fn direct_arm(inputs: &RefineInputs<'_>, body: UnitStatementId) -> Option<ClearA
         Statement::Expression { expression } => Some(*expression),
         _ => None,
     };
-    match elements.as_slice() {
-        [read, write] => Some(([expression(*read)?, expression(*write)?], None)),
-        [read, write, guard, print] => Some((
-            [expression(*read)?, expression(*write)?],
-            Some([expression(*guard)?, expression(*print)?]),
-        )),
-        _ => None,
+    let [read, write, rest @ ..] = elements.as_slice() else {
+        return None;
+    };
+    let first = [expression(*read)?, expression(*write)?];
+    if rest.is_empty() {
+        return Some((first, None));
     }
+    let tail = rest
+        .iter()
+        .copied()
+        .map(expression)
+        .collect::<Option<Vec<_>>>()?;
+    let guard_at = tail.iter().position(|&expr| {
+        ast.expressions()
+            .get(expr)
+            .is_ok_and(|node| matches!(node.payload(), Expression::If { .. }))
+    })?;
+    let (prefix, branch) = tail.split_at(guard_at);
+    let (guard, suffix) = branch.split_first()?;
+    // Keep the existing required explicit tail. Anything else (including an
+    // additional control transfer) must not stand in for a static effect.
+    (!suffix.is_empty()).then(|| {
+        (
+            first,
+            Some(FreshClearTail {
+                prefix: rest[..guard_at]
+                    .iter()
+                    .zip(prefix)
+                    .map(|(&stmt, &expr)| (UnitStatementId::new(inputs.source_unit, stmt), expr))
+                    .collect(),
+                guard: *guard,
+                suffix: suffix.to_vec(),
+            }),
+        )
+    })
 }

@@ -8,7 +8,7 @@ use std::{
 
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor, analyze_unit_names},
-    source::SourceMap,
+    source::{SourceId, SourceMap},
     type_checking::{TypeEnvironment, standard_environments},
 };
 
@@ -66,21 +66,30 @@ pub(crate) fn emit_project_object(
     object: &Path,
     protected_outputs: &[&Path],
 ) -> Result<(), ProjectBuildError> {
-    let (snapshot, type_environment) = prepare_project_unit(manifest, protected_outputs)?;
+    let prepared = prepare_project_unit(manifest, protected_outputs)?;
     emit_unit_object(
-        &snapshot,
-        &type_environment,
-        UnitEntrySelection::Project(selector),
+        &prepared.snapshot,
+        &prepared.types,
+        UnitEntrySelection::Project {
+            selector,
+            user_pair: prepared.user_pair,
+        },
         object,
     )
     .map_err(ProjectBuildError::Unit)
+}
+
+pub(crate) struct PreparedProjectUnit {
+    pub(crate) snapshot: UnitNameSnapshot,
+    pub(crate) types: TypeEnvironment,
+    pub(crate) user_pair: Option<[SourceId; 2]>,
 }
 
 /// 加载显式 project source set，追加标准源并完成名称前缀；build/run 与 `check` 共用。
 pub(crate) fn prepare_project_unit(
     manifest: &Path,
     protected_outputs: &[&Path],
-) -> Result<(UnitNameSnapshot, TypeEnvironment), ProjectBuildError> {
+) -> Result<PreparedProjectUnit, ProjectBuildError> {
     let project = load_project_source_set(manifest).map_err(ProjectBuildError::Project)?;
     validate_project_paths(manifest, &project, protected_outputs)?;
     let mut sources = SourceMap::new();
@@ -107,6 +116,12 @@ pub(crate) fn prepare_project_unit(
             source_id,
         ));
     }
+    // Classify only the IDs assigned to explicit user inputs, not root names
+    // or path labels that the added embedded sources may also resemble.
+    let user_pair = match descriptors.as_slice() {
+        [first, second] => Some([first.source_id(), second.source_id()]),
+        _ => None,
+    };
     let (mut name_environment, mut type_environment) = standard_environments();
     crate::standard_sources::append_standard_sources(
         &mut sources,
@@ -116,7 +131,11 @@ pub(crate) fn prepare_project_unit(
     )?;
     let snapshot =
         analyze_unit_names(sources, descriptors, name_environment).map_err(UnitBuildError::from)?;
-    Ok((snapshot, type_environment))
+    Ok(PreparedProjectUnit {
+        snapshot,
+        types: type_environment,
+        user_pair,
+    })
 }
 
 fn validate_project_paths(

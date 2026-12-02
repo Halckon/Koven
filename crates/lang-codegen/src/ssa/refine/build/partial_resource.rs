@@ -1,0 +1,738 @@
+//! Physical conditional owner materialization for a validated named-resource receipt.
+use lang_frontend::{
+    name_resolution::UnitSymbolId,
+    ownership_checking::{UnitDropPoint, UnitDropTarget},
+    source::Span,
+};
+
+use crate::ssa::{
+    lowering_support::{LoweringError, LoweringErrorKind, error},
+    model::{EntityType, FunctionId, SsaTypeId, SsaTypeKind},
+    refine::body::{BlockRef, ROp, RStmt, RTerm, Slot},
+};
+
+use super::Builder;
+
+/// One carrier slot, discharged on exactly one real normal exit per path.
+#[derive(Clone, Copy)]
+pub(super) struct PartialResourceCarrier {
+    slot: Slot,
+    first_drop: Option<Slot>,
+    point: UnitDropPoint,
+    ordinary: UnitSymbolId,
+    ordinary_origin: Span,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::ssa) struct PartialResourceEarlyInput {
+    pub(in crate::ssa) control: lang_frontend::type_checking::UnitExpressionId,
+    pub(in crate::ssa) point: UnitDropPoint,
+}
+
+pub(super) struct PartialResourceEarlyFlow {
+    split: BlockRef,
+    early: BlockRef,
+    skip: BlockRef,
+    late: Option<BlockRef>,
+    emitted: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::ssa) struct PartialResourceEdgeContract {
+    pub(in crate::ssa) root: UnitSymbolId,
+    pub(in crate::ssa) absent_arm: usize,
+    pub(in crate::ssa) callee: FunctionId,
+    pub(in crate::ssa) call_span: Span,
+    pub(in crate::ssa) point: UnitDropPoint,
+    pub(in crate::ssa) ordinary: UnitSymbolId,
+    pub(in crate::ssa) ordinary_origin: Span,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::ssa) struct ResourceMoveEdge {
+    pub(in crate::ssa) root: UnitSymbolId,
+    pub(in crate::ssa) absent_arm: usize,
+    pub(in crate::ssa) callee: FunctionId,
+    pub(in crate::ssa) call_span: Span,
+}
+
+impl PartialResourceEdgeContract {
+    fn move_edge(self) -> ResourceMoveEdge {
+        ResourceMoveEdge {
+            root: self.root,
+            absent_arm: self.absent_arm,
+            callee: self.callee,
+            call_span: self.call_span,
+        }
+    }
+}
+
+impl Builder<'_, '_> {
+    pub(super) fn attach_partial_resource_column(
+        &self,
+        carrier: &mut PartialResourceCarrier,
+        second: PartialResourceCarrier,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        if carrier.slot == second.slot
+            || carrier.point != second.point
+            || carrier.ordinary != second.ordinary
+            || carrier.ordinary_origin != second.ordinary_origin
+            || carrier.first_drop.is_some()
+            || second.first_drop.is_some()
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        carrier.first_drop = Some(second.slot);
+        Ok(())
+    }
+
+    pub(super) fn begin_partial_resource_early(
+        &mut self,
+        blocks: [BlockRef; 2],
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        if self
+            .partial_resource_carrier
+            .is_none_or(|carrier| carrier.first_drop.is_some())
+            || self.partial_resource_reinit.is_some()
+            || self.partial_resource_consumed
+            || self.partial_resource_early.is_some()
+            || blocks[0] == blocks[1]
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        self.partial_resource_early = Some(PartialResourceEarlyFlow {
+            split: self.current(span)?,
+            early: blocks[0],
+            skip: blocks[1],
+            late: None,
+            emitted: false,
+        });
+        Ok(())
+    }
+
+    pub(super) fn seal_partial_resource_early(
+        &mut self,
+        predecessors: &[BlockRef],
+        join: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let flow = self.partial_resource_early.as_mut().ok_or_else(invalid)?;
+        let split = self.body.blocks.get(flow.split.0).ok_or_else(invalid)?;
+        let early = self.body.blocks.get(flow.early.0).ok_or_else(invalid)?;
+        let skip = self.body.blocks.get(flow.skip.0).ok_or_else(invalid)?;
+        if !flow.emitted
+            || flow.late.is_some()
+            || predecessors != [flow.skip]
+            || !matches!(&split.terminator, Some((RTerm::Branch { when_true, when_false, .. }, _))
+                if [*when_true, *when_false] == [flow.early, flow.skip])
+            || !matches!(&early.terminator, Some((RTerm::Return(None), _)))
+            || !matches!(&skip.terminator, Some((RTerm::Goto(target), _)) if *target == join)
+        {
+            return Err(invalid());
+        }
+        flow.late = Some(join);
+        Ok(())
+    }
+
+    pub(super) fn maybe_finish_partial_resource(
+        &mut self,
+        point: UnitDropPoint,
+        span: Span,
+    ) -> Result<bool, LoweringError> {
+        let Some(mut carrier) = self.partial_resource_carrier else {
+            return Ok(false);
+        };
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if let Some(input) = self.inputs.partial_resource.and_then(|proof| proof.early) {
+            let block = self.current(span)?;
+            let flow = self.partial_resource_early.as_mut().ok_or_else(invalid)?;
+            if input.point == point {
+                if flow.emitted || flow.late.is_some() || block != flow.early {
+                    return Err(invalid());
+                }
+                flow.emitted = true;
+                carrier.point = point;
+                self.finish_partial_resource_carrier(carrier, point, span)?;
+                return Ok(true);
+            }
+            if !flow.emitted || flow.late != Some(block) {
+                return Err(invalid());
+            }
+            self.partial_resource_early = None;
+        }
+        self.finish_partial_resource_carrier(carrier, point, span)?;
+        self.partial_resource_carrier = None;
+        self.partial_resource_consumed = true;
+        Ok(true)
+    }
+
+    /// Invoked after join_views has fixed both actual outgoing edges. The bounded
+    /// source proof permits no control in either branch, so entry == actual exit.
+    pub(super) fn form_partial_resource_carrier(
+        &mut self,
+        proof: PartialResourceEdgeContract,
+        entries: [BlockRef; 2],
+        exits: &[BlockRef],
+        join: BlockRef,
+        span: Span,
+    ) -> Result<PartialResourceCarrier, LoweringError> {
+        if !matches!(proof.point, UnitDropPoint::ControlTransfer(_)) || proof.root == proof.ordinary
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        let slot =
+            self.form_checked_resource_join_slot(proof.move_edge(), entries, exits, join, span)?;
+        Ok(PartialResourceCarrier {
+            slot,
+            first_drop: None,
+            point: proof.point,
+            ordinary: proof.ordinary,
+            ordinary_origin: proof.ordinary_origin,
+        })
+    }
+
+    // Form one affine SSA slot on both proven edges. Selecting a cleanup
+    // point and discharging that slot are obligations of the outer route.
+    fn form_checked_resource_join_slot(
+        &mut self,
+        proof: ResourceMoveEdge,
+        entries: [BlockRef; 2],
+        exits: &[BlockRef],
+        join: BlockRef,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let Some(&owner) = self.bindings.get(&proof.root) else {
+            return Err(invalid());
+        };
+        let retained_arm = match proof.absent_arm {
+            0 => 1,
+            1 => 0,
+            _ => return Err(invalid()),
+        };
+        if entries[0] == entries[1] || exits != entries || self.current(span)? != join {
+            return Err(invalid());
+        }
+        let (_, nullable) = self.partial_resource_types(owner, span)?;
+        for (arm, block) in entries.into_iter().enumerate() {
+            let edge = self.body.blocks.get(block.0).ok_or_else(invalid)?;
+            if !matches!(&edge.terminator, Some((RTerm::Goto(target), _)) if *target == join)
+                || self.partial_resource_delivery(proof, owner, block, span)?
+                    != (arm == proof.absent_arm)
+            {
+                return Err(invalid());
+            }
+        }
+        let slot = self.body.slot(EntityType::Value(nullable));
+        self.assign_partial_resource_edge(
+            entries[proof.absent_arm],
+            ROp::NullableNull { nullable },
+            slot,
+            span,
+        );
+        self.assign_partial_resource_edge(
+            entries[retained_arm],
+            ROp::NullableWrap { nullable, owner },
+            slot,
+            span,
+        );
+        Ok(slot)
+    }
+
+    /// Replace only the exact normal-return drop sequence: ordinary owner first,
+    /// then the sealed resource carrier. No exit, failure or Abort is synthesized.
+    pub(super) fn finish_partial_resource_carrier(
+        &mut self,
+        carrier: PartialResourceCarrier,
+        point: UnitDropPoint,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if carrier.point != point
+            || self
+                .inputs
+                .partial_resource
+                .is_some_and(|proof| proof.additional.is_some())
+                != carrier.first_drop.is_some()
+        {
+            return Err(invalid());
+        }
+        let facts = self.collect_drops(point);
+        if !matches!(
+            facts.as_slice(),
+            [(_, UnitDropTarget::Named(owner), origin)]
+                if *owner == carrier.ordinary && *origin == carrier.ordinary_origin
+        ) {
+            return Err(invalid());
+        }
+        if let Some(owner) = carrier.first_drop {
+            self.push(ROp::Drop { owner }, Vec::new(), span)?;
+        }
+        let block = self.current(span)?;
+        let start = self.body.blocks[block.0].statements.len();
+        let Some(&ordinary_slot) = self.bindings.get(&carrier.ordinary) else {
+            return Err(invalid());
+        };
+        self.drops_after_result_bindings(point)?;
+        let suffix = &self.body.blocks[block.0].statements[start..];
+        if !suffix.iter().any(|stmt| {
+            matches!(stmt.op, ROp::Drop { owner } if owner == ordinary_slot)
+                && stmt.span == carrier.ordinary_origin
+        }) {
+            return Err(invalid());
+        }
+        self.push(
+            ROp::Drop {
+                owner: carrier.slot,
+            },
+            Vec::new(),
+            span,
+        )
+    }
+}
+#[derive(Clone, Copy)]
+pub(in crate::ssa) struct ReinitResourceInput {
+    pub(in crate::ssa) control: lang_frontend::type_checking::UnitExpressionId,
+    pub(in crate::ssa) replacement_arm: usize,
+    pub(in crate::ssa) assignment: Span,
+    pub(in crate::ssa) formation: Span,
+}
+
+pub(super) struct PartialReinitCarrier {
+    slot: Slot,
+    join: BlockRef,
+    entries: [BlockRef; 2],
+}
+
+impl Builder<'_, '_> {
+    pub(super) fn form_partial_reinit_inner(
+        &mut self,
+        proof: PartialResourceEdgeContract,
+        reinit: ReinitResourceInput,
+        entries: [BlockRef; 2],
+        exits: &[BlockRef],
+        join: BlockRef,
+        span: Span,
+    ) -> Result<PartialReinitCarrier, LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if self.current(span)? != join
+            || entries[0] == entries[1]
+            || exits != entries
+            || reinit.replacement_arm > 1
+        {
+            return Err(invalid());
+        }
+        let owner = *self.bindings.get(&proof.root).ok_or_else(invalid)?;
+        let (inner, nullable) = self.partial_resource_types(owner, span)?;
+        for (arm, block) in entries.into_iter().enumerate() {
+            let edge = self.body.blocks.get(block.0).ok_or_else(invalid)?;
+            if !matches!(&edge.terminator, Some((RTerm::Goto(target), _)) if *target == join) {
+                return Err(invalid());
+            }
+            let mut writes = edge
+                .statements
+                .iter()
+                .enumerate()
+                .filter_map(|(index, stmt)| match &stmt.op {
+                    ROp::Alias { source } if stmt.results.as_slice() == [owner] => {
+                        Some((index, stmt, *source))
+                    }
+                    _ => None,
+                });
+            match (arm == reinit.replacement_arm, writes.next()) {
+                (false, None) => {}
+                (true, Some((index, write, new)))
+                    if new != owner
+                        && write.span == reinit.assignment
+                        && self.body.slots.get(new.0) == Some(&EntityType::Value(inner))
+                        && writes.next().is_none() =>
+                {
+                    let mut formation = edge.statements[..index]
+                        .iter()
+                        .filter(|stmt| stmt.results.as_slice() == [new]);
+                    if !formation.next().is_some_and(|stmt| {
+                        matches!(stmt.op, ROp::HeapAllocate { owner, .. } if owner == inner)
+                            && stmt.span == reinit.formation
+                    }) || formation.next().is_some()
+                    {
+                        return Err(invalid());
+                    }
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        let slot = self.body.slot(EntityType::Value(nullable));
+        self.assign_partial_resource_edge(
+            entries[reinit.replacement_arm],
+            ROp::NullableWrap { nullable, owner },
+            slot,
+            span,
+        );
+        self.assign_partial_resource_edge(
+            entries[1 - reinit.replacement_arm],
+            ROp::NullableNull { nullable },
+            slot,
+            span,
+        );
+        Ok(PartialReinitCarrier {
+            slot,
+            join,
+            entries,
+        })
+    }
+
+    pub(super) fn form_partial_reinit_outer(
+        &mut self,
+        proof: PartialResourceEdgeContract,
+        prepared: PartialReinitCarrier,
+        entries: [BlockRef; 2],
+        exits: &[BlockRef],
+        join: BlockRef,
+        span: Span,
+    ) -> Result<PartialResourceCarrier, LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if self.current(span)? != join
+            || proof.absent_arm > 1
+            || entries[0] == entries[1]
+            || exits.len() != 2
+            || !matches!(proof.point, UnitDropPoint::ControlTransfer(_))
+            || proof.root == proof.ordinary
+        {
+            return Err(invalid());
+        }
+        let moved = proof.absent_arm;
+        let retained = 1 - moved;
+        if exits[moved] != prepared.join || exits[retained] != entries[retained] {
+            return Err(invalid());
+        }
+        for block in exits {
+            if !matches!(self.body.blocks.get(block.0).and_then(|row| row.terminator.as_ref()),
+                Some((RTerm::Goto(target), _)) if *target == join)
+            {
+                return Err(invalid());
+            }
+        }
+        let owner = *self.bindings.get(&proof.root).ok_or_else(invalid)?;
+        let (_, nullable) = self.partial_resource_types(owner, span)?;
+        if self.body.slots.get(prepared.slot.0) != Some(&EntityType::Value(nullable)) {
+            return Err(invalid());
+        }
+        let branch = self.body.blocks.get(entries[moved].0).ok_or_else(invalid)?;
+        if !matches!(&branch.terminator,
+            Some((RTerm::Branch { when_true, when_false, .. }, _))
+                if [*when_true, *when_false] == prepared.entries)
+            || !self.partial_resource_delivery(proof.move_edge(), owner, entries[moved], span)?
+            || self.partial_resource_delivery(proof.move_edge(), owner, entries[retained], span)?
+        {
+            return Err(invalid());
+        }
+        let slot = self.body.slot(EntityType::Value(nullable));
+        // The nested result is already nullable. Alias consumes that actual
+        // carrier; wrapping it would be a different and invalid owner type.
+        self.assign_partial_resource_edge(
+            exits[moved],
+            ROp::Alias {
+                source: prepared.slot,
+            },
+            slot,
+            span,
+        );
+        self.assign_partial_resource_edge(
+            exits[retained],
+            ROp::NullableWrap { nullable, owner },
+            slot,
+            span,
+        );
+        Ok(PartialResourceCarrier {
+            slot,
+            first_drop: None,
+            point: proof.point,
+            ordinary: proof.ordinary,
+            ordinary_origin: proof.ordinary_origin,
+        })
+    }
+
+    fn assign_partial_resource_edge(&mut self, block: BlockRef, op: ROp, slot: Slot, span: Span) {
+        self.body.blocks[block.0].statements.push(RStmt {
+            loop_tag: None,
+            fresh_loop_tag: None,
+            loan_tag: None,
+            op,
+            results: vec![slot],
+            span,
+        });
+    }
+
+    fn partial_resource_types(
+        &self,
+        owner: Slot,
+        span: Span,
+    ) -> Result<(SsaTypeId, SsaTypeId), LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let Some(&EntityType::Value(inner)) = self.body.slots.get(owner.0) else {
+            return Err(invalid());
+        };
+        if !matches!(
+            self.types.ssa_types.get(inner.index()),
+            Some(SsaTypeKind::HeapOwner { .. })
+        ) {
+            return Err(invalid());
+        }
+        let index = self
+            .types
+            .ssa_types
+            .iter()
+            .position(|kind| kind == &SsaTypeKind::NullableHandle { inner })
+            .ok_or_else(invalid)?;
+        Ok((
+            inner,
+            SsaTypeId {
+                module: inner.module(),
+                index,
+            },
+        ))
+    }
+
+    fn partial_resource_delivery(
+        &self,
+        proof: ResourceMoveEdge,
+        owner: Slot,
+        block: BlockRef,
+        span: Span,
+    ) -> Result<bool, LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let edge = self.body.blocks.get(block.0).ok_or_else(invalid)?;
+        let mut deliveries = edge.statements.iter().filter_map(|stmt| match &stmt.op {
+            ROp::DirectCall {
+                callee,
+                receiver: None,
+                arguments,
+            } if arguments.as_slice() == [owner] => Some((stmt, *callee)),
+            _ => None,
+        });
+        match deliveries.next() {
+            None => Ok(false),
+            Some((stmt, callee))
+                if callee == proof.callee
+                    && stmt.span == proof.call_span
+                    && stmt.results.is_empty()
+                    && deliveries.next().is_none() =>
+            {
+                Ok(true)
+            }
+            Some(_) => Err(invalid()),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::ssa) struct LoopResourceInput {
+    pub(in crate::ssa) statement: lang_frontend::type_checking::UnitStatementId,
+    pub(in crate::ssa) body: lang_frontend::type_checking::UnitStatementId,
+    pub(in crate::ssa) cleanup: UnitDropPoint,
+    pub(in crate::ssa) condition: lang_frontend::type_checking::UnitExpressionId,
+    pub(in crate::ssa) control: lang_frontend::type_checking::UnitExpressionId,
+    pub(in crate::ssa) formed: lang_frontend::type_checking::UnitExpressionId,
+    pub(in crate::ssa) original: Span,
+    pub(in crate::ssa) formation_span: Span,
+    pub(in crate::ssa) resource: lang_frontend::type_checking::UnitTypeId,
+    pub(in crate::ssa) edge: ResourceMoveEdge,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum LoopResourcePhase {
+    Idle,
+    Entered {
+        header: BlockRef,
+    },
+    Formed {
+        header: BlockRef,
+        original: Slot,
+    },
+    Joined {
+        header: BlockRef,
+        original: Slot,
+        carrier: Slot,
+    },
+    Discharged {
+        header: BlockRef,
+        block: BlockRef,
+    },
+    Closed,
+}
+
+impl Builder<'_, '_> {
+    pub(super) fn enter_loop_resource(
+        &mut self,
+        statement: lang_frontend::type_checking::UnitStatementId,
+        condition: lang_frontend::type_checking::UnitExpressionId,
+        body: lang_frontend::ast::StatementId,
+        [header, body_block, exit]: [BlockRef; 3],
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let Some(proof) = self
+            .inputs
+            .loop_resource
+            .filter(|proof| proof.statement == statement)
+        else {
+            return Ok(());
+        };
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if !matches!(self.loop_resource, LoopResourcePhase::Idle)
+            || proof.body.source_unit() != self.inputs.source_unit
+            || proof.body.statement() != body
+            || proof.cleanup != UnitDropPoint::AfterStatement(proof.body)
+            || proof.condition != condition
+            || self.current(span)? != body_block
+            || self.bindings.contains_key(&proof.edge.root)
+            || !matches!(self.body.blocks.get(header.0).and_then(|row| row.terminator.as_ref()),
+                Some((RTerm::Branch { when_true, when_false, .. }, _))
+                    if [*when_true, *when_false] == [body_block, exit])
+        {
+            return Err(invalid());
+        }
+        self.loop_resource = LoopResourcePhase::Entered { header };
+        Ok(())
+    }
+
+    pub(super) fn form_loop_resource_binding(
+        &mut self,
+        formed: lang_frontend::type_checking::UnitExpressionId,
+        root: UnitSymbolId,
+        name: Span,
+        value: Slot,
+        original: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let Some(proof) = self
+            .inputs
+            .loop_resource
+            .filter(|proof| proof.edge.root == root)
+        else {
+            return Ok(());
+        };
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let LoopResourcePhase::Entered { header } = self.loop_resource else {
+            return Err(invalid());
+        };
+        let block = self.current(span)?;
+        let (owner, _) = self.partial_resource_types(original, span)?;
+        let rows = &self.body.blocks[block.0].statements;
+        if formed != proof.formed
+            || name != proof.original
+            || original == value
+            || self.bindings.get(&root) != Some(&original)
+            || !matches!(rows.last(), Some(alias) if matches!(alias.op, ROp::Alias { source } if source == value)
+                && alias.results.as_slice() == [original])
+            || rows
+                .iter()
+                .filter(|row| row.results.as_slice() == [value])
+                .count()
+                != 1
+            || !rows.iter().any(|row| {
+                row.results.as_slice() == [value]
+                    && matches!(row.op, ROp::HeapAllocate { owner: ty, .. } if ty == owner)
+                    && row.span == proof.formation_span
+            })
+        {
+            return Err(invalid());
+        }
+        self.loop_resource = LoopResourcePhase::Formed { header, original };
+        Ok(())
+    }
+
+    pub(super) fn join_loop_resource(
+        &mut self,
+        proof: LoopResourceInput,
+        entries: [BlockRef; 2],
+        exits: &[BlockRef],
+        join: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let LoopResourcePhase::Formed { header, original } = self.loop_resource else {
+            return Err(invalid());
+        };
+        if self.bindings.get(&proof.edge.root) != Some(&original)
+            || self.loops.last().is_none_or(|frame| {
+                frame.statement != proof.statement || frame.continue_target != header
+            })
+        {
+            return Err(invalid());
+        }
+        let carrier =
+            self.form_checked_resource_join_slot(proof.edge, entries, exits, join, span)?;
+        self.loop_resource = LoopResourcePhase::Joined {
+            header,
+            original,
+            carrier,
+        };
+        Ok(())
+    }
+
+    pub(super) fn finish_loop_resource_body(
+        &mut self,
+        point: UnitDropPoint,
+    ) -> Result<(), LoweringError> {
+        let Some(proof) = self
+            .inputs
+            .loop_resource
+            .filter(|proof| proof.cleanup == point)
+        else {
+            return Ok(());
+        };
+        let span = self.statement_span(proof.body.statement())?;
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let LoopResourcePhase::Joined {
+            header,
+            original,
+            carrier,
+        } = self.loop_resource
+        else {
+            return Err(invalid());
+        };
+        let block = self.current(span)?;
+        if !self.collect_drops(point).is_empty()
+            || self.bindings.get(&proof.edge.root) != Some(&original)
+            || self.loops.last().is_none_or(|frame| {
+                frame.statement != proof.statement || frame.continue_target != header
+            })
+        {
+            return Err(invalid());
+        }
+        self.push(ROp::Drop { owner: carrier }, Vec::new(), span)?;
+        self.bindings.remove(&proof.edge.root);
+        self.loop_resource = LoopResourcePhase::Discharged { header, block };
+        Ok(())
+    }
+
+    pub(super) fn close_loop_resource_backedge(
+        &mut self,
+        statement: lang_frontend::type_checking::UnitStatementId,
+        block: BlockRef,
+        target: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let Some(proof) = self
+            .inputs
+            .loop_resource
+            .filter(|proof| proof.statement == statement)
+        else {
+            return Ok(());
+        };
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if !matches!(self.loop_resource, LoopResourcePhase::Discharged { header, block: actual }
+                if block == actual && target == header)
+            || self.bindings.contains_key(&proof.edge.root)
+            || !matches!(self.body.blocks.get(block.0).and_then(|row| row.terminator.as_ref()),
+                Some((RTerm::Goto(header), _)) if *header == target)
+        {
+            return Err(invalid());
+        }
+        self.loop_resource = LoopResourcePhase::Closed;
+        Ok(())
+    }
+}

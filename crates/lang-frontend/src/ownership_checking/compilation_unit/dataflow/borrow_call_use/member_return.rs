@@ -20,6 +20,13 @@ struct MemberReturn {
     control: ExpressionId,
     exit: ExpressionId,
     entry: Option<EntryScalar>,
+    guard: Option<MemberGuard>,
+}
+
+#[derive(Clone, Copy)]
+pub(in super::super) struct MemberGuard {
+    pub(in super::super) control: ExpressionId,
+    pub(in super::super) condition: ExpressionId,
 }
 
 #[derive(Clone, Copy)]
@@ -38,6 +45,14 @@ impl Checker<'_> {
     ) -> Option<(ExpressionId, ExpressionId, Option<ExpressionId>)> {
         let site = self.imported_member_return(outer, first)?;
         Some((site.control, site.exit, None))
+    }
+
+    pub(in super::super) fn imported_member_guard(
+        &self,
+        outer: ExpressionId,
+        first: ExpressionId,
+    ) -> Option<MemberGuard> {
+        self.imported_member_return(outer, first)?.guard
     }
 
     fn imported_member_return(
@@ -210,12 +225,28 @@ impl Checker<'_> {
         else {
             return None;
         };
-        if self.marker_symbol(scope.selector).copied() != Some(bare_name(*condition)?)
-            || self
-                .typed
-                .expression_type(id(*condition))
-                .and_then(|ty| self.typed.types().get(ty))
-                != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+        let expected_selector = self.marker_symbol(scope.selector).copied()?;
+        let guard = if bare_name(*condition) == Some(expected_selector) {
+            None
+        } else {
+            // Only the first explicitly authenticated, non-entry-scalar slice.
+            if scope.entry_scalar.is_some() || second_map.mode() != ParameterMode::Value {
+                return None;
+            }
+            let candidate = self.exact_true_comparison_guard(*condition)?;
+            if candidate.selector != expected_selector {
+                return None;
+            }
+            Some(MemberGuard {
+                control: second.value,
+                condition: *condition,
+            })
+        };
+        if self
+            .typed
+            .expression_type(id(*condition))
+            .and_then(|ty| self.typed.types().get(ty))
+            != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
         {
             return None;
         }
@@ -264,15 +295,35 @@ impl Checker<'_> {
         } else if matches!(
             expr(*normal)?.payload(),
             Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-        ) {
+        ) || (second_map.mode() == ParameterMode::Borrow
+            && self
+                .typed
+                .is_checked_int_literal_addition(self.source_unit, self.parsed, *normal))
+        {
             None
         } else {
             return None;
         };
+        if guard.is_some() {
+            let normal = expr(*normal)?;
+            if !matches!(
+                normal.payload(),
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+            ) || self.sources.slice(normal.span()).ok().and_then(|text| {
+                crate::type_checking::integer_literal_magnitude(
+                    text,
+                    IntegerLiteralKind::Unsuffixed,
+                )
+            }) != Some(1)
+            {
+                return None;
+            }
+        }
         Some(MemberReturn {
             control: second.value,
             exit: *returned,
             entry,
+            guard,
         })
     }
 

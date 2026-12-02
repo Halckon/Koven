@@ -43,56 +43,40 @@ pub(crate) fn signature_help_at(
 
     // Walk backwards to locate the innermost unclosed `(`, count top-level commas (ignoring
     // nested `(...)`, `[...]`, `{...}`, and generic `<...>`), and find where the active arg begins.
-    let mut paren_depth = 0usize;
-    let mut bracket_depth = 0usize;
-    let mut brace_depth = 0usize;
-    let mut comma_count = 0u32;
+    let mut scan_state = crate::signature_help_kernel::SignatureScanState::default();
     let mut open_paren_idx = None;
     let mut last_top_comma_idx = None;
     let mut idx = tokens.len();
     while idx > 0 {
         idx -= 1;
-        match tokens[idx].kind() {
-            LexemeKind::Token(TokenKind::Symbol(Symbol::RightParen)) => paren_depth += 1,
-            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => {
-                if paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
-                    open_paren_idx = Some(idx);
-                    break;
-                }
-                paren_depth = paren_depth.saturating_sub(1);
+        let kind = tokens[idx].kind();
+        if matches!(kind, LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)))
+            && scan_state.is_top_level()
+            && matches!(
+                tokens.get(idx + 1).map(|t| t.kind()),
+                Some(LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)))
+            )
+        {
+            if let Some(lt_idx) = skip_angle_brackets_backwards(&tokens, idx) {
+                idx = lt_idx;
             }
-            LexemeKind::Token(TokenKind::Symbol(Symbol::RightBracket)) => bracket_depth += 1,
-            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBracket)) => {
-                bracket_depth = bracket_depth.saturating_sub(1);
+            continue;
+        }
+        let scan_tok = crate::signature_help_kernel::classify_signature_scan_token(kind);
+        match crate::signature_help_kernel::step_signature_scan(&mut scan_state, scan_tok) {
+            crate::signature_help_kernel::SignatureScanOutcome::FoundOpenParen => {
+                open_paren_idx = Some(idx);
+                break;
             }
-            LexemeKind::Token(TokenKind::Symbol(Symbol::RightBrace)) => brace_depth += 1,
-            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBrace)) => {
-                brace_depth = brace_depth.saturating_sub(1);
-            }
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Greater))
-                if paren_depth == 0
-                    && bracket_depth == 0
-                    && brace_depth == 0
-                    && matches!(
-                        tokens.get(idx + 1).map(|t| t.kind()),
-                        Some(LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)))
-                    ) =>
-            {
-                if let Some(lt_idx) = skip_angle_brackets_backwards(&tokens, idx) {
-                    idx = lt_idx;
-                }
-            }
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Comma))
-                if paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 =>
-            {
+            crate::signature_help_kernel::SignatureScanOutcome::TopLevelComma => {
                 if last_top_comma_idx.is_none() {
                     last_top_comma_idx = Some(idx);
                 }
-                comma_count += 1;
             }
-            _ => {}
+            crate::signature_help_kernel::SignatureScanOutcome::Continue => {}
         }
     }
+    let comma_count = scan_state.comma_count;
     let open_idx = open_paren_idx?;
     let callee_idx = find_callee_token_before_paren(&tokens, open_idx)?;
     let callee_tok = tokens[callee_idx];
@@ -131,10 +115,7 @@ pub(crate) fn signature_help_at(
     let parsed_file = parsed_files.iter().find(|p| p.source_id() == active_sid);
 
     let is_dot_call = callee_idx >= 2
-        && matches!(
-            tokens[callee_idx - 1].kind(),
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Dot | Symbol::QuestionDot))
-        );
+        && crate::signature_help_kernel::is_dot_call_separator(tokens[callee_idx - 1].kind());
 
     let mut entries: Vec<SignatureEntry> = Vec::new();
     let mut seen_decl_ids = Vec::new();
@@ -308,10 +289,7 @@ fn recover_for_signature_help(
     // Pass 1: for method calls (`obj.method(`, `factory().method(`), erase `.method(...` with
     // spaces so the receiver expression keeps its exact inferred type.
     if callee_idx >= 2
-        && matches!(
-            tokens[callee_idx - 1].kind(),
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Dot | Symbol::QuestionDot))
-        )
+        && crate::signature_help_kernel::is_dot_call_separator(tokens[callee_idx - 1].kind())
         && let Some(repaired_text) =
             replace_span_with_spaces(text, tokens[callee_idx - 1].span().start(), clamped)
         && let Some(recovered) =
@@ -333,13 +311,8 @@ fn recover_for_signature_help(
     // Pass 3: if nested inside another unclosed `(`, close all remaining unclosed parens at `clamped`.
     let mut unclosed = 0usize;
     for tok in tokens {
-        match tok.kind() {
-            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => unclosed += 1,
-            LexemeKind::Token(TokenKind::Symbol(Symbol::RightParen)) => {
-                unclosed = unclosed.saturating_sub(1);
-            }
-            _ => {}
-        }
+        let step = crate::signature_help_kernel::classify_paren_step(tok.kind());
+        unclosed = crate::signature_help_kernel::unclosed_paren_step(unclosed, step);
     }
     if unclosed > 0 {
         let mut repaired = String::with_capacity(text.len() + unclosed + 2);
@@ -583,12 +556,7 @@ fn active_named_argument<'a>(arg_tokens: &[Lexeme], text: &'a str) -> Option<&'a
     let [first, second, ..] = arg_tokens else {
         return None;
     };
-    if matches!(first.kind(), LexemeKind::Token(TokenKind::Identifier))
-        && matches!(
-            second.kind(),
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Equal))
-        )
-    {
+    if crate::signature_help_kernel::is_named_argument_prefix(first.kind(), second.kind()) {
         Some(&text[first.span().start()..first.span().end()])
     } else {
         None

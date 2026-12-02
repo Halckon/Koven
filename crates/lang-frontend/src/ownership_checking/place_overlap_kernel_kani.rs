@@ -1,5 +1,8 @@
 use super::ElementIndexIdentity;
-use super::place_overlap_kernel::{can_push_field, element_index_may_alias, places_overlap};
+use super::place_overlap_kernel::{
+    can_push_field, element_index_may_alias, legacy_projection_steps, ordered_places_overlap,
+    places_overlap, same_ordered_projection,
+};
 
 fn any_element_index() -> ElementIndexIdentity {
     let is_known: bool = kani::any();
@@ -67,6 +70,20 @@ fn verify_places_overlap_refl_symm_and_root_disjoint_len_4() {
     let lr = places_overlap(&r1, f1, e1, &r2, f2, e2);
     let rl = places_overlap(&r2, f2, e2, &r1, f1, e1);
     assert_eq!(lr, rl);
+    // Keep the existing unwind budget: the ordered comparison consumes the
+    // combined path in one walk, unlike the two split loops checked above.
+    if f1.len() + e1.len() <= 4 && f2.len() + e2.len() <= 4 {
+        let left_steps = || legacy_projection_steps(f1, e1);
+        let right_steps = || legacy_projection_steps(f2, e2);
+        assert_eq!(
+            ordered_places_overlap(&r1, left_steps(), &r2, right_steps()),
+            lr
+        );
+        assert_eq!(
+            r1 == r2 && same_ordered_projection(left_steps(), right_steps()),
+            r1 == r2 && f1 == f2 && e1 == e2
+        );
+    }
     // Distinct roots never overlap.
     if r1 != r2 {
         assert!(!lr);
