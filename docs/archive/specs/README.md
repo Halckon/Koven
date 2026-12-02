@@ -1,5 +1,43 @@
 # 完成 Specs
 
+- [SPEC-0566](0566-f6-declaration-index-machine-proof.md)：F6 第六十四片 `declaration_index` 顶层普通函数准入、函数形态投影与签名终点短路解析双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
+- [SPEC-0565](0565-f6-map-iteration-machine-proof.md)：F6 第六十三片 `type_checking/map_iteration` 与 `map_iteration_validation` 构造器双射、来源一致性及分量校验双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
+- [SPEC-0564](0564-f6-constant-evaluation-machine-proof.md)：F6 第六十二片 `type_checking/constant_evaluation` 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
+- [SPEC-0563](0563-f6-callable-provenance-machine-proof.md)：F6 第六十一片 `ownership_checking/callable_provenance/graph` 平坦来源半格、高度界与均匀合并折叠双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
+- [SPEC-0562](0562-f6-cleanup-condition-machine-proof.md)：F6 第六十片 `ownership_checking/cleanup_condition` 多路决策 DAG 代数化简、均匀折叠与分支边界双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
+- [SPEC-0561](0561-f6-canonical-table-machine-proof.md)：F6 第五十九片 `type_checking/canonical` 规范化类型表槽位规划、后缀截断计数与索引边界双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0560](0560-f6-unit-recovery-machine-proof.md)：F6 第五十八片 `analysis/unit_recovery` 与 `unit_basic_ownership` 恢复分流及短路门禁双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0559](0559-f6-range-type-uses-machine-proof.md)：F6 第五十七片 `type_checking/range_type_uses` N1a 使用位置门禁与短路求值双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0558](0558-f6-display-completion-machine-proof.md)：F6 第五十六片 `analysis/unit_display_completion` 隐式 Display 补全身份门、资格门与调用派发过滤双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0557](0557-f6-final-admission-machine-proof.md)：F6 第五十五片 `type_checking/final_admission` 与 `check_ownership` 入口身份门及阻断错误扫描双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0556](0556-f6-extension-binding-machine-proof.md)：F6 第五十四片 `type_checking/range_extension` 与 `text_extension` 宿主授权绑定与文本签名矩阵双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0555](0555-f6-element-index-machine-proof.md)：F6 第五十三片 `ownership_checking/element_index` 有符号 `i128` 索引折叠与溢出拒绝双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0554](0554-f6-borrow-last-use-machine-proof.md)：F6 第五十二片 `ownership_checking/borrow_last_use` 借用存活闭包、死绑定划分与直线表达式过滤双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0553](0553-f6-loop-no-carry-machine-proof.md)：F6 第五十一片 `ownership_checking/loop_no_carry` 8 阶段生命周期状态机与锁存双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0552](0552-f6-constant-graph-machine-proof.md)：F6 第五十片 `type_checking/constant_graph` SCC 循环过滤与短路自环检测双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0551](0551-f6-handoff-gate-machine-proof.md)：F6 第四十九片 `ownership_checking/handoff` 与 `const_handoff` 交接身份门双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0550](0550-f6-result-source-machine-proof.md)：F6 第四十八片 `type_checking/result_source` 与 `declaration_frontier` 载体来源准入与声明前沿双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0549](0549-f6-when-prefix-jumps-machine-proof.md)：F6 第四十七片 `type_checking/flow_effects`（`when_prefix` 与 `syntactic_jumps`）前缀扫描与语法必停双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0548](0548-f6-nullable-when-machine-proof.md)：F6 第四十六片 `type_checking/nullable_when` 与 `control_body` 域互斥与尾表达式解包双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0547](0547-f6-flow-effects-machine-proof.md)：F6 第四十五片 `type_checking/flow_effects` 布尔抽象代数、反向需求与流版本恢复双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0546](0546-f6-source-authority-machine-proof.md)：F6 第四十四片 `type_checking/source_authority`、`rc` 与 `string` 来源授权与内建所有权模式双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0545](0545-f6-expression-use-machine-proof.md)：F6 第四十三片 `type_checking/expression_use` 表达式语境与 `inout` 存储解包双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0544](0544-f6-loan-conflict-machine-proof.md)：F6 第四十二片 `ownership_checking/loan_conflict` 借用冲突矩阵与访问降级双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0543](0543-f6-borrow-return-machine-proof.md)：F6 第四十一片 `type_checking/borrow_result` 借用返回来源与文本存储原语签名双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0542](0542-f6-place-overlap-machine-proof.md)：F6 第四十片 `ownership_checking/place_overlap` 逻辑 Place 重叠与元素索引别名双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0541](0541-f6-constant-value-machine-proof.md)：F6 第三十九片 `type_checking/constant_value` 常量整数运算与字符串长度不变量双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0540](0540-f6-integer-range-machine-proof.md)：F6 第三十八片 `type_checking/integer_range` 整数内建与范围运算派发双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0539](0539-f6-capture-rules-machine-proof.md)：F6 第三十七片 `ownership_checking/capture_rules` 闭包捕获作用域、源码包含与传递能力半格双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0538](0538-f6-literal-value-machine-proof.md)：F6 第三十六片 `type_checking/literal_value` 整数字面量幅值解码双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0537](0537-f6-argument-mapping-machine-proof.md)：F6 第三十五片 `type_checking/argument_mapping` 实参映射与参数模式兼容性双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0536](0536-f6-name-resolution-machine-proof.md)：F6 第三十四片 `name_resolution` 作用域链、插入重载与引用优先级双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0535](0535-f6-diagnostic-machine-proof.md)：F6 第三十三片 `diagnostic` 错误码解析、单行文本校验、目录去重与排序秩双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0534](0534-f6-formatting-machine-proof.md)：F6 第三十二片 `formatting` 保守格式化分隔符栈、缩进与水平空白规则双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0533](0533-f6-source-index-machine-proof.md)：F6 第三十一片 `source` 行索引、换行查询、列检查点与 UTF-16 偏移双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0532](0532-f6-lexer-numeric-words-machine-proof.md)：F6 第三十片 `lexer/numeric_and_words` 数字下划线状态机、数值后缀、标识符字节与最长匹配符号/词表双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0531](0531-f6-lexer-modes-machine-proof.md)：F6 第二十九片 `lexer` 模式栈、插值花括号深度、转义分类与字符字面量闭合双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0530](0530-f6-declaration-recovery-machine-proof.md)：F6 第二十八片 `recovery` 声明主恢复循环与 `trial/recovery` 类型列表闭合双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
+- [SPEC-0529](0529-f6-when-compound-machine-proof.md)：F6 第二十七片 `when_boundary/compound` 复合选择器栈扫描、分组延续与元素动作双轨证明，已随既有 F6 PR 验收合入 `main` 并于 PR #511 批量归档。
 - [SPEC-0528](0528-dwarf-string-variables.md)：DWARF `String` 调试类型与参数/局部变量信息（共享 `DICompositeType`、`bytes` 不透明指针、借用形参 `DW_OP_deref` 与 `var String` 重赋值 `store` + 本机 `lldb` 实测），按 PR #505 实现提交 `0e7e2085` 双宿主 CI（run `46240049113`）验收归档。
 - [SPEC-0527](0527-dwarf-local-variables-and-parameters.md)：DWARF 函数参数与局部变量调试信息（SSA `debug_locals` 旁路 + LLVM `FullDebug` / `DILocalVariable` 发射 + 本机 `lldb` `frame variable` 实测），按 PR #504 实现提交 `a3919844` 双宿主 CI（run `46209208747`）验收归档。
 - [SPEC-0526](0526-f6-boundary-machine-proof.md)：F6 第二十六片 `boundary` 起始集层级、`NameContext` 停止一致性与修饰符/恢复映射双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（26 片 / 162 条 Lean 定理 / 71 个 Kani harness）。
@@ -67,7 +105,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 496 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 534 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

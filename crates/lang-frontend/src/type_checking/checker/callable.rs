@@ -139,14 +139,14 @@ impl Checker<'_> {
                     prints_line: false,
                 });
             } else if let Some(recovery) = self.call_operand_recovery(callee, callee_result.ty) {
-                self.check_pending_untyped_arguments(callee, arguments)?;
+                let falls_through = self.check_pending_untyped_arguments(callee, arguments)?;
                 self.call_recoveries.insert(expression.index(), recovery);
                 return Ok(ExprCheck {
                     ty: callee_result.ty,
-                    falls_through: true,
+                    falls_through,
                 });
             } else {
-                self.check_pending_untyped_arguments(callee, arguments)?;
+                let falls_through = self.check_pending_untyped_arguments(callee, arguments)?;
                 self.emit(
                     self.non_callable_target_code,
                     "call target does not have a callable type",
@@ -154,7 +154,7 @@ impl Checker<'_> {
                 )?;
                 return Ok(ExprCheck {
                     ty: self.error_type(),
-                    falls_through: true,
+                    falls_through,
                 });
             }
         }
@@ -174,10 +174,10 @@ impl Checker<'_> {
             if let Some(error) = first_error {
                 self.emit_mapping_error(error)?;
             }
-            self.check_pending_untyped_arguments(callee, arguments)?;
+            let falls_through = self.check_pending_untyped_arguments(callee, arguments)?;
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through,
             });
         }
 
@@ -256,7 +256,7 @@ impl Checker<'_> {
             self.call_recoveries.insert(expression.index(), recovery);
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             });
         }
         mapped.retain(|(candidate, mapping)| {
@@ -272,7 +272,7 @@ impl Checker<'_> {
                 })
         });
         match mapped.len() {
-            0 => self.no_matching_overload(callee),
+            0 => self.no_matching_overload(callee, ordinary),
             1 => {
                 let (candidate, mapping) = mapped.pop().expect("one matching candidate");
                 // 初始映射只看到语法形态；类型过滤之后仍须检查真实的 inout place。
@@ -284,7 +284,7 @@ impl Checker<'_> {
                     .filter_map(|(candidate, _)| candidate.declaration_span)
                     .take(2)
                     .collect::<Vec<_>>();
-                self.ambiguous_overload(callee, &spans)
+                self.ambiguous_overload(callee, &spans, ordinary)
             }
         }
     }
@@ -339,7 +339,7 @@ impl Checker<'_> {
             self.call_recoveries.insert(expression.index(), recovery);
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             });
         }
 
@@ -358,7 +358,7 @@ impl Checker<'_> {
                 })
         });
         match candidates.len() {
-            0 => return self.no_matching_overload(callee),
+            0 => return self.no_matching_overload(callee, ordinary),
             1 => {
                 let (candidate, mapping) = candidates.pop().expect("one matching candidate");
                 return self.finish_unique_call(expression, callee, arguments, candidate, mapping);
@@ -387,7 +387,7 @@ impl Checker<'_> {
         self.restore_trial_state(baseline);
 
         match successes.len() {
-            0 => self.no_matching_overload(callee),
+            0 => self.no_matching_overload(callee, ordinary),
             1 => {
                 let (state, result, _) = successes.pop().expect("one successful candidate trial");
                 self.restore_trial_state(state);
@@ -399,7 +399,7 @@ impl Checker<'_> {
                     .filter_map(|(_, _, span)| *span)
                     .take(2)
                     .collect::<Vec<_>>();
-                self.ambiguous_overload(callee, &spans)
+                self.ambiguous_overload(callee, &spans, ordinary)
             }
         }
     }
@@ -407,6 +407,7 @@ impl Checker<'_> {
     fn no_matching_overload(
         &mut self,
         callee: ExpressionId,
+        falls_through: bool,
     ) -> Result<ExprCheck, TypeCheckingError> {
         self.emit(
             self.no_matching_overload_code,
@@ -415,7 +416,7 @@ impl Checker<'_> {
         )?;
         Ok(ExprCheck {
             ty: self.error_type(),
-            falls_through: true,
+            falls_through,
         })
     }
 
@@ -423,6 +424,7 @@ impl Checker<'_> {
         &mut self,
         callee: ExpressionId,
         declarations: &[Span],
+        falls_through: bool,
     ) -> Result<ExprCheck, TypeCheckingError> {
         let primary = self.ast().expressions().get(callee)?.span();
         let mut diagnostic = Diagnostic::new(
@@ -438,7 +440,7 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
         Ok(ExprCheck {
             ty: self.error_type(),
-            falls_through: true,
+            falls_through,
         })
     }
 

@@ -23,15 +23,20 @@ pub use snapshot::{
 pub struct CleanupConditionId(usize);
 
 impl CleanupConditionId {
-    #[cfg(test)]
+    #[cfg(any(test, kani))]
     pub(crate) const ALWAYS: Self = Self(0);
-    #[cfg(test)]
+    #[cfg(any(test, kani))]
     pub(crate) const NEVER: Self = Self(1);
 
     /// 返回条件表中的索引；身份只在所属产物中有效。
     #[must_use]
     pub const fn index(self) -> usize {
         self.0
+    }
+
+    #[cfg(any(test, kani))]
+    pub(crate) const fn from_raw_for_verification(raw: usize) -> Self {
+        Self(raw)
     }
 }
 
@@ -368,7 +373,7 @@ impl CleanupConditions {
             control,
             origin,
             2,
-            usize::from(!matched),
+            super::cleanup_condition_kernel::when_alternative_branch_index(matched),
             CleanupSelection::WhenAlternative { entry, alternative },
         )
     }
@@ -437,7 +442,7 @@ impl CleanupConditions {
             origin,
             branch_count: count,
         };
-        if selected >= count {
+        if !super::cleanup_condition_kernel::valid_branch_selection(selected, count) {
             return None;
         }
         let selector = if let Some(&selector) = self.controls.get(&(control.index(), selection)) {
@@ -460,7 +465,7 @@ impl CleanupConditions {
         selected: usize,
     ) -> Option<CleanupConditionId> {
         let count = self.selector(selector)?.branch_count;
-        if selected >= count {
+        if !super::cleanup_condition_kernel::valid_branch_selection(selected, count) {
             return None;
         }
         let mut branches = vec![CleanupConditionId::NEVER; count];
@@ -508,8 +513,8 @@ impl CleanupConditions {
         branches: Vec<CleanupConditionId>,
     ) -> CleanupConditionId {
         // Every caller supplies the nonempty layout established by branch().
-        if branches.iter().all(|&branch| branch == branches[0]) {
-            return branches[0];
+        if let Some(target) = super::cleanup_condition_kernel::uniform_branch_target(&branches) {
+            return target;
         }
         let key = (selector, branches.clone());
         if let Some(&id) = self.choices.get(&key) {
@@ -529,19 +534,10 @@ impl CleanupConditions {
         right: CleanupConditionId,
         conjunction: bool,
     ) -> CleanupConditionId {
-        let (identity, absorbing) = if conjunction {
-            (CleanupConditionId::ALWAYS, CleanupConditionId::NEVER)
-        } else {
-            (CleanupConditionId::NEVER, CleanupConditionId::ALWAYS)
-        };
-        if left == absorbing || right == absorbing {
-            return absorbing;
-        }
-        if left == identity || left == right {
-            return right;
-        }
-        if right == identity {
-            return left;
+        if let Some(reduced) =
+            super::cleanup_condition_kernel::reduce_combine_terminal(left, right, conjunction)
+        {
+            return reduced;
         }
         let CleanupCondition::Choice {
             selector: left_selector,

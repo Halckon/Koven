@@ -19,8 +19,17 @@ mod checked_file;
 #[cfg(test)]
 mod checker;
 mod cleanup_condition;
+#[cfg(any(test, kani))]
+mod cleanup_condition_kernel;
+#[cfg(kani)]
+mod cleanup_condition_kernel_kani;
+#[cfg(test)]
+mod cleanup_condition_kernel_tests;
 mod compilation_unit;
-pub use compilation_unit::UnitDirectSharedDeclaration;
+pub use compilation_unit::{
+    PreparedLoopResource, PreparedPartialResource, PreparedResourceColumn,
+    UnitDirectSharedDeclaration,
+};
 mod const_handoff;
 mod constant;
 mod construction;
@@ -183,7 +192,9 @@ pub use construction::{
 pub use error::OwnershipCheckingError;
 mod iteration_validation;
 pub use handoff::{
-    OwnedCompilationUnitView, OwnedCompilationUnitViewError, owned_compilation_unit_view,
+    OwnedCompilationUnitView, OwnedCompilationUnitViewError, PreparedLoopResourceRefineView,
+    PreparedResourceRefineView, owned_compilation_unit_view, prepared_loop_resource_refine_view,
+    prepared_resource_refine_view,
 };
 pub use iteration::{
     ClosureReleaseLayout, IterationCaptureGraph, IterationCaptureNode, IterationCaptureSource,

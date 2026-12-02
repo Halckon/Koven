@@ -625,7 +625,7 @@ impl Checker<'_> {
     }
 
     /// This exact otherwise-empty loop arm has one explicit transfer.
-    pub(super) fn named_range_loop_jump(
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn named_range_loop_jump(
         &self,
         control: ExpressionId,
     ) -> Option<NamedRangeLoopTransfer<ExpressionId>> {

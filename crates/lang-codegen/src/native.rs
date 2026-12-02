@@ -164,6 +164,108 @@ pub fn emit_native_unit_object(
     emit_native_owned_unit_object(&unit, entry, output)
 }
 
+/// Explicit full-source Refine-only retry for an otherwise deferred ownership product.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_native_prepared_resource_unit_object(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    entry: impl Into<NativeUnitEntry>,
+    output: &Path,
+) -> Result<(), NativeObjectError> {
+    lang_frontend::type_checking::complete_compilation_unit_types(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed.types(),
+    )
+    .map_err(|_| {
+        map_lowering_error(LoweringError {
+            kind: LoweringErrorKind::FrontendDiagnostics,
+            span: None,
+        })
+    })?;
+    let view = lang_frontend::ownership_checking::prepared_resource_refine_view(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        owned,
+    )?
+    .ok_or_else(|| {
+        map_lowering_error(LoweringError {
+            kind: LoweringErrorKind::BlockingDeferred,
+            span: None,
+        })
+    })?;
+    let entry = entry.into();
+    validate_unit_entry(view.names(), view.types(), entry)?;
+    let (program, function) =
+        crate::ssa::unit_lower::lower_prepared_resource_unit(&view, entry.declaration())
+            .map_err(map_lowering_error)?;
+    let plan = native_unit_entry_plan(&program, entry, function)?;
+    let temporary = SiblingObject::reserve(output)?;
+    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+        .map_err(|error| map_backend_error(sources, &program, error))?;
+    temporary.commit(output)
+}
+
+/// Build from a separately sealed normal loop body resource receipt.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_native_prepared_loop_resource_unit_object(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    entry: impl Into<NativeUnitEntry>,
+    output: &Path,
+) -> Result<(), NativeObjectError> {
+    lang_frontend::type_checking::complete_compilation_unit_types(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed.types(),
+    )
+    .map_err(|_| {
+        map_lowering_error(LoweringError {
+            kind: LoweringErrorKind::FrontendDiagnostics,
+            span: None,
+        })
+    })?;
+    let view = lang_frontend::ownership_checking::prepared_loop_resource_refine_view(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        owned,
+    )?
+    .ok_or_else(|| {
+        map_lowering_error(LoweringError {
+            kind: LoweringErrorKind::BlockingDeferred,
+            span: None,
+        })
+    })?;
+    let entry = entry.into();
+    validate_unit_entry(view.names(), view.types(), entry)?;
+    let (program, function) =
+        crate::ssa::unit_lower::lower_prepared_loop_resource_unit(&view, entry.declaration())
+            .map_err(map_lowering_error)?;
+    let plan = native_unit_entry_plan(&program, entry, function)?;
+    let temporary = SiblingObject::reserve(output)?;
+    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+        .map_err(|error| map_backend_error(sources, &program, error))?;
+    temporary.commit(output)
+}
+
 /// 从已封闭的普通 owned-unit 借用生成原子发布的 native object。
 ///
 /// 本入口不重建来源 index；entry shape、verified SSA 和 native entry plan 在 reserve 前检查。

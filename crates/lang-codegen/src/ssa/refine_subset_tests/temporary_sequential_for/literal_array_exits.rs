@@ -1,5 +1,9 @@
 //! Literal Array mixed jumps and Unit returns close exact bindings and owners.
 
+#[path = "literal_array_exits/computed_factory.rs"]
+mod computed_factory;
+use computed_factory::assert_computed_factory_argument;
+
 #[test]
 fn literal_integer_array_mixed_jumps_publish_exact_cleanup_on_refine() {
     use crate::ssa::{
@@ -215,7 +219,7 @@ fn literal_integer_array_unit_return_retires_the_actual_provider() {
     }
 }
 fun main(): Unit { f(); println("done") }"#;
-    assert_literal_integer_array_unit_return(SOURCE, false);
+    assert_literal_array_unit_return(SOURCE, false, true, None);
 
     #[cfg(target_os = "macos")]
     for (code, expected) in [
@@ -241,7 +245,7 @@ fn literal_integer_array_continue_and_unit_return_keep_distinct_provider_edges()
     }
 }
 fun main(): Unit { f(); println("done") }"#;
-    assert_literal_integer_array_unit_return(SOURCE, true);
+    assert_literal_array_unit_return(SOURCE, true, true, None);
     #[cfg(target_os = "macos")]
     for (text, expected) in [
         (SOURCE.to_owned(), b"item\ndone\n".as_slice()),
@@ -263,11 +267,131 @@ fun main(): Unit { f(); println("done") }"#;
     }
 }
 
-fn assert_literal_integer_array_unit_return(source_text: &str, mixed: bool) {
+#[test]
+fn literal_string_array_bare_return_retires_its_actual_borrowed_element_and_provider() {
+    const SOURCE: &str = r#"fun f(own stop: Boolean): Unit {
+    for (label in arrayOf("one", "two")) {
+        println(label)
+        if (stop) { return }
+        println("tail")
+    }
+}
+fun main(): Unit { f(true); println("between"); f(false); println("done") }"#;
+    for rooted in [false, true] {
+        assert_literal_array_unit_return(
+            SOURCE,
+            false,
+            rooted,
+            Some(b"one\nbetween\none\ntail\ntwo\ntail\ndone\n"),
+        );
+    }
+}
+
+#[test]
+fn literal_string_array_continue_then_bare_return_keep_distinct_provider_custody() {
+    const SOURCE: &str = r#"fun f(own skip: Boolean, own stop: Boolean): Unit {
+    for (label in arrayOf("one", "two", "three")) {
+        println(label)
+        if (skip && label == "one") { continue }
+        if (stop) { return }
+        println("tail")
+    }
+}
+fun main(): Unit {
+    f(true, true)
+    println("between")
+    f(false, false)
+    println("done")
+}"#;
+    for rooted in [false, true] {
+        assert_literal_array_unit_return(
+            SOURCE,
+            true,
+            rooted,
+            Some(b"one\ntwo\nbetween\none\ntail\ntwo\ntail\nthree\ntail\ndone\n"),
+        );
+    }
+}
+
+#[test]
+fn factory_string_array_continue_then_return_uses_the_actual_factory_owner() {
+    const SOURCE: &str = r#"fun make(own include: Boolean): Array<String> {
+    println("make")
+    if (include) { return arrayOf("one".clone(), "two".clone(), "three".clone()) }
+    return arrayOf("wrong")
+}
+fun f(own skip: Boolean, own stop: Boolean): Unit {
+    for (label in make(true)) {
+        println(label)
+        if (skip && label == "one") { continue }
+        if (stop) { return }
+        println("tail")
+    }
+}
+fun main(): Unit {
+    f(true, true)
+    println("between")
+    f(false, false)
+    println("done")
+}"#;
+    const OUTPUT: &[u8] =
+        b"make\none\ntwo\nbetween\nmake\none\ntail\ntwo\ntail\nthree\ntail\ndone\n";
+    let computed = format!(
+        "fun pick(): Boolean = true\n{}",
+        SOURCE.replace("make(true)", "make(pick())")
+    );
+    for rooted in [false, true] {
+        assert_array_unit_return(
+            SOURCE,
+            true,
+            rooted,
+            Some(OUTPUT),
+            ArrayProducer::LiteralFactory,
+        );
+        assert_array_unit_return(
+            &computed,
+            true,
+            rooted,
+            Some(OUTPUT),
+            ArrayProducer::ComputedFactory,
+        );
+    }
+}
+
+fn assert_literal_array_unit_return(
+    source_text: &str,
+    mixed: bool,
+    rooted: bool,
+    stdout: Option<&[u8]>,
+) {
+    assert_array_unit_return(
+        source_text,
+        mixed,
+        rooted,
+        stdout,
+        ArrayProducer::LiteralArray,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum ArrayProducer {
+    LiteralArray,
+    LiteralFactory,
+    ComputedFactory,
+}
+
+fn assert_array_unit_return(
+    source_text: &str,
+    mixed: bool,
+    rooted: bool,
+    stdout: Option<&[u8]>,
+    producer: ArrayProducer,
+) {
+    let factory = !matches!(producer, ArrayProducer::LiteralArray);
     use super::super::routing::from_same_producer;
     use crate::ssa::{
         borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
-        model::{EntityId, LoanKind, Operation, TerminatorKind},
+        model::{EntityId, LoanKind, Operation, ScalarConstant, TerminatorKind},
         refine::observe_routing,
         unit_lower::lower_scalar_unit_with_entry,
         unit_lower_test_support::{analyze, declaration, parsed},
@@ -287,7 +411,11 @@ fn assert_literal_integer_array_unit_return(source_text: &str, mixed: bool) {
     let mut sources = SourceMap::new();
     let text = format!("package p\n{source_text}");
     let (source, file) = parsed(&mut sources, "p/main.ko", &text);
-    let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &file)];
+    let inputs = [if rooted {
+        SourceUnitInput::new("root", "p/main.ko", source, &file)
+    } else {
+        SourceUnitInput::memory_document(source, &file)
+    }];
     let (environment, types) = standard_environments();
     let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
     let [plan] = owned.ownership().iterations() else {
@@ -374,7 +502,7 @@ fn assert_literal_integer_array_unit_return(source_text: &str, mixed: bool) {
             &types,
             &typed,
             &owned,
-            declaration(&names, "p", "f"),
+            declaration(&names, "p", if stdout.is_some() { "main" } else { "f" }),
         )
     });
     assert!(
@@ -383,20 +511,107 @@ fn assert_literal_integer_array_unit_return(source_text: &str, mixed: bool) {
     );
     let (program, entry) = lowered.expect("ordinary Refine handles the exact Unit return");
     verify_program(&program).unwrap();
-    crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let function = program
         .module(entry.module())
         .unwrap()
-        .function(entry)
-        .unwrap();
-    let owner = function
-        .instructions
+        .functions
         .iter()
-        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
-            (Operation::ContainerConstruct { .. }, [owner @ EntityId::Value(_)]) => Some(*owner),
-            _ => None,
-        })
-        .expect("real Array temporary");
+        .find(|function| function.name.starts_with("koven.p.f.d"))
+        .expect("actual caller f");
+    let owner = if factory {
+        assert!(
+            function
+                .instructions
+                .iter()
+                .all(|inst| !matches!(inst.operation, Operation::ContainerConstruct { .. }))
+        );
+        let declaration = program
+            .module(entry.module())
+            .unwrap()
+            .functions
+            .iter()
+            .find(|function| function.name.starts_with("koven.p.make.d"))
+            .expect("source-qualified factory declaration");
+        let clone_spans = [r#""one".clone()"#, r#""two".clone()"#, r#""three".clone()"#];
+        let clones = clone_spans.map(|expected| {
+            let [clone] = declaration
+                .instructions
+                .iter()
+                .filter(|inst| {
+                    matches!(inst.operation, Operation::StringClone { .. })
+                        && sources.slice(inst.origin.span()).ok() == Some(expected)
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one physically allocated String per visited source operand");
+            };
+            let [EntityId::Value(owner)] = clone.results.as_slice() else {
+                panic!("owned cloned String");
+            };
+            *owner
+        });
+        assert!(
+            declaration
+                .instructions
+                .iter()
+                .any(|inst| matches!(&inst.operation,
+                    Operation::ContainerConstruct { elements, .. } if elements.as_slice() == clones
+                )),
+            "the factory's real Array carries all three allocated Strings"
+        );
+        let [call] = function
+            .instructions
+            .iter()
+            .filter(|inst| matches!(inst.operation, Operation::DirectCall { callee, .. } if callee == declaration.id))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual factory dispatch");
+        };
+        let node = file.ast().expressions().get(provider.expression()).unwrap();
+        assert_eq!(call.origin.span(), node.span());
+        let Operation::DirectCall {
+            receiver: None,
+            arguments,
+            ..
+        } = &call.operation
+        else {
+            panic!("direct factory ABI");
+        };
+        let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
+            panic!("one actual Value Boolean argument, no synthetic loan");
+        };
+        let before = instructions(function, call.block).unwrap();
+        let dispatch_at = before.iter().position(|row| row.id == call.id).unwrap();
+        match producer {
+            ArrayProducer::LiteralFactory => assert!(before[..dispatch_at].iter().any(|row| {
+                row.results.as_slice() == [*argument]
+                    && row.operation == Operation::Constant(ScalarConstant::Boolean(true))
+            })),
+            ArrayProducer::ComputedFactory => assert_computed_factory_argument(
+                &program,
+                function,
+                &before[..dispatch_at],
+                *argument,
+            ),
+            ArrayProducer::LiteralArray => unreachable!("not a factory"),
+        }
+        let [owner @ EntityId::Value(_)] = call.results.as_slice() else {
+            panic!("actual owned factory result");
+        };
+        *owner
+    } else {
+        function
+            .instructions
+            .iter()
+            .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (Operation::ContainerConstruct { .. }, [owner @ EntityId::Value(_)]) => {
+                    Some(*owner)
+                }
+                _ => None,
+            })
+            .expect("real Array temporary")
+    };
     let root = function
         .instructions
         .iter()
@@ -531,4 +746,255 @@ fn assert_literal_integer_array_unit_return(source_text: &str, mixed: bool) {
     assert_eq!(function.instructions.iter().filter(|i| matches!(i.operation,
         Operation::Drop { owner: dropped } if from_same_producer(function, EntityId::Value(dropped), owner)
     )).count(), 2, "exactly one drop per early return or exhaustion");
+    if let Some(expected) = stdout {
+        let exhausted = function
+            .instructions
+            .iter()
+            .find(|row| {
+                row.block != early.id
+                    && matches!(
+                        row.operation, Operation::Drop { owner: dropped }
+                            if from_same_producer(function, EntityId::Value(dropped), owner)
+                    )
+            })
+            .expect("the original Array's other release is at exhaustion");
+        let rows = instructions(function, exhausted.block).unwrap();
+        let drop_at = rows.iter().position(|row| row.id == exhausted.id).unwrap();
+        assert!(rows[..drop_at].iter().any(|row| matches!(row.operation,
+            Operation::BorrowEnd { loan }
+                if from_same_producer(function, EntityId::Loan(loan), source_loan))));
+        use crate::native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order,
+        };
+        let order: &[usize] = if factory {
+            // Lexical clones precede the container buffer; drop walks them
+            // in reverse before releasing that buffer, on each actual exit.
+            &[2, 1, 0, 3, 6, 5, 4, 7]
+        } else {
+            &[0, 1]
+        };
+        assert_success(&run_counted_allocations_in_order(&llvm, order), expected);
+    }
 }
+
+#[test]
+fn temporary_string_array_terminal_break_keeps_separate_zero_iteration_cleanup() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::{
+            model::{EntityId, Operation},
+            refine_subset_tests::routing::from_same_producer,
+        },
+    };
+    use lang_frontend::{
+        name_resolution::SymbolKind,
+        ownership_checking::{
+            UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+            UnitIterationExitKind as Exit, UnitLoanTarget,
+        },
+    };
+    let source = r#"fun make(own include: Boolean): Array<String> {
+    println("make")
+    if (include) { return arrayOf("one".clone(), "two".clone()) }
+    return arrayOf<String>()
+}
+fun f(): Unit {
+    for (label in make(true)) { println(label); break }
+}
+fun empty(): Unit {
+    for (label in make(false)) { println(label); break }
+}
+fun main(): Unit { f(); println("between"); empty(); println("done") }"#;
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("terminal-array-break.ko", source)
+        } else {
+            UnitSource::analyze("terminal-array-break.ko", source)
+        }
+        .unwrap();
+        assert_eq!(unit.ownership().iterations().len(), 2);
+        for plan in unit.ownership().iterations() {
+            let descriptor = plan.descriptor();
+            let provider = descriptor.statement();
+            let source = descriptor.source();
+            let lang_frontend::type_checking::UnitSequentialIterationBinding::Name(binding) =
+                descriptor.binding()
+            else {
+                panic!("actual element binding");
+            };
+            assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(source)));
+            let mut kind_seen = [false; 2];
+            for exit in plan.exits() {
+                let point = exit.point();
+                let mut actions = exit.actions();
+                let at = match exit.kind() {
+                    Exit::Break(jump) => {
+                        assert_eq!(point, UnitDropPoint::ControlTransfer(jump));
+                        assert_eq!(jump.source_unit(), provider.source_unit());
+                        let span = unit
+                            .parsed()
+                            .ast()
+                            .expressions()
+                            .get(jump.expression())
+                            .unwrap()
+                            .span();
+                        assert_eq!(unit.sources().slice(span).unwrap(), "break");
+                        assert_eq!(unit.ownership().iteration_cleanup_at(point), Some(actions));
+                        actions = enter_element_end(actions, provider, *binding);
+                        0
+                    }
+                    Exit::Exhaustion => {
+                        assert_eq!(point, UnitDropPoint::LoopExit(provider));
+                        1
+                    }
+                    kind => panic!("no Fallthrough from a body ending in a direct Break: {kind:?}"),
+                };
+                assert!(!std::mem::replace(&mut kind_seen[at], true));
+                assert!(
+                    matches!(actions, [Action::FinishProvider(close), Action::EndSource(end), Action::Drop(drop)]
+                    if *close == provider && *end == provider && drop.point() == point
+                        && drop.target() == UnitDropTarget::Temporary(source) && !drop.is_conditional_temporary())
+                );
+            }
+            assert_eq!(kind_seen, [true, true]);
+        }
+
+        let main = unit.declaration("main", SymbolKind::Function);
+        let (lowered, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(main));
+        let (program, entry) = lowered.unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let make = module
+            .functions
+            .iter()
+            .find(|row| row.name.contains(".make.d"))
+            .unwrap();
+        for fragment in [".f.d", ".empty.d"] {
+            let function = module
+                .functions
+                .iter()
+                .find(|row| row.name.contains(fragment))
+                .unwrap();
+            assert!(routes.contains(&function.name), "{routes:?}");
+            let producers = function
+                .instructions
+                .iter()
+                .filter(|row| {
+                    matches!(&row.operation,
+                Operation::DirectCall { callee, .. } if *callee == make.id)
+                })
+                .collect::<Vec<_>>();
+            let [produced] = producers.as_slice() else {
+                panic!("one physical source call");
+            };
+            let [owner @ EntityId::Value(_)] = produced.results.as_slice() else {
+                panic!("actual factory Array owner");
+            };
+            let drops = function.instructions.iter().filter(|row| matches!(row.operation,
+                Operation::Drop { owner: value } if from_same_producer(function, EntityId::Value(value), *owner))).collect::<Vec<_>>();
+            let [left, right] = drops.as_slice() else {
+                panic!("independent physical Break and exhaustion release sites");
+            };
+            assert_ne!(left.block, right.block);
+            let place_of = |operand| {
+                function
+                    .instructions
+                    .iter()
+                    .find_map(|row| match (&row.operation, row.results.as_slice()) {
+                        (Operation::RootPlace { owner }, [EntityId::Place(place)])
+                            if from_same_producer(function, EntityId::Value(*owner), operand) =>
+                        {
+                            Some(*place)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let loan_of = |place| {
+                function
+                    .instructions
+                    .iter()
+                    .find_map(|row| match (&row.operation, row.results.as_slice()) {
+                        (
+                            Operation::BorrowBegin {
+                                place: borrowed,
+                                kind: crate::ssa::model::LoanKind::Shared,
+                            },
+                            [loan @ EntityId::Loan(_)],
+                        ) if *borrowed == place => Some(*loan),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let source_loan = loan_of(place_of(*owner));
+            let element_place = function
+                .instructions
+                .iter()
+                .find_map(|row| match (&row.operation, row.results.as_slice()) {
+                    (Operation::ContainerElementPlace { owner, .. }, [EntityId::Place(place)])
+                        if from_same_producer(function, *owner, source_loan) =>
+                    {
+                        Some(*place)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let element_loan = loan_of(element_place);
+            let cleanup = [left, right].map(|release| {
+                function
+                    .block(release.block)
+                    .unwrap()
+                    .instructions
+                    .iter()
+                    .filter_map(|id| {
+                        let row = function.instruction(*id).unwrap();
+                        match row.operation {
+                            Operation::BorrowEnd { loan }
+                                if from_same_producer(
+                                    function,
+                                    EntityId::Loan(loan),
+                                    element_loan,
+                                ) =>
+                            {
+                                Some("element")
+                            }
+                            Operation::BorrowEnd { loan }
+                                if from_same_producer(
+                                    function,
+                                    EntityId::Loan(loan),
+                                    source_loan,
+                                ) =>
+                            {
+                                Some("source")
+                            }
+                            Operation::Drop { owner: actual }
+                                if from_same_producer(
+                                    function,
+                                    EntityId::Value(actual),
+                                    *owner,
+                                ) =>
+                            {
+                                Some("array")
+                            }
+                            _ => None,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            });
+            assert!(cleanup.contains(&vec!["element", "source", "array"]));
+            assert!(cleanup.contains(&vec!["source", "array"]));
+        }
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        // Both real clones are freed before their buffer on Break. The
+        // empty Array takes exhaustion and has no physical buffer to free.
+        assert_success(
+            &run_counted_allocations_in_order(&llvm, &[1, 0, 2]),
+            b"make\none\nbetween\nmake\ndone\n",
+        );
+    }
+}
+
+#[path = "literal_array_exits_nullable_elements.rs"]
+mod nullable_elements;

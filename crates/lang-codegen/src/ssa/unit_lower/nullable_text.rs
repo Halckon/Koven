@@ -3,7 +3,9 @@
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
-    ownership_checking::{LoanKind as FrontendLoanKind, UnitDropPoint, UnitLoanTarget},
+    ownership_checking::{
+        LoanKind as FrontendLoanKind, UnitDropPoint, UnitLoanTarget, UnitOwnershipPlace,
+    },
     parser::{BinaryOperator, Expression},
     source::Span,
     type_checking::{
@@ -23,6 +25,30 @@ struct HeapFieldStep {
     field_type: UnitTypeId,
     index: usize,
     target: SsaTypeId,
+}
+
+/// The old lowering reports the first failing projection even for an indexed
+/// origin. Keep that lookup prefix for diagnostics, but never authorize a loan
+/// through it. A complete field-only path is the only named authority.
+#[derive(Clone, Copy)]
+enum NamedHeapFieldPath<'a> {
+    Whole(&'a [UnitSymbolId]),
+    RejectedPrefix(&'a [UnitSymbolId]),
+}
+
+impl<'a> NamedHeapFieldPath<'a> {
+    fn for_place(place: &'a UnitOwnershipPlace) -> Self {
+        match place.as_field_path() {
+            Some(fields) => Self::Whole(fields),
+            None => Self::RejectedPrefix(place.fields()),
+        }
+    }
+
+    fn diagnostic_fields(self) -> &'a [UnitSymbolId] {
+        match self {
+            Self::Whole(fields) | Self::RejectedPrefix(fields) => fields,
+        }
+    }
 }
 
 impl UnitExpressionLowerer<'_> {
@@ -113,7 +139,14 @@ impl UnitExpressionLowerer<'_> {
         let operand = self.ungroup_nullable_text_operand(operand, span)?;
         let ty = self.expression_ssa_type(operand, span)?;
         let loans = match &target {
-            UnitLoanTarget::Place(place) if place.fields().len() == 1 => {
+            UnitLoanTarget::Place(place)
+                if NamedHeapFieldPath::for_place(place)
+                    .diagnostic_fields()
+                    .len()
+                    == 1 =>
+            {
+                // Keep the single-field diagnostic route. Both direct helpers
+                // still demand a complete field-only origin before borrowing.
                 let loan = if let Some(loan) =
                     self.lower_borrowed_field_loan(comparison, operand, &target, ty, span)?
                 {
@@ -165,6 +198,10 @@ impl UnitExpressionLowerer<'_> {
         span: Span,
     ) -> Result<Option<Vec<LoanId>>, LoweringError> {
         let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
+        let named_path = match target {
+            UnitLoanTarget::Place(place) => Some(NamedHeapFieldPath::for_place(place)),
+            _ => None,
+        };
         let mut receiver = operand;
         let mut chain = Vec::new();
         let mut receiver_field = None;
@@ -178,10 +215,13 @@ impl UnitExpressionLowerer<'_> {
                 {
                     break None;
                 }
-                UnitLoanTarget::Place(place) if chain.len() == place.fields().len() => {
-                    if place.element().is_some() {
+                UnitLoanTarget::Place(place)
+                    if named_path
+                        .is_some_and(|path| chain.len() == path.diagnostic_fields().len()) =>
+                {
+                    let Some(NamedHeapFieldPath::Whole(_)) = named_path else {
                         return Err(missing());
-                    }
+                    };
                     if let Some(field) = self.current_receiver_field(leaf, span)? {
                         if self
                             .typed
@@ -234,8 +274,8 @@ impl UnitExpressionLowerer<'_> {
                         && self.typed.expression_type(leaf_id) == Some(projection.ty())
                 })
                 .ok_or_else(missing)?;
-            if let UnitLoanTarget::Place(place) = target
-                && place.fields().get(place.fields().len() - 1 - chain.len())
+            if let Some(path) = named_path
+                && path.diagnostic_fields().iter().rev().nth(chain.len())
                     != Some(&projection.field())
             {
                 return Err(missing());

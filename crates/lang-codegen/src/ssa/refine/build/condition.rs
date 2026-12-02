@@ -476,6 +476,17 @@ impl Builder<'_, '_> {
         };
         let when_true = self.body.block();
         let when_false = self.body.block();
+        let resource_early = self
+            .inputs
+            .partial_resource
+            .and_then(|row| row.early)
+            .is_some_and(|row| row.control == control);
+        if resource_early {
+            if else_branch.is_some() || result.is_some() {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            self.begin_partial_resource_early([when_true, when_false], span)?;
+        }
         self.body.blocks[when_true.0].origin = Some(self.statement_span(then_branch)?);
         self.body.blocks[when_false.0].origin = Some(match else_branch {
             Some(branch) => self.statement_span(branch)?,
@@ -777,6 +788,113 @@ impl Builder<'_, '_> {
             .join(control, join, &branch_predecessors, span)?;
         self.coalesce_borrowed_proofs(&mut predecessors, span)?;
         let reached = self.join_views(predecessors, join, span)?;
+        if let Some(proof) = self.inputs.partial_resource {
+            if let Some(reinit) = proof.reinit.filter(|row| row.control == control) {
+                if !reached
+                    || self.partial_resource_reinit.is_some()
+                    || self.partial_resource_carrier.is_some()
+                    || self.partial_resource_consumed
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                self.partial_resource_reinit = Some(self.form_partial_reinit_inner(
+                    proof.edge,
+                    reinit,
+                    [when_true, when_false],
+                    &branch_predecessors,
+                    join,
+                    span,
+                )?);
+            } else if proof.additional_control == Some(control) {
+                let invalid = || error(LoweringErrorKind::InvalidModel, span);
+                if !reached
+                    || proof.reinit.is_some()
+                    || proof.early.is_some()
+                    || self.partial_resource_consumed
+                {
+                    return Err(invalid());
+                }
+                let (_, edge) = proof.additional.ok_or_else(invalid)?;
+                let mut carrier = self.partial_resource_carrier.take().ok_or_else(invalid)?;
+                let second = self.form_partial_resource_carrier(
+                    edge,
+                    [when_true, when_false],
+                    &branch_predecessors,
+                    join,
+                    span,
+                )?;
+                self.attach_partial_resource_column(&mut carrier, second, span)?;
+                self.partial_resource_carrier = Some(carrier);
+            } else if proof.control == control {
+                if !reached
+                    || self.partial_resource_carrier.is_some()
+                    || self.partial_resource_consumed
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                let mut carrier = if proof.reinit.is_some() {
+                    let inner = self
+                        .partial_resource_reinit
+                        .take()
+                        .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+                    self.form_partial_reinit_outer(
+                        proof.edge,
+                        inner,
+                        [when_true, when_false],
+                        &branch_predecessors,
+                        join,
+                        span,
+                    )?
+                } else {
+                    self.form_partial_resource_carrier(
+                        proof.edge,
+                        [when_true, when_false],
+                        &branch_predecessors,
+                        join,
+                        span,
+                    )?
+                };
+                if let Some((_, additional)) = proof
+                    .additional
+                    .filter(|_| proof.additional_control.is_none())
+                {
+                    if proof.reinit.is_some() || proof.early.is_some() {
+                        return Err(error(LoweringErrorKind::InvalidModel, span));
+                    }
+                    let second = self.form_partial_resource_carrier(
+                        additional,
+                        [when_true, when_false],
+                        &branch_predecessors,
+                        join,
+                        span,
+                    )?;
+                    self.attach_partial_resource_column(&mut carrier, second, span)?;
+                }
+                self.partial_resource_carrier = Some(carrier);
+            }
+        }
+        if let Some(proof) = self
+            .inputs
+            .loop_resource
+            .filter(|proof| proof.control == control)
+        {
+            if !reached || result.is_some() || else_branch.is_none() {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            self.join_loop_resource(
+                proof,
+                [when_true, when_false],
+                &branch_predecessors,
+                join,
+                span,
+            )?;
+        }
+        if resource_early {
+            if !reached {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            self.seal_partial_resource_early(&branch_predecessors, join, span)?;
+        }
         self.cb_join(control, join, reached, span)?;
         self.cr_join(control, join, reached, span)?;
         if !arm_views.is_empty() || !self.pending_views.is_empty() {
