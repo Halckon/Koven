@@ -420,6 +420,8 @@ kovenc check cleanup-live-replacement.ko &&
 
 另以两个可变的 `Resource` 根生成 72 份直线源码。二元调用的两个形参分别从 Shared、Inout、Own 中选择，两个实参和返回值分别从两根中选择。两个固定编译器各执行 72 次静态检查，与按相同源码位置构造的 Rust 整值图逐例核对。28 例接受，14 例只有一次移动不可用且前次交付的实参区间与编译器标签相同。其余 30 例涉及借用错误或多个错误，查询均无唯一移动来源。此查询的调用范围限于中立图的整值 `CallUnit`。[宿主回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs)
 
+同一可变根接受新构造值（`ReplaceFresh`）后，先前移动查询从新值继续追踪。给另一根赋值时，原根的消费位置仍然有效。合流处若只有一路消费，则报告这一路的消费实参；若两路在不同位置消费，则返回 `None`。四对源码各用末尾再消费一次构造反例，并逐个检查主区间和先前消费区间。[源码回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
+
 从 `scripts/loan_kernel/differential_cases/` 对下列文件运行 `<kovenc> --message-format=json check <文件名>`。用 P0 的两份固定二进制分别重放，二者结果相同。Rust/Python 测试各自检查同一份手写控制流，借用源码位置只用于诊断锚点。档位限于具名词法资源、整值消费和同步 Unit 调用；fresh 样例的循环局部仅抽取每次初始化和同轮消费。
 
 | 输入 | Rust 与 Python 可用性 | 固定编译器的实际结果 |
