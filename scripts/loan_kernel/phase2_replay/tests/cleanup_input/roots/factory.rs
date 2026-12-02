@@ -97,7 +97,7 @@ impl Source<'_> {
             _ => return Err("expected a zero-argument factory or a single Own handoff".into()),
         };
         let formal = binding.map(|(_, formal)| formal);
-        let (result_local, consumed) =
+        let (locals, consumed) =
             self.factory_prefix(prefix, formal, slots, block_id, steps, outputs)?;
         let exit = self.expression(self.expr_statement(*last)?)?;
         let Expression::Return {
@@ -107,12 +107,12 @@ impl Source<'_> {
         else {
             return Err("factory must end with a direct return".into());
         };
-        let result = if let Some(local) = result_local {
+        let result = if !locals.is_empty() {
             let source = self.assignment_operand(*value, slots, ty)?;
-            if source.local != local {
-                return Err("factory must return its constructed local".into());
+            if !locals.contains(&source.local) {
+                return Err("factory must return one of its constructed locals".into());
             }
-            let slot_ty = slots.locals[local].1.ty;
+            let slot_ty = slots.locals[source.local].1.ty;
             let returned = super::intern(
                 &mut slots.locals,
                 SlotKey::CallResult(expr),
@@ -129,14 +129,10 @@ impl Source<'_> {
             });
             steps.push(Step {
                 op: Op::Transfer {
-                    from: local,
+                    from: source.local,
                     to: returned,
                 },
                 span: source.span,
-            });
-            steps.push(Step {
-                op: Op::StorageDead(local),
-                span: bytes(*keyword_span),
             });
             ResultValue::Returned(Argument {
                 local: returned,
@@ -166,7 +162,7 @@ impl Source<'_> {
             }
             ResultValue::Fresh(ty, literal)
         };
-        if let Some(local) = formal {
+        for local in locals.into_iter().rev().chain(formal) {
             steps.push(Step {
                 op: Op::StorageDead(local),
                 span: bytes(*keyword_span),
@@ -175,7 +171,7 @@ impl Source<'_> {
         Ok(result)
     }
 
-    /// 按源码顺序投影构造、打印和显式消费，记录最终可返回的局部与形参状态。
+    /// 按源码顺序投影构造、打印和显式消费，保留局部声明顺序供退出时逆序析构。
     fn factory_prefix(
         &self,
         prefix: &[StatementId],
@@ -184,9 +180,9 @@ impl Source<'_> {
         block_id: BlockId,
         steps: &mut Vec<Step>,
         outputs: &mut Outputs,
-    ) -> Result<(Option<usize>, bool), String> {
+    ) -> Result<(Vec<usize>, bool), String> {
         let mut consumed = false;
-        let mut result_local = None;
+        let mut locals = Vec::new();
         for &statement in prefix {
             let node = self.statement(statement)?;
             if let Statement::LocalVariable { declaration } = node.payload() {
@@ -196,11 +192,8 @@ impl Source<'_> {
                     ..
                 } = self.item(*declaration)?
                 else {
-                    return Err("factory result local must be an owning val".into());
+                    return Err("factory local must be an owning val".into());
                 };
-                if result_local.is_some() {
-                    return Err("factory permits only one result local".into());
-                }
                 let (local, literal) = self.declare(*declaration, true, slots)?;
                 steps.push(Step {
                     op: Op::StorageLive(local),
@@ -217,7 +210,7 @@ impl Source<'_> {
                     op: Op::Init(local),
                     span: bytes(self.expression(*initializer)?.span()),
                 });
-                result_local = Some(local);
+                locals.push(local);
                 continue;
             }
             let expression = self.expr_statement(statement)?;
@@ -235,7 +228,7 @@ impl Source<'_> {
                 consumed = true;
             }
         }
-        Ok((result_local, consumed))
+        Ok((locals, consumed))
     }
 
     fn enter_factory(
