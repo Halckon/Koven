@@ -1,5 +1,6 @@
 //! Subset rules for integer intrinsics (`inv`, checked conversions), prefix `+`/`-`,
 //! `IntRange`/`LongRange` value operations, and `String.clone()` (SPEC-0371).
+mod receiver_routes;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     parser::{
@@ -8,7 +9,7 @@ use lang_frontend::{
     },
     type_checking::{
         BuiltinType, IntegerOperationKind, ParameterMode, StringOperationKind, UnitExpressionId,
-        UnitTypeId, UnitTypeKind,
+        UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -22,15 +23,7 @@ impl Checker<'_, '_> {
             && self.inputs.static_self.is_none()
             && self.inputs.borrow_return.is_none()
             && self.inputs.carrier_return.is_none()
-            && self
-                .inputs
-                .parameters
-                .iter()
-                .zip(&self.inputs.modes)
-                .all(|(symbol, mode)| {
-                    matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-                        && self.symbol_type(*symbol).is_some_and(|ty| self.scalar(ty))
-                })
+            && self.linear_scalar_parameters()
             && (self.scalar(self.inputs.return_type) || self.unit(self.inputs.return_type))
             && match self.inputs.body {
                 RefineBody::Expression(expression) => self.linear_scalar_expression(expression),
@@ -39,12 +32,43 @@ impl Checker<'_, '_> {
             }
     }
 
+    fn linear_scalar_parameters(&self) -> bool {
+        use lang_frontend::ownership_checking::OwnershipBindingKind;
+
+        let inputs = self.inputs;
+        let mut entry_owner = None;
+        for (symbol, mode) in inputs.parameters.iter().zip(&inputs.modes) {
+            let Some(ty) = self.symbol_type(*symbol) else {
+                return false;
+            };
+            if !matches!(mode, ParameterMode::Value | ParameterMode::Borrow) {
+                return false;
+            }
+            if self.scalar(ty) {
+                continue;
+            }
+            // The shared entry-drop emitter retires one unused pure owner
+            // before the scalar body. Do not let a reference to an observed
+            // resource (including one contained in a class) qualify this.
+            if *mode != ParameterMode::Value
+                || !(self.string(ty) || self.closed_nonresource_class(ty))
+                || inputs.owned.binding_kind(*symbol) != Some(OwnershipBindingKind::Owned)
+                || entry_owner.replace(*symbol).is_some()
+            {
+                return false;
+            }
+        }
+        entry_owner.is_none_or(|owner| {
+            inputs.substitutions.is_empty()
+                && inputs
+                    .function_item
+                    .is_some_and(|item| self.unique_owned_entry_drop(item, owner))
+        })
+    }
+
     /// An empty ordinary sink needs only the already checked entry drop.
     pub(super) fn empty_owned_class_sink(&self) -> bool {
-        use lang_frontend::{
-            ownership_checking::{OwnershipBindingKind, UnitDropPoint, UnitDropTarget},
-            type_checking::UnitItemId,
-        };
+        use lang_frontend::ownership_checking::OwnershipBindingKind;
 
         let inputs = self.inputs;
         let (RefineBody::Block(body), Some(item), [parameter]) = (
@@ -71,12 +95,26 @@ impl Checker<'_, '_> {
         let Some(ty) = self.symbol_type(*parameter) else {
             return false;
         };
-        if !self.class(ty)
-            || inputs.typed.is_resource_type(ty) != Some(false)
-            || !matches!(self.kind(ty), Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
-        {
-            return false;
-        }
+        self.closed_nonresource_class(ty) && self.unique_owned_entry_drop(item, *parameter)
+    }
+
+    pub(super) fn closed_nonresource_class(&self, ty: UnitTypeId) -> bool {
+        self.class(ty)
+            && self.inputs.typed.is_resource_type(ty) == Some(false)
+            && matches!(self.inputs.typed.types().get(ty),
+                Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
+    }
+
+    fn unique_owned_entry_drop(
+        &self,
+        item: lang_frontend::ast::ItemId,
+        parameter: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> bool {
+        use lang_frontend::{
+            ownership_checking::{UnitDropPoint, UnitDropTarget},
+            type_checking::UnitItemId,
+        };
+        let inputs = self.inputs;
         let point = UnitDropPoint::FunctionEntry(UnitItemId::new(inputs.source_unit, item));
         let facts = inputs.owned.drops();
         let (rows, fallback) = match inputs.drop_index {
@@ -89,12 +127,13 @@ impl Checker<'_, '_> {
             .chain(fallback)
             .filter(|fact| fact.point() == point);
         entry.next().is_some_and(|drop| {
-            drop.target() == UnitDropTarget::Named(*parameter) && !drop.is_conditional_temporary()
+            drop.target() == UnitDropTarget::Named(parameter) && !drop.is_conditional_temporary()
         }) && entry.next().is_none()
     }
 
     /// Direct owner transfer requires no ambient route trigger. The
-    /// ordinary body/signature and drop checks remain authoritative.
+    /// ordinary body/signature and drop checks remain authoritative. A concrete
+    /// class may also coexist with a distinct, exactly retired entry owner.
     pub(super) fn direct_owned_parameter_identity(&self) -> bool {
         use lang_frontend::{
             ownership_checking::OwnershipBindingKind, type_checking::ExpressionCategory,
@@ -104,17 +143,25 @@ impl Checker<'_, '_> {
         let RefineBody::Expression(expression) = inputs.body else {
             return false;
         };
-        let [parameter] = inputs.parameters.as_slice() else {
+        let Some(parameter) = self.reference(expression) else {
             return false;
         };
-        if inputs.function_item.is_none()
-            || inputs.receiver.is_some()
+        let Some(item) = inputs.function_item else {
+            return false;
+        };
+        if inputs.receiver.is_some()
             || inputs.static_self.is_some()
             || inputs.borrow_return.is_some()
             || inputs.carrier_return.is_some()
-            || inputs.modes.as_slice() != [ParameterMode::Value]
-            || inputs.owned.binding_kind(*parameter) != Some(OwnershipBindingKind::Owned)
-            || self.reference(expression) != Some(*parameter)
+            || inputs.parameters.len() != inputs.modes.len()
+            || !inputs
+                .parameters
+                .iter()
+                .zip(&inputs.modes)
+                .all(|(&symbol, &mode)| {
+                    mode == ParameterMode::Value
+                        && inputs.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
+                })
             || inputs.typed.expression_category(self.id(expression))
                 != Some(ExpressionCategory::Place)
             || !matches!(
@@ -130,128 +177,57 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let Some(original) = inputs.typed.symbol_type(*parameter) else {
+        let Some(original) = inputs.typed.symbol_type(parameter) else {
             return false;
         };
         let concrete = inputs.return_type;
         if inputs.typed.expression_type(self.id(expression)) != Some(original)
-            || self.symbol_type(*parameter) != Some(concrete)
+            || self.symbol_type(parameter) != Some(concrete)
         {
             return false;
         }
         if inputs.substitutions.is_empty() {
-            return original == concrete && self.string(concrete);
+            if original != concrete {
+                return false;
+            }
+            return match inputs.parameters.as_slice() {
+                [only] => {
+                    *only == parameter
+                        && (self.string(concrete) || self.closed_nonresource_class(concrete))
+                }
+                [first, second] if self.closed_nonresource_class(concrete) => {
+                    let retired = match (*first == parameter, *second == parameter) {
+                        (true, false) => *second,
+                        (false, true) => *first,
+                        _ => return false,
+                    };
+                    self.symbol_type(retired)
+                        .is_some_and(|ty| self.closed_nonresource_class(ty))
+                        && self.unique_owned_entry_drop(item, retired)
+                }
+                _ => false,
+            };
         }
         let Some(UnitTypeKind::TypeParameter(type_parameter)) = inputs.typed.types().get(original)
         else {
             return false;
         };
-        inputs.substitutions.len() == 1
+        inputs.parameters.as_slice() == [parameter]
+            && inputs.substitutions.len() == 1
             && inputs.substitutions.get(type_parameter) == Some(&concrete)
-            && self.class(concrete)
-            && inputs.typed.is_resource_type(concrete) == Some(false)
-            && matches!(inputs.typed.types().get(concrete),
-                Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
-            )
-    }
-
-    /// Use the ordinary String binary emitter without an unrelated route trigger.
-    /// Imported operands are only shared reads, and each declared input participates.
-    pub(super) fn closed_string_binary_return(&self) -> bool {
-        use lang_frontend::ownership_checking::OwnershipBindingKind;
-
-        let inputs = self.inputs;
-        let RefineBody::Expression(expression) = inputs.body else {
-            return false;
-        };
-        if inputs.function_item.is_none()
-            || inputs.receiver.is_some()
-            || inputs.static_self.is_some()
-            || inputs.borrow_return.is_some()
-            || inputs.carrier_return.is_some()
-            || !inputs.substitutions.is_empty()
-            || inputs.parameters.len() > 2
-            || inputs.parameters.len() != inputs.modes.len()
-            || !inputs
-                .modes
-                .iter()
-                .all(|mode| *mode == ParameterMode::Borrow)
-            || !inputs.parameters.iter().all(|symbol| {
-                self.symbol_type(*symbol).is_some_and(|ty| self.string(ty))
-                    && inputs.owned.binding_kind(*symbol) == Some(OwnershipBindingKind::Shared)
-            })
-            || self.expression_type(expression) != Some(inputs.return_type)
-        {
-            return false;
-        }
-        let expressions = inputs.parsed.ast().expressions();
-        let Ok(node) = expressions.get(expression) else {
-            return false;
-        };
-        let Expression::Binary {
-            left,
-            operator,
-            right,
-            ..
-        } = node.payload()
-        else {
-            return false;
-        };
-        let borrowed = !inputs.parameters.is_empty();
-        let result_ok = match operator {
-            BinaryOperator::Add => self.string(inputs.return_type),
-            BinaryOperator::Equal | BinaryOperator::NotEqual if borrowed => matches!(
-                self.kind(inputs.return_type),
-                Some(UnitTypeKind::Builtin(BuiltinType::Boolean))
-            ),
-            _ => false,
-        };
-        let mut used = [None, None];
-        result_ok
-            && [*left, *right]
-                .into_iter()
-                .enumerate()
-                .all(|(index, operand)| {
-                    if self
-                        .expression_type(operand)
-                        .is_none_or(|ty| !self.string(ty))
-                    {
-                        return false;
-                    }
-                    let source = if borrowed {
-                        self.ungrouped(operand)
-                    } else {
-                        operand
-                    };
-                    expressions
-                        .get(source)
-                        .is_ok_and(|node| match node.payload() {
-                            Expression::String { parts, .. } => {
-                                parts.iter().all(|part| matches!(part, StringPart::Text(_)))
-                            }
-                            Expression::Name if borrowed => {
-                                used[index] = self.reference(source);
-                                used[index]
-                                    .is_some_and(|symbol| inputs.parameters.contains(&symbol))
-                            }
-                            _ => false,
-                        })
-                })
-            && inputs
-                .parameters
-                .iter()
-                .all(|symbol| used.contains(&Some(*symbol)))
+            && (self.string(concrete) || self.closed_nonresource_class(concrete))
     }
 
     /// Restrict shape, not semantics: typed facts and the normal Checker validate each node.
-    fn linear_scalar_expression(&self, expression: ExpressionId) -> bool {
+    pub(super) fn linear_scalar_expression(&self, expression: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
         };
         let ty = self.expression_type(expression);
-        let scalar = ty.is_some_and(|ty| self.scalar(ty));
-        let value_or_exit =
-            ty.is_some_and(|ty| self.scalar(ty) || self.unit(ty) || self.nothing(ty));
+        // The ordinary typed backend already handles these primitive
+        // values locally. Keep callable parameter/return admission separate.
+        let scalar = ty.is_some_and(|ty| self.nullable_scalar_inner(ty));
+        let value_or_exit = scalar || ty.is_some_and(|ty| self.unit(ty) || self.nothing(ty));
         match node.payload() {
             Expression::Literal(_) | Expression::Name => scalar,
             Expression::Group { expression } => self.linear_scalar_expression(*expression),
@@ -328,7 +304,70 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn linear_scalar_statement(&self, statement: StatementId) -> bool {
+    /// Borrow the real static message up to the process-fatal terminator. A
+    /// normal CallReturn End/Drop is neither available nor emitted here.
+    fn literal_string_abort(&self, expression: ExpressionId) -> bool {
+        use lang_frontend::{
+            ownership_checking::{LoanKind, UnitLoanTarget},
+            type_checking::{ExpressionCategory, UnitCallTarget},
+        };
+        let inputs = self.inputs;
+        let ast = inputs.parsed.ast();
+        let call = self.id(expression);
+        let Ok(node) = ast.expressions().get(expression) else {
+            return false;
+        };
+        let Expression::Call {
+            arguments,
+            type_arguments,
+            ..
+        } = node.payload()
+        else {
+            return false;
+        };
+        let [argument] = arguments.as_slice() else {
+            return false;
+        };
+        let message = self.id(argument.value);
+        let (Some(descriptor), Some(index)) = (inputs.typed.call(call), inputs.drop_index) else {
+            return false;
+        };
+        if argument.mode_marker.is_some()
+            || argument.named_prefix.is_some()
+            || !type_arguments.is_empty()
+            || !matches!(descriptor.target(), UnitCallTarget::External(_))
+            || !descriptor.aborts()
+            || descriptor.receiver().is_some()
+            || !self.nothing(self.c(descriptor.return_type()))
+            || inputs.typed.expression_falls_through(call) != Some(false)
+            || inputs.owned.call_may_dispatch(call) != Some(true)
+            || !inputs.owned.call_argument_completed(message)
+            || inputs.typed.expression_falls_through(message) != Some(true)
+            || !matches!(descriptor.arguments(), [mapping] if mapping.argument_index() == 0
+                && mapping.parameter_index() == 0 && mapping.mode() == ParameterMode::Borrow
+                && mapping.category() == ExpressionCategory::Temporary && !mapping.crosses_thread()
+                && self.string(self.c(mapping.parameter_type()))
+                && self.expression_type_of(message) == Some(self.c(mapping.parameter_type())))
+        {
+            return false;
+        }
+        if !ast.expressions().get(argument.value).is_ok_and(|node| {
+            matches!(node.payload(), Expression::String { parts }
+                if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
+        }) {
+            return false;
+        }
+        let loans = inputs.owned.loans();
+        index.call_loan_count(call, loans) == 1
+            && index
+                .exact_call_loan(call, message, loans)
+                .is_some_and(|loan| {
+                    loan.kind() == LoanKind::Shared
+                        && loan.target() == &UnitLoanTarget::Temporary(message)
+                })
+    }
+
+    pub(super) fn linear_scalar_statement(&self, statement: StatementId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().statements().get(statement) else {
             return false;
         };
@@ -348,7 +387,16 @@ impl Checker<'_, '_> {
                 ) == Some(true)
                     && self.linear_scalar_statement(*body)
             }
-            Statement::Expression { expression } => self.linear_scalar_expression(*expression),
+            Statement::Expression { expression } => {
+                self.linear_scalar_expression(*expression)
+                    || self.literal_string_abort(*expression)
+                    || crate::ssa::refine::nullable_when::static_output(
+                        self.inputs,
+                        *expression,
+                        Some(UnitStatementId::new(self.inputs.source_unit, statement)),
+                    )
+                    .is_some()
+            }
             Statement::LocalVariable { declaration } => self
                 .inputs
                 .parsed

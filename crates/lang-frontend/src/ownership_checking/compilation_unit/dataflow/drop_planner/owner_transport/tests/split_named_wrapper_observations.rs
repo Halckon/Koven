@@ -196,14 +196,76 @@ fn split_sources_preserve_actual_planner_traces_and_canonical_owned_order() {
                     drop
                 });
                 assert_eq!(owned.drops(), drops);
-                let [end_c, end_p] = owned.direct_call_loan_ends() else {
-                    panic!("two real ends")
+                // Named last-use String prints share the actual cleanup action stream
+                // with direct calls, even though the owner trace keeps their pending-removal tag.
+                let print_ends = [(26, "println(a)", "a"), (30, "println(b)", "b")].map(
+                    |(index, expression, argument)| {
+                        let [
+                            Event::UncoveredCall(call),
+                            Event::BorrowRegistered(registered),
+                            Event::PendingBorrowRemoved {
+                                loan,
+                                call: removed_call,
+                            },
+                            Event::Dropped(_),
+                        ] = &callee[index..index + 4]
+                        else {
+                            panic!("actual named print lifecycle")
+                        };
+                        assert_eq!(*call, *removed_call);
+                        assert_eq!(loan, registered);
+                        assert_eq!(loan.call(), *call);
+                        assert_eq!(loan.kind(), LoanKind::Shared);
+                        assert_eq!(call.source_unit(), fixture.source(callee_index));
+                        assert_eq!(
+                            call.expression(),
+                            fixture.expression(callee_index, expression)
+                        );
+                        assert_eq!(loan.argument().source_unit(), fixture.source(callee_index));
+                        let ast = fixture.parsed[callee_index].ast();
+                        let call_node = ast.expressions().get(call.expression()).unwrap();
+                        let crate::parser::Expression::Call { arguments, .. } = call_node.payload()
+                        else {
+                            panic!("actual named print call")
+                        };
+                        assert_eq!(arguments.len(), 1);
+                        let operand = &arguments[0];
+                        assert_eq!(loan.argument().expression(), operand.value);
+                        let operand_node = ast.expressions().get(operand.value).unwrap();
+                        assert!(matches!(
+                            operand_node.payload(),
+                            crate::parser::Expression::Name
+                        ));
+                        assert_eq!(
+                            fixture.sources.slice(operand_node.span()).unwrap(),
+                            argument
+                        );
+                        let descriptor = fixture.typed.types().call(*call).unwrap();
+                        assert!(descriptor.prints_line());
+                        assert!(matches!(descriptor.target(), UnitCallTarget::External(_)));
+                        (
+                            loan,
+                            crate::ownership_checking::UnitDropPoint::CallReturn(*call),
+                            0,
+                        )
+                    },
+                );
+                let wrapper_ends = [(c_end, *c_point, 0), (p_end, *p_point, 1)];
+                let [first, second] = if callee_first {
+                    [print_ends, wrapper_ends]
+                } else {
+                    [wrapper_ends, print_ends]
                 };
-                for (end, loan, point, preceding) in
-                    [(end_c, c_end, c_point, 0), (end_p, p_end, p_point, 1)]
-                {
+                let expected_ends = first.into_iter().chain(second);
+                let ends = owned.direct_call_loan_ends();
+                assert_eq!(
+                    ends.len(),
+                    4,
+                    "two print ends and two wrapper ends: {ends:?}"
+                );
+                for (end, (loan, point, preceding)) in ends.iter().zip(expected_ends) {
                     assert_eq!(end.loan(), loan);
-                    assert_eq!(end.point(), *point);
+                    assert_eq!(end.point(), point);
                     assert_eq!(end.preceding_call_loan_ends(), preceding);
                     assert_eq!(end.preceding_drops(), 0);
                 }

@@ -465,6 +465,9 @@ impl Builder<'_, '_> {
         }
         self.end_result_bindings(point)?;
         self.end_all_views(span)?;
+        if self.maybe_finish_partial_resource(point, span)? {
+            return Ok(());
+        }
         self.drops_after_result_bindings(point)
     }
 

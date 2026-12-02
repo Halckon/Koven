@@ -128,7 +128,11 @@ pub(super) fn consume_rejection_codes(text: &str) -> [Vec<String>; 2] {
     })
 }
 
-pub(super) fn resource_lifetime_deferrals(text: &str, expected_if: Option<&str>) -> [bool; 2] {
+pub(super) fn resource_lifetime_deferrals(
+    text: &str,
+    expected_if: Option<&str>,
+    expected_drops: &[(&str, &str, &str)],
+) -> [bool; 2] {
     inspect_unit_ownership(
         text,
         "resource-deferred.ko",
@@ -139,7 +143,51 @@ pub(super) fn resource_lifetime_deferrals(text: &str, expected_if: Option<&str>)
                 .iter()
                 .any(|fact| fact.reason() == OwnershipDeferredReason::ResourceLifetime);
             if deferred {
-                assert!(owned.drops().is_empty());
+                let actual = owned
+                    .drops()
+                    .iter()
+                    .map(|drop| {
+                        assert!(!drop.is_conditional_temporary());
+                        match (drop.point(), drop.target()) {
+                            (UnitDropPoint::CallReturn(call), UnitDropTarget::Temporary(value)) => {
+                                assert_eq!(call.source_unit(), source_unit);
+                                assert_eq!(value.source_unit(), source_unit);
+                                let expressions = parsed.ast().expressions();
+                                let call = expressions.get(call.expression()).unwrap();
+                                let value = expressions.get(value.expression()).unwrap();
+                                assert_eq!(drop.value_origin(), value.span());
+                                (
+                                    "temporary-call-return",
+                                    sources.slice(value.span()).unwrap(),
+                                    sources.slice(call.span()).unwrap(),
+                                )
+                            }
+                            (UnitDropPoint::AfterStatement(id), UnitDropTarget::Named(symbol)) => {
+                                assert_eq!(id.source_unit(), source_unit);
+                                assert_eq!(symbol.source_unit(), source_unit);
+                                let stmt = parsed.ast().statements().get(id.statement()).unwrap();
+                                (
+                                    "named-after-statement",
+                                    sources.slice(drop.value_origin()).unwrap(),
+                                    sources.slice(stmt.span()).unwrap(),
+                                )
+                            }
+                            (UnitDropPoint::ControlTransfer(id), UnitDropTarget::Named(symbol)) => {
+                                assert_eq!(id.source_unit(), source_unit);
+                                assert_eq!(symbol.source_unit(), source_unit);
+                                let transfer =
+                                    parsed.ast().expressions().get(id.expression()).unwrap();
+                                (
+                                    "named-control-transfer",
+                                    sources.slice(drop.value_origin()).unwrap(),
+                                    sources.slice(transfer.span()).unwrap(),
+                                )
+                            }
+                            _ => panic!("unexpected cleanup at a deferred boundary: {drop:?}"),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(actual, expected_drops);
                 if let Some(expected_if) = expected_if {
                     let [fact] = owned.deferred() else {
                         panic!(

@@ -7,6 +7,7 @@ pub(super) use factory_overwrite::owned_class_factory_overwrite_target;
 #[path = "nullable_when/read_then_clear.rs"]
 mod read_then_clear;
 pub(super) use read_then_clear::owned_class_observe_then_clear_target;
+pub(super) use read_then_clear::static_output;
 
 use lang_frontend::{
     ast::ExpressionId,

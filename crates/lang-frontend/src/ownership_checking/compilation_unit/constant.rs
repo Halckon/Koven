@@ -67,6 +67,10 @@ impl CompilationUnitConstantOwnership {
     /// 仅在主分析已原子发布完整物化与短路事实时验证；不会取得基础 native capability。
     pub fn validate(self) -> Result<ConstEnabledOwnedUnit, Box<Self>> {
         if self.0.provenance.typed_const_is_valid
+            && self.0.deferred.is_empty()
+            // Prepared resource joins are not a constant lowering capability.
+            && self.0.prepared_partial_resources.is_empty()
+            && self.0.prepared_loop_resources.is_empty()
             && self.0.constant_materializations.is_some()
             && self.0.short_circuits.is_some()
             && self.0.ownership_primitives_are_valid()
@@ -280,6 +284,45 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn prepared_resource_is_not_a_constant_capability_even_without_raw_marker() {
+        let ordinary = super::super::formed_tests::Fixture::standard_source(
+            "a/resource.ko",
+            r#"
+package a
+class Guard() { deinit() { println("drop") } }
+fun sink(own item: Guard): Unit { println("move") }
+fun run(flag: Boolean): Unit {
+    val original = Guard()
+    val unrelated = Guard()
+    if (flag) { sink(original) } else { println("retain") }
+    println("join")
+    return
+}
+"#,
+            true,
+        )
+        .shared();
+        assert_eq!(ordinary.prepared_partial_resources.len(), 1);
+        assert_eq!(ordinary.deferred().len(), 1);
+
+        let mut constant = analyze("package a\nconst val N = 1\nfun read(): Int = N");
+        assert!(
+            CompilationUnitConstantOwnership(constant.clone())
+                .validate()
+                .is_ok()
+        );
+        assert!(constant.deferred().is_empty());
+        // Fault-inject only the ordinary receipt. Constant analysis does not
+        // produce this receipt, and no deferred marker can account for rejection.
+        constant.prepared_partial_resources = ordinary.prepared_partial_resources;
+        assert!(
+            CompilationUnitConstantOwnership(constant)
+                .validate()
+                .is_err()
+        );
     }
 
     #[test]

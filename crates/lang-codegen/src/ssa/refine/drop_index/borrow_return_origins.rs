@@ -53,4 +53,4 @@ impl RefineDropIndex {
 }
 
 #[cfg(test)]
-mod work;
+pub(super) mod work;

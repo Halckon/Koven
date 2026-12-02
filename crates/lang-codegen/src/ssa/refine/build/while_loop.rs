@@ -101,7 +101,22 @@ impl Builder<'_, '_> {
                 seq_for: None,
                 map_for: None,
             });
+            self.enter_loop_resource(
+                statement,
+                self.unit(condition),
+                loop_body,
+                [header, body_block, finished],
+                span,
+            )?;
             let reached = self.statement(loop_body)? != Lowered::Diverged;
+            if self
+                .inputs
+                .loop_resource
+                .is_some_and(|proof| proof.statement == statement)
+                && !reached
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
             if (no_carry.is_some() || arm_carry.is_some())
                 && !reached
                 && !self.body.arm_loop_plans.completed_break(statement)
@@ -120,7 +135,9 @@ impl Builder<'_, '_> {
                 self.loop_receipt_boundary(invariant.as_ref(), 3, span)?;
                 let cb = self.cb_backedge(statement, header, span)?;
                 let cr = self.cr_backedge(statement, header, span)?;
+                let backedge = self.current(span)?;
                 self.goto(header, span)?;
+                self.close_loop_resource_backedge(statement, backedge, header, span)?;
                 self.cb_backedge_emitted(cb, span)?;
                 self.cr_backedge_emitted(cr, span)?;
             }
