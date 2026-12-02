@@ -34,6 +34,14 @@ pub enum Mode {
     Own,
 }
 
+/// 已选值形参。类型索引属于当前中立输入，诊断区间涵盖整个形参声明。
+#[derive(Clone, Copy, Debug)]
+pub struct ValueParameter {
+    pub ty: usize,
+    pub mode: Mode,
+    pub span: Span,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Parameter {
     pub ty: usize,

@@ -30,11 +30,15 @@ impl BodyChecker<'_> {
                 "Map.requireValue expects exactly 1 argument",
                 call_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: receiver_result.falls_through,
-            });
+            return CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
+                receiver,
+                receiver_result,
+                arguments,
+                return_type,
+            );
         }
 
         let mut flow = CallOperandFlow::after_receiver(self, source, receiver, receiver_result)?;
@@ -74,5 +78,50 @@ impl BodyChecker<'_> {
             ty: value_type,
             falls_through: flow.falls_through(),
         })
+    }
+
+    pub(super) fn map_write_has_pending_operands(
+        &self,
+        put: &super::super::super::map::UnitMapPutDescriptor,
+        deferred: usize,
+    ) -> bool {
+        self.has_pending_storage_value_since(deferred)
+            || [put.receiver(), put.key(), put.value()]
+                .into_iter()
+                .any(|operand| {
+                    self.storage_value_is_pending(operand)
+                        || self
+                            .parts
+                            .expression_types
+                            .get(&operand)
+                            .is_some_and(|&ty| self.contains_unresolved_call_type(ty))
+                })
+    }
+
+    pub(super) fn mismatch(
+        &mut self,
+        primary: Span,
+        expected_span: Option<Span>,
+        actual: UnitTypeId,
+        expected: UnitTypeId,
+    ) -> Result<(), CompilationUnitTypeError> {
+        if self.is_error(actual)
+            || self.is_deferred(actual)
+            || self.is_error(expected)
+            || self.is_deferred(expected)
+        {
+            return Ok(());
+        }
+        self.emit_maybe_label(
+            codes::TYPE_MISMATCH,
+            "expression type does not match the expected type",
+            primary,
+            expected_span,
+            format!(
+                "expected {}, found {}",
+                self.type_name(expected),
+                self.type_name(actual)
+            ),
+        )
     }
 }

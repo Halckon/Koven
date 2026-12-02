@@ -864,12 +864,7 @@ impl Checker<'_, '_> {
                         self.copyability_of(payload) == Copyability::Copyable
                             && matches!(self.kind(parameter), Some(UnitTypeKind::Nullable(inner)) if *inner == payload)
                     })
-                    && self.inputs.owned.loans().iter().any(|loan| {
-                        loan.call() == call_id
-                            && loan.argument() == argument_id
-                            && loan.kind() == lang_frontend::ownership_checking::LoanKind::Shared
-                            && loan.target() == &UnitLoanTarget::Temporary(argument_id)
-                    })
+                    && self.inputs.has_shared_argument_temporary(call_id, argument_id)
             }
             _ => false,
         };
@@ -951,11 +946,7 @@ impl Checker<'_, '_> {
             Expression::Name | Expression::Member { .. } => self.result_place(actual),
             Expression::Call { .. } => self
                 .inputs
-                .owned
-                .borrow_results()
-                .forwarded_source_loans()
-                .iter()
-                .find(|s| s.call() == id)
+                .forwarded_source(id)
                 .copied()
                 .is_some_and(|source| self.result_call(actual, source)),
             _ => false,

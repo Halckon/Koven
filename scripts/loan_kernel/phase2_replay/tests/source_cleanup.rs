@@ -3,6 +3,8 @@ mod cleanup_input;
 mod host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
+#[path = "source_cleanup/scoped_exits.rs"]
+mod scoped_exits;
 
 use koven_offline_kernel::{
     cleanup::{self, Action, FlagWrite, ResourceId},

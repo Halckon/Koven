@@ -193,6 +193,8 @@ pub mod codes {
     pub(crate) const EXPECTED_STATEMENT_SEPARATOR: &str = "L0169";
     pub(crate) const UNSUPPORTED_LEGACY_RECEIVER: &str = "L0170";
 
+    pub(crate) const DISCARDED_RESULT: &str = "L0171";
+
     /// 已发布的生产错误码。
     pub const ALL: &[&str] = &[
         UNEXPECTED_CHARACTER,
@@ -365,6 +367,7 @@ pub mod codes {
         STRING_LITERAL_TOO_LONG,
         EXPECTED_STATEMENT_SEPARATOR,
         UNSUPPORTED_LEGACY_RECEIVER,
+        DISCARDED_RESULT,
     ];
 
     /// 由集中定义创建生产错误码目录。

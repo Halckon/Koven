@@ -75,6 +75,31 @@ impl<F> WrappedPending<F> {
     }
 }
 impl WrapperValidation<'_> {
+    fn matches_complete_ends(
+        &self,
+        ends: &[crate::ownership_checking::UnitDirectCallLoanEndFact],
+        final_use: &RetainedLoopRoot,
+        retained: &RetainedLoopRoot,
+    ) -> bool {
+        let (callee, wrapper) = match (self.root_order, ends) {
+            (NamedRootOrder::CalleeFirst, [final_end, retained_end, q_end, p_end])
+            | (NamedRootOrder::EntryFirst, [q_end, p_end, final_end, retained_end]) => {
+                ([final_end, retained_end], [q_end, p_end])
+            }
+            _ => return false,
+        };
+        wrapper == [&self.ends[0], &self.ends[1]]
+            && callee
+                .into_iter()
+                .zip([final_use, retained])
+                .all(|(end, use_)| {
+                    end.loan() == use_.loan()
+                        && end.point() == UnitDropPoint::CallReturn(use_.call())
+                        && end.preceding_drops() == 0
+                        && end.preceding_call_loan_ends() == 0
+                })
+    }
+
     pub(super) fn validate(
         &self,
         owned: CompilationUnitOwnership,
@@ -100,7 +125,7 @@ impl WrapperValidation<'_> {
             || !owned.deferred().is_empty()
             || owned.drops() != drops
             || owned.loans() != loans
-            || owned.direct_call_loan_ends() != self.ends.as_slice()
+            || !self.matches_complete_ends(owned.direct_call_loan_ends(), final_use, f.retained)
             || f.counter_parameters[0] == f.counter_parameters[1]
             || self.roots[0] == self.roots[1]
             || !owned.call_receiver_contracts().is_empty()
