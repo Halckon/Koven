@@ -98,6 +98,10 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 另按[双文件项目重放步骤](https://github.com/Halckon/Koven/blob/f9132e200bf3a8888840d3da6c6618448204bebc/docs/proposals/offline-kernel-development-plan.md#跨文件返回借用的原生观察)将 `Observe.ko` 追加到临时项目的 `src/app/Wrap.ko`，并在另一份副本将 `nameOf` 的条件返回体替换成 `= leaf(second, source)`。两个包装函数版本均通过项目检查。条件返回版运行两个入口均退出 1，stdout 为空，报告 `frontend lowering failed with UnsupportedNode`。表达式体版的两个入口均退出 0，依次输出三行 `taken / first / taken` 和 `taken / second / taken`。
 
+在主干合入点 `9ffb63d766cabfa755d38098b565d8d33eedc2f5`（#600）用上述 macOS arm64 工具链执行相同的离线构建，所得 `kovenc` 的 SHA-256 为 `2fba83894d6ccc6e05f27bf53cd61ca8ddab5289176470ab3df0c1e2ff030c33`。固定差分入口 `bdd9c69cafda659ea5b5f00ededc283bc9b7c937` 的 10 个用例均完成三方比较，其中 5 例接受、5 例拒绝，5 个拒例的规则与诊断行均匹配。
+
+另以 `cf2dcb55e4de04e5719f249bb92e823dcf687c4d` 的 [#519 原件](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)核对条件析构。保持调用与构造不变，分别选择省略假臂、显式空假臂或含 `println("retain arm")` 的假臂，并分别选择隐式结束或在共同出口的 `println("join")` 后加 `return`。显式空假臂配合显式返回时，原生输出 9 行、71 字节；打印假臂配合显式返回时输出 10 行、82 字节。两者的 `check` 与 `run` 都退出 0，输出符合各自的逐字节预期。其余四种写法（含原件）两条命令都以 `ownership analysis contains deferred codegen facts` 退出 2，stdout 为空。这六例单独记录。
+
 ### 在同一宿主上轮换 v1 前端
 
 运行 `scripts/loan_kernel/replay_phase2_baseline.sh <宿主修订> <v1前端修订>`。两个参数接受本地 Git 可解析的提交或 tag，命令打印各自的完整提交 SHA。第一次选择已验证的宿主，之后只改第二个参数即可比较前端版本。
