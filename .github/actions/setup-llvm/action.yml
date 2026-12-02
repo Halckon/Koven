@@ -11,6 +11,7 @@ runs:
       if: runner.os == 'macOS'
       shell: bash
       run: |
+        /opt/homebrew/bin/brew update
         /opt/homebrew/bin/brew install llvm@21
         /opt/homebrew/bin/brew upgrade zstd
         echo "LLVM_SYS_211_PREFIX=$(/opt/homebrew/bin/brew --prefix llvm@21)" >> "$GITHUB_ENV"

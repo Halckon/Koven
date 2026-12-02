@@ -8,6 +8,7 @@ case "$(uname -s)/$(uname -m)" in
       echo 'Install Homebrew at /opt/homebrew before preparing this arm64 candidate.' >&2
       exit 1
     }
+    /opt/homebrew/bin/brew update
     /opt/homebrew/bin/brew install llvm@21
     /opt/homebrew/bin/brew upgrade zstd
     /usr/bin/xcrun --find clang >/dev/null
