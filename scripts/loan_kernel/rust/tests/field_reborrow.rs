@@ -1,6 +1,6 @@
 use koven_offline_kernel::{
     Failure,
-    field_reborrow::{Argument, FieldDecl, Input, Outcome, check},
+    field_reborrow::{Argument, FieldDecl, Input, Outcome, check, check_with_bindings},
     field_values::{Field, ValueParameter},
     input::{Mode, Span, TypeClass},
 };
@@ -219,4 +219,69 @@ fn internally_impossible_source_evidence_is_invalid_before_checking_permissions(
     own.parameters[1].mode = Mode::Own;
     own.arguments[1].ampersand = None;
     assert!(matches!(check(&own), Err(Failure::Unsupported(_))));
+}
+
+#[test]
+fn reversed_bindings_select_parameter_types_modes_and_labels_in_source_order() {
+    let mut call = example();
+    call.arguments[0].ampersand = Some(s(171, 172));
+    call.arguments[1].ampersand = None;
+    call.fields[0].field.ty = 0;
+    call.parameters[1].ty = 0;
+    assert_eq!(check_with_bindings(&call, [1, 0]), Ok(Outcome::Accepted));
+    call.fields[0].field.ty = 1;
+    assert!(matches!(
+        check_with_bindings(&call, [1, 0]),
+        Err(Failure::Invalid(_))
+    ));
+
+    call.parameters[1].ty = 1;
+    call.arguments[1].field = 0;
+    assert_eq!(
+        check_with_bindings(&call, [1, 0]),
+        Ok(Outcome::Rejected {
+            code: "L0135",
+            primary: s(184, 194),
+            origin: s(171, 172),
+            parameter: s(60, 79),
+        })
+    );
+}
+
+#[test]
+fn reversed_bindings_check_write_permission_before_a_sibling_conflict() {
+    let mut call = example();
+    call.parameters[0].mode = Mode::Inout;
+    call.parameters[1].mode = Mode::Shared;
+    call.arguments[1].field = 0;
+    call.parent.mode = Mode::Shared;
+    assert_eq!(
+        check_with_bindings(&call, [1, 0]),
+        Ok(Outcome::Rejected {
+            code: "L0134",
+            primary: s(183, 184),
+            origin: s(144, 148),
+            parameter: s(60, 79),
+        })
+    );
+}
+
+#[test]
+fn invalid_binding_or_later_argument_precedes_an_earlier_permission_error() {
+    let mut call = example();
+    call.parent.mode = Mode::Shared;
+    call.parameters[0].mode = Mode::Inout;
+    call.arguments[0].ampersand = Some(s(171, 172));
+    // 两个形参的类型和模式相同，重复映射只能由排列校验捕获。
+    for invalid in [[0, 0], [1, 1], [0, 2], [usize::MAX, 1]] {
+        assert!(matches!(
+            check_with_bindings(&call, invalid),
+            Err(Failure::Invalid(_))
+        ));
+    }
+    call.arguments[1].field = usize::MAX;
+    assert!(matches!(
+        check_with_bindings(&call, [1, 0]),
+        Err(Failure::Invalid(_))
+    ));
 }
