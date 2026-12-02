@@ -1,0 +1,4 @@
+package lib
+class Holder(val name: String)
+
+fun leaf(borrow spare: Holder, borrow selected: Holder): borrow String from selected = selected.name

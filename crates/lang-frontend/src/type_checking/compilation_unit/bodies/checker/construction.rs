@@ -131,7 +131,12 @@ impl BodyChecker<'_> {
                     return Ok(Some(self.failed_construction()));
                 }
             };
+        // Resolve an explicit Result constructor before applying the Unit-lambda discard rule.
         let expected = expectation
+            .filter(|expected| {
+                !matches!(expected, ExpressionExpected::UnitLambdaTail(_))
+                    || !self.is_builtin_result_value(shape.result_template)
+            })
             .map(|expected| expected.resolve(self))
             .transpose()?;
         let diagnostics = self.diagnostics.len();
