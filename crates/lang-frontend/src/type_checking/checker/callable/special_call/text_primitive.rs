@@ -41,9 +41,15 @@ impl Checker<'_> {
                 "text storage operation requires an authorized standard source",
                 span,
             )?;
+            let mut ordinary = true;
+            let mut reachable = true;
+            for argument in arguments {
+                self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+            }
+            self.note_pending_exit(expression, reachable);
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             }));
         }
         if !type_arguments.is_empty() {
@@ -52,9 +58,15 @@ impl Checker<'_> {
                 "text storage operation has no type parameters",
                 span,
             )?;
+            let mut ordinary = true;
+            let mut reachable = true;
+            for argument in arguments {
+                self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+            }
+            self.note_pending_exit(expression, reachable);
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             }));
         }
         let (parameters, result) = kind.signature();
@@ -72,9 +84,21 @@ impl Checker<'_> {
                 Ok(mapping) => mapping,
                 Err(error) => {
                     self.emit_mapping_error(error)?;
+                    let mut ordinary = true;
+                    let mut reachable = true;
+                    for argument in arguments {
+                        self.check_operand_flow(
+                            argument.value,
+                            None,
+                            None,
+                            &mut ordinary,
+                            &mut reachable,
+                        )?;
+                    }
+                    self.note_pending_exit(expression, reachable);
                     return Ok(Some(ExprCheck {
                         ty: self.error_type(),
-                        falls_through: true,
+                        falls_through: ordinary,
                     }));
                 }
             };

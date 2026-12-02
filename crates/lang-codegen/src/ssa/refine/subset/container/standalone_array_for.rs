@@ -4,25 +4,37 @@ use crate::ssa::refine::RefineBody;
 use lang_frontend::{
     ast::StatementId,
     ownership_checking::{
-        LoanKind, UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+        LoanKind, UnitCallArgumentOwnershipKind, UnitDropPoint, UnitDropTarget,
+        UnitIterationCleanupAction as Action,
         UnitIterationExitKind::{Break, Continue, Exhaustion, Fallthrough, Return},
         UnitIterationOwnershipPlan, UnitIterationSourceAccess, UnitLoanTarget,
+        UnitValueDeliveryKind, UnitValueDeliverySource,
     },
-    parser::{CallArgument, Expression, LiteralKind, Statement, StringPart},
+    parser::{
+        CallArgument, Expression, FunctionBody, FunctionForm, Item, LiteralKind, Statement,
+        StringPart,
+    },
     type_checking::{
-        BuiltinType, CallableResultSource, ContainerConstructionKind, ExpressionCategory,
-        IterationProvider, ParameterMode, SequentialContainerKind, UnitCallTarget,
-        UnitExpressionId, UnitSequentialIterationBinding, UnitStatementId, UnitTypeId,
-        UnitTypeKind,
+        BuiltinType, CallableResultSource, ContainerConstructionKind, Copyability,
+        ExpressionCategory, IterationProvider, ParameterMode, SequentialContainerKind,
+        UnitCallTarget, UnitCallableTarget, UnitExpressionId, UnitSequentialIterationBinding,
+        UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
 
 #[derive(Clone, Copy)]
 enum TemporaryArrayEdges {
     Normal,
+    ConditionalBreak,
+    TerminalBreak(UnitExpressionId),
+    ConditionalContinue,
+    ConditionalUnitReturn,
+    ConditionalContinueAndUnitReturn,
     MixedJumps,
     UnitReturn,
     ContinueAndUnitReturn,
+    ContinueAndNullableIntReturn,
+    ContinueBreakAndIntReturn,
 }
 
 impl Checker<'_, '_> {
@@ -36,10 +48,36 @@ impl Checker<'_, '_> {
             return false;
         };
         let ast = self.inputs.parsed.ast();
+        let Ok(block) = ast.statements().get(block) else {
+            return false;
+        };
+        let Statement::Block { elements } = block.payload() else {
+            return false;
+        };
+        let nullable_int_element = matches!(self.kind(element), Some(UnitTypeKind::Nullable(inner))
+            if self.kind(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                && self.copyability_of(element) == Copyability::Copyable);
+        let (has_int_fallback, has_nullable_fallback) = match elements.as_slice() {
+            [only] if *only == statement => (false, false),
+            [first, fallback]
+                if *first == statement
+                    && self.kind(self.inputs.return_type)
+                        == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                    && self.is_literal_int_return_statement(*fallback) =>
+            {
+                (true, false)
+            }
+            [first, fallback]
+                if *first == statement
+                    && nullable_int_element
+                    && self.c(self.inputs.return_type) == element
+                    && self.is_exact_nullable_parameter_return(*fallback, element) =>
+            {
+                (false, true)
+            }
+            _ => return false,
+        };
         if !matches!(
-            ast.statements().get(block).ok().map(|node| node.payload()),
-            Some(Statement::Block { elements }) if elements.as_slice() == [statement]
-        ) || !matches!(
             plan.descriptor().binding(),
             UnitSequentialIterationBinding::Name(_)
         ) || plan.source_access() != UnitIterationSourceAccess::Temporary
@@ -61,10 +99,13 @@ impl Checker<'_, '_> {
             return false;
         };
         if self.kind(element) == Some(&UnitTypeKind::Builtin(BuiltinType::String)) {
+            if has_int_fallback {
+                return false;
+            }
             // The ordinary subset has already checked the source expression and
-            // entire body. Only lift the route anchor for sealed normal lifetime
-            // edges; the body shape, calls, and number of elements are immaterial.
-            return self
+            // entire body. Only lift the route anchor for sealed lifetime
+            // edges, including conditional jumps with exact provider custody.
+            let literal = self
                 .inputs
                 .typed
                 .container_construction(source)
@@ -85,8 +126,75 @@ impl Checker<'_, '_> {
                             matches!(node.payload(), Expression::String { parts, .. }
                         if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
                         })
-                })
-                && self.standalone_temporary_array_cleanup(statement, plan);
+                });
+            // A direct factory is an independent provenance for the same
+            // owned Array ABI. The callee dispatch and its argument cleanup
+            // must be proved before opening the exact String provider.
+            let factory = !literal
+                && self.standalone_array_owned_call(
+                    source,
+                    plan.descriptor().source_type(),
+                    arguments.len(),
+                )
+                && (arguments.is_empty()
+                    || self.standalone_array_scalar_arguments(source, arguments));
+            return (literal || factory)
+                && (self.standalone_temporary_array_cleanup(statement, plan)
+                    || self.standalone_temporary_array_edges(
+                        statement,
+                        plan,
+                        TemporaryArrayEdges::ConditionalBreak,
+                    )
+                    || self
+                        .direct_terminal_array_break(statement)
+                        .is_some_and(|jump| {
+                            self.standalone_temporary_array_edges(
+                                statement,
+                                plan,
+                                TemporaryArrayEdges::TerminalBreak(jump),
+                            )
+                        })
+                    || self.standalone_temporary_array_edges(
+                        statement,
+                        plan,
+                        TemporaryArrayEdges::ConditionalContinue,
+                    )
+                    || (self.unit(self.inputs.return_type)
+                        && [
+                            TemporaryArrayEdges::ConditionalUnitReturn,
+                            TemporaryArrayEdges::ConditionalContinueAndUnitReturn,
+                        ]
+                        .into_iter()
+                        .any(|edges| {
+                            self.standalone_temporary_array_edges(statement, plan, edges)
+                        })));
+        }
+        // A borrowed tagged optional scalar is copied from the checked
+        // element loan by ordinary condition lowering. The copy is *not* a
+        // new owner of the backing storage; require the same sealed Break
+        // and independent provider-exhaustion cleanup as for a plain element.
+        if nullable_int_element {
+            let edges = if has_nullable_fallback {
+                TemporaryArrayEdges::ContinueAndNullableIntReturn
+            } else if self.unit(self.inputs.return_type) {
+                TemporaryArrayEdges::ConditionalBreak
+            } else {
+                return false;
+            };
+            let factory = self.inputs.typed.call(source);
+            return factory.is_some_and(|call| {
+                matches!(
+                    call.arguments(),
+                    [argument] if argument.mode() == ParameterMode::Value
+                        && self.kind(self.c(argument.parameter_type()))
+                            == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+                )
+            }) && self.standalone_array_owned_call(
+                source,
+                plan.descriptor().source_type(),
+                arguments.len(),
+            ) && self.standalone_array_scalar_arguments(source, arguments)
+                && self.standalone_temporary_array_edges(statement, plan, edges);
         }
         if self.kind(element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
             return false;
@@ -110,6 +218,16 @@ impl Checker<'_, '_> {
                             })
                     })
             });
+        let exact_mixed_int_return = || {
+            self.standalone_temporary_array_edges(
+                statement,
+                plan,
+                TemporaryArrayEdges::ContinueBreakAndIntReturn,
+            )
+        };
+        if has_int_fallback && literal_source {
+            return exact_mixed_int_return();
+        }
         let normal_edges = matches!(plan.exits(), [first, second]
             if matches!((first.kind(), second.kind()),
                 (Fallthrough, Exhaustion) | (Exhaustion, Fallthrough)));
@@ -147,21 +265,75 @@ impl Checker<'_, '_> {
             return false;
         }
         // The factory's short argument loans must already be closed before
-        // iteration opens. This is a separate proof from retiring its returned
-        // temporary on Return, so neither receipt can stand in for the other.
+        // iteration opens; Value scalar literals carry no action across it.
+        // That proof is separate from retirement of the returned temporary.
+        if has_int_fallback {
+            return exact_mixed_int_return()
+                && (arguments.is_empty()
+                    || self.standalone_array_scalar_arguments(source, arguments));
+        }
         let explicit_edges = !normal_edges
             && (self.standalone_temporary_array_edges(
                 statement,
                 plan,
                 TemporaryArrayEdges::MixedJumps,
             ) || exact_unit_return()
-                // At most two temporary arguments are allowed here, and each
-                // present argument still needs its own exact short-loan proof.
-                || (arguments.len() <= 2 && exact_continue_and_unit_return()));
+                || exact_continue_and_unit_return());
         (normal_edges || explicit_edges)
             && (arguments.is_empty()
                 || ((explicit_edges || self.standalone_temporary_array_cleanup(statement, plan))
-                    && self.standalone_array_scalar_borrow_arguments(source, arguments)))
+                    && self.standalone_array_scalar_arguments(source, arguments)))
+    }
+
+    fn is_exact_nullable_parameter_return(&self, fallback: StatementId, ty: UnitTypeId) -> bool {
+        let ast = self.inputs.parsed.ast();
+        let result = || {
+            let Statement::Expression { expression } =
+                ast.statements().get(fallback).ok()?.payload()
+            else {
+                return None;
+            };
+            let Expression::Return {
+                value: Some(value), ..
+            } = ast.expressions().get(*expression).ok()?.payload()
+            else {
+                return None;
+            };
+            let symbol = self.reference(*value)?;
+            (matches!(
+                ast.expressions().get(*value).ok()?.payload(),
+                Expression::Name
+            ) && self.parameter_mode(symbol) == Some(ParameterMode::Value)
+                && self.expression_type_of(self.id(*value)) == Some(ty)
+                && self.inputs.typed.expression_falls_through(self.id(*value)) == Some(true))
+            .then_some(())
+        };
+        result().is_some()
+    }
+
+    fn is_literal_int_return_statement(&self, fallback: StatementId) -> bool {
+        let ast = self.inputs.parsed.ast();
+        let Ok(statement) = ast.statements().get(fallback) else {
+            return false;
+        };
+        let Statement::Expression { expression } = statement.payload() else {
+            return false;
+        };
+        let Ok(return_node) = ast.expressions().get(*expression) else {
+            return false;
+        };
+        let Expression::Return {
+            value: Some(value), ..
+        } = return_node.payload()
+        else {
+            return false;
+        };
+        let value_id = self.id(*value);
+        self.expression_type_of(value_id) == Some(self.c(self.inputs.return_type))
+            && self.inputs.typed.expression_falls_through(value_id) == Some(true)
+            && ast.expressions().get(*value).is_ok_and(|node| {
+                matches!(node.payload(), Expression::Literal(LiteralKind::Integer(_)))
+            })
     }
 
     fn standalone_temporary_array_cleanup(
@@ -170,6 +342,27 @@ impl Checker<'_, '_> {
         plan: &UnitIterationOwnershipPlan,
     ) -> bool {
         self.standalone_temporary_array_edges(statement, plan, TemporaryArrayEdges::Normal)
+    }
+
+    fn direct_terminal_array_break(&self, statement: StatementId) -> Option<UnitExpressionId> {
+        let ast = self.inputs.parsed.ast();
+        let Statement::For { body, .. } = ast.statements().get(statement).ok()?.payload() else {
+            return None;
+        };
+        let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+            return None;
+        };
+        let Statement::Expression { expression } =
+            ast.statements().get(*elements.last()?).ok()?.payload()
+        else {
+            return None;
+        };
+        let jump = self.id(*expression);
+        (matches!(
+            ast.expressions().get(*expression).ok()?.payload(),
+            Expression::Break { .. }
+        ) && self.inputs.typed.expression_falls_through(jump) == Some(false))
+        .then_some(jump)
     }
 
     fn standalone_temporary_array_edges(
@@ -183,7 +376,8 @@ impl Checker<'_, '_> {
         let UnitSequentialIterationBinding::Name(binding) = plan.descriptor().binding() else {
             return false;
         };
-        let Ok(node) = self.inputs.parsed.ast().statements().get(statement) else {
+        let ast = self.inputs.parsed.ast();
+        let Ok(node) = ast.statements().get(statement) else {
             return false;
         };
         let Statement::For { body, .. } = node.payload() else {
@@ -197,6 +391,15 @@ impl Checker<'_, '_> {
                     && drop.point() == point && drop.target() == UnitDropTarget::Temporary(source)
                     && !drop.is_conditional_temporary())
         };
+        let int_return = matches!(permitted, TemporaryArrayEdges::ContinueBreakAndIntReturn);
+        let nullable_return =
+            matches!(permitted, TemporaryArrayEdges::ContinueAndNullableIntReturn);
+        let mixed_return =
+            int_return || matches!(permitted, TemporaryArrayEdges::ContinueAndUnitReturn);
+        let conditional_mixed_unit = matches!(
+            permitted,
+            TemporaryArrayEdges::ConditionalContinueAndUnitReturn
+        );
         let mut fallthrough = false;
         let mut exhaustion = false;
         let mut jumps = std::collections::HashSet::new();
@@ -222,7 +425,9 @@ impl Checker<'_, '_> {
                 }
                 Break(jump)
                     if (matches!(permitted, TemporaryArrayEdges::MixedJumps)
-                        || matches!(permitted, TemporaryArrayEdges::ContinueAndUnitReturn)
+                        || (mixed_return
+                            || matches!(permitted, TemporaryArrayEdges::ConditionalBreak)
+                            || matches!(permitted, TemporaryArrayEdges::TerminalBreak(expected) if jump == expected))
                             && !breaking
                             && self.inputs.owned.iteration_cleanup_at(point)
                                 == Some(exit.actions()))
@@ -230,6 +435,12 @@ impl Checker<'_, '_> {
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && jumps.insert(jump) =>
                 {
+                    if matches!(permitted, TemporaryArrayEdges::TerminalBreak(_))
+                        && !matches!(exit.actions(), [Action::EndBinding { statement, symbol }, ..]
+                            if *statement == id && *symbol == *binding)
+                    {
+                        return false;
+                    }
                     let [Action::EndElement(provider), tail @ ..] =
                         strip_element_binding(id, *binding, exit.actions())
                     else {
@@ -251,41 +462,68 @@ impl Checker<'_, '_> {
                         && matches!(strip_element_binding(id, *binding, exit.actions()),
                             [Action::EndElement(provider)] if *provider == id) => {}
                 Continue(jump)
-                    if matches!(permitted, TemporaryArrayEdges::ContinueAndUnitReturn)
+                    if (mixed_return
+                        || nullable_return
+                        || conditional_mixed_unit
+                        || matches!(permitted, TemporaryArrayEdges::ConditionalContinue))
                         && !continuing
                         && jump.source_unit() == self.inputs.source_unit
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && jumps.insert(jump)
                         && self.inputs.owned.iteration_cleanup_at(point)
                             == Some(exit.actions())
+                        && (!nullable_return
+                            || matches!(exit.actions(), [Action::EndBinding { statement, symbol }, ..]
+                            if *statement == id && *symbol == *binding))
                         && matches!(strip_element_binding(id, *binding, exit.actions()),
                             [Action::EndElement(provider)] if *provider == id) =>
                 {
                     continuing = true;
                 }
-                // A bare Unit return needs no operand ownership work, but still
-                // closes the current element and this exact temporary Array. The
-                // common return emitter consumes the point-indexed cleanup row.
+                // Both a bare Unit return and the checked Int copy close
+                // the exact element and provider before retiring its owner.
+                // The common return emitter reads the value before this row.
                 Return(jump)
-                    if (matches!(permitted, TemporaryArrayEdges::UnitReturn)
-                        && jumps.is_empty()
-                        || matches!(permitted, TemporaryArrayEdges::ContinueAndUnitReturn)
+                    if (matches!(
+                        permitted,
+                        TemporaryArrayEdges::UnitReturn
+                            | TemporaryArrayEdges::ConditionalUnitReturn
+                    ) && jumps.is_empty()
+                        || (mixed_return || nullable_return || conditional_mixed_unit)
                             && !returning)
                         && !jumps.contains(&jump)
                         && jump.source_unit() == self.inputs.source_unit
                         && point == UnitDropPoint::ControlTransfer(jump)
-                        && self
-                            .inputs
-                            .parsed
-                            .ast()
-                            .expressions()
-                            .get(jump.expression())
-                            .is_ok_and(|node| {
-                                matches!(node.payload(), Expression::Return { value: None, .. })
-                            })
+                        && ast.expressions().get(jump.expression()).is_ok_and(
+                            |node| match node.payload() {
+                                Expression::Return {
+                                    value: Some(value), ..
+                                } if int_return || nullable_return => {
+                                    let value_id = self.id(*value);
+                                    self.expression_type_of(value_id)
+                                        == Some(self.c(self.inputs.return_type))
+                                        && self.inputs.typed.expression_falls_through(value_id)
+                                            == Some(true)
+                                        && self.reference(*value) == Some(*binding)
+                                        && ast.expressions().get(*value).is_ok_and(|operand| {
+                                            matches!(operand.payload(), Expression::Name)
+                                        })
+                                }
+                                Expression::Return { value: None, .. } => {
+                                    !int_return && !nullable_return
+                                }
+                                _ => false,
+                            },
+                        )
                         && self.inputs.owned.iteration_cleanup_at(point)
                             == Some(exit.actions()) =>
                 {
+                    if nullable_return
+                        && !matches!(exit.actions(), [Action::EndBinding { statement, symbol }, ..]
+                            if *statement == id && *symbol == *binding)
+                    {
+                        return false;
+                    }
                     let [Action::EndElement(provider), tail @ ..] =
                         strip_element_binding(id, *binding, exit.actions())
                     else {
@@ -303,11 +541,22 @@ impl Checker<'_, '_> {
         exhaustion
             && match permitted {
                 TemporaryArrayEdges::Normal => fallthrough,
+                TemporaryArrayEdges::ConditionalBreak => fallthrough && breaking,
+                TemporaryArrayEdges::TerminalBreak(_) => !fallthrough && breaking,
+                TemporaryArrayEdges::ConditionalContinue => fallthrough && continuing,
+                TemporaryArrayEdges::ConditionalUnitReturn => fallthrough && returning,
                 TemporaryArrayEdges::MixedJumps | TemporaryArrayEdges::UnitReturn => {
                     !jumps.is_empty()
                 }
-                TemporaryArrayEdges::ContinueAndUnitReturn => {
+                TemporaryArrayEdges::ContinueAndUnitReturn
+                | TemporaryArrayEdges::ConditionalContinueAndUnitReturn => {
                     fallthrough && continuing && returning
+                }
+                TemporaryArrayEdges::ContinueAndNullableIntReturn => {
+                    !fallthrough && continuing && returning
+                }
+                TemporaryArrayEdges::ContinueBreakAndIntReturn => {
+                    fallthrough && continuing && breaking && returning
                 }
             }
     }
@@ -315,7 +564,7 @@ impl Checker<'_, '_> {
     /// Ordinary call lowering already owns argument evaluation and cleanup.
     /// This route proof requires a real short shared loan of each distinct
     /// scalar temporary; it does not infer an end from its Copyable type.
-    fn standalone_array_scalar_borrow_arguments(
+    fn standalone_array_scalar_arguments(
         &self,
         source: UnitExpressionId,
         arguments: &[CallArgument],
@@ -345,24 +594,30 @@ impl Checker<'_, '_> {
                 return false;
             }
         }
-        if exact_ends.len() != arguments.len() {
-            return false;
-        }
-        for (ordinal, actual) in arguments.iter().enumerate() {
-            let id = self.id(actual.value);
-            let Some(argument) = call.arguments().get(ordinal) else {
+        let call_loan_count = exact_ends.len();
+        let mut saw_value = false;
+        let mut saw_producer = false;
+        let drops = inputs.owned.drops();
+        // The typed mapping, not named-prefix syntax, gives the formal slot.
+        // Check both axes in linear work. Actual loans stay keyed by source
+        // expression while the ordinary emitter evaluates lexically and
+        // fills the ABI slots independently.
+        let mut lexical = vec![false; arguments.len()];
+        let mut formal = vec![false; arguments.len()];
+        for argument in call.arguments() {
+            let (Some(seen_lexical), Some(seen_formal)) = (
+                lexical.get_mut(argument.argument_index()),
+                formal.get_mut(argument.parameter_index()),
+            ) else {
                 return false;
             };
+            if std::mem::replace(seen_lexical, true) || std::mem::replace(seen_formal, true) {
+                return false;
+            }
+            let actual = &arguments[argument.argument_index()];
+            let id = self.id(actual.value);
             let ty = self.c(argument.parameter_type());
-            if actual.named_prefix.is_some()
-                || !matches!(
-                    actual.mode_marker,
-                    None | Some(lang_frontend::parser::ParameterModeMarker::Borrow(_))
-                )
-                || argument.mode() != ParameterMode::Borrow
-                || argument.argument_index() != ordinal
-                || argument.parameter_index() != ordinal
-                || argument.category() != ExpressionCategory::Temporary
+            if argument.category() != ExpressionCategory::Temporary
                 || argument.crosses_thread()
                 || inputs.typed.expression_type(id).map(|ty| self.c(ty)) != Some(ty)
                 || inputs.typed.expression_falls_through(id) != Some(true)
@@ -371,6 +626,53 @@ impl Checker<'_, '_> {
                     Some(UnitTypeKind::Builtin(
                         BuiltinType::Boolean | BuiltinType::Int
                     ))
+                )
+            {
+                return false;
+            }
+            if argument.mode() == ParameterMode::Value {
+                saw_value = true;
+                let immediate = matches!(
+                    inputs
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(actual.value)
+                        .ok()
+                        .map(|node| node.payload()),
+                    Some(Expression::Literal(
+                        LiteralKind::Integer(_) | LiteralKind::Boolean(_)
+                    ))
+                );
+                if actual.mode_marker.is_some()
+                    || !inputs.owned.call_argument_completed(id)
+                    || exact_ends.contains_key(&id)
+                    || !index
+                        .emission_rows(UnitDropPoint::AfterExpression(id), drops)
+                        .is_empty()
+                    || !index
+                        .direct_call_end_rows(UnitDropPoint::AfterExpression(id), end_facts)
+                        .is_empty()
+                {
+                    return false;
+                }
+                if !immediate {
+                    if saw_producer
+                        || self.closed_array_scalar_producer(id, ty).is_none()
+                        || self
+                            .array_scalar_value_delivery(source, id, argument.parameter_index(), ty)
+                            .is_none()
+                    {
+                        return false;
+                    }
+                    saw_producer = true;
+                }
+                continue;
+            }
+            if argument.mode() != ParameterMode::Borrow
+                || !matches!(
+                    actual.mode_marker,
+                    None | Some(lang_frontend::parser::ParameterModeMarker::Borrow(_))
                 )
             {
                 return false;
@@ -390,6 +692,153 @@ impl Checker<'_, '_> {
             }
         }
         exact_ends.is_empty()
+            && (!saw_value
+                || (index.call_loan_count(source, inputs.owned.loans()) == call_loan_count
+                    && index.emission_rows(point, drops).is_empty()))
+    }
+
+    /// A computed Value operand can use ordinary dispatch only when it is a
+    /// closed scalar producer: return a literal, optionally after one
+    /// independently checked static output. No general call-effect inference.
+    fn closed_array_scalar_producer(&self, id: UnitExpressionId, ty: UnitTypeId) -> Option<()> {
+        let inputs = self.inputs;
+        let ast = inputs.parsed.ast();
+        let Expression::Call {
+            callee,
+            arguments,
+            type_arguments,
+            ..
+        } = ast.expressions().get(id.expression()).ok()?.payload()
+        else {
+            return None;
+        };
+        if !arguments.is_empty()
+            || !type_arguments.is_empty()
+            || !matches!(
+                ast.expressions().get(*callee).ok()?.payload(),
+                Expression::Name
+            )
+            || !self.standalone_array_owned_call(id, ty, 0)
+            || self.copyability_of(ty) != Copyability::Copyable
+        {
+            return None;
+        }
+        let UnitCallTarget::Declaration(target) = inputs.typed.call(id)?.target() else {
+            return None;
+        };
+        let declared = inputs
+            .names
+            .names()
+            .index()
+            .declarations()
+            .get(target.index())?;
+        if declared.id() != target || declared.source_unit() != id.source_unit() {
+            return None;
+        }
+        let Item::Function {
+            extension_receiver: None,
+            parameters,
+            type_parameters,
+            form: FunctionForm::Explicit { body, .. },
+            ..
+        } = ast.items().get(declared.root()).ok()?.payload()
+        else {
+            return None;
+        };
+        if !parameters.is_empty() || !type_parameters.is_empty() {
+            return None;
+        }
+        let literal = match body {
+            FunctionBody::Absent => return None,
+            FunctionBody::Expression { expression, .. } => *expression,
+            FunctionBody::Block(block) => {
+                let Statement::Block { elements } = ast.statements().get(*block).ok()?.payload()
+                else {
+                    return None;
+                };
+                let terminal = match elements.as_slice() {
+                    [terminal] => terminal,
+                    [effect, terminal] => {
+                        let Statement::Expression { expression } =
+                            ast.statements().get(*effect).ok()?.payload()
+                        else {
+                            return None;
+                        };
+                        crate::ssa::refine::nullable_when::static_output(
+                            inputs,
+                            *expression,
+                            Some(UnitStatementId::new(inputs.source_unit, *effect)),
+                        )?;
+                        terminal
+                    }
+                    _ => return None,
+                };
+                let Statement::Expression { expression } =
+                    ast.statements().get(*terminal).ok()?.payload()
+                else {
+                    return None;
+                };
+                let Expression::Return {
+                    value: Some(value), ..
+                } = ast.expressions().get(*expression).ok()?.payload()
+                else {
+                    return None;
+                };
+                *value
+            }
+        };
+        if !matches!(
+            ast.expressions().get(literal).ok()?.payload(),
+            Expression::Literal(LiteralKind::Integer(_) | LiteralKind::Boolean(_))
+        ) || self.expression_type_of(self.id(literal)) != Some(ty)
+        {
+            return None;
+        }
+        let index = inputs.drop_index?;
+        let ends = inputs.owned.direct_call_loan_ends();
+        (index.call_loan_count(id, inputs.owned.loans()) == 0
+            && index.direct_call_end_count(id, ends) == 0
+            && index
+                .emission_rows(UnitDropPoint::CallReturn(id), inputs.owned.drops())
+                .is_empty())
+        .then_some(())
+    }
+
+    fn array_scalar_value_delivery(
+        &self,
+        factory: UnitExpressionId,
+        operand: UnitExpressionId,
+        formal: usize,
+        ty: UnitTypeId,
+    ) -> Option<()> {
+        let inputs = self.inputs;
+        let index = inputs.drop_index?;
+        let contracts = inputs.owned.call_argument_contracts();
+        let deliveries = inputs.owned.value_deliveries();
+        let mut contract = index
+            .argument_contract_rows(factory, contracts)
+            .iter()
+            .filter_map(|&row| contracts.get(row))
+            .filter(|row| row.argument() == operand);
+        let mut delivery = index
+            .value_delivery_rows(factory, deliveries)
+            .iter()
+            .filter_map(|&row| deliveries.get(row))
+            .filter(|row| row.argument() == operand);
+        let receipt = contract.next()?;
+        let value = delivery.next()?;
+        (receipt.call() == factory
+            && receipt.parameter_index() == formal
+            && self.c(receipt.parameter_type()) == ty
+            && receipt.category() == ExpressionCategory::Temporary
+            && receipt.kind() == UnitCallArgumentOwnershipKind::Value
+            && !receipt.crosses_thread()
+            && value.call() == factory
+            && value.kind() == UnitValueDeliveryKind::Temporary
+            && value.source() == &UnitValueDeliverySource::Temporary(operand)
+            && contract.next().is_none()
+            && delivery.next().is_none())
+        .then_some(())
     }
 
     fn standalone_array_owned_call(
@@ -402,8 +851,10 @@ impl Checker<'_, '_> {
         let Some(call) = inputs.typed.call(source) else {
             return false;
         };
-        matches!(call.target(), UnitCallTarget::Declaration(_))
-            && call.receiver().is_none()
+        let UnitCallTarget::Declaration(declaration) = call.target() else {
+            return false;
+        };
+        call.receiver().is_none()
             && call.arguments().len() == source_arguments
             && call.instance().type_arguments().is_empty()
             && call.result_source() == CallableResultSource::Owned
@@ -416,9 +867,11 @@ impl Checker<'_, '_> {
                 .call_site(inputs.source_token, source)
                 .is_some_and(|site| {
                     site.delegation().is_empty()
-                        && site
-                            .dispatch_key()
-                            .is_some_and(|key| inputs.function_ids.contains_key(key))
+                        && site.dispatch_key().is_some_and(|key| {
+                            key.target() == UnitCallableTarget::Declaration(declaration)
+                                && !key.is_specialized()
+                                && inputs.function_ids.contains_key(key)
+                        })
                 })
     }
 }

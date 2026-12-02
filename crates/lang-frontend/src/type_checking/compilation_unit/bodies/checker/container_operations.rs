@@ -219,6 +219,7 @@ impl BodyChecker<'_> {
     fn prepare_mutable_list_method_call(
         &mut self,
         source: SourceUnitId,
+        expression: ExpressionId,
         callee: ExpressionId,
         expected_name: &'static str,
         type_arguments: &[TypeRefId],
@@ -256,33 +257,32 @@ impl BodyChecker<'_> {
         let Some((container, element_type)) = self.container_parts(receiver_result.ty) else {
             return Ok(None);
         };
-        if container != SequentialContainerKind::MutableList {
-            self.emit(
+        let rejection = if container != SequentialContainerKind::MutableList {
+            Some((
                 codes::INVALID_CONTAINER_MEMBER,
-                &format!("sequential container does not support '{expected_name}'"),
-                name_span,
-            )?;
-            self.check_call_arguments_without_expected(source, arguments, return_type)?;
-            return Ok(Some((
-                receiver,
-                self.error_type(),
-                self.error_type(),
-                receiver_result.falls_through,
-            )));
-        }
-        if !type_arguments.is_empty() {
-            self.emit(
+                format!("sequential container does not support '{expected_name}'"),
+            ))
+        } else if !type_arguments.is_empty() {
+            Some((
                 codes::TYPE_ARGUMENT_ARITY,
-                &format!("MutableList.{expected_name} accepts no type arguments"),
-                name_span,
-            )?;
-            self.check_call_arguments_without_expected(source, arguments, return_type)?;
-            return Ok(Some((
+                format!("MutableList.{expected_name} accepts no type arguments"),
+            ))
+        } else {
+            None
+        };
+        if let Some((code, message)) = rejection {
+            self.emit(code, &message, name_span)?;
+            let checked = CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
                 receiver,
-                self.error_type(),
-                self.error_type(),
-                receiver_result.falls_through,
-            )));
+                receiver_result,
+                arguments,
+                return_type,
+            )?;
+            let err = self.error_type();
+            return Ok(Some((receiver, err, err, checked.falls_through)));
         }
         Ok(Some((
             receiver,
@@ -307,6 +307,7 @@ impl BodyChecker<'_> {
         let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
                 source,
+                expression,
                 callee,
                 "add",
                 type_arguments,
@@ -328,18 +329,24 @@ impl BodyChecker<'_> {
             ty: element_type,
             span: None,
         }];
-        match map_arguments(self.sources, &parameters, arguments, call_span, |_| {
+        if let Err(error) = map_arguments(self.sources, &parameters, arguments, call_span, |_| {
             Ok(false)
         })? {
-            Ok(_) => {}
-            Err(error) => {
-                self.emit_mapping_error(error)?;
-                self.check_call_arguments_without_expected(source, arguments, return_type)?;
-                return Ok(Some(ExpressionCheck {
-                    ty: self.error_type(),
-                    falls_through,
-                }));
-            }
+            self.emit_mapping_error(error)?;
+            let recv = ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            };
+            return CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
+                receiver,
+                recv,
+                arguments,
+                return_type,
+            )
+            .map(Some);
         }
         let mut flow = CallOperandFlow::after_receiver(
             self,
@@ -440,6 +447,7 @@ impl BodyChecker<'_> {
         let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
                 source,
+                expression,
                 callee,
                 "clear",
                 type_arguments,
@@ -456,18 +464,24 @@ impl BodyChecker<'_> {
             }));
         }
         let parameters: [MappedParameter<UnitTypeId>; 0] = [];
-        match map_arguments(self.sources, &parameters, arguments, call_span, |_| {
+        if let Err(error) = map_arguments(self.sources, &parameters, arguments, call_span, |_| {
             Ok(false)
         })? {
-            Ok(_) => {}
-            Err(error) => {
-                self.emit_mapping_error(error)?;
-                self.check_call_arguments_without_expected(source, arguments, return_type)?;
-                return Ok(Some(ExpressionCheck {
-                    ty: self.error_type(),
-                    falls_through,
-                }));
-            }
+            self.emit_mapping_error(error)?;
+            let recv = ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            };
+            return CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
+                receiver,
+                recv,
+                arguments,
+                return_type,
+            )
+            .map(Some);
         }
         let unit_type = self.builtin(BuiltinType::Unit);
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
@@ -513,6 +527,7 @@ impl BodyChecker<'_> {
         let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
                 source,
+                expression,
                 callee,
                 "removeAt",
                 type_arguments,
@@ -535,22 +550,43 @@ impl BodyChecker<'_> {
             ty: int_type,
             span: None,
         }];
-        match map_arguments(self.sources, &parameters, arguments, call_span, |_| {
+        if let Err(error) = map_arguments(self.sources, &parameters, arguments, call_span, |_| {
             Ok(false)
         })? {
-            Ok(_) => {}
-            Err(error) => {
-                self.emit_mapping_error(error)?;
-                self.check_call_arguments_without_expected(source, arguments, return_type)?;
-                return Ok(Some(ExpressionCheck {
-                    ty: self.error_type(),
-                    falls_through,
-                }));
-            }
+            self.emit_mapping_error(error)?;
+            let recv = ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            };
+            return CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
+                receiver,
+                recv,
+                arguments,
+                return_type,
+            )
+            .map(Some);
         }
+        let mut flow = CallOperandFlow::after_receiver(
+            self,
+            source,
+            receiver,
+            ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            },
+        )?;
         let index_arg = &arguments[0];
-        let index_result =
-            self.check_expression(source, index_arg.value, Some(int_type), None, return_type)?;
+        let index_result = flow.check(
+            self,
+            source,
+            index_arg.value,
+            Some(int_type),
+            None,
+            return_type,
+        )?;
         if !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)
             && !self.assignable(index_result.ty, int_type)
@@ -574,6 +610,7 @@ impl BodyChecker<'_> {
                 ),
             )?;
         }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
             parameters: vec![UnitFunctionParameterType::new(
@@ -608,7 +645,7 @@ impl BodyChecker<'_> {
         }
         Ok(Some(ExpressionCheck {
             ty: element_type,
-            falls_through: falls_through && index_result.falls_through,
+            falls_through: flow.falls_through(),
         }))
     }
 
@@ -616,6 +653,7 @@ impl BodyChecker<'_> {
     fn check_container_endpoint_removal_call(
         &mut self,
         source: SourceUnitId,
+        expression: ExpressionId,
         call_span: Span,
         callee: ExpressionId,
         type_arguments: &[TypeRefId],
@@ -627,6 +665,7 @@ impl BodyChecker<'_> {
         let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
                 source,
+                expression,
                 callee,
                 expected_name,
                 type_arguments,
@@ -640,20 +679,25 @@ impl BodyChecker<'_> {
             return Ok(Some((receiver, receiver_type, element_type, falls_through)));
         }
         let parameters: [MappedParameter<UnitTypeId>; 0] = [];
-        match map_arguments(self.sources, &parameters, arguments, call_span, |_| {
+        if let Err(error) = map_arguments(self.sources, &parameters, arguments, call_span, |_| {
             Ok(false)
         })? {
-            Ok(_) => {}
-            Err(error) => {
-                self.emit_mapping_error(error)?;
-                self.check_call_arguments_without_expected(source, arguments, return_type)?;
-                return Ok(Some((
-                    receiver,
-                    self.error_type(),
-                    self.error_type(),
-                    falls_through,
-                )));
-            }
+            self.emit_mapping_error(error)?;
+            let recv = ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            };
+            let checked = CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
+                receiver,
+                recv,
+                arguments,
+                return_type,
+            )?;
+            let err = self.error_type();
+            return Ok(Some((receiver, err, err, checked.falls_through)));
         }
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
@@ -683,6 +727,7 @@ impl BodyChecker<'_> {
         let Some((receiver, container_ty, element_type, falls_through)) = self
             .check_container_endpoint_removal_call(
                 source,
+                expression,
                 call_span,
                 callee,
                 type_arguments,
@@ -734,6 +779,7 @@ impl BodyChecker<'_> {
         let Some((receiver, container_ty, element_type, falls_through)) = self
             .check_container_endpoint_removal_call(
                 source,
+                expression,
                 call_span,
                 callee,
                 type_arguments,
@@ -785,6 +831,7 @@ impl BodyChecker<'_> {
         let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
                 source,
+                expression,
                 callee,
                 "insertAt",
                 type_arguments,
@@ -815,18 +862,24 @@ impl BodyChecker<'_> {
                 span: None,
             },
         ];
-        match map_arguments(self.sources, &parameters, arguments, call_span, |_| {
+        if let Err(error) = map_arguments(self.sources, &parameters, arguments, call_span, |_| {
             Ok(false)
         })? {
-            Ok(_) => {}
-            Err(error) => {
-                self.emit_mapping_error(error)?;
-                self.check_call_arguments_without_expected(source, arguments, return_type)?;
-                return Ok(Some(ExpressionCheck {
-                    ty: self.error_type(),
-                    falls_through,
-                }));
-            }
+            self.emit_mapping_error(error)?;
+            let recv = ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            };
+            return CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
+                receiver,
+                recv,
+                arguments,
+                return_type,
+            )
+            .map(Some);
         }
         let mut flow = CallOperandFlow::after_receiver(
             self,

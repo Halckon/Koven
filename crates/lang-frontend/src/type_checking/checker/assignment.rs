@@ -26,8 +26,16 @@ impl Checker<'_> {
         {
             result
         } else {
-            self.check_expression(target, None, None)?;
-            self.check_expression(value, None, None)?;
+            let target_result = self.check_expression(target, None, None)?;
+            let reaches_value = self.pending_expression_exit(target, target_result.falls_through);
+            let value_result =
+                self.check_loop_paths(target_result.falls_through, reaches_value, |checker| {
+                    checker.check_expression(value, None, None)
+                })?;
+            let falls_through = target_result.falls_through && value_result.falls_through;
+            let pending_exit =
+                reaches_value && self.pending_expression_exit(value, value_result.falls_through);
+            self.note_pending_exit(expression, pending_exit);
             if self.rc_operations.iter().any(|operation| {
                 operation.expression() == target && operation.kind() == RcOperationKind::Value
             }) {
@@ -38,12 +46,12 @@ impl Checker<'_> {
                 )?;
                 ExprCheck {
                     ty: self.error_type(),
-                    falls_through: true,
+                    falls_through,
                 }
             } else {
                 ExprCheck {
                     ty: self.deferred(DeferredReason::Assignment),
-                    falls_through: true,
+                    falls_through,
                 }
             }
         };
@@ -74,9 +82,10 @@ impl Checker<'_> {
         let storage_type = self.symbol_type(symbol);
         let storage_span = storage_type.map(|_| self.symbol_spans[symbol.index()]);
         let reaches_value = self.pending_expression_exit(target, target_result.falls_through);
-        let value_result = self.check_pending_path(reaches_value, |checker| {
-            checker.check_expression(value, storage_type, storage_span)
-        })?;
+        let value_result =
+            self.check_loop_paths(target_result.falls_through, reaches_value, |checker| {
+                checker.check_expression(value, storage_type, storage_span)
+            })?;
         if reaches_value && self.pending_expression_exit(value, value_result.falls_through) {
             if self.iteration_recovery.is_pending(value) {
                 self.iteration_recovery.bindings.insert(symbol);

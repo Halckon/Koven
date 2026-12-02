@@ -2,6 +2,12 @@
 use super::*;
 
 pub(in crate::ownership_checking::compilation_unit) struct Analysis {
+    pub(in crate::ownership_checking::compilation_unit) prepared_loop_resources:
+        BTreeMap<UnitExpressionId, super::super::PreparedLoopResource>,
+    pub(in crate::ownership_checking::compilation_unit) prepared_partial_resources:
+        BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
+    pub(in crate::ownership_checking::compilation_unit) indexed_copy_reads:
+        BTreeMap<UnitExpressionId, UnitSymbolId>,
     pub(in crate::ownership_checking::compilation_unit) pending_owned_aborts:
         Vec<super::drop_planner::pending_owned_abort::UnitPendingOwnedCallable>,
     pub(in crate::ownership_checking::compilation_unit) conditional_break_pending:
@@ -269,6 +275,9 @@ impl Analysis {
             field_replacements: Default::default(),
             ownership_primitives: Default::default(),
             drops: Default::default(),
+            indexed_copy_reads: Default::default(),
+            prepared_partial_resources: Default::default(),
+            prepared_loop_resources: Default::default(),
             conditional_receiver_drops: Default::default(),
             deferred: Default::default(),
         }

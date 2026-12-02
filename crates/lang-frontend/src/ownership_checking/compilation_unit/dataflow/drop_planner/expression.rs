@@ -343,7 +343,33 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 ..
             } => self.assignment(id, target, operator, value, state),
             Expression::Member { receiver, .. } => {
-                if let Some(place) = self.checker.place(id)? {
+                if let Some(&root) = self
+                    .checker
+                    .indexed_copy_reads
+                    .get(&self.checker.unit_expression(id))
+                {
+                    let (address, _, _) = self
+                        .checker
+                        .typed
+                        .bounded_indexed_copy_field_path(self.checker.unit_expression(id))
+                        .ok_or(OwnershipCheckingError::InvalidUnitArgumentPlace {
+                            source_unit: self.checker.source_unit.index(),
+                            expression: id.index(),
+                        })?;
+                    if !self.expression(
+                        address.expression().expression(),
+                        DropExpressionUse::Place,
+                        state,
+                    )? {
+                        return Ok(false);
+                    }
+                    if usage != DropExpressionUse::Place
+                        && !self.liveness.expression_after[id.index()].contains(&root)
+                    {
+                        self.drop_named_asap(PlannerDropPoint::AfterExpression(id), root, state);
+                    }
+                    Ok(true)
+                } else if let Some(place) = self.checker.place(id)? {
                     let root = place.root();
                     if usage == DropExpressionUse::Consume && place.is_root() {
                         let _ = self.take_named(id, root, state);

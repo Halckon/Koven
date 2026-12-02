@@ -68,13 +68,18 @@ jobs:
             scripts.tests.test_ir0_graph \
             scripts.tests.test_ir0_roadmap_schema \
             scripts.tests.test_ir1_borrow_returns \
+            scripts.tests.test_cleanup_drift_replay \
             scripts.tests.test_ir1_cleanup \
             scripts.tests.test_ir1_exclusive_calls \
             scripts.tests.test_ir1_field_moves \
             scripts.tests.test_ir1_ir2_lowering \
             scripts.tests.test_ir1_loans \
+            scripts.tests.test_ir1_move_witness \
+            scripts.tests.test_ir1_move_witness_replay \
             scripts.tests.test_ir1_loop_resources \
             scripts.tests.test_ir1_ownership \
+            scripts.tests.test_field_matrix_host \
+            scripts.tests.test_field_reborrow_matrix \
             scripts.tests.test_ir1_reborrow \
             scripts.tests.test_ir1_receiver_calls \
             scripts.tests.test_ir1_straight_line \
@@ -86,6 +91,7 @@ jobs:
             scripts.tests.test_kb9_const_eval_model \
             scripts.tests.test_kernel_differential \
             scripts.tests.test_od3_cancel_surface_model \
+            scripts.tests.test_phase2_baseline_replay \
             scripts.tests.test_static_state_model \
             scripts.tests.test_u0_al8_backend_attrs \
             scripts.tests.test_u0_memory_model \
@@ -110,7 +116,10 @@ jobs:
         with:
           toolchain: '1.96.0'
       - run: cargo test --locked --offline
-      - name: Replay field uses from a single-file Phase 2 snapshot
+      - name: Replay the six frozen whole-value graphs with their declared capabilities
+        working-directory: .
+        run: python3 -B -m scripts.loan_kernel.rust.tests.pure_move_flow_replay
+      - name: Replay fields and wrapper return origins from single-file Phase 2 snapshots
         run: cargo test --locked --offline --manifest-path ../phase2_replay/Cargo.toml
       - name: Check accepted and rejected Phase 2 receiver records
         shell: bash
@@ -122,6 +131,9 @@ jobs:
             diff -u <(echo '{"verdict":"ACCEPT"}') -
           "$host" ../differential_cases/receiver-reservation-live-shared.ko |
             diff -u <(echo '{"verdict":"REJECT","code":"LOAN_ACTIVATION_CONFLICT","primary":[296,302],"origin":[284,290]}') -
+      - name: Compare 64 field reborrow snapshots with the frozen v1 results
+        working-directory: .
+        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --rust-only
       - name: Replay finite resource handoffs against the native observation
         shell: bash
         run: |

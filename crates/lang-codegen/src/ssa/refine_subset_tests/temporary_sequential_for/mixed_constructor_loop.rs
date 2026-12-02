@@ -14,14 +14,22 @@ use lang_frontend::{
 };
 use std::process::Command;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selector {
+    Name,
+    Group,
+    ValueCall,
+    BorrowCall,
+}
+
 #[test]
 fn mixed_structural_loop_constructor_only_allocates_on_continuing_arm() {
-    check_constructor(false, false);
+    check_constructor(false, false, Selector::Name);
 }
 
 #[test]
 fn independently_anchored_mixed_constructor_preserves_both_native_edges_on_refine() {
-    check_constructor(true, false);
+    check_constructor(true, false, Selector::Name);
 }
 
 #[test]
@@ -124,10 +132,42 @@ fn check_two_continuing_constructor_arms(grouped_condition: bool) {
 
 #[test]
 fn independently_anchored_two_continuing_constructor_arms_feed_same_owner() {
-    check_constructor(true, true);
+    check_constructor(true, true, Selector::Name);
 }
 
-fn check_constructor(anchored: bool, both_continue: bool) {
+#[test]
+fn grouped_mixed_constructor_proves_early_return_and_continuing_owner_on_refine() {
+    check_constructor(false, false, Selector::Group);
+}
+
+#[test]
+fn value_boolean_selector_preserves_the_prior_constructor_operand_and_early_return() {
+    check_constructor(false, false, Selector::ValueCall);
+}
+
+#[test]
+fn borrowed_boolean_selector_ends_its_actual_root_loan_before_either_constructor_arm() {
+    check_constructor(false, false, Selector::BorrowCall);
+
+    // A caller's imported Borrow is not the owned root used to form a new
+    // short shared loan. It retains the existing legal compatibility path.
+    let computed = TERMINATING_CONSTRUCTOR_PREFIX
+        .replacen("while (true) { return }", "loop { return }", 1)
+        .replacen("while (true) { return }", "loop { break }", 1)
+        .replace("if (flag)", "if (select(flag))");
+    let computed = format!(
+        r#"{computed}
+fun select(flag: Boolean): Boolean {{ println("selector"); return flag }}
+"#
+    );
+    let (lowered, refined) = route(&computed);
+    assert!(!refined, "imported Borrow stays Compatibility");
+    let program = lowered.expect("computed selector remains a legal constructor argument");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
+fn check_constructor(anchored: bool, both_continue: bool, selector: Selector) {
     assert_eq!(
         TERMINATING_CONSTRUCTOR_PREFIX
             .matches("while (true) { return }")
@@ -150,6 +190,30 @@ fn check_constructor(anchored: bool, both_continue: bool) {
             "            })\n            println(\"constructed\")\n        }",
         );
     assert_eq!(original.matches("println(\"constructed\")").count(), 1);
+    let original = match selector {
+        Selector::Name => original,
+        Selector::Group => {
+            let grouped = original.replacen("if (flag)", "if ((flag))", 1);
+            assert_ne!(grouped, original);
+            grouped
+        }
+        Selector::ValueCall | Selector::BorrowCall => {
+            let computed = original
+                .replace("fun f(flag: Boolean)", "fun f(own flag: Boolean)")
+                .replacen("if (flag)", "if (select(flag))", 1);
+            assert_ne!(computed, original);
+            let mode = if selector == Selector::ValueCall {
+                "own "
+            } else {
+                ""
+            };
+            format!(
+                r#"{computed}
+fun select({mode}flag: Boolean): Boolean {{ println("selector"); return flag }}
+"#
+            )
+        }
+    };
     let original = if anchored {
         let marked = original.replacen(
             "fun f(flag: Boolean): Unit {",
@@ -233,6 +297,16 @@ fn check_constructor(anchored: bool, both_continue: bool) {
         assert_eq!(plan.deliveries().len(), 2);
         assert_eq!(plan.deliveries()[0].argument(), prefix);
         assert_eq!(plan.deliveries()[1].argument(), last);
+        if matches!(selector, Selector::ValueCall | Selector::BorrowCall) {
+            use lang_frontend::ownership_checking::ConstructionDeliveryKind;
+            let prefix = plan.deliveries()[0];
+            assert_eq!(prefix.construction(), *constructor);
+            assert_eq!(
+                (prefix.evaluation_index(), prefix.parameter_index()),
+                (0, 0)
+            );
+            assert_eq!(prefix.kind(), ConstructionDeliveryKind::DeliverTemporary);
+        }
         let entry = names
             .names()
             .index()
@@ -265,7 +339,7 @@ fn check_constructor(anchored: bool, both_continue: bool) {
         routed_modes.push(refines);
         assert!(
             refines,
-            "original mixed constructor must refine: {routes:?}"
+            "the checked prefix and exact arm exits select Refine: {routes:?}"
         );
         assert_eq!(callable.instructions.iter().filter(|op| matches!(op.operation, Operation::DirectCall { callee, .. } if callee==prefix_function.id)).count(),1);
         let mut allocations = callable
@@ -316,6 +390,7 @@ fn check_constructor(anchored: bool, both_continue: bool) {
         assert!(position(allocation.id) < position(drop.id));
 
         let TerminatorKind::Conditional {
+            condition,
             when_true,
             when_false,
             ..
@@ -329,6 +404,96 @@ fn check_constructor(anchored: bool, both_continue: bool) {
         else {
             panic!("completed prefix precedes the conditional");
         };
+        if matches!(selector, Selector::ValueCall | Selector::BorrowCall) {
+            let select_fn = module
+                .functions
+                .iter()
+                .find(|f| f.name.contains(".select.d"))
+                .unwrap();
+            let calls = callable
+                .instructions
+                .iter()
+                .filter(|row| {
+                    matches!(row.operation,
+                        Operation::DirectCall { callee, .. } if callee == select_fn.id
+                    )
+                })
+                .collect::<Vec<_>>();
+            let [call] = calls.as_slice() else {
+                panic!("one actual selector call");
+            };
+            let Operation::DirectCall {
+                receiver: None,
+                arguments,
+                ..
+            } = &call.operation
+            else {
+                panic!("actual direct selector");
+            };
+            let caller_entry = callable.block(callable.entry_block().unwrap()).unwrap();
+            let [EntityId::Value(flag)] = caller_entry.parameters.as_slice() else {
+                panic!("caller has a single Bool Value entry");
+            };
+            assert_eq!(call.results.as_slice(), [EntityId::Value(*condition)]);
+            assert_eq!(call.block, first_call.block);
+            let prefix_block = callable.block(first_call.block).unwrap();
+            let row_at = |id| {
+                prefix_block
+                    .instructions
+                    .iter()
+                    .position(|row| *row == id)
+                    .unwrap()
+            };
+            assert!(row_at(first_call.id) < row_at(call.id));
+            if selector == Selector::ValueCall {
+                let [EntityId::Value(operand)] = arguments.as_slice() else {
+                    panic!("one Value ABI argument");
+                };
+                assert_eq!(value_origins(callable, *operand), [*flag].into());
+            } else {
+                use crate::ssa::model::LoanKind;
+                let [EntityId::Loan(loan)] = arguments.as_slice() else {
+                    panic!("one Loan ABI argument");
+                };
+                let begin = callable
+                    .instructions
+                    .iter()
+                    .find(|row| row.results.as_slice() == [EntityId::Loan(*loan)])
+                    .unwrap();
+                let Operation::BorrowBegin {
+                    place,
+                    kind: LoanKind::Shared,
+                } = begin.operation
+                else {
+                    panic!("real shared selector loan");
+                };
+                let root = callable
+                    .instructions
+                    .iter()
+                    .find(|row| row.results.as_slice() == [EntityId::Place(place)])
+                    .unwrap();
+                let Operation::RootPlace { owner } = root.operation else {
+                    panic!("loan is of the checked caller root");
+                };
+                assert_eq!(value_origins(callable, owner), [*flag].into());
+                let ends = callable
+                    .instructions
+                    .iter()
+                    .filter(|row| {
+                        matches!(
+                            row.operation, Operation::BorrowEnd { loan: ended } if ended == *loan
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let [end] = ends.as_slice() else {
+                    panic!("one physical end shared by both successor edges");
+                };
+                assert_eq!((begin.block, end.block), (call.block, call.block));
+                assert!(row_at(first_call.id) < row_at(begin.id));
+                assert!(row_at(begin.id) < row_at(call.id));
+                assert!(row_at(call.id) < row_at(end.id));
+            }
+        }
         assert!(!reaches(callable, when_true.target, allocation.block));
         assert!(reaches(callable, when_false.target, allocation.block));
         assert!(
@@ -341,7 +506,55 @@ fn check_constructor(anchored: bool, both_continue: bool) {
         );
 
         crate::ssa::verify::verify_program(&program).unwrap();
-        crate::llvm::render_verified_program_with_entry(&program, entry_function).unwrap();
+        let llvm =
+            crate::llvm::render_verified_program_with_entry(&program, entry_function).unwrap();
+        if selector != Selector::Name {
+            let [EntityId::Value(prefix_value)] = first_call.results.as_slice() else {
+                panic!("the actual prefix value");
+            };
+            let Operation::HeapAllocate { payload, .. } = allocation.operation else {
+                unreachable!();
+            };
+            let aggregate = callable
+                .instructions
+                .iter()
+                .find(|row| row.results.as_slice() == [EntityId::Value(payload)])
+                .unwrap();
+            let Operation::AggregateConstruct { fields, .. } = &aggregate.operation else {
+                panic!("two fields delivered to the actual owner");
+            };
+            let [first, second] = fields.as_slice() else {
+                panic!("the class has two fields");
+            };
+            assert_eq!(value_origins(callable, *first), [*prefix_value].into());
+            let origins = value_origins(callable, *second);
+            let [second] = origins.into_iter().collect::<Vec<_>>()[..] else {
+                panic!("only the continuing branch can define the second field");
+            };
+            let producer = callable
+                .instructions
+                .iter()
+                .find(|row| row.results.as_slice() == [EntityId::Value(second)])
+                .unwrap();
+            assert_eq!(
+                producer.operation,
+                Operation::Constant(ScalarConstant::Integer(2))
+            );
+            assert!(reaches(callable, when_false.target, producer.block));
+            assert!(!reaches(callable, when_true.target, producer.block));
+            use crate::native_tests::boxed_enum_tests::{
+                assert_success, run_counted_allocations_in_order,
+            };
+            assert_success(
+                &run_counted_allocations_in_order(&llvm, &[0]),
+                if matches!(selector, Selector::ValueCall | Selector::BorrowCall) {
+                    b"first argument\nselector\nfirst argument\nselector\nconstructed\n"
+                } else {
+                    b"first argument\nfirst argument\nconstructed\n"
+                },
+            );
+            continue;
+        }
         let directory = crate::native_tests::TestDirectory::create();
         let object = directory.join("program.o");
         let program = directory.join("program");

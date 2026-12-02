@@ -3,14 +3,15 @@
 mod scoped_loop;
 
 use koven_offline_kernel::cleanup::ResourceId;
-use koven_offline_kernel::cleanup::trace::{self, Disposition};
+use koven_offline_kernel::cleanup::trace::{Disposition, Replay};
 use koven_offline_kernel::input::{Edge, Op};
 
 fn main() {
     let cfg = scoped_loop::loop_input();
+    let checked = Replay::new(&cfg).expect("样例图的所有权和存储寿命应有效");
     for rounds in 0..=2 {
         let path = scoped_loop::path(rounds);
-        let events = trace::replay(&cfg, &path).expect("样例路径可重放");
+        let events = checked.replay(&path).expect("样例路径可重放");
         let mut drops = events.into_iter();
         let mut round = 0;
         for (step, &id) in path.iter().enumerate() {

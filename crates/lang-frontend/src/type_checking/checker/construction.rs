@@ -71,22 +71,39 @@ impl Checker<'_> {
             return Ok(None);
         };
         if matches!(target, Target::Invalid) {
-            self.check_construction_operands(arguments)?;
+            let falls_through = self.check_construction_operands(arguments)?;
             self.emit(
                 self.invalid_construction_target_code,
                 "this type identity cannot be constructed",
                 self.ast().expressions().get(callee)?.span(),
             )?;
-            return Ok(Some(self.failed_construction()));
+            return Ok(Some(ExprCheck {
+                ty: self.error_type(),
+                falls_through,
+            }));
         }
         if let Target::Box = target {
             return self
-                .check_box_construction(expression, call_span, callee, type_arguments, arguments)
+                .check_box_construction(
+                    expression,
+                    call_span,
+                    callee,
+                    type_arguments,
+                    arguments,
+                    expected,
+                )
                 .map(Some);
         }
         if let Target::Rc = target {
             return self
-                .check_rc_construction(expression, call_span, callee, type_arguments, arguments)
+                .check_rc_construction(
+                    expression,
+                    call_span,
+                    callee,
+                    type_arguments,
+                    arguments,
+                    expected,
+                )
                 .map(Some);
         }
 
@@ -103,8 +120,11 @@ impl Checker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_construction_operands(arguments)?;
-                return Ok(Some(self.failed_construction()));
+                let falls_through = self.check_construction_operands(arguments)?;
+                return Ok(Some(ExprCheck {
+                    ty: self.error_type(),
+                    falls_through,
+                }));
             }
         };
         let Some(instance) = self.infer_construction_instance(
@@ -118,7 +138,13 @@ impl Checker<'_> {
             expected,
         )?
         else {
-            return Ok(Some(self.failed_construction()));
+            let falls_through = arguments
+                .iter()
+                .all(|argument| self.ordinary_checked_exit(argument.value));
+            return Ok(Some(ExprCheck {
+                ty: self.error_type(),
+                falls_through,
+            }));
         };
         let result_type = self.substitute_type(shape.result_template, &instance.substitutions)?;
         self.finish_construction(
@@ -326,6 +352,7 @@ impl Checker<'_> {
                 .all(|parameter| substitutions.contains_key(parameter))
             {
                 let parameter_set = type_parameters.iter().copied().collect::<BTreeSet<_>>();
+                let mut ordinary = true;
                 let mut reachable = true;
                 for (argument_index, argument) in arguments.iter().enumerate() {
                     if self.is_lambda_literal(argument.value)? {
@@ -333,7 +360,13 @@ impl Checker<'_> {
                         continue;
                     }
                     let actual = self
-                        .check_pending_operand(argument.value, None, None, &mut reachable)?
+                        .check_operand_flow(
+                            argument.value,
+                            None,
+                            None,
+                            &mut ordinary,
+                            &mut reachable,
+                        )?
                         .ty;
                     let span = self.ast().expressions().get(argument.value)?.span();
                     if self
@@ -487,15 +520,17 @@ impl Checker<'_> {
         let mut valid = true;
         let mut descriptors = Vec::with_capacity(arguments.len());
         let mut reachable = true;
+        let mut falls_through = true;
         for (evaluation_index, argument) in arguments.iter().enumerate() {
             let parameter_index = mapping[evaluation_index];
             let parameter = &parameters[parameter_index];
             let parameter_type = self.substitute_type(parameter.ty, substitutions)?;
             let already_checked = self.expression_types[argument.value.index()].is_some();
-            let checked = self.check_pending_operand(
+            let checked = self.check_operand_flow(
                 argument.value,
                 Some(parameter_type),
                 parameter.span,
+                &mut falls_through,
                 &mut reachable,
             )?;
             if already_checked
@@ -525,8 +560,12 @@ impl Checker<'_> {
                 ),
             ));
         }
+        self.note_pending_exit(expression, reachable);
         if !valid {
-            return Ok(self.failed_construction());
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through,
+            });
         }
         descriptors.sort_by_key(|(parameter_index, _)| *parameter_index);
         self.constructions.push(ConstructionDescriptor::new(
@@ -538,8 +577,35 @@ impl Checker<'_> {
         ));
         Ok(ExprCheck {
             ty: result_type,
-            falls_through: true,
+            falls_through,
         })
+    }
+
+    fn expected_intrinsic_payload(
+        &self,
+        expected: Option<TypeId>,
+        constructor: IntrinsicTypeConstructor,
+    ) -> Option<TypeId> {
+        if self.candidate_local_expected {
+            return None;
+        }
+        let expected = expected.map(|ty| match self.kind(ty) {
+            TypeKind::Nullable(inner) => *inner,
+            _ => ty,
+        })?;
+        let TypeKind::Intrinsic {
+            constructor: expected_constructor,
+            arguments,
+        } = self.kind(expected)
+        else {
+            return None;
+        };
+        if *expected_constructor != constructor || arguments.len() != 1 {
+            return None;
+        }
+        let payload = arguments[0];
+        self.is_complete_construction_expected(payload)
+            .then_some(payload)
     }
 
     fn check_box_construction(
@@ -549,6 +615,7 @@ impl Checker<'_> {
         callee: ExpressionId,
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
+        expected: Option<TypeId>,
     ) -> Result<ExprCheck, TypeCheckingError> {
         let placeholder = Parameter {
             symbol: None,
@@ -561,12 +628,19 @@ impl Checker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         let element = match type_arguments {
-            [] => self.check_expression(arguments[0].value, None, None)?.ty,
+            [] => {
+                if let Some(expected_payload) =
+                    self.expected_intrinsic_payload(expected, IntrinsicTypeConstructor::Box)
+                {
+                    expected_payload
+                } else {
+                    self.check_expression(arguments[0].value, None, None)?.ty
+                }
+            }
             [type_ref] => self.resolve_type_ref(*type_ref)?,
             _ => {
                 self.emit(
@@ -574,8 +648,7 @@ impl Checker<'_> {
                     "Box constructor accepts exactly one type argument",
                     self.ast().expressions().get(callee)?.span(),
                 )?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         let valid = matches!(self.kind(element), TypeKind::Nominal { nominal, .. }
@@ -586,7 +659,13 @@ impl Checker<'_> {
                 "Box type argument must be a concrete value class or enum class instance",
                 self.ast().expressions().get(arguments[0].value)?.span(),
             )?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(arguments[0].value, None, None)?;
+            let exits = self.pending_expression_exit(arguments[0].value, checked.falls_through);
+            self.note_pending_exit(expression, exits);
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let result_type = self.types.intern(TypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Box,
@@ -614,6 +693,7 @@ impl Checker<'_> {
         callee: ExpressionId,
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
+        expected: Option<TypeId>,
     ) -> Result<ExprCheck, TypeCheckingError> {
         let placeholder = Parameter {
             symbol: None,
@@ -626,12 +706,19 @@ impl Checker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         let payload = match type_arguments {
-            [] => self.check_expression(arguments[0].value, None, None)?.ty,
+            [] => {
+                if let Some(expected_payload) =
+                    self.expected_intrinsic_payload(expected, IntrinsicTypeConstructor::Rc)
+                {
+                    expected_payload
+                } else {
+                    self.check_expression(arguments[0].value, None, None)?.ty
+                }
+            }
             [type_ref] => self.resolve_type_ref(*type_ref)?,
             _ => {
                 self.emit(
@@ -639,8 +726,7 @@ impl Checker<'_> {
                     "Rc constructor accepts at most one type argument",
                     self.ast().expressions().get(callee)?.span(),
                 )?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         if !self.is_error(payload) && !self.is_structurally_storable_type(payload) {
@@ -649,10 +735,22 @@ impl Checker<'_> {
                 "Rc payload type is not structurally storable",
                 self.ast().expressions().get(arguments[0].value)?.span(),
             )?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(arguments[0].value, None, None)?;
+            let exits = self.pending_expression_exit(arguments[0].value, checked.falls_through);
+            self.note_pending_exit(expression, exits);
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         if self.is_error(payload) || self.is_deferred(payload) {
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(arguments[0].value, None, None)?;
+            let exits = self.pending_expression_exit(arguments[0].value, checked.falls_through);
+            self.note_pending_exit(expression, exits);
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let result_type = self.types.intern(TypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Rc,
@@ -676,19 +774,30 @@ impl Checker<'_> {
     pub(super) fn check_construction_operands(
         &mut self,
         arguments: &[CallArgument],
-    ) -> Result<(), TypeCheckingError> {
+    ) -> Result<bool, TypeCheckingError> {
+        let mut ordinary = true;
         let mut reachable = true;
         for argument in arguments {
-            self.check_pending_operand(argument.value, None, None, &mut reachable)?;
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
         }
-        Ok(())
+        Ok(ordinary)
     }
 
-    fn failed_construction(&mut self) -> ExprCheck {
-        ExprCheck {
-            ty: self.error_type(),
-            falls_through: true,
+    fn failed_construction_with_operands(
+        &mut self,
+        expression: ExpressionId,
+        arguments: &[CallArgument],
+    ) -> Result<ExprCheck, TypeCheckingError> {
+        let mut ordinary = true;
+        let mut reachable = true;
+        for argument in arguments {
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
         }
+        self.note_pending_exit(expression, reachable);
+        Ok(ExprCheck {
+            ty: self.error_type(),
+            falls_through: ordinary,
+        })
     }
 
     /// 无 payload enum case 是值表达式，不经过普通 call 分派。

@@ -135,6 +135,7 @@ def verify_evidence_bundle(
     corpus_root: Path | None = None,
     baseline_path: Path | None = None,
     strict_unreviewed: bool = True,
+    require_complete: bool = False,
 ) -> dict[str, Any]:
     """Verify an offline evidence bundle's raw stdout/stderr/status files, matrix.tsv, and results.json against expectations."""
     evidence_dir = evidence_dir.resolve(strict=True)
@@ -298,6 +299,15 @@ def verify_evidence_bundle(
             _verify_entry(entry, "programs", f"program_{name}", expectations["programs"][name], None)
         )
 
+    if require_complete:
+        missing_probes = sorted(expectations["probes"].keys() - seen_probes)
+        missing_programs = sorted(expectations["programs"].keys() - seen_progs)
+        if missing_probes or missing_programs:
+            raise ValueError(
+                f"incomplete evidence bundle: {evidence_dir}; "
+                f"missing probes: {missing_probes}; missing programs: {missing_programs}"
+            )
+
     matrix_text = matrix_path.read_text(encoding="utf-8")
     if seen_probes:
         matrix_rows = parse_tsv_matrix(matrix_text, expected_names=seen_probes)
@@ -333,6 +343,7 @@ def compare_dual_host_evidence(
     strict_unreviewed: bool = True,
     require_same_commit: bool = True,
     require_distinct_systems: bool = False,
+    require_complete: bool = False,
 ) -> dict[str, Any]:
     """Verify two evidence bundles (e.g. macOS and Linux CI runs) and assert cross-host parity across all probes and programs."""
     ledger_a = verify_evidence_bundle(
@@ -341,6 +352,7 @@ def compare_dual_host_evidence(
         corpus_root=corpus_root,
         baseline_path=baseline_path,
         strict_unreviewed=strict_unreviewed,
+        require_complete=require_complete,
     )
     ledger_b = verify_evidence_bundle(
         evidence_dir=evidence_dir_b,
@@ -348,6 +360,7 @@ def compare_dual_host_evidence(
         corpus_root=corpus_root,
         baseline_path=baseline_path,
         strict_unreviewed=strict_unreviewed,
+        require_complete=require_complete,
     )
     commit_a = ledger_a["compiler"]["commit"]
     commit_b = ledger_b["compiler"]["commit"]

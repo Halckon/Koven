@@ -62,6 +62,11 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
                     write(*from, false);
                     write(*to, true);
                 }
+                Op::CallSharedFieldOwn { .. } => {
+                    return Err(Failure::Unsupported(
+                        "cleanup does not model projected calls",
+                    ));
+                }
                 Op::CallUnit { callee, arguments } => {
                     for (param, arg) in input.callees[*callee].iter().zip(arguments) {
                         if param.mode == Mode::Own {
