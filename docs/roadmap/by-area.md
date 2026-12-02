@@ -14,7 +14,7 @@
 | 类型、泛型与声明 | 5 | 2 | 0 | 5 | 0 | 0 | 12 |
 | 控制流 | 2 | 1 | 1 | 2 | 0 | 0 | 6 |
 | 类、接口与成员 | 2 | 1 | 0 | 0 | 0 | 0 | 3 |
-| 空安全与错误值 | 1 | 1 | 0 | 3 | 0 | 0 | 5 |
+| 空安全与错误值 | 1 | 1 | 1 | 2 | 0 | 0 | 5 |
 | 所有权、借用与析构 | 5 | 1 | 0 | 3 | 0 | 0 | 9 |
 | 函数类型与闭包 | 0 | 1 | 0 | 1 | 0 | 0 | 2 |
 | 集合与迭代 | 6 | 0 | 0 | 3 | 0 | 0 | 9 |
@@ -77,7 +77,7 @@
 | ✅ 已交付 | L12 | error()/!!/越界/溢出 abort 时向 stderr 打印消息与源码位置（D12） | P0 止血 | v1 必做 | 已定义 | 4,5 | [0355](../archive/specs/0355-abort-output.md) |
 | ◐ 部分 | N03 | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0220](../archive/specs/0220-compilation-unit-pointer-nullable-storage-lowering.md) [0296](../archive/specs/0296-owned-null-comparison-cleanup.md) |
 | ☐ 未开始 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [09-nullability-errors](../guide/09-nullability-errors.md) |
-| ☐ 未开始 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | P3 语言增量 | v1 必做 | 需新增 | 2 | — |
+| ▶ 进行中 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | P3 语言增量 | v1 必做 | 已定义 | 2 | — |
 | ☐ 未开始 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | P3 语言增量 | v1 必做 | 需新增 | 2,4,5 | [v0.46-language-decisions](../proposals/v0.46-language-decisions.md) |
 
 ## 所有权、借用与析构
