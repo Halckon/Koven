@@ -347,7 +347,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 ### 对照普通打印与析构的执行次序
 
-[离线宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/scoped/output.rs)把每次普通打印的实参区间记在所在块的下一条所有权操作之前。同一位置的打印保留源码次序。宿主沿内核实际选出的清理路径，将每次析构关联到被释放实例的构造实参，再依执行顺序给出所有输出字面量的区间。把原例的 `fallthrough` 移出内层块后，正常路径从 `fallthrough, d, c` 变为 `d, c, fallthrough`。提前路径的输出相同。[顺序回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_output.rs)
+[离线宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/output.rs)把每次普通打印的实参区间记在所在块的下一条所有权操作之前。同一位置的打印保留源码次序。宿主沿内核实际选出的清理路径，将每次析构关联到被释放实例的构造实参，再依执行顺序给出所有输出字面量的区间。把原例的 `fallthrough` 移出内层块后，正常路径从 `fallthrough, d, c` 变为 `d, c, fallthrough`。提前路径的输出相同。[顺序回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_output.rs)
 
 [重放示例](../../scripts/loan_kernel/phase2_replay/examples/scoped_print_witness.rs)用已验证的原始字面量生成只含 `println` 的 Koven 对照程序，转义交由同一个固定编译器处理。`--from-main` 从同一份单文件 Phase 2 快照读取零参 `Unit` 入口，按语句顺序展开位置实参为 Boolean 字面量的目标调用，并保留入口自身的常量打印。指定 `false true` 等实参仍可单独重放所选函数的调用序列。在仓库根目录设置 `KOVENC` 为固定工件的绝对路径，以下命令比较同一工件上两份程序的退出结果和输出。
 

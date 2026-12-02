@@ -1,8 +1,8 @@
 //! 单文件 conventional main 依次执行直接调用，目标分支的打印轨迹可重复使用。
-use super::{Source, Span, project_body, with_guarded_body};
+use super::{Input, Outputs, Source, Span, project_body, with_guarded_body};
 use lang_frontend::{
     ast::StatementId,
-    name_resolution::SymbolKind,
+    name_resolution::{SymbolKind, UnitSymbolId},
     parser::{Expression, FunctionBody, FunctionForm, Item, LiteralKind},
     type_checking::{
         BuiltinType, CallableResultSource, IntrinsicTypeConstructor, ParameterMode, UnitCallTarget,
@@ -15,13 +15,27 @@ pub(in super::super::super) fn scoped_main_output_literals(
     path: &std::path::Path,
     target: &str,
 ) -> Result<Vec<Span>, String> {
+    main_output(source, path, target, project_body)
+}
+
+pub(in super::super) fn main_output(
+    source: &str,
+    path: &std::path::Path,
+    target: &str,
+    project: impl FnOnce(
+        &Source<'_>,
+        UnitSymbolId,
+        StatementId,
+        usize,
+    ) -> Result<(Input, Outputs), String>,
+) -> Result<Vec<Span>, String> {
     with_guarded_body(
         source,
         Some(path),
         target,
         |facts, selected, guard, body| {
             let main = main_body(facts)?;
-            let (input, outputs) = project_body(facts, guard, body, source.len())?;
+            let (input, outputs) = project(facts, guard, body, source.len())?;
             let branches = outputs.by_branch(&input)?;
             let mut literals = Vec::new();
             for &statement in facts.block(main)? {
