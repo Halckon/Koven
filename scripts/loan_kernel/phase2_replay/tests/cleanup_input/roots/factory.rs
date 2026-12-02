@@ -1,18 +1,28 @@
 //! 从实际调用目标读取工厂的输出和正常返回的资源构造。
-use super::{Source, Span};
+use super::{BlockId, Local, Op, Outputs, Slots, Source, Span, Step, bytes};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::SymbolKind,
-    parser::{Expression, FunctionBody, FunctionForm, Item},
-    type_checking::{CallableResultSource, UnitCallTarget, UnitTypeId, UnitTypeRefId},
+    parser::{
+        Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker,
+        ValueParameter,
+    },
+    type_checking::{
+        CallableResultSource, ExpressionCategory, ParameterMode, UnitCallDescriptor,
+        UnitCallTarget, UnitTypeId, UnitTypeRefId,
+    },
 };
 
 impl Source<'_> {
-    /// 零参调用的实际目标必须先完成字面量打印，再直接构造并返回新的词法资源。
+    /// 工厂体中的打印与移交发生在调用方覆盖目标槽之前。
     pub(super) fn factory(
         &self,
         expr: ExpressionId,
-    ) -> Result<(UnitTypeId, Span, Vec<Span>), String> {
+        slots: &mut Slots,
+        block_id: BlockId,
+        steps: &mut Vec<Step>,
+        outputs: &mut Outputs,
+    ) -> Result<(UnitTypeId, Span), String> {
         let Expression::Call {
             callee,
             arguments,
@@ -22,11 +32,10 @@ impl Source<'_> {
         else {
             return Err("expected a direct factory call".into());
         };
-        if !arguments.is_empty()
-            || !type_arguments.is_empty()
+        if !type_arguments.is_empty()
             || !matches!(self.expression(*callee)?.payload(), Expression::Name)
         {
-            return Err("requires a direct zero-argument factory call".into());
+            return Err("requires a direct factory call".into());
         }
         let call = self
             .typed
@@ -59,8 +68,7 @@ impl Source<'_> {
             return Err("expected a factory with an owned result and a block body".into());
         };
         let ty = call.return_type();
-        if !parameters.is_empty()
-            || !type_parameters.is_empty()
+        if !type_parameters.is_empty()
             || call.receiver().is_some()
             || call.aborts()
             || call.result_source() != CallableResultSource::Owned
@@ -75,12 +83,34 @@ impl Source<'_> {
         let [prefix @ .., last] = self.block(*block)? else {
             return Err("factory needs a final return".into());
         };
-        let mut prints = Vec::new();
+        let formal = match (arguments.as_slice(), parameters.as_slice()) {
+            ([], []) => None,
+            ([_], [param]) => Some(self.enter_factory(expr, call, param, slots, steps)?),
+            _ => return Err("expected a zero-argument factory or a single Own handoff".into()),
+        };
+        let mut consumed = false;
         for &statement in prefix {
-            prints.push(self.literal_text(self.print_operand(self.expr_statement(statement)?)?)?);
+            let expression = self.expr_statement(statement)?;
+            if let Some(op) = self.call_step(expression, slots, block_id, steps.len(), outputs)? {
+                if consumed
+                    || !matches!(&op, Op::CallUnit { arguments, .. }
+                    if matches!(arguments.as_slice(), [arg] if Some(arg.local) == formal))
+                {
+                    return Err("factory sink must consume its own formal exactly once".into());
+                }
+                steps.push(Step {
+                    op,
+                    span: bytes(self.expression(expression)?.span()),
+                });
+                consumed = true;
+            }
+        }
+        if formal.is_some() && !consumed {
+            return Err("factory did not hand its Own formal to the sink".into());
         }
         let Expression::Return {
-            value: Some(value), ..
+            keyword_span,
+            value: Some(value),
         } = self.expression(self.expr_statement(*last)?)?.payload()
         else {
             return Err("factory must end with a returned construction".into());
@@ -89,6 +119,74 @@ impl Source<'_> {
         if constructed != ty {
             return Err("returned constructor differs from the factory result type".into());
         }
-        Ok((ty, literal, prints))
+        if let Some(local) = formal {
+            steps.push(Step {
+                op: Op::StorageDead(local),
+                span: bytes(*keyword_span),
+            });
+        }
+        Ok((ty, literal))
+    }
+
+    fn enter_factory(
+        &self,
+        expr: ExpressionId,
+        call: &UnitCallDescriptor,
+        parameter: &ValueParameter,
+        slots: &mut Slots,
+        steps: &mut Vec<Step>,
+    ) -> Result<usize, String> {
+        let operand = self.direct_operand(expr)?;
+        let (from, ty) = self.local(operand, slots)?;
+        let UnitCallTarget::Declaration(target) = call.target() else {
+            return Err("expected a source factory".into());
+        };
+        let signature = self
+            .typed
+            .signatures()
+            .declaration(target)
+            .and_then(|decl| decl.callable())
+            .ok_or("missing selected factory signature")?;
+        let ([arg], [formal], NameMarker::Present(name)) =
+            (call.arguments(), signature.parameters(), parameter.name)
+        else {
+            return Err("missing factory parameter binding".into());
+        };
+        let symbol = self.symbol_at(name, SymbolKind::ValueParameter)?;
+        if !matches!(parameter.mode_marker, Some(ParameterModeMarker::Own(_)))
+            || formal.symbol() != Some(symbol)
+            || formal.span() != parameter.span
+            || self.typed.symbol_type(symbol) != Some(ty)
+            || formal.ty() != ty
+            || formal.mode() != ParameterMode::Value
+            || arg.mode() != ParameterMode::Value
+            || arg.parameter_type() != ty
+            || arg.argument_index() != 0
+            || arg.parameter_index() != 0
+            || arg.crosses_thread()
+            || arg.category() != ExpressionCategory::Place
+            || call.return_type() != ty
+        {
+            return Err("expected an exact whole-root Own operand for the factory formal".into());
+        }
+        let slot_ty = slots.locals[from].1.ty;
+        let to = super::intern(
+            &mut slots.locals,
+            symbol,
+            Local {
+                ty: slot_ty,
+                mutable: false,
+                scoped: true,
+            },
+        );
+        steps.push(Step {
+            op: Op::StorageLive(to),
+            span: bytes(name),
+        });
+        steps.push(Step {
+            op: Op::BindOwn { from, to },
+            span: bytes(self.expression(operand)?.span()),
+        });
+        Ok(to)
     }
 }

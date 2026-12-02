@@ -58,7 +58,9 @@ fn well_typed_factories_with_unmodeled_effects_do_not_gain_replacement_evidence(
             "return Resource(\"fresh result\")",
             "val saved = Resource(\"fresh result\")\n    return saved",
         ),
-        source.replace("original = fresh()", "original = afterHandoff(original)"),
+        source
+            .replace("original = fresh()", "original = afterHandoff(original)")
+            .replace("consume(previous)", "println(\"retained until return\")"),
     ] {
         host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
         assert!(output(&candidate).is_err());
@@ -112,4 +114,124 @@ fn repeated_calls_keep_both_print_sites_and_replace_distinct_instances() {
             (Disposition::Return, 1, 1)
         ]
     );
+}
+
+#[test]
+fn factory_owns_the_argument_before_the_inner_sink_consumes_it() {
+    use koven_offline_kernel::input::Op;
+    let source = guarded_source()
+        .replace(
+            "original = fresh()",
+            "original = afterHandoff(original)\n        original = afterHandoff(original)",
+        )
+        .replace(
+            "    consume(previous)",
+            "    println(\"before consume\")\n    consume(previous)",
+        );
+    let expected = "overwrite\nbefore consume\nconsume\nold\nhandoff finished\nbefore consume\nconsume\nhandoff result\nhandoff finished\njoin\nsibling\nhandoff result\nretain\njoin\nsibling\nold\n";
+    assert_eq!(output(&source).unwrap(), expected);
+
+    let input = cleanup_input::from_source(&source, "replaceIf").unwrap();
+    let arm = &input.blocks[1].statements;
+    let outer_arguments: Vec<_> = source
+        .match_indices("original = afterHandoff(original)")
+        .take(2)
+        .map(|(start, text)| start + text.rfind("original").unwrap())
+        .collect();
+    let sink_call = source.find("consume(previous)").unwrap();
+    let sink_arg = sink_call + "consume(".len();
+    assert_eq!(arm.len(), 10);
+    for (invocation, operations) in arm.chunks_exact(5).enumerate() {
+        let [live, moved, sink, dead, install] = operations else {
+            unreachable!()
+        };
+        let Op::StorageLive(formal) = live.op else {
+            panic!("missing factory parameter lifetime")
+        };
+        assert!(input.locals[formal].scoped);
+        assert!(matches!(moved.op, Op::BindOwn { from: 0, to } if to == formal));
+        assert_eq!(
+            (moved.span.start, moved.span.end),
+            (
+                outer_arguments[invocation],
+                outer_arguments[invocation] + "original".len()
+            )
+        );
+        let Op::CallUnit { arguments, .. } = &sink.op else {
+            panic!("missing actual sink call")
+        };
+        assert_eq!(
+            (sink.span.start, sink.span.end),
+            (sink_call, sink_call + "consume(previous)".len())
+        );
+        assert_eq!(arguments.len(), 1);
+        assert_eq!(arguments[0].local, formal);
+        assert_eq!(
+            (arguments[0].span.start, arguments[0].span.end),
+            (sink_arg, sink_arg + "previous".len())
+        );
+        assert!(matches!(dead.op, Op::StorageDead(local) if local == formal));
+        assert!(matches!(install.op, Op::ReplaceFresh(0)));
+    }
+}
+
+#[test]
+fn consuming_a_sibling_retires_the_target_only_after_the_factory_returns() {
+    let source = guarded_source().replace("original = fresh()", "original = afterHandoff(sibling)");
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\nconsume\nsibling\nhandoff finished\nold\njoin\nhandoff result\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
+fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
+    use koven_offline_kernel::{Failure, cleanup::trace, input::Span};
+    let source = guarded_source().replace(
+        "original = fresh()",
+        "consume(sibling)\n        original = afterHandoff(sibling)",
+    );
+    // 被调方在调用点前后定义，首诊断都应指向调用方失败的实际实参。
+    let begin = source.find("fun afterHandoff(").unwrap();
+    let end = source[begin..].find("\n}").unwrap() + begin + 2;
+    let reordered = format!(
+        "{}{}\n{}",
+        &source[..begin],
+        &source[end..],
+        &source[begin..end]
+    );
+    for source in [&source, &reordered] {
+        host::with_source(source, |_, _, _| Ok(())).unwrap();
+        let input = cleanup_input::from_source(source, "replaceIf").unwrap();
+        let start = source.find("afterHandoff(sibling)").unwrap() + "afterHandoff(".len();
+        assert_eq!(
+            trace::all_returns(&input).unwrap_err(),
+            Failure::Reject {
+                code: "MOVE_UNAVAILABLE",
+                local: 1,
+                span: Span {
+                    start,
+                    end: start + "sibling".len()
+                },
+                conflict: None
+            }
+        );
+    }
+}
+
+#[test]
+fn a_typed_factory_must_consume_its_exact_parameter_and_return_a_fresh_instance() {
+    let source =
+        guarded_source().replace("original = fresh()", "original = afterHandoff(original)");
+    for candidate in [
+        source.replace("consume(previous)", "consume(Resource(\"different\"))"),
+        source
+            .replace("consume(previous)", "println(\"keep\")")
+            .replace("return Resource(\"handoff result\")", "return previous"),
+        source.replace("consume(previous)", "consume(previous)\n    sideEffect()")
+            + "\nfun sideEffect(): Unit {}\n",
+    ] {
+        host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
+        assert!(output(&candidate).is_err());
+    }
 }
