@@ -101,7 +101,7 @@ impl BodyChecker<'_> {
             if let Some((_, element)) = provider {
                 (resolved, header_type_status) =
                     self.iteration_binding(source, binding, element, source_pending)?;
-            } else if checked.falls_through && !self.is_builtin(checked.ty, BuiltinType::Nothing) {
+            } else {
                 let span = self
                     .file(source)
                     .ast()

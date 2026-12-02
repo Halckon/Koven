@@ -553,7 +553,6 @@ impl Checker<'_> {
                     self.assignable(result.ty, subject) || self.assignable(subject, result.ty)
                 } else {
                     self.is_builtin(result.ty, BuiltinType::Boolean)
-                        || self.is_builtin(result.ty, BuiltinType::Nothing)
                 };
                 if !valid && !self.is_error(result.ty) && !self.is_deferred(result.ty) {
                     self.emit(
@@ -606,7 +605,6 @@ impl Checker<'_> {
                 };
                 let valid = self.is_error(target)
                     || self.is_error(subject)
-                    || self.is_builtin(subject, BuiltinType::Nothing)
                     || self.valid_type_test_relation(subject, target);
                 if !valid {
                     self.emit_with_label(

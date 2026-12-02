@@ -359,7 +359,6 @@ impl BodyChecker<'_> {
         let target = self.resolve_type_test_ref(source, type_ref, Some(actual.ty))?;
         if !self.is_error(actual.ty)
             && !self.is_error(target)
-            && !self.is_builtin(actual.ty, BuiltinType::Nothing)
             && !self.valid_type_test_relation(actual.ty, target)
         {
             let target_span = self

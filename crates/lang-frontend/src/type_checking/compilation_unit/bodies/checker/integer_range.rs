@@ -1,10 +1,7 @@
 use super::*;
 use crate::{
     parser::BinaryOperator,
-    type_checking::{
-        UnitIntegerRangeOperationDescriptor,
-        integer_range::{diverging_range_result, select_range_operation},
-    },
+    type_checking::{UnitIntegerRangeOperationDescriptor, integer_range::select_range_operation},
 };
 
 impl BodyChecker<'_> {
@@ -20,9 +17,11 @@ impl BodyChecker<'_> {
         left_result: ExpressionCheck,
         right_result: ExpressionCheck,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
-        let left_builtin = self.builtin_kind(left_result.ty);
-        let right_builtin = self.builtin_kind(right_result.ty);
-        let Some(selected) = select_range_operation(operator, left_builtin, right_builtin) else {
+        let Some(selected) = select_range_operation(
+            operator,
+            self.builtin_kind(left_result.ty),
+            self.builtin_kind(right_result.ty),
+        ) else {
             return Ok(None);
         };
         let ty = if self.is_error(left_result.ty) || self.is_error(right_result.ty) {
@@ -41,8 +40,6 @@ impl BodyChecker<'_> {
                     kind,
                 ));
             ty
-        } else if let Some(result) = diverging_range_result(operator, left_builtin, right_builtin) {
-            self.builtin(result)
         } else {
             self.emit_binary_operand_error(
                 source,

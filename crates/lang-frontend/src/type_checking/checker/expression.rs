@@ -373,10 +373,7 @@ impl Checker<'_> {
     ) -> Result<ExprCheck, TypeCheckingError> {
         let actual = self.check_expression(expression, None, None)?;
         let target = self.resolve_type_test_ref(type_ref)?;
-        let valid = if self.is_error(actual.ty)
-            || self.is_error(target)
-            || self.is_builtin(actual.ty, BuiltinType::Nothing)
-        {
+        let valid = if self.is_error(actual.ty) || self.is_error(target) {
             true
         } else {
             self.valid_type_test_relation(actual.ty, target)
@@ -698,11 +695,7 @@ impl Checker<'_> {
             PrefixOperator::Not => self.is_builtin(operand_result.ty, BuiltinType::Boolean),
             PrefixOperator::Plus | PrefixOperator::Minus => self.is_numeric(operand_result.ty),
         };
-        if !valid
-            && !self.is_error(operand_result.ty)
-            && !self.is_deferred(operand_result.ty)
-            && !self.is_builtin(operand_result.ty, BuiltinType::Nothing)
-        {
+        if !valid && !self.is_error(operand_result.ty) && !self.is_deferred(operand_result.ty) {
             let operand_span = self.ast().expressions().get(operand)?.span();
             self.emit_operand_error(operator_span, operand_span)?;
             return Ok(ExprCheck {
@@ -797,11 +790,8 @@ impl Checker<'_> {
             }
             self.flow_facts = baseline;
             self.flow_versions = baseline_versions;
-            let boolean_or_nothing = |ty| {
-                self.is_builtin(ty, BuiltinType::Boolean)
-                    || self.is_builtin(ty, BuiltinType::Nothing)
-            };
-            let valid = boolean_or_nothing(left_result.ty) && boolean_or_nothing(right_result.ty);
+            let valid = self.is_builtin(left_result.ty, BuiltinType::Boolean)
+                && self.is_builtin(right_result.ty, BuiltinType::Boolean);
             let ty = if valid {
                 self.builtin(BuiltinType::Boolean)
             } else if self.is_error(left_result.ty) || self.is_error(right_result.ty) {
@@ -843,7 +833,48 @@ impl Checker<'_> {
         )? {
             return Ok(result);
         }
-        let result = self.eager_binary_result_type(operator, left_result.ty, right_result.ty);
+        let boolean = self.builtin(BuiltinType::Boolean);
+        let result = match operator {
+            BinaryOperator::Multiply
+            | BinaryOperator::Divide
+            | BinaryOperator::Remainder
+            | BinaryOperator::Subtract => (left_result.ty == right_result.ty
+                && self.is_numeric(left_result.ty))
+            .then_some(left_result.ty),
+            BinaryOperator::Add => (left_result.ty == right_result.ty
+                && (self.is_numeric(left_result.ty)
+                    || self.is_builtin(left_result.ty, BuiltinType::String)))
+            .then_some(left_result.ty),
+            BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::Shl
+            | BinaryOperator::Shr
+            | BinaryOperator::Ushr => (left_result.ty == right_result.ty
+                && self.is_integer(left_result.ty))
+            .then_some(left_result.ty),
+            BinaryOperator::Less
+            | BinaryOperator::Greater
+            | BinaryOperator::LessEqual
+            | BinaryOperator::GreaterEqual => (left_result.ty == right_result.ty
+                && (self.is_numeric(left_result.ty)
+                    || self.is_builtin(left_result.ty, BuiltinType::Char)))
+            .then_some(boolean),
+            BinaryOperator::Equal | BinaryOperator::NotEqual => (self
+                .assignable(left_result.ty, right_result.ty)
+                || self.assignable(right_result.ty, left_result.ty))
+            .then_some(boolean),
+            BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr => (self
+                .is_builtin(left_result.ty, BuiltinType::Boolean)
+                && self.is_builtin(right_result.ty, BuiltinType::Boolean))
+            .then_some(boolean),
+            BinaryOperator::InclusiveRange
+            | BinaryOperator::ExclusiveRange
+            | BinaryOperator::To
+            | BinaryOperator::In
+            | BinaryOperator::NotIn
+            | BinaryOperator::Elvis => Some(self.deferred(DeferredReason::Call)),
+        };
         let ty = if let Some(result) = result {
             result
         } else if self.is_error(left_result.ty) || self.is_error(right_result.ty) {

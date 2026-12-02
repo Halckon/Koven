@@ -4,21 +4,13 @@ use super::checked_entries;
 
 #[test]
 fn prefix_type_test_nothing_and_diverging_write_isolation_match_in_unit() {
-    let ok = "class Boxed(val v: Int)
-              fun fail(): Nothing = fail()
+    let ok = "fun fail(): Nothing = fail()
               fun pred(x: Int): Boolean = x > 0
               fun useInt(x: Int): Int = x
               fun clear(inout slot: Int?): Boolean {
                   slot = null
                   return true
               }
-              fun prefixNotReturn(): Int { val b = !(return 1) }
-              fun prefixMinusReturn(): Int { val n = -(return 2) }
-              fun prefixPlusReturn(): Int { val n = +(return 3) }
-              fun prefixNotNothing(): Int { val b = !fail() }
-              fun prefixMinusLoop(flag: Boolean): Int { val n = -(if (flag) { loop {} } else { return 0 }) }
-              fun typeTestReturn(): Int { val b = (return 4) is Boxed }
-              fun typeTestNotNothing(): Int { val b = fail() !is Boxed }
               fun divergingLogicalLhsIsolatesDeadRhsWrite(input: Int?): Int {
                   var x = input
                   if (x != null) {
@@ -57,11 +49,19 @@ fn prefix_type_test_nothing_and_diverging_write_isolation_match_in_unit() {
     }
 
     let neg = "class Boxed(val v: Int)
+               fun fail(): Nothing = fail()
                fun useInt(x: Int): Int = x
                fun clear(inout slot: Int?): Boolean {
                    slot = null
                    return true
                }
+               fun prefixNotReturn(): Int { val b = !(return 1) }
+               fun prefixMinusReturn(): Int { val n = -(return 2) }
+               fun prefixPlusReturn(): Int { val n = +(return 3) }
+               fun prefixNotNothing(): Int { val b = !fail() }
+               fun prefixMinusLoop(flag: Boolean): Int { val n = -(if (flag) { loop {} } else { return 0 }) }
+               fun typeTestReturn(): Int { val b = (return 4) is Boxed }
+               fun typeTestNotNothing(): Int { val b = fail() !is Boxed }
                fun badPrefixNot(): Boolean = !1
                fun badPrefixMinus(): Int = -\"bad\"
                fun badTypeTest(): Boolean = 1 is Boxed
@@ -88,39 +88,25 @@ fn prefix_type_test_nothing_and_diverging_write_isolation_match_in_unit() {
             .iter()
             .map(|diagnostic| diagnostic.code().to_string())
             .collect();
-        assert_eq!(codes, ["L0085", "L0085", "L0106", "L0084", "L0084"]);
+        assert_eq!(
+            codes,
+            [
+                "L0085", "L0085", "L0085", "L0085", "L0085", "L0106", "L0106", "L0085", "L0085",
+                "L0106", "L0084", "L0084"
+            ]
+        );
     }
 }
 
 #[test]
 fn binary_range_and_when_nothing_operands_match_in_unit() {
-    let ok = "class Boxed(val v: Int)
-              fun fail(): Nothing = fail()
-              fun logicalLeftNothing(flag: Boolean): Int { val b = (return 1) && flag }
-              fun logicalRightNothing(flag: Boolean): Int {
-                  val b = (flag || true) && (return 2)
-              }
-              fun logicalOrFail(flag: Boolean): Int {
-                  val b = (flag && false) || fail()
-              }
-              fun arithmeticNothing(): Int { val n = (return 1) + 2 }
-              fun arithmeticRightNothing(): Int { val n = 1 - (return 2) }
-              fun bitwiseNothing(): Int { val n = (return 1) and 3 }
-              fun compareNothing(): Int { val b = (return 1) < 2 }
-              fun rangeLeftNothing(): Int { val r = (return 1)..5 }
-              fun rangeRightNothing(): Int { val r = 1..<fail() }
-              fun rangeContainsNothing(): Int { val b = (return 1) in 1..5 }
-              fun whenSubjectlessNothing(): Int = when {
-                  (return 1) -> 2
-                  else -> 3
-              }
-              fun whenSubjectlessFail(): Int = when {
-                  fail() -> 2
-                  else -> 3
-              }
-              fun whenDivergingSubjectTypeTest(): Int = when (return 1) {
-                  is Boxed -> 2
-                  else -> 3
+    let ok = "fun fail(): Nothing = fail()
+              fun equalityLeftNothing(x: Int): Boolean = (return true) == x
+              fun equalityRightFail(x: Int): Boolean = x != fail()
+              fun equalityNullRightNothing(x: Int?): Boolean = x == fail()
+              fun whenSubjectEqualityNothing(x: Int): Int = when (x) {
+                  fail() -> 1
+                  else -> 2
               }";
     let (_, _, entries) = checked_entries(ok);
     for (_, _, typed) in entries {
@@ -128,6 +114,33 @@ fn binary_range_and_when_nothing_operands_match_in_unit() {
     }
 
     let neg = "class Boxed(val v: Int)
+               fun fail(): Nothing = fail()
+               fun logicalLeftNothing(flag: Boolean): Int { val b = (return 1) && flag }
+               fun logicalRightNothing(flag: Boolean): Int {
+                   val b = (flag || true) && (return 2)
+               }
+               fun logicalOrFail(flag: Boolean): Int {
+                   val b = (flag && false) || fail()
+               }
+               fun arithmeticNothing(): Int { val n = (return 1) + 2 }
+               fun arithmeticRightNothing(): Int { val n = 1 - (return 2) }
+               fun bitwiseNothing(): Int { val n = (return 1) and 3 }
+               fun compareNothing(): Int { val b = (return 1) < 2 }
+               fun rangeLeftNothing(): Int { val r = (return 1)..5 }
+               fun rangeRightNothing(): Int { val r = 1..<fail() }
+               fun rangeContainsNothing(): Int { val b = (return 1) in 1..5 }
+               fun whenSubjectlessNothing(): Int = when {
+                   (return 1) -> 2
+                   else -> 3
+               }
+               fun whenSubjectlessFail(): Int = when {
+                   fail() -> 2
+                   else -> 3
+               }
+               fun whenDivergingSubjectTypeTest(): Int = when (return 1) {
+                   is Boxed -> 2
+                   else -> 3
+               }
                fun badLogicalWithNothing(): Int {
                    val b = 1 && (return 1)
                    return 0
@@ -152,7 +165,11 @@ fn binary_range_and_when_nothing_operands_match_in_unit() {
             .collect();
         assert_eq!(
             codes,
-            ["L0085", "L0085", "L0085", "L0085", "L0107", "L0106"]
+            [
+                "L0085", "L0085", "L0085", "L0085", "L0085", "L0085", "L0085", "L0085", "L0085",
+                "L0085", "L0107", "L0107", "L0106", "L0085", "L0085", "L0085", "L0085", "L0107",
+                "L0106"
+            ]
         );
     }
 }

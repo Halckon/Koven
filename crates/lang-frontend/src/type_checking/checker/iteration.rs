@@ -119,7 +119,7 @@ impl Checker<'_> {
                 if !self.iteration_type_poisoned(element) {
                     plan_binding = self.iteration_binding(binding, element)?;
                 }
-            } else if checked.falls_through && !self.is_builtin(source_type, BuiltinType::Nothing) {
+            } else {
                 let span = self.ast().expressions().get(source)?.span();
                 self.emit_iteration_error(
                     self.invalid_iteration_source_code,

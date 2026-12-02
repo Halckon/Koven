@@ -539,19 +539,6 @@ fn range_view_ownership_primitives_consume_and_mutable_list_recovery_parity() {
 #[test]
 fn for_nothing_source_and_mismatched_lambda_boundary_parity() {
     let ok = "class Boxed(val v: Int)
-              fun fail(): Nothing = fail()
-              fun forReturnSource(): Int {
-                  for (x in (return 1)) { val y = x }
-              }
-              fun forNothingSource(): Int {
-                  for (x in fail()) { val y = x }
-              }
-              fun forDeadBreak(): Int {
-                  loop {
-                      for (x in (return 1)) { break }
-                      break
-                  }
-              }
               fun pendingWrappedOperands(c: Boolean): Int {
                   val a = (if (if (c) { true } else { return 1 }) { return 2 } else { Boxed(1) }).v
                   val b = (if (if (c) { true } else { return 3 }) { return 4 } else { 1 }) as Int
@@ -560,7 +547,20 @@ fn for_nothing_source_and_mismatched_lambda_boundary_parity() {
               }";
     assert!(single_diagnostic_codes(ok).is_empty());
 
-    let neg = "fun take(f: () -> Int): Int = f()
+    let neg = "fun fail(): Nothing = fail()
+               fun forReturnSource(): Int {
+                   for (x in (return 1)) { val y = x }
+               }
+               fun forNothingSource(): Int {
+                   for (x in fail()) { val y = x }
+               }
+               fun forDeadBreak(): Int {
+                   loop {
+                       for (x in (return 1)) { break }
+                       break
+                   }
+               }
+               fun take(f: () -> Int): Int = f()
                fun badReturnInMismatchedLambda(): Int = take({ x -> return 1 })
                fun badBreakInMismatchedLambda(): Int {
                    loop {
@@ -578,7 +578,9 @@ fn for_nothing_source_and_mismatched_lambda_boundary_parity() {
                }";
     assert_eq!(
         single_diagnostic_codes(neg),
-        ["L0084", "L0084", "L0142", "L0088"]
+        [
+            "L0159", "L0159", "L0159", "L0084", "L0084", "L0142", "L0088"
+        ]
     );
 }
 
@@ -619,21 +621,13 @@ fn composite_boolean_required_rhs_and_diverging_value_branch_join_parity() {
 
 #[test]
 fn prefix_type_test_nothing_and_diverging_write_isolation_parity() {
-    let ok = "class Boxed(val v: Int)
-              fun fail(): Nothing = fail()
+    let ok = "fun fail(): Nothing = fail()
               fun pred(x: Int): Boolean = x > 0
               fun useInt(x: Int): Int = x
               fun clear(inout slot: Int?): Boolean {
                   slot = null
                   return true
               }
-              fun prefixNotReturn(): Int { val b = !(return 1) }
-              fun prefixMinusReturn(): Int { val n = -(return 2) }
-              fun prefixPlusReturn(): Int { val n = +(return 3) }
-              fun prefixNotNothing(): Int { val b = !fail() }
-              fun prefixMinusLoop(flag: Boolean): Int { val n = -(if (flag) { loop {} } else { return 0 }) }
-              fun typeTestReturn(): Int { val b = (return 4) is Boxed }
-              fun typeTestNotNothing(): Int { val b = fail() !is Boxed }
               fun divergingLogicalLhsIsolatesDeadRhsWrite(input: Int?): Int {
                   var x = input
                   if (x != null) {
@@ -669,11 +663,19 @@ fn prefix_type_test_nothing_and_diverging_write_isolation_parity() {
     assert!(single_diagnostic_codes(ok).is_empty());
 
     let neg = "class Boxed(val v: Int)
+               fun fail(): Nothing = fail()
                fun useInt(x: Int): Int = x
                fun clear(inout slot: Int?): Boolean {
                    slot = null
                    return true
                }
+               fun prefixNotReturn(): Int { val b = !(return 1) }
+               fun prefixMinusReturn(): Int { val n = -(return 2) }
+               fun prefixPlusReturn(): Int { val n = +(return 3) }
+               fun prefixNotNothing(): Int { val b = !fail() }
+               fun prefixMinusLoop(flag: Boolean): Int { val n = -(if (flag) { loop {} } else { return 0 }) }
+               fun typeTestReturn(): Int { val b = (return 4) is Boxed }
+               fun typeTestNotNothing(): Int { val b = fail() !is Boxed }
                fun badPrefixNot(): Boolean = !1
                fun badPrefixMinus(): Int = -\"bad\"
                fun badTypeTest(): Boolean = 1 is Boxed
@@ -695,43 +697,53 @@ fn prefix_type_test_nothing_and_diverging_write_isolation_parity() {
                }";
     assert_eq!(
         single_diagnostic_codes(neg),
-        ["L0085", "L0085", "L0106", "L0084", "L0084"]
+        [
+            "L0085", "L0085", "L0085", "L0085", "L0085", "L0106", "L0106", "L0085", "L0085",
+            "L0106", "L0084", "L0084"
+        ]
     );
 }
 
 #[test]
 fn binary_range_and_when_nothing_operands_parity() {
-    let ok = "class Boxed(val v: Int)
-              fun fail(): Nothing = fail()
-              fun logicalLeftNothing(flag: Boolean): Int { val b = (return 1) && flag }
-              fun logicalRightNothing(flag: Boolean): Int {
-                  val b = (flag || true) && (return 2)
-              }
-              fun logicalOrFail(flag: Boolean): Int {
-                  val b = (flag && false) || fail()
-              }
-              fun arithmeticNothing(): Int { val n = (return 1) + 2 }
-              fun arithmeticRightNothing(): Int { val n = 1 - (return 2) }
-              fun bitwiseNothing(): Int { val n = (return 1) and 3 }
-              fun compareNothing(): Int { val b = (return 1) < 2 }
-              fun rangeLeftNothing(): Int { val r = (return 1)..5 }
-              fun rangeRightNothing(): Int { val r = 1..<fail() }
-              fun rangeContainsNothing(): Int { val b = (return 1) in 1..5 }
-              fun whenSubjectlessNothing(): Int = when {
-                  (return 1) -> 2
-                  else -> 3
-              }
-              fun whenSubjectlessFail(): Int = when {
-                  fail() -> 2
-                  else -> 3
-              }
-              fun whenDivergingSubjectTypeTest(): Int = when (return 1) {
-                  is Boxed -> 2
-                  else -> 3
+    let ok = "fun fail(): Nothing = fail()
+              fun equalityLeftNothing(x: Int): Boolean = (return true) == x
+              fun equalityRightFail(x: Int): Boolean = x != fail()
+              fun equalityNullRightNothing(x: Int?): Boolean = x == fail()
+              fun whenSubjectEqualityNothing(x: Int): Int = when (x) {
+                  fail() -> 1
+                  else -> 2
               }";
     assert!(single_diagnostic_codes(ok).is_empty());
 
     let neg = "class Boxed(val v: Int)
+               fun fail(): Nothing = fail()
+               fun logicalLeftNothing(flag: Boolean): Int { val b = (return 1) && flag }
+               fun logicalRightNothing(flag: Boolean): Int {
+                   val b = (flag || true) && (return 2)
+               }
+               fun logicalOrFail(flag: Boolean): Int {
+                   val b = (flag && false) || fail()
+               }
+               fun arithmeticNothing(): Int { val n = (return 1) + 2 }
+               fun arithmeticRightNothing(): Int { val n = 1 - (return 2) }
+               fun bitwiseNothing(): Int { val n = (return 1) and 3 }
+               fun compareNothing(): Int { val b = (return 1) < 2 }
+               fun rangeLeftNothing(): Int { val r = (return 1)..5 }
+               fun rangeRightNothing(): Int { val r = 1..<fail() }
+               fun rangeContainsNothing(): Int { val b = (return 1) in 1..5 }
+               fun whenSubjectlessNothing(): Int = when {
+                   (return 1) -> 2
+                   else -> 3
+               }
+               fun whenSubjectlessFail(): Int = when {
+                   fail() -> 2
+                   else -> 3
+               }
+               fun whenDivergingSubjectTypeTest(): Int = when (return 1) {
+                   is Boxed -> 2
+                   else -> 3
+               }
                fun badLogicalWithNothing(): Int {
                    val b = 1 && (return 1)
                    return 0
@@ -749,6 +761,10 @@ fn binary_range_and_when_nothing_operands_parity() {
                }";
     assert_eq!(
         single_diagnostic_codes(neg),
-        ["L0085", "L0085", "L0085", "L0085", "L0107", "L0106"]
+        [
+            "L0085", "L0085", "L0085", "L0085", "L0085", "L0085", "L0085", "L0085", "L0085",
+            "L0085", "L0107", "L0107", "L0106", "L0085", "L0085", "L0085", "L0085", "L0107",
+            "L0106"
+        ]
     );
 }
