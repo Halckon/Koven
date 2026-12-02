@@ -78,6 +78,8 @@ jobs:
             scripts.tests.test_ir1_move_witness_replay \
             scripts.tests.test_ir1_loop_resources \
             scripts.tests.test_ir1_ownership \
+            scripts.tests.test_field_matrix_host \
+            scripts.tests.test_field_reborrow_matrix \
             scripts.tests.test_ir1_reborrow \
             scripts.tests.test_ir1_receiver_calls \
             scripts.tests.test_ir1_straight_line \
@@ -119,6 +121,9 @@ jobs:
         run: python3 -B -m scripts.loan_kernel.rust.tests.pure_move_flow_replay
       - name: Replay fields and wrapper return origins from single-file Phase 2 snapshots
         run: cargo test --locked --offline --manifest-path ../phase2_replay/Cargo.toml
+      - name: Compare 64 field reborrow snapshots with the frozen v1 results
+        working-directory: .
+        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --rust-only
       - name: Replay finite resource handoffs against the native observation
         shell: bash
         run: |
