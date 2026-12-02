@@ -82,5 +82,6 @@ Koven/
 ## 关联
 
 - 相关 Spec：[SPEC-0001](../../archive/specs/0001-bootstrap-cargo-workspace.md)
+- 局部扩展：[ADR-0042](0042-lang-cli-kernel-workspace-member.md)（允许新增零 LLVM / 零第三方依赖的 `lang-cli-kernel` 纯算法成员供 `lang-cli` 直接依赖）
 - 取代的 ADR：无
 - 被以下 ADR 取代：无

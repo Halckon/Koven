@@ -42,6 +42,7 @@ SCOPED_AGENT_DIRS = (
     "lang-frontend",
     "lang-codegen",
     "lang-cli",
+    "lang-cli-kernel",
     "lang-lsp",
     "lang-std",
 )
@@ -55,7 +56,7 @@ EXPECTED_DRAFT_SPEC_IDS = {
     "v0.46": frozenset(),
 }
 EXPECTED_ACCEPTED_ADR_IDS = frozenset(
-    {*(f"{number:04d}" for number in range(1, 25)), "0026", "0027", "0028", "0029", "0030", "0031", "0032", "0033", "0034", "0035", "0037", "0038", "0040", "0041"}
+    {*(f"{number:04d}" for number in range(1, 25)), "0026", "0027", "0028", "0029", "0030", "0031", "0032", "0033", "0034", "0035", "0037", "0038", "0040", "0041", "0042"}
 )
 EXPECTED_PROPOSED_ADR_IDS: frozenset[str] = frozenset({"0025", "0036", "0039"})
 EXPECTED_ARCHIVED_ADR_IDS: frozenset[str] = frozenset()
