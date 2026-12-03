@@ -1,4 +1,4 @@
-use super::whole_call_input::project_with_parameters;
+use super::whole_call_input::{check_with_field_location, project_with_parameters};
 use super::{AFTER, site};
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{Mode, Op, TypeClass};
@@ -434,6 +434,62 @@ fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
 }
 
 #[test]
+fn moving_the_survivor_cannot_supply_two_roots_for_the_next_call() {
+    let names = ["original", "unrelated"];
+    for first in 0..2 {
+        for (from, rhs) in names.iter().enumerate() {
+            for (to, target) in names.iter().enumerate() {
+                for own in 0..2 {
+                    for returned in 0..2 {
+                        let source =
+                            two_calls(first, to, own, returned).replace("Resource(3)", rhs);
+                        let (result, member) =
+                            check_with_field_location(&source, "transfer").unwrap();
+                        // 首次调用后只剩一个实例。有效赋值把它放到目标槽，另一槽必为空。
+                        let (code, local, span, name) = if from == first {
+                            let assignment = format!("{target} = {rhs}");
+                            let end = source.find(&assignment).unwrap() + assignment.len();
+                            ("MOVE_UNAVAILABLE", from, site(end - rhs.len(), end), None)
+                        } else if own == to {
+                            let root = 1 - own;
+                            let place = format!("{}.id", names[root]);
+                            let start = source.rfind(&place).unwrap();
+                            let end = start + place.len();
+                            (
+                                "LOAN_UNAVAILABLE",
+                                root,
+                                site(start, end),
+                                Some(site(end - 2, end)),
+                            )
+                        } else {
+                            let arg = format!(", {})", names[own]);
+                            let start = source.rfind(&arg).unwrap() + ", ".len();
+                            (
+                                "MOVE_UNAVAILABLE",
+                                own,
+                                site(start, start + names[own].len()),
+                                None,
+                            )
+                        };
+                        assert_eq!(
+                            result,
+                            Err(Failure::Reject {
+                                code,
+                                local,
+                                span,
+                                conflict: None
+                            }),
+                            "{source}"
+                        );
+                        assert_eq!(member, name, "{source}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_repeated_field_call_resolves_its_own_field_and_requires_the_same_declaration() {
     let source = two_calls(1, 1, 1, 0);
     let first = "inspect(original.id, unrelated)";
@@ -484,8 +540,6 @@ fn the_repeated_field_call_resolves_its_own_field_and_requires_the_same_declarat
 
 #[test]
 fn only_an_unavailable_field_read_exposes_the_member_name_for_native_comparison() {
-    use super::whole_call_input::check_with_field_location;
-
     for (moved, root) in [(0, "original"), (1, "unrelated")] {
         for returned in 0..2 {
             let source = two_calls(moved, 1 - moved, 1 - moved, returned)

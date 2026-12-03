@@ -1,4 +1,4 @@
-//! 投影两个局部的直接构造、同步 Borrow/Own 调用、可选的新值赋值和同一字段函数的再次调用，以及返回名称的消费。
+//! 投影两个局部的直接构造、同步 Borrow/Own 调用、可选的根赋值和同一字段函数的再次调用，以及返回名称的消费。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
