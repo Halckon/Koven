@@ -67,6 +67,7 @@ jobs:
             scripts.tests.test_ir0_attribution_sampler \
             scripts.tests.test_ir0_graph \
             scripts.tests.test_ir0_roadmap_schema \
+            scripts.tests.test_caller_rust_transport \
             scripts.tests.test_ir1_borrow_returns \
             scripts.tests.test_cleanup_drift_replay \
             scripts.tests.test_ir1_cleanup \
@@ -125,6 +126,19 @@ jobs:
       - name: Compare 64 field reborrow snapshots with the frozen v1 results
         working-directory: .
         run: python3 -m scripts.loan_kernel.field_reborrow_matrix --rust-only
+      - name: Check both paths of the four caller fixtures through the Rust example
+        working-directory: .
+        run: |
+          python3 - <<'PYTHON'
+          from scripts.loan_kernel import caller_rust_replay as rust, ir1_caller_branches as branches
+          sources = [branches.diff.CORPUS / f"caller-{case}.ko" for case in branches.CASES]
+          status, rows = rust.run(sources)
+          if status != "OK":
+              raise SystemExit(status)
+          for case, source, row in zip(branches.CASES, sources, rows):
+              if not branches.matches_rust(case, source, row):
+                  raise SystemExit(f"{case}: {row}")
+          PYTHON
       - name: Replay finite resource handoffs against the native observation
         shell: bash
         run: |

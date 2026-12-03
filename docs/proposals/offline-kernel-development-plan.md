@@ -361,6 +361,15 @@ python3 -m scripts.loan_kernel.field_reborrow_matrix --compiler /path/to/kovenc
 
 [234 份组合回归](../../scripts/loan_kernel/phase2_replay/tests/arm_local_cases/matrix.rs)逐一核对起借位置、借用判定和未起借路径上两个局部的结果。固定 `728508a6` 与 `9ffb63d7` 各在静态检查中接受 104 份、拒绝 130 份。每份拒例的首个错误码及三个字节区间均与路径结果吻合，20 份还有后续错误。两份工件运行原始 `caller-arm-local.ko`、仅调用 true、仅调用 false 三个入口时均在原生构建阶段报 `UnsupportedNode`，没有执行产物可用于验证两臂的实际输出。
 
+### 调用方分支的三方重放
+
+运行 `python3 -m scripts.loan_kernel.ir1_caller_branches --compiler <kovenc> --rust-replay`。
+四份固定输入逐份复制一次，Python 图、固定编译器和 Rust 宿主读取同一快照。
+前两者核对整程序结论与拒例位置，Rust 另外核对两臂的来源、借用终点或冲突区间，以及无借用臂各根的去向。
+三方模式退出 0 表示四例均匹配，1 表示结果齐全但有差异，2 表示输入或证据不完整。
+省略 `--rust-replay` 可运行原双向对照。两种入口在前文登记的五份固定工件（`5d979638`、`7c90d95c`、`bff0be0e`、`728508a6`、`9ffb63d7`）上均为一例接受、三例拒绝。
+CI 单独运行 Rust 逐臂检查，固定编译器对照需显式提供工件。
+
 ## P2 扩展证据与迁移边界
 
 三个扩展先用现有 Python 分析入口和固定编译器取证，保持与 Rust 切片的独立性。下列命令从仓库根目录运行，末尾均追加 `--compiler <kovenc 路径>`。使用的两份工件见 P0 首轮验证表。扩展用例单独计数。

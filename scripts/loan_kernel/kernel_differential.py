@@ -190,15 +190,19 @@ def source_span(source, line, token, prefix=b""):
     return column, start, start + len(token)
 
 
-def matches_v1_location(location, source, line, token, prefix=b""):
-    location_span = source_span(source, line, token, prefix)
-    if location_span is None or not isinstance(location, dict):
+def has_v1_location(location):
+    if not isinstance(location, dict) or not isinstance(location.get("source"), str):
         return False
     for key in ("start", "end"):
         position = location.get(key)
         if not isinstance(position, dict) or any(type(position.get(axis)) is not int for axis in ("line", "column")):
             return False
-    if any(type(location.get(key)) is not int for key in ("byte_start", "byte_end")):
+    return all(type(location.get(key)) is int for key in ("byte_start", "byte_end"))
+
+
+def matches_v1_location(location, source, line, token, prefix=b""):
+    location_span = source_span(source, line, token, prefix)
+    if location_span is None or not has_v1_location(location):
         return False
     column, byte_start, byte_end = location_span
     end_column = column + len(token.decode("utf-8"))
