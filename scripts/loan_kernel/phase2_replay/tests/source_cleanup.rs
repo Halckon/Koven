@@ -6,6 +6,8 @@ mod explicit_exit;
 mod factory;
 #[path = "source_cleanup/factory_local.rs"]
 mod factory_local;
+#[path = "source_cleanup/factory_scope.rs"]
+mod factory_scope;
 #[path = "source_cleanup/guarded_output.rs"]
 mod guarded_output;
 mod host;
