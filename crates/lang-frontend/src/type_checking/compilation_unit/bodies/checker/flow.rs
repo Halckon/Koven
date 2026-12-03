@@ -470,14 +470,25 @@ impl BodyChecker<'_> {
             carried.retain(|key, _| !writes.contains(key));
         }
         let types = self.signatures.types();
+        let (right_yes, right_no) =
+            self.parts
+                .structural_boolean_outcomes_at(source, self.file(source), right);
         if operator == BinaryOperator::LogicalAnd {
             let when_true = extend_facts(types, &left_true, &right_true);
-            let right_false_path = extend_facts(types, &left_true, &right_false);
-            let when_false = intersect_facts(&left_false, &right_false_path);
+            let when_false = if right_no {
+                let right_false_path = extend_facts(types, &left_true, &right_false);
+                intersect_facts(&left_false, &right_false_path)
+            } else {
+                left_false
+            };
             Ok((when_true, when_false))
         } else {
-            let right_true_path = extend_facts(types, &left_false, &right_true);
-            let when_true = intersect_facts(&left_true, &right_true_path);
+            let when_true = if right_yes {
+                let right_true_path = extend_facts(types, &left_false, &right_true);
+                intersect_facts(&left_true, &right_true_path)
+            } else {
+                left_true
+            };
             let when_false = extend_facts(types, &left_false, &right_false);
             Ok((when_true, when_false))
         }

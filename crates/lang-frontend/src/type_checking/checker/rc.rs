@@ -36,13 +36,17 @@ impl Checker<'_> {
         let Some(payload_type) = self.rc_payload_type(receiver_result.ty) else {
             return Ok(None);
         };
+        let receiver_exits = self.pending_expression_exit(receiver, receiver_result.falls_through);
+        self.note_pending_exit(expression, receiver_exits);
         if !type_arguments.is_empty() {
             self.emit(
                 self.type_argument_arity_code,
                 "Rc.share accepts no type arguments",
                 name_span,
             )?;
-            self.check_construction_operands(arguments)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_construction_operands(arguments)
+            })?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,
@@ -51,7 +55,9 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&[], arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_construction_operands(arguments)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_construction_operands(arguments)
+            })?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,
