@@ -1,10 +1,12 @@
 //! 从已验证的 Phase 2 事实投影根槽移交、重初始化或嵌套词法域退出。
+mod counted;
 mod resource;
 mod roots;
 mod scoped;
 #[path = "../host/source.rs"]
 mod source;
 
+pub(super) use counted::counted_from_source;
 pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
 use source::Source;
 
@@ -215,6 +217,16 @@ fn with_guarded_body<T>(
     target: &str,
     project: impl FnOnce(&Source<'_>, DeclarationId, UnitSymbolId, StatementId) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_unary_body(source, entry_path, target, BuiltinType::Boolean, project)
+}
+
+fn with_unary_body<T>(
+    source: &str,
+    entry_path: Option<&std::path::Path>,
+    target: &str,
+    parameter: BuiltinType,
+    project: impl FnOnce(&Source<'_>, DeclarationId, UnitSymbolId, StatementId) -> Result<T, String>,
+) -> Result<T, String> {
     with_source_at(source, entry_path, |ast, names, typed| {
         let decl = match entry_path {
             Some(_) => function_in_source(names, ast.source_id(), target)?,
@@ -226,9 +238,9 @@ fn with_guarded_body<T>(
             typed,
             unit: decl.source_unit(),
         };
-        let boolean = facts.builtin(BuiltinType::Boolean)?;
-        let (guard, body) = facts.unary_body(decl, ParameterMode::Borrow, boolean)?;
-        project(&facts, decl.id(), guard, body)
+        let ty = facts.builtin(parameter)?;
+        let (symbol, body) = facts.unary_body(decl, ParameterMode::Borrow, ty)?;
+        project(&facts, decl.id(), symbol, body)
     })
 }
 
