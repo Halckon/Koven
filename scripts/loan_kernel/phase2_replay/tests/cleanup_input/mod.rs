@@ -6,7 +6,7 @@ mod scoped;
 #[path = "../host/source.rs"]
 mod source;
 
-pub(super) use counted::counted_from_source;
+pub(super) use counted::{counted_from_source, project_counted};
 pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
 use source::Source;
 
