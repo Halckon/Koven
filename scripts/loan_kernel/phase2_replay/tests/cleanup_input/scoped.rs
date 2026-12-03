@@ -10,9 +10,9 @@ use lang_frontend::{
 use std::collections::BTreeMap;
 
 mod entry;
-mod output;
+use super::output::Outputs;
+pub(super) use entry::main_output;
 pub(in super::super) use entry::scoped_main_output_literals;
-use output::Outputs;
 
 pub(in super::super) fn scoped_from_source(source: &str, target: &str) -> Result<Input, String> {
     Ok(project(source, target)?.0)

@@ -1,12 +1,5 @@
 //! 对齐 #519 原件与 #593 可原生执行的显式出口，检查两条路径的持有者。
-use super::{CONDITIONAL, action, cleanup, cleanup_input, graph, host, ownership};
-
-fn at_join(arm: &str, tail: &str) -> String {
-    CONDITIONAL.replace(
-        "}\n    println(\"join\")",
-        &format!("}}{arm}\n    println(\"join\"){tail}"),
-    )
-}
+use super::{action, at_join, cleanup, cleanup_input, graph, host, ownership};
 
 #[test]
 fn the_retained_arm_and_common_exit_keep_their_source_sites_and_cleanup_order() {
