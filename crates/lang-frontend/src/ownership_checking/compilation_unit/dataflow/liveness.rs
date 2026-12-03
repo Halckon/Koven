@@ -695,11 +695,11 @@ impl Builder<'_, '_> {
                     );
                 }
                 let mut live = live_after;
-                if operator == AssignmentOperator::Assign
-                    && let Some(place) = self.checker.place(target)?
-                    && place.fields().is_empty()
-                    && place.element().is_none()
-                {
+                let root_assign = operator == AssignmentOperator::Assign
+                    && self.checker.place(target)?.is_some_and(|place| {
+                        place.fields().is_empty() && place.element().is_none()
+                    });
+                if root_assign && let Some(place) = self.checker.place(target)? {
                     live.remove(&place.root());
                 }
                 live = self.expression(
@@ -709,7 +709,7 @@ impl Builder<'_, '_> {
                     },
                     live,
                 )?;
-                if operator == AssignmentOperator::Assign {
+                if root_assign {
                     Ok(live)
                 } else {
                     self.expression(target, ExpressionUse::Read, live)

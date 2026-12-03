@@ -88,17 +88,18 @@ impl DropPlanner<'_, '_> {
             return self.map_assignment(id, target, state);
         }
         if let Some(descriptor) = self.checker.element_place_descriptor(target)? {
-            self.expression(
+            if !self.expression(
                 descriptor.receiver().expression(),
                 DropExpressionUse::Place,
                 state,
-            )?;
-            self.expression(
+            )? || !self.expression(
                 descriptor.index().expression(),
                 DropExpressionUse::Read,
                 state,
-            )?;
-            self.expression(value, DropExpressionUse::Consume, state)?;
+            )? || !self.expression(value, DropExpressionUse::Consume, state)?
+            {
+                return Ok(false);
+            }
             if self.checker.typed.copyability(descriptor.element_type()) == Copyability::MoveOnly {
                 self.push_fact(PlannerDropFact::new(
                     PlannerDropPoint::AfterReplacement(id),
