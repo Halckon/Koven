@@ -99,19 +99,33 @@ fn project_body(
             tail = first + 2;
             blocks[2].edge = Edge::Branch(first, first + 1);
             blocks[2].span = bytes(facts.expression(*condition)?.span());
+            let mut has_continuation = false;
             // 槽编号按声明身份共享，活跃寿命只属于实际进入的臂。
             for (ids, span) in [yes, no] {
+                let (ids, returned) = facts.split_return(ids)?;
                 let mut statements = Vec::new();
                 let mut arm = Vec::new();
                 for &id in ids {
                     facts.iteration_step(id, &mut slots, &mut arm, &mut statements)?;
                 }
-                close_slots(&arm, at_end(span), &mut statements);
+                let (edge, span) = if let Some(exit) = returned {
+                    // 返回绕过公共后缀。另一臂仍需本轮槽，不能清空 active。
+                    close_slots(&arm, exit, &mut statements);
+                    close_slots(&active, exit, &mut statements);
+                    (Edge::Return, exit)
+                } else {
+                    has_continuation = true;
+                    close_slots(&arm, at_end(span), &mut statements);
+                    (Edge::Goto(tail), span)
+                };
                 blocks.push(Block {
                     statements,
-                    edge: Edge::Goto(tail),
+                    edge,
                     span,
                 });
+            }
+            if !has_continuation {
+                return Err("expected at least one arm to continue the counted loop".into());
             }
             let mut statements = Vec::new();
             for &id in &effects[position + 1..] {
