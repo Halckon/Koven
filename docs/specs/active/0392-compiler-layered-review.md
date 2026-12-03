@@ -17424,3 +17424,30 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test while_flow_facts`：71 + 169 + 320 + 146 + 29 = 735 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
 - `python3 scripts/check_docs.py`：通过。
+
+## 651. E5 Single 括号 `(null)` 比较字面量分类与流收窄对等
+
+沿 E5 复审定位 Single 相对 Unit `nullable.rs::is_null_comparison_literal` 的三处括号 `(null)` 漏识别缺口：Single `checker/flow.rs::null_comparison_facts`、`checker/pending_operands.rs::check_eager_binary_operands` 与 `checker/expression.rs::record_null_comparison` 仅直接匹配裸 `Expression::Literal(LiteralKind::Null)` 而未解包 `Expression::Group`，导致 `if (x != (null))` / `if ((null) == x)` 在 Single 中缺失预期可空上下文、无法触发非空收窄或漏记 null 比较事实。
+
+修复在 `crates/lang-frontend/src/type_checking/checker/flow.rs`（669 行）新增 `is_null_comparison_literal` 辅助函数并在上述三处统一调用（`pending_operands.rs` 162 行、`expression.rs` 975 行），与 Unit 完全对齐。
+
+## 652. E5 `SyntacticJumps` 单目、索引、赋值与二元运算必停证明补全
+
+沿 E5 控制流复审定位共享循环头预扫描缺口：`crates/lang-frontend/src/type_checking/flow_effects/syntactic_jumps.rs::SyntacticJumps::rule`（353 行）此前仅对 `PrefixOperator::Not`、`Group`、`String`、`Member`、`Call`、`If`、`When` 递归传播必停证明，对 `Prefix::Plus/Minus`、`Cast`、`TypeTest`、`NonNullAssert`、`Propagate`、`CallableReference`、`Index`、`Assignment` 及所有 `Binary` 均保守返回 `Rule::Known(false)`，导致 `while` 循环体中诸如 `val b = (return x) == 0; x = null`、`val b = (flag || true) && pred(return x); x = null`、`val v = xs[return x]; x = null` 或 `val n = (return x) as Int; x = null` 的死后继写入仍污染循环头并失效外层非空收窄。
+
+修复在 `SyntacticJumps::rule` 完整覆盖上述无条件子操作数表达式，以及急切二元运算（左右均参与顺序必停）、短路逻辑二元运算（`rhs_is_required` 为真时左右均参与，否则仅左式）与 Elvis（仅左式）。
+
+## 653–654. E5 `flow_effects` 赋值、索引与短路二元（`&&`/`||`/`?:`）在 `operand_stops` 下的死写入截断
+
+沿 E5 复审继续清理 `crates/lang-frontend/src/type_checking/flow_effects.rs::collect_mutation_targets`（997 行）在循环预扫描模式（`track_loop_writes == false`，此时 `expression_completes` 恒为 `true`）下的死写入泄漏：
+- **§653**：`Expression::Assignment` 与 `Expression::Index` 此前调用 `expression_completes` 而非 `!operand_stops(..., &mut syntactic_jumps)?`，导致 `while (flag) { x = (return x) }` 的死写回与 `while (flag) { arr[return x] = clearInt(&x) }` 的死右值写入仍被计入循环写入集合；
+- **§654**：`Expression::Binary` 仅在默认急切分支检查 `!operand_stops(*left)`，`&&`/`||`/`?:` 分支在左式发散时仍压入 `ConditionalSite::RightOperand(*right)`，导致 `while (flag) { val b = pred(return x) && clear(&x) }` 与 `while (flag) { val v = makeNullable(return x) ?: clearInt(&x) }` 的死右式写入仍污染外层收窄。
+
+修复在 `Expression::Binary` 外层统一以 `if !operand_stops(*left, &mut syntactic_jumps)?` 拦截发散左式，并将 `Expression::Assignment` 与 `Expression::Index` 统一改为 `!operand_stops(..., &mut syntactic_jumps)?`。在 `tests/type_checking/nominal_unit/flow_e5.rs`（641 行）与 `single_flow_parity_e5_tests.rs`（257 行）补齐 `§651`–`§654` 双入口正反回归测试。
+
+本批（`§651`–`§654`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改 `.rs` 文件均 ≤ 1000 行（最大为 `flow_effects.rs` 997 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity`：20 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test while_flow_facts`：71 + 169 + 320 + 147 + 29 = 736 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
+- `python3 scripts/check_docs.py`：通过。

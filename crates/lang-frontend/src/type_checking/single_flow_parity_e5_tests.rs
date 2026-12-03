@@ -122,3 +122,136 @@ fn type_test_lhs_non_short_circuit_when_group_null_and_map_for_parity() {
         ["L0106", "L0084", "L0084", "L0106", "L0084", "L0088"]
     );
 }
+
+#[test]
+fn grouped_null_comparison_and_loop_prescan_dead_writes_parity() {
+    let ok = "fun pred(x: Int): Boolean = x > 0
+              fun useInt(x: Int): Int = x
+              fun makeNullable(x: Int): Int? = x
+              fun clear(inout slot: Int?): Boolean {
+                  slot = null
+                  return true
+              }
+              fun clearInt(inout slot: Int?): Int {
+                  slot = null
+                  return 1
+              }
+              fun groupedNullNotEqualNarrows(x: Int?): Int {
+                  if (x != (null)) {
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun groupedNullLeftEqualNarrowsElse(x: Int?): Int {
+                  if ((null) == x) {
+                      return 0
+                  } else {
+                      return useInt(x)
+                  }
+              }
+              fun whileDeadAfterEagerBinaryKeepsNarrowing(flag: Boolean, input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      while (flag) {
+                          val b = (return x) == 0
+                          x = null
+                      }
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun whileDeadAfterRequiredLogicalRhsKeepsNarrowing(flag: Boolean, input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      while (flag) {
+                          val b = (flag || true) && pred(return x)
+                          x = null
+                      }
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun whileDeadAfterIndexAndCastKeepsNarrowing(
+                  flag: Boolean,
+                  xs: List<Int>,
+                  input: Int?
+              ): Int {
+                  var x = input
+                  if (x != null) {
+                      while (flag) {
+                          val v = xs[return x]
+                          x = null
+                      }
+                      while (flag) {
+                          val n = (return x) as Int
+                          x = null
+                      }
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun whileDivergingAssignmentAndIndexWriteKeepNarrowing(
+                  flag: Boolean,
+                  arr: Array<Int>,
+                  input: Int?
+              ): Int {
+                  var x = input
+                  if (x != null) {
+                      while (flag) {
+                          x = (return x)
+                      }
+                      while (flag) {
+                          arr[return x] = clearInt(&x)
+                      }
+                      return useInt(x)
+                  }
+                  return 0
+              }
+              fun whileDivergingShortCircuitLhsIsolatesDeadRhs(flag: Boolean, input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      while (flag) {
+                          val b = pred(return x) && clear(&x)
+                      }
+                      while (flag) {
+                          val v = makeNullable(return x) ?: clearInt(&x)
+                      }
+                      return useInt(x)
+                  }
+                  return 0
+              }";
+    assert!(single_diagnostic_codes(ok).is_empty());
+
+    let neg = "fun useInt(x: Int): Int = x
+               fun clear(inout slot: Int?): Boolean {
+                   slot = null
+                   return true
+               }
+               fun groupedNullEqualDoesNotNarrowThen(x: Int?): Int {
+                   if (x == (null)) {
+                       return useInt(x)
+                   }
+                   return 0
+               }
+               fun whileCompletingAssignmentInvalidates(flag: Boolean, input: Int?): Int {
+                   var x = input
+                   if (x != null) {
+                       while (flag) {
+                           x = null
+                       }
+                       return useInt(x)
+                   }
+                   return 0
+               }
+               fun whileCompletingLogicalLhsInvalidatesViaRhs(flag: Boolean, input: Int?): Int {
+                   var x = input
+                   if (x != null) {
+                       while (flag) {
+                           val b = flag && clear(&x)
+                       }
+                       return useInt(x)
+                   }
+                   return 0
+               }";
+    assert_eq!(single_diagnostic_codes(neg), ["L0084", "L0084", "L0084"]);
+}

@@ -540,21 +540,29 @@ impl Checker<'_> {
         }
     }
 
+    pub(super) fn is_null_comparison_literal(
+        &self,
+        mut expression: ExpressionId,
+    ) -> Result<bool, TypeCheckingError> {
+        loop {
+            match self.ast().expressions().get(expression)?.payload() {
+                Expression::Group { expression: inner } => expression = *inner,
+                Expression::Literal(LiteralKind::Null) => return Ok(true),
+                _ => return Ok(false),
+            }
+        }
+    }
+
     fn null_comparison_facts(
         &self,
         left: ExpressionId,
         operator: BinaryOperator,
         right: ExpressionId,
     ) -> Result<ConditionFacts, TypeCheckingError> {
-        let left_null = matches!(
-            self.ast().expressions().get(left)?.payload(),
-            Expression::Literal(LiteralKind::Null)
-        );
-        let right_null = matches!(
-            self.ast().expressions().get(right)?.payload(),
-            Expression::Literal(LiteralKind::Null)
-        );
-        let candidate = match (left_null, right_null) {
+        let candidate = match (
+            self.is_null_comparison_literal(left)?,
+            self.is_null_comparison_literal(right)?,
+        ) {
             (true, false) => right,
             (false, true) => left,
             _ => return Ok((BTreeMap::new(), BTreeMap::new())),
