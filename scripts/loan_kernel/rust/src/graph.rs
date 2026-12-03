@@ -179,7 +179,7 @@ fn validate_operations(input: &Input, allow_field_calls: bool) -> Result<(), Fai
                             block.statements[..index].last().map(|s| &s.op),
                             Some(Op::StorageLive(local)) if *local == to))
                     {
-                        return Err(Failure::Invalid("Own 形参须在绑定前直接打开不可变词法槽"));
+                        return Err(Failure::Invalid("Own 交付须在绑定前直接打开不可变词法槽"));
                     }
                     if from == to || source.ty != target.ty {
                         return Err(Failure::Invalid(

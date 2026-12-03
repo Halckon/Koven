@@ -71,7 +71,7 @@ fn two_local_constructions_remain_distinct_even_at_the_same_source_span() {
     let returns: Vec<_> = arm
         .iter()
         .filter_map(|s| {
-            let Op::Transfer { from, to } = s.op else {
+            let Op::BindOwn { from, to } = s.op else {
                 return None;
             };
             let operand = source.find("return original").unwrap() + "return ".len();
@@ -130,15 +130,21 @@ fn two_local_constructions_remain_distinct_even_at_the_same_source_span() {
 
 #[test]
 fn moving_the_formal_cannot_create_a_fresh_result_site() {
-    let source = both_named().replace(
-        "val original = Resource(\"handoff result\")",
-        "val original = previous",
-    );
-    host::with_source(&source, |_, _, _| Ok(())).unwrap();
-    assert_eq!(
-        main_output(&source).unwrap_err(),
-        "factory local requires direct construction"
-    );
+    let source = both_named()
+        .replace(
+            "val original = Resource(\"handoff result\")",
+            "val original = previous",
+        )
+        .replace("    consume(previous)\n", "")
+        .replace(
+            "original = fresh()",
+            "original = afterHandoff(original)\n        original = afterHandoff(original)",
+        );
+    let graph = cleanup_input::from_source(&source, "replaceIf").unwrap();
+    // 两次调用重新打开相同的局部槽。两条路径在出口交付相同的原始实例。
+    let taken = replay(&graph, &[0, 1, 3]).unwrap();
+    let skipped = replay(&graph, &[0, 2, 3]).unwrap();
+    assert_eq!(taken, skipped);
 }
 
 #[test]
