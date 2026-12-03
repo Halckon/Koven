@@ -64,6 +64,7 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
                     | Op::Move(_)
                     | Op::Transfer { .. }
                     | Op::CallUnit { .. }
+                    | Op::CallSharedFieldOwn { .. }
             )
         });
         transfer_block(
@@ -120,6 +121,10 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                     continue;
                 }
                 Op::Move(from) | Op::Transfer { from, .. } if *from == local => consume(stmt.span),
+                Op::CallSharedFieldOwn {
+                    arguments: [_, owned],
+                    ..
+                } if owned.local == local => consume(owned.span),
                 Op::CallUnit { callee, arguments } => input.callees[*callee]
                     .iter()
                     .zip(arguments)
