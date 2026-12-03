@@ -1,3 +1,5 @@
+#[path = "fields/prints.rs"]
+mod prints;
 use super::whole_call_input::project_with_parameters;
 use super::{AFTER, site};
 use koven_offline_kernel::Failure;
