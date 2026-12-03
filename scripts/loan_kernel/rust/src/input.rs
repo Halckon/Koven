@@ -56,7 +56,7 @@ pub struct Field {
     pub span: Span,
 }
 
-/// 实参的根局部及完整表达式区间。直接调用使用整值，字段调用另外保留所选字段。
+/// 已解析操作数的根局部与表达式区间；字段调用另含字段身份。
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
     pub local: LocalId,
@@ -70,6 +70,11 @@ pub enum Op {
     Init(LocalId),
     /// RHS 已正常交付该点构造的新实例。回收可变槽仍持有的旧值，再安装新实例。
     ReplaceFresh(LocalId),
+    /// 移交 RHS 实例，回收目标剩余的旧值，再写入同一实例；允许同槽赋值。
+    ReplaceFrom {
+        source: Argument,
+        to: LocalId,
+    },
     Move(LocalId),
     Transfer {
         from: LocalId,

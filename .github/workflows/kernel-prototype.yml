@@ -123,6 +123,16 @@ jobs:
         run: python3 -B -m scripts.loan_kernel.rust.tests.pure_move_flow_replay
       - name: Replay fields and wrapper return origins from single-file Phase 2 snapshots
         run: cargo test --locked --offline --manifest-path ../phase2_replay/Cargo.toml
+      - name: Check accepted and rejected Phase 2 receiver records
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --offline --manifest-path ../phase2_replay/Cargo.toml --example receiver_check
+          host=../phase2_replay/target/debug/examples/receiver_check
+          "$host" ../differential_cases/receiver-reservation-completed-read.ko |
+            diff -u <(echo '{"verdict":"ACCEPT"}') -
+          "$host" ../differential_cases/receiver-reservation-live-shared.ko |
+            diff -u <(echo '{"verdict":"REJECT","code":"LOAN_ACTIVATION_CONFLICT","primary":[296,302],"origin":[284,290]}') -
       - name: Compare 64 field reborrow snapshots with the frozen v1 results
         working-directory: .
         run: python3 -m scripts.loan_kernel.field_reborrow_matrix --rust-only

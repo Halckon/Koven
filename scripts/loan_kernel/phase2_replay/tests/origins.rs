@@ -398,3 +398,5 @@ fn project_named_arguments_keep_the_formal_origin_and_original_utf8_offsets() {
         })
     );
 }
+
+mod project_caller_cases;
