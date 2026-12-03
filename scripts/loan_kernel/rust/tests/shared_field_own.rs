@@ -316,6 +316,70 @@ fn lexical_call(same_owner: bool) -> Input {
 }
 
 #[test]
+fn moving_before_the_field_read_rejects_the_read_of_the_empty_root() {
+    let mut cfg = lexical_call(true);
+    own_first(&mut cfg);
+    let error = Failure::Reject {
+        code: "LOAN_UNAVAILABLE",
+        local: 0,
+        span: span(204, 215),
+        conflict: None,
+    };
+    assert_eq!(check_flow(cfg.clone()), Err(error.clone()));
+    assert_eq!(trace::all_returns(&cfg), Err(error));
+}
+
+// 对调形参和实参，保留各值的字节长度和中间的逗号空格。
+fn own_first(cfg: &mut Input) {
+    cfg.callees[0].swap(0, 1);
+    let Op::CallSharedFieldOwn { arguments, .. } = &mut cfg.blocks[0].statements[2].op else {
+        unreachable!()
+    };
+    let [field, own] = *arguments;
+    let end = field.span.start + (own.span.end - own.span.start);
+    arguments[0] = Argument {
+        span: span(field.span.start, end),
+        ..own
+    };
+    arguments[1] = Argument {
+        span: span(end + 2, own.span.end),
+        ..field
+    };
+}
+
+#[test]
+fn a_later_move_points_to_the_first_operand_even_when_the_field_owner_has_another_type() {
+    let mut cfg = fixture(false);
+    own_first(&mut cfg);
+    cfg.types.push(TypeClass::PureMoveOnly);
+    cfg.locals[1].ty = 2;
+    cfg.callees[0][0].ty = 2;
+    assert_eq!(check_flow(cfg.clone()), Ok(()));
+    cfg.blocks[0].statements[3].op = Op::Move(1);
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(span(194, 203))));
+
+    let Op::CallSharedFieldOwn { field, .. } = &mut cfg.blocks[0].statements[2].op else {
+        unreachable!()
+    };
+    field.owner = 2;
+    assert!(matches!(check_flow(cfg), Err(Failure::Invalid(_))));
+}
+
+#[test]
+fn reversed_delivery_records_argument_zero_and_leaves_the_field_owner_for_return() {
+    let mut cfg = lexical_call(false);
+    own_first(&mut cfg);
+    let events = trace::all_returns(&cfg).unwrap().remove(&vec![0]).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (e.disposition, e.owner, e.instance.site.init_index))
+            .collect::<Vec<_>>(),
+        [(Own { argument: 0 }, 1, 1), (Return, 0, 0)]
+    );
+}
+
+#[test]
 fn the_field_owner_survives_and_only_the_second_argument_is_delivered() {
     let cfg = lexical_call(false);
     let checked = analyze(graph::validate(cfg.clone()).unwrap()).unwrap();
@@ -363,6 +427,12 @@ fn the_field_owner_survives_and_only_the_second_argument_is_delivered() {
 #[test]
 fn the_call_clears_only_the_owned_flag_even_when_both_roots_need_flags() {
     let mut cfg = lexical_call(false);
+    assert_branch_flags(cfg.clone());
+    own_first(&mut cfg);
+    assert_branch_flags(cfg);
+}
+
+fn assert_branch_flags(mut cfg: Input) {
     let call = cfg.blocks[0].statements.pop().unwrap();
     let other = Statement {
         op: Op::Move(0),

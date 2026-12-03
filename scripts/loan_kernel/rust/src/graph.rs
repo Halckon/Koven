@@ -62,20 +62,26 @@ fn validate_call(
         {
             return Err(Failure::Invalid("invalid projected field declaration"));
         }
-        if !matches!(params.as_slice(), [shared, own] if shared.mode == Mode::Shared && own.mode == Mode::Own)
-        {
+        let valid_modes = match params.as_slice() {
+            [a, b] => matches!(
+                (a.mode, b.mode),
+                (Mode::Shared, Mode::Own) | (Mode::Own, Mode::Shared)
+            ),
+            _ => false,
+        };
+        if !valid_modes {
             return Err(Failure::Invalid(
                 "projected call requires a shared field and an owned root",
             ));
         }
     }
     let mut previous_end = span.start;
-    for (i, (param, arg)) in params.iter().zip(args).enumerate() {
+    for (param, arg) in params.iter().zip(args) {
         let local = input
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
-        let ty = if i == 0
+        let ty = if param.mode == Mode::Shared
             && let Some(field) = borrowed_field
         {
             if local.ty != field.owner {

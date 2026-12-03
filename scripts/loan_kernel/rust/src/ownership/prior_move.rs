@@ -1,7 +1,7 @@
 //! 对单个整值移动失败，在合法执行前缀上查找唯一的先前消费点。
 use super::{inspect_flow, transfer_block, validate_flow_input};
 use crate::Failure;
-use crate::input::{BlockId, Input, LocalId, Mode, Op, Span};
+use crate::input::{Argument, BlockId, Input, LocalId, Mode, Op, Span};
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
 
@@ -117,6 +117,13 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                 State::Moved(site) => ControlFlow::Break(Some(site)),
                 State::Unknown => ControlFlow::Break(None),
             };
+            let mut call = |callee: usize, arguments: &[Argument]| {
+                input.callees[callee]
+                    .iter()
+                    .zip(arguments)
+                    .filter(|(p, a)| p.mode == Mode::Own && a.local == local)
+                    .try_for_each(|(_, a)| consume(a.span))
+            };
             let access = match &stmt.op {
                 Op::StorageLive(slot) | Op::StorageDead(slot) if *slot == local => {
                     state = State::Unknown;
@@ -141,14 +148,9 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                 }
                 Op::Move(from) | Op::Transfer { from, .. } if *from == local => consume(stmt.span),
                 Op::CallSharedFieldOwn {
-                    arguments: [_, owned],
-                    ..
-                } if owned.local == local => consume(owned.span),
-                Op::CallUnit { callee, arguments } => input.callees[*callee]
-                    .iter()
-                    .zip(arguments)
-                    .filter(|(p, a)| p.mode == Mode::Own && a.local == local)
-                    .try_for_each(|(_, a)| consume(a.span)),
+                    callee, arguments, ..
+                } => call(*callee, arguments),
+                Op::CallUnit { callee, arguments } => call(*callee, arguments),
                 _ => continue,
             };
             if let ControlFlow::Break(prior) = access {
