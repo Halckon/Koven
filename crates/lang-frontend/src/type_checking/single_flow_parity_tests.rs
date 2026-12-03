@@ -8,6 +8,9 @@ use crate::{
     type_checking::{check_types, standard_environments},
 };
 
+#[path = "single_flow_parity_e5_tests.rs"]
+mod e5;
+
 fn single_diagnostic_codes(text: &str) -> Vec<String> {
     let mut sources = SourceMap::new();
     let source = sources

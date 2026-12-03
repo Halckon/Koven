@@ -17354,3 +17354,92 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：12 passed、0 failed；
 - `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_construction`：71 + 169 + 320 + 139 + 23 + 21 + 9 = 752 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking --test type_map --test type_ownership_primitives --test type_range_construction -- -D warnings`、`rustfmt --edition 2024 --check`（13 个改动 `.rs` 文件最大 `container_operations.rs` 1000 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 630. E5 Unit 一元与后缀包装的 pending-abrupt 传播对齐
+
+沿 E5 控制流传播复审定位 Unit 缺口：Single `pending_operands.rs::unconditional_operand` 会沿 `Group`、`Cast`、`TypeTest`、`Prefix`、`NonNullAssert`、`Member`、`Propagate` 与 `CallableReference` 传播操作数的 pending-abrupt 状态，而 Unit `compilation_unit/bodies/checker/while_flow.rs::expression_has_pending_abrupt_exit` 仅解包 `Group` 与 `Prefix`，导致包裹在 `as T`、`is T`、`.field`、`?` 或 `::m` 内的 pending-abrupt 表达式在 Unit 丢失终止状态。
+
+修复将 Unit `while_flow.rs::expression_has_pending_abrupt_exit`（439 行）改为逐层检查 `pending_abrupt_sites` 并完整解包上述 8 类一元/后缀节点，与 Single 对齐。在 `nominal_unit/flow.rs`（921 行）与 `single_flow_parity_tests.rs`（295 行）补齐正反回归验证。
+
+## 631. E5 双入口 `for` 不可达循环体隔离（不豁免 `L0159`）
+
+沿 E5 复审定位双入口共享缺口：`for` 语句的 `iteration_source` 在类型检查后若发生控制流发散（`!checked.falls_through`，例如 `for (x in (return 1)) { break }`），Unit `compilation_unit/bodies/checker/iteration.rs` 与 Single `checker/iteration.rs` 仅调用 `check_loop_reachable` / `check_pending_path`，未将 `checked.falls_through` 传给 `check_loop_paths` 隔离不可达循环体与后续路径，导致外层循环级联误报 `L0088`。
+
+修复将双入口顺序 `for` 循环体统一接入 `check_loop_paths(checked.falls_through, ...)`（Single 侧新增 `check_iteration_body_flow` 以保留 `check_iteration_body` 两参数签名）；按现行 Guide 迭代合同与评审决议，保留 `L0159`（`INVALID_ITERATION_SOURCE`）诊断而不随控制流修复放行 `Nothing`/发散迭代源。在 `nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 验证 `for (x in (return 1)) { break }` 仅报 `L0159` 而不级联 `L0088`，以及可达 `for (x in 1..3) { ... }; break` 仍报 `L0088`。
+
+## 632. E5 Single 结构不匹配 lambda 的 callable 边界与状态隔离
+
+沿 E5 复审定位 Single 缺口：`checker/expression/lambda.rs`（187 行）在 `!structure_matches` 分支直接调用 `check_value_body(body, None, None)` 而未压入 `CallableContext`，导致结构不匹配 lambda 内部的 `return` 误报 `L0141`，且内部 `break`/`continue` 漏报 `L0142` 并穿透到外层循环；同时 `check_lambda` 末尾使用 `self.iteration_recovery.bindings.extend(outer_pending)`，会把闭包体内的待定绑定泄漏到外层流状态（Unit `lambda.rs` 直接恢复 `previous_versions`）。
+
+修复在 Single `checker/expression/lambda.rs` 的 `!structure_matches` 分支压入并弹出 `CallableContext`（`loop_base: self.loop_depth`），并将 `check_lambda` 末尾恢复改为 `self.iteration_recovery.bindings = outer_pending`。在 `nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 同步验证 `take({ x -> return 1 })` 仅报 `L0084` 与 `loop { take({ x -> break }) }` 报 `L0084 + L0142`。
+
+本批（`§630`–`§632`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改 `.rs` 文件均 ≤ 1000 行（最大为 `nominal_unit/flow.rs` 921 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：9 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：全部通过（其中 `type_checking` 136 passed、0 failed）；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过。
+
+## 633. E5 复合布尔左式 `rhs_is_required` 必达传播
+
+沿 E5 控制流传播复审定位共享缺口：`flow_effects.rs` 原有的 `logical_rhs_is_required` 仅识别 `Group`、`Not` 与 `Literal(Boolean)` 形式的左侧条件，导致 `(flag || true) && pred(return 1)`、`!(flag && false) && pred(return 3)` 或 `(flag && false) || pred(return 2)` 等复合静态常真/常假左式在右操作数发散时无法判定整个逻辑表达式必然发散。
+
+修复在 `crates/lang-frontend/src/type_checking/flow_effects.rs`（989 行）为 `SyntacticBooleanOutcomes` 新增 `rhs_is_required(&self, left: ExpressionId, operator: BinaryOperator) -> bool`（基于 `self.possible_results(left)` 判断 `LogicalAnd` 左侧无法取 `false` 或 `LogicalOr` 左侧无法取 `true`），并将 Unit `compilation_unit/bodies/checker/operators.rs`（916 行）、Unit `compilation_unit/bodies/checker/while_flow.rs`（437 行）及 Single `checker/expression.rs`（977 行）统一切换到 `syntactic_boolean_outcomes.rhs_is_required`；同时保留 `compilation_unit/bodies/control_flow.rs::record_boolean_outcomes` 的 `ordinary_rhs_required` 契约，不改变 `lang-codegen` Basic/Refine lowering 边界。
+
+## 634. E5 Single `check_value_body` 与 `check_expression` 发散值分支归一化
+
+沿 E5 复审定位 Single 缺口：Unit `control.rs` 在 `check_value_body` 对 `!result.falls_through && !self.is_error(result.ty)` 归一化 `result.ty = Nothing`，并在 `bodies/checker/expression.rs::check_expression` 用 `if result.falls_through` 守卫 `expected` 类型匹配检查；Single `checker/item.rs::check_value_body`（720 行）与 `checker/expression.rs::check_expression` 缺少这两项约束，导致发散值分支在 `if`/`when` 汇总或带期望类型上下文时保留未归一化的静态类型并可能误报类型不匹配。
+
+修复在 Single `checker/item.rs::check_value_body` 同步归一化发散分支类型为 `BuiltinType::Nothing`，并在 `checker/expression.rs::check_expression` 增加 `result.falls_through` 守卫。在 `nominal_unit/flow.rs`（963 行）与 `single_flow_parity_tests.rs`（330 行）同步补齐 `§633` 复合布尔必达 RHS 与 `§634` 发散值分支合流正例，以及 `L0088`/`L0089` 负控。
+
+本批（`§633`–`§634`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改 `.rs` 文件均 ≤ 1000 行（最大为 `flow_effects.rs` 989 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：10 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：全部通过（其中 `type_checking` 137 passed、0 failed）；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
+- `python3 scripts/check_docs.py`：通过。
+
+## 635. E5 Unit 一元运算符 `is_deferred` 豁免对齐
+
+沿 E5 控制流复审定位 Unit 缺口：Unit `compilation_unit/bodies/checker/operators.rs::check_prefix` 在校验 `!`、`+`、`-` 操作数时缺少 `is_deferred` 豁免（Single 侧已有）。修复在 Unit 侧补齐 `is_deferred` 豁免；按现行 Guide 运算符契约，不豁免 `BuiltinType::Nothing` 操作数（`!(return 1)`、`-(return 2)`、`+(return 3)`、`!fail()` 等继续按 `L0085` 报告并保留 `!falls_through`）。
+
+## 636. E5 类型测试 `is` / `!is` 现行准入边界复核（撤回 `Nothing` 豁免）
+
+按现行 Guide 与评审决议，撤销原方案中对 `is` / `!is` 左操作数 `BuiltinType::Nothing` 的 `L0106` 豁免，维持双端现行 `L0106` 边界（`(return 4) is Boxed`、`fail() !is Boxed` 等继续报 `L0106` 并保持 `!falls_through`），如未来需要调整另行先更新 Guide。
+
+## 637. E5 双入口发散逻辑左式的死 RHS 写入隔离
+
+沿 E5 复审定位双入口共享缺口：Unit `operators.rs::check_logical_binary_after_left` 与 Single `expression.rs::check_binary` 在合并 `&&`/`||` 右侧写入到外层流事实时仅判断 `rhs_is_bypassed(left, operator)`，当左操作数自身发散（`!left_result.falls_through`，如 `pred(return x) && clear(&x)`、`pred(return x) || clear(&x)`）时仍会扫描死 RHS 写入并失效外层非空收窄事实。
+
+修复在双入口将死 RHS 写入过滤条件扩展为 `rhs_bypassed || !left_result.falls_through`（Single 为 `left_result.falls_through && !rhs_is_bypassed(...)`），保留可达右侧写入（如 `flag && clear(&x)`）的正常失效语义。
+
+## 638. E5 双入口发散赋值表达式的流事实隔离
+
+沿 E5 复审定位双入口共享缺口：Unit `compilation_unit/bodies/checker/assignment.rs::check_assignment` 与 Single `checker/assignment.rs::check_assignment_expression` 在赋值表达式检查结束后无条件清除目标 `stable_flow_key` 的收窄事实并递增版本号，导致未实际写回的发散赋值（如 `x = (return x)`、`x = fail()`）污染后续流状态。
+
+修复在双入口仅当 `falls_through` 为真时才失效目标 `flow_key` 并递增版本号，保留正常赋值（如 `x = null`）的失效语义。在 `tests/type_checking/nominal_unit/flow_e5.rs` 与 `single_flow_parity_tests.rs` 同步补齐 `§635`–`§638` 的正反回归测试。
+
+## 639–641. E5 逻辑/急切二元运算、整数区间与 `when` 现行 `L0085`/`L0106`/`L0107` 边界复核（撤回 `Nothing` 豁免）
+
+按现行 Guide 运算符、区间与 `when` 规范（以及 `range_lowering_tests/local_short_circuit_boundary.rs` 既有契约）及评审决议：撤销原 `§639`–`§641` 中在 `&&`/`||`、急切二元运算、整数区间（`..`/`..<`/`in`/`!in`）、subjectless `when` 与 `when` `TypeTest` 放宽 `BuiltinType::Nothing` 源码准入的改动，完整恢复 `L0085`/`L0106`/`L0107` 的现行边界并保留既有 `==`/`!=` 及 subjectful `when` 等值例外。在 `nominal_unit/flow_e5.rs` 与 `single_flow_parity_tests.rs` 用同一组正反例核对 Unit 与 Single 一致性。
+
+## 642. E5 `flow_effects` 急切二元运算、块语句与 `for` 源发散后的死写入截断
+
+沿 E5 控制流复审定位共享写入扫描缺口：`crates/lang-frontend/src/type_checking/flow_effects.rs`（995 行）的 `collect_mutation_targets` 在三处路径未按发散前置条件截断死写入扫描：
+- `Expression::Binary` 急切二元运算默认分支无条件压入 `Pending::Expression(*right)`，导致 `flag && ((return x) == clearInt(&x))` 等表达式的死右操作数写入污染外层非空收窄；
+- `Statement::Block` / `LambdaBody` / `ControlBody` 仅在 `syntactic_jumps` 存在时截断后续语句，正常写入扫描（`collect_normal_expression_mutation_targets`）未按 `!branch_completes(element)` 截断死尾语句写入；
+- `Statement::For` 在 `track_loop_writes` 模式下无条件压入死循环体，未检查 `!operand_stops(*source)`。
+
+修复在三处统一按 `operand_stops` / `!branch_completes` 截断发散之后的死写入扫描，不改变任何源码类型准入边界。
+
+## 643. E5 双入口逻辑条件右侧发散时的短路旁路收窄证明保留
+
+沿 E5 复审定位双入口共享缺口：Unit `compilation_unit/bodies/checker/flow.rs::join_logical_condition_facts`（676 行）与 Single `checker/flow.rs::condition_facts`（648 行）在计算 `&&` 的 `when_false` 与 `||` 的 `when_true` 时，始终将左操作数短路旁路事实与右操作数路径取交集；当右操作数必然发散（如 `if (x == null && pred(return 0))` 的 `else`/后续路径，或 `if (x != null || pred(return 0))` 的 `then` 路径）时，右操作数无法产出对应布尔结果，导致左操作数的非空收窄事实被空交集抹除并误报 `L0084`。
+
+修复在双入口读取 `structural_boolean_outcomes_at` / `ordinary_boolean_outcomes`（保持不折叠字面量的普通完成合同），仅当右侧可产生 `false`（对 `&&`）或 `true`（对 `||`）时才与右侧路径求交，否则直接保留左操作数短路旁路收窄事实。在 `tests/type_checking/nominal_unit/flow_e5.rs`（275 行）与 `single_flow_parity_tests.rs`（859 行）补齐 `§642`–`§643` 正例及可达右侧仍报 `L0084` 的负控。
+
+本批（`§642`–`§643`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改 `.rs` 文件均 ≤ 1000 行（最大为 `flow_effects.rs` 995 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：17 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test while_flow_facts`：71 + 169 + 320 + 144 + 29 = 733 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
+- `python3 scripts/check_docs.py`：通过。

@@ -621,7 +621,7 @@ impl Checker<'_> {
         expected_span: Option<Span>,
     ) -> Result<StatementCheck, TypeCheckingError> {
         let payload = self.ast().statements().get(id)?.payload().clone();
-        match payload {
+        let mut result = match payload {
             Statement::LambdaBody { elements } | Statement::ControlBody { elements } => {
                 self.check_value_elements(id, &elements, expected, expected_span)
             }
@@ -633,7 +633,11 @@ impl Checker<'_> {
                 })
             }
             _ => self.check_statement(id),
+        }?;
+        if !result.falls_through && !self.is_error(result.ty) {
+            result.ty = self.builtin(BuiltinType::Nothing);
         }
+        Ok(result)
     }
 
     fn check_elements(
