@@ -148,43 +148,37 @@ fn take_array(
 }
 
 fn valid_project_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    lang_cli_kernel::project_manifest::valid_project_name_bytes(name.as_bytes())
 }
 
 fn validate_source_root(root: &str) -> Result<(), ProjectLoadError> {
-    let invalid = |reason| ProjectLoadError::InvalidSourceRoot {
-        root: root.to_owned(),
-        reason,
-    };
-    if root.is_empty() {
-        return Err(invalid(SourceRootError::Empty));
-    }
-    if root.starts_with('/') || has_windows_drive_prefix(root) {
-        return Err(invalid(SourceRootError::Absolute));
-    }
-    if root.contains('\\') {
-        return Err(invalid(SourceRootError::Backslash));
-    }
-    if root.ends_with('/') {
-        return Err(invalid(SourceRootError::TrailingSeparator));
-    }
-    for segment in root.split('/') {
-        match segment {
-            "" => return Err(invalid(SourceRootError::EmptySegment)),
-            "." => return Err(invalid(SourceRootError::CurrentSegment)),
-            ".." => return Err(invalid(SourceRootError::ParentSegment)),
-            segment if has_windows_drive_prefix(segment) => {
-                return Err(invalid(SourceRootError::WindowsPrefix));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn has_windows_drive_prefix(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    lang_cli_kernel::project_manifest::validate_source_root_bytes(root.as_bytes()).map_err(
+        |issue| ProjectLoadError::InvalidSourceRoot {
+            root: root.to_owned(),
+            reason: match issue {
+                lang_cli_kernel::project_manifest::SourceRootIssue::Empty => SourceRootError::Empty,
+                lang_cli_kernel::project_manifest::SourceRootIssue::Absolute => {
+                    SourceRootError::Absolute
+                }
+                lang_cli_kernel::project_manifest::SourceRootIssue::Backslash => {
+                    SourceRootError::Backslash
+                }
+                lang_cli_kernel::project_manifest::SourceRootIssue::TrailingSeparator => {
+                    SourceRootError::TrailingSeparator
+                }
+                lang_cli_kernel::project_manifest::SourceRootIssue::EmptySegment => {
+                    SourceRootError::EmptySegment
+                }
+                lang_cli_kernel::project_manifest::SourceRootIssue::CurrentSegment => {
+                    SourceRootError::CurrentSegment
+                }
+                lang_cli_kernel::project_manifest::SourceRootIssue::ParentSegment => {
+                    SourceRootError::ParentSegment
+                }
+                lang_cli_kernel::project_manifest::SourceRootIssue::WindowsPrefix => {
+                    SourceRootError::WindowsPrefix
+                }
+            },
+        },
+    )
 }
