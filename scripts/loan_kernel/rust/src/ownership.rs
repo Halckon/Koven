@@ -168,7 +168,7 @@ fn transfer_block(
             }
             Op::Move(from) => set_slot(slots, *from, Availability::Empty),
             Op::Transfer { from, to } | Op::BindOwn { from, to } => {
-                // 被调体只能在实参成功移交后进入。失败仍归因到调用点，不派生形参不可用。
+                // 正常进入或返回都以交付成功为前提。失败归因到源操作数，避免在另一侧派生空槽错误。
                 let value = if matches!(stmt.op, Op::BindOwn { .. }) {
                     Availability::Present
                 } else {

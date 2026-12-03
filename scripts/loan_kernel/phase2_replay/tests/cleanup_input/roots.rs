@@ -27,6 +27,42 @@ pub(super) enum Initializer {
     Transfer(Argument),
 }
 
+impl Initializer {
+    /// 仅构造创建实例。整值移交保留原构造点，诊断指向实际读取的名称。
+    pub(super) fn emit(
+        self,
+        slot: usize,
+        span: Span,
+        block: BlockId,
+        steps: &mut Vec<Step>,
+        outputs: &mut Outputs,
+    ) {
+        let step = match self {
+            Self::Construct { literal } => {
+                outputs.constructors.insert(
+                    ResourceId {
+                        block,
+                        init_index: steps.len(),
+                    },
+                    literal,
+                );
+                Step {
+                    op: Op::Init(slot),
+                    span,
+                }
+            }
+            Self::Transfer(source) => Step {
+                op: Op::Transfer {
+                    from: source.local,
+                    to: slot,
+                },
+                span: source.span,
+            },
+        };
+        steps.push(step);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Slots {
     types: Vec<(UnitTypeId, TypeClass)>,

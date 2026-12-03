@@ -380,7 +380,7 @@ fn returning_the_formal_waits_for_factory_locals_before_installing_the_result() 
         else {
             panic!("missing factory exit");
         };
-        let Op::Transfer { from, to } = give.op else {
+        let Op::BindOwn { from, to } = give.op else {
             panic!("missing returned instance");
         };
         assert_eq!(&source[give.span.start..give.span.end], "previous");
@@ -436,6 +436,76 @@ fn returning_to_another_slot_retires_only_its_previous_instance() {
         output(&empty).unwrap(),
         "overwrite\nconsume\nold\npass\njoin\nsibling\nretain\njoin\nsibling\nold\n"
     );
+}
+
+#[test]
+fn factory_transfers_preserve_the_instance_and_drop_at_the_last_holder() {
+    for (argument, tail) in [
+        ("original", "join\nsibling\nold\n"),
+        ("sibling", "old\njoin\nsibling\n"),
+    ] {
+        let source = passthrough_source(&format!("original = passthrough({argument})")).replace(
+            "return previous",
+            "val first = previous; val original = first; return original",
+        );
+        assert_eq!(
+            output(&source).unwrap(),
+            format!("overwrite\npass\n{tail}retain\njoin\nsibling\nold\n")
+        );
+    }
+    // 旧实例移到最后声明的槽，须先于 middle 析构。返回的 first 在调用方退出时析构。
+    let source = passthrough_source("original = passthrough(original)").replace(
+        "return previous",
+        "val first = Resource(\"first\"); val middle = Resource(\"middle\"); val last = previous; return first",
+    );
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\npass\nold\nmiddle\njoin\nsibling\nfirst\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
+fn a_failed_factory_transfer_reports_the_second_read_in_either_declaration_order() {
+    use koven_offline_kernel::{
+        Failure,
+        cleanup::trace,
+        input::{Op, Span},
+    };
+    for body in [
+        "val saved = previous; return previous",
+        "val saved = previous; val again = previous; return again",
+        "val saved = previous; consume(previous); return saved",
+        "consume(previous); val saved = previous; return saved",
+    ] {
+        let source =
+            passthrough_source("original = passthrough(original)").replace("return previous", body);
+        let split = source.find("fun passthrough").unwrap();
+        let reordered = format!("{}{}", &source[split..], &source[..split]);
+        for source in [source, reordered] {
+            let graph = cleanup_input::from_source(&source, "replaceIf").unwrap();
+            let formal = graph.blocks[1]
+                .statements
+                .iter()
+                .find_map(|step| match step.op {
+                    Op::BindOwn { from: 0, to } => Some(to),
+                    _ => None,
+                })
+                .unwrap();
+            let start = source.find(body).unwrap() + body.rfind("previous").unwrap();
+            assert_eq!(
+                trace::all_returns(&graph).unwrap_err(),
+                Failure::Reject {
+                    code: "MOVE_UNAVAILABLE",
+                    local: formal,
+                    span: Span {
+                        start,
+                        end: start + "previous".len()
+                    },
+                    conflict: None,
+                }
+            );
+        }
+    }
 }
 
 #[test]
