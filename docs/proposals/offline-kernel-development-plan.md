@@ -652,6 +652,14 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 
 下文六份嵌套源码逐点核对摘要与轨迹的槽、来源和退出位置。#600、#631 各运行六份原件与轨迹生成的打印见证，前五份各 73 字节，提前臂增加资源后为 77 字节。原生输出用于核对路径顺序。该项单独计数，#519 的条件析构原生缺口仍见原记录。[源码回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_exits.rs)
 
+## 回边上的静态清理点
+
+`cleanup::flow_flags(&input)` 先检查整图结构和可达所有权，再沿回边合并各槽的构造位置和占用条件。首次进入函数时槽为空，即使入口本身有回边，也要保留首次为空的可能。来源增加或持有条件由必然变成可能，都要向后传播。入口状态收敛后，每个可达块只生成一次清理动作和标志写入。没有返回块的环也能产生覆盖或离域动作。[工作队列](../../scripts/loan_kernel/rust/src/graph.rs) · [来源合流](../../scripts/loan_kernel/rust/src/cleanup/origins.rs)
+
+来源集合按静态构造位置去重。自环反复执行同一个覆盖语句时，第一次可跳过旧值析构，后续每轮析构前一实例。具体轮次由 `trace::replay` 核对。各槽独立汇总，跨槽组合仍须按路径判断。有回边的查询保留每个可达块的入口槽表，开销随活槽和来源集合增长。已知无环时可继续用 `dag_flags` 的单次拓扑遍历。[回归](../../scripts/loan_kernel/rust/tests/flow_flags/mod.rs)
+
+独立解释器在三槽模板上枚举 123,008 张有环图。17,510 张接受、105,498 张拒绝，分类一致。接受图按块和各槽静态来源去重，共核对 297,790 个入口状态，清理位置、来源、条件和顺序一致。拒绝顺序另有定向回归。分别忽略占用条件变化和来源增长时，对应回归均失败。本项只验证离线中立图，#519 原生缺口继续单列。
+
 ## 嵌套作用域的正常离域与提前返回
 
 [原生样例](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)在函数根声明 root，外层声明 a、b，内层声明 c、d。正常路径离开内层后才声明 tail。提前返回路径直接从内层退出函数。两份固定编译器分别执行同一源码，都以 0 退出且标准错误为空，[15 行标准输出](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.stdout)逐字节一致。

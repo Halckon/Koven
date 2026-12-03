@@ -26,7 +26,10 @@ mod flags;
 mod origins;
 pub mod trace;
 mod uniform;
-pub use flags::{DagFlagPlan, FlagWrite, ReturnFlagPlan, dag_flags, return_flags};
+pub use flags::{
+    FlagWrite, FlowFlagPlan, FlowFlagPlan as DagFlagPlan, ReturnFlagPlan, dag_flags, flow_flags,
+    return_flags,
+};
 pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 
