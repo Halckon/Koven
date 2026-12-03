@@ -26,6 +26,10 @@ def replay(fixture, query):
         # 调用块和 loan 的编号取自原图中的语句位置，跳过计划插入的动作。
         pos = 0
         for start, end, kind, source, *destination in statements:
+            if query == "flag-plan" and kind == "MoveRhs":
+                # 同一赋值的 RHS 先移交，后续 Assign 才推进原语句编号。
+                ops.append(g.GraphStmt("Move", g.Span(start, end), place=g.Place(str(source))))
+                continue
             if query == "flag-plan" and kind in ("SetFlag", "Drop"):
                 value, = destination
                 owner, span = str(source), g.Span(start, end)

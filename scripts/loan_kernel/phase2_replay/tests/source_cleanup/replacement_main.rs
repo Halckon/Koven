@@ -22,6 +22,25 @@ fn the_real_main_matches_the_frozen_full_replacement_output() {
 }
 
 #[test]
+fn the_straight_caller_hands_off_the_moved_instance_after_refilling_its_source() {
+    let source = SOURCE.replace(
+        "val sibling = Resource(\"sibling\")\n    original = afterHandoff(original)",
+        "var sibling = Resource(\"sibling\")\n    original = sibling\n    sibling = fresh()\n    original = afterHandoff(original)",
+    );
+    let (prefix, _) = STDOUT.split_once("handoff during rhs\n").unwrap();
+    let tail = "handoff during rhs\nhanded off\nevaluate fresh\nconsume\nsibling\nhandoff finished\njoin\nfresh result\nhandoff result\n";
+    assert_eq!(output(&source).unwrap(), format!("{prefix}{tail}"));
+
+    // 前两个入口调用有效，也不能用它们的输出掩盖最后一次调用交付了空槽。
+    let moved = source.replace(
+        "sibling = fresh()\n    original = afterHandoff(original)",
+        "original = afterHandoff(sibling)",
+    );
+    super::host::with_source(&moved, |_, _, _| Ok(())).unwrap();
+    assert!(output(&moved).unwrap_err().contains("MOVE_UNAVAILABLE"));
+}
+
+#[test]
 fn a_repeated_straight_line_caller_runs_at_each_actual_call_site() {
     let source = SOURCE[..SOURCE.find("fun main").unwrap()].to_owned()
         + r#"

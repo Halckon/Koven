@@ -2,6 +2,9 @@
 #[path = "nominal_unit/flow.rs"]
 mod flow;
 
+#[path = "nominal_unit/flow_e5.rs"]
+mod flow_e5;
+
 #[path = "nominal_unit/constructions.rs"]
 mod constructions;
 
