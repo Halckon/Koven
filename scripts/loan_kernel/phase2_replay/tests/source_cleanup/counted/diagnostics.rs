@@ -178,19 +178,75 @@ fn only_a_consumption_on_the_continuing_path_can_cause_a_backedge_error() {
 }
 
 #[test]
-fn a_backedge_with_multiple_causes_keeps_the_whole_graph_error() {
-    let two_sites = SOURCE.replace(
+fn a_replaced_move_cannot_locate_an_ambiguous_backedge() {
+    let text = SOURCE.replace(
         REPLACE,
-        "if (round < limit) { consume(original) } else { consume(original) }",
+        "consume(original); original = Resource(\"again\")
+        if (round < limit) { val saved = original } else { consume(original) }",
     );
-    // 删掉返回臂会漏掉 other 在下一轮的失败，因而错误地把 original 当成唯一原因。
-    let two_roots = SOURCE.replace("var round", "var other = Resource(\"other\")\n    var round")
-        .replace(REPLACE, "if (round < limit) { consume(original); consume(other); return } else { consume(original); other = Resource(\"again\"); consume(other) }");
-    for text in [two_sites, two_roots] {
-        let input = project(&text, "observe").unwrap();
-        let whole = flow_flags(&input).unwrap_err();
-        assert_eq!(diagnostic(&text), (whole, Ok(None)));
-    }
+    let first = name(
+        text.find("saved = original").unwrap() + "saved = ".len(),
+        "original",
+    );
+    // 绑定和另一臂的消费都能到达回边。选首区间不代表已证明唯一来源。
+    assert_eq!(diagnostic(&text), (missing(0, first), Ok(None)));
+}
+
+#[test]
+fn an_inherited_move_can_precede_the_first_arms_replacement() {
+    let text = SOURCE.replace(
+        REPLACE,
+        "consume(original)
+        if (round < limit) { original = Resource(\"again\"); consume(original) }",
+    );
+    // 假臂沿用分支前的消费，不能按遍历分支的次序选中真臂的新消费。
+    let first = name(
+        text.find("consume(original)").unwrap() + "consume(".len(),
+        "original",
+    );
+    assert_eq!(diagnostic(&text), (missing(0, first), Ok(None)));
+}
+
+#[test]
+fn the_first_backedge_diagnostic_selects_the_root_and_span_together() {
+    let source = SOURCE.replace(
+        "var round",
+        "var other = Resource(\"other\")\n    var round",
+    );
+    let text = source.replace(
+        REPLACE,
+        "if (round < limit) { consume(original); consume(other); return }
+         else { consume(other); consume(original) }",
+    );
+    let first = name(text.rfind("other").unwrap(), "other");
+    assert_eq!(diagnostic(&text), (missing(1, first), Ok(None)));
+
+    // 下一轮只在返回臂读取旧 other。删掉这条读取后，每轮都先覆盖 other。
+    let text = text.replace("else {", "else { other = Resource(\"again\");");
+    let first = name(text.rfind("other").unwrap(), "other");
+    assert_eq!(diagnostic(&text), (missing(1, first), Ok(None)));
+    let text = text.replace("consume(other); return", "return");
+    let first = name(text.rfind("original").unwrap(), "original");
+    assert_eq!(diagnostic(&text), (missing(0, first), Ok(Some(first))));
+}
+
+#[test]
+fn a_root_overwritten_before_any_read_cannot_displace_a_live_root() {
+    let text = SOURCE
+        .replace(
+            "var round",
+            "var other = Resource(\"other\")\n    var round",
+        )
+        .replace(
+            REPLACE,
+            "other = Resource(\"again\"); consume(other)
+        if (round < limit) { consume(original) } else { consume(original) }",
+        );
+    let first = name(
+        text.find("consume(original)").unwrap() + "consume(".len(),
+        "original",
+    );
+    assert_eq!(diagnostic(&text), (missing(0, first), Ok(None)));
 }
 
 #[test]
