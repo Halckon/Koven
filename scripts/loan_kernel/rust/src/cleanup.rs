@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::Failure;
-use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Mode, Op};
+use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Mode, Op, TypeClass};
 use crate::ownership::Checked;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,10 +97,16 @@ fn replay_events<T>(
     mut init: impl FnMut(ResourceId) -> T,
     mut emit: impl FnMut(usize, trace::Disposition, LocalId, T),
 ) -> Result<(), Failure> {
+    // 整图已检查所有槽。移交和赋值两端同型，纯移动槽无需建立或携带资源实例。
+    let lexical =
+        |local: LocalId| input.types[input.locals[local].ty] == TypeClass::LexicalResource;
     let block = &input.blocks[id];
     for (init_index, stmt) in block.statements.iter().enumerate() {
         let mut call = |callee, arguments: &[Argument]| -> Result<(), Failure> {
             for (argument, owner) in owned_arguments(input, callee, arguments) {
+                if !lexical(owner) {
+                    continue;
+                }
                 let resource = owners
                     .remove(&owner)
                     .ok_or(Failure::Invalid("checked own argument has no resource"))?;
@@ -127,6 +133,9 @@ fn replay_events<T>(
                 }
             }
             Op::Init(local) | Op::ReplaceFresh(local) => {
+                if !lexical(*local) {
+                    continue;
+                }
                 let fresh = init(ResourceId {
                     block: id,
                     init_index,
@@ -139,12 +148,18 @@ fn replay_events<T>(
                 owners.insert(*local, fresh);
             }
             Op::Move(local) => {
+                if !lexical(*local) {
+                    continue;
+                }
                 let resource = owners
                     .remove(local)
                     .ok_or(Failure::Invalid("checked move has no source resource"))?;
                 emit(init_index, trace::Disposition::Move, *local, resource);
             }
             Op::ReplaceFrom { source, to } => {
+                if !lexical(*to) {
+                    continue;
+                }
                 let rhs = owners.remove(&source.local).ok_or(Failure::Invalid(
                     "checked assignment has no source resource",
                 ))?;
@@ -155,6 +170,9 @@ fn replay_events<T>(
                 owners.insert(*to, rhs);
             }
             Op::Transfer { from, to } => {
+                if !lexical(*to) {
+                    continue;
+                }
                 let resource = owners
                     .remove(from)
                     .ok_or(Failure::Invalid("checked transfer has no source resource"))?;
