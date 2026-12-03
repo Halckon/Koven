@@ -1,0 +1,171 @@
+//! 只消去已核实的 Int 计数器。保留真实回边，由整图检查决定资源操作是否合法。
+use super::{Block, Edge, Input, Slots, Source, at_end, bytes, with_unary_body};
+use lang_frontend::{
+    ast::{ExpressionId, StatementId},
+    name_resolution::{SymbolKind, UnitSymbolId},
+    parser::{
+        AssignmentOperator, BinaryOperator, Expression, Item, LiteralKind, NameMarker, Statement,
+        VariableKind,
+    },
+    type_checking::BuiltinType,
+};
+
+pub(in super::super) fn counted_from_source(source: &str, target: &str) -> Result<Input, String> {
+    with_unary_body(
+        source,
+        None,
+        target,
+        BuiltinType::Int,
+        |facts, _, limit, body| project_body(facts, source, limit, body),
+    )
+}
+
+fn project_body(
+    facts: &Source<'_>,
+    source: &str,
+    limit: UnitSymbolId,
+    body: StatementId,
+) -> Result<Input, String> {
+    let [prefix @ .., counter, tail] = facts.block(body)? else {
+        return Err("expected a counter and a final while loop".into());
+    };
+    let Statement::While {
+        condition,
+        body: inner,
+        ..
+    } = *facts.statement(*tail)?.payload()
+    else {
+        return Err("expected a final while loop".into());
+    };
+    let [increment, effects @ ..] = facts.block(inner)? else {
+        return Err("expected a counter increment".into());
+    };
+    let index = facts.counter(source, *counter)?;
+    let (left, right) = facts.binary(condition, BinaryOperator::Less)?;
+    if facts.named_symbol(left)? != index || facts.named_symbol(right)? != limit {
+        return Err("expected the counter below the selected limit".into());
+    }
+    facts.increment(source, *increment, index)?;
+
+    let mut slots = Slots::default();
+    let mut entry = Vec::new();
+    let mut iteration = Vec::new();
+    for &id in prefix {
+        facts.project_statement(id, true, &mut slots, &mut entry)?;
+    }
+    for &id in effects {
+        facts.project_statement(id, false, &mut slots, &mut iteration)?;
+    }
+    let exit = at_end(bytes(facts.statement(body)?.span()));
+    Ok(slots.into_input(
+        source.len(),
+        vec![
+            Block {
+                statements: entry,
+                edge: Edge::Goto(1),
+                span: bytes(facts.statement(*counter)?.span()),
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Branch(2, 3),
+                span: bytes(facts.expression(condition)?.span()),
+            },
+            Block {
+                statements: iteration,
+                edge: Edge::Goto(1),
+                span: bytes(facts.statement(inner)?.span()),
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Return,
+                span: exit,
+            },
+        ],
+    ))
+}
+
+impl Source<'_> {
+    fn counter(&self, source: &str, id: StatementId) -> Result<UnitSymbolId, String> {
+        let Statement::LocalVariable { declaration } = *self.statement(id)?.payload() else {
+            return Err("expected a local counter".into());
+        };
+        let Item::Variable {
+            kind: VariableKind::Var,
+            name: NameMarker::Present(name),
+            initializer,
+            ..
+        } = self.item(declaration)?
+        else {
+            return Err("expected a mutable counter".into());
+        };
+        let symbol = self.symbol_at(*name, SymbolKind::Variable)?;
+        if self.typed.symbol_type(symbol) != Some(self.builtin(BuiltinType::Int)?) {
+            return Err("expected an Int counter".into());
+        }
+        self.counter_literal(source, *initializer, "0")?;
+        Ok(symbol)
+    }
+
+    fn counter_literal(
+        &self,
+        source: &str,
+        expr: ExpressionId,
+        expected: &str,
+    ) -> Result<(), String> {
+        let node = self.expression(expr)?;
+        let span = bytes(node.span());
+        if matches!(node.payload(), Expression::Literal(LiteralKind::Integer(_)))
+            && source.get(span.start..span.end) == Some(expected)
+        {
+            return Ok(());
+        }
+        Err(format!("expected counter literal {expected}"))
+    }
+
+    fn binary(
+        &self,
+        expr: ExpressionId,
+        expected: BinaryOperator,
+    ) -> Result<(ExpressionId, ExpressionId), String> {
+        if let Expression::Binary {
+            left,
+            operator,
+            right,
+            ..
+        } = *self.expression(expr)?.payload()
+            && operator == expected
+        {
+            return Ok((left, right));
+        }
+        Err(format!("expected counter operation {expected:?}"))
+    }
+
+    fn increment(&self, source: &str, id: StatementId, index: UnitSymbolId) -> Result<(), String> {
+        let expr = self.expr_statement(id)?;
+        let Expression::Assignment {
+            target,
+            operator: AssignmentOperator::Assign,
+            value,
+            ..
+        } = *self.expression(expr)?.payload()
+        else {
+            return Err("expected a direct counter assignment".into());
+        };
+        let assignment = self
+            .typed
+            .assignment(self.id(expr))
+            .ok_or("missing counter assignment")?;
+        let (left, right) = self.binary(value, BinaryOperator::Add)?;
+        if self.named_symbol(target)? != index
+            || self.named_symbol(left)? != index
+            || assignment.target() != self.id(target)
+            || assignment.value() != self.id(value)
+            || assignment.operator() != AssignmentOperator::Assign
+            || assignment.target_type() != self.builtin(BuiltinType::Int)?
+            || !assignment.falls_through()
+        {
+            return Err("expected an increment of the selected counter".into());
+        }
+        self.counter_literal(source, right, "1")
+    }
+}
