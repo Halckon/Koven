@@ -5,7 +5,6 @@ use koven_offline_kernel::return_origin::{self, Input, OriginUnit, UnitLengths, 
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitDeclaration},
-    parser::FunctionBody,
     source::SourceMap,
     type_checking::{CompilationUnitTypes, UnitTypeId},
 };
@@ -152,19 +151,19 @@ pub(crate) fn project_caller_outcome(
         leaf,
         wrapper,
         |facts, callee, mut origin, mut types| {
-            if !matches!(callee.body, FunctionBody::Expression { .. })
-                || callee.signature.parameters().len() != 2
-            {
-                return Err(
-                    "project caller requires a two-parameter expression-body wrapper".into(),
-                );
-            }
             let declaration = function_in(facts.names, facts.unit, wrapper.0, caller_name)?;
             let prefix =
                 facts.caller_prefix(declaration, binding, &mut types, &mut origin.types)?;
             let proof =
                 return_origin::prove_units(&origin).map_err(|e| format!("callee origin: {e:?}"))?;
-            let (input, order) = prefix.into_body(facts, callee)?.straight_input(facts)?;
+            // 出现第三形参时，assemble 已确认它是双出口 wrapper 的 Boolean 条件。
+            let binding_callee = Callee {
+                project_proof: Some(&proof),
+                ..*callee
+            };
+            let (input, order) = prefix
+                .into_body(facts, &binding_callee)?
+                .straight_input(facts)?;
             caller::check_in_wrapper(&proof, &input, order).map_err(|e| format!("caller: {e:?}"))
         },
     )
