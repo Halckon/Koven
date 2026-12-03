@@ -366,6 +366,7 @@ python3 -m scripts.loan_kernel.field_reborrow_matrix --compiler /path/to/kovenc
 运行 `python3 -m scripts.loan_kernel.ir1_caller_branches --compiler <kovenc> --rust-replay`。
 四份固定输入逐份复制一次，Python 图、固定编译器和 Rust 宿主读取同一快照。
 前两者核对整程序结论与拒例位置，Rust 另外核对两臂的来源、借用终点或冲突区间，以及无借用臂各根的去向。
+三方模式复用同步调用的 L0135 核对规则，按诊断消息把起借和形参声明分别绑定到源码位置。标签显示次序可变，角色互换计为差异，缺失必要消息或位置计为证据不完整。
 三方模式退出 0 表示四例均匹配，1 表示结果齐全但有差异，2 表示输入或证据不完整。
 省略 `--rust-replay` 可运行原双向对照。两种入口在前文登记的五份固定工件（`5d979638`、`7c90d95c`、`bff0be0e`、`728508a6`、`9ffb63d7`）上均为一例接受、三例拒绝。
 CI 单独运行 Rust 逐臂检查，固定编译器对照需显式提供工件。

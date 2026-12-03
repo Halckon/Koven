@@ -18,6 +18,7 @@ from . import ir1_ownership as ownership
 from . import kernel_differential as diff
 from .ir1_borrow_returns import _span
 from .ir1_exclusive_calls import _has_label
+from .ir1_shared_conflict_witness import matches_native_conflict
 
 
 Events = tuple[tuple[str, int], ...]
@@ -108,7 +109,7 @@ def build_graph(case: str, source: Path) -> graph.OwnershipGraph:
 _MOVE_LINES = {"other-arm-move": 13, "both-use-before-move": 15, "join-use-after-move": 11}
 
 
-def matches(case, source, analyzed, native):
+def matches(case, source, analyzed, native, *, require_roles=False):
     if case == "arm-local":
         return analyzed.verdict == "accept" and native["verdict"] == "ACCEPT"
     primary = (_MOVE_LINES[case], b"source", b"consume(")
@@ -116,11 +117,14 @@ def matches(case, source, analyzed, native):
     expected = ownership.OwnershipDiagnostic("LOAN_CONFLICT", "source", _span(source, *primary), _span(source, *related))
     if analyzed.verdict != "reject" or analyzed.diagnostics != (expected,) or native["verdict"] != "REJECT":
         return False
+    formal = (2, b"own h: Holder", b"consume(")
+    if require_roles:
+        return matches_native_conflict(native, source, primary, related, formal)
     errors = [item for item in native["diagnostics"] if item["severity"] == "error"]
     return (len(errors) == 1 and errors[0]["code"] == "L0135"
             and diff.matches_v1_location(errors[0].get("primary"), source, *primary)
             and _has_label(errors[0], source, *related)
-            and _has_label(errors[0], source, 2, b"own h: Holder", b"consume("))
+            and _has_label(errors[0], source, *formal))
 
 
 def matches_rust(case, source, row):
@@ -157,13 +161,18 @@ def matches_rust(case, source, row):
 def complete_native(native):
     if native["verdict"] != "REJECT":
         return native["verdict"] == "ACCEPT"
+
+    def has_evidence(item, key):
+        message = item.get("message")
+        return isinstance(message, str) and bool(message.strip()) and diff.has_v1_location(item.get(key))
+
     errors = [item for item in native["diagnostics"] if item["severity"] == "error"]
     for error in errors:
         details = error.get("details")
-        if not diff.has_v1_location(error.get("primary")) or not isinstance(details, list):
+        if not has_evidence(error, "primary") or not isinstance(details, list):
             return False
         labels = [item for item in details if isinstance(item, dict) and item.get("kind") == "label"]
-        if sum(diff.has_v1_location(item.get("location")) for item in labels) < 2:
+        if len(labels) < 2 or not all(has_evidence(item, "location") for item in labels):
             return False
     return bool(errors)
 
@@ -187,7 +196,7 @@ def compare(compiler, sources, rust_replay):
     for index, ((case, fixture), source) in enumerate(zip(CASES.items(), sources)):
         analyzed = ownership.analyze(build_graph(case, source))
         native = diff.v1_check(compiler, source, ownership_codes=("L0135",))
-        agreed = matches(case, source, analyzed, native)
+        agreed = matches(case, source, analyzed, native, require_roles=rust_replay)
         result = {"case": case, "input_sha256": diff.sha256(source), "neutral_input": asdict(fixture),
                   "graph": asdict(analyzed), "fixed_compiler": native, "matched": agreed}
         if rust_replay:

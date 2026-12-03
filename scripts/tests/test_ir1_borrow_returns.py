@@ -97,13 +97,36 @@ class BorrowReturnTests(unittest.TestCase):
             self.assertEqual(1, branches.main(["--compiler", __file__]))
         self.assertTrue(all("rust" not in row for row in json.loads(output.getvalue())["cases"]))
 
+    def test_three_way_checks_label_roles_independently_of_display_order(self):
+        case = "other-arm-move"
+
+        def location(line, column, start, end):
+            return {"source": f"caller-{case}.ko", "byte_start": start, "byte_end": end,
+                    "start": {"line": line, "column": column},
+                    "end": {"line": line, "column": column + end - start}}
+
+        loan = {"kind": "label", "message": "conflicting loan starts here", "location": location(9, 30, 423, 429)}
+        formal = {"kind": "label", "message": "selected parameter declared here", "location": location(2, 13, 43, 56)}
+        swapped = [dict(loan, message=formal["message"]), dict(formal, message=loan["message"])]
+        for labels, expected in [([formal, loan], 0), (swapped, 1), ([dict(loan, message=None), formal], 2)]:
+            error = {"severity": "error", "code": "L0135", "message": "move conflicts with an active loan",
+                     "primary": location(13, 17, 505, 511), "details": labels}
+            with self.subTest(expected=expected), patch.dict(
+                    branches.CASES, {case: branches.CASES[case]}, clear=True), patch.object(
+                    branches.diff, "v1_check", return_value={"verdict": "REJECT", "diagnostics": [error]}), patch.object(
+                    branches.caller_rust_replay, "run", return_value=("OK", [{"status": "OK"}])), patch.object(
+                    branches, "matches_rust", return_value=True), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(0, branches.main(["--compiler", __file__]))
+                self.assertEqual(expected, branches.main(["--compiler", __file__, "--rust-replay"]))
+
     def test_missing_owner_or_diagnostic_location_is_incomplete_even_when_other_engines_disagree(self):
         borrow = [{"kind": "borrow", "local": 0, "field": 0, "end": 1, "verdict": "ACCEPT"}]
         owners = [{"kind": "owner", "local": i, "verdict": "RETAINED"} for i in range(2)]
         position = {"line": 1, "column": 1}
         location = {"source": "wrong.ko", "start": position, "end": position, "byte_start": 0, "byte_end": 1}
-        label = {"kind": "label", "location": location}
-        error = {"severity": "error", "code": "L0135", "primary": location, "details": [label, label]}
+        label = {"kind": "label", "location": location, "message": "wrong role"}
+        error = {"severity": "error", "code": "L0135", "message": "move conflicts with an active loan",
+                 "primary": location, "details": [label, label]}
         for case, other_arm, diagnostic, expected in (
             ("arm-local", owners[:1], error, 2),
             ("arm-local", owners, error, 1),
