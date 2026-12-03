@@ -509,6 +509,63 @@ fn a_failed_factory_transfer_reports_the_second_read_in_either_declaration_order
 }
 
 #[test]
+fn named_factory_handoffs_bind_the_value_and_report_its_exact_second_read() {
+    use koven_offline_kernel::{Failure, cleanup::trace, input::Span};
+    let call = "original = passthrough(previous = /* 交付 */ sibling)";
+    let source = passthrough_source(&format!("{call}\n        {call}"));
+    let graph = cleanup_input::from_source(&source, "replaceIf").unwrap();
+    let start = source.rfind(call).unwrap() + call.find("sibling").unwrap();
+    assert_eq!(
+        trace::all_returns(&graph).unwrap_err(),
+        Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 1,
+            span: Span {
+                start,
+                end: start + "sibling".len()
+            },
+            conflict: None,
+        }
+    );
+
+    // 标签与调用方局部同名时，仍由等号右侧选择交付的实例。
+    let named = passthrough_source("original = passthrough(previous = original)")
+        .replace("sibling", "previous")
+        .replace("return previous", "val saved = previous; return saved");
+    let other = "fun passthrough(previous: Int): Resource { return Resource(\"other\") }\n";
+    for source in [format!("{other}{named}"), format!("{named}{other}")] {
+        assert_eq!(
+            output(&source).unwrap(),
+            "overwrite\npass\njoin\nprevious\nold\nretain\njoin\nprevious\nold\n"
+        );
+    }
+}
+
+#[test]
+fn factory_argument_labels_do_not_expand_other_call_shapes() {
+    let source = passthrough_source("original = passthrough(previous = original)");
+    for outside in [
+        source.replace("previous = original)", "previous = fresh())"),
+        source.replace("previous = original)", "previous = (original))"),
+        source
+            .replace(
+                "fun passthrough(own previous:",
+                "fun passthrough(inout previous:",
+            )
+            .replace("return previous", "return Resource(\"other\")")
+            .replace("previous = original)", "previous = &original)"),
+        source.replace(
+            "original = passthrough(previous = original)",
+            "consume(previous = original)",
+        ),
+    ] {
+        host::with_source(&outside, |_, _, _| Ok(())).unwrap();
+        assert!(output(&outside).is_err());
+    }
+    assert!(output(&source.replace("previous = original)", "wrong = original)")).is_err());
+}
+
+#[test]
 fn another_handoff_requires_refilling_the_argument_slot() {
     use koven_offline_kernel::{
         Failure,
