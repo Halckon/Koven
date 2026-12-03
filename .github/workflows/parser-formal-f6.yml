@@ -114,6 +114,12 @@ on:
       - 'formal/parser/f6_cli_native_build_args/**'
       - 'formal/parser/f6_cli_native_run_args/**'
       - 'formal/parser/f6_cli_build_cleanup_status/**'
+      - 'formal/parser/f6_cli_d10_output_locator/**'
+      - 'formal/parser/f6_cli_project_ko_guard/**'
+      - 'formal/parser/f6_cli_physical_root_overlap/**'
+      - 'formal/parser/f6_cli_selector_guard/**'
+      - 'formal/parser/f6_cli_package_component/**'
+      - 'formal/parser/f6_cli_d10_admission_failure/**'
       - 'formal/parser/f6_lsp_position/**'
       - 'formal/parser/f6_lsp_semantic_tokens/**'
       - 'formal/parser/f6_lsp_rename/**'
@@ -498,6 +504,12 @@ on:
       - 'formal/parser/f6_cli_native_build_args/**'
       - 'formal/parser/f6_cli_native_run_args/**'
       - 'formal/parser/f6_cli_build_cleanup_status/**'
+      - 'formal/parser/f6_cli_d10_output_locator/**'
+      - 'formal/parser/f6_cli_project_ko_guard/**'
+      - 'formal/parser/f6_cli_physical_root_overlap/**'
+      - 'formal/parser/f6_cli_selector_guard/**'
+      - 'formal/parser/f6_cli_package_component/**'
+      - 'formal/parser/f6_cli_d10_admission_failure/**'
       - 'formal/parser/f6_lsp_position/**'
       - 'formal/parser/f6_lsp_semantic_tokens/**'
       - 'formal/parser/f6_lsp_rename/**'
@@ -780,7 +792,7 @@ concurrency:
 
 jobs:
   lean4-model-proof:
-    name: F6 Lean 4 Model Proofs (all 119 F6 slices, 720 theorems)
+    name: F6 Lean 4 Model Proofs (all 125 F6 slices, 756 theorems)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -899,6 +911,12 @@ jobs:
             formal/parser/f6_cli_native_build_args/.lake
             formal/parser/f6_cli_native_run_args/.lake
             formal/parser/f6_cli_build_cleanup_status/.lake
+            formal/parser/f6_cli_d10_output_locator/.lake
+            formal/parser/f6_cli_project_ko_guard/.lake
+            formal/parser/f6_cli_physical_root_overlap/.lake
+            formal/parser/f6_cli_selector_guard/.lake
+            formal/parser/f6_cli_package_component/.lake
+            formal/parser/f6_cli_d10_admission_failure/.lake
             formal/parser/f6_lsp_position/.lake
             formal/parser/f6_lsp_semantic_tokens/.lake
             formal/parser/f6_lsp_rename/.lake
@@ -909,7 +927,7 @@ jobs:
             formal/parser/f6_lsp_symbols/.lake
             formal/parser/f6_lsp_scope_query/.lake
             formal/parser/f6_lsp_code_actions/.lake
-          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain', 'formal/parser/f6_constant_value/lean-toolchain', 'formal/parser/f6_place_overlap/lean-toolchain', 'formal/parser/f6_borrow_return/lean-toolchain', 'formal/parser/f6_loan_conflict/lean-toolchain', 'formal/parser/f6_expression_use/lean-toolchain', 'formal/parser/f6_source_authority/lean-toolchain', 'formal/parser/f6_flow_effects/lean-toolchain', 'formal/parser/f6_nullable_when/lean-toolchain', 'formal/parser/f6_when_prefix_jumps/lean-toolchain', 'formal/parser/f6_result_source/lean-toolchain', 'formal/parser/f6_handoff_gate/lean-toolchain', 'formal/parser/f6_constant_graph/lean-toolchain', 'formal/parser/f6_loop_no_carry/lean-toolchain', 'formal/parser/f6_borrow_last_use/lean-toolchain', 'formal/parser/f6_element_index/lean-toolchain', 'formal/parser/f6_extension_binding/lean-toolchain', 'formal/parser/f6_final_admission/lean-toolchain', 'formal/parser/f6_display_completion/lean-toolchain', 'formal/parser/f6_range_type_uses/lean-toolchain', 'formal/parser/f6_unit_recovery/lean-toolchain', 'formal/parser/f6_canonical_table/lean-toolchain', 'formal/parser/f6_cleanup_condition/lean-toolchain', 'formal/parser/f6_callable_provenance/lean-toolchain', 'formal/parser/f6_constant_evaluation/lean-toolchain', 'formal/parser/f6_map_iteration/lean-toolchain', 'formal/parser/f6_declaration_index/lean-toolchain', 'formal/parser/f6_lsp_position/lean-toolchain', 'formal/parser/f6_lsp_semantic_tokens/lean-toolchain', 'formal/parser/f6_lsp_rename/lean-toolchain', 'formal/parser/f6_lsp_diagnostic_adapter/lean-toolchain', 'formal/parser/f6_lsp_signature_help/lean-toolchain', 'formal/parser/f6_lsp_workspace_manifest/lean-toolchain', 'formal/parser/f6_lsp_source_set/lean-toolchain', 'formal/parser/f6_lsp_symbols/lean-toolchain', 'formal/parser/f6_lsp_scope_query/lean-toolchain', 'formal/parser/f6_lsp_code_actions/lean-toolchain', 'formal/parser/f6_cli_args/lean-toolchain', 'formal/parser/f6_cli_diagnostic_escape/lean-toolchain', 'formal/parser/f6_cli_run_control/lean-toolchain', 'formal/parser/f6_cli_project_manifest/lean-toolchain', 'formal/parser/f6_cli_format_args/lean-toolchain', 'formal/parser/f6_cli_check_args/lean-toolchain', 'formal/parser/f6_cli_native_args/lean-toolchain', 'formal/parser/f6_cli_project_args/lean-toolchain', 'formal/parser/f6_cli_doc_source_set/lean-toolchain', 'formal/parser/f6_lsp_definition/lean-toolchain', 'formal/parser/f6_lsp_navigation_extras/lean-toolchain', 'formal/parser/f6_lsp_ide_features/lean-toolchain', 'formal/parser/f6_lsp_completion/lean-toolchain', 'formal/parser/f6_lsp_unit_session/lean-toolchain', 'formal/parser/f6_lsp_server/lean-toolchain', 'formal/parser/f6_cli_root_overlap/lean-toolchain', 'formal/parser/f6_cli_bootstrap_paths/lean-toolchain', 'formal/parser/f6_cli_standard_root/lean-toolchain', 'formal/parser/f6_cli_build_plan_args/lean-toolchain', 'formal/parser/f6_cli_linker_outcome/lean-toolchain', 'formal/parser/f6_cli_artifact_staging/lean-toolchain', 'formal/parser/f6_cli_unit_entry_selection/lean-toolchain', 'formal/parser/f6_cli_experimental_d10/lean-toolchain', 'formal/parser/f6_cli_project_path_guard/lean-toolchain', 'formal/parser/f6_cli_discovery_filter/lean-toolchain', 'formal/parser/f6_cli_machine_diag/lean-toolchain', 'formal/parser/f6_cli_unit_intake_gate/lean-toolchain', 'formal/parser/f6_cli_subcommand_dispatch/lean-toolchain', 'formal/parser/f6_cli_experimental_d10_split/lean-toolchain', 'formal/parser/f6_cli_resource_intake/lean-toolchain', 'formal/parser/f6_cli_manifest_header/lean-toolchain', 'formal/parser/f6_cli_doc_param_mode/lean-toolchain', 'formal/parser/f6_cli_stderr_join/lean-toolchain', 'formal/parser/f6_cli_signal_exit_status/lean-toolchain', 'formal/parser/f6_cli_root_segment_guard/lean-toolchain', 'formal/parser/f6_cli_temp_dir_retry/lean-toolchain', 'formal/parser/f6_cli_output_preflight/lean-toolchain', 'formal/parser/f6_cli_linker_driver_args/lean-toolchain', 'formal/parser/f6_cli_standard_register_retry/lean-toolchain', 'formal/parser/f6_cli_debug_bundle/lean-toolchain', 'formal/parser/f6_cli_parent_dir_fallback/lean-toolchain', 'formal/parser/f6_cli_stage_reserve_retry/lean-toolchain', 'formal/parser/f6_cli_native_build_args/lean-toolchain', 'formal/parser/f6_cli_native_run_args/lean-toolchain', 'formal/parser/f6_cli_build_cleanup_status/lean-toolchain') }}
+          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain', 'formal/parser/f6_constant_value/lean-toolchain', 'formal/parser/f6_place_overlap/lean-toolchain', 'formal/parser/f6_borrow_return/lean-toolchain', 'formal/parser/f6_loan_conflict/lean-toolchain', 'formal/parser/f6_expression_use/lean-toolchain', 'formal/parser/f6_source_authority/lean-toolchain', 'formal/parser/f6_flow_effects/lean-toolchain', 'formal/parser/f6_nullable_when/lean-toolchain', 'formal/parser/f6_when_prefix_jumps/lean-toolchain', 'formal/parser/f6_result_source/lean-toolchain', 'formal/parser/f6_handoff_gate/lean-toolchain', 'formal/parser/f6_constant_graph/lean-toolchain', 'formal/parser/f6_loop_no_carry/lean-toolchain', 'formal/parser/f6_borrow_last_use/lean-toolchain', 'formal/parser/f6_element_index/lean-toolchain', 'formal/parser/f6_extension_binding/lean-toolchain', 'formal/parser/f6_final_admission/lean-toolchain', 'formal/parser/f6_display_completion/lean-toolchain', 'formal/parser/f6_range_type_uses/lean-toolchain', 'formal/parser/f6_unit_recovery/lean-toolchain', 'formal/parser/f6_canonical_table/lean-toolchain', 'formal/parser/f6_cleanup_condition/lean-toolchain', 'formal/parser/f6_callable_provenance/lean-toolchain', 'formal/parser/f6_constant_evaluation/lean-toolchain', 'formal/parser/f6_map_iteration/lean-toolchain', 'formal/parser/f6_declaration_index/lean-toolchain', 'formal/parser/f6_lsp_position/lean-toolchain', 'formal/parser/f6_lsp_semantic_tokens/lean-toolchain', 'formal/parser/f6_lsp_rename/lean-toolchain', 'formal/parser/f6_lsp_diagnostic_adapter/lean-toolchain', 'formal/parser/f6_lsp_signature_help/lean-toolchain', 'formal/parser/f6_lsp_workspace_manifest/lean-toolchain', 'formal/parser/f6_lsp_source_set/lean-toolchain', 'formal/parser/f6_lsp_symbols/lean-toolchain', 'formal/parser/f6_lsp_scope_query/lean-toolchain', 'formal/parser/f6_lsp_code_actions/lean-toolchain', 'formal/parser/f6_cli_args/lean-toolchain', 'formal/parser/f6_cli_diagnostic_escape/lean-toolchain', 'formal/parser/f6_cli_run_control/lean-toolchain', 'formal/parser/f6_cli_project_manifest/lean-toolchain', 'formal/parser/f6_cli_format_args/lean-toolchain', 'formal/parser/f6_cli_check_args/lean-toolchain', 'formal/parser/f6_cli_native_args/lean-toolchain', 'formal/parser/f6_cli_project_args/lean-toolchain', 'formal/parser/f6_cli_doc_source_set/lean-toolchain', 'formal/parser/f6_lsp_definition/lean-toolchain', 'formal/parser/f6_lsp_navigation_extras/lean-toolchain', 'formal/parser/f6_lsp_ide_features/lean-toolchain', 'formal/parser/f6_lsp_completion/lean-toolchain', 'formal/parser/f6_lsp_unit_session/lean-toolchain', 'formal/parser/f6_lsp_server/lean-toolchain', 'formal/parser/f6_cli_root_overlap/lean-toolchain', 'formal/parser/f6_cli_bootstrap_paths/lean-toolchain', 'formal/parser/f6_cli_standard_root/lean-toolchain', 'formal/parser/f6_cli_build_plan_args/lean-toolchain', 'formal/parser/f6_cli_linker_outcome/lean-toolchain', 'formal/parser/f6_cli_artifact_staging/lean-toolchain', 'formal/parser/f6_cli_unit_entry_selection/lean-toolchain', 'formal/parser/f6_cli_experimental_d10/lean-toolchain', 'formal/parser/f6_cli_project_path_guard/lean-toolchain', 'formal/parser/f6_cli_discovery_filter/lean-toolchain', 'formal/parser/f6_cli_machine_diag/lean-toolchain', 'formal/parser/f6_cli_unit_intake_gate/lean-toolchain', 'formal/parser/f6_cli_subcommand_dispatch/lean-toolchain', 'formal/parser/f6_cli_experimental_d10_split/lean-toolchain', 'formal/parser/f6_cli_resource_intake/lean-toolchain', 'formal/parser/f6_cli_manifest_header/lean-toolchain', 'formal/parser/f6_cli_doc_param_mode/lean-toolchain', 'formal/parser/f6_cli_stderr_join/lean-toolchain', 'formal/parser/f6_cli_signal_exit_status/lean-toolchain', 'formal/parser/f6_cli_root_segment_guard/lean-toolchain', 'formal/parser/f6_cli_temp_dir_retry/lean-toolchain', 'formal/parser/f6_cli_output_preflight/lean-toolchain', 'formal/parser/f6_cli_linker_driver_args/lean-toolchain', 'formal/parser/f6_cli_standard_register_retry/lean-toolchain', 'formal/parser/f6_cli_debug_bundle/lean-toolchain', 'formal/parser/f6_cli_parent_dir_fallback/lean-toolchain', 'formal/parser/f6_cli_stage_reserve_retry/lean-toolchain', 'formal/parser/f6_cli_native_build_args/lean-toolchain', 'formal/parser/f6_cli_native_run_args/lean-toolchain', 'formal/parser/f6_cli_build_cleanup_status/lean-toolchain', 'formal/parser/f6_cli_d10_output_locator/lean-toolchain', 'formal/parser/f6_cli_project_ko_guard/lean-toolchain', 'formal/parser/f6_cli_physical_root_overlap/lean-toolchain', 'formal/parser/f6_cli_selector_guard/lean-toolchain', 'formal/parser/f6_cli_package_component/lean-toolchain', 'formal/parser/f6_cli_d10_admission_failure/lean-toolchain') }}
       - name: Install elan if missing
         run: |
           if ! command -v elan >/dev/null 2>&1; then
@@ -7924,8 +7942,362 @@ jobs:
           print("all 6 F6CliBuildCleanupStatus theorems depend only on allowed core Lean axioms")
           PY
 
+      - name: Build F6CliD10OutputLocator with warnings as errors
+        working-directory: formal/parser/f6_cli_d10_output_locator
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CliD10OutputLocator.lean
+      - name: Verify F6CliD10OutputLocator theorem axiom dependencies
+        working-directory: formal/parser/f6_cli_d10_output_locator
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CliD10OutputLocator
+          #print axioms F6CliD10OutputLocator.initial_exists_precedence
+          #print axioms F6CliD10OutputLocator.initial_proceed_iff
+          #print axioms F6CliD10OutputLocator.resolved_parent_not_dir_precedence
+          #print axioms F6CliD10OutputLocator.resolved_overlap_precedence
+          #print axioms F6CliD10OutputLocator.resolved_ok_iff
+          #print axioms F6CliD10OutputLocator.resolved_exists_never_ok
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CliD10OutputLocator.initial_exists_precedence",
+              "F6CliD10OutputLocator.initial_proceed_iff",
+              "F6CliD10OutputLocator.resolved_parent_not_dir_precedence",
+              "F6CliD10OutputLocator.resolved_overlap_precedence",
+              "F6CliD10OutputLocator.resolved_ok_iff",
+              "F6CliD10OutputLocator.resolved_exists_never_ok",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CliD10OutputLocator theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6CliProjectKoGuard with warnings as errors
+        working-directory: formal/parser/f6_cli_project_ko_guard
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CliProjectKoGuard.lean
+      - name: Verify F6CliProjectKoGuard theorem axiom dependencies
+        working-directory: formal/parser/f6_cli_project_ko_guard
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CliProjectKoGuard
+          #print axioms F6CliProjectKoGuard.koGuard_iff
+          #print axioms F6CliProjectKoGuard.koGuard_non_ko_false
+          #print axioms F6CliProjectKoGuard.koGuard_outside_root_false
+          #print axioms F6CliProjectKoGuard.koGuard_both_true
+          #print axioms F6CliProjectKoGuard.isKoExt_ko_true
+          #print axioms F6CliProjectKoGuard.isKoExt_empty_false
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CliProjectKoGuard.koGuard_iff",
+              "F6CliProjectKoGuard.koGuard_non_ko_false",
+              "F6CliProjectKoGuard.koGuard_outside_root_false",
+              "F6CliProjectKoGuard.koGuard_both_true",
+              "F6CliProjectKoGuard.isKoExt_ko_true",
+              "F6CliProjectKoGuard.isKoExt_empty_false",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CliProjectKoGuard theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6CliPhysicalRootOverlap with warnings as errors
+        working-directory: formal/parser/f6_cli_physical_root_overlap
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CliPhysicalRootOverlap.lean
+      - name: Verify F6CliPhysicalRootOverlap theorem axiom dependencies
+        working-directory: formal/parser/f6_cli_physical_root_overlap
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CliPhysicalRootOverlap
+          #print axioms F6CliPhysicalRootOverlap.physicalOverlap_symm
+          #print axioms F6CliPhysicalRootOverlap.physicalOverlap_disjoint_iff
+          #print axioms F6CliPhysicalRootOverlap.physicalOverlap_left_true
+          #print axioms F6CliPhysicalRootOverlap.physicalOverlap_right_true
+          #print axioms F6CliPhysicalRootOverlap.physicalOverlap_reflexive
+          #print axioms F6CliPhysicalRootOverlap.physicalOverlap_iff
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CliPhysicalRootOverlap.physicalOverlap_symm",
+              "F6CliPhysicalRootOverlap.physicalOverlap_disjoint_iff",
+              "F6CliPhysicalRootOverlap.physicalOverlap_left_true",
+              "F6CliPhysicalRootOverlap.physicalOverlap_right_true",
+              "F6CliPhysicalRootOverlap.physicalOverlap_reflexive",
+              "F6CliPhysicalRootOverlap.physicalOverlap_iff",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CliPhysicalRootOverlap theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6CliSelectorGuard with warnings as errors
+        working-directory: formal/parser/f6_cli_selector_guard
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CliSelectorGuard.lean
+      - name: Verify F6CliSelectorGuard theorem axiom dependencies
+        working-directory: formal/parser/f6_cli_selector_guard
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CliSelectorGuard
+          #print axioms F6CliSelectorGuard.selector_zero_rejected
+          #print axioms F6CliSelectorGuard.selector_invalid_segment_rejected
+          #print axioms F6CliSelectorGuard.selector_single_valid
+          #print axioms F6CliSelectorGuard.selector_positive_valid
+          #print axioms F6CliSelectorGuard.selector_valid_iff
+          #print axioms F6CliSelectorGuard.selector_nonempty_of_valid
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CliSelectorGuard.selector_zero_rejected",
+              "F6CliSelectorGuard.selector_invalid_segment_rejected",
+              "F6CliSelectorGuard.selector_single_valid",
+              "F6CliSelectorGuard.selector_positive_valid",
+              "F6CliSelectorGuard.selector_valid_iff",
+              "F6CliSelectorGuard.selector_nonempty_of_valid",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CliSelectorGuard theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6CliPackageComponent with warnings as errors
+        working-directory: formal/parser/f6_cli_package_component
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CliPackageComponent.lean
+      - name: Verify F6CliPackageComponent theorem axiom dependencies
+        working-directory: formal/parser/f6_cli_package_component
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CliPackageComponent
+          #print axioms F6CliPackageComponent.component_match_iff
+          #print axioms F6CliPackageComponent.component_non_normal_false
+          #print axioms F6CliPackageComponent.component_mismatch_false
+          #print axioms F6CliPackageComponent.segmentCount_zero_is_one
+          #print axioms F6CliPackageComponent.segmentCount_ge_one
+          #print axioms F6CliPackageComponent.segmentCount_gt_pkg
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CliPackageComponent.component_match_iff",
+              "F6CliPackageComponent.component_non_normal_false",
+              "F6CliPackageComponent.component_mismatch_false",
+              "F6CliPackageComponent.segmentCount_zero_is_one",
+              "F6CliPackageComponent.segmentCount_ge_one",
+              "F6CliPackageComponent.segmentCount_gt_pkg",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CliPackageComponent theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6CliD10AdmissionFailure with warnings as errors
+        working-directory: formal/parser/f6_cli_d10_admission_failure
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CliD10AdmissionFailure.lean
+      - name: Verify F6CliD10AdmissionFailure theorem axiom dependencies
+        working-directory: formal/parser/f6_cli_d10_admission_failure
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CliD10AdmissionFailure
+          #print axioms F6CliD10AdmissionFailure.admission_empty_deferred
+          #print axioms F6CliD10AdmissionFailure.admission_nonempty_diagnostics
+          #print axioms F6CliD10AdmissionFailure.admission_deferred_iff
+          #print axioms F6CliD10AdmissionFailure.admission_diagnostics_iff
+          #print axioms F6CliD10AdmissionFailure.admission_routes_distinct
+          #print axioms F6CliD10AdmissionFailure.admission_partition
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CliD10AdmissionFailure.admission_empty_deferred",
+              "F6CliD10AdmissionFailure.admission_nonempty_diagnostics",
+              "F6CliD10AdmissionFailure.admission_deferred_iff",
+              "F6CliD10AdmissionFailure.admission_diagnostics_iff",
+              "F6CliD10AdmissionFailure.admission_routes_distinct",
+              "F6CliD10AdmissionFailure.admission_partition",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CliD10AdmissionFailure theorems depend only on allowed core Lean axioms")
+          PY
+
   kani-bounded-rust:
-    name: F6 Kani Bounded Rust Proofs (all 119 F6 slices, 350 harnesses)
+    name: F6 Kani Bounded Rust Proofs (all 125 F6 slices, 368 harnesses)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -8309,4 +8681,22 @@ jobs:
             --harness verify_cli_single_run_unknown_option_exhaustive \
             --harness verify_cli_build_cleanup_failed_always_two_full_u8 \
             --harness verify_cli_build_cleanup_ok_preserves_base_full_u8 \
-            --harness verify_cli_build_cleanup_constants
+            --harness verify_cli_build_cleanup_constants \
+            --harness verify_cli_d10_output_initial_proceed_iff_exhaustive \
+            --harness verify_cli_d10_output_resolved_ok_iff_exhaustive \
+            --harness verify_cli_d10_output_overlap_always_rejected_when_dir_exhaustive \
+            --harness verify_cli_ko_output_discovery_iff_exhaustive \
+            --harness verify_cli_non_ko_never_enters_discovery_exhaustive \
+            --harness verify_cli_ko_extension_bytes_exact \
+            --harness verify_cli_physical_overlap_symmetric_exhaustive \
+            --harness verify_cli_physical_overlap_reflexive_exhaustive \
+            --harness verify_cli_physical_overlap_disjoint_iff_exhaustive \
+            --harness verify_cli_selector_zero_segments_rejected_exhaustive \
+            --harness verify_cli_selector_invalid_segment_rejected_full_usize \
+            --harness verify_cli_selector_valid_iff_full_usize \
+            --harness verify_cli_pkg_component_match_iff_exhaustive \
+            --harness verify_cli_pkg_component_non_normal_rejected_exhaustive \
+            --harness verify_cli_logical_segment_count_ge_one_full_usize \
+            --harness verify_cli_d10_admission_empty_is_deferred_exhaustive \
+            --harness verify_cli_d10_admission_nonempty_is_diagnostics_exhaustive \
+            --harness verify_cli_d10_admission_partition_exhaustive

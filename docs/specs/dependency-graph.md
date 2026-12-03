@@ -61,6 +61,12 @@ subgraph Gactive["现行 active"]
   S0625["S0625<br/>F6 lang-cli-kernel/native_single_build_args 单文件 kovenc build 参数形态分类双轨证明"]
   S0626["S0626<br/>F6 lang-cli-kernel/native_single_run_args 单文件 kovenc run 参数形态分类双轨证明"]
   S0627["S0627<br/>F6 lang-cli-kernel/build_cleanup_exit_status 构建暂存清理失败状态码升级双轨证明"]
+  S0628["S0628<br/>F6 lang-cli-kernel/d10_output_locator 实验 D10 对象输出路径初始预检与规范化定位双轨证明"]
+  S0629["S0629<br/>F6 lang-cli-kernel/project_ko_output_guard 项目 .ko 输出重入源码发现守卫双轨证明"]
+  S0630["S0630<br/>F6 lang-cli-kernel/physical_root_overlap 项目物理源码根对称前缀重叠判定双轨证明"]
+  S0631["S0631<br/>F6 lang-cli-kernel/selector_segments_guard 项目入口选择器点分段非空与全合法校验双轨证明"]
+  S0632["S0632<br/>F6 lang-cli-kernel/package_component_match 单文件包段路径组件匹配与逻辑段计数双轨证明"]
+  S0633["S0633<br/>F6 lang-cli-kernel/d10_admission_failure 实验 D10 所有权准入失败诊断与延迟分流双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -111,6 +117,12 @@ S0623 --> S0624
 S0624 --> S0625
 S0625 --> S0626
 S0626 --> S0627
+S0627 --> S0628
+S0628 --> S0629
+S0629 --> S0630
+S0630 --> S0631
+S0631 --> S0632
+S0632 --> S0633
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -181,6 +193,12 @@ ARCH --> S0592
 | SPEC-0625 | active | [0625-f6-cli-native-build-args-machine-proof.md](active/0625-f6-cli-native-build-args-machine-proof.md) |
 | SPEC-0626 | active | [0626-f6-cli-native-run-args-machine-proof.md](active/0626-f6-cli-native-run-args-machine-proof.md) |
 | SPEC-0627 | active | [0627-f6-cli-build-cleanup-status-machine-proof.md](active/0627-f6-cli-build-cleanup-status-machine-proof.md) |
+| SPEC-0628 | active | [0628-f6-cli-d10-output-locator-machine-proof.md](active/0628-f6-cli-d10-output-locator-machine-proof.md) |
+| SPEC-0629 | active | [0629-f6-cli-project-ko-guard-machine-proof.md](active/0629-f6-cli-project-ko-guard-machine-proof.md) |
+| SPEC-0630 | active | [0630-f6-cli-physical-root-overlap-machine-proof.md](active/0630-f6-cli-physical-root-overlap-machine-proof.md) |
+| SPEC-0631 | active | [0631-f6-cli-selector-guard-machine-proof.md](active/0631-f6-cli-selector-guard-machine-proof.md) |
+| SPEC-0632 | active | [0632-f6-cli-package-component-machine-proof.md](active/0632-f6-cli-package-component-machine-proof.md) |
+| SPEC-0633 | active | [0633-f6-cli-d10-admission-failure-machine-proof.md](active/0633-f6-cli-d10-admission-failure-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -238,3 +238,39 @@ pub mod build_cleanup_exit_status;
 mod build_cleanup_exit_status_kani;
 #[cfg(test)]
 mod build_cleanup_exit_status_tests;
+
+pub mod d10_output_locator;
+#[cfg(kani)]
+mod d10_output_locator_kani;
+#[cfg(test)]
+mod d10_output_locator_tests;
+
+pub mod project_ko_output_guard;
+#[cfg(kani)]
+mod project_ko_output_guard_kani;
+#[cfg(test)]
+mod project_ko_output_guard_tests;
+
+pub mod physical_root_overlap;
+#[cfg(kani)]
+mod physical_root_overlap_kani;
+#[cfg(test)]
+mod physical_root_overlap_tests;
+
+pub mod selector_segments_guard;
+#[cfg(kani)]
+mod selector_segments_guard_kani;
+#[cfg(test)]
+mod selector_segments_guard_tests;
+
+pub mod package_component_match;
+#[cfg(kani)]
+mod package_component_match_kani;
+#[cfg(test)]
+mod package_component_match_tests;
+
+pub mod d10_admission_failure;
+#[cfg(kani)]
+mod d10_admission_failure_kani;
+#[cfg(test)]
+mod d10_admission_failure_tests;

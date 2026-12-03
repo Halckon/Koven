@@ -200,7 +200,9 @@ fn parse_selector(selector: &OsString) -> Result<Vec<String>, String> {
         .to_str()
         .ok_or_else(|| "project entry selector must be valid UTF-8".to_owned())?;
     let segments = selector.split('.').collect::<Vec<_>>();
-    if segments.is_empty() || segments.iter().any(|segment| !is_koven_identifier(segment)) {
+    let all_valid = segments.iter().all(|segment| is_koven_identifier(segment));
+    if !lang_cli_kernel::selector_segments_guard::is_valid_selector_shape(segments.len(), all_valid)
+    {
         return Err(format!(
             "project entry selector {selector:?} must be dot-separated Koven identifiers"
         ));

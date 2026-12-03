@@ -213,7 +213,12 @@ pub(crate) fn single_logical_path(
                 .slice(segment.span)
                 .map_err(UnitBuildError::Source)?;
             match components.next_back() {
-                Some(Component::Normal(component)) if component == OsStr::new(name) => {
+                Some(Component::Normal(component))
+                    if lang_cli_kernel::package_component_match::matches_package_component(
+                        true,
+                        component == OsStr::new(name),
+                    ) =>
+                {
                     logical_components.push(component);
                 }
                 _ => return Err(package_path_error(sources, parsed)?),

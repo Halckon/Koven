@@ -187,10 +187,10 @@ fn validate_project_paths(
                 output.display()
             )));
         }
-        if output
-            .extension()
-            .is_some_and(|extension| extension == "ko")
-        {
+        let is_ko = output.extension().is_some_and(|ext| {
+            lang_cli_kernel::project_ko_output_guard::is_ko_extension_bytes(ext.as_encoded_bytes())
+        });
+        if is_ko {
             let parent = output
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
@@ -200,7 +200,11 @@ fn validate_project_paths(
                     path: parent.to_path_buf(),
                     kind: error.kind(),
                 })?;
-            if roots.iter().any(|root| canonical_parent.starts_with(root)) {
+            let inside_root = roots.iter().any(|root| canonical_parent.starts_with(root));
+            if lang_cli_kernel::project_ko_output_guard::ko_output_enters_source_discovery(
+                is_ko,
+                inside_root,
+            ) {
                 return Err(ProjectBuildError::InvalidPaths(format!(
                     "project output would enter the next source discovery: {}",
                     output.display()

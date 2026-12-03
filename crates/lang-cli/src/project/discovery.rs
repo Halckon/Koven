@@ -159,9 +159,10 @@ fn reject_logical_root_overlap(roots: &[String]) -> Result<(), ProjectLoadError>
 fn reject_physical_root_overlap(roots: &[CanonicalRoot]) -> Result<(), ProjectLoadError> {
     for (index, left) in roots.iter().enumerate() {
         for right in &roots[index + 1..] {
-            if left.physical_path.starts_with(&right.physical_path)
-                || right.physical_path.starts_with(&left.physical_path)
-            {
+            if lang_cli_kernel::physical_root_overlap::physical_roots_overlap(
+                left.physical_path.starts_with(&right.physical_path),
+                right.physical_path.starts_with(&left.physical_path),
+            ) {
                 return Err(ProjectLoadError::OverlappingSourceRoots {
                     first: left.identity.clone(),
                     second: right.identity.clone(),
