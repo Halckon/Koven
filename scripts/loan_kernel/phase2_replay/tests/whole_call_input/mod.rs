@@ -1,4 +1,4 @@
-//! 投影两个局部的直接构造、同步 Borrow/Own 调用、可选的根赋值和同一字段函数的再次调用，以及返回名称的消费。
+//! 从两个直接构造的根投影调用前移交或调用后赋值、同步 Borrow/Own 调用及返回消费。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
@@ -124,7 +124,10 @@ impl<'a> Source<'a> {
         Ok(arguments)
     }
 
-    fn root(&self, statement: StatementId) -> Result<Root, String> {
+    fn binding(
+        &self,
+        statement: StatementId,
+    ) -> Result<(UnitSymbolId, bool, ExpressionId), String> {
         let Statement::LocalVariable { declaration } = self.statement(statement)?.payload() else {
             return Err("expected a local declaration".into());
         };
@@ -143,7 +146,12 @@ impl<'a> Source<'a> {
             VariableKind::Var => true,
             VariableKind::BorrowVal(_) => return Err("expected an owning local".into()),
         };
-        let (ty, field) = self.constructor(*initializer)?;
+        Ok((symbol, mutable, *initializer))
+    }
+
+    fn root(&self, statement: StatementId) -> Result<Root, String> {
+        let (symbol, mutable, initializer) = self.binding(statement)?;
+        let (ty, field) = self.constructor(initializer)?;
         if self.typed.symbol_type(symbol) != Some(ty) {
             return Err("constructor differs from the local type".into());
         }
@@ -153,6 +161,33 @@ impl<'a> Source<'a> {
             ty,
             field,
         })
+    }
+
+    fn transfer(&self, statement: StatementId, roots: &[Root]) -> Result<(Root, Step), String> {
+        let (symbol, mutable, value) = self.binding(statement)?;
+        let from = self.local(value, roots)?;
+        let source = &roots[from];
+        if mutable
+            || self.typed.symbol_type(symbol) != Some(source.ty)
+            || self.typed.expression_category(self.id(value)) != Some(ExpressionCategory::Place)
+        {
+            return Err("expected an immutable binding initialized from a same-type root".into());
+        }
+        // 移交保留名义类型和字段声明。先前消费位置只覆盖右侧名称。
+        let root = Root {
+            symbol,
+            mutable,
+            ty: source.ty,
+            field: source.field,
+        };
+        let step = Step {
+            op: Op::Transfer {
+                from,
+                to: roots.len(),
+            },
+            span: bytes(self.expression(value)?.span()),
+        };
+        Ok((root, step))
     }
 
     /// 初始值和替换值共用同一份 nominal 构造及 Int 字面量检查。
@@ -212,7 +247,7 @@ impl<'a> Source<'a> {
         ))
     }
 
-    fn replacement(&self, statement: StatementId, roots: &[Root; 2]) -> Result<Step, String> {
+    fn replacement(&self, statement: StatementId, roots: &[Root]) -> Result<Step, String> {
         let expr = self.expr_statement(statement)?;
         let Expression::Assignment {
             target,
@@ -266,21 +301,21 @@ impl<'a> Source<'a> {
         })
     }
 
-    fn local(&self, expr: ExpressionId, roots: &[Root; 2]) -> Result<usize, String> {
+    fn local(&self, expr: ExpressionId, roots: &[Root]) -> Result<usize, String> {
         let symbol = self.named_symbol(expr)?;
         if let Some(index) = roots.iter().position(|root| root.symbol == symbol)
             && self.typed.expression_type(self.id(expr)) == Some(roots[index].ty)
         {
             return Ok(index);
         }
-        Err("expected a direct name resolving to a constructed local".into())
+        Err("expected a direct name resolving to a projected local".into())
     }
 
     /// 字段类型用于绑定 Shared 形参；同一投影的 receiver 决定被借用的根槽。
     fn borrowed_place(
         &self,
         expr: ExpressionId,
-        roots: &[Root; 2],
+        roots: &[Root],
         expected: UnitTypeId,
     ) -> Result<(usize, Option<FieldSpans>), String> {
         let Expression::Member {
@@ -324,7 +359,7 @@ impl<'a> Source<'a> {
     fn call(
         &self,
         expr: ExpressionId,
-        roots: &[Root; 2],
+        roots: &[Root],
         locals: &[Local],
         field_ty: usize,
     ) -> Result<SourceCall, String> {
@@ -375,7 +410,7 @@ impl<'a> Source<'a> {
             },
         ];
         let (op, shared_ty, field_use) = if let Some(sites) = field_spans {
-            // 两个根均为 PureMoveOnly；这个 Int 字段是本切片中唯一新增的实参类型。
+            // 具名根均为 PureMoveOnly；这个 Int 字段是本切片中唯一新增的实参类型。
             let field = Field {
                 owner: locals[borrowed].ty,
                 ty: field_ty,
@@ -462,34 +497,51 @@ fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
             typed,
             unit: decl.source_unit(),
         };
-        let [first, second, call, tail @ ..] = facts.function_body(decl.id(), 0)? else {
+        let [first, second, tail @ ..] = facts.function_body(decl.id(), 0)? else {
             return Err("expected two root declarations followed by a call".into());
         };
-        let (replacement, repeat, ret) =
-            match *tail {
-                [ret] => (None, None, ret),
-                [assignment, ret] => (Some(assignment), None, ret),
-                [assignment, repeat, ret] => (Some(assignment), Some(repeat), ret),
-                _ => return Err(
-                    "expected a return after an optional root assignment and repeated field call"
-                        .into(),
-                ),
-            };
-        let roots = [facts.root(*first)?, facts.root(*second)?];
+        let mut roots = vec![facts.root(*first)?, facts.root(*second)?];
+        let mut statements = vec![
+            Step {
+                op: Op::Init(0),
+                span: bytes(facts.statement(*first)?.span()),
+            },
+            Step {
+                op: Op::Init(1),
+                span: bytes(facts.statement(*second)?.span()),
+            },
+        ];
+        let (call, replacement, repeat, ret) = match *tail {
+            [call, ret] => (call, None, None, ret),
+            [binding, call, ret]
+                if matches!(
+                    facts.statement(binding)?.payload(),
+                    Statement::LocalVariable { .. }
+                ) =>
+            {
+                let (root, step) = facts.transfer(binding, &roots)?;
+                roots.push(root);
+                statements.push(step);
+                (call, None, None, ret)
+            }
+            [call, assignment, ret] => (call, Some(assignment), None, ret),
+            [call, assignment, repeat, ret] => (call, Some(assignment), Some(repeat), ret),
+            _ => return Err("expected a supported call sequence and a final return".into()),
+        };
         if replacement.is_none() && roots.iter().any(|root| root.mutable) {
             return Err("the single-call replay expects immutable roots".into());
         }
         let distinct = roots[0].ty != roots[1].ty;
+        // 移交只新增局部槽，其类型一定来自前两个构造之一。
         let locals = roots
             .iter()
-            .zip([0, usize::from(distinct)])
-            .map(|(root, ty)| Local {
-                ty,
+            .map(|root| Local {
+                ty: usize::from(root.ty != roots[0].ty),
                 mutable: root.mutable,
                 scoped: false,
             })
             .collect::<Vec<_>>();
-        let call = facts.expr_statement(*call)?;
+        let call = facts.expr_statement(call)?;
         let mut types = vec![TypeClass::PureMoveOnly; 1 + usize::from(distinct)];
         // 每个根的唯一存储字段均已验证为 Int，两个投影共用同一类型槽。
         let field_ty = types.len();
@@ -518,20 +570,10 @@ fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
             return Err("expected the exact owned result type".into());
         }
         let mut fields: Vec<_> = selected.field_use.into_iter().collect();
-        let mut statements = vec![
-            Step {
-                op: Op::Init(0),
-                span: bytes(facts.statement(*first)?.span()),
-            },
-            Step {
-                op: Op::Init(1),
-                span: bytes(facts.statement(*second)?.span()),
-            },
-            Step {
-                op: selected.op,
-                span: bytes(facts.expression(call)?.span()),
-            },
-        ];
+        statements.push(Step {
+            op: selected.op,
+            span: bytes(facts.expression(call)?.span()),
+        });
         if let Some(assignment) = replacement {
             statements.push(facts.replacement(assignment, &roots)?);
         }

@@ -2,12 +2,95 @@ use super::whole_call_input::{check_with_field_location, project_with_parameters
 use super::{AFTER, site};
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{Mode, Op, TypeClass};
-use koven_offline_kernel::ownership::check_flow;
+use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
 
 const AFTER_FIELD: &str =
     include_str!("../../../differential_cases/move-after-field-borrow-call.ko");
 const DURING_FIELD: &str =
     include_str!("../../../differential_cases/move-during-field-borrow-call.ko");
+
+#[test]
+fn saving_a_root_before_the_call_preserves_the_move_and_member_locations() {
+    let base = AFTER_FIELD.replace("    inspect(", "    val saved = original\n    inspect(");
+    for (returned, expected) in [("saved", Some(site(198, 206))), ("original", None)] {
+        let source = base.replace("return original", &format!("return {returned}"));
+        let (input, formals) = project_with_parameters(&source, "transfer").unwrap();
+        assert_eq!(formals, [site(41, 58), site(60, 80)]);
+        let transfer = &input.blocks[0].statements[2];
+        assert!(matches!(transfer.op, Op::Transfer { from: 0, to: 2 }));
+        assert_eq!(transfer.span, site(198, 206));
+        assert_eq!(unique_prior_move(&input), Ok(expected));
+        assert_eq!(
+            check_with_field_location(&source, "transfer").unwrap(),
+            (
+                Err(Failure::Reject {
+                    code: "LOAN_UNAVAILABLE",
+                    local: 0,
+                    span: site(219, 230),
+                    conflict: None,
+                }),
+                Some(site(228, 230))
+            )
+        );
+    }
+}
+
+#[test]
+fn a_saved_root_can_be_borrowed_consumed_or_returned_using_its_resolved_type() {
+    for template in [AFTER_FIELD, AFTER] {
+        let source = template
+            .replace(
+                "    inspect(original",
+                "    val saved = original\n    inspect(saved",
+            )
+            .replace("return original", "return saved");
+        let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+        assert_eq!(check_flow(input), Ok(()), "{source}");
+    }
+    let source = AFTER_FIELD.replace(
+        "    inspect(original.id, unrelated)",
+        "    val saved = unrelated\n    inspect(original.id, saved)",
+    );
+    let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+    assert!(matches!(
+        input.blocks[0].statements[2].op,
+        Op::Transfer { from: 1, to: 2 }
+    ));
+    assert_eq!(check_flow(input), Ok(()));
+
+    // 两个类都有 id。移交第二根后，字段和名义类型仍来自第二个声明。
+    let source = format!("// 来源 🍂\nclass Packet(val id: Int)\n{source}")
+        .replace("unrelated = Resource", "unrelated = Packet")
+        .replace("transfer(): Resource", "transfer(): Packet")
+        .replace("inspect(original.id, saved)", "inspect(saved.id, original)")
+        .replace("return original", "return saved");
+    let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+    assert_eq!(input.locals[2].ty, input.locals[1].ty);
+    assert_ne!(input.locals[2].ty, input.locals[0].ty);
+    let Op::CallSharedFieldOwn { field, .. } = &input.blocks[0].statements[3].op else {
+        panic!("expected a field of the transferred root");
+    };
+    let id = source.find("id: Int").unwrap();
+    assert_eq!(field.span, site(id, id + 2));
+    assert_eq!(check_flow(input), Ok(()));
+}
+
+#[test]
+fn the_extra_binding_must_be_a_direct_immutable_transfer() {
+    for declaration in [
+        "var saved = original",
+        "val saved = Resource(3)",
+        "val saved = original\n    val again = saved",
+    ] {
+        let source =
+            AFTER_FIELD.replace("    inspect(", &format!("    {declaration}\n    inspect("));
+        super::host::with_source(&source, |_, _, _| Ok(())).unwrap();
+        assert!(
+            project_with_parameters(&source, "transfer").is_err(),
+            "{source}"
+        );
+    }
+}
 
 #[test]
 fn the_field_keeps_its_declared_type_and_full_source_place() {
