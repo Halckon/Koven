@@ -1,4 +1,4 @@
-//! 一个普通 class 整值父借用，在一次同步 Unit 调用中按位置重借两个一级字段。
+//! 一个普通 class 整值父借用，在一次同步 Unit 调用中重借两个一级字段。
 //! 宿主确认普通 class、活跃父借用和直接同步 Unit 调用，交付同一文件中按身份解析的声明。
 //! 实参是直接的 parent.field，可带显式 &。两项权限随本次正常返回结束。
 use crate::{
@@ -35,7 +35,9 @@ pub struct Input {
     /// span 指向父形参名；parameters 中的 span 则指向整个形参声明。
     pub parent: ValueParameter,
     pub fields: Vec<FieldDecl>,
+    /// 形参按声明顺序排列。
     pub parameters: [ValueParameter; 2],
+    /// 实参按源码求值顺序排列。
     pub arguments: [Argument; 2],
 }
 
@@ -51,7 +53,7 @@ pub enum Outcome {
 }
 
 impl Input {
-    fn validate(&self) -> Result<(), Failure> {
+    fn validate(&self, bound_parameters: [ValueParameter; 2]) -> Result<(), Failure> {
         let in_source = |s: Span| s.start < s.end && s.end <= self.source_len;
         let valid_formal = |p: ValueParameter| p.ty < self.types.len() && in_source(p.span);
         let [first, second] = self.parameters;
@@ -84,7 +86,7 @@ impl Input {
             }
         }
         let mut previous_end = self.parent.span.end;
-        for (arg, param) in self.arguments.iter().zip(self.parameters) {
+        for (arg, param) in self.arguments.iter().zip(bound_parameters) {
             let decl = self
                 .fields
                 .get(arg.field)
@@ -136,11 +138,30 @@ impl Input {
     }
 }
 
-/// 按实参求值次序返回首个拒绝，先验证整份输入以免范围外或坏图被掩盖。
+/// 位置调用按形参声明顺序绑定。
 pub fn check(input: &Input) -> Result<Outcome, Failure> {
-    input.validate()?;
+    check_with_bindings(input, [0, 1])
+}
+
+/// parameter_indices 按实参源码顺序给出所绑定形参的声明下标。
+/// 验证完整输入后，按实参求值次序返回首个拒绝。
+pub fn check_with_bindings(
+    input: &Input,
+    parameter_indices: [usize; 2],
+) -> Result<Outcome, Failure> {
+    let [first_parameter, second_parameter] = input.parameters;
+    let bound_parameters = match parameter_indices {
+        [0, 1] => input.parameters,
+        [1, 0] => [second_parameter, first_parameter],
+        _ => {
+            return Err(Failure::Invalid(
+                "invalid field reborrow parameter permutation",
+            ));
+        }
+    };
+    input.validate(bound_parameters)?;
     let first = input.arguments[0];
-    for (i, (arg, param)) in input.arguments.iter().zip(input.parameters).enumerate() {
+    for (i, (arg, param)) in input.arguments.iter().zip(bound_parameters).enumerate() {
         if param.mode == Mode::Inout
             && (input.parent.mode != Mode::Inout || !input.fields[arg.field].mutable)
         {
@@ -153,7 +174,7 @@ pub fn check(input: &Input) -> Result<Outcome, Failure> {
         }
         if i == 1
             && arg.field == first.field
-            && (param.mode == Mode::Inout || input.parameters[0].mode == Mode::Inout)
+            && (param.mode == Mode::Inout || bound_parameters[0].mode == Mode::Inout)
         {
             return Ok(Outcome::Rejected {
                 code: "L0135",
