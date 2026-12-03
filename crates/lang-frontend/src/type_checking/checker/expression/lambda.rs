@@ -15,8 +15,8 @@ impl Checker<'_> {
         let result = self.check_lambda_inner(syntax, expected, expected_span);
         self.flow_facts = outer_facts;
         self.flow_versions = outer_versions;
-        // Closure creation cannot clear a pending binding in its enclosing flow.
-        self.iteration_recovery.bindings.extend(outer_pending);
+        // Closure creation neither clears nor leaks pending bindings in its enclosing flow.
+        self.iteration_recovery.bindings = outer_pending;
         result
     }
 
@@ -81,7 +81,13 @@ impl Checker<'_> {
                         self.set_symbol(symbol, error);
                     }
                 }
+                self.callables.push(CallableContext {
+                    return_type: error,
+                    annotation_span: None,
+                    loop_base: self.loop_depth,
+                });
                 self.check_value_body(body, None, None)?;
+                self.callables.pop();
                 return Ok(ExprCheck {
                     ty: error,
                     falls_through: true,
