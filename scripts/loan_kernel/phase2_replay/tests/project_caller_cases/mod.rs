@@ -151,3 +151,113 @@ fn repeated_owner_uses_the_occurrence_bound_to_the_declared_return_source() {
         }
     );
 }
+
+/// 保留双文件基线的两个真实出口，用 caller 语料的消费函数和 main 驱动它。
+fn guarded(arguments: &str) -> String {
+    let (wrapper, _) = super::WRAPPER.split_once("fun main()").unwrap();
+    let (_, caller) = CALLER.split_once("fun consume(").unwrap();
+    format!("{wrapper}fun consume({caller}")
+        .replace("nameOf(first, other)", &format!("nameOf({arguments})"))
+}
+
+fn guarded_outcome(app: &str) -> Result<Outcome, String> {
+    project_caller_outcome(
+        [(LIB, LEAF), (APP, app)],
+        (LIB, "leaf"),
+        (APP, "nameOf"),
+        "main",
+        "view",
+    )
+}
+
+#[test]
+fn a_literal_guard_does_not_renumber_shared_formals_or_end_the_result_loan() {
+    for literal in [false, true] {
+        for (left, right) in [
+            ("source = first", "second = other"),
+            ("second = other", "source = first"),
+        ] {
+            let flag = format!("flag = {literal}");
+            for arguments in [
+                format!("{flag}, {left}, {right}"),
+                format!("{left}, {flag}, {right}"),
+                format!("{left}, {right}, {flag}"),
+            ] {
+                let app = guarded(&arguments);
+                assert_eq!(
+                    guarded_outcome(&app).unwrap(),
+                    Outcome::Accepted {
+                        source: 0,
+                        field: 0,
+                        end: span_in(&app, "    ", "println(view)").end,
+                    },
+                    "{arguments}"
+                );
+                let early = app.replace(
+                    "consume(other)\n    println(view)\n    consume(first)",
+                    "consume(first)\n    println(view)\n    consume(other)",
+                );
+                assert_eq!(
+                    guarded_outcome(&early).unwrap(),
+                    Outcome::Rejected {
+                        code: "L0135",
+                        local: 0,
+                        primary: span_in(&early, "    consume(", "first"),
+                        origin: span_in(&early, "source = ", "first"),
+                        parameter: span_in(&early, "fun consume(", "own item: Holder"),
+                    },
+                    "{arguments}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_well_typed_boolean_call_cannot_disappear_from_argument_evaluation() {
+    let app = guarded("source = first, flag = decide(), second = other")
+        + "\nfun decide(): Boolean { println(\"decide\"); return true }\n";
+    let project = super::origin_input::from_project(
+        [(LIB, LEAF), (APP, &app)],
+        (LIB, "leaf"),
+        (APP, "nameOf"),
+    )
+    .unwrap();
+    assert!(koven_offline_kernel::return_origin::check_units(&project.input).is_ok());
+    assert_eq!(
+        guarded_outcome(&app).unwrap_err(),
+        "guard argument must be a Boolean literal"
+    );
+}
+
+#[test]
+fn a_literal_guard_cannot_hide_a_wrong_origin_on_the_unselected_exit() {
+    use koven_offline_kernel::return_origin::{OriginUnit, UnitFailure, check_units};
+    for (flag, unselected) in [
+        (true, "    return leaf(second, source)"),
+        (false, "if (flag) { return leaf(second, source)"),
+    ] {
+        let app = guarded(&format!("first, other, {flag}")).replace(
+            unselected,
+            &unselected.replace("leaf(second, source)", "leaf(source, second)"),
+        );
+        let project = super::origin_input::from_project(
+            [(LIB, LEAF), (APP, &app)],
+            (LIB, "leaf"),
+            (APP, "nameOf"),
+        )
+        .unwrap();
+        let error = check_units(&project.input).unwrap_err();
+        assert!(matches!(
+            error,
+            UnitFailure::Mismatch {
+                unit: OriginUnit::Wrapper,
+                ..
+            }
+        ));
+        assert_eq!(
+            guarded_outcome(&app).unwrap_err(),
+            format!("callee origin: {error:?}")
+        );
+    }
+}
