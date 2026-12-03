@@ -1,4 +1,4 @@
-//! 投影两个局部的直接构造、一次同步 Borrow/Own 调用及返回名称的消费。
+//! 投影两个局部的直接构造、同步 Borrow/Own 调用、可选的字段调用后赋值及返回名称的消费。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
@@ -8,8 +8,8 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     parser::{
-        CallArgument, ClassifierKind, Expression, FunctionBody, FunctionForm, Item, LiteralKind,
-        NameMarker, Statement, VariableKind,
+        AssignmentOperator, CallArgument, ClassifierKind, Expression, FunctionBody, FunctionForm,
+        Item, LiteralKind, NameMarker, Statement, VariableKind,
     },
     type_checking::{
         BuiltinType, CallableResultSource, ParameterMode, UnitAggregateProjectionReceiver,
@@ -22,6 +22,7 @@ mod source;
 use source::Source;
 
 struct Root {
+    mutable: bool,
     symbol: UnitSymbolId,
     ty: UnitTypeId,
     field: UnitSymbolId,
@@ -104,27 +105,45 @@ impl<'a> Source<'a> {
         Ok(arguments)
     }
 
-    /// 仅投影直接 Int 字面量构造；所选类不能带有其他初始化效果。
     fn root(&self, statement: StatementId) -> Result<Root, String> {
         let Statement::LocalVariable { declaration } = self.statement(statement)?.payload() else {
             return Err("expected a local declaration".into());
         };
         let Item::Variable {
-            kind: VariableKind::Val,
+            kind,
             name: NameMarker::Present(name),
             initializer,
             ..
         } = self.item(*declaration)?
         else {
-            return Err("expected a named immutable owning local".into());
+            return Err("expected a named owning local".into());
         };
         let symbol = self.symbol_at(*name, SymbolKind::Variable)?;
-        let [operand] = self.arguments(*initializer)? else {
+        let mutable = match kind {
+            VariableKind::Val => false,
+            VariableKind::Var => true,
+            VariableKind::BorrowVal(_) => return Err("expected an owning local".into()),
+        };
+        let (ty, field) = self.constructor(*initializer)?;
+        if self.typed.symbol_type(symbol) != Some(ty) {
+            return Err("constructor differs from the local type".into());
+        }
+        Ok(Root {
+            mutable,
+            symbol,
+            ty,
+            field,
+        })
+    }
+
+    /// 初始值和替换值共用同一份 nominal 构造及 Int 字面量检查。
+    fn constructor(&self, expr: ExpressionId) -> Result<(UnitTypeId, UnitSymbolId), String> {
+        let [operand] = self.arguments(expr)? else {
             return Err("expected one constructor argument".into());
         };
         let ctor = self
             .typed
-            .construction(self.id(*initializer))
+            .construction(self.id(expr))
             .ok_or("missing nominal construction")?;
         let UnitConstructionTarget::Nominal(owner) = ctor.target() else {
             return Err("expected a nominal class".into());
@@ -151,7 +170,10 @@ impl<'a> Source<'a> {
         let ty = ctor.result_type();
         let int = self.builtin(BuiltinType::Int)?;
         if type_class(self.typed, ty)? != TypeClass::PureMoveOnly
-            || self.typed.symbol_type(symbol) != Some(ty)
+            || self.typed.expression_type(self.id(expr)) != Some(ty)
+            || arg.argument() != self.id(operand.value)
+            || arg.parameter_index() != 0
+            || arg.evaluation_index() != 0
             || !matches!(
                 self.expression(operand.value)?.payload(),
                 Expression::Literal(LiteralKind::Integer(_))
@@ -164,12 +186,43 @@ impl<'a> Source<'a> {
                     .into(),
             );
         }
-        Ok(Root {
-            symbol,
+        Ok((
             ty,
-            field: arg
-                .parameter_symbol()
+            arg.parameter_symbol()
                 .ok_or("missing source constructor field")?,
+        ))
+    }
+
+    fn replacement(&self, statement: StatementId, roots: &[Root; 2]) -> Result<Step, String> {
+        let expr = self.expr_statement(statement)?;
+        let Expression::Assignment {
+            target,
+            value,
+            operator: AssignmentOperator::Assign,
+            ..
+        } = self.expression(expr)?.payload()
+        else {
+            return Err("expected a fresh root assignment after the field call".into());
+        };
+        let slot = self.local(*target, roots)?;
+        let assignment = self
+            .typed
+            .assignment(self.id(expr))
+            .ok_or("missing typed assignment")?;
+        let root = &roots[slot];
+        if !root.mutable
+            || assignment.target() != self.id(*target)
+            || assignment.value() != self.id(*value)
+            || assignment.operator() != AssignmentOperator::Assign
+            || !assignment.falls_through()
+            || assignment.target_type() != root.ty
+            || self.constructor(*value)? != (root.ty, root.field)
+        {
+            return Err("expected a fresh value of the mutable root's nominal type".into());
+        }
+        Ok(Step {
+            op: Op::ReplaceFresh(slot),
+            span: bytes(self.statement(statement)?.span()),
         })
     }
 
@@ -343,21 +396,34 @@ pub(super) fn project_with_parameters(
             typed,
             unit: decl.source_unit(),
         };
-        let &[first, second, call, ret] = facts.function_body(decl.id(), 0)? else {
-            return Err("expected exactly two local declarations, a call and a return".into());
+        let [first, second, call, tail @ ..] = facts.function_body(decl.id(), 0)? else {
+            return Err("expected two root declarations followed by a call".into());
         };
-        let roots = [facts.root(first)?, facts.root(second)?];
+        let (replacement, ret) = match *tail {
+            [ret] => (None, ret),
+            [assignment, ret] => (Some(assignment), ret),
+            _ => return Err("expected an optional fresh assignment and a return".into()),
+        };
+        let roots = [facts.root(*first)?, facts.root(*second)?];
+        if replacement.is_none() && roots.iter().any(|root| root.mutable) {
+            return Err("the single-call replay expects immutable roots".into());
+        }
         let distinct = roots[0].ty != roots[1].ty;
-        let locals = [0, usize::from(distinct)]
-            .map(|ty| Local {
+        let locals = roots
+            .iter()
+            .zip([0, usize::from(distinct)])
+            .map(|(root, ty)| Local {
                 ty,
-                mutable: false,
+                mutable: root.mutable,
                 scoped: false,
             })
-            .to_vec();
-        let call = facts.expr_statement(call)?;
+            .collect::<Vec<_>>();
+        let call = facts.expr_statement(*call)?;
         let mut types = vec![TypeClass::PureMoveOnly; 1 + usize::from(distinct)];
         let selected = facts.call(call, &roots, &locals, &mut types)?;
+        if replacement.is_some() && !matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
+            return Err("fresh assignment requires a field borrow call".into());
+        }
         let Expression::Return {
             value: Some(value), ..
         } = facts.expression(facts.expr_statement(ret)?)?.payload()
@@ -375,24 +441,27 @@ pub(super) fn project_with_parameters(
         {
             return Err("expected the exact owned result type".into());
         }
-        let statements = vec![
+        let mut statements = vec![
             Step {
                 op: Op::Init(0),
-                span: bytes(facts.statement(first)?.span()),
+                span: bytes(facts.statement(*first)?.span()),
             },
             Step {
                 op: Op::Init(1),
-                span: bytes(facts.statement(second)?.span()),
+                span: bytes(facts.statement(*second)?.span()),
             },
             Step {
                 op: selected.op,
                 span: bytes(facts.expression(call)?.span()),
             },
-            Step {
-                op: Op::Move(returned),
-                span: bytes(facts.expression(*value)?.span()),
-            },
         ];
+        if let Some(assignment) = replacement {
+            statements.push(facts.replacement(assignment, &roots)?);
+        }
+        statements.push(Step {
+            op: Op::Move(returned),
+            span: bytes(facts.expression(*value)?.span()),
+        });
         let input = Input {
             source_len: source.len(),
             types,
