@@ -110,6 +110,10 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 另以 `cf2dcb55e4de04e5719f249bb92e823dcf687c4d` 的 [#519 原件](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)核对条件析构。保持调用与构造不变，分别选择省略假臂、显式空假臂或含 `println("retain arm")` 的假臂，并分别选择隐式结束或在共同出口的 `println("join")` 后加 `return`。显式空假臂配合显式返回时，原生输出 9 行、71 字节；打印假臂配合显式返回时输出 10 行、82 字节。两者的 `check` 与 `run` 都退出 0，输出符合各自的逐字节预期。其余四种写法（含原件）两条命令都以 `ownership analysis contains deferred codegen facts` 退出 2，stdout 为空。这六例单独记录。
 
+在主干 `11b3ad55735f4a035f8c774b430da1817f5c3501`（#631）按 #600 的参数从干净归档构建，工件 SHA-256 为 `e4cfb048c4d8e2208b58e53b9b5614cf9183ece7a90be0bd86a082e83cd68262`。用同一 `bdd9c69c` 入口重跑两份工件，分别传入完整的 `--compiler-revision`。核对 #518 的十对输入、参考模型和图源码后，两份报告仅编译器提交与工件哈希不同。三方均为五例接受、五例拒绝，拒例诊断匹配 5/5。
+
+上述六种条件析构写法在两份工件上重跑结果一致。显式假臂和显式返回同时存在的两个对照通过，输出逐字节匹配。其余四例（含 #519 原件）的 `check` 与 `run` 仍因待补全的 codegen facts 退出 2。
+
 ### 共享借用与移动冲突的原因重放
 
 运行 `python3 -B -m scripts.loan_kernel.ir1_shared_conflict_replay --compiler <kovenc路径>`。重放前用 Git 对照 #518 合入点 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 的两对原件，报告中的 SHA-256 标识实际输入。选择将同一局部作为 Shared、Own 实参的两个 L0135 拒例，第一实参分别为整值和单层字段。每例保留原样并另测在逗号后换行的写法。换行后移动在第 9 行，起借仍在第 8 行，消费形参声明在第 3 行。
