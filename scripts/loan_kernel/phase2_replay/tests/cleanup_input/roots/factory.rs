@@ -4,8 +4,8 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::SymbolKind,
     parser::{
-        Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
-        ValueParameter, VariableKind,
+        CallArgument, Expression, FunctionBody, FunctionForm, Item, NameMarker,
+        ParameterModeMarker, Statement, ValueParameter, VariableKind,
     },
     type_checking::{
         CallableResultSource, ExpressionCategory, ParameterMode, UnitCallDescriptor,
@@ -92,7 +92,7 @@ impl Source<'_> {
         };
         let binding = match (arguments.as_slice(), parameters.as_slice()) {
             ([], []) => None,
-            ([_], [param]) => Some(self.enter_factory(expr, call, param, slots, steps)?),
+            ([actual], [param]) => Some(self.enter_factory(*actual, call, param, slots, steps)?),
             _ => return Err("expected a zero-argument factory or a single Own handoff".into()),
         };
         let formal = binding.map(|(_, formal)| formal);
@@ -238,13 +238,17 @@ impl Source<'_> {
 
     fn enter_factory(
         &self,
-        expr: ExpressionId,
+        actual: CallArgument,
         call: &UnitCallDescriptor,
         parameter: &ValueParameter,
         slots: &mut Slots,
         steps: &mut Vec<Step>,
     ) -> Result<(usize, usize), String> {
-        let operand = self.direct_operand(expr)?;
+        if actual.mode_marker.is_some() {
+            return Err("expected an unmarked Own factory argument".into());
+        }
+        // Phase 2 已将位置或命名实参映射到形参。移交和诊断只使用值表达式。
+        let operand = actual.value;
         let (from, ty) = self.local(operand, slots)?;
         let UnitCallTarget::Declaration(target) = call.target() else {
             return Err("expected a source factory".into());
