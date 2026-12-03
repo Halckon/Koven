@@ -3,34 +3,18 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 import json
 from pathlib import Path
 
 from . import ir0_graph as graph
 from . import ir1_ownership as ownership
 from . import kernel_differential as tdv
+from .receiver_matrix import FIXTURES, Fixture
 
 
 CORPUS = tdv.CORPUS
 CALL_LINE = 10
-
-
-@dataclass(frozen=True)
-class Fixture:
-    call: str
-    argument_prefix: str
-    argument_effect: str
-    conflict: str = ""
-
-
-FIXTURES = {
-    "receiver-reservation-completed-read": Fixture("worker.update(worker.read())", "worker.update(", "nested-read"),
-    "receiver-reservation-live-shared": Fixture(
-        "worker.link(worker)", "worker.link(", "held-shared", "LOAN_ACTIVATION_CONFLICT",
-    ),
-    "receiver-reservation-move": Fixture("worker.update(consume(worker))", "consume(", "move", "LOAN_CONFLICT"),
-}
 
 
 def _span(source: Path, line: int, token: bytes, prefix: bytes = b"") -> graph.Span:
@@ -116,7 +100,11 @@ def matches_graph(source: Path, fixture: Fixture, result: ownership.OwnershipRes
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
+    parser.add_argument("--phase2-host", type=Path, help="用已编译的 receiver_check 比对十二个源码变体")
     args = parser.parse_args(argv)
+    if args.phase2_host is not None:
+        from .receiver_differential import run
+        return run(args.compiler, args.phase2_host)
     compiler = args.compiler.resolve(strict=True)
     cases = []
     for name, fixture in FIXTURES.items():
