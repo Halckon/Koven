@@ -5,7 +5,7 @@ use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Mode, Op, Parameter, Span, Statement, TypeClass,
 };
-use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
+use koven_offline_kernel::ownership::{check_flow, common_prior_move, unique_prior_move};
 
 fn site(start: usize) -> Span {
     Span {
@@ -23,6 +23,73 @@ fn distinct_failure_statements_are_not_one_diagnostic_even_with_identical_coordi
         block(&[(Move(0), 20)], Return),
     ]);
     assert_eq!(unique_prior_move(&cfg), Ok(None));
+    assert_eq!(common_prior_move(&cfg), Ok(Some(site(5))));
+}
+
+#[test]
+fn only_the_continuing_consumption_can_explain_both_next_iteration_failures() {
+    let mut cfg = fixture(vec![
+        block(&[(Init(0), 1)], Goto(1)),
+        block(&[], Branch(2, 3)),
+        block(&[(Move(0), 5)], Return),
+        block(&[(Move(0), 8)], Goto(1)),
+    ]);
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    assert_eq!(common_prior_move(&cfg), Ok(Some(site(8))));
+
+    // 两臂都能回到下一轮时，即便区间相同，也有两个不同的消费站点。
+    cfg.blocks[2] = block(&[(Move(0), 8)], Goto(1));
+    assert_eq!(common_prior_move(&cfg), Ok(None));
+}
+
+#[test]
+fn recovery_cannot_supply_an_origin_but_other_rejections_still_rule_out_a_common_cause() {
+    let mut cfg = fixture(vec![
+        block(&[(Init(0), 1), (Move(0), 4), (Move(0), 8)], Goto(1)),
+        block(&[(Init(0), 12), (Move(0), 16), (Move(0), 20)], Return),
+    ]);
+    assert_eq!(common_prior_move(&cfg), Ok(Some(site(4))));
+    cfg.blocks[1] = block(&[(Init(1), 12), (Move(1), 16), (Move(1), 20)], Return);
+    assert_eq!(common_prior_move(&cfg), Ok(None));
+
+    // 即使最后一处仍是同一根的移动失败，中间的借用失败也排除共同来源。
+    let cfg = call_fixture(
+        vec![
+            block(&[(Init(0), 1), (Move(0), 4)], Goto(1)),
+            call_block(&[0], Goto(2)),
+            block(&[(Move(0), 20)], Return),
+        ],
+        &[Mode::Shared],
+    );
+    assert_eq!(common_prior_move(&cfg), Ok(None));
+}
+
+#[test]
+fn assignment_support_and_storage_validation_do_not_depend_on_the_failure_count() {
+    let assign = Op::ReplaceFrom {
+        source: Argument {
+            local: 0,
+            span: site(12),
+        },
+        to: 1,
+    };
+    let mut cfg = fixture(vec![
+        block(&[(Init(0), 1), (Move(0), 4), (Move(0), 8)], Return),
+        block(&[(assign, 12)], Return),
+    ]);
+    assert_eq!(common_prior_move(&cfg), Ok(Some(site(4))));
+    cfg.blocks[0].edge = Goto(1);
+    assert!(matches!(
+        unique_prior_move(&cfg),
+        Err(Failure::Unsupported(_))
+    ));
+    assert_eq!(common_prior_move(&cfg), unique_prior_move(&cfg));
+
+    cfg.blocks[1].edge = Goto(2);
+    cfg.blocks
+        .push(block(&[(Init(0), 20), (Init(0), 24)], Return));
+    assert!(matches!(unique_prior_move(&cfg), Err(Failure::Invalid(_))));
+    assert_eq!(common_prior_move(&cfg), unique_prior_move(&cfg));
 }
 
 #[test]
@@ -39,6 +106,7 @@ fn different_sites_with_the_same_span_or_an_uninitialized_arm_cannot_explain_the
     cfg.blocks[1] = block(&[(Init(0), 1), (Move(0), 5)], Goto(3));
     cfg.blocks[2] = block(&[], Goto(3));
     assert_eq!(unique_prior_move(&cfg), Ok(None));
+    assert_eq!(common_prior_move(&cfg), Ok(None));
 }
 
 #[test]
@@ -192,6 +260,7 @@ fn two_own_arguments_identify_the_first_operand_but_three_report_two_failures() 
             &modes,
         );
         assert_eq!(unique_prior_move(&cfg), Ok(prior));
+        assert_eq!(common_prior_move(&cfg), Ok(Some(site(10))));
     }
 }
 
@@ -206,6 +275,7 @@ fn a_successful_call_consumes_each_owned_root_at_its_own_operand() {
         &[Mode::Own; 2],
     );
     assert_eq!(unique_prior_move(&cfg), Ok(None));
+    assert_eq!(common_prior_move(&cfg), Ok(None));
     cfg.blocks[2] = block(&[(Move(1), 40)], Return);
     assert_eq!(unique_prior_move(&cfg), Ok(Some(site(14))));
 }

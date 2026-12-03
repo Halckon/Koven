@@ -147,3 +147,65 @@ fn a_limited_prior_query_cannot_replace_the_primary_error() {
     );
     assert_eq!(diagnostic(&text), (missing(0, read), prior));
 }
+
+#[test]
+fn only_a_consumption_on_the_continuing_path_can_cause_a_backedge_error() {
+    for (yes, no, last) in [
+        ("consume(original); return", "consume(original)", true),
+        ("consume(original)", "consume(original); return", false),
+        // 每轮先刷新再消费，只有下一轮的返回臂会读空槽。
+        (
+            "consume(original); return",
+            "original = Resource(\"again\"); consume(original)",
+            true,
+        ),
+    ] {
+        let text = SOURCE.replace(
+            REPLACE,
+            &format!("if (round < limit) {{ {yes} }} else {{ {no} }}"),
+        );
+        let call = "consume(original)";
+        let start = if last {
+            text.rfind(call)
+        } else {
+            text.find(call)
+        }
+        .unwrap()
+            + "consume(".len();
+        let origin = name(start, "original");
+        assert_eq!(diagnostic(&text), (missing(0, origin), Ok(Some(origin))));
+    }
+}
+
+#[test]
+fn a_backedge_with_multiple_causes_keeps_the_whole_graph_error() {
+    let two_sites = SOURCE.replace(
+        REPLACE,
+        "if (round < limit) { consume(original) } else { consume(original) }",
+    );
+    // 删掉返回臂会漏掉 other 在下一轮的失败，因而错误地把 original 当成唯一原因。
+    let two_roots = SOURCE.replace("var round", "var other = Resource(\"other\")\n    var round")
+        .replace(REPLACE, "if (round < limit) { consume(original); consume(other); return } else { consume(original); other = Resource(\"again\"); consume(other) }");
+    for text in [two_sites, two_roots] {
+        let input = project(&text, "observe").unwrap();
+        let whole = flow_flags(&input).unwrap_err();
+        assert_eq!(diagnostic(&text), (whole, Ok(None)));
+    }
+}
+
+#[test]
+fn both_next_reads_can_point_to_a_consumption_outside_either_arm() {
+    let arm = r#"consume(original); original = Resource("reset")"#;
+    let text = SOURCE.replace(
+        REPLACE,
+        &format!("if (round < limit) {{ {arm} }} else {{ {arm} }}\n        consume(original)"),
+    );
+    let input = project(&text, "observe").unwrap();
+    // 两个读取都可能失败，原有单操作查询必须保留 None。
+    assert_eq!(
+        koven_offline_kernel::ownership::unique_prior_move(&input),
+        Ok(None)
+    );
+    let origin = name(text.rfind("original").unwrap(), "original");
+    assert_eq!(diagnostic(&text), (missing(0, origin), Ok(Some(origin))));
+}

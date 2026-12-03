@@ -1,4 +1,4 @@
-//! 对单个整值移动失败，在合法执行前缀上查找唯一的先前消费点。
+//! 对整值移动失败，在合法执行前缀上查找唯一的先前消费点。
 use super::{inspect_flow, transfer_block, validate_flow_input};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId, Mode, Op, Span};
@@ -50,9 +50,20 @@ impl Entry {
 /// 多个失败操作、多个来源或从未持有值均返回 None。
 /// 输入含不支持的可达操作或不符合结构、存储合同，返回相应 Failure。
 pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
+    query(input, true)
+}
+
+/// 允许多个失败操作，但所有可达错误都必须是同一根的 MOVE_UNAVAILABLE。
+/// 只比较各合法执行前缀首次失败的消费来源。来源缺失或站点不同则返回 None。
+/// 支持的输入和错误优先级与 [unique_prior_move] 相同。
+pub fn common_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
+    query(input, false)
+}
+
+fn query(input: &Input, require_single_failure: bool) -> Result<Option<Span>, Failure> {
     validate_flow_input(input)?;
-    let mut failure = None;
-    let mut multiple = false;
+    let mut root = None;
+    let mut eligible = true;
     let mut supported = true;
     inspect_flow(input, |block, state| {
         supported &= block.statements.iter().all(|stmt| {
@@ -72,9 +83,10 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
             input,
             block,
             state,
-            Some(&mut |diagnostic| {
-                multiple |= failure.is_some();
-                failure = Some(diagnostic);
+            Some(&mut |(_, local, code, _)| {
+                eligible &= code == "MOVE_UNAVAILABLE"
+                    && root.is_none_or(|previous| !require_single_failure && previous == local);
+                root = Some(local);
             }),
         )
     })?;
@@ -83,10 +95,9 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
             "prior move requires whole-value storage, moves or calls",
         ));
     }
-    match failure {
-        Some((_, local, "MOVE_UNAVAILABLE", _)) if !multiple => Ok(prior_site(input, local)),
-        _ => Ok(None),
-    }
+    Ok(root
+        .filter(|_| eligible)
+        .and_then(|local| prior_site(input, local)))
 }
 
 fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
@@ -116,7 +127,7 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                     state = State::Unknown;
                     continue;
                 }
-                // 全图唯一失败属于当前根，从另一根转入时该源已经通过可用性检查。
+                // 全图失败均属于当前根，从另一根转入时该源已经通过可用性检查。
                 Op::Init(to) | Op::ReplaceFresh(to) | Op::Transfer { to, .. } if *to == local => {
                     state = State::Available;
                     continue;
