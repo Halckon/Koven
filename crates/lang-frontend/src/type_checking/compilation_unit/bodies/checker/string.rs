@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck};
+use super::{BodyChecker, ExpressionCheck, while_flow::PendingControlSite};
 
 impl BodyChecker<'_> {
     #[allow(clippy::too_many_arguments)]
@@ -57,6 +57,9 @@ impl BodyChecker<'_> {
         let diagnostics = self.diagnostics.len();
         let deferred = self.deferred_facts.len();
         let receiver_result = self.check_expression(source, receiver, None, None, return_type)?;
+        let receiver_exits = self.has_pending_expression_exit(source, receiver, receiver_result)?;
+        let expression_site =
+            PendingControlSite::Expression(UnitExpressionId::new(source, expression));
         if !matches!(
             self.signatures.types().get(receiver_result.ty),
             Some(UnitTypeKind::Builtin(BuiltinType::String))
@@ -74,7 +77,10 @@ impl BodyChecker<'_> {
                     "receiver has no clone member",
                     name_span,
                 )?;
-                self.check_call_arguments_without_expected(source, arguments, return_type)?;
+                self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                    checker.check_call_arguments_without_expected(source, arguments, return_type)
+                })?;
+                self.note_pending_exit(expression_site, receiver_exits);
                 return Ok(Some(ExpressionCheck {
                     ty: self.error_type(),
                     falls_through: receiver_result.falls_through,
@@ -82,13 +88,16 @@ impl BodyChecker<'_> {
             }
             return Ok(None);
         }
+        self.note_pending_exit(expression_site, receiver_exits);
         if !type_arguments.is_empty() {
             self.emit(
                 codes::TYPE_ARGUMENT_ARITY,
                 "String.clone accepts no type arguments",
                 name_span,
             )?;
-            self.check_call_arguments_without_expected(source, arguments, return_type)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_call_arguments_without_expected(source, arguments, return_type)
+            })?;
             return Ok(Some(ExpressionCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,
@@ -101,7 +110,9 @@ impl BodyChecker<'_> {
             Ok(_) => {}
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_call_arguments_without_expected(source, arguments, return_type)?;
+                self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                    checker.check_call_arguments_without_expected(source, arguments, return_type)
+                })?;
                 return Ok(Some(ExpressionCheck {
                     ty: self.error_type(),
                     falls_through: receiver_result.falls_through,

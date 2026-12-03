@@ -25,6 +25,20 @@ fn output(source: &str) -> Result<String, String> {
 }
 
 #[test]
+fn factory_refills_the_moved_slot_without_relabeling_the_transferred_instance() {
+    let source = guarded_source()
+        .replace("val sibling =", "var sibling =")
+        .replace(
+            "original = fresh()",
+            "original = sibling\n        sibling = fresh()",
+        );
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\nold\nevaluate fresh\njoin\nfresh result\nsibling\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
 fn construction_finishes_before_the_overwritten_instance_is_dropped() {
     let source = guarded_source();
     let expected = STDOUT.split_once("handoff during rhs\n").unwrap().0;

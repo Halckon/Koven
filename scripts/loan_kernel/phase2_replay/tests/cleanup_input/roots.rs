@@ -153,12 +153,40 @@ impl Source<'_> {
         target: ExpressionId,
         value: ExpressionId,
         slots: &Slots,
-    ) -> Result<(Op, Span, Vec<Span>), String> {
+    ) -> Result<(Op, Option<Span>, Vec<Span>), String> {
         let assignment = self
             .typed
             .assignment(self.id(expr))
             .ok_or("missing Phase 2 assignment")?;
         let (local, ty) = self.local(target, slots)?;
+        if !slots.locals[local].1.mutable
+            || assignment.target() != self.id(target)
+            || assignment.value() != self.id(value)
+            || assignment.operator() != AssignmentOperator::Assign
+            || !assignment.falls_through()
+            || assignment.target_type() != ty
+        {
+            return Err("requires a direct same-type replacement on a root slot".into());
+        }
+        if matches!(self.expression(value)?.payload(), Expression::Name) {
+            let (source, rhs_type) = self.local(value, slots)?;
+            if rhs_type != ty
+                || self.typed.expression_category(self.id(value)) != Some(ExpressionCategory::Place)
+            {
+                return Err("requires a root place of the target resource type".into());
+            }
+            return Ok((
+                Op::ReplaceFrom {
+                    source: Argument {
+                        local: source,
+                        span: bytes(self.expression(value)?.span()),
+                    },
+                    to: local,
+                },
+                None,
+                Vec::new(),
+            ));
+        }
         let (constructed_ty, literal, prints) = if self.typed.construction(self.id(value)).is_some()
         {
             let (ty, literal) = self.constructor(value)?;
@@ -166,17 +194,10 @@ impl Source<'_> {
         } else {
             self.factory(value)?
         };
-        if !slots.locals[local].1.mutable
-            || assignment.target() != self.id(target)
-            || assignment.value() != self.id(value)
-            || assignment.operator() != AssignmentOperator::Assign
-            || !assignment.falls_through()
-            || assignment.target_type() != ty
-            || constructed_ty != ty
-        {
-            return Err("requires a direct same-type replacement on a root slot".into());
+        if constructed_ty != ty {
+            return Err("requires a constructor of the target resource type".into());
         }
-        Ok((Op::ReplaceFresh(local), literal, prints))
+        Ok((Op::ReplaceFresh(local), Some(literal), prints))
     }
 
     fn call_step(
@@ -246,7 +267,7 @@ impl Source<'_> {
         let (op, literal) = match node.payload() {
             Statement::LocalVariable { declaration } if root_scope => {
                 let (slot, literal) = self.declare(*declaration, false, slots)?;
-                (Op::Init(slot), literal)
+                (Op::Init(slot), Some(literal))
             }
             Statement::Expression { expression } => match self.expression(*expression)?.payload() {
                 Expression::Assignment {
@@ -281,13 +302,16 @@ impl Source<'_> {
                 );
             }
         };
-        outputs.constructors.insert(
-            ResourceId {
-                block,
-                init_index: steps.len(),
-            },
-            literal,
-        );
+        // 槽间移交沿用原构造点，只有新实例才登记字面量。
+        if let Some(literal) = literal {
+            outputs.constructors.insert(
+                ResourceId {
+                    block,
+                    init_index: steps.len(),
+                },
+                literal,
+            );
+        }
         steps.push(Step { op, span });
         Ok(())
     }
