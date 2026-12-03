@@ -230,7 +230,7 @@ fn grouped_rhs_summary_checks_completion_and_reachability() {
     for (predicate, abrupt, mismatch) in [
         ("true && (true && keep(clear(&x), return 0))", 1, 0),
         (
-            "keep(true, return 0) && (flag && (if (flag) {
+            "(if (flag) { false } else { return 0 }) && (flag && (if (flag) {
                 loop { clear(&x); break }
                 true
             } else { false }))",
