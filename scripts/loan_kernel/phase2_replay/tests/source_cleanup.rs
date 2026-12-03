@@ -291,6 +291,12 @@ fn each_live_replacement_drops_the_previous_instance_exactly_once() {
     assert_eq!(plan.overwrites.len(), 2);
     assert!(plan.overwrites.values().all(|slot| slot.always_owned));
     assert_eq!(python_replay::verify_flags(input, &plan), "accept");
+    let immutable = REINITIALIZED.replace("var original", "val original");
+    assert!(cleanup_input::from_source(&immutable, "atJoin").is_err());
+}
+
+#[test]
+fn returning_an_argument_to_another_slot_makes_only_the_source_conditional() {
     let source = REINITIALIZED
         .replace("        consume(original)\n", "")
         .replace(
@@ -298,10 +304,38 @@ fn each_live_replacement_drops_the_previous_instance_exactly_once() {
             "original = passing(unrelated)",
         )
         + "\nfun passing(own previous: Resource): Resource { return previous }\n";
-    host::with_source(&source, |_, _, _| Ok(())).unwrap();
-    assert!(cleanup_input::from_source(&source, "atJoin").is_err());
-    let immutable = REINITIALIZED.replace("var original", "val original");
-    assert!(cleanup_input::from_source(&immutable, "atJoin").is_err());
+    let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+    // 形参和返回临时槽有显式寿命，沿两条路径检查覆盖点和出口的实例身份。
+    use cleanup::trace::{Disposition, replay};
+    let actions = |arm| {
+        replay(&input, &[0, arm, 3])
+            .unwrap()
+            .into_iter()
+            .map(|event| {
+                (
+                    event.disposition,
+                    Action {
+                        owner: event.owner,
+                        resource: event.instance.site,
+                    },
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        actions(1),
+        [
+            (Disposition::Overwrite, action(0, 0, 0)),
+            (Disposition::Return, action(0, 0, 1))
+        ]
+    );
+    assert_eq!(
+        actions(2),
+        [
+            (Disposition::Return, action(1, 0, 1)),
+            (Disposition::Return, action(0, 0, 0))
+        ]
+    );
 }
 
 #[test]
