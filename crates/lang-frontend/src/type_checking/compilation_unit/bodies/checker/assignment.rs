@@ -170,11 +170,11 @@ impl BodyChecker<'_> {
                     return_type,
                 )
             })?;
+        let falls_through = target_result.falls_through && value_result.falls_through;
         let flow_key = self.stable_flow_key(source, target);
-        if let Some(key) = flow_key {
+        if falls_through && let Some(key) = flow_key {
             self.invalidate_flow_key(key);
         }
-        let falls_through = target_result.falls_through && value_result.falls_through;
         let pending_exit =
             target_exits && self.has_pending_expression_exit(source, value, value_result)?;
         self.note_pending_exit(

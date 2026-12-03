@@ -1,0 +1,15 @@
+package app
+import lib.Holder
+import lib.leaf
+
+fun nameOf(borrow source: Holder, borrow second: Holder): borrow String from source = leaf(second, source)
+fun consume(own item: Holder): Unit {}
+
+fun main(): Unit {
+    val first = Holder("first")
+    val other = Holder("other")
+    borrow val view = nameOf(first, other)
+    consume(other)
+    println(view)
+    consume(first)
+}
