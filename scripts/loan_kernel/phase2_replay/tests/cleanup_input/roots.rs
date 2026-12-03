@@ -17,6 +17,32 @@ pub(super) enum Initializer {
     Transfer(Argument),
 }
 
+impl Initializer {
+    pub(super) fn into_step(self, slot: usize, span: Span) -> Step {
+        match self {
+            Self::Construct { .. } => Step {
+                op: Op::Init(slot),
+                span,
+            },
+            Self::Transfer(source) => Step {
+                op: Op::Transfer {
+                    from: source.local,
+                    to: slot,
+                },
+                span: source.span,
+            },
+        }
+    }
+}
+
+/// 移空的槽也要关闭存储寿命，是否析构由内核按路径判断。
+pub(super) fn close_slots(active: &[usize], span: Span, steps: &mut Vec<Step>) {
+    steps.extend(active.iter().rev().map(|&slot| Step {
+        op: Op::StorageDead(slot),
+        span,
+    }));
+}
+
 #[derive(Default)]
 pub(super) struct Slots {
     types: Vec<(UnitTypeId, TypeClass)>,
