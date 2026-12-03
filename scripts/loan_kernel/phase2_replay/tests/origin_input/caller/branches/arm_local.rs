@@ -1,10 +1,10 @@
 //! 单臂创建借用的单层分支；共同后缀在两条互斥路径上分别执行。
-use super::super::{Owner, Source, check_last_use, function, with_origin};
+use super::super::{Owner, Source, end_at_last_use, function, with_origin};
 use koven_offline_kernel::{
     field_values,
     return_origin::{
         self,
-        caller::{Event, Outcome},
+        caller::{self, Event, Outcome},
     },
 };
 use lang_frontend::{ast::StatementId, parser::Statement};
@@ -87,7 +87,7 @@ pub(crate) fn arm_local_paths(
             let [then_arm, else_arm] = facts
                 .guarded_arms(branch, guard)?
                 .ok_or("expected a direct if/else after owner initialization")?;
-            let owners = facts.caller_owners(prefix, &mut origin, &mut types)?;
+            let owners = facts.caller_owners(prefix, &mut types, &mut origin.types)?;
             let proof =
                 return_origin::check(&origin).map_err(|e| format!("callee origin: {e:?}"))?;
             let starts_with_local = |arm: &[StatementId]| -> Result<bool, String> {
@@ -112,7 +112,9 @@ pub(crate) fn arm_local_paths(
                     facts.caller_event(s, Some(binding.symbol), &owners, &mut input.parameters)?;
                 input.events.push(event);
             }
-            let borrowed = check_last_use(&proof, input, order)?;
+            end_at_last_use(&mut input);
+            let borrowed = caller::check_with_order(&proof, &input, order)
+                .map_err(|e| format!("caller: {e:?}"))?;
             let unborrowed =
                 moves_without_binding(facts, unborrowed.iter().chain(join), &owners, origin)?;
             Ok(ArmLocalPaths {

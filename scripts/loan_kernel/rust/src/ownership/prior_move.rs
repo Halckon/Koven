@@ -61,9 +61,11 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
                 Op::StorageLive(_)
                     | Op::StorageDead(_)
                     | Op::Init(_)
+                    | Op::ReplaceFresh(_)
                     | Op::Move(_)
                     | Op::Transfer { .. }
                     | Op::CallUnit { .. }
+                    | Op::CallSharedFieldOwn { .. }
             )
         });
         transfer_block(
@@ -115,11 +117,15 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                     continue;
                 }
                 // 全图唯一失败属于当前根，从另一根转入时该源已经通过可用性检查。
-                Op::Init(to) | Op::Transfer { to, .. } if *to == local => {
+                Op::Init(to) | Op::ReplaceFresh(to) | Op::Transfer { to, .. } if *to == local => {
                     state = State::Available;
                     continue;
                 }
                 Op::Move(from) | Op::Transfer { from, .. } if *from == local => consume(stmt.span),
+                Op::CallSharedFieldOwn {
+                    arguments: [_, owned],
+                    ..
+                } if owned.local == local => consume(owned.span),
                 Op::CallUnit { callee, arguments } => input.callees[*callee]
                     .iter()
                     .zip(arguments)

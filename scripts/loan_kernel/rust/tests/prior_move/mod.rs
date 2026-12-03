@@ -102,12 +102,12 @@ fn only_prefixes_before_the_first_failure_and_reachable_predecessors_can_supply_
 }
 
 #[test]
-fn projected_calls_remain_unsupported_and_unreachable_structure_is_still_checked() {
+fn an_unresolved_projected_field_only_blocks_reachable_queries_after_structure_validation() {
     let mut cfg = fixture(vec![
         block(&[(Init(0), 1), (Move(0), 4), (Move(0), 8)], Return),
         block(&[], Return),
     ]);
-    cfg.types.push(TypeClass::Copyable);
+    cfg.types.push(TypeClass::Unknown);
     cfg.callees.push(vec![
         Parameter {
             ty: 1,

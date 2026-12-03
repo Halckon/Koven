@@ -234,15 +234,15 @@ impl Source<'_> {
     fn caller_owners(
         &self,
         statements: &[StatementId],
-        origin: &mut return_origin::Input,
         types: &mut Vec<UnitTypeId>,
+        classes: &mut Vec<TypeClass>,
     ) -> Result<Vec<Owner>, String> {
         let mut owners = Vec::new();
         for &statement in statements {
             let (name, ty) = self.owner_constructor(statement)?;
             let slot = type_index(types, ty);
-            if slot == origin.types.len() {
-                origin.types.push(type_class(self.typed, ty)?)
+            if slot == classes.len() {
+                classes.push(type_class(self.typed, ty)?)
             }
             owners.push(Owner { name, ty: slot });
         }
@@ -341,7 +341,64 @@ impl Source<'_> {
     }
 }
 
-struct CallerBody<'a> {
+/// 证明建立前只处理构造前缀，使 caller owner 和 callee 共用一份类型表。
+pub(super) struct CallerPrefix<'a> {
+    body: &'a [StatementId],
+    owners: Vec<Owner>,
+    binding: Binding,
+    scope: Span,
+    guard: Option<UnitSymbolId>,
+}
+
+impl Source<'_> {
+    pub(super) fn caller_prefix(
+        &self,
+        declaration: &UnitDeclaration,
+        binding: &str,
+        types: &mut Vec<UnitTypeId>,
+        classes: &mut Vec<TypeClass>,
+    ) -> Result<CallerPrefix<'_>, String> {
+        let guard = self.caller_guard(declaration)?;
+        let (body, scope) = self.function_block(declaration)?;
+        let binding = self.borrow_initializer(body, binding)?;
+        let owners = self.caller_owners(&body[..binding.index], types, classes)?;
+        Ok(CallerPrefix {
+            body,
+            owners,
+            binding,
+            scope,
+            guard,
+        })
+    }
+}
+
+impl<'a> CallerPrefix<'a> {
+    pub(super) fn into_body(
+        self,
+        facts: &Source<'_>,
+        wrapper: &Callee<'_>,
+    ) -> Result<CallerBody<'a>, String> {
+        let Self {
+            body,
+            owners,
+            binding,
+            scope,
+            guard,
+        } = self;
+        let (input, order) = facts.caller_input(wrapper, &binding, body[binding.index], &owners)?;
+        Ok(CallerBody {
+            owners,
+            view: binding.symbol,
+            remaining: &body[binding.index + 1..],
+            scope,
+            guard,
+            order,
+            input,
+        })
+    }
+}
+
+pub(super) struct CallerBody<'a> {
     owners: Vec<Owner>,
     view: UnitSymbolId,
     remaining: &'a [StatementId],
@@ -352,7 +409,7 @@ struct CallerBody<'a> {
 }
 
 impl CallerBody<'_> {
-    fn push(&mut self, facts: &Source<'_>, statement: StatementId) -> Result<Event, String> {
+    fn push(&mut self, facts: &Source<'_>, statement: StatementId) -> Result<(), String> {
         let event = facts.caller_event(
             statement,
             Some(self.view),
@@ -360,7 +417,21 @@ impl CallerBody<'_> {
             &mut self.input.parameters,
         )?;
         self.input.events.push(event);
-        Ok(event)
+        Ok(())
+    }
+
+    pub(super) fn straight_input(
+        mut self,
+        facts: &Source<'_>,
+    ) -> Result<(caller::Input, ArgumentOrder), String> {
+        if self.guard.is_some() {
+            return Err("requires a parameterless straight-line caller".into());
+        }
+        for &statement in self.remaining {
+            self.push(facts, statement)?;
+        }
+        end_at_last_use(&mut self.input);
+        Ok((self.input, self.order))
     }
 }
 
@@ -378,27 +449,11 @@ fn with_caller<T>(
         wrapper,
         |facts, wrapper, mut origin, mut types| {
             let declaration = function(facts.names, caller)?;
-            let guard = facts.caller_guard(declaration)?;
-            let (body, scope) = facts.function_block(declaration)?;
-            let binding = facts.borrow_initializer(body, binding)?;
-            let owners = facts.caller_owners(&body[..binding.index], &mut origin, &mut types)?;
+            let prefix =
+                facts.caller_prefix(declaration, binding, &mut types, &mut origin.types)?;
             let proof =
                 return_origin::check(&origin).map_err(|e| format!("callee origin: {e:?}"))?;
-            let (input, order) =
-                facts.caller_input(wrapper, &binding, body[binding.index], &owners)?;
-            project(
-                facts,
-                &proof,
-                CallerBody {
-                    owners,
-                    view: binding.symbol,
-                    remaining: &body[binding.index + 1..],
-                    scope,
-                    guard,
-                    order,
-                    input,
-                },
-            )
+            project(facts, &proof, prefix.into_body(facts, wrapper)?)
         },
     )
 }
@@ -416,23 +471,15 @@ pub(crate) fn caller_outcome(
         wrapper,
         caller,
         binding,
-        |facts, proof, mut body| {
-            if body.guard.is_some() {
-                return Err("requires a parameterless straight-line caller".into());
-            }
-            for &statement in body.remaining {
-                body.push(facts, statement)?;
-            }
-            check_last_use(proof, body.input, body.order)
+        |facts, proof, body| {
+            let (input, order) = body.straight_input(facts)?;
+            caller::check_with_order(proof, &input, order).map_err(|e| format!("caller: {e:?}"))
         },
     )
 }
 
-fn check_last_use(
-    proof: &return_origin::Proof<'_>,
-    mut input: caller::Input,
-    order: ArgumentOrder,
-) -> Result<Outcome, String> {
+/// 直线和臂内起借都在最后一次读取后结束，无读取时在初始化后结束。
+fn end_at_last_use(input: &mut caller::Input) {
     let end = input
         .events
         .iter()
@@ -444,5 +491,4 @@ fn check_last_use(
         })
         .unwrap_or((0, input.initializer.end));
     input.events.insert(end.0, Event::End { at: end.1 });
-    caller::check_with_order(proof, &input, order).map_err(|e| format!("caller: {e:?}"))
 }

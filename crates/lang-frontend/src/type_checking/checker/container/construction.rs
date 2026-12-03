@@ -67,16 +67,22 @@ impl Checker<'_> {
             ) {
                 let nothing = self.builtin(BuiltinType::Nothing);
                 let nullable_nothing = self.types.intern(TypeKind::Nullable(nothing));
-                self.check_pending_operand(
+                self.check_operand_flow(
                     first.value,
                     Some(nullable_nothing),
                     None,
+                    &mut falls_through,
                     &mut reachable,
                 )?
             } else {
-                self.check_pending_operand(first.value, None, None, &mut reachable)?
+                self.check_operand_flow(
+                    first.value,
+                    None,
+                    None,
+                    &mut falls_through,
+                    &mut reachable,
+                )?
             };
-            falls_through &= first_result.falls_through;
             if self.is_builtin(first_result.ty, BuiltinType::Nothing)
                 || matches!(self.kind(first_result.ty), TypeKind::Nullable(inner) if self.is_builtin(*inner, BuiltinType::Nothing))
             {
@@ -104,12 +110,16 @@ impl Checker<'_> {
                 valid &= !self.is_error(element);
                 continue;
             }
-            let result = self.check_loop_paths(falls_through, true, |checker| {
-                checker.check_pending_operand(argument.value, Some(element), None, &mut reachable)
-            })?;
-            falls_through &= result.falls_through;
+            let result = self.check_operand_flow(
+                argument.value,
+                Some(element),
+                None,
+                &mut falls_through,
+                &mut reachable,
+            )?;
             valid &= !self.is_error(result.ty);
         }
+        self.note_pending_exit(call.expression, reachable);
         if arguments
             .iter()
             .any(|argument| argument.named_prefix.is_some() || argument.mode_marker.is_some())
@@ -201,15 +211,13 @@ impl Checker<'_> {
                     valid = false;
                 }
                 let expected = if index == 0 { int } else { initializer };
-                let result = self.check_loop_paths(falls_through, true, |checker| {
-                    checker.check_pending_operand(
-                        argument.value,
-                        Some(expected),
-                        None,
-                        &mut reachable,
-                    )
-                })?;
-                falls_through &= result.falls_through;
+                let result = self.check_operand_flow(
+                    argument.value,
+                    Some(expected),
+                    None,
+                    &mut falls_through,
+                    &mut reachable,
+                )?;
                 valid &= !self.is_error(result.ty);
             }
             self.note_pending_exit(call.expression, reachable);

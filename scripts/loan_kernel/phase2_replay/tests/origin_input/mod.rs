@@ -4,7 +4,7 @@ mod initializer;
 mod project;
 pub(super) use caller::{ArmLocalPaths, arm_local_paths, branch_outcomes, caller_outcome};
 pub(super) use initializer::initializer_origin;
-pub(super) use project::from_project;
+pub(super) use project::{from_project, project_caller_outcome};
 
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
