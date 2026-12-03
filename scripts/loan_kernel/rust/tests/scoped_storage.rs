@@ -149,11 +149,49 @@ fn a_callee_can_enter_only_after_the_actual_argument_is_available() {
     };
     assert_eq!(trace::all_returns(&cfg).unwrap_err(), error);
     // 失败恢复为形参提供的可用状态不能作为先前移动的证据。
-    assert!(matches!(
-        ownership::unique_prior_move(&cfg),
-        Err(Failure::Unsupported(_))
-    ));
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(None));
     assert_eq!(ownership::check_flow(cfg).unwrap_err(), error);
+}
+
+#[test]
+fn a_repeated_binding_only_consumes_the_actual_on_success() {
+    use koven_offline_kernel::{input::Span, ownership};
+    let binding = Span { start: 2, end: 3 };
+    let mut cfg = loop_input();
+    cfg.source_len = binding.end;
+    cfg.locals[0].scoped = false;
+    cfg.blocks = vec![
+        block([Op::Init(0)], Edge::Goto(1)),
+        block(
+            [
+                Op::StorageLive(1),
+                Op::BindOwn { from: 0, to: 1 },
+                Op::Move(1),
+                Op::StorageDead(1),
+            ],
+            Edge::Branch(1, 2),
+        ),
+        block([], Edge::Return),
+    ];
+    cfg.blocks[1].statements[1].span = binding;
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(Some(binding)));
+
+    // 首轮就绑定失败时，恢复后沿回边再进入不能增加一个消费来源。
+    cfg.blocks[0] = block([Op::Init(0), Op::Move(0)], Edge::Goto(1));
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(Some(SITE)));
+
+    // 形参也重复消费时已有两个失败点。去掉回边并恢复实参后只剩形参失败。
+    cfg.blocks[1].statements.insert(
+        3,
+        Statement {
+            op: Op::Move(1),
+            span: Span { start: 1, end: 2 },
+        },
+    );
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(None));
+    cfg.blocks[0] = block([Op::Init(0)], Edge::Goto(1));
+    cfg.blocks[1].edge = Edge::Goto(2);
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(Some(SITE)));
 }
 
 #[test]
@@ -165,6 +203,10 @@ fn an_own_formal_requires_a_freshly_opened_immutable_slot() {
     late.blocks[1].statements.swap(1, 2);
     mutable.locals[1].mutable = true;
     for cfg in [mutable, late] {
+        assert!(matches!(
+            ownership::unique_prior_move(&cfg),
+            Err(Failure::Invalid(_))
+        ));
         assert!(matches!(
             ownership::check_flow(cfg),
             Err(Failure::Invalid(_))
