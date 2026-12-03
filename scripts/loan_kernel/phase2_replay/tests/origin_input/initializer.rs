@@ -21,6 +21,9 @@ impl Source<'_> {
         &self,
         caller: &UnitDeclaration,
     ) -> Result<&[StatementId], String> {
+        if caller.source_unit() != self.unit {
+            return Err("caller and consumer must be declared in the wrapper file".into());
+        }
         let Item::Function {
             form:
                 FunctionForm::ImplicitUnitBlock(block)
