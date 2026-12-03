@@ -313,6 +313,8 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 用 `scoped_print_witness FILE replaceIf --replacement-main` 重放完整入口。七份源码分别覆盖零参工厂、Own 工厂、两者都返回局部、先构造再消费、消费兄弟槽、重复调用以及在构造后打印 Unicode 和转义文字。前五份各输出 17 行、162 字节，后两份分别为 19 行、190 字节和 20 行、182 字节。固定工件来自 `728508a6a9945587526865b741e373752c982a1c`、`0f4f642ac8ec702af4e371ea91a38713b6ba46c7`、`9ffb63d766cabfa755d38098b565d8d33eedc2f5`。21 组原件与见证分别通过 `check` 和 `run`，运行输出与各自独立预期逐字节一致。可变局部、多个局部构造、返回其他实例、未消费的 Own 形参及未知效果仍由宿主拒绝。本组单独记录。
 
+在仅调用两次 `replaceIf` 的入口中，真臂先执行 `original = fresh()`，再执行 `original = sibling`。工厂直接返回构造或经局部返回时，第二次赋值都应在合流前析构工厂实例一次。#600、#631 工件运行两种见证均得到预期的 79 字节，原件因待补全的 codegen facts 退出 2。将源槽改为可变并在真臂末尾追加 `sibling = Resource("refill")` 后，原件和见证均匹配 86 字节预期。
+
 ### 具名资源槽之间的赋值
 
 源码宿主从 Phase 2 的赋值描述、声明身份、实例化类型和右值字节区间提取 `target = source`。离线内核先取出右侧已持有的实例，再析构目标剩余的旧实例，最后把右侧实例放入目标。同槽赋值保留原初始化点和持有状态。异槽赋值允许覆盖可变目标；原有 `Transfer` 仍要求目标为空且与源不同。[核心回归](../../scripts/loan_kernel/rust/tests/owned_slot_assignment.rs)

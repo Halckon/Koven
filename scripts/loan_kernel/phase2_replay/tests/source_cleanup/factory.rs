@@ -25,6 +25,24 @@ fn output(source: &str) -> Result<String, String> {
 }
 
 #[test]
+fn moving_a_sibling_after_a_factory_retires_the_factory_instance_once() {
+    let direct = guarded_source().replace(
+        "original = fresh()",
+        "original = fresh()\n        original = sibling",
+    );
+    let named = direct.replace(
+        "return Resource(\"fresh result\")",
+        "val saved = Resource(\"fresh result\")\n    return saved",
+    );
+    for source in [direct, named] {
+        assert_eq!(
+            output(&source).unwrap(),
+            "overwrite\nevaluate fresh\nold\nfresh result\njoin\nsibling\nretain\njoin\nsibling\nold\n"
+        );
+    }
+}
+
+#[test]
 fn factory_refills_the_moved_slot_without_relabeling_the_transferred_instance() {
     let source = guarded_source()
         .replace("val sibling =", "var sibling =")
