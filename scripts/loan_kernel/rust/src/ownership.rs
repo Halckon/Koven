@@ -1,9 +1,12 @@
 //! 整值所有权分析。无环入口交付返回清理资格，工作列表入口检查存储寿命与值可用性。
 use crate::Failure;
 use crate::graph::Validated;
-use crate::input::{Block, BlockId, Edge, Input, LocalId, Op, Span};
+use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Op, Span};
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
+
+mod prior_move;
+pub use prior_move::unique_prior_move;
 
 #[derive(Debug)]
 pub struct Checked {
@@ -66,6 +69,7 @@ impl FlowState {
             Op::Transfer { from, to } | Op::BindOwn { from, to } => open(*from) && open(*to),
             Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
+            Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
         };
         if !valid {
             return Err(Failure::Invalid("局部的存储开闭状态不允许此操作"));
@@ -75,6 +79,10 @@ impl FlowState {
 }
 
 type Rejection = (Span, LocalId, &'static str, Option<Span>);
+
+fn keep_first(first: &mut Option<Rejection>) -> impl FnMut(Rejection) + '_ {
+    |diagnostic| *first = Some(first.map_or(diagnostic, |previous| previous.min(diagnostic)))
+}
 
 fn verdict(first: Option<Rejection>) -> Result<(), Failure> {
     match first {
@@ -93,14 +101,13 @@ fn transfer_block(
     input: &Input,
     block: &Block,
     state: &mut FlowState,
-    mut first: Option<&mut Option<Rejection>>,
+    mut report: Option<&mut dyn FnMut(Rejection)>,
 ) -> Result<bool, Failure> {
     let mut needs_witness = false;
-    let checking = first.is_some();
+    let checking = report.is_some();
     let mut reject = |code, local, span, conflict| {
-        if let Some(first) = first.as_deref_mut() {
-            let diagnostic = (span, local, code, conflict);
-            *first = Some(first.map_or(diagnostic, |previous| previous.min(diagnostic)));
+        if let Some(report) = report.as_deref_mut() {
+            report((span, local, code, conflict));
         }
     };
     for stmt in &block.statements {
@@ -119,6 +126,16 @@ fn transfer_block(
         {
             reject("MOVE_UNAVAILABLE", from, stmt.span, None);
         }
+        // 对这一对操作数，字段借用与后续整值交付重叠当且仅当它们来自同一根。
+        let mut call = |callee: usize, arguments: &[Argument]| {
+            crate::loan::check_call(
+                &input.callees[callee],
+                arguments,
+                &input.locals,
+                slots,
+                &mut reject,
+            );
+        };
         match &stmt.op {
             Op::StorageLive(id) => {
                 set_slot(&mut state.storage, *id, Availability::Present);
@@ -128,13 +145,10 @@ fn transfer_block(
                 set_slot(&mut state.storage, *id, Availability::Empty);
                 set_slot(slots, *id, Availability::Empty);
             }
-            Op::CallUnit { callee, arguments } => crate::loan::check_call(
-                &input.callees[*callee],
-                arguments,
-                &input.locals,
-                slots,
-                &mut reject,
-            ),
+            Op::CallUnit { callee, arguments } => call(*callee, arguments),
+            Op::CallSharedFieldOwn {
+                callee, arguments, ..
+            } => call(*callee, arguments),
             Op::Init(to) | Op::ReplaceFresh(to) => set_slot(slots, *to, Availability::Present),
             Op::ReplaceFrom { source, to } => {
                 let rhs = slots[source.local];
@@ -228,7 +242,7 @@ fn checked_verdict(
             ));
         }
         let block = &input.blocks[id];
-        transfer_block(input, block, &mut state, Some(&mut first))?;
+        transfer_block(input, block, &mut state, Some(&mut keep_first(&mut first)))?;
         for successor in block.edge.successors() {
             pending.push_back((successor, state.clone()));
         }
@@ -250,7 +264,8 @@ pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure>
     for &id in order {
         let mut state = incoming[id].take().expect("可达块在拓扑遍历时已有入口状态");
         let block = &input.blocks[id];
-        needs_witness |= transfer_block(input, block, &mut state, Some(&mut first))?;
+        needs_witness |=
+            transfer_block(input, block, &mut state, Some(&mut keep_first(&mut first)))?;
         for successor in block.edge.successors() {
             merge(&mut incoming[successor], &state);
         }
@@ -258,13 +273,38 @@ pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure>
     checked_verdict(input, first, needs_witness)
 }
 
-/// 核对所有可达操作的存储寿命和整值可用性，包括可达回边；成功不交付析构所需的动态资源身份。
+/// 检查 PureMoveOnly 和词法资源的存储与整值可用性，支持回边。
 pub fn check_flow(input: Input) -> Result<(), Failure> {
-    check_flow_input(&input)
+    validate_flow_input(&input)?;
+    check_validated_flow(&input)
 }
 
-pub(crate) fn check_flow_input(input: &Input) -> Result<(), Failure> {
-    crate::graph::validate_input(input)?;
+fn validate_flow_input(input: &Input) -> Result<(), Failure> {
+    crate::graph::validate_structure(input)?;
+    if input.locals.iter().any(|local| {
+        !matches!(
+            input.types[local.ty],
+            crate::input::TypeClass::PureMoveOnly | crate::input::TypeClass::LexicalResource
+        )
+    }) {
+        return Err(Failure::Unsupported("flow requires move-only locals"));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_validated_flow(input: &Input) -> Result<(), Failure> {
+    let mut first = None;
+    let needs_witness = inspect_flow(input, |block, state| {
+        transfer_block(input, block, state, Some(&mut keep_first(&mut first)))
+    })?;
+    checked_verdict(input, first, needs_witness)
+}
+
+// 收敛后才检查，每个可达块只报告一次，重复区间的不同失败操作仍分别报告。
+fn inspect_flow(
+    input: &Input,
+    mut inspect: impl FnMut(&Block, &mut FlowState) -> Result<bool, Failure>,
+) -> Result<bool, Failure> {
     let mut incoming = vec![None; input.blocks.len()];
     incoming[input.entry] = Some(FlowState::entry(input));
     let mut pending = VecDeque::from([input.entry]);
@@ -283,15 +323,13 @@ pub(crate) fn check_flow_input(input: &Input) -> Result<(), Failure> {
         }
     }
 
-    let mut first = None;
     let mut needs_witness = false;
     for (id, state) in incoming.into_iter().enumerate() {
         if let Some(mut state) = state {
-            needs_witness |=
-                transfer_block(input, &input.blocks[id], &mut state, Some(&mut first))?;
+            needs_witness |= inspect(&input.blocks[id], &mut state)?;
         }
     }
-    checked_verdict(input, first, needs_witness)
+    Ok(needs_witness)
 }
 
 #[cfg(test)]
@@ -404,6 +442,31 @@ mod tests {
             entry: 0,
             blocks,
         }
+    }
+
+    #[test]
+    fn pure_move_only_values_do_not_grant_lexical_cleanup_eligibility() {
+        let mut input = scoped_input(vec![block(&[(Op::Init(0), 1)], Edge::Return)]);
+        input.types.push(TypeClass::PureMoveOnly);
+        input.locals[0].ty = 1;
+        assert_eq!(check_flow(input.clone()), Ok(()));
+        assert!(matches!(
+            validate(input.clone()),
+            Err(Failure::Unsupported(_))
+        ));
+        assert!(matches!(
+            crate::cleanup::trace::Replay::new(&input),
+            Err(Failure::Unsupported(_))
+        ));
+        for class in [TypeClass::Copyable, TypeClass::Unknown, TypeClass::Error] {
+            input.types[1] = class;
+            assert!(matches!(
+                check_flow(input.clone()),
+                Err(Failure::Unsupported(_))
+            ));
+        }
+        input.blocks.push(block(&[(Op::Move(9), 5)], Edge::Return));
+        assert!(matches!(check_flow(input), Err(Failure::Invalid(_))));
     }
 
     #[test]

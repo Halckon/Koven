@@ -139,6 +139,27 @@ fn caller_prints_resume_after_the_owned_argument_is_released() {
 }
 
 #[test]
+fn moving_between_slots_keeps_the_source_constructor_until_the_final_drop() {
+    let source = REINITIALIZED.replace(
+        "consume(original)\n        original = Resource(\"replacement\")",
+        "original = unrelated\n        original = original",
+    );
+    assert_eq!(
+        lines(&source),
+        [
+            "moved",
+            "original",
+            "join",
+            "unrelated",
+            "retained",
+            "join",
+            "unrelated",
+            "original",
+        ]
+    );
+}
+
+#[test]
 fn repeated_fresh_assignments_drop_only_the_instance_live_before_each_write() {
     let source = REINITIALIZED
         .replace("        original = Resource(\"replacement\")\n", "")

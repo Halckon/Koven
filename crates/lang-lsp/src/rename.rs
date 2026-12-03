@@ -109,17 +109,7 @@ pub(crate) struct RenameSourceInput<'a> {
 type DiagnosticLocationKey = (String, SourceUnitId, usize, usize);
 
 fn shift_offset(offset: usize, edits: &[ByteRange], new_len: usize) -> usize {
-    let mut delta: isize = 0;
-    for &(start, end) in edits {
-        if end <= offset {
-            delta += new_len as isize - (end - start) as isize;
-        } else if start <= offset {
-            return (start as isize + delta).max(0) as usize + new_len;
-        } else {
-            break;
-        }
-    }
-    (offset as isize + delta).max(0) as usize
+    crate::rename_kernel::shift_offset(offset, edits, new_len)
 }
 
 fn shifted_error_locations(
@@ -374,7 +364,7 @@ fn apply_edits_in_memory(
     let mut cursor = 0usize;
     let mut mapping = BTreeMap::new();
     for &(start, end) in sorted_edits {
-        if start < cursor || end > text.len() || start > end {
+        if !crate::rename_kernel::edit_span_valid(cursor, start, end, text.len()) {
             return Err(RenameError::Internal(
                 "overlapping rename edit spans".to_owned(),
             ));
@@ -461,7 +451,7 @@ fn sort_and_dedup_edits(edits: &mut Vec<TextEdit>) {
 /// 辅助检查：`span` 在 `sources` 中的切片文本。
 pub(crate) fn span_slice(sources: &SourceMap, span: Span) -> Option<&str> {
     let text = sources.source_text(span.source_id()).ok()?;
-    if span.start() <= span.end() && span.end() <= text.len() {
+    if crate::rename_kernel::span_slice_in_bounds(span.start(), span.end(), text.len()) {
         Some(&text[span.start()..span.end()])
     } else {
         None

@@ -3,7 +3,7 @@ mod host;
 mod reborrow_input;
 
 use koven_offline_kernel::{
-    field_reborrow::{Outcome, check},
+    field_reborrow::{Outcome, check_with_bindings},
     input::{Mode, Span, TypeClass},
 };
 
@@ -18,7 +18,8 @@ fn s(start: usize, end: usize) -> Span {
 }
 
 fn replay(source: &str, caller: &str) -> Outcome {
-    check(&reborrow_input::from_source(source, caller).unwrap()).unwrap()
+    let (input, bindings) = reborrow_input::from_source(source, caller).unwrap();
+    check_with_bindings(&input, bindings).unwrap()
 }
 
 #[test]
@@ -39,7 +40,7 @@ fn all_four_snapshots_supply_the_original_permissions_and_diagnostic_locations()
             }
         );
     }
-    let input = reborrow_input::from_source(VAL, "relay").unwrap();
+    let (input, _) = reborrow_input::from_source(VAL, "relay").unwrap();
     assert_eq!(input.parent.mode, Mode::Inout);
     assert_eq!(input.parent.span, s(144, 148));
     let [left, right] = input.arguments.map(|arg| input.fields[arg.field]);
@@ -65,12 +66,12 @@ fn field_identity_survives_renaming_reordering_and_multibyte_prefixes() {
         .replace("relay", "forward")
         .replace("visit", "touch")
         .replace("Holder", "Record");
-    let input = reborrow_input::from_source(&text, "forward").unwrap();
+    let (input, bindings) = reborrow_input::from_source(&text, "forward").unwrap();
     let [first, second] = input.arguments;
     assert_eq!(first.field, second.field);
     assert_eq!(input.fields[first.field].field.span, at(&text, "payload"));
     assert_eq!(
-        check(&input).unwrap(),
+        check_with_bindings(&input, bindings).unwrap(),
         Outcome::Rejected {
             code: "L0135",
             primary: at(&text, "&"),
@@ -102,6 +103,77 @@ fn reverse_conflict_keeps_the_first_ampersand_as_its_origin() {
 }
 
 #[test]
+fn named_field_arguments_keep_source_order_and_selected_formal_spans() {
+    for args in [
+        "seen = held.left, target = &held.right",
+        "target = &held.right, seen = held.left",
+        "held.left, target = &held.right",
+    ] {
+        let text = DISTINCT.replace("held.left, &held.right", args);
+        assert_eq!(replay(&text, "relay"), Outcome::Accepted, "{args}");
+    }
+    let text = SAME.replace(
+        "held.left, &held.left",
+        "target = &held.left, seen = held.left",
+    );
+    let read = text.rfind("held.left").unwrap();
+    assert_eq!(
+        replay(&text, "relay"),
+        Outcome::Rejected {
+            code: "L0135",
+            primary: s(read, read + "held.left".len()),
+            origin: at(&text, "&"),
+            parameter: at(&text, "borrow seen: String"),
+        }
+    );
+}
+
+#[test]
+fn reverse_binding_keeps_distinct_field_types_and_reports_the_first_readonly_write() {
+    let text = DISTINCT
+        .replace("var left: String", "var left: Int")
+        .replace("borrow seen: String", "borrow seen: Int")
+        .replace("Holder(\"a\"", "Holder(1")
+        .replace(
+            "held.left, &held.right",
+            "target = &held.right, seen = held.left",
+        );
+    let (input, bindings) = reborrow_input::from_source(&text, "relay").unwrap();
+    assert_eq!(bindings, [1, 0]);
+    assert_ne!(input.parameters[0].ty, input.parameters[1].ty);
+    assert_eq!(check_with_bindings(&input, bindings), Ok(Outcome::Accepted));
+
+    let text = SHARED.replace("borrow seen:", "inout seen:").replace(
+        "held.left, &held.right",
+        "target = &held.right, seen = &held.left",
+    );
+    assert_eq!(
+        replay(&text, "relay"),
+        Outcome::Rejected {
+            code: "L0134",
+            primary: at(&text, "&"),
+            origin: at(&text, "held"),
+            parameter: at(&text, "inout target: String"),
+        }
+    );
+}
+
+#[test]
+fn invalid_argument_labels_never_supply_a_field_reborrow_input() {
+    for args in [
+        "missing = held.left, target = &held.right",
+        "seen = held.left, seen = &held.right",
+        "seen = held.left, &held.right",
+    ] {
+        let text = DISTINCT.replace("held.left, &held.right", args);
+        assert!(
+            reborrow_input::from_source(&text, "relay").is_err(),
+            "{args}"
+        );
+    }
+}
+
+#[test]
 fn an_extra_statement_nested_access_or_different_call_shape_cannot_be_discarded() {
     let changed = [
         DISTINCT.replace(
@@ -111,10 +183,6 @@ fn an_extra_statement_nested_access_or_different_call_shape_cannot_be_discarded(
         DISTINCT.replace(
             "visit(held.left, &held.right)",
             "if (true) { visit(held.left, &held.right) }",
-        ),
-        DISTINCT.replace(
-            "held.left, &held.right",
-            "seen = held.left, target = &held.right",
         ),
         DISTINCT
             .replace("relay(inout held: Holder)", "relay(own held: Holder)")
@@ -147,8 +215,8 @@ fn a_concrete_generic_owner_supplies_the_instantiated_field_type() {
             "Holder<T>(var left: T, var right: T)",
         )
         .replace("held: Holder", "held: Holder<String>");
-    let input = reborrow_input::from_source(&text, "relay").unwrap();
-    assert_eq!(check(&input), Ok(Outcome::Accepted));
+    let (input, bindings) = reborrow_input::from_source(&text, "relay").unwrap();
+    assert_eq!(check_with_bindings(&input, bindings), Ok(Outcome::Accepted));
     for (argument, formal) in input.arguments.iter().zip(input.parameters) {
         let field = input.fields[argument.field].field;
         assert_eq!((field.owner, field.ty), (input.parent.ty, formal.ty));
@@ -159,11 +227,11 @@ fn a_concrete_generic_owner_supplies_the_instantiated_field_type() {
 #[test]
 fn implicit_borrow_keeps_the_read_only_parent_permission() {
     let text = SHARED.replace("borrow held:", "held:");
-    let input = reborrow_input::from_source(&text, "relay").unwrap();
+    let (input, bindings) = reborrow_input::from_source(&text, "relay").unwrap();
     assert_eq!(input.parent.mode, Mode::Shared);
     let name = text.find("held:").unwrap();
     assert_eq!(
-        check(&input).unwrap(),
+        check_with_bindings(&input, bindings).unwrap(),
         Outcome::Rejected {
             code: "L0134",
             primary: at(&text, "&"),

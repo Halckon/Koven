@@ -148,6 +148,11 @@ fn a_callee_can_enter_only_after_the_actual_argument_is_available() {
         conflict: None,
     };
     assert_eq!(trace::all_returns(&cfg).unwrap_err(), error);
+    // 失败恢复为形参提供的可用状态不能作为先前移动的证据。
+    assert!(matches!(
+        ownership::unique_prior_move(&cfg),
+        Err(Failure::Unsupported(_))
+    ));
     assert_eq!(ownership::check_flow(cfg).unwrap_err(), error);
 }
 

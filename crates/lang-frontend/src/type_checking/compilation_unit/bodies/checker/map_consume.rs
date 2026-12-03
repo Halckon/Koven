@@ -1,5 +1,8 @@
 //! source-qualified 消费式 Map 类型移交；不把非空读取改写为源 storage。
-use super::super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
+use super::super::{
+    BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow,
+    while_flow::PendingControlSite,
+};
 use crate::{
     ast::ExpressionId,
     diagnostic::codes,
@@ -28,6 +31,11 @@ impl BodyChecker<'_> {
         name_span: Span,
         return_type: UnitTypeId,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let receiver_exits = self.has_pending_expression_exit(source, receiver, receiver_result)?;
+        self.note_pending_exit(
+            PendingControlSite::Expression(UnitExpressionId::new(source, expression)),
+            receiver_exits,
+        );
         if constructor != IntrinsicTypeConstructor::MutableMap {
             self.emit(
                 codes::INVALID_CONTAINER_MEMBER,
