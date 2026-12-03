@@ -43,6 +43,12 @@ subgraph Gactive["现行 active"]
   S0607["S0607<br/>F6 lang-cli-kernel/discovery_entry_filter 项目源码发现目录项路由与根约束守卫双轨证明"]
   S0608["S0608<br/>F6 lang-cli-kernel/machine_diagnostic_schema ADR-0014 机器诊断版本与标签双射双轨证明"]
   S0609["S0609<br/>F6 lang-cli-kernel/unit_intake_gate 编译单元密封资源细化准入与 Display 补全门禁双轨证明"]
+  S0610["S0610<br/>F6 lang-cli-kernel/subcommand_dispatch CLI 顶层子命令路由与实验特性门禁双轨证明"]
+  S0611["S0611<br/>F6 lang-cli-kernel/experimental_d10_split 双源码对象拆分命令参数分类与源路径去重双轨证明"]
+  S0612["S0612<br/>F6 lang-cli-kernel/resource_intake_policy 跨文件资源细化准入对称性与单调用方约束双轨证明"]
+  S0613["S0613<br/>F6 lang-cli-kernel/manifest_header 项目清单元数据版本与源码根非空优先级校验双轨证明"]
+  S0614["S0614<br/>F6 lang-cli-kernel/doc_param_mode 文档 API 参数传递模式标签双射与 Schema 版本双轨证明"]
+  S0615["S0615<br/>F6 lang-cli-kernel/stderr_newline_join 标准错误换行拼接判定与长度边界双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -75,6 +81,12 @@ S0605 --> S0606
 S0606 --> S0607
 S0607 --> S0608
 S0608 --> S0609
+S0609 --> S0610
+S0610 --> S0611
+S0611 --> S0612
+S0612 --> S0613
+S0613 --> S0614
+S0614 --> S0615
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -127,6 +139,12 @@ ARCH --> S0592
 | SPEC-0607 | active | [0607-f6-cli-discovery-filter-machine-proof.md](active/0607-f6-cli-discovery-filter-machine-proof.md) |
 | SPEC-0608 | active | [0608-f6-cli-machine-diag-machine-proof.md](active/0608-f6-cli-machine-diag-machine-proof.md) |
 | SPEC-0609 | active | [0609-f6-cli-unit-intake-gate-machine-proof.md](active/0609-f6-cli-unit-intake-gate-machine-proof.md) |
+| SPEC-0610 | active | [0610-f6-cli-subcommand-dispatch-machine-proof.md](active/0610-f6-cli-subcommand-dispatch-machine-proof.md) |
+| SPEC-0611 | active | [0611-f6-cli-experimental-d10-split-machine-proof.md](active/0611-f6-cli-experimental-d10-split-machine-proof.md) |
+| SPEC-0612 | active | [0612-f6-cli-resource-intake-machine-proof.md](active/0612-f6-cli-resource-intake-machine-proof.md) |
+| SPEC-0613 | active | [0613-f6-cli-manifest-header-machine-proof.md](active/0613-f6-cli-manifest-header-machine-proof.md) |
+| SPEC-0614 | active | [0614-f6-cli-doc-param-mode-machine-proof.md](active/0614-f6-cli-doc-param-mode-machine-proof.md) |
+| SPEC-0615 | active | [0615-f6-cli-stderr-join-machine-proof.md](active/0615-f6-cli-stderr-join-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

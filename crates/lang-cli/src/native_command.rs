@@ -280,7 +280,10 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
     if let Err(error) = control.finish() {
         output.status =
             lang_cli_kernel::native_args::status_after_run_cleanup(output.status, false);
-        if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
+        if lang_cli_kernel::stderr_newline_join::needs_trailing_newline_before_append(
+            output.stderr.len(),
+            output.stderr.ends_with(b"\n"),
+        ) {
             output.stderr.push(b'\n');
         }
         output.stderr.extend_from_slice(
@@ -295,7 +298,10 @@ fn finish_run_cleanup(mut output: CommandOutput, cleanup: io::Result<()>) -> Com
     if let Err(error) = cleanup {
         output.status =
             lang_cli_kernel::native_args::status_after_run_cleanup(output.status, false);
-        if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
+        if lang_cli_kernel::stderr_newline_join::needs_trailing_newline_before_append(
+            output.stderr.len(),
+            output.stderr.ends_with(b"\n"),
+        ) {
             output.stderr.push(b'\n');
         }
         output.stderr.extend_from_slice(

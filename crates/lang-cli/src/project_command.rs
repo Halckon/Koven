@@ -164,7 +164,10 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
     if let Err(error) = control.finish() {
         output.status =
             lang_cli_kernel::project_args::status_after_project_cleanup(output.status, false);
-        if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
+        if lang_cli_kernel::stderr_newline_join::needs_trailing_newline_before_append(
+            output.stderr.len(),
+            output.stderr.ends_with(b"\n"),
+        ) {
             output.stderr.push(b'\n');
         }
         output.stderr.extend_from_slice(

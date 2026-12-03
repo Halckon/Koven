@@ -59,12 +59,19 @@ fn extract(
         let signature = sources.span(id, function.span.start(), function.signature_end)?;
         let mut parameters = Vec::new();
         for parameter in function.parameters {
-            let mode = match parameter.mode {
-                None => "default",
-                Some(ParameterModeMarker::Borrow(_)) => "borrow",
-                Some(ParameterModeMarker::Own(_)) => "own",
-                Some(ParameterModeMarker::Inout(_)) => "inout",
-            };
+            let mode =
+                lang_cli_kernel::doc_param_mode::doc_parameter_mode_label(match parameter.mode {
+                    None => lang_cli_kernel::doc_param_mode::DocParameterMode::Default,
+                    Some(ParameterModeMarker::Borrow(_)) => {
+                        lang_cli_kernel::doc_param_mode::DocParameterMode::Borrow
+                    }
+                    Some(ParameterModeMarker::Own(_)) => {
+                        lang_cli_kernel::doc_param_mode::DocParameterMode::Own
+                    }
+                    Some(ParameterModeMarker::Inout(_)) => {
+                        lang_cli_kernel::doc_param_mode::DocParameterMode::Inout
+                    }
+                });
             parameters.push(json!({"name": sources.slice(parameter.name)?,
                 "type": sources.slice(parameter.type_span)?, "mode": mode,
                 "location": location(&sources, parameter.name)?}));
@@ -78,7 +85,7 @@ fn extract(
         .into_iter()
         .map(|span| location(&sources, span))
         .collect::<Result<Vec<_>, _>>()?;
-    let document = json!({"schema": "koven.api-declarations", "version": 1,
+    let document = json!({"schema": "koven.api-declarations", "version": lang_cli_kernel::doc_param_mode::DOC_API_SCHEMA_VERSION,
         "guideVersion": "0.45", "compilerVersion": env!("CARGO_PKG_VERSION"),
         "validation": "syntax-only", "scope": "top-level-ordinary-functions",
         "source": path.file_name().and_then(|name| name.to_str()),

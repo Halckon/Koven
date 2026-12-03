@@ -47,17 +47,22 @@ fn diagnostics(sources: &SourceMap, values: &[Diagnostic]) -> Failure {
 }
 
 pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
-    let [first, second, entry_flag, entry, output_flag, output] = arguments else {
-        return usage("expected two sources, explicit --entry and -o object");
-    };
-    if entry_flag != "--entry"
-        || output_flag != "-o"
-        || [first, second, entry, output]
+    let values_valid = arguments.len() == 6
+        && [&arguments[0], &arguments[1], &arguments[3], &arguments[5]]
             .iter()
-            .any(|value| value.is_empty() || value.to_string_lossy().starts_with('-'))
+            .all(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'));
+    if lang_cli_kernel::experimental_d10_split::classify_d10_split_args(
+        arguments.len(),
+        arguments.get(2).is_some_and(|flag| flag == "--entry"),
+        arguments.get(4).is_some_and(|flag| flag == "-o"),
+        values_valid,
+    ) != lang_cli_kernel::experimental_d10_split::D10SplitArgsKind::Valid
     {
         return usage("expected two sources, explicit --entry and -o object");
     }
+    let [first, second, _, entry, _, output] = arguments else {
+        unreachable!("validated 6-argument form");
+    };
     let Some(entry) = entry.to_str() else {
         return usage("entry must be valid UTF-8");
     };
@@ -133,7 +138,8 @@ fn emit(paths: [&Path; 2], entry: &str, output: &Path) -> Result<(), Failure> {
         fs::canonicalize(paths[0]).map_err(operational)?,
         fs::canonicalize(paths[1]).map_err(operational)?,
     ];
-    if physical[0] == physical[1] {
+    if !lang_cli_kernel::experimental_d10_split::split_sources_distinct(physical[0] == physical[1])
+    {
         return Err(operational(
             "split sources must have distinct canonical paths",
         ));

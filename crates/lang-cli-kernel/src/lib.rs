@@ -130,3 +130,39 @@ pub mod unit_intake_gate;
 mod unit_intake_gate_kani;
 #[cfg(test)]
 mod unit_intake_gate_tests;
+
+pub mod experimental_d10_split;
+#[cfg(kani)]
+mod experimental_d10_split_kani;
+#[cfg(test)]
+mod experimental_d10_split_tests;
+
+pub mod resource_intake_policy;
+#[cfg(kani)]
+mod resource_intake_policy_kani;
+#[cfg(test)]
+mod resource_intake_policy_tests;
+
+pub mod subcommand_dispatch;
+#[cfg(kani)]
+mod subcommand_dispatch_kani;
+#[cfg(test)]
+mod subcommand_dispatch_tests;
+
+pub mod doc_param_mode;
+#[cfg(kani)]
+mod doc_param_mode_kani;
+#[cfg(test)]
+mod doc_param_mode_tests;
+
+pub mod manifest_header;
+#[cfg(kani)]
+mod manifest_header_kani;
+#[cfg(test)]
+mod manifest_header_tests;
+
+pub mod stderr_newline_join;
+#[cfg(kani)]
+mod stderr_newline_join_kani;
+#[cfg(test)]
+mod stderr_newline_join_tests;
