@@ -1,5 +1,5 @@
 //! 对单个整值移动失败，在合法执行前缀上查找唯一的先前消费点。
-use super::{inspect_flow, transfer_block, validate_flow_input};
+use super::{inspect_flow, inspect_recovery, transfer_block, validate_flow_input};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId, Mode, Op, Span};
 use std::collections::VecDeque;
@@ -48,7 +48,7 @@ impl Entry {
 
 /// 对已验证的整值操作查询先前移动；调用交付定位到 Own 实参，异根赋值定位到 RHS。
 /// 多个失败操作、多个来源或从未持有值均返回 None。
-/// 输入含不支持的可达操作、需要联合路径恢复或不符合结构、存储合同，返回相应 Failure。
+/// 输入含不支持的可达操作、超过联合路径预算或不符合结构、存储合同，返回相应 Failure。
 pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
     validate_flow_input(input)?;
     let mut failure = None;
@@ -73,7 +73,7 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
             input,
             block,
             state,
-            Some(&mut |diagnostic| {
+            Some(&mut |_, diagnostic| {
                 multiple |= failure.is_some();
                 failure = Some(diagnostic);
             }),
@@ -85,9 +85,15 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
         ));
     }
     if needs_witness {
-        return Err(Failure::Unsupported(
-            "prior move does not support correlated assignment recovery",
-        ));
+        // 粗略合流可能多报。只用具体入口的报告，同一失败实参可从多个入口到达。
+        let mut previous = None;
+        multiple = false;
+        inspect_recovery(input, |block, index, diagnostic| {
+            let current = (block, index, diagnostic);
+            multiple |= previous.is_some_and(|prior| prior != current);
+            previous = Some(current);
+        })?;
+        failure = previous.map(|(_, _, diagnostic)| diagnostic);
     }
     match failure {
         Some((_, local, "MOVE_UNAVAILABLE", _)) if !multiple => Ok(prior_site(input, local)),

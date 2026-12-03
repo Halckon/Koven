@@ -264,6 +264,21 @@ Rust/Python 全路径清理差分显式使用相同预算。十个串联菱形�
 
 对 #519 原件分别变换假臂（省略、空块、单次字面量打印）和共同出口（隐式、显式无值 `return`），六种写法得到同一组按路径的析构动作。显式假臂取对应臂的源码范围，显式返回取 `return` 关键字范围。省略时分别取真臂或函数体末尾的零宽位置。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test source_cleanup explicit_exit` 可核对源码位置和两条清理路径。#593 编译器上仅显式假臂配合显式返回的两例原生通过，其他四例仍报 deferred。[六格回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/explicit_exit.rs) · [原生基线记录](https://github.com/Halckon/Koven/pull/612)
 
+宿主 `f2a1989873f3f8652060380eb5beb9e37409c76a` 从同一份 Phase 2 快照读取实际 `main` 的调用顺序、Boolean 实参和被选中的消费函数体。只有确认该函数接收一个 Own 参数、正常返回且仅打印字符串字面量，才能将其打印和该实例的析构放在调用方继续执行之前。空函数体也析构参数。普通打印、构造实参和析构均保留原始源码字面量。相同宿主配合前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `0f4f642ac8ec702af4e371ea91a38713b6ba46c7` 分别通过 42 项测试。[输出回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/guarded_output.rs)
+
+分别以显式空假臂和单次打印假臂、共同出口含尾部 `return` 的源码作为 `SOURCE`，以临时目录中的新 `.ko` 文件作为 `WITNESS`。在临时目录保存运行输出。生成程序复用原始字面量，包括转义。在 #593 的固定编译器上，显式空假臂的原件与见证均输出 9 行、71 字节，打印假臂均输出 10 行、82 字节。两组都与独立预期逐字节相同。改名、含重复文本和制表符的多次打印、空函数体、入口调换和重复调用四个控制也匹配。将 Own 参数继续转交另一函数的原程序可执行，宿主会拒绝生成见证。#519 原件与另三种 deferred 写法仍保留原生缺口。[原生编译器与六格基线](https://github.com/Halckon/Koven/pull/612)
+
+```sh
+set -eu
+cargo run --quiet --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml \
+  --example scoped_print_witness -- "$SOURCE" atJoin --guarded-main > "$WITNESS"
+"$KOVENC" run "$SOURCE" > "$WITNESS.original.stdout"
+"$KOVENC" run "$WITNESS" > "$WITNESS.stdout"
+cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
+```
+
+[槽间移交回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/guarded_output.rs)在真臂依次执行 `original = unrelated` 和 `original = original`。覆盖释放旧实例，自赋值后仍按源实例生成析构输出。#593、#600 的固定编译器运行见证均得到预期的 63 字节。原件的 `check` 和 `run` 均因待补全的 codegen facts 退出 2。将 `unrelated` 改成可变槽并在真臂末尾追加 `unrelated = Resource("refill")` 后，两份工件运行原件和见证均得到相同的 70 字节。
+
 宿主提交 `e496c7bf9ecc91adc39a04fdbf99a82b4fe68fb7` 分别配合前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `7ef825c1a5ca9c07f7d51dc4504a80542627b966` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml`，各通过字段 9 项、源码清理 7 项。两份 P0 编译器对重初始化例及其改名变体均输出冻结的 10 行，原始条件消费例的 `check` 和 `run` 仍报 `deferred codegen facts`。[重初始化源码](../../scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.ko) · [冻结的原生输出](https://github.com/Halckon/Koven/blob/dc1dfd8405be99af148323038d7c5f9419266964/scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.stdout)
 
 两项跨语言回归把同一批源码生成的 Rust 出口计划交给 Python IR2 析构检查器。两份原计划均通过。删除条件消费臂的标志清除后，检查器在共同出口报告槽 0 的 `DOUBLE_DROP`。删除重初始化例中槽 0 的出口析构后，检查器在同一出口报告 `LEAK_ON_RETURN`。[差分测试](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
@@ -522,7 +537,9 @@ kovenc check cleanup-live-replacement.ko &&
 
 固定编译器 `5d979638`、`728508a6`、`7c90d95c` 各重放上述八份源码。四个反例均报 L0131，三个有唯一原因的反例均命中内核指出的实参。两臂消费点不同的一例，编译器标出其中一个。四个正例中，替换其他根、替换后在臂内消费两例原生输出分别为 73、81 字节；合流后共同替换和仅在一臂恢复持值两例均因待补全的 codegen facts 退出 2。
 
-对整值槽赋值（`ReplaceFrom`），异根移交的消费点是 RHS 的已验证字节区间；RHS 不可用时保留目标旧值，持值槽的自赋值保留原实例。若异根赋值时源与目标均为 `Maybe`，需要联合路径恢复，`unique_prior_move` 返回 `Unsupported`。[赋值源码回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/slot_assignment.rs)
+对整值槽赋值（`ReplaceFrom`），异根移交的消费点是 RHS 的已验证字节区间；RHS 不可用时保留目标旧值，持值槽的自赋值保留原实例。源与目标均为 `Maybe` 时，查询复用可用性检查的具体入口遍历，每个不同的（块、入口状态）按局部槽数计费，超过 4096 槽返回 `Unsupported`。相同失败实参可从多个入口到达；不同失败语句即使共享源码区间也返回 `None`。
+
+合流前分别构造两种状态。第一组两槽互补，第二组两槽在同一臂移空。合流后都尝试把源赋给目标，再分别打印、消费目标或消费源。六例首错均在赋值 RHS。仅打印时，两组都能唯一定位先前移交。继续消费源时，两组都有多个失败操作。继续消费目标时，互补组的重试要么成功，要么保留已有目标，因此只有 RHS 失败；同臂移空组还可能读到空目标。固定编译器 `9ffb63d7` 和 `11b3ad55` 对两组都分别报告 1、2、2 条 L0131，互补组多出的目标诊断单列为错误恢复差异。[赋值源码回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/slot_assignment.rs)
 
 从 `scripts/loan_kernel/differential_cases/` 对下列文件运行 `<kovenc> --message-format=json check <文件名>`。用 P0 的两份固定二进制分别重放，二者结果相同。Rust/Python 测试各自检查同一份手写控制流，借用源码位置只用于诊断锚点。档位限于具名词法资源、整值消费和同步 Unit 调用；fresh 样例的循环局部仅抽取每次初始化和同轮消费。
 
@@ -690,7 +707,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 ### 对照普通打印与析构的执行次序
 
-[离线宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/scoped/output.rs)把每次普通打印的实参区间记在所在块的下一条所有权操作之前。同一位置的打印保留源码次序。宿主沿内核实际选出的清理路径，将每次析构关联到被释放实例的构造实参，再依执行顺序给出所有输出字面量的区间。把原例的 `fallthrough` 移出内层块后，正常路径从 `fallthrough, d, c` 变为 `d, c, fallthrough`。提前路径的输出相同。[顺序回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_output.rs)
+[离线宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/output.rs)把每次普通打印的实参区间记在所在块的下一条所有权操作之前。同一位置的打印保留源码次序。宿主沿内核实际选出的清理路径，将每次析构关联到被释放实例的构造实参，再依执行顺序给出所有输出字面量的区间。把原例的 `fallthrough` 移出内层块后，正常路径从 `fallthrough, d, c` 变为 `d, c, fallthrough`。提前路径的输出相同。[顺序回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_output.rs)
 
 [重放示例](../../scripts/loan_kernel/phase2_replay/examples/scoped_print_witness.rs)用已验证的原始字面量生成只含 `println` 的 Koven 对照程序，转义交由同一个固定编译器处理。`--from-main` 从同一份单文件 Phase 2 快照读取零参 `Unit` 入口，按语句顺序展开位置实参为 Boolean 字面量的目标调用，并保留入口自身的常量打印。指定 `false true` 等实参仍可单独重放所选函数的调用序列。在仓库根目录设置 `KOVENC` 为固定工件的绝对路径，以下命令比较同一工件上两份程序的退出结果和输出。
 
