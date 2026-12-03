@@ -1,4 +1,4 @@
-//! 投影两个根的构造、同步 Borrow/Own 调用、可选根赋值和返回消费。直接构造回填后可再次调用同一字段函数。
+//! 投影两个根的构造、同步 Borrow/Own 调用、可选根赋值和返回消费。赋值后可再次调用同一字段函数。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
@@ -533,11 +533,7 @@ fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
             },
         ];
         if let Some(assignment) = replacement {
-            let step = facts.replacement(assignment, &roots)?;
-            if repeat.is_some() && !matches!(step.op, Op::ReplaceFresh(_)) {
-                return Err("a repeated field call requires a fresh assignment".into());
-            }
-            statements.push(step);
+            statements.push(facts.replacement(assignment, &roots)?);
         }
         if let Some(repeat) = repeat {
             let expr = facts.expr_statement(repeat)?;
