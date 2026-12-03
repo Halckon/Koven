@@ -202,3 +202,39 @@ pub mod standard_register_retry;
 mod standard_register_retry_kani;
 #[cfg(test)]
 mod standard_register_retry_tests;
+
+pub mod debug_bundle_guard;
+#[cfg(kani)]
+mod debug_bundle_guard_kani;
+#[cfg(test)]
+mod debug_bundle_guard_tests;
+
+pub mod parent_dir_fallback;
+#[cfg(kani)]
+mod parent_dir_fallback_kani;
+#[cfg(test)]
+mod parent_dir_fallback_tests;
+
+pub mod stage_reserve_retry;
+#[cfg(kani)]
+mod stage_reserve_retry_kani;
+#[cfg(test)]
+mod stage_reserve_retry_tests;
+
+pub mod native_single_build_args;
+#[cfg(kani)]
+mod native_single_build_args_kani;
+#[cfg(test)]
+mod native_single_build_args_tests;
+
+pub mod native_single_run_args;
+#[cfg(kani)]
+mod native_single_run_args_kani;
+#[cfg(test)]
+mod native_single_run_args_tests;
+
+pub mod build_cleanup_exit_status;
+#[cfg(kani)]
+mod build_cleanup_exit_status_kani;
+#[cfg(test)]
+mod build_cleanup_exit_status_tests;

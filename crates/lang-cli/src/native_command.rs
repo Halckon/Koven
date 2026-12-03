@@ -38,81 +38,68 @@ pub(super) fn execute_build(
     {
         return crate::project_command::execute_build(arguments, message_format);
     }
-    let (source, source_root, entry, executable) = match arguments {
-        [
-            source,
-            root_flag,
-            root,
-            entry_flag,
-            entry,
-            output_flag,
-            executable,
-        ] if root_flag == "--source-root"
-            && entry_flag == "--entry"
-            && output_flag == "-o"
-            && !is_option(source)
-            && !is_option(root)
-            && !is_option(entry)
-            && !is_option(executable) =>
-        {
-            (
-                PathBuf::from(source),
-                Some(PathBuf::from(root)),
-                Some(entry.to_string_lossy()),
-                PathBuf::from(executable),
-            )
-        }
-        [source, root_flag, root, output_flag, executable]
-            if root_flag == "--source-root"
-                && output_flag == "-o"
-                && !is_option(source)
-                && !is_option(root)
-                && !is_option(executable) =>
-        {
-            (
-                PathBuf::from(source),
-                Some(PathBuf::from(root)),
+    let (source, source_root, entry, executable) =
+        match lang_cli_kernel::native_single_build_args::classify_native_single_build_shape(
+            arguments.len(),
+            arguments.first().is_some_and(is_option),
+            arguments
+                .first()
+                .is_some_and(|a| !is_unknown_option(a, &["--source-root", "--entry", "-o"])),
+            arguments.get(1).is_some_and(|a| a == "--source-root"),
+            arguments.get(1).is_some_and(|a| a == "--entry"),
+            arguments.get(1).is_some_and(|a| a == "-o"),
+            arguments.get(1).is_some_and(is_option),
+            arguments.get(2).is_some_and(is_option),
+            arguments.get(3).is_some_and(|a| a == "--entry"),
+            arguments.get(3).is_some_and(|a| a == "-o"),
+            arguments.get(3).is_some_and(is_option),
+            arguments.get(4).is_some_and(is_option),
+            arguments.get(5).is_some_and(|a| a == "-o"),
+            arguments.get(6).is_some_and(is_option),
+        ) {
+            lang_cli_kernel::native_single_build_args::NativeSingleBuildShape::WithRootAndEntry => {
+                (
+                    PathBuf::from(&arguments[0]),
+                    Some(PathBuf::from(&arguments[2])),
+                    Some(arguments[4].to_string_lossy()),
+                    PathBuf::from(&arguments[6]),
+                )
+            }
+            lang_cli_kernel::native_single_build_args::NativeSingleBuildShape::WithRoot => (
+                PathBuf::from(&arguments[0]),
+                Some(PathBuf::from(&arguments[2])),
                 None,
-                PathBuf::from(executable),
-            )
-        }
-
-        [source, entry_flag, entry, output_flag, executable]
-            if entry_flag == "--entry"
-                && output_flag == "-o"
-                && !is_option(source)
-                && !is_option(entry)
-                && !is_option(executable) =>
-        {
-            (
-                PathBuf::from(source),
+                PathBuf::from(&arguments[4]),
+            ),
+            lang_cli_kernel::native_single_build_args::NativeSingleBuildShape::WithEntry => (
+                PathBuf::from(&arguments[0]),
                 None,
-                Some(entry.to_string_lossy()),
-                PathBuf::from(executable),
-            )
-        }
-        [source, output_flag, executable]
-            if output_flag == "-o" && !is_option(source) && !is_option(executable) =>
-        {
-            (PathBuf::from(source), None, None, PathBuf::from(executable))
-        }
-        [argument, ..] if is_unknown_option(argument, &["--source-root", "--entry", "-o"]) => {
-            return usage(
-                BUILD_USAGE,
-                format!("unknown build option {}", argument.to_string_lossy()),
-            );
-        }
-        _ => {
-            return usage(
-                BUILD_USAGE,
-                if arguments.iter().any(|argument| argument == "--source-root") {
-                    "expected source, optional `--source-root <dir>`, optional `--entry <name>` and `-o <executable>`"
-                } else {
-                    "expected source, optional `--entry <name>` and `-o <executable>`"
-                },
-            );
-        }
-    };
+                Some(arguments[2].to_string_lossy()),
+                PathBuf::from(&arguments[4]),
+            ),
+            lang_cli_kernel::native_single_build_args::NativeSingleBuildShape::Minimal => (
+                PathBuf::from(&arguments[0]),
+                None,
+                None,
+                PathBuf::from(&arguments[2]),
+            ),
+            lang_cli_kernel::native_single_build_args::NativeSingleBuildShape::UnknownOption => {
+                return usage(
+                    BUILD_USAGE,
+                    format!("unknown build option {}", arguments[0].to_string_lossy()),
+                );
+            }
+            lang_cli_kernel::native_single_build_args::NativeSingleBuildShape::InvalidUsage => {
+                return usage(
+                    BUILD_USAGE,
+                    if arguments.iter().any(|argument| argument == "--source-root") {
+                        "expected source, optional `--source-root <dir>`, optional `--entry <name>` and `-o <executable>`"
+                    } else {
+                        "expected source, optional `--entry <name>` and `-o <executable>`"
+                    },
+                );
+            }
+        };
     let mut artifacts = match crate::build_artifacts::BuildArtifacts::reserve(&executable) {
         Ok(artifacts) => artifacts,
         Err(error) => {
@@ -171,52 +158,62 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         Some(separator) => (&arguments[..separator], &arguments[separator + 1..]),
         None => (arguments, &[][..]),
     };
-    let (source, source_root, entry) = match compiler_arguments {
-        [source, root_flag, root, entry_flag, entry]
-            if root_flag == "--source-root"
-                && entry_flag == "--entry"
-                && !is_option(source)
-                && !is_option(root)
-                && !is_option(entry) =>
-        {
-            (
-                PathBuf::from(source),
-                Some(PathBuf::from(root)),
-                Some(entry.to_string_lossy()),
-            )
-        }
-        [source, root_flag, root]
-            if root_flag == "--source-root" && !is_option(source) && !is_option(root) =>
-        {
-            (PathBuf::from(source), Some(PathBuf::from(root)), None)
-        }
-
-        [source, entry_flag, entry]
-            if entry_flag == "--entry" && !is_option(source) && !is_option(entry) =>
-        {
-            (PathBuf::from(source), None, Some(entry.to_string_lossy()))
-        }
-        [source] if !is_option(source) => (PathBuf::from(source), None, None),
-        [argument, ..] if is_unknown_option(argument, &["--source-root", "--entry"]) => {
-            return usage(
-                RUN_USAGE,
-                format!("unknown run option {}", argument.to_string_lossy()),
-            );
-        }
-        _ => {
-            return usage(
-                RUN_USAGE,
-                if compiler_arguments
-                    .iter()
-                    .any(|argument| argument == "--source-root")
-                {
-                    "expected source, optional `--source-root <dir>` and optional `--entry <name>`"
-                } else {
-                    "expected source and optional `--entry <name>`"
-                },
-            );
-        }
-    };
+    let (source, source_root, entry) =
+        match lang_cli_kernel::native_single_run_args::classify_native_single_run_shape(
+            compiler_arguments.len(),
+            compiler_arguments.first().is_some_and(is_option),
+            compiler_arguments
+                .first()
+                .is_some_and(|a| !is_unknown_option(a, &["--source-root", "--entry"])),
+            compiler_arguments
+                .get(1)
+                .is_some_and(|a| a == "--source-root"),
+            compiler_arguments.get(1).is_some_and(|a| a == "--entry"),
+            compiler_arguments.get(2).is_some_and(is_option),
+            compiler_arguments.get(3).is_some_and(|a| a == "--entry"),
+            compiler_arguments.get(4).is_some_and(is_option),
+        ) {
+            lang_cli_kernel::native_single_run_args::NativeSingleRunShape::WithRootAndEntry => (
+                PathBuf::from(&compiler_arguments[0]),
+                Some(PathBuf::from(&compiler_arguments[2])),
+                Some(compiler_arguments[4].to_string_lossy()),
+            ),
+            lang_cli_kernel::native_single_run_args::NativeSingleRunShape::WithRoot => (
+                PathBuf::from(&compiler_arguments[0]),
+                Some(PathBuf::from(&compiler_arguments[2])),
+                None,
+            ),
+            lang_cli_kernel::native_single_run_args::NativeSingleRunShape::WithEntry => (
+                PathBuf::from(&compiler_arguments[0]),
+                None,
+                Some(compiler_arguments[2].to_string_lossy()),
+            ),
+            lang_cli_kernel::native_single_run_args::NativeSingleRunShape::Minimal => {
+                (PathBuf::from(&compiler_arguments[0]), None, None)
+            }
+            lang_cli_kernel::native_single_run_args::NativeSingleRunShape::UnknownOption => {
+                return usage(
+                    RUN_USAGE,
+                    format!(
+                        "unknown run option {}",
+                        compiler_arguments[0].to_string_lossy()
+                    ),
+                );
+            }
+            lang_cli_kernel::native_single_run_args::NativeSingleRunShape::InvalidUsage => {
+                return usage(
+                    RUN_USAGE,
+                    if compiler_arguments
+                        .iter()
+                        .any(|argument| argument == "--source-root")
+                    {
+                        "expected source, optional `--source-root <dir>` and optional `--entry <name>`"
+                    } else {
+                        "expected source and optional `--entry <name>`"
+                    },
+                );
+            }
+        };
     let control = match crate::run_control::RunControl::install() {
         Ok(control) => control,
         Err(error) => {
@@ -333,7 +330,7 @@ fn render_error(error: BootstrapError, message_format: MessageFormat) -> Command
                 MessageFormat::Json => json,
             };
             CommandOutput {
-                status: 1,
+                status: lang_cli_kernel::build_cleanup_exit_status::BUILD_DIAGNOSTICS_EXIT_CODE,
                 stdout: Vec::new(),
                 stderr: rendered.into_bytes(),
             }
@@ -392,8 +389,11 @@ fn render_error_with_cleanup(
     cleanup: Option<io::Error>,
 ) -> CommandOutput {
     let mut output = render_error(error, message_format);
+    output.status = lang_cli_kernel::build_cleanup_exit_status::status_after_build_cleanup(
+        output.status,
+        cleanup.is_some(),
+    );
     if let Some(cleanup) = cleanup {
-        output.status = 2;
         output.stderr.extend_from_slice(
             format!("error: build staging cleanup failed: {cleanup}\n").as_bytes(),
         );

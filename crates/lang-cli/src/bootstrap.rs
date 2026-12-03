@@ -222,7 +222,9 @@ pub(crate) fn single_logical_path(
     }
     if let Some(explicit_root) = explicit_root {
         let inferred_root = components.as_path();
-        let inferred_root = if inferred_root.as_os_str().is_empty() {
+        let inferred_root = if lang_cli_kernel::parent_dir_fallback::should_fallback_to_dot(
+            inferred_root.as_os_str().len(),
+        ) {
             Path::new(".")
         } else {
             inferred_root

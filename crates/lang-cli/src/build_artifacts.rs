@@ -29,16 +29,28 @@ impl BuildArtifacts {
         require_absent(&debug_bundle_path(output))?;
         let parent = output
             .parent()
-            .filter(|p| !p.as_os_str().is_empty())
+            .filter(|p| {
+                !lang_cli_kernel::parent_dir_fallback::should_fallback_to_dot(p.as_os_str().len())
+            })
             .unwrap_or(Path::new("."));
         let name = output.file_name().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "output has no file name")
         })?;
-        for _ in 0..128 {
+        let max_attempts = lang_cli_kernel::stage_reserve_retry::STAGE_RESERVE_MAX_ATTEMPTS;
+        for attempt in 0..max_attempts {
             let nonce = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
             let directory = parent.join(format!(".kovenc-stage-{}-{nonce}", std::process::id()));
-            match fs::DirBuilder::new().mode(0o700).create(&directory) {
-                Ok(()) => {
+            let created = fs::DirBuilder::new().mode(0o700).create(&directory);
+            let already_exists = created
+                .as_ref()
+                .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists);
+            match lang_cli_kernel::stage_reserve_retry::classify_stage_reserve_attempt(
+                created.is_ok(),
+                already_exists,
+                attempt,
+                max_attempts,
+            ) {
+                lang_cli_kernel::stage_reserve_retry::StageReserveAction::Created => {
                     let executable = directory.join("bin").join(name);
                     let object = directory.join("module.o");
                     #[cfg(target_os = "macos")]
@@ -76,8 +88,11 @@ impl BuildArtifacts {
                     }
                     return Ok(artifacts);
                 }
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
+                lang_cli_kernel::stage_reserve_retry::StageReserveAction::Retry => continue,
+                lang_cli_kernel::stage_reserve_retry::StageReserveAction::Exhausted => break,
+                lang_cli_kernel::stage_reserve_retry::StageReserveAction::PropagateError => {
+                    return Err(created.expect_err("non-ok DirBuilder::create error"));
+                }
             }
         }
         Err(io::Error::new(
@@ -144,7 +159,7 @@ impl BuildArtifacts {
         };
         for directory in [&self.debug_bundle, &contents, &resources, &dwarf] {
             let metadata = fs::symlink_metadata(directory).map_err(|_| invalid(directory))?;
-            if !metadata.is_dir() {
+            if !lang_cli_kernel::debug_bundle_guard::is_valid_bundle_dir(true, metadata.is_dir()) {
                 return Err(invalid(directory));
             }
         }
@@ -157,7 +172,11 @@ impl BuildArtifacts {
             ),
         ] {
             let metadata = fs::symlink_metadata(&file).map_err(|_| invalid(&file))?;
-            if !metadata.is_file() || metadata.len() == 0 {
+            if !lang_cli_kernel::debug_bundle_guard::is_valid_bundle_file(
+                true,
+                metadata.is_file(),
+                metadata.len(),
+            ) {
                 return Err(invalid(&file));
             }
         }

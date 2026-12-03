@@ -606,6 +606,12 @@ subgraph Gactive["现行 active"]
   S0619["S0619<br/>F6 lang-cli-kernel/output_preflight 项目构建输出路径预检优先级双轨证明"]
   S0620["S0620<br/>F6 lang-cli-kernel/linker_driver_args 宿主原生链接驱动路径与 -lm 标志选择双轨证明"]
   S0621["S0621<br/>F6 lang-cli-kernel/standard_register_retry 标准源码重名避让鸽笼界与有界重试双轨证明"]
+  S0622["S0622<br/>F6 lang-cli-kernel/debug_bundle_guard macOS .dSYM 调试包条目校验与后缀长度双轨证明"]
+  S0623["S0623<br/>F6 lang-cli-kernel/parent_dir_fallback 空父路径回退当前目录 . 与幂等长度双轨证明"]
+  S0624["S0624<br/>F6 lang-cli-kernel/stage_reserve_retry 私有构建暂存目录有界碰撞重试状态机双轨证明"]
+  S0625["S0625<br/>F6 lang-cli-kernel/native_single_build_args 单文件 kovenc build 参数形态分类双轨证明"]
+  S0626["S0626<br/>F6 lang-cli-kernel/native_single_run_args 单文件 kovenc run 参数形态分类双轨证明"]
+  S0627["S0627<br/>F6 lang-cli-kernel/build_cleanup_exit_status 构建暂存清理失败状态码升级双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1790,6 +1796,12 @@ S0617 --> S0618
 S0618 --> S0619
 S0619 --> S0620
 S0620 --> S0621
+S0621 --> S0622
+S0622 --> S0623
+S0623 --> S0624
+S0624 --> S0625
+S0625 --> S0626
+S0626 --> S0627
 ```
 
 ## 节点链接
@@ -2391,6 +2403,12 @@ S0620 --> S0621
 | SPEC-0619 | active | [0619-f6-cli-output-preflight-machine-proof.md](../../specs/active/0619-f6-cli-output-preflight-machine-proof.md) |
 | SPEC-0620 | active | [0620-f6-cli-linker-driver-args-machine-proof.md](../../specs/active/0620-f6-cli-linker-driver-args-machine-proof.md) |
 | SPEC-0621 | active | [0621-f6-cli-standard-register-retry-machine-proof.md](../../specs/active/0621-f6-cli-standard-register-retry-machine-proof.md) |
+| SPEC-0622 | active | [0622-f6-cli-debug-bundle-machine-proof.md](../../specs/active/0622-f6-cli-debug-bundle-machine-proof.md) |
+| SPEC-0623 | active | [0623-f6-cli-parent-dir-fallback-machine-proof.md](../../specs/active/0623-f6-cli-parent-dir-fallback-machine-proof.md) |
+| SPEC-0624 | active | [0624-f6-cli-stage-reserve-retry-machine-proof.md](../../specs/active/0624-f6-cli-stage-reserve-retry-machine-proof.md) |
+| SPEC-0625 | active | [0625-f6-cli-native-build-args-machine-proof.md](../../specs/active/0625-f6-cli-native-build-args-machine-proof.md) |
+| SPEC-0626 | active | [0626-f6-cli-native-run-args-machine-proof.md](../../specs/active/0626-f6-cli-native-run-args-machine-proof.md) |
+| SPEC-0627 | active | [0627-f6-cli-build-cleanup-status-machine-proof.md](../../specs/active/0627-f6-cli-build-cleanup-status-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
