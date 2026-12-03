@@ -103,10 +103,6 @@ fn validate_call(
 
 /// 结构和位置检查覆盖所有块，包括不可达块。
 pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
-    validate_operations(input, true)
-}
-
-fn validate_operations(input: &Input, allow_field_calls: bool) -> Result<(), Failure> {
     let mut outside_profile = Vec::new();
     if input.entry >= input.blocks.len() {
         return Err(Failure::Invalid("invalid entry block"));
@@ -184,9 +180,7 @@ fn validate_operations(input: &Input, allow_field_calls: bool) -> Result<(), Fai
                     ref field,
                 } => {
                     validate_call(input, callee, arguments, statement.span, Some(field))?;
-                    if !allow_field_calls {
-                        unsupported = Some("cleanup does not model projected calls");
-                    } else if input.types[field.ty] != TypeClass::Copyable {
+                    if input.types[field.ty] != TypeClass::Copyable {
                         unsupported = Some("shared field call requires a resolved Copyable field");
                     }
                 }
@@ -221,7 +215,7 @@ fn validate_operations(input: &Input, allow_field_calls: bool) -> Result<(), Fai
 
 /// 清理查询只接受需要词法析构的资源槽。
 pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
-    validate_operations(input, false)?;
+    validate_structure(input)?;
     if input
         .locals
         .iter()
