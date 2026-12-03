@@ -92,3 +92,105 @@ fn a_silent_return_and_a_print_only_return_keep_both_paths() {
         BTreeMap::from([(false, vec![late]), (true, vec![])])
     );
 }
+
+const TRANSFERS: &str = r#"class Resource(val id: String) {
+    deinit() { println(this.id) }
+}
+fun observe(early: Boolean): Unit {
+    val source = Resource("相同")
+    val relay: Resource = source
+    val destination = Resource("相同")
+    block {
+        val neighbor = Resource("neighbor")
+        var destination: Resource = relay
+        if (early) {
+            val arm = Resource("arm")
+            val finalOwner = destination
+            println("early")
+            return
+        }
+        println("normal")
+    }
+    println("after")
+}
+"#;
+
+#[test]
+fn transfers_keep_the_original_literal_and_drop_at_the_last_owners_position() {
+    let literals: Vec<_> = TRANSFERS
+        .match_indices('"')
+        .map(|(offset, _)| offset)
+        .collect::<Vec<_>>()
+        .chunks_exact(2)
+        .map(|pair| Span {
+            start: pair[0],
+            end: pair[1] + 1,
+        })
+        .collect();
+    let [original, survivor, neighbor, arm, early, normal, after] = literals[..] else {
+        panic!("expected seven source literals")
+    };
+    assert_eq!(
+        scoped_output_literals(TRANSFERS, "observe").unwrap(),
+        BTreeMap::from([
+            (false, vec![normal, original, neighbor, after, survivor]),
+            (true, vec![early, original, arm, neighbor, survivor]),
+        ])
+    );
+}
+
+#[test]
+fn moving_twice_reports_the_second_source_name_to_the_ownership_kernel() {
+    use koven_offline_kernel::{Failure, cleanup::trace};
+    let source = TRANSFERS.replace("val finalOwner = destination", "val finalOwner = source");
+    let start = source.rfind("= source").unwrap() + "= ".len();
+    let input = crate::cleanup_input::scoped_from_source(&source, "observe").unwrap();
+    assert_eq!(
+        trace::all_returns(&input).unwrap_err(),
+        Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 0,
+            span: Span {
+                start,
+                end: start + "source".len()
+            },
+            conflict: None,
+        }
+    );
+}
+
+#[test]
+fn scoped_transfers_require_an_owning_declaration_and_a_direct_local_name() {
+    for replacement in [
+        "borrow val relay = source",
+        "val relay = (source)",
+        "val relay = early",
+        "val relay = source.id",
+        "var relay = Resource(\"other\")\n    relay = source",
+    ] {
+        // 保持后续路径与实验无关，确保失败只来自被替换的声明。
+        let source = TRANSFERS
+            .replace("val relay: Resource = source", replacement)
+            .replace(
+                "var destination: Resource = relay",
+                "var destination = Resource(\"other\")",
+            );
+        crate::host::with_source(&source, |_, _, _| Ok(())).unwrap();
+        assert!(
+            crate::cleanup_input::scoped_from_source(&source, "observe").is_err(),
+            "{replacement}"
+        );
+    }
+    let escaped = TRANSFERS.replace("println(\"after\")", "val escaped = neighbor");
+    assert!(crate::cleanup_input::scoped_from_source(&escaped, "observe").is_err());
+}
+
+#[test]
+fn the_root_only_join_adapter_keeps_its_constructor_only_declarations() {
+    let source = super::CONDITIONAL.replace(
+        "val unrelated = Resource(\"unrelated\")",
+        "val unrelated = Resource(\"unrelated\")\n    val alias = unrelated",
+    );
+    crate::host::with_source(&source, |_, _, _| Ok(())).unwrap();
+    assert!(crate::cleanup_input::from_source(&source, "atJoin").is_err());
+}
