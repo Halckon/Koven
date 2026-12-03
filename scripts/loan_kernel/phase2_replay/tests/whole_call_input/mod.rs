@@ -12,8 +12,8 @@ use lang_frontend::{
         Item, LiteralKind, NameMarker, Statement, VariableKind,
     },
     type_checking::{
-        BuiltinType, CallableResultSource, ParameterMode, UnitAggregateProjectionReceiver,
-        UnitCallTarget, UnitConstructionTarget, UnitTypeId,
+        BuiltinType, CallableResultSource, ExpressionCategory, ParameterMode,
+        UnitAggregateProjectionReceiver, UnitCallTarget, UnitConstructionTarget, UnitTypeId,
     },
 };
 
@@ -202,7 +202,7 @@ impl<'a> Source<'a> {
             ..
         } = self.expression(expr)?.payload()
         else {
-            return Err("expected a fresh root assignment after the field call".into());
+            return Err("expected a direct root assignment after the field call".into());
         };
         let slot = self.local(*target, roots)?;
         let assignment = self
@@ -216,12 +216,33 @@ impl<'a> Source<'a> {
             || assignment.operator() != AssignmentOperator::Assign
             || !assignment.falls_through()
             || assignment.target_type() != root.ty
-            || self.constructor(*value)? != (root.ty, root.field)
         {
-            return Err("expected a fresh value of the mutable root's nominal type".into());
+            return Err("expected an assignment to the resolved mutable root".into());
         }
+        let rhs = self.expression(*value)?;
+        let op = if matches!(rhs.payload(), Expression::Name) {
+            let from = self.local(*value, roots)?;
+            if roots[from].ty != root.ty
+                || self.typed.expression_category(self.id(*value))
+                    != Some(ExpressionCategory::Place)
+            {
+                return Err("expected a root place of the target's nominal type".into());
+            }
+            Op::ReplaceFrom {
+                source: Argument {
+                    local: from,
+                    span: bytes(rhs.span()),
+                },
+                to: slot,
+            }
+        } else {
+            if self.constructor(*value)? != (root.ty, root.field) {
+                return Err("expected a fresh value of the mutable root's nominal type".into());
+            }
+            Op::ReplaceFresh(slot)
+        };
         Ok(Step {
-            op: Op::ReplaceFresh(slot),
+            op,
             span: bytes(self.statement(statement)?.span()),
         })
     }
@@ -402,7 +423,7 @@ pub(super) fn project_with_parameters(
         let (replacement, ret) = match *tail {
             [ret] => (None, ret),
             [assignment, ret] => (Some(assignment), ret),
-            _ => return Err("expected an optional fresh assignment and a return".into()),
+            _ => return Err("expected an optional root assignment and a return".into()),
         };
         let roots = [facts.root(*first)?, facts.root(*second)?];
         if replacement.is_none() && roots.iter().any(|root| root.mutable) {
@@ -422,7 +443,7 @@ pub(super) fn project_with_parameters(
         let mut types = vec![TypeClass::PureMoveOnly; 1 + usize::from(distinct)];
         let selected = facts.call(call, &roots, &locals, &mut types)?;
         if replacement.is_some() && !matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
-            return Err("fresh assignment requires a field borrow call".into());
+            return Err("root assignment requires a field borrow call".into());
         }
         let Expression::Return {
             value: Some(value), ..
