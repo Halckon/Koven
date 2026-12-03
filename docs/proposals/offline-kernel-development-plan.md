@@ -353,7 +353,9 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 字段借用和整值交付结束后，宿主可从同一份 Phase 2 快照读取一次对可变根的直接赋值。它核对目标声明和右侧构造的名义类型，把同类型的单个位置 `Int` 字面量构造投影成 `ReplaceFresh`。交换交付根、赋值目标和返回根得到八例。三份 P0 工件及 `9ffb63d7` 各验证六个可执行例，打印出的字段值分别对应原实例或新实例；两例返回已交付且未重新赋值的根，均在返回名处报 `L0131`，标签指回调用的 Own 实参。[字段调用回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)
 
-赋值后再次调用同一声明时，宿主按第二次调用的两个实际操作数解析字段所属根和整值交付根。交换两次交付、赋值和返回各自选择的根，共 16 例。上述四份工件各接受 4 例，原生执行均打印预期返回对象的字段值；其余 12 例首报 L0131。其中 4 例在第二次调用中读取已移出的根，v1 主区间只覆盖字段名 `id`，内核的 `LOAN_UNAVAILABLE` 覆盖完整字段表达式。另 8 例在 Own 实参或返回名处失败，内核的 `MOVE_UNAVAILABLE` 与 v1 主区间吻合。
+仅在直接构造新值赋给根后支持第二次字段调用。再次调用同一声明时，宿主按第二次调用的两个实际操作数解析字段所属根和整值交付根。交换两次交付、赋值和返回各自选择的根，共 16 例。上述四份工件各接受 4 例，原生执行均打印预期返回对象的字段值；其余 12 例首报 L0131。其中 4 例在第二次调用中读取已移出的根，v1 主区间只覆盖字段名 `id`，内核的 `LOAN_UNAVAILABLE` 覆盖完整字段表达式。另 8 例在 Own 实参或返回名处失败，内核的 `MOVE_UNAVAILABLE` 与 v1 主区间吻合。
+
+同一位置的赋值也可从两个具名根中移交一个已有实例。宿主按声明身份和名义类型核对右侧名称，将完整赋值区间与右侧名称区间分别交给 `ReplaceFrom`。交换首次交付的根、赋值右侧、目标及返回根，共得到 16 份源码。4 例通过返回目标根的可用性检查。8 例在右侧名称处首次失败，包含对已交付根的自赋值。另有 4 例在返回名称处首次失败，其中 2 例返回调用已交付的根，2 例返回刚移交给另一槽的根。三份 P0 工件和 `9ffb63d7` 的 64 次静态检查与首错主区间均吻合。16 次原生运行分别按实际交付的实例打印 `one` 或 `two`。当时的 `a2b71f27` 上，`unique_prior_move` 对这类图报告 `Unsupported`，首次移动的标签单独来自固定编译器。[字段调用后的槽间赋值回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)
 
 四份固定 v1 工件分别比较八份字段调用源码，32 次静态观测一致。每份工件的四个接受例均用 main 读取返回对象的实际字段：两根初始化为 1、2 时，原正例得到 1，交换调用和返回的根后得到 2；不同名义类的例子得到 1，改用初值 9 的例子得到 9。16 次原生运行的输出均与对应预期逐字节匹配。这里只观察返回身份和字段值，合流条件析构仍由单独的原生记录跟进。
 
@@ -384,6 +386,8 @@ python3 -m scripts.loan_kernel.field_reborrow_matrix --compiler /path/to/kovenc
 固定离线宿主和内核到 `f7d2fa466d291b228ee03b194b9964cb5ae16319`。宿主从 Phase 2 读取实参绑定的形参下标，内核在两个实参都通过结构验证后按源码顺序检查权限。重放[字段测试](../../scripts/loan_kernel/phase2_replay/tests/field_reborrow.rs)的命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test field_reborrow`。固定宿主、语料和内核，分别换用前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 与 `7e499b3306a77a7e411b78d8a2bf39c1df4f8b6b`，两次宿主全套各通过 28 项，其中 12 项为字段重借。
 
 在上节 64 份源码的 `visit(A, B)` 调用上分别替换为 `visit(seen = A, target = B)`、`visit(A, target = B)`、`visit(target = B, seen = A)`，形参声明保持原序。P0 表中两份编译器及上节较早主干的工件均重放了 64 份原始源码和 192 份变体。三个工件各自对每种写法均有 21 例接受、37 例首报 L0134、6 例首报 L0135。每例的首码及主位置、来源和所选形参位置与 Rust 宿主一致。每份编译器在 192 份变体中另报 33 条错误，内核只报告首条。原位置语料及冻结结果未变。
+
+迁移时检出带具名重放入口的工具提交 `a1521618993f92133ec08ff66cac17efefdf902c`，从仓库根目录执行 `python3 -m scripts.loan_kernel.field_reborrow_matrix --named --compiler /path/to/kovenc`。入口先核对 64 份位置源码的冻结摘要，再用实参求值顺序对应的位置用例重定位主位置、来源与形参位置。倒序访问不同字段时同时交换对照中的字段可写性。额外错误数按用例核对。三份固定工件各自得到 192/192，额外错误各 33 条。原型 CI 使用同一入口的 `--named --rust-only` 检查首条判定及位置；编译器的额外错误数由带 `--compiler` 的运行提供。
 
 在[不同字段的写入样例](../../scripts/loan_kernel/differential_cases/projected-reborrow-distinct-fields.ko)中，于 `relay(&h)` 返回后增加 `println(h.right)`。位置调用和倒序具名调用在三份编译器上均通过 `check`；六次 `run` 均退出 2，stdout 为空，报告 `frontend lowering failed with UnsupportedNode`。字段写回的原生输出及 #519 条件析构的原生缺口继续单独记录。
 
@@ -434,6 +438,12 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 离线宿主从同一快照取得这些绑定和全部直线语句，将双文件来源证明交给调用方查询。逆序具名实参仍按所选形参决定来源。消费函数必须在 wrapper 文件内；其他文件的形参区间不能当作本文件位置。仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins project_caller_cases`。
 
 在两个包都使用 `Same.ko` 的布局下，更换来源对象、实参顺序写法以及用途（正常最后使用、提前移动、未使用、重复读取），共 16 个项目。三份固定编译器各接受 12 例、拒绝 4 例。宿主按两种文件顺序重放，96 次的接受或拒绝均与 v1 一致。12 次 v1 拒绝均核对三个区间的完整文件路径与字节坐标。成功例的结束位置另外对照源码中的最后一次读取语句末端，未读取时对照初始化语句末端。 三份编译器另执行了全部 36 个接受项目。未使用时 stdout 为空，使用一次或两次时分别输出一行或两行所选对象的字段值，全部退出 0，stderr 为空。
+
+### 双出口包装函数的调用方借用
+
+用同一项目中 `src/app/Wrap.ko` 的双出口 `nameOf` 替换 `Caller.ko` 中的表达式体版本，在调用处传入字面量 `true` 或 `false`。宿主先验证两个返回出口均借用约定的来源，再按 Phase 2 选中的形参绑定调用方对象。未选出口返回另一对象仍会使来源证明失败。调用表达式（例如有打印副作用的 `decide()`）超出本切片。运行上一节的 `project_caller_cases` 命令可复验这些边界。
+
+交换两个来源对象，组合位置调用和六种具名顺序、两个布尔值、最后使用前后两种移动时机，共 56 个项目。三份固定 `kovenc` 各接受 28 例、以 L0135 拒绝 28 例。宿主把同名源文件按正逆两种顺序载入，336 次重放均与 v1 静态判定一致。拒例逐一核对移动、借用来源和所选形参的文件路径及字节区间，正例的结束位置另与源码最后一次读取核对。条件包装函数的原生运行缺口和 #519 的条件析构各自保留原记录。
 
 ### 一层 Shared 包装的原生对照
 
@@ -501,6 +511,8 @@ kovenc check cleanup-live-replacement.ko &&
 同一可变根接受新构造值（`ReplaceFresh`）后，先前移动查询从新值继续追踪。给另一根赋值时，原根的消费位置仍然有效。合流处若只有一路消费，则报告这一路的消费实参；若两路在不同位置消费，则返回 `None`。四对源码各用末尾再消费一次构造反例，并逐个检查主区间和先前消费区间。[源码回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
 
 固定编译器 `5d979638`、`728508a6`、`7c90d95c` 各重放上述八份源码。四个反例均报 L0131，三个有唯一原因的反例均命中内核指出的实参。两臂消费点不同的一例，编译器标出其中一个。四个正例中，替换其他根、替换后在臂内消费两例原生输出分别为 73、81 字节；合流后共同替换和仅在一臂恢复持值两例均因待补全的 codegen facts 退出 2。
+
+对整值槽赋值（`ReplaceFrom`），异根移交的消费点是 RHS 的已验证字节区间；RHS 不可用时保留目标旧值，持值槽的自赋值保留原实例。若异根赋值时源与目标均为 `Maybe`，需要联合路径恢复，`unique_prior_move` 返回 `Unsupported`。[赋值源码回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/slot_assignment.rs)
 
 从 `scripts/loan_kernel/differential_cases/` 对下列文件运行 `<kovenc> --message-format=json check <文件名>`。用 P0 的两份固定二进制分别重放，二者结果相同。Rust/Python 测试各自检查同一份手写控制流，借用源码位置只用于诊断锚点。档位限于具名词法资源、整值消费和同步 Unit 调用；fresh 样例的循环局部仅抽取每次初始化和同轮消费。
 
