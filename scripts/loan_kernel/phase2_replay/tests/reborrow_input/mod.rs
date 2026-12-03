@@ -196,7 +196,7 @@ impl<'a> Snapshot<'a> {
     }
 }
 
-pub(super) fn from_source(source: &str, caller: &str) -> Result<Input, String> {
+pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 2]), String> {
     with_source(source, |ast, names, typed| {
         let caller = function(names, caller)?;
         let unit = caller.source_unit();
@@ -254,49 +254,61 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<Input, String> {
         if parameters.len() != 2 || arguments.len() != 2 || call.arguments().len() != 2 {
             return Err("requires two source arguments and two selected parameters".into());
         }
-        let mut bind = |i: usize| -> Result<_, String> {
-            let (actual, binding, formal) = (&arguments[i], &call.arguments()[i], &parameters[i]);
-            if actual.named_prefix.is_some()
-                || binding.argument_index() != i
-                || binding.parameter_index() != i
-                || binding.category() != ExpressionCategory::Place
-                || binding.mode() != formal.mode()
-                || binding.parameter_type() != formal.ty()
-            {
-                return Err(
-                    "requires two positional field places bound to their declared parameters"
-                        .into(),
-                );
-            }
+        let mut parameter = |i: usize| -> Result<_, String> {
+            let formal = &parameters[i];
             snap.symbol(
                 formal.symbol().ok_or("missing selected parameter")?,
                 SymbolKind::ValueParameter,
             )?;
+            Ok(ValueParameter {
+                mode: mode(formal.mode())?,
+                ty: intern(&mut types, formal.ty(), type_class(typed, formal.ty())?),
+                span: bytes(formal.span()),
+            })
+        };
+        let formals = [parameter(0)?, parameter(1)?];
+        let mut bind = |i: usize| -> Result<_, String> {
+            let actual = &arguments[i];
+            let binding = &call.arguments()[i];
+            let selected = binding.parameter_index();
+            let formal = parameters
+                .get(selected)
+                .ok_or("unknown selected parameter")?;
+            if binding.argument_index() != i
+                || binding.category() != ExpressionCategory::Place
+                || binding.crosses_thread()
+                || binding.mode() != formal.mode()
+                || binding.parameter_type() != formal.ty()
+            {
+                return Err("field place differs from its resolved parameter binding".into());
+            }
             let (id, place, ampersand) = snap.argument(actual, root, formal.ty())?;
-            let ty = intern(&mut types, formal.ty(), type_class(typed, formal.ty())?);
-            let field = intern(&mut fields, id, snap.field_decl(owner, id, ty)?);
+            let field = intern(
+                &mut fields,
+                id,
+                snap.field_decl(owner, id, formals[selected].ty)?,
+            );
             Ok((
                 Argument {
                     field,
                     place,
                     ampersand,
                 },
-                ValueParameter {
-                    mode: mode(formal.mode())?,
-                    ty,
-                    span: bytes(formal.span()),
-                },
+                selected,
             ))
         };
         let (first, first_parameter) = bind(0)?;
         let (second, second_parameter) = bind(1)?;
-        Ok(Input {
-            source_len: source.len(),
-            types: types.into_iter().map(|(_, class)| class).collect(),
-            parent,
-            fields: fields.into_iter().map(|(_, field)| field).collect(),
-            parameters: [first_parameter, second_parameter],
-            arguments: [first, second],
-        })
+        Ok((
+            Input {
+                source_len: source.len(),
+                types: types.into_iter().map(|(_, class)| class).collect(),
+                parent,
+                fields: fields.into_iter().map(|(_, field)| field).collect(),
+                parameters: formals,
+                arguments: [first, second],
+            },
+            [first_parameter, second_parameter],
+        ))
     })
 }

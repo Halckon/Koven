@@ -677,6 +677,12 @@ impl BodyChecker<'_> {
             valid = false;
         }
         if !valid || self.has_argument_errors_since(argument_start) {
+            if track_arguments && !arguments_exit {
+                self.note_pending_exit(
+                    PendingControlSite::Expression(UnitExpressionId::new(source, expression)),
+                    false,
+                );
+            }
             if uncommitted_context {
                 // Final admission needs the unresolved call root to identify
                 // the uncommitted lambda. Independent errors are already recorded.
@@ -684,7 +690,7 @@ impl BodyChecker<'_> {
             }
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: self.call_operands_fall_through(source, callee, arguments)?,
             });
         }
         let callee_payload = self
