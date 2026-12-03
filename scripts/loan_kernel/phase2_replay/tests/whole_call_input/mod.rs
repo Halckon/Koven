@@ -17,6 +17,8 @@ use lang_frontend::{
     },
 };
 
+#[path = "../host/deinit.rs"]
+mod deinit;
 #[path = "../host/source.rs"]
 mod source;
 use source::Source;
@@ -124,7 +126,7 @@ impl<'a> Source<'a> {
             VariableKind::Var => true,
             VariableKind::BorrowVal(_) => return Err("expected an owning local".into()),
         };
-        let (ty, field) = self.constructor(*initializer)?;
+        let (ty, field) = self.int_root_constructor(*initializer)?;
         if self.typed.symbol_type(symbol) != Some(ty) {
             return Err("constructor differs from the local type".into());
         }
@@ -137,7 +139,10 @@ impl<'a> Source<'a> {
     }
 
     /// 初始值和替换值共用同一份 nominal 构造及 Int 字面量检查。
-    fn constructor(&self, expr: ExpressionId) -> Result<(UnitTypeId, UnitSymbolId), String> {
+    fn int_root_constructor(
+        &self,
+        expr: ExpressionId,
+    ) -> Result<(UnitTypeId, UnitSymbolId), String> {
         let [operand] = self.arguments(expr)? else {
             return Err("expected one constructor argument".into());
         };
@@ -154,10 +159,6 @@ impl<'a> Source<'a> {
         if !matches!(class.kind, ClassifierKind::Class { .. })
             || !class.type_parameters.is_empty()
             || !class.supertypes.is_empty()
-            || class
-                .body
-                .as_ref()
-                .is_some_and(|body| !body.members.is_empty())
             || !matches!(class.primary_constructor.as_ref().map(|c| c.fields.as_slice()), Some([f]) if f.kind == VariableKind::Val)
         {
             return Err(
@@ -169,8 +170,26 @@ impl<'a> Source<'a> {
         };
         let ty = ctor.result_type();
         let int = self.builtin(BuiltinType::Int)?;
-        if type_class(self.typed, ty)? != TypeClass::PureMoveOnly
-            || self.typed.expression_type(self.id(expr)) != Some(ty)
+        let members = class
+            .body
+            .as_ref()
+            .map_or(&[][..], |body| body.members.as_slice());
+        match (type_class(self.typed, ty)?, members) {
+            (TypeClass::PureMoveOnly, []) => {}
+            (TypeClass::LexicalResource, [member]) => {
+                let descriptor = self
+                    .typed
+                    .signatures()
+                    .declaration(owner)
+                    .and_then(|d| d.nominal())
+                    .and_then(|n| n.deinit());
+                if !deinit::body(self, *member, descriptor)?.is_empty() {
+                    return Err("expected an empty resource deinit".into());
+                }
+            }
+            _ => return Err("expected no class members or only an empty deinit".into()),
+        }
+        if self.typed.expression_type(self.id(expr)) != Some(ty)
             || arg.argument() != self.id(operand.value)
             || arg.parameter_index() != 0
             || arg.evaluation_index() != 0
@@ -181,10 +200,7 @@ impl<'a> Source<'a> {
             || arg.parameter_type() != int
             || self.typed.expression_type(self.id(operand.value)) != Some(int)
         {
-            return Err(
-                "expected a direct literal construction of the local's exact PureMoveOnly class"
-                    .into(),
-            );
+            return Err("expected a direct literal construction of the local's exact class".into());
         }
         Ok((
             ty,
@@ -236,7 +252,7 @@ impl<'a> Source<'a> {
                 to: slot,
             }
         } else {
-            if self.constructor(*value)? != (root.ty, root.field) {
+            if self.int_root_constructor(*value)? != (root.ty, root.field) {
                 return Err("expected a fresh value of the mutable root's nominal type".into());
             }
             Op::ReplaceFresh(slot)
@@ -358,7 +374,7 @@ impl<'a> Source<'a> {
             },
         ];
         let (op, shared_ty) = if let Some(span) = field_span {
-            // 两个根均为 PureMoveOnly；这个 Int 字段是本切片中唯一新增的实参类型。
+            // 两个根按名义类型编号，字段另占一个 Int 类型位置。
             let ty = types.len();
             types.push(type_class(self.typed, shared.parameter_type())?);
             let field = Field {
@@ -440,10 +456,16 @@ pub(super) fn project_with_parameters(
             })
             .collect::<Vec<_>>();
         let call = facts.expr_statement(*call)?;
-        let mut types = vec![TypeClass::PureMoveOnly; 1 + usize::from(distinct)];
+        let mut types = vec![type_class(typed, roots[0].ty)?];
+        if distinct {
+            types.push(type_class(typed, roots[1].ty)?);
+        }
+        let lexical = types.contains(&TypeClass::LexicalResource);
         let selected = facts.call(call, &roots, &locals, &mut types)?;
-        if replacement.is_some() && !matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
-            return Err("root assignment requires a field borrow call".into());
+        if (lexical || replacement.is_some())
+            && !matches!(selected.op, Op::CallSharedFieldOwn { .. })
+        {
+            return Err("lexical roots and root assignments require a field borrow call".into());
         }
         let Expression::Return {
             value: Some(value), ..
