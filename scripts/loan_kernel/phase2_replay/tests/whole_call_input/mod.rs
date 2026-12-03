@@ -1,4 +1,4 @@
-//! 投影两个局部的直接构造、同步 Borrow/Own 调用、可选的新值赋值和同一字段函数的再次调用，以及返回名称的消费。
+//! 投影两个根的构造、同步 Borrow/Own 调用、可选根赋值和返回消费。直接构造回填后可再次调用同一字段函数。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
@@ -13,8 +13,8 @@ use lang_frontend::{
         Item, LiteralKind, NameMarker, Statement, VariableKind,
     },
     type_checking::{
-        BuiltinType, CallableResultSource, ParameterMode, UnitAggregateProjectionReceiver,
-        UnitCallTarget, UnitConstructionTarget, UnitTypeId,
+        BuiltinType, CallableResultSource, ExpressionCategory, ParameterMode,
+        UnitAggregateProjectionReceiver, UnitCallTarget, UnitConstructionTarget, UnitTypeId,
     },
 };
 
@@ -221,7 +221,7 @@ impl<'a> Source<'a> {
             ..
         } = self.expression(expr)?.payload()
         else {
-            return Err("expected a fresh root assignment after the field call".into());
+            return Err("expected a direct root assignment after the field call".into());
         };
         let slot = self.local(*target, roots)?;
         let assignment = self
@@ -235,12 +235,33 @@ impl<'a> Source<'a> {
             || assignment.operator() != AssignmentOperator::Assign
             || !assignment.falls_through()
             || assignment.target_type() != root.ty
-            || self.constructor(*value)? != (root.ty, root.field)
         {
-            return Err("expected a fresh value of the mutable root's nominal type".into());
+            return Err("expected an assignment to the resolved mutable root".into());
         }
+        let rhs = self.expression(*value)?;
+        let op = if matches!(rhs.payload(), Expression::Name) {
+            let from = self.local(*value, roots)?;
+            if roots[from].ty != root.ty
+                || self.typed.expression_category(self.id(*value))
+                    != Some(ExpressionCategory::Place)
+            {
+                return Err("expected a root place of the target's nominal type".into());
+            }
+            Op::ReplaceFrom {
+                source: Argument {
+                    local: from,
+                    span: bytes(rhs.span()),
+                },
+                to: slot,
+            }
+        } else {
+            if self.constructor(*value)? != (root.ty, root.field) {
+                return Err("expected a fresh value of the mutable root's nominal type".into());
+            }
+            Op::ReplaceFresh(slot)
+        };
         Ok(Step {
-            op: Op::ReplaceFresh(slot),
+            op,
             span: bytes(self.statement(statement)?.span()),
         })
     }
@@ -450,7 +471,7 @@ fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
                 [assignment, ret] => (Some(assignment), None, ret),
                 [assignment, repeat, ret] => (Some(assignment), Some(repeat), ret),
                 _ => return Err(
-                    "expected a return after an optional fresh assignment and repeated field call"
+                    "expected a return after an optional root assignment and repeated field call"
                         .into(),
                 ),
             };
@@ -477,7 +498,7 @@ fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
             types.push(type_class(typed, facts.builtin(BuiltinType::Int)?)?);
         }
         if replacement.is_some() && !matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
-            return Err("fresh assignment requires a field borrow call".into());
+            return Err("root assignment requires a field borrow call".into());
         }
         let Expression::Return {
             value: Some(value), ..
@@ -512,7 +533,11 @@ fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
             },
         ];
         if let Some(assignment) = replacement {
-            statements.push(facts.replacement(assignment, &roots)?);
+            let step = facts.replacement(assignment, &roots)?;
+            if repeat.is_some() && !matches!(step.op, Op::ReplaceFresh(_)) {
+                return Err("a repeated field call requires a fresh assignment".into());
+            }
+            statements.push(step);
         }
         if let Some(repeat) = repeat {
             let expr = facts.expr_statement(repeat)?;

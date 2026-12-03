@@ -1,9 +1,10 @@
-"""在 64 份固定源码上比较 Phase 2/Rust、冻结结果和可选的 v1 编译器。"""
+"""以 64 份冻结的位置调用为基线，重放位置或具名字段实参。"""
 from __future__ import annotations
 
 import argparse
 from collections import Counter
 import csv
+import hashlib
 import itertools
 import json
 import re
@@ -19,15 +20,27 @@ def variants():
     return itertools.product(modes, fields, fields, modes, modes, ("left", "right"))
 
 
-def render(spec):
-    parent, left, right, first, second, chosen = spec
-    def amp(mode):
-        return "&" if mode == "inout" else ""
+def arguments(spec, spelling):
+    _, _, _, first, second, chosen = spec
+    seen = ("seen", first, "left")
+    target = ("target", second, chosen)
+    if spelling == "reverse":
+        return ((target, "target = "), (seen, "seen = "))
+    if spelling not in ("positional", "named", "mixed"):
+        raise ValueError(f"unknown argument spelling {spelling}")
+    return ((seen, "seen = " if spelling == "named" else ""),
+            (target, "" if spelling == "positional" else "target = "))
 
+
+def render(spec, spelling="positional"):
+    parent, left, right, first, second, _ = spec
+    args = ", ".join(label + ("&" if mode == "inout" else "") + "held." + field
+                     for (_, mode, field), label in arguments(spec, spelling))
+    parent_arg = "&h" if parent == "inout" else "h"
     return (f"class Holder({left} left: String, {right} right: String)\n"
             f"fun visit({first} seen: String, {second} target: String): Unit {{ }}\n"
-            f"fun relay({parent} held: Holder): Unit {{ visit({amp(first)}held.left, {amp(second)}held.{chosen}) }}\n"
-            f'fun main(): Unit {{ var h = Holder("a", "b"); relay({amp(parent)}h) }}\n').encode()
+            f"fun relay({parent} held: Holder): Unit {{ visit({args}) }}\n"
+            f'fun main(): Unit {{ var h = Holder("a", "b"); relay({parent_arg}) }}\n').encode()
 
 
 def load_reference():
@@ -73,7 +86,25 @@ def first_verdict(native, errors):
     return native["verdict"]
 
 
-def compiler_differences(spec, source, native, expected, extra):
+def locations(spec, source, spelling):
+    """依次定位父形参、求值顺序中的两个形参声明及两个实参访问。"""
+    args = arguments(spec, spelling)
+    anchors = [(3, b"held", f"fun relay({spec[0]} ".encode())]
+    for (name, mode, _), _label in args:
+        anchors.append((2, f"{mode} {name}: String".encode(), b"fun visit(" if name == "seen" else b", "))
+    for prefix, ((_, mode, field), label) in zip(("visit(", ", "), args):
+        token = b"&" if mode == "inout" else f"held.{field}".encode()
+        anchors.append((3, token, (prefix + label).encode()))
+    result = []
+    for anchor in anchors:
+        position = diff.source_span(source, *anchor)
+        if position is None:
+            raise ValueError(f"{source.parent.name}: source no longer contains {anchor!r}")
+        result.append((position[1:], anchor))
+    return result
+
+
+def compiler_differences(spec, source, native, expected, extra, spelling="positional"):
     """编译器标签可交换顺序，每个标签仍需命中对应源码及完整行列/字节位置。"""
     code, primary, origin, parameter = expected
     verdict = "ACCEPT" if code == "ACCEPT" else "REJECT"
@@ -89,20 +120,7 @@ def compiler_differences(spec, source, native, expected, extra):
     if len(errors) - 1 != extra:
         changes.append("additional_errors")
 
-    parent, _, _, first_mode, second_mode, chosen = spec
-    anchors = [
-        (2, f"{first_mode} seen: String".encode(), b"fun visit("),
-        (2, f"{second_mode} target: String".encode(), b", "),
-        (3, b"held", f"fun relay({parent} ".encode()),
-        (3, b"&" if first_mode == "inout" else b"held.left", b"visit("),
-        (3, b"&" if second_mode == "inout" else f"held.{chosen}".encode(), b", "),
-    ]
-    by_span = {}
-    for anchor in anchors:
-        location = diff.source_span(source, *anchor)
-        if location is None:
-            raise ValueError(f"{source.parent.name}: source no longer contains {anchor!r}")
-        by_span[location[1:]] = anchor
+    by_span = {span: anchor for span, anchor in locations(spec, source, spelling)}
 
     def matches(location, span):
         return diff.matches_v1_location(location, source, *by_span[span])
@@ -118,28 +136,61 @@ def compiler_differences(spec, source, native, expected, extra):
     return changes
 
 
-def compare(directory, compiler):
+def prepare_cases(directory, named):
     reference = load_reference()
-    sources = []
+    positional = {}
     for spec in variants():
-        path = directory / "-".join(spec) / "main.ko"
+        key = "-".join(spec)
+        path = directory / key / "main.ko"
         path.parent.mkdir()
         path.write_bytes(render(spec))
-        sources.append(path)
+        digest, expected, extra = reference[key]
+        if not named:
+            yield spec, "positional", path, digest, expected, extra
+            continue
+        if diff.sha256(path) != digest:
+            raise ValueError(f"{key}: positional source differs from frozen reference")
+        positional[spec] = expected, extra, locations(spec, path, "positional")
+
+    if not named:
+        return
+    for spec in variants():
+        parent, left, right, first, second, chosen = spec
+        for spelling in ("named", "mixed", "reverse"):
+            control = spec
+            if spelling == "reverse":
+                # 位置对照总是先访问 left。倒序访问不同字段时，字段权限也随位置互换。
+                a, b = (right, left) if chosen == "right" else (left, right)
+                control = (parent, a, b, second, first, chosen)
+            expected, extra, before = positional[control]
+            path = directory / (spelling + "-" + "-".join(spec)) / "main.ko"
+            path.parent.mkdir()
+            data = render(spec, spelling)
+            path.write_bytes(data)
+            after = locations(spec, path, spelling)
+            moved = {old: new for (old, _), (new, _) in zip(before, after)}
+            positions = tuple(moved[span] if span is not None else None for span in expected[1:])
+            yield spec, spelling, path, hashlib.sha256(data).hexdigest(), (expected[0], *positions), extra
+
+
+def compare(directory, compiler, *, named=False):
+    cases = list(prepare_cases(directory, named))
+    sources = [case[2] for case in cases]
     status, rows = field_matrix_host.run(sources)
     report = {"mode": "rust-and-compiler" if compiler else "rust-only", "rust_host": status,
               "compiler_sha256": diff.sha256(compiler) if compiler else None,
               "reference_sha256": diff.sha256(diff.CORPUS / "projected-reborrow-matrix.tsv"),
               "total": len(sources), "matched": 0, "failures": []}
+    if named:
+        report["argument_layouts"] = ["named", "mixed", "reverse"]
     if status != "OK":
         return report, 2
     first_codes = Counter()
     additional_errors = 0
     compiler_compared = 0
     incomplete = False
-    for spec, source, rust in zip(variants(), sources, rows):
+    for (spec, spelling, source, digest, expected, extra), rust in zip(cases, rows):
         case = source.parent.name
-        digest, expected, extra = reference[case]
         failure = {"case": case}
         if rust != expected:
             failure.update(rust=rust, expected=expected)
@@ -165,7 +216,7 @@ def compare(directory, compiler):
                 compiler_compared += 1
                 additional_errors += max(0, len(errors) - 1)
                 if actual_digest == digest:
-                    changes = compiler_differences(spec, source, native, expected, extra)
+                    changes = compiler_differences(spec, source, native, expected, extra, spelling)
                     if changes:
                         failure.update(compiler_differences=changes, compiler=native,
                                        expected=expected, expected_additional_errors=extra)
@@ -185,11 +236,12 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--compiler", type=Path, help="同一批 .ko 同时交付指定 kovenc check")
     mode.add_argument("--rust-only", action="store_true", help="仅运行 Rust 宿主并对照冻结结果")
+    parser.add_argument("--named", action="store_true", help="重放具名、混合和倒序调用的 192 份变体")
     args = parser.parse_args(argv)
     try:
         compiler = args.compiler.resolve(strict=True) if args.compiler else None
         with TemporaryDirectory() as tmp:
-            report, code = compare(Path(tmp), compiler)
+            report, code = compare(Path(tmp), compiler, named=args.named)
     except (OSError, ValueError, KeyError, csv.Error) as error:
         report, code = {"status": "INPUT_ERROR", "reason": str(error)}, 2
     print(json.dumps(report, ensure_ascii=False, indent=2))
