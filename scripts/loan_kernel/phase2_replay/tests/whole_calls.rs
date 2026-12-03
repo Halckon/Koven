@@ -2,6 +2,8 @@
 #[path = "whole_calls/fields.rs"]
 mod fields;
 mod host;
+#[path = "whole_calls/named.rs"]
+mod named;
 mod whole_call_input;
 
 use koven_offline_kernel::Failure;
