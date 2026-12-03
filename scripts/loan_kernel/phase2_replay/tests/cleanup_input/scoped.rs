@@ -1,31 +1,65 @@
 //! 单个 Boolean 分支提前返回时，只关闭该源码位置之前已进入的词法槽。
+use super::roots::Initializer;
 use super::{Block, Edge, Input, Op, Slots, Source, Span, Step, at_end, bytes, with_guarded_body};
+use koven_offline_kernel::cleanup::ResourceId;
 use lang_frontend::{
     ast::StatementId,
     name_resolution::UnitSymbolId,
     parser::{Expression, Statement},
 };
+use std::collections::BTreeMap;
+
+mod entry;
+mod output;
+pub(in super::super) use entry::scoped_main_output_literals;
+use output::Outputs;
 
 pub(in super::super) fn scoped_from_source(source: &str, target: &str) -> Result<Input, String> {
-    with_guarded_body(source, target, |facts, guard, body| {
-        let mut graph = ScopedGraph {
-            guard,
-            slots: Slots::default(),
-            active: Vec::new(),
-            steps: Vec::new(),
-            blocks: Vec::new(),
-        };
-        if graph.scope(facts, body, true)? || graph.blocks.is_empty() {
-            return Err("requires one guarded early return and a normal fallthrough".into());
-        }
-        graph.finish(Edge::Return, at_end(bytes(facts.statement(body)?.span())));
-        Ok(graph.slots.into_input(source.len(), graph.blocks))
+    Ok(project(source, target)?.0)
+}
+
+pub(in super::super) fn scoped_output_literals(
+    source: &str,
+    target: &str,
+) -> Result<BTreeMap<bool, Vec<Span>>, String> {
+    let (input, outputs) = project(source, target)?;
+    outputs.by_branch(&input)
+}
+
+fn project(source: &str, target: &str) -> Result<(Input, Outputs), String> {
+    with_guarded_body(source, None, target, |facts, _, guard, body| {
+        project_body(facts, guard, body, source.len())
     })
+}
+
+fn project_body(
+    facts: &Source<'_>,
+    guard: UnitSymbolId,
+    body: StatementId,
+    source_len: usize,
+) -> Result<(Input, Outputs), String> {
+    let mut graph = ScopedGraph {
+        guard,
+        slots: Slots::default(),
+        outputs: Outputs::default(),
+        active: Vec::new(),
+        steps: Vec::new(),
+        blocks: Vec::new(),
+    };
+    if graph.scope(facts, body, true)? || graph.blocks.is_empty() {
+        return Err("requires one guarded early return and a normal fallthrough".into());
+    }
+    graph.finish(Edge::Return, at_end(bytes(facts.statement(body)?.span())));
+    Ok((
+        graph.slots.into_input(source_len, graph.blocks),
+        graph.outputs,
+    ))
 }
 
 struct ScopedGraph {
     guard: UnitSymbolId,
     slots: Slots,
+    outputs: Outputs,
     /// 活跃词法槽按声明顺序入栈，根槽留给内核的 Return 清理。
     active: Vec<usize>,
     steps: Vec<Step>,
@@ -71,7 +105,8 @@ impl ScopedGraph {
             match node.payload() {
                 Statement::Block { .. } => returned = self.scope(facts, id, false)?,
                 Statement::LocalVariable { declaration } => {
-                    let slot = facts.declare(*declaration, !root, &mut self.slots)?;
+                    let (slot, initializer) =
+                        facts.declare(*declaration, !root, &mut self.slots)?;
                     if !root {
                         self.active.push(slot);
                         self.steps.push(Step {
@@ -79,10 +114,29 @@ impl ScopedGraph {
                             span,
                         });
                     }
-                    self.steps.push(Step {
-                        op: Op::Init(slot),
-                        span,
-                    });
+                    let step = match initializer {
+                        Initializer::Construct { literal } => {
+                            self.outputs.constructors.insert(
+                                ResourceId {
+                                    block: self.blocks.len(),
+                                    init_index: self.steps.len(),
+                                },
+                                literal,
+                            );
+                            Step {
+                                op: Op::Init(slot),
+                                span,
+                            }
+                        }
+                        Initializer::Transfer(source) => Step {
+                            op: Op::Transfer {
+                                from: source.local,
+                                to: slot,
+                            },
+                            span: source.span,
+                        },
+                    };
+                    self.steps.push(step);
                 }
                 Statement::Expression { expression } => {
                     match facts.expression(*expression)?.payload() {
@@ -108,7 +162,12 @@ impl ScopedGraph {
                             returned = true;
                         }
                         Expression::Call { .. } => {
-                            facts.literal_text(facts.print_operand(*expression)?)?;
+                            let literal = facts.literal_text(facts.print_operand(*expression)?)?;
+                            self.outputs
+                                .prints
+                                .entry(self.blocks.len())
+                                .or_default()
+                                .push((self.steps.len(), literal));
                         }
                         _ => return Err("unsupported expression in scoped cleanup".into()),
                     }

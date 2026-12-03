@@ -3,7 +3,6 @@ use super::{flow::FlowKey, *};
 use crate::parser::{BinaryOperator, PrefixOperator};
 use crate::type_checking::flow_effects::{
     collect_normal_expression_mutation_targets, collect_repeating_mutation_targets,
-    logical_rhs_is_required,
 };
 
 #[derive(Clone, Default)]
@@ -104,17 +103,36 @@ impl BodyChecker<'_> {
         mut expression: ExpressionId,
     ) -> Result<bool, crate::ast::AstError> {
         let ast = self.file(source).ast();
-        while let Expression::Group { expression: inner }
-        | Expression::Prefix { operand: inner, .. } =
-            ast.expressions().get(expression)?.payload()
-        {
-            expression = *inner;
+        loop {
+            if self
+                .pending_abrupt_sites
+                .contains(&PendingControlSite::Expression(UnitExpressionId::new(
+                    source, expression,
+                )))
+            {
+                return Ok(true);
+            }
+            match ast.expressions().get(expression)?.payload() {
+                Expression::Group { expression: inner }
+                | Expression::Cast {
+                    expression: inner, ..
+                }
+                | Expression::TypeTest {
+                    expression: inner, ..
+                }
+                | Expression::Prefix { operand: inner, .. }
+                | Expression::NonNullAssert { operand: inner, .. }
+                | Expression::Member {
+                    receiver: inner, ..
+                }
+                | Expression::Propagate { value: inner, .. }
+                | Expression::CallableReference {
+                    receiver: Some(inner),
+                    ..
+                } => expression = *inner,
+                _ => return Ok(false),
+            }
         }
-        Ok(self
-            .pending_abrupt_sites
-            .contains(&PendingControlSite::Expression(UnitExpressionId::new(
-                source, expression,
-            ))))
     }
 
     pub(super) fn boolean_pending_edges(
@@ -150,10 +168,9 @@ impl BodyChecker<'_> {
         {
             edges.clone()
         } else {
-            let is_true = logical_rhs_is_required(ast, expression, BinaryOperator::LogicalAnd)
-                .map_err(TypeCheckingError::from)?;
-            let is_false = logical_rhs_is_required(ast, expression, BinaryOperator::LogicalOr)
-                .map_err(TypeCheckingError::from)?;
+            let outcomes = &self.syntactic_boolean_outcomes[source.index()];
+            let is_true = outcomes.rhs_is_required(expression, BinaryOperator::LogicalAnd);
+            let is_false = outcomes.rhs_is_required(expression, BinaryOperator::LogicalOr);
             PendingBooleanEdges {
                 yes: (!is_false).then(|| flow.pending_keys().collect()),
                 no: (!is_true).then(|| flow.pending_keys().collect()),

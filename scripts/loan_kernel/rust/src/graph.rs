@@ -145,6 +145,27 @@ fn validate_operations(input: &Input, allow_field_calls: bool) -> Result<(), Fai
                         return Err(Failure::Invalid("invalid local"));
                     }
                 }
+                Op::ReplaceFresh(id) => {
+                    if !input.locals.get(id).is_some_and(|local| local.mutable) {
+                        return Err(Failure::Invalid("资源替换要求已声明的可变局部"));
+                    }
+                }
+                Op::ReplaceFrom { source, to } => {
+                    let (Some(rhs), Some(target)) =
+                        (input.locals.get(source.local), input.locals.get(to))
+                    else {
+                        return Err(Failure::Invalid("资源赋值要求已声明的局部"));
+                    };
+                    if !target.mutable || rhs.ty != target.ty {
+                        return Err(Failure::Invalid("资源赋值要求同类型的可变目标"));
+                    }
+                    if source.span.start < statement.span.start
+                        || source.span.start >= source.span.end
+                        || source.span.end > statement.span.end
+                    {
+                        return Err(Failure::Invalid("资源赋值 RHS 源码区间无效"));
+                    }
+                }
                 Op::Transfer { from, to } => {
                     let (Some(source), Some(target)) =
                         (input.locals.get(from), input.locals.get(to))

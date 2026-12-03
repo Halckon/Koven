@@ -1,7 +1,7 @@
 //! 无环 CFG 正常返回时，按当前槽的占用标志选择析构动作。
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{OwnerResources, return_resources};
+use super::{OwnerResources, origins::resources_with_overwrites};
 use crate::Failure;
 use crate::input::{BlockId, LocalId, Mode, Op};
 use crate::ownership::Checked;
@@ -18,7 +18,9 @@ pub struct FlagWrite {
 pub struct ReturnFlagPlan {
     /// 各出口按逆声明序排列。无条件槽直接析构，条件槽只在自身标志为真时析构当前值一次。
     pub returns: BTreeMap<BlockId, Vec<OwnerResources>>,
-    /// 至少一个出口需要查询的槽。函数入口处这些标志均为 false。
+    /// 覆盖赋值提交前的旧值析构，按块和原始语句位置索引。确定为空的槽没有动作。
+    pub overwrites: BTreeMap<(BlockId, usize), OwnerResources>,
+    /// 至少一个出口或覆盖点需要查询的槽。函数入口处这些标志均为 false。
     pub flags: BTreeSet<LocalId>,
     /// 按基本块索引，只包含实际需要写标志的块。
     pub writes: BTreeMap<BlockId, Vec<FlagWrite>>,
@@ -26,15 +28,20 @@ pub struct ReturnFlagPlan {
 
 /// 从已检查的根作用域 DAG 生成离线标志计划。每个槽的来源集合保留在出口摘要中。
 pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
-    let returns = return_resources(checked)?;
+    let mut overwrites = BTreeMap::new();
+    let returns = resources_with_overwrites(checked, |block, index, old| {
+        overwrites.insert((block, index), old);
+    })?;
     let flags = returns
         .values()
         .flatten()
+        .chain(overwrites.values())
         .filter(|slot| !slot.always_owned)
         .map(|slot| slot.owner)
         .collect();
     let mut plan = ReturnFlagPlan {
         returns,
+        overwrites,
         flags,
         writes: BTreeMap::new(),
     };
@@ -56,8 +63,14 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
                 }
             };
             match &stmt.op {
-                Op::Init(owner) => write(*owner, true),
+                Op::Init(owner) | Op::ReplaceFresh(owner) => write(*owner, true),
                 Op::Move(owner) | Op::StorageDead(owner) => write(*owner, false),
+                Op::ReplaceFrom { source, to } => {
+                    if source.local != *to {
+                        write(source.local, false);
+                        write(*to, true);
+                    }
+                }
                 Op::Transfer { from, to } => {
                     write(*from, false);
                     write(*to, true);

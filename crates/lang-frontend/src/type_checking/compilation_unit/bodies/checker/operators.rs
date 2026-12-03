@@ -10,9 +10,8 @@ use crate::{
     type_checking::{BuiltinType, CompilationUnitTypeError, TypeCheckingError, UnitTypeId},
 };
 
-use crate::type_checking::flow_effects::{
-    logical_rhs_is_required,
-    result_edges::{BooleanResultWrites, splits_boolean_writes},
+use crate::type_checking::flow_effects::result_edges::{
+    BooleanResultWrites, splits_boolean_writes,
 };
 
 use super::{
@@ -103,7 +102,7 @@ impl BodyChecker<'_> {
             PrefixOperator::Not => self.is_builtin(operand_result.ty, BuiltinType::Boolean),
             PrefixOperator::Plus | PrefixOperator::Minus => self.is_numeric(operand_result.ty),
         };
-        if !valid && !self.is_error(operand_result.ty) {
+        if !valid && !self.is_error(operand_result.ty) && !self.is_deferred(operand_result.ty) {
             let operand_span = self
                 .file(source)
                 .ast()
@@ -370,7 +369,7 @@ impl BodyChecker<'_> {
         let baseline_versions = self.flow_versions.clone();
         let ast = self.file(source).ast();
         let rhs_required =
-            logical_rhs_is_required(ast, left, operator).map_err(TypeCheckingError::from)?;
+            self.syntactic_boolean_outcomes[source.index()].rhs_is_required(left, operator);
         let rhs_bypassed =
             self.syntactic_boolean_outcomes[source.index()].rhs_is_bypassed(left, operator);
         let left_edges = if self.has_pending_expression_exit(source, left, left_result)? {
@@ -451,7 +450,7 @@ impl BodyChecker<'_> {
         if let Some(baseline) = baseline {
             self.flow_facts = baseline;
         }
-        let mut writes = if rhs_bypassed {
+        let mut writes = if rhs_bypassed || !left_result.falls_through {
             BTreeSet::new()
         } else if let Some(writes) =
             right_writes.take_if(|writes| writes.body_path_reachable == self.body_path_reachable)
@@ -732,6 +731,7 @@ impl BodyChecker<'_> {
         } = expression;
         let expression = UnitExpressionId::new(source, expression);
         let left_result = self.check_expression(source, left, None, None, return_type)?;
+        let left_completes = self.has_pending_expression_exit(source, left, left_result)?;
         let (inner, left_can_bypass_right) = match self.signatures.types().get(left_result.ty) {
             Some(crate::type_checking::UnitTypeKind::Nullable(inner)) => {
                 (Some(*inner), !self.is_builtin(*inner, BuiltinType::Nothing))
@@ -740,7 +740,16 @@ impl BodyChecker<'_> {
             Some(crate::type_checking::UnitTypeKind::Deferred(_)) => (None, true),
             _ => {
                 let right_result =
-                    self.check_expression(source, right, expected, expected_span, return_type)?;
+                    self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
+                        checker.check_expression(
+                            source,
+                            right,
+                            expected,
+                            expected_span,
+                            return_type,
+                        )
+                    })?;
+                self.note_pending_exit(PendingControlSite::Expression(expression), left_completes);
                 self.emit_binary_operand_error(
                     source,
                     operator_span,
@@ -776,7 +785,6 @@ impl BodyChecker<'_> {
             }
             (facts, self.flow_versions.clone())
         });
-        let left_completes = self.has_pending_expression_exit(source, left, left_result)?;
         let right_result =
             self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
                 checker.check_expression_with_expectation(

@@ -6,7 +6,7 @@ use koven_offline_kernel::{
     input::{
         Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
     },
-    ownership::{analyze, check_flow},
+    ownership::{analyze, check_flow, unique_prior_move},
 };
 
 const AFTER: &str = include_str!("../../differential_cases/move-after-field-borrow-call.ko");
@@ -95,6 +95,8 @@ fn fixture(same_owner: bool) -> Input {
 
 #[test]
 fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
+    assert_eq!(unique_prior_move(&fixture(false)), Ok(None));
+    assert_eq!(unique_prior_move(&fixture(true)), Ok(None));
     assert_eq!(check_flow(fixture(false)), Ok(()));
     assert_eq!(
         check_flow(fixture(true)),
@@ -115,6 +117,14 @@ fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
         op: Op::Move(1),
         span: primary,
     };
+    let argument_start = source.find(", unrelated)").unwrap() + ", ".len();
+    assert_eq!(
+        unique_prior_move(&cfg),
+        Ok(Some(span(
+            argument_start,
+            argument_start + "unrelated".len()
+        )))
+    );
     assert_eq!(
         check_flow(cfg),
         Err(Failure::Reject {
@@ -124,6 +134,20 @@ fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
             conflict: None,
         })
     );
+}
+
+#[test]
+fn an_unavailable_owned_argument_points_back_to_the_move_before_the_call() {
+    let mut cfg = fixture(false);
+    let before = span(180, 189);
+    cfg.blocks[0].statements.insert(
+        2,
+        Statement {
+            op: Op::Move(1),
+            span: before,
+        },
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(before)));
 }
 
 #[test]

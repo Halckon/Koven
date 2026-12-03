@@ -39,7 +39,10 @@ impl Slots {
         arm: Option<(ScopeKind, SourceSpan)>,
         steps: &mut Vec<Step>,
     ) -> Result<(), String> {
-        let (symbol, init) = facts.val_initializer(id)?;
+        let (symbol, mutable, init) = facts.binding(id)?;
+        if mutable {
+            return Err("expected an immutable owning local".into());
+        }
         let target = self.symbols.len();
         if facts.typed.symbol_type(symbol) != Some(self.ty) {
             return Err("expected a local of the caller's exact result type".into());
@@ -63,7 +66,9 @@ impl Slots {
                 to: target,
             }
         } else {
-            facts.constructed_root(symbol, init)?;
+            if facts.constructor(init)?.0 != self.ty {
+                return Err("constructor differs from the local type".into());
+            }
             Op::Init(target)
         };
         steps.push(Step {

@@ -155,6 +155,17 @@ fn only_the_true_arm_transfers_the_other_owner_before_the_shared_return() {
 }
 
 #[test]
+fn mutable_bindings_remain_outside_the_move_only_projection() {
+    for source in [
+        STRAIGHT.replace("val original =", "var original ="),
+        BRANCH.replace("val moved =", "var moved ="),
+    ] {
+        super::host::with_source(&source, |_, _, _| Ok(())).unwrap();
+        assert!(project_moves(&source, "transfer").is_err(), "{source}");
+    }
+}
+
+#[test]
 fn unsupported_guards_and_extra_body_effects_do_not_disappear_from_the_graph() {
     for source in [
         BRANCH.replace("if (flag)", "if (true)"),
