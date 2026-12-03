@@ -680,7 +680,11 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 
 ## 从源码推导嵌套作用域的析构顺序
 
-[Phase 2 宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/scoped.rs)从已解析的 Boolean 形参、名义资源构造和局部声明生成无环图。每个嵌套声明进入当前词法作用域。正常离域时按声明逆序关闭本层槽，提前返回时由内向外关闭当时已开放的槽。根资源由返回处清理。切片接受单个无 else 的提前返回分支以及直接打印字符串常量的内建调用。
+[Phase 2 宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/scoped.rs)从已解析的 Boolean 形参、名义资源构造和局部声明生成无环图。每个嵌套声明进入当前词法作用域。正常离域时按声明逆序关闭本层槽，提前返回时由内向外关闭当时已开放的槽。根资源由返回处清理。切片接受单个无 else 的提前返回分支。
+
+词法域中的直接调用复用[根槽调用投影](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/roots.rs)。除内建打印外，允许将一个具名资源整值交给已解析的同步 `Unit` 函数。形参必须是 `own`，函数体只能为空或依次打印字符串字面量。调用先产生函数体输出，再释放实参实例。提前返回和正常离域都只清理仍持有的实例。[遮蔽、重复交付及范围反例](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_output.rs)
+
+在主干 `50818712` 上加入该投影，用 #600、#631 各对照 41 份单文件源码。9 份正例的入口输出与打印见证逐字节一致。19 份移动拒例的首个主区间全部匹配。另查内核的先前移动，8 份返回匹配区间，8 份多错和 3 份涉及声明恢复的单错返回空。其余 13 份超出投影范围，原件均通过 `check`，其中 2 份 `run` 报 `UnsupportedNode`。
 
 [回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_exits.rs)通过 `trace::all_returns` 枚举正常与提前返回两条路径，以构造语句的源码区间识别资源实例，再核对每个关闭点和动作次序。原例正常路径依次析构 `d, c, tail, b, a, root`，提前路径依次析构 `d, c, b, a, root`。在提前臂声明 `arm` 时，只有提前路径多出第一次析构 `arm`。此项回归核对资源事件。普通打印与析构的完整交错由下节另行重放。
 
