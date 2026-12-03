@@ -83,8 +83,13 @@ fn register(
 ) -> Result<SourceId, UnitBuildError> {
     let display_name = format!("{STANDARD_ROOT}/{path}");
     let mut registered = sources.add_source(&display_name, text);
-    for suffix in 1..=existing {
-        if !matches!(&registered, Err(SourceError::DuplicateSourceName { .. })) {
+    let max_attempts =
+        lang_cli_kernel::standard_register_retry::standard_register_max_attempts(existing);
+    for suffix in 1..max_attempts {
+        let is_dup = matches!(&registered, Err(SourceError::DuplicateSourceName { .. }));
+        if !lang_cli_kernel::standard_register_retry::should_retry_standard_register(
+            is_dup, suffix, existing,
+        ) {
             break;
         }
         registered = sources.add_source(format!("{display_name} [standard source {suffix}]"), text);

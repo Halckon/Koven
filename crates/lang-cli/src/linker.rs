@@ -8,11 +8,8 @@ use std::{
     process::Command,
 };
 
-const NATIVE_LINK_DRIVER: &str = if cfg!(target_os = "linux") {
-    "/usr/bin/cc"
-} else {
-    "/usr/bin/clang"
-};
+const NATIVE_LINK_DRIVER: &str =
+    lang_cli_kernel::linker_driver_args::native_link_driver_path(cfg!(target_os = "linux"));
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum LinkerError {
@@ -50,7 +47,7 @@ fn link_with_driver(
         executable.as_os_str().to_owned(),
     ];
     // LLVM lowers dynamic floating-point remainder to libm on Linux.
-    if cfg!(target_os = "linux") {
+    if lang_cli_kernel::linker_driver_args::needs_libm_flag(cfg!(target_os = "linux")) {
         arguments.push("-lm".into());
     }
     // run owns the cancellation scope until its private artifacts are cleaned.

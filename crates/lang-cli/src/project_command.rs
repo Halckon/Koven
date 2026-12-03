@@ -138,7 +138,7 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         if let Err(error) = link_native_object(&object, &executable, Some(&control)) {
             let output = match error {
                 crate::linker::LinkerError::Cancelled { signal } => CommandOutput {
-                    status: (128 + signal) as u8,
+                    status: lang_cli_kernel::signal_exit_status::cancelled_signal_exit_code(signal),
                     stdout: Vec::new(),
                     stderr: Vec::new(),
                 },
@@ -153,7 +153,7 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
                 stderr: output.stderr,
             },
             Ok(crate::run_control::RunOutcome::CancelledBeforeStart(signal)) => CommandOutput {
-                status: (128 + signal) as u8,
+                status: lang_cli_kernel::signal_exit_status::cancelled_signal_exit_code(signal),
                 stdout: Vec::new(),
                 stderr: Vec::new(),
             },
@@ -230,16 +230,29 @@ fn is_koven_identifier(segment: &str) -> bool {
 }
 
 fn require_absent_output(path: &Path) -> Result<(), CommandOutput> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Err(operational(format!(
-            "output already exists: {}",
-            path.display()
-        ))),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(operational(format!(
-            "cannot inspect output {}: {error}",
-            path.display()
-        ))),
+    let metadata = fs::symlink_metadata(path);
+    let not_found = metadata
+        .as_ref()
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+    match lang_cli_kernel::output_preflight::classify_output_preflight(
+        false,
+        metadata.is_ok(),
+        not_found,
+    ) {
+        lang_cli_kernel::output_preflight::OutputPreflightDecision::Available => Ok(()),
+        lang_cli_kernel::output_preflight::OutputPreflightDecision::AlreadyExists => Err(
+            operational(format!("output already exists: {}", path.display())),
+        ),
+        lang_cli_kernel::output_preflight::OutputPreflightDecision::InspectError => {
+            let error = metadata.expect_err("non-ok symlink_metadata error");
+            Err(operational(format!(
+                "cannot inspect output {}: {error}",
+                path.display()
+            )))
+        }
+        lang_cli_kernel::output_preflight::OutputPreflightDecision::ManifestOverlap => {
+            unreachable!("manifest overlap checked before require_absent_output")
+        }
     }
 }
 
@@ -287,16 +300,31 @@ struct TemporaryDirectory(Option<PathBuf>);
 
 impl TemporaryDirectory {
     fn create() -> io::Result<Self> {
-        for _ in 0..128 {
+        let max_attempts = lang_cli_kernel::temp_dir_retry::TEMP_DIR_MAX_ATTEMPTS;
+        for attempt in 0..max_attempts {
             let path = std::env::temp_dir().join(format!(
                 "koven-project-run-{}-{}",
                 std::process::id(),
                 NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
             ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(Some(path))),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
+            let result = fs::create_dir(&path);
+            let already_exists = result
+                .as_ref()
+                .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists);
+            match lang_cli_kernel::temp_dir_retry::classify_temp_dir_attempt(
+                result.is_ok(),
+                already_exists,
+                attempt,
+                max_attempts,
+            ) {
+                lang_cli_kernel::temp_dir_retry::TempDirAttemptAction::Created => {
+                    return Ok(Self(Some(path)));
+                }
+                lang_cli_kernel::temp_dir_retry::TempDirAttemptAction::Retry => continue,
+                lang_cli_kernel::temp_dir_retry::TempDirAttemptAction::Exhausted => break,
+                lang_cli_kernel::temp_dir_retry::TempDirAttemptAction::PropagateError => {
+                    return Err(result.expect_err("non-ok create_dir error"));
+                }
             }
         }
         Err(io::Error::new(

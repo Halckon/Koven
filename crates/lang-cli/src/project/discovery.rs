@@ -94,17 +94,27 @@ fn canonicalize_root(
                 ));
             }
         };
-        if metadata.file_type().is_symlink() {
-            return Err(ProjectLoadError::SymlinkSourceRoot {
-                root: identity,
-                path: current,
-            });
-        }
-        if !metadata.is_dir() {
-            return Err(ProjectLoadError::SourceRootNotDirectory {
-                root: identity,
-                path: current,
-            });
+        match lang_cli_kernel::source_root_segment_guard::classify_root_segment_metadata(
+            true,
+            metadata.file_type().is_symlink(),
+            metadata.is_dir(),
+        ) {
+            lang_cli_kernel::source_root_segment_guard::RootSegmentCheck::Symlink => {
+                return Err(ProjectLoadError::SymlinkSourceRoot {
+                    root: identity,
+                    path: current,
+                });
+            }
+            lang_cli_kernel::source_root_segment_guard::RootSegmentCheck::NotDirectory => {
+                return Err(ProjectLoadError::SourceRootNotDirectory {
+                    root: identity,
+                    path: current,
+                });
+            }
+            lang_cli_kernel::source_root_segment_guard::RootSegmentCheck::Ok => {}
+            lang_cli_kernel::source_root_segment_guard::RootSegmentCheck::Missing => {
+                unreachable!("existing metadata cannot be missing");
+            }
         }
     }
 

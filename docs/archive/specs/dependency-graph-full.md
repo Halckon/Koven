@@ -600,6 +600,12 @@ subgraph Gactive["现行 active"]
   S0613["S0613<br/>F6 lang-cli-kernel/manifest_header 项目清单元数据版本与源码根非空优先级校验双轨证明"]
   S0614["S0614<br/>F6 lang-cli-kernel/doc_param_mode 文档 API 参数传递模式标签双射与 Schema 版本双轨证明"]
   S0615["S0615<br/>F6 lang-cli-kernel/stderr_newline_join 标准错误换行拼接判定与长度边界双轨证明"]
+  S0616["S0616<br/>F6 lang-cli-kernel/signal_exit_status POSIX 信号取消退出码映射与单射性双轨证明"]
+  S0617["S0617<br/>F6 lang-cli-kernel/source_root_segment_guard 源码根路径段元数据校验优先级双轨证明"]
+  S0618["S0618<br/>F6 lang-cli-kernel/temp_dir_retry 运行临时目录有界碰撞重试状态机双轨证明"]
+  S0619["S0619<br/>F6 lang-cli-kernel/output_preflight 项目构建输出路径预检优先级双轨证明"]
+  S0620["S0620<br/>F6 lang-cli-kernel/linker_driver_args 宿主原生链接驱动路径与 -lm 标志选择双轨证明"]
+  S0621["S0621<br/>F6 lang-cli-kernel/standard_register_retry 标准源码重名避让鸽笼界与有界重试双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1778,6 +1784,12 @@ S0611 --> S0612
 S0612 --> S0613
 S0613 --> S0614
 S0614 --> S0615
+S0615 --> S0616
+S0616 --> S0617
+S0617 --> S0618
+S0618 --> S0619
+S0619 --> S0620
+S0620 --> S0621
 ```
 
 ## 节点链接
@@ -2373,6 +2385,12 @@ S0614 --> S0615
 | SPEC-0613 | active | [0613-f6-cli-manifest-header-machine-proof.md](../../specs/active/0613-f6-cli-manifest-header-machine-proof.md) |
 | SPEC-0614 | active | [0614-f6-cli-doc-param-mode-machine-proof.md](../../specs/active/0614-f6-cli-doc-param-mode-machine-proof.md) |
 | SPEC-0615 | active | [0615-f6-cli-stderr-join-machine-proof.md](../../specs/active/0615-f6-cli-stderr-join-machine-proof.md) |
+| SPEC-0616 | active | [0616-f6-cli-signal-exit-status-machine-proof.md](../../specs/active/0616-f6-cli-signal-exit-status-machine-proof.md) |
+| SPEC-0617 | active | [0617-f6-cli-root-segment-guard-machine-proof.md](../../specs/active/0617-f6-cli-root-segment-guard-machine-proof.md) |
+| SPEC-0618 | active | [0618-f6-cli-temp-dir-retry-machine-proof.md](../../specs/active/0618-f6-cli-temp-dir-retry-machine-proof.md) |
+| SPEC-0619 | active | [0619-f6-cli-output-preflight-machine-proof.md](../../specs/active/0619-f6-cli-output-preflight-machine-proof.md) |
+| SPEC-0620 | active | [0620-f6-cli-linker-driver-args-machine-proof.md](../../specs/active/0620-f6-cli-linker-driver-args-machine-proof.md) |
+| SPEC-0621 | active | [0621-f6-cli-standard-register-retry-machine-proof.md](../../specs/active/0621-f6-cli-standard-register-retry-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

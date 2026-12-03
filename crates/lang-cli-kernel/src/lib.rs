@@ -166,3 +166,39 @@ pub mod stderr_newline_join;
 mod stderr_newline_join_kani;
 #[cfg(test)]
 mod stderr_newline_join_tests;
+
+pub mod signal_exit_status;
+#[cfg(kani)]
+mod signal_exit_status_kani;
+#[cfg(test)]
+mod signal_exit_status_tests;
+
+pub mod source_root_segment_guard;
+#[cfg(kani)]
+mod source_root_segment_guard_kani;
+#[cfg(test)]
+mod source_root_segment_guard_tests;
+
+pub mod temp_dir_retry;
+#[cfg(kani)]
+mod temp_dir_retry_kani;
+#[cfg(test)]
+mod temp_dir_retry_tests;
+
+pub mod output_preflight;
+#[cfg(kani)]
+mod output_preflight_kani;
+#[cfg(test)]
+mod output_preflight_tests;
+
+pub mod linker_driver_args;
+#[cfg(kani)]
+mod linker_driver_args_kani;
+#[cfg(test)]
+mod linker_driver_args_tests;
+
+pub mod standard_register_retry;
+#[cfg(kani)]
+mod standard_register_retry_kani;
+#[cfg(test)]
+mod standard_register_retry_tests;
