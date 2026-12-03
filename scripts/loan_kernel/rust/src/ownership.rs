@@ -6,7 +6,7 @@ use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 mod prior_move;
-pub use prior_move::unique_prior_move;
+pub use prior_move::{common_prior_move, unique_prior_move};
 
 #[derive(Debug)]
 pub struct Checked {
