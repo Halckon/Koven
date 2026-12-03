@@ -1,5 +1,5 @@
 //! 单个 Boolean 分支提前返回时，只关闭该源码位置之前已进入的词法槽。
-use super::roots::Initializer;
+use super::roots::{Initializer, close_slots};
 use super::{Block, Edge, Input, Op, Slots, Source, Span, Step, at_end, bytes, with_guarded_body};
 use koven_offline_kernel::cleanup::ResourceId;
 use lang_frontend::{
@@ -78,11 +78,7 @@ impl ScopedGraph {
     }
 
     fn close_since(&mut self, mark: usize, span: Span) {
-        self.steps
-            .extend(self.active[mark..].iter().rev().map(|&slot| Step {
-                op: Op::StorageDead(slot),
-                span,
-            }));
+        close_slots(&self.active[mark..], span, &mut self.steps);
     }
 
     /// 返回 true 表示当前源码路径已终止，调用方不再发出该域的正常关闭。
@@ -114,29 +110,16 @@ impl ScopedGraph {
                             span,
                         });
                     }
-                    let step = match initializer {
-                        Initializer::Construct { literal } => {
-                            self.outputs.constructors.insert(
-                                ResourceId {
-                                    block: self.blocks.len(),
-                                    init_index: self.steps.len(),
-                                },
-                                literal,
-                            );
-                            Step {
-                                op: Op::Init(slot),
-                                span,
-                            }
-                        }
-                        Initializer::Transfer(source) => Step {
-                            op: Op::Transfer {
-                                from: source.local,
-                                to: slot,
+                    if let Initializer::Construct { literal } = &initializer {
+                        self.outputs.constructors.insert(
+                            ResourceId {
+                                block: self.blocks.len(),
+                                init_index: self.steps.len(),
                             },
-                            span: source.span,
-                        },
-                    };
-                    self.steps.push(step);
+                            *literal,
+                        );
+                    }
+                    self.steps.push(initializer.into_step(slot, span));
                 }
                 Statement::Expression { expression } => {
                     match facts.expression(*expression)?.payload() {
