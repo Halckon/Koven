@@ -2,6 +2,8 @@
 mod cleanup_input;
 #[path = "source_cleanup/explicit_exit.rs"]
 mod explicit_exit;
+#[path = "source_cleanup/guarded_output.rs"]
+mod guarded_output;
 mod host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
@@ -23,6 +25,13 @@ const CONDITIONAL: &str =
     include_str!("../../differential_cases/cleanup-conditional-after-join.ko");
 const REINITIALIZED: &str =
     include_str!("../../differential_cases/cleanup-reinitialized-after-join.ko");
+
+fn at_join(arm: &str, tail: &str) -> String {
+    CONDITIONAL.replace(
+        "}\n    println(\"join\")",
+        &format!("}}{arm}\n    println(\"join\"){tail}"),
+    )
+}
 
 fn action(owner: usize, block: usize, init_index: usize) -> Action {
     Action {

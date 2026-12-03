@@ -4,7 +4,7 @@ use koven_offline_kernel::{
         ResourceId,
         trace::{self, Disposition},
     },
-    input::{BlockId, Edge, Input, Span},
+    input::{BlockId, Edge, Input, Op, Span},
 };
 use std::collections::BTreeMap;
 
@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 pub(super) struct Outputs {
     /// 块中每次打印之前已经发出的操作数，同一位置按源码顺序保存。
     pub(super) prints: BTreeMap<BlockId, Vec<(usize, Span)>>,
+    /// 只有已核实函数体只做字面量打印并正常返回的单 Own 参数调用才登记。
+    pub(super) sinks: BTreeMap<usize, Vec<Span>>,
     pub(super) constructors: BTreeMap<ResourceId, Span>,
 }
 
@@ -37,11 +39,24 @@ impl Outputs {
                     {
                         literals.push(*literal);
                     }
-                    if !matches!(
-                        event.disposition,
-                        Disposition::StorageDead | Disposition::Return
-                    ) {
-                        return Err("expected a scoped release".into());
+                    match event.disposition {
+                        Disposition::Overwrite | Disposition::StorageDead | Disposition::Return => {
+                        }
+                        Disposition::Own { argument: 0 } => {
+                            let Op::CallUnit { callee, .. } =
+                                &input.blocks[*block].statements[event.statement].op
+                            else {
+                                return Err(
+                                    "expected a direct call for the handed-off instance".into()
+                                );
+                            };
+                            literals.extend(
+                                self.sinks
+                                    .get(callee)
+                                    .ok_or("missing verified sink body for Own handoff")?,
+                            );
+                        }
+                        _ => return Err("unsupported resource disposition in output replay".into()),
                     }
                     literals.push(
                         *self

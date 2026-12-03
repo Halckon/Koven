@@ -1,5 +1,5 @@
 //! 对单个整值移动失败，在合法执行前缀上查找唯一的先前消费点。
-use super::{inspect_flow, transfer_block, validate_flow_input};
+use super::{inspect_flow, inspect_recovery, transfer_block, validate_flow_input};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId, Mode, Op, Span};
 use std::collections::VecDeque;
@@ -46,15 +46,15 @@ impl Entry {
     }
 }
 
-/// 对已验证的整值操作查询先前移动；同步调用交付的值定位到具体 Own 实参。
+/// 对已验证的整值操作查询先前移动；调用交付定位到 Own 实参，异根赋值定位到 RHS。
 /// 多个失败操作、多个来源或从未持有值均返回 None。
-/// 输入含不支持的可达操作或不符合结构、存储合同，返回相应 Failure。
+/// 输入含不支持的可达操作、超过联合路径预算或不符合结构、存储合同，返回相应 Failure。
 pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
     validate_flow_input(input)?;
     let mut failure = None;
     let mut multiple = false;
     let mut supported = true;
-    inspect_flow(input, |block, state| {
+    let needs_witness = inspect_flow(input, |block, state| {
         supported &= block.statements.iter().all(|stmt| {
             matches!(
                 stmt.op,
@@ -62,6 +62,7 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
                     | Op::StorageDead(_)
                     | Op::Init(_)
                     | Op::ReplaceFresh(_)
+                    | Op::ReplaceFrom { .. }
                     | Op::Move(_)
                     | Op::Transfer { .. }
                     | Op::CallUnit { .. }
@@ -72,7 +73,7 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
             input,
             block,
             state,
-            Some(&mut |diagnostic| {
+            Some(&mut |_, diagnostic| {
                 multiple |= failure.is_some();
                 failure = Some(diagnostic);
             }),
@@ -82,6 +83,17 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
         return Err(Failure::Unsupported(
             "prior move requires whole-value storage, moves or calls",
         ));
+    }
+    if needs_witness {
+        // 粗略合流可能多报。只用具体入口的报告，同一失败实参可从多个入口到达。
+        let mut previous = None;
+        multiple = false;
+        inspect_recovery(input, |block, index, diagnostic| {
+            let current = (block, index, diagnostic);
+            multiple |= previous.is_some_and(|prior| prior != current);
+            previous = Some(current);
+        })?;
+        failure = previous.map(|(_, _, diagnostic)| diagnostic);
     }
     match failure {
         Some((_, local, "MOVE_UNAVAILABLE", _)) if !multiple => Ok(prior_site(input, local)),
@@ -116,8 +128,20 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                     state = State::Unknown;
                     continue;
                 }
-                // 全图唯一失败属于当前根，从另一根转入时该源已经通过可用性检查。
-                Op::Init(to) | Op::ReplaceFresh(to) | Op::Transfer { to, .. } if *to == local => {
+                Op::ReplaceFrom { source, to } if source.local == local => {
+                    let access = consume(source.span);
+                    if *to == local && access.is_continue() {
+                        state = State::Available; // 成功的自赋值仍保留原实例。
+                    }
+                    access
+                }
+                // 转入当前根时，另一根 RHS 必已成功，否则全图唯一失败就不会属于当前根。
+                Op::Init(to)
+                | Op::ReplaceFresh(to)
+                | Op::Transfer { to, .. }
+                | Op::ReplaceFrom { to, .. }
+                    if *to == local =>
+                {
                     state = State::Available;
                     continue;
                 }
