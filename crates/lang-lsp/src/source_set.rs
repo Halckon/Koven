@@ -44,15 +44,22 @@ impl SourceSetConfig {
     fn parse(value: &Value) -> Result<Self, SourceSetConfigError> {
         let source_set = object(value, "koven.sourceSet")?;
         reject_unknown_fields(source_set, &SOURCE_SET_FIELDS, "koven.sourceSet")?;
-        if string_field(source_set, "schema", "koven.sourceSet")? != "koven.lsp.source-set" {
-            return Err(SourceSetConfigError::new(
-                "koven.sourceSet.schema must be \"koven.lsp.source-set\"",
-            ));
-        }
-        if source_set.get("version").and_then(Value::as_u64) != Some(1) {
-            return Err(SourceSetConfigError::new(
-                "koven.sourceSet.version must be integer 1",
-            ));
+        let schema_matches =
+            string_field(source_set, "schema", "koven.sourceSet")? == "koven.lsp.source-set";
+        let version = source_set.get("version").and_then(Value::as_u64);
+        if let Err(err) =
+            crate::source_set_kernel::validate_source_set_meta(schema_matches, version)
+        {
+            return Err(match err {
+                crate::source_set_kernel::SourceSetMetaError::InvalidSchema => {
+                    SourceSetConfigError::new(
+                        "koven.sourceSet.schema must be \"koven.lsp.source-set\"",
+                    )
+                }
+                crate::source_set_kernel::SourceSetMetaError::InvalidVersion => {
+                    SourceSetConfigError::new("koven.sourceSet.version must be integer 1")
+                }
+            });
         }
 
         let roots_value = array_field(source_set, "roots", "koven.sourceSet")?;
@@ -187,20 +194,12 @@ impl BaseSource {
 }
 
 fn validate_logical_path(path: &str, context: &str) -> Result<(), SourceSetConfigError> {
-    let segments = path.split('/').collect::<Vec<_>>();
-    if path.is_empty()
-        || path.starts_with('/')
-        || path.contains('\\')
-        || segments.iter().any(|segment| segment.is_empty())
-        || segments
-            .iter()
-            .any(|segment| matches!(*segment, "." | ".."))
-        || !path.ends_with(".ko")
-    {
+    if !crate::source_set_kernel::logical_path_bytes_valid(path.as_bytes()) {
         return Err(SourceSetConfigError::new(format!(
             "{context}.logicalPath must be a relative slash-separated .ko path without empty, . or .. segments"
         )));
     }
+    let segments = path.split('/').collect::<Vec<_>>();
     for segment in &segments[..segments.len() - 1] {
         if !is_koven_identifier(segment)? {
             return Err(SourceSetConfigError::new(format!(

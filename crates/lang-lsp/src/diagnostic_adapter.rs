@@ -3,10 +3,10 @@
 use std::{collections::HashMap, error::Error, fmt};
 
 use lang_frontend::{
-    diagnostic::{Diagnostic, DiagnosticDetail, Severity},
+    diagnostic::{Diagnostic, DiagnosticDetail},
     source::{SourceId, SourceMap},
 };
-use lsp_types::{DiagnosticRelatedInformation, DiagnosticSeverity, Location, NumberOrString, Uri};
+use lsp_types::{DiagnosticRelatedInformation, Location, NumberOrString, Uri};
 
 use crate::position_adapter::{PositionMappingError, span_range};
 
@@ -107,14 +107,24 @@ fn convert_diagnostic<'uri>(
         match detail {
             DiagnosticDetail::Label(label) => {
                 let source = label.span().source_id();
-                let uri = match uri_for_source(source) {
-                    Some(uri) => uri,
-                    None if Some(source) == embedded_source => {
+                let mapped_uri = uri_for_source(source);
+                let uri = match (
+                    mapped_uri,
+                    crate::diagnostic_adapter_kernel::classify_related_label_route(
+                        mapped_uri.is_some(),
+                        Some(source) == embedded_source,
+                    ),
+                ) {
+                    (
+                        Some(uri),
+                        crate::diagnostic_adapter_kernel::RelatedLabelRoute::RelatedLocation,
+                    ) => uri,
+                    (_, crate::diagnostic_adapter_kernel::RelatedLabelRoute::FallbackNote) => {
                         message.push_str("\nnote: ");
                         message.push_str(label.message());
                         continue;
                     }
-                    None => return Err(DiagnosticMappingError::UnknownSource(source)),
+                    _ => return Err(DiagnosticMappingError::UnknownSource(source)),
                 };
                 related.push(DiagnosticRelatedInformation {
                     location: Location::new(uri.clone(), span_range(sources, label.span())?),
@@ -134,10 +144,9 @@ fn convert_diagnostic<'uri>(
 
     Ok(lsp_types::Diagnostic::new(
         span_range(sources, diagnostic.primary_span())?,
-        Some(match diagnostic.severity() {
-            Severity::Error => DiagnosticSeverity::ERROR,
-            Severity::Warning => DiagnosticSeverity::WARNING,
-        }),
+        Some(crate::diagnostic_adapter_kernel::map_severity(
+            diagnostic.severity(),
+        )),
         Some(NumberOrString::String(diagnostic.code().to_string())),
         Some("kovenc".to_owned()),
         message,
@@ -148,7 +157,10 @@ fn convert_diagnostic<'uri>(
 
 fn primary_span_snippet(sources: &SourceMap, span: lang_frontend::source::Span) -> Option<&str> {
     let snippet = sources.slice(span).ok()?.trim();
-    if snippet.is_empty() || snippet.len() > 60 || snippet.contains(['\n', '\r']) {
+    if !crate::diagnostic_adapter_kernel::snippet_eligible(
+        snippet.len(),
+        snippet.contains(['\n', '\r']),
+    ) {
         return None;
     }
     Some(snippet)

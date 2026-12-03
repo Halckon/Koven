@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::{ResourceId, check_effects, replay_events, validate_path, visit_returns};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId};
-use crate::ownership::check_flow_input;
+use crate::ownership::check_validated_flow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Instance {
@@ -44,7 +44,8 @@ pub struct Replay<'a> {
 
 impl<'a> Replay<'a> {
     pub fn new(input: &'a Input) -> Result<Self, Failure> {
-        check_flow_input(input)?;
+        crate::graph::validate_input(input)?;
+        check_validated_flow(input)?;
         Ok(Self { input })
     }
 
