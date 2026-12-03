@@ -1,4 +1,6 @@
 //! 从同一份 Phase 2 源码快照提取整值借用、交付和返回处的直接移动。
+#[path = "whole_calls/fields.rs"]
+mod fields;
 mod host;
 mod whole_call_input;
 

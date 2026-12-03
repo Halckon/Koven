@@ -5,10 +5,10 @@ mod scoped;
 #[path = "../host/source.rs"]
 mod source;
 
-pub(super) use scoped::scoped_from_source;
+pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
 use source::Source;
 
-use crate::host::{bytes, function, with_source};
+use crate::host::{bytes, function, function_in_source, with_source_at};
 use koven_offline_kernel::input::{
     Block, Edge, Input, Mode, Op, Parameter, Span, Statement as Step,
 };
@@ -27,6 +27,15 @@ use lang_frontend::{
 use roots::Slots;
 
 impl<'a> Source<'a> {
+    fn control_arm<'s>(&'s self, id: &'s StatementId) -> Result<(&'s [StatementId], Span), String> {
+        let node = self.statement(*id)?;
+        let elements = match node.payload() {
+            Statement::ControlBody { elements } => elements.as_slice(),
+            _ => std::slice::from_ref(id),
+        };
+        Ok((elements, bytes(node.span())))
+    }
+
     fn is_guard(&self, condition: ExpressionId, guard: UnitSymbolId) -> Result<bool, String> {
         Ok(self.named_symbol(condition)? == guard
             && self.typed.expression_type(self.id(condition))
@@ -149,23 +158,29 @@ impl<'a> Source<'a> {
 
     fn print_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
         let (call, value) = self.unary_call(expr)?;
-        let arg = call.arguments()[0];
-        if matches!(call.target(), UnitCallTarget::External(_))
-            && call.prints_line()
-            && arg.mode() == ParameterMode::Borrow
-            && arg.parameter_type() == self.builtin(BuiltinType::String)?
-        {
+        if self.is_string_print(call)? {
             Ok(value)
         } else {
             Err("expected the compiler-bound String println".into())
         }
     }
 
-    fn literal_text(&self, expr: ExpressionId) -> Result<(), String> {
-        if matches!(self.expression(expr)?.payload(), Expression::String { parts }
+    fn is_string_print(&self, call: &UnitCallDescriptor) -> Result<bool, String> {
+        let [arg] = call.arguments() else {
+            return Ok(false);
+        };
+        Ok(matches!(call.target(), UnitCallTarget::External(_))
+            && call.prints_line()
+            && arg.mode() == ParameterMode::Borrow
+            && arg.parameter_type() == self.builtin(BuiltinType::String)?)
+    }
+
+    fn literal_text(&self, expr: ExpressionId) -> Result<Span, String> {
+        let node = self.expression(expr)?;
+        if matches!(node.payload(), Expression::String { parts }
             if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
         {
-            Ok(())
+            Ok(bytes(node.span()))
         } else {
             Err("expected a plain string literal".into())
         }
@@ -194,13 +209,17 @@ fn at_end(span: Span) -> Span {
     }
 }
 
-fn with_guarded_body(
+fn with_guarded_body<T>(
     source: &str,
+    entry_path: Option<&std::path::Path>,
     target: &str,
-    project: impl FnOnce(&Source<'_>, UnitSymbolId, StatementId) -> Result<Input, String>,
-) -> Result<Input, String> {
-    with_source(source, |ast, names, typed| {
-        let decl = function(names, target)?;
+    project: impl FnOnce(&Source<'_>, DeclarationId, UnitSymbolId, StatementId) -> Result<T, String>,
+) -> Result<T, String> {
+    with_source_at(source, entry_path, |ast, names, typed| {
+        let decl = match entry_path {
+            Some(_) => function_in_source(names, ast.source_id(), target)?,
+            None => function(names, target)?,
+        };
         let facts = Source {
             ast,
             names,
@@ -209,17 +228,29 @@ fn with_guarded_body(
         };
         let boolean = facts.builtin(BuiltinType::Boolean)?;
         let (guard, body) = facts.unary_body(decl, ParameterMode::Borrow, boolean)?;
-        project(&facts, guard, body)
+        project(&facts, decl.id(), guard, body)
     })
 }
 
 pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
-    with_guarded_body(source, target, |facts, guard, body| {
+    with_guarded_body(source, None, target, |facts, _, guard, body| {
         let mut slots = Slots::default();
         let mut before = Vec::new();
         let mut after = Vec::new();
         let mut branch = None;
-        for &id in facts.block(body)? {
+        let statements = facts.block(body)?;
+        let (statements, exit) = if let [prefix @ .., tail] = statements
+            && let Statement::Expression { expression } = facts.statement(*tail)?.payload()
+            && let Expression::Return {
+                keyword_span,
+                value: None,
+            } = facts.expression(*expression)?.payload()
+        {
+            (prefix, bytes(*keyword_span))
+        } else {
+            (statements, at_end(bytes(facts.statement(body)?.span())))
+        };
+        for &id in statements {
             if let Statement::Expression { expression } = facts.statement(id)?.payload()
                 && let Expression::If {
                     condition,
@@ -228,29 +259,36 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                     ..
                 } = facts.expression(*expression)?.payload()
             {
-                if branch.is_some()
-                    || else_branch.is_some()
-                    || !facts.is_guard(*condition, guard)?
-                {
-                    return Err("requires one if on the selected Boolean guard without else".into());
+                if branch.is_some() || !facts.is_guard(*condition, guard)? {
+                    return Err("requires one if on the selected Boolean guard".into());
                 }
-                let arm_node = facts.statement(*then_branch)?;
-                let elements = match arm_node.payload() {
-                    Statement::ControlBody { elements } => elements.as_slice(),
-                    _ => std::slice::from_ref(then_branch),
-                };
+                let (elements, then_span) = facts.control_arm(then_branch)?;
                 let mut arm = Vec::new();
                 for &id in elements {
                     facts.project_statement(id, false, &mut slots, &mut arm)?;
                 }
+                let false_span = if let Some(id) = else_branch {
+                    let (elements, span) = facts.control_arm(id)?;
+                    match elements {
+                        [] => {}
+                        [print] => {
+                            let operand = facts.print_operand(facts.expr_statement(*print)?)?;
+                            facts.literal_text(operand)?;
+                        }
+                        _ => return Err("else requires an empty arm or one literal println".into()),
+                    }
+                    span
+                } else {
+                    at_end(bytes(facts.expression(*expression)?.span()))
+                };
                 branch = Some((
                     bytes(facts.expression(*condition)?.span()),
                     Block {
                         statements: arm,
                         edge: Edge::Goto(3),
-                        span: bytes(arm_node.span()),
+                        span: then_span,
                     },
-                    at_end(bytes(facts.expression(*expression)?.span())),
+                    false_span,
                 ));
             } else {
                 let steps = if branch.is_some() {
@@ -279,7 +317,7 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                 Block {
                     statements: after,
                     edge: Edge::Return,
-                    span: at_end(bytes(facts.statement(body)?.span())),
+                    span: exit,
                 },
             ],
         ))

@@ -1,5 +1,5 @@
 //! 单个 caller 初始化表达式中的实际来源；查询不赋予局部所有权或借用寿命。
-use super::{Callee, Source, with_origin};
+use super::{BoundArguments, Callee, Source, with_origin};
 use crate::host::{bytes, function};
 use koven_offline_kernel::{input::Span, return_origin};
 use lang_frontend::{
@@ -21,6 +21,9 @@ impl Source<'_> {
         &self,
         caller: &UnitDeclaration,
     ) -> Result<&[StatementId], String> {
+        if caller.source_unit() != self.unit {
+            return Err("caller and consumer must be declared in the wrapper file".into());
+        }
         let Item::Function {
             form:
                 FunctionForm::ImplicitUnitBlock(block)
@@ -85,12 +88,12 @@ impl Source<'_> {
         &self,
         wrapper: &Callee<'_>,
         binding: &Binding,
-    ) -> Result<[(UnitSymbolId, SourceSpan); 2], String> {
+    ) -> Result<BoundArguments, String> {
         if self.typed.symbol_type(binding.symbol) != Some(wrapper.signature.return_type()) {
             return Err("borrow binding must have the exact wrapper result type".into());
         }
         let actuals = self.direct_arguments(binding.initializer, wrapper)?;
-        for (symbol, _) in actuals {
+        for (symbol, _) in actuals.by_parameter {
             if !binding.locals.contains(&self.symbol_span(symbol)?) {
                 return Err(
                     "wrapper arguments must be earlier ordinary locals in this caller block".into(),
@@ -114,7 +117,7 @@ pub(crate) fn initializer_origin(
         let caller = function(facts.names, caller)?;
         let binding = facts.borrow_initializer(facts.block_statements(caller)?, binding)?;
         let actuals = facts.binding_arguments(wrapper, &binding)?;
-        let (symbol, operand) = actuals[proof.source_parameter()];
+        let (symbol, operand) = actuals.by_parameter[proof.source_parameter()];
         Ok((
             bytes(facts.symbol_span(symbol)?),
             bytes(operand),

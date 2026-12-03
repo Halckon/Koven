@@ -1,10 +1,16 @@
 //! 真实条件消费及重初始化源码通过 Phase 2 后，独立内核决定出口动作。
 mod cleanup_input;
+#[path = "source_cleanup/explicit_exit.rs"]
+mod explicit_exit;
 mod host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
 #[path = "source_cleanup/scoped_exits.rs"]
 mod scoped_exits;
+#[path = "source_cleanup/scoped_main.rs"]
+mod scoped_main;
+#[path = "source_cleanup/scoped_output.rs"]
+mod scoped_output;
 
 use koven_offline_kernel::{
     cleanup::{self, Action, FlagWrite, ResourceId},

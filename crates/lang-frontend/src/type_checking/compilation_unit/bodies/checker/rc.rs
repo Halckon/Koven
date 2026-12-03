@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck};
+use super::{BodyChecker, ExpressionCheck, while_flow::PendingControlSite};
 
 impl BodyChecker<'_> {
     #[allow(clippy::too_many_arguments)]
@@ -63,13 +63,20 @@ impl BodyChecker<'_> {
         if self.construction_type_contains_poison(payload_type) {
             return Ok(None);
         }
+        let receiver_exits = self.has_pending_expression_exit(source, receiver, receiver_result)?;
+        self.note_pending_exit(
+            PendingControlSite::Expression(UnitExpressionId::new(source, expression)),
+            receiver_exits,
+        );
         if !type_arguments.is_empty() {
             self.emit(
                 codes::TYPE_ARGUMENT_ARITY,
                 "Rc.share accepts no type arguments",
                 name_span,
             )?;
-            self.check_call_arguments_without_expected(source, arguments, return_type)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_call_arguments_without_expected(source, arguments, return_type)
+            })?;
             return Ok(Some(ExpressionCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,
@@ -82,7 +89,9 @@ impl BodyChecker<'_> {
             Ok(_) => {}
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_call_arguments_without_expected(source, arguments, return_type)?;
+                self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                    checker.check_call_arguments_without_expected(source, arguments, return_type)
+                })?;
                 return Ok(Some(ExpressionCheck {
                     ty: self.error_type(),
                     falls_through: receiver_result.falls_through,
