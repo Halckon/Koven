@@ -12,6 +12,11 @@ use lang_frontend::{
     },
 };
 
+pub(super) enum Initializer {
+    Construct { literal: Span },
+    Transfer(Argument),
+}
+
 #[derive(Default)]
 pub(super) struct Slots {
     types: Vec<(UnitTypeId, TypeClass)>,
@@ -86,7 +91,7 @@ impl Source<'_> {
         declaration: ItemId,
         scoped: bool,
         slots: &mut Slots,
-    ) -> Result<(usize, Span), String> {
+    ) -> Result<(usize, Initializer), String> {
         let Item::Variable {
             kind,
             name: NameMarker::Present(name),
@@ -108,7 +113,25 @@ impl Source<'_> {
             VariableKind::BorrowVal(_) => return Err("requires an owning local variable".into()),
         };
         let symbol = self.symbol_at(*name, SymbolKind::Variable)?;
-        let (ty, literal) = self.constructor_with_literal(*initializer)?;
+        let init = self.expression(*initializer)?;
+        let (ty, initializer) = if matches!(init.payload(), Expression::Name) {
+            let (local, ty) = self.local(*initializer, slots)?;
+            if self.typed.expression_category(self.id(*initializer))
+                != Some(ExpressionCategory::Place)
+            {
+                return Err("requires a local resource place".into());
+            }
+            (
+                ty,
+                Initializer::Transfer(Argument {
+                    local,
+                    span: bytes(init.span()),
+                }),
+            )
+        } else {
+            let (ty, literal) = self.constructor_with_literal(*initializer)?;
+            (ty, Initializer::Construct { literal })
+        };
         let class = type_class(self.typed, ty)?;
         if class != TypeClass::LexicalResource
             || self.typed.symbol_type(symbol) != Some(ty)
@@ -116,7 +139,7 @@ impl Source<'_> {
                 self.typed.type_ref_type(UnitTypeRefId::new(self.unit, r)) != Some(ty)
             })
         {
-            return Err("requires a local of the exact constructed lexical resource type".into());
+            return Err("requires a local of the exact lexical resource type".into());
         }
         let ty = intern(&mut slots.types, ty, class);
         let local = slots.locals.len();
@@ -128,7 +151,7 @@ impl Source<'_> {
                 scoped,
             },
         ));
-        Ok((local, literal))
+        Ok((local, initializer))
     }
 
     fn local(&self, expr: ExpressionId, slots: &Slots) -> Result<(usize, UnitTypeId), String> {
@@ -236,7 +259,11 @@ impl Source<'_> {
         let node = self.statement(id)?;
         let op = match node.payload() {
             Statement::LocalVariable { declaration } if root_scope => {
-                let (slot, _) = self.declare(*declaration, false, slots)?;
+                let (slot, Initializer::Construct { .. }) =
+                    self.declare(*declaration, false, slots)?
+                else {
+                    return Err("root cleanup requires a directly constructed local".into());
+                };
                 Some(Op::Init(slot))
             }
             Statement::Expression { expression } => match self.expression(*expression)?.payload() {
