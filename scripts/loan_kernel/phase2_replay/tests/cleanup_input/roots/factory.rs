@@ -1,8 +1,8 @@
 //! 从实际调用目标读取工厂的打印及返回资源的来源。
-use super::{BlockId, Local, Op, Outputs, Slots, Source, Span, Step, bytes};
+use super::{Argument, BlockId, Local, Op, Outputs, SlotKey, Slots, Source, Span, Step, bytes};
 use koven_offline_kernel::cleanup::ResourceId;
 use lang_frontend::{
-    ast::ExpressionId,
+    ast::{ExpressionId, StatementId},
     name_resolution::SymbolKind,
     parser::{
         Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
@@ -14,8 +14,14 @@ use lang_frontend::{
     },
 };
 
+pub(super) enum ResultValue {
+    Fresh(UnitTypeId, Span),
+    Returned(Argument),
+    Restored,
+}
+
 impl Source<'_> {
-    /// 直接构造返回字面量；返回具名实例时，在此处把已有实例移交给调用方。
+    /// 读取工厂返回值。调用方在工厂各具名槽关闭后提交赋值。
     pub(super) fn factory(
         &self,
         expr: ExpressionId,
@@ -24,7 +30,7 @@ impl Source<'_> {
         block_id: BlockId,
         steps: &mut Vec<Step>,
         outputs: &mut Outputs,
-    ) -> Result<Option<(UnitTypeId, Span)>, String> {
+    ) -> Result<ResultValue, String> {
         let Expression::Call {
             callee,
             arguments,
@@ -91,6 +97,94 @@ impl Source<'_> {
             _ => return Err("expected a zero-argument factory or a single Own handoff".into()),
         };
         let formal = binding.map(|(_, formal)| formal);
+        let (result_local, consumed) =
+            self.factory_prefix(prefix, formal, slots, block_id, steps, outputs)?;
+        let exit = self.expression(self.expr_statement(*last)?)?;
+        let Expression::Return {
+            keyword_span,
+            value: Some(value),
+        } = exit.payload()
+        else {
+            return Err("factory must end with a direct return".into());
+        };
+        let result = if let Some(local) = result_local {
+            let source = self.assignment_operand(*value, slots, ty)?;
+            if source.local != local {
+                return Err("factory must return its constructed local".into());
+            }
+            let slot_ty = slots.locals[local].1.ty;
+            let returned = super::intern(
+                &mut slots.locals,
+                SlotKey::CallResult(expr),
+                Local {
+                    ty: slot_ty,
+                    mutable: false,
+                    scoped: true,
+                },
+            );
+            let call_span = bytes(self.expression(expr)?.span());
+            steps.push(Step {
+                op: Op::StorageLive(returned),
+                span: call_span,
+            });
+            steps.push(Step {
+                op: Op::Transfer {
+                    from: local,
+                    to: returned,
+                },
+                span: source.span,
+            });
+            steps.push(Step {
+                op: Op::StorageDead(local),
+                span: bytes(*keyword_span),
+            });
+            ResultValue::Returned(Argument {
+                local: returned,
+                span: call_span,
+            })
+        } else if let Some((source, formal)) = binding
+            && !consumed
+        {
+            let (returned, returned_ty) = self.local(*value, slots)?;
+            if source != target_local || returned != formal || returned_ty != ty {
+                return Err(
+                    "Own factory must return its untouched formal to the argument slot".into(),
+                );
+            }
+            steps.push(Step {
+                op: Op::Transfer {
+                    from: formal,
+                    to: source,
+                },
+                span: bytes(self.expression(*value)?.span()),
+            });
+            ResultValue::Restored
+        } else {
+            let (constructed, literal) = self.constructor(*value)?;
+            if constructed != ty {
+                return Err("returned constructor differs from the factory result type".into());
+            }
+            ResultValue::Fresh(ty, literal)
+        };
+        if let Some(local) = formal {
+            steps.push(Step {
+                op: Op::StorageDead(local),
+                span: bytes(*keyword_span),
+            });
+        }
+        Ok(result)
+    }
+
+    /// 按源码顺序投影构造、打印和显式消费，记录最终可返回的局部与形参状态。
+    fn factory_prefix(
+        &self,
+        prefix: &[StatementId],
+        formal: Option<usize>,
+        slots: &mut Slots,
+        block_id: BlockId,
+        steps: &mut Vec<Step>,
+        outputs: &mut Outputs,
+    ) -> Result<(Option<usize>, bool), String> {
         let mut consumed = false;
         let mut result_local = None;
         for &statement in prefix {
@@ -145,65 +239,7 @@ impl Source<'_> {
                 consumed = true;
             }
         }
-        let exit = self.expression(self.expr_statement(*last)?)?;
-        let Expression::Return {
-            keyword_span,
-            value: Some(value),
-        } = exit.payload()
-        else {
-            return Err("factory must end with a direct return".into());
-        };
-        let result = if let Some(local) = result_local {
-            let source = self.assignment_operand(*value, slots, ty)?;
-            if source.local != local || (formal.is_some() && !consumed) {
-                return Err(
-                    "factory must return its constructed local after consuming its Own formal"
-                        .into(),
-                );
-            }
-            steps.push(Step {
-                op: Op::ReplaceFrom {
-                    source,
-                    to: target_local,
-                },
-                span: bytes(exit.span()),
-            });
-            steps.push(Step {
-                op: Op::StorageDead(local),
-                span: bytes(*keyword_span),
-            });
-            None
-        } else if let Some((source, formal)) = binding
-            && !consumed
-        {
-            let (returned, returned_ty) = self.local(*value, slots)?;
-            if source != target_local || returned != formal || returned_ty != ty {
-                return Err(
-                    "Own factory must return its untouched formal to the argument slot".into(),
-                );
-            }
-            steps.push(Step {
-                op: Op::Transfer {
-                    from: formal,
-                    to: source,
-                },
-                span: bytes(self.expression(*value)?.span()),
-            });
-            None
-        } else {
-            let (constructed, literal) = self.constructor(*value)?;
-            if constructed != ty {
-                return Err("returned constructor differs from the factory result type".into());
-            }
-            Some((ty, literal))
-        };
-        if let Some(local) = formal {
-            steps.push(Step {
-                op: Op::StorageDead(local),
-                span: bytes(*keyword_span),
-            });
-        }
-        Ok(result)
+        Ok((result_local, consumed))
     }
 
     fn enter_factory(
@@ -250,7 +286,7 @@ impl Source<'_> {
         let slot_ty = slots.locals[from].1.ty;
         let to = super::intern(
             &mut slots.locals,
-            symbol,
+            SlotKey::Named(symbol),
             Local {
                 ty: slot_ty,
                 mutable: false,

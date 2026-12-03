@@ -16,6 +16,12 @@ use lang_frontend::{
     },
 };
 
+#[derive(PartialEq)]
+enum SlotKey {
+    Named(UnitSymbolId),
+    CallResult(ExpressionId),
+}
+
 pub(super) enum Initializer {
     Construct { literal: Span },
     Transfer(Argument),
@@ -24,7 +30,7 @@ pub(super) enum Initializer {
 #[derive(Default)]
 pub(super) struct Slots {
     types: Vec<(UnitTypeId, TypeClass)>,
-    locals: Vec<(UnitSymbolId, Local)>,
+    locals: Vec<(SlotKey, Local)>,
     callees: Vec<(DeclarationId, Parameter)>,
 }
 
@@ -144,7 +150,7 @@ impl Source<'_> {
         let ty = intern(&mut slots.types, ty, class);
         let local = intern(
             &mut slots.locals,
-            symbol,
+            SlotKey::Named(symbol),
             Local {
                 ty,
                 mutable,
@@ -159,7 +165,7 @@ impl Source<'_> {
         let index = slots
             .locals
             .iter()
-            .position(|(s, _)| *s == symbol)
+            .position(|(key, _)| *key == SlotKey::Named(symbol))
             .ok_or("operand must refer to a declared root slot")?;
         let ty = slots.types[slots.locals[index].1.ty].0;
         if self.typed.symbol_type(symbol) != Some(ty)
@@ -310,12 +316,21 @@ impl Source<'_> {
                         if self.typed.construction(self.id(*value)).is_some() {
                             self.constructor(*value)?
                         } else {
-                            let Some(fresh) =
-                                self.factory(*value, local, slots, block, steps, outputs)?
-                            else {
-                                return Ok(());
-                            };
-                            fresh
+                            match self.factory(*value, local, slots, block, steps, outputs)? {
+                                factory::ResultValue::Fresh(ty, literal) => (ty, literal),
+                                factory::ResultValue::Restored => return Ok(()),
+                                factory::ResultValue::Returned(source) => {
+                                    steps.push(Step {
+                                        op: Op::ReplaceFrom { source, to: local },
+                                        span,
+                                    });
+                                    steps.push(Step {
+                                        op: Op::StorageDead(source.local),
+                                        span: source.span,
+                                    });
+                                    return Ok(());
+                                }
+                            }
                         };
                     if constructed_ty != ty {
                         return Err("replacement must construct the exact target type".into());
