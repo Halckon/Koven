@@ -1,12 +1,13 @@
 //! 按项目文件和函数名称选定声明，再由该声明的 source unit 取得语法树。
 use super::{Callee, Source, assemble, message};
 use crate::host::with_snapshot;
-use koven_offline_kernel::return_origin::{Input, OriginUnit, UnitLengths};
+use koven_offline_kernel::return_origin::{self, Input, OriginUnit, UnitLengths, caller};
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor},
-    name_resolution::SymbolKind,
+    name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitDeclaration},
+    parser::FunctionBody,
     source::SourceMap,
-    type_checking::CompilationUnitTypes,
+    type_checking::{CompilationUnitTypes, UnitTypeId},
 };
 use std::{ffi::OsStr, path::Path};
 
@@ -25,6 +26,24 @@ impl ProjectInput {
     }
 }
 
+fn function_in<'a>(
+    names: &'a CompilationUnitNames,
+    unit: SourceUnitId,
+    path: &str,
+    name: &str,
+) -> Result<&'a UnitDeclaration, String> {
+    let mut candidates = names.index().declarations().iter().filter(|d| {
+        d.source_unit() == unit && d.kind() == SymbolKind::Function && d.name() == name
+    });
+    let decl = candidates
+        .next()
+        .ok_or_else(|| format!("missing function {name} in {path}"))?;
+    if candidates.next().is_some() {
+        return Err(format!("ambiguous function {name} in {path}"));
+    }
+    Ok(decl)
+}
+
 fn select<'a>(
     snap: &'a UnitNameSnapshot,
     typed: &'a CompilationUnitTypes,
@@ -40,15 +59,7 @@ fn select<'a>(
         {
             continue;
         }
-        let mut candidates = names.index().declarations().iter().filter(|d| {
-            d.source_unit() == unit.id() && d.kind() == SymbolKind::Function && d.name() == name
-        });
-        let decl = candidates
-            .next()
-            .ok_or_else(|| format!("missing function {name} in {path}"))?;
-        if candidates.next().is_some() {
-            return Err(format!("ambiguous function {name} in {path}"));
-        }
+        let decl = function_in(names, unit.id(), path, name)?;
         let parsed = snap
             .parsed_files()
             .get(decl.source_unit().index())
@@ -71,11 +82,17 @@ fn select<'a>(
     Err(format!("missing project source {path}"))
 }
 
-pub(crate) fn from_project(
+fn with_project_origin<T>(
     files: [(&str, &str); 2],
     leaf: (&str, &str),
     wrapper: (&str, &str),
-) -> Result<ProjectInput, String> {
+    project: impl FnOnce(
+        &Source<'_>,
+        &Callee<'_>,
+        Input<UnitLengths>,
+        Vec<UnitTypeId>,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
     let mut sources = SourceMap::new();
     let mut descriptors = Vec::with_capacity(files.len());
     for (path, text) in files {
@@ -98,17 +115,57 @@ pub(crate) fn from_project(
             leaf: leaf_len,
             wrapper: wrapper_len,
         };
-        let (input, _) = assemble(
+        let (input, types) = assemble(
             &leaf_source,
             &leaf_fn,
             &wrapper_source,
             &wrapper_fn,
             lengths,
         )?;
+        project(&wrapper_source, &wrapper_fn, input, types)
+    })
+}
+
+pub(crate) fn from_project(
+    files: [(&str, &str); 2],
+    leaf: (&str, &str),
+    wrapper: (&str, &str),
+) -> Result<ProjectInput, String> {
+    with_project_origin(files, leaf, wrapper, |_, _, input, _| {
         Ok(ProjectInput {
             input,
             leaf_path: leaf.0.to_owned(),
             wrapper_path: wrapper.0.to_owned(),
         })
     })
+}
+
+pub(crate) fn project_caller_outcome(
+    files: [(&str, &str); 2],
+    leaf: (&str, &str),
+    wrapper: (&str, &str),
+    caller_name: &str,
+    binding: &str,
+) -> Result<caller::Outcome, String> {
+    with_project_origin(
+        files,
+        leaf,
+        wrapper,
+        |facts, callee, mut origin, mut types| {
+            if !matches!(callee.body, FunctionBody::Expression { .. })
+                || callee.signature.parameters().len() != 2
+            {
+                return Err(
+                    "project caller requires a two-parameter expression-body wrapper".into(),
+                );
+            }
+            let declaration = function_in(facts.names, facts.unit, wrapper.0, caller_name)?;
+            let prefix =
+                facts.caller_prefix(declaration, binding, &mut types, &mut origin.types)?;
+            let proof =
+                return_origin::prove_units(&origin).map_err(|e| format!("callee origin: {e:?}"))?;
+            let (input, order) = prefix.caller_input(facts, callee)?;
+            caller::check_in_wrapper(&proof, &input, order).map_err(|e| format!("caller: {e:?}"))
+        },
+    )
 }
