@@ -93,8 +93,7 @@ pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
 
 /// 枚举预算内每条完整的无环返回路径，保留途中交付、显式离域和返回事件，以及无事件路径。
 pub fn all_returns(input: &Input) -> Result<BTreeMap<Vec<BlockId>, Vec<Event>>, Failure> {
-    let order = crate::graph::dag_order(input)?;
-    crate::ownership::check_dag(input, &order)?;
+    let order = super::checked_order(input)?;
     let mut traces = BTreeMap::new();
     visit_returns(
         input,

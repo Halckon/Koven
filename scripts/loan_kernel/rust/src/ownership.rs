@@ -250,7 +250,7 @@ pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
     Ok(Checked { graph })
 }
 
-// 调用者已验证结构与可达拓扑序。带显式存储的图仅向完整事件查询交付通过结论。
+// 调用者已验证结构与可达拓扑序。
 pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure> {
     let mut incoming = vec![None; input.blocks.len()];
     incoming[input.entry] = Some(FlowState::entry(input));
