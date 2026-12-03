@@ -6,7 +6,7 @@ use koven_offline_kernel::{
     input::{
         Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
     },
-    ownership::{analyze, check_flow},
+    ownership::{analyze, check_flow, unique_prior_move},
 };
 
 const AFTER: &str = include_str!("../../differential_cases/move-after-field-borrow-call.ko");
@@ -27,6 +27,14 @@ fn fixture(same_owner: bool) -> Input {
     } else {
         (AFTER, "unrelated", 1, "original")
     };
+    call_input(source, (own, own_id), (returned, 1 - own_id))
+}
+
+fn call_input(
+    source: &str,
+    (own, own_id): (&str, usize),
+    (returned, returned_id): (&str, usize),
+) -> Input {
     let init = |owner, text| Statement {
         op: Op::Init(owner),
         span: site(source, text),
@@ -83,7 +91,7 @@ fn fixture(same_owner: bool) -> Input {
                 init(1, "val unrelated = Resource(2)"),
                 call,
                 Statement {
-                    op: Op::Move(1 - own_id),
+                    op: Op::Move(returned_id),
                     span: span(return_stmt.end - returned.len(), return_stmt.end),
                 },
             ],
@@ -95,6 +103,8 @@ fn fixture(same_owner: bool) -> Input {
 
 #[test]
 fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
+    assert_eq!(unique_prior_move(&fixture(false)), Ok(None));
+    assert_eq!(unique_prior_move(&fixture(true)), Ok(None));
     assert_eq!(check_flow(fixture(false)), Ok(()));
     assert_eq!(
         check_flow(fixture(true)),
@@ -115,6 +125,14 @@ fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
         op: Op::Move(1),
         span: primary,
     };
+    let argument_start = source.find(", unrelated)").unwrap() + ", ".len();
+    assert_eq!(
+        unique_prior_move(&cfg),
+        Ok(Some(span(
+            argument_start,
+            argument_start + "unrelated".len()
+        )))
+    );
     assert_eq!(
         check_flow(cfg),
         Err(Failure::Reject {
@@ -124,6 +142,49 @@ fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
             conflict: None,
         })
     );
+}
+
+#[test]
+fn an_unavailable_field_read_traces_the_root_move_only_when_it_is_the_only_failure() {
+    let base = AFTER.replace("    inspect(", "    val saved = original\n    inspect(");
+    let saved = site(&base, "val saved = original");
+    let before = span(saved.end - "original".len(), saved.end);
+    for (returned, local, expected) in [("saved", 2, Some(before)), ("original", 0, None)] {
+        let source = base.replace("return original", &format!("return {returned}"));
+        let mut cfg = call_input(&source, ("unrelated", 1), (returned, local));
+        cfg.locals.push(cfg.locals[0].clone());
+        cfg.blocks[0].statements.insert(
+            2,
+            Statement {
+                op: Op::Transfer { from: 0, to: 2 },
+                span: before,
+            },
+        );
+        assert_eq!(unique_prior_move(&cfg), Ok(expected));
+        assert_eq!(
+            check_flow(cfg),
+            Err(Failure::Reject {
+                code: "LOAN_UNAVAILABLE",
+                local: 0,
+                span: site(&source, "original.id"),
+                conflict: None,
+            })
+        );
+    }
+}
+
+#[test]
+fn an_unavailable_owned_argument_points_back_to_the_move_before_the_call() {
+    let mut cfg = fixture(false);
+    let before = span(180, 189);
+    cfg.blocks[0].statements.insert(
+        2,
+        Statement {
+            op: Op::Move(1),
+            span: before,
+        },
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(before)));
 }
 
 #[test]

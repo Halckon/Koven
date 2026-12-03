@@ -1,5 +1,7 @@
 //! 真实条件消费及重初始化源码通过 Phase 2 后，独立内核决定出口动作。
 mod cleanup_input;
+#[path = "source_cleanup/explicit_exit.rs"]
+mod explicit_exit;
 mod host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
@@ -34,6 +36,67 @@ fn origin_text<'a>(source: &'a str, graph: &ownership::Checked, action: Action) 
     let stmt = &graph.graph().input().blocks[id.block].statements[id.init_index];
     assert!(matches!(stmt.op, Op::Init(_) | Op::ReplaceFresh(_)));
     &source[stmt.span.start..stmt.span.end]
+}
+
+#[test]
+fn prior_move_follows_the_resource_installed_by_a_fresh_replacement() {
+    // 同一份双根源码只改变操作顺序。序号标记消费实参在源码中的出现次序。
+    let prelude = CONDITIONAL
+        .replace("val original =", "var original =")
+        .replace("val unrelated =", "var unrelated =");
+    let (before, rest) = prelude.split_once("    if (flag)").unwrap();
+    let (_, after) = rest.split_once("    println(\"join\")").unwrap();
+    let cases = [
+        // 合流后共同刷新，旧值是否被消费均不影响新值的来源。
+        (
+            "if (flag) { consume(original) }\n    original = Resource(\"new\")\n    consume(original)\n    consume(original)",
+            Some(1),
+        ),
+        // 只刷新另一个根，原根的失败仍能解释到第一次交付。
+        (
+            "consume(original)\n    if (flag) { unrelated = Resource(\"new\") }\n    consume(original)",
+            Some(0),
+        ),
+        // 刷新的一路存活，仅另一条失败路径提供原因。
+        (
+            "consume(original)\n    if (flag) { original = Resource(\"new\") }\n    consume(original)",
+            Some(0),
+        ),
+        // 刷新后再次消费，使同一失败点有两个可能原因。
+        (
+            "consume(original)\n    if (flag) { original = Resource(\"new\")\n        consume(original) }\n    consume(original)",
+            None,
+        ),
+    ];
+    for (body, prior) in cases {
+        let source = format!("{before}    {body}{after}");
+        let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+        let operands = source.match_indices("consume(original)").map(|(start, _)| {
+            let start = start + "consume(".len();
+            koven_offline_kernel::input::Span {
+                start,
+                end: start + "original".len(),
+            }
+        });
+        let expected = prior.map(|index| operands.clone().nth(index).unwrap());
+        let last = operands.last().unwrap();
+        assert!(
+            matches!(
+                ownership::check_flow(input.clone()),
+                Err(koven_offline_kernel::Failure::Reject {
+                    code: "MOVE_UNAVAILABLE", span, ..
+                }) if span == last
+            ),
+            "{body}"
+        );
+        assert_eq!(ownership::unique_prior_move(&input), Ok(expected), "{body}");
+
+        let prefix = body.strip_suffix("consume(original)").unwrap();
+        let control = format!("{before}    {prefix}{after}");
+        let input = cleanup_input::from_source(&control, "atJoin").unwrap();
+        assert_eq!(ownership::check_flow(input.clone()), Ok(()), "{prefix}");
+        assert_eq!(ownership::unique_prior_move(&input), Ok(None), "{prefix}");
+    }
 }
 
 #[test]
