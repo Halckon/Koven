@@ -106,6 +106,18 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 另按[双文件项目重放步骤](https://github.com/Halckon/Koven/blob/f9132e200bf3a8888840d3da6c6618448204bebc/docs/proposals/offline-kernel-development-plan.md#跨文件返回借用的原生观察)将 `Observe.ko` 追加到临时项目的 `src/app/Wrap.ko`，并在另一份副本将 `nameOf` 的条件返回体替换成 `= leaf(second, source)`。两个包装函数版本均通过项目检查。条件返回版运行两个入口均退出 1，stdout 为空，报告 `frontend lowering failed with UnsupportedNode`。表达式体版的两个入口均退出 0，依次输出三行 `taken / first / taken` 和 `taken / second / taken`。
 
+在主干合入点 `9ffb63d766cabfa755d38098b565d8d33eedc2f5`（#600）用上述 macOS arm64 工具链执行相同的离线构建，所得 `kovenc` 的 SHA-256 为 `2fba83894d6ccc6e05f27bf53cd61ca8ddab5289176470ab3df0c1e2ff030c33`。固定差分入口 `bdd9c69cafda659ea5b5f00ededc283bc9b7c937` 的 10 个用例均完成三方比较，其中 5 例接受、5 例拒绝，5 个拒例的规则与诊断行均匹配。
+
+另以 `cf2dcb55e4de04e5719f249bb92e823dcf687c4d` 的 [#519 原件](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)核对条件析构。保持调用与构造不变，分别选择省略假臂、显式空假臂或含 `println("retain arm")` 的假臂，并分别选择隐式结束或在共同出口的 `println("join")` 后加 `return`。显式空假臂配合显式返回时，原生输出 9 行、71 字节；打印假臂配合显式返回时输出 10 行、82 字节。两者的 `check` 与 `run` 都退出 0，输出符合各自的逐字节预期。其余四种写法（含原件）两条命令都以 `ownership analysis contains deferred codegen facts` 退出 2，stdout 为空。这六例单独记录。
+
+### 共享借用与移动冲突的原因重放
+
+运行 `python3 -B -m scripts.loan_kernel.ir1_shared_conflict_replay --compiler <kovenc路径>`。重放前用 Git 对照 #518 合入点 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 的两对原件，报告中的 SHA-256 标识实际输入。选择将同一局部作为 Shared、Own 实参的两个 L0135 拒例，第一实参分别为整值和单层字段。每例保留原样并另测在逗号后换行的写法。换行后移动在第 9 行，起借仍在第 8 行，消费形参声明在第 3 行。
+
+v1 的主区间指向移动实参，两个不同角色的标签分别定位最初借用的表达式和选中的 `own second: Resource` 声明。K1 只给出移动行、起借行和 shared 权限。从 `.lk` 独立构建的 Python 图以 LoanBegin 和 Move 提供根、字段投影及字节区间。四组比较单独计数，#518 的历史分母继续为判定 10 例、拒例诊断 5 例。
+
+在主干 `0f4f642ac8ec702af4e371ea91a38713b6ba46c7`（#593，工件 SHA-256 `a86cee1e51abd66b236246e542d05ec11c7767fb81196e73a563bb052e577b81`）与上节 #600 的固定编译器上分别得到 4/4。对原样输出分别移除形参标签、互换标签角色、重复起借标签，或将 K1 消息改为第 1 行的 exclusive 借用。两份工件、两个案例共 16 次变异，历史诊断项均匹配，新增原因检查均报告差异。
+
 ### 在同一宿主上轮换 v1 前端
 
 运行 `scripts/loan_kernel/replay_phase2_baseline.sh <宿主修订> <v1前端修订>`。两个参数接受本地 Git 可解析的提交或 tag，命令打印各自的完整提交 SHA。第一次选择已验证的宿主，之后只改第二个参数即可比较前端版本。
@@ -118,9 +130,13 @@ scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56
 
 固定示例中的宿主，历史前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 #533 合入点 `2ff17b9e2c3dcf15f3ff0430eb044db180f8db14` 各通过 25 项。另取仅含字段测试的宿主 `c99b2143e6c6f818998e55e9fdc2400531872d15`，搭配自带三个测试入口的前端修订 `ae8453ba57f8523d1551524a8516118db8c847de`，Cargo 只发现预期的 `fields.rs`，9 项通过。
 
+固定主干宿主 `e6a3434229eec67324360694acf44fbd56906c6a`，用同一命令分别载入较早前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 #600 合入点 `9ffb63d766cabfa755d38098b565d8d33eedc2f5`。两次使用的 `crates/lang-frontend/src/` 源码树不同，均通过全部 74 项 Phase 2 宿主测试，零跳过。
+
 ## P1 首片输入和交接
 
 首片手写输入描述一个正常返回 `Unit` 的函数。局部编号等于声明次序，每个具名 Own 局部只属于函数根作用域。语句和终结点用同一输入源的半开字节区间定位。类型身份引用调用方交付的类型表。本片只接受按词法作用域清理的 MoveOnly 资源；纯内存 MoveOnly、Copyable 和未决能力各自保留身份，遇到使用这些类型的局部时报告范围外。当前适配层用手工事实模拟 Phase 2 交付。
+
+对一次同步二元调用，`Op::CallSharedFieldOwn` 表示先共享借用根的一个字段，再按值交付另一个实参。操作自带字段声明区间、所属名义类型、字段类型和两个实际操作数。结构校验用字段类型匹配第一个形参，用整值类型匹配第二个形参。可用性检查沿用 `check_flow`，只有借用字段所属的根与交付根相同时才发生此次借用冲突。当前字段能力限于 `Copyable`，可达投影调用的清理计划与事件轨迹尚未验收。不可达块仍须满足声明引用与区间约束。 [中立图回归](../../scripts/loan_kernel/rust/tests/shared_field_own.rs)
 
 图校验核对引用、区间、整值转移的类型和可达 CFG。结构通过的图才能进入所有权检查。对无环图按拓扑顺序合并“可能持有”和“一定持有”。转移的源要求在所有可达前驱上可用，目标要求在所有前驱上为空。未初始化或已移动源给出带原始访问区间的拒绝；覆盖已有资源是该图合同的错误。只有成功结果能向清理器交付原图和已经检查的操作。初始化程序点标识资源，后续转移只改变持有槽。
 
@@ -154,7 +170,13 @@ scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56
 | `worker.link(worker)` | 激活时仍持有同根共享借用。L0135 主区间为 `296..302`，接收者区间为 `284..290`。 |
 | `worker.update(consume(worker))` | 实参求值时移动已预留的根。L0135 主区间为 `306..312`，接收者区间为 `284..290`。 |
 
-重放命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test receiver` 和 `python3 -m scripts.loan_kernel.ir1_receiver_calls --compiler <固定 kovenc>`。原生证据限于 `check`。跨块预留、投影接收者和真实 Phase 2 输入需要另外取证。
+重放命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test receiver` 和 `python3 -m scripts.loan_kernel.ir1_receiver_calls --compiler <固定 kovenc>`。这两条命令用手工给定的效果与字节位置校验同根调用。
+
+[Phase 2 宿主](../../scripts/loan_kernel/phase2_replay/tests/receiver_input/mod.rs)从零参调用者的局部声明、普通类构造、已选中的方法或函数以及实参交付模式恢复两阶段接收者输入。根按局部符号区分，所选方法体决定内层只读调用能否在激活前结束。切片只接受单 Int 存储字段、无析构的直接构造、已知无额外副作用的调用，以及最后归还一个可用根。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test receiver` 可核对两个冲突区间和内外调用的右括号；注释里的括号及多字节文本也在[回归](../../scripts/loan_kernel/phase2_replay/tests/receiver.rs)中。
+
+从上述三份源码分别选择同根或异根实参，并重放原名及改名加中文注释两种写法，共 12 例。异根 Own 传参后改为归还仍持有的接收者。离线宿主接受 8 例，另 4 例的诊断主区间和接收者区间与三份固定编译器逐项相同。固定编译器对 move 例另有 Own 形参标签，当前内核只返回前两个区间。为 8 个接受实例加入读取返回对象字段的入口，三份编译器共执行 24 次，退出码均为 0、stderr 为空，stdout 给出相应返回根的字段值。跨块预留、字段接收者及不透明方法体仍待验证。
+
+固定宿主 `2d983a8a26f1eb5f49b7ca84c76b3f0206030429` 分别配合前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `3ade40a35266b790d56b90112f50001049a35e5d` 运行上述基线轮换脚本，各通过 9 项字段、5 项接收者和 9 项源码清理测试，零跳过。
 
 ## P2 控制流测量
 
@@ -241,6 +263,8 @@ cargo run --quiet --locked --offline --manifest-path scripts/loan_kernel/phase2_
 cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 ```
 
+[槽间移交回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/guarded_output.rs)在真臂依次执行 `original = unrelated` 和 `original = original`。覆盖释放旧实例，自赋值后仍按源实例生成析构输出。#593、#600 的固定编译器运行见证均得到预期的 63 字节。原件的 `check` 和 `run` 均因待补全的 codegen facts 退出 2。将 `unrelated` 改成可变槽并在真臂末尾追加 `unrelated = Resource("refill")` 后，两份工件运行原件和见证均得到相同的 70 字节。
+
 宿主提交 `e496c7bf9ecc91adc39a04fdbf99a82b4fe68fb7` 分别配合前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `7ef825c1a5ca9c07f7d51dc4504a80542627b966` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml`，各通过字段 9 项、源码清理 7 项。两份 P0 编译器对重初始化例及其改名变体均输出冻结的 10 行，原始条件消费例的 `check` 和 `run` 仍报 `deferred codegen facts`。[重初始化源码](../../scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.ko) · [冻结的原生输出](https://github.com/Halckon/Koven/blob/dc1dfd8405be99af148323038d7c5f9419266964/scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.stdout)
 
 两项跨语言回归把同一批源码生成的 Rust 出口计划交给 Python IR2 析构检查器。两份原计划均通过。删除条件消费臂的标志清除后，检查器在共同出口报告槽 0 的 `DOUBLE_DROP`。删除重初始化例中槽 0 的出口析构后，检查器在同一出口报告 `LEAK_ON_RETURN`。[差分测试](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
@@ -265,19 +289,23 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 若把真臂改为先消费兄弟槽再将它交给工厂，离线内核在外层实参的第二次使用报告 `MOVE_UNAVAILABLE`。若将仍持有资源的兄弟槽交给工厂，离线轨迹先析构该兄弟实例，工厂返回后才析构覆盖目标；两版编译器在这个**条件分支**样例上的 `check` 与 `run` 均因 `deferred codegen facts` 退出 2。即使先消费覆盖目标，原生结果也相同。此项保留为原生缺口。
 
+同一入口的混合对照将 `sibling` 改成可变槽，真臂先执行 `original = sibling`，再执行 `sibling = fresh()`。#593 和 #600 的固定工件均通过检查，原件与见证逐字节匹配 79 字节预期。真臂先析构 `old`，然后打印工厂求值标记，合流后依次析构新实例和移交的 `sibling` 实例。
+
+回填后追加 `original = afterHandoff(original)`，工厂接收先前从兄弟槽移来的实例。#600 和 #631（`11b3ad55735f4a035f8c774b430da1817f5c3501`，工件 SHA-256 `e4cfb048c4d8e2208b58e53b9b5614cf9183ece7a90be0bd86a082e83cd68262`）的原件与见证均匹配 119 字节预期。省去回填并改交已移空的 `sibling` 时，两份工件首报 L0131，主区间与内核的调用方实参一致。含可达 `BindOwn` 的图暂不提供先前移动查询，`unique_prior_move` 返回 `Unsupported`。上述条件分支中直接交付兄弟槽且不回填的原生缺口在这两份工件上仍存在。
+
 完整入口使用 `scoped_print_witness FILE replaceIf --replacement-main`。宿主读取真实 `main`，按出现顺序重放已选中的布尔调用、同文件的直接零参 Unit 块调用和标准字面量打印。零参调用沿一条正常返回路径重放，提前终止后还有语句、调用未知目标或未建模的嵌套调用时拒绝生成。相同打印文字仍保留各自的源码字节区间。[入口回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/replacement_main.rs)
 
-固定宿主 `794d37dfe1e4c1b7270860683e5826746a6d210a` 保留原样例全部三个入口调用。上述两份固定工件分别对原程序和生成的见证执行 `check`、`run`，均退出 0，stderr 为空，输出逐字节等于冻结的 17 行、162 字节（SHA-256 `85b54fc479d5d3aa81e684d95f0a808e3877ec4c61d9ea3e79fd00dc23a5fc39`）。另八个正对照覆盖入口逆序、重复调用、没有工厂打印、空串、相同 Unicode 文字和转义、内部消费前后打印、不同结果标签，以及**直线调用方**中移交兄弟槽。九例在两版上共 18 组原件与见证的输出一致。
+固定宿主 `794d37dfe1e4c1b7270860683e5826746a6d210a` 保留原样例全部三个入口调用。`728508a6` 和 `0f4f642a` 对应工件分别对原程序和生成的见证执行 `check`、`run`，均退出 0，stderr 为空，输出逐字节等于冻结的 17 行、162 字节（SHA-256 `85b54fc479d5d3aa81e684d95f0a808e3877ec4c61d9ea3e79fd00dc23a5fc39`）。另八个正对照覆盖入口逆序、重复调用、没有工厂打印、空串、相同 Unicode 文字和转义、内部消费前后打印、不同结果标签，以及**直线调用方**中移交兄弟槽。九例在两版上共 18 组原件与见证的输出一致。
 
 另有三份合法源码分别返回原有形参或命名局部。原生均可运行，此版本宿主按直接构造合同拒绝生成见证。返回已经消费的形参则在两版原件均触发 L0131，宿主也拒绝生成。上述结果单独记录，首批 #518 分母和 #519 的原生缺口继续沿用。
+
+在 #600 和 #631 工件上复跑上述九例，另将最后一次零参调用改为槽间移交、零参工厂回填，再交给 Own 工厂。十例的原件和见证均与各自预期逐字节一致，新增例输出 190 字节。若省去回填并交付已移空的槽，两份工件首报 L0131，宿主指向同一实参并拒绝为整个入口生成见证。
 
 ### Own 形参直接归还同一根槽
 
 宿主提交 `6caf7682ee7b35d815c9b4374e3c7e4693c71d8f` 支持 `original = passthrough(original)`。工厂可打印字面量，末句须直接返回唯一且未消费的 Own 形参。调用方实参与目标的槽身份相同，`BindOwn` 后该槽已空。返回时把原实例从形参移回，再关闭空形参槽。连续往返两次时，两个分支的出口仍引用最初声明的构造位置，每个实例均只析构一次。[实例与出口轨迹](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory.rs)
 
-保留完整入口，将工厂改为直接归还形参。上文两份固定工件对四组原件和见证执行 `check` 与 `run`。单次归还为 15 行、139 字节；连续归还为 16 行、156 字节；无打印为 14 行、122 字节；重复 Unicode 打印为 16 行、130 字节。八组原件与见证的 stdout 各自逐字节匹配。该提交分别拒绝返回已消费形参、向另一仍占用的根槽归还形参，以及返回命名的新构造局部。
-
-单文件源码宿主只将已解析的直接资源构造映射为该操作。具名槽右值的验证见下节。函数调用、失败返回以及字段或 Inout 写入仍需分别建模。普通工厂 RHS 和 RHS 自身移交旧实例的顺序已有[独立原生样例](https://github.com/Halckon/Koven/blob/ff37dfb70e4af848e5d9260bda7f88565399916b/scripts/loan_kernel/differential_cases/cleanup-live-replacement.ko)。
+保留完整入口，将工厂改为直接归还形参。`728508a6` 和 `0f4f642a` 对应工件对四组原件和见证执行 `check` 与 `run`。单次归还为 15 行、139 字节；连续归还为 16 行、156 字节；无打印为 14 行、122 字节；重复 Unicode 打印为 16 行、130 字节。八组原件与见证的 stdout 各自逐字节匹配。该提交分别拒绝返回已消费形参、向另一仍占用的根槽归还形参，以及返回命名的新构造局部。
 
 ### 返回在工厂内构造的局部资源
 
@@ -323,6 +351,14 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 [真实来源与字节锚点对照](../../scripts/loan_kernel/rust/tests/wrapper_origins.rs)在标准 last-use 样例中核对 `view` 使用后的语句结束位置 460，此后可移动来源。活跃期间移动来源命中 L0135，主区间 `436..442`，来源实参 `409..415`，消费形参 `43..56`。两份固定编译器都接受去掉唯一使用的变体。将来源改为第二个形参并让两个实参引用同一 owner，编译器均将冲突关联到第二处 `417..423`。在成功样例最后再消费一次来源则均命中 L0131，主区间 `493..499`，此前移动 `473..479`，消费形参 `43..56`。这些是静态 `check` 证据。通用 CFG 活性推导与前述原生 lowering 缺口分别保留。
 
+[直线调用方宿主](../../scripts/loan_kernel/phase2_replay/tests/caller_cases/mod.rs)从同一份单文件 Phase 2 快照读取全部语句，再由内核判定。重放提交为 `d52c7043baddfc642898f79501b7e62fed3467d9`，运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml`。支持无参 Unit caller、用字面量直接构造的纯 MoveOnly 局部、一个具名 Shared 结果，以及标准 `println(view)` 和已核对函数体的单实参 Own 消费。在该重放提交上，初始化调用的两个实参需按形参顺序求值。遇到分支、插值构造实参、其他消费函数体或未建模语句时，整次重放退出。语料中的最后一次读取结束于字节 460，删去读取后结束于初始化语句末尾的 423。
+
+以 last-use 为种子，分别选择两个 wrapper 形参作为返回来源，让第二个实际参数使用同一或另一局部，再枚举零至三个读取、消费 source 或消费 other 的语句，共 160 份源码。两份固定编译器各接受 72 例、拒绝 88 例。离线内核与两者的首条所有权错误都对齐到错误码、主区间、来源区间和所选形参区间，其中 L0131 有 56 例，L0135 有 32 例。12 份源码的编译器另有后续诊断。
+
+为验证 v1 迁移，另从历史提交 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 取出 `crates/`、根 Cargo 清单与锁文件及 Rust 工具链文件，再从上述重放提交取出 `scripts/loan_kernel/` 和字段测试引用的 `partial-move.ko`。在干净临时目录运行相同命令，两次均通过 29 项测试。两份前端的类型检查源码不同；这里比较的是单文件名称、类型接口和离线判定。前述 160 例的完整编译器静态对照使用 P0 工件。
+
+在提交 `6b336b66689366414bc5dc49cdb4900c68fe695b` 重放，当前与上述历史前端分别通过 32 项宿主测试。宿主用 Phase 2 的源码实参下标与所选形参下标交付显式求值顺序。把上述 160 份源码的初始化都改为 `nameOf(second = other, source = source)`（别名组用 `second = source`）后，离线判定与两份固定编译器仍各有 72 例接受、56 例首报 L0131、32 例首报 L0135，首报的三个区间逐例相同。读取、消费以及重复绑定的覆盖范围沿用直线宿主；错误的源码顺序或重叠区间仍由内核拒绝。
+
 ### 一级字段重借的 Rust 首诊断
 
 在提交 `4603f47d26655c64818857c8496dfa6942dd72f5` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test field_reborrow`。独立的 [field_reborrow 检查器](../../scripts/loan_kernel/rust/src/field_reborrow.rs)接收同一个活跃整值父借用、两个按位置传递的一级字段、字段声明可写性和形参模式。普通 class 身份、父权限在调用期间活跃及直接同步 Unit 调用由宿主证明。六项测试覆盖同字段与不同字段、读写顺序、首个错误、非法来源区间，以及同一字段在不同实例化类型中的身份。
@@ -331,11 +367,52 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 11 例在完整编译器中另有第二条 L0134。Rust 接口只交付首条拒绝。本片验收限于静态判定和来源位置；字段写入及条件析构的原生效果分别保留原有验证缺口。
 
+### 从 Phase 2 源码快照重放整值借用与交付
+
+从 #518 的 `move-after-shared-call.ko` 和 `move-during-shared-call.ko` 取得已通过名称和类型检查的源码快照。宿主按声明符号标识两个直接构造的局部，按所选二元 `Unit` 函数的形参和源码实参生成一次 Shared/Own 调用，将直接返回名称投影为该局部的最后一次 Move。这里只检验调用者中的局部可用性。可运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls` 重放。 [宿主与回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs)
+
+| 源码中的操作 | 独立内核与固定 v1 工件的观测 |
+|---|---|
+| 借用 original、交付 unrelated，再返回 original | 接受。 |
+| 借用 original、交付 original | 两者分别报 `LOAN_CONFLICT` 和 `L0135`，主区间 `209..217`，借用区间 `199..207`。v1 另外提供所选形参的声明区间 `65..85`。 |
+| 正例只将返回名改为 unrelated | 两者分别报 `MOVE_UNAVAILABLE` 和 `L0131`，主区间 `231..240`。v1 的先前移动标签位于 `209..218`。 |
+| 交换调用的两个局部，再返回仍可用的 unrelated | 接受。在可执行对照中读取返回值的 id，得到第二个构造值 2；原正例得到第一个构造值 1。 |
+
+四份固定编译器逐一检查原例、改名、不同名义类和反转交付等八个输入，32 次静态对照吻合。每份工件另对四个接受输入加上读取返回字段的 main，16 次原生运行均按返回身份输出。宿主范围为同文件、整值局部、直接位置实参和空的同步被调函数。投影到字段的借用另有专项验收。
+
+这个宿主也可重放 #518 的 `move-after-field-borrow-call.ko` 和 `move-during-field-borrow-call.ko`。它按所选存储字段的符号解析 `original.id`：声明名为 `19..21`，实例化类型为 `Int`，所属根仍是 `Resource`。不同根时返回保留的对象；同根时内核报 `LOAN_CONFLICT`，v1 报 `L0135`。两者的整值交付区间为 `207..215`，字段借用区间为 `194..205`。宿主从实际选中的第二个形参取得声明区间 `60..80`，与 v1 的标签吻合。配对的 `.lk` 独立图给出 `209..222 ← 195..207`。 [字段借用与交付的源级回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)
+
+四份固定 v1 工件分别比较八份字段调用源码，32 次静态观测一致。每份工件的四个接受例均用 main 读取返回对象的实际字段：两根初始化为 1、2 时，原正例得到 1，交换调用和返回的根后得到 2；不同名义类的例子得到 1，改用初值 9 的例子得到 9。16 次原生运行的输出均与对应预期逐字节匹配。这里只观察返回身份和字段值，合流条件析构仍由单独的原生记录跟进。
+
+固定宿主提交 `a34dc5ca1288919d79d227c1cdcacd2c15636ef2`，运行 `scripts/loan_kernel/replay_phase2_baseline.sh` 分别搭配前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `728508a6a9945587526865b741e373752c982a1c`。两次宿主测试各通过 54 项，均含实际整值和字段调用的 14 项回归。
+
+另将上述正反例的字段声明和访问从 `id` 同时改名为 `id²`。参考演算和独立 `.lk` 图仍分别接受正例、拒绝反例。固定的 v1 `728508a6` 对两份改名后的 `.ko` 均先给出词法或语法诊断，故这两项没有进入跨语言所有权比较的分母。
+
 ### 从 Phase 2 源码快照取得字段重借输入
 
 固定提交 `24a92099fae9e6b3f238a064ce116e0352e3d739` 后，运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test field_reborrow`。九项[定向测试](../../scripts/loan_kernel/phase2_replay/tests/field_reborrow.rs)在同一份已通过名称和基础类型检查的快照中解析父形参、普通 class、两个实参和所选形参。宿主用字段符号和声明名称区间定位主构造器中的 `val` 或 `var`，用已解析投影的类型处理具体泛型实例。隐式 `borrow`、交换读写次序、多字节前缀和字段改名均有回归。
 
 四份原始源码各自产生完整输入，内核接受不同字段的读写；同字段冲突命中 L0135，只读父借用和只读字段命中 L0134。再把前述 64 份源码逐一交给宿主，得到的字段身份、可写性、形参和实参区间均与源码吻合，全部首条判定与位置复现两份固定编译器的结果。宿主仅检查所选 caller 中这一次调用的入参，目标函数取已解析签名。宿主读取的 Phase 2 产物和现有解析器均来自生产前端的只读 API。固定同一内核、宿主和语料，分别取较早主干 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 与 #538 合入点 `6504c641de949e6026f8f9a134457f040152a4e3` 的前端源码，在干净目录执行宿主全套测试，各通过 25 项，其中 9 项为本片。
+
+### 更换编译器后重放 64 份字段重借源码
+
+检出 `f10b52815eddb02c6d5d1379fb1048b4b76b111e`，从仓库根目录运行以下命令。
+
+```sh
+python3 -m scripts.loan_kernel.field_reborrow_matrix --compiler /path/to/kovenc
+```
+
+命令生成上节同一批源码，逐例核对 SHA-256，并把同一文件交给 Rust Phase 2 宿主和指定的编译器。仓库中的[冻结结果](../../scripts/loan_kernel/differential_cases/projected-reborrow-matrix.tsv)每行保存用例名、源码摘要、首码、主位置、来源、形参位置及额外错误数。报告包含实际工件哈希。发生差异时可以从 `failures` 定位具体权限组合和未匹配项。退出 0 表示所有项相符，1 表示观测与冻结结果不同，2 表示输入或工具未提供完整观测。
+
+用上节两个已固定的 v1 工件分别实跑，均为 64/64；Rust 首条判定为 21 例接受、37 例 L0134、6 例 L0135。编译器各有 11 条额外错误，矩阵只核对其数量。原型 CI 使用 `--rust-only` 在 Ubuntu 实际重放 64 份源码并与冻结结果核对；报告仅在实际调用 v1 时提供编译器身份和额外错误计数。
+
+### 具名字段重借的绑定与求值顺序
+
+固定离线宿主和内核到 `f7d2fa466d291b228ee03b194b9964cb5ae16319`。宿主从 Phase 2 读取实参绑定的形参下标，内核在两个实参都通过结构验证后按源码顺序检查权限。重放[字段测试](../../scripts/loan_kernel/phase2_replay/tests/field_reborrow.rs)的命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test field_reborrow`。固定宿主、语料和内核，分别换用前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 与 `7e499b3306a77a7e411b78d8a2bf39c1df4f8b6b`，两次宿主全套各通过 28 项，其中 12 项为字段重借。
+
+在上节 64 份源码的 `visit(A, B)` 调用上分别替换为 `visit(seen = A, target = B)`、`visit(A, target = B)`、`visit(target = B, seen = A)`，形参声明保持原序。P0 表中两份编译器及上节较早主干的工件均重放了 64 份原始源码和 192 份变体。三个工件各自对每种写法均有 21 例接受、37 例首报 L0134、6 例首报 L0135。每例的首码及主位置、来源和所选形参位置与 Rust 宿主一致。每份编译器在 192 份变体中另报 33 条错误，内核只报告首条。原位置语料及冻结结果未变。
+
+在[不同字段的写入样例](../../scripts/loan_kernel/differential_cases/projected-reborrow-distinct-fields.ko)中，于 `relay(&h)` 返回后增加 `println(h.right)`。位置调用和倒序具名调用在三份编译器上均通过 `check`；六次 `run` 均退出 2，stdout 为空，报告 `frontend lowering failed with UnsupportedNode`。字段写回的原生输出及 #519 条件析构的原生缺口继续单独记录。
 
 ## P2 扩展证据与迁移边界
 
@@ -369,9 +446,21 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 再把两个源文件分别改名为 `src/app/Same.ko` 和 `src/lib/Same.ko`，在各自干净副本重放三例。负例各产生一条诊断，主位置和标签均指向对应包内的完整相对路径，字节区间与表中一致。使用 P0 记录的三份编译器工件（SHA-256 前缀依次为 `4b907093`、`f277132a`、`f581b8de`），每份六次，共 18 次项目静态检查。
 
-离线 Rust 查询 `return_origin::check_units` 接受两份源码长度和已解析的声明、实参绑定及返回位置。它按所属文件验证每个区间。错叶函数时主区间与来源标签属于 leaf，错实参时两者属于 wrapper。宿主负责把这两个角色映射到文件身份，并确保字段声明来自 leaf 文件。原单文件入口仍为后续调用方查询交付借用证明。
+离线 Rust 查询 `return_origin::check_units` 接受两份源码长度和已解析的声明、实参绑定及返回位置。它按所属文件验证每个区间。错叶函数时主区间与来源标签属于 leaf，错实参时两者属于 wrapper。宿主负责把这两个角色映射到文件身份，并确保字段声明来自 leaf 文件。原单文件入口仍为后续调用方查询交付借用证明。 双文件调用方可用 `prove_units` 取得绑定到同一份已校验输入的证明，再用 `caller::check_in_wrapper` 验证与 wrapper 同文件的调用方事件及消费形参。叶函数字段位置属于 leaf，调用方的位置均以 wrapper 长度为界。原 `check_units` 继续提供仅判定的入口。
 
-在仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test cross_unit_origins`。测试手工提供双文件项目的类型与绑定事实，核对上述正反例、两文件中的相同数字区间，以及在另一文件长度内有效的越界区间。跨文件 Phase 2 投影和按完整逻辑路径呈现诊断是下一步。
+在仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test cross_unit_origins`。测试手工提供双文件项目的类型与绑定事实，核对上述正反例、两文件中的相同数字区间，以及在另一文件长度内有效的越界区间。从真实双文件源码产生同一查询的命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins project_`。离线宿主读取调用方传入的 `src/` 下两份 `.ko` 字节文本和项目相对路径，在同一份名称与基础类型快照中选择函数。按每个声明的源码单元读取 AST、已解析的调用目标和形参与实参绑定，并将诊断中的文件角色映射回完整相对路径。该切片要求字段与叶函数在同一文件。清单读取和文件系统发现由提供输入的一侧完成。
+
+在上述三种语义输入上，分别变化文件名布局、是否改名并加入中文注释、是否用反序具名实参，共得到 24 个项目。三份 P0 编译器各运行 24 次静态检查。每次用相同源码按两种文件顺序投影，144 次对照的判定、文件路径、主区间与声明区间均一致。
+
+固定宿主提交 `2d04b0aecdaf6d57ae87b2a974a6625b1d30d09e`，用上述 `replay_phase2_baseline.sh` 分别载入前端提交 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `5332497758fc8837760ee8a96ae14bc1574d9d99`。两次均通过字段 9 项、来源 18 项，零跳过。
+
+### 跨文件返回借用在调用方的最后使用
+
+在双文件项目的临时副本用 [Caller.ko](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/Caller.ko) 替换 `src/app/Wrap.ko`，运行 `"$KOVENC" --message-format=json check --project project.toml`。叶函数与字段在 `lib`，表达式体包装函数、零参调用方和 Own 消费函数在 `app`。基线在最后一次 `println(view)` 前移动无关对象，随后移动实际来源，静态检查接受。只交换两次 `consume` 的实参就得到 L0135，主位置指向过早的移动，两个标签分别指向初始化调用的实际来源和所选 Own 形参。
+
+离线宿主从同一快照取得这些绑定和全部直线语句，将双文件来源证明交给调用方查询。逆序具名实参仍按所选形参决定来源。消费函数必须在 wrapper 文件内；其他文件的形参区间不能当作本文件位置。仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins project_caller_cases`。
+
+在两个包都使用 `Same.ko` 的布局下，更换来源对象、实参顺序写法以及用途（正常最后使用、提前移动、未使用、重复读取），共 16 个项目。三份固定编译器各接受 12 例、拒绝 4 例。宿主按两种文件顺序重放，96 次的接受或拒绝均与 v1 一致。12 次 v1 拒绝均核对三个区间的完整文件路径与字节坐标。成功例的结束位置另外对照源码中的最后一次读取语句末端，未读取时对照初始化语句末端。 三份编译器另执行了全部 36 个接受项目。未使用时 stdout 为空，使用一次或两次时分别输出一行或两行所选对象的字段值，全部退出 0，stderr 为空。
 
 ### 一层 Shared 包装的原生对照
 
@@ -425,6 +514,20 @@ kovenc check cleanup-live-replacement.ko &&
 ## Rust 回边上的整值可用性
 
 `ownership::check_flow(Input)` 复用结构与类型能力校验，在允许回边的 CFG 上检查整值操作和直接同步调用。工作列表区分尚不可达的块与入口的全空状态。前驱状态在槽上有分歧时记为“可能持有”，直到所有可达入口稳定后，再检查覆盖、不可用访问及借用冲突。没有可达 Return 的循环也检查其可达操作。成功结果只证明本档位的可用性，循环析构仍需动态资源身份证据。`plan`、`plan_path` 和 `uniform_returns` 通过无环入口 `graph::validate → ownership::analyze → Checked` 取得清理资格。含回边的有限轨迹使用下节的独立入口。
+
+#518 的六份整值 `.lk` 语料把 `Resource` 声明为不可复制、可立即释放。运行 `python3 -B -m scripts.loan_kernel.rust.tests.pure_move_flow_replay`，从实际构图产物投影 Rust 输入，保留原始字节区间、Move/Transfer、显式存储寿命和回边。可用性入口支持 `PureMoveOnly` 和 `LexicalResource`；无环清理资格与有限路径清理仍要求词法资源。直线、条件合流和循环回边各有一例接受、一例拒绝。三个拒绝均指向 original，本次失败的 `.lk` 区间依次为 `124..137`、`179..192`、`180..193`。四份固定 v1 工件对配对 `.ko` 的 24 次静态观测一致。先前移动位置须单独验证。 [六图重放](../../scripts/loan_kernel/rust/tests/pure_move_flow_replay.py)
+
+在同一组六图上，`ownership::unique_prior_move(&input)` 独立核对先前消费点。三个接受例均返回 `None`；三个拒绝的“先前移动 → 本次失败”分别是 `99..112 → 124..137`、`148..161 → 179..192`、`180..193 → 180..193`。循环两轮执行同一语句可以产生相同字节区间。先按收敛的可达入口确认只有一个失败操作，再沿该根的合法执行前缀追踪来源。任一块至多处理持值、一个已知的消费点、没有唯一来源三种入口。不同的失败操作即使共享一个区间，也报告 `None`。重新初始化后可建立新来源。这个结果补充 #518 的主诊断；清理资格仍由原入口判断。 [查询实现](../../scripts/loan_kernel/rust/src/ownership/prior_move.rs) · [正反例](../../scripts/loan_kernel/rust/tests/prior_move/mod.rs)
+
+对于直接同步的整值 Unit 调用，查询按已校验的实参顺序追踪成功的 Own 交付。将 #518 的 `move-after-shared-call.ko` 改为 `return unrelated`，Phase 2 宿主与 #593、#600 的固定编译器均把本次移动定位到 `231..240`，先前交付定位到调用内的实参 `209..218`。原样正例无先前错误位置。同一调用内先后两次交付同一根时，第二次失败，原因指向第一次交付。若两条分支分别在不同站点交付，合流处再次移动时，内核返回无唯一来源。两份固定 v1 工件在这个变体中都选取了其中一臂作为诊断标签。
+
+另以两个可变的 `Resource` 根生成 72 份直线源码。二元调用的两个形参分别从 Shared、Inout、Own 中选择，两个实参和返回值分别从两根中选择。两个固定编译器各执行 72 次静态检查，与按相同源码位置构造的 Rust 整值图逐例核对。28 例接受，14 例只有一次移动不可用且前次交付的实参区间与编译器标签相同。其余 30 例涉及借用错误或多个错误，查询均无唯一移动来源。这 72 份输入使用中立图的整值 `CallUnit`。[宿主回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs)
+
+对于 `CallSharedFieldOwn`，第一个实参共享借用单层字段，第二个实参交付整根。将 #518 的 `move-after-field-borrow-call.ko` 改为返回已交付的 `unrelated` 时，查询指向第二个实参 `207..216`，本次失败在 `229..238`。字段名在 `id` 与 `tag` 之间变化，借用、交付和返回分别选取两个根之一，共 16 份源码。#593 和 #600 的固定编译器各接受 4 例、拒绝 12 例，其中 4 例 L0131 报告先前交付整根的位置，8 例 L0135 报告同根借用冲突。另用 #605 的源码宿主投影同一批输入，4 个 L0131 的来源区间逐例一致，其余 12 例均无唯一移动来源。字段写回及字段本身的移动继续按各自的规则验证。[整根交付回归](../../scripts/loan_kernel/rust/tests/shared_field_own.rs)
+
+同一可变根接受新构造值（`ReplaceFresh`）后，先前移动查询从新值继续追踪。给另一根赋值时，原根的消费位置仍然有效。合流处若只有一路消费，则报告这一路的消费实参；若两路在不同位置消费，则返回 `None`。四对源码各用末尾再消费一次构造反例，并逐个检查主区间和先前消费区间。[源码回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
+
+固定编译器 `5d979638`、`728508a6`、`7c90d95c` 各重放上述八份源码。四个反例均报 L0131，三个有唯一原因的反例均命中内核指出的实参。两臂消费点不同的一例，编译器标出其中一个。四个正例中，替换其他根、替换后在臂内消费两例原生输出分别为 73、81 字节；合流后共同替换和仅在一臂恢复持值两例均因待补全的 codegen facts 退出 2。
 
 从 `scripts/loan_kernel/differential_cases/` 对下列文件运行 `<kovenc> --message-format=json check <文件名>`。用 P0 的两份固定二进制分别重放，二者结果相同。Rust/Python 测试各自检查同一份手写控制流，借用源码位置只用于诊断锚点。档位限于具名词法资源、整值消费和同步 Unit 调用；fresh 样例的循环局部仅抽取每次初始化和同轮消费。
 
@@ -573,7 +676,7 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 | 正常离域 | fallthrough → d → c → after-inner → tail → b → a → after-outer → root |
 | 提前返回 | early → d → c → b → a → root |
 
-[Rust 测试](../../scripts/loan_kernel/rust/tests/nested_exits.rs)按手写中立图上的事件定位构造点、持有槽和析构位置，两条路径均与原生观测逐行相符。交换提前返回时两个内层槽的关闭顺序，存储仍合法，原生对照能检出错误。[Python 对照](../../scripts/tests/test_ir1_loop_resources.py)从[独立的声明与嵌套输入](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.dp)推导两条路径的析构次序。该证据覆盖固定样例的两条路径。从源码导出存储边界的范围见下节。
+[Rust 测试](../../scripts/loan_kernel/rust/tests/nested_exits.rs)按手写中立图上的事件定位构造点、持有槽和析构位置，两条路径均与原生观测逐行相符。交换提前返回时两个内层槽的关闭顺序，存储仍合法，原生对照能检出错误。[Python 对照](../../scripts/tests/test_ir1_loop_resources.py)从[独立的声明与嵌套输入](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.dp)推导两条路径的析构次序。该证据覆盖固定样例的两条路径；从一般 Koven 源码导出 Rust 存储边界仍待验证。
 
 ## 从源码推导嵌套作用域的析构顺序
 

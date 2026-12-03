@@ -269,6 +269,7 @@ impl Source<'_> {
                     let (local, ty) =
                         self.replacement_target(*expression, *target, *value, slots)?;
                     if matches!(self.expression(*value)?.payload(), Expression::Name) {
+                        // 槽间移交沿用原构造点，不登记新的构造字面量。
                         steps.push(Step {
                             op: Op::ReplaceFrom {
                                 source: self.assignment_operand(*value, slots, ty)?,

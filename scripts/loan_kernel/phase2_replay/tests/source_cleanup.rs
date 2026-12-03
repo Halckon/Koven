@@ -54,6 +54,67 @@ fn origin_text<'a>(source: &'a str, graph: &ownership::Checked, action: Action) 
 }
 
 #[test]
+fn prior_move_follows_the_resource_installed_by_a_fresh_replacement() {
+    // 同一份双根源码只改变操作顺序。序号标记消费实参在源码中的出现次序。
+    let prelude = CONDITIONAL
+        .replace("val original =", "var original =")
+        .replace("val unrelated =", "var unrelated =");
+    let (before, rest) = prelude.split_once("    if (flag)").unwrap();
+    let (_, after) = rest.split_once("    println(\"join\")").unwrap();
+    let cases = [
+        // 合流后共同刷新，旧值是否被消费均不影响新值的来源。
+        (
+            "if (flag) { consume(original) }\n    original = Resource(\"new\")\n    consume(original)\n    consume(original)",
+            Some(1),
+        ),
+        // 只刷新另一个根，原根的失败仍能解释到第一次交付。
+        (
+            "consume(original)\n    if (flag) { unrelated = Resource(\"new\") }\n    consume(original)",
+            Some(0),
+        ),
+        // 刷新的一路存活，仅另一条失败路径提供原因。
+        (
+            "consume(original)\n    if (flag) { original = Resource(\"new\") }\n    consume(original)",
+            Some(0),
+        ),
+        // 刷新后再次消费，使同一失败点有两个可能原因。
+        (
+            "consume(original)\n    if (flag) { original = Resource(\"new\")\n        consume(original) }\n    consume(original)",
+            None,
+        ),
+    ];
+    for (body, prior) in cases {
+        let source = format!("{before}    {body}{after}");
+        let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+        let operands = source.match_indices("consume(original)").map(|(start, _)| {
+            let start = start + "consume(".len();
+            koven_offline_kernel::input::Span {
+                start,
+                end: start + "original".len(),
+            }
+        });
+        let expected = prior.map(|index| operands.clone().nth(index).unwrap());
+        let last = operands.last().unwrap();
+        assert!(
+            matches!(
+                ownership::check_flow(input.clone()),
+                Err(koven_offline_kernel::Failure::Reject {
+                    code: "MOVE_UNAVAILABLE", span, ..
+                }) if span == last
+            ),
+            "{body}"
+        );
+        assert_eq!(ownership::unique_prior_move(&input), Ok(expected), "{body}");
+
+        let prefix = body.strip_suffix("consume(original)").unwrap();
+        let control = format!("{before}    {prefix}{after}");
+        let input = cleanup_input::from_source(&control, "atJoin").unwrap();
+        assert_eq!(ownership::check_flow(input.clone()), Ok(()), "{prefix}");
+        assert_eq!(ownership::unique_prior_move(&input), Ok(None), "{prefix}");
+    }
+}
+
+#[test]
 fn consuming_one_root_in_the_guarded_arm_needs_one_flag_at_the_join() {
     let input = cleanup_input::from_source(CONDITIONAL, "atJoin").unwrap();
     let Op::CallUnit { arguments, .. } = &input.blocks[1].statements[0].op else {
@@ -228,15 +289,15 @@ fn each_live_replacement_drops_the_previous_instance_exactly_once() {
     assert_eq!(plan.overwrites.len(), 2);
     assert!(plan.overwrites.values().all(|slot| slot.always_owned));
     assert_eq!(python_replay::verify_flags(input, &plan), "accept");
-    let cross_slot_return = REINITIALIZED
+    let source = REINITIALIZED
         .replace("        consume(original)\n", "")
         .replace(
             "original = Resource(\"replacement\")",
             "original = passing(unrelated)",
         )
         + "\nfun passing(own previous: Resource): Resource { return previous }\n";
-    host::with_source(&cross_slot_return, |_, _, _| Ok(())).unwrap();
-    assert!(cleanup_input::from_source(&cross_slot_return, "atJoin").is_err());
+    host::with_source(&source, |_, _, _| Ok(())).unwrap();
+    assert!(cleanup_input::from_source(&source, "atJoin").is_err());
     let immutable = REINITIALIZED.replace("var original", "val original");
     assert!(cleanup_input::from_source(&immutable, "atJoin").is_err());
 }

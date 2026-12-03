@@ -55,7 +55,9 @@ impl Checker<'_> {
                 }
             }
         };
-        if let Some(key) = self.stable_flow_key(target) {
+        if result.falls_through
+            && let Some(key) = self.stable_flow_key(target)
+        {
             self.flow_facts.remove(&key);
             *self.flow_versions.entry(key).or_default() += 1;
         }

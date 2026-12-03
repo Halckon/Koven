@@ -87,6 +87,7 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
                 ));
             }
             let op = match &stmt.op {
+                Op::CallSharedFieldOwn { .. } => panic!("此整值重放桥不编码字段投影"),
                 Op::CallUnit { callee, arguments } => {
                     let operands = arguments
                         .iter()

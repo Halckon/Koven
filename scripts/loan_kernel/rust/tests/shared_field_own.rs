@@ -1,0 +1,300 @@
+//! 一级共享字段与 Own 整值同时出现时，保留字段类型与两个根的可用性。
+use koven_offline_kernel::{
+    Failure,
+    cleanup::{self, trace},
+    field_values, graph,
+    input::{
+        Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+    },
+    ownership::{analyze, check_flow, unique_prior_move},
+};
+
+const AFTER: &str = include_str!("../../differential_cases/move-after-field-borrow-call.ko");
+const DURING: &str = include_str!("../../differential_cases/move-during-field-borrow-call.ko");
+
+fn span(start: usize, end: usize) -> Span {
+    Span { start, end }
+}
+
+fn site(source: &str, text: &str) -> Span {
+    let at = source.find(text).unwrap();
+    span(at, at + text.len())
+}
+
+fn fixture(same_owner: bool) -> Input {
+    let (source, own, own_id, returned) = if same_owner {
+        (DURING, "original", 0, "unrelated")
+    } else {
+        (AFTER, "unrelated", 1, "original")
+    };
+    let init = |owner, text| Statement {
+        op: Op::Init(owner),
+        span: site(source, text),
+    };
+    let call = site(source, &format!("inspect(original.id, {own})"));
+    let return_stmt = site(source, &format!("return {returned}"));
+    let field: field_values::Field = Field {
+        owner: 0,
+        ty: 1,
+        span: site(source, "id"),
+    };
+    let call = Statement {
+        op: Op::CallSharedFieldOwn {
+            callee: 0,
+            arguments: [
+                Argument {
+                    local: 0,
+                    span: site(source, "original.id"),
+                },
+                Argument {
+                    local: own_id,
+                    span: span(call.end - 1 - own.len(), call.end - 1),
+                },
+            ],
+            field,
+        },
+        span: call,
+    };
+    Input {
+        source_len: source.len(),
+        types: vec![TypeClass::PureMoveOnly, TypeClass::Copyable],
+        locals: vec![
+            Local {
+                ty: 0,
+                mutable: false,
+                scoped: false
+            };
+            2
+        ],
+        callees: vec![vec![
+            Parameter {
+                ty: 1,
+                mode: Mode::Shared,
+            },
+            Parameter {
+                ty: 0,
+                mode: Mode::Own,
+            },
+        ]],
+        entry: 0,
+        blocks: vec![Block {
+            statements: vec![
+                init(0, "val original = Resource(1)"),
+                init(1, "val unrelated = Resource(2)"),
+                call,
+                Statement {
+                    op: Op::Move(1 - own_id),
+                    span: span(return_stmt.end - returned.len(), return_stmt.end),
+                },
+            ],
+            edge: Edge::Return,
+            span: return_stmt,
+        }],
+    }
+}
+
+#[test]
+fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
+    assert_eq!(unique_prior_move(&fixture(false)), Ok(None));
+    assert_eq!(unique_prior_move(&fixture(true)), Ok(None));
+    assert_eq!(check_flow(fixture(false)), Ok(()));
+    assert_eq!(
+        check_flow(fixture(true)),
+        Err(Failure::Reject {
+            code: "LOAN_CONFLICT",
+            local: 0,
+            span: span(207, 215),
+            conflict: Some(span(194, 205)),
+        })
+    );
+    let mut cfg = fixture(false);
+    let source = AFTER.replace("return original", "return unrelated");
+    let ret = site(&source, "return unrelated");
+    let primary = span(ret.end - "unrelated".len(), ret.end);
+    cfg.source_len = source.len();
+    cfg.blocks[0].span = ret;
+    cfg.blocks[0].statements[3] = Statement {
+        op: Op::Move(1),
+        span: primary,
+    };
+    let argument_start = source.find(", unrelated)").unwrap() + ", ".len();
+    assert_eq!(
+        unique_prior_move(&cfg),
+        Ok(Some(span(
+            argument_start,
+            argument_start + "unrelated".len()
+        )))
+    );
+    assert_eq!(
+        check_flow(cfg),
+        Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 1,
+            span: primary,
+            conflict: None,
+        })
+    );
+}
+
+#[test]
+fn an_unavailable_owned_argument_points_back_to_the_move_before_the_call() {
+    let mut cfg = fixture(false);
+    let before = span(180, 189);
+    cfg.blocks[0].statements.insert(
+        2,
+        Statement {
+            op: Op::Move(1),
+            span: before,
+        },
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(before)));
+}
+
+#[test]
+fn a_direct_argument_with_the_same_root_still_requires_the_exact_parameter_type() {
+    let mut cfg = fixture(false);
+    let call = &mut cfg.blocks[0].statements[2].op;
+    let Op::CallSharedFieldOwn {
+        callee, arguments, ..
+    } = call
+    else {
+        unreachable!()
+    };
+    *call = Op::CallUnit {
+        callee: *callee,
+        arguments: arguments.to_vec(),
+    };
+    assert!(matches!(check_flow(cfg), Err(Failure::Invalid(_))));
+}
+
+#[test]
+fn the_field_and_both_arguments_must_correspond_to_the_selected_declarations() {
+    fn invalid(edit: impl FnOnce(&mut Field, &mut [Argument; 2], &mut [Parameter])) {
+        let mut cfg = fixture(false);
+        cfg.types.push(TypeClass::PureMoveOnly); // 2 与 0 能力相同但名义身份不同。
+        let Op::CallSharedFieldOwn {
+            field, arguments, ..
+        } = &mut cfg.blocks[0].statements[2].op
+        else {
+            unreachable!()
+        };
+        edit(field, arguments, &mut cfg.callees[0]);
+        assert!(matches!(check_flow(cfg), Err(Failure::Invalid(_))));
+    }
+    invalid(|f, _, _| f.owner = 2);
+    invalid(|f, _, _| f.ty = 2);
+    invalid(|_, _, p| p[1].ty = 2);
+    invalid(|_, _, p| p[0].mode = Mode::Own);
+    invalid(|_, _, p| p[1].mode = Mode::Shared);
+    invalid(|_, a, _| a.swap(0, 1));
+    invalid(|_, a, _| a[0].span.end = a[0].span.start);
+    invalid(|_, a, _| a[1].span.start = a[0].span.end - 1);
+    invalid(|_, a, _| a[1].span.end += 2);
+    invalid(|_, a, _| a[0].local = usize::MAX);
+    invalid(|f, _, _| f.span.end = f.span.start);
+    invalid(|f, _, _| f.span.end = usize::MAX);
+}
+
+#[test]
+fn only_a_resolved_copyable_field_has_this_flow_contract() {
+    for class in [
+        TypeClass::Unknown,
+        TypeClass::Error,
+        TypeClass::LexicalResource,
+        TypeClass::PureMoveOnly,
+    ] {
+        let mut cfg = fixture(false);
+        cfg.types[1] = class;
+        assert!(
+            matches!(check_flow(cfg), Err(Failure::Unsupported(_))),
+            "{class:?}"
+        );
+    }
+}
+
+#[test]
+fn invalid_field_structure_is_checked_even_off_path_and_before_cleanup_eligibility() {
+    let mut cfg = fixture(false);
+    // 使用词法资源局部以隔离新操作本身的清理边界。
+    cfg.types[0] = TypeClass::LexicalResource;
+    assert_eq!(check_flow(cfg.clone()), Ok(()));
+    assert!(matches!(
+        graph::validate(cfg.clone()),
+        Err(Failure::Unsupported(_))
+    ));
+    assert!(matches!(
+        trace::Replay::new(&cfg),
+        Err(Failure::Unsupported(_))
+    ));
+    assert!(matches!(
+        trace::all_returns(&cfg),
+        Err(Failure::Unsupported(_))
+    ));
+    let mut dead = cfg.blocks[0].clone();
+    let Op::CallSharedFieldOwn { field, .. } = &mut dead.statements[2].op else {
+        unreachable!()
+    };
+    field.owner = usize::MAX;
+    cfg.blocks.push(dead);
+    assert!(matches!(check_flow(cfg.clone()), Err(Failure::Invalid(_))));
+    assert!(matches!(trace::Replay::new(&cfg), Err(Failure::Invalid(_))));
+}
+
+#[test]
+fn a_field_read_needs_its_root_on_later_loop_iterations() {
+    let mut cfg = fixture(false);
+    let mut loop_body = cfg.blocks[0].clone();
+    cfg.blocks[0].statements.truncate(2);
+    cfg.blocks[0].edge = Edge::Goto(1);
+    loop_body.statements.drain(..2);
+    // 本轮返回位置的 Move(0) 消费字段的 owner；只给另一个根补值后走回边。
+    loop_body
+        .statements
+        .push(cfg.blocks[0].statements[1].clone());
+    loop_body.edge = Edge::Branch(1, 2);
+    cfg.blocks.extend([
+        loop_body,
+        Block {
+            statements: vec![],
+            edge: Edge::Return,
+            span: span(0, 0),
+        },
+    ]);
+    assert_eq!(
+        check_flow(cfg),
+        Err(Failure::Reject {
+            code: "LOAN_UNAVAILABLE",
+            local: 0,
+            span: span(194, 205),
+            conflict: None,
+        })
+    );
+}
+
+#[test]
+fn unreachable_field_calls_only_contribute_structure_to_the_selected_flow_and_cleanup() {
+    let mut cfg = fixture(false);
+    cfg.types[0] = TypeClass::LexicalResource;
+    let dead = cfg.blocks[0].clone();
+    cfg.blocks[0].statements.clear();
+    cfg.blocks.push(dead);
+    assert_eq!(check_flow(cfg.clone()), Ok(()));
+    let checked = analyze(graph::validate(cfg.clone()).unwrap()).unwrap();
+    assert_eq!(cleanup::plan(&checked), Ok([(vec![0], vec![])].into()));
+    assert_eq!(trace::replay(&cfg, &[0]), Ok(vec![]));
+    assert_eq!(trace::all_returns(&cfg), Ok([(vec![0], vec![])].into()));
+
+    // 类型索引存在但不可达字段的能力未知。只有破坏绑定的结构时才能污染入口。
+    cfg.types[1] = TypeClass::Unknown;
+    assert_eq!(check_flow(cfg.clone()), Ok(()));
+    let Op::CallSharedFieldOwn { field, .. } = &mut cfg.blocks[1].statements[2].op else {
+        unreachable!()
+    };
+    field.ty = usize::MAX;
+    assert!(matches!(check_flow(cfg.clone()), Err(Failure::Invalid(_))));
+    assert!(matches!(
+        graph::validate(cfg.clone()),
+        Err(Failure::Invalid(_))
+    ));
+    assert!(matches!(trace::Replay::new(&cfg), Err(Failure::Invalid(_))));
+}

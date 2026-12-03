@@ -25,6 +25,34 @@ fn output(source: &str) -> Result<String, String> {
 }
 
 #[test]
+fn factory_refills_the_moved_slot_without_relabeling_the_transferred_instance() {
+    let source = guarded_source()
+        .replace("val sibling =", "var sibling =")
+        .replace(
+            "original = fresh()",
+            "original = sibling\n        sibling = fresh()",
+        );
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\nold\nevaluate fresh\njoin\nfresh result\nsibling\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
+fn an_own_factory_receives_the_transferred_instance_after_the_source_is_refilled() {
+    let source = guarded_source()
+        .replace("val sibling =", "var sibling =")
+        .replace(
+            "original = fresh()",
+            "original = sibling\n        sibling = fresh()\n        original = afterHandoff(original)",
+        );
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\nold\nevaluate fresh\nconsume\nsibling\nhandoff finished\njoin\nfresh result\nhandoff result\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
 fn construction_finishes_before_the_overwritten_instance_is_dropped() {
     let source = guarded_source();
     let expected = STDOUT.split_once("handoff during rhs\n").unwrap().0;
@@ -200,7 +228,9 @@ fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
         &source[end..],
         &source[begin..end]
     );
-    for source in [&source, &reordered] {
+    // 槽间移交也会移空实参，不能在工厂内派生形参不可用的诊断。
+    let transferred = source.replace("consume(sibling)", "original = sibling");
+    for source in [&source, &reordered, &transferred] {
         host::with_source(source, |_, _, _| Ok(())).unwrap();
         let input = cleanup_input::from_source(source, "replaceIf").unwrap();
         let start = source.find("afterHandoff(sibling)").unwrap() + "afterHandoff(".len();
@@ -311,16 +341,4 @@ fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
         host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
         assert!(output(&candidate).is_err());
     }
-}
-
-#[test]
-fn moving_a_sibling_after_a_factory_retires_the_factory_instance_once() {
-    let source = guarded_source().replace(
-        "original = fresh()",
-        "original = fresh()\n        original = sibling",
-    );
-    assert_eq!(
-        output(&source).unwrap(),
-        "overwrite\nevaluate fresh\nold\nfresh result\njoin\nsibling\nretain\njoin\nsibling\nold\n"
-    );
 }
