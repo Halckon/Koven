@@ -733,6 +733,7 @@ impl BodyChecker<'_> {
         } = expression;
         let expression = UnitExpressionId::new(source, expression);
         let left_result = self.check_expression(source, left, None, None, return_type)?;
+        let left_completes = self.has_pending_expression_exit(source, left, left_result)?;
         let (inner, left_can_bypass_right) = match self.signatures.types().get(left_result.ty) {
             Some(crate::type_checking::UnitTypeKind::Nullable(inner)) => {
                 (Some(*inner), !self.is_builtin(*inner, BuiltinType::Nothing))
@@ -741,7 +742,16 @@ impl BodyChecker<'_> {
             Some(crate::type_checking::UnitTypeKind::Deferred(_)) => (None, true),
             _ => {
                 let right_result =
-                    self.check_expression(source, right, expected, expected_span, return_type)?;
+                    self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
+                        checker.check_expression(
+                            source,
+                            right,
+                            expected,
+                            expected_span,
+                            return_type,
+                        )
+                    })?;
+                self.note_pending_exit(PendingControlSite::Expression(expression), left_completes);
                 self.emit_binary_operand_error(
                     source,
                     operator_span,
@@ -777,7 +787,6 @@ impl BodyChecker<'_> {
             }
             (facts, self.flow_versions.clone())
         });
-        let left_completes = self.has_pending_expression_exit(source, left, left_result)?;
         let right_result =
             self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
                 checker.check_expression_with_expectation(

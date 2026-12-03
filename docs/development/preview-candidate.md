@@ -61,10 +61,6 @@ Ubuntu 24.04 x86_64 的宿主预检对 libxml2 的两个已审阅发行修订
 加载名称来自实际依赖闭包，不新增独立 ELF SONAME/符号或包来源认证。
 libz 缺失、重复、路径/名称变化或无有效哈希证据不获此例外；`libzstd` 等其它依赖仍严格比较。
 libz 与 libxml2 同时变化时，libxml2 原有包/文件/ELF 策略仍必须通过；不扩大其版本集合。
-macOS arm64 宿主预检对单个 `/opt/homebrew/opt/zstd/lib/libzstd.1.dylib` 允许在
-`/opt/homebrew/Cellar/zstd/<ver>/lib/libzstd.1.*.dylib` 规范 Cellar 路径下存在补丁版本与
-SHA256 漂移，避免 Homebrew 滚动升级 `zstd` 导致生产者与独立消费者误拒；`libLLVM.dylib` 等其它依赖、
-实际加载证据及全部命令/清理校验仍保持严格。
 加载器环境/路径检查、候选包完整性及全部真实命令与清理仍必需；预检通过不等于运行验收。
 
 `results.json` 包含命令、输出字节、宿主检查、清理与失败信息。12 条正常命令有缺项时不能通过。

@@ -80,17 +80,6 @@ impl Checker<'_> {
         Ok(result)
     }
 
-    pub(super) fn check_pending_operand(
-        &mut self,
-        argument: ExpressionId,
-        expected: Option<TypeId>,
-        expected_span: Option<Span>,
-        reachable: &mut bool,
-    ) -> Result<ExprCheck, TypeCheckingError> {
-        let mut ordinary = true;
-        self.check_operand_flow(argument, expected, expected_span, &mut ordinary, reachable)
-    }
-
     pub(super) fn check_eager_binary_operands(
         &mut self,
         expression: ExpressionId,

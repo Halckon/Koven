@@ -238,6 +238,16 @@ Rust 的 `field_values` 已按宿主提供的声明身份核对一级字段的�
 
 后续离线对照沿指定轨迹逐项核对离域清理。两份固定编译器实测了具名资源的循环转移和嵌套作用域的正常离域与提前返回。嵌套样例的两条路径分别由逐事件 Rust 重放和独立 Python 词法顺序推导核对。一般 Koven 源码的作用域边界仍由宿主提供。[嵌套离域与提前返回](offline-kernel-development-plan.md#嵌套作用域的正常离域与提前返回)
 
+**主干 `469cb08c32a7c583be77379c77d26d6ad58f2492` 的宿主边界。** 下表标明哪些输入已由宿主从 Phase 2 名称和基础类型快照提取，哪些仍由测试手工提供。Rust 内核负责判定。轮换 v1 前端时，分别重放这些入口可以定位调用绑定、字段身份或文件归属的变化。
+
+| 输入 | 已进入主干的证据 | 后续需独立验证 |
+|---|---|---|
+| 单文件直接调用 | 宿主把两个整值实参映射到局部和形参，并保留返回处移动的区间。方法接收者另有预留、实参求值和激活的回归。[整值调用](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs) · [接收者](../../scripts/loan_kernel/phase2_replay/tests/receiver.rs) | 将直线位置调用的结论扩展到具名实参或控制流时，需要核对具体求值顺序与可达路径。 |
+| 单层字段 | 64 份字段重借源码在宿主、Rust 与固定 v1 工件之间核对首条判定。共享字段与随后整值交付的组合另有手写中立输入回归。[字段矩阵](offline-kernel-development-plan.md#更换编译器后重放-64-份字段重借源码) · [组合调用](../../scripts/loan_kernel/rust/tests/shared_field_own.rs) | 从真实源码为该组合同时提取所选字段、被交付的根及形参声明位置。 |
+| 双文件返回借用 | 在同一快照按文件选择 leaf 与 wrapper，并核对正常返回的来源。更换文件加载顺序时，字节区间仍隶属原文件。[双文件宿主](../../scripts/loan_kernel/phase2_replay/tests/origin_input/project.rs) · [项目回归](../../scripts/loan_kernel/phase2_replay/tests/origins.rs) | 从同一双文件快照提取调用方事件，验证最后使用和提前移动。 |
+
+J30 的生产准入仍需独立裁决。基线轮换沿用 §2.9 的十例分母，§2.10 的共同出口原件保留单独的原生验收结果。
+
 ### 2.9 #518 首批离线切片验收基线
 
 固定原型为 [#518](https://github.com/Halckon/Koven/pull/518) 的 head `c4737f091585904ab87b5412a664b6c1321f6039`，与主干合入点 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 的文件树一致。规则档位为 Guide v0.47 的 `V1_COMPAT`。重放使用 §2.6 固定的 macOS arm64 对照编译器，来源提交为 `5d9796386b09a5a513270e3e1a468f542920c33d`，Rust 1.96.0、LLVM 21.1.8，二进制 SHA-256 为 `4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52`。语料分母取固定提交中的 `CASES` 与各探针的 `FIXTURES`。报告记录用例输入身份，版本化原型由提交固定。
@@ -253,6 +263,8 @@ Rust 的 `field_values` 已按宿主提供的声明身份核对一级字段的�
 在固定提交的仓库根目录运行 `python3 -m scripts.loan_kernel.<模块> --compiler <固定 kovenc>`，重放表中前四行。用 `python3 -m unittest scripts.tests.test_ir1_reborrow scripts.tests.test_ir1_cleanup scripts.tests.test_kernel_differential` 重放图级和差分故障。运行 `kovenc run scripts/loan_kernel/differential_cases/cleanup-early-and-normal-return.ko` 时，两条路径均先由被调方析构留存资源，再由调用方观察并析构返回资源。固定 PR 的 [Python 3.9/3.12 原型矩阵](https://github.com/Halckon/Koven/actions/runs/46396518889) 双版本通过，本地同矩阵各通过 335 项。[主 CI](https://github.com/Halckon/Koven/actions/runs/46396518865) 15 项通过，5 项按路径条件跳过。[F5](https://github.com/Halckon/Koven/actions/runs/46396518897) 通过。
 
 两方探针的参考演算为 `not_applicable`，正式 v2 为 `not_implemented`。当前验收保留错图、用户拒绝、范围外及工具失败的区别。真实类型化 Unit、包装转发、`Inout` 返回来源、合流后标志控制的清理、循环析构身份、部分移出及失败边均在该固定基线范围外。此基线是 J30 准入前的离线证据。
+
+从 #593 的主干合入提交 `0f4f642ac8ec702af4e371ea91a38713b6ba46c7` 取干净的 `git archive`，在 macOS arm64 上使用 Rust 1.96.0、LLVM 21.1.8 和独立的 `CARGO_TARGET_DIR`，以 `CARGO_PROFILE_DEV_DEBUG=0 cargo build --offline --locked -p lang-cli --bin kovenc` 构建。实测二进制 SHA-256 为 `a86cee1e51abd66b236246e542d05ec11c7767fb81196e73a563bb052e577b81`。在该归档运行 `python3 -B -m scripts.loan_kernel.kernel_differential --compiler "$KOVENC" --compiler-revision 0f4f642ac8ec702af4e371ea91a38713b6ba46c7`，表中第一行的三方判定（D1）仍为 10/10，各五次接受、五次拒绝，五个负例的既定诊断对照（D2）为 5/5。[合入提交](https://github.com/Halckon/Koven/commit/0f4f642ac8ec702af4e371ea91a38713b6ba46c7)
 
 ### 2.10 同一出口的条件析构验证
 
@@ -287,6 +299,16 @@ output=$(mktemp)
 ```
 
 轮换 v1 工件时，可在仓库根目录运行 `python3 -m scripts.loan_kernel.cleanup_drift_replay --compiler "$KOVENC"`，用同一编译器分别检查并执行原例和提前返回正控。报告包含编译器、样例、预期输出的 SHA-256 和四条命令的实际结果。正控输出须逐字节匹配上述九行。原例的两条命令都报告各自已知的 deferred 错误时记为 `KNOWN_DEFERRED`，两条命令都成功且输出次序与正控一致时记为 `RECOVERED`。这两种结果的命令退出码均为 0，调用方通过 JSON 的 `status` 区分。部分恢复、错误原因改变或输出内容不同均报 `FAILED` 并以非零退出。
+
+用 §2.9 的 #593 工件重放，原件（SHA-256 `81d8a0cc78a02286cfc7da466e15517556a9a1dfedaa9aa4574e978266b9af23`）仍为 `KNOWN_DEFERRED`。提前返回正控的 `check` / `run` 都退出 0，九行输出逐字节匹配。六格实验的每份源码均从原件复制，只修改 `atJoin` 的两个位置。先在 `if` 的消费臂右花括号后按表中每行选择 `else` 写法，再在共同的 `println("join")` 后按列决定是否另起一行写 `return`。在临时目录分别对每份文件执行 `kovenc check` 和 `kovenc run`，表中为两个命令的退出码。
+
+| 消费臂后的写法 | 自然到达函数末尾 | 共同出口显式写 `return` |
+|---|---|---|
+| 省略 `else` | 2 / 2（原件） | 2 / 2 |
+| `else {}` | 2 / 2 | 0 / 0 |
+| `else { println("retain arm") }` | 2 / 2 | 0 / 0 |
+
+四格退出 2 时 stdout 均为空，stderr 均报告 `ownership analysis contains deferred codegen facts`。两格成功时 stderr 均为空，`check` 无输出。空 `else` 的 `run` 依次打印九行 `moved → consume → original → join → unrelated → retained → join → unrelated → original`。打印型 `else` 在 `retained` 下一行多打印 `retain arm`。两者均以换行结束。用旧提交 `728508a6a9945587526865b741e373752c982a1c` 的工件重放相同的六份输入，六格都是 2 / 2。两份工件之间可观察到的恢复仅限表中带显式 `else` 和尾部 `return` 的两格。[原件](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko) · [九行预期输出](../../scripts/loan_kernel/differential_cases/cleanup-conditional-early-return-control.stdout)
 
 在原始 `.lk` 的参考生成图上，沿两个调用的正常边分别重放消费臂与保留臂，按实际 `SetFlag` 写入决定每条 `Drop` 是否执行。Rust 回归将共同出口的守卫、动作顺序及两臂的实际 owner 序列与生成图逐项比较。消费臂只有 `unrelated`，保留臂依次为 `unrelated`、`original`。交换出口两条 `Drop` 后，旧 IR2 校验器仍接受，但顺序对照会失败。调用失败边和原生运行各自保留独立的验收范围。 [生成图观察器](../../scripts/loan_kernel/rust/tests/generated_drop_oracle.py) · [Rust 对照](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
 

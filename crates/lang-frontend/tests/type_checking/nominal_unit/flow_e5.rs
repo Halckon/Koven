@@ -300,6 +300,103 @@ fn dead_write_scan_and_diverging_rhs_condition_narrowing_match_in_unit() {
 }
 
 #[test]
+fn pending_unary_postfix_for_nothing_and_mismatched_lambda_boundary_match_in_unit() {
+    let ok = "class Boxed(val v: Int)
+              fun pendingWrappedOperands(c: Boolean): Int {
+                  val a = (if (if (c) { true } else { return 1 }) { return 2 } else { Boxed(1) }).v
+                  val b = (if (if (c) { true } else { return 3 }) { return 4 } else { 1 }) as Int
+                  val d = (if (if (c) { true } else { return 5 }) { return 6 } else { Boxed(1) }) is Boxed
+                  return a + b + (if (d) { 1 } else { 0 })
+              }";
+    let (_, _, entries) = checked_entries(ok);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+
+    let neg = "fun fail(): Nothing = fail()
+               fun forReturnSource(): Int {
+                   for (x in (return 1)) { val y = x }
+               }
+               fun forNothingSource(): Int {
+                   for (x in fail()) { val y = x }
+               }
+               fun forDeadBreak(): Int {
+                   loop {
+                       for (x in (return 1)) { break }
+                       break
+                   }
+               }
+               fun take(f: () -> Int): Int = f()
+               fun badReturnInMismatchedLambda(): Int = take({ x -> return 1 })
+               fun badBreakInMismatchedLambda(): Int {
+                   loop {
+                       take({ x -> break })
+                   }
+                   return 0
+               }
+               fun reachableForBreak(): Int {
+                   loop {
+                       for (x in 1..3) {
+                           val y = x
+                       }
+                       break
+                   }
+               }";
+    let (_, _, entries) = checked_entries(neg);
+    for (_, _, typed) in entries {
+        assert_eq!(
+            crate::codes(typed.diagnostics()),
+            [
+                "L0159", "L0159", "L0159", "L0084", "L0084", "L0142", "L0088"
+            ]
+        );
+    }
+}
+
+#[test]
+fn composite_boolean_required_rhs_and_diverging_value_branch_join_match_in_unit() {
+    let ok = "fun pred(x: Int): Boolean = x > 0
+              fun makeInt(x: Int): Int = x
+              fun alwaysTrueAndReturn(flag: Boolean): Int {
+                  val b = (flag || true) && pred(return 1)
+              }
+              fun alwaysFalseOrReturn(flag: Boolean): Int {
+                  val b = (flag && false) || pred(return 2)
+              }
+              fun negatedFalseAndReturn(flag: Boolean): Int {
+                  val b = !(flag && false) && pred(return 3)
+              }
+              fun ifDivergingCallJoinsString(flag: Boolean): String =
+                  if (flag) { makeInt(return \"early\") } else { \"ok\" }
+              fun ifInfiniteLoopJoinsString(flag: Boolean): String =
+                  if (flag) { loop {} } else { \"ok\" }
+              fun whenDivergingCallJoinsString(flag: Boolean): String = when (flag) {
+                  true -> makeInt(return \"early\")
+                  false -> \"ok\"
+              }";
+    let (_, _, entries) = checked_entries(ok);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+
+    let neg = "fun pred(x: Int): Boolean = x > 0
+               fun makeInt(x: Int): Int = x
+               fun optionalRhsStillNeedsReturn(flag: Boolean): Int {
+                   val b = (flag || false) && pred(return 1)
+               }
+               fun ifCompletingIntMismatch(flag: Boolean): String {
+                   val s = if (flag) { makeInt(1) } else { \"ok\" }
+                   return s
+               }";
+    let (_, _, entries) = checked_entries(neg);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0089"]);
+    }
+}
+
+#[test]
 fn callable_boundary_lambda_suppression_and_when_diverging_versions_match_in_unit() {
     let ok = "fun useInt(x: Int): Int = x
               enum class Maybe {

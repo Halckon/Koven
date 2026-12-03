@@ -1,5 +1,6 @@
 //! 同一份类型化输入分别交给 Rust 和 Python，各自与手写的可观察结果比对。
 mod flag_plan;
+mod prior_move;
 #[path = "support/python_replay.rs"]
 mod python_replay;
 
@@ -263,7 +264,6 @@ fn whole_value_replay_matches_python_and_handwritten_expectations() {
             ),
             "invalid-graph",
         ),
-        ("copyable local", copyable, "unsupported"),
     ] {
         assert_eq!(
             python_result(&input, "ownership"),
@@ -272,6 +272,16 @@ fn whole_value_replay_matches_python_and_handwritten_expectations() {
         );
         assert_eq!(rust_verdict(input), expected, "Rust: {name}");
     }
+    // 两个入口各自说明其能力范围。词法清理继续使用原有理由。
+    assert_eq!(python_result(&copyable, "ownership"), "unsupported");
+    assert_eq!(
+        ownership::check_flow(copyable.clone()),
+        Err(Failure::Unsupported("flow requires move-only locals"))
+    );
+    assert_eq!(
+        graph::validate(copyable).unwrap_err(),
+        Failure::Unsupported("only lexical resource locals are supported")
+    );
 }
 
 #[test]
