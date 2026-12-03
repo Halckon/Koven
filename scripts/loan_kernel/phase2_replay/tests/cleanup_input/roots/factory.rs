@@ -107,7 +107,11 @@ impl Source<'_> {
                 if result_local.is_some() {
                     return Err("factory permits only one result local".into());
                 }
-                let (local, literal) = self.declare(*declaration, true, slots)?;
+                let (local, super::Initializer::Construct { literal }) =
+                    self.declare(*declaration, true, slots)?
+                else {
+                    return Err("factory local requires direct construction".into());
+                };
                 steps.push(Step {
                     op: Op::StorageLive(local),
                     span: bytes(node.span()),

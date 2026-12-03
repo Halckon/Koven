@@ -107,6 +107,19 @@ fn two_local_constructions_remain_distinct_even_at_the_same_source_span() {
 }
 
 #[test]
+fn moving_the_formal_cannot_create_a_fresh_result_site() {
+    let source = both_named().replace(
+        "val original = Resource(\"handoff result\")",
+        "val original = previous",
+    );
+    host::with_source(&source, |_, _, _| Ok(())).unwrap();
+    assert_eq!(
+        main_output(&source).unwrap_err(),
+        "factory local requires direct construction"
+    );
+}
+
+#[test]
 fn a_named_result_requires_the_proven_owning_local_and_its_complete_body() {
     let source = both_named();
     for bad in [
