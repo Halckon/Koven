@@ -1,6 +1,7 @@
 //! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
 use crate::Failure;
 use crate::input::{Argument, BlockId, Edge, Field, Input, Mode, Op, Span, TypeClass};
+use std::collections::VecDeque;
 
 #[derive(Debug)]
 pub struct Validated {
@@ -29,6 +30,32 @@ impl Edge {
         .into_iter()
         .flatten()
     }
+}
+
+/// 求可达块的入口不动点。None 表示尚未到达，首次到达和合流变化都要传播。
+pub(crate) fn flow_entries<S: Clone>(
+    input: &Input,
+    entry: S,
+    mut transfer: impl FnMut(BlockId, &mut S) -> Result<(), Failure>,
+    mut merge: impl FnMut(&mut Option<S>, &S) -> bool,
+) -> Result<Vec<Option<S>>, Failure> {
+    let mut incoming = vec![None; input.blocks.len()];
+    incoming[input.entry] = Some(entry);
+    let mut pending = VecDeque::from([input.entry]);
+    let mut queued = vec![false; input.blocks.len()];
+    queued[input.entry] = true;
+    while let Some(id) = pending.pop_front() {
+        queued[id] = false;
+        let mut state = incoming[id].clone().expect("只有已收到入口状态的块才入队");
+        transfer(id, &mut state)?;
+        for successor in input.blocks[id].edge.successors() {
+            if merge(&mut incoming[successor], &state) && !queued[successor] {
+                queued[successor] = true;
+                pending.push_back(successor);
+            }
+        }
+    }
+    Ok(incoming)
 }
 
 fn validate_span(span: Span, source_len: usize) -> Result<(), Failure> {
