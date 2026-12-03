@@ -286,6 +286,11 @@ fn a_factory_cannot_return_its_consumed_parameter_or_use_an_unmodeled_sink() {
     }
 }
 
+fn passthrough_source(body: &str) -> String {
+    guarded_source().replace("original = fresh()", body)
+        + "\nfun passthrough(own previous: Resource): Resource { println(\"pass\"); return previous }\n"
+}
+
 #[test]
 fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
     use koven_offline_kernel::{
@@ -296,10 +301,9 @@ fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
         input::Op,
     };
 
-    let source = guarded_source().replace(
-        "original = fresh()",
+    let source = passthrough_source(
         "original = passthrough(original)\n        original = passthrough(original)",
-    ) + "\nfun passthrough(own previous: Resource): Resource { println(\"pass\"); return previous }\n";
+    );
     let graph = cleanup_input::from_source(&source, "replaceIf").unwrap();
     let steps = &graph.blocks[1].statements;
     assert_eq!(steps.len(), 8);
@@ -350,7 +354,10 @@ fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
         "overwrite\npass\npass\njoin\nsibling\nold\nretain\njoin\nsibling\nold\n"
     );
     for candidate in [
-        source.replace("passthrough(original)", "passthrough(sibling)"),
+        source.replace(
+            "return previous",
+            "val saved = Resource(\"fresh\"); return previous",
+        ),
         source.replace(
             "return previous",
             "val saved = Resource(\"fresh\"); return Resource(\"another\")",
@@ -359,4 +366,70 @@ fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
         host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
         assert!(output(&candidate).is_err());
     }
+}
+
+#[test]
+fn returning_to_another_slot_retires_only_its_previous_instance() {
+    let source = passthrough_source("original = passthrough(sibling)");
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\npass\nold\njoin\nsibling\nretain\njoin\nsibling\nold\n"
+    );
+
+    let empty = passthrough_source("consume(original)\n        original = passthrough(sibling)");
+    assert_eq!(
+        output(&empty).unwrap(),
+        "overwrite\nconsume\nold\npass\njoin\nsibling\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
+fn another_handoff_requires_refilling_the_argument_slot() {
+    use koven_offline_kernel::{
+        Failure,
+        cleanup::trace,
+        input::{Op, Span},
+    };
+    let call = "original = passthrough(sibling)";
+    let source = passthrough_source(&format!("{call}\n        {call}"));
+    let graph = cleanup_input::from_source(&source, "replaceIf").unwrap();
+    let start = source.rfind("passthrough(sibling)").unwrap() + "passthrough(".len();
+    assert_eq!(
+        trace::all_returns(&graph).unwrap_err(),
+        Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 1,
+            span: Span {
+                start,
+                end: start + "sibling".len()
+            },
+            conflict: None,
+        }
+    );
+    let refilled = passthrough_source(&format!(
+        "{call}\n        sibling = Resource(\"next\")\n        {call}"
+    ))
+    .replace("val sibling", "var sibling");
+    let graph = cleanup_input::from_source(&refilled, "replaceIf").unwrap();
+    let results: Vec<_> = graph.blocks[1]
+        .statements
+        .iter()
+        .filter_map(|step| {
+            if let Op::ReplaceFrom { source, to: 0 } = step.op {
+                assert_eq!(
+                    &refilled[source.span.start..source.span.end],
+                    "passthrough(sibling)"
+                );
+                Some(source.local)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(results.len(), 2);
+    assert_ne!(results[0], results[1]);
+    assert_eq!(
+        output(&refilled).unwrap(),
+        "overwrite\npass\nold\npass\nsibling\njoin\nnext\nretain\njoin\nsibling\nold\n"
+    );
 }

@@ -321,6 +321,14 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 保留完整入口，将工厂改为直接归还形参。`728508a6` 和 `0f4f642a` 对应工件对四组原件和见证执行 `check` 与 `run`。单次归还为 15 行、139 字节；连续归还为 16 行、156 字节；无打印为 14 行、122 字节；重复 Unicode 打印为 16 行、130 字节。八组原件与见证的 stdout 各自逐字节匹配。该提交分别拒绝返回已消费形参、向另一仍占用的根槽归还形参，以及返回命名的新构造局部。
 
+### Own 形参归还到另一个槽
+
+对 `original = passthrough(sibling)`，工厂直接返回唯一且未消费的形参，函数体可打印字面量。返回操作数把原实例移入调用点的临时槽。形参关闭后，调用方用 `ReplaceFrom` 提交赋值，目标若仍持值就在此处析构旧实例。真臂的出口由 `original` 析构原来的 `sibling` 实例，假臂仍按逆声明序析构两个原实例。显式寿命用路径轨迹核对，DAG 返回摘要仍限制在根槽。[投影](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/roots/factory.rs) · [合流轨迹](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs) · [回填与重复交付](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory.rs)
+
+以 `cleanup-live-replacement.ko` 的打印析构体为基础，两个可变槽分别持有 `old`、`sibling`，工厂打印 `pass` 后归还形参，调用方最后打印 `join`。交叉检查直线与布尔分支、目标占用与预先消费、单次交付与回填后再次交付。分支入口依次执行真、假两臂。真臂只交付一次时，两版见证分别按目标状态输出 39 或 47 字节，原件均因 `deferred codegen facts` 退出 2。交付后回填 `Resource("next")`，原件与见证均匹配 44 或 52 字节。
+
+加入同槽往返、反向归还、合流后操作和拒绝对照，共 31 份源码。#600、#631 分别执行 `check` 和 `run`。每版 20 份见证均匹配预期，13 份原件逐字节一致，另 7 份原件保留上述原生缺口。其余 11 份宿主拒绝生成见证，其中 5 份再次交付已移空的根，`MOVE_UNAVAILABLE` 与 L0131 的主区间相同。工厂另有局部时直接返回形参仍在范围外。
+
 ### 返回在工厂内构造的局部资源
 
 宿主提交 `531cf2ec37eff89fdf699fe48d0e4a4a09ae6c54` 支持工厂声明一个不可变的局部资源并直接返回该局部。零参工厂可在构造前后打印；单个 Own 形参的工厂可以在消费形参之前或之后构造返回值。宿主根据声明身份识别返回的局部，`Init` 的源码区间指向实际构造表达式。工厂完成打印和消费后，`ReplaceFrom` 把同一个实例交给调用方目标，再关闭空槽。连续调用同一工厂，两次构造具有相同的源码区间和各自的初始化站点。回归分别核对覆盖和出口析构选中的站点。[工厂实现](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/roots/factory.rs) · [源码与轨迹回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory_local.rs)
