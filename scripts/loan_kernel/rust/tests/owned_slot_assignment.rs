@@ -320,6 +320,44 @@ fn exclusive_owners_before_assignment() -> Input {
 }
 
 #[test]
+fn prior_move_tracks_the_rhs_and_only_replaces_the_targets_old_cause_on_success() {
+    use Op::{Init, Move};
+    let early = Span { start: 0, end: 1 };
+    for (ops, expected) in [
+        (vec![Init(0), assign(0, 1), Move(0)], Some(RHS)),
+        (vec![Init(0), Move(0), assign(0, 0)], Some(early)),
+        (vec![Init(0), assign(0, 0), Move(0), Move(0)], Some(SITE)),
+        (
+            vec![Init(1), Move(1), Init(0), assign(0, 1), Move(1), Move(1)],
+            Some(SITE),
+        ),
+        // RHS 已移出，有值的目标仍可消费；目标也为空则共有两个失败点。
+        (
+            vec![Init(0), Move(0), Init(1), assign(0, 1), Move(1)],
+            Some(early),
+        ),
+        (vec![Init(0), Move(0), assign(0, 1), Move(1)], None),
+    ] {
+        let mut cfg = input(vec![block(ops, Edge::Return)]);
+        if matches!(cfg.blocks[0].statements[1].op, Move(_)) {
+            cfg.blocks[0].statements[1].span = early;
+        }
+        assert_eq!(ownership::unique_prior_move(&cfg), Ok(expected), "{cfg:?}");
+    }
+}
+
+#[test]
+fn prior_move_distinguishes_two_assignment_sites_with_identical_rhs_spans() {
+    let cfg = input(vec![
+        block([Op::Init(0)], Edge::Branch(1, 2)),
+        block([assign(0, 1)], Edge::Goto(3)),
+        block([assign(0, 1)], Edge::Goto(3)),
+        block([Op::Move(0)], Edge::Return),
+    ]);
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(None));
+}
+
+#[test]
 fn exclusive_owners_keep_the_target_available_on_success_and_on_rhs_failure() {
     let expected = Failure::Reject {
         code: "MOVE_UNAVAILABLE",
@@ -328,6 +366,10 @@ fn exclusive_owners_keep_the_target_available_on_success_and_on_rhs_failure() {
         conflict: None,
     };
     let mut cfg = exclusive_owners_before_assignment();
+    assert!(matches!(
+        ownership::unique_prior_move(&cfg),
+        Err(Failure::Unsupported(_))
+    ));
     assert_eq!(trace::all_returns(&cfg).unwrap_err(), expected);
     check_both(cfg.clone(), expected.clone());
     cfg.blocks[4].edge = Edge::Branch(1, 5);
