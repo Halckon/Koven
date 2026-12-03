@@ -149,7 +149,9 @@ impl BodyChecker<'_> {
                         operand: None,
                     });
                 };
-                let valid = self.is_error(target) || self.valid_type_test_relation(subject, target);
+                let valid = self.is_error(target)
+                    || self.is_error(subject)
+                    || self.valid_type_test_relation(subject, target);
                 if !valid {
                     let target_span = self
                         .file(source)
