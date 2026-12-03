@@ -38,6 +38,24 @@ impl<'a> Source<'a> {
         Ok((elements, bytes(node.span())))
     }
 
+    /// 只取末尾的裸 return。其余跳转仍由对应的语句投影拒绝。
+    fn split_return<'s>(
+        &self,
+        statements: &'s [StatementId],
+    ) -> Result<(&'s [StatementId], Option<Span>), String> {
+        if let [prefix @ .., tail] = statements
+            && let Statement::Expression { expression } = self.statement(*tail)?.payload()
+            && let Expression::Return {
+                keyword_span,
+                value: None,
+            } = self.expression(*expression)?.payload()
+        {
+            Ok((prefix, Some(bytes(*keyword_span))))
+        } else {
+            Ok((statements, None))
+        }
+    }
+
     fn is_guard(&self, condition: ExpressionId, guard: UnitSymbolId) -> Result<bool, String> {
         Ok(self.named_symbol(condition)? == guard
             && self.typed.expression_type(self.id(condition))
@@ -250,18 +268,8 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
         let mut before = Vec::new();
         let mut after = Vec::new();
         let mut branch = None;
-        let statements = facts.block(body)?;
-        let (statements, exit) = if let [prefix @ .., tail] = statements
-            && let Statement::Expression { expression } = facts.statement(*tail)?.payload()
-            && let Expression::Return {
-                keyword_span,
-                value: None,
-            } = facts.expression(*expression)?.payload()
-        {
-            (prefix, bytes(*keyword_span))
-        } else {
-            (statements, at_end(bytes(facts.statement(body)?.span())))
-        };
+        let (statements, returned) = facts.split_return(facts.block(body)?)?;
+        let exit = returned.unwrap_or(at_end(bytes(facts.statement(body)?.span())));
         for &id in statements {
             if let Statement::Expression { expression } = facts.statement(id)?.payload()
                 && let Expression::If {

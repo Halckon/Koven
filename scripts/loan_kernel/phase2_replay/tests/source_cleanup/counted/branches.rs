@@ -148,6 +148,10 @@ fn neither_arm_can_hide_an_unmodeled_effect_or_a_different_guard() {
         "if (round <= limit) { consume(fresh) }",
         "if (round < limit) { round = 0 }",
         "if (round < limit) {} else { break }",
+        "if (round < limit) { continue }",
+        "if (round < limit) { return\n            consume(fresh) }",
+        "if (round < limit) { return } else { return }",
+        "if (round < limit) {}\n        return",
         "if (round < limit) { var inner = fresh }",
         "if (round < limit) {} else { var inner = fresh }",
         "if (round < limit) {}\n        val late = fresh",
@@ -314,4 +318,121 @@ fn a_shadowing_initializer_moves_the_outer_slot_only_on_its_arm() {
         }
     );
     assert_eq!(unique_prior_move(&input).unwrap(), Some(span(prior)));
+}
+
+// 与原生对照使用同一入口和缩进，便于直接重放诊断的字节区间。
+fn return_source(branch: &str) -> String {
+    source(&branch.replace('\n', "\n        "))
+        .replace("    observe(2)", "    observe(2)\n    observe(3)")
+}
+
+#[test]
+fn returning_arm_closes_inner_then_iteration_slots_before_the_root() {
+    let text = return_source(
+        r#"if (round < limit) {
+    consume(fresh)
+} else {
+    val arm = Resource("arm")
+    return
+}
+original = Resource("again")"#,
+    );
+    let input = project(&text, "observe").unwrap();
+    let plan = flow_flags(&input).unwrap();
+    let start = text.find("return").unwrap();
+    let exit = Span {
+        start,
+        end: start + 6,
+    };
+    let arm = &input.blocks[5];
+    assert_eq!(arm.span, exit);
+    assert!(matches!(arm.statements[2].op, Op::StorageDead(2)));
+    assert!(matches!(arm.statements[3].op, Op::StorageDead(1)));
+    assert_eq!(
+        (arm.statements[2].span, arm.statements[3].span),
+        (exit, exit)
+    );
+    assert!(plan.flags.is_empty());
+    assert!(plan.storage_ends[&(5, 2)].always_owned);
+    assert!(plan.storage_ends[&(5, 3)].always_owned);
+    assert_eq!(plan.returns[&5][0].owner, 0);
+
+    // 第三轮提前返回。根仍持有第二轮后缀构造的实例。
+    let events = trace::replay(&input, &[0, 1, 2, 4, 6, 1, 2, 4, 6, 1, 2, 5]).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (
+                e.disposition,
+                e.owner,
+                e.instance.site.block,
+                e.instance.occurrence
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (Own { argument: 0 }, 1, 2, 1),
+            (Overwrite, 0, 0, 1),
+            (Own { argument: 0 }, 1, 2, 2),
+            (Overwrite, 0, 6, 1),
+            (StorageDead, 2, 5, 1),
+            (StorageDead, 1, 2, 3),
+            (Return, 0, 6, 2),
+        ]
+    );
+}
+
+#[test]
+fn only_the_continuing_arm_reaches_the_suffix_and_backedge() {
+    for (early, owner, action) in [
+        ("return", 1, StorageDead),
+        (
+            "{\n    consume(fresh)\n    return\n}",
+            1,
+            Own { argument: 0 },
+        ),
+        ("{\n    val saved = fresh\n    return\n}", 2, StorageDead),
+    ] {
+        let text = return_source(&format!("if (round < limit) {early}\nconsume(fresh)"));
+        let input = project(&text, "observe").unwrap();
+        let plan = flow_flags(&input).unwrap();
+        assert!(plan.flags.is_empty());
+        assert_eq!(trace::replay(&input, &path(0)).unwrap().len(), 1);
+        let normal = trace::replay(&input, &path(1)).unwrap();
+        assert_eq!(normal[0].disposition, Own { argument: 0 });
+        let returned = trace::replay(&input, &[0, 1, 2, 4]).unwrap();
+        assert_eq!(returned.len(), 2);
+        assert_eq!(
+            (returned[0].owner, returned[0].disposition),
+            (owner, action)
+        );
+        assert_eq!(returned[0].instance.site, FRESH);
+        assert_eq!(returned[1].disposition, Return);
+        assert!(trace::replay(&input, &path(2)).is_err());
+    }
+}
+
+#[test]
+fn a_double_move_on_a_continuing_arm_still_points_to_the_first_consumption() {
+    for branch in [
+        "if (round < limit) {\n    consume(fresh)\n}\nconsume(fresh)",
+        "if (round < limit) { return } else { consume(fresh) }\nconsume(fresh)",
+    ] {
+        let text = return_source(branch);
+        let input = project(&text, "observe").unwrap();
+        let operand = |start| Span {
+            start,
+            end: start + 5,
+        };
+        let prior = text.find("consume(fresh)").unwrap() + "consume(".len();
+        assert_eq!(
+            flow_flags(&input).unwrap_err(),
+            Failure::Reject {
+                code: "MOVE_UNAVAILABLE",
+                local: 1,
+                span: operand(text.rfind("fresh").unwrap()),
+                conflict: None
+            }
+        );
+        assert_eq!(unique_prior_move(&input).unwrap(), Some(operand(prior)));
+    }
 }
