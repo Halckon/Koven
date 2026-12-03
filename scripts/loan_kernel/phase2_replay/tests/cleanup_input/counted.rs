@@ -6,7 +6,7 @@ use koven_offline_kernel::{
     Failure,
     cleanup::trace::Replay,
     input::{BlockId, Span},
-    ownership::unique_prior_move,
+    ownership::{common_prior_move, unique_prior_move},
 };
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -42,19 +42,30 @@ impl Counted {
             return Ok(None);
         };
         let backedge = std::mem::replace(&mut self.input.blocks[self.tail].edge, Edge::Return);
-        match move_failure(&self.input)? {
+        let prior = match move_failure(&self.input)? {
             Some(first @ Failure::Reject { span, .. })
                 if self.body.start <= span.start && span.end <= self.body.end =>
             {
                 failure = first;
+                unique_prior_move(&self.input)
             }
-            // 入口错误不抑制循环体的回边检查。首轮合法时也保留整图来源。
-            _ => self.input.blocks[self.tail].edge = backedge,
-        }
-        Ok(Some(MoveDiagnostic {
-            failure,
-            prior: unique_prior_move(&self.input),
-        }))
+            // 入口错误不抑制回边检查，也不能与其他失败合并。
+            Some(_) => {
+                self.input.blocks[self.tail].edge = backedge;
+                unique_prior_move(&self.input)
+            }
+            None => {
+                self.input.blocks[self.tail].edge = backedge;
+                // 首轮合法时，下一轮的不同读取可能都源自同一次消费。
+                // 只在整图证实共同来源后才用它定位回边诊断。
+                let prior = common_prior_move(&self.input);
+                if let (Ok(Some(origin)), Failure::Reject { span, .. }) = (&prior, &mut failure) {
+                    *span = *origin;
+                }
+                prior
+            }
+        };
+        Ok(Some(MoveDiagnostic { failure, prior }))
     }
 }
 
