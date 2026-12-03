@@ -129,7 +129,7 @@ fn project_body(
             }
             let mut statements = Vec::new();
             for &id in &effects[position + 1..] {
-                facts.project_statement(id, false, &mut slots, &mut statements)?;
+                facts.iteration_step(id, &mut slots, &mut active, &mut statements)?;
             }
             blocks.push(Block {
                 statements,
