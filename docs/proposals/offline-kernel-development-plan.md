@@ -408,7 +408,7 @@ python3 -m scripts.loan_kernel.field_reborrow_matrix --compiler /path/to/kovenc
 
 固定工具提交 `00097d2982afab6fb520616909f28ce5acb3560e`，从仓库根目录执行 `python3 -m scripts.loan_kernel.field_reborrow_matrix --owned --compiler /path/to/kovenc`。宿主读取无参 caller 的两条语句：用字面量实参构造一个普通 class，绑定到局部 `val` 或 `var`，随后立即把这个对象的两个一级字段传给同步 Unit 函数。局部声明、构造类型、实参根、字段和所选形参都取自同一份 Phase 2 快照。内核用同一套字段冲突规则处理本地根和已有父借用；后者还受父权限约束。
 
-128 份位置及倒序具名源码分别产生 52 例接受、52 例 L0134 和 24 例 L0135。P0 两份工件及较早的 `bff0be0e` 工件与 Rust 对全部用例的首诊断、主位置、来源、所选形参和额外错误数逐例吻合。三个工件各报告 12 条额外错误；Rust 仅交付首条。另用 [#562](https://github.com/Halckon/Koven/pull/562) 的 Python 中立图对同一批源文件核对判定、主位置和冲突来源，结果一致。原有 64 和 192 份父借用源码仍各自单独计数。
+128 份位置及倒序具名源码合计 52 例接受、52 例 L0134 和 24 例 L0135。P0 两份工件及较早的 `bff0be0e` 工件与 Rust 的判定、首条诊断的主位置、来源和所选形参逐例吻合。Rust 仅交付首条诊断。三个工件各报告 12 条额外错误，逐例数量与冻结对照一致。另用 [#562](https://github.com/Halckon/Koven/pull/562) 的 Python 中立图对同一批源文件核对判定、主位置和冲突来源，结果一致。原有 64 和 192 份父借用源码仍各自单独计数。
 
 固定上述工具，分别从 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `2c84731f66147e5201668ac6975da8e7181c12aa` 取前端源码，干净构建并执行宿主全套测试，各通过 31 项。CI 的 `--owned --rust-only` 检查冻结对照与 Rust 的首条结果。[#562](https://github.com/Halckon/Koven/pull/562) 的独立原生程序另在调用方读取写回字段和兄弟字段。
 
