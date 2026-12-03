@@ -11,8 +11,10 @@ runs:
       if: runner.os == 'macOS'
       shell: bash
       run: |
-        brew install llvm@21
-        echo "LLVM_SYS_211_PREFIX=$(brew --prefix llvm@21)" >> "$GITHUB_ENV"
+        /opt/homebrew/bin/brew update
+        /opt/homebrew/bin/brew install llvm@21
+        /opt/homebrew/bin/brew upgrade zstd
+        echo "LLVM_SYS_211_PREFIX=$(/opt/homebrew/bin/brew --prefix llvm@21)" >> "$GITHUB_ENV"
     - name: Install pinned LLVM 21.1.8 on Linux
       if: runner.os == 'Linux'
       shell: bash
