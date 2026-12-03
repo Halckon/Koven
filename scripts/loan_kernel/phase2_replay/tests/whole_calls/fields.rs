@@ -192,3 +192,101 @@ fn conflict_anchors_follow_renamed_fields_and_reordered_declarations() {
         );
     }
 }
+
+#[test]
+fn a_field_call_and_fresh_assignment_preserve_the_returned_roots_availability() {
+    for (borrowed, owned) in [("original", "unrelated"), ("unrelated", "original")] {
+        for (target, slot) in [("original", 0), ("unrelated", 1)] {
+            let assignment = format!("{target} = Resource(3)");
+            for (returned, returned_slot) in [("original", 0), ("unrelated", 1)] {
+                let source = AFTER_FIELD
+                    .replace(&format!("val {target} ="), &format!("var {target} ="))
+                    .replace(
+                        "inspect(original.id, unrelated)",
+                        &format!("inspect({borrowed}.id, {owned})"),
+                    )
+                    .replace(
+                        "return original",
+                        &format!("// 更新字段调用后的根\n    {assignment}\n    return {returned}"),
+                    );
+                let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+                assert!(input.locals[slot].mutable && !input.locals[1 - slot].mutable);
+                let steps = &input.blocks[0].statements;
+                assert_eq!(steps.len(), 5);
+                assert!(matches!(steps[3].op, Op::ReplaceFresh(id) if id == slot));
+                assert_eq!(&source[steps[3].span.start..steps[3].span.end], assignment);
+                let expected = if returned == owned && target != owned {
+                    let start = source.rfind(returned).unwrap();
+                    Err(Failure::Reject {
+                        code: "MOVE_UNAVAILABLE",
+                        local: returned_slot,
+                        span: site(start, start + returned.len()),
+                        conflict: None,
+                    })
+                } else {
+                    Ok(())
+                };
+                assert_eq!(check_flow(input), expected, "{source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn replacement_does_not_erase_a_loan_conflict_or_hide_an_unprojected_effect() {
+    let source = DURING_FIELD
+        .replace("val original =", "var original =")
+        .replace(
+            "return unrelated",
+            "original = Resource(3)\n    return unrelated",
+        );
+    let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+    assert!(matches!(
+        check_flow(input),
+        Err(Failure::Reject {
+            code: "LOAN_CONFLICT",
+            ..
+        })
+    ));
+
+    let source = AFTER_FIELD
+        .replace("val unrelated =", "var unrelated =")
+        .replace(
+            "return original",
+            "unrelated = Resource(3)\n    return unrelated",
+        );
+    let other_class = format!("class Packet(val id: Int)\n{source}")
+        .replace("own second: Resource", "own second: Packet")
+        .replace("fun transfer(): Resource", "fun transfer(): Packet")
+        .replace("unrelated = Resource(", "unrelated = Packet(");
+    assert_eq!(
+        check_flow(project_with_parameters(&other_class, "transfer").unwrap().0),
+        Ok(())
+    );
+    for unsupported in [
+        other_class.replace("Packet(3)", "Resource(3)"),
+        source.replace("var unrelated =", "val unrelated ="),
+        AFTER_FIELD.replace("val unrelated =", "var unrelated ="),
+        AFTER.replace("val unrelated =", "var unrelated ="),
+        source
+            .replace("borrow first: Int", "borrow first: Resource")
+            .replace("inspect(original.id,", "inspect(original,"),
+        source
+            .replace("class Resource(val id:", "class Resource(var id:")
+            .replace("unrelated = Resource(3)", "original.id = 3"),
+        source.replace("Resource(3)", "original"),
+        source.replace("Resource(3)", "Resource(original.id)"),
+        source.replace("Resource(3)", "Resource(id = 3)"),
+        source.replace("Resource(3)", "make()") + "\nfun make(): Resource = Resource(3)",
+        source.replace("Resource(3)", "Resource(3)\n    unrelated = Resource(4)"),
+        source.replace(
+            "Resource(3)",
+            "Resource(3)\n    inspect(original.id, unrelated)",
+        ),
+    ] {
+        assert!(
+            project_with_parameters(&unsupported, "transfer").is_err(),
+            "{unsupported}"
+        );
+    }
+}
