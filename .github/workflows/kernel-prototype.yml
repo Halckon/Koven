@@ -82,6 +82,7 @@ jobs:
             scripts.tests.test_ir1_ownership \
             scripts.tests.test_field_matrix_host \
             scripts.tests.test_field_reborrow_matrix \
+            scripts.tests.test_owned_field_native \
             scripts.tests.test_ir1_reborrow \
             scripts.tests.test_ir1_receiver_calls \
             scripts.tests.test_ir1_straight_line \
@@ -139,6 +140,9 @@ jobs:
       - name: Replay 192 named field calls against the positional reference
         working-directory: .
         run: python3 -m scripts.loan_kernel.field_reborrow_matrix --named --rust-only
+      - name: Replay 128 locally owned field calls against the positional reference
+        working-directory: .
+        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --owned --rust-only
       - name: Check both paths of the four caller fixtures through the Rust example
         working-directory: .
         run: |
