@@ -574,7 +574,7 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 ### 局部完整解构与普通字段移出
 
-[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。源可以是具名 Own 参数、工厂返回值或直接构造的临时值。对于具名参数，完整解构这个值类前，可以先通过单实参调用把整根按值交付一次。解构后允许把根、根的一级字段或某个绑定直接传给按值接收并返回 Unit 的同步调用。所有实参必须显式给出。没有解构的普通字段投影仍走上面的值用途检查。这里不展开任意 initializer、分支或被调函数体。
+[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。源可以是具名 Own 参数、工厂返回值或直接构造的临时值。对于具名参数，完整解构这个值类前，可以先通过单实参调用把整根按值交付一次。解构后允许把根、根的一级字段或某个绑定直接传给按值接收并返回 Unit 的同步调用。所有实参必须显式给出。没有解构的普通字段投影仍走上面的值用途检查。直线入口不展开任意 initializer、分支或被调函数体。下文另有一个分支对照入口。
 
 [单文件宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural.rs)读取 Phase 2 交付的解构身份、模式、实例化类型和绑定符号。字段下标按主构造器声明顺序确定，绑定顺序来自模式。内核先校验整份排列和后续用途，再一次建立所有绑定。Copy 保留源。Consume 要求根仍可用，在 initializer 消费整根，分量沿用入口字段身份。再次交付根或已移走的绑定时，首个 L0131 同时保留本次实参、先前移动和所选形参区间。
 
@@ -643,6 +643,23 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 | `a(), b()` | second, first | first | a、b、take、A、B |
 
 第三行再交付一次 first 时，两版均报 L0131，主区间 [431,436)、首次交付 [415,420)、形参 [282,300)。泛型 Int 双字段重复交付打印 11、22、11、22。混合 Resource 和 Int 时，具体类型重复读取 second 后析构 first，打印 22、22、11。泛型混合例无论显式提供还是推断类型实参，静态检查通过、离线义务相同，原生仍在 lowering 报 `UnsupportedNode`。
+
+### 解构后按分支交付与合流清理
+
+[分支宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural/join.rs)只接收一个 Boolean 守卫。首句直接构造并完整解构两个同型词法资源，随后按该形参分支。两臂和公共后缀各允许零或一次单实参 Own 交付。宿主先投影全部语句，任一处超出范围就拒绝整份输入。
+
+整图从解构正常完成后开始。两个 `Init` 按绑定顺序登记已经持有的分量，位置回指原构造实参。这里没有再次求值、额外的整根实例或可观察的中间状态。两条路径和整图共享 Phase 2 投影，分别计算所有权和退出义务。[同源回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/join.rs)对照逐路径解构、整图可用性、全部返回轨迹和出口标志。沿用上节的 `fields` 测试命令。
+
+| 真臂交付 first 时 | 真路退出 | 假路退出 | 需要标志的绑定 |
+|---|---|---|---|
+| 假臂为空 | second | 两者按绑定逆序 | first |
+| 假臂交付 second | second | first | first、second |
+| 假臂也交付 first | second | second | 无 |
+| 假臂为空，合流后交付 second | 无 | first | first |
+
+第一行反序绑定的计划另交 Python IR2 核对。原计划通过，删去真臂交付后的清零动作报 `DOUBLE_DROP`。合流后重复交付时，整图拒绝并定位公共实参。若两条失败路径的先前移动位置不同，只保留各自的路径原因，整图没有唯一来源。
+
+上述两版固定工件另核对 18 份同源码。两种绑定顺序分别组合三种假臂（空、省略、交付 second）和三种后缀（空、交付 first、交付 second）。两版 `check` 和 `run` 各有 8 例报 L0131，主区间、臂内来源和形参均匹配。其余 10 例离线通过，两个命令均退出 2，报告 `ownership analysis contains deferred codegen facts`。没有一例进入原生执行。表中的退出次序仅有离线证据，#519 原件的缺口和 #518 分母保持不变。
 
 ### 跨文件 Shared 返回的 v1 静态基线
 

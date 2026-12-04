@@ -1,5 +1,6 @@
 //! 完整解构具名参数、工厂返回值或直接构造的临时值。只有具名根可以在解构前交付。
 mod initializer;
+pub(crate) mod join;
 use super::{Replay, ResolvedValue, bytes, message, type_class, with_source};
 use koven_offline_kernel::destructure::{Input, ValueUse};
 use koven_offline_kernel::input::Span;
@@ -60,7 +61,7 @@ pub(crate) fn with_origins(source: &str, selected: &str) -> Result<(Input, Vec<S
         split.input.prior_handoff = prior_handoff;
         for &statement in tail {
             for arg in replay.statement_values(statement)? {
-                let usage = split.project(&replay, arg)?;
+                let usage = split.project(&replay, &arg)?;
                 split.input.uses.push(usage);
             }
         }
@@ -145,7 +146,7 @@ impl<'a> Replay<'a> {
 }
 
 impl Split<'_> {
-    fn project(&self, replay: &Replay<'_>, arg: ResolvedValue<'_>) -> Result<ValueUse, String> {
+    fn project(&self, replay: &Replay<'_>, arg: &ResolvedValue<'_>) -> Result<ValueUse, String> {
         let (ast, nominal, components) = (replay.ast, self.nominal, self.components);
         let expression = arg.expression;
         let node = ast.expressions().get(expression).map_err(message)?;

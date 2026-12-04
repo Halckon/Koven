@@ -2,7 +2,7 @@
 use super::{Outcome, TypeClass, check, from_source, site, spot};
 use crate::field_input::structural::with_origins;
 
-fn source(pattern: &str, args: &str, calls: &str) -> String {
+pub(super) fn source(pattern: &str, args: &str, calls: &str) -> String {
     format!(
         r#"class Resource(val name: String) {{ deinit() {{ println(this.name) }} }}
 value class Pair(val first: Resource, val second: Resource)

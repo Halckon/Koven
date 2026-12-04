@@ -2,6 +2,8 @@
 mod field_cases;
 mod field_input;
 mod host;
+#[path = "../../rust/tests/support/python_replay.rs"]
+mod python_replay;
 
 use field_input::from_source;
 use koven_offline_kernel::field_values::{Outcome, check};
