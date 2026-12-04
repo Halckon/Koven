@@ -411,3 +411,81 @@ fn a_local_root_requires_a_valid_move_only_binding_and_is_distinct_from_an_own_p
         assert!(matches!(check(&call), Err(Failure::Unsupported(_))));
     }
 }
+
+#[test]
+fn interleaved_fields_keep_independent_loans_and_validate_the_last_binding_first() {
+    let pair = example();
+    let write = |field, start| Argument {
+        field,
+        place: s(start + 1, start + 11),
+        ampersand: Some(s(start, start + 1)),
+    };
+    let mut call = Input {
+        source_len: pair.source_len,
+        types: pair.types,
+        root: pair.root,
+        fields: pair.fields,
+        parameters: [60, 81, 102, 123].map(|start| ValueParameter {
+            ty: 1,
+            mode: Mode::Inout,
+            span: s(start, start + 18),
+        }),
+        arguments: [write(0, 171), write(1, 185), write(0, 199), write(1, 213)],
+    };
+    let order = [2, 0, 3, 1];
+    let errors: Vec<_> = diagnostics(&call, order).unwrap().collect();
+    assert_eq!(
+        errors,
+        [
+            Rejection {
+                code: "L0135",
+                primary: s(199, 200),
+                origin: s(171, 172),
+                parameter: s(123, 141)
+            },
+            Rejection {
+                code: "L0135",
+                primary: s(213, 214),
+                origin: s(185, 186),
+                parameter: s(81, 99)
+            },
+        ]
+    );
+    for invalid in [[2, 0, 3, 0], [2, 0, 3, usize::MAX]] {
+        assert!(matches!(
+            diagnostics(&call, invalid),
+            Err(Failure::Invalid(_))
+        ));
+    }
+    call.parameters[3].span = call.parameters[2].span;
+    assert!(matches!(check(&call), Err(Failure::Invalid(_))));
+    call.parameters[3].span = s(123, 141);
+    call.arguments[3].field = usize::MAX;
+    assert!(matches!(
+        diagnostics(&call, order),
+        Err(Failure::Invalid(_))
+    ));
+}
+
+#[test]
+fn a_field_call_requires_at_least_one_bound_place() {
+    let pair = example();
+    let single = Input {
+        source_len: pair.source_len,
+        types: pair.types,
+        root: pair.root,
+        fields: pair.fields,
+        parameters: [pair.parameters[0]],
+        arguments: [pair.arguments[0]],
+    };
+    assert_eq!(check(&single), Ok(Outcome::Accepted));
+    let empty = Input {
+        source_len: single.source_len,
+        types: single.types,
+        root: single.root,
+        fields: single.fields,
+        parameters: [],
+        arguments: [],
+    };
+    assert!(matches!(check(&empty), Err(Failure::Invalid(_))));
+}

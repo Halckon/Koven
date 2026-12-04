@@ -1,6 +1,6 @@
-//! 一次直接同步 Unit 调用中，从同一个普通 class 根借用两个一级字段。
+//! 一次直接同步 Unit 调用中，从同一个普通 class 根借用一级字段。
 //! 宿主确认根是活跃父借用或已初始化的局部所有者，交付同一文件中按身份解析的声明。
-//! 实参是直接的 root.field，可带显式 &。两项权限随本次正常返回结束。
+//! 实参是直接的 root.field，可带显式 &。各项权限随本次正常返回结束。
 use crate::{
     Failure,
     input::{Field, Mode, Span, TypeClass, ValueParameter},
@@ -30,7 +30,7 @@ impl Root {
 
 #[derive(Clone, Copy)]
 pub struct Argument {
-    /// fields 中的实例化字段身份。两个实参都经同一个根绑定访问。
+    /// fields 中的实例化字段身份。所有实参都经同一个根绑定访问。
     pub field: usize,
     /// 完整的 root.field，显式 & 的区间另行交付。
     pub place: Span,
@@ -43,16 +43,17 @@ impl Argument {
     }
 }
 
+/// 一次非空调用。宿主在编译期选定实参数量，原双实参矩阵沿用默认值。
 #[derive(Clone)]
-pub struct Input {
+pub struct Input<const N: usize = 2> {
     pub source_len: usize,
     pub types: Vec<TypeClass>,
     pub root: Root,
     pub fields: Vec<FieldDecl>,
     /// 形参按声明顺序排列，span 指向整个形参声明。
-    pub parameters: [ValueParameter; 2],
+    pub parameters: [ValueParameter; N],
     /// 实参按源码求值顺序排列。
-    pub arguments: [Argument; 2],
+    pub arguments: [Argument; N],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,17 +67,28 @@ pub enum Outcome {
     },
 }
 
-impl Input {
-    fn validate(&self, bound_parameters: [ValueParameter; 2]) -> Result<(), Failure> {
+impl<const N: usize> Input<N> {
+    fn validate(&self, indices: &[usize; N]) -> Result<(), Failure> {
+        let mut seen = [false; N];
+        for &index in indices {
+            if index >= N || seen[index] {
+                return Err(Failure::Invalid(
+                    "invalid field reborrow parameter permutation",
+                ));
+            }
+            seen[index] = true;
+        }
         let in_source = |s: Span| s.start < s.end && s.end <= self.source_len;
         let valid_formal = |p: ValueParameter| p.ty < self.types.len() && in_source(p.span);
-        let [first, second] = self.parameters;
         let (root_ty, root_span, parent_mode) = self.root.binding();
         if root_ty >= self.types.len()
             || !in_source(root_span)
-            || !valid_formal(first)
-            || !valid_formal(second)
-            || first.span.end >= second.span.start
+            || N == 0
+            || !self.parameters.iter().copied().all(valid_formal)
+            || self
+                .parameters
+                .windows(2)
+                .any(|p| p[0].span.end >= p[1].span.start)
         {
             return Err(Failure::Invalid("invalid field reborrow formals"));
         }
@@ -90,7 +102,8 @@ impl Input {
         )
         .map_err(Failure::Invalid)?;
         let mut previous_end = root_span.end;
-        for (arg, param) in self.arguments.iter().zip(bound_parameters) {
+        for (arg, &index) in self.arguments.iter().zip(indices) {
+            let param = self.parameters[index];
             let decl = self
                 .fields
                 .get(arg.field)
@@ -143,15 +156,15 @@ impl Input {
 }
 
 /// 位置调用按形参声明顺序绑定。
-pub fn check(input: &Input) -> Result<Outcome, Failure> {
-    check_with_bindings(input, [0, 1])
+pub fn check<const N: usize>(input: &Input<N>) -> Result<Outcome, Failure> {
+    check_with_bindings(input, std::array::from_fn(|i| i))
 }
 
 /// parameter_indices 按实参源码顺序给出所绑定形参的声明下标。
 /// 验证完整输入后，按实参求值次序返回首个拒绝。
-pub fn check_with_bindings(
-    input: &Input,
-    parameter_indices: [usize; 2],
+pub fn check_with_bindings<const N: usize>(
+    input: &Input<N>,
+    parameter_indices: [usize; N],
 ) -> Result<Outcome, Failure> {
     Ok(match diagnostics(input, parameter_indices)?.next() {
         None => Outcome::Accepted,
@@ -178,40 +191,32 @@ pub struct Rejection {
     pub parameter: Span,
 }
 
-/// 两个实参都通过结构校验后，按源码顺序报告拒绝。失败的访问不建立借用。
-pub fn diagnostics(
-    input: &Input,
-    parameter_indices: [usize; 2],
+/// 全部实参通过结构校验后，按源码顺序报告拒绝。失败的访问不建立借用。
+pub fn diagnostics<const N: usize>(
+    input: &Input<N>,
+    parameter_indices: [usize; N],
 ) -> Result<impl Iterator<Item = Rejection> + '_, Failure> {
-    let [first_parameter, second_parameter] = input.parameters;
-    let bound_parameters = match parameter_indices {
-        [0, 1] => input.parameters,
-        [1, 0] => [second_parameter, first_parameter],
-        _ => {
-            return Err(Failure::Invalid(
-                "invalid field reborrow parameter permutation",
-            ));
-        }
-    };
-    input.validate(bound_parameters)?;
+    input.validate(&parameter_indices)?;
     let (_, root_span, parent_mode) = input.root.binding();
-    let mut granted: Option<(Argument, Mode)> = None;
+    // 调用结束前没有释放。每个字段只需保留最早成功的访问，后续共享不能覆盖它。
+    let mut granted: Vec<Option<(Mode, Span)>> = vec![None; input.fields.len()];
     Ok(input
         .arguments
-        .into_iter()
-        .zip(bound_parameters)
-        .filter_map(move |(arg, param)| {
+        .iter()
+        .copied()
+        .zip(parameter_indices)
+        .filter_map(move |(arg, index)| {
+            let param = input.parameters[index];
             let (code, origin) = if param.mode == Mode::Inout
                 && (parent_mode == Some(Mode::Shared) || !input.fields[arg.field].mutable)
             {
                 ("L0134", root_span)
-            } else if let Some((first, mode)) = granted
-                && arg.field == first.field
+            } else if let Some((mode, origin)) = granted[arg.field]
                 && (param.mode == Mode::Inout || mode == Mode::Inout)
             {
-                ("L0135", first.access())
+                ("L0135", origin)
             } else {
-                granted = Some((arg, param.mode));
+                granted[arg.field].get_or_insert((param.mode, arg.access()));
                 return None;
             };
             Some(Rejection {
