@@ -591,21 +591,21 @@ mod lexical {
             };
             assert_eq!(input.types, [class(left), class(right), Copyable]);
             assert_eq!(check_flow(input.clone()), Ok(()));
-            if left && right {
-                let events = trace::replay(&input, &[0]).unwrap();
-                assert_eq!(
-                    events
-                        .iter()
-                        .map(|e| (e.disposition, e.owner))
-                        .collect::<Vec<_>>(),
-                    [(Own { argument: 1 }, 1), (Move, 0)]
-                );
-            } else {
-                assert!(matches!(
-                    trace::Replay::new(&input),
-                    Err(Failure::Unsupported(_))
-                ));
+            let events = trace::replay(&input, &[0]).unwrap();
+            let mut expected = Vec::new();
+            if right {
+                expected.push((Own { argument: 1 }, 1));
             }
+            if left {
+                expected.push((Move, 0));
+            }
+            assert_eq!(
+                events
+                    .iter()
+                    .map(|e| (e.disposition, e.owner))
+                    .collect::<Vec<_>>(),
+                expected
+            );
         }
     }
 
