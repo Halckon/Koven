@@ -386,3 +386,54 @@ fn unit_diverging_string_interpolation_and_when_condition_truncate_dead_liveness
         }
     }
 }
+
+#[test]
+fn unit_element_and_map_assignment_diverging_index_truncate_dead_value_liveness() {
+    let element_text = "fun peek(borrow s: String): String = \"b\"\n\
+                        fun run(cond: Boolean, inout slots: Array<String>): Int {\n\
+                            val s = \"a\"\n\
+                            if (cond) {\n\
+                                slots[return 0] = peek(s)\n\
+                            }\n\
+                            return 0\n\
+                        }";
+    let map_text = "fun peek(borrow s: String): String = \"b\"\n\
+                    fun run(cond: Boolean, inout m: MutableMap<Int, String>): Int {\n\
+                        val s = \"a\"\n\
+                        if (cond) {\n\
+                            m[return 0] = peek(s)\n\
+                        }\n\
+                        return 0\n\
+                    }";
+    for (label, text) in [("element", element_text), ("map", map_text)] {
+        for rooted in [false, true] {
+            let (_, unit) = borrow_rejection_unit::checked(
+                text,
+                "unit_flow_liveness.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                unit.diagnostics().is_empty(),
+                "{label} Unit ({rooted}) diagnostics: {:?}",
+                unit.diagnostics()
+            );
+            assert!(
+                !unit.drops().iter().any(|d| {
+                    matches!(d.target(), UnitDropTarget::Named(_))
+                        && matches!(d.point(), UnitDropPoint::CallReturn(_))
+                }),
+                "{label} Unit ({rooted}) should not emit CallReturn drop for dead `peek(s)` value: {:?}",
+                unit.drops()
+            );
+            assert!(
+                !unit
+                    .drops()
+                    .iter()
+                    .any(|d| matches!(d.target(), UnitDropTarget::ReplacedElement(_))),
+                "{label} Unit ({rooted}) should not emit ReplacedElement drop: {:?}",
+                unit.drops()
+            );
+        }
+    }
+}

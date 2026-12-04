@@ -682,13 +682,24 @@ impl Builder<'_, '_> {
                     .typed
                     .map_put(self.checker.unit_expression(target))
                 {
-                    let live = self.expression(
-                        descriptor.value().expression(),
-                        ExpressionUse::Consume {
-                            parameter_span: None,
-                        },
-                        live_after,
-                    )?;
+                    if self.checker.is_nothing_expression(descriptor.receiver()) {
+                        return self.expression(
+                            descriptor.receiver().expression(),
+                            ExpressionUse::Read,
+                            LiveSet::new(),
+                        );
+                    }
+                    let live = if self.checker.is_nothing_expression(descriptor.key()) {
+                        LiveSet::new()
+                    } else {
+                        self.expression(
+                            descriptor.value().expression(),
+                            ExpressionUse::Consume {
+                                parameter_span: None,
+                            },
+                            live_after,
+                        )?
+                    };
                     let live = self.expression(
                         descriptor.key().expression(),
                         ExpressionUse::Consume {
@@ -703,13 +714,6 @@ impl Builder<'_, '_> {
                     );
                 }
                 if let Some(descriptor) = self.checker.element_place_descriptor(target)? {
-                    let live = self.expression(
-                        value,
-                        ExpressionUse::Consume {
-                            parameter_span: None,
-                        },
-                        live_after,
-                    )?;
                     if descriptor.index().source_unit() != self.checker.source_unit
                         || descriptor.receiver().source_unit() != self.checker.source_unit
                     {
@@ -718,6 +722,24 @@ impl Builder<'_, '_> {
                             expression: target.index(),
                         });
                     }
+                    if self.checker.is_nothing_expression(descriptor.receiver()) {
+                        return self.expression(
+                            descriptor.receiver().expression(),
+                            ExpressionUse::Read,
+                            LiveSet::new(),
+                        );
+                    }
+                    let live = if self.checker.is_nothing_expression(descriptor.index()) {
+                        LiveSet::new()
+                    } else {
+                        self.expression(
+                            value,
+                            ExpressionUse::Consume {
+                                parameter_span: None,
+                            },
+                            live_after,
+                        )?
+                    };
                     let live = self.expression(
                         descriptor.index().expression(),
                         ExpressionUse::Read,
