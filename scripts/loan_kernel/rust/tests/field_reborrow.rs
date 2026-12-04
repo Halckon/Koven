@@ -1,6 +1,9 @@
 use koven_offline_kernel::{
     Failure,
-    field_reborrow::{Argument, FieldDecl, Input, Outcome, Root, check, check_with_bindings},
+    field_reborrow::{
+        Argument, FieldDecl, Input, Outcome, Rejection, Root, check, check_with_bindings,
+        diagnostics,
+    },
     field_values::{Field, ValueParameter},
     input::{Mode, Span, TypeClass},
 };
@@ -121,6 +124,35 @@ fn a_write_requires_both_permissions_before_considering_sibling_conflicts() {
 }
 
 #[test]
+fn only_a_granted_first_access_can_conflict_with_the_second() {
+    let mut call = example();
+    call.fields[0].mutable = false;
+    call.arguments[1].field = 0;
+    call.arguments[0].ampersand = Some(s(171, 172));
+    call.arguments[1].ampersand = None;
+    let errors = |input: &Input| diagnostics(input, [1, 0]).unwrap().collect::<Vec<_>>();
+    let denied = Rejection {
+        code: "L0134",
+        primary: s(171, 172),
+        origin: ROOT_NAME,
+        parameter: s(81, 101),
+    };
+    assert_eq!(errors(&call), [denied]);
+    call.fields[0].mutable = true;
+    assert_eq!(
+        errors(&call),
+        [Rejection {
+            code: "L0135",
+            primary: s(184, 194),
+            origin: s(171, 172),
+            parameter: s(60, 79),
+        }]
+    );
+    call.arguments[1].field = 1;
+    assert!(errors(&call).is_empty());
+}
+
+#[test]
 fn malformed_later_facts_cannot_be_hidden_by_an_earlier_user_error() {
     let mut base = example();
     base.root = parent(Mode::Shared, ROOT_NAME);
@@ -135,6 +167,20 @@ fn malformed_later_facts_cannot_be_hidden_by_an_earlier_user_error() {
             parameter: s(60, 79),
         })
     );
+    assert_eq!(
+        diagnostics(&base, [0, 1])
+            .unwrap()
+            .map(|r| (r.code, r.primary, r.origin, r.parameter))
+            .collect::<Vec<_>>(),
+        [
+            ("L0134", s(171, 172), ROOT_NAME, s(60, 79)),
+            ("L0134", s(183, 184), ROOT_NAME, s(81, 101)),
+        ]
+    );
+    assert!(matches!(
+        diagnostics(&base, [0, 0]),
+        Err(Failure::Invalid(_))
+    ));
     let corrupt: &[fn(&mut Input)] = &[
         |c| c.fields[1].field.span = c.fields[0].field.span,
         |c| c.fields[1].field.owner = 1,
@@ -150,9 +196,17 @@ fn malformed_later_facts_cannot_be_hidden_by_an_earlier_user_error() {
         let mut call = base.clone();
         edit(&mut call);
         assert!(matches!(check(&call), Err(Failure::Invalid(_))));
+        assert!(matches!(
+            diagnostics(&call, [0, 1]),
+            Err(Failure::Invalid(_))
+        ));
     }
     base.types[1] = TypeClass::Unknown;
     assert!(matches!(check(&base), Err(Failure::Unsupported(_))));
+    assert!(matches!(
+        diagnostics(&base, [0, 1]),
+        Err(Failure::Unsupported(_))
+    ));
 }
 
 #[test]
