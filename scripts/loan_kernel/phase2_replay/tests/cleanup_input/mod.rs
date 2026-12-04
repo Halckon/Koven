@@ -3,6 +3,8 @@ mod output;
 #[path = "../host/print.rs"]
 mod print;
 mod resource;
+#[path = "../host/resource_constructor.rs"]
+mod resource_constructor;
 mod roots;
 mod scoped;
 #[path = "../host/source.rs"]
