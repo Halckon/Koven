@@ -115,6 +115,18 @@ impl Checker<'_> {
             } if escaping => self.check_escaping_elvis(left, right, state),
             Expression::Binary {
                 left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } => {
+                let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
+                if let Some(next) = flows.next.clone() {
+                    flows.merge(self.check_expression(right, next, ExpressionUse::Read)?);
+                }
+                Ok(flows)
+            }
+            Expression::Binary {
+                left,
                 operator,
                 right,
                 ..
@@ -241,7 +253,7 @@ impl Checker<'_> {
     ) -> Result<Flows, OwnershipCheckingError> {
         let diagnostic_count = self.diagnostics.len();
         let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
-        if let Some(next) = flows.next.take() {
+        if let Some(next) = flows.next.clone() {
             // A nullable left result can outlive its actual closure holder.
             // Consume only diagnostic provenance; keep the original read and release.
             if self.diagnostics.len() == diagnostic_count

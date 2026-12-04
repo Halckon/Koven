@@ -295,3 +295,94 @@ fn unit_diverging_binary_lhs_ignores_dead_rhs_liveness() {
         );
     }
 }
+
+#[test]
+fn unit_generic_and_escaping_elvis_preserve_non_null_path_moves_when_rhs_diverges() {
+    let normal_elvis = "fun maybe(): Int? = 1\n\
+                        fun take(own value: String): Int = 0\n\
+                        fun run(own value: String): Int {\n\
+                            val x = maybe() ?: return 0\n\
+                            val a = take(value)\n\
+                            return x + a + take(value)\n\
+                        }";
+    let escaping_elvis = "fun maybe(): Int? = 1\n\
+                          fun sink(own x: Int): Int = x\n\
+                          fun take(own value: String): Int = 0\n\
+                          fun run(own value: String): Int {\n\
+                              val _ = sink(maybe() ?: return 0)\n\
+                              val a = take(value)\n\
+                              return a + take(value)\n\
+                          }";
+    for (label, text) in [("normal", normal_elvis), ("escaping", escaping_elvis)] {
+        for rooted in [false, true] {
+            let (_, unit) = borrow_rejection_unit::checked(
+                text,
+                "unit_flow_liveness.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                unit.diagnostics()
+                    .iter()
+                    .any(|d| d.code().to_string() == "L0131"),
+                "{label} Unit ({rooted}) should report L0131 on non-null path after diverging Elvis RHS, got {:?}",
+                unit.diagnostics()
+            );
+        }
+    }
+}
+
+#[test]
+fn unit_diverging_string_interpolation_and_when_condition_truncate_dead_liveness() {
+    let string_text = "fun peek(borrow s: String): Int = 0\n\
+                       fun run(cond: Boolean): Int {\n\
+                           val s = \"a\"\n\
+                           if (cond) {\n\
+                               val _ = \"${peek(s)}-${return 0}-${peek(s)}\"\n\
+                           }\n\
+                           return 0\n\
+                       }";
+    let when_text = "fun peek(borrow s: String): Int = 0\n\
+                     fun run(x: Int): Int {\n\
+                         val s = \"a\"\n\
+                         val _ = when (x) {\n\
+                             return 0 -> peek(s)\n\
+                             else -> 0\n\
+                         }\n\
+                         return 0\n\
+                     }";
+    for (label, text) in [("string", string_text), ("when", when_text)] {
+        for rooted in [false, true] {
+            let (_, unit) = borrow_rejection_unit::checked(
+                text,
+                "unit_flow_liveness.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                unit.diagnostics().is_empty(),
+                "{label} Unit ({rooted}) diagnostics: {:?}",
+                unit.diagnostics()
+            );
+            if label == "string" {
+                assert!(
+                    unit.drops().iter().any(|d| {
+                        matches!(d.target(), UnitDropTarget::Named(_))
+                            && matches!(d.point(), UnitDropPoint::CallReturn(_))
+                    }),
+                    "{label} Unit ({rooted}) should drop `s` at live `peek(s)` CallReturn when trailing `${{peek(s)}}` is dead: {:?}",
+                    unit.drops()
+                );
+            } else {
+                assert!(
+                    !unit.drops().iter().any(|d| {
+                        matches!(d.target(), UnitDropTarget::Named(_))
+                            && matches!(d.point(), UnitDropPoint::CallReturn(_))
+                    }),
+                    "{label} Unit ({rooted}) should not emit CallReturn drop for dead `when` arm `peek(s)`: {:?}",
+                    unit.drops()
+                );
+            }
+        }
+    }
+}

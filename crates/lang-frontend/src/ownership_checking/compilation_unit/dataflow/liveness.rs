@@ -436,11 +436,25 @@ impl Builder<'_, '_> {
             }
             Expression::Group { expression } => self.expression(expression, usage, live_after),
             Expression::String { parts } => {
-                let mut live = live_after;
-                for part in parts.into_iter().rev() {
-                    if let StringPart::Interpolation { expression, .. } = part {
-                        live = self.expression(expression, ExpressionUse::Read, live)?;
-                    }
+                let expressions: Vec<_> = parts
+                    .into_iter()
+                    .filter_map(|part| match part {
+                        StringPart::Interpolation { expression, .. } => Some(expression),
+                        StringPart::Text(_) | StringPart::Error(_) => None,
+                    })
+                    .collect();
+                let terminating = expressions.iter().position(|&expression| {
+                    self.checker
+                        .is_nothing_expression(self.checker.unit_expression(expression))
+                });
+                let evaluated = terminating.map_or(expressions.len(), |index| index + 1);
+                let mut live = if terminating.is_some() {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
+                for expression in expressions.into_iter().take(evaluated).rev() {
+                    live = self.expression(expression, ExpressionUse::Read, live)?;
                 }
                 Ok(live)
             }
@@ -538,7 +552,12 @@ impl Builder<'_, '_> {
                         if let WhenCondition::Expression(expression)
                         | WhenCondition::Contains { expression, .. } = condition
                         {
-                            let (can_match, can_miss) = if subject.is_none() {
+                            let (can_match, can_miss) = if self
+                                .checker
+                                .is_nothing_expression(self.checker.unit_expression(expression))
+                            {
+                                (false, false)
+                            } else if subject.is_none() {
                                 self.checker.ordinary_condition_outcomes(expression)
                             } else {
                                 (true, true)
