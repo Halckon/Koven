@@ -1,4 +1,5 @@
 import hashlib
+import io
 from unittest.mock import patch
 import unittest
 from collections import Counter
@@ -9,6 +10,38 @@ from scripts.loan_kernel import field_reborrow_matrix as matrix
 
 
 class FieldMatrixTests(unittest.TestCase):
+    def test_owned_batch_replays_original_sources_and_each_compiler_error_count(self):
+        # 来自 #562 原生成器及 4b907093 编译器的逐例首码和额外错误数。
+        inputs, results = hashlib.sha256(), hashlib.sha256()
+        counts = Counter()
+        with TemporaryDirectory() as directory:
+            for spec, spelling, source, digest, expected, extra in matrix.prepare_cases(
+                    Path(directory), False, owned=True):
+                name = "-".join((*spec, spelling))
+                self.assertEqual(source.relative_to(directory), Path(name, "main.ko"))
+                data = source.read_bytes()
+                self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+                inputs.update(name.encode() + b"\0" + data + b"\0")
+                results.update(f"{name}\t{expected[0]}\t{extra}\n".encode())
+                counts[expected[0]] += 1
+                if name == "val-var-var-borrow-inout-left-reverse":
+                    self.assertEqual(expected, ("L0135", (189, 195), (173, 174), (60, 79)))
+                if name == "var-var-val-inout-inout-right-reverse":
+                    self.assertEqual(expected, ("L0134", (172, 173), (135, 136), (80, 100)))
+        self.assertEqual(counts, {"ACCEPT": 52, "L0134": 52, "L0135": 24})
+        self.assertEqual(inputs.hexdigest(), "b1aacfa99f504ccf3af3876bc88a18eb86a35cfc5ed767bbf37abc33a9600f15")
+        self.assertEqual(results.hexdigest(), "e6b9eec32cbbf224be4c31013b7a2ab9ad2162142b6f43e8e3f5fe2ababd14e1")
+
+    def test_owned_batch_requires_a_distinct_host_entry(self):
+        with TemporaryDirectory() as tmp, patch.object(
+                matrix.field_matrix_host, "run", return_value=("PROCESS_ERROR", [])) as host:
+            report, exit_code = matrix.compare(Path(tmp), None, owned=True)
+            self.assertEqual((report["total"], exit_code), (128, 2))
+            self.assertEqual(host.call_args.kwargs, {"local_owner": True})
+        with patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit) as error:
+            matrix.main(["--rust-only", "--owned", "--named"])
+        self.assertEqual(error.exception.code, 2)
+
     def test_frozen_bytes_and_observations_cover_the_original_64_programs(self):
         reference = matrix.load_reference()
         counts = Counter()
