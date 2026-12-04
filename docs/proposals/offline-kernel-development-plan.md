@@ -600,6 +600,16 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 
 把同样四例的 Pair 换为 `Pair<Resource, Resource>` 后，离线义务不变。两版静态检查仍通过，构建和运行均在 lowering 报 `UnsupportedNode`，退出 2。另一个直接读取泛型聚合字段的对照去掉了解构也失败。具体节点未定位，泛型原生析构仍缺证据。#518 固定语料与 #519 条件析构各自保持原计数。
 
+再缩小到仅构造的对照。沿用带打印析构的 Resource 和泛型 Pair，在 main 内只执行 `val pair = Pair(Resource("A".clone()), Resource("B".clone()))` 和 `println("leave")`。两版静态检查通过，运行仍在 lowering 失败。显式提供构造类型实参或给 pair 标注类型，结果相同。以下变化分别从该最小输入出发。
+
+| 变化 | 两版原生结果 |
+|---|---|
+| 只将 Pair 改为两个具体 Resource 字段的非泛型值类 | 依次打印 leave、B、A |
+| 只移除 Resource 的析构 | 打印 leave |
+| 移除析构，直接解构构造结果，依次交付 first、second 给打印名称的 Own 函数，末行改打印 done | 两种绑定顺序均在 lowering 失败 |
+
+另以 `Pair<Int, Int>` 核对可复制分量。直接构造或从无参工厂返回后按 second、first 绑定，按 first、second 打印均得到 `11 22`。这些对照表明，触发上述资源样例的失败无需读取字段或解构。失败的具体节点仍未定位。
+
 解构后的 `first` 与 `pair.first` 分别检查绑定和源根。宿主复用普通字段投影，核对接收者、字段声明和实例化类型。Copy 根仍可用，所有字段均可复制。Consume 根已移走，读取任一字段均先报 L0131，主区间为成员名，来源为解构右侧。单独交付不可复制字段的 L0132 对照仍要求根可用。绑定的成员和多层投影保持范围外。
 
 上述两版工件对新增五份输入的静态结果一致。复制后混用两种写法并交付整根通过。两个单错例分别读取已消费根的可复制和非复制字段。另两个多错例交换字段读取和绑定重复交付的先后。四例首错的主区间、移动来源及形参区间均匹配。离线查询只返回首错。
