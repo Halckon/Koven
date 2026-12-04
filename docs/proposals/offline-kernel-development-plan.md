@@ -54,6 +54,8 @@ v1 推进时，先在同一套图、语料和预期上重放旧、新两份编�
 
 用上面的 `field_cases` 命令重放两份[源码回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/mod.rs)，分别核对同一次调用内拒绝后继续交付、移交后逆序具名读取。中立输入及首错兼容性用 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test field_inputs` 验证。
 
+轮换时运行 `bash scripts/loan_kernel/replay_phase2_baseline.sh <含对照测试的宿主提交> <前端提交>`。上述两份拒例和三种先复制再交付的写法会自动与所选前端对照。测试先用手写预期核对离线结果，再为同一源码[独立运行基础所有权检查](../../scripts/loan_kernel/phase2_replay/tests/field_cases/baseline.rs)。拒例逐项比较诊断数量、次序、严重级别、错误码、主位置以及两个标签的角色和位置，正例还要求前端能交付完整的所有权结果。对照只用于整份文件的预期均已知的样例。前端所有权结果不参与投影，固定编译器的命令行对照仍单独记录。
+
 另从[移交后读取样例](../../scripts/loan_kernel/differential_cases/field-move-read-after-consume.ko)派生 15 例。保留声明，给 `fail` 前增加 `fun part(own item: Resource): Unit {}`，按下表替换函数体。每个字母代表一行调用，多参函数在 `fail` 前按需声明，均取 Own、返回 Unit，类型取对应实参的实例类型。
 
 | 调用记号 | 函数体序列 |
