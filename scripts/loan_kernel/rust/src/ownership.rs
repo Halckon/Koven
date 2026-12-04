@@ -290,7 +290,7 @@ pub fn check_flow(input: Input) -> Result<(), Failure> {
     check_validated_flow(&input)
 }
 
-fn validate_flow_input(input: &Input) -> Result<(), Failure> {
+pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
     crate::graph::validate_structure(input)?;
     if input.locals.iter().any(|local| {
         !matches!(
@@ -456,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn pure_move_only_values_do_not_grant_lexical_cleanup_eligibility() {
+    fn pure_move_only_values_have_no_trace_events_or_return_plan_eligibility() {
         let mut input = scoped_input(vec![block(&[(Op::Init(0), 1)], Edge::Return)]);
         input.types.push(TypeClass::PureMoveOnly);
         input.locals[0].ty = 1;
@@ -465,12 +465,19 @@ mod tests {
             validate(input.clone()),
             Err(Failure::Unsupported(_))
         ));
-        assert!(matches!(
-            crate::cleanup::trace::Replay::new(&input),
-            Err(Failure::Unsupported(_))
-        ));
+        use crate::cleanup::trace;
+        assert_eq!(trace::replay(&input, &[0]), Ok(vec![]));
+        assert_eq!(trace::all_returns(&input), Ok([(vec![0], vec![])].into()));
         for class in [TypeClass::Copyable, TypeClass::Unknown, TypeClass::Error] {
             input.types[1] = class;
+            assert!(matches!(
+                trace::replay(&input, &[0]),
+                Err(Failure::Unsupported(_))
+            ));
+            assert!(matches!(
+                trace::all_returns(&input),
+                Err(Failure::Unsupported(_))
+            ));
             assert!(matches!(
                 check_flow(input.clone()),
                 Err(Failure::Unsupported(_))
