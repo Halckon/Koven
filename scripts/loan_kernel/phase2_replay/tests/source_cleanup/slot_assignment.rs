@@ -102,6 +102,14 @@ fn an_unavailable_rhs_is_rejected_at_the_operand_for_both_self_and_distinct_assi
     for (rhs, local) in [("original", 0), ("unrelated", 1)] {
         let source = source(&format!("consume({rhs})\n        original = {rhs}"), "");
         let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+        let prior = source.rfind(&format!("consume({rhs})")).unwrap() + "consume(".len();
+        assert_eq!(
+            ownership::unique_prior_move(&input),
+            Ok(Some(Span {
+                start: prior,
+                end: prior + rhs.len()
+            }))
+        );
         let start = source.rfind(&format!("= {rhs}")).unwrap() + 2;
         assert_eq!(
             ownership::analyze(graph::validate(input).unwrap()).unwrap_err(),
@@ -115,6 +123,77 @@ fn an_unavailable_rhs_is_rejected_at_the_operand_for_both_self_and_distinct_assi
                 conflict: None
             }
         );
+    }
+}
+
+#[test]
+fn prior_move_uses_the_assignment_operand_bytes_before_the_later_call() {
+    for comment in ["", "        // 在移交前保留中文注释\n"] {
+        let source = source(
+            &format!("{comment}        original = unrelated"),
+            "    consume(unrelated)\n",
+        );
+        let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+        let start = source.find("= unrelated").unwrap() + "= ".len();
+        let span = Span {
+            start,
+            end: start + "unrelated".len(),
+        };
+        assert_eq!(ownership::unique_prior_move(&input), Ok(Some(span)));
+        let failure = source.rfind("consume(unrelated)").unwrap() + "consume(".len();
+        assert!(matches!(ownership::check_flow(input), Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE", span, ..
+        }) if span.start == failure && span.end == failure + "unrelated".len()));
+    }
+}
+
+#[test]
+fn equally_uncertain_slots_need_their_joint_paths_to_identify_a_unique_failed_move() {
+    let branch = "if (flag) {\n        consume(original)\n        original = Resource(\"replacement\")\n    }";
+    // 两槽单独看都可能为空。互补时，重试失败的路径仍持有目标；同臂移空时则没有。
+    for (prefix, complementary) in [
+        (
+            "consume(original)\n    if (flag) { original = unrelated }",
+            true,
+        ),
+        (
+            "if (flag) {\n        consume(original)\n        consume(unrelated)\n    }",
+            false,
+        ),
+    ] {
+        let base = REINITIALIZED.replace(branch, &format!("{prefix}\n    original = unrelated"));
+        let start = base.find(prefix).unwrap() + prefix.find("unrelated").unwrap();
+        let prior = Span {
+            start,
+            end: start + "unrelated".len(),
+        };
+        for (last, unique) in [
+            ("println(\"join\")", true),
+            ("consume(original)", complementary),
+            ("consume(unrelated)", false),
+        ] {
+            let source = base.replace("println(\"join\")", last);
+            let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+            let rhs = source.rfind("= unrelated").unwrap() + 2;
+            assert_eq!(
+                ownership::check_flow(input.clone()),
+                Err(Failure::Reject {
+                    code: "MOVE_UNAVAILABLE",
+                    local: 1,
+                    span: Span {
+                        start: rhs,
+                        end: rhs + "unrelated".len()
+                    },
+                    conflict: None,
+                }),
+                "{source}"
+            );
+            assert_eq!(
+                ownership::unique_prior_move(&input),
+                Ok(unique.then_some(prior)),
+                "{source}"
+            );
+        }
     }
 }
 
