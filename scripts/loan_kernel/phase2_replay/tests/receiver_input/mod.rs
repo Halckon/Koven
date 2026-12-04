@@ -80,7 +80,7 @@ impl<'a> Facts<'a> {
 pub(super) fn with_projected_call<T>(
     source: &str,
     function_name: &str,
-    inspect: impl FnOnce(&receiver::Input<'_>, usize, Option<Span>) -> Result<T, String>,
+    inspect: impl FnOnce(&receiver::Input<'_>, Argument, Option<Span>) -> Result<T, String>,
 ) -> Result<T, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, function_name)?;
@@ -124,7 +124,7 @@ pub(super) fn with_projected_call<T>(
             effect,
             activation,
         };
-        inspect(&input, returned.local, own_parameter)
+        inspect(&input, returned, own_parameter)
     })
 }
 
@@ -132,19 +132,25 @@ pub(super) fn with_projected_call<T>(
 pub(super) struct CheckedCall {
     pub(super) result: Result<(), Failure>,
     pub(super) own_parameter: Option<Span>,
+    pub(super) prior_move: Option<Span>,
 }
 
 pub(super) fn check_call(source: &str, function_name: &str) -> Result<CheckedCall, String> {
     with_projected_call(source, function_name, |input, returned, own_parameter| {
-        let result = receiver::check(input);
-        // 先交付调用处的拒绝；仅成功执行的 Own 传参会使后续 return 无值可交付。
-        if result.is_ok() && matches!(input.effect, Effect::Move) && input.operand.local == returned
-        {
-            return Err("return root was moved by the preceding call".into());
-        }
+        let result = receiver::check_then_return(input, returned);
+        // 此入口在调用与返回之间没有其他语句，唯一的消费点就是内层实参。
+        let prior_move = matches!(
+            result,
+            Err(Failure::Reject {
+                code: "MOVE_UNAVAILABLE",
+                ..
+            })
+        )
+        .then_some(input.operand.span);
         Ok(CheckedCall {
             result,
             own_parameter,
+            prior_move,
         })
     })
 }
