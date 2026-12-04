@@ -129,7 +129,8 @@ fn finite_loops_keep_per_site_identity_across_the_backedge() {
 #[test]
 fn short_and_long_paths_count_visits_per_block_even_at_high_block_ids() {
     // 旁路上的块全部可达。短路直接跳到两个构造点共用的循环块。
-    let body = 256;
+    // 共 4096 块，16 和 17 步分别落在两种计数方式上。
+    let body = 4094;
     let mut blocks = vec![block([], Edge::Branch(body, 1))];
     blocks.extend((1..body).map(|id| block([], Edge::Goto(id + 1))));
     blocks.push(block(
@@ -139,7 +140,7 @@ fn short_and_long_paths_count_visits_per_block_even_at_high_block_ids() {
     blocks.push(block([], Edge::Return));
     let cfg = input(blocks);
     let prepared = Replay::new(&cfg).unwrap();
-    for rounds in [6, 7, 2] {
+    for rounds in [6, 7, 14, 15, 2] {
         let mut path = vec![0];
         let mut expected = vec![];
         for step in 1..=rounds {
