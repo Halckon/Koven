@@ -1,10 +1,12 @@
-//! 一个具名 Own 根的完整局部解构，随后仅有已解析的单实参 Own 调用。
+//! 一个具名 Own 根的完整局部解构，前后仅有已解析的单实参 Own 调用。
 //! 宿主确认字段与绑定的名称对应、实参和形参类型。入口资源身份由该根的字段下标唯一确定。
 use crate::Failure;
 use crate::input::{Span, TypeClass};
 
 pub struct Input {
     pub source_len: usize,
+    /// 解构前至多一次整根交付的实参区间，Copy 也保留。
+    pub prior_handoff: Option<Span>,
     pub initializer: Span,
     pub copy: bool,
     /// 主构造器顺序的字段声明区间与实例化类型能力。
@@ -30,11 +32,11 @@ pub enum Outcome {
         handoffs: Vec<(usize, Span)>,
         drops: Vec<usize>,
     },
-    /// 首个 L0131，附本次使用、先前移动和所选形参声明。
+    /// 首个 L0131，附本次使用和先前移动。仅调用处的错误带所选形参声明。
     Rejected {
         primary: Span,
         origin: Span,
-        parameter: Span,
+        parameter: Option<Span>,
     },
 }
 
@@ -43,6 +45,12 @@ impl Input {
         let valid = |s: Span| s.start < s.end && s.end <= self.source_len;
         if !valid(self.initializer) {
             return Err(Failure::Invalid("invalid destructuring initializer"));
+        }
+        if self
+            .prior_handoff
+            .is_some_and(|span| !valid(span) || span.end > self.initializer.start)
+        {
+            return Err(Failure::Invalid("invalid prior whole-root argument"));
         }
         if self.fields.is_empty() || self.bindings.len() != self.fields.len() {
             return Err(Failure::Invalid("requires a complete nonempty pattern"));
@@ -86,16 +94,25 @@ impl Input {
     }
 }
 
-/// 校验整个输入后一次建立全部绑定。Consume 在 initializer 处移走根，不创建新资源。
+/// 校验整个输入后，仅在根仍可用时一次建立全部绑定，不创建新资源。
 pub fn check(input: &Input) -> Result<Outcome, Failure> {
     input.validate()?;
+    if let Some(origin) = input.prior_handoff
+        && !input.copy
+    {
+        return Ok(Outcome::Rejected {
+            primary: input.initializer,
+            origin,
+            parameter: None,
+        });
+    }
     let mut moved = vec![None; input.fields.len()];
     let mut handoffs = Vec::new();
     for usage in &input.uses {
         let rejected = |origin| Outcome::Rejected {
             primary: usage.span,
             origin,
-            parameter: usage.parameter,
+            parameter: Some(usage.parameter),
         };
         let Some(id) = usage.field else {
             if !input.copy {

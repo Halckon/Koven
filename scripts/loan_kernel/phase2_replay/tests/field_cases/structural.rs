@@ -79,7 +79,7 @@ fn a_copy_keeps_the_whole_source_but_a_consuming_split_moves_it_once() {
         Ok(Outcome::Rejected {
             primary: site(214, 218),
             origin: site(197, 201),
-            parameter: site(82, 111)
+            parameter: Some(site(82, 111))
         })
     );
     let twice = probe(
@@ -93,7 +93,7 @@ fn a_copy_keeps_the_whole_source_but_a_consuming_split_moves_it_once() {
         Ok(Outcome::Rejected {
             primary: site(213, 218),
             origin: site(197, 202),
-            parameter: site(79, 97)
+            parameter: Some(site(79, 97))
         })
     );
 }
@@ -138,7 +138,7 @@ fn source_field_reads_and_binding_moves_report_the_first_unavailable_value() {
             Ok(Outcome::Rejected {
                 primary,
                 origin,
-                parameter
+                parameter: Some(parameter)
             }),
             "{calls}"
         );
@@ -283,4 +283,64 @@ fn moving_one_ordinary_field_stays_on_the_partial_move_diagnostic_path() {
             parameter: site(79, 97)
         })
     );
+}
+
+fn before_split(ty: &str, extra: &str, suffix: &str) -> String {
+    let decls = format!("fun deliver(own item: Pair<{ty}>): Unit {{}}\n{extra}");
+    probe(&decls, ty, "second, first", suffix).replace("    val (", "    deliver(pair)\n    val (")
+}
+
+#[test]
+fn a_prior_whole_handoff_is_checked_at_the_initializer() {
+    for (extra, suffix, primary, origin) in [
+        ("", "", site(215, 219), site(183, 187)),
+        (TAKE, "    take(first)\n", site(253, 257), site(221, 225)),
+    ] {
+        let text = before_split("Resource, Int", extra, suffix);
+        let input = from_source(&text, "probe").unwrap();
+        assert_eq!(input.initializer, primary);
+        assert_eq!(input.prior_handoff, Some(origin));
+        assert_eq!(
+            check(&input),
+            Ok(Outcome::Rejected {
+                primary,
+                origin,
+                parameter: None
+            })
+        );
+    }
+}
+
+#[test]
+fn a_copy_before_the_split_leaves_both_bindings_and_the_source_usable() {
+    let text = before_split(
+        "Int, Int",
+        TAKE_INT,
+        "    takeInt(first)\n    takeInt(second)\n    deliver(pair)\n",
+    );
+    let input = from_source(&text, "probe").unwrap();
+    let start = text.find("    deliver(pair)").unwrap() + "    deliver(".len();
+    assert_eq!(input.prior_handoff, Some(site(start, start + 4)));
+    assert_eq!(
+        check(&input),
+        Ok(Outcome::Accepted {
+            handoffs: vec![],
+            drops: vec![]
+        })
+    );
+}
+
+#[test]
+fn a_prior_handoff_must_be_one_direct_whole_value_and_cannot_mask_an_invalid_suffix() {
+    let text = before_split("Resource, Int", TAKE, "    take(first)\n");
+    for invalid in [
+        text.replace("deliver(pair)", "deliver(pair)\n    deliver(pair)"),
+        text.replace("deliver(pair)", "deliver((pair))"),
+        text.replace("deliver(pair)", "take(pair.first)"),
+        text.replace("deliver(own item", "deliver(borrow item"),
+        text.replace("take(first)", "take((first))"),
+    ] {
+        crate::host::with_source(&invalid, |_, _, _| Ok(())).unwrap();
+        assert!(from_source(&invalid, "probe").is_err(), "{invalid}");
+    }
 }
