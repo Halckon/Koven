@@ -1,8 +1,8 @@
-# Koven v0.47：集合、索引与解构
+# Koven v0.48：集合、索引与解构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.48） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.48 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 顺序容器的表示与索引语义
 
@@ -218,7 +218,10 @@ v1 不提供顺序容器 `getOrNull`。当前类型系统既不能用普通 `T?`
    - `Map<K,V?>` 允许 nullable 存储。`withValue` 的 false 是 Missing，true 时 action 可读取 null
      payload；`requireValue` 同样借用确定存在的 nullable 槽位。旧按值 nullable 查询不能表达三态，
      对 nullable V 不以扁平 null 代替缺失，须使用上述控制流接口；
-   - 包含性检查：`key in map` 或 `map.contains(key)` 返回 `Boolean`。
+   - 包含性检查：`key in map` 与 `key !in map` 按源码顺序各求值一次，先左侧 `key`，再右侧
+     `map`。左侧求值提前退出时，右侧不求值；提前退出时已求值的临时值遵循普通清理规则。
+     查询沿 Map 和键的普通共享借用规则，借用保持到本次查询结束。键存在时 `in` 为 `true`，不存在时为 `false`；`!in` 反转该结果。
+     普通方法 `map.contains(key)` 遵循调用求值规则，先接收者再实参。
 4. **修改语义**：
    - `mutableMap.put(key, value)`：取得 `key` 与 `value` 的所有权（`own` 契约）；若覆盖旧条目，旧键与旧值各自就地精确析构一次；
    - `mutableMap[key] = value`：为 `put(key, value)` 的下标语法糖；
