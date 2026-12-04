@@ -125,6 +125,45 @@ fn finite_loops_keep_per_site_identity_across_the_backedge() {
 }
 
 #[test]
+fn short_and_long_paths_count_visits_per_block_even_at_high_block_ids() {
+    // 旁路上的块全部可达。短路直接跳到两个构造点共用的循环块。
+    let body = 256;
+    let mut blocks = vec![block([], Edge::Branch(body, 1))];
+    blocks.extend((1..body).map(|id| block([], Edge::Goto(id + 1))));
+    blocks.push(block(
+        [Op::Init(0), Op::Move(0), Op::Init(0), Op::Move(0)],
+        Edge::Branch(body, body + 1),
+    ));
+    blocks.push(block([], Edge::Return));
+    let cfg = input(blocks);
+    let prepared = Replay::new(&cfg).unwrap();
+    for rounds in [6, 7, 2] {
+        let mut path = vec![0];
+        let mut expected = vec![];
+        for step in 1..=rounds {
+            path.push(body);
+            for init in [0, 2] {
+                expected.push(event(
+                    step,
+                    init + 1,
+                    0,
+                    instance(body, init, step),
+                    Disposition::Move,
+                ));
+            }
+        }
+        path.push(body + 1);
+        assert_eq!(prepared.replay(&path), Ok(expected.clone()));
+        assert_eq!(prepared.verify(&path, &expected), Ok(()));
+        expected.last_mut().unwrap().instance.occurrence -= 1;
+        assert!(matches!(
+            prepared.verify(&path, &expected),
+            Err(Failure::Invalid(_))
+        ));
+    }
+}
+
+#[test]
 fn verification_rejects_wrong_iteration_owner_location_multiplicity_and_order() {
     let cfg = loop_input();
     let prepared = Replay::new(&cfg).unwrap();
