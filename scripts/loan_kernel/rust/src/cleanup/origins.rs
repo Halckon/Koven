@@ -2,12 +2,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::ResourceId;
+use super::trace::Disposition;
 use super::uniform::{ReturnSlot, summarize};
 use crate::Failure;
-use crate::input::{BlockId, LocalId};
+use crate::input::{BlockId, Input, LocalId};
 use crate::ownership::Checked;
 
-/// 在返回或覆盖前，一个槽的占用情况和所有可能的初始化点。
+/// 在到达某个清理点的路径中，一个槽的占用情况和所有可能的初始化点。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerResources {
     pub owner: LocalId,
@@ -46,12 +47,17 @@ impl ReturnSlot for Origins {
 pub fn return_resources(
     checked: &Checked,
 ) -> Result<BTreeMap<BlockId, Vec<OwnerResources>>, Failure> {
-    resources_with_overwrites(checked, |_, _, _| {})
+    resources_with_drops(
+        checked.graph().input(),
+        checked.graph().order(),
+        |_, _, _| {},
+    )
 }
 
-pub(super) fn resources_with_overwrites(
-    checked: &Checked,
-    mut at_overwrite: impl FnMut(BlockId, usize, OwnerResources),
+pub(super) fn resources_with_drops(
+    input: &Input,
+    order: &[BlockId],
+    mut at_drop: impl FnMut((BlockId, usize), Disposition, OwnerResources),
 ) -> Result<BTreeMap<BlockId, Vec<OwnerResources>>, Failure> {
     let resources = |owner, slot: Origins| OwnerResources {
         owner,
@@ -59,8 +65,9 @@ pub(super) fn resources_with_overwrites(
         origins: slot.sites,
     };
     summarize(
-        checked,
-        |block, index, owner, slot| at_overwrite(block, index, resources(owner, slot)),
+        input,
+        order,
+        |site, kind, owner, slot| at_drop(site, kind, resources(owner, slot)),
         |owner, slot| Ok(resources(owner, slot)),
     )
 }

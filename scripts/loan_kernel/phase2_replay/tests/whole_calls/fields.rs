@@ -1,8 +1,8 @@
 use super::whole_call_input::project_with_parameters;
 use super::{AFTER, site};
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{Mode, Op, TypeClass};
-use koven_offline_kernel::ownership::check_flow;
+use koven_offline_kernel::input::{Mode, Op, Span, TypeClass};
+use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
 
 const AFTER_FIELD: &str =
     include_str!("../../../differential_cases/move-after-field-borrow-call.ko");
@@ -232,6 +232,11 @@ fn a_field_call_and_fresh_assignment_preserve_the_returned_roots_availability() 
     }
 }
 
+fn first_handoff(source: &str, name: &str) -> Span {
+    let start = source.find(&format!(".id, {name})")).unwrap() + ".id, ".len();
+    site(start, start + name.len())
+}
+
 #[test]
 fn moving_a_root_after_field_handoff_preserves_the_rhs_and_return_diagnostic_sites() {
     let names = ["original", "unrelated"];
@@ -283,6 +288,18 @@ fn moving_a_root_after_field_handoff_preserves_the_rhs_and_return_diagnostic_sit
                             conflict: None,
                         })
                     });
+                    let handoff = first_handoff(&source, names[owned]);
+                    let prior = if from == owned {
+                        // RHS 和返回都读空槽时，即使同源也有两处失败。
+                        (returned != owned).then_some(handoff)
+                    } else if returned == to {
+                        None
+                    } else if from == to {
+                        Some(handoff) // 自赋值保留实例，另一根只在调用处交付过。
+                    } else {
+                        Some(rhs_span)
+                    };
+                    assert_eq!(unique_prior_move(&input), Ok(prior), "{source}");
                     assert_eq!(check_flow(input), expected, "{source}");
                 }
             }
@@ -417,6 +434,16 @@ fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
                     } else {
                         None
                     };
+                    let prior = if fresh == first {
+                        // 回填抹去首次交付，返回空槽只能追到第二次调用。
+                        (returned == own).then_some(site(owned, owned + names[own].len()))
+                    } else if own == first && returned != first {
+                        Some(first_handoff(&source, names[first]))
+                    } else {
+                        // 第二次调用失败后，返回也失败。
+                        None
+                    };
+                    assert_eq!(unique_prior_move(&input), Ok(prior), "{source}");
                     assert_eq!(
                         check_flow(input).err(),
                         failed.map(|(code, local, span)| Failure::Reject {
@@ -479,6 +506,46 @@ fn the_repeated_field_call_resolves_its_own_field_and_requires_the_same_declarat
         assert!(
             project_with_parameters(&unsupported, "transfer").is_err(),
             "{unsupported}"
+        );
+    }
+}
+
+#[test]
+fn only_an_unavailable_field_read_exposes_the_member_name_for_native_comparison() {
+    use super::whole_call_input::check_with_field_location;
+
+    for (moved, root) in [(0, "original"), (1, "unrelated")] {
+        for returned in 0..2 {
+            let source = two_calls(moved, 1 - moved, 1 - moved, returned)
+                .replace(".id", ". /* memberCode 🍂 */ memberCode")
+                .replace("val id:", "val memberCode:");
+            let read = source.rfind(&format!("{root}.")).unwrap();
+            let member = source[read..].find("memberCode,").unwrap() + read;
+            let end = member + "memberCode".len();
+            let (result, native_primary) = check_with_field_location(&source, "transfer").unwrap();
+            assert_eq!(
+                result,
+                Err(Failure::Reject {
+                    code: "LOAN_UNAVAILABLE",
+                    local: moved,
+                    span: site(read, end),
+                    conflict: None,
+                })
+            );
+            assert_eq!(native_primary, Some(site(member, end)));
+        }
+    }
+
+    for control in [
+        DURING_FIELD.to_string(),
+        two_calls(0, 1, 0, 0),
+        two_calls(0, 0, 1, 1),
+        two_calls(0, 0, 1, 0),
+    ] {
+        let expected = check_flow(project_with_parameters(&control, "transfer").unwrap().0);
+        assert_eq!(
+            check_with_field_location(&control, "transfer").unwrap(),
+            (expected, None)
         );
     }
 }

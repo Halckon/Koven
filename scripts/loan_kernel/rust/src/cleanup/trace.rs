@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::{ResourceId, check_effects, replay_events, validate_path, visit_returns};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId};
-use crate::ownership::check_validated_flow;
+use crate::ownership::{check_validated_flow, validate_flow_input};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Instance {
@@ -37,14 +37,14 @@ pub struct Event {
     pub disposition: Disposition,
 }
 
-/// 保存已通过整图所有权检查的不可变输入。每次重放独立计算实例和义务。
+/// 所有移动槽都参与整图检查，只有词法资源产生实例事件。每次重放独立计算实例和义务。
 pub struct Replay<'a> {
     input: &'a Input,
 }
 
 impl<'a> Replay<'a> {
     pub fn new(input: &'a Input) -> Result<Self, Failure> {
-        crate::graph::validate_input(input)?;
+        validate_flow_input(input)?;
         check_validated_flow(input)?;
         Ok(Self { input })
     }
@@ -58,11 +58,19 @@ impl<'a> Replay<'a> {
     fn visit_path(&self, path: &[BlockId], mut emit: impl FnMut(Event)) -> Result<(), Failure> {
         validate_path(self.input, path)?;
         let mut state = TraceState::default();
-        let mut visits = vec![0; self.input.blocks.len()];
+        // 至多八步时直接数此前经过同一块的次数，整条路径最多比较 28 次。
+        // 长路径保留按块索引的计数，避免循环轮次增加时反复扫描前缀。
+        let mut visits = (path.len() > 8).then(|| vec![0; self.input.blocks.len()]);
         for (step, &id) in path.iter().enumerate() {
             check_effects(self.input, &self.input.blocks[id])?;
-            visits[id] += 1;
-            state.visit(self.input, step, id, visits[id], &mut emit)?;
+            let occurrence = match &mut visits {
+                Some(counts) => {
+                    counts[id] += 1;
+                    counts[id]
+                }
+                None => 1 + path[..step].iter().filter(|&&prior| prior == id).count(),
+            };
+            state.visit(self.input, step, id, occurrence, &mut emit)?;
         }
         state.finish(self.input, path, emit);
         Ok(())
@@ -93,7 +101,8 @@ pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
 
 /// 枚举预算内每条完整的无环返回路径，保留途中交付、显式离域和返回事件，以及无事件路径。
 pub fn all_returns(input: &Input) -> Result<BTreeMap<Vec<BlockId>, Vec<Event>>, Failure> {
-    let order = crate::graph::dag_order(input)?;
+    validate_flow_input(input)?;
+    let order = crate::graph::validated_dag_order(input)?;
     crate::ownership::check_dag(input, &order)?;
     let mut traces = BTreeMap::new();
     visit_returns(

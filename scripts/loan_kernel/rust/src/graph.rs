@@ -62,20 +62,26 @@ fn validate_call(
         {
             return Err(Failure::Invalid("invalid projected field declaration"));
         }
-        if !matches!(params.as_slice(), [shared, own] if shared.mode == Mode::Shared && own.mode == Mode::Own)
-        {
+        let valid_modes = match params.as_slice() {
+            [a, b] => matches!(
+                (a.mode, b.mode),
+                (Mode::Shared, Mode::Own) | (Mode::Own, Mode::Shared)
+            ),
+            _ => false,
+        };
+        if !valid_modes {
             return Err(Failure::Invalid(
                 "projected call requires a shared field and an owned root",
             ));
         }
     }
     let mut previous_end = span.start;
-    for (i, (param, arg)) in params.iter().zip(args).enumerate() {
+    for (param, arg) in params.iter().zip(args) {
         let local = input
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
-        let ty = if i == 0
+        let ty = if param.mode == Mode::Shared
             && let Some(field) = borrowed_field
         {
             if local.ty != field.owner {
@@ -213,7 +219,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
     Ok(())
 }
 
-/// 清理查询只接受需要词法析构的资源槽。
+/// 返回清理计划只接受需要词法析构的资源槽。
 pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     validate_structure(input)?;
     if input
@@ -242,9 +248,13 @@ pub fn validate(input: Input) -> Result<Validated, Failure> {
     Ok(Validated { input, order })
 }
 
-/// 显式 DFS 栈保存当前路径的后继迭代器。逆后序保证前驱先于合流块。
 pub(crate) fn dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
     validate_input(input)?;
+    validated_dag_order(input)
+}
+
+/// 调用方已验证整图结构及各自允许的槽类型。逆后序保证前驱先于合流块。
+pub(crate) fn validated_dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
     #[derive(Clone, Copy)]
     enum Visit {
         Unseen,
