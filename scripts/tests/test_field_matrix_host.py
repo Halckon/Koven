@@ -60,3 +60,26 @@ class FieldMatrixHostTests(unittest.TestCase):
                 self.assertEqual(host.run(self.sources), (status, []))
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"0\tACCEPT\n")):
             self.assertEqual(host.run(self.sources), ("PROCESS_ERROR", []))
+
+    def test_frontend_keeps_errors_in_place_and_selects_both_flags_before_sources(self):
+        stdout = (b"0\tHOST_ERROR\n1\tDIFFERENT\t2\tL0134\t1\t2\t2\t3\t3\t6\n"
+                  b"2\tMATCH\t0\tACCEPT\n3\tREAD_ERROR\n")
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout)) as cargo:
+            self.assertEqual(host.run(self.sources, frontend=True, local_owner=True), ("OK", [
+                ("HOST_ERROR", None, None), ("DIFFERENT", 2, ("L0134", (1, 2), (2, 3), (3, 6))),
+                ("MATCH", 0, ("ACCEPT", None, None, None)), ("READ_ERROR", None, None),
+            ]))
+        args = cargo.call_args.args[0]
+        self.assertEqual(args[args.index("--") + 1:], ["--frontend", "--local-owner", *self.sources])
+
+    def test_frontend_rejects_mixed_protocol_missing_columns_and_impossible_counts(self):
+        rejected = b"L0135\t1\t2\t2\t3\t3\t6"
+        for row in (b"ACCEPT", rejected, b"MATCH", b"MATCH\t0", b"MATCH\tACCEPT",
+                    b"OTHER\t0\tACCEPT", b"MATCH\t0\tHOST_ERROR", b"MATCH\t1\tACCEPT",
+                    b"DIFFERENT\t0\t" + rejected, b"MATCH\t3\t" + rejected,
+                    b"MATCH\t1\t" + rejected[:-2], b"MATCH\t1\t" + rejected[:-1] + b"7"):
+            completed = subprocess.CompletedProcess([], 0, b"0\t" + row + b"\n")
+            with self.subTest(row=row), patch.object(subprocess, "run", return_value=completed):
+                self.assertEqual(host.run(self.sources[:1], frontend=True), ("PROTOCOL_ERROR", []))
+        self.assertEqual(self.observed(b"0\tMATCH\t0\tACCEPT\n1\tACCEPT\n2\tACCEPT\n3\tREAD_ERROR\n"),
+                         ("PROTOCOL_ERROR", []))
