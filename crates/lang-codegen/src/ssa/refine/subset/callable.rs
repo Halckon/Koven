@@ -8,6 +8,7 @@ mod direct_unwind;
 mod joins;
 mod nullable_place;
 mod owned_string_print;
+mod shared_field_argument;
 
 use lang_frontend::{
     ast::ExpressionId,
@@ -338,7 +339,9 @@ impl Checker<'_, '_> {
             )
         });
         // A terminal abort uses its message after operand evaluation, with no normal cleanup.
-        if (self.span_has_control_transfer_except(call_node.span(), Some(call))
+        let has_control_transfer =
+            self.span_has_control_transfer_except(call_node.span(), Some(call));
+        if (has_control_transfer
             && !self.call_has_field_replace(call)
             && !is_extension
             && !is_deinit
@@ -360,6 +363,13 @@ impl Checker<'_, '_> {
             || !self.unspecialized(root)
         {
             return false;
+        }
+        if !has_control_transfer
+            && self.has_owned_generic_list_field_argument(call, value, parameter, projection)
+            && !self.span_has_result_propagation(call_node.span())
+        {
+            self.migrated = true;
+            return true;
         }
         let (field_ok, is_migrated_field) = if let Some(ok) = self.borrowed_enum_payload(projection)
         {

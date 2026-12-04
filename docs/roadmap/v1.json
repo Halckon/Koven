@@ -1113,13 +1113,14 @@
         "0364",
         "0365",
         "0370",
-        "0837"
+        "0837",
+        "0852"
       ],
       "links": [
         "architecture/borrowed-closure-escape.md",
         "adr/accepted/0034-refine-closures-and-callable-views.md"
       ],
-      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。"
+      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。"
     },
     {
       "id": "N05",
@@ -1938,7 +1939,8 @@
         "0812",
         "0813",
         "0850",
-        "0851"
+        "0851",
+        "0853"
       ],
       "links": [
         "proposals/measurement-distribution.md",

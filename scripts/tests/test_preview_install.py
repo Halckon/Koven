@@ -432,6 +432,30 @@ class PreviewInstallProtocol(unittest.TestCase):
                 self.assertEqual(result.stdout, b'')
                 self.assertIn(message, result.stderr)
 
+    def test_release_receipt_checks_every_command_environment(self):
+        macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+        for inputs, override in ((macos, 'DYLD_LIBRARY_PATH'), (linux, 'LD_LIBRARY_PATH')):
+            receipt = inputs[2]
+            original = receipt.read_bytes()
+            for changed, message in (
+                (None, b'command 2 has no valid recorded environment'),
+                ({'PATH': 1}, b'command 2 has no valid recorded environment'),
+                ({override: '/tmp/unexpected-library-path'}, b'loader overrides are not supported'),
+            ):
+                with self.subTest(override=override, environment=changed):
+                    data = json.loads(original)
+                    command = data['commands'][1]
+                    if changed is None:
+                        del command['env']
+                    else:
+                        command['env'] = changed
+                    receipt.write_text(json.dumps(data))
+                    result = self.release_receipt(macos, linux)
+                    self.assertEqual(result.returncode, 1, result.stderr.decode())
+                    self.assertEqual(result.stdout, b'')
+                    self.assertIn(message, result.stderr)
+            receipt.write_bytes(original)
+
     def test_release_receipt_rejects_nul_in_the_cleanup_sentinel_path(self):
         inputs = {lane: self.release_inputs(lane) for lane in ('macos', 'linux')}
         for lane, (archive, checksum, receipt) in inputs.items():

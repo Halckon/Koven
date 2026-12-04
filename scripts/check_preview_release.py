@@ -162,6 +162,10 @@ def verify_install_commands(result, contract, *, require_dependency_preparation=
                 or 'failure' in record or record.get('timed_out') is not False or type(record.get('exit')) is not int
                 or record['exit'] != expected['exit']):
             raise ValueError(f'command {number} did not complete with the expected exit status and oracle')
+        environment = record.get('env')
+        if not isinstance(environment, dict) or any(not isinstance(value, str) for value in environment.values()):
+            raise ValueError(f'command {number} has no valid recorded environment')
+        check_loader_environment(environment)
         for stream in ('stdout', 'stderr'):
             oracle = base64.b64encode(expected[stream].encode('utf-8')).decode('ascii')
             if record.get(f'{stream}_base64') != oracle:

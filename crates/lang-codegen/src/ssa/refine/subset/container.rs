@@ -920,6 +920,22 @@ impl Checker<'_, '_> {
             .any(|(_, candidate)| !self.inside_enclosing_lambda(span, candidate.span()))
     }
 
+    pub(super) fn span_has_result_propagation(&self, span: Span) -> bool {
+        self.inputs
+            .parsed
+            .ast()
+            .expressions()
+            .iter()
+            .any(|(id, candidate)| {
+                let target = candidate.span();
+                span.source_id() == target.source_id()
+                    && span.start() <= target.start()
+                    && target.end() <= span.end()
+                    && self.inputs.typed.result_propagation(self.id(id)).is_some()
+                    && !self.inside_enclosing_lambda(span, target)
+            })
+    }
+
     fn inside_enclosing_lambda(&self, span: Span, target: Span) -> bool {
         self.inputs
             .parsed

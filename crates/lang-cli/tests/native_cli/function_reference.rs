@@ -29,6 +29,30 @@ fun main(): Unit {
 }
 
 #[test]
+fn function_reference_borrows_the_list_field_of_a_generic_local_owner() {
+    let source = r#"
+class Bucket<T>(val label: String, var values: MutableList<T>)
+
+fun isHigh(x: Int): Boolean = x >= 20
+
+fun countBy(items: MutableList<Int>, pred: (Int) -> Boolean): Int {
+    var n = 0
+    for (x in items) {
+        if (pred(x)) { n = n + 1 }
+    }
+    return n
+}
+
+fun main(): Unit {
+    val bucket = Bucket<Int>("latency", mutableListOf(5, 15, 25, 35))
+    println("fn-ref >=20: ${countBy(bucket.values, ::isHigh)}")
+    println("remaining values: ${bucket.values.size}")
+}
+"#;
+    assert_both_native_entries(source, b"fn-ref >=20: 2\nremaining values: 4\n");
+}
+
+#[test]
 fn function_reference_keeps_unsupported_targets_deferred() {
     let cases = [
         (
