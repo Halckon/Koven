@@ -246,6 +246,8 @@ Rust 的 `field_values` 已按宿主提供的声明身份核对一级字段的�
 | 单层字段 | 64 份字段重借源码在宿主、Rust 与固定 v1 工件之间核对首条判定。共享字段与随后整值交付的组合另有手写中立输入回归。[字段矩阵](offline-kernel-development-plan.md#更换编译器后重放-64-份字段重借源码) · [组合调用](../../scripts/loan_kernel/rust/tests/shared_field_own.rs) | 从真实源码为该组合同时提取所选字段、被交付的根及形参声明位置。 |
 | 双文件返回借用 | 在同一快照按文件选择 leaf 与 wrapper，并核对正常返回的来源。更换文件加载顺序时，字节区间仍隶属原文件。[双文件宿主](../../scripts/loan_kernel/phase2_replay/tests/origin_input/project.rs) · [项目回归](../../scripts/loan_kernel/phase2_replay/tests/origins.rs) | 从同一双文件快照提取调用方事件，验证最后使用和提前移动。 |
 
+上表之后，项目宿主已从同一快照提取直线调用方事件。调用方可与 wrapper 同文件，也可独占第三个文件。后者在六种文件加载顺序下核对最后读取和提前消费，两个固定工件另核对输出和拒绝区间。消费形参仍须与调用方同文件。跨编译单元的独立交付仍待验证。[三文件调用方证据](offline-kernel-development-plan.md#调用方独占第三个文件)
+
 J30 的生产准入仍需独立裁决。基线轮换沿用 §2.9 的十例分母，§2.10 的共同出口原件保留单独的原生验收结果。
 
 ### 2.9 #518 首批离线切片验收基线
