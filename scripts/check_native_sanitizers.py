@@ -17,6 +17,10 @@ EXPORT_TEST = "native_sanitizer_tests::asan_instruments_generated_user_runtime_a
 PROVIDER_EXPORT_TEST = "native_sanitizer_tests::map_provider::map_provider_resource_histories_export_real_ir"
 MAP_EXPORT_TEST = "native_sanitizer_tests::map_sanitizer_program_exports_ir_and_runs_clean"
 CONFORMANCE_EXPORT_TEST = "native_sanitizer_tests::conformance::v1_programs_export_verified_sanitizer_ir"
+CONFORMANCE_EXPORT_COMMAND = (
+    "bash", "scripts/run_codegen_default_tests.sh", "--offline",
+    CONFORMANCE_EXPORT_TEST, "--", "--exact", "--nocapture",
+)
 CONFORMANCE_PROGRAMS = {
     "raii_state_machine": "Session.apply",
     "varint_codec": "Reader.next",
@@ -313,8 +317,7 @@ def conformance_identities(export):
 
 def check_conformance(directory, clang, symbolizer, asan_env, lsan_entry):
     export = directory / "conformance-fixtures"
-    result = checked(["bash", "scripts/run_codegen_default_tests.sh", "--offline",
-                      CONFORMANCE_EXPORT_TEST, "--", "--exact", "--nocapture"], directory, "export-conformance",
+    result = checked(list(CONFORMANCE_EXPORT_COMMAND), directory, "export-conformance",
                      timeout=900, env={"KOVEN_SANITIZER_CONFORMANCE_ARTIFACTS": str(export)})
     assert_export_ran(result.stdout.decode(), CONFORMANCE_EXPORT_TEST)
     identities = conformance_identities(export)

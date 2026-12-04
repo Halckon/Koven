@@ -10,7 +10,7 @@ import zipfile
 from zlib import error as DeflateError
 
 from check_native_sanitizers import (
-    CONFORMANCE_EXPORT_TEST, CONFORMANCE_PROGRAMS, assert_export_ran, assert_lsan_entry,
+    CONFORMANCE_EXPORT_COMMAND, CONFORMANCE_EXPORT_TEST, CONFORMANCE_PROGRAMS, assert_export_ran, assert_lsan_entry,
     conformance_witnesses, function_body,
 )
 from check_preview_install import load_json, sha256
@@ -204,6 +204,8 @@ def verify_v1_program_sanitizers(directory, corpus):
         raise ValueError("expected sanitizer conformance identities to be a list")
     export_digests = {}
     export = read_command(directory, "export-conformance", export_digests)
+    if export["argv"] != list(CONFORMANCE_EXPORT_COMMAND):
+        raise ValueError("V1 conformance exporter command differs from the required test invocation")
     checkout_path = directory / "compiler-sha.command.json"
     checkout_data = checkout_path.read_bytes()
     checkout = load_json(checkout_data)

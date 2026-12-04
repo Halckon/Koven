@@ -100,6 +100,7 @@
 [SPEC-0851：Preview 归档拒绝文件与父目录冲突](0851-preview-archive-file-parent.md)。
 [SPEC-0852：具名泛型类的列表字段作为共享调用实参](0852-concrete-list-field-call-borrow.md)。
 [SPEC-0853：Preview 验收命令记录实际环境](0853-preview-command-environment-evidence.md)。
+[SPEC-0854：Linux 程序证据核对导出测试命令](0854-program-sanitizer-export-command.md)。
 [SPEC-0811：接通正式候选离线证据门禁](0811-offline-release-evidence.md)。
 [SPEC-0812：核对 Linux ASan/LSan 的 V1 程序归档](0812-linux-program-sanitizer-evidence.md)。
 [SPEC-0813：核对正式发布的 Actions 来源](0813-actions-release-provenance.md)。

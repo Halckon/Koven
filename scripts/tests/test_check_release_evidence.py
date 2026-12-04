@@ -357,8 +357,10 @@ class ReleaseEvidenceTests(unittest.TestCase):
             (at / f"{label}.command.json").write_text(json.dumps({"argv": argv, "cwd": "/runner/checkout", "env": env or {}}))
 
         command(directory, "compiler-sha", ["git", "rev-parse", "HEAD"])
-        command(directory, "export-conformance", ["cargo", "test", CONFORMANCE_EXPORT_TEST],
-                {"KOVEN_SANITIZER_CONFORMANCE_ARTIFACTS": "/runner/conformance-fixtures"})
+        command(directory, "export-conformance", [
+            "bash", "scripts/run_codegen_default_tests.sh", "--offline",
+            CONFORMANCE_EXPORT_TEST, "--", "--exact", "--nocapture",
+        ], {"KOVEN_SANITIZER_CONFORMANCE_ARTIFACTS": "/runner/conformance-fixtures"})
         (directory / "export-conformance.stdout").write_text(
             f"test {CONFORMANCE_EXPORT_TEST} ... ok\n"
             "test result: ok. 1 passed; 0 failed; 0 ignored;\n"
@@ -446,6 +448,17 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertEqual(receipt["programs_passed"], 10)
         self.assertEqual(receipt["artifact_zip_sha256"], digest)
         self.assertEqual(receipt["lsan_worker_sha256"], hashlib.sha256(worker_source).hexdigest())
+
+        exporter = directory / "export-conformance.command.json"
+        exporter_original = exporter.read_bytes()
+        expected_command = json.loads(exporter_original)
+        with self.subTest("unrelated exporter command"):
+            try:
+                exporter.write_text(json.dumps(dict(expected_command, argv=["cargo", "--version"])))
+                with self.assertRaisesRegex(ValueError, "conformance exporter command"):
+                    release.verify_v1_program_sanitizers(directory, corpus)
+            finally:
+                exporter.write_bytes(exporter_original)
 
         checkout = directory / "compiler-sha.command.json"
         original = checkout.read_bytes()

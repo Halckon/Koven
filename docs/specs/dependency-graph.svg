@@ -124,6 +124,7 @@
   <path d="M 6860 294 C 6860 326, 6596 344, 6596 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 138 C 6860 170, 1844 344, 1844 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 138 C 6860 170, 9236 188, 9236 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 6860 138 C 6860 170, 6860 344, 6860 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 138 C 7124 170, 2900 188, 2900 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 138 C 7124 170, 1844 344, 1844 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 138 C 7124 170, 3956 344, 3956 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -162,6 +163,7 @@
   <path d="M 2372 918 C 2372 950, 1844 968, 1844 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5804 450 C 5804 482, 4220 500, 4220 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5804 450 C 5804 482, 4220 656, 4220 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 9236 294 C 9236 326, 6860 344, 6860 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4880 92, 4880 257, 9460 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 5052 92, 5052 266, 9804 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -792,6 +794,10 @@
   <text x="6596" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0853</text>
   <text x="6596" y="417" text-anchor="middle" font-size="13">Preview 验收命令记录</text>
   <text x="6596" y="435" text-anchor="middle" font-size="13">实际环境</text>
+  <rect x="6740" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="6860" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0854</text>
+  <text x="6860" y="417" text-anchor="middle" font-size="13">Linux 程序证据核对导出</text>
+  <text x="6860" y="435" text-anchor="middle" font-size="13">测试命令</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，535 份</text>

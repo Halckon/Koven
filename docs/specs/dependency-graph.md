@@ -148,6 +148,7 @@ subgraph Gactive["现行 active"]
   S0851["S0851<br/>Preview 归档拒绝文件与父目录冲突"]
   S0852["S0852<br/>具名泛型类的列表字段作为共享调用实参"]
   S0853["S0853<br/>Preview 验收命令记录实际环境"]
+  S0854["S0854<br/>Linux 程序证据核对导出测试命令"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -272,6 +273,7 @@ S0805 --> S0851
 S0805 --> S0853
 S0812 --> S0632
 S0812 --> S0850
+S0812 --> S0854
 S0813 --> S0626
 S0813 --> S0632
 S0813 --> S0745
@@ -310,6 +312,7 @@ S0841 --> S0845
 S0843 --> S0845
 S0844 --> S0847
 S0844 --> S0848
+S0850 --> S0854
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -484,6 +487,7 @@ ARCH --> S0853
 | SPEC-0851 | active | [0851-preview-archive-file-parent.md](active/0851-preview-archive-file-parent.md) |
 | SPEC-0852 | active | [0852-concrete-list-field-call-borrow.md](active/0852-concrete-list-field-call-borrow.md) |
 | SPEC-0853 | active | [0853-preview-command-environment-evidence.md](active/0853-preview-command-environment-evidence.md) |
+| SPEC-0854 | active | [0854-program-sanitizer-export-command.md](active/0854-program-sanitizer-export-command.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
