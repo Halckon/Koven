@@ -414,6 +414,11 @@ impl Checker<'_> {
                 }
             }
             Item::Deinit { body, .. } => {
+                let outer_facts = std::mem::take(&mut self.flow_facts);
+                let outer_versions = std::mem::take(&mut self.flow_versions);
+                let outer_pending = std::mem::take(&mut self.iteration_recovery.bindings);
+                let outer_suppressed =
+                    std::mem::replace(&mut self.iteration_recovery.suppressed, false);
                 let unit = self.types.intern(TypeKind::Builtin(BuiltinType::Unit));
                 self.callables.push(CallableContext {
                     return_type: unit,
@@ -427,6 +432,10 @@ impl Checker<'_> {
                 let result = self.check_statement(body);
                 self.current_receiver_mode = previous;
                 self.callables.pop();
+                self.flow_facts = outer_facts;
+                self.flow_versions = outer_versions;
+                self.iteration_recovery.bindings = outer_pending;
+                self.iteration_recovery.suppressed = outer_suppressed;
                 result?;
             }
         }
@@ -447,7 +456,10 @@ impl Checker<'_> {
     }
 
     fn check_function(&mut self, form: FunctionForm) -> Result<(), TypeCheckingError> {
-        let outer_pending = self.iteration_recovery.bindings.clone();
+        let outer_facts = std::mem::take(&mut self.flow_facts);
+        let outer_versions = std::mem::take(&mut self.flow_versions);
+        let outer_pending = std::mem::take(&mut self.iteration_recovery.bindings);
+        let outer_suppressed = std::mem::replace(&mut self.iteration_recovery.suppressed, false);
         let return_type = self.function_return_type(form)?;
         let annotation_span = match form {
             FunctionForm::Explicit { type_ref, .. } => {
@@ -460,51 +472,57 @@ impl Checker<'_> {
             annotation_span,
             loop_base: self.loop_depth,
         });
-        match form {
-            FunctionForm::ImplicitUnitAbsent => {}
-            FunctionForm::ImplicitUnitBlock(body) => {
-                self.check_statement(body)?;
-            }
-            FunctionForm::Explicit { body, .. } => match body {
-                FunctionBody::Absent => {}
-                FunctionBody::Expression { expression, .. } => {
-                    let expected = self.known_expected(return_type);
-                    self.check_expression(expression, expected, annotation_span)?;
+        let result = (|| -> Result<(), TypeCheckingError> {
+            match form {
+                FunctionForm::ImplicitUnitAbsent => {}
+                FunctionForm::ImplicitUnitBlock(body) => {
+                    self.check_statement(body)?;
                 }
-                FunctionBody::Block(body) => {
-                    let result = self.check_statement(body)?;
-                    if result.falls_through
-                        && !self.is_unit(return_type)
-                        && !self.is_error(return_type)
-                        && !self.is_deferred(return_type)
-                    {
-                        let primary = super::super::control_body::function_end_span(
-                            self.sources,
-                            self.parsed,
-                            body,
-                        )?;
-                        if let Some(label) = annotation_span {
-                            self.emit_with_label(
-                                self.missing_return_code,
-                                "non-Unit function can reach the end of its body",
-                                primary,
-                                label,
-                                format!("function returns {}", self.type_name(return_type)),
+                FunctionForm::Explicit { body, .. } => match body {
+                    FunctionBody::Absent => {}
+                    FunctionBody::Expression { expression, .. } => {
+                        let expected = self.known_expected(return_type);
+                        self.check_expression(expression, expected, annotation_span)?;
+                    }
+                    FunctionBody::Block(body) => {
+                        let result = self.check_statement(body)?;
+                        if result.falls_through
+                            && !self.is_unit(return_type)
+                            && !self.is_error(return_type)
+                            && !self.is_deferred(return_type)
+                        {
+                            let primary = super::super::control_body::function_end_span(
+                                self.sources,
+                                self.parsed,
+                                body,
                             )?;
-                        } else {
-                            self.emit(
-                                self.missing_return_code,
-                                "non-Unit function can reach the end of its body",
-                                primary,
-                            )?;
+                            if let Some(label) = annotation_span {
+                                self.emit_with_label(
+                                    self.missing_return_code,
+                                    "non-Unit function can reach the end of its body",
+                                    primary,
+                                    label,
+                                    format!("function returns {}", self.type_name(return_type)),
+                                )?;
+                            } else {
+                                self.emit(
+                                    self.missing_return_code,
+                                    "non-Unit function can reach the end of its body",
+                                    primary,
+                                )?;
+                            }
                         }
                     }
-                }
-            },
-        }
+                },
+            }
+            Ok(())
+        })();
         self.callables.pop();
+        self.flow_facts = outer_facts;
+        self.flow_versions = outer_versions;
         self.iteration_recovery.bindings = outer_pending;
-        Ok(())
+        self.iteration_recovery.suppressed = outer_suppressed;
+        result
     }
 
     pub(super) fn function_return_type(
@@ -621,7 +639,7 @@ impl Checker<'_> {
         expected_span: Option<Span>,
     ) -> Result<StatementCheck, TypeCheckingError> {
         let payload = self.ast().statements().get(id)?.payload().clone();
-        match payload {
+        let mut result = match payload {
             Statement::LambdaBody { elements } | Statement::ControlBody { elements } => {
                 self.check_value_elements(id, &elements, expected, expected_span)
             }
@@ -633,7 +651,11 @@ impl Checker<'_> {
                 })
             }
             _ => self.check_statement(id),
+        }?;
+        if !result.falls_through && !self.is_error(result.ty) {
+            result.ty = self.builtin(BuiltinType::Nothing);
         }
+        Ok(result)
     }
 
     fn check_elements(

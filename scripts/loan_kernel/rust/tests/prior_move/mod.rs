@@ -2,8 +2,10 @@ use super::{block, fixture};
 use Edge::{Branch, Goto, Return};
 use Op::{Init, Move, StorageDead, StorageLive, Transfer};
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{Edge, Op, Span, TypeClass};
-use koven_offline_kernel::ownership::unique_prior_move;
+use koven_offline_kernel::input::{
+    Argument, Block, Edge, Field, Input, Mode, Op, Parameter, Span, Statement, TypeClass,
+};
+use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
 
 fn site(start: usize) -> Span {
     Span {
@@ -100,21 +102,43 @@ fn only_prefixes_before_the_first_failure_and_reachable_predecessors_can_supply_
 }
 
 #[test]
-fn reachable_calls_are_unsupported_and_unreachable_structure_is_still_checked() {
+fn an_unresolved_projected_field_only_blocks_reachable_queries_after_structure_validation() {
     let mut cfg = fixture(vec![
         block(&[(Init(0), 1), (Move(0), 4), (Move(0), 8)], Return),
-        block(
-            &[(
-                Op::CallUnit {
-                    callee: 0,
-                    arguments: vec![],
-                },
-                20,
-            )],
-            Return,
-        ),
+        block(&[], Return),
     ]);
-    cfg.callees.push(vec![]);
+    cfg.types.push(TypeClass::Unknown);
+    cfg.callees.push(vec![
+        Parameter {
+            ty: 1,
+            mode: Mode::Shared,
+        },
+        Parameter {
+            ty: 0,
+            mode: Mode::Own,
+        },
+    ]);
+    cfg.blocks[1].statements.push(Statement {
+        op: Op::CallSharedFieldOwn {
+            callee: 0,
+            arguments: [
+                Argument {
+                    local: 0,
+                    span: site(10),
+                },
+                Argument {
+                    local: 1,
+                    span: site(14),
+                },
+            ],
+            field: Field {
+                owner: 0,
+                ty: 1,
+                span: site(2),
+            },
+        },
+        span: Span { start: 8, end: 20 },
+    });
 
     assert_eq!(unique_prior_move(&cfg), Ok(Some(site(4))));
     cfg.blocks[0].edge = Goto(1);
@@ -124,6 +148,176 @@ fn reachable_calls_are_unsupported_and_unreachable_structure_is_still_checked() 
     ));
     cfg.blocks.push(block(&[], Goto(99)));
     assert!(matches!(unique_prior_move(&cfg), Err(Failure::Invalid(_))));
+}
+
+fn call_block(locals: &[usize], edge: Edge) -> Block {
+    let arguments = locals
+        .iter()
+        .enumerate()
+        .map(|(index, &local)| Argument {
+            local,
+            span: site(10 + index * 4),
+        })
+        .collect();
+    let mut block = block(&[], edge);
+    block.statements.push(Statement {
+        op: Op::CallUnit {
+            callee: 0,
+            arguments,
+        },
+        span: Span { start: 8, end: 24 },
+    });
+    block
+}
+
+fn call_fixture(blocks: Vec<Block>, modes: &[Mode]) -> Input {
+    let mut cfg = fixture(blocks);
+    cfg.callees.push(
+        modes
+            .iter()
+            .map(|&mode| Parameter { ty: 0, mode })
+            .collect(),
+    );
+    cfg
+}
+
+#[test]
+fn two_own_arguments_identify_the_first_operand_but_three_report_two_failures() {
+    for (locals, modes, prior) in [
+        (vec![0, 0], vec![Mode::Own; 2], Some(site(10))),
+        (vec![0, 0, 0], vec![Mode::Own; 3], None),
+    ] {
+        let cfg = call_fixture(
+            vec![block(&[(Init(0), 1)], Goto(1)), call_block(&locals, Return)],
+            &modes,
+        );
+        assert_eq!(unique_prior_move(&cfg), Ok(prior));
+    }
+}
+
+#[test]
+fn a_later_borrow_in_the_same_call_can_trace_the_first_owned_operand() {
+    for mode in [Mode::Shared, Mode::Inout] {
+        let mut cfg = call_fixture(
+            vec![block(&[(Init(1), 1)], Goto(1)), call_block(&[1, 1], Return)],
+            &[Mode::Own, mode],
+        );
+        assert!(matches!(
+            check_flow(cfg.clone()),
+            Err(Failure::Reject { code: "LOAN_UNAVAILABLE", span, .. }) if span == site(14)
+        ));
+        assert_eq!(unique_prior_move(&cfg), Ok(Some(site(10))));
+
+        // 先借后交是权限冲突，不能把借用当作消费点。
+        cfg.callees[0].reverse();
+        assert_eq!(unique_prior_move(&cfg), Ok(None));
+    }
+}
+
+#[test]
+fn a_failed_borrow_needs_a_unique_reaching_move_on_every_failing_path() {
+    let mut cfg = call_fixture(
+        vec![
+            block(&[(Init(1), 1)], Branch(1, 2)),
+            block(&[(Move(1), 4)], Goto(3)),
+            block(&[], Goto(3)),
+            call_block(&[1], Return),
+        ],
+        &[Mode::Inout],
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(site(4))));
+    cfg.locals[1].mutable = false;
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    cfg.callees[0][0].mode = Mode::Shared;
+    cfg.blocks[2] = block(&[(Move(1), 4)], Goto(3));
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    cfg.blocks[0] = block(&[], Branch(1, 2));
+    cfg.blocks[1] = block(&[(Init(1), 1), (Move(1), 4)], Goto(3));
+    cfg.blocks[2] = block(&[], Goto(3));
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+}
+
+#[test]
+fn a_successful_call_consumes_each_owned_root_at_its_own_operand() {
+    let mut cfg = call_fixture(
+        vec![
+            block(&[(Init(0), 1), (Init(1), 4)], Goto(1)),
+            call_block(&[0, 1], Goto(2)),
+            block(&[], Return),
+        ],
+        &[Mode::Own; 2],
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    cfg.blocks[2] = block(&[(Move(1), 40)], Return);
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(site(14))));
+}
+
+#[test]
+fn a_rejected_handoff_cannot_supply_a_reason_for_a_later_move() {
+    let cfg = call_fixture(
+        vec![
+            block(&[(Init(1), 1)], Goto(1)),
+            call_block(&[1, 1], Goto(2)),
+            block(&[(Move(1), 40)], Return),
+        ],
+        &[Mode::Shared, Mode::Own],
+    );
+    assert!(matches!(
+        check_flow(cfg.clone()),
+        Err(Failure::Reject {
+            code: "LOAN_CONFLICT",
+            ..
+        })
+    ));
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+}
+
+#[test]
+fn observing_a_root_does_not_consume_it_after_the_call_returns() {
+    for mode in [Mode::Shared, Mode::Inout] {
+        let mut cfg = call_fixture(
+            vec![
+                block(&[(Init(1), 1)], Goto(1)),
+                call_block(&[1], Goto(2)),
+                block(&[(Move(1), 30)], Return),
+            ],
+            &[mode],
+        );
+        assert_eq!(check_flow(cfg.clone()), Ok(()));
+        cfg.blocks[2] = block(&[(Move(1), 30), (Move(1), 40)], Return);
+        assert_eq!(unique_prior_move(&cfg), Ok(Some(site(30))));
+    }
+}
+
+#[test]
+fn equal_operand_spans_on_different_branches_are_distinct_prior_sites() {
+    let cfg = call_fixture(
+        vec![
+            block(&[(Init(0), 1)], Branch(1, 2)),
+            call_block(&[0], Goto(3)),
+            call_block(&[0], Goto(3)),
+            block(&[(Move(0), 40)], Return),
+        ],
+        &[Mode::Own],
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+}
+
+#[test]
+fn a_loop_operand_is_a_prior_site_only_if_a_previous_iteration_consumed_the_value() {
+    let mut cfg = call_fixture(
+        vec![
+            block(&[(Init(0), 1)], Goto(1)),
+            call_block(&[0], Branch(1, 2)),
+            block(&[], Return),
+        ],
+        &[Mode::Own],
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(site(10))));
+    cfg.blocks[0] = block(&[(Init(0), 1), (Move(0), 4)], Goto(1));
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(site(4))));
+    cfg.blocks[0] = block(&[], Goto(1));
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
 }
 
 #[test]

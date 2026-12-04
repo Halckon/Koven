@@ -50,7 +50,7 @@ impl BodyChecker<'_> {
                 .insert(UnitStatementId::new(source, statement));
         }
         if let Some((constructor, key, value)) = self.map_parts(checked.ty) {
-            self.check_loop_reachable(source_exits, |checker| {
+            self.check_loop_paths(checked.falls_through, source_exits, |checker| {
                 checker.check_map_iteration(
                     source,
                     statement,
@@ -134,7 +134,7 @@ impl BodyChecker<'_> {
                 .rejected_iteration_headers
                 .push(UnitStatementId::new(source, statement));
         }
-        self.check_loop_reachable(source_exits, |checker| {
+        self.check_loop_paths(checked.falls_through, source_exits, |checker| {
             checker.check_repeating_flow(source, None, body, return_type, return_span, true)
         })?;
         if header_is_valid

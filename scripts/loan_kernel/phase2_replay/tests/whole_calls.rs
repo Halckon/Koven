@@ -1,10 +1,14 @@
 //! 从同一份 Phase 2 源码快照提取整值借用、交付和返回处的直接移动。
+#[path = "whole_calls/fields.rs"]
+mod fields;
 mod host;
+#[path = "whole_calls/moves.rs"]
+mod moves;
 mod whole_call_input;
 
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{Edge, Mode, Op, Span, TypeClass};
-use koven_offline_kernel::ownership::check_flow;
+use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
 use whole_call_input::project;
 
 const AFTER: &str = include_str!("../../differential_cases/move-after-shared-call.ko");
@@ -39,12 +43,14 @@ fn frozen_call_moves_the_selected_argument_and_the_loan_ends_before_return() {
     assert_eq!(modes, [Mode::Shared, Mode::Own]);
     assert!(matches!(returned.op, Op::Move(0)));
     assert_eq!(returned.span, site(231, 239));
+    assert_eq!(unique_prior_move(&input), Ok(None));
     assert_eq!(check_flow(input), Ok(()));
 }
 
 #[test]
 fn the_same_binding_in_both_arguments_conflicts_at_the_two_original_spans() {
     let input = project(DURING, "transfer").unwrap();
+    assert_eq!(unique_prior_move(&input), Ok(None));
     assert_eq!(
         check_flow(input),
         Err(Failure::Reject {
@@ -78,8 +84,14 @@ fn renaming_the_bindings_preserves_identity_and_returning_the_handed_off_one_is_
         ),
     ] {
         let start = source.rfind(name).unwrap();
+        let argument = source.find(&format!(", {name})")).unwrap() + ", ".len();
+        let input = project(&source, function).unwrap();
         assert_eq!(
-            check_flow(project(&source, function).unwrap()),
+            unique_prior_move(&input),
+            Ok(Some(site(argument, argument + name.len())))
+        );
+        assert_eq!(
+            check_flow(input),
             Err(Failure::Reject {
                 code: "MOVE_UNAVAILABLE",
                 local: 1,

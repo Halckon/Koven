@@ -73,10 +73,10 @@ impl Checker<'_> {
         });
         let diagnostic_start = self.diagnostics.len();
         let baseline = self.flow_facts.clone();
+        let baseline_versions = self.flow_versions.clone();
         let subject_version =
             subject_key.map(|key| self.flow_versions.get(&key).copied().unwrap_or_default());
-        let mut remaining_versions = self.flow_versions.clone();
-        let mut exit_versions = self.flow_versions.clone();
+        let mut remaining_versions = baseline_versions.clone();
         let mut remaining_facts = self.flow_facts.clone();
         let mut remaining_pending = self.iteration_recovery.bindings.clone();
         let mut pending_exits = PendingBooleanEdges::default();
@@ -124,9 +124,7 @@ impl Checker<'_> {
                 body_has_entry = !body_domain.is_empty();
                 remaining_domain = WhenDomain::Empty;
                 entry_facts = Some(self.flow_facts.clone());
-                if subject.is_none() {
-                    entry_versions = Some(self.flow_versions.clone());
-                }
+                entry_versions = Some(self.flow_versions.clone());
                 reaches_body = reaches_remaining;
                 if reaches_body {
                     entry_pending.extend(&self.iteration_recovery.bindings);
@@ -258,17 +256,15 @@ impl Checker<'_> {
                             None => matched_facts,
                             Some(previous) => intersect_facts(&previous, &matched_facts),
                         });
-                        if subject.is_none() {
-                            entry_versions = Some(match entry_versions {
-                                None => matched_versions,
-                                Some(previous) => {
-                                    crate::type_checking::flow_effects::merge_flow_versions(
-                                        &previous,
-                                        &matched_versions,
-                                    )
-                                }
-                            });
-                        }
+                        entry_versions = Some(match entry_versions {
+                            None => matched_versions,
+                            Some(previous) => {
+                                crate::type_checking::flow_effects::merge_flow_versions(
+                                    &previous,
+                                    &matched_versions,
+                                )
+                            }
+                        });
                         body_domain = union_domain(body_domain, matched.clone());
                     }
                     body_has_entry |= !matched.is_empty()
@@ -426,14 +422,7 @@ impl Checker<'_> {
                     .insert(entry.body.index());
             }
             if ordinary && result.falls_through {
-                exits.push(self.flow_facts.clone());
-            }
-            if subject_completes && (subject.is_some() || (body_has_entry && result.falls_through))
-            {
-                for (&key, &version) in &self.flow_versions {
-                    let previous = exit_versions.entry(key).or_default();
-                    *previous = (*previous).max(version);
-                }
+                exits.push((self.flow_facts.clone(), self.flow_versions.clone()));
             }
             branches.push(result);
         }
@@ -447,24 +436,27 @@ impl Checker<'_> {
             self.emit_non_exhaustive_when(keyword_span, domain.as_deref(), &covered)?;
         }
         if !exhaustive && subject_completes && !remaining_domain.is_empty() {
-            exits.push(remaining_facts);
-            if subject.is_none() {
-                exit_versions = crate::type_checking::flow_effects::merge_flow_versions(
-                    &exit_versions,
-                    &remaining_versions,
-                );
-            }
+            exits.push((remaining_facts, remaining_versions));
         }
-        self.flow_versions = exit_versions;
         let falls_through = !exits.is_empty();
         if reaches_remaining {
             pending_exits.merge(PendingBooleanEdges::unknown(&remaining_pending));
         }
         self.finish_pending_boolean(id, pending_exits);
-        self.flow_facts = exits
+        (self.flow_facts, self.flow_versions) = exits
             .into_iter()
-            .reduce(|left, right| intersect_facts(&left, &right))
-            .unwrap_or(baseline);
+            .reduce(
+                |(left_facts, left_versions), (right_facts, right_versions)| {
+                    (
+                        intersect_facts(&left_facts, &right_facts),
+                        crate::type_checking::flow_effects::merge_flow_versions(
+                            &left_versions,
+                            &right_versions,
+                        ),
+                    )
+                },
+            )
+            .unwrap_or((baseline, baseline_versions));
 
         let ty = if !value_use {
             self.builtin(BuiltinType::Unit)
@@ -539,15 +531,18 @@ impl Checker<'_> {
     ) -> Result<WhenConditionCheck, TypeCheckingError> {
         match condition {
             WhenCondition::Expression(expression) => {
-                let expected = subject.filter(|ty| {
-                    matches!(
-                        self.ast()
-                            .expressions()
-                            .get(*expression)
-                            .map(|node| node.payload()),
-                        Ok(Expression::Literal(LiteralKind::Null))
-                    ) && matches!(self.kind(*ty), TypeKind::Nullable(_))
-                });
+                let mut ungrouped = *expression;
+                while let Expression::Group { expression: inner } =
+                    self.ast().expressions().get(ungrouped)?.payload()
+                {
+                    ungrouped = *inner;
+                }
+                let is_null = matches!(
+                    self.ast().expressions().get(ungrouped)?.payload(),
+                    Expression::Literal(LiteralKind::Null)
+                );
+                let expected =
+                    subject.filter(|ty| is_null && matches!(self.kind(*ty), TypeKind::Nullable(_)));
                 let result = self.check_expression(*expression, expected, None)?;
                 let valid = if let Some(subject) = subject {
                     self.assignable(result.ty, subject) || self.assignable(subject, result.ty)
@@ -561,6 +556,7 @@ impl Checker<'_> {
                         self.ast().expressions().get(*expression)?.span(),
                     )?;
                 }
+                let valid = valid && !self.is_error(result.ty) && !self.is_deferred(result.ty);
                 let coverage = if subject.is_some() && valid {
                     self.coverage_for_expression(*expression)?
                         .into_iter()
@@ -571,10 +567,8 @@ impl Checker<'_> {
                 let facts = self.facts_for_single_case(subject, subject_key, &coverage)?;
                 Ok(WhenConditionCheck {
                     non_null: valid
-                        && !matches!(
-                            self.kind(result.ty),
-                            TypeKind::Nullable(_) | TypeKind::Error | TypeKind::Deferred(_)
-                        ),
+                        && !is_null
+                        && !matches!(self.kind(result.ty), TypeKind::Nullable(_)),
                     coverage,
                     facts,
                     valid,
@@ -603,7 +597,9 @@ impl Checker<'_> {
                         falls_through: true,
                     });
                 };
-                let valid = self.is_error(target) || self.valid_type_test_relation(subject, target);
+                let valid = self.is_error(target)
+                    || self.is_error(subject)
+                    || self.valid_type_test_relation(subject, target);
                 if !valid {
                     self.emit_with_label(
                         self.invalid_type_test_code,
@@ -613,6 +609,7 @@ impl Checker<'_> {
                         "invalid type-test target",
                     )?;
                 }
+                let valid = valid && !self.is_error(target) && !self.is_deferred(target);
                 let mut coverage = match self.kind(target) {
                     TypeKind::EnumCase { case, .. } if valid => vec![CoverageAtom::Case(*case)],
                     _ => Vec::new(),

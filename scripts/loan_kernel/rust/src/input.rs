@@ -56,7 +56,7 @@ pub struct Field {
     pub span: Span,
 }
 
-/// 实参的根局部及完整表达式区间。直接调用使用整值，字段调用另外保留所选字段。
+/// 已解析操作数的根局部与表达式区间；字段调用另含字段身份。
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
     pub local: LocalId,
@@ -70,12 +70,17 @@ pub enum Op {
     Init(LocalId),
     /// RHS 已正常交付该点构造的新实例。回收可变槽仍持有的旧值，再安装新实例。
     ReplaceFresh(LocalId),
+    /// 移交 RHS 实例，回收目标剩余的旧值，再写入同一实例；允许同槽赋值。
+    ReplaceFrom {
+        source: Argument,
+        to: LocalId,
+    },
     Move(LocalId),
     Transfer {
         from: LocalId,
         to: LocalId,
     },
-    /// 同步二元 Unit 调用。位置 0 共享借用根的一级字段，位置 1 按值交付整个局部。
+    /// 同步二元 Unit 调用。Shared 操作数借用一级字段，Own 操作数交付整个局部。两者按源码顺序排列。
     CallSharedFieldOwn {
         callee: usize,
         arguments: [Argument; 2],
@@ -112,7 +117,8 @@ pub struct Input {
     pub source_len: usize,
     pub types: Vec<TypeClass>,
     pub locals: Vec<Local>,
-    /// Phase 2 已解析的直接同步、无失败、返回 Unit 的函数签名，按形参顺序排列。
+    /// Phase 2 已解析的直接同步、无失败、返回 Unit 的调用。每项按实参求值顺序列出对应形参。
+    /// 同一声明在不同调用点若对应不同的形参序列，应分别建项。
     pub callees: Vec<Vec<Parameter>>,
     pub entry: BlockId,
     pub blocks: Vec<Block>,

@@ -1,4 +1,5 @@
 //! 单个 Boolean 分支提前返回时，只关闭该源码位置之前已进入的词法槽。
+use super::roots::Initializer;
 use super::{Block, Edge, Input, Op, Slots, Source, Span, Step, at_end, bytes, with_guarded_body};
 use koven_offline_kernel::cleanup::ResourceId;
 use lang_frontend::{
@@ -9,9 +10,9 @@ use lang_frontend::{
 use std::collections::BTreeMap;
 
 mod entry;
-mod output;
+use super::output::Outputs;
+pub(super) use entry::main_output;
 pub(in super::super) use entry::scoped_main_output_literals;
-use output::Outputs;
 
 pub(in super::super) fn scoped_from_source(source: &str, target: &str) -> Result<Input, String> {
     Ok(project(source, target)?.0)
@@ -104,7 +105,8 @@ impl ScopedGraph {
             match node.payload() {
                 Statement::Block { .. } => returned = self.scope(facts, id, false)?,
                 Statement::LocalVariable { declaration } => {
-                    let (slot, literal) = facts.declare(*declaration, !root, &mut self.slots)?;
+                    let (slot, initializer) =
+                        facts.declare(*declaration, !root, &mut self.slots)?;
                     if !root {
                         self.active.push(slot);
                         self.steps.push(Step {
@@ -112,17 +114,29 @@ impl ScopedGraph {
                             span,
                         });
                     }
-                    self.outputs.constructors.insert(
-                        ResourceId {
-                            block: self.blocks.len(),
-                            init_index: self.steps.len(),
+                    let step = match initializer {
+                        Initializer::Construct { literal } => {
+                            self.outputs.constructors.insert(
+                                ResourceId {
+                                    block: self.blocks.len(),
+                                    init_index: self.steps.len(),
+                                },
+                                literal,
+                            );
+                            Step {
+                                op: Op::Init(slot),
+                                span,
+                            }
+                        }
+                        Initializer::Transfer(source) => Step {
+                            op: Op::Transfer {
+                                from: source.local,
+                                to: slot,
+                            },
+                            span: source.span,
                         },
-                        literal,
-                    );
-                    self.steps.push(Step {
-                        op: Op::Init(slot),
-                        span,
-                    });
+                    };
+                    self.steps.push(step);
                 }
                 Statement::Expression { expression } => {
                     match facts.expression(*expression)?.payload() {

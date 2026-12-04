@@ -7,9 +7,8 @@ use crate::{
 };
 
 use super::{flow::extend_facts, *};
-use crate::type_checking::flow_effects::{
-    logical_rhs_is_required,
-    result_edges::{bypassed_result_writes, restore_bypassed_writes, splits_boolean_writes},
+use crate::type_checking::flow_effects::result_edges::{
+    bypassed_result_writes, restore_bypassed_writes, splits_boolean_writes,
 };
 
 struct LambdaSyntax {
@@ -229,7 +228,8 @@ impl Checker<'_> {
                 .ordinary_abrupt_expressions
                 .insert(id.index());
         }
-        if let Some(expected) = expected
+        if result.falls_through
+            && let Some(expected) = expected
             && !self.assignable(result.ty, expected)
             && !self.is_deferred(result.ty)
         {
@@ -287,15 +287,12 @@ impl Checker<'_> {
         if !matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
             return;
         }
-        let is_null = |id| {
-            self.ast()
-                .expressions()
-                .get(id)
-                .is_ok_and(|node| matches!(node.payload(), Expression::Literal(LiteralKind::Null)))
-        };
-        let candidate = match (is_null(*left), is_null(*right)) {
-            (true, false) => *right,
-            (false, true) => *left,
+        let candidate = match (
+            self.is_null_comparison_literal(*left),
+            self.is_null_comparison_literal(*right),
+        ) {
+            (Ok(true), Ok(false)) => *right,
+            (Ok(false), Ok(true)) => *left,
             _ => return,
         };
         let Some(FlowKey::Symbol(symbol)) = self.stable_flow_key(candidate) else {
@@ -745,7 +742,9 @@ impl Checker<'_> {
                 &left_false
             };
             self.flow_facts = extend_facts(&self.types, &baseline, right_entry);
-            let rhs_required = logical_rhs_is_required(self.ast(), left, operator)?;
+            let rhs_required = self
+                .syntactic_boolean_outcomes
+                .rhs_is_required(left, operator);
             let mut baseline_versions = self.flow_versions.clone();
             if let Some((facts, versions)) = before
                 && self.is_builtin(left_result.ty, BuiltinType::Boolean)
@@ -770,9 +769,10 @@ impl Checker<'_> {
             }
             let right_result =
                 self.check_pending_logical_rhs(expression, left, operator, right, left_result)?;
-            if !self
-                .syntactic_boolean_outcomes
-                .rhs_is_bypassed(left, operator)
+            if left_result.falls_through
+                && !self
+                    .syntactic_boolean_outcomes
+                    .rhs_is_bypassed(left, operator)
             {
                 let writes = self.expression_flow_writes(right)?;
                 baseline.retain(|key, _| !writes.contains(key));

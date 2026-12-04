@@ -142,9 +142,11 @@ impl Checker<'_> {
             TypeKind::Error => (None, false),
             TypeKind::Deferred(_) => (None, true),
             _ => {
-                let right_result = self.check_pending_path(left_completes, |checker| {
-                    checker.check_expression(right, expected, expected_span)
-                })?;
+                let right_result =
+                    self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
+                        checker.check_expression(right, expected, expected_span)
+                    })?;
+                self.note_pending_exit(expression, left_completes);
                 self.emit_binary_operand_error(
                     operator_span,
                     left,
@@ -154,7 +156,7 @@ impl Checker<'_> {
                 )?;
                 return Ok(ExprCheck {
                     ty: self.error_type(),
-                    falls_through: left_completes,
+                    falls_through: left_result.falls_through,
                 });
             }
         };
@@ -462,10 +464,15 @@ impl Checker<'_> {
                 ..
             } => {
                 let mut positive = BTreeMap::new();
-                if let Some(key) = self.stable_flow_key(expression)
-                    && let Some(target) = self.type_ref_types[type_ref.index()]
+                if let (Some(key), Some(actual), Some(target)) = (
+                    self.stable_flow_key(expression),
+                    self.expression_types[expression.index()],
+                    self.type_ref_types[type_ref.index()],
+                ) && !self.is_error(actual)
+                    && !self.is_deferred(actual)
                     && !self.is_error(target)
                     && !self.is_deferred(target)
+                    && self.valid_type_test_relation(actual, target)
                 {
                     positive.insert(key, target);
                 }
@@ -486,8 +493,17 @@ impl Checker<'_> {
                 let writes = self.expression_flow_writes(right)?;
                 left_true.retain(|key, _| !writes.contains(key));
                 let when_true = extend_facts(&self.types, &left_true, &right_true);
-                let right_false_path = extend_facts(&self.types, &left_true, &right_false);
-                let when_false = intersect_facts(&left_false, &right_false_path);
+                let (_, left_no) = self.ordinary_boolean_outcomes(left);
+                let (_, right_no) = self.ordinary_boolean_outcomes(right);
+                let when_false = match (left_no, right_no) {
+                    (true, true) => {
+                        let right_false_path = extend_facts(&self.types, &left_true, &right_false);
+                        intersect_facts(&left_false, &right_false_path)
+                    }
+                    (true, false) => left_false,
+                    (false, true) => extend_facts(&self.types, &left_true, &right_false),
+                    (false, false) => BTreeMap::new(),
+                };
                 Ok((when_true, when_false))
             }
             Expression::Binary {
@@ -500,8 +516,17 @@ impl Checker<'_> {
                 let (right_true, right_false) = self.condition_facts(right)?;
                 let writes = self.expression_flow_writes(right)?;
                 left_false.retain(|key, _| !writes.contains(key));
-                let right_true_path = extend_facts(&self.types, &left_false, &right_true);
-                let when_true = intersect_facts(&left_true, &right_true_path);
+                let (left_yes, _) = self.ordinary_boolean_outcomes(left);
+                let (right_yes, _) = self.ordinary_boolean_outcomes(right);
+                let when_true = match (left_yes, right_yes) {
+                    (true, true) => {
+                        let right_true_path = extend_facts(&self.types, &left_false, &right_true);
+                        intersect_facts(&left_true, &right_true_path)
+                    }
+                    (true, false) => left_true,
+                    (false, true) => extend_facts(&self.types, &left_false, &right_true),
+                    (false, false) => BTreeMap::new(),
+                };
                 let when_false = extend_facts(&self.types, &left_false, &right_false);
                 Ok((when_true, when_false))
             }
@@ -517,21 +542,29 @@ impl Checker<'_> {
         }
     }
 
+    pub(super) fn is_null_comparison_literal(
+        &self,
+        mut expression: ExpressionId,
+    ) -> Result<bool, TypeCheckingError> {
+        loop {
+            match self.ast().expressions().get(expression)?.payload() {
+                Expression::Group { expression: inner } => expression = *inner,
+                Expression::Literal(LiteralKind::Null) => return Ok(true),
+                _ => return Ok(false),
+            }
+        }
+    }
+
     fn null_comparison_facts(
         &self,
         left: ExpressionId,
         operator: BinaryOperator,
         right: ExpressionId,
     ) -> Result<ConditionFacts, TypeCheckingError> {
-        let left_null = matches!(
-            self.ast().expressions().get(left)?.payload(),
-            Expression::Literal(LiteralKind::Null)
-        );
-        let right_null = matches!(
-            self.ast().expressions().get(right)?.payload(),
-            Expression::Literal(LiteralKind::Null)
-        );
-        let candidate = match (left_null, right_null) {
+        let candidate = match (
+            self.is_null_comparison_literal(left)?,
+            self.is_null_comparison_literal(right)?,
+        ) {
             (true, false) => right,
             (false, true) => left,
             _ => return Ok((BTreeMap::new(), BTreeMap::new())),

@@ -6,10 +6,12 @@ mod reborrow_input;
 
 use std::{env, fs, path::PathBuf};
 
-use koven_offline_kernel::field_reborrow::{Outcome, check};
+use koven_offline_kernel::field_reborrow::{Outcome, check_with_bindings};
 
 fn main() {
-    for (index, path) in env::args_os().skip(1).map(PathBuf::from).enumerate() {
+    let mut args = env::args_os().skip(1).peekable();
+    let local = args.next_if(|arg| arg == "--local-owner").is_some();
+    for (index, path) in args.map(PathBuf::from).enumerate() {
         let source = match fs::read_to_string(&path) {
             Ok(source) => source,
             Err(error) => {
@@ -18,8 +20,9 @@ fn main() {
                 continue;
             }
         };
-        let outcome = reborrow_input::from_source(&source, "relay")
-            .and_then(|input| check(&input).map_err(|error| format!("{error:?}")));
+        let outcome = reborrow_input::matrix_input(&source, local).and_then(|(input, bindings)| {
+            check_with_bindings(&input, bindings).map_err(|error| format!("{error:?}"))
+        });
         match outcome {
             Ok(Outcome::Accepted) => println!("{index}\tACCEPT"),
             Ok(Outcome::Rejected {

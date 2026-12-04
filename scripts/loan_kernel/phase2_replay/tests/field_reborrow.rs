@@ -3,7 +3,7 @@ mod host;
 mod reborrow_input;
 
 use koven_offline_kernel::{
-    field_reborrow::{Outcome, check},
+    field_reborrow::{Outcome, Root, check_with_bindings},
     input::{Mode, Span, TypeClass},
 };
 
@@ -18,7 +18,8 @@ fn s(start: usize, end: usize) -> Span {
 }
 
 fn replay(source: &str, caller: &str) -> Outcome {
-    check(&reborrow_input::from_source(source, caller).unwrap()).unwrap()
+    let (input, bindings) = reborrow_input::from_source(source, caller).unwrap();
+    check_with_bindings(&input, bindings).unwrap()
 }
 
 #[test]
@@ -39,9 +40,12 @@ fn all_four_snapshots_supply_the_original_permissions_and_diagnostic_locations()
             }
         );
     }
-    let input = reborrow_input::from_source(VAL, "relay").unwrap();
-    assert_eq!(input.parent.mode, Mode::Inout);
-    assert_eq!(input.parent.span, s(144, 148));
+    let (input, _) = reborrow_input::from_source(VAL, "relay").unwrap();
+    let Root::ParentLoan(parent) = input.root else {
+        panic!("expected parent loan")
+    };
+    assert_eq!(parent.mode, Mode::Inout);
+    assert_eq!(parent.span, s(144, 148));
     let [left, right] = input.arguments.map(|arg| input.fields[arg.field]);
     assert!(left.mutable && !right.mutable);
     assert_eq!((left.field.span, right.field.span), (s(17, 21), s(35, 40)));
@@ -65,12 +69,12 @@ fn field_identity_survives_renaming_reordering_and_multibyte_prefixes() {
         .replace("relay", "forward")
         .replace("visit", "touch")
         .replace("Holder", "Record");
-    let input = reborrow_input::from_source(&text, "forward").unwrap();
+    let (input, bindings) = reborrow_input::from_source(&text, "forward").unwrap();
     let [first, second] = input.arguments;
     assert_eq!(first.field, second.field);
     assert_eq!(input.fields[first.field].field.span, at(&text, "payload"));
     assert_eq!(
-        check(&input).unwrap(),
+        check_with_bindings(&input, bindings).unwrap(),
         Outcome::Rejected {
             code: "L0135",
             primary: at(&text, "&"),
@@ -102,6 +106,77 @@ fn reverse_conflict_keeps_the_first_ampersand_as_its_origin() {
 }
 
 #[test]
+fn named_field_arguments_keep_source_order_and_selected_formal_spans() {
+    for args in [
+        "seen = held.left, target = &held.right",
+        "target = &held.right, seen = held.left",
+        "held.left, target = &held.right",
+    ] {
+        let text = DISTINCT.replace("held.left, &held.right", args);
+        assert_eq!(replay(&text, "relay"), Outcome::Accepted, "{args}");
+    }
+    let text = SAME.replace(
+        "held.left, &held.left",
+        "target = &held.left, seen = held.left",
+    );
+    let read = text.rfind("held.left").unwrap();
+    assert_eq!(
+        replay(&text, "relay"),
+        Outcome::Rejected {
+            code: "L0135",
+            primary: s(read, read + "held.left".len()),
+            origin: at(&text, "&"),
+            parameter: at(&text, "borrow seen: String"),
+        }
+    );
+}
+
+#[test]
+fn reverse_binding_keeps_distinct_field_types_and_reports_the_first_readonly_write() {
+    let text = DISTINCT
+        .replace("var left: String", "var left: Int")
+        .replace("borrow seen: String", "borrow seen: Int")
+        .replace("Holder(\"a\"", "Holder(1")
+        .replace(
+            "held.left, &held.right",
+            "target = &held.right, seen = held.left",
+        );
+    let (input, bindings) = reborrow_input::from_source(&text, "relay").unwrap();
+    assert_eq!(bindings, [1, 0]);
+    assert_ne!(input.parameters[0].ty, input.parameters[1].ty);
+    assert_eq!(check_with_bindings(&input, bindings), Ok(Outcome::Accepted));
+
+    let text = SHARED.replace("borrow seen:", "inout seen:").replace(
+        "held.left, &held.right",
+        "target = &held.right, seen = &held.left",
+    );
+    assert_eq!(
+        replay(&text, "relay"),
+        Outcome::Rejected {
+            code: "L0134",
+            primary: at(&text, "&"),
+            origin: at(&text, "held"),
+            parameter: at(&text, "inout target: String"),
+        }
+    );
+}
+
+#[test]
+fn invalid_argument_labels_never_supply_a_field_reborrow_input() {
+    for args in [
+        "missing = held.left, target = &held.right",
+        "seen = held.left, seen = &held.right",
+        "seen = held.left, &held.right",
+    ] {
+        let text = DISTINCT.replace("held.left, &held.right", args);
+        assert!(
+            reborrow_input::from_source(&text, "relay").is_err(),
+            "{args}"
+        );
+    }
+}
+
+#[test]
 fn an_extra_statement_nested_access_or_different_call_shape_cannot_be_discarded() {
     let changed = [
         DISTINCT.replace(
@@ -111,10 +186,6 @@ fn an_extra_statement_nested_access_or_different_call_shape_cannot_be_discarded(
         DISTINCT.replace(
             "visit(held.left, &held.right)",
             "if (true) { visit(held.left, &held.right) }",
-        ),
-        DISTINCT.replace(
-            "held.left, &held.right",
-            "seen = held.left, target = &held.right",
         ),
         DISTINCT
             .replace("relay(inout held: Holder)", "relay(own held: Holder)")
@@ -147,11 +218,14 @@ fn a_concrete_generic_owner_supplies_the_instantiated_field_type() {
             "Holder<T>(var left: T, var right: T)",
         )
         .replace("held: Holder", "held: Holder<String>");
-    let input = reborrow_input::from_source(&text, "relay").unwrap();
-    assert_eq!(check(&input), Ok(Outcome::Accepted));
+    let (input, bindings) = reborrow_input::from_source(&text, "relay").unwrap();
+    assert_eq!(check_with_bindings(&input, bindings), Ok(Outcome::Accepted));
+    let Root::ParentLoan(parent) = input.root else {
+        panic!("expected parent loan")
+    };
     for (argument, formal) in input.arguments.iter().zip(input.parameters) {
         let field = input.fields[argument.field].field;
-        assert_eq!((field.owner, field.ty), (input.parent.ty, formal.ty));
+        assert_eq!((field.owner, field.ty), (parent.ty, formal.ty));
         assert_eq!(input.types[field.ty], TypeClass::PureMoveOnly);
     }
 }
@@ -159,11 +233,11 @@ fn a_concrete_generic_owner_supplies_the_instantiated_field_type() {
 #[test]
 fn implicit_borrow_keeps_the_read_only_parent_permission() {
     let text = SHARED.replace("borrow held:", "held:");
-    let input = reborrow_input::from_source(&text, "relay").unwrap();
-    assert_eq!(input.parent.mode, Mode::Shared);
+    let (input, bindings) = reborrow_input::from_source(&text, "relay").unwrap();
+    assert!(matches!(input.root, Root::ParentLoan(p) if p.mode == Mode::Shared));
     let name = text.find("held:").unwrap();
     assert_eq!(
-        check(&input).unwrap(),
+        check_with_bindings(&input, bindings).unwrap(),
         Outcome::Rejected {
             code: "L0134",
             primary: at(&text, "&"),
@@ -208,4 +282,90 @@ fn value_classes_with_the_same_field_names_never_supply_an_ordinary_class_witnes
         host::with_source(&text, |_, _, _| Ok(())).unwrap();
         assert!(reborrow_input::from_source(&text, "relay").is_err());
     }
+}
+
+#[test]
+fn initialized_local_field_calls_preserve_source_order_and_binding_identity() {
+    let text = r#"// 本地持有的普通 class
+class Holder(var left: String, var right: String)
+fun visit(borrow seen: String, inout target: String): Unit { }
+fun main(): Unit { val h = Holder("a", "b"); visit(target = &h.right, seen = h.left) }
+"#;
+    for binding in ["val", "var"] {
+        let source = text.replace("val h =", &format!("{binding} h ="));
+        assert_eq!(replay(&source, "main"), Outcome::Accepted);
+        let readonly = source.replace("var right:", "val right:");
+        let root = readonly.find("h = Holder").unwrap();
+        assert_eq!(
+            replay(&readonly, "main"),
+            Outcome::Rejected {
+                code: "L0134",
+                primary: at(&readonly, "&"),
+                origin: s(root, root + 1),
+                parameter: at(&readonly, "inout target: String"),
+            }
+        );
+        let aliased = source.replace("&h.right", "&h.left");
+        let last = aliased.rfind("h.left").unwrap();
+        assert_eq!(
+            replay(&aliased, "main"),
+            Outcome::Rejected {
+                code: "L0135",
+                primary: s(last, last + "h.left".len()),
+                origin: at(&aliased, "&"),
+                parameter: at(&aliased, "borrow seen: String"),
+            }
+        );
+    }
+}
+
+#[test]
+fn unsupported_local_initializers_or_extra_operations_cannot_supply_a_fresh_owner() {
+    let text = r#"
+class Holder(var left: String, var right: String)
+fun visit(borrow seen: String, inout target: String): Unit { }
+fun label(): String = "a"
+fun make(): Holder = Holder("a", "b")
+fun main(): Unit { val item = Holder("a", "b"); visit(item.left, &item.right) }
+"#;
+    for source in [
+        text.replace("val item = Holder(\"a\", \"b\")", "val item = make()"),
+        text.replace("val item = Holder(\"a\",", "val item = Holder(label(),"),
+        text.replace(
+            "val item = Holder(\"a\",",
+            "val item = Holder(\"${label()}\",",
+        ),
+        text.replace("; visit(item", "; println(\"before\"); visit(item"),
+        text.replace(
+            "; visit(item",
+            "; val other = Holder(\"c\", \"d\"); visit(other",
+        ),
+        text.replace("visit(item.left", "visit(Holder(\"c\", \"d\").left"),
+        text.replace("class Holder", "value class Holder"),
+    ] {
+        host::with_source(&source, |_, _, _| Ok(())).unwrap();
+        assert!(
+            reborrow_input::from_source(&source, "main").is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn matrix_modes_cannot_substitute_the_other_root_even_if_the_caller_name_matches() {
+    let wrong_main = DISTINCT
+        .split("fun main")
+        .next()
+        .unwrap()
+        .replace("fun relay", "fun main");
+    let owned_relay = DISTINCT
+        .replace(
+            "fun relay(inout held: Holder): Unit {",
+            "fun relay(): Unit { val held = Holder(\"a\", \"b\");",
+        )
+        .replace("relay(&h)", "relay()");
+    reborrow_input::from_source(&wrong_main, "main").unwrap();
+    reborrow_input::from_source(&owned_relay, "relay").unwrap();
+    assert!(reborrow_input::matrix_input(&wrong_main, true).is_err());
+    assert!(reborrow_input::matrix_input(&owned_relay, false).is_err());
 }

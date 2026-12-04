@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     ast::{AstError, ExpressionId, StatementId},
-    parser::{Expression, Item, PrefixOperator, Statement, StringPart, WhenEntry},
+    parser::{BinaryOperator, Expression, Item, Statement, StringPart, WhenEntry},
 };
 
 #[derive(Clone, Copy)]
@@ -178,11 +178,43 @@ impl<'a, 'b> SyntacticJumps<'a, 'b> {
                 | Expression::Break { .. }
                 | Expression::Continue { .. } => Rule::Known(true),
                 Expression::Group { expression }
+                | Expression::Cast { expression, .. }
+                | Expression::TypeTest { expression, .. }
                 | Expression::Prefix {
-                    operator: PrefixOperator::Not,
                     operand: expression,
                     ..
+                }
+                | Expression::NonNullAssert {
+                    operand: expression,
+                    ..
+                }
+                | Expression::Propagate {
+                    value: expression, ..
+                }
+                | Expression::CallableReference {
+                    receiver: Some(expression),
+                    ..
                 } => Rule::Sequence(vec![Node::Expression(*expression)]),
+                Expression::Index { receiver, index } => {
+                    Rule::Sequence(vec![Node::Expression(*receiver), Node::Expression(*index)])
+                }
+                Expression::Assignment { target, value, .. } => {
+                    Rule::Sequence(vec![Node::Expression(*target), Node::Expression(*value)])
+                }
+                Expression::Binary {
+                    left,
+                    operator,
+                    right,
+                    ..
+                } => match operator {
+                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
+                        if !self.outcomes.rhs_is_required(*left, *operator) =>
+                    {
+                        Rule::Sequence(vec![Node::Expression(*left)])
+                    }
+                    BinaryOperator::Elvis => Rule::Sequence(vec![Node::Expression(*left)]),
+                    _ => Rule::Sequence(vec![Node::Expression(*left), Node::Expression(*right)]),
+                },
                 Expression::String { parts } => Rule::Sequence(
                     parts
                         .iter()
