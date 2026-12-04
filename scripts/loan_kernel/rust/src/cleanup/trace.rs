@@ -58,11 +58,19 @@ impl<'a> Replay<'a> {
     fn visit_path(&self, path: &[BlockId], mut emit: impl FnMut(Event)) -> Result<(), Failure> {
         validate_path(self.input, path)?;
         let mut state = TraceState::default();
-        let mut visits = vec![0; self.input.blocks.len()];
+        // 至多八步时直接数此前经过同一块的次数，整条路径最多比较 28 次。
+        // 长路径保留按块索引的计数，避免循环轮次增加时反复扫描前缀。
+        let mut visits = (path.len() > 8).then(|| vec![0; self.input.blocks.len()]);
         for (step, &id) in path.iter().enumerate() {
             check_effects(self.input, &self.input.blocks[id])?;
-            visits[id] += 1;
-            state.visit(self.input, step, id, visits[id], &mut emit)?;
+            let occurrence = match &mut visits {
+                Some(counts) => {
+                    counts[id] += 1;
+                    counts[id]
+                }
+                None => 1 + path[..step].iter().filter(|&&prior| prior == id).count(),
+            };
+            state.visit(self.input, step, id, occurrence, &mut emit)?;
         }
         state.finish(self.input, path, emit);
         Ok(())
