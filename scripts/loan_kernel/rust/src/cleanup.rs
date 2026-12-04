@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::Failure;
-use crate::input::{Block, BlockId, Edge, Input, LocalId, Mode, Op};
+use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Mode, Op};
 use crate::ownership::Checked;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -73,6 +73,20 @@ fn check_effects(input: &Input, block: &Block) -> Result<(), Failure> {
     Ok(())
 }
 
+// 两种同步调用都按已校验的形参模式交付整值。先编号再筛选，保留原始实参位置。
+fn owned_arguments<'a>(
+    input: &'a Input,
+    callee: usize,
+    arguments: &'a [Argument],
+) -> impl Iterator<Item = (usize, LocalId)> + 'a {
+    input.callees[callee]
+        .iter()
+        .zip(arguments)
+        .enumerate()
+        .filter(|(_, (param, _))| param.mode == Mode::Own)
+        .map(|(index, (_, arg))| (index, arg.local))
+}
+
 // 同一组资源操作既能传递具体身份，也能传递合流处尚未消除的分歧。
 fn replay_block<T: From<ResourceId>>(
     input: &Input,
@@ -92,6 +106,20 @@ fn replay_events<T>(
 ) -> Result<(), Failure> {
     let block = &input.blocks[id];
     for (init_index, stmt) in block.statements.iter().enumerate() {
+        let mut call = |callee, arguments: &[Argument]| -> Result<(), Failure> {
+            for (argument, owner) in owned_arguments(input, callee, arguments) {
+                let resource = owners
+                    .remove(&owner)
+                    .ok_or(Failure::Invalid("checked own argument has no resource"))?;
+                emit(
+                    init_index,
+                    trace::Disposition::Own { argument },
+                    owner,
+                    resource,
+                );
+            }
+            Ok(())
+        };
         match &stmt.op {
             // 存储开闭已经过整图验证。关闭空槽（包括移交后的槽）没有析构义务。
             Op::StorageLive(_) => {}
@@ -139,28 +167,10 @@ fn replay_events<T>(
                     .ok_or(Failure::Invalid("checked transfer has no source resource"))?;
                 owners.insert(*to, resource);
             }
-            Op::CallSharedFieldOwn { .. } => {
-                return Err(Failure::Unsupported(
-                    "cleanup does not model projected calls",
-                ));
-            }
-            Op::CallUnit { callee, arguments } => {
-                for (index, (param, arg)) in
-                    input.callees[*callee].iter().zip(arguments).enumerate()
-                {
-                    if param.mode == Mode::Own {
-                        let resource = owners
-                            .remove(&arg.local)
-                            .ok_or(Failure::Invalid("checked own argument has no resource"))?;
-                        emit(
-                            init_index,
-                            trace::Disposition::Own { argument: index },
-                            arg.local,
-                            resource,
-                        );
-                    }
-                }
-            }
+            Op::CallUnit { callee, arguments } => call(*callee, arguments)?,
+            Op::CallSharedFieldOwn {
+                callee, arguments, ..
+            } => call(*callee, arguments)?,
         }
     }
     Ok(())
