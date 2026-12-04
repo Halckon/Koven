@@ -2,7 +2,7 @@
 mod caller;
 mod initializer;
 mod project;
-pub(super) use caller::{branch_outcomes, caller_outcome};
+pub(super) use caller::{ArmLocalPaths, arm_local_paths, branch_outcomes, caller_outcome};
 pub(super) use initializer::initializer_origin;
 pub(super) use project::{from_project, project_caller_outcome};
 

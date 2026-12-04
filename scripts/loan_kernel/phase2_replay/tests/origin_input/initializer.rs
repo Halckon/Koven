@@ -92,7 +92,7 @@ impl Source<'_> {
         }
         selected.ok_or_else(|| format!("missing borrow val {binding} in the caller block"))
     }
-    pub(super) fn binding_arguments(
+    pub(super) fn resolved_binding_arguments(
         &self,
         wrapper: &Callee<'_>,
         binding: &Binding,
@@ -100,7 +100,15 @@ impl Source<'_> {
         if self.typed.symbol_type(binding.symbol) != Some(wrapper.signature.return_type()) {
             return Err("borrow binding must have the exact wrapper result type".into());
         }
-        let actuals = self.direct_arguments(binding.initializer, wrapper)?;
+        self.direct_arguments(binding.initializer, wrapper)
+    }
+
+    pub(super) fn binding_arguments(
+        &self,
+        wrapper: &Callee<'_>,
+        binding: &Binding,
+    ) -> Result<BoundArguments, String> {
+        let actuals = self.resolved_binding_arguments(wrapper, binding)?;
         for (symbol, _) in actuals.by_parameter {
             if !binding.locals.contains(&self.symbol_span(symbol)?) {
                 return Err(
