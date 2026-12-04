@@ -5,8 +5,7 @@ use super::{Input, Outputs, Source, Span, project_body, with_guarded_body};
 use lang_frontend::{ast::StatementId, name_resolution::UnitSymbolId, parser::Expression};
 use shared::zero_arg_unit_body;
 
-#[path = "../../host/main_output.rs"]
-mod shared;
+use crate::output_host::main_output as shared;
 
 pub(in super::super::super) fn scoped_main_output_literals(
     source: &str,

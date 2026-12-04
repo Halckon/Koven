@@ -12,7 +12,7 @@ use lang_frontend::{
 };
 use std::collections::BTreeMap;
 
-pub(super) fn main_body(facts: &Source<'_>) -> Result<StatementId, String> {
+pub(crate) fn main_body(facts: &Source<'_>) -> Result<StatementId, String> {
     // 单文件入口包含本文件的 private 声明，成员函数不会进入顶层声明索引。
     let mut named = facts
         .names
@@ -76,7 +76,7 @@ pub(super) fn main_body(facts: &Source<'_>) -> Result<StatementId, String> {
 }
 
 /// 入口和直线调用的被调方共用：顶层、非泛型、零形参、返回 Unit 的块函数。
-pub(super) fn zero_arg_unit_body(
+pub(crate) fn zero_arg_unit_body(
     facts: &Source<'_>,
     decl: &lang_frontend::name_resolution::UnitDeclaration,
     signature: &lang_frontend::type_checking::UnitCallableSignature,
@@ -108,7 +108,7 @@ pub(super) fn zero_arg_unit_body(
     }
 }
 
-pub(super) fn append(
+pub(crate) fn append(
     facts: &Source<'_>,
     selected: DeclarationId,
     branches: &BTreeMap<bool, Vec<Span>>,

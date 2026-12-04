@@ -2,6 +2,8 @@
 mod field_cases;
 mod field_input;
 mod host;
+#[path = "host/output.rs"]
+mod output_host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
 

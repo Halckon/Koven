@@ -9,7 +9,7 @@ use lang_frontend::{
 };
 
 impl Source<'_> {
-    pub(super) fn resource_constructor(
+    pub(crate) fn resource_constructor(
         &self,
         expr: ExpressionId,
         label: impl FnOnce(ExpressionId) -> Result<Span, String>,

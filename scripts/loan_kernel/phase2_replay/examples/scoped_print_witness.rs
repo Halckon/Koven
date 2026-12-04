@@ -6,6 +6,8 @@ mod cleanup_input;
 #[allow(dead_code, reason = "示例与集成测试复用宿主，测试还会单独调用快照入口")]
 #[path = "../tests/host/mod.rs"]
 mod host;
+#[path = "../tests/host/output.rs"]
+mod output_host;
 
 use koven_offline_kernel::input::Span;
 use std::{env, fs, path::PathBuf, process::ExitCode};

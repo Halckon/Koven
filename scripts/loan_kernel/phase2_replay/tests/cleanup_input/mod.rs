@@ -1,17 +1,10 @@
 //! 从已验证的 Phase 2 事实投影根槽移交、重初始化或嵌套词法域退出。
 mod output;
-#[path = "../host/print.rs"]
-mod print;
-mod resource;
-#[path = "../host/resource_constructor.rs"]
-mod resource_constructor;
 mod roots;
 mod scoped;
-#[path = "../host/source.rs"]
-mod source;
 
+use crate::output_host::Source;
 pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
-use source::Source;
 
 use crate::host::{bytes, function, function_in_source, with_source_at};
 use koven_offline_kernel::input::{

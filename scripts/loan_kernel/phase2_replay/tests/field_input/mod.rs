@@ -1,16 +1,7 @@
 //! 单文件 Phase 2 测试宿主。按所选函数的语句顺序提交普通字段值用途。
-#[path = "../host/main_output.rs"]
-mod main_output;
-#[path = "../host/print.rs"]
-mod print;
-#[path = "../cleanup_input/resource.rs"]
-mod resource;
-#[path = "../host/resource_constructor.rs"]
-mod resource_constructor;
-#[path = "../host/source.rs"]
-mod source;
 pub(crate) mod structural;
 use crate::host::{bytes, function, message, type_class, with_source};
+use crate::output_host::{Source, main_output};
 use koven_offline_kernel::{
     field_values::{Field, Input, ValueParameter, ValueUse},
     input::{Mode, Span, TypeClass},
@@ -28,7 +19,6 @@ use lang_frontend::{
         UnitTypeRefId,
     },
 };
-use source::Source;
 
 fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {
     rows.iter()
