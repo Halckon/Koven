@@ -297,7 +297,11 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 两份固定 P0 编译器均静默通过连续覆盖源码的静态检查，原生运行的 10 行输出逐字节吻合。在覆盖路径上旧实例依次打印 `original`、`first`，合流后依次打印 `join`、`unrelated`、`replacement`。对条件移交后在合流点覆盖的同一份回归源码，两者的 `check` 和 `run` 均以 `deferred codegen facts` 退出 2；其原生顺序仍缺证据。
 
-单文件源码宿主只将已解析的直接资源构造映射为该操作。具名槽右值的验证见下节。函数调用、失败返回以及字段或 Inout 写入仍需分别建模。普通工厂 RHS 和 RHS 自身移交旧实例的顺序已有[独立原生样例](https://github.com/Halckon/Koven/blob/ff37dfb70e4af848e5d9260bda7f88565399916b/scripts/loan_kernel/differential_cases/cleanup-live-replacement.ko)。
+单文件宿主可以从直接资源构造或同一文件内已解析的零参工厂取得新实例。工厂须正常返回精确的 Owned 资源类型，函数体仅含标准字面量打印，末句直接返回已核验的资源构造。宿主保留每条打印和构造字面量的源码位置。对同一工厂调用两次，两次赋值产生两个实例身份。返回已有实例、在 RHS 中移交资源及不透明效果仍超出此切片。[工厂投影](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/roots/factory.rs) · [正反例和实例断言](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory.rs)
+
+宿主提交 `8fac0a63059c84846ee1791dd6267c7f0bebffd2`。保留[原生样例](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.ko)全部函数，仅在入口删掉最后的标记打印和 `replaceByHandoff()` 调用。用 `scoped_print_witness FILE replaceIf --guarded-main` 生成见证，分别在 `728508a6a9945587526865b741e373752c982a1c`、`0f4f642ac8ec702af4e371ea91a38713b6ba46c7` 对应工件上运行原程序和见证。两者都匹配[冻结输出](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.stdout)的前十行（79 字节）。真臂先打印 `evaluate fresh` 再析构 `old`，假臂将 `old` 保留至 `join` 后。无打印、同值 Unicode 打印加转义、连续两次覆盖三个控制也在两个工件上逐字节匹配。原样保留三次调用的入口可原生输出全部 17 行，当前宿主在遇到第三次调用时拒绝生成见证。
+
+同一入口的混合对照将 `sibling` 改成可变槽，真臂先执行 `original = sibling`，再执行 `sibling = fresh()`。#593 和 #600 的固定工件均通过检查，原件与见证逐字节匹配 79 字节预期。真臂先析构 `old`，然后打印工厂求值标记，合流后依次析构新实例和移交的 `sibling` 实例。
 
 ### 具名资源槽之间的赋值
 
