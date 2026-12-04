@@ -1,4 +1,4 @@
-//! wrapper 文件中直线正常返回流的一个 Shared 结果绑定。宿主提供全部用途及完整语句边界。
+//! 调用方文件中直线正常返回流的一个 Shared 结果绑定。宿主提供全部用途及完整语句边界。
 use super::{Proof, UnitLengths};
 use crate::Failure;
 pub use crate::input::ValueParameter;
@@ -217,7 +217,17 @@ pub fn check_in_wrapper(
     input: &Input,
     order: ArgumentOrder,
 ) -> Result<Outcome, Failure> {
-    check_caller(proof, input, order, proof.input.source_len.wrapper, None)
+    check_in_caller_file(proof, input, order, proof.input.source_len.wrapper)
+}
+
+/// 宿主在同一快照选定调用方文件。所有事件和消费形参区间均相对该文件，字段身份仍来自 leaf。
+pub fn check_in_caller_file(
+    proof: &Proof<'_, UnitLengths>,
+    input: &Input,
+    order: ArgumentOrder,
+    caller_len: usize,
+) -> Result<Outcome, Failure> {
+    check_caller(proof, input, order, caller_len, None)
 }
 
 /// 核对宿主给定词法作用域及其中一条完整正常路径的显式结束事件。
@@ -368,6 +378,35 @@ mod tests {
                 end: 155
             })
         );
+    }
+
+    #[test]
+    fn separate_caller_bounds_do_not_follow_either_callee_file() {
+        let callee = callee_with_len(UnitLengths {
+            leaf: 500,
+            wrapper: 50,
+        });
+        let proof = return_origin::prove_units(&callee).unwrap();
+        let caller = input(vec![consume(1, 120), use_view(145), Event::End { at: 155 }]);
+        let check = |len| check_in_caller_file(&proof, &caller, ArgumentOrder::Declaration, len);
+        assert_eq!(
+            check(155),
+            Ok(Outcome::Rejected {
+                code: "L0135",
+                local: 1,
+                primary: span(125, 126),
+                origin: span(110, 111),
+                parameter: span(60, 70),
+            })
+        );
+        // 最后读取越过调用方边界时，先拒绝错图，即使前面已有借用冲突。
+        assert!(matches!(check(154), Err(Failure::Invalid(_))));
+        let mut foreign = caller;
+        foreign.parameters[0].span = span(420, 424);
+        assert!(matches!(
+            check_in_caller_file(&proof, &foreign, ArgumentOrder::Declaration, 155),
+            Err(Failure::Invalid(_))
+        ));
     }
 
     fn use_view(start: usize) -> Event {

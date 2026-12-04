@@ -1,4 +1,4 @@
-//! 调用方和消费函数位于 wrapper 文件，leaf 的已解析来源决定哪个实参保持活跃。
+//! 调用方和消费函数位于同一文件，leaf 的已解析来源决定哪个实参保持活跃。
 use super::{LEAF, at, origin_input::project_caller_outcome};
 use koven_offline_kernel::{input::Span, return_origin::caller::Outcome};
 
@@ -14,8 +14,20 @@ fn span_in(text: &str, prefix: &str, token: &str) -> Span {
     at(start, token)
 }
 
+const CLIENT: &str = "src/client/Same.ko";
+
+fn split_caller(app: &str) -> (&str, String) {
+    let (wrapper, body) = app.split_once("fun consume(").unwrap();
+    (
+        wrapper,
+        format!(
+            "package client\nimport lib.Holder\nimport app.nameOf\n\n// 调用方 🍂\nfun consume({body}"
+        ),
+    )
+}
+
 #[test]
-fn the_selected_actual_is_live_through_its_last_read_in_the_wrapper_unit() {
+fn the_selected_actual_is_live_through_its_last_read_in_the_caller_file() {
     for (initializer, owner, other, local, prefix) in [
         (
             "nameOf(first, other)",
@@ -40,26 +52,53 @@ fn the_selected_actual_is_live_through_its_last_read_in_the_wrapper_unit() {
                 "consume(other)\n    println(view)\n    consume(first)",
                 &body,
             );
-            let expected = if early_move {
-                Outcome::Rejected {
-                    code: "L0135",
-                    local,
-                    primary: span_in(&app, "    consume(", owner),
-                    origin: span_in(&app, prefix, owner),
-                    parameter: span_in(&app, "fun consume(", "own item: Holder"),
-                }
-            } else {
-                Outcome::Accepted {
-                    source: local,
-                    field: 0,
-                    end: span_in(&app, "    ", "println(view)").end,
+            let expected = |text: &str| {
+                if early_move {
+                    Outcome::Rejected {
+                        code: "L0135",
+                        local,
+                        primary: span_in(text, "    consume(", owner),
+                        origin: span_in(text, prefix, owner),
+                        parameter: span_in(text, "fun consume(", "own item: Holder"),
+                    }
+                } else {
+                    Outcome::Accepted {
+                        source: local,
+                        field: 0,
+                        end: span_in(text, "    ", "println(view)").end,
+                    }
                 }
             };
             for files in [[(LIB, LEAF), (APP, &app)], [(APP, &app), (LIB, LEAF)]] {
                 let actual =
                     project_caller_outcome(files, (LIB, "leaf"), (APP, "nameOf"), "main", "view")
                         .unwrap();
-                assert_eq!(actual, expected, "{initializer} early={early_move}");
+                assert_eq!(actual, expected(&app), "{initializer} early={early_move}");
+            }
+
+            let (wrapper, client) = split_caller(&app);
+            let [a, b, c] = [(LIB, LEAF), (APP, wrapper), (CLIENT, client.as_str())];
+            for files in [
+                [a, b, c],
+                [a, c, b],
+                [b, a, c],
+                [b, c, a],
+                [c, a, b],
+                [c, b, a],
+            ] {
+                let actual = super::origin_input::project_caller_in(
+                    files,
+                    (LIB, "leaf"),
+                    (APP, "nameOf"),
+                    (CLIENT, "main"),
+                    "view",
+                )
+                .unwrap();
+                assert_eq!(
+                    actual,
+                    expected(&client),
+                    "{initializer} early={early_move}"
+                );
             }
         }
     }
@@ -83,7 +122,7 @@ fn a_selected_foreign_consumer_cannot_supply_wrapper_local_parameter_coordinates
     .unwrap_err();
     assert_eq!(
         reason,
-        "caller and consumer must be declared in the wrapper file"
+        "caller and consumer must be declared in the same file"
     );
 }
 
@@ -260,4 +299,56 @@ fn a_literal_guard_cannot_hide_a_wrong_origin_on_the_unselected_exit() {
             format!("callee origin: {error:?}")
         );
     }
+}
+
+#[test]
+fn a_third_file_cannot_substitute_another_wrapper_or_supply_foreign_consumer_spans() {
+    let (wrapper, client) = split_caller(CALLER);
+    let check = |app: &str, client: &str, selected: &str| {
+        super::origin_input::project_caller_in(
+            [(CLIENT, client), (APP, app), (LIB, LEAF)],
+            (LIB, "leaf"),
+            (APP, selected),
+            (CLIENT, "main"),
+            "view",
+        )
+    };
+    let alternate = wrapper
+        .lines()
+        .find(|line| line.starts_with("fun nameOf"))
+        .unwrap()
+        .replace("nameOf", "alsoName");
+    let app = format!("{wrapper}{alternate}\n");
+    check(&app, &client, "nameOf").unwrap();
+    assert_eq!(
+        check(&app, &client, "alsoName").unwrap_err(),
+        "expected a direct call to the selected borrow-return function"
+    );
+
+    let consume = "fun consume(own item: Holder): Unit {}";
+    let app = format!("{wrapper}{consume}\n");
+    let foreign = client
+        .replace(consume, "")
+        .replace("import app.nameOf", "import app.nameOf\nimport app.consume");
+    assert_eq!(
+        check(&app, &foreign, "nameOf").unwrap_err(),
+        "caller and consumer must be declared in the same file"
+    );
+
+    let reason = super::origin_input::project_caller_in(
+        [
+            (LIB, LEAF),
+            (APP, CALLER),
+            (CLIENT, "package client\nfun unused(): Unit {}\n"),
+        ],
+        (LIB, "leaf"),
+        (APP, "nameOf"),
+        (APP, "main"),
+        "view",
+    )
+    .unwrap_err();
+    assert_eq!(
+        reason,
+        "expected the caller in the wrapper or a separate third file"
+    );
 }
