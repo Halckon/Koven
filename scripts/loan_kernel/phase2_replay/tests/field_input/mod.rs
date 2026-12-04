@@ -15,7 +15,8 @@ use lang_frontend::{
     type_checking::{
         BuiltinType, CompilationUnitTypes, Copyability, ParameterMode,
         UnitAggregateProjectionReceiver, UnitCallDescriptor, UnitCallTarget,
-        UnitCallableInstanceKey, UnitExpressionId, UnitTypeId, UnitTypeRefId,
+        UnitCallableInstanceKey, UnitCallableSignature, UnitExpressionId, UnitTypeId,
+        UnitTypeRefId,
     },
 };
 
@@ -330,6 +331,25 @@ impl<'a> Replay<'a> {
         typed: &'a CompilationUnitTypes,
         selected_name: &str,
     ) -> Result<(Self, &'a [StatementId]), String> {
+        let (mut replay, signature, statements) =
+            Self::open_body(ast, names, typed, selected_name)?;
+        replay.root = match signature.parameters() {
+            [] => None,
+            [param] if param.mode() == ParameterMode::Value => Some((
+                param.symbol().ok_or("missing root parameter symbol")?,
+                param.ty(),
+            )),
+            _ => return Err("requires no parameter or one Own root parameter".into()),
+        };
+        Ok((replay, statements))
+    }
+
+    fn open_body(
+        ast: &'a SyntaxAst,
+        names: &'a CompilationUnitNames,
+        typed: &'a CompilationUnitTypes,
+        selected_name: &str,
+    ) -> Result<(Self, &'a UnitCallableSignature, &'a [StatementId]), String> {
         let decl = function(names, selected_name)?;
         let signature = typed
             .signatures()
@@ -340,14 +360,6 @@ impl<'a> Replay<'a> {
             .types()
             .builtin(BuiltinType::Unit)
             .ok_or("missing Unit type")?;
-        let root = match signature.parameters() {
-            [] => None,
-            [param] if param.mode() == ParameterMode::Value => Some((
-                param.symbol().ok_or("missing root parameter symbol")?,
-                param.ty(),
-            )),
-            _ => return Err("requires no parameter or one Own root parameter".into()),
-        };
         if signature.return_type() != unit_type || !signature.type_parameters().is_empty() {
             return Err("requires a concrete Unit-returning function".into());
         }
@@ -356,13 +368,13 @@ impl<'a> Replay<'a> {
             names,
             typed,
             unit: decl.source_unit(),
-            root,
+            root: None,
             unit_type,
             types: vec![],
             fields: vec![],
             parameters: vec![],
         };
-        Ok((replay, body(ast, decl.root())?))
+        Ok((replay, signature, body(ast, decl.root())?))
     }
 }
 

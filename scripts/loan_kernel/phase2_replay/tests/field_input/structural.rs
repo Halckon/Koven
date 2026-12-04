@@ -6,7 +6,10 @@ use koven_offline_kernel::input::Span;
 use lang_frontend::{
     ast::StatementId,
     parser::{Expression, NameMarker, Statement},
-    type_checking::{DestructuringMode, NominalKind, UnitStatementId, UnitTypeKind},
+    type_checking::{
+        DestructuringMode, NominalKind, UnitDestructuringComponent, UnitNominalSignature,
+        UnitStatementId, UnitTypeKind,
+    },
 };
 
 impl<'a> Replay<'a> {
@@ -53,6 +56,28 @@ pub(crate) fn with_origins(source: &str, selected: &str) -> Result<(Input, Vec<S
         } else {
             (None, first, tail)
         };
+        let mut split = replay.split(split_id, source.len())?;
+        split.input.prior_handoff = prior_handoff;
+        for &statement in tail {
+            for arg in replay.statement_values(statement)? {
+                let usage = split.project(&replay, arg)?;
+                split.input.uses.push(usage);
+            }
+        }
+        Ok((split.input, split.origins))
+    })
+}
+
+struct Split<'a> {
+    input: Input,
+    origins: Vec<Span>,
+    components: &'a [UnitDestructuringComponent],
+    nominal: &'a UnitNominalSignature,
+}
+
+impl<'a> Replay<'a> {
+    fn split(&self, split_id: StatementId, source_len: usize) -> Result<Split<'a>, String> {
+        let (ast, names, typed) = (self.ast, self.names, self.typed);
         let Statement::LocalDestructuring {
             bindings,
             initializer,
@@ -62,7 +87,7 @@ pub(crate) fn with_origins(source: &str, selected: &str) -> Result<(Input, Vec<S
             return Err("expected complete destructuring".into());
         };
         let split = typed
-            .destructuring(UnitStatementId::new(replay.unit, split_id))
+            .destructuring(UnitStatementId::new(self.unit, split_id))
             .filter(|s| s.is_reachable())
             .ok_or("missing reachable split for this root")?;
         let Some(UnitTypeKind::Nominal { declaration, .. }) =
@@ -80,7 +105,7 @@ pub(crate) fn with_origins(source: &str, selected: &str) -> Result<(Input, Vec<S
         if components.len() != nominal.fields().len() || bindings.len() != components.len() {
             return Err("incomplete structural mapping".into());
         }
-        let origins = replay.initializer_origins(*initializer, split, nominal)?;
+        let origins = self.initializer_origins(*initializer, split, nominal)?;
         // Phase 2 按字段声明给出已实例化的分量。通过绑定符号的声明区间还原模式次序。
         let mut fields = Vec::new();
         let mut order = vec![None; bindings.len()];
@@ -98,50 +123,9 @@ pub(crate) fn with_origins(source: &str, selected: &str) -> Result<(Input, Vec<S
             order[position] = Some(id);
             fields.push((bytes(field.span()), type_class(typed, component.ty())?));
         }
-        let project = |arg: ResolvedValue<'_>| -> Result<ValueUse, String> {
-            let expression = arg.expression;
-            let node = ast.expressions().get(expression).map_err(message)?;
-            let (field, span) = if matches!(node.payload(), Expression::Member { .. }) {
-                let projected = replay.projected_field(expression)?;
-                if !nominal
-                    .fields()
-                    .iter()
-                    .zip(components)
-                    .any(|(f, c)| f.symbol() == projected.symbol && c.ty() == projected.ty)
-                {
-                    return Err("projection must select a field of the split source".into());
-                }
-                // Copy 根的所有字段都可复制，Consume 根已经移走。两者都检查根，诊断指向成员名。
-                (None, projected.member)
-            } else {
-                let symbol = replay.name(expression)?;
-                let binding = if Some(symbol) == replay.root.map(|(root, _)| root) {
-                    None
-                } else {
-                    Some(
-                        components
-                            .iter()
-                            .position(|c| c.symbol() == symbol)
-                            .ok_or("operand is not a split binding")?,
-                    )
-                };
-                (binding, bytes(node.span()))
-            };
-            Ok(ValueUse {
-                field,
-                span,
-                parameter: arg.parameter,
-            })
-        };
-        let mut uses = Vec::new();
-        for &statement in tail {
-            for arg in replay.statement_values(statement)? {
-                uses.push(project(arg)?);
-            }
-        }
         let input = Input {
-            source_len: source.len(),
-            prior_handoff,
+            source_len,
+            prior_handoff: None,
             initializer: bytes(ast.expressions().get(*initializer).map_err(message)?.span()),
             copy: split.mode() == DestructuringMode::Copy,
             fields,
@@ -149,8 +133,52 @@ pub(crate) fn with_origins(source: &str, selected: &str) -> Result<(Input, Vec<S
                 .into_iter()
                 .collect::<Option<_>>()
                 .ok_or("missing binding")?,
-            uses,
+            uses: vec![],
         };
-        Ok((input, origins))
-    })
+        Ok(Split {
+            input,
+            origins,
+            components,
+            nominal,
+        })
+    }
+}
+
+impl Split<'_> {
+    fn project(&self, replay: &Replay<'_>, arg: ResolvedValue<'_>) -> Result<ValueUse, String> {
+        let (ast, nominal, components) = (replay.ast, self.nominal, self.components);
+        let expression = arg.expression;
+        let node = ast.expressions().get(expression).map_err(message)?;
+        let (field, span) = if matches!(node.payload(), Expression::Member { .. }) {
+            let projected = replay.projected_field(expression)?;
+            if !nominal
+                .fields()
+                .iter()
+                .zip(components)
+                .any(|(f, c)| f.symbol() == projected.symbol && c.ty() == projected.ty)
+            {
+                return Err("projection must select a field of the split source".into());
+            }
+            // Copy 根的所有字段都可复制，Consume 根已经移走。两者都检查根，诊断指向成员名。
+            (None, projected.member)
+        } else {
+            let symbol = replay.name(expression)?;
+            let binding = if Some(symbol) == replay.root.map(|(root, _)| root) {
+                None
+            } else {
+                Some(
+                    components
+                        .iter()
+                        .position(|c| c.symbol() == symbol)
+                        .ok_or("operand is not a split binding")?,
+                )
+            };
+            (binding, bytes(node.span()))
+        };
+        Ok(ValueUse {
+            field,
+            span,
+            parameter: arg.parameter,
+        })
+    }
 }
