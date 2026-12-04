@@ -132,6 +132,111 @@ impl RefineInputs<'_> {
         .then_some(field)
     }
 
+    /// Matches a direct Display call to one stable field of a named value class.
+    pub(super) fn shared_value_field_display_receiver(
+        &self,
+        call: &UnitCallDescriptor,
+        fact: &UnitReceiverOwnershipFact,
+    ) -> Option<()> {
+        let receiver = call.receiver()?;
+        let UnitCallReceiverOrigin::Expression(operand) = receiver.origin() else {
+            return None;
+        };
+        let UnitReceiverOwnershipTarget::Place(place) = fact.target() else {
+            return None;
+        };
+        if fact.call() != call.expression()
+            || fact.source() != receiver.origin()
+            || fact.receiver_type() != receiver.ty()
+            || fact.kind() != UnitReceiverOwnershipKind::SharedLoan
+            || operand.source_unit() != self.source_unit
+        {
+            return None;
+        }
+
+        let ungroup = |expression| {
+            crate::ssa::borrow_result_support::ungroup(self.parsed, expression, self.span).ok()
+        };
+        let field = self.typed.aggregate_projection(UnitExpressionId::new(
+            self.source_unit,
+            ungroup(operand.expression())?,
+        ))?;
+        let UnitAggregateProjectionReceiver::Expression(parent) = field.receiver() else {
+            return None;
+        };
+        let receiver_type = self.concrete(receiver.ty())?;
+        if field.kind() != UnitAggregateProjectionKind::Field
+            || self.concrete(field.ty())? != receiver_type
+            || parent.source_unit() != self.source_unit
+            || place.as_field_path() != Some(&[field.field()])
+        {
+            return None;
+        }
+
+        let UnitTypeKind::Nominal {
+            declaration: parent_decl,
+            arguments: parent_args,
+        } = self
+            .typed
+            .types()
+            .get(self.concrete(self.typed.expression_type(parent)?)?)?
+        else {
+            return None;
+        };
+        let parent_type = self
+            .typed
+            .signatures()
+            .declaration(*parent_decl)?
+            .nominal()?;
+        if parent_type.kind() != NominalKind::ValueClass || !parent_args.is_empty() {
+            return None;
+        }
+
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = self.typed.types().get(receiver_type)?
+        else {
+            return None;
+        };
+        if !arguments.is_empty() {
+            return None;
+        }
+        let UnitDisplayTarget::Requirement(requirement) = self
+            .typed
+            .concrete_display_target(self.names, receiver_type)?
+        else {
+            return None;
+        };
+        let UnitCallTarget::Symbol(symbol) = call.target() else {
+            return None;
+        };
+        let target = UnitCallableTarget::Symbol(symbol);
+        let nominal = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?;
+        if target != requirement
+            && !nominal.static_dispatch_overrides().iter().any(|witness| {
+                witness.requirement() == requirement && witness.implementation() == target
+            })
+        {
+            return None;
+        }
+
+        let owner = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(ungroup(parent.expression())?)
+            .ok()?;
+        let span = owner.span();
+        (matches!(owner.payload(), Expression::Name)
+            && self.references.get(&(span.start(), span.end())) == Some(&place.root()))
+        .then_some(())
+    }
+
     /// A refined enum binding is read from its existing enum storage.
     pub(super) fn display_receiver_type(
         &self,

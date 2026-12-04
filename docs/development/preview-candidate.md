@@ -25,7 +25,7 @@ lockfile、目标、工具链和命令，并检查实际加载依赖。原始命
 
 ## 2. 消费同一运行的包
 
-CI 为 macOS arm64 和 Ubuntu 24.04 x86_64 各安排独立生产/消费 job。
+CI 为 macOS arm64 和 Ubuntu 24.04 x86_64 各安排独立生产/消费 job。 Linux 依赖安装入口在调用共享安装器前核对系统发行版与版本。
 消费 job 不 checkout、不 Cargo 构建、不恢复编译缓存，下载对应生产 job 的归档、校验和与 bootstrap：
 
 ```sh

@@ -101,6 +101,8 @@
 [SPEC-0852：具名泛型类的列表字段作为共享调用实参](0852-concrete-list-field-call-borrow.md)。
 [SPEC-0853：Preview 验收命令记录实际环境](0853-preview-command-environment-evidence.md)。
 [SPEC-0854：Linux 程序证据核对导出测试命令](0854-program-sanitizer-export-command.md)。
+[SPEC-0855：值类字段的直接 Display 调用](0855-value-class-field-direct-display.md)。
+[SPEC-0856：Preview 依赖安装先核对支持的 Ubuntu 版本](0856-preview-bootstrap-platform-admission.md)。
 [SPEC-0811：接通正式候选离线证据门禁](0811-offline-release-evidence.md)。
 [SPEC-0812：核对 Linux ASan/LSan 的 V1 程序归档](0812-linux-program-sanitizer-evidence.md)。
 [SPEC-0813：核对正式发布的 Actions 来源](0813-actions-release-provenance.md)。

@@ -149,6 +149,8 @@ subgraph Gactive["现行 active"]
   S0852["S0852<br/>具名泛型类的列表字段作为共享调用实参"]
   S0853["S0853<br/>Preview 验收命令记录实际环境"]
   S0854["S0854<br/>Linux 程序证据核对导出测试命令"]
+  S0855["S0855<br/>值类字段的直接 Display 调用"]
+  S0856["S0856<br/>Preview 依赖安装先核对支持的 Ubuntu 版本"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -271,6 +273,7 @@ S0785 --> S0789
 S0805 --> S0745
 S0805 --> S0851
 S0805 --> S0853
+S0805 --> S0856
 S0812 --> S0632
 S0812 --> S0850
 S0812 --> S0854
@@ -300,6 +303,7 @@ S0827 --> S0829
 S0828 --> S0833
 S0829 --> S0836
 S0830 --> S0751
+S0830 --> S0855
 S0831 --> S0842
 S0833 --> S0834
 S0834 --> S0836
@@ -307,6 +311,7 @@ S0836 --> S0593
 S0837 --> S0852
 S0838 --> S0840
 S0839 --> S0751
+S0840 --> S0855
 S0841 --> S0843
 S0841 --> S0845
 S0843 --> S0845
@@ -343,6 +348,7 @@ ARCH --> S0817
 ARCH --> S0818
 ARCH --> S0837
 ARCH --> S0853
+ARCH --> S0856
 ```
 
 ## 节点链接
@@ -488,6 +494,8 @@ ARCH --> S0853
 | SPEC-0852 | active | [0852-concrete-list-field-call-borrow.md](active/0852-concrete-list-field-call-borrow.md) |
 | SPEC-0853 | active | [0853-preview-command-environment-evidence.md](active/0853-preview-command-environment-evidence.md) |
 | SPEC-0854 | active | [0854-program-sanitizer-export-command.md](active/0854-program-sanitizer-export-command.md) |
+| SPEC-0855 | active | [0855-value-class-field-direct-display.md](active/0855-value-class-field-direct-display.md) |
+| SPEC-0856 | active | [0856-preview-bootstrap-platform-admission.md](active/0856-preview-bootstrap-platform-admission.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

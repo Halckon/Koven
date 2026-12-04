@@ -122,6 +122,7 @@
   <path d="M 6860 294 C 6860 326, 3956 344, 3956 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 294 C 6860 326, 6068 344, 6068 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 294 C 6860 326, 6596 344, 6596 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 6860 294 C 6860 326, 7124 344, 7124 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 138 C 6860 170, 1844 344, 1844 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 138 C 6860 170, 9236 188, 9236 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 138 C 6860 170, 6860 344, 6860 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -151,6 +152,7 @@
   <path d="M 1844 918 C 1844 950, 1580 968, 1580 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1316 1074 C 1316 1106, 788 1280, 788 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2108 918 C 2108 950, 1052 968, 1052 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2108 918 C 2108 950, 2108 968, 2108 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3692 606 C 3692 638, 3692 656, 3692 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1580 1074 C 1580 1106, 788 1124, 788 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 788 1230 C 788 1262, 788 1280, 788 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -158,6 +160,7 @@
   <path d="M 8972 276 C 8972 308, 6332 344, 6332 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3956 606 C 3956 638, 3164 656, 3164 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2900 762 C 2900 794, 1052 968, 1052 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3164 762 C 3164 794, 2108 968, 2108 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3428 762 C 3428 794, 2372 812, 2372 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3428 762 C 3428 794, 1844 968, 1844 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 918 C 2372 950, 1844 968, 1844 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -194,6 +197,7 @@
   <path d="M 300 92 C 4312 92, 4312 257, 8324 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4576 92, 4576 248, 8852 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 3388 92, 3388 413, 6476 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 3652 92, 3652 413, 7004 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -798,6 +802,14 @@
   <text x="6860" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0854</text>
   <text x="6860" y="417" text-anchor="middle" font-size="13">Linux 程序证据核对导出</text>
   <text x="6860" y="435" text-anchor="middle" font-size="13">测试命令</text>
+  <rect x="1988" y="1000" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="2108" y="1023" text-anchor="middle" font-size="13" font-weight="600">SPEC-0855</text>
+  <text x="2108" y="1041" text-anchor="middle" font-size="13">值类字段的直接 Displa</text>
+  <text x="2108" y="1059" text-anchor="middle" font-size="13">y 调用</text>
+  <rect x="7004" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="7124" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0856</text>
+  <text x="7124" y="417" text-anchor="middle" font-size="13">Preview 依赖安装先核</text>
+  <text x="7124" y="435" text-anchor="middle" font-size="13">对支持的 Ubuntu 版本</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，535 份</text>

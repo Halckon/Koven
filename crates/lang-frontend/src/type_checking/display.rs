@@ -125,7 +125,9 @@ impl CompilationUnitTypes {
         Some(requirement)
     }
 
-    fn concrete_display_target(
+    /// Resolve the canonical Display target for an already-typed concrete receiver.
+    #[must_use]
+    pub fn concrete_display_target(
         &self,
         names: &ValidatedCompilationUnitNames,
         receiver: UnitTypeId,

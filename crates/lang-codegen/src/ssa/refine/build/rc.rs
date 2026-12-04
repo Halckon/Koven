@@ -127,6 +127,10 @@ pub(in crate::ssa::refine::build) mod receiver {
                             self.inputs
                                 .shared_result_display_field(descriptor, fact)
                                 .is_some()
+                                || self
+                                    .inputs
+                                    .shared_value_field_display_receiver(descriptor, fact)
+                                    .is_some()
                         }) {
                         let (loan, created, reads) = self
                             .borrowed_string_field_loan(

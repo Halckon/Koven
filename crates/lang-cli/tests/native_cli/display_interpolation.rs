@@ -42,6 +42,27 @@ fun main(): Unit { println(describe(Envelope(Issue("field é\0value")))) }
 }
 
 #[test]
+fn explicit_display_reuses_the_borrowed_value_class_field() {
+    assert_both_native_entries(
+        r#"enum class Setting : Display {
+    Number(n: Int), Text(s: String);
+    override fun toString(): String = "formatted"
+}
+value class Entry(val key: String, val setting: Setting)
+fun main(): Unit {
+    val es = listOf(Entry("x", Setting.Text("owned".clone())))
+    for (e in es) {
+        println((e.setting).toString())
+        println(e.key)
+        println("${e.setting}")
+    }
+}
+"#,
+        b"formatted\nx\nformatted\n",
+    );
+}
+
+#[test]
 fn active_copyable_result_fields_use_their_display_in_source_order() {
     assert_both_native_entries(
         r#"value class Label(val count: Int) : Display {

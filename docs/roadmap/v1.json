@@ -1263,7 +1263,7 @@
       ],
       "title": "值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable",
       "decision": "D1",
-      "specs": ["0593", "0596", "0600", "0618", "0747", "0814", "0815", "0821", "0823", "0827", "0828", "0829", "0833", "0834", "0836", "0844", "0847", "0848"],
+      "specs": ["0593", "0596", "0600", "0618", "0747", "0814", "0815", "0821", "0823", "0827", "0828", "0829", "0833", "0834", "0836", "0844", "0847", "0848", "0855"],
       "note": "SPEC-0814 接通 Copyable value class 的声明顺序结构比较，原 p35 在两个入口双宿主通过。SPEC-0815 接通八种可空整数的等值比较。SPEC-0747 接通 Boolean 和 Char 的同型可空及混合等值比较。SPEC-0596/0600 接通八种整数和有限结构值类 Map 键。SPEC-0618 接通按升序序列等值匹配的整数 Range 键，固定 Linux 的当前合流已通过 Range 和含 Range 的结构键双入口原生验收。SPEC-0821 接通非泛型 Copyable 枚举的 Map 键。SPEC-0823 复用既有 owner 路径接通含 String 的非泛型枚举 Map 键。SPEC-0827 接通含非泛型结构值类的 MoveOnly 枚举键，String 可由其他变体或值类字段持有。SPEC-0828 复用现有值类投影读取 Copyable 枚举字段。SPEC-0829 接通 0826 布局所支持的 Copyable 枚举结构键。SPEC-0844 提交闭合 Copyable 泛型值类的直接字段键验收。SPEC-0593 恢复具体 Copyable 枚举的嵌套结构等值。SPEC-0847 接通非泛型值类根中的闭合泛型值类字段。其余结构键和通用显示仍需后续切片。SPEC-0848 接通闭合 Copyable 泛型枚举根键的直接整数、Boolean、Char 载荷。",
       "links": [
         "proposals/v1-freeze-decisions.md"
@@ -1942,7 +1942,8 @@
         "0850",
         "0851",
         "0853",
-        "0854"
+        "0854",
+        "0856"
       ],
       "links": [
         "proposals/measurement-distribution.md",
