@@ -556,6 +556,14 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 python3 -m scripts.loan_kernel.field_reborrow_matrix --frontend
 ```
 
+### 同一调用中的多次字段重借
+
+上面的 384 份矩阵和 TSV 仍限定两个实参。离线内核的 `Input<N>` 和宿主测试的 `from_source_with_arity::<N>` 允许调用方在编译时指定非零数量，默认输入仍为两个。仅覆盖同一根的直接一级字段和同步普通 Unit 调用。宿主沿用 Phase 2 的绑定，内核先验证全部实参与形参一一对应，再按源码顺序检查。
+
+在这个范围内，成功的借用一直持续到调用返回。每个字段只需记住第一次成功的模式与位置。两次共享读取后申请写借用，L0135 指向第一次读取。中途访问兄弟字段或遭到拒绝都不会覆盖它。缺少写权限时优先报告 L0134。
+
+上面两条 Rust 命令也运行新增测试。内核覆盖四次交错访问与末项无效。宿主用八份三实参父借用源码核对手写预期和前端完整诊断，另用局部所有者的具名排列 `[2, 0, 1]` 区分映射方向。前八份还用上述 `b71aa5d4` 工件逐份静态检查，接受两份，拒绝六份，共六条 L0135、两条 L0134，顺序与各区间一致。局部排列仅作库对照。没有新增原生执行证据。
+
 ### 在同一份源码上观察字段写回
 
 检出工具提交 `8224f334ed86639a5b2d72d8d559e6ded80468f9`，从仓库根目录运行 `python3 -m scripts.loan_kernel.owned_field_native --compiler /path/to/kovenc`。每组八例覆盖 `val`／`var` 本地根、位置／倒序具名实参，以及读左写右／读右写左。Rust 宿主检查调用点；同一份源文件再由指定编译器执行 `check` 和 `run`。两组有序源码摘要和预期输出固定在[重放测试](../../scripts/tests/test_owned_field_native.py)。
