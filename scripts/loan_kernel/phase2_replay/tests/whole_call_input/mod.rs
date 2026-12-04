@@ -18,6 +18,9 @@ use lang_frontend::{
     },
 };
 
+mod moves;
+pub(super) use moves::project_moves;
+
 #[path = "../host/source.rs"]
 mod source;
 use source::Source;
@@ -124,7 +127,10 @@ impl<'a> Source<'a> {
         Ok(arguments)
     }
 
-    fn root(&self, statement: StatementId) -> Result<Root, String> {
+    fn binding(
+        &self,
+        statement: StatementId,
+    ) -> Result<(UnitSymbolId, bool, ExpressionId), String> {
         let Statement::LocalVariable { declaration } = self.statement(statement)?.payload() else {
             return Err("expected a local declaration".into());
         };
@@ -143,7 +149,12 @@ impl<'a> Source<'a> {
             VariableKind::Var => true,
             VariableKind::BorrowVal(_) => return Err("expected an owning local".into()),
         };
-        let (ty, field) = self.constructor(*initializer)?;
+        Ok((symbol, mutable, *initializer))
+    }
+
+    fn root(&self, statement: StatementId) -> Result<Root, String> {
+        let (symbol, mutable, initializer) = self.binding(statement)?;
+        let (ty, field) = self.constructor(initializer)?;
         if self.typed.symbol_type(symbol) != Some(ty) {
             return Err("constructor differs from the local type".into());
         }
