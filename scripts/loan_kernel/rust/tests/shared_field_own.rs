@@ -263,17 +263,15 @@ fn only_a_resolved_copyable_field_has_this_flow_contract() {
 #[test]
 fn invalid_field_structure_is_checked_even_off_path_and_before_cleanup_eligibility() {
     let mut cfg = fixture(false);
-    // 字段投影本身合法，原样例的纯 MoveOnly 根仍不属于词法清理范围。
+    // 纯 MoveOnly 根可以回放空轨迹，返回清理计划仍只接受词法资源。
     assert_eq!(check_flow(cfg.clone()), Ok(()));
     assert!(matches!(
         graph::validate(cfg.clone()),
         Err(Failure::Unsupported(_))
     ));
-    assert!(matches!(
-        trace::Replay::new(&cfg),
-        Err(Failure::Unsupported(_))
-    ));
-    // 保留范围外的根和字段能力，不可达坏声明仍应优先报结构错误。
+    assert_eq!(trace::replay(&cfg, &[0]), Ok(vec![]));
+    assert_eq!(trace::all_returns(&cfg), Ok([(vec![0], vec![])].into()));
+    // 字段能力超出范围时，不可达坏声明仍应优先报结构错误。
     cfg.types[1] = TypeClass::Unknown;
     let mut dead = cfg.blocks[0].clone();
     let Op::CallSharedFieldOwn { field, .. } = &mut dead.statements[2].op else {
@@ -350,6 +348,37 @@ fn lexical_call(same_owner: bool) -> Input {
     cfg.types[0] = TypeClass::LexicalResource;
     cfg.blocks[0].statements.truncate(3);
     cfg
+}
+
+#[test]
+fn mixed_field_calls_track_the_lexical_root_on_either_side() {
+    use TypeClass::{LexicalResource, PureMoveOnly};
+    for (borrowed, owned, statement, owner, disposition) in [
+        (PureMoveOnly, LexicalResource, 2, 1, Own { argument: 1 }),
+        (LexicalResource, PureMoveOnly, 3, 0, Return),
+    ] {
+        let mut cfg = lexical_call(false);
+        cfg.types[0] = borrowed;
+        cfg.types.push(owned);
+        cfg.locals[1].ty = 2;
+        cfg.callees[0][1].ty = 2;
+        let expected = vec![trace::Event {
+            step: 0,
+            statement,
+            owner,
+            instance: trace::Instance {
+                site: ResourceId {
+                    block: 0,
+                    init_index: owner,
+                },
+                occurrence: 1,
+            },
+            disposition,
+        }];
+        assert_eq!(trace::replay(&cfg, &[0]).unwrap(), expected);
+        assert_eq!(trace::all_returns(&cfg), Ok([(vec![0], expected)].into()));
+        assert!(matches!(graph::validate(cfg), Err(Failure::Unsupported(_))));
+    }
 }
 
 #[test]
