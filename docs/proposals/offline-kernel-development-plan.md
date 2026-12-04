@@ -40,6 +40,23 @@ v1 推进时，先在同一套图、语料和预期上重放旧、新两份编�
 
 另用 `Holder(val n: Int, val m: Int)` 作原生对照。两参版按 `one, whole` 声明，三参版按 `one, whole, two` 声明，分别传入 `h.n`、`h` 和 `h.m`。每版再倒转形参声明顺序，对两种声明各测试位置调用与所有全具名排列，共 20 个程序。四份固定 v1 编译器每份接受 7 例、拒绝 13 例。宿主报告的首个拒绝均与 v1 的 L0131 及三个字节区间一致。接受例均用 `Holder(17, 29)` 实际运行，28 次执行都退出 0，二参版输出一行 `17`，三参版依次输出 `17`、`29`，stderr 为空。这个对照验证传入值和求值次序，析构时机另行验证。
 
+### 字段交付失败后继续检查
+
+同一份直线输入可用 `field_values::check` 取首错或成功状态，也可用 `field_values::diagnostics` 顺序读取全部拒绝。两者先核对整份输入，后面的无效引用或范围外参数会使查询整体失败。尝试单独移出 MoveOnly 字段时，L0132 的主区间指向本次访问的字段名，起因指向字段声明，根仍可交付。首次成功交付整值后，重复交付和读取任一字段都报 L0131，起因始终指向首次交付。每条诊断还保留本次所选形参的声明区间。范围仍限一个已初始化的根和一级普通字段，不推断分支合流或析构。
+
+用上面的 `field_cases` 命令重放两份[源码回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/mod.rs)，分别核对同一次调用内拒绝后继续交付、移交后逆序具名读取。中立输入及首错兼容性用 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test field_inputs` 验证。
+
+另从[移交后读取样例](../../scripts/loan_kernel/differential_cases/field-move-read-after-consume.ko)派生 15 例。保留声明，给 `fail` 前增加 `fun part(own item: Resource): Unit {}`，按下表替换函数体。每个字母代表一行调用，多参函数在 `fail` 前按需声明，均取 Own、返回 Unit，类型取对应实参的实例类型。
+
+| 调用记号 | 函数体序列 |
+|---|---|
+| T 为 `take(pair)`，P 为 `part(pair.first)`，N 为 `number(pair.second)` | TP、PPT、PTN、TTNT、TPN、TN、NNT |
+| `both(whole, field)` 的 A 为 `both(pair, pair.first)`，B 和 C 分别按 field 在前和 whole 在前具名传入 | A、B、C、BN |
+| `mix(field, copy)` 的 D 为 `mix(pair.first, pair.second)`，E 为 copy 在前的具名调用 | TD、TE |
+| F 为 `send(pair.first, pair.first, pair)`，形参为 a、b、whole。G 为 `twice(pair, pair, pair.second)`，形参为 a、b、copy | FN、G |
+
+合计 17 份源码，固定 `728508a6a9945587526865b741e373752c982a1c` 和 `b71aa5d43a89d1202d57a493e9607b90e40838fa` 各做一次逐文件静态检查。每版接受 1 份、拒绝 16 份，21 条 L0131 和 8 条 L0132 的顺序、主区间、起因和形参字节区间逐条一致，拒绝例的首错也一致。两版均接受 NNT，离线 `check` 返回预期的 `Transferred`。另重放上文 20 份 Holder 输入，17 条 L0131 与旧记录的顺序和按原生成规则重建的区间一致。这组沿用历史编译器证据。本轮未重跑原生执行。
+
 ### 入口重放的标准声明
 
 `scoped_print_witness --from-main` 装载[所选前端基线的标准 Result 声明](../../crates/lang-std/koven/core/result.ko)。[入口宿主](../../scripts/loan_kernel/phase2_replay/tests/host/entry.rs)仅授权该标准源的 `SourceId`，按用户 `SourceId` 取回语法树，并用传入文件路径校验包名。手动指定 Boolean 序列仍使用单用户文件快照。
