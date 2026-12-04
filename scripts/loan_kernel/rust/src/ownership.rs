@@ -126,7 +126,7 @@ fn transfer_block(
         {
             reject("MOVE_UNAVAILABLE", from, stmt.span, None);
         }
-        // 对这一对操作数，字段借用与后续整值交付重叠当且仅当它们来自同一根。
+        // 字段借用和整值交付在同根上按实参顺序检查，先交付会使后续借用读到空槽。
         let mut call = |callee: usize, arguments: &[Argument]| {
             crate::loan::check_call(
                 &input.callees[callee],

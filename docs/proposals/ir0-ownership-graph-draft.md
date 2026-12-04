@@ -238,13 +238,16 @@ Rust 的 `field_values` 已按宿主提供的声明身份核对一级字段的�
 
 后续离线对照沿指定轨迹逐项核对离域清理。两份固定编译器实测了具名资源的循环转移和嵌套作用域的正常离域与提前返回。嵌套样例的两条路径分别由逐事件 Rust 重放和独立 Python 词法顺序推导核对。一般 Koven 源码的作用域边界仍由宿主提供。[嵌套离域与提前返回](offline-kernel-development-plan.md#嵌套作用域的正常离域与提前返回)
 
-**主干 `469cb08c32a7c583be77379c77d26d6ad58f2492` 的宿主边界。** 下表标明哪些输入已由宿主从 Phase 2 名称和基础类型快照提取，哪些仍由测试手工提供。Rust 内核负责判定。轮换 v1 前端时，分别重放这些入口可以定位调用绑定、字段身份或文件归属的变化。
+**Phase 2 宿主的验收边界。** 以主干 `c4d2b85471e41717f5c7ed075d348b4c0957ec9e` 为复查点。相对 `469cb08c32a7c583be77379c77d26d6ad58f2492`，字段借用与整值交付、双文件调用方两项已有源码输入。轮换 v1 前端时，从仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls --test origins` 可重放下表中的字段交付和返回借用。固定编译器的差分和原生执行按各链接单独核对。
 
-| 输入 | 已进入主干的证据 | 后续需独立验证 |
+| 输入 | 宿主提取与内核判定 | 证据边界 |
 |---|---|---|
-| 单文件直接调用 | 宿主把两个整值实参映射到局部和形参，并保留返回处移动的区间。方法接收者另有预留、实参求值和激活的回归。[整值调用](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs) · [接收者](../../scripts/loan_kernel/phase2_replay/tests/receiver.rs) | 将直线位置调用的结论扩展到具名实参或控制流时，需要核对具体求值顺序与可达路径。 |
-| 单层字段 | 64 份字段重借源码在宿主、Rust 与固定 v1 工件之间核对首条判定。共享字段与随后整值交付的组合另有手写中立输入回归。[字段矩阵](offline-kernel-development-plan.md#更换编译器后重放-64-份字段重借源码) · [组合调用](../../scripts/loan_kernel/rust/tests/shared_field_own.rs) | 从真实源码为该组合同时提取所选字段、被交付的根及形参声明位置。 |
-| 双文件返回借用 | 在同一快照按文件选择 leaf 与 wrapper，并核对正常返回的来源。更换文件加载顺序时，字节区间仍隶属原文件。[双文件宿主](../../scripts/loan_kernel/phase2_replay/tests/origin_input/project.rs) · [项目回归](../../scripts/loan_kernel/phase2_replay/tests/origins.rs) | 从同一双文件快照提取调用方事件，验证最后使用和提前移动。 |
+| 单文件直接调用 | 按所选声明把整值实参映射到局部和形参，保留返回处移动的区间。[整值调用](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs) | [方法接收者](../../scripts/loan_kernel/phase2_replay/tests/receiver.rs)的预留、实参求值和激活另测。 |
+| 单层字段与整值交付 | [同次调用](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)从源码取得所选字段、被交付的根和 Own 形参位置，核对同根冲突与不同根返回。[字段重借矩阵](offline-kernel-development-plan.md#更换编译器后重放-64-份字段重借源码)另计。 | [再次调用](offline-kernel-development-plan.md#从-phase-2-源码快照重放整值借用与交付)的 16 例中，4 例读取已移出根。该提交的内核标记整个字段表达式，v1 只标记字段名。 |
+| 双文件返回借用 | [直线调用方](offline-kernel-development-plan.md#跨文件返回借用在调用方的最后使用)与 wrapper 同文件。交换文件加载顺序仍按实际来源核对最后读取和提前移动。 | 该入口要求 Own 消费函数与调用方同文件。其他文件的形参位置不能直接复用本文件坐标。 |
+| 单文件分支 | [逐臂重放](offline-kernel-development-plan.md#调用方分支的三方重放)分别核对借用终点、冲突来源和未起借路径的移动。 | [仅一臂起借](offline-kernel-development-plan.md#单文件调用方只在一臂起借)的 234 例有静态对照。原样、仅真、仅假三个入口在两份固定工件上均遇到原生构建错误 `UnsupportedNode`。 |
+
+上表之后，项目宿主已从同一快照提取直线调用方事件。调用方可与 wrapper 同文件，也可独占第三个文件。后者在六种文件加载顺序下核对最后读取和提前消费，两个固定工件另核对输出和拒绝区间。消费形参仍须与调用方同文件。跨编译单元的独立交付仍待验证。[三文件调用方证据](offline-kernel-development-plan.md#调用方独占第三个文件)
 
 J30 的生产准入仍需独立裁决。基线轮换沿用 §2.9 的十例分母，§2.10 的共同出口原件保留单独的原生验收结果。
 

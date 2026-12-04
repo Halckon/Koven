@@ -483,6 +483,46 @@ fn the_repeated_field_call_resolves_its_own_field_and_requires_the_same_declarat
     }
 }
 
+#[test]
+fn only_an_unavailable_field_read_exposes_the_member_name_for_native_comparison() {
+    use super::whole_call_input::check_with_field_location;
+
+    for (moved, root) in [(0, "original"), (1, "unrelated")] {
+        for returned in 0..2 {
+            let source = two_calls(moved, 1 - moved, 1 - moved, returned)
+                .replace(".id", ". /* memberCode 🍂 */ memberCode")
+                .replace("val id:", "val memberCode:");
+            let read = source.rfind(&format!("{root}.")).unwrap();
+            let member = source[read..].find("memberCode,").unwrap() + read;
+            let end = member + "memberCode".len();
+            let (result, native_primary) = check_with_field_location(&source, "transfer").unwrap();
+            assert_eq!(
+                result,
+                Err(Failure::Reject {
+                    code: "LOAN_UNAVAILABLE",
+                    local: moved,
+                    span: site(read, end),
+                    conflict: None,
+                })
+            );
+            assert_eq!(native_primary, Some(site(member, end)));
+        }
+    }
+
+    for control in [
+        DURING_FIELD.to_string(),
+        two_calls(0, 1, 0, 0),
+        two_calls(0, 0, 1, 1),
+        two_calls(0, 0, 1, 0),
+    ] {
+        let expected = check_flow(project_with_parameters(&control, "transfer").unwrap().0);
+        assert_eq!(
+            check_with_field_location(&control, "transfer").unwrap(),
+            (expected, None)
+        );
+    }
+}
+
 mod lexical {
     use super::{AFTER_FIELD, DURING_FIELD, project_with_parameters, site};
     use crate::{AFTER, host, project};
