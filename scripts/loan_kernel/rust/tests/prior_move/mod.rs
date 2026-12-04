@@ -102,12 +102,12 @@ fn only_prefixes_before_the_first_failure_and_reachable_predecessors_can_supply_
 }
 
 #[test]
-fn projected_calls_remain_unsupported_and_unreachable_structure_is_still_checked() {
+fn an_unresolved_projected_field_only_blocks_reachable_queries_after_structure_validation() {
     let mut cfg = fixture(vec![
         block(&[(Init(0), 1), (Move(0), 4), (Move(0), 8)], Return),
         block(&[], Return),
     ]);
-    cfg.types.push(TypeClass::Copyable);
+    cfg.types.push(TypeClass::Unknown);
     cfg.callees.push(vec![
         Parameter {
             ty: 1,
@@ -193,6 +193,48 @@ fn two_own_arguments_identify_the_first_operand_but_three_report_two_failures() 
         );
         assert_eq!(unique_prior_move(&cfg), Ok(prior));
     }
+}
+
+#[test]
+fn a_later_borrow_in_the_same_call_can_trace_the_first_owned_operand() {
+    for mode in [Mode::Shared, Mode::Inout] {
+        let mut cfg = call_fixture(
+            vec![block(&[(Init(1), 1)], Goto(1)), call_block(&[1, 1], Return)],
+            &[Mode::Own, mode],
+        );
+        assert!(matches!(
+            check_flow(cfg.clone()),
+            Err(Failure::Reject { code: "LOAN_UNAVAILABLE", span, .. }) if span == site(14)
+        ));
+        assert_eq!(unique_prior_move(&cfg), Ok(Some(site(10))));
+
+        // 先借后交是权限冲突，不能把借用当作消费点。
+        cfg.callees[0].reverse();
+        assert_eq!(unique_prior_move(&cfg), Ok(None));
+    }
+}
+
+#[test]
+fn a_failed_borrow_needs_a_unique_reaching_move_on_every_failing_path() {
+    let mut cfg = call_fixture(
+        vec![
+            block(&[(Init(1), 1)], Branch(1, 2)),
+            block(&[(Move(1), 4)], Goto(3)),
+            block(&[], Goto(3)),
+            call_block(&[1], Return),
+        ],
+        &[Mode::Inout],
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(site(4))));
+    cfg.locals[1].mutable = false;
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    cfg.callees[0][0].mode = Mode::Shared;
+    cfg.blocks[2] = block(&[(Move(1), 4)], Goto(3));
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    cfg.blocks[0] = block(&[], Branch(1, 2));
+    cfg.blocks[1] = block(&[(Init(1), 1), (Move(1), 4)], Goto(3));
+    cfg.blocks[2] = block(&[], Goto(3));
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
 }
 
 #[test]

@@ -1,12 +1,18 @@
 //! 一级共享字段与 Own 整值同时出现时，保留字段类型与两个根的可用性。
 use koven_offline_kernel::{
     Failure,
-    cleanup::{self, trace},
+    cleanup::{
+        self, Action, FlagWrite, ResourceId,
+        trace::{
+            self,
+            Disposition::{Own, Return},
+        },
+    },
     field_values, graph,
     input::{
         Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
     },
-    ownership::{analyze, check_flow},
+    ownership::{analyze, check_flow, unique_prior_move},
 };
 
 const AFTER: &str = include_str!("../../differential_cases/move-after-field-borrow-call.ko");
@@ -27,6 +33,14 @@ fn fixture(same_owner: bool) -> Input {
     } else {
         (AFTER, "unrelated", 1, "original")
     };
+    call_input(source, (own, own_id), (returned, 1 - own_id))
+}
+
+fn call_input(
+    source: &str,
+    (own, own_id): (&str, usize),
+    (returned, returned_id): (&str, usize),
+) -> Input {
     let init = |owner, text| Statement {
         op: Op::Init(owner),
         span: site(source, text),
@@ -83,7 +97,7 @@ fn fixture(same_owner: bool) -> Input {
                 init(1, "val unrelated = Resource(2)"),
                 call,
                 Statement {
-                    op: Op::Move(1 - own_id),
+                    op: Op::Move(returned_id),
                     span: span(return_stmt.end - returned.len(), return_stmt.end),
                 },
             ],
@@ -95,6 +109,8 @@ fn fixture(same_owner: bool) -> Input {
 
 #[test]
 fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
+    assert_eq!(unique_prior_move(&fixture(false)), Ok(None));
+    assert_eq!(unique_prior_move(&fixture(true)), Ok(None));
     assert_eq!(check_flow(fixture(false)), Ok(()));
     assert_eq!(
         check_flow(fixture(true)),
@@ -115,6 +131,14 @@ fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
         op: Op::Move(1),
         span: primary,
     };
+    let argument_start = source.find(", unrelated)").unwrap() + ", ".len();
+    assert_eq!(
+        unique_prior_move(&cfg),
+        Ok(Some(span(
+            argument_start,
+            argument_start + "unrelated".len()
+        )))
+    );
     assert_eq!(
         check_flow(cfg),
         Err(Failure::Reject {
@@ -124,6 +148,49 @@ fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
             conflict: None,
         })
     );
+}
+
+#[test]
+fn an_unavailable_field_read_traces_the_root_move_only_when_it_is_the_only_failure() {
+    let base = AFTER.replace("    inspect(", "    val saved = original\n    inspect(");
+    let saved = site(&base, "val saved = original");
+    let before = span(saved.end - "original".len(), saved.end);
+    for (returned, local, expected) in [("saved", 2, Some(before)), ("original", 0, None)] {
+        let source = base.replace("return original", &format!("return {returned}"));
+        let mut cfg = call_input(&source, ("unrelated", 1), (returned, local));
+        cfg.locals.push(cfg.locals[0].clone());
+        cfg.blocks[0].statements.insert(
+            2,
+            Statement {
+                op: Op::Transfer { from: 0, to: 2 },
+                span: before,
+            },
+        );
+        assert_eq!(unique_prior_move(&cfg), Ok(expected));
+        assert_eq!(
+            check_flow(cfg),
+            Err(Failure::Reject {
+                code: "LOAN_UNAVAILABLE",
+                local: 0,
+                span: site(&source, "original.id"),
+                conflict: None,
+            })
+        );
+    }
+}
+
+#[test]
+fn an_unavailable_owned_argument_points_back_to_the_move_before_the_call() {
+    let mut cfg = fixture(false);
+    let before = span(180, 189);
+    cfg.blocks[0].statements.insert(
+        2,
+        Statement {
+            op: Op::Move(1),
+            span: before,
+        },
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(before)));
 }
 
 #[test]
@@ -181,6 +248,11 @@ fn only_a_resolved_copyable_field_has_this_flow_contract() {
     ] {
         let mut cfg = fixture(false);
         cfg.types[1] = class;
+        cfg.types[0] = TypeClass::LexicalResource;
+        assert!(matches!(
+            trace::Replay::new(&cfg),
+            Err(Failure::Unsupported(_))
+        ));
         assert!(
             matches!(check_flow(cfg), Err(Failure::Unsupported(_))),
             "{class:?}"
@@ -191,8 +263,7 @@ fn only_a_resolved_copyable_field_has_this_flow_contract() {
 #[test]
 fn invalid_field_structure_is_checked_even_off_path_and_before_cleanup_eligibility() {
     let mut cfg = fixture(false);
-    // 使用词法资源局部以隔离新操作本身的清理边界。
-    cfg.types[0] = TypeClass::LexicalResource;
+    // 字段投影本身合法，原样例的纯 MoveOnly 根仍不属于词法清理范围。
     assert_eq!(check_flow(cfg.clone()), Ok(()));
     assert!(matches!(
         graph::validate(cfg.clone()),
@@ -202,10 +273,8 @@ fn invalid_field_structure_is_checked_even_off_path_and_before_cleanup_eligibili
         trace::Replay::new(&cfg),
         Err(Failure::Unsupported(_))
     ));
-    assert!(matches!(
-        trace::all_returns(&cfg),
-        Err(Failure::Unsupported(_))
-    ));
+    // 保留范围外的根和字段能力，不可达坏声明仍应优先报结构错误。
+    cfg.types[1] = TypeClass::Unknown;
     let mut dead = cfg.blocks[0].clone();
     let Op::CallSharedFieldOwn { field, .. } = &mut dead.statements[2].op else {
         unreachable!()
@@ -273,4 +342,174 @@ fn unreachable_field_calls_only_contribute_structure_to_the_selected_flow_and_cl
         Err(Failure::Invalid(_))
     ));
     assert!(matches!(trace::Replay::new(&cfg), Err(Failure::Invalid(_))));
+}
+
+// 只复用已解析的调用形状和区间。两根改用词法资源，去掉示例末尾的显式移出。
+fn lexical_call(same_owner: bool) -> Input {
+    let mut cfg = fixture(same_owner);
+    cfg.types[0] = TypeClass::LexicalResource;
+    cfg.blocks[0].statements.truncate(3);
+    cfg
+}
+
+#[test]
+fn the_field_owner_survives_and_only_the_second_argument_is_delivered() {
+    let cfg = lexical_call(false);
+    let checked = analyze(graph::validate(cfg.clone()).unwrap()).unwrap();
+    let site = |init_index| ResourceId {
+        block: 0,
+        init_index,
+    };
+    let remaining = vec![Action {
+        owner: 0,
+        resource: site(0),
+    }];
+    assert_eq!(cleanup::plan(&checked).unwrap()[&vec![0]], remaining);
+    assert_eq!(cleanup::uniform_returns(&checked).unwrap()[&0], remaining);
+    let mut events = trace::all_returns(&cfg).unwrap().remove(&vec![0]).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (e.statement, e.disposition, e.owner, e.instance.site))
+            .collect::<Vec<_>>(),
+        [
+            (2, Own { argument: 1 }, 1, site(1)),
+            (3, Return, 0, site(0)),
+        ]
+    );
+    trace::verify(&cfg, &[0], &events).unwrap();
+    events[0].disposition = Own { argument: 0 };
+    assert!(trace::verify(&cfg, &[0], &events).is_err());
+
+    let conflict = lexical_call(true);
+    let error = check_flow(conflict.clone()).unwrap_err();
+    assert!(matches!(
+        error,
+        Failure::Reject {
+            code: "LOAN_CONFLICT",
+            ..
+        }
+    ));
+    assert_eq!(trace::all_returns(&conflict).unwrap_err(), error);
+    assert_eq!(
+        analyze(graph::validate(conflict).unwrap()).unwrap_err(),
+        error
+    );
+}
+
+#[test]
+fn the_call_clears_only_the_owned_flag_even_when_both_roots_need_flags() {
+    let mut cfg = lexical_call(false);
+    let call = cfg.blocks[0].statements.pop().unwrap();
+    let other = Statement {
+        op: Op::Move(0),
+        span: cfg.blocks[0].span,
+    };
+    let arm = |step| Block {
+        statements: vec![step],
+        edge: Edge::Goto(3),
+        span: span(0, 0),
+    };
+    cfg.blocks[0].edge = Edge::Branch(1, 2);
+    cfg.blocks.extend([
+        arm(call),
+        arm(other),
+        Block {
+            statements: vec![],
+            edge: Edge::Return,
+            span: span(0, 0),
+        },
+    ]);
+    let checked = analyze(graph::validate(cfg).unwrap()).unwrap();
+    let flags = cleanup::return_flags(&checked).unwrap();
+    assert_eq!(flags.flags, [0, 1].into());
+    let write = |statement, owner, owned| FlagWrite {
+        statement,
+        owner,
+        owned,
+    };
+    assert_eq!(
+        flags.writes,
+        [
+            (0, vec![write(0, 0, true), write(1, 1, true)]),
+            (1, vec![write(0, 1, false)]),
+            (2, vec![write(0, 0, false)]),
+        ]
+        .into()
+    );
+    let action = |owner| Action {
+        owner,
+        resource: ResourceId {
+            block: 0,
+            init_index: owner,
+        },
+    };
+    assert_eq!(
+        cleanup::plan(&checked).unwrap(),
+        [
+            (vec![0, 1, 3], vec![action(0)]),
+            (vec![0, 2, 3], vec![action(1)]),
+        ]
+        .into()
+    );
+}
+
+#[test]
+fn each_visit_must_supply_a_new_owned_instance_but_can_borrow_the_same_field() {
+    let mut cfg = lexical_call(false);
+    let body = cfg.blocks[0].statements.split_off(1);
+    cfg.blocks[0].edge = Edge::Goto(1);
+    cfg.blocks.extend([
+        Block {
+            statements: body,
+            edge: Edge::Branch(1, 2),
+            span: span(0, 0),
+        },
+        Block {
+            statements: vec![],
+            edge: Edge::Return,
+            span: span(0, 0),
+        },
+    ]);
+    // 显式寿命重复开启时，已交付的槽只关闭存储，不再析构一次。
+    let mut scoped = cfg.clone();
+    scoped.locals[1].scoped = true;
+    let steps = &mut scoped.blocks[1].statements;
+    steps.insert(
+        0,
+        Statement {
+            op: Op::StorageLive(1),
+            span: span(0, 0),
+        },
+    );
+    steps.push(Statement {
+        op: Op::StorageDead(1),
+        span: span(0, 0),
+    });
+    for input in [&cfg, &scoped] {
+        let events = trace::replay(input, &[0, 1, 1, 2]).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| (e.disposition, e.owner, e.instance.occurrence))
+                .collect::<Vec<_>>(),
+            [
+                (Own { argument: 1 }, 1, 1),
+                (Own { argument: 1 }, 1, 2),
+                (Return, 0, 1)
+            ]
+        );
+    }
+
+    // 只在入口初始化时，即使指定单轮路径，整图仍须拒绝回边上的重复交付。
+    let once = cfg.blocks[1].statements.remove(0);
+    cfg.blocks[0].statements.push(once);
+    assert!(matches!(
+        trace::replay(&cfg, &[0, 1, 2]),
+        Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 1,
+            ..
+        })
+    ));
 }

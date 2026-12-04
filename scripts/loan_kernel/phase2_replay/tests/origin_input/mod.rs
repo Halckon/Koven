@@ -2,14 +2,17 @@
 mod caller;
 mod initializer;
 mod project;
-pub(super) use caller::caller_outcome;
+pub(super) use caller::{branch_outcomes, caller_outcome};
 pub(super) use initializer::initializer_origin;
-pub(super) use project::from_project;
+pub(super) use project::{from_project, project_caller_outcome};
 
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
     input::Mode,
-    return_origin::{Field, FieldReturn, Formal, Forward, Input, Signature, caller::ArgumentOrder},
+    return_origin::{
+        Field, FieldReturn, Formal, Forward, Input, Proof, Signature, UnitLengths,
+        caller::ArgumentOrder,
+    },
 };
 use lang_frontend::{
     ast::{AstNode, ExpressionId, ItemId, StatementId},
@@ -17,8 +20,8 @@ use lang_frontend::{
         CompilationUnitNames, SourceUnitId, UnitDeclaration, UnitReferenceTarget, UnitSymbolId,
     },
     parser::{
-        Expression, FunctionBody, FunctionForm, Item, NameMarker, Statement, SyntaxAst,
-        VariableKind,
+        Expression, FunctionBody, FunctionForm, Item, LiteralKind, NameMarker, Statement,
+        SyntaxAst, VariableKind,
     },
     source::Span,
     type_checking::{
@@ -54,6 +57,8 @@ struct Callee<'a> {
     declaration: &'a UnitDeclaration,
     signature: &'a UnitCallableSignature,
     body: FunctionBody,
+    /// 仅双文件 caller 的初始化调用持有已核对全部返回出口的证明。
+    project_proof: Option<&'a Proof<'a, UnitLengths>>,
 }
 
 impl<'a> Source<'a> {
@@ -99,6 +104,7 @@ impl<'a> Source<'a> {
             declaration: decl,
             signature,
             body: *body,
+            project_proof: None,
         })
     }
 
@@ -346,10 +352,23 @@ impl<'a> Source<'a> {
         {
             return Err("expected a direct call to the selected borrow-return function".into());
         }
-        if target.signature.parameters().len() != 2
-            || arguments.len() != 2
-            || call.arguments().len() != 2
+        let guard_type = target
+            .project_proof
+            .and_then(|proof| {
+                target
+                    .signature
+                    .parameters()
+                    .get(proof.signature().parameters.len())
+            })
+            .map(|parameter| parameter.ty());
+        let arity = 2 + usize::from(guard_type.is_some());
+        if target.signature.parameters().len() != arity
+            || arguments.len() != arity
+            || call.arguments().len() != arity
         {
+            if guard_type.is_some() {
+                return Err("expected two Shared arguments and a literal guard".into());
+            }
             return Err("expected two Shared arguments".into());
         }
         let mut mapping = [None; 2];
@@ -358,6 +377,24 @@ impl<'a> Source<'a> {
                 .get(arg.argument_index())
                 .ok_or("missing source argument")?
                 .value;
+            if let Some(guard) = guard_type
+                && arg.parameter_index() == 2
+            {
+                if arg.mode() != ParameterMode::Borrow
+                    || arg.parameter_type() != guard
+                    || self
+                        .typed
+                        .expression_type(UnitExpressionId::new(self.unit, actual))
+                        != Some(guard)
+                    || !matches!(
+                        self.expression(actual)?.payload(),
+                        Expression::Literal(LiteralKind::Boolean(_))
+                    )
+                {
+                    return Err("guard argument must be a Boolean literal".into());
+                }
+                continue;
+            }
             let sym = self.symbol(actual)?;
             let slot = mapping
                 .get_mut(arg.parameter_index())
@@ -374,10 +411,12 @@ impl<'a> Source<'a> {
         let [Some((first, first_index)), Some((second, second_index))] = mapping else {
             return Err("unmapped Shared argument".into());
         };
-        let order = match (first_index, second_index) {
-            (0, 1) => ArgumentOrder::Declaration,
-            (1, 0) => ArgumentOrder::Reversed,
-            _ => return Err("each formal must bind its own source argument".into()),
+        let order = match first_index.cmp(&second_index) {
+            std::cmp::Ordering::Less => ArgumentOrder::Declaration,
+            std::cmp::Ordering::Greater => ArgumentOrder::Reversed,
+            std::cmp::Ordering::Equal => {
+                return Err("each formal must bind its own source argument".into());
+            }
         };
         Ok(BoundArguments {
             by_parameter: [first, second],

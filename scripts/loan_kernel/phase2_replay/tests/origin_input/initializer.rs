@@ -1,6 +1,6 @@
 //! 单个 caller 初始化表达式中的实际来源；查询不赋予局部所有权或借用寿命。
 use super::{BoundArguments, Callee, Source, with_origin};
-use crate::host::{bytes, function};
+use crate::host::{bytes, function, message};
 use koven_offline_kernel::{input::Span, return_origin};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -21,6 +21,16 @@ impl Source<'_> {
         &self,
         caller: &UnitDeclaration,
     ) -> Result<&[StatementId], String> {
+        Ok(self.function_block(caller)?.0)
+    }
+
+    pub(super) fn function_block(
+        &self,
+        caller: &UnitDeclaration,
+    ) -> Result<(&[StatementId], Span), String> {
+        if caller.source_unit() != self.unit {
+            return Err("caller and consumer must be declared in the wrapper file".into());
+        }
         let Item::Function {
             form:
                 FunctionForm::ImplicitUnitBlock(block)
@@ -34,10 +44,11 @@ impl Source<'_> {
         else {
             return Err("caller needs a top-level block body".into());
         };
-        let Statement::Block { elements } = self.statement(*block)? else {
+        let node = self.ast.statements().get(*block).map_err(message)?;
+        let Statement::Block { elements } = node.payload() else {
             return Err("missing caller block".into());
         };
-        Ok(elements)
+        Ok((elements, bytes(node.span())))
     }
 
     pub(super) fn borrow_initializer(
