@@ -1,64 +1,15 @@
-//! 完整解构具名参数或直接调用正常返回的临时值。只有具名根可以在解构前交付。
+//! 完整解构具名参数、工厂返回值或直接构造的临时值。只有具名根可以在解构前交付。
+mod initializer;
 use super::{Replay, ResolvedValue, bytes, message, type_class, with_source};
 use koven_offline_kernel::destructure::{Input, ValueUse};
+use koven_offline_kernel::input::Span;
 use lang_frontend::{
-    ast::{ExpressionId, StatementId},
-    name_resolution::SymbolKind,
+    ast::StatementId,
     parser::{Expression, NameMarker, Statement},
-    type_checking::{
-        CallableResultSource, DestructuringMode, NominalKind, UnitExpressionId, UnitStatementId,
-        UnitTypeId, UnitTypeKind,
-    },
+    type_checking::{DestructuringMode, NominalKind, UnitStatementId, UnitTypeKind},
 };
 
 impl<'a> Replay<'a> {
-    // 临时值没有可再次访问的根符号。只使用本次所选调用的返回类型，不展开函数体。
-    fn split_source(&self, expr: ExpressionId) -> Result<UnitTypeId, String> {
-        if let Some((_, ty)) = self.root {
-            self.require_root(expr)?;
-            return Ok(ty);
-        }
-        let Expression::Call {
-            callee,
-            arguments,
-            type_arguments,
-            ..
-        } = self.ast.expressions().get(expr).map_err(message)?.payload()
-        else {
-            return Err("expected a direct factory initializer".into());
-        };
-        let (call, decl) = self.direct_call(expr, *callee)?;
-        let signature = self
-            .typed
-            .signatures()
-            .declaration(decl.id())
-            .and_then(|d| d.callable())
-            .ok_or("missing factory signature")?;
-        let ty = call.return_type();
-        if decl.source_unit() != self.unit
-            || decl.kind() != SymbolKind::Function
-            || !arguments.is_empty()
-            || !type_arguments.is_empty()
-            || !call.arguments().is_empty()
-            || !signature.parameters().is_empty()
-            || !signature.type_parameters().is_empty()
-            || !signature.has_body()
-            || signature.receiver().is_some()
-            || call.aborts()
-            || call.result_source() != CallableResultSource::Owned
-            || signature.return_type() != ty
-            || self
-                .typed
-                .expression_type(UnitExpressionId::new(self.unit, expr))
-                != Some(ty)
-        {
-            return Err(
-                "requires a concrete zero-argument source factory with an owned result".into(),
-            );
-        }
-        Ok(ty)
-    }
-
     fn statement_values(&self, statement: StatementId) -> Result<Vec<ResolvedValue<'a>>, String> {
         let Statement::Expression { expression } = self
             .ast
@@ -78,6 +29,11 @@ impl<'a> Replay<'a> {
 }
 
 pub(crate) fn from_source(source: &str, selected: &str) -> Result<Input, String> {
+    Ok(with_origins(source, selected)?.0)
+}
+
+/// 直接构造时额外按字段声明顺序保留右侧实参区间，供交付和退出义务回查。
+pub(crate) fn with_origins(source: &str, selected: &str) -> Result<(Input, Vec<Span>), String> {
     with_source(source, |ast, names, typed| {
         let (replay, statements) = Replay::open(ast, names, typed, selected)?;
         let (&first, tail) = statements.split_first().ok_or("missing destructuring")?;
@@ -105,12 +61,13 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Input, String>
         else {
             return Err("expected complete destructuring".into());
         };
-        let owner = replay.split_source(*initializer)?;
         let split = typed
             .destructuring(UnitStatementId::new(replay.unit, split_id))
-            .filter(|s| s.is_reachable() && s.source_type() == owner)
+            .filter(|s| s.is_reachable())
             .ok_or("missing reachable split for this root")?;
-        let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(owner) else {
+        let Some(UnitTypeKind::Nominal { declaration, .. }) =
+            typed.types().get(split.source_type())
+        else {
             return Err("expected a nominal source".into());
         };
         let nominal = typed
@@ -123,6 +80,7 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Input, String>
         if components.len() != nominal.fields().len() || bindings.len() != components.len() {
             return Err("incomplete structural mapping".into());
         }
+        let origins = replay.initializer_origins(*initializer, split, nominal)?;
         // Phase 2 按字段声明给出已实例化的分量。通过绑定符号的声明区间还原模式次序。
         let mut fields = Vec::new();
         let mut order = vec![None; bindings.len()];
@@ -181,7 +139,7 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Input, String>
                 uses.push(project(arg)?);
             }
         }
-        Ok(Input {
+        let input = Input {
             source_len: source.len(),
             prior_handoff,
             initializer: bytes(ast.expressions().get(*initializer).map_err(message)?.span()),
@@ -192,6 +150,7 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Input, String>
                 .collect::<Option<_>>()
                 .ok_or("missing binding")?,
             uses,
-        })
+        };
+        Ok((input, origins))
     })
 }

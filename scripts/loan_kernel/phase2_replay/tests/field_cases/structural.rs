@@ -1,4 +1,5 @@
 //! 使用与两版 kovenc 对照相同的源码，区分字段声明序、绑定序和调用序。
+mod construction;
 mod factory;
 use super::{site, spot};
 use crate::field_input::{self, structural::from_source};

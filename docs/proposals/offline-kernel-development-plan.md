@@ -574,7 +574,7 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 ### 局部完整解构与普通字段移出
 
-[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。源可以是具名 Own 参数，也可以是下述工厂临时值。对于具名参数，完整解构这个值类前，可以先通过单实参调用把整根按值交付一次。解构后允许把根、根的一级字段或某个绑定直接传给按值接收并返回 Unit 的同步调用。所有实参必须显式给出。没有解构的普通字段投影仍走上面的值用途检查。这里不展开任意 initializer、分支或被调函数体。
+[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。源可以是具名 Own 参数、工厂返回值或直接构造的临时值。对于具名参数，完整解构这个值类前，可以先通过单实参调用把整根按值交付一次。解构后允许把根、根的一级字段或某个绑定直接传给按值接收并返回 Unit 的同步调用。所有实参必须显式给出。没有解构的普通字段投影仍走上面的值用途检查。这里不展开任意 initializer、分支或被调函数体。
 
 [单文件宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural.rs)读取 Phase 2 交付的解构身份、模式、实例化类型和绑定符号。字段下标按主构造器声明顺序确定，绑定顺序来自模式。内核先校验整份排列和后续用途，再一次建立所有绑定。Copy 保留源。Consume 要求根仍可用，在 initializer 消费整根，分量沿用入口字段身份。再次交付根或已移走的绑定时，首个 L0131 同时保留本次实参、先前移动和所选形参区间。
 
@@ -629,6 +629,20 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 | `right = first, left = second` | A、B | A、B |
 
 重复交付的两例均报 L0131。按位置两次传入 second 时，第二个实参关联 right。依次写 `right = first, left = first` 时，第二个实参关联 left。两例均核对主区间、首次移动与形参声明。若有任一实参超出投影范围，即使更早的调用会报错，宿主也拒绝整份输入。
+
+[直接构造后解构](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/construction.rs)也限于无参入口首句。外层为值类主构造，实参限 Int 字面量、只接收 Int 字面量的普通类构造（可无参）或上述零参工厂。宿主按 Phase 2 的求值下标找回源码实参，再按字段声明身份和实例化类型核对分量。它按字段保存实参区间，便于把交付和剩余义务追溯到同型实参。内核只处理构造正常完成后的义务，不模拟实参求值或构造中断。
+
+两版工件对下列同源码执行 `check` 和 `run`。工厂 a、b 各打印一次小写标记，返回的资源分别在析构时打印 A、B。表中省略末行 done，交付例均调用打印 take 的接收函数。
+
+| 构造实参 | 绑定顺序 | 交付 | 输出 |
+|---|---|---|---|
+| `second = b(), first = a()` | first, second | 无 | b、a、B、A |
+| `second = b(), first = a()` | second, first | 无 | b、a、A、B |
+| `second = b(), first = a()` | second, first | first | b、a、take、A、B |
+| `first = b(), second = a()` | second, first | first | b、a、take、B、A |
+| `a(), b()` | second, first | first | a、b、take、A、B |
+
+第三行再交付一次 first 时，两版均报 L0131，主区间 [431,436)、首次交付 [415,420)、形参 [282,300)。泛型 Int 双字段重复交付打印 11、22、11、22。混合 Resource 和 Int 时，具体类型重复读取 second 后析构 first，打印 22、22、11。泛型混合例无论显式提供还是推断类型实参，静态检查通过、离线义务相同，原生仍在 lowering 报 `UnsupportedNode`。
 
 ### 跨文件 Shared 返回的 v1 静态基线
 
