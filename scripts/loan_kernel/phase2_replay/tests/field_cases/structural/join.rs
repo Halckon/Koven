@@ -123,15 +123,49 @@ fn only_fields_remaining_on_one_path_need_flags() {
 #[test]
 fn a_failed_suffix_has_a_unique_prior_move_only_when_the_failing_paths_agree() {
     for (pattern, first) in [("first, second", 0), ("second, first", 1)] {
-        for (other, name, fails) in [
-            ("", "first", [true, false]),
-            (" else {}", "first", [true, false]),
-            (" else { take(second) }", "first", [true, false]),
-            (" else { take(second) }", "second", [false, true]),
-            (" else { take(first) }", "first", [true, true]),
+        for (body, name, fails) in [
+            (
+                "if (flag) { take(first) }\n    take(first)",
+                "first",
+                [true, false],
+            ),
+            (
+                "if (flag) { take(first) } else {}\n    take(first)",
+                "first",
+                [true, false],
+            ),
+            (
+                "if (flag) { take(first) } else { take(second) }\n    take(first)",
+                "first",
+                [true, false],
+            ),
+            (
+                "if (flag) { take(first) } else { take(second) }\n    take(second)",
+                "second",
+                [false, true],
+            ),
+            (
+                "if (flag) { take(first) } else { take(first) }\n    take(first)",
+                "first",
+                [true, true],
+            ),
+            (
+                "if (flag) { take(first) } else { return }\n    take(first)",
+                "first",
+                [true, false],
+            ),
+            (
+                "if (flag) { take(first) } else {\n        take(first)\n        return\n    }\n    take(first)\n    return",
+                "first",
+                [true, false],
+            ),
+            (
+                "if (flag) {\n        take(first)\n        return\n    } else { take(first) }\n    take(first)\n    return",
+                "first",
+                [false, true],
+            ),
         ] {
-            let body = format!("if (flag) {{ take(first) }}{other}\n    take({name})");
-            let text = source(pattern, &body);
+            let text = source(pattern, body);
             let p = from_source(&text, "probe").unwrap();
             let primary = spot(&text, "\n    take(", name);
             let parameter = Some(spot(&text, "fun take(", "own item: Resource"));
@@ -284,12 +318,102 @@ fn the_exit_does_not_mask_a_move_or_accept_other_returns() {
         }
     );
     for invalid in [
-        text.replace("else {}", "else { return }"),
+        text.replace("{ take(first) } else {}", "{ return } else { return }"),
+        text.replace("else {}", "else { return\n        take(second) }"),
         text.replace("    return\n", "    return\n    take(second)\n"),
         text.replace("    return\n", "    return\n    return\n"),
         text.replace("    return\n", "    take(second)\n    return\n"),
     ] {
         crate::host::with_source(&invalid, |_, _, _| Ok(())).unwrap();
         assert!(from_source(&invalid, "probe").is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn only_the_continuing_arm_reaches_the_suffix_and_each_exit_drops_its_own_resources() {
+    for (pattern, order) in [("first, second", [0, 1]), ("second, first", [1, 0])] {
+        let arm = "{\n        take(first)\n        return\n    }";
+        for (branch, early) in [
+            (format!("if (flag) {arm}"), 0),
+            (format!("if (flag) {arm} else {{}}"), 0),
+            (format!("if (flag) {{}} else {arm}"), 1),
+        ] {
+            for suffix in ["", "    take(first)\n"] {
+                let text = source(pattern, &format!("{branch}\n{suffix}    return"));
+                let p = from_source(&text, "probe").unwrap();
+                let stop = early + 1;
+                let blocks = &p.graph.blocks;
+                assert!(matches!(blocks[stop].edge, Edge::Return));
+                assert!(matches!(blocks[2 - early].edge, Edge::Goto(3)));
+                assert_eq!(
+                    blocks[stop].span,
+                    spot(&text, "take(first)\n        ", "return")
+                );
+                assert_eq!(
+                    blocks[3].span,
+                    spot(&text, &format!("{branch}\n{suffix}    "), "return")
+                );
+                let checked = ownership::analyze(graph::validate(p.graph).unwrap()).unwrap();
+                let input = checked.graph().input();
+                let traces = cleanup::trace::all_returns(input).unwrap();
+                assert_eq!(traces.len(), 2);
+                let mut plan = cleanup::return_flags(&checked).unwrap();
+                assert!(plan.flags.is_empty() && plan.writes.is_empty());
+                for (path, exit, call) in [
+                    (early, stop, Some("\n        take(")),
+                    (1 - early, 3, (!suffix.is_empty()).then_some("\n    take(")),
+                ] {
+                    let drops = if call.is_some() {
+                        vec![1]
+                    } else {
+                        vec![order[1], order[0]]
+                    };
+                    let handoffs = call
+                        .into_iter()
+                        .map(|prefix| (0, spot(&text, prefix, "first")))
+                        .collect();
+                    let mut fields = Vec::new();
+                    for slot in &plan.returns[&exit] {
+                        assert!(slot.always_owned);
+                        assert_eq!(
+                            slot.origins,
+                            [cleanup::ResourceId {
+                                block: 0,
+                                init_index: slot.owner
+                            }]
+                            .into()
+                        );
+                        fields.push(order[slot.owner]);
+                    }
+                    assert_eq!(fields, drops);
+                    let route = if path == early {
+                        vec![0, stop]
+                    } else {
+                        vec![0, path + 1, 3]
+                    };
+                    let returned: Vec<_> = traces[&route]
+                        .iter()
+                        .filter(|event| matches!(event.disposition, Disposition::Return))
+                        .map(|event| order[event.owner])
+                        .collect();
+                    assert_eq!(returned, drops);
+                    assert_eq!(
+                        check(&p.paths[path]),
+                        Ok(Outcome::Accepted { handoffs, drops })
+                    );
+                }
+                // 选一个双出口样例跨实现核对，其他组合已逐路径核验。
+                if order != [1, 0] || early != 1 || !suffix.is_empty() {
+                    continue;
+                }
+                assert_eq!(crate::python_replay::verify_flags(input, &plan), "accept");
+                plan.returns.get_mut(&stop).unwrap().pop().unwrap();
+                let error = crate::python_replay::verify_flags(input, &plan);
+                assert!(
+                    error.starts_with(&format!("LEAK_ON_RETURN: {stop}/")),
+                    "{error}"
+                );
+            }
+        }
     }
 }

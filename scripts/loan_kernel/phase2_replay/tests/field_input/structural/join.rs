@@ -1,4 +1,4 @@
-//! 从已完成的完整解构进入一个菱形。逐路径输入和整图从同一快照独立构造。
+//! 从已完成的完整解构进入一次分支。逐路径输入和整图从同一快照独立构造。
 use super::super::intern;
 use super::{Input, Replay, Span, bytes, message, with_source};
 use koven_offline_kernel::input::{
@@ -26,6 +26,48 @@ fn arm<'a>(
         _ => std::slice::from_ref(id),
     };
     Ok((statements, bytes(node.span())))
+}
+
+struct Part<'a> {
+    statements: &'a [StatementId],
+    span: Span,
+    edge: Edge,
+}
+
+// 只识别末尾无值返回。其余语句仍须通过交付检查，不能截断并忽略后续源码。
+fn part<'a>(
+    replay: &Replay<'_>,
+    (statements, span): (&'a [StatementId], Span),
+    edge: Edge,
+) -> Result<Part<'a>, String> {
+    let mut part = Part {
+        statements,
+        span,
+        edge,
+    };
+    let Some((&last, prefix)) = statements.split_last() else {
+        return Ok(part);
+    };
+    let statement = replay.ast.statements().get(last).map_err(message)?;
+    if let Statement::Expression { expression } = statement.payload()
+        && let Expression::Return {
+            keyword_span,
+            value: None,
+        } = replay
+            .ast
+            .expressions()
+            .get(*expression)
+            .map_err(message)?
+            .payload()
+    {
+        part.statements = prefix;
+        part.span = bytes(*keyword_span);
+        part.edge = Edge::Return;
+    } else if matches!(part.edge, Edge::Return) {
+        let end = bytes(statement.span()).end;
+        part.span = Span { start: end, end };
+    }
+    Ok(part)
 }
 
 pub(crate) fn from_source(source: &str, selected: &str) -> Result<Projection, String> {
@@ -81,29 +123,14 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Projection, St
             Some(id) => arm(&replay, id)?,
             None => (&[][..], at_join),
         };
-        // 只剥离公共出口的末尾无值返回。臂内提前返回和带值返回继续走拒绝路径。
-        let (tail, exit) = if let Some((&last, prefix)) = tail.split_last() {
-            let statement = ast.statements().get(last).map_err(message)?;
-            if let Statement::Expression { expression } = statement.payload()
-                && let Expression::Return {
-                    keyword_span,
-                    value: None,
-                } = ast
-                    .expressions()
-                    .get(*expression)
-                    .map_err(message)?
-                    .payload()
-            {
-                (prefix, bytes(*keyword_span))
-            } else {
-                let end = bytes(statement.span()).end;
-                (tail, Span { start: end, end })
-            }
-        } else {
-            (tail, at_join)
-        };
+        let yes = part(&replay, yes, Edge::Goto(3))?;
+        let no = part(&replay, no, Edge::Goto(3))?;
+        if matches!(yes.edge, Edge::Return) && matches!(no.edge, Edge::Return) {
+            return Err("expected at least one arm to reach the suffix".into());
+        }
+        let tail = part(&replay, (tail, at_join), Edge::Return)?;
         let condition = bytes(ast.expressions().get(*condition).map_err(message)?.span());
-        project(&replay, split, condition, [yes, no, (tail, exit)])
+        project(&replay, split, condition, [yes, no, tail])
     })
 }
 
@@ -111,7 +138,7 @@ fn project(
     replay: &Replay<'_>,
     split: super::Split<'_>,
     condition: Span,
-    parts: [(&[StatementId], Span); 3],
+    parts: [Part<'_>; 3],
 ) -> Result<Projection, String> {
     let source_len = split.input.source_len;
     // Init 只登记解构成功时已有的持有者。按绑定次序编号，位置回指原字段的构造实参。
@@ -139,17 +166,16 @@ fn project(
         bindings: bindings.clone(),
         uses: vec![],
     });
-    for (index, (statements, span)) in parts.into_iter().enumerate() {
+    let continues = parts
+        .each_ref()
+        .map(|part| matches!(part.edge, Edge::Goto(_)));
+    for (index, part) in parts.into_iter().enumerate() {
         let mut block = Block {
             statements: vec![],
-            edge: if index == 2 {
-                Edge::Return
-            } else {
-                Edge::Goto(3)
-            },
-            span,
+            edge: part.edge,
+            span: part.span,
         };
-        match statements {
+        match part.statements {
             [] => {}
             [id] => {
                 let args = replay.statement_values(*id)?;
@@ -170,7 +196,7 @@ fn project(
                     .position(|&field| Some(field) == usage.field)
                     .ok_or("expected a split binding")?;
                 for (path, input) in paths.iter_mut().enumerate() {
-                    if index == path || index == 2 {
+                    if index == path || (index == 2 && continues[path]) {
                         input.uses.push(usage);
                     }
                 }
