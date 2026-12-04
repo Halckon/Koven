@@ -37,6 +37,7 @@ fn narrow_target_checks_physical_buffer_and_logical_length_bridge() {
         abort_helpers: Some(abort_helpers),
         abort_location: std::cell::RefCell::new(None),
         write: Some(write),
+        stdout_write: None,
         free: None,
         payload_sizes: BTreeMap::new(),
         shared_allocation_sizes: BTreeMap::new(),

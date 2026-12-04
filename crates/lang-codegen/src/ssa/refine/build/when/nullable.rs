@@ -134,7 +134,7 @@ impl Builder<'_, '_> {
 
     /// Copy the payload on the non-null edge of the already evaluated subject.
     /// Only a missed null selector carries that exact payload to later selectors.
-    pub(super) fn copyable_nullable_when_branch(
+    pub(in crate::ssa::refine::build) fn copyable_nullable_when_branch(
         &mut self,
         owner: Slot,
         inner: SsaTypeId,

@@ -40,6 +40,7 @@ const fn checked_arithmetic_name(operator: CheckedArithmeticOperator) -> &'stati
         CheckedArithmeticOperator::Multiply => "mul",
         CheckedArithmeticOperator::Divide => "div",
         CheckedArithmeticOperator::Remainder => "rem",
+        CheckedArithmeticOperator::RemainderOrNull => "rem.or_null",
     }
 }
 
@@ -324,6 +325,10 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str("string.byte_length ")?;
             write_entity_id(output, EntityId::Loan(*source))
         }
+        Operation::StdoutWrite { source } => {
+            output.write_str("stdout.write ")?;
+            write_entity_id(output, EntityId::Loan(*source))
+        }
         Operation::StringByteAt { source, index } => {
             output.write_str("string.byte_at ")?;
             write_entity_id(output, EntityId::Loan(*source))?;
@@ -604,6 +609,11 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             write_entity_id(output, EntityId::Value(*owner))?;
             write!(output, ", {variant}")
         }
+        Operation::TaggedTake { owner, variant } => {
+            output.write_str("tagged.take ")?;
+            write_entity_id(output, EntityId::Value(*owner))?;
+            write!(output, ", {variant}")
+        }
         Operation::TaggedDiscriminant { owner } => {
             output.write_str("tagged.discriminant ")?;
             write_entity_id(output, EntityId::Value(*owner))
@@ -613,6 +623,10 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             write_type_id(output, *owner)?;
             output.write_str(", ")?;
             write_entity_id(output, EntityId::Value(*payload))
+        }
+        Operation::BoxUnbox { owner } => {
+            output.write_str("box.unbox ")?;
+            write_entity_id(output, EntityId::Value(*owner))
         }
         Operation::HeapPayloadPlace { owner } => {
             output.write_str("heap.payload_place ")?;

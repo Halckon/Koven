@@ -1,8 +1,8 @@
-# Koven v0.47：一致性、Phase 与实施边界
+# Koven v0.53：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.53） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.53 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -463,3 +463,41 @@ String 字节长度上限、checkedPlus、UTF-8 序列起点和解析错误优�
 这些后继目标不因本版便利函数完成而取消。三个示范程序的产品上限与格式不属于语言容量规则。
 规范启用不表示 API 已实现；公共逻辑仍归 Koven 标准源，最小 runtime 处理必要边界。
 各实现 Spec 必须分别验证单文件/project 的正常与错误路径、owner/loan/资源清理及目标宿主行为。
+
+## v0.48 启用边界
+
+v0.48 继承 v0.47。Map 的二元 `in` 和 `!in` 按 [Guide 12](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)
+先求值键，随后求值右侧 Map，以同一共享借用查询返回存在性。实现验收覆盖正常和提前退出时的
+两入口行为、求值次数与临时值清理。其他形式沿各自已经启用的规则。
+
+## v0.49 启用边界
+
+v0.49 继承 v0.48。[Guide 09](09-nullability-errors.md#resultt-e-与-postfix-)规定不同成功类型的
+`Result` 使用同一个精确错误类型。Phase 2 核对 operand、最近 callable 和错误类型。活动 `Err`
+的交付沿用普通 return 的所有权清理，向调用者返回目标类型的 `Err`。语法与求值次数沿用原规则。
+
+## v0.50 启用边界
+
+v0.50 继承 v0.49。[Guide 12](12-collections-destructuring.md)启用 `Array`、`List` 和 `MutableList`
+对 Copyable 元素的 `getOrNull`。Phase 2 检查参数和元素能力，后续阶段沿用现有 Borrow 和复制义务。
+
+## v0.51 启用边界
+
+[标准 Pair](02-names-files-packages.md#标准-pair)的可信身份和
+[中缀 `to`](04-expressions-operators.md#标准-pair-构造运算符)的构造目标由 Phase 2
+确定。Phase 3 沿普通构造契约交付操作数与清理事实，Phase 4 消费这些事实。
+[Path.join](13-program-runtime-standard-library.md#pathjoin-词法拼接)的公开签名与可信源码
+接入 Phase 2/5，原生构造与调用按 Phase 4 验收。两条线均用单文件与项目验证现有原始探针。
+
+## v0.52 启用边界
+
+[顶层函数引用](07-calls-lambdas-closures.md#顶层函数引用)在 Phase 2 确定唯一
+目标和普通函数类型，Phase 3/4 复用既有具名函数来源与裸函数值交付。
+原样 `q03_fn_ref` 使用单文件与项目共同验收。
+
+
+## v0.53 启用边界
+
+[无库缓冲的 stdout](13-program-runtime-standard-library.md#无库缓冲的-stdout)沿现有标准源导入、
+`Result<Unit, IoError>` 与共享 String 读取合同。Phase 4/5 的定向验收覆盖正常字节、写入顺序、
+空写、flush 和宿主写入失败的分类。

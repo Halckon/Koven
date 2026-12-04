@@ -455,9 +455,11 @@ mod tagged {
                 false,
             ),
         )?;
-        let payload_slot =
-            builder.build_struct_gep(layout.value, storage, 1, &format!("{name}.payload"))?;
-        builder.build_store(payload_slot, payload)?;
+        if layout.payload_store_size(variant) != Some(0) {
+            let payload_slot =
+                builder.build_struct_gep(layout.value, storage, 1, &format!("{name}.payload"))?;
+            builder.build_store(payload_slot, payload)?;
+        }
         Ok(builder
             .build_load(layout.value, storage, name)?
             .into_struct_value())

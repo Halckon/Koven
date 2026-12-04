@@ -72,8 +72,17 @@ impl Checker<'_> {
                 )
             })
     }
-    fn named_callable(&self, expression: ExpressionId) -> Option<UnitCallableTarget> {
-        let span = self.parsed.ast().expressions().get(expression).ok()?.span();
+    pub(super) fn named_callable(&self, expression: ExpressionId) -> Option<UnitCallableTarget> {
+        let node = self.parsed.ast().expressions().get(expression).ok()?;
+        let (span, explicit) = match node.payload() {
+            Expression::Name => (node.span(), false),
+            Expression::CallableReference {
+                receiver: None,
+                name_span,
+                ..
+            } => (*name_span, true),
+            _ => return None,
+        };
         let reference = self.names.references().iter().find(|reference| {
             reference.source_unit() == self.source_unit && reference.span() == span
         })?;
@@ -82,6 +91,10 @@ impl Checker<'_> {
         };
         let signature = self.typed.signatures().declaration(*declaration)?;
         let callable = signature.callable()?;
+        if explicit {
+            let ty = self.callable_type(expression)?;
+            return (callable.unbound_reference_type() == Some(ty)).then_some(callable.target());
+        }
         (callable.has_body()
             && callable.receiver().is_none()
             && callable.type_parameters().is_empty()
@@ -292,6 +305,14 @@ impl Checker<'_> {
                     .get(&super::span_key(span))
                     .map(|symbol| state.origins.binding(*symbol))
             }
+        } else if matches!(
+            expression,
+            Expression::CallableReference { receiver: None, .. }
+        ) {
+            self.named_callable(id).map(|target| {
+                self.callable_sources
+                    .leaf(UnitCallableOrigin::KnownFunction(target))
+            })
         } else {
             None
         };
@@ -430,7 +451,9 @@ impl Checker<'_> {
             }
             let value = if callable {
                 match expression {
-                    Expression::Name => name.unwrap_or_default(),
+                    Expression::Name | Expression::CallableReference { receiver: None, .. } => {
+                        name.unwrap_or_default()
+                    }
                     Expression::Lambda { .. } => self
                         .callable_sources
                         .leaf(UnitCallableOrigin::Lambda(self.unit_expression(id))),
@@ -486,7 +509,9 @@ impl Checker<'_> {
             }
             let direct = matches!(
                 self.parsed.ast().expressions().get(value)?.payload(),
-                Expression::Name | Expression::Lambda { .. }
+                Expression::Name
+                    | Expression::Lambda { .. }
+                    | Expression::CallableReference { receiver: None, .. }
             );
             let ty = self.callable_type(id);
             let span = self.parsed.ast().expressions().get(id)?.span();

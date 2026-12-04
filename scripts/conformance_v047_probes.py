@@ -38,20 +38,17 @@ POST_BASELINE_PROBES: dict[str, dict[str, Any]] = {
         "oracle_derivation": "Guide 13 / SPEC-0349 forbids user top-level redeclaration of builtin Result, emitting EXACT_IMPORT_BINDING_CONFLICT L0150",
     },
     "z06_text_lines_split": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["FE:L0148", "BE:UnsupportedNode", "BE:MissingFact"],
-        "target_stdout": "text-ok\n",
+        "kind": "run_ok",
+        "stdout": "text-ok\n",
         "guide_chapter": "13-program-runtime-standard-library.md",
-        "roadmap_blockers": ["L5"],
-        "oracle_derivation": "Guide 13 v0.47 koven.text lines()/split()/parseLong('42') yields 42L and prints 'text-ok' (blocked by L5)",
+        "oracle_derivation": "Guide 13 v0.47 and SPEC-0731: public koven.text lines()/split()/parseLong('42') yields 42L and prints 'text-ok'",
     },
     "z07_io_path_join": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["FE:L0148", "BE:UnsupportedNode", "BE:MissingFact"],
-        "target_stdout": "io-path\n",
+        "kind": "run_ok",
+        "stdout": "io-path\n",
         "guide_chapter": "13-program-runtime-standard-library.md",
-        "roadmap_blockers": ["L6"],
-        "oracle_derivation": "Guide 13 v0.47 koven.io Path.join('dir', 'file.txt') yields Ok('dir/file.txt') and prints 'io-path' (blocked by L6)",
+        "spec_refs": ["SPEC-0831"],
+        "oracle_derivation": "Guide 13 v0.51 and SPEC-0831: koven.io Path.join('dir', 'file.txt') yields Ok('dir/file.txt') and prints 'io-path'",
     },
     "z08_interface_delegation": {
         "kind": "run_ok",
@@ -66,12 +63,10 @@ POST_BASELINE_PROBES: dict[str, dict[str, Any]] = {
         "oracle_derivation": "Guide 11 value class named destructuring `val (right, left) = Pair2(1, 2)` binds by field name and prints 'named-destr'",
     },
     "z10_main_result_ok": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["FE:L0080", "BE:UnsupportedNode", "BE:MissingFact"],
-        "target_stdout": "main-result\n",
+        "kind": "run_ok",
+        "stdout": "main-result\n",
         "guide_chapter": "13-program-runtime-standard-library.md",
-        "roadmap_blockers": ["L21"],
-        "oracle_derivation": "Guide 13 conventional `fun main(): Result<Unit, String>` returning Ok(Unit) prints 'main-result' and exits 0 (blocked by L21)",
+        "oracle_derivation": "Guide 13 and SPEC-0732: canonical Result<Unit, String> main returns Ok of the println result and exits 0",
     },
 }
 

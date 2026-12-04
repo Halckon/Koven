@@ -16,6 +16,7 @@ use crate::{
     MessageFormat,
     format::CommandOutput,
     linker::link_native_object,
+    native_command::RunOutput,
     project_build::{ProjectBuildError, emit_project_object},
     unit_build::UnitBuildError,
 };
@@ -91,7 +92,7 @@ pub(super) fn execute_build(
     CommandOutput::success(Vec::new())
 }
 
-pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
+pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> RunOutput {
     let separator = arguments.iter().position(|argument| argument == "--");
     let (compiler_arguments, program_arguments) = match separator {
         Some(separator) => (&arguments[..separator], &arguments[separator + 1..]),
@@ -106,7 +107,7 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         {
             let selector = match parse_selector(selector) {
                 Ok(selector) => selector,
-                Err(message) => return usage(RUN_USAGE, message),
+                Err(message) => return usage(RUN_USAGE, message).into(),
             };
             (PathBuf::from(manifest), selector)
         }
@@ -114,18 +115,20 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
             return usage(
                 RUN_USAGE,
                 "expected fixed `--project` and `--entry` arguments",
-            );
+            )
+            .into();
         }
     };
     let control = match crate::run_control::RunControl::install() {
         Ok(control) => control,
-        Err(error) => return operational(format!("cannot install run control: {error}")),
+        Err(error) => return operational(format!("cannot install run control: {error}")).into(),
     };
     let mut output = (|| {
         let directory = match TemporaryDirectory::create() {
             Ok(directory) => directory,
             Err(error) => {
-                return operational(format!("cannot create run temporary directory: {error}"));
+                return operational(format!("cannot create run temporary directory: {error}"))
+                    .into();
             }
         };
         let object = directory.path().join("program.o");
@@ -136,7 +139,8 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
             return finish_run_cleanup(
                 render_project_error(error, message_format),
                 directory.cleanup(),
-            );
+            )
+            .into();
         }
         if let Err(error) = link_native_object(&object, &executable, Some(&control)) {
             let output = match error {
@@ -147,24 +151,27 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
                 },
                 error => operational(format!("linker failed: {error:?}")),
             };
-            return finish_run_cleanup(output, directory.cleanup());
+            return finish_run_cleanup(output, directory.cleanup()).into();
         }
-        let output = match control.output(&executable, program_arguments) {
-            Ok(crate::run_control::RunOutcome::Completed(output)) => CommandOutput {
-                status: crate::native_command::child_exit_status(output.status),
-                stdout: output.stdout,
-                stderr: output.stderr,
-            },
+        let mut output = match control.output(&executable, program_arguments) {
+            Ok(crate::run_control::RunOutcome::Completed(output)) => {
+                RunOutput::completed_child(output)
+            }
             Ok(crate::run_control::RunOutcome::CancelledBeforeStart(signal)) => CommandOutput {
                 status: (128 + signal) as u8,
                 stdout: Vec::new(),
                 stderr: Vec::new(),
-            },
-            Err(error) => operational(format!("cannot launch {}: {error}", executable.display())),
+            }
+            .into(),
+            Err(error) => {
+                operational(format!("cannot launch {}: {error}", executable.display())).into()
+            }
         };
-        finish_run_cleanup(output, directory.cleanup())
+        output.response = finish_run_cleanup(output.response, directory.cleanup());
+        output
     })();
     if let Err(error) = control.finish() {
+        let output = &mut output.response;
         if output.status == 0 {
             output.status = 1;
         }
@@ -481,7 +488,9 @@ mod tests {
                 .into_iter()
                 .map(OsString::from)
                 .collect::<Vec<_>>();
-            let output = execute_run(&arguments, MessageFormat::Human);
+            let run_output = execute_run(&arguments, MessageFormat::Human);
+            assert!(!run_output.child_completed, "{arguments:?}");
+            let output = run_output.response;
             assert_eq!(output.status, 2, "{arguments:?}");
             assert!(
                 String::from_utf8(output.stderr)

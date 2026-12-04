@@ -753,7 +753,7 @@ impl Builder<'_, '_> {
         )
     }
 
-    fn boolean_type(&self, span: Span) -> Result<SsaTypeId, LoweringError> {
+    pub(super) fn boolean_type(&self, span: Span) -> Result<SsaTypeId, LoweringError> {
         let boolean = self
             .inputs
             .typed

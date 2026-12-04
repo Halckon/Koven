@@ -38,11 +38,15 @@ mod numeric_iteration_validation_tests;
 mod ownership_primitive;
 mod projection;
 mod rc;
+mod result_propagation;
+pub use result_propagation::UnitResultPropagationDescriptor;
 mod recovery;
 mod string;
 
 pub use checker::check_compilation_unit_types;
 pub(crate) use checker::copyability::UnitTransferability;
+pub(super) use checker::copyability::unit_copyability;
+pub(super) use checker::type_graph::ConcreteTypes;
 pub(crate) use checker::{
     check_compilation_unit_types_recovering, check_types_with_completed_calls,
 };
@@ -60,6 +64,8 @@ pub use {
 pub(crate) struct CompletedUnitCalls {
     pub(crate) explicit: std::collections::BTreeSet<UnitExpressionId>,
     pub(crate) display: BTreeMap<UnitExpressionId, UnitCallableTarget>,
+    /// An implicit formatter reached from the authenticated Result process entry.
+    pub(crate) process_display: Option<(UnitTypeId, UnitCallableTarget, Span)>,
 }
 
 /// 一个 unit body 中成功选择的静态 call target。
@@ -459,6 +465,8 @@ pub(crate) struct CompilationUnitTypeParts {
     pub(crate) destructurings: Vec<UnitDestructuringDescriptor>,
     pub(crate) runtime_field_layouts: Vec<UnitRuntimeFieldLayoutDescriptor>,
     pub(crate) ownership_primitives: Vec<UnitOwnershipPrimitiveDescriptor>,
+    pub(crate) box_value_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
+    pub(crate) box_unbox_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     pub(crate) rc_operations: Vec<UnitRcOperationDescriptor>,
     pub(crate) string_operations: Vec<UnitStringOperationDescriptor>,
     interpolation_plans: BTreeMap<UnitExpressionId, Vec<UnitInterpolationPart>>,
@@ -468,6 +476,7 @@ pub(crate) struct CompilationUnitTypeParts {
     container_sizes: Vec<UnitContainerSizeDescriptor>,
     pub(crate) range_sizes:
         Vec<crate::type_checking::RangeSizeDescriptor<UnitExpressionId, UnitTypeId>>,
+    pub(crate) container_get_or_nulls: Vec<UnitContainerGetOrNullDescriptor>,
     pub(crate) container_appends: Vec<UnitContainerAppendDescriptor>,
     pub(crate) container_clears: Vec<UnitContainerClearDescriptor>,
     pub(crate) container_remove_ats: Vec<UnitContainerRemoveAtDescriptor>,
@@ -477,6 +486,7 @@ pub(crate) struct CompilationUnitTypeParts {
     pub(crate) element_places: Vec<UnitElementPlaceDescriptor>,
     pub(crate) map_descriptors: UnitMapDescriptors,
     pub(crate) nullable: UnitNullableFacts,
+    pub(crate) result_propagations: BTreeMap<UnitExpressionId, UnitResultPropagationDescriptor>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -520,6 +530,8 @@ pub struct CompilationUnitTypes {
     destructurings: Vec<UnitDestructuringDescriptor>,
     runtime_field_layouts: Vec<UnitRuntimeFieldLayoutDescriptor>,
     ownership_primitives: Vec<UnitOwnershipPrimitiveDescriptor>,
+    box_value_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
+    box_unbox_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     rc_operations: Vec<UnitRcOperationDescriptor>,
     string_operations: Vec<UnitStringOperationDescriptor>,
     interpolation_plans: BTreeMap<UnitExpressionId, Vec<UnitInterpolationPart>>,
@@ -529,6 +541,7 @@ pub struct CompilationUnitTypes {
     container_sizes: Vec<UnitContainerSizeDescriptor>,
     pub(crate) range_sizes:
         Vec<crate::type_checking::RangeSizeDescriptor<UnitExpressionId, UnitTypeId>>,
+    container_get_or_nulls: Vec<UnitContainerGetOrNullDescriptor>,
     container_appends: Vec<UnitContainerAppendDescriptor>,
     container_clears: Vec<UnitContainerClearDescriptor>,
     container_remove_ats: Vec<UnitContainerRemoveAtDescriptor>,
@@ -538,6 +551,7 @@ pub struct CompilationUnitTypes {
     element_places: Vec<UnitElementPlaceDescriptor>,
     pub(crate) map_descriptors: UnitMapDescriptors,
     nullable: UnitNullableFacts,
+    result_propagations: BTreeMap<UnitExpressionId, UnitResultPropagationDescriptor>,
     body_diagnostics: Vec<Diagnostic>,
     diagnostics: Vec<Diagnostic>,
 }

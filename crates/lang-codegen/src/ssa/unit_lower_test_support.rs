@@ -178,6 +178,9 @@ pub(in crate::ssa) mod local_storage {
             {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
+            if descriptor.kind.has_nullable_result() {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            }
             let integer_types = [descriptor.receiver_type, descriptor.result_type]
                 .into_iter()
                 .all(|ty| {
@@ -198,13 +201,10 @@ pub(in crate::ssa) mod local_storage {
             if !integer_types {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
-            match descriptor.kind {
-                IntegerOperationKind::Invert
-                    if descriptor.receiver_type != descriptor.result_type =>
-                {
-                    return Err(error(LoweringErrorKind::MissingFact, span));
-                }
-                IntegerOperationKind::Invert | IntegerOperationKind::CheckedConvert => {}
+            if descriptor.kind == IntegerOperationKind::Invert
+                && descriptor.receiver_type != descriptor.result_type
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let operand = match host.lower_operand(descriptor.receiver)? {
                 LoweredValue::Value(value) => value,

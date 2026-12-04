@@ -91,11 +91,57 @@ python3 preview_manager.py --root "$HOME/.local/share/koven-preview" uninstall S
 ```
 
 把 `SOURCE_COMMIT-TARGET` 替换为 install/list 返回的完整 ID。根目录必须不存在或已由本工具
-初始化；不接管现有普通目录。install 完整验证并运行十二条示例命令，成功才发布，不自动激活。
+初始化；不接管现有普通目录。首次初始化失败时，管理器回滚身份可核对的新增条目。清理移除根目录后可用同一路径重试。
+具体约定见 [SPEC-0733](../specs/active/0733-preview-manager-initialization.md)。
+install 保留归档名称，与 checksum 中的文件名及摘要对账。
+归档、checksum 和解包分别暂存；十二条示例命令完整通过后才发布，由用户激活。
 同 ID 拒绝覆盖；use 重新检查文件与宿主后原子切换 current，失败保持旧指向。
-卸载当前版本前必须停用或切换；保留其他版本、操作证据和同级文件，不修改 shell 配置。
-输出 JSON 记录 ID／当前版本，验证摘要走 stderr；失败退出非零。发布成功后的临时清理失败
+卸载当前版本前必须停用或切换。卸载先把版本原子移出已安装目录，再清理文件。
+若移出失败，版本保留。若随后清理失败，已卸载版本退出列表，`cleanup_warning` 提供残留路径。
+其他版本、操作证据和同级文件保留，shell 配置由用户管理。
+输出 JSON 记录 ID／当前版本，验证摘要走 stderr；失败退出非零。损坏归档和已安装清单类型错误的
+诊断见 [SPEC-0770](../specs/active/0770-preview-malformed-package-diagnostics.md)。发布成功后的临时清理失败
 以成功结果中的 `cleanup_warning` 报告并保留路径，不把已发布版本误报为未安装。安装证据位于根目录的
 `evidence-*`，失败材料保留供排查；不是自动更新、签名／公证或对同用户恶意写入的隔离。
 此片实现与双宿主验收见 [SPEC-0345](../archive/specs/0345-preview-version-manager.md)，
 不代表 M1-S8 三个示范程序的最终联合验收已完成。
+两端消费者把激活后及卸载后的原始 `list` JSON 随安装证据上传。见 [SPEC-0745](../specs/active/0745-preview-management-lifecycle-evidence.md)。
+
+## 5. 双宿主归档离线验收
+
+从可信 checkout 复核同一候选的两份包、校验和文件与独立安装回执。
+
+```sh
+python3 scripts/check_preview_release.py \
+  --source-commit "$candidate_commit" --require-dependency-preparation \
+  --macos "$macos_archive" "$macos_checksum" "$macos_install_receipt" \
+  --linux "$linux_archive" "$linux_checksum" "$linux_install_receipt"
+```
+
+启用依赖准备要求时，两份安装回执必须记录成功执行归档内的依赖脚本。已在本机预先准备依赖的安装回执可省略此开关。
+核验使用原始加载器记录、安装后命令和清理证据，成功只输出候选 JSON。保存原始 ZIP 的可信来源和作业身份供随后联合验收。
+具体合同和离线验收见 [SPEC-0805](../specs/active/0805-preview-offline-verification.md)。
+需要由 GitHub Actions 的上传、下载、checkout 与成功步骤证明同次归档来源时，使用 [SPEC-0813](../specs/active/0813-actions-release-provenance.md) 的入口。
+
+## 6. 正式候选联合验收
+
+在可读取候选和实际测试提交的可信 checkout 中，用有 Actions 读取权限的 `gh` 核对同一次运行。
+PR 实际测试合流须与候选同树。测试与候选提交相同时可省略 `--test-commit`。
+
+```sh
+python3 scripts/check_release_actions.py \
+  --repository Halckon/Koven --run-id "$run_id" --attempt "$run_attempt" \
+  --source-commit "$candidate_commit" --test-commit "$tested_commit" \
+  --require-v1-capabilities --require-v1-program-sanitizers \
+  --require-v1-probe-sanitizers --require-v1-abort-sanitizers
+```
+
+四项开关同时启用并通过后，`koven.release.actions-evidence.v1` 回执必须带有 `preview_management_sha256`，
+记录两个宿主各两份版本列表的摘要。证据或身份无效退出 1，覆盖不足退出 3。
+
+macOS 和 Linux 的正式验收命令可加 `--stage-dir "$stage_dir"`。输出目录需由本次命令新建，父目录须存在。
+验收通过后，`macos/`、`linux/` 分别保存该次核验的原始 tar.gz、同名 SHA-256 文件、
+`check_preview_install.py` 和 `preview_manager.py`。选择宿主对应的子目录，使用其中的脚本和归档运行
+[独立安装](#2-消费同一运行的包)或[本地版本管理](#4-本地版本管理)命令。
+根目录保存 `preview-release.json` 和与 stdout 一致的 `actions-evidence.json`。省略 `--stage-dir` 时只输出回执。
+[来源核验](../specs/active/0813-actions-release-provenance.md) · [正式回执要求](../specs/active/0750-formal-release-lifecycle-gate.md)

@@ -16,9 +16,9 @@ use lang_frontend::{
     diagnostic::Diagnostic,
     lexer::LexerInternalError,
     name_resolution::{
-        CompilationUnitInputError, CompilationUnitNameError, DeclarationId, DeclarationVisibility,
-        SourceUnit, SourceUnitInput, SymbolKind, UnitDiagnosticOrderError,
-        ValidatedCompilationUnitNames, ordered_unit_diagnostics,
+        CompilationUnitInputError, CompilationUnitNameError, DeclarationVisibility, SourceUnit,
+        SourceUnitInput, SymbolKind, UnitDiagnosticOrderError, ValidatedCompilationUnitNames,
+        ordered_unit_diagnostics,
     },
     ownership_checking::{
         CompilationUnitOwnership, ConstEnabledOwnedUnit, OwnershipCheckingError,
@@ -29,9 +29,8 @@ use lang_frontend::{
     parser::{FunctionBody, FunctionForm, Item, ParserInternalError},
     source::{SourceError, SourceId, SourceMap},
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, CompilationUnitTypes, ConstEnabledTypedUnit,
-        FinalTypeAdmissionError, FinalTypeAdmissionInternalError, IntrinsicTypeConstructor,
-        ParameterMode, TypeEnvironment, UnitCallableTarget, UnitTypeKind,
+        CompilationUnitTypeError, CompilationUnitTypes, ConstEnabledTypedUnit,
+        FinalTypeAdmissionError, FinalTypeAdmissionInternalError, TypeEnvironment, UnitTypeKind,
         ValidatedCompilationUnitTypes, check_compilation_unit_types,
         complete_compilation_unit_types,
     },
@@ -252,6 +251,7 @@ pub(crate) fn check_project_unit_frontend<'a>(
     }
 }
 
+mod process_display;
 mod resource_intake;
 use resource_intake::ResourceIntake;
 
@@ -455,13 +455,14 @@ pub(crate) fn emit_unit_object(
             check_project_unit_frontend(snapshot, type_environment, user_pair)
         }
     }?;
+    let (checked, entry) =
+        process_display::complete_selected(snapshot, type_environment, selection, checked)?;
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     let names = checked.names;
     let source_units = names.names().index().source_units();
     match &checked.products {
         CheckedProducts::Constant { typed, owned } => {
-            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
             let unit = const_owned_compilation_unit_view(
                 sources,
                 &inputs,
@@ -475,7 +476,6 @@ pub(crate) fn emit_unit_object(
                 .map_err(|error| codegen_error(sources, source_units, error))
         }
         CheckedProducts::PreparedResource { typed, owned } => {
-            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
             emit_native_prepared_resource_unit_object(
                 sources,
                 &inputs,
@@ -489,7 +489,6 @@ pub(crate) fn emit_unit_object(
             .map_err(|error| codegen_error(sources, source_units, error))
         }
         CheckedProducts::PreparedLoopResource { typed, owned } => {
-            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
             emit_native_prepared_loop_resource_unit_object(
                 sources,
                 &inputs,
@@ -503,7 +502,6 @@ pub(crate) fn emit_unit_object(
             .map_err(|error| codegen_error(sources, source_units, error))
         }
         CheckedProducts::Basic { typed, owned } => {
-            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
             let unit = owned_compilation_unit_view(
                 sources,
                 &inputs,
@@ -577,7 +575,7 @@ fn select_single_entry(
     }
     let valid = candidates
         .into_iter()
-        .filter_map(|declaration| process_entry_shape(declaration.id(), typed))
+        .filter_map(|declaration| NativeUnitEntry::for_process(names, typed, declaration.id()))
         .collect::<Vec<_>>();
     match valid.as_slice() {
         [entry] => Ok(*entry),
@@ -588,40 +586,6 @@ fn select_single_entry(
             name: name.to_owned(),
             count: entries.len(),
         })),
-    }
-}
-
-fn process_entry_shape(
-    declaration: DeclarationId,
-    typed: &CompilationUnitTypes,
-) -> Option<NativeUnitEntry> {
-    let callable = typed.signatures().declaration(declaration)?.callable()?;
-    if callable.target() != UnitCallableTarget::Declaration(declaration)
-        || !callable.type_parameters().is_empty()
-        || typed.types().get(callable.return_type())
-            != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-    {
-        return None;
-    }
-    if callable.parameters().is_empty() {
-        Some(NativeUnitEntry::NoArguments(declaration))
-    } else if matches!(
-        callable.parameters(),
-        [parameter]
-            if parameter.mode() == ParameterMode::Borrow
-                && matches!(
-                    typed.types().get(parameter.ty()),
-                    Some(UnitTypeKind::Intrinsic {
-                        constructor: IntrinsicTypeConstructor::Array,
-                        arguments,
-                    }) if matches!(arguments.as_slice(), [string]
-                        if typed.types().get(*string)
-                            == Some(&UnitTypeKind::Builtin(BuiltinType::String)))
-                )
-    ) {
-        Some(NativeUnitEntry::BorrowedArguments(declaration))
-    } else {
-        None
     }
 }
 
@@ -685,7 +649,7 @@ fn select_project_entry(
         {
             continue;
         }
-        if let Some(entry) = process_entry_shape(declaration.id(), typed) {
+        if let Some(entry) = NativeUnitEntry::for_process(names, typed, declaration.id()) {
             valid.push(entry);
         }
     }

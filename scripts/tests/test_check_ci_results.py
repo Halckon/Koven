@@ -78,6 +78,14 @@ class CheckCiResultsTests(unittest.TestCase):
         self.assertTrue((root / "crates/lang-frontend/tests" / target /
                          "container_storage.rs").is_file())
 
+    def test_builtin_result_regressions_run_once_in_existing_frontend_batch(self):
+        root = Path(__file__).resolve().parents[2]
+        stage = (root / "scripts/check_stage_integration.sh").read_text()
+        selected = stage_target_occurrences(stage, "builtin_result")
+        self.assertEqual(1, len(selected), "Result diagnostics and error exits must execute exactly once")
+        self.assertTrue(stage_command_is_unfiltered(selected[0]),
+                        "both propagation regressions must run without a libtest filter")
+
     def test_mutable_list_contracts_run_unfiltered_in_existing_stage_batch(self):
         root = Path(__file__).resolve().parents[2]
         stage = (root / "scripts/check_stage_integration.sh").read_text()
@@ -733,7 +741,8 @@ class CheckCiResultsTests(unittest.TestCase):
         self.assertIn('python3 scripts/conformance_gate.py', job)
         self.assertIn('--baseline conformance/baseline-aef3f4f8.tsv', job)
         self.assertIn('--evidence "$RUNNER_TEMP/koven-conformance"', job)
-        self.assertIn('name: conformance-${{ runner.os }}-${{ github.sha }}', job)
+        for artifact in ('conformance', 'native-sanitizers'):
+            self.assertIn(f'name: {artifact}-' + '${{ runner.os }}-${{ github.sha }}-${{ github.run_attempt }}', job)
 
 
 if __name__ == "__main__":

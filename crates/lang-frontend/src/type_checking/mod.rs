@@ -124,7 +124,7 @@ mod string;
 mod string_length;
 mod text_extension;
 mod text_primitive;
-pub use text_extension::{TextExtensionBinding, TextExtensionKind};
+pub use text_extension::{BoundTextExtensionKind as TextExtensionKind, TextExtensionBinding};
 pub use text_primitive::TextPrimitiveKind;
 
 use crate::name_resolution::NameEnvironment;
@@ -177,6 +177,7 @@ pub use result_source::{CallableResultSource, CarrierReturnContract, CarrierSour
 mod range_construction;
 pub use range_construction::{RangeConstructionDescriptor, RangeSizeDescriptor, RangeSourceKind};
 mod display;
+pub use display::ProcessResultDisplay;
 mod range_extension;
 pub use range_extension::RangeExtensionBinding;
 pub use string::*;
@@ -277,7 +278,14 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
             callable,
         )
     });
+    let stdout_write = names.register_stdout_write_primitive();
     let mut types = TypeEnvironment::new(&names);
+    types
+        .bind_intrinsic_callable(
+            stdout_write,
+            IntrinsicCallable::Text(TextPrimitiveKind::StdoutWrite),
+        )
+        .expect("the stdout primitive symbol must match its type environment");
     for (symbol, builtin) in builtins {
         types
             .bind_builtin(symbol, builtin)
@@ -323,6 +331,12 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         types
             .bind_intrinsic_callable(symbol, callable)
             .expect("fresh intrinsic callable symbols must match their type environment");
+        if matches!(
+            callable,
+            IntrinsicCallable::Text(TextPrimitiveKind::ByteLength | TextPrimitiveKind::ByteAt)
+        ) {
+            names.register_path_text_primitive(symbol);
+        }
     }
     (names, types)
 }
@@ -402,6 +416,7 @@ mod tests {
             "textUtf8ErrorOffset",
             "textCopyBytes",
             "textCopySlice",
+            "stdOutputWrite",
         ]);
         let actual = first_names
             .symbols()
@@ -488,12 +503,18 @@ mod tests {
             ),
             ("textCopyBytes", super::TextPrimitiveKind::CopyBytes),
             ("textCopySlice", super::TextPrimitiveKind::CopySlice),
+            ("stdOutputWrite", super::TextPrimitiveKind::StdoutWrite),
         ] {
             assert_eq!(
                 binding(name),
                 &ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::Text(kind))
             );
         }
+        assert!(
+            first_names
+                .lookup(crate::name_resolution::Namespace::Value, "stdOutputWrite")
+                .is_none()
+        );
         let error = first_names
             .symbols()
             .iter()

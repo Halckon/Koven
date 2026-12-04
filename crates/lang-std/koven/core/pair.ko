@@ -1,0 +1,4 @@
+package koven.core
+
+// The host binds this value class as the canonical Pair for the standard environment.
+value class Pair<A, B>(val first: A, val second: B)

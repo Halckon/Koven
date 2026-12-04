@@ -197,6 +197,7 @@ pub(crate) enum SsaTypeKind {
     HeapOwner {
         name: String,
         payload: Option<SsaTypeId>,
+        intrinsic_box: bool,
     },
     SharedOwner {
         name: String,
@@ -350,7 +351,9 @@ impl From<CheckedArithmeticOperator> for FloatOperator {
             CheckedArithmeticOperator::Subtract => Self::Subtract,
             CheckedArithmeticOperator::Multiply => Self::Multiply,
             CheckedArithmeticOperator::Divide => Self::Divide,
-            CheckedArithmeticOperator::Remainder => Self::Remainder,
+            CheckedArithmeticOperator::Remainder | CheckedArithmeticOperator::RemainderOrNull => {
+                Self::Remainder
+            }
         }
     }
 }
@@ -362,6 +365,8 @@ pub(crate) enum CheckedArithmeticOperator {
     Multiply,
     Divide,
     Remainder,
+    /// Recoverable remainder fails only for zero; signed minimum by -1 yields zero.
+    RemainderOrNull,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

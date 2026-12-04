@@ -849,3 +849,77 @@ fn nullable_take_rejects_a_proof_from_a_different_owner() {
             && matches!(error.kind, VerifyErrorKind::OperationContract { .. })
     }));
 }
+
+#[test]
+fn shared_nullable_class_reborrow_requires_the_exact_ordinary_owner() {
+    for case in ["same owner", "other owner", "exclusive", "box"] {
+        let at = origin();
+        let mut program = Program::default();
+        let (module_id, inner, nullable) = add_pointer_types(&mut program);
+        let module = program.module_mut(module_id).unwrap();
+        let payload = module.heap_payload(inner).unwrap();
+        let other = module.declare_heap_owner("OtherNode").unwrap();
+        module.define_heap_owner(other, payload).unwrap();
+        let boxed = module.declare_box_owner("Box").unwrap();
+        module.define_heap_owner(boxed, payload).unwrap();
+        let nullable_box = module.add_nullable_handle_type(boxed).unwrap();
+        let (source_type, target, kind) = match case {
+            "same owner" => (inner, nullable, LoanKind::Shared),
+            "other owner" => (other, nullable, LoanKind::Shared),
+            "exclusive" => (inner, nullable, LoanKind::Exclusive),
+            "box" => (boxed, nullable_box, LoanKind::Shared),
+            _ => unreachable!(),
+        };
+
+        let id = module.add_function("observe", vec![], at.clone()).unwrap();
+        let function = module.function_mut(id).unwrap();
+        let entry = function
+            .add_block(
+                vec![EntityType::Loan {
+                    kind,
+                    target: source_type,
+                }],
+                at.clone(),
+            )
+            .unwrap();
+        let source = loan(function.block(entry).unwrap().parameters[0]);
+        let (reborrow, results) = function
+            .append_instruction(
+                entry,
+                Operation::SharedReborrow { source },
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                }],
+                at.clone(),
+            )
+            .unwrap();
+        function
+            .append_instruction(
+                entry,
+                Operation::BorrowEnd {
+                    loan: loan(results[0]),
+                },
+                vec![],
+                at.clone(),
+            )
+            .unwrap();
+        function
+            .set_terminator(entry, TerminatorKind::Return { values: vec![] }, at)
+            .unwrap();
+
+        if case == "same owner" {
+            verify_program(&program).unwrap();
+            crate::llvm::render_verified_program(&program).unwrap();
+        } else {
+            let errors = verify_program(&program).expect_err(case);
+            assert!(
+                errors.errors.iter().any(|error| {
+                    error.location == super::verify::VerifyLocation::Instruction(reborrow)
+                        && matches!(error.kind, VerifyErrorKind::OperationContract { .. })
+                }),
+                "{case}: {errors:?}"
+            );
+        }
+    }
+}

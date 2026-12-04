@@ -351,8 +351,9 @@ impl Builder<'_, '_> {
                 .callables
                 .get(&self.unit(root))
                 .map(|callable| callable.callable),
-            Expression::Name => {
-                if let Ok(symbol) = self.reference(span)
+            Expression::Name | Expression::CallableReference { receiver: None, .. } => {
+                if matches!(payload, Expression::Name)
+                    && let Ok(symbol) = self.reference(span)
                     && let Some(&slot) = self.bindings.get(&symbol)
                     && let EntityType::Value(ssa_ty) = self.body.slots[slot.0]
                 {
@@ -591,9 +592,13 @@ impl Builder<'_, '_> {
         while let (Expression::Group { expression: inner }, _) = self.node(root)? {
             root = inner;
         }
-        let (Expression::Name, root_span) = self.node(root)? else {
+        let (payload, root_span) = self.node(root)?;
+        if !matches!(
+            payload,
+            Expression::Name | Expression::CallableReference { receiver: None, .. }
+        ) {
             return Ok(None);
-        };
+        }
         let id = self.unit(root);
         let Some(fact) = self.inputs.owned.callable_origin(id) else {
             return Ok(None);
@@ -603,7 +608,8 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
-        if let Ok(symbol) = self.reference(root_span)
+        if matches!(payload, Expression::Name)
+            && let Ok(symbol) = self.reference(root_span)
             && (self.borrowed.contains_key(&symbol) || self.bindings.contains_key(&symbol))
         {
             return Ok(None);

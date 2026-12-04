@@ -17,7 +17,11 @@ EXPORT_TEST = "native_sanitizer_tests::asan_instruments_generated_user_runtime_a
 PROVIDER_EXPORT_TEST = "native_sanitizer_tests::map_provider::map_provider_resource_histories_export_real_ir"
 MAP_EXPORT_TEST = "native_sanitizer_tests::map_sanitizer_program_exports_ir_and_runs_clean"
 CONFORMANCE_EXPORT_TEST = "native_sanitizer_tests::conformance::v1_programs_export_verified_sanitizer_ir"
-CONFORMANCE_PROGRAMS = {"raii_state_machine": "Session.apply", "varint_codec": "Reader.next"}
+CONFORMANCE_PROGRAMS = {
+    "raii_state_machine": "Session.apply",
+    "varint_codec": "Reader.next",
+    "word_count": "countWords",
+}
 CASES = {"clean", "user", "runtime", "drop", "leak"}
 
 
@@ -263,6 +267,11 @@ def check_clean_llvm(directory, name, raw, asan_input, expected, clang, symboliz
     assert_clean(run([lsan_exe], directory, f"run-{name}-lsan", timeout=10, env={"LSAN_OPTIONS": options}), expected)
 
 
+def conformance_witnesses(definitions, method):
+    pattern = re.compile(rf"f\d+\..+\.{re.escape(method)}\..+")
+    return [function for function in definitions if pattern.fullmatch(function)]
+
+
 def conformance_identities(export):
     # conformance_gate bootstraps the conformance modules when imported as a package.
     if __package__:
@@ -272,7 +281,7 @@ def conformance_identities(export):
 
     labels = {f"{program}-{mode}" for program in CONFORMANCE_PROGRAMS for mode in ("single", "project")}
     if {path.name for path in export.iterdir()} != labels:
-        raise AssertionError("expected exactly the four conformance program/mode exports")
+        raise AssertionError("expected exactly the registered conformance program/mode exports")
     identities = []
     for program, method in CONFORMANCE_PROGRAMS.items():
         fixture = ROOT / "conformance/programs" / program
@@ -288,8 +297,7 @@ def conformance_identities(export):
                 if (case / name).read_bytes() != content:
                     raise AssertionError(f"{label}: exported {name} differs from the conformance input")
             definitions = (case / "functions.txt").read_text().splitlines()
-            witnesses = [function for function in definitions
-                         if re.fullmatch(rf"f\d+\..+\.{re.escape(method)}\..+", function)]
+            witnesses = conformance_witnesses(definitions, method)
             if len(witnesses) != 1:
                 raise AssertionError(f"{label}: expected one emitted {method} definition, got {witnesses}")
             identities.append(dict(case=label, fixture=str(fixture.relative_to(ROOT)),

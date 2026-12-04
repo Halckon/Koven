@@ -11,6 +11,10 @@ import time
 from urllib.parse import urlsplit
 
 
+DYLD_SYSTEM_PREFIXES = ('/usr/lib/', '/System/', '/Library/Apple/System/Library/')
+ELF_LIBRARY_ROOTS = ('/usr/lib', '/lib')
+
+
 class HostInspectionError(ValueError):
     """Carry original commands and partial host facts across the package boundary."""
     def __init__(self, error, evidence):
@@ -76,12 +80,16 @@ def check_loader_environment(environment):
         raise ValueError('loader overrides are not supported: ' + ', '.join(sorted(redirected)))
 
 
+def dyld_load_paths(text):
+    return re.findall(r'^dyld\[\d+\]: <[^>]+> (.+)$', text, re.M)
+
+
 def verify_dyld_loads(text, binary, libraries):
     actual = set()
-    for value in re.findall(r'^dyld\[\d+\]: <[^>]+> (.+)$', text, re.M):
+    for value in dyld_load_paths(text):
         if Path(value).resolve() == Path(binary).resolve():
             continue
-        if value.startswith(('/usr/lib/', '/System/', '/Library/Apple/System/Library/')):
+        if value.startswith(DYLD_SYSTEM_PREFIXES):
             continue
         actual.add(str(allowed_path(value, ['/opt/homebrew'])))
     expected = {row['resolved'] for row in libraries}
@@ -119,7 +127,10 @@ def parse_ldd(text):
         if not match:
             raise ValueError(f'unrecognized ELF dependency: {line}')
         name, path = match.groups()
-        libraries[name or Path(path).name] = path
+        name = name or Path(path).name
+        if name in libraries:
+            raise ValueError(f'duplicate ELF dependency: {name}')
+        libraries[name] = path
     if not libraries:
         raise ValueError('empty ELF loading closure')
     return dict(sorted(libraries.items()))
@@ -379,10 +390,10 @@ def _inspect_host(binary, evidence):
             for part in search.split(':'):
                 if not part.startswith('/'):
                     raise ValueError('ELF has an unresolved loader search path')
-                allowed_path(part, ['/usr/lib', '/lib'])
+                allowed_path(part, ELF_LIBRARY_ROOTS)
         libraries = []
         for name, value in parse_ldd(command(['/usr/bin/ldd', binary], evidence)).items():
-            real = allowed_path(value, ['/usr/lib', '/lib'])
+            real = allowed_path(value, ELF_LIBRARY_ROOTS)
             if not real.is_file():
                 raise ValueError('ELF dependency is missing')
             libraries.append({'name': name, 'resolved': str(real), 'sha256': digest(real)})

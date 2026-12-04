@@ -1,0 +1,276 @@
+use super::assert_both_native_entries;
+
+#[test]
+fn copyable_elvis_executes_the_original_native_probe() {
+    assert_both_native_entries(
+        include_str!("../../../../conformance/probes/p15_elvis.ko"),
+        b"elvis\n",
+    );
+}
+
+#[test]
+fn copyable_elvis_evaluates_fallback_only_for_an_absent_value() {
+    assert_both_native_entries(
+        r#"
+fun fallback(): Int {
+    println("fallback")
+    return 7
+}
+fun choose(left: Int?): Int = ((left) ?: (fallback()))
+fun prefer(left: Long?, fallback: Long): Long = left ?: fallback
+fun main(): Unit {
+    if (choose(0) != 0) { error("present") }
+    println("present")
+    if (choose(null) != 7) { error("absent") }
+    println("absent")
+    if (prefer(null, 11L) != 11L || prefer(4L, 11L) != 4L) { error("long") }
+    println("long")
+}
+"#,
+        b"present\nfallback\nabsent\nlong\n",
+    );
+}
+
+#[test]
+fn local_nullable_conversion_elvis_preserves_zero_and_uses_the_signed_fallback() {
+    assert_both_native_entries(
+        r#"
+fun report(value: Long): Unit {
+    val converted = value.toIntOrNull()
+    println("with literal: ${(converted) ?: (-1)}")
+}
+
+fun main(): Unit {
+    report(0L)
+    report(42L)
+    report(5000000000L)
+}
+"#,
+        b"with literal: 0\nwith literal: 42\nwith literal: -1\n",
+    );
+}
+
+#[test]
+fn query_integer_conversion_tail_executes_in_both_entries() {
+    let complete_source = include_str!("../../../../conformance/programs/query_pipeline/main.ko");
+    let start = complete_source
+        .find("    val okSmall = ")
+        .expect("query integer conversion tail");
+    let source = format!("fun main(): Unit {{\n{}", &complete_source[start..]);
+    assert_both_native_entries(&source, b"toIntOrNull: 42, -1\n");
+}
+
+#[test]
+fn copyable_map_lookup_elvis_keeps_present_values_and_evaluates_fallback_only_on_miss() {
+    assert_both_native_entries(
+        r#"
+value class MetricKey(val region: String, val tier: Int)
+
+fun key(region: String, tier: Int): MetricKey {
+    println("key")
+    return MetricKey(region.clone(), tier)
+}
+
+fun fallback(): Int {
+    println("fallback")
+    return -1
+}
+
+fun main(): Unit {
+    var counters = mutableMapOf<MetricKey, Int>()
+    counters[MetricKey("us", 1)] = 0
+    counters[MetricKey("eu", 2)] = 7
+    val (tier, region) = MetricKey("us", 1)
+    val hit = counters[key(region, tier)] ?: fallback()
+    val miss = (counters.get(key(region, 2))) ?: fallback()
+    if (hit != 0 || miss != -1) { error("wrong lookup") }
+    if ((counters[MetricKey("eu", 2)] ?: -1) != 7) { error("changed map") }
+    println("map key (${region}, t${tier}): ${hit}, ${miss}")
+}
+"#,
+        b"key\nkey\nfallback\nmap key (us, t1): 0, -1\n",
+    );
+}
+
+#[test]
+fn copyable_map_range_lookup_elvis_preserves_bounds_and_calls_fallback_only_on_miss() {
+    assert_both_native_entries(
+        r#"
+fun key(i: Int): Int {
+    println("key")
+    return i
+}
+
+fun fallback(): IntRange {
+    println("fallback")
+    return 10..<12
+}
+
+fun longFallback(): LongRange {
+    println("long fallback")
+    return 20L..21L
+}
+
+fun main(): Unit {
+    var map = mutableMapOf<Int, IntRange>()
+    map.put(0, 1..3)
+    val hit = (map[key(0)]) ?: fallback()
+    val miss = map.get(key(1)) ?: fallback()
+    if (1 !in hit || 0 in hit || 3 !in hit || 4 in hit) { error("hit bounds") }
+    if (10 !in miss || 9 in miss || 11 !in miss || 12 in miss) { error("miss bounds") }
+    var longMap = mutableMapOf<Int, LongRange>()
+    longMap.put(0, 5L..<7L)
+    val longHit = longMap.get(key(0)) ?: longFallback()
+    val longMiss = longMap[key(1)] ?: longFallback()
+    if (5L !in longHit || 4L in longHit || 6L !in longHit || 7L in longHit) { error("long hit bounds") }
+    if (20L !in longMiss || 19L in longMiss || 21L !in longMiss || 22L in longMiss) { error("long miss bounds") }
+    println("range")
+}
+"#,
+        b"key\nkey\nfallback\nkey\nkey\nlong fallback\nrange\n",
+    );
+}
+
+#[test]
+fn copyable_nominal_map_lookup_elvis_preserves_fields_and_runs_fallback_only_on_miss() {
+    assert_both_native_entries(
+        r#"
+value class Point(val x: Int, val marked: Boolean)
+enum class Code { Empty, Number(value: Int) }
+
+fun key(i: Int): Int {
+    println("key")
+    return i
+}
+
+fun fallbackPoint(): Point {
+    println("fallback point")
+    return Point(-1, true)
+}
+
+fun fallbackCode(): Code {
+    println("fallback code")
+    return Code.Number(7)
+}
+
+fun main(): Unit {
+    var points = mutableMapOf<Int, Point>()
+    points.put(0, Point(0, false))
+    val point = (points[key(0)]) ?: fallbackPoint()
+    val absent = points.get(key(1)) ?: fallbackPoint()
+    if (point.x != 0 || point.marked || absent.x != -1 || !absent.marked) { error("point") }
+
+    var codes = mutableMapOf<Int, Code>()
+    codes.put(0, Code.Empty)
+    codes.put(1, Code.Number(42))
+    val empty = codes.get(key(0)) ?: fallbackCode()
+    val number = codes[key(1)] ?: fallbackCode()
+    val missing = codes.get(key(2)) ?: fallbackCode()
+    when (empty) {
+        Code.Empty -> println("empty")
+        is Code.Number -> error("present empty case")
+    }
+    when (number) {
+        Code.Empty -> error("missing number")
+        is Code.Number -> if (number.value != 42) { error("number payload") }
+    }
+    when (missing) {
+        Code.Empty -> error("wrong fallback case")
+        is Code.Number -> if (missing.value != 7) { error("fallback payload") }
+    }
+    println("nominal")
+}
+"#,
+        b"key\nkey\nfallback point\nkey\nkey\nkey\nfallback code\nempty\nnominal\n",
+    );
+}
+
+#[test]
+fn copyable_get_or_null_elvis_reads_each_index_once_and_falls_back_only_for_absence() {
+    assert_both_native_entries(
+        r#"
+fun array(): Array<Double> {
+    println("receiver")
+    return arrayOf(0.0, 2.5)
+}
+fun index(i: Int): Int {
+    println("index")
+    return i
+}
+fun fallback(): Double {
+    println("fallback")
+    return 4.5
+}
+fun read(i: Int): Double = (array().getOrNull(index(i))) ?: fallback()
+fun main(): Unit {
+    if (read(0) != 0.0) { error("present zero") }
+    if (read(-1) != 4.5) { error("negative") }
+    if (read(2) != 4.5) { error("past end") }
+
+    val items = listOf<Int?>(null, 0)
+    val fromNull = items.getOrNull(0) ?: 7
+    val fromZero = items.getOrNull(1) ?: 8
+    if (fromNull != 7 || fromZero != 0) { error("nullable element") }
+
+    var flags = mutableListOf(false)
+    val flag = flags.getOrNull(0) ?: true
+    if (flag) { error("present false") }
+    val letter = arrayOf('中').getOrNull(0) ?: '果'
+    if (letter != '中') { error("present char") }
+    println("index fallback")
+}
+"#,
+        b"receiver\nindex\nreceiver\nindex\nfallback\nreceiver\nindex\nfallback\nindex fallback\n",
+    );
+}
+
+#[test]
+fn copyable_get_or_null_elvis_keeps_the_index_return_and_skips_fallback() {
+    assert_both_native_entries(
+        r#"
+fun receiver(): List<Int> {
+    println("receiver")
+    return listOf(7)
+}
+fun fallback(): Int {
+    println("unexpected fallback")
+    return 9
+}
+fun early(): Int {
+    return receiver().getOrNull(return 42) ?: fallback()
+}
+fun main(): Unit { println(early().toString()) }
+"#,
+        b"receiver\n42\n",
+    );
+}
+
+#[test]
+fn implicit_unit_storage_preserves_presence_and_evaluates_the_source_once() {
+    assert_both_native_entries(
+        r#"
+fun effect(label: String): Unit { println(label) }
+fun implicit(): Unit? = effect("expression return")
+fun explicit(): Unit? { return effect("explicit return") }
+fun absentBody(): Unit? = null
+fun absentReturn(): Unit? { return (null) }
+fun plainUnit(stop: Boolean): Unit {
+    if (stop) { return }
+    println("plain Unit")
+}
+
+fun main(): Unit {
+    val unit: Unit = effect("named")
+    val present: Unit? = unit
+    if (present == null) { error("named Unit is absent") }
+    if (implicit() == null) { error("expression return is absent") }
+    if (explicit() == null) { error("explicit return is absent") }
+    val absent: Unit? = null
+    if (absent != null || absentBody() != null || absentReturn() != null) { error("null is present") }
+    plainUnit(true)
+    plainUnit(false)
+}
+"#,
+        b"named\nexpression return\nexplicit return\nplain Unit\n",
+    );
+}

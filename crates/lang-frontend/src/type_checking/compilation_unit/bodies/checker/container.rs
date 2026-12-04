@@ -1,4 +1,4 @@
-//! SPEC-0197 compilation-unit 核心顺序容器 construction。
+//! SPEC-0197 compilation-unit 核心顺序容器构造和成员类型。
 
 use crate::{
     ast::{ExpressionId, TypeRefId},
@@ -18,6 +18,8 @@ use super::{
     BodyChecker, ExpressionCheck, ExpressionExpected, call_operand_flow::CallOperandFlow,
     while_flow::PendingControlSite,
 };
+
+mod get_or_null;
 
 #[derive(Clone, Copy)]
 struct ContainerCall<'a> {
@@ -64,6 +66,17 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let Some(target) = self.container_target(source, callee)? else {
+            if let Some(get_or_null) = self.check_container_get_or_null_call(
+                source,
+                expression,
+                call_span,
+                callee,
+                type_arguments,
+                arguments,
+                return_type,
+            )? {
+                return Ok(Some(get_or_null));
+            }
             if let Some(map_method) = self.check_map_method_call(
                 source,
                 expression,

@@ -4,7 +4,6 @@ use lang_frontend::{
 };
 
 use super::{
-    LoweringErrorKind,
     model::{EntityId, Function, Operation, ScalarConstant, SequentialContainerKind, SsaTypeKind},
     render::render_program,
     unit_lower::lower_scalar_unit_with_entry,
@@ -627,10 +626,16 @@ fn runtime_length_container_calls_a_view_parameter_initializer() {
 }
 
 #[test]
-fn unsupported_float_element_remains_an_explicit_boundary() {
-    for text in [
-        "package test\nfun entry(): List<Double> = listOf(1.0)",
-        "package test\nfun entry(): List<Double?> = listOf<Double?>(null, 1.0)",
+fn float_elements_preserve_their_width_and_nullable_storage_in_llvm() {
+    for (text, nullable) in [
+        (
+            "package test\nfun entry(): List<Double> = listOf(1.0)",
+            false,
+        ),
+        (
+            "package test\nfun entry(): List<Double?> = listOf<Double?>(null, 1.0)",
+            true,
+        ),
     ] {
         let name = "test/float.ko";
         let mut sources = SourceMap::new();
@@ -639,7 +644,7 @@ fn unsupported_float_element_remains_an_explicit_boundary() {
         let (name_environment, type_environment) = standard_environments();
         let (names, typed, owned) =
             analyze(&sources, &inputs, &name_environment, &type_environment);
-        let error = match lower_scalar_unit_with_entry(
+        let (program, entry) = lower_scalar_unit_with_entry(
             &sources,
             &inputs,
             &names,
@@ -647,11 +652,31 @@ fn unsupported_float_element_remains_an_explicit_boundary() {
             &typed,
             &owned,
             declaration(&names, "test", "entry"),
-        ) {
-            Ok(_) => panic!("{text} remains outside the concrete container core"),
-            Err(error) => error,
+        )
+        .expect("both concrete floating List layouts lower");
+        let module = &program.modules[0];
+        let [container] = module.function(entry).unwrap().return_types.as_slice() else {
+            panic!("entry returns the List owner");
         };
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode, "{text}");
+        let Some((SequentialContainerKind::List, element)) =
+            module.sequential_container(*container)
+        else {
+            panic!("entry returns a List layout");
+        };
+        let scalar = if nullable {
+            let Some(SsaTypeKind::InlineNullable {
+                inner,
+                niche: false,
+            }) = module.type_kind(element)
+            else {
+                panic!("nullable floating elements use an explicit presence field");
+            };
+            *inner
+        } else {
+            element
+        };
+        assert_eq!(module.type_kind(scalar), Some(&SsaTypeKind::Float64));
+        crate::llvm::render_verified_program(&program).expect("floating List reaches LLVM");
     }
 }
 

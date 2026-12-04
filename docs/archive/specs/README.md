@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-0570](0570-result-must-use.md)：Phase 2 Result 丢弃诊断，已按 PR #513 最终双宿主 CI 验收并合入主干。
 - [SPEC-0566](0566-f6-declaration-index-machine-proof.md)：F6 第六十四片 `declaration_index` 顶层普通函数准入、函数形态投影与签名终点短路解析双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
 - [SPEC-0565](0565-f6-map-iteration-machine-proof.md)：F6 第六十三片 `type_checking/map_iteration` 与 `map_iteration_validation` 构造器双射、来源一致性及分量校验双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
 - [SPEC-0564](0564-f6-constant-evaluation-machine-proof.md)：F6 第六十二片 `type_checking/constant_evaluation` 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。

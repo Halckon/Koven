@@ -1,15 +1,19 @@
 """Mock package protocol checks; these do not prove native installation."""
 import base64
+import copy
+import gzip
 import hashlib
 import importlib.util
 import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from unittest import mock
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -38,14 +42,14 @@ class PreviewInstallProtocol(unittest.TestCase):
         self.row, self.sources = next(item for item in TUTORIAL.load_examples()
                                       if item[0]['id'] == 'parameter-report')
 
-    def package(self, mutate=None, extra_members=()):
+    def package(self, mutate=None, extra_members=(), name='candidate.tar.gz'):
         files = {
             'tools/preview_manager.py': ((ROOT / 'scripts/preview_manager.py').read_bytes(), 0o644),
             'bin/kovenc': (b'mock binary', 0o755),
             'README.md': (b'mock documentation', 0o644),
             'licenses/NOTICE': (b'mock licenses', 0o644),
             'tools/check_tutorial.py': ((ROOT / 'scripts/check_tutorial.py').read_bytes(), 0o644),
-            'tools/check_preview_install.py': ((ROOT / 'scripts/check_preview_install.py').read_bytes(), 0o644),
+            'tools/check_preview_install.py': (Path(self.consumer.__file__).read_bytes(), 0o644),
             'tools/preview_host.py': (b'def inspect_host(binary, evidence=None):\n return {"mock": True}\n'
                                       b'def compare_hosts(producer, consumer):\n return []\n', 0o644),
             'tools/install_preview_dependencies.sh': (b'#!/bin/sh\nexit 0\n', 0o755),
@@ -69,7 +73,7 @@ class PreviewInstallProtocol(unittest.TestCase):
                               for path, (data, mode) in files.items()}}
         if mutate:
             mutate(files, manifest)
-        archive = self.root / 'candidate.tar.gz'
+        archive = self.root / name
         with tarfile.open(archive, 'w:gz') as tar:
             for path, (data, mode) in {**files, 'manifest.json':
                                       (json.dumps(manifest).encode(), 0o644)}.items():
@@ -78,7 +82,7 @@ class PreviewInstallProtocol(unittest.TestCase):
                 tar.addfile(info, io.BytesIO(data))
             for info, data in extra_members:
                 tar.addfile(info, io.BytesIO(data) if data is not None else None)
-        checksum = self.root / 'candidate.tar.gz.sha256'
+        checksum = self.root / f'{name}.sha256'
         checksum.write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + '  ' + archive.name + '\n')
         return archive, checksum
 
@@ -101,6 +105,384 @@ class PreviewInstallProtocol(unittest.TestCase):
             expected = case['run'] if '--' in command else case['artifact']
         return subprocess.CompletedProcess(command, expected['exit'],
                                            expected['stdout'].encode(), expected['stderr'].encode())
+
+    def release_inputs(self, lane, source_commit='a' * 40, manifest_changes=None,
+                       edit_example=False, edit_tool=False, *, prepare_dependencies=False):
+        target, system, arch, os_version = {
+            'macos': ('aarch64-apple-darwin', 'Darwin', 'arm64', '14.8.9'),
+            'linux': ('x86_64-unknown-linux-gnu', 'Linux', 'x86_64', '24.04'),
+        }[lane]
+        host = {
+            'system': system, 'arch': arch, 'os_version': os_version,
+            'llvm_version': '21.1.8',
+            'libraries': [{'name': 'libLLVM', 'resolved': '/usr/lib/libLLVM', 'sha256': '1' * 64}],
+        }
+        if lane == 'macos':
+            host['minimum_os'] = '14.0'
+            dylib = '/opt/homebrew/Cellar/llvm@21/21.1.8/lib/libLLVM.dylib'
+            host['libraries'][0].update(name='/opt/homebrew/opt/llvm@21/lib/libLLVM.dylib', resolved=dylib)
+            host['actual_loaded'] = [dylib]
+        else:
+            host['libraries'][0]['resolved'] = '/usr/lib/libLLVM.21.1.8'
+            host['libraries'].append({'name': 'ld-linux-x86-64.so.2',
+                                      'resolved': '/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2', 'sha256': '2' * 64})
+
+        def change(files, manifest):
+            key = 'tools/preview_host.py'
+            stub = (b'import json\n'
+                    b'def inspect_host(binary, evidence=None):\n'
+                    b' return json.loads((binary.parent.parent / "manifest.json").read_bytes())["host"]\n'
+                    b'def compare_hosts(producer, consumer):\n return []\n')
+            files[key] = stub, 0o644
+            manifest['files'][key].update(sha256=hashlib.sha256(stub).hexdigest(), size=len(stub))
+            manifest.update(source_commit=source_commit, host=host, target=target,
+                            rustc=f'rustc 1.96.0\nrelease: 1.96.0\nhost: {target}')
+            manifest['build_argv'][9] = target
+            if manifest_changes:
+                manifest.update(manifest_changes)
+            if edit_example:
+                key = 'examples/parameter-report/src/app/main.ko'
+                old, mode = files[key]
+                edited = b'// changed sample\n' + old
+                files[key] = edited, mode
+                manifest['files'][key].update(sha256=hashlib.sha256(edited).hexdigest(), size=len(edited))
+            if edit_tool:
+                key = 'tools/preview_manager.py'
+                old, mode = files[key]
+                edited = old + b'\n# Different packaged manager\n'
+                files[key] = edited, mode
+                manifest['files'][key].update(sha256=hashlib.sha256(edited).hexdigest(), size=len(edited))
+
+        archive, checksum = self.package(change, name=f'{lane}-{source_commit[0]}.tar.gz')
+        self.evidence = self.root / f'{lane}-{source_commit[0]}-evidence'
+        with mock.patch.object(self.consumer.subprocess, 'run', side_effect=self.mock_execute):
+            self.assertEqual(self.install(archive, checksum, prepare_dependencies=prepare_dependencies), 0)
+        receipt_path = self.evidence / 'results.json'
+        result = self.results()
+        binary = str(Path(result['install_path']) / 'bin/kovenc')
+        if lane == 'macos':
+            argv, env = [binary, '--help'], {'DYLD_PRINT_LIBRARIES': '1'}
+            stdout, stderr = b'usage: kovenc\n', f'dyld[1]: <id> {dylib}\n'.encode()
+        else:
+            argv, env = ['/usr/bin/ldd', binary], {}
+            stdout = b'\tlibLLVM => /lib/libLLVM (0x1000)\n\t/lib64/ld-linux-x86-64.so.2 (0x2000)\n'
+            stderr = b''
+        result['host_inspection']['commands'].append({
+            'argv': argv, 'env': env, 'exit': 0, 'timed_out': False,
+            'stdout_base64': base64.b64encode(stdout).decode(), 'stderr_base64': base64.b64encode(stderr).decode(),
+        })
+        receipt_path.write_text(json.dumps(result), encoding='utf-8')
+        return archive, checksum, receipt_path
+
+    def release_receipt(self, macos, linux, *options):
+        script = ROOT / 'scripts/check_preview_release.py'
+        return subprocess.run(
+            [sys.executable, '-B', str(script), '--source-commit', 'a' * 40, *options,
+             '--macos', *(str(path) for path in macos), '--linux', *(str(path) for path in linux)],
+            capture_output=True,
+        )
+
+    def test_release_receipt_binds_both_candidates_and_actual_install_receipts(self):
+        macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+        result = self.release_receipt(macos, linux)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt['source_commit'], 'a' * 40)
+        for lane, inputs in [('macos', macos), ('linux', linux)]:
+            archive, _, raw_receipt = inputs
+            candidate = receipt['candidates'][lane]
+            self.assertEqual(candidate['archive_sha256'], hashlib.sha256(archive.read_bytes()).hexdigest())
+            self.assertEqual(candidate['install_receipt_sha256'], hashlib.sha256(raw_receipt.read_bytes()).hexdigest())
+            self.assertEqual(candidate['commands_passed'], 12)
+            manifest = json.loads(raw_receipt.read_bytes())['manifest']
+            self.assertEqual(candidate['tools_sha256'], {
+                f'tools/{name}': manifest['files'][f'tools/{name}']['sha256']
+                for name in self.consumer.TOOLS
+            })
+            self.assertEqual(receipt['example_sha256'], {
+                name: manifest['files'][name]['sha256']
+                for name in self.consumer.REQUIRED if name.startswith(f'{self.consumer.EXAMPLE}/')
+            })
+        self.assertEqual(self.release_receipt(macos, linux).stdout, result.stdout)
+
+    def test_release_receipt_reports_unreadable_archive_by_lane(self):
+        macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+        member = tarfile.TarInfo('koven-preview/licenses/large-file')
+        member.size = 1 << 20
+        long_archive, _ = self.package(extra_members=((member, bytes(member.size)),))
+        encoder = zlib.compressobj(wbits=31)
+        # Keep a readable tar prefix so the invalid block is reached during traversal.
+        prefix = encoder.compress(gzip.decompress(long_archive.read_bytes())[:1 << 19])
+        invalid_deflate = prefix + encoder.flush(zlib.Z_FULL_FLUSH) + b'\x07'
+        for lane, (archive, checksum, _) in (('macos', macos), ('linux', linux)):
+            original = archive.read_bytes()
+            original_checksum = checksum.read_bytes()
+            for name, data in (('not tar', b'not a tar archive'),
+                               ('truncated gzip', original[:64]),
+                               ('invalid deflate', invalid_deflate)):
+                with self.subTest(lane=lane, archive=name):
+                    archive.write_bytes(data)
+                    checksum.write_text(f'{hashlib.sha256(data).hexdigest()}  {archive.name}\n')
+                    result = self.release_receipt(macos, linux)
+                    self.assertEqual((result.returncode, result.stdout), (1, b''))
+                    self.assertEqual(result.stderr, f'preview release: {lane}: invalid preview archive\n'.encode())
+            archive.write_bytes(original)
+            checksum.write_bytes(original_checksum)
+
+    def test_release_receipt_rejects_loader_observations_that_lack_llvm(self):
+        macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+        accepted = self.release_receipt(macos, linux)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
+        for lane, path, stream, output, diagnostic in (
+            ('linux', linux[2], 'stdout_base64', b'\tlibLLVM => not found\n', b'unresolved ELF dependency'),
+            ('macos', macos[2], 'stderr_base64', b'', b'actual dyld loading closure differs'),
+        ):
+            with self.subTest(lane=lane):
+                original = path.read_bytes()
+                receipt = json.loads(original)
+                probe, = receipt['host_inspection']['commands']
+                probe[stream] = base64.b64encode(output).decode()
+                path.write_text(json.dumps(receipt), encoding='utf-8')
+                try:
+                    rejected = self.release_receipt(macos, linux)
+                finally:
+                    path.write_bytes(original)
+                self.assertEqual(rejected.returncode, 1, rejected.stderr.decode())
+                self.assertEqual(rejected.stdout, b'')
+                self.assertIn(diagnostic, rejected.stderr)
+
+    def test_release_receipt_rejects_linux_loader_path_outside_system_installation(self):
+        macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+        accepted = self.release_receipt(macos, linux)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
+
+        receipt_path = linux[2]
+        receipt = json.loads(receipt_path.read_bytes())
+        probe, = receipt['host_inspection']['commands']
+        stdout = base64.b64decode(probe['stdout_base64'])
+        self.assertIn(b'/lib/libLLVM', stdout)
+        probe['stdout_base64'] = base64.b64encode(stdout.replace(b'/lib/libLLVM', b'/tmp/libLLVM', 1)).decode()
+        receipt_path.write_text(json.dumps(receipt), encoding='utf-8')
+
+        rejected = self.release_receipt(macos, linux)
+        self.assertEqual(rejected.returncode, 1, rejected.stderr.decode())
+        self.assertEqual(rejected.stdout, b'')
+        self.assertIn(b'ELF dependency path is outside the documented installation', rejected.stderr)
+
+    def test_release_receipt_rejects_linux_loader_paths_that_contradict_host_libraries(self):
+        macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+        receipt_path = linux[2]
+        receipt = json.loads(receipt_path.read_bytes())
+        probe, = receipt['host_inspection']['commands']
+        original = base64.b64decode(probe['stdout_base64'])
+        for replacement in (b'/lib/libffi.so.8', b'/lib/x86_64-linux-gnu/libLLVM'):
+            with self.subTest(path=replacement):
+                changed = original.replace(b'/lib/libLLVM', replacement, 1)
+                probe['stdout_base64'] = base64.b64encode(changed).decode()
+                receipt_path.write_text(json.dumps(receipt), encoding='utf-8')
+
+                rejected = self.release_receipt(macos, linux)
+                self.assertEqual(rejected.returncode, 1, rejected.stderr.decode())
+                self.assertEqual(rejected.stdout, b'')
+                self.assertIn(b'ELF dependency path differs from the install receipt: libLLVM', rejected.stderr)
+
+    def test_release_receipt_rejects_conflicting_linux_loader_rows(self):
+        macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+        accepted = self.release_receipt(macos, linux)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
+
+        receipt_path = linux[2]
+        receipt = json.loads(receipt_path.read_bytes())
+        probe, = receipt['host_inspection']['commands']
+        original = base64.b64decode(probe['stdout_base64'])
+        contradicted = b'\tlibLLVM => /tmp/unexpected/libLLVM (0x3000)\n' + original
+        probe['stdout_base64'] = base64.b64encode(contradicted).decode()
+        receipt_path.write_text(json.dumps(receipt), encoding='utf-8')
+
+        rejected = self.release_receipt(macos, linux)
+        self.assertEqual(rejected.returncode, 1, rejected.stderr.decode())
+        self.assertEqual(rejected.stdout, b'')
+        self.assertIn(b'duplicate ELF dependency: libLLVM', rejected.stderr)
+
+    def test_release_receipt_accepts_the_archived_consumer_from_both_packages(self):
+        consumer = self.root / 'archived-check-preview-install.py'
+        archived = Path(self.consumer.__file__).read_bytes() + b'\n# Archived checker revision\n'
+        consumer.write_bytes(archived)
+        with mock.patch.object(self.consumer, '__file__', str(consumer)):
+            macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+
+        result = self.release_receipt(macos, linux)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        receipt = json.loads(result.stdout)
+        for candidate in receipt['candidates'].values():
+            self.assertEqual(candidate['tools_sha256']['tools/check_preview_install.py'],
+                             hashlib.sha256(archived).hexdigest())
+
+        linux_receipt = linux[2]
+        recorded = json.loads(linux_receipt.read_bytes())
+        local = Path(self.consumer.__file__).read_bytes()
+        recorded['manifest']['files']['tools/check_preview_install.py']['sha256'] = hashlib.sha256(local).hexdigest()
+        linux_receipt.write_text(json.dumps(recorded))
+        result = self.release_receipt(macos, linux)
+        self.assertEqual(result.returncode, 1, result.stderr.decode())
+        self.assertEqual(result.stdout, b'')
+        self.assertIn(b'install receipt is not bound to the supplied archive', result.stderr)
+
+    def test_release_receipt_checks_packaged_dependency_preparation(self):
+        macos = self.release_inputs('macos', prepare_dependencies=True)
+        linux = self.release_inputs('linux', prepare_dependencies=True)
+        required = '--require-dependency-preparation'
+        valid = self.release_receipt(macos, linux, required)
+        self.assertEqual(valid.returncode, 0, valid.stderr.decode())
+        self.assertEqual(self.release_receipt(macos, linux).stdout, valid.stdout)
+
+        receipt = linux[2]
+        original = json.loads(receipt.read_bytes())
+        for change, message in (
+            ({'exit': 1}, b'dependency preparation did not complete successfully'),
+            ({'cwd': str(self.root)}, b'dependency preparation argv or cwd differs'),
+        ):
+            with self.subTest(change=change):
+                result = copy.deepcopy(original)
+                result['preparation'][0].update(change)
+                receipt.write_text(json.dumps(result))
+                rejected = self.release_receipt(macos, linux)
+                self.assertEqual(rejected.returncode, 1, rejected.stderr.decode())
+                self.assertEqual(rejected.stdout, b'')
+                self.assertIn(message, rejected.stderr)
+
+        original['preparation'] = []
+        receipt.write_text(json.dumps(original))
+        optional = self.release_receipt(macos, linux)
+        self.assertEqual(optional.returncode, 0, optional.stderr.decode())
+        rejected = self.release_receipt(macos, linux, required)
+        self.assertEqual(rejected.returncode, 1, rejected.stderr.decode())
+        self.assertEqual(rejected.stdout, b'')
+        self.assertIn(b'install receipt must contain one dependency preparation command', rejected.stderr)
+
+    def test_release_receipt_requires_an_exact_preparation_timeout_and_expectation(self):
+        macos = self.release_inputs('macos', prepare_dependencies=True)
+        linux = self.release_inputs('linux', prepare_dependencies=True)
+        receipt = linux[2]
+        original = json.loads(receipt.read_bytes())
+        for field, invalid_values in (
+            ('timeout_seconds', (0, '1200', 1200.0)),
+            ('expected', ({'exit': 0},)),
+        ):
+            for invalid in (*invalid_values, 'missing'):
+                with self.subTest(field=field, invalid=invalid):
+                    result = copy.deepcopy(original)
+                    record = result['preparation'][0]
+                    if invalid == 'missing':
+                        del record[field]
+                    else:
+                        record[field] = invalid
+                    receipt.write_text(json.dumps(result))
+                    rejected = self.release_receipt(macos, linux)
+                    self.assertEqual(rejected.returncode, 1, rejected.stderr.decode())
+                    self.assertEqual(rejected.stdout, b'')
+                    self.assertIn(b'dependency preparation timeout or expected result', rejected.stderr)
+
+    def test_release_receipt_rejects_cross_commit_and_same_target(self):
+        macos, other_source = self.release_inputs('macos'), self.release_inputs('linux', 'b' * 40)
+        for linux, message in [(other_source, b'source commit'), (macos, b'target')]:
+            with self.subTest(message=message):
+                result = self.release_receipt(macos, linux)
+                self.assertEqual(result.returncode, 1, result.stderr.decode())
+                self.assertEqual(result.stdout, b'')
+                self.assertIn(message, result.stderr)
+
+    def test_release_receipt_rejects_inconsistent_inputs_under_the_same_commit(self):
+        macos = self.release_inputs('macos')
+        for changes, sample, message in [
+            ({'source_tree': 'd' * 40}, False, b'source_tree'),
+            ({'lock_sha256': 'e' * 64}, False, b'lock_sha256'),
+            (None, True, b'different parameter-report inputs'),
+        ]:
+            with self.subTest(message=message):
+                linux = self.release_inputs('linux', manifest_changes=changes, edit_example=sample)
+                result = self.release_receipt(macos, linux)
+                self.assertEqual(result.returncode, 1, result.stderr.decode())
+                self.assertEqual(result.stdout, b'')
+                self.assertIn(message, result.stderr)
+
+    def test_release_receipt_rejects_incomplete_or_changed_receipts(self):
+        macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+        receipt_file = linux[2]
+        original = json.loads(receipt_file.read_bytes())
+        for mutation, message in [
+            (lambda record: record.update(archive_sha256='0' * 64), b'archive'),
+            (lambda record: record['commands'].pop(), b'twelve'),
+            (lambda record: record['commands'][1].update(stdout_base64='Zm9yZ2Vk'), b'stdout'),
+            (lambda record: record['commands'][1]['argv'].append('wrong'), b'argv'),
+            (lambda record: record['commands'][1].update(failure='contradiction'), b'command 2'),
+            (lambda record: record['cleanup'].update(removed=False), b'cleanup'),
+            (lambda record: record['cleanup'].update(retained_for_failure='contradiction'), b'cleanup'),
+            (lambda record: record['sentinel'].update(verification_error='contradiction'), b'sentinel'),
+            (lambda record: record['sentinel'].pop('path'), b'sentinel'),
+            (lambda record: record['sentinel'].update(path='/elsewhere/sentinel'), b'sentinel'),
+            (lambda record: record['host'].update(arch='arm64'), b'host'),
+        ]:
+            with self.subTest(message=message):
+                altered = copy.deepcopy(original)
+                mutation(altered)
+                receipt_file.write_text(json.dumps(altered))
+                result = self.release_receipt(macos, linux)
+                self.assertEqual(result.returncode, 1, result.stderr.decode())
+                self.assertEqual(result.stdout, b'')
+                self.assertIn(message, result.stderr)
+
+    def test_release_receipt_rejects_nul_in_the_cleanup_sentinel_path(self):
+        inputs = {lane: self.release_inputs(lane) for lane in ('macos', 'linux')}
+        for lane, (archive, checksum, receipt) in inputs.items():
+            with self.subTest(lane=lane):
+                result = json.loads(receipt.read_bytes())
+                result['sentinel']['path'] += '\0'
+                malformed = self.root / f'malformed-sentinel-{lane}.json'
+                malformed.write_text(json.dumps(result))
+                candidates = {**inputs, lane: (archive, checksum, malformed)}
+
+                rejected = self.release_receipt(candidates['macos'], candidates['linux'])
+                self.assertEqual(rejected.returncode, 1, rejected.stderr.decode())
+                self.assertEqual(rejected.stdout, b'')
+                self.assertIn(f'preview release: {lane}:'.encode(), rejected.stderr)
+                self.assertIn(b'install receipt path must be canonical and absolute', rejected.stderr)
+
+    def test_release_receipt_rejects_different_packaged_tools(self):
+        macos = self.release_inputs('macos')
+        linux = self.release_inputs('linux', edit_tool=True)
+        result = self.release_receipt(macos, linux)
+        self.assertEqual(result.returncode, 1, result.stderr.decode())
+        self.assertEqual(result.stdout, b'')
+        self.assertIn(b'candidates differ in packaged tool tools/preview_manager.py', result.stderr)
+
+    def test_release_receipt_requires_chinese_characters_and_spaces_in_directories(self):
+        macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
+        receipt_file = linux[2]
+        original = json.loads(receipt_file.read_bytes())
+        for directory, changed_name in (
+            (Path(original['project_paths'][2]), 'plain project 3'),
+            (Path(original['install_path']).parent, '安装中文空格'),
+        ):
+            with self.subTest(changed_name=changed_name):
+                old, new = str(directory), str(directory.with_name(changed_name))
+
+                def relocate(value):
+                    if value == old or value.startswith(old + '/'):
+                        return new + value[len(old):]
+                    return value
+
+                receipt = copy.deepcopy(original)
+                receipt['install_path'] = relocate(receipt['install_path'])
+                receipt['project_paths'] = [relocate(path) for path in receipt['project_paths']]
+                for command in receipt['commands']:
+                    command['cwd'] = relocate(command['cwd'])
+                    command['argv'] = [relocate(argument) for argument in command['argv']]
+                receipt_file.write_text(json.dumps(receipt, ensure_ascii=False))
+                result = self.release_receipt(macos, linux)
+                self.assertEqual(result.returncode, 1, result.stderr.decode())
+                self.assertEqual(result.stdout, b'')
+                self.assertIn(b'Chinese characters and a space', result.stderr)
 
     def test_four_independent_cases_execute_twelve_commands_and_clean_only_owned_paths(self):
         archive, checksum = self.package()
@@ -266,6 +648,32 @@ class PreviewInstallProtocol(unittest.TestCase):
                 with mock.patch.object(self.consumer.subprocess, 'run') as execute:
                     self.assertEqual(self.install(archive, checksum), 1)
                     self.assertEqual(execute.call_count, 0)
+
+    def test_packaged_build_provenance_must_match_manifest_before_execution(self):
+        fields = ('source_commit', 'source_tree', 'lock_sha256', 'target', 'profile',
+                  'rustc', 'cargo', 'build_argv', 'binary_sha256')
+        for field, value in ((None, None), ('source_commit', 'd' * 40),
+                             ('build_argv', ['cargo', 'check', '--locked', '--release'])):
+            with self.subTest(field=field):
+                def add_provenance(files, manifest):
+                    build = {key: manifest[key] for key in fields}
+                    if field is not None:
+                        build[field] = value
+                    data = json.dumps(build).encode()
+                    path = 'provenance/build.json'
+                    files[path] = (data, 0o644)
+                    manifest['files'][path] = {'sha256': hashlib.sha256(data).hexdigest(),
+                                               'size': len(data), 'mode': 0o644}
+
+                archive, checksum = self.package(add_provenance)
+                if field is None:
+                    self.consumer.verify_archive(archive, checksum)
+                    continue
+                with mock.patch.object(self.consumer.subprocess, 'run',
+                                       side_effect=AssertionError('unexpected package command')) as execute:
+                    self.assertEqual(self.install(archive, checksum, prepare_dependencies=True), 1)
+                    execute.assert_not_called()
+                self.assertIn(f'preview build provenance {field} differs from manifest', self.results()['failure'])
 
     def test_host_inspection_failure_preserves_partial_raw_command_evidence(self):
         host = mock.Mock()

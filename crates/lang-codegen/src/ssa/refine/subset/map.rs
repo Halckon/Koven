@@ -11,8 +11,8 @@ use lang_frontend::{
     },
     parser::{BinaryOperator, Expression},
     type_checking::{
-        BuiltinType, Copyability, IntrinsicTypeConstructor, UnitCallReceiverOrigin,
-        UnitExpressionId, UnitTypeId, UnitTypeKind,
+        BuiltinType, Copyability, IntrinsicTypeConstructor, ParameterMode, UnitCallReceiverOrigin,
+        UnitExpressionId, UnitMapContainsForm, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -22,8 +22,8 @@ use super::Checker;
 mod field_presence_work;
 
 impl Checker<'_, '_> {
-    /// A concrete `Map<K, V>` or `MutableMap<K, V>` with scalar or `String` keys and any
-    /// non-recursive supported storage value `V` (nullable `V` must be a pointer-like handle).
+    /// A concrete `Map<K, V>` or `MutableMap<K, V>` with supported Hashable keys and any
+    /// non-recursive supported storage value `V`, including nullable scalars and owner handles.
     pub(super) fn map_kv(&self, ty: UnitTypeId) -> Option<(UnitTypeId, UnitTypeId)> {
         self.map_kv_seen(ty, &mut BTreeSet::new())
     }
@@ -43,19 +43,20 @@ impl Checker<'_, '_> {
         let [key, value] = arguments.as_slice() else {
             return None;
         };
-        if !(self.scalar(*key)
-            || self.string(*key)
-            || matches!(
-                self.kind(*key),
-                Some(UnitTypeKind::Builtin(BuiltinType::Char))
-            ))
+        if matches!(self.kind(*key), Some(UnitTypeKind::TypeParameter(_)))
+            || !self
+                .inputs
+                .typed
+                .signatures()
+                .satisfies_hashable_bound(*key)
             || !active.insert(ty)
         {
             return None;
         }
         let nullable_ok = match self.kind(*value) {
             Some(UnitTypeKind::Nullable(inner)) => {
-                self.class_seen(*inner, active)
+                self.nullable_scalar_inner(*inner)
+                    || self.class_seen(*inner, active)
                     || self.box_payload_seen(*inner, active).is_some()
                     || self.rc_payload_seen(*inner, active).is_some()
             }
@@ -211,15 +212,19 @@ impl Checker<'_, '_> {
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.key().source_unit() != self.inputs.source_unit
             || self.c(descriptor.key_type()) != key_ty
-            || !(self.named_map_owner(recv_expr, map_ty, true).is_some()
-                || (self.expression_type_of(descriptor.receiver()) == Some(map_ty)
-                    && self.expression(recv_expr)))
         {
             return false;
         }
+        let owner = |checker: &mut Self| {
+            checker.named_map_owner(recv_expr, map_ty, true).is_some()
+                || checker.expression(recv_expr)
+        };
         let key = descriptor.key().expression();
-        let ok = self.key_or_nothing(key, key_ty)
-            && (self.borrowed_string_name(key) || self.expression(key));
+        let key_is_supported = |checker: &mut Self| checker.map_query_key(key, key_ty);
+        let ok = match descriptor.form() {
+            UnitMapContainsForm::Method => owner(self) && key_is_supported(self),
+            UnitMapContainsForm::Infix { .. } => key_is_supported(self) && owner(self),
+        };
         self.migrated |= ok;
         ok
     }
@@ -272,6 +277,17 @@ impl Checker<'_, '_> {
     fn key_or_nothing(&self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
         self.expression_type(key)
             .is_some_and(|ty| ty == key_ty || self.nothing(ty))
+    }
+
+    pub(super) fn map_query_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        self.key_or_nothing(key, key_ty)
+            && (self.borrowed_string_name(key)
+                || (matches!(self.kind(key_ty), Some(UnitTypeKind::Nominal { .. }))
+                    && self.reference(self.ungrouped(key)).is_some_and(|symbol| {
+                        self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                    })
+                    && self.borrowed_move_only_name(key, key_ty))
+                || self.expression(key))
     }
 
     fn map_consume(&mut self, expression: ExpressionId) -> bool {
@@ -391,8 +407,7 @@ impl Checker<'_, '_> {
         }
         self.note_nullable(res_ty);
         let key = descriptor.key().expression();
-        let ok = self.key_or_nothing(key, key_ty)
-            && (self.borrowed_string_name(key) || self.expression(key));
+        let ok = self.map_query_key(key, key_ty);
         self.migrated |= ok;
         ok
     }
@@ -417,6 +432,12 @@ impl Checker<'_, '_> {
             || self.expression_type(expression) != Some(res_ty)
             || matches!(self.kind(value_ty), Some(UnitTypeKind::Nullable(_)))
             || !(self.scalar(value_ty)
+                || matches!(
+                    self.kind(value_ty),
+                    Some(UnitTypeKind::Builtin(
+                        BuiltinType::Float | BuiltinType::Double
+                    ))
+                )
                 || self.range_type(value_ty)
                 || self.value_class(value_ty)
                 || self.view_inner(value_ty))
@@ -439,8 +460,7 @@ impl Checker<'_, '_> {
         }
         self.note_nullable(res_ty);
         let key = descriptor.key().expression();
-        let ok = self.key_or_nothing(key, key_ty)
-            && (self.borrowed_string_name(key) || self.expression(key));
+        let ok = self.map_query_key(key, key_ty);
         self.migrated |= ok;
         ok
     }
@@ -483,9 +503,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let key = descriptor.key().expression();
-        if !self.key_or_nothing(key, key_ty)
-            || !(self.borrowed_string_name(key) || self.expression(key))
-        {
+        if !self.map_query_key(key, key_ty) {
             return false;
         }
         let action = descriptor.action().expression();
@@ -646,7 +664,9 @@ impl Checker<'_, '_> {
                 }
             }
             if !(self.nothing(inner)
+                || self.unit(inner)
                 || self.nullable_scalar_inner(inner)
+                || self.enum_type(inner)
                 || self.range_type(inner)
                 || self.value_class(inner)
                 || self.view_inner(inner))

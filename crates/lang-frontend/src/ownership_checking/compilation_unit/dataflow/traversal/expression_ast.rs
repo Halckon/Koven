@@ -95,9 +95,20 @@ impl Checker<'_> {
             | Expression::TypeTest {
                 expression: operand,
                 ..
-            }
-            | Expression::Propagate { value: operand, .. } => {
-                self.check_expression(operand, state, ExpressionUse::Read)
+            } => self.check_expression(operand, state, ExpressionUse::Read),
+            Expression::Propagate { value, .. } => {
+                let usage = if self
+                    .typed
+                    .result_propagation(self.unit_expression(id))
+                    .is_some()
+                {
+                    ExpressionUse::Consume {
+                        parameter_span: None,
+                    }
+                } else {
+                    ExpressionUse::Read
+                };
+                self.check_expression(value, state, usage)
             }
             Expression::Binary {
                 left,
@@ -119,7 +130,9 @@ impl Checker<'_> {
                 right,
                 ..
             } => {
-                if self.uses_string_binary_operands(left, operator, right) {
+                if self.is_infix_map_membership(id) {
+                    self.check_map_membership(id, left, right, state)
+                } else if self.uses_string_binary_operands(left, operator, right) {
                     self.check_binary_read(id, left, right, state)
                 } else {
                     let flows = self.check_expression(left, state, ExpressionUse::Read)?;
@@ -337,6 +350,23 @@ impl Checker<'_> {
         state: State,
         usage: ExpressionUse,
     ) -> Result<Flows, OwnershipCheckingError> {
+        if let Some(owner) = self.box_value_owner(id)? {
+            let diagnostic_count = self.diagnostics.len();
+            let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
+            if flows.next.is_some()
+                && self.diagnostics.len() == diagnostic_count
+                && let ExpressionUse::Consume { parameter_span } = usage
+                && self
+                    .typed
+                    .expression_type(self.unit_expression(id))
+                    .is_some_and(|ty| {
+                        self.typed.copyability(ty) == crate::type_checking::Copyability::MoveOnly
+                    })
+            {
+                self.report_box_payload_move(owner, name_span, parameter_span)?;
+            }
+            return Ok(flows);
+        }
         if let ExpressionUse::Consume { parameter_span } = usage
             && self
                 .typed

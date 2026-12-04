@@ -8,6 +8,33 @@ pub enum IntegerOperationKind {
     Invert,
     /// 按目标整数数学值域检查后转换；越界沿既有 Abort。
     CheckedConvert,
+    /// 按相同值域检查后转换；越界交付目标类型的 null。
+    ConvertOrNull,
+    /// 两个同型整数之间的可恢复运算。
+    CheckedArithmetic(CheckedIntegerOperator),
+}
+
+impl IntegerOperationKind {
+    /// 是否以可空结果报告失败。
+    #[must_use]
+    pub const fn has_nullable_result(self) -> bool {
+        matches!(self, Self::ConvertOrNull | Self::CheckedArithmetic(_))
+    }
+}
+
+/// Guide 为整数定义的五种可恢复运算。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckedIntegerOperator {
+    /// 加法。
+    Add,
+    /// 减法。
+    Subtract,
+    /// 乘法。
+    Multiply,
+    /// 除法。
+    Divide,
+    /// 取余。
+    Remainder,
 }
 
 /// Phase 2 已确认整数 receiver 的具名操作；下游不再解释成员拼写。
@@ -15,6 +42,7 @@ pub enum IntegerOperationKind {
 pub struct IntegerOperationDescriptor {
     expression: ExpressionId,
     receiver: ExpressionId,
+    argument: Option<ExpressionId>,
     receiver_type: TypeId,
     result_type: TypeId,
     kind: IntegerOperationKind,
@@ -24,6 +52,7 @@ impl IntegerOperationDescriptor {
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,
+        argument: Option<ExpressionId>,
         receiver_type: TypeId,
         result_type: TypeId,
         kind: IntegerOperationKind,
@@ -31,6 +60,7 @@ impl IntegerOperationDescriptor {
         Self {
             expression,
             receiver,
+            argument,
             receiver_type,
             result_type,
             kind,
@@ -45,6 +75,11 @@ impl IntegerOperationDescriptor {
     #[must_use]
     pub const fn receiver(self) -> ExpressionId {
         self.receiver
+    }
+    /// 返回在接收者之后求值的实参。
+    #[must_use]
+    pub const fn argument(self) -> Option<ExpressionId> {
+        self.argument
     }
     /// 返回已绑定的整数类型。
     #[must_use]
@@ -65,8 +100,25 @@ impl IntegerOperationDescriptor {
 
 /// compiler-bound 成员候选；仅在真实整数 receiver 上取得此身份。
 pub(crate) fn integer_member(name: &str) -> Option<(IntegerOperationKind, Option<BuiltinType>)> {
+    let arithmetic = match name {
+        "checkedPlus" => Some(CheckedIntegerOperator::Add),
+        "checkedMinus" => Some(CheckedIntegerOperator::Subtract),
+        "checkedTimes" => Some(CheckedIntegerOperator::Multiply),
+        "checkedDiv" => Some(CheckedIntegerOperator::Divide),
+        "checkedRem" => Some(CheckedIntegerOperator::Remainder),
+        _ => None,
+    };
+    if let Some(operator) = arithmetic {
+        return Some((IntegerOperationKind::CheckedArithmetic(operator), None));
+    }
+    if name == "inv" {
+        return Some((IntegerOperationKind::Invert, None));
+    }
+    let (name, kind) = match name.strip_suffix("OrNull") {
+        Some(name) => (name, IntegerOperationKind::ConvertOrNull),
+        None => (name, IntegerOperationKind::CheckedConvert),
+    };
     let target = match name {
-        "inv" => return Some((IntegerOperationKind::Invert, None)),
         "toByte" => BuiltinType::Byte,
         "toShort" => BuiltinType::Short,
         "toInt" => BuiltinType::Int,
@@ -77,7 +129,7 @@ pub(crate) fn integer_member(name: &str) -> Option<(IntegerOperationKind, Option
         "toULong" => BuiltinType::ULong,
         _ => return None,
     };
-    Some((IntegerOperationKind::CheckedConvert, Some(target)))
+    Some((kind, Some(target)))
 }
 
 pub(crate) fn is_integer_builtin(builtin: BuiltinType) -> bool {

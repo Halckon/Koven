@@ -1,10 +1,10 @@
-# Koven v0.47 语言规范
+# Koven v0.53 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.47） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.53） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.47 -->
+<!-- current-guide: v0.53 -->
 
-本规范定义 Koven v0.47。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.53。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -36,6 +36,27 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 | 权威边界、Phase、门禁和明确非目标 | [一致性与实施边界](15-conformance-and-staging.md) |
 
 ## 版本与边界
+
+- v0.53 继承 v0.52，明确[无库缓冲的 stdout](13-program-runtime-standard-library.md#无库缓冲的-stdout)写入、刷新与错误合同。
+  参见[启用账本](../archive/migrations/v0.53-enablement.md)。
+
+- v0.52 继承 v0.51，启用指向唯一可见顶层普通函数的 [`::name`](07-calls-lambdas-closures.md#顶层函数引用)。
+  参见[启用账本](../archive/migrations/v0.52-enablement.md)。
+
+- v0.51 继承 v0.50，启用标准 [Pair](02-names-files-packages.md#标准-pair) 与中缀
+  [`to`](04-expressions-operators.md#标准-pair-构造运算符)，并明确 [Path.join](13-program-runtime-standard-library.md#pathjoin-词法拼接)
+  的公开错误形状与词法合同，见[启用账本](../archive/migrations/v0.51-enablement.md)。
+
+- v0.50 继承 v0.49，明确顺序容器的 `getOrNull` 适用于 Copyable 元素。
+  见 [顺序容器](12-collections-destructuring.md)和[启用账本](../archive/migrations/v0.50-enablement.md)。
+
+- v0.49 继承 v0.48，明确成功类型不同的 `Result` 传播先转移原错误值，再构成目标 `Err`。
+  规范入口见 [Result 传播](09-nullability-errors.md#resultt-e-与-postfix-)，
+  [启用账本](../archive/migrations/v0.49-enablement.md)记录用户决议与前版保全。
+
+- v0.48 完整继承 v0.47，明确 Map 中缀包含关系先求值左侧键，再求值右侧 Map。
+  规范入口见 [Map 查询规则](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)，
+  [启用账本](../archive/migrations/v0.48-enablement.md)记录用户决议与前版保全。
 
 - v0.47 完整继承 v0.46，启用已批准的 UTF-8 字节文本、严格解析、同步文件／目录／标准流及
   String 长度上限与 checkedPlus；见 [本版边界](15-conformance-and-staging.md#v047-启用边界)。

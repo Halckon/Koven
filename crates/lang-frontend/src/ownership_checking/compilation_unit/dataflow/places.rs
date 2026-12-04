@@ -188,6 +188,22 @@ impl Checker<'_> {
                 });
             }
         };
+        if let Some(receiver) = self.box_value_owner(expression)? {
+            if kind == UnitValueDeliveryKind::Move {
+                self.report_box_payload_move(
+                    receiver,
+                    contract.argument_span(),
+                    contract.parameter_span(),
+                )?;
+                return Ok(None);
+            }
+            return Ok(Some((
+                kind,
+                UnitValueDeliverySource::BorrowedProjection {
+                    owner: self.unit_expression(receiver),
+                },
+            )));
+        }
         if let Some(receiver) = self.rc_value_receiver(expression)? {
             if kind == UnitValueDeliveryKind::Move {
                 self.report_rc_payload_move(
@@ -276,10 +292,79 @@ impl Checker<'_> {
         &self,
         expression: ExpressionId,
     ) -> Result<Option<UnitOwnershipPlace>, OwnershipCheckingError> {
+        if let Some(receiver) = self.box_value_owner(expression)? {
+            return self.loan_place(receiver);
+        }
         if let Some(receiver) = self.rc_value_receiver(expression)? {
             return self.place(receiver);
         }
         self.place(expression)
+    }
+
+    /// Follow only typed projections to the Box whose storage backs this view.
+    pub(super) fn box_value_owner(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
+        let id = self.unit_expression(expression);
+        let next = if let Some(receiver) = self.typed.box_value_receiver(id) {
+            Some((receiver, true))
+        } else {
+            match self.parsed.ast().expressions().get(expression)?.payload() {
+                Expression::Group { expression } => return self.box_value_owner(*expression),
+                Expression::Member { .. } => {
+                    self.typed.aggregate_projection(id).and_then(|projection| {
+                        match projection.receiver() {
+                            crate::type_checking::UnitAggregateProjectionReceiver::Expression(
+                                receiver,
+                            ) => Some((receiver, false)),
+                            crate::type_checking::UnitAggregateProjectionReceiver::This(_) => None,
+                        }
+                    })
+                }
+                Expression::Index { .. } => self
+                    .typed
+                    .element_place(id)
+                    .map(|projection| (projection.receiver(), false)),
+                _ => None,
+            }
+        };
+        let Some((receiver, box_value)) = next else {
+            return Ok(None);
+        };
+        if receiver.source_unit() != self.source_unit {
+            return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
+                source_unit: self.source_unit.index(),
+                expression: expression.index(),
+            });
+        }
+        let receiver = receiver.expression();
+        Ok(self
+            .box_value_owner(receiver)?
+            .or_else(|| box_value.then_some(receiver)))
+    }
+
+    pub(super) fn report_box_payload_move(
+        &mut self,
+        receiver: ExpressionId,
+        span: Span,
+        parameter_span: Option<Span>,
+    ) -> Result<(), OwnershipCheckingError> {
+        let mut diagnostic = Diagnostic::new(
+            self.sources,
+            Severity::Error,
+            self.codes.partial_move,
+            "cannot move a non-Copyable payload out of Box.value",
+            span,
+        )?;
+        diagnostic.add_label(
+            self.sources,
+            self.parsed.ast().expressions().get(receiver)?.span(),
+            "Box retains ownership of the payload",
+        )?;
+        add_parameter_label(self.sources, &mut diagnostic, parameter_span)?;
+        self.diagnostics.push(diagnostic);
+        Ok(())
     }
 
     pub(super) fn report_rc_payload_move(
@@ -418,6 +503,9 @@ impl Checker<'_> {
         if let Some(owner) = self.temporary_rc_payload_owner(expression)? {
             return Ok(Some(owner));
         }
+        if let Some(owner) = self.temporary_box_payload_owner(expression)? {
+            return Ok(Some(owner));
+        }
         if let Some(projection) = self
             .typed
             .aggregate_projection(self.unit_expression(expression))
@@ -429,6 +517,18 @@ impl Checker<'_> {
                 .or(self.temporary_projection_owner(receiver.expression())?));
         }
         self.temporary_element_owner(expression)
+    }
+
+    pub(super) fn temporary_box_payload_owner(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<Option<UnitExpressionId>, OwnershipCheckingError> {
+        let Some(receiver) = self.box_value_owner(expression)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .temporary_expression_origin(receiver)?
+            .or(self.temporary_projection_owner(receiver)?))
     }
 
     pub(super) fn temporary_rc_payload_owner(
@@ -568,6 +668,9 @@ impl Checker<'_> {
         &self,
         expression: ExpressionId,
     ) -> Result<bool, OwnershipCheckingError> {
+        if self.box_value_owner(expression)?.is_some() {
+            return Ok(false);
+        }
         let node = self.parsed.ast().expressions().get(expression)?;
         match node.payload() {
             Expression::This => Ok(self.current_receiver.is_some_and(|receiver| {

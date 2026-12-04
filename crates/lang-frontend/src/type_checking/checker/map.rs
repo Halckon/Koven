@@ -19,12 +19,9 @@ use super::{CallRecovery, Checker, ExprCheck, container::ContainerCall};
 
 impl Checker<'_> {
     /// 判定给定类型是否满足 `Hashable` 能力约束。
-    /// v1 规则：内建 Int, Boolean, Char, String 满足；具有 Hashable bound 的类型参数满足；其余类型不满足。
     pub(in crate::type_checking) fn is_hashable_type(&self, ty: TypeId) -> bool {
         match self.kind(ty) {
-            TypeKind::Builtin(
-                BuiltinType::Int | BuiltinType::Boolean | BuiltinType::Char | BuiltinType::String,
-            ) => true,
+            TypeKind::Builtin(builtin) => builtin.has_hashable_implementation(),
             TypeKind::TypeParameter(symbol) => self
                 .type_parameters
                 .iter()

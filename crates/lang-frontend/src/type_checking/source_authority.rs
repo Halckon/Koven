@@ -28,6 +28,20 @@ impl TypeEnvironment {
         is_source_authorized(&self.text_sources, &source)
     }
 
+    /// Authorize synchronous stdout writes for the exact host-loaded source.
+    pub fn authorize_stdout_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.stdout_source != Some(source) {
+            self.stdout_source = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
     /// 单独授权宿主加载的标准来源登记受限 Borrow List/View 扩展签名。
     /// 不授予 producer/构造权限，也不代表实际来源或后端交付已证明。
     pub fn authorize_range_extension_source(

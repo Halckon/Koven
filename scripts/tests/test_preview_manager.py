@@ -1,7 +1,14 @@
 """Version-manager protocol tests; fixture binaries do not prove native execution."""
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
 from pathlib import Path
+import subprocess
+import sys
+import tarfile
 import unittest
 from unittest import mock
+import zlib
 
 from scripts.tests import test_preview_install as fixture_module
 
@@ -29,6 +36,27 @@ class PreviewManagerTests(unittest.TestCase):
     def install(self):
         return self.run_manager('install', archive=self.archive, checksum=self.checksum)
 
+    def test_cli_initializes_new_root_once_and_reuses_its_layout(self):
+        command = [sys.executable, '-B', str(ROOT / 'scripts/preview_manager.py'),
+                   '--root', str(self.root), 'list']
+        expected = {'current': None, 'versions': []}
+
+        def list_versions():
+            result = subprocess.run(command, capture_output=True, check=True)
+            self.assertEqual(result.stderr, b'')
+            self.assertEqual(json.loads(result.stdout), expected)
+
+        self.assertFalse(self.root.exists())
+        list_versions()
+        self.assertEqual((self.root / '.koven-manager').read_text(), self.manager.MARKER)
+        members = {path.name: path.stat().st_ino for path in self.root.iterdir()}
+        self.assertEqual(members.keys(), {'.koven-manager', '.lock', 'versions'})
+        self.assertTrue((self.root / '.lock').is_file())
+        self.assertTrue((self.root / 'versions').is_dir())
+
+        list_versions()
+        self.assertEqual({path.name: path.stat().st_ino for path in self.root.iterdir()}, members)
+
     def test_install_query_activate_deactivate_uninstall_preserves_sibling(self):
         version = self.install()['id']
         self.assertEqual(self.run_manager('list')['current'], None)
@@ -42,6 +70,21 @@ class PreviewManagerTests(unittest.TestCase):
         self.assertEqual(self.run_manager('list')['versions'], [])
         self.assertEqual(self.fixture.sibling.read_bytes(), b'user data untouched')
 
+    def test_archive_name_does_not_collide_with_private_install_paths(self):
+        for name in ('input.sha256', 'extracted'):
+            with self.subTest(name=name):
+                self.archive, self.checksum = self.fixture.package(name=name)
+                original = self.archive.read_bytes()
+                checksum = self.checksum.read_bytes()
+                result = self.install()
+                self.assertEqual(self.run_manager('list')['versions'][0]['id'], result['id'])
+                self.run_manager('use', version=result['id'])
+                self.assertEqual(self.run_manager('list')['current'], result['id'])
+                self.assertEqual(self.archive.read_bytes(), original)
+                self.assertEqual(self.checksum.read_bytes(), checksum)
+                self.run_manager('deactivate')
+                self.run_manager('uninstall', version=result['id'])
+
     def test_failed_install_keeps_active_version(self):
         version = self.install()['id']
         self.run_manager('use', version=version)
@@ -50,6 +93,63 @@ class PreviewManagerTests(unittest.TestCase):
             self.install()
         self.assertEqual(self.run_manager('list')['current'], version)
         self.assertEqual((self.root / 'current/bin/kovenc').read_bytes(), b'mock binary')
+
+    def assert_cli_rejects(self, reason, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        argv = ['preview_manager', '--root', str(self.root), *map(str, args)]
+        with (mock.patch.object(sys, 'argv', argv), redirect_stdout(stdout), redirect_stderr(stderr)):
+            self.assertEqual(self.manager.main(), 1)
+        self.assertEqual(stdout.getvalue(), '')
+        self.assertEqual(stderr.getvalue(), f'preview manager: {reason}\n')
+
+    def test_malformed_archives_report_intended_cli_failure(self):
+        first = self.install()['id']
+        self.run_manager('use', version=first)
+
+        not_tar = self.fixture.root / 'not-tar.tar.gz'
+        not_tar.write_bytes(b'not a tar archive')
+        truncated = self.fixture.root / 'truncated.tar.gz'
+        truncated.write_bytes(self.archive.read_bytes()[:64])
+        corrupted = self.fixture.root / 'corrupted.tar.gz'
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode='w') as archive:
+            for name, data in (
+                ('manifest.json', b'{}'),
+                ('bin/kovenc', bytes(1 << 20)),
+            ):
+                member = tarfile.TarInfo('koven-preview/' + name)
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+        raw = buffer.getvalue()
+        half = 1 << 19
+        compressor = zlib.compressobj(wbits=31)
+        first_block = compressor.compress(raw[:half]) + compressor.flush(zlib.Z_FULL_FLUSH)
+        last_block = bytearray(compressor.compress(raw[half:]) + compressor.flush(zlib.Z_FINISH))
+        # Use an invalid DEFLATE block type after a readable gzip and tar prefix.
+        last_block[0] = (last_block[0] & 0xf8) | 0x07
+        corrupted.write_bytes(first_block + last_block)
+        for archive in (not_tar, truncated, corrupted):
+            with self.subTest(archive=archive.name):
+                checksum = archive.with_name(archive.name + '.sha256')
+                checksum.write_text(f"{self.manager.CONSUMER.sha256(archive)}  {archive.name}\n")
+                self.assert_cli_rejects('invalid preview archive', 'install',
+                                        '--archive', archive, '--sha256', checksum)
+                self.assertEqual(self.run_manager('list')['current'], first)
+                self.assertEqual(len(self.run_manager('list')['versions']), 1)
+
+    def test_non_object_installed_manifest_does_not_change_active_version(self):
+        first = self.install()['id']
+        self.run_manager('use', version=first)
+        self.archive, self.checksum = self.fixture.package(
+            mutate=lambda _, manifest: manifest.update(source_commit='b' * 40),
+        )
+        second = self.install()['id']
+        (self.root / 'versions' / second / 'manifest.json').write_text('[]')
+        for command in (('list',), ('use', second)):
+            with self.subTest(command=command[0]):
+                self.assert_cli_rejects('installed manifest identity mismatch', *command)
+        self.assertEqual((self.root / 'current').readlink(), Path(f'versions/{first}'))
+        self.assertTrue((self.root / 'versions' / second).is_dir())
 
     def test_failed_real_validation_does_not_publish(self):
         with mock.patch.object(self.manager.CONSUMER, 'check', return_value=1):
@@ -152,6 +252,39 @@ class PreviewManagerTests(unittest.TestCase):
         self.host.stop()
         self.run_manager('use', version=version)
         self.assertEqual(self.run_manager('list')['current'], version)
+
+    def test_partial_uninstall_cleanup_preserves_manager_state(self):
+        active = self.install()["id"]
+        self.run_manager("use", version=active)
+        self.archive, self.checksum = self.fixture.package(
+            mutate=lambda files, manifest: manifest.update(source_commit="b" * 40))
+        inactive = self.install()["id"]
+
+        def interrupted_cleanup(path):
+            [manifest] = Path(path).rglob("manifest.json")
+            manifest.unlink()
+            raise PermissionError("version files could not be fully cleaned")
+
+        with mock.patch.object(self.manager.shutil, "rmtree", side_effect=interrupted_cleanup):
+            result = self.run_manager("uninstall", version=inactive)
+        self.assertEqual(result["removed"], inactive)
+        [retained] = self.root.glob(".uninstall-*")
+        self.assertIn(str(retained), result["cleanup_warning"])
+        self.assertTrue((retained / inactive / "bin/kovenc").is_file())
+        versions = self.run_manager("list")
+        self.assertEqual(versions["current"], active)
+        self.assertEqual([entry["id"] for entry in versions["versions"]], [active])
+        self.assertEqual((self.root / "current/bin/kovenc").read_bytes(), b"mock binary")
+        self.assertEqual(self.install()["id"], inactive)
+
+    def test_failed_uninstall_rename_keeps_installed_version(self):
+        version = self.install()["id"]
+        with mock.patch.object(Path, "rename", side_effect=OSError("rename failed")):
+            with self.assertRaisesRegex(OSError, "rename failed"):
+                self.run_manager("uninstall", version=version)
+        self.assertEqual(self.run_manager("list")["versions"][0]["id"], version)
+        self.assertEqual((self.root / "versions" / version / "bin/kovenc").read_bytes(), b"mock binary")
+        self.assertEqual(list(self.root.glob(".uninstall-*")), [])
 
     def test_concurrent_operation_is_rejected(self):
         import fcntl

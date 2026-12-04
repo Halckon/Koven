@@ -27,6 +27,36 @@ pub(super) fn lower_unit_impl(
     Ok((program, id))
 }
 
+pub(in crate::ssa::unit_lower) fn lower_process_display(
+    source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitLoweringFacts,
+    constant_owned: Option<&ConstEnabledOwnedUnit>,
+    entry: DeclarationId,
+    display: &ResolvedUnitCallInstance,
+) -> Result<(Program, FunctionId, FunctionId), LoweringError> {
+    let (program, roots, formatter) = super::lower_unit_roots_with_display(
+        source_inputs,
+        names,
+        typed,
+        owned,
+        constant_owned,
+        ((&[entry], false), Some(display)),
+        None,
+        None,
+        #[cfg(test)]
+        None,
+    )?;
+    let missing = || LoweringError {
+        kind: LoweringErrorKind::MissingFact,
+        span: None,
+    };
+    let entry = roots.get(&entry).copied().ok_or_else(missing)?;
+    let formatter = formatter.ok_or_else(missing)?;
+    Ok((program, entry, formatter))
+}
+
 #[cfg(test)]
 pub(in crate::ssa) fn lower_roots(
     view: &lang_frontend::ownership_checking::OwnedCompilationUnitView<'_, '_>,

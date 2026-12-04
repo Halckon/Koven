@@ -115,6 +115,11 @@ pub struct NameEnvironment {
     values: BTreeMap<String, ExternalBinding>,
     builtin_source: Option<SourceId>,
     display_source: Option<SourceId>,
+    pair_source: Option<SourceId>,
+    path_text_source: Option<SourceId>,
+    path_text_primitives: Vec<ExternalSymbolId>,
+    stdout_source: Option<SourceId>,
+    stdout_write_primitive: Option<ExternalSymbolId>,
 }
 
 /// 外部环境声明冲突。
@@ -210,6 +215,91 @@ impl NameEnvironment {
 
     pub(super) const fn display_source(&self) -> Option<SourceId> {
         self.display_source
+    }
+
+    /// Authorizes the standard source providing the canonical Pair value class.
+    pub fn authorize_pair_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.pair_source = Some(source);
+        Ok(())
+    }
+
+    pub(super) const fn pair_source(&self) -> Option<SourceId> {
+        self.pair_source
+    }
+
+    /// 锁定宿主 Path 源中已绑定的 Text 字节读取原语；同包用户声明仍使用普通查找。
+    pub fn authorize_path_text_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.path_text_source = Some(source);
+        Ok(())
+    }
+
+    pub(crate) fn register_path_text_primitive(&mut self, primitive: ExternalSymbolId) {
+        self.path_text_primitives.push(primitive);
+    }
+
+    pub(super) fn path_text_primitive(
+        &self,
+        reference: &NameReference,
+    ) -> Option<ExternalSymbolId> {
+        if self.path_text_source != Some(reference.span().source_id()) {
+            return None;
+        }
+        let candidates = match reference.target() {
+            ReferenceTarget::External(id) => std::slice::from_ref(id),
+            ReferenceTarget::ExternalOverloadSet(ids) => ids.as_slice(),
+            _ => return None,
+        };
+        candidates
+            .iter()
+            .copied()
+            .find(|id| self.path_text_primitives.contains(id))
+    }
+
+    /// Install the host identity without exposing the primitive in global lookup.
+    pub(crate) fn register_stdout_write_primitive(&mut self) -> ExternalSymbolId {
+        let symbols = Arc::make_mut(&mut self.declarations.symbols);
+        let id = ExternalSymbolId(symbols.len());
+        symbols.push(ExternalSymbol {
+            id,
+            name: "stdOutputWrite".to_owned(),
+            kind: ExternalSymbolKind::Function,
+        });
+        self.stdout_write_primitive = Some(id);
+        id
+    }
+
+    /// Grant the primitive only to the host-loaded stdout source.
+    pub fn authorize_stdout_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.stdout_source = Some(source);
+        Ok(())
+    }
+
+    pub(super) fn stdout_write_primitive(
+        &self,
+        source: SourceId,
+        name: &str,
+    ) -> Option<ExternalSymbolId> {
+        let primitive = self.stdout_write_primitive?;
+        (self.stdout_source == Some(source)
+            && self
+                .symbol(primitive)
+                .is_some_and(|symbol| symbol.name() == name))
+        .then_some(primitive)
     }
 
     fn declare(

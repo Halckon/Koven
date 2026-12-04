@@ -646,3 +646,108 @@ fun entry(): Unit { shared(); moved() }
         b"shared drop\nshared body\nshared returned\nshared drop\nmoved drop\nmoved body\nmoved drop\nmoved returned\n",
     );
 }
+
+#[test]
+fn box_value_copy_and_synchronous_borrow_preserve_payload_and_release_order() {
+    use crate::ssa::model::{EntityId, LoanKind, Operation};
+    use lang_frontend::name_resolution::SymbolKind;
+    let source = r#"
+value class Count(val n: Int)
+value class Note(val message: String)
+fun printNote(note: Note): Unit { println(note.message) }
+enum class Expr { Num(n: Int), Add(left: Box<Expr>, right: Box<Expr>) }
+fun printTree(tree: Expr): Unit { println("recursive node") }
+fun entry(): Unit {
+    val count = Box(Count(13))
+    val copied = (count.value)
+    if (copied.n == 13) { println("box copy") }
+    val fresh = (Box(Count(29))).value
+    if (fresh.n == 29) { println("temporary copy") }
+    val note = Box(Note("owned"))
+    printNote((note.value))
+    printNote(note.value)
+    printNote(Box(Note("temporary")).value)
+    val tree = Box(Expr.Add(Box(Expr.Num(1)), Box(Expr.Num(2))))
+    printTree(tree.value)
+    println("box loans")
+}
+"#;
+    let unit = unit_source::UnitSource::analyze("box-value.ko", source)
+        .expect("the frontend validates the exact Box payload place");
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .expect("owned Box payload places lower without transferring their owners");
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let places = function
+        .instructions
+        .iter()
+        .filter_map(
+            |instruction| match (&instruction.operation, instruction.results.as_slice()) {
+                (Operation::HeapPayloadPlace { .. }, [EntityId::Place(place)]) => Some(*place),
+                _ => None,
+            },
+        )
+        .collect::<Vec<_>>();
+    assert_eq!(places.len(), 6);
+    assert_eq!(
+        function
+            .instructions
+            .iter()
+            .filter(|instruction| {
+                matches!(instruction.operation,
+                Operation::BorrowBegin { place, kind: LoanKind::Shared } if places.contains(&place))
+            })
+            .count(),
+        4
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let run = run_counted_allocations_in_order(&llvm, &[0, 1, 2, 3, 5, 4, 6]);
+    assert_success(
+        &run,
+        b"box copy\ntemporary copy\nowned\nowned\ntemporary\nrecursive node\nbox loans\n",
+    );
+}
+
+#[test]
+fn box_unbox_releases_only_the_shell_and_delivers_the_payload() {
+    let source = r#"
+value class Point(val x: Int)
+class Guard(val code: Int) { deinit() { println("drop") } }
+value class Item(val guard: Guard)
+fun recover(own boxed: Box<Item>): Item = (boxed).unbox()
+fun take(own item: Item): Unit { println("owned") }
+fun entry(): Unit {
+    val guard = Guard(1)
+    val item = Item(guard)
+    val boxed = Box(item)
+    val point: Point = (Box(Point(17))).unbox()
+    val extracted = recover(boxed)
+    if (point.x == 17) { println("copyable") }
+    take(extracted)
+}
+"#;
+    let llvm = lower_to_llvm("box-unbox-release-order.ko", source);
+    // Allocated in order: Guard, Item Box shell, Point Box shell.
+    // The two unboxes release the shells before take drops the transferred Guard.
+    let run = run_counted_allocations_in_order(&llvm, &[2, 1, 0]);
+    assert_success(&run, b"copyable\nowned\ndrop\n");
+}
+
+#[test]
+fn box_unbox_moves_recursive_enum_children_out_of_the_outer_box() {
+    let source = format!(
+        "{RECURSIVE_DECLARATIONS}\nfun entry(): Unit {{\n\
+         val tree = makePair()\n\
+         val extracted: Expr = tree.unbox()\n\
+         takeInline(extracted)\n\
+         }}"
+    );
+    let llvm = lower_to_llvm("box-unbox-recursive.ko", &source);
+    // Both child Boxes remain owned by the extracted enum until takeInline drops it.
+    let run = run_counted_allocations_in_order(&llvm, &[2, 1, 0]);
+    assert_success(&run, b"inline-tree\n");
+}

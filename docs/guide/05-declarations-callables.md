@@ -1,8 +1,8 @@
-# Koven v0.47：声明与 Callable
+# Koven v0.53：声明与 Callable
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.53） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.53 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Callable 与函数值
 
@@ -16,7 +16,6 @@ fun makeAdder(n: Int): (Int) -> Int {
 }
 
 val ref = ::globalFunction
-val boundRef = obj::method
 ```
 
 - 函数类型 `(ParamTypes) -> ReturnType` 是一等类型。
@@ -33,7 +32,7 @@ val boundRef = obj::method
 - 单态化为具体闭包结构体（捕获环境 + 函数指针），无捕获的函数值直接是裸函数指针，零成本抽象。
 - 函数类型可以带 `move` 前缀（`move (ParamTypes) -> ReturnType`），表示只接受不含任何借用捕获的闭包，详见[调用与 Closure](07-calls-lambdas-closures.md)。
 - `::globalFunction` 与 `obj::method` 在 Phase 1 只建立未绑定 / 绑定 callable reference AST；
-  名称是否存在、可见性、重载选择和最终 callable 类型都由后续名称解析与类型检查判定。
+  名称、可见性和 callable 类型由后续阶段判定。启用的无接收者形状见[顶层函数引用](07-calls-lambdas-closures.md#顶层函数引用)。
 
 ## 函数返回类型
 

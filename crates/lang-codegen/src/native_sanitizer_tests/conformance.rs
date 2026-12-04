@@ -1,8 +1,14 @@
-//! SPEC-0567: export verified IR from the original V1 conformance programs.
+//! Export verified IR from original V1 conformance programs and selected probes.
 use super::{Context, MemoryBuffer, PathBuf, fs, mark_address_sanitizer};
 use crate::{
-    llvm::render_verified_program_with_entry, native_tests::TestDirectory,
-    ssa::unit_lower::lower_owned_unit_with_entry,
+    llvm::{render_verified_program_with_debug, render_verified_program_with_entry_plan},
+    native::plan_sanitizer_entry,
+    native_tests::TestDirectory,
+    ssa::{
+        LoweringError,
+        model::{FunctionId, Program},
+        unit_lower::{constant::lower_const_owned_unit_with_entry, lower_owned_unit_with_entry},
+    },
 };
 use lang_frontend::{
     analysis::{
@@ -10,16 +16,32 @@ use lang_frontend::{
         append_builtin_display,
     },
     name_resolution::SymbolKind,
-    ownership_checking::owned_compilation_unit_view,
+    ownership_checking::{
+        check_compilation_unit_constant_ownership, const_owned_compilation_unit_view,
+        owned_compilation_unit_view,
+    },
     source::SourceMap,
     type_checking::{
-        check_compilation_unit_types, complete_compilation_unit_types, standard_environments,
+        CompilationUnitTypes, check_compilation_unit_types, complete_compilation_unit_types,
+        standard_environments,
     },
 };
 use std::path::Path;
 
 const RESULT_PATH: &str = "koven/core/result.ko";
 const RESULT: &str = include_str!("../../../lang-std/koven/core/result.ko");
+const RANGES_PATH: &str = "koven/algorithms/ranges.ko";
+const RANGES: &str = include_str!("../../../lang-std/koven/algorithms/ranges.ko");
+const TEXT_PATH: &str = "koven/text/text.ko";
+const TEXT: &str = include_str!("../../../lang-std/koven/text/text.ko");
+
+#[derive(Clone, Copy)]
+enum ExportKind {
+    Ordinary,
+    Abort,
+    Ranges,
+    Text,
+}
 
 macro_rules! program {
     ($name:literal) => {
@@ -46,7 +68,11 @@ fn v1_programs_export_verified_sanitizer_ir() {
     let directory = std::env::var_os("KOVEN_SANITIZER_CONFORMANCE_ARTIFACTS")
         .map_or_else(|| temporary.join("conformance"), PathBuf::from);
     fs::create_dir(&directory).expect("conformance sanitizer export directory must be new");
-    for (name, source, expected) in [program!("raii_state_machine"), program!("varint_codec")] {
+    for (name, source, expected) in [
+        program!("raii_state_machine"),
+        program!("varint_codec"),
+        program!("word_count"),
+    ] {
         let project = format!("package app\n{source}");
         for (mode, root, path, text) in [
             ("single", "single", "main.ko", source),
@@ -57,22 +83,134 @@ fn v1_programs_export_verified_sanitizer_ir() {
             fs::create_dir(&case).unwrap();
             fs::write(case.join("main.ko"), text).unwrap();
             fs::write(case.join("expected.txt"), expected).unwrap();
-            export_ir(&case, &label, root, path, text);
+            export_unit_ir(&case, &label, root, path, text, ExportKind::Ordinary);
         }
     }
 }
 
-fn export_ir(directory: &Path, label: &str, root: &str, path: &str, text: &str) {
+#[test]
+fn v1_run_ok_probe_batch_exports_verified_ir() {
+    let temporary = TestDirectory::create();
+    let (directory, selection) = match std::env::var_os("KOVEN_SANITIZER_RUN_OK_ARTIFACTS") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            let selection = fs::read_to_string(path.join("probe-selection.txt")).unwrap();
+            (path.join("probe-fixtures"), selection)
+        }
+        None => (
+            temporary.join("probe-fixtures"),
+            concat!(
+                "p16_result_q\np28_companion\np35_value_eq\n",
+                "q12_companion_const\ny01_import_take_for_sum\n",
+                "z06_text_lines_split\nz10_main_result_ok\n"
+            )
+            .to_owned(),
+        ),
+    };
+    fs::create_dir(&directory).expect("run_ok sanitizer export directory must be new");
+    assert!(!selection.is_empty(), "select at least one original probe");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/probes");
+    for name in selection.lines() {
+        assert!(
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
+            "invalid probe name: {name:?}"
+        );
+        let single_path = format!("{name}.ko");
+        let source = fs::read_to_string(corpus.join(&single_path)).unwrap();
+        let project = format!("package app\n{source}");
+        let kind = match name {
+            "y01_import_take_for_sum"
+            | "y03_method_take_for"
+            | "y04_take_for_println"
+            | "y05_take_borrow_val_call"
+            | "y06_take_borrow_val_for" => ExportKind::Ranges,
+            "z06_text_lines_split" => ExportKind::Text,
+            _ => ExportKind::Ordinary,
+        };
+        for (mode, root, path, text) in [
+            ("single", "single", single_path.as_str(), source.as_str()),
+            ("project", "src", "app/main.ko", project.as_str()),
+        ] {
+            let label = format!("{name}-{mode}");
+            let case = directory.join(&label);
+            fs::create_dir(&case).unwrap();
+            fs::write(case.join("main.ko"), text).unwrap();
+            export_unit_ir(&case, &label, root, path, text, kind);
+        }
+    }
+}
+
+#[test]
+fn v1_abort_probes_export_verified_sanitizer_ir() {
+    let temporary = TestDirectory::create();
+    let directory = std::env::var_os("KOVEN_SANITIZER_ABORT_ARTIFACTS")
+        .map_or_else(|| temporary.join("abort-probes"), PathBuf::from);
+    fs::create_dir(&directory).expect("abort sanitizer export directory must be new");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/probes");
+    for name in ["p04_overflow", "p45_abort_message", "v12_convert_abort"] {
+        let single_path = format!("{name}.ko");
+        let source = fs::read_to_string(corpus.join(&single_path)).unwrap();
+        let project = format!("package app\n{source}");
+        for (mode, root, path, text) in [
+            ("single", "single", single_path.as_str(), source.as_str()),
+            ("project", "src", "app/main.ko", project.as_str()),
+        ] {
+            let label = format!("{name}-{mode}");
+            let case = directory.join(&label);
+            fs::create_dir(&case).unwrap();
+            fs::write(case.join("main.ko"), text).unwrap();
+            export_unit_ir(&case, &label, root, path, text, ExportKind::Abort);
+        }
+    }
+}
+
+fn export_unit_ir(
+    directory: &Path,
+    label: &str,
+    root: &str,
+    path: &str,
+    text: &str,
+    kind: ExportKind,
+) {
     // Both layouts use real rooted Unit inputs. In particular varint_codec needs the
     // actual built-in Result source, which cannot be appended to a lone MemoryDocument.
     let mut sources = SourceMap::new();
-    let source = sources.add_source(path, text).unwrap();
+    let with_abort_location = matches!(kind, ExportKind::Abort);
+    let source_name = if with_abort_location && root != "single" {
+        format!("{root}/{path}")
+    } else {
+        path.to_owned()
+    };
+    let source = sources.add_source(source_name, text).unwrap();
     let result = sources.add_source(RESULT_PATH, RESULT).unwrap();
     let mut descriptors = vec![
         UnitSourceDescriptor::new(root, path, source),
         UnitSourceDescriptor::new("koven-std", RESULT_PATH, result),
     ];
-    let (mut names, types) = standard_environments();
+    let (mut names, mut types) = standard_environments();
+    let standard = match kind {
+        ExportKind::Ranges => Some((RANGES_PATH, RANGES, "ranges.ko")),
+        ExportKind::Text => Some((TEXT_PATH, TEXT, "text.ko")),
+        ExportKind::Ordinary | ExportKind::Abort => None,
+    };
+    if let Some((path, text, artifact)) = standard {
+        let source = sources
+            .add_source(format!("koven-std/{path}"), text)
+            .unwrap();
+        if matches!(kind, ExportKind::Ranges) {
+            types.authorize_range_source(&sources, source).unwrap();
+            types
+                .authorize_range_extension_source(&sources, source)
+                .unwrap();
+        } else {
+            types.authorize_text_source(&sources, source).unwrap();
+        }
+        descriptors.push(UnitSourceDescriptor::new("koven-std", path, source));
+        fs::write(directory.join(artifact), text).unwrap();
+    }
     names.authorize_builtin_source(&sources, result).unwrap();
     append_builtin_display(&mut sources, &mut descriptors, &mut names, "koven-std").unwrap();
     let snapshot = analyze_unit_names(sources, descriptors, names).unwrap();
@@ -92,23 +230,70 @@ fn export_ir(directory: &Path, label: &str, root: &str, path: &str, text: &str) 
     );
     complete_compilation_unit_types(sources, &inputs, names, &types, &typed)
         .unwrap_or_else(|error| panic!("{label}: final type admission failed: {error:?}"));
-    let (typed, owned) = analyze_basic_unit_ownership(sources, &inputs, names, &types, typed)
+    let declaration = main_entry(names, source);
+    let admission = analyze_basic_unit_ownership(sources, &inputs, names, &types, typed)
         .unwrap()
-        .into_result()
-        .expect("both programs use the basic Unit capability");
-    assert!(
-        owned.diagnostics().is_empty(),
-        "{label}: {:?}",
-        owned.diagnostics()
-    );
-    let owned = owned
-        .validate()
-        .unwrap_or_else(|owned| panic!("{label}: deferred ownership: {:?}", owned.deferred()));
-    let view =
-        owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned).unwrap();
-    let (program, entry) = lower_owned_unit_with_entry(&view, main_entry(names, source))
-        .unwrap_or_else(|error| panic!("{label}: actual Unit lowering failed: {error:?}"));
-    let original = render_verified_program_with_entry(&program, entry).unwrap();
+        .into_result();
+    let render = |lowered: Result<(Program, FunctionId), LoweringError>,
+                  unit_types: &CompilationUnitTypes| {
+        let (program, entry) = lowered
+            .unwrap_or_else(|error| panic!("{label}: actual Unit lowering failed: {error:?}"));
+        if with_abort_location {
+            render_verified_program_with_debug(&program, sources, entry)
+        } else {
+            let plan = plan_sanitizer_entry(names, unit_types, declaration, &program, entry)
+                .unwrap_or_else(|error| {
+                    panic!("{label}: process entry planning failed: {error:?}")
+                });
+            render_verified_program_with_entry_plan(&program, plan)
+        }
+        .unwrap()
+    };
+    let original = match admission {
+        Ok((typed, owned)) => {
+            assert!(
+                owned.diagnostics().is_empty(),
+                "{label}: {:?}",
+                owned.diagnostics()
+            );
+            let owned = owned.validate().unwrap_or_else(|owned| {
+                panic!("{label}: deferred ownership: {:?}", owned.deferred())
+            });
+            let view = owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned)
+                .unwrap();
+            render(
+                lower_owned_unit_with_entry(&view, declaration),
+                view.types(),
+            )
+        }
+        Err(typed) => {
+            // Match the public driver's fallback for sources that need constant evaluation.
+            let typed = typed.validate_constants().unwrap_or_else(|_| {
+                panic!("{label}: Unit did not admit the constant capability");
+            });
+            let owned =
+                check_compilation_unit_constant_ownership(sources, &inputs, names, &types, &typed)
+                    .unwrap();
+            assert!(
+                owned.ownership().diagnostics().is_empty(),
+                "{label}: {:?}",
+                owned.ownership().diagnostics()
+            );
+            let owned = owned.validate().unwrap_or_else(|owned| {
+                panic!(
+                    "{label}: deferred constant ownership: {:?}",
+                    owned.ownership().deferred()
+                );
+            });
+            let view =
+                const_owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned)
+                    .unwrap();
+            render(
+                lower_const_owned_unit_with_entry(&view, declaration),
+                view.types(),
+            )
+        }
+    };
     fs::write(directory.join("raw.ll"), &original).unwrap();
     let context = Context::create();
     let buffer = MemoryBuffer::create_from_memory_range_copy(original.as_bytes(), label);

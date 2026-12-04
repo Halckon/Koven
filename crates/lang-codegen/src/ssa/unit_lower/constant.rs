@@ -1,6 +1,6 @@
 //! 专用常量入口只消费同一轮物化事实；不重访声明 initializer。
 use super::*;
-use crate::ssa::constant_materialization;
+use crate::ssa::{constant_materialization, unit_plan::ResolvedUnitCallInstance};
 use lang_frontend::{
     name_resolution::DeclarationId,
     ownership_checking::{
@@ -97,6 +97,38 @@ pub(crate) fn lower_const_owned_unit_with_entry(
         unit.ownership(),
         Some(unit.constant_ownership()),
         entry,
+    )
+}
+
+pub(crate) fn lower_owned_process_display(
+    unit: &OwnedCompilationUnitView<'_, '_>,
+    entry: DeclarationId,
+    display: &ResolvedUnitCallInstance,
+) -> Result<(Program, FunctionId, FunctionId), LoweringError> {
+    orchestrate::lower_process_display(
+        (unit.sources(), unit.inputs()),
+        unit.names(),
+        unit.types(),
+        unit.ownership(),
+        None,
+        entry,
+        display,
+    )
+}
+
+pub(crate) fn lower_const_owned_process_display(
+    unit: &ConstOwnedCompilationUnitView<'_, '_>,
+    entry: DeclarationId,
+    display: &ResolvedUnitCallInstance,
+) -> Result<(Program, FunctionId, FunctionId), LoweringError> {
+    orchestrate::lower_process_display(
+        (unit.sources(), unit.inputs()),
+        unit.names(),
+        unit.types(),
+        unit.ownership(),
+        Some(unit.constant_ownership()),
+        entry,
+        display,
     )
 }
 

@@ -485,3 +485,240 @@ fun temporary(): Unit { inspect(Rc(Rc(Leaf("payload"))).value.value) }
             && drop.target() == UnitDropTarget::Temporary(*root)
     }));
 }
+
+#[test]
+fn box_payload_calls_keep_the_backing_named_or_temporary_owner() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "box-payload.ko",
+        "value class Message(val body: String) { fun inspect(): Unit {} }\n\
+         class Holder(val carrier: Box<Message>)\n\
+         value class Counter(val item: Int) { own fun finish(): Unit {} }\n\
+         fun inspect(message: Message): Unit {}\n\
+         fun use(own owner: Holder): Unit {\n\
+             inspect((owner.carrier.value))\n\
+             inspect(Box(Message(\"temporary\")).value)\n\
+             owner.carrier.value.inspect()\n\
+             Box(Message(\"receiver temporary\")).value.inspect()\n\
+             Box(Counter(7)).value.finish()\n\
+         }",
+    );
+    let inputs = [SourceUnitInput::new(
+        "root",
+        "box-payload.ko",
+        source,
+        &file,
+    )];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = validated_types(&sources, &inputs, &names, &type_environment);
+    let owned =
+        check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
+            .expect("Box payload borrow ownership");
+
+    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    let [named, temporary] = owned.loans() else {
+        panic!("expected two actual shared calls: {:?}", owned.loans());
+    };
+    let UnitLoanTarget::Place(place) = named.target() else {
+        panic!("named payload has the Box backing place");
+    };
+    assert_eq!(
+        place.root(),
+        symbol_named(&owned, &names, source_unit(&names, source), "owner")
+    );
+    assert_eq!(place.fields().len(), 1);
+    let UnitLoanTarget::Temporary(box_constructor) = temporary.target() else {
+        panic!("the temporary Box, not its payload projection, owns the value");
+    };
+    assert_eq!(
+        sources
+            .slice(
+                file.ast()
+                    .expressions()
+                    .get(box_constructor.expression())
+                    .unwrap()
+                    .span()
+            )
+            .unwrap(),
+        "Box(Message(\"temporary\"))",
+    );
+    assert!(owned.drops().iter().any(|drop| {
+        drop.point() == UnitDropPoint::CallReturn(temporary.call())
+            && drop.target() == UnitDropTarget::Temporary(*box_constructor)
+    }));
+    let [named_receiver, temporary_receiver, copy_receiver] = owned.receiver_facts() else {
+        panic!(
+            "expected ordinary member receiver facts: {:?}",
+            owned.receiver_facts()
+        );
+    };
+    assert_eq!(named_receiver.kind(), UnitReceiverOwnershipKind::SharedLoan);
+    assert_eq!(
+        named_receiver.target(),
+        &UnitReceiverOwnershipTarget::Place(place.clone())
+    );
+    assert_eq!(
+        temporary_receiver.kind(),
+        UnitReceiverOwnershipKind::SharedLoan
+    );
+    let UnitReceiverOwnershipTarget::Temporary(temporary_box) = temporary_receiver.target() else {
+        panic!("ordinary member receiver must keep its actual temporary Box");
+    };
+    assert_eq!(
+        sources.slice(
+            file.ast()
+                .expressions()
+                .get(temporary_box.expression())
+                .unwrap()
+                .span()
+        ),
+        Ok("Box(Message(\"receiver temporary\"))")
+    );
+    assert!(owned.drops().iter().any(|drop| {
+        drop.point() == UnitDropPoint::CallReturn(temporary_receiver.call())
+            && drop.target() == UnitDropTarget::Temporary(*temporary_box)
+    }));
+    assert_eq!(copy_receiver.kind(), UnitReceiverOwnershipKind::Copy);
+    let UnitReceiverOwnershipTarget::Temporary(copy_box) = copy_receiver.target() else {
+        panic!("the boxed Copyable operand is read from the actual temporary");
+    };
+    let UnitCallReceiverOrigin::Expression(copy_payload) = copy_receiver.source() else {
+        panic!("the copied value is the explicit payload projection");
+    };
+    assert_eq!(
+        typed.types().box_value_receiver(copy_payload),
+        Some(*copy_box)
+    );
+    assert!(owned.drops().iter().any(|drop| {
+        drop.point() == UnitDropPoint::AfterExpression(copy_payload)
+            && drop.target() == UnitDropTarget::Temporary(*copy_box)
+    }));
+    assert!(owned.rc_effects().is_empty());
+    assert!(owned.validate().is_ok());
+}
+
+#[test]
+fn box_unbox_transfers_named_and_temporary_receivers_and_owns_the_payload() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "box-unbox.ko",
+        "value class Item(val text: String)\n\
+         fun use(own source: Box<Item>): Unit {\n\
+             val extracted = (source).unbox()\n\
+             val fromTemporary = Box(Item(\"anonymous\")).unbox()\n\
+             println(extracted.text)\n\
+             println(fromTemporary.text)\n\
+         }",
+    );
+    let inputs = [SourceUnitInput::new("root", "box-unbox.ko", source, &file)];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let raw = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+        .expect("Box unbox type product");
+    lang_frontend::type_checking::complete_compilation_unit_types(
+        &sources,
+        &inputs,
+        &names,
+        &type_environment,
+        &raw,
+    )
+    .expect("Box unbox must reach ownership through final type admission");
+    let typed = raw.validate().expect("valid Box unbox types");
+    let owned =
+        check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
+            .expect("Box unbox ownership product");
+    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+
+    let unboxes = typed.types().box_unboxes().collect::<Vec<_>>();
+    let [(named_call, named_receiver), (temp_call, temp_receiver)] = unboxes.as_slice() else {
+        panic!("source-qualified Box unbox facts: {unboxes:?}");
+    };
+    let unit = source_unit(&names, source);
+    let source_box = symbol_named(&owned, &names, unit, "source");
+    let named = owned
+        .receiver_fact(*named_call)
+        .expect("named Box transfer");
+    assert_eq!(
+        named.source(),
+        UnitCallReceiverOrigin::Expression(*named_receiver)
+    );
+    assert_eq!(named.kind(), UnitReceiverOwnershipKind::Move);
+    let UnitReceiverOwnershipTarget::Place(place) = named.target() else {
+        panic!("the real named Box source must be consumed");
+    };
+    assert_eq!(place.root(), source_box);
+    let temporary = owned
+        .receiver_fact(*temp_call)
+        .expect("temporary Box transfer");
+    assert_eq!(temporary.kind(), UnitReceiverOwnershipKind::Temporary);
+    assert_eq!(
+        temporary.target(),
+        &UnitReceiverOwnershipTarget::Temporary(*temp_receiver)
+    );
+    assert!(!owned.drops().iter().any(|drop| {
+        drop.target() == UnitDropTarget::Named(source_box)
+            || drop.target() == UnitDropTarget::Temporary(*temp_receiver)
+    }));
+    for binding in ["extracted", "fromTemporary"] {
+        let symbol = names.names().source_units()[unit.index()]
+            .resolution()
+            .symbols()
+            .iter()
+            .find(|symbol| symbol.name() == binding)
+            .expect("owned result binding");
+        let payload = UnitSymbolId::new(unit, symbol.id());
+        assert!(owned.formed_owned_locals().contains(&payload));
+        let named_target = UnitDropTarget::Named(payload);
+        assert_eq!(
+            owned
+                .drops()
+                .iter()
+                .filter(|drop| drop.target() == named_target)
+                .count(),
+            1,
+            "{binding} owns and destroys the extracted Item"
+        );
+    }
+    assert!(owned.validate().is_ok());
+}
+
+#[test]
+fn box_unbox_rejects_borrowed_moved_and_actively_loaned_receivers() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "invalid-unbox.ko",
+        "value class Item(val text: String)\n\
+         fun borrowed(boxed: Box<Item>): Item = boxed.unbox()\n\
+         fun repeated(own used: Box<Item>): Unit {\n\
+             val value = used.unbox()\n\
+             println(value.text)\n\
+             println(used.value.text)\n\
+         }\n\
+         fun withBorrow(boxed: Box<Item>, own item: Item): Unit {}\n\
+         fun conflicting(own owner: Box<Item>): Unit {\n\
+             withBorrow(owner, owner.unbox())\n\
+         }",
+    );
+    let inputs = [SourceUnitInput::new(
+        "root",
+        "invalid-unbox.ko",
+        source,
+        &file,
+    )];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = validated_types(&sources, &inputs, &names, &type_environment);
+    let owned =
+        check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
+            .expect("diagnostics instead of internal errors");
+    assert_eq!(diagnostic_codes(&owned), ["L0133", "L0131", "L0135"]);
+    assert!(
+        owned.receiver_facts().is_empty(),
+        "invalid ownership must not publish a trusted consumption"
+    );
+    assert!(owned.validate().is_err());
+}

@@ -265,6 +265,24 @@ impl CompilationUnitTypes {
             .find(|descriptor| descriptor.expression() == expression)
     }
 
+    /// 返回已完成类型检查的顺序容器 getOrNull 调用。
+    #[must_use]
+    pub fn container_get_or_nulls(&self) -> &[UnitContainerGetOrNullDescriptor] {
+        &self.container_get_or_nulls
+    }
+
+    /// 按 source-qualified call expression 查询 getOrNull。
+    #[must_use]
+    pub fn container_get_or_null(
+        &self,
+        id: UnitExpressionId,
+    ) -> Option<UnitContainerGetOrNullDescriptor> {
+        self.container_get_or_nulls
+            .iter()
+            .copied()
+            .find(|descriptor| descriptor.expression() == id)
+    }
+
     /// 返回源码稳定顺序的 MutableList.add 追加事实。
     #[must_use]
     pub fn container_appends(&self) -> &[UnitContainerAppendDescriptor] {
@@ -515,6 +533,55 @@ impl UnitContainerClearDescriptor {
     #[must_use]
     pub const fn span(self) -> crate::source::Span {
         self.span
+    }
+}
+
+/// 顺序容器的非终止 Copyable 查询，receiver 采用 Borrow 契约。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitContainerGetOrNullDescriptor {
+    pub(super) expression: UnitExpressionId,
+    pub(super) receiver: UnitExpressionId,
+    pub(super) index: UnitExpressionId,
+    pub(super) container_type: UnitTypeId,
+    pub(super) element_type: UnitTypeId,
+    pub(super) result_type: UnitTypeId,
+}
+
+impl UnitContainerGetOrNullDescriptor {
+    /// 返回成员调用的 expression identity。
+    #[must_use]
+    pub const fn expression(self) -> UnitExpressionId {
+        self.expression
+    }
+
+    /// 返回先求值且按 Borrow 交付的 receiver。
+    #[must_use]
+    pub const fn receiver(self) -> UnitExpressionId {
+        self.receiver
+    }
+
+    /// 返回随后求值一次的 Int 实参。
+    #[must_use]
+    pub const fn index(self) -> UnitExpressionId {
+        self.index
+    }
+
+    /// 返回完整的顺序容器类型。
+    #[must_use]
+    pub const fn container_type(self) -> UnitTypeId {
+        self.container_type
+    }
+
+    /// 返回保持可空性的原始 Copyable 元素类型。
+    #[must_use]
+    pub const fn element_type(self) -> UnitTypeId {
+        self.element_type
+    }
+
+    /// 返回按普通可空规则归一化的结果类型。
+    #[must_use]
+    pub const fn result_type(self) -> UnitTypeId {
+        self.result_type
     }
 }
 

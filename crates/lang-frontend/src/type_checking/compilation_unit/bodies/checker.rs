@@ -26,6 +26,7 @@ use crate::{
 
 mod assignment;
 mod bindings;
+mod box_value;
 mod call_operand_flow;
 mod call_writeback;
 mod callable_body;
@@ -72,7 +73,7 @@ mod receiver_recovery;
 mod string;
 mod top_level;
 mod trial;
-mod type_graph;
+pub(in crate::type_checking::compilation_unit) mod type_graph;
 mod type_refs;
 mod when;
 mod while_flow;

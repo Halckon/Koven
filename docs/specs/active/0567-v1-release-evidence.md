@@ -23,7 +23,8 @@ D16 Z9 有三个迁移待项。已知未实现移到矩阵外的运行登记，�
 历史和临时 `BE:*` 仅在基线、兼容比较及实现侧诊断记录中使用；目标诊断记录公开编号和源码位置，
 内部诊断符号映射留给检查器。切换时验证既有目标输出、源码哈希、负向诊断和历史防回归口径，
 并证明一个已登记缺口真正能运行时仍触发复审。当前首片保持 v1 证据格式及旧期望兼容；
-矩阵与运行登记的分离是 V2 后续交付，Z9 尚未验收。
+矩阵与运行登记的分离是 V2 后续交付。[SPEC-0820](0820-conformance-primary-diagnostic-ranges.md)
+对生产前端拒例补齐公开主诊断位置，剩余两项迁移待验。
 
 ## 基点实测与归属
 
@@ -74,6 +75,44 @@ BE wrapper 以内部 lowering 失败阶段为准。当前可见的首次阻断�
 
 GitHub 报告原始 artifact 保留至 2026-12-03 10:18 SGT。本片不将原始日志或编译器二进制入库。
 在分支 HEAD 上复用包执行离线验证，未重跑编译器。
+
+## 主干 260881ea 的 Linux 归档
+
+[主干 CI 47265260004](https://github.com/Halckon/Koven/actions/runs/47265260004) 的
+[Conformance 原件 15808208800](https://github.com/Halckon/Koven/actions/runs/47265260004/artifacts/15808208800)
+原 ZIP 的 SHA-256 为 `0f7c7dac42c432fc7339158e701d670fab6f9adfcb08f70f1db46324e7cdaeb7`。
+绑定同一主干提交。Linux 实测 148/164 探针、2/10 完整程序。
+`raii_state_machine` 和 `varint_codec` 的两种入口逐字节匹配原 oracle。
+`word_count` 的两种入口均报 `L0165`。核对时同次 macOS 作业仍在排队。
+相同原始程序的 Linux sanitizer 见 [SPEC-0812](0812-linux-program-sanitizer-evidence.md)。
+
+## T1 定向观察值复算
+
+T1 公开签名待核定：[Guide 07](../../guide/07-calls-lambdas-closures.md#callable-参数契约与调用匹配)
+的 `thread` 参数表使用 `move () -> Unit`，[Guide 13](../../guide/13-program-runtime-standard-library.md#线程channel-与-move-closure)
+的创建、join 和隐式 join 则使用泛型结果 `T`。线程运行时接线前需明确跨章规则，
+按最终规则验收返回值转移和未显式 join 的结果析构。
+
+原始 [worker_pipeline](../../../conformance/programs/worker_pipeline/main.ko) 继续用
+[整程序 stdout 期望](../../../conformance/programs/worker_pipeline/expected.txt) 验收。
+[九个独立夹具及其计划判定](../../../scripts/tests/fixtures/t1_acceptance/contract.json)
+源于旧合流候选 `0cf1321b`。显式和隐式 join、最终发送端关闭使用同一资源身份的实际等待见证；
+克隆发送端排空和失败 send 分别检查消息完整性及被拒绝的载荷析构。worker abort 核对原始
+SIGABRT 与 stderr，三项所有权拒例按 [SPEC-0820](0820-conformance-primary-diagnostic-ranges.md)
+读取唯一主诊断及路径、行列，检查范围与目标表达式相交。
+
+用 `python3 scripts/t1_acceptance_contract.py <receipt.json>` 复算一个夹具的两种布局。
+回执有 `case`、现有 `build_project_source` 生成的 `project_transform`，以及包含
+`single` 和 `project` 两项的 `modes`。每项记录实际输入的 `source_sha256`、原始
+`exit`、`timed_out`、`stdout_b64`、`stderr_b64`，以及需要时有序的 `witness` 事件
+`{kind, resource_id}`。single 摘要对应原始文件，project 摘要对应加包头后的源码。
+错用例、错布局、缺失记录、重复 JSON 键及错误状态不能通过。成功只表示这些观测值符合计划。
+worker abort 由观测器直接启动两种布局各自的原生产物并记录进程信号。
+stdout 沿既有 [Z1 裁决](../../proposals/v1-freeze-decisions.md) 保留自由。
+宿主、编译器身份与观测来源仍按本 Spec 的正式发布证据要求核对。
+
+本片 Python 定向测试使用合成回执，包括一个 CLI 通过/拒绝对照，没有运行线程或生成正式回执。
+实际等待见证、源码正反例的双宿主执行及 Linux ASan/LSan 仍待原生接线后验收。
 
 ## V3 交接与验收表
 

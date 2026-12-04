@@ -158,6 +158,83 @@ fn owned_text_results_keep_receiver_identity_inside_the_body() {
 }
 
 #[test]
+fn checked_plus_does_not_publish_a_call_for_a_string_receiver_with_errors() {
+    use lang_frontend::type_checking::UnitCallTarget;
+
+    for (condition, valid) in [("Boolean", true), ("Int", false)] {
+        let (_, memory, rooted) = checked(
+            &format!(
+                r#"borrow fun String.checkedPlus(other: String): String? = this + other
+fun run(condition: {condition}): String? = (if (condition) {{ "left" }} else {{ "right" }}).checkedPlus("tail")"#
+            ),
+            true,
+        );
+        for unit in [memory, rooted] {
+            if valid {
+                assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+            } else {
+                assert!(
+                    unit.diagnostics()
+                        .iter()
+                        .any(|d| d.code().to_string() == "L0084"),
+                    "the non-Boolean condition must be rejected: {:?}",
+                    unit.diagnostics()
+                );
+            }
+
+            let checked_plus_calls = unit
+                .calls()
+                .iter()
+                .filter(|call| {
+                    let UnitCallTarget::Declaration(id) = call.target() else {
+                        return false;
+                    };
+                    call.receiver().is_some()
+                        && unit
+                            .signatures()
+                            .declaration(id)
+                            .and_then(|declaration| declaration.callable())
+                            .and_then(|callable| callable.text_extension())
+                            .is_some_and(|binding| binding.kind() == TextExtensionKind::CheckedPlus)
+                })
+                .count();
+            assert_eq!(
+                checked_plus_calls,
+                usize::from(valid),
+                "condition: {condition}"
+            );
+        }
+    }
+}
+
+#[test]
+fn trusted_lines_requires_an_owned_string_array_result() {
+    let source = r#"borrow fun String.lines(): Array<String> = Array<String>(1, { _index -> this.clone() })
+fun run(text: String): Array<String> = text.lines()"#;
+    let (source_id, memory, unit) = checked(source, true);
+    for checked in [memory, unit] {
+        assert!(
+            checked.diagnostics().is_empty(),
+            "{:?}",
+            checked.diagnostics()
+        );
+        let callable = checked
+            .signatures()
+            .declarations()
+            .iter()
+            .filter_map(|d| d.callable())
+            .find(|c| c.name() == "lines")
+            .unwrap();
+        let binding = callable.text_extension().unwrap();
+        assert_eq!(binding.kind(), TextExtensionKind::Lines);
+        assert_eq!(binding.source(), source_id);
+        assert_eq!(binding.callable(), callable.target());
+        assert_eq!(callable.result_source(), CallableResultSource::Owned);
+        assert!(checked.calls().iter().any(|call| call.receiver().is_some()));
+    }
+}
+
+#[test]
 fn a_matching_package_and_path_cannot_authorize_text_extensions() {
     let (_, memory, unit) = checked("borrow fun String.byteLength(): Int = 0", false);
     assert!(
@@ -201,6 +278,8 @@ fn trusted_text_authority_does_not_admit_other_receivers_names_or_signatures() {
         "borrow fun String.checkedPlus(own other: String): String? = null",
         "borrow fun String.checkedPlus(other: String): String = other.clone()",
         "borrow fun String.byteLength(): borrow String from this = this",
+        "borrow fun String.lines(): Array<UByte> = Array<UByte>(0, { _index -> 0u })",
+        "borrow fun String.lines(separator: String): Array<String> = Array<String>(0, { _index -> separator.clone() })",
     ] {
         let (_, memory, unit) = checked(declaration, true);
         assert!(
@@ -300,78 +379,99 @@ fn loading_text_does_not_bypass_import_or_local_shadowing() {
 }
 
 #[test]
-fn slice_result_requires_builtin_result_and_authorized_error_identity() {
-    for (builtin_authorized, foreign_error, accepted) in [
-        (true, false, true),
-        (false, false, false),
-        (true, true, false),
+fn text_results_require_builtin_result_and_authorized_error_identity() {
+    use lang_frontend::type_checking::UnitCallTarget;
+
+    for (name, parameters, payload, body, arguments, kind) in [
+        (
+            "sliceBytes",
+            "start: Int, end: Int",
+            "String",
+            "this.clone()",
+            "0, 0",
+            TextExtensionKind::SliceBytes,
+        ),
+        (
+            "split",
+            "separator: String",
+            "Array<String>",
+            "Array<String>(1, { _index -> separator.clone() })",
+            "\",\"",
+            TextExtensionKind::Split,
+        ),
     ] {
-        let mut sources = SourceMap::new();
-        let result = sources
-            .add_source(
-                "result.ko",
-                "package koven.core\nenum class Result<T, E> { Ok(success: T), Err(error: E) }",
-            )
-            .unwrap();
-        let error_declaration = if foreign_error {
-            "import foreign.TextError"
-        } else {
-            "enum class TextError { InvalidUtf8(offset: Int), InvalidRange, NotScalarBoundary, EmptySeparator }"
-        };
-        let text = sources.add_source("text.ko", format!("package koven.text\nimport koven.core.Result\n{error_declaration}\nborrow fun String.sliceBytes(start: Int, end: Int): Result<String, TextError> = Result.Ok(this.clone())")).unwrap();
-        let foreign = sources
-            .add_source(
-                "foreign.ko",
-                "package foreign\nenum class TextError { InvalidRange }",
-            )
-            .unwrap();
-        let application = sources.add_source("app.ko", "package app\nimport koven.text.sliceBytes\nfun run(text: String): Unit { val part = text.sliceBytes(0, 0) }").unwrap();
-        let parsed = [result, text, foreign, application]
-            .map(|id| parse_file(&sources, &lex(&sources, id).unwrap()).unwrap());
-        assert!(parsed.iter().all(|p| p.diagnostics().is_empty()));
-        let (mut environment, mut types) = standard_environments();
-        if builtin_authorized {
-            environment
-                .authorize_builtin_source(&sources, result)
+        for (builtin_authorized, foreign_error, accepted) in [
+            (true, false, true),
+            (false, false, false),
+            (true, true, false),
+        ] {
+            let mut sources = SourceMap::new();
+            let result = sources
+                .add_source(
+                    "result.ko",
+                    "package koven.core\nenum class Result<T, E> { Ok(success: T), Err(error: E) }",
+                )
                 .unwrap();
-        }
-        types.authorize_text_source(&sources, text).unwrap();
-        let inputs = [
-            SourceUnitInput::new("std", "koven/core/result.ko", result, &parsed[0]),
-            SourceUnitInput::new("std", "koven/text/text.ko", text, &parsed[1]),
-            SourceUnitInput::new("user", "foreign/Error.ko", foreign, &parsed[2]),
-            SourceUnitInput::new("user", "app/Main.ko", application, &parsed[3]),
-        ];
-        let index = index_compilation_unit(&sources, &inputs).unwrap();
-        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
-            .unwrap()
-            .validate()
-            .unwrap();
-        let unit = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
-        let binding = unit
-            .signatures()
-            .declarations()
-            .iter()
-            .filter_map(|d| d.callable())
-            .find(|c| c.name() == "sliceBytes")
-            .unwrap()
-            .text_extension();
-        assert_eq!(
-            binding.is_some(),
-            accepted,
-            "builtin={builtin_authorized}, foreign={foreign_error}: {:?}",
-            unit.diagnostics()
-        );
-        if accepted {
-            assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-            assert_eq!(binding.unwrap().kind(), TextExtensionKind::SliceBytes);
-            assert!(unit.calls().iter().any(|c| matches!(c.target(), lang_frontend::type_checking::UnitCallTarget::Declaration(id) if unit.signatures().declaration(id).and_then(|d| d.callable()).is_some_and(|c| c.name() == "sliceBytes"))));
-        } else {
-            assert!(
+            let error_declaration = if foreign_error {
+                "import foreign.TextError"
+            } else {
+                "enum class TextError { InvalidUtf8(offset: Int), InvalidRange, NotScalarBoundary, EmptySeparator }"
+            };
+            let text = sources.add_source("text.ko", format!("package koven.text\nimport koven.core.Result\n{error_declaration}\nborrow fun String.{name}({parameters}): Result<{payload}, TextError> = Result.Ok({body})")).unwrap();
+            let foreign = sources
+                .add_source(
+                    "foreign.ko",
+                    "package foreign\nenum class TextError { InvalidRange }",
+                )
+                .unwrap();
+            let application = sources.add_source("app.ko", format!("package app\nimport koven.text.{name}\nfun run(text: String): Unit {{ val part = text.{name}({arguments}) }}")).unwrap();
+            let parsed = [result, text, foreign, application]
+                .map(|id| parse_file(&sources, &lex(&sources, id).unwrap()).unwrap());
+            assert!(parsed.iter().all(|p| p.diagnostics().is_empty()));
+            let (mut environment, mut types) = standard_environments();
+            if builtin_authorized {
+                environment
+                    .authorize_builtin_source(&sources, result)
+                    .unwrap();
+            }
+            types.authorize_text_source(&sources, text).unwrap();
+            let inputs = [
+                SourceUnitInput::new("std", "koven/core/result.ko", result, &parsed[0]),
+                SourceUnitInput::new("std", "koven/text/text.ko", text, &parsed[1]),
+                SourceUnitInput::new("user", "foreign/Error.ko", foreign, &parsed[2]),
+                SourceUnitInput::new("user", "app/Main.ko", application, &parsed[3]),
+            ];
+            let index = index_compilation_unit(&sources, &inputs).unwrap();
+            let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+                .unwrap()
+                .validate()
+                .unwrap();
+            let unit = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+            let binding = unit
+                .signatures()
+                .declarations()
+                .iter()
+                .filter_map(|d| d.callable())
+                .find(|c| c.name() == name)
+                .unwrap()
+                .text_extension();
+            assert_eq!(
+                binding.is_some(),
+                accepted,
+                "{name}: builtin={builtin_authorized}, foreign={foreign_error}: {:?}",
                 unit.diagnostics()
-                    .iter()
-                    .any(|d| d.code().to_string() == "L0164")
             );
+            if accepted {
+                assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+                assert_eq!(binding.unwrap().kind(), kind);
+                assert!(unit.calls().iter().any(|c| matches!(c.target(), UnitCallTarget::Declaration(id) if unit.signatures().declaration(id).and_then(|d| d.callable()).is_some_and(|c| c.name() == name))));
+            } else {
+                assert!(
+                    unit.diagnostics()
+                        .iter()
+                        .any(|d| d.code().to_string() == "L0164")
+                );
+            }
         }
     }
 }

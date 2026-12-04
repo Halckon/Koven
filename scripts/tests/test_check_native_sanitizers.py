@@ -437,7 +437,11 @@ class ConformanceSanitizerTests(unittest.TestCase):
     def test_requires_all_original_program_and_mode_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             export = Path(temporary)
-            for program, method in (("raii_state_machine", "Session.apply"), ("varint_codec", "Reader.next")):
+            for program, method in (
+                ("raii_state_machine", "Session.apply"),
+                ("varint_codec", "Reader.next"),
+                ("word_count", "countWords"),
+            ):
                 fixture = ROOT / "conformance/programs" / program
                 original = (fixture / "main.ko").read_bytes()
                 for mode, source in (("single", original), ("project", b"package app\n" + original)):
@@ -453,6 +457,7 @@ class ConformanceSanitizerTests(unittest.TestCase):
             self.assertEqual({row["case"] for row in actual}, {
                 "raii_state_machine-single", "raii_state_machine-project",
                 "varint_codec-single", "varint_codec-project",
+                "word_count-single", "word_count-project",
             })
             project = next(row for row in actual if row["case"] == "varint_codec-project")
             self.assertEqual(project["project_transform"]["target_relpath"], "src/app/main.ko")
@@ -460,8 +465,11 @@ class ConformanceSanitizerTests(unittest.TestCase):
             self.assertEqual(project["project_transform"]["transformed_source_sha256"],
                              project["files"]["main.ko"])
             self.assertEqual(project["asan_witness"], "f7.sample.Reader.next.s16")
+            words = next(row for row in actual if row["case"] == "word_count-project")
+            self.assertEqual(words["fixture"], "conformance/programs/word_count")
+            self.assertEqual(words["asan_witness"], "f7.sample.countWords.s16")
 
-            case = export / "varint_codec-project"
+            case = export / "word_count-project"
             for name in ("main.ko", "expected.txt"):
                 path = case / name
                 original = path.read_bytes()

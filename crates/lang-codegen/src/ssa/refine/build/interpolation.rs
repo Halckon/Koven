@@ -118,8 +118,12 @@ impl Builder<'_, '_> {
         }
         let mut field_loans = Vec::new();
         let mut field_reads = Vec::new();
-        let view = if copyable_scalar {
-            // Evaluate Copyable operands through the normal value path, including loan reads.
+        let view = if copyable_scalar
+            || self
+                .inputs
+                .copyable_enum_display_payload(self.unit(root), ty)
+        {
+            // Use the ordinary value path for scalar reads and Copyable enum payloads.
             None
         } else if !string_receiver
             && self

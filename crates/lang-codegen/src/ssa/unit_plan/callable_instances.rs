@@ -71,8 +71,15 @@ pub(crate) struct UnitCallablePlan {
     /// ADR-0034: concrete callables passed to Borrow function parameters, by caller and argument
     /// expression. The callee receives a view, so the callable never specializes the callee.
     borrowed_arguments: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
+    addressed_functions: BTreeSet<SourceToken>,
     /// Views formed by completed operands even when a later operand prevents invocation.
     prefix_views: BTreeMap<UnitTypeId, Span>,
+}
+
+impl UnitCallablePlan {
+    pub(in crate::ssa) fn addressed_functions(&self) -> impl Iterator<Item = SourceToken> + '_ {
+        self.addressed_functions.iter().copied()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -738,6 +745,20 @@ impl<'a> CallablePlanner<'a> {
                 .factory_return(caller, substitutions, call, pending, span)
                 .map(Some),
         }
+    }
+
+    pub(super) fn freeze_function_address(
+        &mut self,
+        target: UnitCallableTarget,
+        pending: &mut BTreeSet<UnitFunctionInstanceKey>,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let token = self.known_function(target, pending, span)?;
+        let Some(CallableKey::KnownFunction { function }) = self.plan.callable(token) else {
+            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+        };
+        self.plan.addressed_functions.insert(*function);
+        Ok(())
     }
 
     fn known_function(

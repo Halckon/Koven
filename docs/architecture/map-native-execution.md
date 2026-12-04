@@ -4,7 +4,7 @@
 
 Map 的实现按具体 K/V 实例建立布局，不以 `Map<String, Int>` 特例承载其他类型。
 单文件与编译单元都消费 typed Map 描述符。签名及表达式入口均检查键的 Hashable 能力和
-值的结构化存储约束；查询结果对已 nullable 的 V 保持归一化，不制造嵌套 nullable。
+值的结构化存储约束。查询结果对可空 V 保持归一化。[八种整数](../specs/active/0596-integer-map-keys.md)与[已支持的结构值类](../specs/active/0600-structural-map-keys.md)到达同一查找和写入路径。 [非泛型外层的闭合泛型字段键](../specs/active/0847-composed-generic-value-map-key.md)沿同一字段布局及哈希路径。
 
 ## 所有权与 SSA
 `contains`、`get`、`requireValue`、`withValue`、`remove` 按 Borrow 使用键；`put` 和下标赋值按 Value 交付键和值。
@@ -23,8 +23,8 @@ SSA 的查询键是 Value 或 active Shared Loan，exclusive/失效 loan 被 ver
 
 Copyable 非 nullable V 的查询/删除使用 Module 登记的 `{Boolean presence, V payload}` aggregate；
 verifier 核对 presence、payload 所有权与注册身份，拒绝裸 V、未登记同形 aggregate 和 MoveOnly 复制。
-缺失返回 false 与零初始化 payload；已存 0/false 保持 true。null 比较读取 presence，等值比较同时
-检查 presence 和值；窄化与 `!!` 受检 Copy 提取，缺失才 Abort。unit 签名先登记 reachable 结果类型。
+缺失返回 false 与零初始化 payload；已存 0/false 保持 true。[浮点 Map 结果](../specs/active/0621-floating-container-storage.md)在双命中边执行 IEEE 比较。null 比较读取 presence，等值比较同时
+检查 presence 和值；窄化与 `!!` 受检 Copy 提取，缺失才 Abort。编译单元签名先登记可达的结果类型。[`?:`](../specs/active/0760-copyable-map-lookup-elvis.md) 可直接消费已登记的标量 Map 结果。已有 Copyable 布局的 [整数 Range](../specs/active/0843-map-range-elvis.md)、[值类与枚举](../specs/active/0845-map-nominal-elvis.md)走同一合流，均只在缺项分支求值右侧。
 两入口的 Copyable 窄化 Borrow 实参核对 typed non-null 的 source/root、声明/窄化类型、注册 payload 和
 Copyable 后复制 inner，建立短时 shared place/loan，保留原 nullable binding，不重解释 aggregate。
 不扩大 MoveOnly 提取、普通 inline nullable ABI 或 entry 借用。查询结束清理 receiver/key；前序 owner 的控制转移义务不变。
@@ -159,7 +159,7 @@ Resource wrapper。现行 pointer-like nullable 的 owned null 比较复用 Null
 ## 哈希表与执行证据
 
 Map/MutableMap header 为 `{buffer, size, capacity, tombstones, first, last}`；槽位为 `{state, K, V, prev, next}`，状态仍为 Empty/Occupied/Deleted。
-Int/Boolean/Char 使用确定性标量哈希，String 使用 UTF-8 字节哈希与相等性检查。
+八种整数、Boolean、Char 按标量哈希，String 按 UTF-8 字节哈希和比较。[整数 Range](../specs/active/0618-integer-range-map-keys.md) 及结构键中的 Range 字段按升序序列匹配，同型空区间共用哈希值。[Copyable 枚举键](../specs/active/0821-copyable-enum-map-keys.md)先区分标签，再递归处理活动载荷；零字节载荷无访存。[含 String 的非泛型枚举键](../specs/active/0823-string-enum-map-keys.md)复用已有 String 哈希、键借用与槽位析构。[含结构值类的 MoveOnly 枚举键](../specs/active/0827-move-only-enum-value-map-keys.md)对活动载荷沿同一类型递归校验和哈希路径执行。[含值类的 Copyable 枚举键](../specs/active/0829-copyable-enum-inline-value-map-keys.md)接纳现有内联布局中可哈希的标量或 Range 叶。 [SPEC-0833](../specs/active/0833-value-class-enum-map-keys.md) 允许值类键含非泛型 Copyable 枚举字段，按标签及已有标量载荷作结构比较。
 初始容量 16，按 size+tombstones 的 75% 阈值扩容并移动条目；删除增加墓碑计数，复用减少计数，rehash 清零。
 探查最多扫描 capacity 个槽位，记录首个墓碑；整表都是墓碑时也能复用并终止。
 
@@ -181,10 +181,10 @@ Int/Boolean/Char 使用确定性标量哈希，String 使用 UTF-8 字节哈希�
 | M06 | single / Resource分类对照 / Array | Resource Map / Resource V | SSA/LLVM正例：T4；更广退出native未评估；后继同M04 |
 | M07 | single/unit / remove后窄化、Borrow、!! / 无 | Map Inout；独立结果owner / String、MoveOnly、Resource V | native正例：T5；single重入不外推unit；[结果借用](map-owned-result-borrow.md) |
 | M08 | unit / M07结果Borrow返回、key内嵌调用、下标 / 无 | 独立结果owner，不是entry loan | 拒绝：T6；0299后继仍开放，0307不自动关闭 |
-| M09 | single/unit / requireValue、withValue命中/缺失 / 无 | Shared receiver/slot / MoveOnly、Resource、pointer-like nullable V | native正例：T7；readonly consume后String命中/缺失已有普通native，其他组合不外推；[0291 active](../specs/active/0291-readonly-map-construction.md) |
+| M09 | single/unit / requireValue、withValue 命中或缺失 / 无 | Shared receiver/slot / MoveOnly、Resource、可空句柄和可空标量 | 既有 native：T7、[只读 Map String](../specs/active/0291-readonly-map-construction.md)。可空标量与缺键的独立三态见 [SPEC-0623](../specs/active/0623-nullable-scalar-map-values.md) |
 | M10 | single/unit / nullable旧查询、remove / 无 | get的Copyable nullable或MoveOnly V；remove的nullable V | 拒绝：T8；L0130/L0136或UnsupportedNode/Span；后继未选，不开放owned三态 |
-| M11 | single/unit / put T→T?、覆盖/null / 无 | owned、Inout / 现行pointer-niche V，含Resource | native正例：T7；非Map wrapper guard保留，不扩inline nullable |
-| M12 | single/unit / 缓存result再建Map / 无 | Int?/String?/MoveOnly Packet? storage | 拒绝：T9；aggregate不授权storage；后继未选 |
+| M11 | single/unit / put T→T?、覆盖/null / 无 | owned、Inout / 可空句柄和可空标量 | T7 覆盖可空句柄。SPEC-0623 中 Map 条目占用与标量存在标记各自独立 |
+| M12 | single/unit / 缓存结果后再建 Map / 无 | Int?、String?、MoveOnly Packet? 槽位 | T9 核对 Int? 复用查询布局，以及 String? 和 MoveOnly Packet? 槽位的原拒绝 |
 | M13 | unit：`value.n`/`value.text`；single：`value.number()` / 无 | M07独立结果的inline Borrow callee | unit普通Borrow参数[直接字段](direct-field-replace.md#普通-borrow-inline-参数字段)已由0309有界接通；single非泛型普通Borrow方法由[0316](../archive/specs/0316-single-readonly-value-methods.md)接通，原0299方法源码的两入口普通native对照通过；不外推全部M07组合，显式clone正例独立 |
 | M14 | single / 有界条件 break，loop 后 live/dead / Array、List、MutableList | 非 Resource owned；String/MoveOnly V，构造/own seed | SSA/native 正例：T10；unit basic/constant live 既有成功、dead 拒绝独立对照；[loop owner](map-loop-owner-carry.md) |
 | M15 | single / 一个条件 continue+fallthrough / Array、List、MutableList 的 temporary/Borrow source | 非 Resource owned；String/MoveOnly V，构造/own seed | SSA/native 正例：T11；unit四格基线已有成功；owned local source 已由0312独立证明并验收原fixture及双Map四格，边界见 [loop owner](map-loop-owner-carry.md#owned-source-的独立证明) |
@@ -196,5 +196,5 @@ T10 `ssa/lower_frontend_map_break_tests.rs` / `ssa/lower_frontend_map_break_stru
 T11 `ssa/lower_frontend_map_continue_tests.rs` / `ssa/lower_frontend_map_continue_structure_tests.rs` / `ssa/lower_frontend_map_continue_source_tests.rs` / `native/unit_map_continue_tests.rs`；local/派生loan专例只含SSA/LLVM，native矩阵不冒充该专例执行。
 T12 `ssa/lower_frontend_map_return_tests.rs` / `ssa/lower_frontend_map_return_structure_tests.rs` / `ssa/lower_frontend_map_return_controls_tests.rs` / `ssa/lower_frontend_map_return_matrix_tests.rs` / `native/unit_map_return_tests.rs`。T13 `ssa/lower_frontend_map_operand_last_use_tests.rs` / `ssa/lower_frontend_map_operand_structure_tests.rs` / `native/unit_map_operand_last_use_tests.rs`。
 M13字段证据见 `ssa/borrow_value_field_tests.rs`、`native_borrow_result_tests.rs` / `native/unit_borrow_result_tests.rs`；single方法/原0299组合证据见 `ssa/single_readonly_method_tests.rs`，receiver来源边界见[只读方法接入](receiver-borrows.md#single-普通-borrow-value-class-方法)，不外推全部[结果借用](map-owned-result-borrow.md)组合支持。
-复杂CFG/NLL仍保留L0164，未接通ABI在SSA前拒绝；条件借用未批准。storage须独立满足NullableHandle；历史0288 §2.12/§2.13分片证据不算本次重跑。
+复杂CFG/NLL仍保留L0164，未接通ABI在SSA前拒绝；条件借用未批准。可空槽位使用 NullableHandle 或已支持的可空标量表示。历史 0288 §2.12/§2.13 记录原验证范围。
 Linux Map ASan/LSan曾在PR69 run `37946407889`闭合G5；macOS仅正常计数，不宣称动态检出；[历史验收](../archive/specs/0288-map-native-execution.md#71-g5-远端证据2026-10-09)。

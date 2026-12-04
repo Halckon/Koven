@@ -4,6 +4,7 @@ mod aggregate_value;
 mod alternative_owned_caller;
 mod binding_consumer;
 mod borrow_binding;
+mod box_value;
 mod callable;
 mod callback_prefix;
 mod checked_edge_receipt;
@@ -37,6 +38,7 @@ pub(in crate::ssa) use named_rotation::nested_scope;
 pub(in crate::ssa) use named_rotation::nullable_recurrence;
 mod previous_pick;
 mod receiver_field_replace;
+mod result_propagation;
 mod shared_wrapper;
 
 // Main's newer receipt protocols still import the pre-fold paths; the folded
@@ -95,6 +97,11 @@ use crate::ssa::{
     model::{EntityType, SsaTypeId},
 };
 
+enum IndexReceiver {
+    Other,
+    GetOrNull { temporary: Option<Slot> },
+}
+
 pub(super) struct Builder<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
     owner_plan: Option<owner_consumer::OwnerPlan<'a>>,
@@ -117,6 +124,8 @@ pub(super) struct Builder<'i, 'a> {
     /// `None` after a terminator: the rest of the sequence is unreachable.
     block: Option<BlockRef>,
     bindings: BTreeMap<UnitSymbolId, Slot>,
+    /// Immutable nullable integer declarations; `bindings` determines active slots.
+    initialized_int_vals: BTreeSet<UnitSymbolId>,
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Borrow and Inout parameters: the shared or exclusive loan the caller passed.
     borrowed: BTreeMap<UnitSymbolId, Slot>,
@@ -157,6 +166,8 @@ pub(super) struct Builder<'i, 'a> {
     interpolation_owners: Vec<(Slot, usize)>,
     /// Receiver loans for the indices enclosing the AST expression being lowered.
     index_receiver_loans: Vec<Slot>,
+    // Ordinary subscripts can also enclose an index without creating a new loan.
+    index_receivers: Vec<IndexReceiver>,
     /// Borrowed result/range source loans kept alive until a local `borrow val` binding ends.
     result_source_loans: BTreeMap<UnitSymbolId, Vec<Slot>>,
     /// Value slots of local `borrow val` `RangeView` descriptors (`NewRangeDescriptor`).
@@ -233,6 +244,7 @@ pub(super) fn build(
         },
         block: None,
         bindings: BTreeMap::new(),
+        initialized_int_vals: BTreeSet::new(),
         storage_free_nulls: BTreeSet::new(),
         borrowed: BTreeMap::new(),
         capture_loans: Vec::new(),
@@ -259,6 +271,7 @@ pub(super) fn build(
         pending_call_loans: Vec::new(),
         interpolation_owners: Vec::new(),
         index_receiver_loans: Vec::new(),
+        index_receivers: Vec::new(),
         result_source_loans: BTreeMap::new(),
         range_views: BTreeMap::new(),
         short_ranges: ShortRanges::default(),
@@ -319,15 +332,16 @@ pub(super) fn build(
             } else if inputs.carrier_return.is_some() {
                 builder.lower_carrier_return(*expression, *expression, inputs.span)?;
             } else {
-                let result = match builder.expression(*expression)? {
-                    Lowered::Diverged => None,
-                    Lowered::Unit => Some(None),
-                    Lowered::Value(value) => Some(Some(builder.adapt(
-                        value,
-                        *expression,
-                        inputs.return_type,
-                    )?)),
-                };
+                let result =
+                    match builder.expression_for_storage(*expression, inputs.return_type)? {
+                        Lowered::Diverged => None,
+                        Lowered::Unit => Some(None),
+                        Lowered::Value(value) => Some(Some(builder.adapt(
+                            value,
+                            *expression,
+                            inputs.return_type,
+                        )?)),
+                    };
                 if let Some(result) = result {
                     builder.deliver(*expression);
                     builder.drops(UnitDropPoint::ControlTransfer(builder.unit(*expression)))?;
@@ -628,6 +642,21 @@ impl Builder<'_, '_> {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
         self.terminate(RTerm::Return(result), span)
+    }
+
+    fn lower_index_with_receiver(
+        &mut self,
+        index: ExpressionId,
+        created: &[Slot],
+        receiver: IndexReceiver,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let outer_loans = self.index_receiver_loans.len();
+        self.index_receiver_loans.extend_from_slice(created);
+        self.index_receivers.push(receiver);
+        let index = self.required(index);
+        self.index_receivers.pop();
+        self.index_receiver_loans.truncate(outer_loans);
+        index
     }
 
     // ---- ownership facts ----

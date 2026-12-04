@@ -6,6 +6,7 @@ mod capture;
 mod conditional_target;
 mod direct_unwind;
 mod joins;
+mod nullable_place;
 mod owned_string_print;
 
 use lang_frontend::{
@@ -77,7 +78,9 @@ impl Checker<'_, '_> {
                             if thunk.captures.iter().any(|capture| capture.symbol == symbol
                                 && (capture.captured_view || capture.callable_view.is_some()))))
             }),
-            Ok(Expression::Lambda { .. }) => self.callable_value_expr(callee),
+            Ok(
+                Expression::Lambda { .. } | Expression::CallableReference { receiver: None, .. },
+            ) => self.callable_value_expr(callee),
             Ok(Expression::If {
                 condition,
                 else_branch: Some(_),
@@ -143,9 +146,15 @@ impl Checker<'_, '_> {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
             return false;
         };
-        if !matches!(node.payload(), Expression::Name) {
-            return false;
-        }
+        let span = match node.payload() {
+            Expression::Name => node.span(),
+            Expression::CallableReference {
+                receiver: None,
+                name_span,
+                ..
+            } => *name_span,
+            _ => return false,
+        };
         let id = self.id(root);
         let Some(fact) = self.inputs.owned.callable_origin(id) else {
             return false;
@@ -157,7 +166,7 @@ impl Checker<'_, '_> {
             && self
                 .expression_type(root)
                 .is_some_and(|ty| matches!(self.kind(ty), Some(UnitTypeKind::Function { .. })))
-            && self.references_at(node.span()).iter().any(|reference| {
+            && self.references_at(span).iter().any(|reference| {
                 reference.source_unit() == self.inputs.source_unit
                     && reference.namespace() == Some(Namespace::Value)
                     && match (target, reference.target()) {
@@ -366,11 +375,10 @@ impl Checker<'_, '_> {
                             )
                             .is_some()
             );
-            let value_param =
-                !multi_hop && self.borrowed_value_parameter_field(call, root, parameter);
+            let value_field = !multi_hop && self.borrowed_value_class_field(call, value, parameter);
             (
-                self.field_loan_receiver(root, !multi_hop) == Some(parameter) || value_param,
-                value_param,
+                self.field_loan_receiver(root, !multi_hop) == Some(parameter) || value_field,
+                value_field,
             )
         };
         let owned = self.inputs.owned;
@@ -401,12 +409,13 @@ impl Checker<'_, '_> {
         ok
     }
 
-    fn borrowed_value_parameter_field(
+    fn borrowed_value_class_field(
         &self,
         call: ExpressionId,
-        field_expr: ExpressionId,
+        value: ExpressionId,
         parameter: UnitTypeId,
     ) -> bool {
+        let field_expr = self.ungrouped(value);
         if matches!(self.inputs.body, RefineBody::Lambda(_))
             || self.field_is_result_source(call, field_expr)
         {
@@ -434,17 +443,26 @@ impl Checker<'_, '_> {
         let Some(symbol) = self.reference(ungrouped) else {
             return false;
         };
-        if !self.known.contains(&symbol)
-            || self.for_borrowed.contains(&symbol)
-            || self.parameter_mode(symbol) != Some(ParameterMode::Borrow)
+        if !self.known.contains(&symbol) {
+            return false;
+        }
+        let sequential_element = self.sequential_elements.contains(&symbol);
+        if !sequential_element
+            && (self.for_borrowed.contains(&symbol)
+                || self.parameter_mode(symbol) != Some(ParameterMode::Borrow))
         {
             return false;
         }
         let Some(owner_ty) = self.symbol_type(symbol) else {
             return false;
         };
-        (self.value_class(owner_ty) || self.move_value_class(owner_ty))
-            && self
+        let supported_layout = if sequential_element {
+            self.string(parameter) && self.move_value_class(owner_ty)
+        } else {
+            self.value_class(owner_ty) || self.move_value_class(owner_ty)
+        };
+        if !supported_layout
+            || !self
                 .value_signature(owner_ty)
                 .is_some_and(|(nominal, args)| {
                     args.is_empty()
@@ -453,6 +471,16 @@ impl Checker<'_, '_> {
                             f.symbol() == projection.field() && self.c(f.ty()) == parameter
                         })
                 })
+        {
+            return false;
+        }
+        !sequential_element
+            || self.inputs.has_shared_field_argument(
+                self.id(call),
+                self.id(value),
+                symbol,
+                projection.field(),
+            )
     }
 
     fn field_is_result_source(&self, call: ExpressionId, field_expression: ExpressionId) -> bool {
@@ -543,8 +571,9 @@ impl Checker<'_, '_> {
                     && rc.kind() == lang_frontend::type_checking::RcOperationKind::Value
                 {
                     let parent = self.c(rc.payload_type());
-                    if !self.class(parent) {
-                        return None;
+                    if self.rc_inline_payload_field(parent, projection.field()) {
+                        self.migrated = true;
+                        return Some(field_ty);
                     }
                     parent
                 } else {
@@ -888,6 +917,13 @@ impl Checker<'_, '_> {
                 return admitted;
             }
             if mode == ParameterMode::Borrow
+                && let Some(access) = self.inputs.box_value_argument(call, value, parameter)
+            {
+                let accepted = self.storage_type(parameter) && self.expression(access.receiver);
+                self.migrated |= accepted;
+                return accepted;
+            }
+            if mode == ParameterMode::Borrow
                 && (self.nested_borrow_argument(call, value, parameter)
                     || self.short_range_argument(value, parameter)
                     || self.borrowed_move_only_name(value, parameter)
@@ -898,24 +934,7 @@ impl Checker<'_, '_> {
                 return true;
             }
             if mode == ParameterMode::Borrow
-                && let Some(symbol) = self.direct_place_symbol(value)
-                && self.known.contains(&symbol)
-                && self.symbol_type(symbol).is_some_and(|ty| {
-                    self.string(ty)
-                        || (ty == parameter
-                            && self.view_symbols.contains(&symbol)
-                            && self
-                                .inputs
-                                .typed
-                                .non_null_use(self.id(self.ungrouped(value)))
-                                .is_some_and(|fact| fact.symbol() == symbol))
-                })
-                && self.inputs.string_nullable_place_borrow(
-                    self.id(call),
-                    self.id(value),
-                    symbol,
-                    parameter,
-                )
+                && self.named_nullable_place_argument(call, value, parameter)
             {
                 self.note_nullable(parameter);
                 return true;

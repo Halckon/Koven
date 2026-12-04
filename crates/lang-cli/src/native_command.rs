@@ -20,6 +20,33 @@ const RUN_USAGE: &str =
     "usage: kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]\n";
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
+pub(super) struct RunOutput {
+    pub(super) response: CommandOutput,
+    pub(super) child_completed: bool,
+}
+
+impl RunOutput {
+    pub(super) fn completed_child(output: std::process::Output) -> Self {
+        Self {
+            response: CommandOutput {
+                status: child_exit_status(output.status),
+                stdout: output.stdout,
+                stderr: output.stderr,
+            },
+            child_completed: true,
+        }
+    }
+}
+
+impl From<CommandOutput> for RunOutput {
+    fn from(response: CommandOutput) -> Self {
+        Self {
+            response,
+            child_completed: false,
+        }
+    }
+}
+
 pub(super) fn execute_build(
     arguments: &[OsString],
     message_format: MessageFormat,
@@ -143,7 +170,7 @@ pub(super) fn execute_build(
     }
 }
 
-pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
+pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> RunOutput {
     if arguments
         .first()
         .is_some_and(|argument| argument == "--project")
@@ -185,7 +212,8 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
             return usage(
                 RUN_USAGE,
                 format!("unknown run option {}", argument.to_string_lossy()),
-            );
+            )
+            .into();
         }
         _ => {
             return usage(
@@ -198,13 +226,15 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
                 } else {
                     "expected source and optional `--entry <name>`"
                 },
-            );
+            )
+            .into();
         }
     };
     let control = match crate::run_control::RunControl::install() {
         Ok(control) => control,
         Err(error) => {
-            return CommandOutput::error(format!("error: cannot install run control: {error}\n"));
+            return CommandOutput::error(format!("error: cannot install run control: {error}\n"))
+                .into();
         }
     };
     let mut output = (|| {
@@ -213,7 +243,8 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
             Err(error) => {
                 return CommandOutput::error(format!(
                     "error: cannot create run temporary directory: {error}\n"
-                ));
+                ))
+                .into();
             }
         };
         let object = directory.path().join("program.o");
@@ -241,27 +272,29 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
                 }
                 error => render_error(error, message_format),
             };
-            return finish_run_cleanup(output, directory.cleanup());
+            return finish_run_cleanup(output, directory.cleanup()).into();
         }
-        let output = match control.output(&executable, program_arguments) {
-            Ok(crate::run_control::RunOutcome::Completed(output)) => CommandOutput {
-                status: child_exit_status(output.status),
-                stdout: output.stdout,
-                stderr: output.stderr,
-            },
+        let mut output = match control.output(&executable, program_arguments) {
+            Ok(crate::run_control::RunOutcome::Completed(output)) => {
+                RunOutput::completed_child(output)
+            }
             Ok(crate::run_control::RunOutcome::CancelledBeforeStart(signal)) => CommandOutput {
                 status: (128 + signal) as u8,
                 stdout: Vec::new(),
                 stderr: Vec::new(),
-            },
+            }
+            .into(),
             Err(error) => CommandOutput::error(format!(
                 "error: cannot launch {}: {error}\n",
                 executable.display()
-            )),
+            ))
+            .into(),
         };
-        finish_run_cleanup(output, directory.cleanup())
+        output.response = finish_run_cleanup(output.response, directory.cleanup());
+        output
     })();
     if let Err(error) = control.finish() {
+        let output = &mut output.response;
         if output.status == 0 {
             output.status = 2;
         }
@@ -293,7 +326,7 @@ fn finish_run_cleanup(mut output: CommandOutput, cleanup: io::Result<()>) -> Com
 
 /// `kovenc run` exit status for the finished program (Guide v0.46 D9): its own exit code,
 /// or `128 + signal` when a signal such as SIGABRT ended it, like a POSIX shell.
-pub(super) fn child_exit_status(status: std::process::ExitStatus) -> u8 {
+fn child_exit_status(status: std::process::ExitStatus) -> u8 {
     if let Some(code) = status.code() {
         return u8::try_from(code).unwrap_or(1);
     }

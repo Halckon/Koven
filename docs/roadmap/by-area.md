@@ -11,19 +11,19 @@
 | 领域（仅 v1 范围） | ✅ 已交付 | ◐ 部分 | ▶ 进行中 | ☐ 未开始 | ❓ 待决策 | ⏸ 延后 | 合计 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 词法与语法 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| 类型、泛型与声明 | 5 | 2 | 0 | 5 | 0 | 0 | 12 |
+| 类型、泛型与声明 | 6 | 4 | 0 | 2 | 0 | 0 | 12 |
 | 控制流 | 2 | 1 | 1 | 2 | 0 | 0 | 6 |
 | 类、接口与成员 | 2 | 1 | 0 | 0 | 0 | 0 | 3 |
-| 空安全与错误值 | 1 | 1 | 1 | 2 | 0 | 0 | 5 |
+| 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
 | 所有权、借用与析构 | 5 | 1 | 0 | 3 | 0 | 0 | 9 |
 | 函数类型与闭包 | 0 | 1 | 0 | 1 | 0 | 0 | 2 |
-| 集合与迭代 | 6 | 0 | 0 | 3 | 0 | 0 | 9 |
-| 文本与 IO | 2 | 0 | 0 | 4 | 0 | 0 | 6 |
-| 标准库与运行时 | 3 | 1 | 0 | 3 | 0 | 0 | 7 |
+| 集合与迭代 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
+| 文本与 IO | 2 | 4 | 0 | 0 | 0 | 0 | 6 |
+| 标准库与运行时 | 3 | 2 | 0 | 2 | 0 | 0 | 7 |
 | 编译器结构 | 4 | 0 | 3 | 0 | 0 | 0 | 7 |
 | 工具链 | 2 | 0 | 2 | 0 | 0 | 0 | 4 |
 | 安全验证 | 1 | 1 | 0 | 1 | 0 | 0 | 3 |
-| 验收、发布与文档 | 5 | 2 | 2 | 1 | 0 | 0 | 10 |
+| 验收、发布与文档 | 6 | 2 | 2 | 0 | 0 | 0 | 10 |
 
 ## 词法与语法
 
@@ -38,13 +38,13 @@
 | ✅ 已交付 | B03 | 名称与类型事实：单文件与 compilation-unit、package/import、名义/泛型/interface、单态化 | S0 已交付基线 | v1 必做 | 已定义 | 2 | [0197](../archive/specs/0197-multifile-type-checking.md) [0247](../archive/specs/0247-multifile-baseline.md) [names-and-types](../architecture/names-and-types.md) |
 | ✅ 已交付 | B06 | const val 封闭求值、数值字面量（radix/下划线）与整数具名位运算 | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4 | [0226](../archive/specs/0226-unit-constant-materialization-ownership.md) [0227](../archive/specs/0227-unit-constant-native-lowering.md) [0229](../archive/specs/0229-extended-numeric-literal-values.md) [0240](../archive/specs/0240-integer-bitwise-execution.md) |
 | ✅ 已交付 | L10 | 顶层声明收窄：只允许 const val；顶层运行时 val/var 结构化拒绝（D4） | P0 止血 | v1 必做 | 需新增 | 2 | [0343](../archive/specs/0343-top-level-const-only.md) [global-and-static-state](../proposals/global-and-static-state.md) |
-| ◐ 部分 | N05 | Double/Float 运算与 Char 比较的 native 支持 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 4 | [0392](../specs/active/0392-compiler-layered-review.md) |
-| ☐ 未开始 | L1 | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable（D1） | P3 语言增量 | v1 必做 | 已定义 | 2,4,5 | [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ◐ 部分 | N05 | Double/Float 运算与 Char 比较的 native 支持 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 4 | [0392](../specs/active/0392-compiler-layered-review.md) [0621](../specs/active/0621-floating-container-storage.md) [0752](../specs/active/0752-refined-floating-value-field-projection.md) [0788](../specs/active/0788-floating-local-compound-assignment.md) |
+| ◐ 部分 | L1 | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable（D1） | P3 语言增量 | v1 必做 | 已定义 | 2,4,5 | [0593](../specs/active/0593-nested-enum-equality.md) [0596](../specs/active/0596-integer-map-keys.md) [0600](../specs/active/0600-structural-map-keys.md) [0618](../specs/active/0618-integer-range-map-keys.md) [0747](../specs/active/0747-inline-nullable-boolean-char-equality.md) [0814](../specs/active/0814-copyable-value-class-equality.md) [0815](../specs/active/0815-inline-nullable-integer-equality.md) [0821](../specs/active/0821-copyable-enum-map-keys.md) [0823](../specs/active/0823-string-enum-map-keys.md) [0827](../specs/active/0827-move-only-enum-value-map-keys.md) [0828](../specs/active/0828-copyable-enum-value-class-field.md) [0829](../specs/active/0829-copyable-enum-inline-value-map-keys.md) [0833](../specs/active/0833-value-class-enum-map-keys.md) [0834](../specs/active/0834-copyable-enum-value-equality.md) [0836](../specs/active/0836-inline-value-payload-equality.md) [0844](../specs/active/0844-concrete-generic-value-map-key.md) [0847](../specs/active/0847-composed-generic-value-map-key.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ✅ 已交付 | L3 | 八种整数之间的 checked 转换（越界 Abort） | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0327](../archive/specs/0327-checked-integer-conversions.md) |
-| ☐ 未开始 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | P3 语言增量 | v1 必做 | 需新增 | 2,4 | — |
+| ◐ 部分 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | P3 语言增量 | v1 必做 | 需新增 | 2,4 | [0817](../specs/active/0817-integer-convert-or-null.md) |
 | ✅ 已交付 | L9b | 简单变量普通赋值的类型、Unit 结果与收窄事实失效 | P3 语言增量 | v1 必做 | 已定义 | 2 | [0325](../archive/specs/0325-simple-variable-assignment-types.md) |
-| ◐ 部分 | L9c | is E.Case 从 subject 推断类型实参；L0086→L0084 诊断码统一 | P3 语言增量 | v1 建议 | 需新增 | 2 | [0349](../archive/specs/0349-builtin-result-and-check.md) |
-| ☐ 未开始 | L18 | value class 局部解构改为按字段名匹配（D15） | P3 语言增量 | v1 必做 | 需新增 | 1,2 | — |
+| ◐ 部分 | L9c | is E.Case 从 subject 推断类型实参与期望类型诊断对齐 | P3 语言增量 | v1 建议 | 需新增 | 2 | [0349](../archive/specs/0349-builtin-result-and-check.md) |
+| ✅ 已交付 | L18 | value class 局部解构按字段名匹配（D15） | P3 语言增量 | v1 必做 | 已定义 | 1,2 | [0392](../specs/active/0392-compiler-layered-review.md) [12-collections-destructuring](../guide/12-collections-destructuring.md#解构与-componentn) |
 | ☐ 未开始 | S2 | 泛型推导读取 lambda 返回值（两段式） | P3 语言增量 | v1 建议 | 需新增 | 2 | — |
 | ☐ 未开始 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 语言增量 | v1 建议 | 需新增 | 2 | — |
 | ⏸ 延后 | X06 | 静态不可变存储（顶层 static val，G2） | X v1 之外 | v1.x | 需新增 | 2,3,4 | [global-and-static-state](../proposals/global-and-static-state.md) |
@@ -55,7 +55,7 @@
 | 状态 | ID | 内容 | 阶段 | 优先级 | Guide | Phase | Spec / 依据 |
 |---|---|---|---|---|---|---|---|
 | ▶ 进行中 | E1b | 声明/函数终止性：val 初始化全分支 return 与 L0088 入口一致 | P0 止血 | v1 必做 | 已定义 | 2 | [0326](../archive/specs/0326-closed-control-branch-join.md) |
-| ◐ 部分 | N02 | when：Int/String/Char/MoveOnly enum subject、enum 方法内 when (this)、project 模式 enum case 条件 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0241](../archive/specs/0241-return-control-operands.md) [0320](../archive/specs/0320-enum-case-borrow-categories.md) [0326](../archive/specs/0326-closed-control-branch-join.md) [0356](../archive/specs/0356-refine-when-family.md) [0360](../specs/active/0360-string-when-refinement.md) [0379](../archive/specs/0379-refine-reassignment-and-move-enum-when.md) |
+| ◐ 部分 | N02 | when：Int/String/Char/MoveOnly enum subject、enum 方法内 when (this)、project 模式 enum case 条件 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0241](../archive/specs/0241-return-control-operands.md) [0320](../archive/specs/0320-enum-case-borrow-categories.md) [0326](../archive/specs/0326-closed-control-branch-join.md) [0356](../archive/specs/0356-refine-when-family.md) [0360](../specs/active/0360-string-when-refinement.md) [0379](../archive/specs/0379-refine-reassignment-and-move-enum-when.md) [0641](../specs/active/0641-char-when.md) |
 | ☐ 未开始 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | P3 语言增量 | v1 必做 | 需新增 | 2,3,4 | — |
 | ✅ 已交付 | L9a | 封闭 if/when 结果 join：不再合并到 Any（D3） | P3 语言增量 | v1 必做 | 已定义 | 2 | [0326](../archive/specs/0326-closed-control-branch-join.md) |
 | ✅ 已交付 | L15 | while 保守流事实：条件为真的 body 事实与写入/回边/break 失效 | P3 语言增量 | v1 必做 | 已定义 | 2 | [0330](../archive/specs/0330-while-conservative-flow.md) |
@@ -65,7 +65,7 @@
 
 | 状态 | ID | 内容 | 阶段 | 优先级 | Guide | Phase | Spec / 依据 |
 |---|---|---|---|---|---|---|---|
-| ◐ 部分 | N06 | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0323](../archive/specs/0323-final-admission-static-recovery.md) [0392](../specs/active/0392-compiler-layered-review.md) |
+| ◐ 部分 | N06 | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0323](../archive/specs/0323-final-admission-static-recovery.md) [0392](../specs/active/0392-compiler-layered-review.md) [0818](../specs/active/0818-static-companion-native.md) |
 | ✅ 已交付 | N10 | 单文件独有缺口：普通 class 方法、泛型 value class 方法、class inout 方法、if 作值 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 4 | [0316](../archive/specs/0316-single-readonly-value-methods.md) |
 | ✅ 已交付 | L19 | companion 语法改为 `companion { }`，语义不变（不产生对象）（D13） | P3 语言增量 | v1 必做 | 需新增 | 1,2 | [0342](../archive/specs/0342-companion-block-syntax.md) |
 | ⏸ 延后 | X07 | dyn/interface 值、匿名对象 | X v1 之外 | v2 | 需新增 | 2,3,4 | [v2-interface-values-and-dynamic-dispatch](../proposals/v2-interface-values-and-dynamic-dispatch.md) |
@@ -75,10 +75,10 @@
 | 状态 | ID | 内容 | 阶段 | 优先级 | Guide | Phase | Spec / 依据 |
 |---|---|---|---|---|---|---|---|
 | ✅ 已交付 | L12 | error()/!!/越界/溢出 abort 时向 stderr 打印消息与源码位置（D12） | P0 止血 | v1 必做 | 已定义 | 4,5 | [0355](../archive/specs/0355-abort-output.md) |
-| ◐ 部分 | N03 | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0220](../archive/specs/0220-compilation-unit-pointer-nullable-storage-lowering.md) [0296](../archive/specs/0296-owned-null-comparison-cleanup.md) |
-| ☐ 未开始 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [09-nullability-errors](../guide/09-nullability-errors.md) |
-| ▶ 进行中 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | P3 语言增量 | v1 必做 | 已定义 | 2 | — |
-| ☐ 未开始 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | P3 语言增量 | v1 必做 | 需新增 | 2,4,5 | [v0.46-language-decisions](../proposals/v0.46-language-decisions.md) |
+| ◐ 部分 | N03 | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0220](../archive/specs/0220-compilation-unit-pointer-nullable-storage-lowering.md) [0296](../archive/specs/0296-owned-null-comparison-cleanup.md) [0635](../specs/active/0635-copyable-parameter-elvis.md) [0758](../specs/active/0758-named-nullable-scalar-elvis.md) [0760](../specs/active/0760-copyable-map-lookup-elvis.md) [0764](../specs/active/0764-recursive-class-refine-storage.md) [0778](../specs/active/0778-unit-nullable-storage.md) [0779](../specs/active/0779-borrowed-nullable-class-argument.md) [0839](../specs/active/0839-owned-nullable-string-continuation.md) [0843](../specs/active/0843-map-range-elvis.md) [0845](../specs/active/0845-map-nominal-elvis.md) |
+| ◐ 部分 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0595](../specs/active/0595-result-propagation-native.md) [0610](../specs/active/0610-copyable-nominal-result-error.md) [0617](../specs/active/0617-result-propagation-payloads.md) [0633](../specs/active/0633-result-propagation-in-container-index.md) [0675](../specs/active/0675-nullable-result-success.md) [0727](../specs/active/0727-result-sequence-success.md) [0740](../specs/active/0740-copyable-value-class-result-success.md) [0742](../specs/active/0742-inline-nullable-value-class-result-field.md) [0749](../specs/active/0749-direct-result-value-field-projection.md) [0781](../specs/active/0781-nullable-unit-result-success.md) [0784](../specs/active/0784-result-nullable-unit-construction.md) [0785](../specs/active/0785-nullable-string-result-success.md) [0789](../specs/active/0789-nullable-string-result-error-identity.md) [0797](../specs/active/0797-copyable-nullable-unit-result.md) [0756](../specs/active/0756-copyable-enum-result-success.md) [0822](../specs/active/0822-nested-and-concrete-enum-result.md) [0825](../specs/active/0825-active-result-carrier-return.md) [0838](../specs/active/0838-result-success-sequential-iteration.md) [0840](../specs/active/0840-sequential-element-string-field-borrow.md) [09-nullability-errors](../guide/09-nullability-errors.md) |
+| ✅ 已交付 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | P3 语言增量 | v1 必做 | 已定义 | 2 | [0570](../archive/specs/0570-result-must-use.md) |
+| ◐ 部分 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | P3 语言增量 | v1 必做 | 已定义 | 2,4,5 | [0623](../specs/active/0623-nullable-scalar-map-values.md) [0629](../specs/active/0629-copyable-container-get-or-null.md) [0630](../specs/active/0630-copyable-get-or-null-unit-enum.md) [0633](../specs/active/0633-result-propagation-in-container-index.md) [0668](../specs/active/0668-copyable-get-or-null-elvis.md) [0682](../specs/active/0682-projected-copyable-get-or-null.md) [0817](../specs/active/0817-integer-convert-or-null.md) [0819](../specs/active/0819-checked-integer-arithmetic.md) [0841](../specs/active/0841-aggregate-get-or-null-elvis.md) [v0.46-language-decisions](../proposals/v0.46-language-decisions.md) |
 
 ## 所有权、借用与析构
 
@@ -89,7 +89,7 @@
 | ✅ 已交付 | B09 | deinit 双轨析构：body→字段逆序、控制退出与唯一回收 | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4 | [0245](../archive/specs/0245-resource-deinit.md) [0273](../archive/specs/0273-control-body-resource-cleanup.md) [resource-deinit](../architecture/resource-deinit.md) |
 | ✅ 已交付 | B10 | receiver 两阶段借用 | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4 | [0243](../archive/specs/0243-receiver-two-phase-borrows.md) [receiver-borrows](../architecture/receiver-borrows.md) |
 | ✅ 已交付 | B13 | M2B 普通借用返回：borrow T from param、多参数、混合 Value、同步 Borrow 实参、value class 字段/只读方法 | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4 | [0305](../archive/specs/0305-multi-parameter-borrow-result.md) [0306](../archive/specs/0306-mixed-value-borrow-result.md) [0307](../archive/specs/0307-synchronous-borrow-result-arguments.md) [0309](../archive/specs/0309-borrow-value-class-fields.md) [0316](../archive/specs/0316-single-readonly-value-methods.md) |
-| ◐ 部分 | N01 | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0325](../archive/specs/0325-simple-variable-assignment-types.md) [0358](../archive/specs/0358-refine-assignment-inout.md) [0372](../archive/specs/0372-refine-generic-class-enum.md) [0378](../archive/specs/0378-refine-class-fields-rc-and-null-views.md) [0379](../archive/specs/0379-refine-reassignment-and-move-enum-when.md) |
+| ◐ 部分 | N01 | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0325](../archive/specs/0325-simple-variable-assignment-types.md) [0358](../archive/specs/0358-refine-assignment-inout.md) [0372](../archive/specs/0372-refine-generic-class-enum.md) [0378](../archive/specs/0378-refine-class-fields-rc-and-null-views.md) [0379](../archive/specs/0379-refine-reassignment-and-move-enum-when.md) [0639](../specs/active/0639-generic-mutable-list-field-layout.md) [0719](../specs/active/0719-inout-mutable-list-field-append.md) [0788](../specs/active/0788-floating-local-compound-assignment.md) |
 | ☐ 未开始 | N09 | borrow T from this（泛型类 receiver 来源） | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | — |
 | ☐ 未开始 | L11 | 泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构） | P3 语言增量 | v1 必做 | 需新增 | 2,3 | — |
 | ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 语言增量 | v1 建议 | 需新增 | 2,3 | — |
@@ -99,7 +99,7 @@
 
 | 状态 | ID | 内容 | 阶段 | 优先级 | Guide | Phase | Spec / 依据 |
 |---|---|---|---|---|---|---|---|
-| ◐ 部分 | N04 | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0278](../archive/specs/0278-borrowed-closure-escape-verification.md) [0363](../archive/specs/0363-closure-scope-escape.md) [0364](../archive/specs/0364-refine-closures.md) [0365](../archive/specs/0365-closure-return-facts.md) [0370](../archive/specs/0370-refine-lambda-bodies.md) [borrowed-closure-escape](../architecture/borrowed-closure-escape.md) [0034-refine-closures-and-callable-views](../adr/accepted/0034-refine-closures-and-callable-views.md) |
+| ◐ 部分 | N04 | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0278](../archive/specs/0278-borrowed-closure-escape-verification.md) [0363](../archive/specs/0363-closure-scope-escape.md) [0364](../archive/specs/0364-refine-closures.md) [0365](../archive/specs/0365-closure-return-facts.md) [0370](../archive/specs/0370-refine-lambda-bodies.md) [0837](../specs/active/0837-unbound-top-level-function-reference.md) [borrowed-closure-escape](../architecture/borrowed-closure-escape.md) [0034-refine-closures-and-callable-views](../adr/accepted/0034-refine-closures-and-callable-views.md) |
 | ☐ 未开始 | S1 | 非逃逸闭包以 exclusive loan 可变捕获 var（D7） | P3 语言增量 | v1 必做 | 需新增 | 2,3,4 | — |
 
 ## 集合与迭代
@@ -114,7 +114,7 @@
 | ✅ 已交付 | L13b | MutableMap.consume 整体移交为只读 Map | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0291](../specs/active/0291-readonly-map-construction.md) |
 | ☐ 未开始 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | P3 语言增量 | v1 必做 | 需新增 | 2,3,4,5 | [collection-api-followups](../proposals/collection-api-followups.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ☐ 未开始 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | P3 语言增量 | v1 建议 | 需新增 | 2,3,4,5 | [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
-| ☐ 未开始 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 语言增量 | v1 建议 | 需新增 | 2,3,4 | — |
+| ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 语言增量 | v1 建议 | 已定义 | 2,3,4 | [0832](../specs/active/0832-standard-pair-to.md) |
 | ⏸ 延后 | X04 | N1b、filter 视图、consume 链；step/downTo 与反向迭代 | X v1 之外 | v1.x | 需新增 | 2,3,4 | [0292](../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 
 ## 文本与 IO
@@ -123,10 +123,10 @@
 |---|---|---|---|---|---|---|---|
 | ✅ 已交付 | B07 | String：字面量、拼接、内容比较、String.clone、println(String) | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4 | [0189](../archive/specs/0189-standard-println-output.md) [0236](../archive/specs/0236-explicit-string-clone.md) [string-clone](../architecture/string-clone.md) |
 | ✅ 已交付 | B22 | argv 词频程序（Map 版）与 main(args) | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4,6 | [0274](../archive/specs/0274-argv-word-frequency.md) [0295](../archive/specs/0295-map-argv-word-frequency.md) |
-| ☐ 未开始 | L2 | 字符串插值降级："${x}" 要求 x : Display（D2） | P3 语言增量 | v1 必做 | 已定义 | 2,4 | — |
-| ☐ 未开始 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong与checkedPlus；Char迭代、trim、StringBuilder等仍待后继合同 | P4 文本与 IO | v1 必做 | 已定义 | 2,4,5 | [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md) [text-input-and-io](../proposals/text-input-and-io.md) |
-| ☐ 未开始 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | P4 文本与 IO | v1 必做 | 已定义 | 2,4,5 | [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
-| ☐ 未开始 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 文本与 IO | v1 必做 | 已定义 | 2,4,5 | [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ◐ 部分 | L2 | 字符串插值降级："${x}" 要求 x : Display（D2） | P3 语言增量 | v1 必做 | 已定义 | 2,4 | [0824](../specs/active/0824-result-payload-display-interpolation.md) [0826](../specs/active/0826-enum-value-display-interpolation.md) |
+| ◐ 部分 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong与checkedPlus；Char迭代、trim、StringBuilder等仍待后继合同 | P4 文本与 IO | v1 必做 | 已定义 | 2,4,5 | [0663](../specs/active/0663-text-checked-plus-collision.md) [0731](../specs/active/0731-public-text-segmentation.md) [0746](../specs/active/0746-active-result-string-clone.md) [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md) [text-input-and-io](../proposals/text-input-and-io.md) |
+| ◐ 部分 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | P4 文本与 IO | v1 必做 | 已定义 | 2,4,5 | [0831](../specs/active/0831-path-join.md) [0842](../specs/active/0842-unbuffered-stdout.md) [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ◐ 部分 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 文本与 IO | v1 必做 | 已定义 | 2,4,5 | [0590](../specs/active/0590-unit-result-carrier.md) [0591](../specs/active/0591-result-process-entry.md) [0594](../specs/active/0594-nominal-result-display.md) [0597](../specs/active/0597-run-child-exit-forwarding.md) [0732](../specs/active/0732-result-entry-oracle-unit.md) [0830](../specs/active/0830-active-result-error-display.md) [0846](../specs/active/0846-scalar-result-process-entry.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 
 ## 标准库与运行时
 
@@ -135,8 +135,8 @@
 | ✅ 已交付 | B11 | 非泛型递归 Box enum 的构造、运输与析构 | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4 | [0230](../archive/specs/0230-recursive-boxed-enum-native.md) |
 | ✅ 已交付 | B17 | Rc<T> 核心路径与 Koven prelude（error、Pair、Result 源码） | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4 | — |
 | ✅ 已交付 | E4 | Result/Ok/Err 注入内建环境（单文件与 project 相同）；kovenc check 与 --help | P0 止血 | v1 必做 | 已定义 | 5,6 | [0349](../archive/specs/0349-builtin-result-and-check.md) |
-| ◐ 部分 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0359](../archive/specs/0359-refine-rc.md) |
-| ☐ 未开始 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 语言增量 | v1 必做 | 需新增 | 2 | — |
+| ◐ 部分 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0359](../archive/specs/0359-refine-rc.md) [0681](../specs/active/0681-box-value-place.md) [0685](../specs/active/0685-box-native-payload.md) [0689](../specs/active/0689-box-unbox-ownership.md) [0693](../specs/active/0693-rc-inline-payload-projection.md) [0701](../specs/active/0701-box-unbox-ssa.md) |
+| ◐ 部分 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 语言增量 | v1 必做 | 需新增 | 2 | [0681](../specs/active/0681-box-value-place.md) [0685](../specs/active/0685-box-native-payload.md) |
 | ☐ 未开始 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 文本与 IO | v1 必做 | 需新增 | 2,3,4,5 | [thread-transfer](../proposals/thread-transfer.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ☐ 未开始 | L6b | time/sleep/math 基础 API | P4 文本与 IO | v1 必做 | 需新增 | 2,4,5 | [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ⏸ 延后 | X05 | Weak<T> 与 Rc 环处理；Copyable 显式 opt-in/opt-out | X v1 之外 | v1.x | 需新增 | 2,5 | — |
@@ -170,7 +170,7 @@
 | 状态 | ID | 内容 | 阶段 | 优先级 | Guide | Phase | Spec / 依据 |
 |---|---|---|---|---|---|---|---|
 | ✅ 已交付 | B20 | Linux ASan/LSan 有界接线与资源程序随机生成首片（M4b） | S0 已交付基线 | v1 必做 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) [0269](../archive/specs/0269-generated-resource-programs.md) |
-| ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | P5 验收与发布 | v1 必做 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) |
+| ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | P5 验收与发布 | v1 必做 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) [0626](../specs/active/0626-v3-expected-abort-sanitizers.md) [0628](../specs/active/0628-v1-run-ok-probe-batches.md) [0632](../specs/active/0632-v1-run-ok-release-evidence.md) [0812](../specs/active/0812-linux-program-sanitizer-evidence.md) |
 | ☐ 未开始 | V4 | M4b 随机生成扩展到 E3 之后的通用 lowering | P5 验收与发布 | v1 建议 | — | 4 | [0269](../archive/specs/0269-generated-resource-programs.md) [native-safety-validation](../proposals/native-safety-validation.md) |
 | ⏸ 延后 | X02 | macOS 动态检测、UBSan、外部审计（M4 其余） | X v1 之外 | v1.x | — | 4 | — |
 
@@ -183,9 +183,9 @@
 | ✅ 已交付 | B25 | Guide 拆分首片：Compiler Contracts 独立真源（D11） | S0 已交付基线 | v1 建议 | — | — | [0233](../archive/specs/0233-parser-compiler-contracts.md) |
 | ✅ 已交付 | V0 | 154 个 probe 与六个验收程序源码入库，作为 conformance 种子与切换门槛的固定集合 | P0 止血 | v1 必做 | — | 6 | [0354](../archive/specs/0354-conformance-corpus.md) |
 | ✅ 已交付 | G46 | Guide v0.46 决策批：E4、D1、D2、D4、D7、D9、D12–D15、L14 与错误模型 | P0 止血 | v1 必做 | 需新增 | — | [v0.46-language-decisions](../proposals/v0.46-language-decisions.md) |
-| ☐ 未开始 | L14 | 把 v1 不做的内容移出 Guide：unsafe/extern/RawPtr、线程/channel 预声明 API（D6） | P3 语言增量 | v1 必做 | 需新增 | — | — |
-| ▶ 进行中 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | P5 验收与发布 | v1 必做 | — | 6 | [0567](../specs/active/0567-v1-release-evidence.md) |
-| ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | P5 验收与发布 | v1 必做 | — | 2,3,4 | [0567](../specs/active/0567-v1-release-evidence.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
-| ◐ 部分 | V5 | README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子 | P5 验收与发布 | v1 必做 | — | — | — |
-| ◐ 部分 | V6 | v1.0 发行：双宿主安装包、使用材料与已知限制 | P5 验收与发布 | v1 必做 | — | 6 | [0272](../archive/specs/0272-preview-candidate-package.md) [measurement-distribution](../proposals/measurement-distribution.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ✅ 已交付 | L14 | 按 D6 将 unsafe、extern 与 RawPtr 草图移出 Guide（D6） | P3 语言增量 | v1 必做 | 已定义 | — | [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md#受控底层能力的边界) [unsafe-and-ffi-boundary](../proposals/unsafe-and-ffi-boundary.md) |
+| ▶ 进行中 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | P5 验收与发布 | v1 必做 | — | 6 | [0567](../specs/active/0567-v1-release-evidence.md) [0609](../specs/active/0609-map-membership.md) |
+| ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | P5 验收与发布 | v1 必做 | — | 2,3,4 | [0567](../specs/active/0567-v1-release-evidence.md) [0807](../specs/active/0807-conformance-entry-command-evidence.md) [0808](../specs/active/0808-conformance-project-transform-evidence.md) [0809](../specs/active/0809-conformance-abort-oracle.md) [0820](../specs/active/0820-conformance-primary-diagnostic-ranges.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ◐ 部分 | V5 | README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子 | P5 验收与发布 | v1 必做 | — | — | [0659](../specs/active/0659-range-tour-cli-import.md) [0691](../specs/active/0691-box-payload-tour.md) [0700](../specs/active/0700-parse-setting-tour.md) [0737](../specs/active/0737-text-records-tour.md) [0741](../specs/active/0741-result-must-use-tour.md) [0816](../specs/active/0816-result-propagation-tour.md) |
+| ◐ 部分 | V6 | v1.0 发行：双宿主安装包、使用材料与已知限制 | P5 验收与发布 | v1 必做 | — | 6 | [0272](../archive/specs/0272-preview-candidate-package.md) [0722](../specs/active/0722-preview-uninstall-consistency.md) [0733](../specs/active/0733-preview-manager-initialization.md) [0745](../specs/active/0745-preview-management-lifecycle-evidence.md) [0750](../specs/active/0750-formal-release-lifecycle-gate.md) [0766](../specs/active/0766-preview-archive-snapshot-path.md) [0770](../specs/active/0770-preview-malformed-package-diagnostics.md) [0805](../specs/active/0805-preview-offline-verification.md) [0811](../specs/active/0811-offline-release-evidence.md) [0812](../specs/active/0812-linux-program-sanitizer-evidence.md) [0813](../specs/active/0813-actions-release-provenance.md) [measurement-distribution](../proposals/measurement-distribution.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ⏸ 延后 | X03 | 性能基线与正式分发（M5 其余） | X v1 之外 | v1.x | — | — | [measurement-distribution](../proposals/measurement-distribution.md) |

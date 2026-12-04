@@ -5,7 +5,8 @@ use crate::{
     source::Span,
     type_checking::{
         BuiltinType, ExpressionCategory, FunctionParameterType, IntegerOperationDescriptor,
-        TypeKind,
+        IntegerOperationKind, ParameterMode, TextExtensionKind, TypeKind,
+        argument_mapping::MappedParameter,
     },
 };
 
@@ -38,6 +39,15 @@ impl Checker<'_> {
             return Ok(None);
         };
         let receiver_result = self.check_expression(receiver, None, None)?;
+        // checkedPlus also names a trusted String extension resolved by ordinary calls.
+        if TextExtensionKind::from_name(member).is_some()
+            && matches!(
+                self.kind(receiver_result.ty),
+                TypeKind::Builtin(BuiltinType::String)
+            )
+        {
+            return Ok(None);
+        }
         let receiver_exits = self.pending_expression_exit(receiver, receiver_result.falls_through);
         if !matches!(
             self.kind(receiver_result.ty),
@@ -87,7 +97,19 @@ impl Checker<'_> {
                 falls_through: receiver_result.falls_through,
             }));
         }
-        let mapping = self.map_arguments(&[], arguments, call_span)?;
+        let parameters = [MappedParameter {
+            name: Some("other".into()),
+            mode: ParameterMode::Borrow,
+            ty: receiver_result.ty,
+            span: None,
+        }];
+        let mapped_parameters: &[_] =
+            if matches!(operation_kind, IntegerOperationKind::CheckedArithmetic(_)) {
+                &parameters
+            } else {
+                &[]
+            };
+        let mapping = self.map_arguments(mapped_parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
             self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
@@ -98,10 +120,40 @@ impl Checker<'_> {
                 falls_through: receiver_result.falls_through,
             }));
         }
-        let return_type = target_builtin.map_or(receiver_result.ty, |target| self.builtin(target));
+        let argument = arguments.first().map(|argument| argument.value);
+        let mut falls_through = receiver_result.falls_through;
+        if let Some(argument) = argument {
+            let mut argument_exits = receiver_exits;
+            let checked = self.check_operand_flow(
+                argument,
+                Some(receiver_result.ty),
+                None,
+                &mut falls_through,
+                &mut argument_exits,
+            )?;
+            self.note_pending_exit(expression, argument_exits);
+            if self.is_error(checked.ty) || !self.assignable(checked.ty, receiver_result.ty) {
+                return Ok(Some(ExprCheck {
+                    ty: self.error_type(),
+                    falls_through,
+                }));
+            }
+        }
+        let target_type = target_builtin.map_or(receiver_result.ty, |target| self.builtin(target));
+        let return_type = if operation_kind.has_nullable_result() {
+            self.types.intern(TypeKind::Nullable(target_type))
+        } else {
+            target_type
+        };
         let function = self.types.intern(TypeKind::Function {
             move_only: false,
-            parameters: Vec::<FunctionParameterType>::new(),
+            parameters: mapped_parameters
+                .iter()
+                .map(|parameter| FunctionParameterType {
+                    mode: parameter.mode,
+                    ty: parameter.ty,
+                })
+                .collect(),
             return_type,
         });
         self.set_expression(callee, function);
@@ -110,13 +162,14 @@ impl Checker<'_> {
             .push(IntegerOperationDescriptor::new(
                 expression,
                 receiver,
+                argument,
                 receiver_result.ty,
                 return_type,
                 operation_kind,
             ));
         Ok(Some(ExprCheck {
             ty: return_type,
-            falls_through: receiver_result.falls_through,
+            falls_through,
         }))
     }
 }

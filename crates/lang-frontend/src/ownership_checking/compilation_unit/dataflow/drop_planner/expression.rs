@@ -1,8 +1,27 @@
 //! Source-qualified unit expression drop planning in evaluation order.
 use super::*;
-use crate::type_checking::UnitInterpolationPart;
+use crate::{source::Span, type_checking::UnitInterpolationPart};
 
 impl<'a, 'checker> DropPlanner<'a, 'checker> {
+    fn explicit_function_callee(
+        &self,
+        mut callee: ExpressionId,
+    ) -> Result<Option<(ExpressionId, Span)>, OwnershipCheckingError> {
+        loop {
+            let node = self.checker.parsed.ast().expressions().get(callee)?;
+            match node.payload() {
+                Expression::Group { expression } => callee = *expression,
+                Expression::CallableReference { receiver: None, .. } => {
+                    return Ok(self
+                        .checker
+                        .named_callable(callee)
+                        .map(|_| (callee, node.span())));
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+
     /// Keep the temporary handle through a field chain or its consuming shared call.
     fn read_temporary_rc_projection(
         &mut self,
@@ -48,11 +67,19 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             .typed
             .integer_operation(self.checker.unit_expression(id))
         {
-            return self.expression(
+            if !self.expression(
                 operation.receiver().expression(),
                 DropExpressionUse::Read,
                 state,
-            );
+            )? {
+                return Ok(false);
+            }
+            return match operation.argument() {
+                Some(argument) => {
+                    self.expression(argument.expression(), DropExpressionUse::Read, state)
+                }
+                None => Ok(true),
+            };
         }
         if let Some(receiver_id) = self
             .checker
@@ -286,16 +313,24 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 ..
             } => self.expression(operand, DropExpressionUse::Read, state),
             Expression::Propagate { value, .. } => {
-                self.expression(value, DropExpressionUse::Read, state)?;
-                for owned in state.values.iter().rev() {
-                    self.push_fact(PlannerDropFact::new(
-                        PlannerDropPoint::ControlTransfer(id),
-                        PlannerDropTarget::Named(owned.symbol),
-                        owned.origin,
-                    ));
+                let propagates = self
+                    .checker
+                    .typed
+                    .result_propagation(self.checker.unit_expression(id))
+                    .is_some();
+                let usage = if propagates {
+                    DropExpressionUse::Consume
+                } else {
+                    DropExpressionUse::Read
+                };
+                if !self.expression(value, usage, state)? {
+                    return Ok(false);
                 }
-                if let Some(receiver) = state.this {
-                    self.push_this_fact(PlannerDropPoint::ControlTransfer(id), receiver);
+                if propagates {
+                    // Only Err exits. The Ok continuation keeps its lexical owners.
+                    let mut exiting = state.clone();
+                    self.finish_return_iterations(id, &mut exiting);
+                    self.drop_all(PlannerDropPoint::ControlTransfer(id), &mut exiting);
                 }
                 Ok(true)
             }
@@ -306,6 +341,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 ..
             } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
                 self.plan_elvis(id, left, right, selection, state)
+            }
+            Expression::Binary { left, right, .. } if self.checker.is_infix_map_membership(id) => {
+                self.map_query(id, [left, right], state)
             }
             Expression::Binary {
                 left,
@@ -381,6 +419,21 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     Ok(true)
                 } else if let Some(owner) = self.checker.temporary_rc_payload_owner(id)? {
                     self.read_temporary_rc_projection(id, receiver, owner, usage, state)
+                } else if let Some(owner) = self.checker.temporary_box_payload_owner(id)? {
+                    let continues = self.expression(receiver, DropExpressionUse::Place, state)?;
+                    if continues && usage != DropExpressionUse::Place {
+                        self.push_fact(PlannerDropFact::new(
+                            PlannerDropPoint::AfterExpression(id),
+                            PlannerDropTarget::Temporary(owner.expression()),
+                            self.checker
+                                .parsed
+                                .ast()
+                                .expressions()
+                                .get(owner.expression())?
+                                .span(),
+                        ));
+                    }
+                    Ok(continues)
                 } else {
                     let receiver_use = if usage == DropExpressionUse::Place {
                         DropExpressionUse::Place
@@ -456,7 +509,15 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                                 }
                                 UnitCallArgumentOwnershipKind::SharedLoan
                                 | UnitCallArgumentOwnershipKind::ExclusiveLoan => {
-                                    if let Some(place) = self.checker.place(receiver)? {
+                                    let box_payload = contract.kind()
+                                        == UnitCallArgumentOwnershipKind::SharedLoan
+                                        && self.checker.box_value_owner(receiver)?.is_some();
+                                    let place = if box_payload {
+                                        self.checker.loan_place(receiver)?
+                                    } else {
+                                        self.checker.place(receiver)?
+                                    };
+                                    if let Some(place) = place {
                                         if !self.expression(
                                             receiver,
                                             DropExpressionUse::Place,
@@ -493,7 +554,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                                         )? {
                                             return Ok(false);
                                         }
-                                        let origin = if display_requirement
+                                        let origin = if box_payload {
+                                            self.checker.temporary_box_payload_owner(receiver)?
+                                        } else if display_requirement
                                             && contract.kind()
                                                 == UnitCallArgumentOwnershipKind::SharedLoan
                                         {
@@ -559,6 +622,10 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         let origin = self.checker.parsed.ast().expressions().get(lambda)?.span();
                         self.hold_literal_capture_borrows(id, callee, lambda, state);
                         self.register_pending_temporary(id, lambda, origin, false, state)?;
+                    } else if function_value
+                        && let Some((formation, origin)) = self.explicit_function_callee(callee)?
+                    {
+                        self.register_pending_temporary(id, formation, origin, false, state)?;
                     } else if self.capture_sources_at_call(id, callee).is_some() {
                         self.register_borrow_temporary_argument(
                             id,
@@ -613,15 +680,17 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         }
                         UnitCallArgumentOwnershipKind::SharedLoan
                         | UnitCallArgumentOwnershipKind::ExclusiveLoan => {
-                            // Rc operations can schedule the final handle release during
-                            // operand evaluation. A borrowed payload keeps it through the call.
+                            // Reading a payload can schedule its handle's last use.
+                            // A borrowed payload keeps the backing owner through the call.
                             if kind == UnitCallArgumentOwnershipKind::SharedLoan
                                 && contracts.and_then(|items| items.get(index)).is_some_and(
                                     |contract| !self.checker.copy_to_nullable_borrow(*contract),
                                 )
-                                && let Some(receiver) =
-                                    self.checker.rc_value_receiver(argument.value)?
-                                && let Some(place) = self.checker.place(receiver)?
+                                && let Some(receiver) = self
+                                    .checker
+                                    .rc_value_receiver(argument.value)?
+                                    .or(self.checker.box_value_owner(argument.value)?)
+                                && let Some(place) = self.checker.loan_place(receiver)?
                                 && state.position(place.root()).is_some()
                                 && !borrowed_roots.contains(&place.root())
                             {

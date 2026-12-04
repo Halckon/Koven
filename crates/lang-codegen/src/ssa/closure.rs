@@ -66,10 +66,11 @@ pub(in crate::ssa) mod integer {
         }
     }
 
-    pub(in crate::ssa) fn intrinsic_receiver_matches(
+    pub(in crate::ssa) fn intrinsic_call_matches(
         parsed: &ParsedFile,
         expression: ExpressionId,
         receiver: ExpressionId,
+        argument: Option<ExpressionId>,
     ) -> bool {
         let Ok(call) = parsed.ast().expressions().get(expression) else {
             return false;
@@ -83,7 +84,7 @@ pub(in crate::ssa) mod integer {
         else {
             return false;
         };
-        if !type_arguments.is_empty() || !arguments.is_empty() {
+        if !type_arguments.is_empty() || !arguments.iter().map(|arg| arg.value).eq(argument) {
             return false;
         }
         let Ok(callee) = parsed.ast().expressions().get(*callee) else {
@@ -885,9 +886,10 @@ pub(in crate::ssa) mod closure_content {
                 Operation::TaggedConstruct { payload, .. }
                 | Operation::HeapAllocate { payload, .. }
                 | Operation::SharedAllocate { payload, .. } => Some(value(*payload)),
-                Operation::NullableWrap { owner, .. } | Operation::NullableTake { owner, .. } => {
-                    Some(value(*owner))
-                }
+                Operation::NullableWrap { owner, .. }
+                | Operation::NullableTake { owner, .. }
+                | Operation::BoxUnbox { owner }
+                | Operation::TaggedTake { owner, .. } => Some(value(*owner)),
                 Operation::SharedRetain { owner } => Some(content(*owner)),
                 Operation::RootPlace { owner } => Some(value(*owner)),
                 Operation::BorrowBegin { place, .. } => Some(content(EntityId::Place(*place))),

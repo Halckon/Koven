@@ -148,6 +148,15 @@ pub(super) fn exclusive_field_base(function: &Function, origin: LoanId) -> Optio
     }
 }
 
+pub(super) fn is_current_receiver_field_loan(
+    function: &Function,
+    dependencies: &ReborrowDependencies,
+    loan: LoanId,
+) -> bool {
+    exclusive_field_base(function, loan)
+        .is_some_and(|base| is_current_receiver(function, dependencies, base))
+}
+
 pub(super) fn apply(
     module: &Module,
     function: &Function,

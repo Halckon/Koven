@@ -1,6 +1,6 @@
 //! Storage-only text operations. Public algorithms remain in the trusted Koven source.
 use super::{BuiltinType, ExternalTypeBinding, IntrinsicCallable, TypeEnvironment};
-use crate::name_resolution::ExternalSymbolId;
+use crate::{name_resolution::ExternalSymbolId, source::SourceId};
 
 /// 封闭的文本存储原语；只有宿主授权的文本源可发布对应调用事实。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -15,6 +15,8 @@ pub enum TextPrimitiveKind {
     CopyBytes,
     /// 复制已验证范围与 scalar 边界的 String 字节区间。
     CopySlice,
+    /// Write borrowed UTF-8 bytes to stdout and return the internal status.
+    StdoutWrite,
 }
 
 #[derive(Clone, Copy)]
@@ -28,11 +30,22 @@ impl TextPrimitiveKind {
         use BuiltinType::{Int, String, UByte};
         use TextOperandType::{Builtin as B, Bytes};
         match self {
-            Self::ByteLength => (&[B(String)], B(Int)),
+            Self::ByteLength | Self::StdoutWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
             Self::CopyBytes => (&[Bytes], B(String)),
             Self::CopySlice => (&[B(String), B(Int), B(Int)], B(String)),
+        }
+    }
+
+    pub(crate) fn is_authorized_source(
+        self,
+        environment: &TypeEnvironment,
+        source: SourceId,
+    ) -> bool {
+        match self {
+            Self::StdoutWrite => environment.stdout_source == Some(source),
+            _ => environment.is_authorized_text_source(source),
         }
     }
 }

@@ -91,6 +91,43 @@ pub(super) fn index_calls(
     Ok(calls)
 }
 
+/// An explicit reference can demand a function body without a direct call edge.
+pub(super) fn index_explicit_function_addresses(
+    owned: &dyn UnitLoweringFacts,
+    parsed_by_source: &[&ParsedFile],
+    templates: &[UnitFunctionTemplate],
+) -> Result<Vec<Vec<(UnitCallableTarget, Span)>>, LoweringError> {
+    use lang_frontend::{ownership_checking::UnitCallableOrigin, parser::Expression};
+
+    let mut addresses = vec![Vec::new(); templates.len()];
+    let scopes = CallScopes::new(
+        templates
+            .iter()
+            .map(|template| (template.source_unit, template.span)),
+    );
+    for source in scopes.0.keys().copied() {
+        let file = parsed_by_source[source.index()];
+        for (expression, node) in file.ast().expressions().iter() {
+            if !matches!(
+                node.payload(),
+                Expression::CallableReference { receiver: None, .. }
+            ) {
+                continue;
+            }
+            let id = UnitExpressionId::new(source, expression);
+            let Some(UnitCallableOrigin::KnownFunction(target)) =
+                owned.callable_origin(id).map(|fact| fact.origin())
+            else {
+                continue;
+            };
+            if let Some(owner) = scopes.owner(source, node.span())? {
+                addresses[owner].push((target, node.span()));
+            }
+        }
+    }
+    Ok(addresses)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

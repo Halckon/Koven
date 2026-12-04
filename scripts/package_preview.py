@@ -346,20 +346,13 @@ def assemble(package, binary, root, identity, target, rustc, cargo, build_args, 
         destination = package / 'tools' / filename
         shutil.copyfile(root / 'scripts' / filename, destination)
         destination.chmod(0o755 if filename.endswith('.sh') else 0o644)
-    examples = TUTORIAL.load_examples(root)
-    rows = [(row, sources) for row, sources in examples if row['id'] == 'parameter-report']
-    if len(rows) != 1:
-        raise ValueError('missing canonical parameter-report tutorial')
-    row, sources = rows[0]
+    row, inputs = TUTORIAL.parameter_report_files(TUTORIAL.load_examples(root))
     consumer.validate_contract(row)
     example = package / 'examples/parameter-report'
-    for filename, source in sources.items():
+    for filename, data in inputs.items():
         destination = example / filename
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(source, encoding='utf-8')
-    (example / 'project.toml').write_text('schema = "koven.project"\nversion = 1\n\n[project]\n'
-                                       'name = "tutorial"\nsource-roots = ["src"]\n', encoding='utf-8')
-    write_json(example / 'contract.json', row)
+        destination.write_bytes(data)
     crates = crate_materials(components, root, package)
     platform = platform_materials(sysroot, host, components, package)
     composition = {'crates': crates, **platform}

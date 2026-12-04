@@ -259,7 +259,7 @@ impl Builder<'_, '_> {
         }
         #[cfg(feature = "d10-catalog-experiment")]
         let entry_scalar_start = self.entry_position();
-        let lowered = self.expression(initializer);
+        let lowered = self.expression_for_storage(initializer, declared);
         self.expected_nullable = saved_expected;
         let Lowered::Value(value) = lowered? else {
             return Ok(Lowered::Diverged);
@@ -293,6 +293,10 @@ impl Builder<'_, '_> {
         self.bridge_suffix_emitted(suffix, Some(binding), span)?;
         self.bridge_entry_emitted(entry, binding, span)?;
         self.bindings.insert(symbol, binding);
+        if crate::ssa::refine::elvis::initialized_int_val(self.inputs, kind, declared, initializer)
+        {
+            self.initialized_int_vals.insert(symbol);
+        }
         self.form_loop_resource_binding(
             self.unit(initializer),
             symbol,

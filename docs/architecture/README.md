@@ -87,6 +87,15 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | Diagnostic、fixture、矩阵与压力测试 | [诊断与测试](diagnostics-and-tests.md) |
 | CLI、project、LSP、formatter、编辑器 grammar | [工具链](tooling.md) |
 
+`preview_manager.py` 将带原文件名的快照放入独立暂存目录，供 checksum 及解包对账，见 [SPEC-0766](../specs/active/0766-preview-archive-snapshot-path.md)。
+`preview_manager.py` 在管理锁内先移出卸载版本，再清理残余文件。清理失败的成功回执保留残留路径，见 [SPEC-0722](../specs/active/0722-preview-uninstall-consistency.md)。
+管理器 CLI 为损坏归档和非对象已安装清单提供稳定诊断，见 [SPEC-0770](../specs/active/0770-preview-malformed-package-diagnostics.md)。
+
+`check_release_evidence.py` 核对 Preview、双宿主 Conformance 与 Linux sanitizer 的本地候选身份。
+完整能力模式从候选 Git blob 读取语料，用已锁定的双宿主账本字节复算原始行为。严格程序模式按 [SPEC-0812](../specs/active/0812-linux-program-sanitizer-evidence.md) 复核 Linux ASan/LSan 的原始布局与 ZIP。
+使用方式和退出条件见 [正式候选离线证据门禁](../specs/active/0811-offline-release-evidence.md)。
+`check_release_actions.py` 将离线回执与同一个 GitHub run attempt 的成功步骤及七份原始归档对账，见 [SPEC-0813](../specs/active/0813-actions-release-provenance.md)。
+
 - [Unit 根替换后 Break](unit-replace-break-owner.md)、[共同出口 Replace 返回](unit-replace-return-owner.md)：真实替换的双 catalog、独立出口与严格 B 尾句 carrier，不提供一般 phi
 - [开放 loop owner 终止端](unit-open-loop-owner.md)：统一 Break/live 与 Return/delivered 产品，独立 P/Q Return 与旧接口投影
 - [Unit 不变循环输入后缀](unit-invariant-loop-suffix.md)：正常或裸 Break While 退出路径的真实输入 Move/Bind/Drop
