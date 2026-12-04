@@ -643,6 +643,12 @@ impl Builder<'_, '_> {
                 self.expression(left, ExpressionUse::Read, live)
             }
             Expression::Binary { left, right, .. } => {
+                if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(left))
+                {
+                    return self.expression(left, ExpressionUse::Read, LiveSet::new());
+                }
                 let live = self.expression(right, ExpressionUse::Read, live_after)?;
                 self.expression(left, ExpressionUse::Read, live)
             }
@@ -763,6 +769,33 @@ impl Builder<'_, '_> {
             Expression::Call {
                 callee, arguments, ..
             } => {
+                let receiver = self
+                    .checker
+                    .receiver_contracts_by_call
+                    .get(&self.checker.unit_expression(id))
+                    .copied();
+                match receiver.map(|contract| (contract.source(), contract.kind())) {
+                    Some((
+                        crate::type_checking::UnitCallReceiverOrigin::Expression(receiver),
+                        kind,
+                    )) if self.checker.is_nothing_expression(receiver) => {
+                        let usage = if kind == UnitCallArgumentOwnershipKind::Value {
+                            ExpressionUse::Consume {
+                                parameter_span: None,
+                            }
+                        } else {
+                            ExpressionUse::Read
+                        };
+                        return self.expression(receiver.expression(), usage, LiveSet::new());
+                    }
+                    None if self
+                        .checker
+                        .is_nothing_expression(self.checker.unit_expression(callee)) =>
+                    {
+                        return self.expression(callee, ExpressionUse::Read, LiveSet::new());
+                    }
+                    _ => {}
+                }
                 let contracts = self
                     .checker
                     .contracts_by_call
@@ -795,11 +828,6 @@ impl Builder<'_, '_> {
                     };
                     live = self.expression(argument.value, argument_usage, live)?;
                 }
-                let receiver = self
-                    .checker
-                    .receiver_contracts_by_call
-                    .get(&self.checker.unit_expression(id))
-                    .copied();
                 match receiver.map(|contract| (contract.source(), contract.kind())) {
                     Some((
                         crate::type_checking::UnitCallReceiverOrigin::Expression(receiver),
@@ -821,6 +849,12 @@ impl Builder<'_, '_> {
                 }
             }
             Expression::Index { receiver, index } => {
+                if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(receiver))
+                {
+                    return self.expression(receiver, ExpressionUse::Read, LiveSet::new());
+                }
                 let outer_roots = self.index_roots.len();
                 if self.checker.element_place_descriptor(id)?.is_some()
                     && let Some(place) = self.checker.place(id)?

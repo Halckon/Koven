@@ -1,6 +1,9 @@
-//! Pure Unit production ownership regressions (SPEC-0392 §655–§656):
+//! Pure Unit production ownership regressions (SPEC-0392 §655–§661):
 //! - Element assignment diverging-operand drop truncation (`drop_planner/assignment.rs`)
 //! - Field-projection assignment target liveness (`dataflow/liveness.rs`)
+//! - Generic Elvis non-null liveness & Call diverging-argument truncation (`dataflow/liveness.rs`)
+//! - Propagate & generic Elvis drop-planner divergence handling (`drop_planner/expression.rs`)
+//! - Binary/Index/Call diverging prefix liveness truncation (`dataflow/liveness.rs`)
 
 #[path = "support/borrow_rejection_unit.rs"]
 mod borrow_rejection_unit;
@@ -123,7 +126,8 @@ fn unit_elvis_with_diverging_rhs_preserves_owner_liveness_across_non_null_path()
                 fun run(): Int {\n\
                     val s = \"a\"\n\
                     val x = maybe(s) ?: return 0\n\
-                    return x + peek(s)\n\
+                    val y = peek(s)\n\
+                    return x + y\n\
                 }";
     for rooted in [false, true] {
         let (_, unit) = borrow_rejection_unit::checked(
@@ -137,23 +141,25 @@ fn unit_elvis_with_diverging_rhs_preserves_owner_liveness_across_non_null_path()
             "Unit ({rooted}) diagnostics: {:?}",
             unit.diagnostics()
         );
-        assert!(
-            !unit.drops().iter().any(|d| {
+        let call_return_drops: Vec<_> = unit
+            .drops()
+            .iter()
+            .filter(|d| {
                 matches!(d.target(), UnitDropTarget::Named(_))
-                    && matches!(
-                        d.point(),
-                        UnitDropPoint::AfterExpression(_) | UnitDropPoint::CallReturn(_)
-                    )
-            }),
-            "Unit ({rooted}) must not drop `s` at `maybe(s)` when non-null path continues to `peek(s)`: {:?}",
-            unit.drops()
+                    && matches!(d.point(), UnitDropPoint::CallReturn(_))
+            })
+            .collect();
+        assert_eq!(
+            call_return_drops.len(),
+            1,
+            "Unit ({rooted}) should emit only 1 CallReturn drop for `s` (at second `peek(s)`, not `maybe(s)`), got {call_return_drops:?}"
         );
         assert!(
             unit.drops().iter().any(|d| {
                 matches!(d.target(), UnitDropTarget::Named(_))
                     && matches!(d.point(), UnitDropPoint::ControlTransfer(_))
             }),
-            "Unit ({rooted}) should drop `s` at control transfers after `maybe(s)`: {:?}",
+            "Unit ({rooted}) should drop `s` at control transfer `return 0` as well: {:?}",
             unit.drops()
         );
     }
@@ -188,6 +194,103 @@ fn unit_call_with_diverging_argument_does_not_keep_owner_live_for_dead_trailing_
                     && matches!(d.point(), UnitDropPoint::CallReturn(_))
             }),
             "Unit ({rooted}) should drop `s` at `peek(s)` CallReturn when trailing `peek(s)` after `return 0` is dead: {:?}",
+            unit.drops()
+        );
+    }
+}
+
+#[test]
+fn unit_propagate_with_diverging_operand_emits_no_duplicate_control_transfer_drop() {
+    let text = "fun run(): Int? {\n\
+                    val s = \"a\"\n\
+                    val x = (return null)?\n\
+                    return x\n\
+                }";
+    for rooted in [false, true] {
+        let (_, unit) = borrow_rejection_unit::checked(
+            text,
+            "unit_flow_liveness.ko",
+            rooted,
+            standard_environments(),
+        );
+        assert!(
+            unit.diagnostics().is_empty(),
+            "Unit ({rooted}) diagnostics: {:?}",
+            unit.diagnostics()
+        );
+        let named_drops: Vec<_> = unit
+            .drops()
+            .iter()
+            .filter(|d| matches!(d.target(), UnitDropTarget::Named(_)))
+            .collect();
+        assert_eq!(
+            named_drops.len(),
+            1,
+            "Unit ({rooted}) should emit exactly 1 ControlTransfer drop for `s` (at inner `return`), not a duplicate at outer `?`: {named_drops:?}"
+        );
+    }
+}
+
+#[test]
+fn unit_generic_elvis_with_diverging_rhs_keeps_following_scope_drops_reachable() {
+    let text = "fun maybe(): Int? = 1\n\
+                fun run(): Int {\n\
+                    val s = \"a\"\n\
+                    val x = maybe() ?: return 0\n\
+                    val y = s\n\
+                    return x\n\
+                }";
+    for rooted in [false, true] {
+        let (_, unit) = borrow_rejection_unit::checked(
+            text,
+            "unit_flow_liveness.ko",
+            rooted,
+            standard_environments(),
+        );
+        assert!(
+            unit.diagnostics().is_empty(),
+            "Unit ({rooted}) diagnostics: {:?}",
+            unit.diagnostics()
+        );
+        assert!(
+            unit.drops().iter().any(|d| {
+                matches!(d.target(), UnitDropTarget::Named(_))
+                    && matches!(d.point(), UnitDropPoint::ControlTransfer(_))
+            }),
+            "Unit ({rooted}) should still emit ControlTransfer drop for `y` after `maybe() ?: return 0`: {:?}",
+            unit.drops()
+        );
+    }
+}
+
+#[test]
+fn unit_diverging_binary_lhs_ignores_dead_rhs_liveness() {
+    let text = "fun peek(borrow s: String): Int = 0\n\
+                fun run(cond: Boolean): Int {\n\
+                    val s = \"a\"\n\
+                    if (cond) {\n\
+                        val _ = (return 0) == peek(s)\n\
+                    }\n\
+                    return 0\n\
+                }";
+    for rooted in [false, true] {
+        let (_, unit) = borrow_rejection_unit::checked(
+            text,
+            "unit_flow_liveness.ko",
+            rooted,
+            standard_environments(),
+        );
+        assert!(
+            unit.diagnostics().is_empty(),
+            "Unit ({rooted}) diagnostics: {:?}",
+            unit.diagnostics()
+        );
+        assert!(
+            !unit.drops().iter().any(|d| {
+                matches!(d.target(), UnitDropTarget::Named(_))
+                    && matches!(d.point(), UnitDropPoint::CallReturn(_))
+            }),
+            "Unit ({rooted}) should not emit CallReturn drop on dead `peek(s)` RHS: {:?}",
             unit.drops()
         );
     }
