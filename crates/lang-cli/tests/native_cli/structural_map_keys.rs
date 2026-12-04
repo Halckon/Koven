@@ -1,6 +1,43 @@
 use super::assert_both_native_entries;
 
 #[test]
+fn closed_generic_enum_keys_replay_the_original_map_source() {
+    assert_both_native_entries(
+        include_str!("../fixtures/generic-enum-map-key/main.ko"),
+        b"generic enum keys\n",
+    );
+}
+
+#[test]
+fn closed_generic_enum_keys_use_distinct_concrete_payload_layouts() {
+    assert_both_native_entries(
+        r#"
+enum class Key<T> { Found(value: T), Fixed(marker: Char), Empty }
+fun wide(value: Long): Key<Long> = Key.Found(value)
+fun bit(value: Boolean): Key<Boolean> = Key.Found(value)
+fun flagMarker(): Key<Boolean> = Key.Fixed('界')
+
+fun main(): Unit {
+    var numbers = mutableMapOf<Key<Long>, Int>()
+    numbers.put(wide(4294967336L), 19)
+    numbers.put(wide(40L), 29)
+    if (numbers.size != 2 || numbers.get(wide(4294967336L)) != 19 ||
+        numbers.get(wide(40L)) != 29) { error("wide payload") }
+
+    var flags = mutableMapOf<Key<Boolean>, Int>()
+    flags.put(bit(true), 39)
+    flags.put(bit(false), 49)
+    flags.put(flagMarker(), 59)
+    if (flags.size != 3 || flags.get(bit(true)) != 39 ||
+        flags.get(bit(false)) != 49 || flags.get(flagMarker()) != 59) { error("flag payload") }
+    println("enum key layouts")
+}
+"#,
+        b"enum key layouts\n",
+    );
+}
+
+#[test]
 fn non_generic_copyable_keys_use_closed_generic_value_fields() {
     assert_both_native_entries(
         include_str!("../fixtures/l1-composed-map-key/main.ko"),

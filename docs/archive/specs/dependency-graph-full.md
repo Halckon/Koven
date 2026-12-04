@@ -623,6 +623,7 @@ subgraph Gactive["现行 active"]
   S0747["S0747<br/>内建 Boolean 和 Char 的可空等值"]
   S0749["S0749<br/>直接读取 Result 传播后的值类字段"]
   S0750["S0750<br/>正式 v1 发布回执要求双宿主版本管理证据"]
+  S0751["S0751<br/>活动 Result 错误载荷的名义 Display 插值"]
   S0752["S0752<br/>Copyable 值类的 Float 与 Double 字段投影"]
   S0756["S0756<br/>Result 后缀传播的非泛型 Copyable 枚举成功值"]
   S0758["S0758<br/>具名可空标量的 Elvis 与插值"]
@@ -678,6 +679,7 @@ subgraph Gactive["现行 active"]
   S0845["S0845<br/>Map 的 Copyable 值类和枚举查询接 Elvis"]
   S0846["S0846<br/>进程入口显示内建标量错误"]
   S0847["S0847<br/>含闭合泛型字段的非泛型 Map 键"]
+  S0848["S0848<br/>闭合泛型 Copyable 枚举 Map 键"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1958,6 +1960,7 @@ S0821 --> S0823
 S0821 --> S0827
 S0821 --> S0829
 S0821 --> S0833
+S0821 --> S0848
 S0823 --> S0827
 S0824 --> S0826
 S0825 --> S0830
@@ -1967,15 +1970,18 @@ S0826 --> S0836
 S0827 --> S0829
 S0828 --> S0833
 S0829 --> S0836
+S0830 --> S0751
 S0831 --> S0842
 S0833 --> S0834
 S0834 --> S0836
 S0836 --> S0593
 S0838 --> S0840
+S0839 --> S0751
 S0841 --> S0843
 S0841 --> S0845
 S0843 --> S0845
 S0844 --> S0847
+S0844 --> S0848
 ```
 
 ## 节点链接
@@ -2594,6 +2600,7 @@ S0844 --> S0847
 | SPEC-0747 | active | [0747-inline-nullable-boolean-char-equality.md](../../specs/active/0747-inline-nullable-boolean-char-equality.md) |
 | SPEC-0749 | active | [0749-direct-result-value-field-projection.md](../../specs/active/0749-direct-result-value-field-projection.md) |
 | SPEC-0750 | active | [0750-formal-release-lifecycle-gate.md](../../specs/active/0750-formal-release-lifecycle-gate.md) |
+| SPEC-0751 | active | [0751-active-nominal-payload-display.md](../../specs/active/0751-active-nominal-payload-display.md) |
 | SPEC-0752 | active | [0752-refined-floating-value-field-projection.md](../../specs/active/0752-refined-floating-value-field-projection.md) |
 | SPEC-0756 | active | [0756-copyable-enum-result-success.md](../../specs/active/0756-copyable-enum-result-success.md) |
 | SPEC-0758 | active | [0758-named-nullable-scalar-elvis.md](../../specs/active/0758-named-nullable-scalar-elvis.md) |
@@ -2649,6 +2656,7 @@ S0844 --> S0847
 | SPEC-0845 | active | [0845-map-nominal-elvis.md](../../specs/active/0845-map-nominal-elvis.md) |
 | SPEC-0846 | active | [0846-scalar-result-process-entry.md](../../specs/active/0846-scalar-result-process-entry.md) |
 | SPEC-0847 | active | [0847-composed-generic-value-map-key.md](../../specs/active/0847-composed-generic-value-map-key.md) |
+| SPEC-0848 | active | [0848-concrete-generic-enum-map-key.md](../../specs/active/0848-concrete-generic-enum-map-key.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

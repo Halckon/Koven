@@ -2,7 +2,8 @@
 
 use lang_frontend::{
     ownership_checking::{
-        UnitReceiverOwnershipFact, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+        OwnershipBindingKind, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget,
     },
     parser::Expression,
     type_checking::{
@@ -142,6 +143,81 @@ impl RefineInputs<'_> {
             _ => (ty, false),
         };
         self.concrete(layout).map(|ty| (ty, enum_case))
+    }
+
+    /// A named owner of the standard Result, narrowed to its declared Err payload.
+    pub(super) fn owned_result_error_display_payload(
+        &self,
+        operand: UnitExpressionId,
+        ty: UnitTypeId,
+    ) -> Option<UnitAggregateProjectionDescriptor> {
+        let types = self.typed.types();
+        if operand.source_unit() != self.source_unit
+            || !matches!(types.get(ty), Some(UnitTypeKind::Nominal { .. }))
+            || self.typed.copyability(ty) != Copyability::MoveOnly
+        {
+            return None;
+        }
+        let projection = self.typed.aggregate_projection(operand)?;
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return None;
+        };
+        if projection.kind() != UnitAggregateProjectionKind::Field
+            || projection.expression() != operand
+            || self.concrete(projection.ty()) != Some(ty)
+            || receiver.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        let UnitTypeKind::EnumCase { root, case } =
+            types.get(self.typed.expression_type(receiver)?)?
+        else {
+            return None;
+        };
+        let carrier = self.concrete(*root)?;
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = types.get(carrier)?
+        else {
+            return None;
+        };
+        let [_, error] = arguments.as_slice() else {
+            return None;
+        };
+        if Some(*declaration) != self.names.builtin_result_declaration() || *error != ty {
+            return None;
+        }
+        let err = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?
+            .enum_cases()
+            .iter()
+            .find(|variant| variant.type_symbol() == *case && variant.name() == "Err")?;
+        let [field] = err.payloads() else {
+            return None;
+        };
+        let owner = crate::ssa::borrow_result_support::ungroup(
+            self.parsed,
+            receiver.expression(),
+            self.span,
+        )
+        .ok()?;
+        let owner = self.parsed.ast().expressions().get(owner).ok()?;
+        let span = owner.span();
+        let symbol = *self.references.get(&(span.start(), span.end()))?;
+        (field.symbol() == projection.field()
+            && matches!(owner.payload(), Expression::Name)
+            && self.concrete(self.typed.symbol_type(symbol)?) == Some(carrier)
+            && (self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
+                || self
+                    .owned
+                    .formed_owned_locals()
+                    .binary_search(&symbol)
+                    .is_ok()))
+        .then_some(projection)
     }
 
     /// An active field using the existing Copyable enum projection path.

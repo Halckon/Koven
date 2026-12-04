@@ -170,13 +170,20 @@ pub(super) fn is_hashable_type<'a>(
             Some(UnitTypeKind::Nominal {
                 declaration,
                 arguments,
-            }) if context == PayloadContext::ValueClass => {
+            }) if context == PayloadContext::ValueClass
+                || (context == PayloadContext::Enum && field == ty) =>
+            {
                 let Some(descriptor) = nominal(*declaration) else {
                     return false;
                 };
+                let expected_kind = if context == PayloadContext::Enum {
+                    NominalKind::EnumClass
+                } else {
+                    NominalKind::ValueClass
+                };
                 let parameters = descriptor.type_parameters();
                 // All arguments must be closed. Only fields contribute to Hashable.
-                if descriptor.kind() != NominalKind::ValueClass
+                if descriptor.kind() != expected_kind
                     || parameters.len() != arguments.len()
                     || !arguments
                         .iter()
@@ -185,20 +192,36 @@ pub(super) fn is_hashable_type<'a>(
                 {
                     return false;
                 }
-                // Existing layouts support a direct owner parameter or an already
-                // closed field. Apply the same Hashable check to the resolved field.
+                // Match a direct owner parameter by declaration identity.
+                let resolve = |template| match types.get(template) {
+                    Some(UnitTypeKind::TypeParameter(parameter)) => parameters
+                        .iter()
+                        .position(|id| id == parameter)
+                        .map(|index| arguments[index]),
+                    Some(_) => Some(template),
+                    None => None,
+                };
+                if expected_kind == NominalKind::EnumClass {
+                    // Concrete generic enum keys use the existing scalar payload family.
+                    if !descriptor.enum_cases().iter().all(|case| {
+                        case.payloads().iter().all(|payload| {
+                            matches!(
+                                resolve(payload.ty()).and_then(|ty| types.get(ty)),
+                                Some(UnitTypeKind::Builtin(builtin)) if enum_scalar(*builtin)
+                            )
+                        })
+                    }) {
+                        return false;
+                    }
+                    continue;
+                }
+
+                // Non-parameter value fields still need an already closed template.
                 for field in descriptor.fields() {
-                    let field_ty = field.ty();
-                    let resolved = match types.get(field_ty) {
-                        Some(UnitTypeKind::TypeParameter(parameter)) => {
-                            let Some(index) = parameters.iter().position(|id| id == parameter)
-                            else {
-                                return false;
-                            };
-                            arguments[index]
-                        }
-                        _ if closed.is_concrete(types, field_ty).unwrap_or(false) => field_ty,
-                        _ => return false,
+                    let Some(resolved) = resolve(field.ty())
+                        .filter(|ty| closed.is_concrete(types, *ty).unwrap_or(false))
+                    else {
+                        return false;
                     };
                     fields.push((resolved, context));
                 }

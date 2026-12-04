@@ -49,6 +49,7 @@
 [SPEC-0747：内建 Boolean 和 Char 的可空等值](0747-inline-nullable-boolean-char-equality.md)。
 [SPEC-0749：直接读取 Result 传播后的值类字段](0749-direct-result-value-field-projection.md)。
 [SPEC-0750：正式 v1 发布回执要求双宿主版本管理证据](0750-formal-release-lifecycle-gate.md)。
+[SPEC-0751：活动 Result 错误载荷的名义 Display 插值](0751-active-nominal-payload-display.md)。
 [SPEC-0756：Result 后缀传播的非泛型 Copyable 枚举成功值](0756-copyable-enum-result-success.md)。
 [SPEC-0764：Refine 复用普通类的可空自引用字段布局](0764-recursive-class-refine-storage.md)。
 [SPEC-0758：具名可空标量的 Elvis 与插值](0758-named-nullable-scalar-elvis.md)。
@@ -94,6 +95,7 @@
 [SPEC-0845：Map 的 Copyable 值类和枚举查询接 Elvis](0845-map-nominal-elvis.md)。
 [SPEC-0846：进程入口显示内建标量错误](0846-scalar-result-process-entry.md)。
 [SPEC-0847：含闭合泛型字段的非泛型 Map 键](0847-composed-generic-value-map-key.md)。
+[SPEC-0848：闭合泛型 Copyable 枚举 Map 键](0848-concrete-generic-enum-map-key.md)。
 [SPEC-0811：接通正式候选离线证据门禁](0811-offline-release-evidence.md)。
 [SPEC-0812：核对 Linux ASan/LSan 的 V1 程序归档](0812-linux-program-sanitizer-evidence.md)。
 [SPEC-0813：核对正式发布的 Actions 来源](0813-actions-release-provenance.md)。

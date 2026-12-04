@@ -64,6 +64,7 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 - [SPEC-0746：活动 Result 字符串字段的显式复制](active/0746-active-result-string-clone.md)。
 - [SPEC-0749：直接读取 Result 传播后的值类字段](active/0749-direct-result-value-field-projection.md)。
 - [SPEC-0750：正式 v1 发布回执要求双宿主版本管理证据](active/0750-formal-release-lifecycle-gate.md)。
+- [SPEC-0751：活动 Result 错误载荷的名义 Display 插值](active/0751-active-nominal-payload-display.md)。
 - [SPEC-0756：Result 后缀传播的非泛型 Copyable 枚举成功值](active/0756-copyable-enum-result-success.md)。
 - [SPEC-0764：Refine 复用普通类的可空自引用字段布局](active/0764-recursive-class-refine-storage.md)。
 - [SPEC-0760：Map 标量查询直接接 Elvis](active/0760-copyable-map-lookup-elvis.md)。

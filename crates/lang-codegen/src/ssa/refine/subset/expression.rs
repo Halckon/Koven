@@ -713,6 +713,12 @@ impl Checker<'_, '_> {
         if self.inputs.copyable_enum_display_payload(self.id(root), ty) {
             return self.expression(expression);
         }
+        if let Some(payload) = self
+            .inputs
+            .owned_result_error_display_payload(self.id(root), ty)
+        {
+            return self.borrowed_enum_payload(payload) == Some(true);
+        }
         if self
             .inputs
             .typed

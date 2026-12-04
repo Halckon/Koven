@@ -1,6 +1,47 @@
 use super::assert_both_native_entries;
 
 #[test]
+fn active_result_error_display_borrows_for_each_interpolation() {
+    assert_both_native_entries(
+        include_str!("../fixtures/active-result-error-display-0751/repeated-display.ko"),
+        include_bytes!("../fixtures/active-result-error-display-0751/repeated-display.stdout"),
+    );
+}
+
+#[test]
+fn text_log_summary_interpolates_an_active_error_with_a_constant_formatter() {
+    let program = include_str!("../../../../conformance/programs/text_log_summary/main.ko");
+    let formatter = r#"override fun toString(): String = when (this) {
+        is BadLine -> "line ${line}: " + detail
+        is BadUtf8 -> "invalid utf-8 at byte ${offset}"
+    }"#;
+    assert!(program.contains(formatter));
+    let source = program.replacen(
+        formatter,
+        r#"override fun toString(): String = "parse failure""#,
+        1,
+    );
+    let oracle = include_str!("../../../../conformance/programs/text_log_summary/expected.txt");
+    assert!(oracle.contains("err: line 2: bad digit"));
+    let expected = oracle.replacen("err: line 2: bad digit", "err: parse failure", 1);
+    assert_both_native_entries(&source, expected.as_bytes());
+}
+
+#[test]
+fn ordinary_class_field_display_still_uses_its_declared_formatter() {
+    assert_both_native_entries(
+        r#"class Issue(val text: String) : Display {
+    override fun toString(): String = this.text.clone()
+}
+class Envelope(val issue: Issue)
+fun describe(own envelope: Envelope): String = "item: ${envelope.issue}"
+fun main(): Unit { println(describe(Envelope(Issue("field é\0value")))) }
+"#,
+        "item: field é\0value\n".as_bytes(),
+    );
+}
+
+#[test]
 fn active_copyable_result_fields_use_their_display_in_source_order() {
     assert_both_native_entries(
         r#"value class Label(val count: Int) : Display {

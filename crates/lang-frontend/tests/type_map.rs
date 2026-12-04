@@ -17,6 +17,9 @@ use parser_test_assertions::parse_file_twice;
 #[path = "type_map/consume.rs"]
 mod consume;
 
+#[path = "type_map/generic_enum_keys.rs"]
+mod generic_enum_keys;
+
 #[path = "type_map/generic_value_keys.rs"]
 mod generic_value_keys;
 
@@ -305,7 +308,7 @@ fn copyable_enum_map_keys_require_hashable_leaf_fields_in_value_class_payloads()
 }
 
 #[test]
-fn enum_map_keys_reject_unsupported_payloads_and_generic_types() {
+fn enum_map_keys_reject_unsupported_payloads() {
     for (declarations, key) in [
         (
             "enum class Part { Number(number: Long), Invalid(number: Float) }\n\
@@ -317,7 +320,6 @@ fn enum_map_keys_reject_unsupported_payloads_and_generic_types() {
              enum class Key { Code(part: Part), Empty }",
             "Key",
         ),
-        ("enum class Key<T> { Code(value: T), Empty }", "Key<Int>"),
     ] {
         let source = format!(
             "{declarations}\n\

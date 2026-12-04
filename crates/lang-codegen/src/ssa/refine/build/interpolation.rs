@@ -135,7 +135,16 @@ impl Builder<'_, '_> {
                         == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
                 })
         {
-            let (loan, created, reads) = self.field_projection_loan(root, operand_span)?;
+            let (loan, created, reads) = if self
+                .inputs
+                .owned_result_error_display_payload(self.unit(root), ty)
+                .is_some()
+            {
+                self.borrowed_string_field_loan(root, ty, operand_span)?
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, operand_span))?
+            } else {
+                self.field_projection_loan(root, operand_span)?
+            };
             field_loans = created;
             field_reads = reads;
             Some(loan)
