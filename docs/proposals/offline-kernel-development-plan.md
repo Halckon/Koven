@@ -496,13 +496,26 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 在双文件项目的临时副本用 [Caller.ko](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/Caller.ko) 替换 `src/app/Wrap.ko`，运行 `"$KOVENC" --message-format=json check --project project.toml`。叶函数与字段在 `lib`，表达式体包装函数、零参调用方和 Own 消费函数在 `app`。基线在最后一次 `println(view)` 前移动无关对象，随后移动实际来源，静态检查接受。只交换两次 `consume` 的实参就得到 L0135，主位置指向过早的移动，两个标签分别指向初始化调用的实际来源和所选 Own 形参。
 
-离线宿主从同一快照取得这些绑定和全部直线语句，将双文件来源证明交给调用方查询。逆序具名实参仍按所选形参决定来源。消费函数必须在 wrapper 文件内；其他文件的形参区间不能当作本文件位置。仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins project_caller_cases`。
+离线宿主从同一快照取得这些绑定和全部直线语句，将双文件来源证明交给调用方查询。逆序具名实参仍按所选形参决定来源。该双文件布局下，消费函数必须和调用方同在 wrapper 文件内。其他文件的形参区间不能当作本文件位置。仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins project_caller_cases`。
 
 在两个包都使用 `Same.ko` 的布局下，更换来源对象、实参顺序写法以及用途（正常最后使用、提前移动、未使用、重复读取），共 16 个项目。三份固定编译器各接受 12 例、拒绝 4 例。宿主按两种文件顺序重放，96 次的接受或拒绝均与 v1 一致。12 次 v1 拒绝均核对三个区间的完整文件路径与字节坐标。成功例的结束位置另外对照源码中的最后一次读取语句末端，未读取时对照初始化语句末端。 三份编译器另执行了全部 36 个接受项目。未使用时 stdout 为空，使用一次或两次时分别输出一行或两行所选对象的字段值，全部退出 0，stderr 为空。
 
+### 调用方独占第三个文件
+
+同一项目中，leaf、wrapper 和调用方分别放在 `src/lib/Same.ko`、`src/app/Same.ko` 和 `src/client/Same.ko`。沿用上节项目清单和 leaf，将 `Caller.ko` 从消费函数声明起移到 client。完整拼接方式及含多字节注释的输入见[项目回归](../../scripts/loan_kernel/phase2_replay/tests/project_caller_cases/mod.rs)。变换四份程序的文件加载顺序，共 24 次宿主重放。用上节的 `project_caller_cases` 命令可复验。
+
+宿主在同一份 Phase 2 快照中按路径和声明身份选择函数。内核的 `caller::check_in_caller_file` 复用已验证的返回来源，单独按调用方文件长度检查实参、消费形参和所有事件。字段声明仍属于 leaf。长度检查不能识别文件，宿主还须拒绝同签名的错误调用目标和来自另一文件的消费形参。这里只覆盖同一编译单元内的直线调用。
+
+在 macOS arm64 上用 `728508a6a9945587526865b741e373752c982a1c` 和 `b71aa5d43a89d1202d57a493e9607b90e40838fa` 的工件分别执行四个项目的 `check --project project.toml` 和 `run --project project.toml --entry client.main`。两版结果一致。最后读取后再消费来源时，位置调用输出 `first`，逆序具名调用输出 `other`。对应的借用结束位置 272 和 290 由宿主与源码核对，CLI 未提供该内部位置。提前消费时两个命令均在编译期以 L0135 拒绝。三个区间均属于 client 文件，按字节计，右端不含。
+
+| 提前消费 | 主区间 | 借用来源 | 消费形参 |
+|---|---|---|---|
+| 位置实参 | `248..253` | `222..227` | `82..98` |
+| 逆序具名实参 | `266..271` | `247..252` | `82..98` |
+
 ### 双出口包装函数的调用方借用
 
-用同一项目中 `src/app/Wrap.ko` 的双出口 `nameOf` 替换 `Caller.ko` 中的表达式体版本，在调用处传入字面量 `true` 或 `false`。宿主先验证两个返回出口均借用约定的来源，再按 Phase 2 选中的形参绑定调用方对象。未选出口返回另一对象仍会使来源证明失败。调用表达式（例如有打印副作用的 `decide()`）超出本切片。运行上一节的 `project_caller_cases` 命令可复验这些边界。
+用同一项目中 `src/app/Wrap.ko` 的双出口 `nameOf` 替换 `Caller.ko` 中的表达式体版本，在调用处传入字面量 `true` 或 `false`。宿主先验证两个返回出口均借用约定的来源，再按 Phase 2 选中的形参绑定调用方对象。未选出口返回另一对象仍会使来源证明失败。调用表达式（例如有打印副作用的 `decide()`）超出本切片。运行[跨文件返回借用](#跨文件返回借用在调用方的最后使用)中的 `project_caller_cases` 命令可复验这些边界。
 
 交换两个来源对象，组合位置调用和六种具名顺序、两个布尔值、最后使用前后两种移动时机，共 56 个项目。三份固定 `kovenc` 各接受 28 例、以 L0135 拒绝 28 例。宿主把同名源文件按正逆两种顺序载入，336 次重放均与 v1 静态判定一致。拒例逐一核对移动、借用来源和所选形参的文件路径及字节区间，正例的结束位置另与源码最后一次读取核对。条件包装函数的原生运行缺口和 #519 的条件析构各自保留原记录。
 
