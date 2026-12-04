@@ -59,6 +59,13 @@ struct Replay<'a> {
     parameters: Vec<((UnitSymbolId, &'a UnitCallableInstanceKey), ValueParameter)>,
 }
 
+struct ProjectedField {
+    symbol: UnitSymbolId,
+    ty: UnitTypeId,
+    declaration: Span,
+    member: Span,
+}
+
 struct ResolvedValue<'a> {
     expression: ExpressionId,
     ty: UnitTypeId,
@@ -131,59 +138,67 @@ impl<'a> Replay<'a> {
         Ok(())
     }
 
+    fn projected_field(&self, expr: ExpressionId) -> Result<ProjectedField, String> {
+        let unit = self.root.source_unit();
+        let node = self.ast.expressions().get(expr).map_err(message)?;
+        let Expression::Member {
+            receiver,
+            name_span,
+            safe: false,
+            ..
+        } = node.payload()
+        else {
+            return Err("requires a single ordinary field".into());
+        };
+        self.require_root(*receiver)?;
+        let projection = self
+            .typed
+            .aggregate_projection(UnitExpressionId::new(unit, expr))
+            .ok_or("missing resolved field projection")?;
+        if projection.receiver()
+            != UnitAggregateProjectionReceiver::Expression(UnitExpressionId::new(unit, *receiver))
+        {
+            return Err("field projection receiver mismatch".into());
+        }
+        let field = projection.field();
+        let symbol = self.names.source_units()[field.source_unit().index()]
+            .resolution()
+            .symbols()
+            .get(field.symbol().index())
+            .ok_or("missing field symbol")?;
+        if symbol.kind() != SymbolKind::Field {
+            return Err("requires an ordinary constructor field".into());
+        }
+        Ok(ProjectedField {
+            symbol: field,
+            ty: projection.ty(),
+            declaration: bytes(symbol.span()),
+            member: bytes(*name_span),
+        })
+    }
+
     fn operand(
         &mut self,
         expr: ExpressionId,
         owner: usize,
     ) -> Result<(Option<usize>, Span), String> {
-        let unit = self.root.source_unit();
         let node = self.ast.expressions().get(expr).map_err(message)?;
-        match node.payload() {
-            Expression::Name => {
-                self.require_root(expr)?;
-                Ok((None, bytes(node.span())))
-            }
-            Expression::Member {
-                receiver,
-                name_span,
-                safe: false,
-                ..
-            } => {
-                self.require_root(*receiver)?;
-                let projection = self
-                    .typed
-                    .aggregate_projection(UnitExpressionId::new(unit, expr))
-                    .ok_or("missing resolved field projection")?;
-                if projection.receiver()
-                    != UnitAggregateProjectionReceiver::Expression(UnitExpressionId::new(
-                        unit, *receiver,
-                    ))
-                {
-                    return Err("field projection receiver mismatch".into());
-                }
-                let field = projection.field();
-                let symbol = self.names.source_units()[field.source_unit().index()]
-                    .resolution()
-                    .symbols()
-                    .get(field.symbol().index())
-                    .ok_or("missing field symbol")?;
-                if symbol.kind() != SymbolKind::Field {
-                    return Err("requires an ordinary constructor field".into());
-                }
-                let ty = self.type_index(projection.ty())?;
-                let index = intern(
-                    &mut self.fields,
-                    field,
-                    Field {
-                        owner,
-                        ty,
-                        span: bytes(symbol.span()),
-                    },
-                );
-                Ok((Some(index), bytes(*name_span)))
-            }
-            _ => Err("requires a whole value or a single ordinary field".into()),
+        if matches!(node.payload(), Expression::Name) {
+            self.require_root(expr)?;
+            return Ok((None, bytes(node.span())));
         }
+        let field = self.projected_field(expr)?;
+        let ty = self.type_index(field.ty)?;
+        let index = intern(
+            &mut self.fields,
+            field.symbol,
+            Field {
+                owner,
+                ty,
+                span: field.declaration,
+            },
+        );
+        Ok((Some(index), field.member))
     }
 
     // 同时返回声明的形参数，供只接受完整单实参调用的解构入口核对。

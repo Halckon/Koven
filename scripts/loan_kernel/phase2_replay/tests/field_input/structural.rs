@@ -1,8 +1,8 @@
-//! 只投影首条语句完整解构具名根、随后直接交付根或绑定的函数。
+//! 只投影首条语句完整解构具名根、随后直接交付根、根的一级字段或绑定的函数。
 use super::{Replay, bytes, message, type_class, with_source};
 use koven_offline_kernel::destructure::{Input, ValueUse};
 use lang_frontend::{
-    parser::{NameMarker, Statement},
+    parser::{Expression, NameMarker, Statement},
     type_checking::{DestructuringMode, NominalKind, UnitStatementId, UnitTypeKind},
 };
 
@@ -65,25 +65,36 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Input, String>
             let (1, [arg]) = (arity, args.as_slice()) else {
                 return Err("expected a unary value call".into());
             };
-            let symbol = replay.name(arg.expression)?;
-            let field = if symbol == replay.root {
-                None
+            let node = ast.expressions().get(arg.expression).map_err(message)?;
+            let (field, span) = if matches!(node.payload(), Expression::Member { .. }) {
+                let projected = replay.projected_field(arg.expression)?;
+                if !nominal
+                    .fields()
+                    .iter()
+                    .zip(components)
+                    .any(|(f, c)| f.symbol() == projected.symbol && c.ty() == projected.ty)
+                {
+                    return Err("projection must select a field of the split source".into());
+                }
+                // Copy 根的所有字段都可复制，Consume 根已经移走。两者都检查根，诊断指向成员名。
+                (None, projected.member)
             } else {
-                Some(
-                    components
-                        .iter()
-                        .position(|c| c.symbol() == symbol)
-                        .ok_or("operand is not a split binding")?,
-                )
+                let symbol = replay.name(arg.expression)?;
+                let binding = if symbol == replay.root {
+                    None
+                } else {
+                    Some(
+                        components
+                            .iter()
+                            .position(|c| c.symbol() == symbol)
+                            .ok_or("operand is not a split binding")?,
+                    )
+                };
+                (binding, bytes(node.span()))
             };
             uses.push(ValueUse {
                 field,
-                span: bytes(
-                    ast.expressions()
-                        .get(arg.expression)
-                        .map_err(message)?
-                        .span(),
-                ),
+                span,
                 parameter: arg.parameter,
             });
         }

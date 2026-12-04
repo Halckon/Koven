@@ -8,6 +8,7 @@ use koven_offline_kernel::{
 
 const PAIR: &str = "class Resource {}\nvalue class Pair<A, B>(val first: A, val second: B)\n";
 const TAKE: &str = "fun take(own item: Resource): Unit {}\n";
+const TAKE_INT: &str = "fun takeInt(own item: Int): Unit {}\n";
 
 fn probe(decls: &str, ty: &str, pattern: &str, suffix: &str) -> String {
     format!(
@@ -19,7 +20,7 @@ fn probe(decls: &str, ty: &str, pattern: &str, suffix: &str) -> String {
 fn binding_order_does_not_change_instantiated_field_identity() {
     for (pattern, order) in [("first, second", [0, 1]), ("second, first", [1, 0])] {
         let text = probe(
-            &format!("{TAKE}fun takeInt(own item: Int): Unit {{}}\n"),
+            &format!("{TAKE}{TAKE_INT}"),
             "Resource, Int",
             pattern,
             "    take(first)\n    takeInt(second)\n",
@@ -98,6 +99,86 @@ fn a_copy_keeps_the_whole_source_but_a_consuming_split_moves_it_once() {
 }
 
 #[test]
+fn source_field_reads_and_binding_moves_report_the_first_unavailable_value() {
+    let both = format!("{TAKE}{TAKE_INT}");
+    for (decls, calls, primary, origin, parameter) in [
+        (
+            TAKE,
+            "    take(pair.first)\n",
+            site(202, 207),
+            site(183, 187),
+            site(79, 97),
+        ),
+        (
+            TAKE_INT,
+            "    takeInt(pair.second)\n",
+            site(203, 209),
+            site(181, 185),
+            site(82, 95),
+        ),
+        (
+            &both,
+            "    take(first)\n    takeInt(pair.second)\n    take(pair.first)\n    take(first)\n",
+            site(257, 263),
+            site(219, 223),
+            site(120, 133),
+        ),
+        (
+            &both,
+            "    take(first)\n    take(first)\n    take(pair.first)\n    takeInt(pair.second)\n",
+            site(249, 254),
+            site(233, 238),
+            site(79, 97),
+        ),
+    ] {
+        let text = probe(decls, "Resource, Int", "second, first", calls);
+        let input = from_source(&text, "probe").unwrap();
+        assert_eq!(
+            check(&input),
+            Ok(Outcome::Rejected {
+                primary,
+                origin,
+                parameter
+            }),
+            "{calls}"
+        );
+    }
+}
+
+#[test]
+fn copy_split_keeps_source_fields_distinct_from_bindings_and_the_whole_usable() {
+    let text = probe(
+        &format!("{TAKE_INT}fun deliver(own item: Pair<Int, Int>): Unit {{}}\n"),
+        "Int, Int",
+        "second, first",
+        "    takeInt(pair.first)\n    takeInt(first)\n    takeInt(pair.second)\n    takeInt(second)\n    deliver(pair)\n",
+    );
+    let input = from_source(&text, "probe").unwrap();
+    assert!(input.copy);
+    assert_eq!(
+        input
+            .uses
+            .iter()
+            .map(|u| (u.field, u.span))
+            .collect::<Vec<_>>(),
+        [
+            (None, spot(&text, "pair.", "first")),
+            (Some(0), spot(&text, "takeInt(", "first")),
+            (None, spot(&text, "pair.", "second")),
+            (Some(1), spot(&text, "takeInt(", "second")),
+            (None, spot(&text, "deliver(", "pair")),
+        ]
+    );
+    assert_eq!(
+        check(&input),
+        Ok(Outcome::Accepted {
+            handoffs: vec![],
+            drops: vec![]
+        })
+    );
+}
+
+#[test]
 fn identical_resource_types_keep_distinct_owners_when_bindings_are_reversed() {
     for (pattern, drops) in [("first, second", vec![1, 0]), ("second, first", vec![0, 1])] {
         for deliver in [false, true] {
@@ -163,11 +244,25 @@ fn incomplete_patterns_and_unprojected_operands_never_produce_a_partial_result()
         text.replace(" = pair", " = (pair)"),
         text.replace(
             "    take(first)\n}",
-            "    take(first)\n    take(pair.first)\n}",
+            "    take(first)\n    take((first))\n}",
         ),
     ] {
         crate::host::with_source(&invalid, |_, _, _| Ok(())).unwrap();
         assert!(from_source(&invalid, "probe").is_err());
+    }
+}
+
+#[test]
+fn binding_members_and_nested_source_fields_are_outside_the_projection() {
+    for argument in ["first.first", "pair.first.first"] {
+        let text = probe(
+            TAKE_INT,
+            "Pair<Int, Int>, Int",
+            "first, second",
+            &format!("    takeInt({argument})\n"),
+        );
+        crate::host::with_source(&text, |_, _, _| Ok(())).unwrap();
+        assert!(from_source(&text, "probe").is_err(), "{argument}");
     }
 }
 

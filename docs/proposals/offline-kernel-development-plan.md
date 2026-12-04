@@ -574,7 +574,7 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 ### 局部完整解构与普通字段移出
 
-[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。输入限于一个具名 Own 参数，首条语句完整解构这个值类，后续仅允许把根或某个绑定直接传给单参数、按值接收并返回 Unit 的同步调用。普通字段投影仍走上面的值用途检查。这里不展开任意 initializer、分支或被调函数体。
+[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。输入限于一个具名 Own 参数，首条语句完整解构这个值类，后续仅允许把根、根的一级字段或某个绑定直接传给单参数、按值接收并返回 Unit 的同步调用。没有解构的普通字段投影仍走上面的值用途检查。这里不展开任意 initializer、分支或被调函数体。
 
 [单文件宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural.rs)读取 Phase 2 交付的解构身份、模式、实例化类型和绑定符号。字段下标按主构造器声明顺序确定，绑定顺序来自模式。内核先校验整份排列和后续用途，再一次建立所有绑定。Copy 保留源。Consume 在 initializer 消费整根，分量沿用入口字段身份。再次交付根或已移走的绑定时，首个 L0131 同时保留本次实参、先前移动和所选形参区间。
 
@@ -599,6 +599,10 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 | second, first | first | second | A、B |
 
 把同样四例的 Pair 换为 `Pair<Resource, Resource>` 后，离线义务不变。两版静态检查仍通过，构建和运行均在 lowering 报 `UnsupportedNode`，退出 2。另一个直接读取泛型聚合字段的对照去掉了解构也失败。具体节点未定位，泛型原生析构仍缺证据。#518 固定语料与 #519 条件析构各自保持原计数。
+
+解构后的 `first` 与 `pair.first` 分别检查绑定和源根。宿主复用普通字段投影，核对接收者、字段声明和实例化类型。Copy 根仍可用，所有字段均可复制。Consume 根已移走，读取任一字段均先报 L0131，主区间为成员名，来源为解构右侧。单独交付不可复制字段的 L0132 对照仍要求根可用。绑定的成员和多层投影保持范围外。
+
+上述两版工件对新增五份输入的静态结果一致。复制后混用两种写法并交付整根通过。两个单错例分别读取已消费根的可复制和非复制字段。另两个多错例交换字段读取和绑定重复交付的先后。四例首错的主区间、移动来源及形参区间均匹配。离线查询只返回首错。
 
 ### 跨文件 Shared 返回的 v1 静态基线
 

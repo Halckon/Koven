@@ -16,8 +16,9 @@ pub struct Input {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ValueUse {
-    /// None 为源根，Some 为接收该字段的局部绑定。这里没有普通字段投影。
+    /// None 检查源根（整值或一级字段读取），Some 检查接收该字段的局部绑定。
     pub field: Option<usize>,
+    /// 整值或绑定使用名称区间，读取源根字段时仅指向成员名。
     pub span: Span,
     pub parameter: Span,
 }
