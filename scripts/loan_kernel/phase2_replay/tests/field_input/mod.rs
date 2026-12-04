@@ -7,12 +7,15 @@ use koven_offline_kernel::{
 };
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
-    name_resolution::{CompilationUnitNames, SymbolKind, UnitReferenceTarget, UnitSymbolId},
+    name_resolution::{
+        CompilationUnitNames, SourceUnitId, SymbolKind, UnitDeclaration, UnitReferenceTarget,
+        UnitSymbolId,
+    },
     parser::{Expression, FunctionBody, FunctionForm, Item, Statement, SyntaxAst, VariableKind},
     type_checking::{
         BuiltinType, CompilationUnitTypes, Copyability, ParameterMode,
-        UnitAggregateProjectionReceiver, UnitCallTarget, UnitCallableInstanceKey, UnitExpressionId,
-        UnitTypeId, UnitTypeRefId,
+        UnitAggregateProjectionReceiver, UnitCallDescriptor, UnitCallTarget,
+        UnitCallableInstanceKey, UnitExpressionId, UnitTypeId, UnitTypeRefId,
     },
 };
 
@@ -52,7 +55,8 @@ struct Replay<'a> {
     ast: &'a SyntaxAst,
     names: &'a CompilationUnitNames,
     typed: &'a CompilationUnitTypes,
-    root: UnitSymbolId,
+    unit: SourceUnitId,
+    root: Option<(UnitSymbolId, UnitTypeId)>,
     unit_type: UnitTypeId,
     types: Vec<(UnitTypeId, TypeClass)>,
     fields: Vec<(UnitSymbolId, Field)>,
@@ -107,7 +111,7 @@ impl<'a> Replay<'a> {
                 if let Some(annotation) = type_ref
                     && self
                         .typed
-                        .type_ref_type(UnitTypeRefId::new(self.root.source_unit(), *annotation))
+                        .type_ref_type(UnitTypeRefId::new(self.unit, *annotation))
                         != Some(self.unit_type)
                 {
                     return Err("local val must bind a Unit result".into());
@@ -121,9 +125,7 @@ impl<'a> Replay<'a> {
     fn name(&self, expr: ExpressionId) -> Result<UnitSymbolId, String> {
         let node = self.ast.expressions().get(expr).map_err(message)?;
         if matches!(node.payload(), Expression::Name)
-            && let [reference] = self
-                .names
-                .references_at(self.root.source_unit(), node.span())
+            && let [reference] = self.names.references_at(self.unit, node.span())
             && let UnitReferenceTarget::Symbol(symbol) = reference.target()
         {
             return Ok(*symbol);
@@ -132,14 +134,14 @@ impl<'a> Replay<'a> {
     }
 
     fn require_root(&self, expr: ExpressionId) -> Result<(), String> {
-        if self.name(expr)? != self.root {
+        if Some(self.name(expr)?) != self.root.map(|(symbol, _)| symbol) {
             return Err("operand must use the selected Own parameter as its root".into());
         }
         Ok(())
     }
 
     fn projected_field(&self, expr: ExpressionId) -> Result<ProjectedField, String> {
-        let unit = self.root.source_unit();
+        let unit = self.unit;
         let node = self.ast.expressions().get(expr).map_err(message)?;
         let Expression::Member {
             receiver,
@@ -201,23 +203,14 @@ impl<'a> Replay<'a> {
         Ok((Some(index), field.member))
     }
 
-    // 同时返回声明的形参数，供只接受完整单实参调用的解构入口核对。
-    fn resolved_values(
+    fn direct_call(
         &self,
         expr: ExpressionId,
-    ) -> Result<(usize, Vec<ResolvedValue<'a>>), String> {
-        let mut values = Vec::new();
-        let unit = self.root.source_unit();
-        let node = self.ast.expressions().get(expr).map_err(message)?;
-        let Expression::Call {
-            callee, arguments, ..
-        } = node.payload()
-        else {
-            return Err("requires a direct top-level call".into());
-        };
+        callee: ExpressionId,
+    ) -> Result<(&'a UnitCallDescriptor, &'a UnitDeclaration), String> {
         let call = self
             .typed
-            .call(UnitExpressionId::new(unit, expr))
+            .call(UnitExpressionId::new(self.unit, expr))
             .ok_or("missing resolved call")?;
         let UnitCallTarget::Declaration(target) = call.target() else {
             return Err("requires a top-level source function".into());
@@ -226,7 +219,7 @@ impl<'a> Replay<'a> {
             || !matches!(
                 self.ast
                     .expressions()
-                    .get(*callee)
+                    .get(callee)
                     .map_err(message)?
                     .payload(),
                 Expression::Name
@@ -234,6 +227,30 @@ impl<'a> Replay<'a> {
         {
             return Err("requires a direct call without a receiver".into());
         }
+        let decl = self
+            .names
+            .index()
+            .declarations()
+            .get(target.index())
+            .ok_or("missing selected declaration")?;
+        Ok((call, decl))
+    }
+
+    // 同时返回声明的形参数，供只接受完整单实参调用的解构入口核对。
+    fn resolved_values(
+        &self,
+        expr: ExpressionId,
+    ) -> Result<(usize, Vec<ResolvedValue<'a>>), String> {
+        let mut values = Vec::new();
+        let unit = self.unit;
+        let node = self.ast.expressions().get(expr).map_err(message)?;
+        let Expression::Call {
+            callee, arguments, ..
+        } = node.payload()
+        else {
+            return Err("requires a direct top-level call".into());
+        };
+        let (call, target) = self.direct_call(expr, *callee)?;
         if call.return_type() != self.unit_type {
             return Err("call must return Unit".into());
         }
@@ -243,7 +260,7 @@ impl<'a> Replay<'a> {
         let signature = self
             .typed
             .signatures()
-            .declaration(target)
+            .declaration(target.id())
             .and_then(|d| d.callable())
             .ok_or("missing selected parameter")?;
         // Phase 2 按源码顺序给出实参，再用所选形参的下标取声明和实例化类型。
@@ -312,7 +329,7 @@ impl<'a> Replay<'a> {
         names: &'a CompilationUnitNames,
         typed: &'a CompilationUnitTypes,
         selected_name: &str,
-    ) -> Result<(Self, UnitTypeId, &'a [StatementId]), String> {
+    ) -> Result<(Self, &'a [StatementId]), String> {
         let decl = function(names, selected_name)?;
         let signature = typed
             .signatures()
@@ -323,33 +340,36 @@ impl<'a> Replay<'a> {
             .types()
             .builtin(BuiltinType::Unit)
             .ok_or("missing Unit type")?;
-        let [param] = signature.parameters() else {
-            return Err("requires a single Own root parameter".into());
+        let root = match signature.parameters() {
+            [] => None,
+            [param] if param.mode() == ParameterMode::Value => Some((
+                param.symbol().ok_or("missing root parameter symbol")?,
+                param.ty(),
+            )),
+            _ => return Err("requires no parameter or one Own root parameter".into()),
         };
-        if param.mode() != ParameterMode::Value {
-            return Err("requires an Own root parameter".into());
-        }
         if signature.return_type() != unit_type || !signature.type_parameters().is_empty() {
             return Err("requires a concrete Unit-returning function".into());
         }
-        let root = param.symbol().ok_or("missing root parameter symbol")?;
         let replay = Replay {
             ast,
             names,
             typed,
+            unit: decl.source_unit(),
             root,
             unit_type,
             types: vec![],
             fields: vec![],
             parameters: vec![],
         };
-        Ok((replay, param.ty(), body(ast, decl.root())?))
+        Ok((replay, body(ast, decl.root())?))
     }
 }
 
 pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, String> {
     with_source(source, |ast, names, typed| {
-        let (mut replay, ty, statements) = Replay::open(ast, names, typed, selected_name)?;
+        let (mut replay, statements) = Replay::open(ast, names, typed, selected_name)?;
+        let (_, ty) = replay.root.ok_or("requires a single Own root parameter")?;
         if typed.copyability(ty) != Copyability::MoveOnly {
             return Err("requires a MoveOnly Own root parameter".into());
         }
