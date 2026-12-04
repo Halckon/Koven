@@ -1,4 +1,6 @@
 //! 从真实声明与调用解析结果核对字段重借的字节位置和身份。
+#[path = "baseline/compare.rs"]
+mod compare;
 mod host;
 mod reborrow_input;
 
@@ -195,6 +197,33 @@ fun main(): Unit { var h = Holder("a", "b"); visit(target = &h.right, seen = &h.
         });
         assert_eq!(reversed_errors(text, caller), expected);
     }
+}
+
+#[test]
+fn frontend_comparison_checks_the_second_label_even_when_code_and_count_match() {
+    use compare::{Comparison, compare_diagnostics};
+    let text = SHARED.replace("borrow seen:", "inout seen:").replace(
+        "held.left, &held.right",
+        "target = &held.right, seen = &held.left",
+    );
+    let mut errors = reversed_errors(&text, "relay");
+    assert_eq!(errors.len(), 2);
+    let compare = |errors: &[Rejection]| {
+        compare_diagnostics(
+            &text,
+            errors
+                .iter()
+                .map(|r| (r.code, r.primary, r.origin, r.parameter)),
+        )
+    };
+    assert_eq!(compare(&errors), Ok(Comparison::Match));
+    errors[1].parameter = errors[0].parameter;
+    assert!(matches!(compare(&errors), Ok(Comparison::Different(_))));
+    assert!(matches!(
+        compare(&errors[..1]),
+        Ok(Comparison::Different(_))
+    ));
+    assert!(compare_diagnostics("fun (", std::iter::empty()).is_err());
 }
 
 #[test]
