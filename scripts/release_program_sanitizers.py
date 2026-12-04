@@ -177,7 +177,7 @@ def verify_program_layout(case, row, name, mode, spec, corpus, recorded_export):
     if not isinstance(witness, str) or not re.fullmatch(r"f\d+\..+", witness) or definitions.count(witness) != 1:
         raise ValueError(f"{case.name}: invalid ASan witness")
     method = CONFORMANCE_PROGRAMS.get(name)
-    if method is not None and conformance_witnesses(definitions, method) != [witness]:
+    if method is not None and conformance_witnesses(definitions, method, mode) != [witness]:
         raise ValueError(f"{case.name}: ASan witness must be the unique registered {method} definition")
     raw = files["raw.ll"].decode("utf-8")
     marked = files["asan.ll"].decode("utf-8")

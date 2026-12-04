@@ -377,7 +377,8 @@ class ReleaseEvidenceTests(unittest.TestCase):
                     source, transform = gate.build_project_source(original)
                     del transform["project_toml_sha256"]
                 method = CONFORMANCE_PROGRAMS.get(case_name, "fixtureMethod")
-                witness = f"f0.koven.{method}.d2"
+                package = ".app" if mode == "project" else ""
+                witness = f"f0.koven{package}.{method}.d2"
                 entry = "app.main" if mode == "project" else "main"
                 entry_symbol = f"f1.koven.{entry}.d3"
                 wrapper = f"define i32 @main() {{\n  call void @{entry_symbol}()\n  ret i32 0\n}}\n"
@@ -482,6 +483,25 @@ class ReleaseEvidenceTests(unittest.TestCase):
                     identities.write_bytes(identities_original)
 
         case = directory / "conformance-fixtures/word_count-project"
+        project = next(row for row in rows if row["case"] == "word_count-project")
+        original_files = {}
+        wrong = dict(project, asan_witness="f0.koven.countWords.d2", files=dict(project["files"]))
+        for name in ("functions.txt", "raw.ll", "asan.ll", "asan.instrumented.ll"):
+            path = case / name
+            original_files[path] = path.read_bytes()
+            path.write_bytes(original_files[path].replace(project["asan_witness"].encode(),
+                                                           wrong["asan_witness"].encode()))
+            if name in wrong["files"]:
+                wrong["files"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        identities.write_text(json.dumps([wrong if item is project else item for item in rows]))
+        try:
+            with self.assertRaisesRegex(ValueError, "word_count-project: ASan witness.*countWords"):
+                release.verify_v1_program_sanitizers(directory, corpus)
+        finally:
+            for path, data in original_files.items():
+                path.write_bytes(data)
+            identities.write_bytes(identities_original)
+
         for step, phase in (
             ("build-asan-object", "assembly"),
             ("build-word_count-project-asan", "linking"),

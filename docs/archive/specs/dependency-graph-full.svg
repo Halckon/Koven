@@ -1264,7 +1264,9 @@
   <path d="M 50948 1074 C 50948 1106, 50948 1124, 50948 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50684 1230 C 50684 1262, 50420 1280, 50420 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50684 6846 C 50684 6878, 50156 6896, 50156 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50684 6846 C 50684 6878, 50948 6896, 50948 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 56492 138 C 56492 170, 50156 5492, 50156 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 56492 138 C 56492 170, 54908 188, 54908 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 56756 138 C 56756 170, 50156 5336, 50156 5368" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 56756 138 C 56756 170, 50156 5492, 50156 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 56756 138 C 56756 170, 50156 6896, 50156 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -4229,4 +4231,12 @@
   <text x="51212" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0848</text>
   <text x="51212" y="729" text-anchor="middle" font-size="13">闭合泛型 Copyable </text>
   <text x="51212" y="747" text-anchor="middle" font-size="13">枚举 Map 键</text>
+  <rect x="54788" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="54908" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0850</text>
+  <text x="54908" y="261" text-anchor="middle" font-size="13">V1 程序 sanitize</text>
+  <text x="54908" y="279" text-anchor="middle" font-size="13">r 见证绑定入口布局</text>
+  <rect x="50828" y="6928" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50948" y="6951" text-anchor="middle" font-size="13" font-weight="600">SPEC-0851</text>
+  <text x="50948" y="6969" text-anchor="middle" font-size="13">Preview 归档拒绝文件</text>
+  <text x="50948" y="6987" text-anchor="middle" font-size="13">与父目录冲突</text>
 </svg>

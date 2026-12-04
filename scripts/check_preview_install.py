@@ -138,6 +138,9 @@ def verify_archive(archive, checksum, *, bind_local_consumer=True):
         for name in expected_files:
             allowed_dirs.update(parent.as_posix() for parent in PurePosixPath(name).parents
                                 if parent.as_posix() != '.')
+        conflicting_parent = min(actual_files & allowed_dirs, default=None)
+        if conflicting_parent is not None:
+            raise ValueError(f'archive file is also a directory: {conflicting_parent}')
         if any(member.isdir() and name not in allowed_dirs for name, member in entries.items()):
             raise ValueError('extra archive directory')
         for name, metadata in declared.items():

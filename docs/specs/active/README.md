@@ -96,6 +96,8 @@
 [SPEC-0846：进程入口显示内建标量错误](0846-scalar-result-process-entry.md)。
 [SPEC-0847：含闭合泛型字段的非泛型 Map 键](0847-composed-generic-value-map-key.md)。
 [SPEC-0848：闭合泛型 Copyable 枚举 Map 键](0848-concrete-generic-enum-map-key.md)。
+[SPEC-0850：V1 程序 sanitizer 见证绑定入口布局](0850-program-sanitizer-witness-layout.md)。
+[SPEC-0851：Preview 归档拒绝文件与父目录冲突](0851-preview-archive-file-parent.md)。
 [SPEC-0811：接通正式候选离线证据门禁](0811-offline-release-evidence.md)。
 [SPEC-0812：核对 Linux ASan/LSan 的 V1 程序归档](0812-linux-program-sanitizer-evidence.md)。
 [SPEC-0813：核对正式发布的 Actions 来源](0813-actions-release-provenance.md)。

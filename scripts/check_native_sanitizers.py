@@ -267,8 +267,10 @@ def check_clean_llvm(directory, name, raw, asan_input, expected, clang, symboliz
     assert_clean(run([lsan_exe], directory, f"run-{name}-lsan", timeout=10, env={"LSAN_OPTIONS": options}), expected)
 
 
-def conformance_witnesses(definitions, method):
-    pattern = re.compile(rf"f\d+\..+\.{re.escape(method)}\..+")
+def conformance_witnesses(definitions, method, mode):
+    # Only the project transform prepends the app package.
+    package = r"\.app" if mode == "project" else ""
+    pattern = re.compile(rf"f\d+\.koven{package}\.{re.escape(method)}\.[ds]\d+")
     return [function for function in definitions if pattern.fullmatch(function)]
 
 
@@ -297,7 +299,7 @@ def conformance_identities(export):
                 if (case / name).read_bytes() != content:
                     raise AssertionError(f"{label}: exported {name} differs from the conformance input")
             definitions = (case / "functions.txt").read_text().splitlines()
-            witnesses = conformance_witnesses(definitions, method)
+            witnesses = conformance_witnesses(definitions, method, mode)
             if len(witnesses) != 1:
                 raise AssertionError(f"{label}: expected one emitted {method} definition, got {witnesses}")
             identities.append(dict(case=label, fixture=str(fixture.relative_to(ROOT)),

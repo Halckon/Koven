@@ -548,6 +548,22 @@ class PreviewInstallProtocol(unittest.TestCase):
             self.assertEqual(execute.call_count, 0)
         self.assertIn('CLI is not executable', self.results()['failure'])
 
+    def test_file_cannot_also_be_an_archive_parent_directory(self):
+        def add_conflicting_files(files, manifest):
+            for path in ('licenses/notes', 'licenses/notes/README'):
+                data = b'license text'
+                files[path] = (data, 0o644)
+                manifest['files'][path] = {'sha256': hashlib.sha256(data).hexdigest(),
+                                           'size': len(data), 'mode': 0o644}
+
+        archive, checksum = self.package(add_conflicting_files)
+        with self.assertRaisesRegex(ValueError, 'archive file is also a directory: koven-preview/licenses/notes'):
+            self.consumer.verify_archive(archive, checksum)
+        with mock.patch.object(self.consumer, 'extract_verified') as extract:
+            self.assertEqual(self.install(archive, checksum), 1)
+        extract.assert_not_called()
+        self.assertIn('archive file is also a directory', self.results()['failure'])
+
     def test_links_traversal_duplicate_and_extra_directories_are_rejected(self):
         for name, kind in [('koven-preview/../escape', tarfile.REGTYPE),
                            ('/absolute', tarfile.REGTYPE),

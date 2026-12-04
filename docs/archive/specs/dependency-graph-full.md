@@ -680,6 +680,8 @@ subgraph Gactive["现行 active"]
   S0846["S0846<br/>进程入口显示内建标量错误"]
   S0847["S0847<br/>含闭合泛型字段的非泛型 Map 键"]
   S0848["S0848<br/>闭合泛型 Copyable 枚举 Map 键"]
+  S0850["S0850<br/>V1 程序 sanitizer 见证绑定入口布局"]
+  S0851["S0851<br/>Preview 归档拒绝文件与父目录冲突"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1944,7 +1946,9 @@ S0781 --> S0785
 S0781 --> S0797
 S0785 --> S0789
 S0805 --> S0745
+S0805 --> S0851
 S0812 --> S0632
+S0812 --> S0850
 S0813 --> S0626
 S0813 --> S0632
 S0813 --> S0745
@@ -2657,6 +2661,8 @@ S0844 --> S0848
 | SPEC-0846 | active | [0846-scalar-result-process-entry.md](../../specs/active/0846-scalar-result-process-entry.md) |
 | SPEC-0847 | active | [0847-composed-generic-value-map-key.md](../../specs/active/0847-composed-generic-value-map-key.md) |
 | SPEC-0848 | active | [0848-concrete-generic-enum-map-key.md](../../specs/active/0848-concrete-generic-enum-map-key.md) |
+| SPEC-0850 | active | [0850-program-sanitizer-witness-layout.md](../../specs/active/0850-program-sanitizer-witness-layout.md) |
+| SPEC-0851 | active | [0851-preview-archive-file-parent.md](../../specs/active/0851-preview-archive-file-parent.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
