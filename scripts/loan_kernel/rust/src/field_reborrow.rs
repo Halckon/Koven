@@ -81,27 +81,13 @@ impl Input {
         {
             return Err(Failure::Invalid("invalid field reborrow formals"));
         }
-        let mut declarations = Vec::with_capacity(self.fields.len());
-        for decl in &self.fields {
-            let f = decl.field;
-            if f.owner >= self.types.len() || f.ty >= self.types.len() || !in_source(f.span) {
-                return Err(Failure::Invalid("invalid field declaration"));
-            }
-            declarations.push((f.span, f.owner, decl.mutable));
-        }
-        // 同一声明在同一实例化类型内只能有一个字段身份，否则别名会变成不相交。
-        declarations.sort_unstable();
-        for pair in declarations.windows(2) {
-            let (left, owner, mutable) = pair[0];
-            let (right, other_owner, other_mutable) = pair[1];
-            if left.end > right.start
-                && (left != right || owner == other_owner || mutable != other_mutable)
-            {
-                return Err(Failure::Invalid(
-                    "inconsistent field declaration identity or mutability",
-                ));
-            }
-        }
+        crate::input::validate_field_table(
+            self.source_len,
+            self.types.len(),
+            self.fields
+                .iter()
+                .map(|decl| (decl.field, Some(decl.mutable))),
+        )?;
         let mut previous_end = root_span.end;
         for (arg, param) in self.arguments.iter().zip(bound_parameters) {
             let decl = self
