@@ -161,7 +161,9 @@ pub(crate) fn project_caller_outcome(
                 project_proof: Some(&proof),
                 ..*callee
             };
-            let (input, order) = prefix.caller_input(facts, &binding_callee)?;
+            let (input, order) = prefix
+                .into_body(facts, &binding_callee)?
+                .straight_input(facts)?;
             caller::check_in_wrapper(&proof, &input, order).map_err(|e| format!("caller: {e:?}"))
         },
     )
