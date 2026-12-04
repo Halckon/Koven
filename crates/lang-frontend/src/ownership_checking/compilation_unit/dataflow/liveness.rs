@@ -632,6 +632,16 @@ impl Builder<'_, '_> {
                 }
                 self.expression(left, ExpressionUse::Read, live)
             }
+            Expression::Binary {
+                left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } => {
+                let mut live = self.expression(right, ExpressionUse::Read, live_after.clone())?;
+                live.extend(live_after);
+                self.expression(left, ExpressionUse::Read, live)
+            }
             Expression::Binary { left, right, .. } => {
                 let live = self.expression(right, ExpressionUse::Read, live_after)?;
                 self.expression(left, ExpressionUse::Read, live)
@@ -757,8 +767,21 @@ impl Builder<'_, '_> {
                     .checker
                     .contracts_by_call
                     .get(&self.checker.unit_expression(id));
-                let mut live = live_after;
-                for (index, argument) in arguments.into_iter().enumerate().rev() {
+                let terminating = arguments.iter().position(|argument| {
+                    self.checker
+                        .is_nothing_expression(self.checker.unit_expression(argument.value))
+                });
+                let evaluated = terminating.map_or(arguments.len(), |index| index + 1);
+                let call_diverges = terminating.is_some()
+                    || self
+                        .checker
+                        .is_nothing_expression(self.checker.unit_expression(id));
+                let mut live = if call_diverges {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
+                for (index, argument) in arguments.into_iter().take(evaluated).enumerate().rev() {
                     let argument_usage = if contracts
                         .and_then(|contracts| contracts.get(index))
                         .is_some_and(|contract| {

@@ -115,3 +115,80 @@ fn unit_field_projection_assignment_keeps_owner_live_until_after_assignment() {
         );
     }
 }
+
+#[test]
+fn unit_elvis_with_diverging_rhs_preserves_owner_liveness_across_non_null_path() {
+    let text = "fun maybe(borrow s: String): Int? = 1\n\
+                fun peek(borrow s: String): Int = 0\n\
+                fun run(): Int {\n\
+                    val s = \"a\"\n\
+                    val x = maybe(s) ?: return 0\n\
+                    return x + peek(s)\n\
+                }";
+    for rooted in [false, true] {
+        let (_, unit) = borrow_rejection_unit::checked(
+            text,
+            "unit_flow_liveness.ko",
+            rooted,
+            standard_environments(),
+        );
+        assert!(
+            unit.diagnostics().is_empty(),
+            "Unit ({rooted}) diagnostics: {:?}",
+            unit.diagnostics()
+        );
+        assert!(
+            !unit.drops().iter().any(|d| {
+                matches!(d.target(), UnitDropTarget::Named(_))
+                    && matches!(
+                        d.point(),
+                        UnitDropPoint::AfterExpression(_) | UnitDropPoint::CallReturn(_)
+                    )
+            }),
+            "Unit ({rooted}) must not drop `s` at `maybe(s)` when non-null path continues to `peek(s)`: {:?}",
+            unit.drops()
+        );
+        assert!(
+            unit.drops().iter().any(|d| {
+                matches!(d.target(), UnitDropTarget::Named(_))
+                    && matches!(d.point(), UnitDropPoint::ControlTransfer(_))
+            }),
+            "Unit ({rooted}) should drop `s` at control transfers after `maybe(s)`: {:?}",
+            unit.drops()
+        );
+    }
+}
+
+#[test]
+fn unit_call_with_diverging_argument_does_not_keep_owner_live_for_dead_trailing_argument() {
+    let text = "fun sink(a: Int, b: Int, c: Int): Int = 0\n\
+                fun peek(borrow s: String): Int = 0\n\
+                fun run(cond: Boolean): Int {\n\
+                    val s = \"a\"\n\
+                    if (cond) {\n\
+                        sink(peek(s), return 0, peek(s))\n\
+                    }\n\
+                    return 0\n\
+                }";
+    for rooted in [false, true] {
+        let (_, unit) = borrow_rejection_unit::checked(
+            text,
+            "unit_flow_liveness.ko",
+            rooted,
+            standard_environments(),
+        );
+        assert!(
+            unit.diagnostics().is_empty(),
+            "Unit ({rooted}) diagnostics: {:?}",
+            unit.diagnostics()
+        );
+        assert!(
+            unit.drops().iter().any(|d| {
+                matches!(d.target(), UnitDropTarget::Named(_))
+                    && matches!(d.point(), UnitDropPoint::CallReturn(_))
+            }),
+            "Unit ({rooted}) should drop `s` at `peek(s)` CallReturn when trailing `peek(s)` after `return 0` is dead: {:?}",
+            unit.drops()
+        );
+    }
+}
