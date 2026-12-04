@@ -81,12 +81,23 @@ fn selected_sink(replay: &Replay<'_>, args: &[ResolvedValue<'_>]) -> Result<Sink
     })
 }
 
-pub(crate) fn exits(
-    source: &str,
-    selected: &str,
-) -> Result<BTreeMap<Vec<usize>, Vec<Event>>, String> {
+type Routes = BTreeMap<Vec<usize>, Vec<Event>>;
+
+pub(crate) fn exits(source: &str, selected: &str) -> Result<Routes, String> {
+    super::with_source(source, |ast, names, typed| {
+        let (replay, signature, body) = Replay::open_body(ast, names, typed, selected)?;
+        Ok(project(&replay, signature, body, source.len())?.1)
+    })
+}
+
+pub(super) fn project(
+    replay: &Replay<'_>,
+    signature: &super::UnitCallableSignature,
+    body: &[super::StatementId],
+    source_len: usize,
+) -> Result<(super::Edge, Routes), String> {
     let mut sinks = Vec::new();
-    let p = with_calls(source, selected, |replay, args| {
+    let p = with_calls(replay, signature, body, source_len, |replay, args| {
         sinks.push(selected_sink(replay, args)?);
         Ok(())
     })?;
@@ -134,5 +145,5 @@ pub(crate) fn exits(
         }
         exits.insert(path, output);
     }
-    Ok(exits)
+    Ok((p.graph.blocks[p.graph.entry].edge, exits))
 }

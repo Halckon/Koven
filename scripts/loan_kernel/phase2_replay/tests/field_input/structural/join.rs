@@ -1,4 +1,5 @@
 //! 从已完成的完整解构进入一次分支。逐路径输入和整图从同一快照独立构造。
+pub(crate) mod output;
 pub(crate) mod sink;
 use super::{Input, Replay, ResolvedValue, Span, bytes, message, with_source};
 use koven_offline_kernel::input::{
@@ -7,7 +8,7 @@ use koven_offline_kernel::input::{
 use lang_frontend::{
     ast::StatementId,
     parser::{Expression, Statement},
-    type_checking::{BuiltinType, ParameterMode},
+    type_checking::{BuiltinType, ParameterMode, UnitCallableSignature},
 };
 
 pub(crate) struct Projection {
@@ -71,76 +72,79 @@ fn part<'a>(
 }
 
 pub(crate) fn from_source(source: &str, selected: &str) -> Result<Projection, String> {
-    with_calls(source, selected, |_, _| Ok(()))
-}
-
-// 可选的被调方对照也读取同一轮 Phase 2 快照。普通交付分析只要求调用合同。
-fn with_calls(
-    source: &str,
-    selected: &str,
-    mut record: impl FnMut(&Replay<'_>, &[ResolvedValue<'_>]) -> Result<(), String>,
-) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let (replay, signature, body) = Replay::open_body(ast, names, typed, selected)?;
-        let [guard] = signature.parameters() else {
-            return Err("expected one Boolean guard".into());
-        };
-        let [first, branch, tail @ ..] = body else {
-            return Err("expected a split followed by one branch".into());
-        };
-        let split = replay.split(*first, source.len())?;
-        let [left, right] = split.components else {
-            return Err("expected two split fields".into());
-        };
-        if split.origins.len() != 2
-            || split.input.copy
-            || left.ty() != right.ty()
-            || split
-                .input
-                .fields
-                .iter()
-                .any(|(_, ty)| *ty != TypeClass::LexicalResource)
-        {
-            return Err("expected direct construction of two same-type lexical resources".into());
-        }
-        let Statement::Expression { expression } =
-            ast.statements().get(*branch).map_err(message)?.payload()
-        else {
-            return Err("expected a branch statement".into());
-        };
-        let node = ast.expressions().get(*expression).map_err(message)?;
-        let Expression::If {
-            condition,
-            then_branch,
-            else_branch,
-            ..
-        } = node.payload()
-        else {
-            return Err("expected one if".into());
-        };
-        if guard.mode() != ParameterMode::Borrow
-            || Some(guard.ty()) != typed.types().builtin(BuiltinType::Boolean)
-            || Some(replay.name(*condition)?) != guard.symbol()
-        {
-            return Err("condition must be the Boolean parameter".into());
-        }
-
-        let end = bytes(node.span()).end;
-        let at_join = Span { start: end, end };
-        let yes = arm(&replay, then_branch)?;
-        let no = match else_branch {
-            Some(id) => arm(&replay, id)?,
-            None => (&[][..], at_join),
-        };
-        let yes = part(&replay, yes, Edge::Goto(3))?;
-        let no = part(&replay, no, Edge::Goto(3))?;
-        if matches!(yes.edge, Edge::Return) && matches!(no.edge, Edge::Return) {
-            return Err("expected at least one arm to reach the suffix".into());
-        }
-        let tail = part(&replay, (tail, at_join), Edge::Return)?;
-        let condition = bytes(ast.expressions().get(*condition).map_err(message)?.span());
-        project(&replay, split, condition, [yes, no, tail], &mut record)
+        with_calls(&replay, signature, body, source.len(), |_, _| Ok(()))
     })
+}
+
+// 各入口在同一轮 Phase 2 快照内组合调用方、被调方和输出证据。
+fn with_calls(
+    replay: &Replay<'_>,
+    signature: &UnitCallableSignature,
+    body: &[StatementId],
+    source_len: usize,
+    mut record: impl FnMut(&Replay<'_>, &[ResolvedValue<'_>]) -> Result<(), String>,
+) -> Result<Projection, String> {
+    let (ast, typed) = (replay.ast, replay.typed);
+    let [guard] = signature.parameters() else {
+        return Err("expected one Boolean guard".into());
+    };
+    let [first, branch, tail @ ..] = body else {
+        return Err("expected a split followed by one branch".into());
+    };
+    let split = replay.split(*first, source_len)?;
+    let [left, right] = split.components else {
+        return Err("expected two split fields".into());
+    };
+    if split.origins.len() != 2
+        || split.input.copy
+        || left.ty() != right.ty()
+        || split
+            .input
+            .fields
+            .iter()
+            .any(|(_, ty)| *ty != TypeClass::LexicalResource)
+    {
+        return Err("expected direct construction of two same-type lexical resources".into());
+    }
+    let Statement::Expression { expression } =
+        ast.statements().get(*branch).map_err(message)?.payload()
+    else {
+        return Err("expected a branch statement".into());
+    };
+    let node = ast.expressions().get(*expression).map_err(message)?;
+    let Expression::If {
+        condition,
+        then_branch,
+        else_branch,
+        ..
+    } = node.payload()
+    else {
+        return Err("expected one if".into());
+    };
+    if guard.mode() != ParameterMode::Borrow
+        || Some(guard.ty()) != typed.types().builtin(BuiltinType::Boolean)
+        || Some(replay.name(*condition)?) != guard.symbol()
+    {
+        return Err("condition must be the Boolean parameter".into());
+    }
+
+    let end = bytes(node.span()).end;
+    let at_join = Span { start: end, end };
+    let yes = arm(replay, then_branch)?;
+    let no = match else_branch {
+        Some(id) => arm(replay, id)?,
+        None => (&[][..], at_join),
+    };
+    let yes = part(replay, yes, Edge::Goto(3))?;
+    let no = part(replay, no, Edge::Goto(3))?;
+    if matches!(yes.edge, Edge::Return) && matches!(no.edge, Edge::Return) {
+        return Err("expected at least one arm to reach the suffix".into());
+    }
+    let tail = part(replay, (tail, at_join), Edge::Return)?;
+    let condition = bytes(ast.expressions().get(*condition).map_err(message)?.span());
+    project(replay, split, condition, [yes, no, tail], &mut record)
 }
 
 fn project(

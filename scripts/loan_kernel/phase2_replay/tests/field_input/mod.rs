@@ -1,6 +1,12 @@
 //! 单文件 Phase 2 测试宿主。按所选函数的语句顺序提交普通字段值用途。
+#[path = "../host/main_output.rs"]
+mod main_output;
 #[path = "../host/print.rs"]
 mod print;
+#[path = "../cleanup_input/resource.rs"]
+mod resource;
+#[path = "../host/resource_constructor.rs"]
+mod resource_constructor;
 #[path = "../host/source.rs"]
 mod source;
 pub(crate) mod structural;
@@ -356,7 +362,15 @@ impl<'a> Replay<'a> {
         typed: &'a CompilationUnitTypes,
         selected_name: &str,
     ) -> Result<(Self, &'a UnitCallableSignature, &'a [StatementId]), String> {
-        let decl = function(names, selected_name)?;
+        Self::open_decl(ast, names, typed, function(names, selected_name)?)
+    }
+
+    fn open_decl(
+        ast: &'a SyntaxAst,
+        names: &'a CompilationUnitNames,
+        typed: &'a CompilationUnitTypes,
+        decl: &UnitDeclaration,
+    ) -> Result<(Self, &'a UnitCallableSignature, &'a [StatementId]), String> {
         let signature = typed
             .signatures()
             .declaration(decl.id())

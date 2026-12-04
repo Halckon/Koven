@@ -54,7 +54,10 @@ impl Replay<'_> {
         Ok(ty)
     }
 
-    fn constructor_arguments(&self, expr: ExpressionId) -> Result<&[CallArgument], String> {
+    pub(super) fn constructor_arguments(
+        &self,
+        expr: ExpressionId,
+    ) -> Result<&[CallArgument], String> {
         let Expression::Call {
             callee, arguments, ..
         } = self.ast.expressions().get(expr).map_err(message)?.payload()
