@@ -1,4 +1,6 @@
 //! 同一份解构同时交给逐路径检查和整图检查，区分字段身份、绑定槽与构造来源。
+mod dual;
+
 use super::{Outcome, check, construction, spot};
 use crate::field_input::structural::join::{Projection, from_source};
 use koven_offline_kernel::{
@@ -224,7 +226,12 @@ fn unsupported_parts_reject_the_whole_projection_even_after_an_invalid_move() {
         text.replace("own item", "borrow item"),
         text.replace(
             "own item: Resource",
-            "own item: Resource, own other: Resource",
+            "own item: Resource, own other: Resource, own last: Resource",
+        )
+        .replace("take(first)", "take(first, second, first)"),
+        text.replace(
+            "own item: Resource",
+            "own item: Resource, borrow other: Resource",
         )
         .replace("take(first)", "take(first, second)"),
         text.replace("val second: Resource", "val second: Int")

@@ -646,7 +646,7 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 
 ### 解构后按分支交付与合流清理
 
-[分支宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural/join.rs)只接收一个 Boolean 守卫。首句直接构造并完整解构两个同型词法资源，随后按该形参分支。两臂和公共后缀各允许零或一次单实参 Own 交付。宿主先投影全部语句，任一处超出范围就拒绝整份输入。
+[分支宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural/join.rs)只接收一个 Boolean 守卫。首句直接构造并完整解构两个同型词法资源，随后按该形参分支。两臂和公共后缀各允许零或一次调用，每次显式交付一或两个同型 Own 实参。宿主先投影全部语句，任一处超出范围就拒绝整份输入。
 
 整图从解构正常完成后开始。两个 `Init` 按绑定顺序登记已经持有的分量，位置回指原构造实参。这里没有再次求值、额外的整根实例或可观察的中间状态。两条路径和整图共享 Phase 2 投影，分别计算所有权和退出义务。[同源回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/join.rs)对照逐路径解构、整图可用性、全部返回轨迹和出口标志。沿用上节的 `fields` 测试命令。
 
@@ -678,6 +678,22 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 | 另一臂为空，后缀无调用 | 正序绑定为 b、a、B、A，反序为 b、a、A、B |
 
 若继续臂也已交付 first，后缀再次交付会报 L0131。两种绑定顺序和两个早退方向均核对主区间、先前移动与形参。即使早退臂交付了同一字段，先前移动也只指向继续臂。这组原生成功证据限于两个独立出口，共同出口的条件析构仍有上面的验证缺口。
+
+#### 同一次调用交付两个绑定
+
+[双实参回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/join/dual.rs)将每次调用保留为一条 `CallUnit`。图中的实参编号按源码求值顺序排列，逐路径诊断通过 Phase 2 选中的形参取得声明位置。仅一臂交付两个绑定时，两个槽的占用标志在同一语句正常完成后清零。反序绑定的真臂样例通过 Python IR2，删去第二次清零会报 `DOUBLE_DROP`。
+
+固定 `both(own left: Resource, own right: Resource)`，两种绑定顺序各测七份源码。上述两版工件对这 14 份输入的 `check` 和 `run` 分别得到相同分类。
+
+| 每版例数 | 分支及后缀 | 结果 |
+|---|---|---|
+| 4 | 仅真臂或仅假臂交付两个绑定 | 离线需要两个标志，原生仍因延后事实退出 2 |
+| 2 | 真臂按 `right = first, left = second` 交付，假臂按位置传 first、second | 两臂均可运行 |
+| 2 | 真臂交付 first 后提前返回，后缀按 `right = second, left = first` 交付 | 两条路径均可运行 |
+| 4 | 同次调用重复传 first，或真臂交付 first 后继续到上述后缀 | 各报一处 L0131，指向第二实参及 left 形参 |
+| 2 | 真臂交付两个绑定，后缀又交付两者 | 原生依源码顺序报两处 L0131，先 second 后 first。离线逐路径保留首错，整图无唯一先前移动 |
+
+八次成功运行逐字节核对。两臂都调用 both 时，实参求值均先 first 后 second，进入被调方后真臂打印 both、A、B，假臂打印 both、B、A。提前返回组的真臂打印 take、A、B，假臂打印 both、B、A。各次 probe 开头仍打印 b、a，main 最后打印 done，每项一行。被调方的打印和析构顺序取自原生观察，图上的交付轨迹只说明调用方何时移交各资源。
 
 ### 跨文件 Shared 返回的 v1 静态基线
 

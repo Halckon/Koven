@@ -1,5 +1,4 @@
 //! 从已完成的完整解构进入一次分支。逐路径输入和整图从同一快照独立构造。
-use super::super::intern;
 use super::{Input, Replay, Span, bytes, message, with_source};
 use koven_offline_kernel::input::{
     self, Argument, Block, Edge, Local, Mode, Op, Parameter, Statement as Step, TypeClass,
@@ -179,35 +178,38 @@ fn project(
             [] => {}
             [id] => {
                 let args = replay.statement_values(*id)?;
-                let [arg] = args.as_slice() else {
-                    return Err("expected a unary binding handoff".into());
-                };
-                let callee = intern(
-                    &mut callees,
-                    (arg.symbol, arg.instance),
-                    vec![Parameter {
+                if !(1..=2).contains(&args.len()) {
+                    return Err("expected one or two binding handoffs".into());
+                }
+                // 每个调用点单独登记同型 Own 签名。图按求值顺序编号，
+                // 路径中的 usage 仍指向具名实参实际选中的形参。
+                let callee = callees.len();
+                callees.push(vec![
+                    Parameter {
                         ty: 0,
-                        mode: Mode::Own,
-                    }],
-                );
-                let usage = split.project(replay, arg)?;
-                let local = bindings
-                    .iter()
-                    .position(|&field| Some(field) == usage.field)
-                    .ok_or("expected a split binding")?;
-                for (path, input) in paths.iter_mut().enumerate() {
-                    if index == path || (index == 2 && continues[path]) {
-                        input.uses.push(usage);
+                        mode: Mode::Own
+                    };
+                    args.len()
+                ]);
+                let mut arguments = Vec::with_capacity(args.len());
+                for arg in &args {
+                    let usage = split.project(replay, arg)?;
+                    let local = bindings
+                        .iter()
+                        .position(|&field| Some(field) == usage.field)
+                        .ok_or("expected a split binding")?;
+                    arguments.push(Argument {
+                        local,
+                        span: usage.span,
+                    });
+                    for (path, input) in paths.iter_mut().enumerate() {
+                        if index == path || (index == 2 && continues[path]) {
+                            input.uses.push(usage);
+                        }
                     }
                 }
                 block.statements.push(Step {
-                    op: Op::CallUnit {
-                        callee,
-                        arguments: vec![Argument {
-                            local,
-                            span: usage.span,
-                        }],
-                    },
+                    op: Op::CallUnit { callee, arguments },
                     span: bytes(replay.ast.statements().get(*id).map_err(message)?.span()),
                 });
             }
@@ -227,7 +229,7 @@ fn project(
                 };
                 2
             ],
-            callees: callees.into_iter().map(|(_, params)| params).collect(),
+            callees,
             entry: 0,
             blocks,
         },
