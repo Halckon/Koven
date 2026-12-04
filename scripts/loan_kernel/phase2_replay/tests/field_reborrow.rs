@@ -463,30 +463,3 @@ fn matrix_modes_cannot_substitute_the_other_root_even_if_the_caller_name_matches
     assert!(reborrow_input::matrix_input(&wrong_main, true).is_err());
     assert!(reborrow_input::matrix_input(&owned_relay, false).is_err());
 }
-
-#[test]
-fn a_three_cycle_maps_source_to_declaration_even_when_the_callee_is_declared_later() {
-    let text = "class Holder(var left: String, var right: Int)\n\
-        fun main(): Unit { val h = Holder(\"a\", 2); visit(c = &h.left, a = h.right, b = h.left) }\n\
-        fun visit(borrow a: Int, borrow b: String, inout c: String): Unit { }\n";
-    let (input, order) = reborrow_input::from_source_with_arity::<3>(text, "main").unwrap();
-    assert_eq!(order, [2, 0, 1]);
-    let errors: Vec<_> = diagnostics(&input, order)
-        .unwrap()
-        .map(|r| (r.code, r.primary, r.origin, r.parameter))
-        .collect();
-    let start = text.rfind("h.left").unwrap();
-    assert_eq!(
-        errors,
-        [(
-            "L0135",
-            s(start, start + "h.left".len()),
-            at(text, "&"),
-            at(text, "borrow b: String")
-        )]
-    );
-    assert_eq!(
-        compare::compare_diagnostics(text, errors.into_iter()),
-        Ok(compare::Comparison::Match)
-    );
-}

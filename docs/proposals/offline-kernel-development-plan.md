@@ -562,7 +562,7 @@ python3 -m scripts.loan_kernel.field_reborrow_matrix --frontend
 
 在这个范围内，成功的借用一直持续到调用返回。每个字段只需记住第一次成功的模式与位置。两次共享读取后申请写借用，L0135 指向第一次读取。中途访问兄弟字段或遭到拒绝都不会覆盖它。缺少写权限时优先报告 L0134。
 
-上面两条 Rust 命令也运行新增测试。内核覆盖四次交错访问与末项无效。宿主用八份三实参父借用源码核对手写预期和前端完整诊断，另用局部所有者的具名排列 `[2, 0, 1]` 区分映射方向。前八份还用上述 `b71aa5d4` 工件逐份静态检查，接受两份，拒绝六份，共六条 L0135、两条 L0134，顺序与各区间一致。局部排列仅作库对照。没有新增原生执行证据。
+上面两条 Rust 命令也运行新增测试。内核覆盖四次交错访问与末项无效。宿主用八份三实参父借用源码核对手写预期和前端完整诊断，另用局部所有者的具名排列 `[2, 0, 1]` 区分映射方向。前八份还用上述 `b71aa5d4` 工件逐份静态检查，接受两份，拒绝六份，共六条 L0135、两条 L0134，顺序与各区间一致。这份异型局部排列仅作库对照。
 
 ### 在同一份源码上观察字段写回
 
@@ -571,6 +571,10 @@ python3 -m scripts.loan_kernel.field_reborrow_matrix --frontend
 普通对象在被调函数内打印读取字段、写入前的目标字段、写入后的目标字段和再次读取的兄弟字段。第二组对象在作用域退出时由 `deinit` 追加打印 `drop`、`this.left` 和 `this.right`。读左写右的末三行是 `drop / left / written`，反向则是 `drop / written / right`。三个固定工件各 16/16，原生退出 0、stderr 为空，所有输出逐字节吻合。退出时的字段值和析构次数取自实际运行；这 48 次原生运行使用本机固定工件，原型 CI 对这个入口运行单元测试。
 
 这批源码只包含直线正常退出。在三个工件上另跑 #519 的原始 `cleanup-conditional-after-join.ko`，六次 `check`／`run` 都退出 2，仍报 `ownership analysis contains deferred codegen facts`。经 `inout` 父借用再写字段的原生缺口也继续单独记录。
+
+另有一对[同一局部根的两处写入](../../scripts/loan_kernel/differential_cases/owned-field-two-writes.ko)，独立于上面的 16 例。上节宿主测试将同一份源码交给内核和前端，核对调用点。原生复验时将该文件单独复制为临时目录中的 `main.ko`，在该目录运行 `kovenc --message-format=json check main.ko` 和 `kovenc --message-format=json run main.ko`。把唯一的 `&h.left` 改成 `&h.right` 后再运行 `kovenc --message-format=json check main.ko`。
+
+固定工件 `728508a6` 和 `b71aa5d4` 均接受原件，运行退出 0，stderr 为空。按行先打印 `left / middle / right`，写入后打印 `new-left / middle / new-right`。唯一的 `drop` 后再次打印这三个值，中间字段保持不变。反例均退出 1，仅报 L0135。主区间为第二个 `&` 的 `499..500`，起因是首个 `&` 的 `485..486`，所选形参为 `inout a: String` 的 `214..229`。这只验证本地根正常退出，父借用写回与 #519 的缺口仍保留。
 
 ### 单文件调用方在分支外建立借用
 

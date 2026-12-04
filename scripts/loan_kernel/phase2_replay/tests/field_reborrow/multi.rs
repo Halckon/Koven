@@ -21,8 +21,13 @@ fn occurrence(text: &str, token: &str, index: usize) -> Span {
     s(start, start + token.len())
 }
 
-fn check(text: &str, order: [usize; 3], expected: &[(&'static str, Span, Span, Span)]) {
-    let (input, bindings) = reborrow_input::from_source_with_arity::<3>(text, "relay").unwrap();
+fn check(
+    caller: &str,
+    text: &str,
+    order: [usize; 3],
+    expected: &[(&'static str, Span, Span, Span)],
+) {
+    let (input, bindings) = reborrow_input::from_source_with_arity::<3>(text, caller).unwrap();
     assert_eq!(bindings, order, "{text}");
     let errors: Vec<_> = diagnostics(&input, bindings)
         .unwrap()
@@ -64,6 +69,7 @@ fn a_write_after_two_reads_points_to_the_first_read_in_source_order() {
     ] {
         let t = source("inout", "String", params, args);
         check(
+            "relay",
             &t,
             order,
             &[("L0135", at(&t, "&"), at(&t, "held.left"), at(&t, target))],
@@ -80,6 +86,7 @@ fn an_intervening_sibling_read_preserves_the_write_and_named_parameter_types() {
         "c = &held.left, b = held.right, a = held.left",
     );
     check(
+        "relay",
         &t,
         [2, 1, 0],
         &[(
@@ -95,7 +102,7 @@ fn an_intervening_sibling_read_preserves_the_write_and_named_parameter_types() {
         "borrow a: Int, borrow b: Int, inout c: String",
         "c = &held.left, b = held.right, a = held.right",
     );
-    check(&ok, [2, 1, 0], &[]);
+    check("relay", &ok, [2, 1, 0], &[]);
     assert_eq!(
         reborrow_input::from_source(&ok, "relay").err().as_deref(),
         Some("requires two source arguments and two selected parameters")
@@ -112,6 +119,7 @@ fn a_failed_write_neither_shadows_an_earlier_write_nor_blocks_a_compatible_read(
     );
     let first = at(&t, "&");
     check(
+        "relay",
         &t,
         [0, 1, 2],
         &[
@@ -136,6 +144,7 @@ fn a_failed_write_neither_shadows_an_earlier_write_nor_blocks_a_compatible_read(
         "held.left, &held.left, held.left",
     );
     check(
+        "relay",
         &t,
         [0, 1, 2],
         &[(
@@ -157,6 +166,7 @@ fn a_shared_parent_denies_each_write_at_its_own_marker_but_allows_reads() {
     );
     let root = at(&t, "held");
     check(
+        "relay",
         &t,
         [0, 1, 2],
         &[
@@ -175,5 +185,41 @@ fn a_shared_parent_denies_each_write_at_its_own_marker_but_allows_reads() {
         "borrow a: String, borrow b: String, borrow c: Int",
         "held.left, held.left, held.right",
     );
-    check(&ok, [0, 1, 2], &[]);
+    check("relay", &ok, [0, 1, 2], &[]);
+}
+
+#[test]
+fn a_three_cycle_maps_source_to_declaration_even_when_the_callee_is_declared_later() {
+    let text = "class Holder(var left: String, var right: Int)\n\
+        fun main(): Unit { val h = Holder(\"a\", 2); visit(c = &h.left, a = h.right, b = h.left) }\n\
+        fun visit(borrow a: Int, borrow b: String, inout c: String): Unit { }\n";
+    check(
+        "main",
+        text,
+        [2, 0, 1],
+        &[(
+            "L0135",
+            occurrence(text, "h.left", 1),
+            at(text, "&"),
+            at(text, "borrow b: String"),
+        )],
+    );
+}
+
+#[test]
+fn two_named_writes_can_share_an_owner_but_cannot_target_the_same_field() {
+    let text = include_str!("../../../differential_cases/owned-field-two-writes.ko");
+    check("main", text, [2, 0, 1], &[]);
+    let alias = text.replace("&h.left", "&h.right");
+    check(
+        "main",
+        &alias,
+        [2, 0, 1],
+        &[(
+            "L0135",
+            occurrence(&alias, "&", 1),
+            at(&alias, "&"),
+            at(&alias, "inout a: String"),
+        )],
+    );
 }
