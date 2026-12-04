@@ -28,3 +28,5 @@
 未启用设计从[Proposals](../proposals/README.md)进入；已发生的批次、测量与原起草材料
 从[Archive](../archive/README.md)进入。归档资料不是默认必读，也不代表其中开放事项完成。
 [旧证据索引](evidence/README.md)只导航固定历史来源；产物保留规则见测试文档。
+
+[2026-12-04 v1 交接快照](v1-handoff-2026-12-04.md)记录本地候选的接手点和验收边界。
