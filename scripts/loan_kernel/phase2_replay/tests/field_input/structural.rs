@@ -1,9 +1,6 @@
 //! 完整解构具名参数或直接调用正常返回的临时值。只有具名根可以在解构前交付。
-use super::{Replay, bytes, message, type_class, with_source};
-use koven_offline_kernel::{
-    destructure::{Input, ValueUse},
-    input::Span,
-};
+use super::{Replay, ResolvedValue, bytes, message, type_class, with_source};
+use koven_offline_kernel::destructure::{Input, ValueUse};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::SymbolKind,
@@ -14,7 +11,7 @@ use lang_frontend::{
     },
 };
 
-impl Replay<'_> {
+impl<'a> Replay<'a> {
     // 临时值没有可再次访问的根符号。只使用本次所选调用的返回类型，不展开函数体。
     fn split_source(&self, expr: ExpressionId) -> Result<UnitTypeId, String> {
         if let Some((_, ty)) = self.root {
@@ -62,7 +59,7 @@ impl Replay<'_> {
         Ok(ty)
     }
 
-    fn unary_value(&self, statement: StatementId) -> Result<(ExpressionId, Span), String> {
+    fn statement_values(&self, statement: StatementId) -> Result<Vec<ResolvedValue<'a>>, String> {
         let Statement::Expression { expression } = self
             .ast
             .statements()
@@ -73,10 +70,10 @@ impl Replay<'_> {
             return Err("expected a direct call".into());
         };
         let (arity, args) = self.resolved_values(*expression)?;
-        let (1, [arg]) = (arity, args.as_slice()) else {
-            return Err("expected a unary value call".into());
-        };
-        Ok((arg.expression, arg.parameter))
+        if arity != args.len() {
+            return Err("expected all value arguments".into());
+        }
+        Ok(args)
     }
 }
 
@@ -88,7 +85,11 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Input, String>
             ast.statements().get(first).map_err(message)?.payload(),
             Statement::Expression { .. }
         ) {
-            let (value, _) = replay.unary_value(first)?;
+            let args = replay.statement_values(first)?;
+            let [arg] = args.as_slice() else {
+                return Err("expected a single prior whole-root argument".into());
+            };
+            let value = arg.expression;
             replay.require_root(value)?;
             let span = bytes(ast.expressions().get(value).map_err(message)?.span());
             let (&split_id, rest) = tail.split_first().ok_or("missing destructuring")?;
@@ -139,9 +140,8 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Input, String>
             order[position] = Some(id);
             fields.push((bytes(field.span()), type_class(typed, component.ty())?));
         }
-        let mut uses = Vec::new();
-        for &statement in tail {
-            let (expression, parameter) = replay.unary_value(statement)?;
+        let project = |arg: ResolvedValue<'_>| -> Result<ValueUse, String> {
+            let expression = arg.expression;
             let node = ast.expressions().get(expression).map_err(message)?;
             let (field, span) = if matches!(node.payload(), Expression::Member { .. }) {
                 let projected = replay.projected_field(expression)?;
@@ -169,11 +169,17 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Input, String>
                 };
                 (binding, bytes(node.span()))
             };
-            uses.push(ValueUse {
+            Ok(ValueUse {
                 field,
                 span,
-                parameter,
-            });
+                parameter: arg.parameter,
+            })
+        };
+        let mut uses = Vec::new();
+        for &statement in tail {
+            for arg in replay.statement_values(statement)? {
+                uses.push(project(arg)?);
+            }
         }
         Ok(Input {
             source_len: source.len(),

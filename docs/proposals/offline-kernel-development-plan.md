@@ -574,11 +574,11 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 ### 局部完整解构与普通字段移出
 
-[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。源可以是具名 Own 参数，也可以是下述工厂临时值。对于具名参数，完整解构这个值类前，可以先把整根按值交付一次。解构后仅允许把根、根的一级字段或某个绑定直接传给单参数、按值接收并返回 Unit 的同步调用。没有解构的普通字段投影仍走上面的值用途检查。这里不展开任意 initializer、分支或被调函数体。
+[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。源可以是具名 Own 参数，也可以是下述工厂临时值。对于具名参数，完整解构这个值类前，可以先通过单实参调用把整根按值交付一次。解构后允许把根、根的一级字段或某个绑定直接传给按值接收并返回 Unit 的同步调用。所有实参必须显式给出。没有解构的普通字段投影仍走上面的值用途检查。这里不展开任意 initializer、分支或被调函数体。
 
 [单文件宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural.rs)读取 Phase 2 交付的解构身份、模式、实例化类型和绑定符号。字段下标按主构造器声明顺序确定，绑定顺序来自模式。内核先校验整份排列和后续用途，再一次建立所有绑定。Copy 保留源。Consume 要求根仍可用，在 initializer 消费整根，分量沿用入口字段身份。再次交付根或已移走的绑定时，首个 L0131 同时保留本次实参、先前移动和所选形参区间。
 
-成功时只列出本函数的词法资源义务。已经交付的分量按调用次序记录，剩余分量按绑定逆序退出。纯移动分量仍检查可用性，立即释放的位置另计。该查询独立于通用 CFG 清理计划。
+成功时只列出本函数的词法资源义务。已经交付的分量按实参求值次序记录，剩余分量按绑定逆序退出。纯移动分量仍检查可用性，立即释放的位置另计。该查询独立于通用 CFG 清理计划。
 
 从仓库根运行以下两组回归。
 
@@ -609,6 +609,16 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 [工厂返回值解构](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/factory.rs)限于无参入口的首条语句。右侧直接调用同文件、有函数体、无泛型形参的零参顶层函数。宿主按已选声明核对 Owned 结果与解构源类型，保留整个调用区间。临时值没有根符号，后续只能交付绑定。离线义务从正常返回开始，不推断工厂必返回、资源如何构造或调用执行次数。
 
 上述两版工件对同源码分别执行 `check` 和 `run`。正反序各有不交付和交付 first 两例，另有同名重载时交付 first 一例。五例均只打印一次 make，最后打印 done。中间输出在不交付时分别为 B、A 和 A、B，交付时均为 take、A、B。第六例重复交付 first，两版均报 L0131，主区间 [365,370)、首次移动 [349,354)、形参 [241,259)。另在 probe 退出前打印 leave，交付 first 的两种绑定顺序下的输出均为 make、take、A、leave、B、done。泛型聚合的原生缺口仍保留。
+
+同一调用内，宿主按实参书写顺序检查移动，按所选形参定位诊断。交付记录止于调用方。两版工件另对五份双实参源码执行 `check` 和 `run`。三个正例均打印一次 make、both，最后打印 done。下表分开列出调用方的交付顺序和被调方的实际析构输出。
+
+| 实参 | 交付 | 析构输出 |
+|---|---|---|
+| `first, second` | A、B | B、A |
+| `right = second, left = first` | B、A | B、A |
+| `right = first, left = second` | A、B | A、B |
+
+重复交付的两例均报 L0131。按位置两次传入 second 时，第二个实参关联 right。依次写 `right = first, left = first` 时，第二个实参关联 left。两例均核对主区间、首次移动与形参声明。若有任一实参超出投影范围，即使更早的调用会报错，宿主也拒绝整份输入。
 
 ### 跨文件 Shared 返回的 v1 静态基线
 

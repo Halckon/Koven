@@ -345,3 +345,34 @@ fn a_prior_handoff_must_be_one_direct_whole_value_and_cannot_mask_an_invalid_suf
         assert!(from_source(&invalid, "probe").is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn multiple_copy_arguments_are_allowed_only_after_the_split() {
+    let text = probe(
+        "fun both(own x: Int, own y: Int): Unit {}\n",
+        "Int, Int",
+        "second, first",
+        "    both(first, first)\n    both(pair.second, second)\n",
+    );
+    let input = from_source(&text, "probe").unwrap();
+    assert_eq!(
+        input.uses.iter().map(|u| u.field).collect::<Vec<_>>(),
+        [Some(0), Some(0), None, Some(1)]
+    );
+    assert_eq!(
+        check(&input),
+        Ok(Outcome::Accepted {
+            handoffs: vec![],
+            drops: vec![]
+        })
+    );
+
+    let prior = before_split("Int, Int", "", "")
+        .replace(
+            "own item: Pair<Int, Int>",
+            "own a: Pair<Int, Int>, own b: Pair<Int, Int>",
+        )
+        .replace("deliver(pair)", "deliver(pair, pair)");
+    crate::host::with_source(&prior, |_, _, _| Ok(())).unwrap();
+    assert!(from_source(&prior, "probe").is_err());
+}

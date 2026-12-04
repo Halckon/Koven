@@ -236,7 +236,7 @@ impl<'a> Replay<'a> {
         Ok((call, decl))
     }
 
-    // 同时返回声明的形参数，供只接受完整单实参调用的解构入口核对。
+    // 同时返回声明的形参数，供解构入口核对所有形参都有显式实参。
     fn resolved_values(
         &self,
         expr: ExpressionId,

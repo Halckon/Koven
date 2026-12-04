@@ -108,3 +108,85 @@ fn only_the_single_direct_result_and_its_bindings_are_in_scope() {
         assert!(from_source(&invalid, "probe").is_err(), "{invalid}");
     }
 }
+
+fn both(arguments: &str) -> String {
+    source("second, first", &format!("    both({arguments})\n")).replace(
+        "take(own item: Resource): Unit { println(\"take\") }",
+        "both(own left: Resource, own right: Resource): Unit { println(\"both\") }",
+    )
+}
+
+#[test]
+fn argument_order_controls_handoffs_even_when_labels_select_the_same_parameters() {
+    for (args, uses) in [
+        (
+            "first, second",
+            [(0, "both(", "first"), (1, "first, ", "second")],
+        ),
+        (
+            "right = second, left = first",
+            [(1, "right = ", "second"), (0, "left = ", "first")],
+        ),
+        (
+            "right = first, left = second",
+            [(0, "right = ", "first"), (1, "left = ", "second")],
+        ),
+    ] {
+        let text = both(args);
+        let input = from_source(&text, "probe").unwrap();
+        let handoffs = uses
+            .into_iter()
+            .map(|(id, prefix, token)| (id, spot(&text, prefix, token)))
+            .collect();
+        assert_eq!(
+            check(&input),
+            Ok(Outcome::Accepted {
+                handoffs,
+                drops: vec![]
+            })
+        );
+    }
+}
+
+#[test]
+fn a_repeated_argument_points_to_the_second_selected_parameter() {
+    for (args, primary, origin, parameter) in [
+        (
+            "right = first, left = first",
+            site(392, 397),
+            site(378, 383),
+            site(241, 259),
+        ),
+        (
+            "second, second",
+            site(378, 384),
+            site(370, 376),
+            site(261, 280),
+        ),
+    ] {
+        let text = both(args);
+        assert_eq!(
+            check(&from_source(&text, "probe").unwrap()),
+            Ok(Outcome::Rejected {
+                primary,
+                origin,
+                parameter: Some(parameter)
+            })
+        );
+    }
+}
+
+#[test]
+fn every_argument_must_project_even_after_a_move_error() {
+    for invalid in [
+        both("first, second").replace("own right", "borrow right"),
+        both("first, (second)"),
+        both("first, first").replace(
+            "both(first, first)",
+            "both(first, first)\n    both(first, make().second)",
+        ),
+    ] {
+        crate::host::with_source(&invalid, |_, _, _| Ok(())).unwrap();
+        assert!(from_source(&invalid, "probe").is_err(), "{invalid}");
+    }
+}
