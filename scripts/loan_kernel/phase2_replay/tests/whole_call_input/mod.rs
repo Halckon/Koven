@@ -1,4 +1,4 @@
-//! 投影两个局部的直接构造、同步 Borrow/Own 调用、可选的字段调用后赋值及返回名称的消费。
+//! 投影两个根的构造、同步 Borrow/Own 调用、可选根赋值和返回消费。直接构造回填后可再次调用同一字段函数。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
@@ -12,10 +12,13 @@ use lang_frontend::{
         Item, LiteralKind, NameMarker, Statement, VariableKind,
     },
     type_checking::{
-        BuiltinType, CallableResultSource, ParameterMode, UnitAggregateProjectionReceiver,
-        UnitCallTarget, UnitConstructionTarget, UnitTypeId,
+        BuiltinType, CallableResultSource, ExpressionCategory, ParameterMode,
+        UnitAggregateProjectionReceiver, UnitCallTarget, UnitConstructionTarget, UnitTypeId,
     },
 };
+
+mod moves;
+pub(super) use moves::project_moves;
 
 #[path = "../host/source.rs"]
 mod source;
@@ -30,8 +33,9 @@ struct Root {
 
 struct SourceCall {
     op: Op,
-    parameters: Vec<Parameter>,
-    parameter_spans: [Span; 2],
+    target: DeclarationId,
+    shared_ty: usize,
+    owned_ty: usize,
 }
 
 impl<'a> Source<'a> {
@@ -105,7 +109,10 @@ impl<'a> Source<'a> {
         Ok(arguments)
     }
 
-    fn root(&self, statement: StatementId) -> Result<Root, String> {
+    fn binding(
+        &self,
+        statement: StatementId,
+    ) -> Result<(UnitSymbolId, bool, ExpressionId), String> {
         let Statement::LocalVariable { declaration } = self.statement(statement)?.payload() else {
             return Err("expected a local declaration".into());
         };
@@ -124,7 +131,12 @@ impl<'a> Source<'a> {
             VariableKind::Var => true,
             VariableKind::BorrowVal(_) => return Err("expected an owning local".into()),
         };
-        let (ty, field) = self.constructor(*initializer)?;
+        Ok((symbol, mutable, *initializer))
+    }
+
+    fn root(&self, statement: StatementId) -> Result<Root, String> {
+        let (symbol, mutable, initializer) = self.binding(statement)?;
+        let (ty, field) = self.constructor(initializer)?;
         if self.typed.symbol_type(symbol) != Some(ty) {
             return Err("constructor differs from the local type".into());
         }
@@ -202,7 +214,7 @@ impl<'a> Source<'a> {
             ..
         } = self.expression(expr)?.payload()
         else {
-            return Err("expected a fresh root assignment after the field call".into());
+            return Err("expected a direct root assignment after the field call".into());
         };
         let slot = self.local(*target, roots)?;
         let assignment = self
@@ -216,12 +228,33 @@ impl<'a> Source<'a> {
             || assignment.operator() != AssignmentOperator::Assign
             || !assignment.falls_through()
             || assignment.target_type() != root.ty
-            || self.constructor(*value)? != (root.ty, root.field)
         {
-            return Err("expected a fresh value of the mutable root's nominal type".into());
+            return Err("expected an assignment to the resolved mutable root".into());
         }
+        let rhs = self.expression(*value)?;
+        let op = if matches!(rhs.payload(), Expression::Name) {
+            let from = self.local(*value, roots)?;
+            if roots[from].ty != root.ty
+                || self.typed.expression_category(self.id(*value))
+                    != Some(ExpressionCategory::Place)
+            {
+                return Err("expected a root place of the target's nominal type".into());
+            }
+            Op::ReplaceFrom {
+                source: Argument {
+                    local: from,
+                    span: bytes(rhs.span()),
+                },
+                to: slot,
+            }
+        } else {
+            if self.constructor(*value)? != (root.ty, root.field) {
+                return Err("expected a fresh value of the mutable root's nominal type".into());
+            }
+            Op::ReplaceFresh(slot)
+        };
         Ok(Step {
-            op: Op::ReplaceFresh(slot),
+            op,
             span: bytes(self.statement(statement)?.span()),
         })
     }
@@ -279,7 +312,7 @@ impl<'a> Source<'a> {
         expr: ExpressionId,
         roots: &[Root; 2],
         locals: &[Local],
-        types: &mut Vec<TypeClass>,
+        field_ty: usize,
     ) -> Result<SourceCall, String> {
         let args = self.arguments(expr)?;
         let call = self
@@ -311,15 +344,6 @@ impl<'a> Source<'a> {
                 return Err("expected synchronous positional Borrow then Own arguments".into());
             }
         }
-        let signature = self
-            .typed
-            .signatures()
-            .declaration(target)
-            .and_then(|d| d.callable())
-            .ok_or("missing selected source signature")?;
-        let [first_formal, second_formal] = signature.parameters() else {
-            return Err("expected two selected formals".into());
-        };
         let (borrowed, field_span) =
             self.borrowed_place(first.value, roots, shared.parameter_type())?;
         let consumed = self.local(second.value, roots)?;
@@ -338,11 +362,9 @@ impl<'a> Source<'a> {
         ];
         let (op, shared_ty) = if let Some(span) = field_span {
             // 两个根均为 PureMoveOnly；这个 Int 字段是本切片中唯一新增的实参类型。
-            let ty = types.len();
-            types.push(type_class(self.typed, shared.parameter_type())?);
             let field = Field {
                 owner: locals[borrowed].ty,
-                ty,
+                ty: field_ty,
                 span,
             };
             (
@@ -351,7 +373,7 @@ impl<'a> Source<'a> {
                     arguments,
                     field,
                 },
-                ty,
+                field_ty,
             )
         } else {
             (
@@ -364,17 +386,9 @@ impl<'a> Source<'a> {
         };
         Ok(SourceCall {
             op,
-            parameters: vec![
-                Parameter {
-                    ty: shared_ty,
-                    mode: Mode::Shared,
-                },
-                Parameter {
-                    ty: locals[consumed].ty,
-                    mode: Mode::Own,
-                },
-            ],
-            parameter_spans: [bytes(first_formal.span()), bytes(second_formal.span())],
+            target,
+            shared_ty,
+            owned_ty: locals[consumed].ty,
         })
     }
 }
@@ -399,11 +413,16 @@ pub(super) fn project_with_parameters(
         let [first, second, call, tail @ ..] = facts.function_body(decl.id(), 0)? else {
             return Err("expected two root declarations followed by a call".into());
         };
-        let (replacement, ret) = match *tail {
-            [ret] => (None, ret),
-            [assignment, ret] => (Some(assignment), ret),
-            _ => return Err("expected an optional fresh assignment and a return".into()),
-        };
+        let (replacement, repeat, ret) =
+            match *tail {
+                [ret] => (None, None, ret),
+                [assignment, ret] => (Some(assignment), None, ret),
+                [assignment, repeat, ret] => (Some(assignment), Some(repeat), ret),
+                _ => return Err(
+                    "expected a return after an optional root assignment and repeated field call"
+                        .into(),
+                ),
+            };
         let roots = [facts.root(*first)?, facts.root(*second)?];
         if replacement.is_none() && roots.iter().any(|root| root.mutable) {
             return Err("the single-call replay expects immutable roots".into());
@@ -420,9 +439,14 @@ pub(super) fn project_with_parameters(
             .collect::<Vec<_>>();
         let call = facts.expr_statement(*call)?;
         let mut types = vec![TypeClass::PureMoveOnly; 1 + usize::from(distinct)];
-        let selected = facts.call(call, &roots, &locals, &mut types)?;
+        // 每个根的唯一存储字段均已验证为 Int，两个投影共用同一类型槽。
+        let field_ty = types.len();
+        let selected = facts.call(call, &roots, &locals, field_ty)?;
+        if matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
+            types.push(type_class(typed, facts.builtin(BuiltinType::Int)?)?);
+        }
         if replacement.is_some() && !matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
-            return Err("fresh assignment requires a field borrow call".into());
+            return Err("root assignment requires a field borrow call".into());
         }
         let Expression::Return {
             value: Some(value), ..
@@ -456,17 +480,49 @@ pub(super) fn project_with_parameters(
             },
         ];
         if let Some(assignment) = replacement {
-            statements.push(facts.replacement(assignment, &roots)?);
+            let step = facts.replacement(assignment, &roots)?;
+            if repeat.is_some() && !matches!(step.op, Op::ReplaceFresh(_)) {
+                return Err("a repeated field call requires a fresh assignment".into());
+            }
+            statements.push(step);
+        }
+        if let Some(repeat) = repeat {
+            let expr = facts.expr_statement(repeat)?;
+            let next = facts.call(expr, &roots, &locals, field_ty)?;
+            if next.target != selected.target || !matches!(next.op, Op::CallSharedFieldOwn { .. }) {
+                return Err("expected a repeated field call to the same declaration".into());
+            }
+            statements.push(Step {
+                op: next.op,
+                span: bytes(facts.expression(expr)?.span()),
+            });
         }
         statements.push(Step {
             op: Op::Move(returned),
             span: bytes(facts.expression(*value)?.span()),
         });
+        let signature = typed
+            .signatures()
+            .declaration(selected.target)
+            .and_then(|d| d.callable())
+            .ok_or("missing selected source signature")?;
+        let [first_formal, second_formal] = signature.parameters() else {
+            return Err("expected two selected formals".into());
+        };
         let input = Input {
             source_len: source.len(),
             types,
             locals,
-            callees: vec![selected.parameters],
+            callees: vec![vec![
+                Parameter {
+                    ty: selected.shared_ty,
+                    mode: Mode::Shared,
+                },
+                Parameter {
+                    ty: selected.owned_ty,
+                    mode: Mode::Own,
+                },
+            ]],
             entry: 0,
             blocks: vec![Block {
                 statements,
@@ -474,6 +530,9 @@ pub(super) fn project_with_parameters(
                 span: bytes(facts.statement(ret)?.span()),
             }],
         };
-        Ok((input, selected.parameter_spans))
+        Ok((
+            input,
+            [bytes(first_formal.span()), bytes(second_formal.span())],
+        ))
     })
 }

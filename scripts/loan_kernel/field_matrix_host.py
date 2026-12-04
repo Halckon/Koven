@@ -7,11 +7,12 @@ import subprocess
 HOST = Path(__file__).resolve().parent / "phase2_replay"
 
 
-def run(sources: list[Path]) -> tuple[str, list[tuple]]:
+def run(sources: list[Path], *, local_owner=False) -> tuple[str, list[tuple]]:
+    flags = ["--local-owner"] if local_owner else []
     try:
         process = subprocess.run(
             ["cargo", "run", "--quiet", "--locked", "--offline", "--example", "field_reborrow_matrix",
-             "--", *(source.absolute() for source in sources)],
+             "--", *flags, *(source.absolute() for source in sources)],
             cwd=HOST, stdout=subprocess.PIPE, timeout=300,
         )
     except subprocess.TimeoutExpired:

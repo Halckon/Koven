@@ -233,6 +233,64 @@ fn a_field_call_and_fresh_assignment_preserve_the_returned_roots_availability() 
 }
 
 #[test]
+fn moving_a_root_after_field_handoff_preserves_the_rhs_and_return_diagnostic_sites() {
+    let names = ["original", "unrelated"];
+    for owned in 0..2 {
+        let call = format!("inspect({}.id, {})", names[1 - owned], names[owned]);
+        for (from, rhs) in names.iter().enumerate() {
+            for (to, target) in names.iter().enumerate() {
+                let assignment = format!("{target} = {rhs}");
+                for (returned, name) in names.iter().enumerate() {
+                    let source = AFTER_FIELD
+                        .replace("inspect(original.id, unrelated)", &call)
+                        .replace(&format!("val {target} ="), &format!("var {target} ="))
+                        .replace(
+                            "return original",
+                            &format!("{assignment}\n    return {name}"),
+                        );
+                    let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+                    let steps = &input.blocks[0].statements;
+                    assert_eq!(steps.len(), 5);
+                    let assignment_end = source.find(&assignment).unwrap() + assignment.len();
+                    let rhs_span = site(assignment_end - rhs.len(), assignment_end);
+                    assert_eq!(
+                        steps[3].span,
+                        site(assignment_end - assignment.len(), assignment_end)
+                    );
+                    let Op::ReplaceFrom {
+                        source: arg,
+                        to: dest,
+                    } = &steps[3].op
+                    else {
+                        panic!("expected a move from the resolved RHS in {source}");
+                    };
+                    assert_eq!((arg.local, arg.span, *dest), (from, rhs_span, to));
+
+                    // 已交付的 RHS 在赋值处失败，包括自赋值。成功后仅目标仍持有实例。
+                    let failure = if from == owned {
+                        Some((from, rhs_span))
+                    } else if returned != to {
+                        let start = source.rfind(name).unwrap();
+                        Some((returned, site(start, start + name.len())))
+                    } else {
+                        None
+                    };
+                    let expected = failure.map_or(Ok(()), |(local, span)| {
+                        Err(Failure::Reject {
+                            code: "MOVE_UNAVAILABLE",
+                            local,
+                            span,
+                            conflict: None,
+                        })
+                    });
+                    assert_eq!(check_flow(input), expected, "{source}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn replacement_does_not_erase_a_loan_conflict_or_hide_an_unprojected_effect() {
     let source = DURING_FIELD
         .replace("val original =", "var original =")
@@ -240,14 +298,16 @@ fn replacement_does_not_erase_a_loan_conflict_or_hide_an_unprojected_effect() {
             "return unrelated",
             "original = Resource(3)\n    return unrelated",
         );
-    let (input, _) = project_with_parameters(&source, "transfer").unwrap();
-    assert!(matches!(
-        check_flow(input),
-        Err(Failure::Reject {
-            code: "LOAN_CONFLICT",
-            ..
-        })
-    ));
+    for source in [&source, &source.replace("Resource(3)", "unrelated")] {
+        let (input, _) = project_with_parameters(source, "transfer").unwrap();
+        assert!(matches!(
+            check_flow(input),
+            Err(Failure::Reject {
+                code: "LOAN_CONFLICT",
+                ..
+            })
+        ));
+    }
 
     let source = AFTER_FIELD
         .replace("val unrelated =", "var unrelated =")
@@ -274,15 +334,147 @@ fn replacement_does_not_erase_a_loan_conflict_or_hide_an_unprojected_effect() {
         source
             .replace("class Resource(val id:", "class Resource(var id:")
             .replace("unrelated = Resource(3)", "original.id = 3"),
-        source.replace("Resource(3)", "original"),
+        other_class.replace("Packet(3)", "original"),
+        source.replace("unrelated = Resource(3)", "original.id = unrelated.id"),
+        source.replace("Resource(3)", "(original)"),
+        source.replace("Resource(3)", "if (true) { original } else { unrelated }"),
         source.replace("Resource(3)", "Resource(original.id)"),
         source.replace("Resource(3)", "Resource(id = 3)"),
         source.replace("Resource(3)", "make()") + "\nfun make(): Resource = Resource(3)",
         source.replace("Resource(3)", "Resource(3)\n    unrelated = Resource(4)"),
-        source.replace(
-            "Resource(3)",
-            "Resource(3)\n    inspect(original.id, unrelated)",
-        ),
+    ] {
+        assert!(
+            project_with_parameters(&unsupported, "transfer").is_err(),
+            "{unsupported}"
+        );
+    }
+}
+
+fn two_calls(first_own: usize, fresh: usize, second_own: usize, returned: usize) -> String {
+    let names = ["original", "unrelated"];
+    let call = |own: usize| format!("inspect({}.id, {})", names[1 - own], names[own]);
+    AFTER_FIELD
+        .replace(
+            &format!("val {} =", names[fresh]),
+            &format!("var {} =", names[fresh]),
+        )
+        .replace("inspect(original.id, unrelated)", &call(first_own))
+        .replace(
+            "return original",
+            &format!(
+                "{} = Resource(3)\n    {}\n    return {}",
+                names[fresh],
+                call(second_own),
+                names[returned]
+            ),
+        )
+}
+
+#[test]
+fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
+    let names = ["original", "unrelated"];
+    for first in 0..2 {
+        for fresh in 0..2 {
+            for own in 0..2 {
+                for returned in 0..2 {
+                    let source = two_calls(first, fresh, own, returned);
+                    let (input, spans) = project_with_parameters(&source, "transfer").unwrap();
+                    assert_eq!(spans, [site(41, 58), site(60, 80)]);
+                    assert_eq!(input.callees.len(), 1);
+                    assert_eq!(input.types, [TypeClass::PureMoveOnly, TypeClass::Copyable]);
+                    let steps = &input.blocks[0].statements;
+                    assert_eq!(steps.len(), 6);
+                    assert!(matches!(steps[3].op, Op::ReplaceFresh(slot) if slot == fresh));
+                    let call = format!("inspect({}.id, {})", names[1 - own], names[own]);
+                    let start = source.rfind(&call).unwrap();
+                    assert_eq!(steps[4].span, site(start, start + call.len()));
+                    let Op::CallSharedFieldOwn {
+                        callee,
+                        arguments: [a, b],
+                        field,
+                    } = &steps[4].op
+                    else {
+                        panic!("expected second field call")
+                    };
+                    assert_eq!((*callee, a.local, b.local, field.ty), (0, 1 - own, own, 1));
+                    let shared = start + "inspect(".len();
+                    let owned = shared + names[1 - own].len() + ".id, ".len();
+                    assert_eq!(a.span, site(shared, shared + names[1 - own].len() + 3));
+                    assert_eq!(b.span, site(owned, owned + names[own].len()));
+                    let failed = if fresh != first {
+                        if own == first {
+                            Some(("MOVE_UNAVAILABLE", b.local, b.span))
+                        } else {
+                            Some(("LOAN_UNAVAILABLE", a.local, a.span))
+                        }
+                    } else if returned == own {
+                        let at = source.rfind(names[returned]).unwrap();
+                        Some((
+                            "MOVE_UNAVAILABLE",
+                            returned,
+                            site(at, at + names[returned].len()),
+                        ))
+                    } else {
+                        None
+                    };
+                    assert_eq!(
+                        check_flow(input).err(),
+                        failed.map(|(code, local, span)| Failure::Reject {
+                            code,
+                            local,
+                            span,
+                            conflict: None
+                        }),
+                        "{source}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_repeated_field_call_resolves_its_own_field_and_requires_the_same_declaration() {
+    let source = two_calls(1, 1, 1, 0);
+    let first = "inspect(original.id, unrelated)";
+    let second = source.rfind(first).unwrap();
+    let edit = |new: &str| {
+        format!(
+            "{}{}{}",
+            &source[..second],
+            new,
+            &source[second + first.len()..]
+        )
+    };
+    let nominal = |s: String| {
+        format!("// 同名字段\nclass Packet(val id: Int)\n{s}")
+            .replace("own second: Resource", "own second: Packet")
+            .replace("unrelated = Resource(", "unrelated = Packet(")
+    };
+    let example = nominal(edit("inspect(unrelated.id, unrelated)"));
+    let (input, _) = project_with_parameters(&example, "transfer").unwrap();
+    for (at, owner, declaration) in [(2, 0, "class Resource(val "), (4, 1, "class Packet(val ")] {
+        let Op::CallSharedFieldOwn { field, .. } = &input.blocks[0].statements[at].op else {
+            panic!("expected field call")
+        };
+        let start = example.find(declaration).unwrap() + declaration.len();
+        assert_eq!(
+            (field.owner, field.ty, field.span),
+            (owner, 2, site(start, start + 2))
+        );
+    }
+    assert_eq!(input.types.len(), 3);
+    for unsupported in [
+        source.replace("    unrelated = Resource(3)\n", ""),
+        source.replace("unrelated = Resource(3)", "unrelated = original"),
+        edit("other(original.id, unrelated)")
+            + "\nfun other(borrow first: Int, own second: Resource): Unit {}",
+        nominal(edit("inspect(unrelated.id, original)"))
+            + "\nfun inspect(borrow first: Int, own second: Resource): Unit {}",
+        edit("inspect(original, unrelated)")
+            + "\nfun inspect(borrow first: Resource, own second: Resource): Unit {}",
+        edit("inspect(second = unrelated, first = original.id)"),
+        edit(&format!("{first}\n    {first}")),
     ] {
         assert!(
             project_with_parameters(&unsupported, "transfer").is_err(),
