@@ -719,7 +719,26 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 | `bcb6563e4562` | 反序绑定，两处调用同一工厂，每次打印和析构都保留 |
 | `8f0ea450e35a` | 工厂改名，一处无打印、另一处连印两次。入口依次选择假、真、真，中间另有同文打印。标签含中文、空格和转义换行 |
 
-合计 17 份输入。每版有 7 份可运行，按原区间取出这些样例的文本，仅解释其中出现的换行转义并为每次打印补行尾，14 次运行逐字节吻合。6 份移动拒例均无输出轨迹，首错位置吻合。4 份延后例仍只有离线预测。相同标签的打印结果本身不能区分资源身份，身份另由区间和路径回归核对。#518 和 #519 的验收范围保持不变。
+用 [打印见证示例](../../scripts/loan_kernel/phase2_replay/examples/scoped_print_witness.rs) 的 `--destructure-main` 从入口读取全部调用。示例把原字面量按执行次序写入只含打印的程序，转义交给同版编译器处理。以下命令在仓库根目录执行，`KOVENC` 指向要对照的固定编译器。所用[样例](../../scripts/loan_kernel/differential_cases/cleanup-destructured-main.ko)对应表中最后一行。
+
+```sh
+set -eu
+dir=$(mktemp -d)
+source_file=scripts/loan_kernel/differential_cases/cleanup-destructured-main.ko
+cargo run --quiet --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml \
+  --example scoped_print_witness -- "$source_file" probe --destructure-main > "$dir/witness.ko"
+"$KOVENC" run "$source_file" > "$dir/original.stdout"
+"$KOVENC" run "$dir/witness.ko" > "$dir/witness.stdout"
+cmp "$dir/original.stdout" "$dir/witness.stdout"
+```
+
+复用 17 份原件在 `728508a6a9945587526865b741e373752c982a1c` 和 `b71aa5d43a89d1202d57a493e9607b90e40838fa` 的记录。11 份生成见证，按内容去重得到 9 份，两版共运行 18 次，均退出 0 且标准错误为空。
+
+- 7 份原件可运行，两版共 14 组标准输出逐字节相同。
+- 4 份原件仍因延后事实退出 2。见证只能展示离线预测，原生析构顺序仍待核对。
+- 6 份移动拒例均未生成程序，首个移动错误区间与原件首条 L0131 相同。原件可另报第二处错误。
+
+相同标签的打印结果本身不能区分资源身份，身份另由区间和路径回归核对。#518 和 #519 的验收范围保持不变。
 
 ### 跨文件 Shared 返回的 v1 静态基线
 

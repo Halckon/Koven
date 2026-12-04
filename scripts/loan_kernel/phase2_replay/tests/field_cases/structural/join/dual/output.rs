@@ -34,33 +34,23 @@ fn construction_precedes_each_call_and_drops_follow_the_selected_exit() {
 
 #[test]
 fn main_orders_repeated_calls_and_keeps_escaped_literals_at_their_original_sites() {
-    let text = dual_source("first, second", BOTH)
-        .replace("a()", "quiet()")
-        .replace("b()", "loud()")
-        .replace("    println(\"a\")\n", "")
-        .replace(
-            "println(\"b\")",
-            "println(\"开 始\")\n    println(\"继续\")",
-        )
-        .replace("\"A\".clone()", r#""甲\n尾".clone()"#)
-        .replace("\"B\".clone()", "\"乙 号\".clone()")
-        .replace(
-            "probe(true)\n    probe(false)",
-            "probe(false)\n    println(\"开 始\")\n    probe(true)\n    probe(true)",
-        );
-    let before = spot(&text, "fun loud(): Resource {\n    println(", "\"开 始\"");
-    let between = spot(&text, "probe(false)\n    println(", "\"开 始\"");
-    let after = spot(&text, "", "\"继续\"");
-    let a = spot(&text, "", r#""甲\n尾""#);
-    let b = spot(&text, "", "\"乙 号\"");
-    let both = spot(&text, "", "\"both\"");
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../differential_cases/cleanup-destructured-main.ko"
+    ));
+    let before = spot(text, "fun loud(): Resource {\n    println(", "\"开 始\"");
+    let between = spot(text, "probe(false)\n    println(", "\"开 始\"");
+    let after = spot(text, "", "\"继续\"");
+    let a = spot(text, "", r#""甲\n尾""#);
+    let b = spot(text, "", "\"乙 号\"");
+    let both = spot(text, "", "\"both\"");
     let mut expected = vec![before, after, both, b, a, between];
     for _ in 0..2 {
         expected.extend([before, after, both, a, b]);
     }
-    expected.push(spot(&text, "", "\"done\""));
+    expected.push(spot(text, "", "\"done\""));
     assert_eq!(
-        main_literals(&text, Path::new("Main.ko"), "probe").unwrap(),
+        main_literals(text, Path::new("Main.ko"), "probe").unwrap(),
         expected
     );
 }
