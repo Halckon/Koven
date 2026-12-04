@@ -3,8 +3,7 @@
 //! 实参是直接的 root.field，可带显式 &。两项权限随本次正常返回结束。
 use crate::{
     Failure,
-    field_values::{Field, ValueParameter},
-    input::{Mode, Span, TypeClass},
+    input::{Field, Mode, Span, TypeClass, ValueParameter},
 };
 
 #[derive(Clone, Copy)]
