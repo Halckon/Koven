@@ -1,6 +1,8 @@
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::cleanup::ResourceId;
-use koven_offline_kernel::cleanup::trace::{Disposition, Event, Instance, Replay, replay, verify};
+use koven_offline_kernel::cleanup::trace::{
+    Disposition, Event, Instance, Replay, all_returns, replay, verify,
+};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
 };
@@ -178,12 +180,83 @@ fn own_events_preserve_argument_indices_and_return_uses_end_of_block() {
 }
 
 #[test]
-fn whole_graph_flow_rejects_an_unselected_bad_arm() {
-    let cfg = input(vec![
+fn mixed_calls_keep_original_positions_and_count_only_lexical_deliveries() {
+    let mut cfg = input(vec![
+        block([Op::Init(0)], Edge::Branch(1, 2)),
+        block(
+            [Op::Init(1), Op::Init(2), call(0, &[0, 1, 2])],
+            Edge::Goto(2),
+        ),
+        block([], Edge::Return),
+    ]);
+    cfg.types.push(TypeClass::PureMoveOnly);
+    for i in [0, 1] {
+        cfg.locals[i].ty = 1;
+        cfg.callees[0][i].ty = 1;
+    }
+    let delivered = |round| {
+        event(
+            round,
+            2,
+            2,
+            instance(1, 1, round),
+            Disposition::Own { argument: 2 },
+        )
+    };
+    assert_eq!(
+        all_returns(&cfg),
+        Ok([(vec![0, 2], vec![]), (vec![0, 1, 2], vec![delivered(1)])].into())
+    );
+
+    cfg.blocks[1].edge = Edge::Branch(1, 2);
+    let path = [0, 1, 1, 2];
+    let expected = [delivered(1), delivered(2)];
+    let prepared = Replay::new(&cfg).unwrap();
+    assert_eq!(prepared.replay(&path).unwrap(), expected);
+    assert_eq!(prepared.verify(&path, &expected), Ok(()));
+    let pure = event(1, 2, 1, instance(1, 0, 1), Disposition::Own { argument: 1 });
+    assert!(matches!(
+        verify(&cfg, &path, &[pure, expected[0], expected[1]]),
+        Err(Failure::Invalid(_))
+    ));
+}
+
+#[test]
+fn pure_overwrites_transfers_and_scope_exit_have_no_resource_events() {
+    let mut cfg = input(vec![block(
+        [
+            Op::StorageLive(1),
+            Op::Init(0),
+            Op::Transfer { from: 0, to: 1 },
+            Op::ReplaceFresh(1),
+            Op::Init(0),
+            Op::ReplaceFrom {
+                source: Argument {
+                    local: 0,
+                    span: SITE,
+                },
+                to: 1,
+            },
+            Op::StorageDead(1),
+        ],
+        Edge::Return,
+    )]);
+    cfg.types[0] = TypeClass::PureMoveOnly;
+    cfg.locals[1].scoped = true;
+    assert_eq!(replay(&cfg, &[0]), Ok(vec![]));
+    assert_eq!(verify(&cfg, &[0], &[]), Ok(()));
+    assert_eq!(all_returns(&cfg), Ok([(vec![0], vec![])].into()));
+}
+
+#[test]
+fn whole_graph_flow_rejects_an_unselected_bad_pure_arm() {
+    let mut cfg = input(vec![
         block([], Edge::Branch(1, 2)),
         block([], Edge::Return),
         block([Op::Move(1)], Edge::Return),
     ]);
+    cfg.types.push(TypeClass::PureMoveOnly);
+    cfg.locals[1].ty = 1;
     let error = Failure::Reject {
         code: "MOVE_UNAVAILABLE",
         local: 1,
@@ -191,10 +264,29 @@ fn whole_graph_flow_rejects_an_unselected_bad_arm() {
         conflict: None,
     };
     assert_eq!(Replay::new(&cfg).err(), Some(error.clone()));
+    assert_eq!(all_returns(&cfg), Err(error.clone()));
     for path in [&[0, 1][..], &[]] {
         assert_eq!(replay(&cfg, path), Err(error.clone()));
         assert_eq!(verify(&cfg, path, &[]), Err(error.clone()));
     }
+    cfg.locals[1].scoped = true;
+    let closed = Failure::Invalid("局部的存储开闭状态不允许此操作");
+    assert_eq!(replay(&cfg, &[0, 1]), Err(closed.clone()));
+    assert_eq!(all_returns(&cfg), Err(closed));
+}
+
+#[test]
+fn pure_inout_still_blocks_only_paths_that_visit_it_and_the_full_enumeration() {
+    let mut cfg = input(vec![
+        block([Op::Init(0)], Edge::Branch(1, 2)),
+        block([call(1, &[0])], Edge::Return),
+        block([], Edge::Return),
+    ]);
+    cfg.types[0] = TypeClass::PureMoveOnly;
+    let opaque = Failure::Unsupported("opaque inout may replace a resource");
+    assert_eq!(replay(&cfg, &[0, 2]), Ok(vec![]));
+    assert_eq!(verify(&cfg, &[0, 1], &[]), Err(opaque.clone()));
+    assert_eq!(all_returns(&cfg), Err(opaque));
 }
 
 #[test]
