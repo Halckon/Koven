@@ -1,6 +1,8 @@
 //! 单 owner 字段查询的类型化输入契约。声明和用途均为同一合成源中的字节区间。
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::field_values::{Field, Input, Outcome, ValueParameter, ValueUse, check};
+use koven_offline_kernel::field_values::{
+    Field, Input, Outcome, Rejection, ValueParameter, ValueUse, check, diagnostics,
+};
 use koven_offline_kernel::input::{Mode, Span, TypeClass};
 
 const PAIR: usize = 0;
@@ -92,8 +94,10 @@ fn last_value_use_and_empty_body_preserve_both_move_only_owner_classes() {
         assert_eq!(check(&cfg), Ok(Outcome::Retained));
         cfg.uses = vec![usage(Some(0), INT, 20), usage(Some(0), INT, 21)];
         assert_eq!(check(&cfg), Ok(Outcome::Retained));
+        assert_eq!(diagnostics(&cfg).unwrap().next(), None);
         cfg.uses.push(usage(None, PAIR, 22));
         assert_eq!(check(&cfg), Ok(Outcome::Transferred));
+        assert_eq!(diagnostics(&cfg).unwrap().next(), None);
     }
     for owner_class in [TypeClass::Copyable, TypeClass::Unknown, TypeClass::Error] {
         let mut cfg = input(vec![]);
@@ -130,6 +134,44 @@ fn move_origin_precedes_partial_move_for_both_noncopyable_field_classes() {
 }
 
 #[test]
+fn rejected_field_moves_leave_the_root_available_until_the_first_whole_handoff() {
+    let cfg = input(vec![
+        usage(Some(1), PAYLOAD, 20),
+        usage(Some(1), PAYLOAD, 21),
+        usage(Some(0), INT, 22),
+        usage(None, PAIR, 23),
+        usage(None, PAIR, 24),
+        usage(Some(1), PAYLOAD, 25),
+        usage(Some(0), INT, 26),
+    ]);
+    let rejection = |code, primary, origin, parameter| Rejection {
+        code,
+        primary: span(primary),
+        origin: span(origin),
+        parameter: span(10 + parameter),
+    };
+    assert_eq!(
+        diagnostics(&cfg).unwrap().collect::<Vec<_>>(),
+        [
+            rejection("L0132", 20, 4, PAYLOAD),
+            rejection("L0132", 21, 4, PAYLOAD),
+            rejection("L0131", 24, 23, PAIR),
+            rejection("L0131", 25, 23, PAYLOAD),
+            rejection("L0131", 26, 23, INT),
+        ]
+    );
+    assert_eq!(
+        check(&cfg),
+        Ok(Outcome::Rejected {
+            code: "L0132",
+            primary: span(20),
+            origin: span(4),
+            parameter: span(10 + PAYLOAD),
+        })
+    );
+}
+
+#[test]
 fn all_referenced_ids_and_ranges_are_validated_before_user_rejections() {
     // 第一处本应触发 L0132，后续任何未解析的输入都须使整项查询失效。
     let graph = || input(vec![usage(Some(1), PAYLOAD, 25), usage(Some(0), INT, 30)]);
@@ -151,6 +193,10 @@ fn all_referenced_ids_and_ranges_are_validated_before_user_rejections() {
         let mut cfg = graph();
         change(&mut cfg);
         assert!(matches!(check(&cfg), Err(Failure::Invalid(_))), "{reason}");
+        assert!(
+            matches!(diagnostics(&cfg), Err(Failure::Invalid(_))),
+            "{reason}"
+        );
     }
     for span in [
         Span { start: 30, end: 30 },
@@ -176,11 +222,13 @@ fn unsupported_later_parameter_precedes_an_earlier_source_rejection() {
         let mut cfg = graph();
         cfg.parameters[INT].mode = mode;
         assert!(matches!(check(&cfg), Err(Failure::Unsupported(_))));
+        assert!(matches!(diagnostics(&cfg), Err(Failure::Unsupported(_))));
     }
     for class in [TypeClass::Unknown, TypeClass::Error] {
         let mut cfg = graph();
         cfg.types[INT] = class;
         assert!(matches!(check(&cfg), Err(Failure::Unsupported(_))));
+        assert!(matches!(diagnostics(&cfg), Err(Failure::Unsupported(_))));
     }
 }
 
