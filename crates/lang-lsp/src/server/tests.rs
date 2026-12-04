@@ -255,4 +255,5 @@ fn receive_log(client: &Connection) -> LogMessageParams {
     serde_json::from_value(notification.params).expect("log params")
 }
 
+mod code_actions_enum_and_nothing;
 mod legacy_single_file;

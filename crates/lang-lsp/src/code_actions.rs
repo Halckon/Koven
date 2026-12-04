@@ -10,7 +10,7 @@ use lang_frontend::{
     },
     parser::{ClassifierKind, Item, NameMarker, ParsedFile},
     source::SourceId,
-    type_checking::{CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
 };
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
@@ -328,6 +328,7 @@ fn is_constructible_classifier(
                 c.kind,
                 ClassifierKind::Class { .. }
                     | ClassifierKind::ValueClass { .. }
+                    | ClassifierKind::EnumClass { .. }
                     | ClassifierKind::Object { .. }
             )
     )
@@ -345,6 +346,7 @@ fn format_type_in_scope(
         return None;
     }
     match typed.types().get(ty)? {
+        UnitTypeKind::Builtin(BuiltinType::Nothing) => None,
         UnitTypeKind::Builtin(b) => Some(b.name().to_owned()),
         UnitTypeKind::Nullable(inner) => Some(format!(
             "{}?",
@@ -424,10 +426,10 @@ fn format_type_in_scope(
             .map(|s| s.name().to_owned()),
         UnitTypeKind::StaticSelf(_) => Some("Self".to_owned()),
         UnitTypeKind::Capability(cap) => Some(format!("{cap:?}")),
-        UnitTypeKind::EnumCase { .. }
-        | UnitTypeKind::IntegerLiteral(_)
-        | UnitTypeKind::Deferred(_)
-        | UnitTypeKind::Error => None,
+        UnitTypeKind::EnumCase { root, .. } => {
+            format_type_in_scope(*root, typed, names, visible_types, depth + 1)
+        }
+        UnitTypeKind::IntegerLiteral(_) | UnitTypeKind::Deferred(_) | UnitTypeKind::Error => None,
     }
 }
 
