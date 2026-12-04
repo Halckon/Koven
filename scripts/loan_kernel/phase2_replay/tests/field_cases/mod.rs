@@ -3,7 +3,14 @@ mod structural;
 use super::{Outcome, Span, check, from_source, host, replay, site};
 use koven_offline_kernel::field_values::{Rejection, diagnostics};
 
-mod baseline;
+fn assert_baseline(text: &str, rejected: &[Rejection]) {
+    super::baseline::assert_diagnostics(
+        text,
+        rejected
+            .iter()
+            .map(|r| (r.code, r.primary, r.origin, r.parameter)),
+    );
+}
 
 fn source(callee: &str, arguments: &str) -> String {
     format!(
@@ -41,7 +48,7 @@ fn a_field_copy_precedes_handoff_even_when_argument_labels_are_present() {
         assert_eq!(check(&input).unwrap(), Outcome::Transferred);
         let rejected = diagnostics(&input).unwrap().collect::<Vec<_>>();
         assert!(rejected.is_empty());
-        baseline::assert_diagnostics(&text, &rejected);
+        assert_baseline(&text, &rejected);
     }
     let text = source(callee, "all = h, value = h.n");
     assert_eq!(
@@ -161,7 +168,7 @@ fn a_rejected_field_does_not_undo_the_later_handoff_in_the_same_call() {
             },
         ]
     );
-    baseline::assert_diagnostics(&text, &rejected);
+    assert_baseline(&text, &rejected);
 }
 
 #[test]
@@ -195,5 +202,5 @@ fn later_field_reads_follow_argument_order_and_keep_the_first_move() {
             },
         ]
     );
-    baseline::assert_diagnostics(&text, &rejected);
+    assert_baseline(&text, &rejected);
 }
