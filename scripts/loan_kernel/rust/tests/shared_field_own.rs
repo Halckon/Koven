@@ -461,6 +461,10 @@ fn mixed_field_calls_track_the_lexical_root_on_either_side() {
         }];
         assert_eq!(trace::replay(&cfg, &[0]).unwrap(), expected);
         assert_eq!(trace::all_returns(&cfg), Ok([(vec![0], expected)].into()));
+        assert!(matches!(
+            cleanup::dag_flags(&cfg),
+            Err(Failure::Unsupported(_))
+        ));
         assert!(matches!(graph::validate(cfg), Err(Failure::Unsupported(_))));
     }
 }
@@ -630,5 +634,110 @@ fn each_visit_must_supply_a_new_owned_instance_but_can_borrow_the_same_field() {
             local: 1,
             ..
         })
+    ));
+}
+
+// 一臂交付，另一臂保留。共同离域只能在未交付路径析构第二根。
+fn scoped_projected_branch() -> Input {
+    let mut cfg = lexical_call(false);
+    cfg.locals[1].scoped = true;
+    let call = cfg.blocks[0].statements.pop().unwrap();
+    let init = cfg.blocks[0].statements.pop().unwrap();
+    let stmt = |op| Statement {
+        op,
+        span: span(0, 0),
+    };
+    let block = |statements, edge| Block {
+        statements,
+        edge,
+        span: span(0, 0),
+    };
+    cfg.blocks[0].edge = Edge::Goto(1);
+    cfg.blocks.extend([
+        block(vec![stmt(Op::StorageLive(1)), init], Edge::Branch(2, 3)),
+        block(vec![call], Edge::Goto(3)),
+        block(vec![stmt(Op::StorageDead(1))], Edge::Goto(4)),
+        block(vec![], Edge::Return),
+    ]);
+    cfg
+}
+
+#[test]
+fn projected_delivery_guards_the_shared_scope_exit() {
+    use cleanup::{OwnerResources, dag_flags};
+    let cfg = scoped_projected_branch();
+    let plan = dag_flags(&cfg).unwrap();
+    let slot = |owner, always_owned, block, init_index| OwnerResources {
+        owner,
+        always_owned,
+        origins: [ResourceId { block, init_index }].into(),
+    };
+    assert_eq!(plan.returns, [(4, vec![slot(0, true, 0, 0)])].into());
+    assert_eq!(plan.storage_ends, [((3, 0), slot(1, false, 1, 1))].into());
+    assert!(plan.overwrites.is_empty());
+    assert_eq!(plan.flags, [1].into());
+    let write = |statement, owned| {
+        vec![FlagWrite {
+            statement,
+            owner: 1,
+            owned,
+        }]
+    };
+    assert_eq!(
+        plan.writes,
+        [
+            (1, write(1, true)),
+            (2, write(0, false)),
+            (3, write(0, false))
+        ]
+        .into()
+    );
+    let traces = trace::all_returns(&cfg).unwrap();
+    for (path, first) in [
+        (vec![0, 1, 2, 3, 4], Own { argument: 1 }),
+        (vec![0, 1, 3, 4], trace::Disposition::StorageDead),
+    ] {
+        let events = &traces[&path];
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| (e.disposition, e.owner))
+                .collect::<Vec<_>>(),
+            [(first, 1), (Return, 0)]
+        );
+    }
+    assert!(matches!(
+        graph::validate(cfg.clone()),
+        Err(Failure::Unsupported(_))
+    ));
+    let mut cyclic = cfg;
+    cyclic.blocks[3].edge = Edge::Branch(1, 4);
+    assert_eq!(
+        dag_flags(&cyclic).unwrap_err(),
+        Failure::Unsupported("reachable cycle")
+    );
+}
+
+#[test]
+fn projected_dag_keeps_ownership_storage_and_type_checks() {
+    use cleanup::dag_flags;
+    assert_eq!(
+        dag_flags(&lexical_call(true)).unwrap_err(),
+        Failure::Reject {
+            code: "LOAN_CONFLICT",
+            local: 0,
+            span: span(207, 215),
+            conflict: Some(span(194, 205)),
+        }
+    );
+    let mut cfg = scoped_projected_branch();
+    cfg.blocks[1].statements.remove(0);
+    assert!(matches!(dag_flags(&cfg), Err(Failure::Invalid(_))));
+    let mut cfg = lexical_call(false);
+    cfg.types[1] = TypeClass::PureMoveOnly;
+    assert!(matches!(dag_flags(&cfg), Err(Failure::Unsupported(_))));
+    assert!(matches!(
+        dag_flags(&fixture(false)),
+        Err(Failure::Unsupported(_))
     ));
 }

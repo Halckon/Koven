@@ -764,6 +764,18 @@ PYTHON
 cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.toml --test nested_exits
 ```
 
+## 无环图上的离域、覆盖与出口析构
+
+`cleanup::dag_flags(&input)` 先验证可达拓扑序、显式存储寿命和所有权，再沿拓扑序合并每个槽可能持有的构造点。它按块和语句位置分别记录离域与覆盖动作，按返回块记录逆声明序出口动作。多个槽在同一个 `return` 区间关闭时，各自保留独立位置。已移空的槽关闭时没有析构动作。[计划入口](../../scripts/loan_kernel/rust/src/cleanup/flags.rs) · [来源合流](../../scripts/loan_kernel/rust/src/cleanup/origins.rs)
+
+条件性只取决于到达该清理点的路径。所有到达路径都持值时，即使来源不同，也直接析构当前实例。部分路径持值时查询占用标志。标志初始为假，先读取旧值决定本次动作，再执行该语句的标志写入。离域清零，重开后可建立新的来源。逐槽集合仅描述可能来源，完整路径上的实例组合和输出顺序由轨迹重放核对。[占用与重开回归](../../scripts/loan_kernel/rust/tests/return_flags/mod.rs)
+
+在 11 个串联分支的对照中，完整枚举超过 4096 个路径前缀的预算，摘要仍给出前 10 个分支内的离域动作及最终出口。所有权检查自身的具体入口预算仍适用。旧 `graph::validate` 和 `return_flags` 继续用于根槽计划。[预算及拒绝顺序](../../scripts/loan_kernel/rust/tests/all_return_traces.rs)
+
+独立具体状态解释器在三槽、双出口模板上交换两臂的入口占用、合流后操作和晚出口操作。根槽与显式寿命两组共 123,008 张图，19,996 张接受，103,012 张拒绝。79,984 条合法路径上的标志、清理位置、来源和出口顺序均吻合。
+
+下文六份嵌套源码逐点核对摘要与轨迹的槽、来源和退出位置。#600、#631 各运行六份原件与轨迹生成的打印见证，前五份各 73 字节，提前臂增加资源后为 77 字节。原生输出用于核对路径顺序。该项单独计数，#519 的条件析构原生缺口仍见原记录。[源码回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_exits.rs)
+
 ## 嵌套作用域的正常离域与提前返回
 
 [原生样例](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)在函数根声明 root，外层声明 a、b，内层声明 c、d。正常路径离开内层后才声明 tail。提前返回路径直接从内层退出函数。两份固定编译器分别执行同一源码，都以 0 退出且标准错误为空，[15 行标准输出](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.stdout)逐字节一致。

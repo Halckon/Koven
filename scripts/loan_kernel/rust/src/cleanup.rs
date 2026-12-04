@@ -1,4 +1,4 @@
-//! 根作用域具名资源在正常返回路径上的清理义务。
+//! 具名资源在正常返回路径上的清理义务。
 use std::collections::BTreeMap;
 
 use crate::Failure;
@@ -26,11 +26,18 @@ mod flags;
 mod origins;
 pub mod trace;
 mod uniform;
-pub use flags::{FlagWrite, ReturnFlagPlan, return_flags};
+pub use flags::{DagFlagPlan, FlagWrite, ReturnFlagPlan, dag_flags, return_flags};
 pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 
 type Owners = BTreeMap<LocalId, ResourceId>;
+
+// 显式寿命查询必须同时验证存储开闭和所有权，再按同一拓扑序处理清理。
+fn checked_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+    let order = crate::graph::dag_order(input)?;
+    crate::ownership::check_dag(input, &order)?;
+    Ok(order)
+}
 
 // 对每个可达块，按到达它的不同路径数计费，包含入口和 Return 块。
 // 因此单链也按长度收费，串联菱形在枚举或构造部分计划之前就会超限。
