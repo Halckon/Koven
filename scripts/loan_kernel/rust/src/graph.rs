@@ -222,7 +222,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
     Ok(())
 }
 
-/// 清理查询只接受需要词法析构的资源槽。
+/// 返回清理计划只接受需要词法析构的资源槽。
 pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     validate_structure(input)?;
     if input
@@ -251,9 +251,13 @@ pub fn validate(input: Input) -> Result<Validated, Failure> {
     Ok(Validated { input, order })
 }
 
-/// 显式 DFS 栈保存当前路径的后继迭代器。逆后序保证前驱先于合流块。
 pub(crate) fn dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
     validate_input(input)?;
+    validated_dag_order(input)
+}
+
+/// 调用方已验证整图结构及各自允许的槽类型。逆后序保证前驱先于合流块。
+pub(crate) fn validated_dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
     #[derive(Clone, Copy)]
     enum Visit {
         Unseen,
