@@ -18,11 +18,23 @@ fn lines(source: &str) -> Vec<&str> {
 
 #[test]
 fn a_verified_sink_finishes_its_prints_and_drops_its_argument_before_join() {
-    for (arm, retained_prints) in [
-        (" else {}", vec![]),
-        (" else { println(\"retain arm\") }", vec!["retain arm"]),
+    let plain = super::at_join(" else {}", "\n    return");
+    let original = r#"val original = Resource("original")"#;
+    let unrelated = r#"val unrelated = Resource("unrelated")"#;
+    let reversed = plain.replace(
+        &format!("{original}\n    {unrelated}"),
+        &format!("{unrelated}\n    {original}"),
+    );
+    // 交换声明只改变保留路径上两个存活值的逆序析构，交付路径不变。
+    for (source, retained_prints, drops) in [
+        (plain, vec![], ["unrelated", "original"]),
+        (reversed, vec![], ["original", "unrelated"]),
+        (
+            super::at_join(" else { println(\"retain arm\") }", "\n    return"),
+            vec!["retain arm"],
+            ["unrelated", "original"],
+        ),
     ] {
-        let source = super::at_join(arm, "\n    return");
         let mut expected = vec![
             "moved",
             "consume",
@@ -32,7 +44,8 @@ fn a_verified_sink_finishes_its_prints_and_drops_its_argument_before_join() {
             "retained",
         ];
         expected.extend(retained_prints);
-        expected.extend(["join", "unrelated", "original"]);
+        expected.push("join");
+        expected.extend(drops);
         assert_eq!(lines(&source), expected);
     }
 }
