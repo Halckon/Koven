@@ -1,8 +1,8 @@
 use super::whole_call_input::project_with_parameters;
 use super::{AFTER, site};
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{Mode, Op, TypeClass};
-use koven_offline_kernel::ownership::check_flow;
+use koven_offline_kernel::input::{Mode, Op, Span, TypeClass};
+use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
 
 const AFTER_FIELD: &str =
     include_str!("../../../differential_cases/move-after-field-borrow-call.ko");
@@ -232,6 +232,11 @@ fn a_field_call_and_fresh_assignment_preserve_the_returned_roots_availability() 
     }
 }
 
+fn first_handoff(source: &str, name: &str) -> Span {
+    let start = source.find(&format!(".id, {name})")).unwrap() + ".id, ".len();
+    site(start, start + name.len())
+}
+
 #[test]
 fn moving_a_root_after_field_handoff_preserves_the_rhs_and_return_diagnostic_sites() {
     let names = ["original", "unrelated"];
@@ -283,6 +288,18 @@ fn moving_a_root_after_field_handoff_preserves_the_rhs_and_return_diagnostic_sit
                             conflict: None,
                         })
                     });
+                    let handoff = first_handoff(&source, names[owned]);
+                    let prior = if from == owned {
+                        // RHS 和返回都读空槽时，即使同源也有两处失败。
+                        (returned != owned).then_some(handoff)
+                    } else if returned == to {
+                        None
+                    } else if from == to {
+                        Some(handoff) // 自赋值保留实例，另一根只在调用处交付过。
+                    } else {
+                        Some(rhs_span)
+                    };
+                    assert_eq!(unique_prior_move(&input), Ok(prior), "{source}");
                     assert_eq!(check_flow(input), expected, "{source}");
                 }
             }
@@ -417,6 +434,16 @@ fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
                     } else {
                         None
                     };
+                    let prior = if fresh == first {
+                        // 回填抹去首次交付，返回空槽只能追到第二次调用。
+                        (returned == own).then_some(site(owned, owned + names[own].len()))
+                    } else if own == first && returned != first {
+                        Some(first_handoff(&source, names[first]))
+                    } else {
+                        // 第二次调用失败后，返回也失败。
+                        None
+                    };
+                    assert_eq!(unique_prior_move(&input), Ok(prior), "{source}");
                     assert_eq!(
                         check_flow(input).err(),
                         failed.map(|(code, local, span)| Failure::Reject {
