@@ -1,9 +1,12 @@
 //! 整值所有权分析。无环入口交付返回清理资格，工作列表入口检查存储寿命与值可用性。
+use self::slots::{Availability, Slots, merge_slots, set_slot};
 use crate::Failure;
 use crate::graph::Validated;
 use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Op, Span};
 use std::collections::{HashSet, VecDeque};
-use std::rc::Rc;
+
+mod loan;
+mod slots;
 
 mod prior_move;
 pub use prior_move::unique_prior_move;
@@ -16,22 +19,6 @@ pub struct Checked {
 impl Checked {
     pub fn graph(&self) -> &Validated {
         &self.graph
-    }
-}
-
-/// 存储或其值在所有到达路径上均不存在、均存在，或仅部分路径存在。
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Availability {
-    Empty,
-    Present,
-    Maybe,
-}
-
-pub(super) type Slots = Rc<Vec<Availability>>;
-
-pub(super) fn set_slot(slots: &mut Slots, local: LocalId, value: Availability) {
-    if slots[local] != value {
-        Rc::make_mut(slots)[local] = value;
     }
 }
 
@@ -128,7 +115,7 @@ fn transfer_block(
         }
         // 对这一对操作数，字段借用与后续整值交付重叠当且仅当它们来自同一根。
         let mut call = |callee: usize, arguments: &[Argument]| {
-            crate::loan::check_call(
+            loan::check_call(
                 &input.callees[callee],
                 arguments,
                 &input.locals,
@@ -193,22 +180,9 @@ fn merge(incoming: &mut Option<FlowState>, outgoing: &FlowState) -> bool {
         *incoming = Some(outgoing.clone());
         return true;
     };
-    let mut changed = false;
-    for (prior, next) in [
-        (&mut previous.values, &outgoing.values),
-        (&mut previous.storage, &outgoing.storage),
-    ] {
-        if Rc::ptr_eq(prior, next) {
-            continue;
-        }
-        for (index, &new) in next.iter().enumerate() {
-            if prior[index] != new && prior[index] != Availability::Maybe {
-                Rc::make_mut(prior)[index] = Availability::Maybe;
-                changed = true;
-            }
-        }
-    }
-    changed
+    let values_changed = merge_slots(&mut previous.values, &outgoing.values);
+    let storage_changed = merge_slots(&mut previous.storage, &outgoing.storage);
+    values_changed || storage_changed
 }
 
 // 占用的存在性对赋值保持精确：目标在某条路径持有等价于源或旧目标在某条路径持有。
@@ -350,6 +324,7 @@ mod tests {
     use crate::input::{
         Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
     };
+    use std::rc::Rc;
 
     fn span(start: usize) -> Span {
         Span {
@@ -504,6 +479,21 @@ mod tests {
         // 已吸收的分支再次进入队列时，保留原先共享的收敛结果。
         assert!(!merge(&mut joined, &empty));
         assert!(Rc::ptr_eq(&stable.values, &joined.unwrap().values));
+    }
+
+    #[test]
+    fn a_join_must_merge_storage_even_when_the_value_changed() {
+        let closed = FlowState::entry(&scoped_input(vec![]));
+        let mut initialized = closed.clone();
+        set_slot(&mut initialized.storage, 1, Availability::Present);
+        set_slot(&mut initialized.values, 1, Availability::Present);
+
+        // 一臂开启并初始化局部，另一臂未进入该作用域。两种事实都必须合流。
+        let mut joined = Some(closed);
+        assert!(merge(&mut joined, &initialized));
+        let joined = joined.unwrap();
+        assert!(joined.values[1] == Availability::Maybe);
+        assert!(joined.storage[1] == Availability::Maybe);
     }
 
     #[test]

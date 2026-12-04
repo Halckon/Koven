@@ -6,7 +6,6 @@ pub mod field_reborrow;
 pub mod field_values;
 pub mod graph;
 pub mod input;
-mod loan;
 pub mod ownership;
 pub mod receiver;
 pub mod return_origin;
