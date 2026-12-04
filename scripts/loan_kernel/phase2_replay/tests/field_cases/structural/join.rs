@@ -1,6 +1,6 @@
 //! 同一份解构同时交给逐路径检查和整图检查，区分字段身份、绑定槽与构造来源。
 use super::{Outcome, check, construction, spot};
-use crate::field_input::structural::join::from_source;
+use crate::field_input::structural::join::{Projection, from_source};
 use koven_offline_kernel::{
     Failure, cleanup,
     cleanup::trace::Disposition,
@@ -224,4 +224,72 @@ fn a_join_flag_must_be_cleared_when_the_branch_delivers_its_binding() {
     plan.writes.remove(&1).unwrap();
     let error = crate::python_replay::verify_flags(input, &plan);
     assert!(error.starts_with("DOUBLE_DROP:"), "{error}");
+}
+
+#[test]
+fn a_final_bare_return_anchors_the_same_join_obligations() {
+    for body in [
+        "if (flag) {} else {}",
+        "if (flag) { take(first) } else {}",
+        "if (flag) { take(first) } else { take(first) }",
+        "if (flag) { take(first) } else {}\n    take(second)",
+    ] {
+        let text = source("second, first", body);
+        let implicit = from_source(&text, "probe").unwrap();
+        let end = text.find(body).unwrap() + body.len();
+        assert_eq!(implicit.graph.blocks[3].span, super::site(end, end));
+        let text = source("second, first", &format!("{body}\n    return"));
+        let explicit = from_source(&text, "probe").unwrap();
+        assert_eq!(
+            explicit.graph.blocks[3].span,
+            spot(&text, &format!("{body}\n    "), "return")
+        );
+        let obligations = |p: Projection| {
+            let checked = ownership::analyze(graph::validate(p.graph).unwrap()).unwrap();
+            (
+                cleanup::return_flags(&checked).unwrap(),
+                cleanup::trace::all_returns(checked.graph().input()).unwrap(),
+                p.paths.each_ref().map(|path| check(path).unwrap()),
+            )
+        };
+        let expected = obligations(implicit);
+        assert_eq!(expected, obligations(explicit), "{body}");
+        if body == "if (flag) {} else {}" {
+            for outcome in expected.2 {
+                assert_eq!(
+                    outcome,
+                    Outcome::Accepted {
+                        handoffs: vec![],
+                        drops: vec![0, 1]
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_exit_does_not_mask_a_move_or_accept_other_returns() {
+    let body = "if (flag) { take(first) } else {}\n    take(first)\n    return";
+    let text = source("second, first", body);
+    let p = from_source(&text, "probe").unwrap();
+    let primary = spot(&text, "\n    take(", "first");
+    assert_eq!(
+        ownership::analyze(graph::validate(p.graph).unwrap()).unwrap_err(),
+        Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 1,
+            span: primary,
+            conflict: None
+        }
+    );
+    for invalid in [
+        text.replace("else {}", "else { return }"),
+        text.replace("    return\n", "    return\n    take(second)\n"),
+        text.replace("    return\n", "    return\n    return\n"),
+        text.replace("    return\n", "    take(second)\n    return\n"),
+    ] {
+        crate::host::with_source(&invalid, |_, _, _| Ok(())).unwrap();
+        assert!(from_source(&invalid, "probe").is_err(), "{invalid}");
+    }
 }

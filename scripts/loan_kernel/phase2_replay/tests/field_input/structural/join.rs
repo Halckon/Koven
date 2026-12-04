@@ -81,12 +81,26 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Projection, St
             Some(id) => arm(&replay, id)?,
             None => (&[][..], at_join),
         };
-        let exit = match tail.last() {
-            Some(id) => {
-                let end = bytes(ast.statements().get(*id).map_err(message)?.span()).end;
-                Span { start: end, end }
+        // 只剥离公共出口的末尾无值返回。臂内提前返回和带值返回继续走拒绝路径。
+        let (tail, exit) = if let Some((&last, prefix)) = tail.split_last() {
+            let statement = ast.statements().get(last).map_err(message)?;
+            if let Statement::Expression { expression } = statement.payload()
+                && let Expression::Return {
+                    keyword_span,
+                    value: None,
+                } = ast
+                    .expressions()
+                    .get(*expression)
+                    .map_err(message)?
+                    .payload()
+            {
+                (prefix, bytes(*keyword_span))
+            } else {
+                let end = bytes(statement.span()).end;
+                (tail, Span { start: end, end })
             }
-            None => at_join,
+        } else {
+            (tail, at_join)
         };
         let condition = bytes(ast.expressions().get(*condition).map_err(message)?.span());
         project(&replay, split, condition, [yes, no, (tail, exit)])
