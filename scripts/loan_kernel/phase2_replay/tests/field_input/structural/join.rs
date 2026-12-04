@@ -1,5 +1,6 @@
 //! 从已完成的完整解构进入一次分支。逐路径输入和整图从同一快照独立构造。
-use super::{Input, Replay, Span, bytes, message, with_source};
+pub(crate) mod sink;
+use super::{Input, Replay, ResolvedValue, Span, bytes, message, with_source};
 use koven_offline_kernel::input::{
     self, Argument, Block, Edge, Local, Mode, Op, Parameter, Statement as Step, TypeClass,
 };
@@ -70,6 +71,15 @@ fn part<'a>(
 }
 
 pub(crate) fn from_source(source: &str, selected: &str) -> Result<Projection, String> {
+    with_calls(source, selected, |_, _| Ok(()))
+}
+
+// 可选的被调方对照也读取同一轮 Phase 2 快照。普通交付分析只要求调用合同。
+fn with_calls(
+    source: &str,
+    selected: &str,
+    mut record: impl FnMut(&Replay<'_>, &[ResolvedValue<'_>]) -> Result<(), String>,
+) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let (replay, signature, body) = Replay::open_body(ast, names, typed, selected)?;
         let [guard] = signature.parameters() else {
@@ -129,7 +139,7 @@ pub(crate) fn from_source(source: &str, selected: &str) -> Result<Projection, St
         }
         let tail = part(&replay, (tail, at_join), Edge::Return)?;
         let condition = bytes(ast.expressions().get(*condition).map_err(message)?.span());
-        project(&replay, split, condition, [yes, no, tail])
+        project(&replay, split, condition, [yes, no, tail], &mut record)
     })
 }
 
@@ -138,6 +148,7 @@ fn project(
     split: super::Split<'_>,
     condition: Span,
     parts: [Part<'_>; 3],
+    record: &mut impl FnMut(&Replay<'_>, &[ResolvedValue<'_>]) -> Result<(), String>,
 ) -> Result<Projection, String> {
     let source_len = split.input.source_len;
     // Init 只登记解构成功时已有的持有者。按绑定次序编号，位置回指原字段的构造实参。
@@ -183,6 +194,7 @@ fn project(
                 }
                 // 每个调用点单独登记同型 Own 签名。图按求值顺序编号，
                 // 路径中的 usage 仍指向具名实参实际选中的形参。
+                record(replay, &args)?;
                 let callee = callees.len();
                 callees.push(vec![
                     Parameter {

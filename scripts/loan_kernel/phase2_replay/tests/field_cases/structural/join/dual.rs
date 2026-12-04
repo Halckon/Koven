@@ -1,4 +1,6 @@
 //! 双 Own 调用的求值顺序、形参定位和同一语句的两次标志清零。
+mod sink;
+
 use super::{
     Disposition, Failure, Op, Outcome, check, cleanup, from_source, graph, ownership, source, spot,
 };

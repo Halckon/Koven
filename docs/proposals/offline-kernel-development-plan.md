@@ -695,6 +695,14 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 
 八次成功运行逐字节核对。两臂都调用 both 时，实参求值均先 first 后 second，进入被调方后真臂打印 both、A、B，假臂打印 both、B、A。提前返回组的真臂打印 take、A、B，假臂打印 both、B、A。各次 probe 开头仍打印 b、a，main 最后打印 done，每项一行。被调方的打印和析构顺序取自原生观察，图上的交付轨迹只说明调用方何时移交各资源。
 
+#### 从交付追到简单被调方的退出
+
+[可选对照](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural/join/sink.rs)从同一轮 Phase 2 取得实际选中的同文件顶层函数。只支持非泛型 Unit 块，函数体为空或仅含编译器绑定的字符串字面量 `println`。沿每条正常返回路径，把同一步、同一语句的全部交付按形参符号归位。每次调用只记录一次函数体的打印位置，然后按形参声明逆序记录析构。每项析构回指原构造实参，被调方退出另附形参位置。调用方剩余资源仍按绑定逆序退出。
+
+[回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/join/dual/sink.rs)覆盖重载选择、连续调用、空体、多次打印、早退和两种绑定顺序。任一选中函数体超出范围或整图有所有权错误，就不交付任何路径。普通交付入口仍只要求调用合同。
+
+沿用上面的 14 份源码及两版工件记录。6 份拒例均无轨迹，4 份延后例只有离线轨迹。其余 4 份按样例中的固定打印补上构造顺序 b、a、析构标签 A、B 和入口末行 done，与已有 8 次成功运行逐字节相同。这一步只核对解构后的打印位置与资源身份，工厂、析构体和入口的通用输出推导仍在范围外。
+
 ### 跨文件 Shared 返回的 v1 静态基线
 
 [双文件项目](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/project.toml)将 `Holder` 和 `leaf` 放在 `lib` 包，`app.nameOf` 显式导入两者。从项目副本的根目录运行 `"$KOVENC" --message-format=json check --project project.toml`。每个反例从干净副本只改表中一处。区间均为所在文件内的半开字节区间。

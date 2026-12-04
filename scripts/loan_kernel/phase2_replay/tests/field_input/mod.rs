@@ -1,4 +1,8 @@
 //! 单文件 Phase 2 测试宿主。按所选函数的语句顺序提交普通字段值用途。
+#[path = "../host/print.rs"]
+mod print;
+#[path = "../host/source.rs"]
+mod source;
 pub(crate) mod structural;
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
@@ -8,8 +12,7 @@ use koven_offline_kernel::{
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{
-        CompilationUnitNames, SourceUnitId, SymbolKind, UnitDeclaration, UnitReferenceTarget,
-        UnitSymbolId,
+        CompilationUnitNames, SourceUnitId, SymbolKind, UnitDeclaration, UnitSymbolId,
     },
     parser::{Expression, FunctionBody, FunctionForm, Item, Statement, SyntaxAst, VariableKind},
     type_checking::{
@@ -19,6 +22,7 @@ use lang_frontend::{
         UnitTypeRefId,
     },
 };
+use source::Source;
 
 fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {
     rows.iter()
@@ -123,15 +127,17 @@ impl<'a> Replay<'a> {
         }
     }
 
-    fn name(&self, expr: ExpressionId) -> Result<UnitSymbolId, String> {
-        let node = self.ast.expressions().get(expr).map_err(message)?;
-        if matches!(node.payload(), Expression::Name)
-            && let [reference] = self.names.references_at(self.unit, node.span())
-            && let UnitReferenceTarget::Symbol(symbol) = reference.target()
-        {
-            return Ok(*symbol);
+    fn source(&self) -> Source<'a> {
+        Source {
+            ast: self.ast,
+            names: self.names,
+            typed: self.typed,
+            unit: self.unit,
         }
-        Err("requires a resolved direct name".into())
+    }
+
+    fn name(&self, expr: ExpressionId) -> Result<UnitSymbolId, String> {
+        self.source().named_symbol(expr)
     }
 
     fn require_root(&self, expr: ExpressionId) -> Result<(), String> {
