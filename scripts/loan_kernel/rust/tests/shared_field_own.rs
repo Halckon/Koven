@@ -33,6 +33,14 @@ fn fixture(same_owner: bool) -> Input {
     } else {
         (AFTER, "unrelated", 1, "original")
     };
+    call_input(source, (own, own_id), (returned, 1 - own_id))
+}
+
+fn call_input(
+    source: &str,
+    (own, own_id): (&str, usize),
+    (returned, returned_id): (&str, usize),
+) -> Input {
     let init = |owner, text| Statement {
         op: Op::Init(owner),
         span: site(source, text),
@@ -89,7 +97,7 @@ fn fixture(same_owner: bool) -> Input {
                 init(1, "val unrelated = Resource(2)"),
                 call,
                 Statement {
-                    op: Op::Move(1 - own_id),
+                    op: Op::Move(returned_id),
                     span: span(return_stmt.end - returned.len(), return_stmt.end),
                 },
             ],
@@ -140,6 +148,35 @@ fn a_field_loan_blocks_its_root_during_the_call_and_ends_before_the_return() {
             conflict: None,
         })
     );
+}
+
+#[test]
+fn an_unavailable_field_read_traces_the_root_move_only_when_it_is_the_only_failure() {
+    let base = AFTER.replace("    inspect(", "    val saved = original\n    inspect(");
+    let saved = site(&base, "val saved = original");
+    let before = span(saved.end - "original".len(), saved.end);
+    for (returned, local, expected) in [("saved", 2, Some(before)), ("original", 0, None)] {
+        let source = base.replace("return original", &format!("return {returned}"));
+        let mut cfg = call_input(&source, ("unrelated", 1), (returned, local));
+        cfg.locals.push(cfg.locals[0].clone());
+        cfg.blocks[0].statements.insert(
+            2,
+            Statement {
+                op: Op::Transfer { from: 0, to: 2 },
+                span: before,
+            },
+        );
+        assert_eq!(unique_prior_move(&cfg), Ok(expected));
+        assert_eq!(
+            check_flow(cfg),
+            Err(Failure::Reject {
+                code: "LOAN_UNAVAILABLE",
+                local: 0,
+                span: site(&source, "original.id"),
+                conflict: None,
+            })
+        );
+    }
 }
 
 #[test]
@@ -226,17 +263,15 @@ fn only_a_resolved_copyable_field_has_this_flow_contract() {
 #[test]
 fn invalid_field_structure_is_checked_even_off_path_and_before_cleanup_eligibility() {
     let mut cfg = fixture(false);
-    // 字段投影本身合法，原样例的纯 MoveOnly 根仍不属于词法清理范围。
+    // 纯 MoveOnly 根可以回放空轨迹，返回清理计划仍只接受词法资源。
     assert_eq!(check_flow(cfg.clone()), Ok(()));
     assert!(matches!(
         graph::validate(cfg.clone()),
         Err(Failure::Unsupported(_))
     ));
-    assert!(matches!(
-        trace::Replay::new(&cfg),
-        Err(Failure::Unsupported(_))
-    ));
-    // 保留范围外的根和字段能力，不可达坏声明仍应优先报结构错误。
+    assert_eq!(trace::replay(&cfg, &[0]), Ok(vec![]));
+    assert_eq!(trace::all_returns(&cfg), Ok([(vec![0], vec![])].into()));
+    // 字段能力超出范围时，不可达坏声明仍应优先报结构错误。
     cfg.types[1] = TypeClass::Unknown;
     let mut dead = cfg.blocks[0].clone();
     let Op::CallSharedFieldOwn { field, .. } = &mut dead.statements[2].op else {
@@ -313,6 +348,41 @@ fn lexical_call(same_owner: bool) -> Input {
     cfg.types[0] = TypeClass::LexicalResource;
     cfg.blocks[0].statements.truncate(3);
     cfg
+}
+
+#[test]
+fn mixed_field_calls_track_the_lexical_root_on_either_side() {
+    use TypeClass::{LexicalResource, PureMoveOnly};
+    for (borrowed, owned, statement, owner, disposition) in [
+        (PureMoveOnly, LexicalResource, 2, 1, Own { argument: 1 }),
+        (LexicalResource, PureMoveOnly, 3, 0, Return),
+    ] {
+        let mut cfg = lexical_call(false);
+        cfg.types[0] = borrowed;
+        cfg.types.push(owned);
+        cfg.locals[1].ty = 2;
+        cfg.callees[0][1].ty = 2;
+        let expected = vec![trace::Event {
+            step: 0,
+            statement,
+            owner,
+            instance: trace::Instance {
+                site: ResourceId {
+                    block: 0,
+                    init_index: owner,
+                },
+                occurrence: 1,
+            },
+            disposition,
+        }];
+        assert_eq!(trace::replay(&cfg, &[0]).unwrap(), expected);
+        assert_eq!(trace::all_returns(&cfg), Ok([(vec![0], expected)].into()));
+        assert!(matches!(
+            cleanup::dag_flags(&cfg),
+            Err(Failure::Unsupported(_))
+        ));
+        assert!(matches!(graph::validate(cfg), Err(Failure::Unsupported(_))));
+    }
 }
 
 #[test]

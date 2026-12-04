@@ -68,12 +68,19 @@ sys.exit(int(os.environ["CARGO_EXIT"]))
 """)
             cargo.chmod(0o755)
             env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
-                       CAPTURE=str(capture), REPLAY_INPUTS=json.dumps(list(inputs)))
+                       CAPTURE=str(capture), REPLAY_INPUTS=json.dumps(list(inputs)),
+                       TMPDIR=str(base), CARGO_EXIT="0")
+
+            def replay(**overrides):
+                result = subprocess.run(["bash", RUNNER, "host", "HEAD"], cwd=repo,
+                                        env=dict(env, **overrides), capture_output=True,
+                                        text=True, timeout=15)
+                self.assertFalse(list(base.glob("koven-phase2-replay.*")))
+                return result
+
             for exit_code in (0, 37):
                 with self.subTest(cargo_exit=exit_code):
-                    result = subprocess.run(["bash", RUNNER, "host", "HEAD"], cwd=repo,
-                                            env=dict(env, CARGO_EXIT=str(exit_code)),
-                                            capture_output=True, text=True, timeout=15)
+                    result = replay(CARGO_EXIT=str(exit_code))
                     self.assertEqual(exit_code, result.returncode, result.stderr)
                     self.assertEqual([f"host={host}", f"frontend={frontend}"],
                                      result.stdout.splitlines()[:2])
@@ -86,6 +93,33 @@ sys.exit(int(os.environ["CARGO_EXIT"]))
                     self.assertFalse(Path(cwd).exists(), cwd)
                     self.assertEqual(status, git("status", "--porcelain"))
                     self.assertEqual("uncommitted display support", (repo / DISPLAY).read_text())
+
+            # Valid tar padding may outlive the reader. Make it larger than the pipe
+            # so an early close reliably reaches the producer before it exits.
+            producer = base / "git"
+            producer.write_text("""#!/bin/sh
+set -e
+if [ "$1" != archive ]; then exec "$REAL_GIT" "$@"; fi
+"$REAL_GIT" "$@"
+dd if=/dev/zero bs=65536 count=32
+exit "$ARCHIVE_EXIT"
+""")
+            producer.chmod(0o755)
+            env["REAL_GIT"] = shutil.which("git")
+            for archive_exit in (0, 41):
+                with self.subTest(archive_exit=archive_exit):
+                    result = replay(ARCHIVE_EXIT=str(archive_exit))
+                    self.assertEqual(archive_exit, result.returncode, result.stderr)
+                    self.assertEqual(capture.exists(), archive_exit == 0)
+                    capture.unlink(missing_ok=True)
+
+            # A failed extractor must stop the replay even if the producer succeeds.
+            extractor = base / "tar"
+            extractor.write_text("#!/bin/sh\ncat >/dev/null\nexit 43\n")
+            extractor.chmod(0o755)
+            result = replay(ARCHIVE_EXIT="0")
+            self.assertEqual(43, result.returncode, result.stderr)
+            self.assertFalse(capture.exists())
 
 
 if __name__ == "__main__":
