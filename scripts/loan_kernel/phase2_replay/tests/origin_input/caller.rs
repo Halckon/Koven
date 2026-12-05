@@ -458,13 +458,18 @@ fn with_caller<T>(
     )
 }
 
-pub(crate) fn caller_outcome(
+pub(crate) fn with_straight_caller<T>(
     source: &str,
     leaf: &str,
     wrapper: &str,
     caller: &str,
     binding: &str,
-) -> Result<Outcome, String> {
+    query: impl FnOnce(
+        &return_origin::Proof<'_>,
+        &caller::Input,
+        ArgumentOrder,
+    ) -> Result<T, koven_offline_kernel::Failure>,
+) -> Result<T, String> {
     with_caller(
         source,
         leaf,
@@ -473,7 +478,7 @@ pub(crate) fn caller_outcome(
         binding,
         |facts, proof, body| {
             let (input, order) = body.straight_input(facts)?;
-            caller::check_with_order(proof, &input, order).map_err(|e| format!("caller: {e:?}"))
+            query(proof, &input, order).map_err(|e| format!("caller: {e:?}"))
         },
     )
 }

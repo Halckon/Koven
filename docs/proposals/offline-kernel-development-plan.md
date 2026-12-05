@@ -392,6 +392,18 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 在提交 `6b336b66689366414bc5dc49cdb4900c68fe695b` 重放，当前与上述历史前端分别通过 32 项宿主测试。宿主用 Phase 2 的源码实参下标与所选形参下标交付显式求值顺序。把上述 160 份源码的初始化都改为 `nameOf(second = other, source = source)`（别名组用 `second = source`）后，离线判定与两份固定编译器仍各有 72 例接受、56 例首报 L0131、32 例首报 L0135，首报的三个区间逐例相同。读取、消费以及重复绑定的覆盖范围沿用直线宿主；错误的源码顺序或重叠区间仍由内核拒绝。
 
+### 单文件调用方的后续诊断
+
+[直线调用方](../../scripts/loan_kernel/rust/src/return_origin/caller.rs)的 `diagnostics` 先验证整条事件流，再按顺序给出每次拒绝。借用存续期间，L0135 指向所选来源形参对应的实参，即使两个实参是同一局部也要区分出现位置。被拒绝的交付不消费该局部。借用结束后可以移交，后续 L0131 始终指向该局部首次成功的移交。各次拒绝另附本次消费形参的位置。原有查询继续返回首错或成功时的来源、字段与结束位置。这里没有合并不同分支的诊断。
+
+将上文两组各 160 份输入与留存的静态记录逐条对照，144 份接受、176 份拒绝，其中 24 份有两条诊断。历史记录未单列工件身份，本次仅重放离线查询。另从[借用中消费的样例](../../scripts/loan_kernel/differential_cases/wrapper-origin-live-source.ko)派生八份新源码。用 s、o、r 分别表示 `consume(source)`、`consume(other)`、`println(view)`，替换绑定后的语句。
+
+- 原调用用 ssrss、oosross、osorsos、orss、sors。
+- 改为从第二形参返回并用 `leaf(source, second)` 转发，逆序具名传入 `second = other, source = source`，执行 soosroo。
+- 逆序具名传入 `second = source, source = source`，分别从第一和第二形参返回，均执行 ssross。
+
+固定 `728508a6a9945587526865b741e373752c982a1c` 和 `b71aa5d43a89d1202d57a493e9607b90e40838fa` 各检查这八份源码，每版均拒绝八份并给出 23 条诊断。合计 328 份输入的首错或成功结果符合预期，223 条诊断的顺序、错误码、主区间、起因和形参区间均匹配。局部身份按主区间对应的声明核对。未重跑原生执行。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins caller_cases::` 可复验仓库中的[同根双实参与范围外输入](../../scripts/loan_kernel/phase2_replay/tests/caller_cases/mod.rs)。
+
 ### 一级字段重借的 Rust 首诊断
 
 在提交 `4603f47d26655c64818857c8496dfa6942dd72f5` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test field_reborrow`。独立的 [field_reborrow 检查器](../../scripts/loan_kernel/rust/src/field_reborrow.rs)接收同一个活跃整值父借用、两个按位置传递的一级字段、字段声明可写性和形参模式。普通 class 身份、父权限在调用期间活跃及直接同步 Unit 调用由宿主证明。六项测试覆盖同字段与不同字段、读写顺序、首个错误、非法来源区间，以及同一字段在不同实例化类型中的身份。
