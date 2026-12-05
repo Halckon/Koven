@@ -147,6 +147,27 @@ pub(crate) fn document_symbols(
                         });
                     }
                 }
+                if let Some(parsed) = parsed_file {
+                    for (name, kind, full, sel) in
+                        ast_classifier_members(sources, parsed, decl.root())
+                    {
+                        if kind == SymbolKind::CONSTANT {
+                            let r = span_range(sources, full)?;
+                            let sr = span_range(sources, sel)?;
+                            #[allow(deprecated)]
+                            children.push(DocumentSymbol {
+                                name,
+                                detail: None,
+                                kind,
+                                tags: None,
+                                deprecated: None,
+                                range: r,
+                                selection_range: sr,
+                                children: None,
+                            });
+                        }
+                    }
+                }
             } else if let Some(ty_text) = format_unit_type(sig.ty(), typed, names) {
                 detail = Some(ty_text);
             }

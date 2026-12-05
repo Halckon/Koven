@@ -575,3 +575,113 @@ fun test(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn code_actions_interface_stub_preserves_nothing_and_document_symbols_include_companion_constants()
+{
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let doc_uri: lsp_types::Uri = "file:///stub_symbols/main.ko".parse().expect("uri");
+
+    let doc_src = "\
+interface Sink {
+    fun fail(): Nothing
+}
+
+class Impl : Sink {
+    companion {
+        const val LIMIT: Int = 7
+    }
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": doc_uri.as_str(), "text": doc_src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. Implement missing interface members on `Impl` should emit `: Nothing`, not `: Unit`.
+    let impl_pos = position_of(doc_src, "Impl", 0);
+    send_request(
+        &client,
+        RequestId::from(810_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(doc_uri.clone()),
+            range: Range::new(impl_pos, impl_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("stub ca"),
+    );
+    let stub_actions: CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let stub_json = serde_json::to_string(&stub_actions).expect("json");
+    assert!(
+        stub_json.contains("fun fail(): Nothing"),
+        "expected `: Nothing` in generated interface stub, got {stub_json}"
+    );
+
+    // 2. DocumentSymbol on valid unit should include companion `const val LIMIT` in `Holder` children.
+    let valid_src = "\
+class Holder {
+    companion {
+        const val LIMIT: Int = 7
+    }
+}
+";
+    send_notification(
+        &client,
+        lsp_types::notification::DidOpenTextDocument::METHOD,
+        serde_json::to_value(lsp_types::DidOpenTextDocumentParams {
+            text_document: lsp_types::TextDocumentItem::new(
+                doc_uri.clone(),
+                "koven".to_owned(),
+                1,
+                valid_src.to_owned(),
+            ),
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    send_request(
+        &client,
+        RequestId::from(811_i32),
+        lsp_types::request::DocumentSymbolRequest::METHOD,
+        serde_json::to_value(lsp_types::DocumentSymbolParams {
+            text_document: TextDocumentIdentifier::new(doc_uri.clone()),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("docSym"),
+    );
+    let sym_resp: Option<lsp_types::DocumentSymbolResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sym_json = serde_json::to_string(&sym_resp).expect("json");
+    assert!(
+        sym_json.contains("\"LIMIT\""),
+        "expected companion constant `LIMIT` in DocumentSymbol response, got {sym_json}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
