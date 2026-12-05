@@ -80,6 +80,11 @@ pub enum Op {
         from: LocalId,
         to: LocalId,
     },
+    /// 正常进入被调函数时，把调用方的整值实参移入刚开放的 Own 形参槽。
+    BindOwn {
+        from: LocalId,
+        to: LocalId,
+    },
     /// 同步二元 Unit 调用。Shared 操作数借用一级字段，Own 操作数交付整个局部。两者按源码顺序排列。
     CallSharedFieldOwn {
         callee: usize,

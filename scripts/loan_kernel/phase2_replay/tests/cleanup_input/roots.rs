@@ -170,13 +170,13 @@ impl Source<'_> {
         Ok((index, ty))
     }
 
-    fn assign(
+    fn replacement_target(
         &self,
         expr: ExpressionId,
         target: ExpressionId,
         value: ExpressionId,
         slots: &Slots,
-    ) -> Result<(Op, Option<Span>, Vec<Span>), String> {
+    ) -> Result<(usize, UnitTypeId), String> {
         let assignment = self
             .typed
             .assignment(self.id(expr))
@@ -188,39 +188,11 @@ impl Source<'_> {
             || assignment.operator() != AssignmentOperator::Assign
             || !assignment.falls_through()
             || assignment.target_type() != ty
+            || self.typed.expression_type(self.id(value)) != Some(ty)
         {
             return Err("requires a direct same-type replacement on a root slot".into());
         }
-        if matches!(self.expression(value)?.payload(), Expression::Name) {
-            let (source, rhs_type) = self.local(value, slots)?;
-            if rhs_type != ty
-                || self.typed.expression_category(self.id(value)) != Some(ExpressionCategory::Place)
-            {
-                return Err("requires a root place of the target resource type".into());
-            }
-            return Ok((
-                Op::ReplaceFrom {
-                    source: Argument {
-                        local: source,
-                        span: bytes(self.expression(value)?.span()),
-                    },
-                    to: local,
-                },
-                None,
-                Vec::new(),
-            ));
-        }
-        let (constructed_ty, literal, prints) = if self.typed.construction(self.id(value)).is_some()
-        {
-            let (ty, literal) = self.constructor(value)?;
-            (ty, literal, Vec::new())
-        } else {
-            self.factory(value)?
-        };
-        if constructed_ty != ty {
-            return Err("requires a constructor of the target resource type".into());
-        }
-        Ok((Op::ReplaceFresh(local), Some(literal), prints))
+        Ok((local, ty))
     }
 
     fn call_step(
@@ -294,7 +266,7 @@ impl Source<'_> {
                 else {
                     return Err("root cleanup requires a directly constructed local".into());
                 };
-                (Op::Init(slot), Some(literal))
+                (Op::Init(slot), literal)
             }
             Statement::Expression { expression } => match self.expression(*expression)?.payload() {
                 Expression::Assignment {
@@ -303,15 +275,39 @@ impl Source<'_> {
                     value,
                     ..
                 } => {
-                    let (op, literal, prints) = self.assign(*expression, *target, *value, slots)?;
-                    if !prints.is_empty() {
-                        outputs
-                            .prints
-                            .entry(block)
-                            .or_default()
-                            .extend(prints.into_iter().map(|site| (steps.len(), site)));
+                    let (local, ty) =
+                        self.replacement_target(*expression, *target, *value, slots)?;
+                    if matches!(self.expression(*value)?.payload(), Expression::Name) {
+                        let (from, rhs_type) = self.local(*value, slots)?;
+                        if rhs_type != ty
+                            || self.typed.expression_category(self.id(*value))
+                                != Some(ExpressionCategory::Place)
+                        {
+                            return Err("requires a root place of the target resource type".into());
+                        }
+                        // 槽间移交沿用原构造点，不登记新的构造字面量。
+                        steps.push(Step {
+                            op: Op::ReplaceFrom {
+                                source: Argument {
+                                    local: from,
+                                    span: bytes(self.expression(*value)?.span()),
+                                },
+                                to: local,
+                            },
+                            span,
+                        });
+                        return Ok(());
                     }
-                    (op, literal)
+                    let (constructed_ty, literal) =
+                        if self.typed.construction(self.id(*value)).is_some() {
+                            self.constructor(*value)?
+                        } else {
+                            self.factory(*value, slots, block, steps, outputs)?
+                        };
+                    if constructed_ty != ty {
+                        return Err("replacement must construct the exact target type".into());
+                    }
+                    (Op::ReplaceFresh(local), literal)
                 }
                 Expression::Call { .. } => {
                     if let Some(op) =
@@ -329,16 +325,13 @@ impl Source<'_> {
                 );
             }
         };
-        // 槽间移交沿用原构造点，只有新实例才登记字面量。
-        if let Some(literal) = literal {
-            outputs.constructors.insert(
-                ResourceId {
-                    block,
-                    init_index: steps.len(),
-                },
-                literal,
-            );
-        }
+        outputs.constructors.insert(
+            ResourceId {
+                block,
+                init_index: steps.len(),
+            },
+            literal,
+        );
         steps.push(Step { op, span });
         Ok(())
     }
