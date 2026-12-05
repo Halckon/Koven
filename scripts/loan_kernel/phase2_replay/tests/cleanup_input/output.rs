@@ -29,46 +29,58 @@ impl Outputs {
                     _ => None,
                 })
                 .ok_or("missing guarded branch on return path")?;
-            let mut events = events.into_iter().peekable();
-            let mut literals = Vec::new();
-            for (step, block) in path.iter().enumerate() {
-                let mut prints = self.prints.get(block).into_iter().flatten().peekable();
-                while let Some(event) = events.next_if(|event| event.step == step) {
-                    while let Some((_, literal)) =
-                        prints.next_if(|(before, _)| *before <= event.statement)
-                    {
-                        literals.push(*literal);
-                    }
-                    match event.disposition {
-                        Disposition::Overwrite | Disposition::StorageDead | Disposition::Return => {
-                        }
-                        Disposition::Own { argument: 0 } => {
-                            let Op::CallUnit { callee, .. } =
-                                &input.blocks[*block].statements[event.statement].op
-                            else {
-                                return Err(
-                                    "expected a direct call for the handed-off instance".into()
-                                );
-                            };
-                            literals.extend(
-                                self.sinks
-                                    .get(callee)
-                                    .ok_or("missing verified sink body for Own handoff")?,
-                            );
-                        }
-                        _ => return Err("unsupported resource disposition in output replay".into()),
-                    }
-                    literals.push(
-                        *self
-                            .constructors
-                            .get(&event.instance.site)
-                            .ok_or("missing constructor literal for the released instance")?,
-                    );
-                }
-                literals.extend(prints.map(|(_, literal)| *literal));
-            }
-            branches.insert(guard, literals);
+            branches.insert(guard, self.render(input, &path, events)?);
         }
         Ok(branches)
+    }
+
+    pub(super) fn straight(&self, input: &Input) -> Result<Vec<Span>, String> {
+        let path = [input.entry];
+        let events = trace::replay(input, &path).map_err(|error| format!("{error:?}"))?;
+        self.render(input, &path, events)
+    }
+
+    fn render(
+        &self,
+        input: &Input,
+        path: &[BlockId],
+        events: Vec<trace::Event>,
+    ) -> Result<Vec<Span>, String> {
+        let mut events = events.into_iter().peekable();
+        let mut literals = Vec::new();
+        for (step, block) in path.iter().enumerate() {
+            let mut prints = self.prints.get(block).into_iter().flatten().peekable();
+            while let Some(event) = events.next_if(|event| event.step == step) {
+                while let Some((_, literal)) =
+                    prints.next_if(|(before, _)| *before <= event.statement)
+                {
+                    literals.push(*literal);
+                }
+                match event.disposition {
+                    Disposition::Overwrite | Disposition::StorageDead | Disposition::Return => {}
+                    Disposition::Own { argument: 0 } => {
+                        let Op::CallUnit { callee, .. } =
+                            &input.blocks[*block].statements[event.statement].op
+                        else {
+                            return Err("expected a direct call for the handed-off instance".into());
+                        };
+                        literals.extend(
+                            self.sinks
+                                .get(callee)
+                                .ok_or("missing verified sink body for Own handoff")?,
+                        );
+                    }
+                    _ => return Err("unsupported resource disposition in output replay".into()),
+                }
+                literals.push(
+                    *self
+                        .constructors
+                        .get(&event.instance.site)
+                        .ok_or("missing constructor literal for the released instance")?,
+                );
+            }
+            literals.extend(prints.map(|(_, literal)| *literal));
+        }
+        Ok(literals)
     }
 }
