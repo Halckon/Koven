@@ -1,14 +1,14 @@
 //! 比较工作列表在同形回边及 DAG 上的槽宽成本，每个进程只测一个输入。
 use std::error::Error;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use koven_offline_kernel::input::{Block, Edge, Input, Local, Op, Span, Statement, TypeClass};
-use koven_offline_kernel::{graph, ownership};
+use koven_offline_kernel::{cleanup, graph, ownership};
 
 const SITE: Span = Span { start: 0, end: 1 };
-const USAGE: &str = "measure_flow <loop-flow|dag-flow|dag-analyze|dag-values-analyze|loop-values|loop-storage> <blocks> <slots>";
+const USAGE: &str = "measure_flow <loop-flow|dag-flow|dag-analyze|dag-values-analyze|loop-values|loop-storage|loop-origins|loop-joined|loop-overwrites|dag-overwrites> <blocks> <slots>";
 
-fn chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
+fn empty_chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
     let mut blocks: Vec<_> = (0..block_count)
         .map(|id| Block {
             statements: Vec::new(),
@@ -16,16 +16,11 @@ fn chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
             span: SITE,
         })
         .collect();
-    let statement = |op| Statement { op, span: SITE };
-    blocks[0].statements.push(statement(Op::Init(0)));
-    // 第一次及每次重入都消费并重建同一槽。回边绕开入口初始化。
-    blocks[1].statements = vec![statement(Op::Move(0)), statement(Op::Init(0))];
     let exit = block_count - 1;
     if back_edge {
         blocks[exit - 1].edge = Edge::Branch(1, exit);
     }
     blocks[exit].edge = Edge::Return;
-    blocks[exit].statements.push(statement(Op::Move(0)));
     Input {
         source_len: SITE.end,
         types: vec![TypeClass::LexicalResource],
@@ -43,6 +38,67 @@ fn chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
     }
 }
 
+fn statement(op: Op) -> Statement {
+    Statement { op, span: SITE }
+}
+
+fn chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
+    let mut input = empty_chain(block_count, slot_count, back_edge);
+    input.blocks[0].statements.push(statement(Op::Init(0)));
+    // 第一次及每次重入都消费并重建同一槽。回边绕开入口初始化。
+    input.blocks[1].statements = vec![statement(Op::Move(0)), statement(Op::Init(0))];
+    input.blocks[block_count - 1]
+        .statements
+        .push(statement(Op::Move(0)));
+    input
+}
+
+// 全部槽一直持有资源，分别测单来源、迟到的第二来源和逐块覆盖一个槽。
+fn measure_origins(mode: &str, blocks: usize, slots: usize) -> Duration {
+    let cyclic = mode != "dag-overwrites";
+    let mut input = empty_chain(blocks, slots, cyclic);
+    input.blocks[0].statements = (0..slots).map(|slot| statement(Op::Init(slot))).collect();
+    let overwrites = match mode {
+        "loop-origins" => 0,
+        "loop-joined" => {
+            input.blocks[0].edge = Edge::Branch(2, 1);
+            for (slot, local) in input.locals.iter_mut().enumerate() {
+                local.mutable = true;
+                input.blocks[1]
+                    .statements
+                    .push(statement(Op::ReplaceFresh(slot)));
+            }
+            slots
+        }
+        _ => {
+            input.locals[0].mutable = true;
+            for block in &mut input.blocks[1..blocks - 1] {
+                block.statements.push(statement(Op::ReplaceFresh(0)));
+            }
+            blocks - 2
+        }
+    };
+    let start = Instant::now();
+    let plan = if cyclic {
+        cleanup::flow_flags(&input)
+    } else {
+        cleanup::dag_flags(&input)
+    }
+    .expect("来源测量图须通过清理检查");
+    let elapsed = start.elapsed();
+    assert_eq!(plan.returns[&(blocks - 1)].len(), slots);
+    assert_eq!(plan.overwrites.len(), overwrites);
+    if mode == "loop-joined" {
+        assert!(
+            plan.returns[&(blocks - 1)]
+                .iter()
+                .all(|slot| slot.origins.len() == 2)
+        );
+    }
+    assert!(plan.flags.is_empty());
+    elapsed
+}
+
 // 每个循环体块都改变出口状态，偶数个体块恰好恢复回边入口状态。
 fn fill_body(input: &mut Input, scoped: bool) {
     let exit = input.blocks.len() - 1;
@@ -56,10 +112,7 @@ fn fill_body(input: &mut Input, scoped: bool) {
             (0, true) => vec![Op::Move(0), Op::StorageLive(1), Op::Init(1)],
             (_, true) => vec![Op::StorageDead(1), Op::Init(0)],
         };
-        block.statements = ops
-            .into_iter()
-            .map(|op| Statement { op, span: SITE })
-            .collect();
+        block.statements = ops.into_iter().map(statement).collect();
     }
 }
 
@@ -68,9 +121,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let [mode, blocks, slots] = args.as_slice() else {
         return Err(USAGE.into());
     };
-    let back_edge = match mode.as_str() {
-        "loop-flow" | "loop-values" | "loop-storage" => true,
-        "dag-flow" | "dag-analyze" | "dag-values-analyze" => false,
+    let ownership_back_edge = match mode.as_str() {
+        "loop-flow" | "loop-values" | "loop-storage" => Some(true),
+        "dag-flow" | "dag-analyze" | "dag-values-analyze" => Some(false),
+        "loop-origins" | "loop-joined" | "loop-overwrites" | "dag-overwrites" => None,
         _ => return Err(USAGE.into()),
     };
     let block_count: usize = blocks.parse()?;
@@ -78,10 +132,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     if block_count < 3 || slot_count == 0 {
         return Err(USAGE.into());
     }
-    let dense = matches!(
-        mode.as_str(),
-        "loop-values" | "loop-storage" | "dag-values-analyze"
+    let elapsed = match ownership_back_edge {
+        Some(back_edge) => measure_ownership(mode, block_count, slot_count, back_edge)?,
+        None => measure_origins(mode, block_count, slot_count),
+    };
+    println!(
+        "{mode}\t{block_count}\t{slot_count}\t{}",
+        elapsed.as_nanos()
     );
+    Ok(())
+}
+
+fn measure_ownership(
+    mode: &str,
+    block_count: usize,
+    slot_count: usize,
+    back_edge: bool,
+) -> Result<Duration, Box<dyn Error>> {
+    let dense = matches!(mode, "loop-values" | "loop-storage" | "dag-values-analyze");
     if dense && !block_count.is_multiple_of(2) {
         return Err("密集输入需要偶数个块，保证回边恢复入口状态".into());
     }
@@ -93,7 +161,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         fill_body(&mut input, mode == "loop-storage");
     }
     let start = Instant::now();
-    let result = if matches!(mode.as_str(), "dag-analyze" | "dag-values-analyze") {
+    let result = if matches!(mode, "dag-analyze" | "dag-values-analyze") {
         graph::validate(input)
             .and_then(ownership::analyze)
             .map(drop)
@@ -102,11 +170,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let elapsed = start.elapsed();
     result.expect("所选图须通过对应的所有权入口");
-    println!(
-        "{mode}\t{block_count}\t{slot_count}\t{}",
-        elapsed.as_nanos()
-    );
-    Ok(())
+    Ok(elapsed)
 }
 
 #[cfg(test)]

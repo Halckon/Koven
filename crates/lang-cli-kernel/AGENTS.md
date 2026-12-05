@@ -7,7 +7,7 @@
 | 修改内容 | 必读文档 |
 |---|---|
 | crate 边界与依赖 | [流水线与 Workspace](../../docs/architecture/pipeline-and-workspace.md)、[ADR-0042](../../docs/adr/accepted/0042-lang-cli-kernel-workspace-member.md) |
-| CLI 纯内核契约 | [SPEC-0583](../../docs/specs/active/0583-f6-cli-args-machine-proof.md)、[工具架构](../../docs/architecture/tooling.md) |
+| CLI 纯内核契约 | [工具架构](../../docs/architecture/tooling.md)、[Specs 索引](../../docs/specs/README.md) |
 
 ## 边界与验证
 

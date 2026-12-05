@@ -1,9 +1,13 @@
-//! 无环 CFG 正常返回时，按当前槽的占用标志选择析构动作。
+//! 按当前槽的占用标志选择析构动作。
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{OwnerResources, origins::resources_with_overwrites};
+use super::{
+    OwnerResources,
+    origins::{flow_resources, resources_with_drops},
+    trace::Disposition,
+};
 use crate::Failure;
-use crate::input::{BlockId, LocalId, Mode, Op};
+use crate::input::{Argument, BlockId, Input, LocalId, Op};
 use crate::ownership::Checked;
 
 /// 在指定块的第 `statement` 条语句正常完成后写入；同一语句的写入按列表顺序应用。
@@ -26,32 +30,85 @@ pub struct ReturnFlagPlan {
     pub writes: BTreeMap<BlockId, Vec<FlagWrite>>,
 }
 
+/// 语句处先按旧标志决定是否清理，再应用该语句的标志写入。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FlowFlagPlan {
+    /// 每个返回块的出口动作，按槽的逆声明序排列。
+    pub returns: BTreeMap<BlockId, Vec<OwnerResources>>,
+    /// 以 (块, 语句位置) 标识覆盖前仍可能持值的目标。
+    pub overwrites: BTreeMap<(BlockId, usize), OwnerResources>,
+    /// 以同样的位置标识离域时仍可能持值的槽。移空的槽没有动作。
+    pub storage_ends: BTreeMap<(BlockId, usize), OwnerResources>,
+    /// 至少一个清理点需要判断占用的槽。每次调用仅在首次进入时初始化为 false，回边沿用标志。
+    pub flags: BTreeSet<LocalId>,
+    pub writes: BTreeMap<BlockId, Vec<FlagWrite>>,
+}
+
+/// 验证无环资源图并按程序点汇总，包括显式词法槽。不同槽的来源独立合流。
+pub fn dag_flags(input: &Input) -> Result<FlowFlagPlan, Failure> {
+    let order = super::checked_order(input)?;
+    build_flags(input, &order)
+}
+
+/// 允许回边，来源表示静态构造位置。同一位置的不同动态实例由 trace 区分。
+pub fn flow_flags(input: &Input) -> Result<FlowFlagPlan, Failure> {
+    crate::graph::validate_input(input)?;
+    crate::ownership::check_validated_flow(input)?;
+    let mut reachable = Vec::new();
+    let mut plan = FlowFlagPlan::default();
+    plan.returns = flow_resources(input, &mut reachable, |site, kind, old| {
+        plan.record(site, kind, old)
+    })?;
+    finish_flags(input, &reachable, plan)
+}
+
 /// 从已检查的根作用域 DAG 生成离线标志计划。每个槽的来源集合保留在出口摘要中。
 pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
-    let mut overwrites = BTreeMap::new();
-    let returns = resources_with_overwrites(checked, |block, index, old| {
-        overwrites.insert((block, index), old);
-    })?;
-    let flags = returns
+    let plan = build_flags(checked.graph().input(), checked.graph().order())?;
+    Ok(ReturnFlagPlan {
+        returns: plan.returns,
+        overwrites: plan.overwrites,
+        flags: plan.flags,
+        writes: plan.writes,
+    })
+}
+
+impl FlowFlagPlan {
+    fn record(&mut self, site: (BlockId, usize), kind: Disposition, old: OwnerResources) {
+        if kind == Disposition::StorageDead {
+            self.storage_ends.insert(site, old);
+        } else {
+            self.overwrites.insert(site, old);
+        }
+    }
+}
+
+fn build_flags(input: &Input, order: &[BlockId]) -> Result<FlowFlagPlan, Failure> {
+    let mut plan = FlowFlagPlan::default();
+    plan.returns =
+        resources_with_drops(input, order, |site, kind, old| plan.record(site, kind, old))?;
+    finish_flags(input, order, plan)
+}
+
+fn finish_flags(
+    input: &Input,
+    order: &[BlockId],
+    mut plan: FlowFlagPlan,
+) -> Result<FlowFlagPlan, Failure> {
+    plan.flags = plan
+        .returns
         .values()
         .flatten()
-        .chain(overwrites.values())
+        .chain(plan.overwrites.values())
+        .chain(plan.storage_ends.values())
         .filter(|slot| !slot.always_owned)
         .map(|slot| slot.owner)
         .collect();
-    let mut plan = ReturnFlagPlan {
-        returns,
-        overwrites,
-        flags,
-        writes: BTreeMap::new(),
-    };
     if plan.flags.is_empty() {
         return Ok(plan);
     }
 
-    let graph = checked.graph();
-    let input = graph.input();
-    for &block in graph.order() {
+    for &block in order {
         for (statement, stmt) in input.blocks[block].statements.iter().enumerate() {
             let mut write = |owner, owned| {
                 if plan.flags.contains(&owner) {
@@ -60,6 +117,11 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
                         owner,
                         owned,
                     });
+                }
+            };
+            let mut call = |callee, arguments: &[Argument]| {
+                for (_, owner) in super::owned_arguments(input, callee, arguments) {
+                    write(owner, false);
                 }
             };
             match &stmt.op {
@@ -75,18 +137,10 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
                     write(*from, false);
                     write(*to, true);
                 }
-                Op::CallSharedFieldOwn { .. } => {
-                    return Err(Failure::Unsupported(
-                        "cleanup does not model projected calls",
-                    ));
-                }
-                Op::CallUnit { callee, arguments } => {
-                    for (param, arg) in input.callees[*callee].iter().zip(arguments) {
-                        if param.mode == Mode::Own {
-                            write(arg.local, false);
-                        }
-                    }
-                }
+                Op::CallUnit { callee, arguments } => call(*callee, arguments),
+                Op::CallSharedFieldOwn {
+                    callee, arguments, ..
+                } => call(*callee, arguments),
                 Op::StorageLive(_) => {}
             }
         }

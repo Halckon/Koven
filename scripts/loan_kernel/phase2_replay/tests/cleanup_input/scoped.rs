@@ -143,14 +143,14 @@ impl ScopedGraph {
                             self.finish(Edge::Return, span);
                             returned = true;
                         }
-                        Expression::Call { .. } => {
-                            let literal = facts.literal_text(facts.print_operand(*expression)?)?;
-                            self.outputs
-                                .prints
-                                .entry(self.blocks.len())
-                                .or_default()
-                                .push((self.steps.len(), literal));
-                        }
+                        Expression::Call { .. } => facts.project_statement(
+                            id,
+                            root,
+                            &mut self.slots,
+                            self.blocks.len(),
+                            &mut self.steps,
+                            &mut self.outputs,
+                        )?,
                         _ => return Err("unsupported expression in scoped cleanup".into()),
                     }
                 }

@@ -1,7 +1,10 @@
 //! 用构造声明的源码区间识别实例，用实际退出点区分提前返回和逐层离域。
 use crate::cleanup_input::scoped_from_source;
 use koven_offline_kernel::{
-    cleanup::trace::{self, Disposition},
+    cleanup::{
+        OwnerResources, dag_flags,
+        trace::{self, Disposition},
+    },
     input::{Edge, Op, Span},
 };
 use std::collections::BTreeMap;
@@ -12,6 +15,10 @@ const STDOUT: &str = include_str!("../../../differential_cases/nested-lexical-ex
 /// 返回值按源码 Boolean 分支区分，而不依赖内核编号或事件个数猜测路径。
 fn owners(source: &str) -> BTreeMap<bool, Vec<&str>> {
     let input = scoped_from_source(source, "observe").unwrap();
+    let mut plan = dag_flags(&input).unwrap();
+    assert!(plan.overwrites.is_empty());
+    assert!(plan.flags.is_empty());
+    assert!(plan.writes.is_empty());
     let traces = trace::all_returns(&input).unwrap();
     assert_eq!(traces.len(), 2);
     let end = |suffix: &str| {
@@ -46,13 +53,25 @@ fn owners(source: &str) -> BTreeMap<bool, Vec<&str>> {
             let declaration = &source[init.span.start..init.span.end];
             let (_, id) = declaration.split_once("Resource(\"").unwrap();
             let id = id.strip_suffix("\")").unwrap();
-            let block = &input.blocks[path[event.step]];
+            let block_id = path[event.step];
+            let block = &input.blocks[block_id];
+            let expected = OwnerResources {
+                owner: event.owner,
+                always_owned: true,
+                origins: [site].into(),
+            };
             if id == "root" {
                 assert_eq!(event.disposition, Disposition::Return);
                 assert_eq!(event.step, path.len() - 1);
                 assert_eq!(event.statement, exit.statements.len());
+                assert_eq!(plan.returns.remove(&block_id).unwrap(), [expected]);
             } else {
                 assert_eq!(event.disposition, Disposition::StorageDead);
+                // 提前返回的多个关闭动作共用 return 区间，仍须按各自的语句位置保存。
+                assert_eq!(
+                    plan.storage_ends.remove(&(block_id, event.statement)),
+                    Some(expected)
+                );
                 let dead = &block.statements[event.statement];
                 assert!(matches!(dead.op, Op::StorageDead(owner) if owner == event.owner));
                 let boundary = match (early, id) {
@@ -67,6 +86,8 @@ fn owners(source: &str) -> BTreeMap<bool, Vec<&str>> {
         }
         assert!(paths.insert(early, ids).is_none());
     }
+    assert!(plan.storage_ends.is_empty());
+    assert!(plan.returns.is_empty());
     paths
 }
 
@@ -149,7 +170,7 @@ fn a_fallthrough_arm_and_an_unmodeled_call_are_rejected_after_phase_two() {
     ) + "\nfun emit(borrow text: String): Unit { println(text) }\n";
     for (source, expected) in [
         (fallthrough, "the selected if arm must return"),
-        (call, "expected the compiler-bound String println"),
+        (call, "expected a resolved direct local name"),
     ] {
         crate::host::with_source(&source, |_, _, _| Ok(())).unwrap();
         assert_eq!(

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，534 份）"]
+subgraph Garchive["已完成（archive，550 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -543,22 +543,8 @@ subgraph Garchive["已完成（archive，534 份）"]
   S0564["S0564<br/>F6 第六十二片 type_checking/constant_evaluation 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明"]
   S0565["S0565<br/>F6 第六十三片 type_checking/map_iteration 与 map_iteration_validation 构造器双射、来源一致性及分量校验双轨证明"]
   S0566["S0566<br/>F6 第六十四片 declaration_index 顶层普通函数准入、函数形态投影与签名终点短路解析双轨证明"]
-end
-subgraph Gactive["现行 active"]
-  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
-  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
-  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
-  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
-  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
-  S0368["S0368<br/>可信文本扩展与 UTF-8 字节往返"]
-  S0390["S0390<br/>预置 Linux CI 工具链镜像"]
-  S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
-  S0392["S0392<br/>编译器分层复审与前端合同修复"]
-  S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
-  S0567["S0567<br/>v1 双宿主验收证据首片"]
   S0568["S0568<br/>F6 第六十六片 lang-lsp/semantic_tokens 增量 Delta 编码、差异窗口缩放与符号分类双轨证明"]
   S0569["S0569<br/>F6 第六十七片 lang-lsp/rename 偏移平移短路、编辑区间非重叠与切片边界双轨证明"]
-  S0570["S0570<br/>Result 丢弃诊断"]
   S0571["S0571<br/>F6 第六十九片 lang-lsp/signature_help 反向定界符扫描、未闭合括号恢复计数与调用前缀判定双轨证明"]
   S0572["S0572<br/>F6 第七十片 lang-lsp/workspace_manifest 十六进制解码、TOML 注释裁剪与 URI 字节分类双轨证明"]
   S0573["S0573<br/>F6 第七十一片 lang-lsp/source_set ADR-0021 头部元数据优先级、路径段校验与逻辑路径结构守卫双轨证明"]
@@ -573,6 +559,65 @@ subgraph Gactive["现行 active"]
   S0586["S0586<br/>F6 lang-cli-kernel/project_manifest 项目名字符集、Windows 盘符前缀与源码根校验双轨证明"]
   S0587["S0587<br/>F6 lang-cli-kernel/format_args 格式化子命令参数分类与 --check/输出退出码决策双轨证明"]
   S0588["S0588<br/>F6 lang-cli-kernel/check_args 检查子命令参数分类与退出码双射双轨证明"]
+end
+subgraph Gactive["现行 active"]
+  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
+  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
+  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
+  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
+  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
+  S0368["S0368<br/>可信文本扩展与 UTF-8 字节往返"]
+  S0390["S0390<br/>预置 Linux CI 工具链镜像"]
+  S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
+  S0392["S0392<br/>编译器分层复审与前端合同修复"]
+  S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
+  S0567["S0567<br/>v1 双宿主验收证据首片"]
+  S0570["S0570<br/>Result 丢弃诊断"]
+  S0589["S0589<br/>F6 lang-cli-kernel/native_args 单文件子进程退出码映射与清理状态守卫双轨证明"]
+  S0590["S0590<br/>F6 lang-cli-kernel/project_args 项目构建/运行固定参数分类与清理状态守卫双轨证明"]
+  S0591["S0591<br/>F6 lang-cli-kernel/doc_and_source_set 文档导出与 source-set 参数分类及 ADR-0021 路径守卫双轨证明"]
+  S0592["S0592<br/>F6 lang-lsp/definition 半开/右边界匹配互斥、重命名基数门禁与引用声明过滤双轨证明"]
+  S0593["S0593<br/>F6 lang-lsp/navigation_extras 折叠尾行裁剪、连续行注释归并与最内层表达式偏序双轨证明"]
+  S0594["S0594<br/>F6 lang-lsp/ide_features 范围包含端点、类型格式化深度截断与声明头扫描状态机双轨证明"]
+  S0595["S0595<br/>F6 lang-lsp/completion Snippet 插入决策、成员与顶层可见性门禁及补全种类映射双轨证明"]
+  S0596["S0596<br/>F6 lang-lsp/unit_session Overlay 生命周期门禁与已关闭文档磁盘新鲜度路由双轨证明"]
+  S0597["S0597<br/>F6 lang-lsp/server 同步模式能力、全量变更守卫、单元通知路由与定义响应形态双轨证明"]
+  S0598["S0598<br/>F6 lang-cli-kernel/root_overlap 源码根逻辑祖先严格长度递增、反自反与对称重叠双轨证明"]
+  S0599["S0599<br/>F6 lang-cli-kernel/bootstrap_paths 单文件三路路径互斥与产物预检优先级双轨证明"]
+  S0600["S0600<br/>F6 lang-cli-kernel/standard_root 标准源根名称避让鸽巢上界与首个空闲后缀选择双轨证明"]
+  S0601["S0601<br/>F6 lang-cli-kernel/build_plan_args 单文件构建/运行参数分类与项目委派优先级双轨证明"]
+  S0602["S0602<br/>F6 lang-cli-kernel/linker_outcome 链接器取消优先与退出结果判定双轨证明"]
+  S0603["S0603<br/>F6 lang-cli-kernel/artifact_staging 私有 staging 归属校验与防误删清理决策双轨证明"]
+  S0604["S0604<br/>F6 lang-cli-kernel/unit_entry_selection 单文件与项目编译单元入口选择多阶段优先级双轨证明"]
+  S0605["S0605<br/>F6 lang-cli-kernel/experimental_d10_args 实验对象命令参数分类、输出路径守卫与退出码双轨证明"]
+  S0606["S0606<br/>F6 lang-cli-kernel/project_path_guard 项目输出路径重叠/重入保护与双文件用户对判定双轨证明"]
+  S0607["S0607<br/>F6 lang-cli-kernel/discovery_entry_filter 项目源码发现目录项路由与根约束守卫双轨证明"]
+  S0608["S0608<br/>F6 lang-cli-kernel/machine_diagnostic_schema ADR-0014 机器诊断版本与标签双射双轨证明"]
+  S0609["S0609<br/>F6 lang-cli-kernel/unit_intake_gate 编译单元密封资源细化准入与 Display 补全门禁双轨证明"]
+  S0610["S0610<br/>F6 lang-cli-kernel/subcommand_dispatch CLI 顶层子命令路由与实验特性门禁双轨证明"]
+  S0611["S0611<br/>F6 lang-cli-kernel/experimental_d10_split 双源码对象拆分命令参数分类与源路径去重双轨证明"]
+  S0612["S0612<br/>F6 lang-cli-kernel/resource_intake_policy 跨文件资源细化准入对称性与单调用方约束双轨证明"]
+  S0613["S0613<br/>F6 lang-cli-kernel/manifest_header 项目清单元数据版本与源码根非空优先级校验双轨证明"]
+  S0614["S0614<br/>F6 lang-cli-kernel/doc_param_mode 文档 API 参数传递模式标签双射与 Schema 版本双轨证明"]
+  S0615["S0615<br/>F6 lang-cli-kernel/stderr_newline_join 标准错误换行拼接判定与长度边界双轨证明"]
+  S0616["S0616<br/>F6 lang-cli-kernel/signal_exit_status POSIX 信号取消退出码映射与单射性双轨证明"]
+  S0617["S0617<br/>F6 lang-cli-kernel/source_root_segment_guard 源码根路径段元数据校验优先级双轨证明"]
+  S0618["S0618<br/>F6 lang-cli-kernel/temp_dir_retry 运行临时目录有界碰撞重试状态机双轨证明"]
+  S0619["S0619<br/>F6 lang-cli-kernel/output_preflight 项目构建输出路径预检优先级双轨证明"]
+  S0620["S0620<br/>F6 lang-cli-kernel/linker_driver_args 宿主原生链接驱动路径与 -lm 标志选择双轨证明"]
+  S0621["S0621<br/>F6 lang-cli-kernel/standard_register_retry 标准源码重名避让鸽笼界与有界重试双轨证明"]
+  S0622["S0622<br/>F6 lang-cli-kernel/debug_bundle_guard macOS .dSYM 调试包条目校验与后缀长度双轨证明"]
+  S0623["S0623<br/>F6 lang-cli-kernel/parent_dir_fallback 空父路径回退当前目录 . 与幂等长度双轨证明"]
+  S0624["S0624<br/>F6 lang-cli-kernel/stage_reserve_retry 私有构建暂存目录有界碰撞重试状态机双轨证明"]
+  S0625["S0625<br/>F6 lang-cli-kernel/native_single_build_args 单文件 kovenc build 参数形态分类双轨证明"]
+  S0626["S0626<br/>F6 lang-cli-kernel/native_single_run_args 单文件 kovenc run 参数形态分类双轨证明"]
+  S0627["S0627<br/>F6 lang-cli-kernel/build_cleanup_exit_status 构建暂存清理失败状态码升级双轨证明"]
+  S0628["S0628<br/>F6 lang-cli-kernel/d10_output_locator 实验 D10 对象输出路径初始预检与规范化定位双轨证明"]
+  S0629["S0629<br/>F6 lang-cli-kernel/project_ko_output_guard 项目 .ko 输出重入源码发现守卫双轨证明"]
+  S0630["S0630<br/>F6 lang-cli-kernel/physical_root_overlap 项目物理源码根对称前缀重叠判定双轨证明"]
+  S0631["S0631<br/>F6 lang-cli-kernel/selector_segments_guard 项目入口选择器点分段非空与全合法校验双轨证明"]
+  S0632["S0632<br/>F6 lang-cli-kernel/package_component_match 单文件包段路径组件匹配与逻辑段计数双轨证明"]
+  S0633["S0633<br/>F6 lang-cli-kernel/d10_admission_failure 实验 D10 所有权准入失败诊断与延迟分流双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1717,6 +1762,7 @@ S0572 --> S0573
 S0573 --> S0574
 S0574 --> S0575
 S0575 --> S0576
+S0576 --> S0592
 S0577 --> S0568
 S0578 --> S0571
 S0583 --> S0584
@@ -1724,6 +1770,50 @@ S0584 --> S0585
 S0585 --> S0586
 S0586 --> S0587
 S0587 --> S0588
+S0588 --> S0589
+S0589 --> S0590
+S0590 --> S0591
+S0591 --> S0598
+S0592 --> S0593
+S0593 --> S0594
+S0594 --> S0595
+S0595 --> S0596
+S0596 --> S0597
+S0598 --> S0599
+S0599 --> S0600
+S0600 --> S0601
+S0601 --> S0602
+S0602 --> S0603
+S0603 --> S0604
+S0604 --> S0605
+S0605 --> S0606
+S0606 --> S0607
+S0607 --> S0608
+S0608 --> S0609
+S0609 --> S0610
+S0610 --> S0611
+S0611 --> S0612
+S0612 --> S0613
+S0613 --> S0614
+S0614 --> S0615
+S0615 --> S0616
+S0616 --> S0617
+S0617 --> S0618
+S0618 --> S0619
+S0619 --> S0620
+S0620 --> S0621
+S0621 --> S0622
+S0622 --> S0623
+S0623 --> S0624
+S0624 --> S0625
+S0625 --> S0626
+S0626 --> S0627
+S0627 --> S0628
+S0628 --> S0629
+S0629 --> S0630
+S0630 --> S0631
+S0631 --> S0632
+S0632 --> S0633
 ```
 
 ## 节点链接
@@ -2264,6 +2354,22 @@ S0587 --> S0588
 | SPEC-0564 | archive | [0564-f6-constant-evaluation-machine-proof.md](0564-f6-constant-evaluation-machine-proof.md) |
 | SPEC-0565 | archive | [0565-f6-map-iteration-machine-proof.md](0565-f6-map-iteration-machine-proof.md) |
 | SPEC-0566 | archive | [0566-f6-declaration-index-machine-proof.md](0566-f6-declaration-index-machine-proof.md) |
+| SPEC-0568 | archive | [0568-f6-lsp-semantic-tokens-machine-proof.md](0568-f6-lsp-semantic-tokens-machine-proof.md) |
+| SPEC-0569 | archive | [0569-f6-lsp-rename-machine-proof.md](0569-f6-lsp-rename-machine-proof.md) |
+| SPEC-0571 | archive | [0571-f6-lsp-signature-help-machine-proof.md](0571-f6-lsp-signature-help-machine-proof.md) |
+| SPEC-0572 | archive | [0572-f6-lsp-workspace-manifest-machine-proof.md](0572-f6-lsp-workspace-manifest-machine-proof.md) |
+| SPEC-0573 | archive | [0573-f6-lsp-source-set-machine-proof.md](0573-f6-lsp-source-set-machine-proof.md) |
+| SPEC-0574 | archive | [0574-f6-lsp-symbols-machine-proof.md](0574-f6-lsp-symbols-machine-proof.md) |
+| SPEC-0575 | archive | [0575-f6-lsp-scope-query-machine-proof.md](0575-f6-lsp-scope-query-machine-proof.md) |
+| SPEC-0576 | archive | [0576-f6-lsp-code-actions-machine-proof.md](0576-f6-lsp-code-actions-machine-proof.md) |
+| SPEC-0577 | archive | [0577-f6-lsp-position-adapter-machine-proof.md](0577-f6-lsp-position-adapter-machine-proof.md) |
+| SPEC-0578 | archive | [0578-f6-lsp-diagnostic-adapter-machine-proof.md](0578-f6-lsp-diagnostic-adapter-machine-proof.md) |
+| SPEC-0583 | archive | [0583-f6-cli-args-machine-proof.md](0583-f6-cli-args-machine-proof.md) |
+| SPEC-0584 | archive | [0584-f6-cli-diagnostic-escape-machine-proof.md](0584-f6-cli-diagnostic-escape-machine-proof.md) |
+| SPEC-0585 | archive | [0585-f6-cli-run-control-machine-proof.md](0585-f6-cli-run-control-machine-proof.md) |
+| SPEC-0586 | archive | [0586-f6-cli-project-manifest-machine-proof.md](0586-f6-cli-project-manifest-machine-proof.md) |
+| SPEC-0587 | archive | [0587-f6-cli-format-args-machine-proof.md](0587-f6-cli-format-args-machine-proof.md) |
+| SPEC-0588 | archive | [0588-f6-cli-check-args-machine-proof.md](0588-f6-cli-check-args-machine-proof.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -2275,23 +2381,52 @@ S0587 --> S0588
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
-| SPEC-0568 | active | [0568-f6-lsp-semantic-tokens-machine-proof.md](../../specs/active/0568-f6-lsp-semantic-tokens-machine-proof.md) |
-| SPEC-0569 | active | [0569-f6-lsp-rename-machine-proof.md](../../specs/active/0569-f6-lsp-rename-machine-proof.md) |
 | SPEC-0570 | active | [0570-result-must-use.md](../../specs/active/0570-result-must-use.md) |
-| SPEC-0571 | active | [0571-f6-lsp-signature-help-machine-proof.md](../../specs/active/0571-f6-lsp-signature-help-machine-proof.md) |
-| SPEC-0572 | active | [0572-f6-lsp-workspace-manifest-machine-proof.md](../../specs/active/0572-f6-lsp-workspace-manifest-machine-proof.md) |
-| SPEC-0573 | active | [0573-f6-lsp-source-set-machine-proof.md](../../specs/active/0573-f6-lsp-source-set-machine-proof.md) |
-| SPEC-0574 | active | [0574-f6-lsp-symbols-machine-proof.md](../../specs/active/0574-f6-lsp-symbols-machine-proof.md) |
-| SPEC-0575 | active | [0575-f6-lsp-scope-query-machine-proof.md](../../specs/active/0575-f6-lsp-scope-query-machine-proof.md) |
-| SPEC-0576 | active | [0576-f6-lsp-code-actions-machine-proof.md](../../specs/active/0576-f6-lsp-code-actions-machine-proof.md) |
-| SPEC-0577 | active | [0577-f6-lsp-position-adapter-machine-proof.md](../../specs/active/0577-f6-lsp-position-adapter-machine-proof.md) |
-| SPEC-0578 | active | [0578-f6-lsp-diagnostic-adapter-machine-proof.md](../../specs/active/0578-f6-lsp-diagnostic-adapter-machine-proof.md) |
-| SPEC-0583 | active | [0583-f6-cli-args-machine-proof.md](../../specs/active/0583-f6-cli-args-machine-proof.md) |
-| SPEC-0584 | active | [0584-f6-cli-diagnostic-escape-machine-proof.md](../../specs/active/0584-f6-cli-diagnostic-escape-machine-proof.md) |
-| SPEC-0585 | active | [0585-f6-cli-run-control-machine-proof.md](../../specs/active/0585-f6-cli-run-control-machine-proof.md) |
-| SPEC-0586 | active | [0586-f6-cli-project-manifest-machine-proof.md](../../specs/active/0586-f6-cli-project-manifest-machine-proof.md) |
-| SPEC-0587 | active | [0587-f6-cli-format-args-machine-proof.md](../../specs/active/0587-f6-cli-format-args-machine-proof.md) |
-| SPEC-0588 | active | [0588-f6-cli-check-args-machine-proof.md](../../specs/active/0588-f6-cli-check-args-machine-proof.md) |
+| SPEC-0589 | active | [0589-f6-cli-native-args-machine-proof.md](../../specs/active/0589-f6-cli-native-args-machine-proof.md) |
+| SPEC-0590 | active | [0590-f6-cli-project-args-machine-proof.md](../../specs/active/0590-f6-cli-project-args-machine-proof.md) |
+| SPEC-0591 | active | [0591-f6-cli-doc-source-set-machine-proof.md](../../specs/active/0591-f6-cli-doc-source-set-machine-proof.md) |
+| SPEC-0592 | active | [0592-f6-lsp-definition-machine-proof.md](../../specs/active/0592-f6-lsp-definition-machine-proof.md) |
+| SPEC-0593 | active | [0593-f6-lsp-navigation-extras-machine-proof.md](../../specs/active/0593-f6-lsp-navigation-extras-machine-proof.md) |
+| SPEC-0594 | active | [0594-f6-lsp-ide-features-machine-proof.md](../../specs/active/0594-f6-lsp-ide-features-machine-proof.md) |
+| SPEC-0595 | active | [0595-f6-lsp-completion-machine-proof.md](../../specs/active/0595-f6-lsp-completion-machine-proof.md) |
+| SPEC-0596 | active | [0596-f6-lsp-unit-session-machine-proof.md](../../specs/active/0596-f6-lsp-unit-session-machine-proof.md) |
+| SPEC-0597 | active | [0597-f6-lsp-server-machine-proof.md](../../specs/active/0597-f6-lsp-server-machine-proof.md) |
+| SPEC-0598 | active | [0598-f6-cli-root-overlap-machine-proof.md](../../specs/active/0598-f6-cli-root-overlap-machine-proof.md) |
+| SPEC-0599 | active | [0599-f6-cli-bootstrap-paths-machine-proof.md](../../specs/active/0599-f6-cli-bootstrap-paths-machine-proof.md) |
+| SPEC-0600 | active | [0600-f6-cli-standard-root-machine-proof.md](../../specs/active/0600-f6-cli-standard-root-machine-proof.md) |
+| SPEC-0601 | active | [0601-f6-cli-build-plan-args-machine-proof.md](../../specs/active/0601-f6-cli-build-plan-args-machine-proof.md) |
+| SPEC-0602 | active | [0602-f6-cli-linker-outcome-machine-proof.md](../../specs/active/0602-f6-cli-linker-outcome-machine-proof.md) |
+| SPEC-0603 | active | [0603-f6-cli-artifact-staging-machine-proof.md](../../specs/active/0603-f6-cli-artifact-staging-machine-proof.md) |
+| SPEC-0604 | active | [0604-f6-cli-unit-entry-selection-machine-proof.md](../../specs/active/0604-f6-cli-unit-entry-selection-machine-proof.md) |
+| SPEC-0605 | active | [0605-f6-cli-experimental-d10-machine-proof.md](../../specs/active/0605-f6-cli-experimental-d10-machine-proof.md) |
+| SPEC-0606 | active | [0606-f6-cli-project-path-guard-machine-proof.md](../../specs/active/0606-f6-cli-project-path-guard-machine-proof.md) |
+| SPEC-0607 | active | [0607-f6-cli-discovery-filter-machine-proof.md](../../specs/active/0607-f6-cli-discovery-filter-machine-proof.md) |
+| SPEC-0608 | active | [0608-f6-cli-machine-diag-machine-proof.md](../../specs/active/0608-f6-cli-machine-diag-machine-proof.md) |
+| SPEC-0609 | active | [0609-f6-cli-unit-intake-gate-machine-proof.md](../../specs/active/0609-f6-cli-unit-intake-gate-machine-proof.md) |
+| SPEC-0610 | active | [0610-f6-cli-subcommand-dispatch-machine-proof.md](../../specs/active/0610-f6-cli-subcommand-dispatch-machine-proof.md) |
+| SPEC-0611 | active | [0611-f6-cli-experimental-d10-split-machine-proof.md](../../specs/active/0611-f6-cli-experimental-d10-split-machine-proof.md) |
+| SPEC-0612 | active | [0612-f6-cli-resource-intake-machine-proof.md](../../specs/active/0612-f6-cli-resource-intake-machine-proof.md) |
+| SPEC-0613 | active | [0613-f6-cli-manifest-header-machine-proof.md](../../specs/active/0613-f6-cli-manifest-header-machine-proof.md) |
+| SPEC-0614 | active | [0614-f6-cli-doc-param-mode-machine-proof.md](../../specs/active/0614-f6-cli-doc-param-mode-machine-proof.md) |
+| SPEC-0615 | active | [0615-f6-cli-stderr-join-machine-proof.md](../../specs/active/0615-f6-cli-stderr-join-machine-proof.md) |
+| SPEC-0616 | active | [0616-f6-cli-signal-exit-status-machine-proof.md](../../specs/active/0616-f6-cli-signal-exit-status-machine-proof.md) |
+| SPEC-0617 | active | [0617-f6-cli-root-segment-guard-machine-proof.md](../../specs/active/0617-f6-cli-root-segment-guard-machine-proof.md) |
+| SPEC-0618 | active | [0618-f6-cli-temp-dir-retry-machine-proof.md](../../specs/active/0618-f6-cli-temp-dir-retry-machine-proof.md) |
+| SPEC-0619 | active | [0619-f6-cli-output-preflight-machine-proof.md](../../specs/active/0619-f6-cli-output-preflight-machine-proof.md) |
+| SPEC-0620 | active | [0620-f6-cli-linker-driver-args-machine-proof.md](../../specs/active/0620-f6-cli-linker-driver-args-machine-proof.md) |
+| SPEC-0621 | active | [0621-f6-cli-standard-register-retry-machine-proof.md](../../specs/active/0621-f6-cli-standard-register-retry-machine-proof.md) |
+| SPEC-0622 | active | [0622-f6-cli-debug-bundle-machine-proof.md](../../specs/active/0622-f6-cli-debug-bundle-machine-proof.md) |
+| SPEC-0623 | active | [0623-f6-cli-parent-dir-fallback-machine-proof.md](../../specs/active/0623-f6-cli-parent-dir-fallback-machine-proof.md) |
+| SPEC-0624 | active | [0624-f6-cli-stage-reserve-retry-machine-proof.md](../../specs/active/0624-f6-cli-stage-reserve-retry-machine-proof.md) |
+| SPEC-0625 | active | [0625-f6-cli-native-build-args-machine-proof.md](../../specs/active/0625-f6-cli-native-build-args-machine-proof.md) |
+| SPEC-0626 | active | [0626-f6-cli-native-run-args-machine-proof.md](../../specs/active/0626-f6-cli-native-run-args-machine-proof.md) |
+| SPEC-0627 | active | [0627-f6-cli-build-cleanup-status-machine-proof.md](../../specs/active/0627-f6-cli-build-cleanup-status-machine-proof.md) |
+| SPEC-0628 | active | [0628-f6-cli-d10-output-locator-machine-proof.md](../../specs/active/0628-f6-cli-d10-output-locator-machine-proof.md) |
+| SPEC-0629 | active | [0629-f6-cli-project-ko-guard-machine-proof.md](../../specs/active/0629-f6-cli-project-ko-guard-machine-proof.md) |
+| SPEC-0630 | active | [0630-f6-cli-physical-root-overlap-machine-proof.md](../../specs/active/0630-f6-cli-physical-root-overlap-machine-proof.md) |
+| SPEC-0631 | active | [0631-f6-cli-selector-guard-machine-proof.md](../../specs/active/0631-f6-cli-selector-guard-machine-proof.md) |
+| SPEC-0632 | active | [0632-f6-cli-package-component-machine-proof.md](../../specs/active/0632-f6-cli-package-component-machine-proof.md) |
+| SPEC-0633 | active | [0633-f6-cli-d10-admission-failure-machine-proof.md](../../specs/active/0633-f6-cli-d10-admission-failure-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
