@@ -295,23 +295,12 @@ fn inspect_flow(
     input: &Input,
     mut inspect: impl FnMut(&Block, &mut FlowState) -> Result<bool, Failure>,
 ) -> Result<bool, Failure> {
-    let mut incoming = vec![None; input.blocks.len()];
-    incoming[input.entry] = Some(FlowState::entry(input));
-    let mut pending = VecDeque::from([input.entry]);
-    let mut queued = vec![false; input.blocks.len()];
-    queued[input.entry] = true;
-    while let Some(id) = pending.pop_front() {
-        queued[id] = false;
-        let mut state = incoming[id].clone().expect("只有已收到入口状态的块才入队");
-        let block = &input.blocks[id];
-        transfer_block(input, block, &mut state, None)?;
-        for successor in block.edge.successors() {
-            if merge(&mut incoming[successor], &state) && !queued[successor] {
-                queued[successor] = true;
-                pending.push_back(successor);
-            }
-        }
-    }
+    let incoming = crate::graph::flow_entries(
+        input,
+        FlowState::entry(input),
+        |id, state| transfer_block(input, &input.blocks[id], state, None).map(|_| ()),
+        merge,
+    )?;
 
     let mut needs_witness = false;
     for (id, state) in incoming.into_iter().enumerate() {

@@ -2,14 +2,14 @@ use super::return_resources::resources;
 use super::{INOUT, block, call, checked, input_with_locals};
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::cleanup::{
-    FlagWrite, ResourceId, ReturnFlagPlan, dag_flags, plan, return_flags,
+    FlagWrite, ResourceId, ReturnFlagPlan, dag_flags, flow_flags, plan, return_flags,
 };
 use koven_offline_kernel::graph::validate;
 use koven_offline_kernel::input::{Argument, Edge, LocalId, Mode, Op, Parameter, Span};
 use koven_offline_kernel::ownership::{Checked, analyze};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn write(statement: usize, owner: LocalId, owned: bool) -> FlagWrite {
+pub(super) fn write(statement: usize, owner: LocalId, owned: bool) -> FlagWrite {
     FlagWrite {
         statement,
         owner,
@@ -20,6 +20,7 @@ fn write(statement: usize, owner: LocalId, owned: bool) -> FlagWrite {
 fn equivalent_root_plan(graph: &Checked) -> ReturnFlagPlan {
     let result = return_flags(graph).unwrap();
     let dag = dag_flags(graph.graph().input()).unwrap();
+    assert_eq!(flow_flags(graph.graph().input()).unwrap(), dag);
     assert!(dag.storage_ends.is_empty());
     assert_eq!(dag.returns, result.returns);
     assert_eq!(dag.overwrites, result.overwrites);
