@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -155,7 +156,12 @@ class PreviewInstallProtocol(unittest.TestCase):
 
         archive, checksum = self.package(change, name=f'{lane}-{source_commit[0]}.tar.gz')
         self.evidence = self.root / f'{lane}-{source_commit[0]}-evidence'
-        with mock.patch.object(self.consumer.subprocess, 'run', side_effect=self.mock_execute):
+        # 安装器把宿主环境写进回执；CI 的 setup-python 会注入 LD_LIBRARY_PATH，
+        # 这里按发布合同只保留无加载器重定向的环境，避免测试依赖 runner。
+        clean = {key: value for key, value in os.environ.items()
+                 if not key.startswith(('DYLD_', 'LD_'))}
+        with mock.patch.dict(os.environ, clean, clear=True), \
+                mock.patch.object(self.consumer.subprocess, 'run', side_effect=self.mock_execute):
             self.assertEqual(self.install(archive, checksum, prepare_dependencies=prepare_dependencies), 0)
         receipt_path = self.evidence / 'results.json'
         result = self.results()

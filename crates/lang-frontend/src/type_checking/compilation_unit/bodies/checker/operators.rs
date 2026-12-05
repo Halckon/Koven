@@ -669,44 +669,14 @@ impl BodyChecker<'_> {
         )? {
             return Ok(result);
         }
-        if matches!(operator, BinaryOperator::In | BinaryOperator::NotIn)
-            && let Some((_, key_type, _)) = self.map_parts(right_result.ty)
-        {
-            if !self.is_error(left_result.ty)
-                && !self.is_error(key_type)
-                && !self.is_deferred(key_type)
-                && !self.assignable(left_result.ty, key_type)
-            {
-                let key_span = self
-                    .file(source)
-                    .ast()
-                    .expressions()
-                    .get(left)
-                    .map_err(TypeCheckingError::from)?
-                    .span();
-                self.emit(
-                    codes::TYPE_MISMATCH,
-                    "expression type does not match the expected type",
-                    key_span,
-                )?;
-            }
-            use super::super::map::{UnitMapContainsDescriptor, UnitMapContainsForm};
-            self.parts
-                .map_descriptors
-                .contains_calls
-                .push(UnitMapContainsDescriptor::new(
-                    UnitExpressionId::new(source, expression),
-                    UnitExpressionId::new(source, right),
-                    UnitExpressionId::new(source, left),
-                    key_type,
-                    UnitMapContainsForm::Infix {
-                        negated: operator == BinaryOperator::NotIn,
-                    },
-                ));
-            return Ok(ExpressionCheck {
-                ty: self.builtin(BuiltinType::Boolean),
-                falls_through: left_result.falls_through && right_result.falls_through,
-            });
+        if let Some(result) = self.check_map_membership(
+            source,
+            expression,
+            operator,
+            (left, left_result),
+            (right, right_result),
+        )? {
+            return Ok(result);
         }
         let boolean = self.builtin(BuiltinType::Boolean);
         let result = match operator {

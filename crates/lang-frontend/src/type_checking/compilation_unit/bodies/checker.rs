@@ -56,6 +56,7 @@ mod iteration;
 mod lambda;
 mod literals;
 mod map;
+mod map_membership;
 mod members;
 mod missing_classifier;
 mod missing_name;
