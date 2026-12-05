@@ -11,15 +11,19 @@ const USAGE: &str = "usage: kovenc source-set --project <project.toml>\n";
 
 /// Publish one complete ADR-0021 object only after all loader and URI conversions succeed.
 pub(super) fn execute(arguments: &[OsString]) -> CommandOutput {
-    let manifest = match arguments {
-        [flag, path] if flag == "--project" && !path.to_string_lossy().starts_with('-') => {
-            Path::new(path)
-        }
-        _ => {
-            return CommandOutput::error(format!(
-                "error: expected explicit project manifest\n{USAGE}"
-            ));
-        }
+    let manifest = if lang_cli_kernel::doc_and_source_set::classify_source_set_args(
+        arguments.len(),
+        arguments.first().is_some_and(|flag| flag == "--project"),
+        arguments
+            .get(1)
+            .is_some_and(|path| path.to_string_lossy().starts_with('-')),
+    ) == lang_cli_kernel::doc_and_source_set::SourceSetArgsKind::ProjectManifest
+    {
+        Path::new(&arguments[1])
+    } else {
+        return CommandOutput::error(format!(
+            "error: expected explicit project manifest\n{USAGE}"
+        ));
     };
     match export(manifest) {
         Ok(bytes) => CommandOutput::success(bytes),
@@ -38,7 +42,9 @@ fn export(manifest: &Path) -> Result<Vec<u8>, String> {
     for source in project.sources() {
         validate_logical_path(source.logical_path()).map_err(|error| error.to_string())?;
         // ADR-0021 further excludes backslashes, including POSIX filename characters.
-        if source.logical_path().contains('\\') {
+        if !lang_cli_kernel::doc_and_source_set::logical_path_has_no_backslash(
+            source.logical_path().as_bytes(),
+        ) {
             return Err(format!(
                 "source-set logical path contains a backslash: {}",
                 source.logical_path()
@@ -68,7 +74,7 @@ fn file_uri(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "source URI path must be valid UTF-8".to_owned())?;
     // The supported macOS/Linux hosts use absolute POSIX paths. Do not emit a malformed
     // file URI on an unverified platform with drive-letter or UNC path semantics.
-    if !text.starts_with('/') {
+    if !lang_cli_kernel::doc_and_source_set::is_absolute_posix_file_uri_path(text.as_bytes()) {
         return Err("source-set export requires an absolute POSIX file path".to_owned());
     }
     let mut encoded = EString::<PathEncoder>::new();

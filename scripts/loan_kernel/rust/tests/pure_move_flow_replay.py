@@ -17,6 +17,13 @@ SCOPED_COUNTS = {
 
 PRIOR_LINES = {"use-after-move": 5, "use-after-conditional-move": 7, "use-after-loop-backedge": 8}
 
+# 固定语料的正常返回路径，包含两条分支和执行两轮的回边。
+RETURN_PATHS = {
+    "move-to-local": [[0]],
+    "move-other-owner-before-join": [[0, 1, 3], [0, 2, 3]],
+    "fresh-owner-on-loop-backedge": [[0, 1, 3], [0, 1, 2, 1, 2, 1, 3]],
+}
+
 # 直接在 Rust 接收端检查每个实际局部和作用域事件，独立于下面的 Python 导出逻辑。
 RUST_PRELUDE = """use koven_offline_kernel::{Failure, cleanup::trace::Replay, input::*, ownership::{check_flow, unique_prior_move}};
 
@@ -36,8 +43,6 @@ fn check_fixture_shape(input: &Input, scoped_count: usize) {
     let expected: Vec<_> = (2..local_count).map(|id| (id, true))
         .chain((2..local_count).rev().map(|id| (id, false))).collect();
     assert_eq!(storage, expected);
-    assert!(matches!(Replay::new(input),
-        Err(Failure::Unsupported("only lexical resource locals are supported"))));
 }
 """
 
@@ -120,10 +125,16 @@ def case_test(name):
                     f'span: {span(diagnostic.span)}, conflict: None }})')
     elif result.verdict != "accept" or result.diagnostics:
         raise AssertionError(f"{name}: {result}")
+    if name in baseline.REJECT_LINES:
+        trace = f"    assert_eq!(Replay::new(&input).map(|_| ()), {expected});\n"
+    else:
+        trace = "    let replay = Replay::new(&input).unwrap();\n" + "".join(
+            f"    assert_eq!(replay.replay(&{path}), Ok(vec![]));\n" for path in RETURN_PATHS[name])
     return (f"#[test]\nfn {name.replace('-', '_')}() {{\n"
             f"    let input = {rust_input(graph, source)};\n"
             f"    check_fixture_shape(&input, {SCOPED_COUNTS[name]});\n"
             f"    assert_eq!(unique_prior_move(&input), Ok({prior}));\n"
+            f"{trace}"
             f"    assert_eq!(check_flow(input), {expected});\n}}\n")
 
 

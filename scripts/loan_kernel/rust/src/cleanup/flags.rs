@@ -7,7 +7,7 @@ use super::{
     trace::Disposition,
 };
 use crate::Failure;
-use crate::input::{BlockId, Input, LocalId, Mode, Op};
+use crate::input::{Argument, BlockId, Input, LocalId, Op};
 use crate::ownership::Checked;
 
 /// 在指定块的第 `statement` 条语句正常完成后写入；同一语句的写入按列表顺序应用。
@@ -119,6 +119,11 @@ fn finish_flags(
                     });
                 }
             };
+            let mut call = |callee, arguments: &[Argument]| {
+                for (_, owner) in super::owned_arguments(input, callee, arguments) {
+                    write(owner, false);
+                }
+            };
             match &stmt.op {
                 Op::Init(owner) | Op::ReplaceFresh(owner) => write(*owner, true),
                 Op::Move(owner) | Op::StorageDead(owner) => write(*owner, false),
@@ -128,22 +133,14 @@ fn finish_flags(
                         write(*to, true);
                     }
                 }
-                Op::Transfer { from, to } => {
+                Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                     write(*from, false);
                     write(*to, true);
                 }
-                Op::CallSharedFieldOwn { .. } => {
-                    return Err(Failure::Unsupported(
-                        "cleanup does not model projected calls",
-                    ));
-                }
-                Op::CallUnit { callee, arguments } => {
-                    for (param, arg) in input.callees[*callee].iter().zip(arguments) {
-                        if param.mode == Mode::Own {
-                            write(arg.local, false);
-                        }
-                    }
-                }
+                Op::CallUnit { callee, arguments } => call(*callee, arguments),
+                Op::CallSharedFieldOwn {
+                    callee, arguments, ..
+                } => call(*callee, arguments),
                 Op::StorageLive(_) => {}
             }
         }

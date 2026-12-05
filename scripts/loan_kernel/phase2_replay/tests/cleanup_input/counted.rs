@@ -52,8 +52,11 @@ fn project_body(
     let mut slots = Slots::default();
     let mut entry = Vec::new();
     let mut iteration = Vec::new();
+    // 计数宿主不重放打印，块号仍对应下方的入口块 0 和循环体块 2。
+    let mut outputs = super::output::Outputs::default();
     for &id in prefix {
-        facts.project_statement(id, true, &mut slots, &mut entry)?;
+        reject_factory_replacement(facts, id)?;
+        facts.project_statement(id, true, &mut slots, 0, &mut entry, &mut outputs)?;
     }
     let mut active = Vec::new();
     for &id in effects {
@@ -77,7 +80,8 @@ fn project_body(
             });
             iteration.push(initializer.into_step(slot, span));
         } else {
-            facts.project_statement(id, false, &mut slots, &mut iteration)?;
+            reject_factory_replacement(facts, id)?;
+            facts.project_statement(id, false, &mut slots, 2, &mut iteration, &mut outputs)?;
         }
     }
     let inner_span = bytes(facts.statement(inner)?.span());
@@ -194,4 +198,20 @@ impl Source<'_> {
         }
         self.counter_literal(source, right, "1")
     }
+}
+
+/// 共享投影会内联工厂函数体；计数宿主只接受根间移交和直接构造的替换。
+fn reject_factory_replacement(facts: &Source<'_>, id: StatementId) -> Result<(), String> {
+    let Statement::Expression { expression } = *facts.statement(id)?.payload() else {
+        return Ok(());
+    };
+    let Expression::Assignment { value, .. } = *facts.expression(expression)?.payload() else {
+        return Ok(());
+    };
+    if matches!(facts.expression(value)?.payload(), Expression::Name)
+        || facts.typed.construction(facts.id(value)).is_some()
+    {
+        return Ok(());
+    }
+    Err("counted loops do not replay factory replacements".into())
 }

@@ -1,17 +1,22 @@
 //! 单文件 Phase 2 测试宿主。按所选函数的语句顺序提交普通字段值用途。
+pub(crate) mod structural;
 use crate::host::{bytes, function, message, type_class, with_source};
+use crate::output_host::{Source, main_output};
 use koven_offline_kernel::{
     field_values::{Field, Input, ValueParameter, ValueUse},
     input::{Mode, Span, TypeClass},
 };
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
-    name_resolution::{CompilationUnitNames, SymbolKind, UnitReferenceTarget, UnitSymbolId},
+    name_resolution::{
+        CompilationUnitNames, SourceUnitId, SymbolKind, UnitDeclaration, UnitSymbolId,
+    },
     parser::{Expression, FunctionBody, FunctionForm, Item, Statement, SyntaxAst, VariableKind},
     type_checking::{
         BuiltinType, CompilationUnitTypes, Copyability, ParameterMode,
-        UnitAggregateProjectionReceiver, UnitCallTarget, UnitCallableInstanceKey, UnitExpressionId,
-        UnitTypeId, UnitTypeRefId,
+        UnitAggregateProjectionReceiver, UnitCallDescriptor, UnitCallTarget,
+        UnitCallableInstanceKey, UnitCallableSignature, UnitExpressionId, UnitTypeId,
+        UnitTypeRefId,
     },
 };
 
@@ -51,14 +56,30 @@ struct Replay<'a> {
     ast: &'a SyntaxAst,
     names: &'a CompilationUnitNames,
     typed: &'a CompilationUnitTypes,
-    root: UnitSymbolId,
+    unit: SourceUnitId,
+    root: Option<(UnitSymbolId, UnitTypeId)>,
     unit_type: UnitTypeId,
     types: Vec<(UnitTypeId, TypeClass)>,
     fields: Vec<(UnitSymbolId, Field)>,
     parameters: Vec<((UnitSymbolId, &'a UnitCallableInstanceKey), ValueParameter)>,
 }
 
-impl Replay<'_> {
+struct ProjectedField {
+    symbol: UnitSymbolId,
+    ty: UnitTypeId,
+    declaration: Span,
+    member: Span,
+}
+
+struct ResolvedValue<'a> {
+    expression: ExpressionId,
+    ty: UnitTypeId,
+    symbol: UnitSymbolId,
+    instance: &'a UnitCallableInstanceKey,
+    parameter: Span,
+}
+
+impl<'a> Replay<'a> {
     fn type_index(&mut self, ty: UnitTypeId) -> Result<usize, String> {
         let class = type_class(self.typed, ty)?;
         Ok(intern(&mut self.types, ty, class))
@@ -91,7 +112,7 @@ impl Replay<'_> {
                 if let Some(annotation) = type_ref
                     && self
                         .typed
-                        .type_ref_type(UnitTypeRefId::new(self.root.source_unit(), *annotation))
+                        .type_ref_type(UnitTypeRefId::new(self.unit, *annotation))
                         != Some(self.unit_type)
                 {
                     return Err("local val must bind a Unit result".into());
@@ -102,18 +123,63 @@ impl Replay<'_> {
         }
     }
 
-    fn require_root(&self, expr: ExpressionId) -> Result<(), String> {
-        let node = self.ast.expressions().get(expr).map_err(message)?;
-        let references = self
-            .names
-            .references_at(self.root.source_unit(), node.span());
-        if matches!(node.payload(), Expression::Name)
-            && matches!(references, [reference] if reference.target() == &UnitReferenceTarget::Symbol(self.root))
-        {
-            Ok(())
-        } else {
-            Err("operand must use the selected Own parameter as its root".into())
+    fn source(&self) -> Source<'a> {
+        Source {
+            ast: self.ast,
+            names: self.names,
+            typed: self.typed,
+            unit: self.unit,
         }
+    }
+
+    fn name(&self, expr: ExpressionId) -> Result<UnitSymbolId, String> {
+        self.source().named_symbol(expr)
+    }
+
+    fn require_root(&self, expr: ExpressionId) -> Result<(), String> {
+        if Some(self.name(expr)?) != self.root.map(|(symbol, _)| symbol) {
+            return Err("operand must use the selected Own parameter as its root".into());
+        }
+        Ok(())
+    }
+
+    fn projected_field(&self, expr: ExpressionId) -> Result<ProjectedField, String> {
+        let unit = self.unit;
+        let node = self.ast.expressions().get(expr).map_err(message)?;
+        let Expression::Member {
+            receiver,
+            name_span,
+            safe: false,
+            ..
+        } = node.payload()
+        else {
+            return Err("requires a single ordinary field".into());
+        };
+        self.require_root(*receiver)?;
+        let projection = self
+            .typed
+            .aggregate_projection(UnitExpressionId::new(unit, expr))
+            .ok_or("missing resolved field projection")?;
+        if projection.receiver()
+            != UnitAggregateProjectionReceiver::Expression(UnitExpressionId::new(unit, *receiver))
+        {
+            return Err("field projection receiver mismatch".into());
+        }
+        let field = projection.field();
+        let symbol = self.names.source_units()[field.source_unit().index()]
+            .resolution()
+            .symbols()
+            .get(field.symbol().index())
+            .ok_or("missing field symbol")?;
+        if symbol.kind() != SymbolKind::Field {
+            return Err("requires an ordinary constructor field".into());
+        }
+        Ok(ProjectedField {
+            symbol: field,
+            ty: projection.ty(),
+            declaration: bytes(symbol.span()),
+            member: bytes(*name_span),
+        })
     }
 
     fn operand(
@@ -121,73 +187,33 @@ impl Replay<'_> {
         expr: ExpressionId,
         owner: usize,
     ) -> Result<(Option<usize>, Span), String> {
-        let unit = self.root.source_unit();
         let node = self.ast.expressions().get(expr).map_err(message)?;
-        match node.payload() {
-            Expression::Name => {
-                self.require_root(expr)?;
-                Ok((None, bytes(node.span())))
-            }
-            Expression::Member {
-                receiver,
-                name_span,
-                safe: false,
-                ..
-            } => {
-                self.require_root(*receiver)?;
-                let projection = self
-                    .typed
-                    .aggregate_projection(UnitExpressionId::new(unit, expr))
-                    .ok_or("missing resolved field projection")?;
-                if projection.receiver()
-                    != UnitAggregateProjectionReceiver::Expression(UnitExpressionId::new(
-                        unit, *receiver,
-                    ))
-                {
-                    return Err("field projection receiver mismatch".into());
-                }
-                let field = projection.field();
-                let symbol = self.names.source_units()[field.source_unit().index()]
-                    .resolution()
-                    .symbols()
-                    .get(field.symbol().index())
-                    .ok_or("missing field symbol")?;
-                if symbol.kind() != SymbolKind::Field {
-                    return Err("requires an ordinary constructor field".into());
-                }
-                let ty = self.type_index(projection.ty())?;
-                let index = intern(
-                    &mut self.fields,
-                    field,
-                    Field {
-                        owner,
-                        ty,
-                        span: bytes(symbol.span()),
-                    },
-                );
-                Ok((Some(index), bytes(*name_span)))
-            }
-            _ => Err("requires a whole value or a single ordinary field".into()),
+        if matches!(node.payload(), Expression::Name) {
+            self.require_root(expr)?;
+            return Ok((None, bytes(node.span())));
         }
+        let field = self.projected_field(expr)?;
+        let ty = self.type_index(field.ty)?;
+        let index = intern(
+            &mut self.fields,
+            field.symbol,
+            Field {
+                owner,
+                ty,
+                span: field.declaration,
+            },
+        );
+        Ok((Some(index), field.member))
     }
 
-    fn append_call_uses(
-        &mut self,
+    fn direct_call(
+        &self,
         expr: ExpressionId,
-        owner: usize,
-        uses: &mut Vec<ValueUse>,
-    ) -> Result<(), String> {
-        let unit = self.root.source_unit();
-        let node = self.ast.expressions().get(expr).map_err(message)?;
-        let Expression::Call {
-            callee, arguments, ..
-        } = node.payload()
-        else {
-            return Err("requires a direct top-level call".into());
-        };
+        callee: ExpressionId,
+    ) -> Result<(&'a UnitCallDescriptor, &'a UnitDeclaration), String> {
         let call = self
             .typed
-            .call(UnitExpressionId::new(unit, expr))
+            .call(UnitExpressionId::new(self.unit, expr))
             .ok_or("missing resolved call")?;
         let UnitCallTarget::Declaration(target) = call.target() else {
             return Err("requires a top-level source function".into());
@@ -196,7 +222,7 @@ impl Replay<'_> {
             || !matches!(
                 self.ast
                     .expressions()
-                    .get(*callee)
+                    .get(callee)
                     .map_err(message)?
                     .payload(),
                 Expression::Name
@@ -204,6 +230,30 @@ impl Replay<'_> {
         {
             return Err("requires a direct call without a receiver".into());
         }
+        let decl = self
+            .names
+            .index()
+            .declarations()
+            .get(target.index())
+            .ok_or("missing selected declaration")?;
+        Ok((call, decl))
+    }
+
+    // 同时返回声明的形参数，供解构入口核对所有形参都有显式实参。
+    fn resolved_values(
+        &self,
+        expr: ExpressionId,
+    ) -> Result<(usize, Vec<ResolvedValue<'a>>), String> {
+        let mut values = Vec::new();
+        let unit = self.unit;
+        let node = self.ast.expressions().get(expr).map_err(message)?;
+        let Expression::Call {
+            callee, arguments, ..
+        } = node.payload()
+        else {
+            return Err("requires a direct top-level call".into());
+        };
+        let (call, target) = self.direct_call(expr, *callee)?;
         if call.return_type() != self.unit_type {
             return Err("call must return Unit".into());
         }
@@ -213,7 +263,7 @@ impl Replay<'_> {
         let signature = self
             .typed
             .signatures()
-            .declaration(target)
+            .declaration(target.id())
             .and_then(|d| d.callable())
             .ok_or("missing selected parameter")?;
         // Phase 2 按源码顺序给出实参，再用所选形参的下标取声明和实例化类型。
@@ -240,15 +290,33 @@ impl Replay<'_> {
             {
                 return Err("operand and instantiated parameter must have the same type".into());
             }
-            let (field, span) = self.operand(value, owner)?;
-            let ty = self.type_index(argument.parameter_type())?;
+            values.push(ResolvedValue {
+                expression: value,
+                ty: argument.parameter_type(),
+                symbol,
+                instance: call.instance(),
+                parameter: bytes(parameter.span()),
+            });
+        }
+        Ok((signature.parameters().len(), values))
+    }
+
+    fn append_call_uses(
+        &mut self,
+        expr: ExpressionId,
+        owner: usize,
+        uses: &mut Vec<ValueUse>,
+    ) -> Result<(), String> {
+        for value in self.resolved_values(expr)?.1 {
+            let (field, span) = self.operand(value.expression, owner)?;
+            let ty = self.type_index(value.ty)?;
             let parameter = intern(
                 &mut self.parameters,
-                (symbol, call.instance()),
+                (value.symbol, value.instance),
                 ValueParameter {
                     ty,
                     mode: Mode::Own,
-                    span: bytes(parameter.span()),
+                    span: value.parameter,
                 },
             );
             uses.push(ValueUse {
@@ -259,11 +327,40 @@ impl Replay<'_> {
         }
         Ok(())
     }
-}
+    fn open(
+        ast: &'a SyntaxAst,
+        names: &'a CompilationUnitNames,
+        typed: &'a CompilationUnitTypes,
+        selected_name: &str,
+    ) -> Result<(Self, &'a [StatementId]), String> {
+        let (mut replay, signature, statements) =
+            Self::open_body(ast, names, typed, selected_name)?;
+        replay.root = match signature.parameters() {
+            [] => None,
+            [param] if param.mode() == ParameterMode::Value => Some((
+                param.symbol().ok_or("missing root parameter symbol")?,
+                param.ty(),
+            )),
+            _ => return Err("requires no parameter or one Own root parameter".into()),
+        };
+        Ok((replay, statements))
+    }
 
-pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, String> {
-    with_source(source, |ast, names, typed| {
-        let decl = function(names, selected_name)?;
+    fn open_body(
+        ast: &'a SyntaxAst,
+        names: &'a CompilationUnitNames,
+        typed: &'a CompilationUnitTypes,
+        selected_name: &str,
+    ) -> Result<(Self, &'a UnitCallableSignature, &'a [StatementId]), String> {
+        Self::open_decl(ast, names, typed, function(names, selected_name)?)
+    }
+
+    fn open_decl(
+        ast: &'a SyntaxAst,
+        names: &'a CompilationUnitNames,
+        typed: &'a CompilationUnitTypes,
+        decl: &UnitDeclaration,
+    ) -> Result<(Self, &'a UnitCallableSignature, &'a [StatementId]), String> {
         let signature = typed
             .signatures()
             .declaration(decl.id())
@@ -273,31 +370,34 @@ pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, St
             .types()
             .builtin(BuiltinType::Unit)
             .ok_or("missing Unit type")?;
-        let [param] = signature.parameters() else {
-            return Err("requires a single Own root parameter".into());
-        };
-        if param.mode() != ParameterMode::Value
-            || typed.copyability(param.ty()) != Copyability::MoveOnly
-        {
-            return Err("requires a MoveOnly Own root parameter".into());
-        }
         if signature.return_type() != unit_type || !signature.type_parameters().is_empty() {
             return Err("requires a concrete Unit-returning function".into());
         }
-        let root = param.symbol().ok_or("missing root parameter symbol")?;
-        let mut replay = Replay {
+        let replay = Replay {
             ast,
             names,
             typed,
-            root,
+            unit: decl.source_unit(),
+            root: None,
             unit_type,
             types: vec![],
             fields: vec![],
             parameters: vec![],
         };
-        let owner = replay.type_index(param.ty())?;
+        Ok((replay, signature, body(ast, decl.root())?))
+    }
+}
+
+pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, String> {
+    with_source(source, |ast, names, typed| {
+        let (mut replay, statements) = Replay::open(ast, names, typed, selected_name)?;
+        let (_, ty) = replay.root.ok_or("requires a single Own root parameter")?;
+        if typed.copyability(ty) != Copyability::MoveOnly {
+            return Err("requires a MoveOnly Own root parameter".into());
+        }
+        let owner = replay.type_index(ty)?;
         let mut uses = Vec::new();
-        for &statement in body(ast, decl.root())? {
+        for &statement in statements {
             let expr = replay.statement_call(statement)?;
             replay.append_call_uses(expr, owner, &mut uses)?;
         }
