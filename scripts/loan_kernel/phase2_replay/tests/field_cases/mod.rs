@@ -1,6 +1,7 @@
 //! 同一调用内依源码顺序交付各个实参，形参身份来自本次已选择的声明。
 mod structural;
 use super::{Outcome, Span, check, from_source, host, replay, site};
+use koven_offline_kernel::field_values::{Rejection, diagnostics};
 
 fn source(callee: &str, arguments: &str) -> String {
     format!(
@@ -123,4 +124,67 @@ fn only_complete_nonempty_calls_can_supply_field_uses() {
         host::with_source(&text, |_, _, _| Ok(())).expect("negative control must pass Phase 2");
         assert!(from_source(&text, "fail").is_err(), "{arguments}");
     }
+}
+
+#[test]
+fn a_rejected_field_does_not_undo_the_later_handoff_in_the_same_call() {
+    let text = super::AFTER_MOVE
+        .replace(
+            "fun fail",
+            "fun both(own whole: Pair<Resource, Int>, own field: Resource): Unit {}\nfun fail",
+        )
+        .replace(
+            "    take(pair)",
+            "    /* 移交 */ val result = both(field = pair.first, whole = pair)",
+        );
+    let input = from_source(&text, "fail").unwrap();
+    assert_eq!(
+        diagnostics(&input).unwrap().collect::<Vec<_>>(),
+        [
+            Rejection {
+                code: "L0132",
+                primary: spot(&text, "field = pair.", "first"),
+                origin: spot(&text, "val ", "first"),
+                parameter: spot(&text, ", ", "own field: Resource"),
+            },
+            Rejection {
+                code: "L0131",
+                primary: spot(&text, "number(pair.", "second"),
+                origin: spot(&text, "whole = ", "pair"),
+                parameter: spot(&text, "number(", "own value: Int"),
+            },
+        ]
+    );
+}
+
+#[test]
+fn later_field_reads_follow_argument_order_and_keep_the_first_move() {
+    let text = super::AFTER_MOVE
+        .replace(
+            "fun fail",
+            "fun mix(own field: Resource, own copy: Int): Unit {}\nfun fail",
+        )
+        .replace(
+            "number(pair.second)",
+            "mix(copy = pair.second, field = pair.first)",
+        );
+    let input = from_source(&text, "fail").unwrap();
+    let origin = spot(&text, "take(", "pair");
+    assert_eq!(
+        diagnostics(&input).unwrap().collect::<Vec<_>>(),
+        [
+            Rejection {
+                code: "L0131",
+                primary: spot(&text, "copy = pair.", "second"),
+                origin,
+                parameter: spot(&text, ", ", "own copy: Int"),
+            },
+            Rejection {
+                code: "L0131",
+                primary: spot(&text, "field = pair.", "first"),
+                origin,
+                parameter: spot(&text, "mix(", "own field: Resource"),
+            },
+        ]
+    );
 }
