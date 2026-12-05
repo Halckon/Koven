@@ -4,11 +4,16 @@ mod scoped_loop;
 use std::collections::BTreeMap;
 
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::cleanup::ResourceId;
 use koven_offline_kernel::cleanup::trace::{self, Disposition, Event, Instance};
+use koven_offline_kernel::cleanup::{ResourceId, dag_flags};
 use koven_offline_kernel::graph;
 use koven_offline_kernel::input::{Argument, Edge, Input, Local, Mode, Op, Parameter};
 use scoped_loop::{SITE, block, loop_input};
+
+fn both_reject(input: &Input, expected: Failure) {
+    assert_eq!(trace::all_returns(input).unwrap_err(), expected);
+    assert_eq!(dag_flags(input).unwrap_err(), expected);
+}
 
 fn call(local: usize) -> Op {
     Op::CallUnit {
@@ -112,10 +117,7 @@ fn each_complete_path_preserves_current_owners_and_event_order_including_the_emp
 fn a_selected_loop_trace_remains_valid_while_enumeration_rejects_the_reachable_cycle() {
     let cfg = loop_input();
     assert_eq!(trace::replay(&cfg, &scoped_loop::path(0)), Ok(vec![]));
-    assert_eq!(
-        trace::all_returns(&cfg),
-        Err(Failure::Unsupported("reachable cycle"))
-    );
+    both_reject(&cfg, Failure::Unsupported("reachable cycle"));
 }
 
 fn chain(len: usize) -> Input {
@@ -180,6 +182,15 @@ fn repeated_joins_charge_each_incoming_path_prefix_before_enumeration() {
             "cleanup exceeds the 4096 reachable path-prefix budget"
         ))
     );
+    let plan = dag_flags(&cfg).unwrap();
+    assert_eq!(plan.storage_ends.len(), 10);
+    assert!(
+        plan.storage_ends
+            .values()
+            .all(|slot| slot.always_owned && slot.owner == 1)
+    );
+    assert_eq!(plan.returns[&33][0].owner, 0);
+    assert!(plan.flags.is_empty() && plan.writes.is_empty());
 }
 
 #[test]
@@ -190,15 +201,13 @@ fn unreachable_cycles_and_effects_are_ignored_but_unreachable_structure_is_valid
         mode: Mode::Inout,
     }]);
     cfg.blocks = vec![block([], Edge::Return), block([call(0)], Edge::Goto(1))];
+    assert!(dag_flags(&cfg).unwrap().returns[&0].is_empty());
     assert_eq!(
         trace::all_returns(&cfg),
         Ok(BTreeMap::from([(vec![0], vec![])]))
     );
     cfg.blocks[1].edge = Edge::Goto(2);
-    assert_eq!(
-        trace::all_returns(&cfg),
-        Err(Failure::Invalid("invalid successor block"))
-    );
+    both_reject(&cfg, Failure::Invalid("invalid successor block"));
 }
 
 #[test]
@@ -216,19 +225,19 @@ fn a_sibling_opaque_call_blocks_the_whole_result_after_ownership_has_been_checke
         block([Op::Init(0), call(0)], Edge::Return),
     ];
     assert_eq!(trace::replay(&cfg, &[0, 1]), Ok(vec![]));
-    assert_eq!(
-        trace::all_returns(&cfg),
-        Err(Failure::Unsupported("opaque inout may replace a resource"))
+    both_reject(
+        &cfg,
+        Failure::Unsupported("opaque inout may replace a resource"),
     );
     cfg.blocks[1] = block([Op::Move(0)], Edge::Return);
-    assert_eq!(
-        trace::all_returns(&cfg),
-        Err(Failure::Reject {
+    both_reject(
+        &cfg,
+        Failure::Reject {
             code: "MOVE_UNAVAILABLE",
             local: 0,
             span: SITE,
-            conflict: None
-        })
+            conflict: None,
+        },
     );
 }
 
@@ -236,8 +245,5 @@ fn a_sibling_opaque_call_blocks_the_whole_result_after_ownership_has_been_checke
 fn ownership_failure_at_the_last_block_precedes_the_path_budget() {
     let mut cfg = chain(4097);
     cfg.blocks[4096] = block([Op::StorageDead(0)], Edge::Return);
-    assert_eq!(
-        trace::all_returns(&cfg),
-        Err(Failure::Invalid("局部的存储开闭状态不允许此操作"))
-    );
+    both_reject(&cfg, Failure::Invalid("局部的存储开闭状态不允许此操作"));
 }

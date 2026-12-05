@@ -3,7 +3,7 @@
 pub mod caller;
 
 use crate::Failure;
-use crate::input::{Mode, Span, TypeClass};
+use crate::input::{self, DuplicateFields, Mode, Span, TypeClass};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Formal {
@@ -122,11 +122,22 @@ impl<S> Input<S> {
                 return Err(UnitFailure::Invalid("invalid borrow-return signature"));
             }
         }
-        if self.fields.iter().any(|f| {
-            !type_exists(f.owner) || !type_exists(f.ty) || !valid_span(f.span, lengths.leaf)
-        }) {
-            return Err(UnitFailure::Invalid("invalid field declaration"));
-        }
+        input::validate_field_table(
+            lengths.leaf,
+            self.types.len(),
+            DuplicateFields::AllowIdentical,
+            self.fields.iter().map(|f| {
+                (
+                    input::Field {
+                        owner: f.owner,
+                        ty: f.ty,
+                        span: f.span,
+                    },
+                    Some(f.stable),
+                )
+            }),
+        )
+        .map_err(UnitFailure::Invalid)?;
         let field = self
             .fields
             .get(self.returned.field)
@@ -310,6 +321,7 @@ mod tests {
         cfg.returned.field = 1;
         let proof = check(&cfg).unwrap();
         assert_eq!((proof.source_parameter(), proof.field()), (0, 1));
+        assert!(std::ptr::eq(proof.field_declaration(), &cfg.fields[1]));
 
         // 从另一个形参借用合法时，所选实参位置也随之变化。
         cfg.leaf.from = 0;
@@ -357,12 +369,37 @@ mod tests {
     }
 
     #[test]
+    fn a_second_entry_cannot_make_an_unstable_return_provable() {
+        let mut cfg = input();
+        cfg.fields[0].stable = false;
+        cfg.fields.push(Field {
+            stable: true,
+            ..cfg.fields[0]
+        });
+        // 两行描述同一声明。选择任一行都不能把矛盾输入解释为有效证明或范围外。
+        for field in [1, 0] {
+            cfg.returned.field = field;
+            let result = check(&cfg);
+            assert!(matches!(result, Err(Failure::Invalid(_))), "{result:?}");
+        }
+    }
+
+    #[test]
     fn all_declaration_identities_and_return_operands_must_be_well_typed() {
         let invalid: &[fn(&mut Input)] = &[
             |i| i.returned.field = 1,
             |i| i.returned.root = 2,
             |i| i.leaf.from = 2,
             |i| i.wrapper.from = 2,
+            // 即使冲突的两行都没有被选中，整张字段表仍然无效。
+            |i| {
+                i.fields.extend([1, 2].map(|ty| Field {
+                    owner: 1,
+                    ty,
+                    span: span(4),
+                    stable: true,
+                }))
+            },
             |i| i.fields[0].owner = 3,
             |i| i.fields[0].owner = 1,
             |i| i.fields[0].ty = 1,

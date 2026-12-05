@@ -1,6 +1,6 @@
 //! 单个 caller 初始化表达式中的实际来源；查询不赋予局部所有权或借用寿命。
 use super::{BoundArguments, Callee, Source, with_origin};
-use crate::host::{bytes, function};
+use crate::host::{bytes, function, message};
 use koven_offline_kernel::{input::Span, return_origin};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -21,8 +21,15 @@ impl Source<'_> {
         &self,
         caller: &UnitDeclaration,
     ) -> Result<&[StatementId], String> {
+        Ok(self.function_block(caller)?.0)
+    }
+
+    pub(super) fn function_block(
+        &self,
+        caller: &UnitDeclaration,
+    ) -> Result<(&[StatementId], Span), String> {
         if caller.source_unit() != self.unit {
-            return Err("caller and consumer must be declared in the wrapper file".into());
+            return Err("caller and consumer must be declared in the same file".into());
         }
         let Item::Function {
             form:
@@ -37,10 +44,11 @@ impl Source<'_> {
         else {
             return Err("caller needs a top-level block body".into());
         };
-        let Statement::Block { elements } = self.statement(*block)? else {
+        let node = self.ast.statements().get(*block).map_err(message)?;
+        let Statement::Block { elements } = node.payload() else {
             return Err("missing caller block".into());
         };
-        Ok(elements)
+        Ok((elements, bytes(node.span())))
     }
 
     pub(super) fn borrow_initializer(
@@ -84,7 +92,7 @@ impl Source<'_> {
         }
         selected.ok_or_else(|| format!("missing borrow val {binding} in the caller block"))
     }
-    pub(super) fn binding_arguments(
+    pub(super) fn resolved_binding_arguments(
         &self,
         wrapper: &Callee<'_>,
         binding: &Binding,
@@ -92,7 +100,15 @@ impl Source<'_> {
         if self.typed.symbol_type(binding.symbol) != Some(wrapper.signature.return_type()) {
             return Err("borrow binding must have the exact wrapper result type".into());
         }
-        let actuals = self.direct_arguments(binding.initializer, wrapper)?;
+        self.direct_arguments(binding.initializer, wrapper)
+    }
+
+    pub(super) fn binding_arguments(
+        &self,
+        wrapper: &Callee<'_>,
+        binding: &Binding,
+    ) -> Result<BoundArguments, String> {
+        let actuals = self.resolved_binding_arguments(wrapper, binding)?;
         for (symbol, _) in actuals.by_parameter {
             if !binding.locals.contains(&self.symbol_span(symbol)?) {
                 return Err(

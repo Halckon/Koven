@@ -213,7 +213,12 @@ pub(crate) fn single_logical_path(
                 .slice(segment.span)
                 .map_err(UnitBuildError::Source)?;
             match components.next_back() {
-                Some(Component::Normal(component)) if component == OsStr::new(name) => {
+                Some(Component::Normal(component))
+                    if lang_cli_kernel::package_component_match::matches_package_component(
+                        true,
+                        component == OsStr::new(name),
+                    ) =>
+                {
                     logical_components.push(component);
                 }
                 _ => return Err(package_path_error(sources, parsed)?),
@@ -222,7 +227,9 @@ pub(crate) fn single_logical_path(
     }
     if let Some(explicit_root) = explicit_root {
         let inferred_root = components.as_path();
-        let inferred_root = if inferred_root.as_os_str().is_empty() {
+        let inferred_root = if lang_cli_kernel::parent_dir_fallback::should_fallback_to_dot(
+            inferred_root.as_os_str().len(),
+        ) {
             Path::new(".")
         } else {
             inferred_root
@@ -302,16 +309,22 @@ pub(crate) fn bootstrap_and_run(target: BootstrapTarget<'_>) -> Result<(), Boots
 }
 
 fn validate_paths(target: BootstrapTarget<'_>) -> Result<(), BootstrapError> {
-    if target.source == target.object
-        || target.source == target.executable
-        || target.object == target.executable
-    {
-        return Err(BootstrapError::InvalidPaths);
-    }
-    for output in [target.object, target.executable] {
-        if output.exists() {
-            return Err(BootstrapError::OutputExists(output.to_path_buf()));
+    match lang_cli_kernel::bootstrap_paths::bootstrap_validate_state(
+        target.source == target.object,
+        target.source == target.executable,
+        target.object == target.executable,
+        target.object.exists(),
+        target.executable.exists(),
+    ) {
+        lang_cli_kernel::bootstrap_paths::BootstrapPathCheck::Ok => Ok(()),
+        lang_cli_kernel::bootstrap_paths::BootstrapPathCheck::InvalidPaths => {
+            Err(BootstrapError::InvalidPaths)
         }
+        lang_cli_kernel::bootstrap_paths::BootstrapPathCheck::ObjectExists => {
+            Err(BootstrapError::OutputExists(target.object.to_path_buf()))
+        }
+        lang_cli_kernel::bootstrap_paths::BootstrapPathCheck::ExecutableExists => Err(
+            BootstrapError::OutputExists(target.executable.to_path_buf()),
+        ),
     }
-    Ok(())
 }

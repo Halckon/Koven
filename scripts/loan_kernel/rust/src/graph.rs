@@ -1,6 +1,7 @@
 //! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
 use crate::Failure;
 use crate::input::{Argument, BlockId, Edge, Field, Input, Mode, Op, Span, TypeClass};
+use std::collections::VecDeque;
 
 #[derive(Debug)]
 pub struct Validated {
@@ -29,6 +30,32 @@ impl Edge {
         .into_iter()
         .flatten()
     }
+}
+
+/// 求可达块的入口不动点。None 表示尚未到达，首次到达和合流变化都要传播。
+pub(crate) fn flow_entries<S: Clone>(
+    input: &Input,
+    entry: S,
+    mut transfer: impl FnMut(BlockId, &mut S) -> Result<(), Failure>,
+    mut merge: impl FnMut(&mut Option<S>, &S) -> bool,
+) -> Result<Vec<Option<S>>, Failure> {
+    let mut incoming = vec![None; input.blocks.len()];
+    incoming[input.entry] = Some(entry);
+    let mut pending = VecDeque::from([input.entry]);
+    let mut queued = vec![false; input.blocks.len()];
+    queued[input.entry] = true;
+    while let Some(id) = pending.pop_front() {
+        queued[id] = false;
+        let mut state = incoming[id].clone().expect("只有已收到入口状态的块才入队");
+        transfer(id, &mut state)?;
+        for successor in input.blocks[id].edge.successors() {
+            if merge(&mut incoming[successor], &state) && !queued[successor] {
+                queued[successor] = true;
+                pending.push_back(successor);
+            }
+        }
+    }
+    Ok(incoming)
 }
 
 fn validate_span(span: Span, source_len: usize) -> Result<(), Failure> {
@@ -62,20 +89,26 @@ fn validate_call(
         {
             return Err(Failure::Invalid("invalid projected field declaration"));
         }
-        if !matches!(params.as_slice(), [shared, own] if shared.mode == Mode::Shared && own.mode == Mode::Own)
-        {
+        let valid_modes = match params.as_slice() {
+            [a, b] => matches!(
+                (a.mode, b.mode),
+                (Mode::Shared, Mode::Own) | (Mode::Own, Mode::Shared)
+            ),
+            _ => false,
+        };
+        if !valid_modes {
             return Err(Failure::Invalid(
                 "projected call requires a shared field and an owned root",
             ));
         }
     }
     let mut previous_end = span.start;
-    for (i, (param, arg)) in params.iter().zip(args).enumerate() {
+    for (param, arg) in params.iter().zip(args) {
         let local = input
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
-        let ty = if i == 0
+        let ty = if param.mode == Mode::Shared
             && let Some(field) = borrowed_field
         {
             if local.ty != field.owner {
@@ -103,10 +136,6 @@ fn validate_call(
 
 /// 结构和位置检查覆盖所有块，包括不可达块。
 pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
-    validate_operations(input, true)
-}
-
-fn validate_operations(input: &Input, allow_field_calls: bool) -> Result<(), Failure> {
     let mut outside_profile = Vec::new();
     if input.entry >= input.blocks.len() {
         return Err(Failure::Invalid("invalid entry block"));
@@ -193,9 +222,7 @@ fn validate_operations(input: &Input, allow_field_calls: bool) -> Result<(), Fai
                     ref field,
                 } => {
                     validate_call(input, callee, arguments, statement.span, Some(field))?;
-                    if !allow_field_calls {
-                        unsupported = Some("cleanup does not model projected calls");
-                    } else if input.types[field.ty] != TypeClass::Copyable {
+                    if input.types[field.ty] != TypeClass::Copyable {
                         unsupported = Some("shared field call requires a resolved Copyable field");
                     }
                 }
@@ -228,9 +255,9 @@ fn validate_operations(input: &Input, allow_field_calls: bool) -> Result<(), Fai
     Ok(())
 }
 
-/// 清理查询只接受需要词法析构的资源槽。
+/// 返回清理计划只接受需要词法析构的资源槽。
 pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
-    validate_operations(input, false)?;
+    validate_structure(input)?;
     if input
         .locals
         .iter()
@@ -257,9 +284,13 @@ pub fn validate(input: Input) -> Result<Validated, Failure> {
     Ok(Validated { input, order })
 }
 
-/// 显式 DFS 栈保存当前路径的后继迭代器。逆后序保证前驱先于合流块。
 pub(crate) fn dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
     validate_input(input)?;
+    validated_dag_order(input)
+}
+
+/// 调用方已验证整图结构及各自允许的槽类型。逆后序保证前驱先于合流块。
+pub(crate) fn validated_dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
     #[derive(Clone, Copy)]
     enum Visit {
         Unseen,

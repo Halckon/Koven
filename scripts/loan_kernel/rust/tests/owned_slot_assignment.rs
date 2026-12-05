@@ -320,6 +320,44 @@ fn exclusive_owners_before_assignment() -> Input {
 }
 
 #[test]
+fn prior_move_tracks_the_rhs_and_only_replaces_the_targets_old_cause_on_success() {
+    use Op::{Init, Move};
+    let early = Span { start: 0, end: 1 };
+    for (ops, expected) in [
+        (vec![Init(0), assign(0, 1), Move(0)], Some(RHS)),
+        (vec![Init(0), Move(0), assign(0, 0)], Some(early)),
+        (vec![Init(0), assign(0, 0), Move(0), Move(0)], Some(SITE)),
+        (
+            vec![Init(1), Move(1), Init(0), assign(0, 1), Move(1), Move(1)],
+            Some(SITE),
+        ),
+        // RHS 已移出，有值的目标仍可消费；目标也为空则共有两个失败点。
+        (
+            vec![Init(0), Move(0), Init(1), assign(0, 1), Move(1)],
+            Some(early),
+        ),
+        (vec![Init(0), Move(0), assign(0, 1), Move(1)], None),
+    ] {
+        let mut cfg = input(vec![block(ops, Edge::Return)]);
+        if matches!(cfg.blocks[0].statements[1].op, Move(_)) {
+            cfg.blocks[0].statements[1].span = early;
+        }
+        assert_eq!(ownership::unique_prior_move(&cfg), Ok(expected), "{cfg:?}");
+    }
+}
+
+#[test]
+fn prior_move_distinguishes_two_assignment_sites_with_identical_rhs_spans() {
+    let cfg = input(vec![
+        block([Op::Init(0)], Edge::Branch(1, 2)),
+        block([assign(0, 1)], Edge::Goto(3)),
+        block([assign(0, 1)], Edge::Goto(3)),
+        block([Op::Move(0)], Edge::Return),
+    ]);
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(None));
+}
+
+#[test]
 fn exclusive_owners_keep_the_target_available_on_success_and_on_rhs_failure() {
     let expected = Failure::Reject {
         code: "MOVE_UNAVAILABLE",
@@ -328,10 +366,97 @@ fn exclusive_owners_keep_the_target_available_on_success_and_on_rhs_failure() {
         conflict: None,
     };
     let mut cfg = exclusive_owners_before_assignment();
+    // 失败路径上 RHS 从未持值。另一臂的成功移交不能作为其来源。
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(None));
     assert_eq!(trace::all_returns(&cfg).unwrap_err(), expected);
     check_both(cfg.clone(), expected.clone());
     cfg.blocks[4].edge = Edge::Branch(1, 5);
     assert_eq!(ownership::check_flow(cfg), Err(expected));
+}
+
+// 块 4 有三个具体入口，其中两个入口的同一 RHS 均由块 0 的 Move 移空。
+// 块 4 恢复标记槽后，块 5 只保留一个入口，全图正好八个 (块, 状态)。
+fn repeated_assignment_failure() -> Input {
+    let mut cfg = input(vec![
+        block([Op::Init(0), Op::Move(0)], Edge::Branch(1, 2)),
+        block([Op::ReplaceFresh(0)], Edge::Goto(4)),
+        block([Op::ReplaceFresh(1)], Edge::Branch(3, 4)),
+        block([Op::ReplaceFresh(2)], Edge::Goto(4)),
+        block(
+            [assign(0, 1), Op::Move(1), Op::ReplaceFresh(2)],
+            Edge::Goto(5),
+        ),
+        block([], Edge::Return),
+    ]);
+    cfg.locals.push(cfg.locals[0].clone());
+    cfg
+}
+
+#[test]
+fn correlated_prior_moves_distinguish_repeated_observations_from_distinct_failure_sites() {
+    let mut cfg = repeated_assignment_failure();
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(Some(SITE)));
+    // 同一块两条语句的 RHS 共用区间，失败时也拥有相同的先前消费点。
+    cfg.blocks[4].statements.insert(
+        0,
+        Statement {
+            op: assign(0, 0),
+            span: SITE,
+        },
+    );
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(None));
+
+    // 不同块有相同的首条赋值；两个失败也都可指回块 0 的同一 Move。
+    let cfg = input(vec![
+        block([Op::Init(0), Op::Move(0)], Edge::Branch(1, 2)),
+        block([Op::ReplaceFresh(0)], Edge::Branch(3, 4)),
+        block([Op::ReplaceFresh(1)], Edge::Branch(3, 4)),
+        block([assign(0, 1)], Edge::Return),
+        block([assign(0, 1)], Edge::Return),
+    ]);
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(None));
+}
+
+#[test]
+fn one_correlated_failure_with_two_prior_move_sites_has_no_unique_cause() {
+    let cfg = input(vec![
+        block([Op::Init(0)], Edge::Branch(1, 2)),
+        block([], Edge::Branch(3, 4)),
+        block([], Edge::Goto(5)),
+        block([Op::Move(0), Op::Init(1)], Edge::Goto(5)),
+        block([Op::Move(0), Op::Init(1)], Edge::Goto(5)),
+        block([assign(0, 1)], Edge::Return),
+    ]);
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(None));
+}
+
+#[test]
+fn correlated_prior_move_checks_the_full_budget_and_preserves_invalid_initialization_priority() {
+    let mut cfg = repeated_assignment_failure();
+    cfg.locals.resize(512, cfg.locals[0].clone());
+    assert_eq!(ownership::unique_prior_move(&cfg), Ok(Some(SITE)));
+    cfg.locals.push(cfg.locals[0].clone());
+    assert!(matches!(
+        ownership::unique_prior_move(&cfg),
+        Err(Failure::Unsupported(_))
+    ));
+    // 即使已在块 4 收到两个不同失败，仍须访问超预算的块 5。
+    cfg.blocks[4].statements.insert(
+        0,
+        Statement {
+            op: assign(0, 0),
+            span: SITE,
+        },
+    );
+    assert!(matches!(
+        ownership::unique_prior_move(&cfg),
+        Err(Failure::Unsupported(_))
+    ));
+    cfg.blocks[5] = block([Op::Init(2)], Edge::Return);
+    assert!(matches!(
+        ownership::unique_prior_move(&cfg),
+        Err(Failure::Invalid(_))
+    ));
 }
 
 #[test]
