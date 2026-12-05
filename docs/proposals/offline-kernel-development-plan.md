@@ -463,6 +463,14 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 另将上述正反例的字段声明和访问从 `id` 同时改名为 `id²`。参考演算和独立 `.lk` 图仍分别接受正例、拒绝反例。固定的 v1 `728508a6` 对两份改名后的 `.ko` 均先给出词法或语法诊断，故这两项没有进入跨语言所有权比较的分母。
 
+### 调用前移交到具名局部
+
+在 #518 的 `move-after-shared-call.ko` 和 `move-after-field-borrow-call.ko` 中，紧接两次构造加入 `val saved = original` 或 `val saved = unrelated`。单次调用和返回都从三个局部中按解析身份选取操作数。宿主把右侧名称映射到 `Transfer`，新槽继承来源的名义类型和字段声明。返回 `saved` 时可以单独观察读取原根的失败。[源码回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)
+
+整根和字段各 54 例。固定工件 `9ffb63d7`、`11b3ad55` 各检查全部 108 例，8 例接受，76 例首报 L0131，24 例首报 L0135。18 处字段读取用成员名映射主区间，其余 82 处直接比较。首错均匹配。40 个唯一先前消费点逐字节匹配移动标签，含 8 个借用不可用例。另 36 个首报 L0131 的例子有多个失败操作，查询返回 `None`。为八个接受例追加读取返回字段的入口，两份工件共 16 次运行均按实际来源输出 `one` 或 `two`。
+
+错误恢复有一处计数差异。8 例在同根借用与交付冲突后又返回该根，内核还记录一次返回失败，固定编译器只报告冲突。上述计数按首错统计。
+
 ### 从 Phase 2 源码快照取得字段重借输入
 
 固定提交 `24a92099fae9e6b3f238a064ce116e0352e3d739` 后，运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test field_reborrow`。九项[定向测试](../../scripts/loan_kernel/phase2_replay/tests/field_reborrow.rs)在同一份已通过名称和基础类型检查的快照中解析父形参、普通 class、两个实参和所选形参。宿主用字段符号和声明名称区间定位主构造器中的 `val` 或 `var`，用已解析投影的类型处理具体泛型实例。隐式 `borrow`、交换读写次序、多字节前缀和字段改名均有回归。
