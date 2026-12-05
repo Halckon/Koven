@@ -1,6 +1,9 @@
 use koven_offline_kernel::{
     Failure,
-    field_reborrow::{Argument, FieldDecl, Input, Outcome, check, check_with_bindings},
+    field_reborrow::{
+        Argument, FieldDecl, Input, Outcome, Rejection, Root, check, check_with_bindings,
+        diagnostics,
+    },
     field_values::{Field, ValueParameter},
     input::{Mode, Span, TypeClass},
 };
@@ -9,16 +12,21 @@ fn s(start: usize, end: usize) -> Span {
     Span { start, end }
 }
 
+fn parent(mode: Mode, span: Span) -> Root {
+    Root::ParentLoan(ValueParameter { ty: 0, mode, span })
+}
+
+const ROOT_NAME: Span = Span {
+    start: 144,
+    end: 148,
+};
+
 // 基础区间来自 projected-reborrow-distinct-fields.ko；改变模式的单测使用合成位置。
 fn example() -> Input {
     Input {
         source_len: 255,
         types: vec![TypeClass::PureMoveOnly, TypeClass::PureMoveOnly],
-        parent: ValueParameter {
-            ty: 0,
-            mode: Mode::Inout,
-            span: s(144, 148),
-        },
+        root: parent(Mode::Inout, ROOT_NAME),
         fields: vec![
             FieldDecl {
                 field: Field {
@@ -98,9 +106,9 @@ fn siblings_use_field_identity_and_the_token_that_granted_the_earlier_loan() {
 
 #[test]
 fn a_write_requires_both_permissions_before_considering_sibling_conflicts() {
-    for (parent, mutable) in [(Mode::Shared, true), (Mode::Inout, false)] {
+    for (mode, mutable) in [(Mode::Shared, true), (Mode::Inout, false)] {
         let mut call = example();
-        call.parent.mode = parent;
+        call.root = parent(mode, ROOT_NAME);
         call.fields[0].mutable = mutable;
         call.arguments[1].field = 0;
         assert_eq!(
@@ -108,7 +116,7 @@ fn a_write_requires_both_permissions_before_considering_sibling_conflicts() {
             Ok(Outcome::Rejected {
                 code: "L0134",
                 primary: s(183, 184),
-                origin: call.parent.span,
+                origin: ROOT_NAME,
                 parameter: s(81, 101),
             })
         );
@@ -116,9 +124,38 @@ fn a_write_requires_both_permissions_before_considering_sibling_conflicts() {
 }
 
 #[test]
+fn only_a_granted_first_access_can_conflict_with_the_second() {
+    let mut call = example();
+    call.fields[0].mutable = false;
+    call.arguments[1].field = 0;
+    call.arguments[0].ampersand = Some(s(171, 172));
+    call.arguments[1].ampersand = None;
+    let errors = |input: &Input| diagnostics(input, [1, 0]).unwrap().collect::<Vec<_>>();
+    let denied = Rejection {
+        code: "L0134",
+        primary: s(171, 172),
+        origin: ROOT_NAME,
+        parameter: s(81, 101),
+    };
+    assert_eq!(errors(&call), [denied]);
+    call.fields[0].mutable = true;
+    assert_eq!(
+        errors(&call),
+        [Rejection {
+            code: "L0135",
+            primary: s(184, 194),
+            origin: s(171, 172),
+            parameter: s(60, 79),
+        }]
+    );
+    call.arguments[1].field = 1;
+    assert!(errors(&call).is_empty());
+}
+
+#[test]
 fn malformed_later_facts_cannot_be_hidden_by_an_earlier_user_error() {
     let mut base = example();
-    base.parent.mode = Mode::Shared;
+    base.root = parent(Mode::Shared, ROOT_NAME);
     base.parameters[0].mode = Mode::Inout;
     base.arguments[0].ampersand = Some(s(171, 172));
     assert_eq!(
@@ -130,6 +167,20 @@ fn malformed_later_facts_cannot_be_hidden_by_an_earlier_user_error() {
             parameter: s(60, 79),
         })
     );
+    assert_eq!(
+        diagnostics(&base, [0, 1])
+            .unwrap()
+            .map(|r| (r.code, r.primary, r.origin, r.parameter))
+            .collect::<Vec<_>>(),
+        [
+            ("L0134", s(171, 172), ROOT_NAME, s(60, 79)),
+            ("L0134", s(183, 184), ROOT_NAME, s(81, 101)),
+        ]
+    );
+    assert!(matches!(
+        diagnostics(&base, [0, 0]),
+        Err(Failure::Invalid(_))
+    ));
     let corrupt: &[fn(&mut Input)] = &[
         |c| c.fields[1].field.span = c.fields[0].field.span,
         |c| c.fields[1].field.owner = 1,
@@ -145,9 +196,17 @@ fn malformed_later_facts_cannot_be_hidden_by_an_earlier_user_error() {
         let mut call = base.clone();
         edit(&mut call);
         assert!(matches!(check(&call), Err(Failure::Invalid(_))));
+        assert!(matches!(
+            diagnostics(&call, [0, 1]),
+            Err(Failure::Invalid(_))
+        ));
     }
     base.types[1] = TypeClass::Unknown;
     assert!(matches!(check(&base), Err(Failure::Unsupported(_))));
+    assert!(matches!(
+        diagnostics(&base, [0, 1]),
+        Err(Failure::Unsupported(_))
+    ));
 }
 
 #[test]
@@ -166,7 +225,7 @@ fn disjoint_writes_may_coexist_and_the_first_write_is_the_alias_witness() {
             parameter: s(81, 101),
         })
     );
-    call.parent.mode = Mode::Shared;
+    call.root = parent(Mode::Shared, ROOT_NAME);
     assert_eq!(
         check(&call),
         Ok(Outcome::Rejected {
@@ -195,8 +254,8 @@ fn internally_impossible_source_evidence_is_invalid_before_checking_permissions(
     let corrupt: &[fn(&mut Input)] = &[
         |c| c.arguments[1].ampersand = Some(s(181, 182)),
         |c| c.parameters[1].span.start = c.parameters[0].span.end,
-        |c| c.parent.span = s(198, 202),
-        |c| c.parent.span = c.arguments[0].place,
+        |c| c.root = parent(Mode::Inout, s(198, 202)),
+        |c| c.root = parent(Mode::Inout, c.arguments[0].place),
         |c| c.arguments[1].place = s(184, 185),
         |c| c.parameters[1].mode = Mode::Own,
         |c| {
@@ -254,7 +313,7 @@ fn reversed_bindings_check_write_permission_before_a_sibling_conflict() {
     call.parameters[0].mode = Mode::Inout;
     call.parameters[1].mode = Mode::Shared;
     call.arguments[1].field = 0;
-    call.parent.mode = Mode::Shared;
+    call.root = parent(Mode::Shared, ROOT_NAME);
     assert_eq!(
         check_with_bindings(&call, [1, 0]),
         Ok(Outcome::Rejected {
@@ -269,7 +328,7 @@ fn reversed_bindings_check_write_permission_before_a_sibling_conflict() {
 #[test]
 fn invalid_binding_or_later_argument_precedes_an_earlier_permission_error() {
     let mut call = example();
-    call.parent.mode = Mode::Shared;
+    call.root = parent(Mode::Shared, ROOT_NAME);
     call.parameters[0].mode = Mode::Inout;
     call.arguments[0].ampersand = Some(s(171, 172));
     // 两个形参的类型和模式相同，重复映射只能由排列校验捕获。
@@ -284,4 +343,71 @@ fn invalid_binding_or_later_argument_precedes_an_earlier_permission_error() {
         check_with_bindings(&call, [1, 0]),
         Err(Failure::Invalid(_))
     ));
+}
+
+#[test]
+fn local_fields_use_declaration_mutability_and_source_order_for_reversed_labels() {
+    let mut call = example();
+    call.root = Root::LocalOwner {
+        ty: 0,
+        span: ROOT_NAME,
+    };
+    call.arguments[0].ampersand = Some(s(171, 172));
+    call.arguments[1].ampersand = None;
+    // 第一个实参绑定第二个形参。另一个字段的 val 声明仍可共享读取。
+    call.fields[1].mutable = false;
+    assert_eq!(check_with_bindings(&call, [1, 0]), Ok(Outcome::Accepted));
+
+    call.arguments[1].field = 0;
+    assert_eq!(
+        check_with_bindings(&call, [1, 0]),
+        Ok(Outcome::Rejected {
+            code: "L0135",
+            primary: s(184, 194),
+            origin: s(171, 172),
+            parameter: s(60, 79),
+        })
+    );
+    call.fields[0].mutable = false;
+    assert_eq!(
+        check_with_bindings(&call, [1, 0]),
+        Ok(Outcome::Rejected {
+            code: "L0134",
+            primary: s(171, 172),
+            origin: ROOT_NAME,
+            parameter: s(81, 101),
+        })
+    );
+    call.arguments[1].field = usize::MAX;
+    assert!(matches!(
+        check_with_bindings(&call, [1, 0]),
+        Err(Failure::Invalid(_))
+    ));
+}
+
+#[test]
+fn a_local_root_requires_a_valid_move_only_binding_and_is_distinct_from_an_own_parameter() {
+    let mut call = example();
+    for (ty, span) in [
+        (usize::MAX, ROOT_NAME),
+        (1, ROOT_NAME),
+        (0, s(144, 144)),
+        (0, s(144, 256)),
+        (0, s(198, 202)),
+    ] {
+        call.root = Root::LocalOwner { ty, span };
+        assert!(matches!(check(&call), Err(Failure::Invalid(_))));
+    }
+    call.root = parent(Mode::Own, ROOT_NAME);
+    assert!(matches!(check(&call), Err(Failure::Unsupported(_))));
+    call.root = Root::LocalOwner {
+        ty: 0,
+        span: ROOT_NAME,
+    };
+    call.types[0] = TypeClass::LexicalResource;
+    assert_eq!(check(&call), Ok(Outcome::Accepted));
+    for class in [TypeClass::Unknown, TypeClass::Copyable, TypeClass::Error] {
+        call.types[0] = class;
+        assert!(matches!(check(&call), Err(Failure::Unsupported(_))));
+    }
 }
