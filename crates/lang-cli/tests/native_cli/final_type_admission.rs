@@ -104,12 +104,12 @@ fn assert_numeric_range_probe() {
 
 #[test]
 fn single_deferred_user_message_build_preserves_source_root() {
-    let deferred = support::deferred_call_probe();
+    let deferred = support::deferred_user_message_probe();
     let mut cases = Vec::new();
     for (probe, message) in [
         (
             &deferred,
-            "type checking could not complete: the call's type is unresolved",
+            "type checking could not complete: the value representation of Any is unresolved",
         ),
         (
             &PROBES[2],

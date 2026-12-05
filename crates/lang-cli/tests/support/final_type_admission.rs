@@ -61,16 +61,15 @@ pub(super) const NUMERIC_RANGE_SOURCE: &str = include_str!(
     "../../../lang-frontend/tests/fixtures/final-type-admission-0319/p34_for_range.ko"
 );
 
-// Keep the L0165 Call presentation control after numeric Range values become resolved.
-pub(super) fn deferred_call_probe() -> Probe {
+// L0165 的延后用户消息对照。CLI 总会加载标准库：数值 Range 和标准 `Pair`/`to`
+// 先后让旧的调用延后探针变成可解析。`Any` 的值表示属于 v2 动态分发，v1 内保持延后。
+pub(super) fn deferred_user_message_probe() -> Probe {
     Probe {
-        name: "call_to_deferred.ko",
-        text: include_str!(
-            "../../../lang-frontend/tests/fixtures/final-type-admission-0319/call_to_deferred.ko"
-        ),
+        name: "any_value_representation.ko",
+        text: include_str!("../fixtures/final-type-admission-deferred/any_value_representation.ko"),
         code: "L0165",
-        primary: 30..36,
-        token: "1 to 2",
+        primary: 30..33,
+        token: "Any",
     }
 }
 
