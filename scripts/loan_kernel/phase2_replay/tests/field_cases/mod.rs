@@ -3,6 +3,15 @@ mod structural;
 use super::{Outcome, Span, check, from_source, host, replay, site};
 use koven_offline_kernel::field_values::{Rejection, diagnostics};
 
+fn assert_baseline(text: &str, rejected: &[Rejection]) {
+    super::baseline::assert_diagnostics(
+        text,
+        rejected
+            .iter()
+            .map(|r| (r.code, r.primary, r.origin, r.parameter)),
+    );
+}
+
 fn source(callee: &str, arguments: &str) -> String {
     format!(
         "class Holder(val n: Int)\n{callee}\nfun probe(own h: Holder): Unit {{ both({arguments}) }}\n"
@@ -37,6 +46,9 @@ fn a_field_copy_precedes_handoff_even_when_argument_labels_are_present() {
             spot(&text, ", ", "own all: Holder")
         );
         assert_eq!(check(&input).unwrap(), Outcome::Transferred);
+        let rejected = diagnostics(&input).unwrap().collect::<Vec<_>>();
+        assert!(rejected.is_empty());
+        assert_baseline(&text, &rejected);
     }
     let text = source(callee, "all = h, value = h.n");
     assert_eq!(
@@ -138,8 +150,9 @@ fn a_rejected_field_does_not_undo_the_later_handoff_in_the_same_call() {
             "    /* 移交 */ val result = both(field = pair.first, whole = pair)",
         );
     let input = from_source(&text, "fail").unwrap();
+    let rejected = diagnostics(&input).unwrap().collect::<Vec<_>>();
     assert_eq!(
-        diagnostics(&input).unwrap().collect::<Vec<_>>(),
+        rejected,
         [
             Rejection {
                 code: "L0132",
@@ -155,6 +168,7 @@ fn a_rejected_field_does_not_undo_the_later_handoff_in_the_same_call() {
             },
         ]
     );
+    assert_baseline(&text, &rejected);
 }
 
 #[test]
@@ -170,8 +184,9 @@ fn later_field_reads_follow_argument_order_and_keep_the_first_move() {
         );
     let input = from_source(&text, "fail").unwrap();
     let origin = spot(&text, "take(", "pair");
+    let rejected = diagnostics(&input).unwrap().collect::<Vec<_>>();
     assert_eq!(
-        diagnostics(&input).unwrap().collect::<Vec<_>>(),
+        rejected,
         [
             Rejection {
                 code: "L0131",
@@ -187,4 +202,5 @@ fn later_field_reads_follow_argument_order_and_keep_the_first_move() {
             },
         ]
     );
+    assert_baseline(&text, &rejected);
 }

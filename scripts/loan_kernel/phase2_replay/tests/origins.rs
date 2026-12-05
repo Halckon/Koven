@@ -1,4 +1,5 @@
 //! 从真实源码的类型事实重放返回来源及调用方的使用。
+mod baseline;
 mod caller_cases;
 mod host;
 mod origin_input;

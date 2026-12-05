@@ -1,4 +1,4 @@
-//! 工厂正常返回新的实例，覆盖时仍需析构目标此前持有的实例。
+//! 比较工厂返回新实例与归还原实例时的所有权和析构次序。
 use super::{cleanup_input, host};
 use std::path::Path;
 
@@ -214,7 +214,7 @@ fn consuming_a_sibling_retires_the_target_only_after_the_factory_returns() {
 
 #[test]
 fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
-    use koven_offline_kernel::{Failure, cleanup::trace, input::Span};
+    use koven_offline_kernel::{Failure, cleanup::trace, input::Span, ownership};
     let source = guarded_source().replace(
         "original = fresh()",
         "consume(sibling)\n        original = afterHandoff(sibling)",
@@ -230,10 +230,19 @@ fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
     );
     // 槽间移交也会移空实参，不能在工厂内派生形参不可用的诊断。
     let transferred = source.replace("consume(sibling)", "original = sibling");
-    for source in [&source, &reordered, &transferred] {
+    let repeated = source.replace("consume(sibling)", "original = afterHandoff(sibling)");
+    for source in [&source, &reordered, &transferred, &repeated] {
         host::with_source(source, |_, _, _| Ok(())).unwrap();
         let input = cleanup_input::from_source(source, "replaceIf").unwrap();
-        let start = source.find("afterHandoff(sibling)").unwrap() + "afterHandoff(".len();
+        let start = source.rfind("afterHandoff(sibling)").unwrap() + "afterHandoff(".len();
+        let prior = source[..start].rfind("sibling").unwrap();
+        assert_eq!(
+            ownership::unique_prior_move(&input),
+            Ok(Some(Span {
+                start: prior,
+                end: prior + "sibling".len()
+            }))
+        );
         assert_eq!(
             trace::all_returns(&input).unwrap_err(),
             Failure::Reject {
@@ -247,19 +256,104 @@ fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
             }
         );
     }
+    // 连续三次交付虽有共同来源，但第二、三次是两个不同的失败操作。
+    let third = repeated.replacen(
+        "original = afterHandoff(sibling)",
+        "original = afterHandoff(sibling)\n        original = afterHandoff(sibling)",
+        1,
+    );
+    let input = cleanup_input::from_source(&third, "replaceIf").unwrap();
+    assert_eq!(ownership::unique_prior_move(&input), Ok(None));
 }
 
 #[test]
-fn a_typed_factory_must_consume_its_exact_parameter_and_return_a_fresh_instance() {
+fn a_factory_cannot_return_its_consumed_parameter_or_use_an_unmodeled_sink() {
     let source =
         guarded_source().replace("original = fresh()", "original = afterHandoff(original)");
     for candidate in [
         source.replace("consume(previous)", "consume(Resource(\"different\"))"),
-        source
-            .replace("consume(previous)", "println(\"keep\")")
-            .replace("return Resource(\"handoff result\")", "return previous"),
+        source.replace("return Resource(\"handoff result\")", "return previous"),
+        source.replace(
+            "return Resource(\"handoff result\")",
+            "return Resource(name = \"named\")",
+        ),
         source.replace("consume(previous)", "consume(previous)\n    sideEffect()")
             + "\nfun sideEffect(): Unit {}\n",
+    ] {
+        host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
+        assert!(output(&candidate).is_err());
+    }
+}
+
+#[test]
+fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
+    use koven_offline_kernel::{
+        cleanup::{
+            ResourceId,
+            trace::{Disposition, replay},
+        },
+        input::Op,
+    };
+
+    let source = guarded_source().replace(
+        "original = fresh()",
+        "original = passthrough(original)\n        original = passthrough(original)",
+    ) + "\nfun passthrough(own previous: Resource): Resource { println(\"pass\"); return previous }\n";
+    let graph = cleanup_input::from_source(&source, "replaceIf").unwrap();
+    let steps = &graph.blocks[1].statements;
+    assert_eq!(steps.len(), 8);
+    let returned = source.rfind("return previous").unwrap() + "return ".len();
+    for ops in steps.chunks_exact(4) {
+        let [open, bind, give_back, close] = ops else {
+            unreachable!()
+        };
+        let Op::StorageLive(formal) = open.op else {
+            panic!("missing formal scope")
+        };
+        assert!(matches!(bind.op, Op::BindOwn {from:0,to} if to == formal));
+        assert!(matches!(give_back.op, Op::Transfer {from,to:0} if from == formal));
+        assert_eq!(
+            (give_back.span.start, give_back.span.end),
+            (returned, returned + "previous".len())
+        );
+        assert!(matches!(close.op, Op::StorageDead(slot) if slot == formal));
+    }
+    let at_return = |owner| {
+        (
+            Disposition::Return,
+            owner,
+            ResourceId {
+                block: 0,
+                init_index: owner,
+            },
+            1,
+        )
+    };
+    for arm in [1, 2] {
+        let events = replay(&graph, &[0, arm, 3]).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (
+                    event.disposition,
+                    event.owner,
+                    event.instance.site,
+                    event.instance.occurrence
+                ))
+                .collect::<Vec<_>>(),
+            [at_return(1), at_return(0)]
+        );
+    }
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\npass\npass\njoin\nsibling\nold\nretain\njoin\nsibling\nold\n"
+    );
+    for candidate in [
+        source.replace("passthrough(original)", "passthrough(sibling)"),
+        source.replace(
+            "return previous",
+            "val saved = Resource(\"fresh\"); return saved",
+        ),
     ] {
         host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
         assert!(output(&candidate).is_err());

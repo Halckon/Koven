@@ -138,6 +138,9 @@ jobs:
             diff -u <(echo '{"verdict":"REJECT","code":"LOAN_ACTIVATION_CONFLICT","primary":[296,302],"origin":[284,290]}') -
           "$host" ../differential_cases/receiver-reservation-move.ko |
             diff -u <(echo '{"verdict":"REJECT","code":"LOAN_CONFLICT","primary":[306,312],"origin":[284,290],"parameter":[170,187]}') -
+          sed 's/consume(worker)/consume(output)/' ../differential_cases/receiver-reservation-move.ko > "$RUNNER_TEMP/returned.ko"
+          "$host" "$RUNNER_TEMP/returned.ko" |
+            diff -u <(echo '{"verdict":"REJECT","code":"MOVE_UNAVAILABLE","primary":[326,332],"prior_move":[306,312]}') -
       - name: Compare 64 field reborrow snapshots with the frozen v1 results
         working-directory: .
         run: python3 -m scripts.loan_kernel.field_reborrow_matrix --rust-only
