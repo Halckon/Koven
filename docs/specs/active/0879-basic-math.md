@@ -31,4 +31,17 @@
 
 ### 本地回执
 
-待填。
+2026-12-06，macOS arm64，分支 `feature/spec-0879-math`：
+
+- 失败先行：`native_cli math::` 在实现前以 L0148（`koven.math` 未加载）失败。
+- 对照：`fixtures/math-0879/cases.stdout` 由 OpenJDK 25 `java.lang.Math`（abs、min、max、sqrt、floor、ceil、rint）生成，
+  33 行覆盖每个重载、NaN、`±0.0`、`±Infinity`、半数取偶与 `MIN_VALUE` 的 `checkedAbs`；单文件与项目入口逐字节一致。
+- `abs` 的 Int/Long `MIN_VALUE` 经 `kovenc run` 以 134 abort，abort 前的输出保留。
+- 授权：普通用户文件与冒充 `koven/math/math.ko`、`package koven.math` 的项目源调用原语均得 L0164。
+- 前端数学原语签名单元测试、SSA verifier 一元/二元元数断言、kovenc 单元 82/82、D10 审计、
+  `native_cli -- io_ math:: float_display` 12/12；workspace clippy `-D warnings`、fmt、尺寸门禁、check_docs 通过。
+
+未在本机运行：Linux x86_64 原生与 sanitizer（CI）；完整 codegen lib 与 frontend 全量。
+
+实现说明：数学原语沿用 `TextPrimitiveKind`（新增 `Math` 变体）以复用既有的调用描述与 Refine 准入路径，
+避免改动 E3 Refine 的多处准入判定；该枚举名已不再只表示文本原语，记为命名债。
