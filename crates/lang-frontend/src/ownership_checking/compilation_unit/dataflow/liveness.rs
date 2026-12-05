@@ -620,13 +620,23 @@ impl Builder<'_, '_> {
                     .chain(self.index_roots.iter().copied())
                     .collect())
             }
-            Expression::NonNullAssert { operand, .. } => self.expression(
-                operand,
-                ExpressionUse::Consume {
-                    parameter_span: None,
-                },
-                live_after,
-            ),
+            Expression::NonNullAssert { operand, .. } => {
+                let after = if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(id))
+                {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
+                self.expression(
+                    operand,
+                    ExpressionUse::Consume {
+                        parameter_span: None,
+                    },
+                    after,
+                )
+            }
             Expression::Prefix { operand, .. }
             | Expression::Cast {
                 expression: operand,
@@ -668,7 +678,15 @@ impl Builder<'_, '_> {
                 {
                     return self.expression(left, ExpressionUse::Read, LiveSet::new());
                 }
-                let live = self.expression(right, ExpressionUse::Read, live_after)?;
+                let right_after = if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(right))
+                {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
+                let live = self.expression(right, ExpressionUse::Read, right_after)?;
                 self.expression(left, ExpressionUse::Read, live)
             }
             Expression::Assignment {
@@ -751,12 +769,22 @@ impl Builder<'_, '_> {
                         live,
                     );
                 }
-                let mut live = live_after;
+                let value_diverges = self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(value));
+                let mut live = if value_diverges {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
                 let root_assign = operator == AssignmentOperator::Assign
                     && self.checker.place(target)?.is_some_and(|place| {
                         place.fields().is_empty() && place.element().is_none()
                     });
-                if root_assign && let Some(place) = self.checker.place(target)? {
+                if !value_diverges
+                    && root_assign
+                    && let Some(place) = self.checker.place(target)?
+                {
                     live.remove(&place.root());
                 }
                 live = self.expression(
@@ -766,7 +794,7 @@ impl Builder<'_, '_> {
                     },
                     live,
                 )?;
-                if root_assign {
+                if root_assign || value_diverges {
                     Ok(live)
                 } else {
                     self.expression(target, ExpressionUse::Read, live)
@@ -896,6 +924,14 @@ impl Builder<'_, '_> {
                 {
                     return self.expression(receiver, ExpressionUse::Read, LiveSet::new());
                 }
+                let index_after = if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(index))
+                {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
                 let outer_roots = self.index_roots.len();
                 if self.checker.element_place_descriptor(id)?.is_some()
                     && let Some(place) = self.checker.place(id)?
@@ -903,7 +939,7 @@ impl Builder<'_, '_> {
                     // The actual element access follows index evaluation.
                     self.index_roots.push(place.root());
                 }
-                let live = self.expression(index, ExpressionUse::Read, live_after);
+                let live = self.expression(index, ExpressionUse::Read, index_after);
                 self.index_roots.truncate(outer_roots);
                 self.expression(receiver, ExpressionUse::Read, live?)
             }

@@ -437,3 +437,74 @@ fn unit_element_and_map_assignment_diverging_index_truncate_dead_value_liveness(
         }
     }
 }
+
+#[test]
+fn unit_diverging_binary_rhs_non_null_assert_and_assignment_rhs_truncate_dead_liveness() {
+    let binary_rhs = "fun peek(borrow s: String): Int = 0\n\
+                      fun run(cond: Boolean): Int {\n\
+                          val s = \"a\"\n\
+                          if (cond) {\n\
+                              val _ = peek(s) == error(\"boom\")\n\
+                          }\n\
+                          return peek(s)\n\
+                      }";
+    let non_null_nothing = "fun peek(borrow s: String): Int = 0\n\
+                            fun run(cond: Boolean, x: Nothing?): Int {\n\
+                                val s = \"a\"\n\
+                                if (cond) {\n\
+                                    val a = peek(s)\n\
+                                    val b = x!!\n\
+                                }\n\
+                                return peek(s)\n\
+                            }";
+    let field_assign_rhs = "class Holder(var item: String)\n\
+                            fun peek(borrow s: String): Int = 0\n\
+                            fun fail(): String = error(\"boom\")\n\
+                            fun run(cond: Boolean): Int {\n\
+                                val s = \"a\"\n\
+                                var h = Holder(\"init\")\n\
+                                if (cond) {\n\
+                                    val a = peek(s)\n\
+                                    h.item = fail()\n\
+                                }\n\
+                                return peek(s)\n\
+                            }";
+    let index_rhs = "fun peek(borrow s: String): Int = 0\n\
+                     fun failIndex(): Int = error(\"boom\")\n\
+                     fun run(cond: Boolean, borrow slots: Array<Int>): Int {\n\
+                         val s = \"a\"\n\
+                         if (cond) {\n\
+                             val a = peek(s)\n\
+                             val b = slots[failIndex()]\n\
+                         }\n\
+                         return peek(s)\n\
+                     }";
+    for (label, text) in [
+        ("binary_rhs", binary_rhs),
+        ("non_null_nothing", non_null_nothing),
+        ("field_assign_rhs", field_assign_rhs),
+        ("index_rhs", index_rhs),
+    ] {
+        for rooted in [false, true] {
+            let (_, unit) = borrow_rejection_unit::checked(
+                text,
+                "unit_flow_liveness.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                unit.diagnostics().is_empty(),
+                "{label} Unit ({rooted}) diagnostics: {:?}",
+                unit.diagnostics()
+            );
+            assert!(
+                unit.drops().iter().any(|d| {
+                    matches!(d.target(), UnitDropTarget::Named(_))
+                        && matches!(d.point(), UnitDropPoint::CallReturn(_))
+                }),
+                "{label} Unit ({rooted}) should emit CallReturn drop on `peek(s)` before unreachable trailing branch: {:?}",
+                unit.drops()
+            );
+        }
+    }
+}
