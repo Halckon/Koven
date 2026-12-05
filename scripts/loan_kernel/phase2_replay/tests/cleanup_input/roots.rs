@@ -29,6 +29,22 @@ pub(super) struct Slots {
 }
 
 impl Slots {
+    /// 按 callee 槽号排列的原声明，供宿主核对投影后的调用目标。
+    pub(super) fn declarations(&self) -> Vec<DeclarationId> {
+        self.callees
+            .iter()
+            .map(|(declaration, _)| *declaration)
+            .collect()
+    }
+
+    pub(super) fn type_slot(&self, ty: UnitTypeId) -> Option<usize> {
+        self.types.iter().position(|(id, _)| *id == ty)
+    }
+
+    pub(super) fn local_slot(&self, symbol: UnitSymbolId) -> Option<usize> {
+        self.locals.iter().position(|(id, _)| *id == symbol)
+    }
+
     pub(super) fn into_input(self, source_len: usize, blocks: Vec<Block>) -> Input {
         Input {
             source_len,
