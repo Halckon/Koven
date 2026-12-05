@@ -2,7 +2,7 @@
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
-    TypeClass,
+    TypeClass, ValueParameter,
 };
 use koven_offline_kernel::{Failure, ownership::check_flow};
 use lang_frontend::{
@@ -54,8 +54,7 @@ struct SourceCall {
     field_use: Option<FieldUse>,
     op: Op,
     target: DeclarationId,
-    shared_ty: usize,
-    owned_ty: usize,
+    parameters: [ValueParameter; 2],
 }
 
 impl<'a> Source<'a> {
@@ -120,11 +119,8 @@ impl<'a> Source<'a> {
         {
             return Err("expected an unqualified call without explicit type arguments".into());
         }
-        if arguments
-            .iter()
-            .any(|arg| arg.named_prefix.is_some() || arg.mode_marker.is_some())
-        {
-            return Err("expected ordinary positional arguments".into());
+        if arguments.iter().any(|arg| arg.mode_marker.is_some()) {
+            return Err("expected arguments without explicit mode markers".into());
         }
         Ok(arguments)
     }
@@ -203,6 +199,9 @@ impl<'a> Source<'a> {
         let [operand] = self.arguments(expr)? else {
             return Err("expected one constructor argument".into());
         };
+        if operand.named_prefix.is_some() {
+            return Err("expected a positional constructor argument".into());
+        }
         let ctor = self
             .typed
             .construction(self.id(expr))
@@ -397,71 +396,109 @@ impl<'a> Source<'a> {
         {
             return Err("expected an empty synchronous binary Unit function".into());
         }
-        let ([first, second], [shared, own]) = (args, call.arguments()) else {
+        let signature = self
+            .typed
+            .signatures()
+            .declaration(target)
+            .and_then(|d| d.callable())
+            .ok_or("missing selected source signature")?;
+        if args.len() != 2 || call.arguments().len() != 2 || signature.parameters().len() != 2 {
             return Err("expected two explicit resolved arguments".into());
-        };
-        for (i, (binding, mode)) in [(shared, ParameterMode::Borrow), (own, ParameterMode::Value)]
-            .into_iter()
-            .enumerate()
-        {
+        }
+
+        // CallUnit 按源码顺序逐项取得权限。形参索引只用于查找声明，不能重排操作数。
+        let bind = |i: usize| -> Result<_, String> {
+            let binding = &call.arguments()[i];
+            let formal = signature
+                .parameters()
+                .get(binding.parameter_index())
+                .ok_or("missing selected parameter")?;
             if binding.argument_index() != i
-                || binding.parameter_index() != i
-                || binding.mode() != mode
                 || binding.crosses_thread()
+                || binding.mode() != formal.mode()
+                || binding.parameter_type() != formal.ty()
             {
-                return Err("expected synchronous positional Borrow then Own arguments".into());
+                return Err("expected a synchronous argument matching its selected formal".into());
             }
-        }
-        let (borrowed, field_spans) =
-            self.borrowed_place(first.value, roots, shared.parameter_type())?;
-        let consumed = self.local(second.value, roots)?;
-        if roots[consumed].ty != own.parameter_type() {
-            return Err("consumed root differs from selected parameter type".into());
-        }
-        let arguments = [
-            Argument {
-                local: borrowed,
-                span: bytes(self.expression(first.value)?.span()),
-            },
-            Argument {
-                local: consumed,
-                span: bytes(self.expression(second.value)?.span()),
-            },
-        ];
-        let (op, shared_ty, field_use) = if let Some(sites) = field_spans {
-            let field = Field {
-                owner: locals[borrowed].ty,
-                ty: field_ty,
-                span: sites.declaration,
+            let value = args[i].value;
+            let (local, mode, field) = match binding.mode() {
+                ParameterMode::Borrow => {
+                    let (local, field) = self.borrowed_place(value, roots, formal.ty())?;
+                    (local, Mode::Shared, field)
+                }
+                ParameterMode::Value => {
+                    let local = self.local(value, roots)?;
+                    if roots[local].ty != formal.ty() {
+                        return Err("consumed root differs from selected parameter type".into());
+                    }
+                    (local, Mode::Own, None)
+                }
+                _ => return Err("expected Borrow or Own".into()),
             };
-            (
-                Op::CallSharedFieldOwn {
-                    callee: 0,
-                    arguments,
-                    field,
+            let ty = if field.is_some() {
+                field_ty
+            } else {
+                locals[local].ty
+            };
+            let argument = Argument {
+                local,
+                span: bytes(self.expression(value)?.span()),
+            };
+            Ok((
+                argument,
+                ValueParameter {
+                    ty,
+                    mode,
+                    span: bytes(formal.span()),
                 },
-                field_ty,
-                Some(FieldUse {
-                    argument: arguments[0],
-                    name: sites.name,
-                }),
-            )
-        } else {
-            (
+                field,
+            ))
+        };
+        let (first, left, first_field) = bind(0)?;
+        let (second, right, second_field) = bind(1)?;
+        if !matches!(
+            (left.mode, right.mode),
+            (Mode::Shared, Mode::Own) | (Mode::Own, Mode::Shared)
+        ) {
+            return Err("expected one Borrow and one Own argument".into());
+        }
+        let (op, field_use) = match (first_field, second_field) {
+            (None, None) => (
                 Op::CallUnit {
                     callee: 0,
-                    arguments: arguments.to_vec(),
+                    arguments: vec![first, second],
                 },
-                locals[borrowed].ty,
                 None,
-            )
+            ),
+            (Some(sites), None) if args.iter().all(|a| a.named_prefix.is_none()) => {
+                let field = Field {
+                    owner: locals[first.local].ty,
+                    ty: field_ty,
+                    span: sites.declaration,
+                };
+                (
+                    Op::CallSharedFieldOwn {
+                        callee: 0,
+                        arguments: [first, second],
+                        field,
+                    },
+                    Some(FieldUse {
+                        argument: first,
+                        name: sites.name,
+                    }),
+                )
+            }
+            _ => {
+                return Err(
+                    "expected a positional field borrow followed by an owning argument".into(),
+                );
+            }
         };
         Ok(SourceCall {
             field_use,
             op,
             target,
-            shared_ty,
-            owned_ty: locals[consumed].ty,
+            parameters: [left, right],
         })
     }
 }
@@ -470,7 +507,7 @@ pub(super) fn project(source: &str, function_name: &str) -> Result<Input, String
     projection(source, function_name).map(|p| p.input)
 }
 
-/// 中立参数没有声明区间；用同一快照中被选声明的形参为诊断提供第三个锚点。
+/// 返回的形参声明区间与中立操作数逐项对应，均按实参求值顺序排列。
 pub(super) fn project_with_parameters(
     source: &str,
     function_name: &str,
@@ -613,28 +650,19 @@ fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
             op: Op::Move(returned),
             span: bytes(facts.expression(*value)?.span()),
         });
-        let signature = typed
-            .signatures()
-            .declaration(selected.target)
-            .and_then(|d| d.callable())
-            .ok_or("missing selected source signature")?;
-        let [first_formal, second_formal] = signature.parameters() else {
-            return Err("expected two selected formals".into());
-        };
         let input = Input {
             source_len: source.len(),
             types,
             locals,
-            callees: vec![vec![
-                Parameter {
-                    ty: selected.shared_ty,
-                    mode: Mode::Shared,
-                },
-                Parameter {
-                    ty: selected.owned_ty,
-                    mode: Mode::Own,
-                },
-            ]],
+            callees: vec![
+                selected
+                    .parameters
+                    .map(|p| Parameter {
+                        ty: p.ty,
+                        mode: p.mode,
+                    })
+                    .to_vec(),
+            ],
             entry: 0,
             blocks: vec![Block {
                 statements,
@@ -644,7 +672,7 @@ fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
         };
         Ok(Projection {
             input,
-            parameters: [bytes(first_formal.span()), bytes(second_formal.span())],
+            parameters: selected.parameters.map(|p| p.span),
             fields,
         })
     })
