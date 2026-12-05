@@ -8,7 +8,7 @@
 | 所属 Phase | 6 |
 | 路线图 | V5 |
 | 基点 | `4d25a478081b9ad38536978c86a6f5343a6be38b` 的 v1 候选树 |
-| 前置 Spec | [Result 传播](0595-result-propagation-native.md)、[文本 API](0731-public-text-segmentation.md) |
+| 前置 Spec | [Result 传播](0862-result-propagation-native.md)、[文本 API](0731-public-text-segmentation.md) |
 | 示例 | [parse-duration](../../tutorials/koven-tour.md#parse-duration) |
 
 ## 交付

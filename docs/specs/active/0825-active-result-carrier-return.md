@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 候选基点 | `a541b15b4ef9bb5a01eeefc0b75cecb7da3d3a63` |
 | 所属 Phase | 4、5 |
-| 前置 Spec | [SPEC-0595](0595-result-propagation-native.md)、[SPEC-0594](0594-nominal-result-display.md) |
+| 前置 Spec | [SPEC-0862](0862-result-propagation-native.md)、[SPEC-0861](0861-nominal-result-display.md) |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力)、[L21](../../roadmap/by-stage.md#p4-文本与-io) |
 | 语言规范 | [Guide 06](../../guide/06-blocks-control-flow.md)、[Guide 10](../../guide/10-ownership-borrowing-drop.md)、[Guide 13 Result 入口](../../guide/13-program-runtime-standard-library.md#conventional-main) |
 

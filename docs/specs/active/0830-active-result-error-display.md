@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 候选基点 | `d51190a0866aa6cfe25fa4186ebf6603fd3d12e3` |
 | 所属 Phase | 4、5 |
-| 前置 Spec | [SPEC-0594](0594-nominal-result-display.md)、[SPEC-0825](0825-active-result-carrier-return.md) |
+| 前置 Spec | [SPEC-0861](0861-nominal-result-display.md)、[SPEC-0825](0825-active-result-carrier-return.md) |
 | 路线图 | [L21](../../roadmap/by-stage.md#p4-文本与-io) |
 | 语言规范 | [Guide 13 程序与运行时](../../guide/13-program-runtime-standard-library.md) |
 

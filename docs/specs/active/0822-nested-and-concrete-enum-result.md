@@ -8,7 +8,7 @@
 | 候选基点 | `27c0664eaf7e436ac965486c290bc7df9542a870` |
 | 所属 Phase | Phase 2，复用既有 Phase 3 与 4 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0595](0595-result-propagation-native.md)、[SPEC-0617](0617-result-propagation-payloads.md)、[SPEC-0756](0756-copyable-enum-result-success.md) |
+| 前置 Spec | [SPEC-0862](0862-result-propagation-native.md)、[SPEC-0867](0867-result-propagation-payloads.md)、[SPEC-0756](0756-copyable-enum-result-success.md) |
 | 语言规范 | [Guide 09 Result 传播](../../guide/09-nullability-errors.md#resultt-e-与-postfix-) |
 
 ## 合同

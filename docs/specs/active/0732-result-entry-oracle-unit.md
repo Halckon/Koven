@@ -8,14 +8,14 @@
 | 所属 Phase | 6 |
 | 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5` |
 | 路线图 | [L21](../../roadmap/by-stage.md#p4-文本与-io)、[V2](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 Spec | [SPEC-0591](0591-result-process-entry.md) |
+| 前置 Spec | [SPEC-0859](0859-result-process-entry.md) |
 
 [原探针](../../../conformance/probes/z10_main_result_ok.ko) 的 `Ok(Unit)` 把类型名用于值位置，
 在两个入口均报 L0080。经 Guide 13 已定义返回 Unit 的 `println` 构造 Ok，保留一次输出、
 预期字节和退出 0。原单文件 SHA-256 为 `745b9350135ea91711f076314ea07bc86ec0d5f3e41debcae7e99f33fdc15a6e`，
 修订单文件 SHA-256 为 `bd92865a77785704589f53aa24a5d3503c87f7b8dbec3bdeb13c65a245b8a1b0`。
 
-以实际 0590、0591 与 0731 的组合 macOS CLI 执行八条命令。原文件两个 check 拒绝，修订文件
+以实际 0858、0859 与 0731 的组合 macOS CLI 执行八条命令。原文件两个 check 拒绝，修订文件
 两个入口的 check、build、run 均通过，两次运行 stdout 精确为 `main-result\n`，stderr 为空。
 回执 SHA-256 为 `15eb6c869afec51c5babee4637c3f5d08d72c9ccbeb3f0b91e0c5df7bec5b04d`。本片晋升 z10，正式候选双宿主 CI 待验。
 

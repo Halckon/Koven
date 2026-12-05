@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2、4 |
-| 前置 Spec | [SPEC-0600](0600-structural-map-keys.md)、[SPEC-0814](0814-copyable-value-class-equality.md) |
+| 前置 Spec | [SPEC-0865](0865-structural-map-keys.md)、[SPEC-0814](0814-copyable-value-class-equality.md) |
 | 路线图 | [L1](../../roadmap/by-stage.md#p3-语言增量) |
 | 语言规范 | [Guide 03 值语义能力](../../guide/03-types-generics.md#值语义能力) |
 

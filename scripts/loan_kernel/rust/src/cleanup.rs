@@ -176,7 +176,7 @@ fn replay_events<T>(
                 }
                 owners.insert(*to, rhs);
             }
-            Op::Transfer { from, to } => {
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                 if !lexical(*to) {
                     continue;
                 }

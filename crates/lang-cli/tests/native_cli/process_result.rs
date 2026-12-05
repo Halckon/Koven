@@ -1,4 +1,4 @@
-//! SPEC-0591 native process entry coverage, including the branches with no stdout operation.
+//! SPEC-0859 native process entry coverage, including the branches with no stdout operation.
 use super::*;
 
 #[test]

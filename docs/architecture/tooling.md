@@ -33,7 +33,7 @@ JSON schema 与完整操作错误文本不变。这些 driver 差异不计作类
 
 CLI 以参数数组调用 macOS `/usr/bin/clang` 或 Linux `/usr/bin/cc` 链接 native object，不调用 shell 或重新编译 LLVM IR。
 单文件和项目 build 从预留到清理持有私有 staging 目录句柄。清理前仍校验路径身份。macOS build 在私有 staging 收集 dSYM 后依次 no-clobber 发布调试包和 executable；Linux 发布带行表 ELF。链接失败保留结构化错误，目标在 codegen 边界校验。
-`run` 的链接工具与程序复用进程组取消，回收及私有目录清理后恢复原信号状态。进程内编译仍同步运行，取消在下一外部进程边界阻止启动。子进程结束后分别转发并刷新两个流，转发失败时保留既定退出状态。[SPEC-0597](../specs/active/0597-run-child-exit-forwarding.md)
+`run` 的链接工具与程序复用进程组取消，回收及私有目录清理后恢复原信号状态。进程内编译仍同步运行，取消在下一外部进程边界阻止启动。子进程结束后分别转发并刷新两个流，转发失败时保留既定退出状态。[SPEC-0864](../specs/active/0864-run-child-exit-forwarding.md)
 
 实现入口是 `crates/lang-cli/src/main.rs`、`native_command.rs`、`check_command.rs`、`project/`、`project_build.rs` 和
 `project_command.rs`；对应覆盖位于 `native_cli`、`project_cli`、`check_cli` 与 `format_cli` integration suites。

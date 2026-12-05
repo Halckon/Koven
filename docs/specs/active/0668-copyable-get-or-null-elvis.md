@@ -8,7 +8,7 @@
 | 所属 Phase | 4 |
 | 基点 | 联合树 `ee57c638e213601194c3a175dc07d013aba92789` |
 | 路线图 | [L20](../../roadmap/by-stage.md#p3-语言增量) |
-| 前置 Spec | [SPEC-0629](0629-copyable-container-get-or-null.md)、[SPEC-0635](0635-copyable-parameter-elvis.md)、[SPEC-0760](0760-copyable-map-lookup-elvis.md) |
+| 前置 Spec | [SPEC-0873](0873-copyable-container-get-or-null.md)、[SPEC-0635](0635-copyable-parameter-elvis.md)、[SPEC-0760](0760-copyable-map-lookup-elvis.md) |
 | 语言规范 | [Guide 12](../../guide/12-collections-destructuring.md#索引是-place不是隐式-owned-返回) |
 
 ## 交付范围

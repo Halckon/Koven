@@ -9,7 +9,7 @@
 | 历史基点 | `2c84731f66147e5201668ac6975da8e7181c12aa` 的 v1 合流候选 |
 | 所属 Phase | 2 和 4，沿用 Phase 3 的载体交付与退出事实 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0595](0595-result-propagation-native.md)、[SPEC-0610](0610-copyable-nominal-result-error.md) |
+| 前置 Spec | [SPEC-0862](0862-result-propagation-native.md)、[SPEC-0866](0866-copyable-nominal-result-error.md) |
 | 语言规范 | [Guide 09](../../guide/09-nullability-errors.md#resultt-e-与-postfix-) |
 
 ## 交付
@@ -17,7 +17,7 @@
 内建 `Result` 的成功载荷为非泛型 Copyable 值类时，Phase 2 发布既有后缀传播描述符。
 Phase 4 在活动 Ok 的声明字段复制值类，沿用既有值类布局检查。Copyable 源载体可继续使用。
 拥有型载体由传播消费。异载体 Err 交付原错误后执行普通返回清理。
-当该 Copyable 成功载荷搭配非泛型 Copyable 值类错误时，Err 字段复用 SPEC-0610 的布局检查。
+当该 Copyable 成功载荷搭配非泛型 Copyable 值类错误时，Err 字段复用 SPEC-0866 的布局检查。
 可空字段投影组合与后缀表达式上的直接投影各自验收。
 
 ## 验收
@@ -29,4 +29,4 @@ Phase 4 在活动 Ok 的声明字段复制值类，沿用既有值类布局检�
   `0d5b05c62f133e3b69564caf185c22ea90764283104ab2fd534a59629444ae7d` 和
   `f679c94b2589c23287a3bcec21b30ac5bc0b15660a99b3fe5ae16dca130ba3f0`。
 - 本候选复用原生回归 `copyable_value_class_result_preserves_fields_carrier_and_original_error`。
-  固定 Linux 定向原生通过，SPEC-0610 邻接回归通过。原样值类成功载荷、Int 错误和显式无后缀构造在两入口通过。MoveOnly 值类成功载荷仍报 L0165，同形异名错误仍报 L0084。正式双宿主 CI 待验。
+  固定 Linux 定向原生通过，SPEC-0866 邻接回归通过。原样值类成功载荷、Int 错误和显式无后缀构造在两入口通过。MoveOnly 值类成功载荷仍报 L0165，同形异名错误仍报 L0084。正式双宿主 CI 待验。

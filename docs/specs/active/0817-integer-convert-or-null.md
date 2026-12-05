@@ -23,7 +23,7 @@
 ## 验收
 
 - 旧工作树的这项实现使用编号 0572。现行编号已由
-  [F6 workspace manifest Spec](0572-f6-lsp-workspace-manifest-machine-proof.md)占用。
+  [F6 workspace manifest Spec](../../archive/specs/0572-f6-lsp-workspace-manifest-machine-proof.md)占用。
   历史基线的原公开两入口均拒绝 `Int.toByteOrNull`，诊断为 L0080。
 - 历史实现通过 7 项 Phase 2 回归与 2 项双入口原生回归，覆盖全部 64 对、一次接收者求值、
   负数转无符号、ULong 上半域、零值 presence 及同一 Unit 的 Map 查询。

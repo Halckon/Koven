@@ -8,7 +8,7 @@
 | 基点 | `7f7739a7e13898bdbf1e2105f2344402bd047713`，父候选树 `571249a5b449ce3dccec72b2489426a3a48d6f59` |
 | 所属 Phase | 2，贯通既有 Phase 3 与 Phase 4 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0595](0595-result-propagation-native.md)、[SPEC-0617](0617-result-propagation-payloads.md) |
+| 前置 Spec | [SPEC-0862](0862-result-propagation-native.md)、[SPEC-0867](0867-result-propagation-payloads.md) |
 | 语言规范 | [Guide 09](../../guide/09-nullability-errors.md#resultt-e-与-postfix-) |
 
 ## 交付

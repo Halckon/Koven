@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 所属 Phase | 2、4、5 |
 | 候选基点 | `59f44e235eda492aa812c851ebca3977ada1814c` |
-| 前置 Spec | [SPEC-0600](0600-structural-map-keys.md)、[SPEC-0609](0609-map-membership.md)、[SPEC-0618](0618-integer-range-map-keys.md) |
+| 前置 Spec | [SPEC-0865](0865-structural-map-keys.md)、[SPEC-0857](0857-map-membership.md)、[SPEC-0868](0868-integer-range-map-keys.md) |
 | 路线图 | [L1](../../roadmap/by-stage.md#p3-语言增量) |
 | 语言规范 | [Guide 03 值语义能力](../../guide/03-types-generics.md#值语义能力)、[Guide 12 Map 键](../../guide/12-collections-destructuring.md#map--mutablemap-键值容器所有权规范) |
 
@@ -29,10 +29,10 @@ LLVM 哈希从标签起始，相等先比较标签。两者只读取活动变体
   对同一 Copyable 枚举 Map 输入的单文件和项目 check、run 都报唯一 L0161，stdout 为空。
 - macOS arm64 候选的 27 项前端类型回归、44 项 Map 后端回归及 7 项原生回归通过。原样输入
   的两入口均通过 check、run，输出精确为 `copy keys\n`。覆盖标签相同和不同、嵌套 payload、
-  64 位高位、碰撞、扩容、覆写、删除和只读查询。两项 SPEC-0618 Range 键对照同时通过。
+  64 位高位、碰撞、扩容、覆写、删除和只读查询。两项 SPEC-0868 Range 键对照同时通过。
 - LLVM 定向红测保存旧空变体中的 alloca、store、GEP 和 load。修订后，哈希与相等 helper 的
   空分支均没有这些操作，非空分支继续读取活动载荷。SSA 拒绝有不支持变体的键。
-- 固定 Linux x86_64 的 7 项原生回归通过，包含两项 SPEC-0618 Range 键对照。最终候选与 macOS
+- 固定 Linux x86_64 的 7 项原生回归通过，包含两项 SPEC-0868 Range 键对照。最终候选与 macOS
   使用完全相同的固定输入，两入口的 check、run 状态与原始输出一致。Linux 编译器 SHA-256 为
   `115cb9b00959caf6079fbc462aa87605a7ae9269a8457410caed973065125618`。
 - 正式双宿主 CI 与 Linux sanitizer 待验。

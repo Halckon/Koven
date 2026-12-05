@@ -31,34 +31,32 @@ pub(super) fn execute_build(
     arguments: &[OsString],
     message_format: MessageFormat,
 ) -> CommandOutput {
-    let (manifest, selector, executable) = match arguments {
-        [
-            project_flag,
-            manifest,
-            entry_flag,
-            selector,
-            output_flag,
-            executable,
-        ] if project_flag == "--project"
-            && entry_flag == "--entry"
-            && output_flag == "-o"
-            && !is_option(manifest)
-            && !is_option(selector)
-            && !is_option(executable) =>
+    let (manifest, selector, executable) =
+        if lang_cli_kernel::project_args::classify_project_build_args(
+            arguments.len(),
+            arguments.first().is_some_and(|a| a == "--project"),
+            arguments.get(1).is_some_and(|a| !is_option(a)),
+            arguments.get(2).is_some_and(|a| a == "--entry"),
+            arguments.get(3).is_some_and(|a| !is_option(a)),
+            arguments.get(4).is_some_and(|a| a == "-o"),
+            arguments.get(5).is_some_and(|a| !is_option(a)),
+        ) == lang_cli_kernel::project_args::ProjectBuildArgsKind::Valid
         {
-            let selector = match parse_selector(selector) {
+            let selector = match parse_selector(&arguments[3]) {
                 Ok(selector) => selector,
                 Err(message) => return usage(BUILD_USAGE, message),
             };
-            (PathBuf::from(manifest), selector, PathBuf::from(executable))
-        }
-        _ => {
+            (
+                PathBuf::from(&arguments[1]),
+                selector,
+                PathBuf::from(&arguments[5]),
+            )
+        } else {
             return usage(
                 BUILD_USAGE,
                 "expected fixed `--project`, `--entry` and `-o` arguments",
             );
-        }
-    };
+        };
     if manifest == executable {
         return operational("project manifest and final executable paths overlap");
     }
@@ -98,26 +96,25 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         Some(separator) => (&arguments[..separator], &arguments[separator + 1..]),
         None => (arguments, &[][..]),
     };
-    let (manifest, selector) = match compiler_arguments {
-        [project_flag, manifest, entry_flag, selector]
-            if project_flag == "--project"
-                && entry_flag == "--entry"
-                && !is_option(manifest)
-                && !is_option(selector) =>
-        {
-            let selector = match parse_selector(selector) {
-                Ok(selector) => selector,
-                Err(message) => return usage(RUN_USAGE, message).into(),
-            };
-            (PathBuf::from(manifest), selector)
-        }
-        _ => {
-            return usage(
-                RUN_USAGE,
-                "expected fixed `--project` and `--entry` arguments",
-            )
-            .into();
-        }
+    let (manifest, selector) = if lang_cli_kernel::project_args::classify_project_run_args(
+        compiler_arguments.len(),
+        compiler_arguments.first().is_some_and(|a| a == "--project"),
+        compiler_arguments.get(1).is_some_and(|a| !is_option(a)),
+        compiler_arguments.get(2).is_some_and(|a| a == "--entry"),
+        compiler_arguments.get(3).is_some_and(|a| !is_option(a)),
+    ) == lang_cli_kernel::project_args::ProjectRunArgsKind::Valid
+    {
+        let selector = match parse_selector(&compiler_arguments[3]) {
+            Ok(selector) => selector,
+            Err(message) => return usage(RUN_USAGE, message).into(),
+        };
+        (PathBuf::from(&compiler_arguments[1]), selector)
+    } else {
+        return usage(
+            RUN_USAGE,
+            "expected fixed `--project` and `--entry` arguments",
+        )
+        .into();
     };
     let control = match crate::run_control::RunControl::install() {
         Ok(control) => control,
@@ -145,7 +142,7 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         if let Err(error) = link_native_object(&object, &executable, Some(&control)) {
             let output = match error {
                 crate::linker::LinkerError::Cancelled { signal } => CommandOutput {
-                    status: (128 + signal) as u8,
+                    status: lang_cli_kernel::signal_exit_status::cancelled_signal_exit_code(signal),
                     stdout: Vec::new(),
                     stderr: Vec::new(),
                 },
@@ -158,7 +155,7 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
                 RunOutput::completed_child(output)
             }
             Ok(crate::run_control::RunOutcome::CancelledBeforeStart(signal)) => CommandOutput {
-                status: (128 + signal) as u8,
+                status: lang_cli_kernel::signal_exit_status::cancelled_signal_exit_code(signal),
                 stdout: Vec::new(),
                 stderr: Vec::new(),
             }
@@ -172,10 +169,12 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
     })();
     if let Err(error) = control.finish() {
         let output = &mut output.response;
-        if output.status == 0 {
-            output.status = 1;
-        }
-        if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
+        output.status =
+            lang_cli_kernel::project_args::status_after_project_cleanup(output.status, false);
+        if lang_cli_kernel::stderr_newline_join::needs_trailing_newline_before_append(
+            output.stderr.len(),
+            output.stderr.ends_with(b"\n"),
+        ) {
             output.stderr.push(b'\n');
         }
         output.stderr.extend_from_slice(
@@ -193,9 +192,8 @@ fn finish_run_cleanup(mut output: CommandOutput, cleanup: io::Result<()>) -> Com
 }
 
 fn append_cleanup_error(output: &mut CommandOutput, error: &io::Error) {
-    if output.status == 0 {
-        output.status = 1;
-    }
+    output.status =
+        lang_cli_kernel::project_args::status_after_project_cleanup(output.status, false);
     if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
         output.stderr.push(b'\n');
     }
@@ -209,7 +207,9 @@ fn parse_selector(selector: &OsString) -> Result<Vec<String>, String> {
         .to_str()
         .ok_or_else(|| "project entry selector must be valid UTF-8".to_owned())?;
     let segments = selector.split('.').collect::<Vec<_>>();
-    if segments.is_empty() || segments.iter().any(|segment| !is_koven_identifier(segment)) {
+    let all_valid = segments.iter().all(|segment| is_koven_identifier(segment));
+    if !lang_cli_kernel::selector_segments_guard::is_valid_selector_shape(segments.len(), all_valid)
+    {
         return Err(format!(
             "project entry selector {selector:?} must be dot-separated Koven identifiers"
         ));
@@ -239,16 +239,29 @@ fn is_koven_identifier(segment: &str) -> bool {
 }
 
 fn require_absent_output(path: &Path) -> Result<(), CommandOutput> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Err(operational(format!(
-            "output already exists: {}",
-            path.display()
-        ))),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(operational(format!(
-            "cannot inspect output {}: {error}",
-            path.display()
-        ))),
+    let metadata = fs::symlink_metadata(path);
+    let not_found = metadata
+        .as_ref()
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+    match lang_cli_kernel::output_preflight::classify_output_preflight(
+        false,
+        metadata.is_ok(),
+        not_found,
+    ) {
+        lang_cli_kernel::output_preflight::OutputPreflightDecision::Available => Ok(()),
+        lang_cli_kernel::output_preflight::OutputPreflightDecision::AlreadyExists => Err(
+            operational(format!("output already exists: {}", path.display())),
+        ),
+        lang_cli_kernel::output_preflight::OutputPreflightDecision::InspectError => {
+            let error = metadata.expect_err("non-ok symlink_metadata error");
+            Err(operational(format!(
+                "cannot inspect output {}: {error}",
+                path.display()
+            )))
+        }
+        lang_cli_kernel::output_preflight::OutputPreflightDecision::ManifestOverlap => {
+            unreachable!("manifest overlap checked before require_absent_output")
+        }
     }
 }
 
@@ -296,16 +309,31 @@ struct TemporaryDirectory(Option<PathBuf>);
 
 impl TemporaryDirectory {
     fn create() -> io::Result<Self> {
-        for _ in 0..128 {
+        let max_attempts = lang_cli_kernel::temp_dir_retry::TEMP_DIR_MAX_ATTEMPTS;
+        for attempt in 0..max_attempts {
             let path = std::env::temp_dir().join(format!(
                 "koven-project-run-{}-{}",
                 std::process::id(),
                 NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
             ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(Some(path))),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
+            let result = fs::create_dir(&path);
+            let already_exists = result
+                .as_ref()
+                .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists);
+            match lang_cli_kernel::temp_dir_retry::classify_temp_dir_attempt(
+                result.is_ok(),
+                already_exists,
+                attempt,
+                max_attempts,
+            ) {
+                lang_cli_kernel::temp_dir_retry::TempDirAttemptAction::Created => {
+                    return Ok(Self(Some(path)));
+                }
+                lang_cli_kernel::temp_dir_retry::TempDirAttemptAction::Retry => continue,
+                lang_cli_kernel::temp_dir_retry::TempDirAttemptAction::Exhausted => break,
+                lang_cli_kernel::temp_dir_retry::TempDirAttemptAction::PropagateError => {
+                    return Err(result.expect_err("non-ok create_dir error"));
+                }
             }
         }
         Err(io::Error::new(

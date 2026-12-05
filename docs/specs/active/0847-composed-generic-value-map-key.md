@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | Phase 2、4 |
-| 前置 Spec | [SPEC-0844](0844-concrete-generic-value-map-key.md)、[SPEC-0600](0600-structural-map-keys.md) |
+| 前置 Spec | [SPEC-0844](0844-concrete-generic-value-map-key.md)、[SPEC-0865](0865-structural-map-keys.md) |
 | 路线图 | [L1](../../roadmap/by-stage.md#p3-语言增量) |
 | 语言规范 | [Guide 03 值语义能力](../../guide/03-types-generics.md#值语义能力)、[Guide 12 Map 查询](../../guide/12-collections-destructuring.md) |
 

@@ -67,12 +67,13 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Ok(parsed) => parsed,
         Err(output) => return write_output(output, stdout, stderr),
     };
-    let output = match arguments.split_first() {
-        Some((command, _))
-            if command
-                .to_str()
-                .is_some_and(lang_cli_kernel::cli_args::is_help_command) =>
-        {
+    let rest = arguments.get(1..).unwrap_or(&[]);
+    let route = lang_cli_kernel::subcommand_dispatch::classify_subcommand(
+        arguments.first().and_then(|command| command.to_str()),
+        cfg!(feature = "d10-catalog-experiment"),
+    );
+    let output = match route {
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Help => {
             let help = HELP.as_bytes().to_vec();
             #[cfg(feature = "d10-catalog-experiment")]
             let help = {
@@ -84,21 +85,34 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             CommandOutput::success(help)
         }
         #[cfg(feature = "d10-catalog-experiment")]
-        Some((command, rest)) if command == "experimental-d10-object" => {
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10Object => {
             experimental_d10_object::execute(rest, message_format)
         }
         #[cfg(feature = "d10-catalog-experiment")]
-        Some((command, rest)) if command == "experimental-d10-split-object" => {
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10SplitObject => {
             experimental_d10_split_object::execute(rest, message_format)
         }
-        Some((command, rest)) if command == "source-set" => source_set::execute(rest),
-        Some((command, rest)) if command == "doc" => doc::execute(rest, message_format),
-        Some((command, rest)) if command == "format" => format::execute(rest, message_format),
-        Some((command, rest)) if command == "check" => check_command::execute(rest, message_format),
-        Some((command, rest)) if command == "build" => {
+        #[cfg(not(feature = "d10-catalog-experiment"))]
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10Object
+        | lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10SplitObject => {
+            unreachable!("experimental routes are disabled when feature is off")
+        }
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::SourceSet => {
+            source_set::execute(rest)
+        }
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Doc => {
+            doc::execute(rest, message_format)
+        }
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Format => {
+            format::execute(rest, message_format)
+        }
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Check => {
+            check_command::execute(rest, message_format)
+        }
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Build => {
             native_command::execute_build(rest, message_format)
         }
-        Some((command, rest)) if command == "run" => {
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Run => {
             let native_command::RunOutput {
                 response,
                 child_completed,
@@ -108,13 +122,22 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             }
             response
         }
-        Some((command, _)) => global_usage(format!(
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Unknown => global_usage(format!(
             "unknown command {}; expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help`",
-            command.to_string_lossy()
+            arguments[0].to_string_lossy()
         )),
-        None => global_usage(
-            "expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help` command",
-        ),
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Missing => {
+            if let Some(command) = arguments.first() {
+                global_usage(format!(
+                    "unknown command {}; expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help`",
+                    command.to_string_lossy()
+                ))
+            } else {
+                global_usage(
+                    "expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help` command",
+                )
+            }
+        }
     };
 
     write_output(output, stdout, stderr)

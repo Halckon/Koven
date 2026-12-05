@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | Phase 4、5 |
-| 前置 Spec | [SPEC-0591](0591-result-process-entry.md)、[SPEC-0594](0594-nominal-result-display.md) |
+| 前置 Spec | [SPEC-0859](0859-result-process-entry.md)、[SPEC-0861](0861-nominal-result-display.md) |
 | 路线图 | [L21](../../roadmap/by-stage.md#p4-文本与-io) |
 | 语言规范 | [Guide 13 程序入口](../../guide/13-program-runtime-standard-library.md)、[Guide 03 Display](../../guide/03-types-generics.md#值语义能力) |
 

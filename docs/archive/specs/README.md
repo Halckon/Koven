@@ -1,6 +1,22 @@
 # 完成 Specs
 
 - [SPEC-0570](0570-result-must-use.md)：Phase 2 Result 丢弃诊断，已按 PR #513 最终双宿主 CI 验收并合入主干。
+- [SPEC-0588](0588-f6-cli-check-args-machine-proof.md)：F6 `lang-cli-kernel/check_args` 检查子命令参数分类与退出码双射双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0587](0587-f6-cli-format-args-machine-proof.md)：F6 `lang-cli-kernel/format_args` 格式化子命令参数分类与 `--check`/输出退出码决策双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0586](0586-f6-cli-project-manifest-machine-proof.md)：F6 `lang-cli-kernel/project_manifest` 项目名字符集、Windows 盘符前缀与源码根校验双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0585](0585-f6-cli-run-control-machine-proof.md)：F6 `lang-cli-kernel/run_control` 取消信号位编码、SIGKILL 升级与 PGID 保护回收门禁双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0584](0584-f6-cli-diagnostic-escape-machine-proof.md)：F6 `lang-cli-kernel/diagnostic_escape` 源码名单行转义长度上下界与严重度标签双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0583](0583-f6-cli-args-machine-proof.md)：F6 轨道 C 首片 `lang-cli-kernel/cli_args` 零 LLVM 子 Crate 拆分与全局选项/退出码双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0578](0578-f6-lsp-diagnostic-adapter-machine-proof.md)：F6 第六十八片 `lang-lsp/diagnostic_adapter` 严重度双射、源码片段准入与关联标签路由双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0577](0577-f6-lsp-position-adapter-machine-proof.md)：F6 第六十五片 `lang-lsp/position_adapter` 行边界扫描、UTF-16 列步进与变更范围双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0576](0576-f6-lsp-code-actions-machine-proof.md)：F6 第七十四片 `lang-lsp/code_actions` 区间重叠代数、头部导入插入偏移与未使用导入整行删除边界双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0575](0575-f6-lsp-scope-query-machine-proof.md)：F6 第七十三片 `lang-lsp/scope_query` 表达式最佳候选严格偏序、边界守卫与尖括号反向步进双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0574](0574-f6-lsp-symbols-machine-proof.md)：F6 第七十二片 `lang-lsp/symbols` 声明命名空间去重、外层成员 Span 偏序与符号种类双射双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0573](0573-f6-lsp-source-set-machine-proof.md)：F6 第七十一片 `lang-lsp/source_set` ADR-0021 头部元数据优先级、路径段校验与逻辑路径结构守卫双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0572](0572-f6-lsp-workspace-manifest-machine-proof.md)：F6 第七十片 `lang-lsp/workspace_manifest` 十六进制解码、TOML 注释裁剪与 URI 字节分类双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0571](0571-f6-lsp-signature-help-machine-proof.md)：F6 第六十九片 `lang-lsp/signature_help` 反向定界符扫描、未闭合括号恢复计数与调用前缀判定双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0569](0569-f6-lsp-rename-machine-proof.md)：F6 第六十七片 `lang-lsp/rename` 偏移平移短路、编辑区间非重叠与切片边界双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
+- [SPEC-0568](0568-f6-lsp-semantic-tokens-machine-proof.md)：F6 第六十六片 `lang-lsp/semantic_tokens` 增量 Delta 编码、差异窗口缩放与符号分类双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
 - [SPEC-0566](0566-f6-declaration-index-machine-proof.md)：F6 第六十四片 `declaration_index` 顶层普通函数准入、函数形态投影与签名终点短路解析双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
 - [SPEC-0565](0565-f6-map-iteration-machine-proof.md)：F6 第六十三片 `type_checking/map_iteration` 与 `map_iteration_validation` 构造器双射、来源一致性及分量校验双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
 - [SPEC-0564](0564-f6-constant-evaluation-machine-proof.md)：F6 第六十二片 `type_checking/constant_evaluation` 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
@@ -106,7 +122,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 534 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 550 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

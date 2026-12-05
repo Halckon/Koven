@@ -1133,8 +1133,8 @@
         4
       ],
       "title": "Double/Float 运算与 Char 比较的 native 支持",
-      "specs": ["0392", "0621", "0752", "0788"],
-      "note": "SPEC-0392 §470–471：Char 标量比较与 Float/Double 原生标量运算已接入双入口，p05_double、p06_char 转为 run_ok。浮点顺序容器与 Map 值见 SPEC-0621，Copyable 值类浮点字段见 SPEC-0752，局部复合赋值见 SPEC-0788。发布验收待复审。"
+      "specs": ["0392", "0869", "0752", "0788"],
+      "note": "SPEC-0392 §470–471：Char 标量比较与 Float/Double 原生标量运算已接入双入口，p05_double、p06_char 转为 run_ok。浮点顺序容器与 Map 值见 SPEC-0869，Copyable 值类浮点字段见 SPEC-0752，局部复合赋值见 SPEC-0788。发布验收待复审。"
     },
     {
       "id": "N06",
@@ -1196,10 +1196,10 @@
         "guide/09-nullability-errors.md"
       ],
       "specs": [
-        "0595",
-        "0610",
-        "0617",
-        "0633",
+        "0862",
+        "0866",
+        "0867",
+        "0876",
         "0675",
         "0727",
         "0740",
@@ -1216,7 +1216,7 @@
         "0838",
         "0840"
       ],
-      "note": "SPEC-0595/0617 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0610 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0633 接通 getOrNull 下标传播的接收者清理。SPEC-0675 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。原 config_parse 的 MoveOnly 枚举 Borrow Display 仍在跟踪。"
+      "note": "SPEC-0862/0867 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0866 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0876 接通 getOrNull 下标传播的接收者清理。SPEC-0675 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。原 config_parse 的 MoveOnly 枚举 Borrow Display 仍在跟踪。"
     },
     {
       "id": "N09",
@@ -1263,8 +1263,8 @@
       ],
       "title": "值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable",
       "decision": "D1",
-      "specs": ["0593", "0596", "0600", "0618", "0747", "0814", "0815", "0821", "0823", "0827", "0828", "0829", "0833", "0834", "0836", "0844", "0847", "0848", "0855"],
-      "note": "SPEC-0814 接通 Copyable value class 的声明顺序结构比较，原 p35 在两个入口双宿主通过。SPEC-0815 接通八种可空整数的等值比较。SPEC-0747 接通 Boolean 和 Char 的同型可空及混合等值比较。SPEC-0596/0600 接通八种整数和有限结构值类 Map 键。SPEC-0618 接通按升序序列等值匹配的整数 Range 键，固定 Linux 的当前合流已通过 Range 和含 Range 的结构键双入口原生验收。SPEC-0821 接通非泛型 Copyable 枚举的 Map 键。SPEC-0823 复用既有 owner 路径接通含 String 的非泛型枚举 Map 键。SPEC-0827 接通含非泛型结构值类的 MoveOnly 枚举键，String 可由其他变体或值类字段持有。SPEC-0828 复用现有值类投影读取 Copyable 枚举字段。SPEC-0829 接通 0826 布局所支持的 Copyable 枚举结构键。SPEC-0844 提交闭合 Copyable 泛型值类的直接字段键验收。SPEC-0593 恢复具体 Copyable 枚举的嵌套结构等值。SPEC-0847 接通非泛型值类根中的闭合泛型值类字段。其余结构键和通用显示仍需后续切片。SPEC-0848 接通闭合 Copyable 泛型枚举根键的直接整数、Boolean、Char 载荷。",
+      "specs": ["0860", "0863", "0865", "0868", "0747", "0814", "0815", "0821", "0823", "0827", "0828", "0829", "0833", "0834", "0836", "0844", "0847", "0848", "0855"],
+      "note": "SPEC-0814 接通 Copyable value class 的声明顺序结构比较，原 p35 在两个入口双宿主通过。SPEC-0815 接通八种可空整数的等值比较。SPEC-0747 接通 Boolean 和 Char 的同型可空及混合等值比较。SPEC-0863/0865 接通八种整数和有限结构值类 Map 键。SPEC-0868 接通按升序序列等值匹配的整数 Range 键，固定 Linux 的当前合流已通过 Range 和含 Range 的结构键双入口原生验收。SPEC-0821 接通非泛型 Copyable 枚举的 Map 键。SPEC-0823 复用既有 owner 路径接通含 String 的非泛型枚举 Map 键。SPEC-0827 接通含非泛型结构值类的 MoveOnly 枚举键，String 可由其他变体或值类字段持有。SPEC-0828 复用现有值类投影读取 Copyable 枚举字段。SPEC-0829 接通 0826 布局所支持的 Copyable 枚举结构键。SPEC-0844 提交闭合 Copyable 泛型值类的直接字段键验收。SPEC-0860 恢复具体 Copyable 枚举的嵌套结构等值。SPEC-0847 接通非泛型值类根中的闭合泛型值类字段。其余结构键和通用显示仍需后续切片。SPEC-0848 接通闭合 Copyable 泛型枚举根键的直接整数、Boolean、Char 载荷。",
       "links": [
         "proposals/v1-freeze-decisions.md"
       ]
@@ -1571,17 +1571,17 @@
         "proposals/v0.46-language-decisions.md"
       ],
       "specs": [
-        "0623",
-        "0629",
-        "0630",
-        "0633",
+        "0870",
+        "0873",
+        "0874",
+        "0876",
         "0668",
         "0682",
         "0817",
         "0819",
         "0841"
       ],
-      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0629 验收整数索引、可空元素与值类路径。SPEC-0630 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0668 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0623。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。"
+      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0668 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。"
     },
     {
       "id": "L14",
@@ -1762,12 +1762,12 @@
       ],
       "title": "main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1",
       "decision": "D9",
-      "note": "依赖 E4 与 L1。SPEC-0590/0591 接通内建 Result<Unit, String>；SPEC-0594 的直接类与 Copyable 枚举错误已在两宿主验收；MoveOnly 枚举错误的入口、共享 formatter 和活跃载荷析构通过两宿主定向回归。SPEC-0825 的普通返回保留活动 Result 的原载体和入口清理顺序。SPEC-0830 复用已交付的活动 Err 字段共享 loan 接通错误类的显式 Display 方法，格式化后保留原载体交给进程入口。SPEC-0846 接通八种整数、Boolean 和 Char 错误的既有 Display。",
+      "note": "依赖 E4 与 L1。SPEC-0858/0859 接通内建 Result<Unit, String>；SPEC-0861 的直接类与 Copyable 枚举错误已在两宿主验收；MoveOnly 枚举错误的入口、共享 formatter 和活跃载荷析构通过两宿主定向回归。SPEC-0825 的普通返回保留活动 Result 的原载体和入口清理顺序。SPEC-0830 复用已交付的活动 Err 字段共享 loan 接通错误类的显式 Display 方法，格式化后保留原载体交给进程入口。SPEC-0846 接通八种整数、Boolean 和 Char 错误的既有 Display。",
       "specs": [
-        "0590",
-        "0591",
-        "0594",
-        "0597",
+        "0858",
+        "0859",
+        "0861",
+        "0864",
         "0732",
         "0830",
         "0846"
@@ -1826,10 +1826,10 @@
         6
       ],
       "title": "十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净",
-      "note": "主干双宿主已有 2 / 10 运行证据，八个程序的阻塞与首败阶段见 SPEC-0567。SPEC-0609 的候选补通原始 word_count 的 macOS/Linux 双入口及 Linux 定向 sanitizer；主干 260881ea 的正式 Linux 归档通过前两程序的两种布局，macOS 同次归档待验。",
+      "note": "主干双宿主已有 2 / 10 运行证据，八个程序的阻塞与首败阶段见 SPEC-0567。SPEC-0857 的候选补通原始 word_count 的 macOS/Linux 双入口及 Linux 定向 sanitizer；主干 260881ea 的正式 Linux 归档通过前两程序的两种布局，macOS 同次归档待验。",
       "specs": [
         "0567",
-        "0609"
+        "0857"
       ]
     },
     {
@@ -1870,14 +1870,14 @@
       "title": "Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序",
       "specs": [
         "0266",
-        "0626",
-        "0628",
-        "0632",
+        "0871",
+        "0872",
+        "0875",
         "0812",
         "0850",
         "0854"
       ],
-      "note": "已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。SPEC-0567 和 SPEC-0812 已复核 raii_state_machine、varint_codec 的原始双布局，并在本地接通 word_count 双布局。正常返回探针的候选本地证据为 132/143，覆盖 264/286 布局，含标准库导入与 Result 进程入口。SPEC-0628/0632 记录导出、应用插桩见证与正式归档来源合同。主干 260881ea 的正式 Linux ASan/LSan 归档复核两程序四布局，联合发布证据与整矩阵仍待覆盖。"
+      "note": "已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。SPEC-0567 和 SPEC-0812 已复核 raii_state_machine、varint_codec 的原始双布局，并在本地接通 word_count 双布局。正常返回探针的候选本地证据为 132/143，覆盖 264/286 布局，含标准库导入与 Result 进程入口。SPEC-0872/0875 记录导出、应用插桩见证与正式归档来源合同。主干 260881ea 的正式 Linux ASan/LSan 归档复核两程序四布局，联合发布证据与整矩阵仍待覆盖。"
     },
     {
       "id": "V4",

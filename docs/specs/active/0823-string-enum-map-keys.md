@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 候选基点 | `27c0664eaf7e436ac965486c290bc7df9542a870` |
 | 所属 Phase | Phase 2、4、5 |
-| 前置 Spec | [SPEC-0600](0600-structural-map-keys.md)、[SPEC-0821](0821-copyable-enum-map-keys.md) |
+| 前置 Spec | [SPEC-0865](0865-structural-map-keys.md)、[SPEC-0821](0821-copyable-enum-map-keys.md) |
 | 路线图 | [L1](../../roadmap/by-stage.md#p3-语言增量) |
 | 语言规范 | [Guide 03 值语义能力](../../guide/03-types-generics.md#值语义能力) |
 

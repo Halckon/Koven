@@ -22,7 +22,7 @@ python3 scripts/check_release_actions.py \
 ```
 
 保留 `--require-v1-capabilities` 可要求双宿主完整能力。保留 `--require-v1-program-sanitizers` 可要求 Linux 程序完整覆盖。
-还可启用 [SPEC-0632](0632-v1-run-ok-release-evidence.md) 的 `--require-v1-probe-sanitizers`。预期 Abort 可用 [SPEC-0626](0626-v3-expected-abort-sanitizers.md) 的
+还可启用 [SPEC-0875](0875-v1-run-ok-release-evidence.md) 的 `--require-v1-probe-sanitizers`。预期 Abort 可用 [SPEC-0871](0871-v3-expected-abort-sanitizers.md) 的
 `--require-v1-abort-sanitizers`。内容检查可同时启用，Linux 检查使用同一个已对账的 ZIP 和可信摘要。
 
 ## 合同

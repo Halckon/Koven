@@ -36,5 +36,5 @@
   8 条原生 build/run 命令按预期报 UnsupportedNode。基线 12 条命令回执 SHA-256 为 `282f4de9d577fa39d616acbe243a73318a52f63ceaca00ab33f5da3af51ad008`。
 - 迁移候选的两入口 18 条公开命令全部通过。活动字段、Display 转换、普通 class/value class 字段的
   输出符合历史预期。回执 SHA-256 为 `05c9daa9e4237829adaf4c3f9e0f93affdc2d97b0c8c9dbab5b89bb3677d6e2b`。
-- 现行主干上的活动枚举 SSA 与 LLVM 定向回归通过 1 项。组合 0597 候选的双入口 Result 字段原生
+- 现行主干上的活动枚举 SSA 与 LLVM 定向回归通过 1 项。组合 0864 候选的双入口 Result 字段原生
   回归通过 1 项。Rustfmt、差异及文档结构检查通过。当前基点的正式双宿主 CI 待验。

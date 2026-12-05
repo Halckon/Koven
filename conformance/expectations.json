@@ -409,14 +409,14 @@
       "kind": "run_ok",
       "stdout": "question\n",
       "v046_baseline_exempt": true,
-      "note": "SPEC-0349 builtin Result; SPEC-0595 enables native error propagation in both public entry modes",
+      "note": "SPEC-0349 builtin Result; SPEC-0862 enables native error propagation in both public entry modes",
       "source_sha256": "1f98ad7148a4842b035b8f1c69996e189991a3b1ffd333794a1c17acb358405b",
       "guide_chapter": "09-nullability-errors.md",
       "baseline_marker": "FE:L0165",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0349",
-        "SPEC-0595"
+        "SPEC-0862"
       ],
       "oracle_derivation": "twice(3) extracts the Ok value with ?, doubles it, and prints 'question'",
       "source_lines": 7,

@@ -694,7 +694,7 @@ V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
         "kind": "run_ok",
         "stdout": "question\n",
         "v046_baseline_exempt": True,
-        "note": "SPEC-0349 builtin Result; SPEC-0595 enables native error propagation in both public entry modes",
+        "note": "SPEC-0349 builtin Result; SPEC-0862 enables native error propagation in both public entry modes",
     },
     "p16b_result_string": {
         "kind": "run_ok",

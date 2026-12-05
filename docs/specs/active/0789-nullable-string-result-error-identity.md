@@ -32,5 +32,5 @@ Guide 13 的 `stdin.readLine` 同样使用 `String?` 作成功载荷。这里使
 | 边界 | 同形的不同名义错误仍报 L0084。可空 Unit 与名义错误组合保持 L0165。30 条候选回执 SHA-256 为 `d15b21664fb9a128a20f5d4734198c6f49c3b19f09fce72d88c87fc7079eb3d8`。 |
 | 固定 Linux | 联合候选的两个原生回归均通过。使用同一源码的单文件及项目入口复验成功的可空 String 三态、同载体与异载体、原名义资源及原 Int 错误。同形异错误继续报 L0084，可空 Unit 与名义错误继续报 L0165。 |
 | 历史原生布局边界 | 同形错误按精确身份判断。`Result<String?, SmallError>` 传播到 `Result<Int, SmallError>` 的值类错误对照通过两入口类型检查，目标 Copyable 载体在 Phase 4 报 UnsupportedNode。 |
-| 后续值类布局 | [SPEC-0610](0610-copyable-nominal-result-error.md) 后，相同 `SmallError` 的双入口跨载体对照通过。 |
+| 后续值类布局 | [SPEC-0866](0866-copyable-nominal-result-error.md) 后，相同 `SmallError` 的双入口跨载体对照通过。 |
 | 正式 CI | 正式双宿主 CI 待验。 |

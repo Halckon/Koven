@@ -9,7 +9,7 @@
 | 历史基点 | `7e4a3d45bd68c550a1a814d34cdf0e6517342849` 的 v1 合流候选 |
 | 所属 Phase | 2，沿用 Phase 3 和 Phase 4 的传播路径 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0595](0595-result-propagation-native.md)、[SPEC-0617](0617-result-propagation-payloads.md) |
+| 前置 Spec | [SPEC-0862](0862-result-propagation-native.md)、[SPEC-0867](0867-result-propagation-payloads.md) |
 | 语言规范 | [Guide 09](../../guide/09-nullability-errors.md#resultt-e-与-postfix-) |
 
 ## 交付

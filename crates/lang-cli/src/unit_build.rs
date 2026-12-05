@@ -283,13 +283,28 @@ fn check_unit_frontend_for<'a>(
     let typed = check_compilation_unit_types(sources, &inputs, names, type_environment)
         .map_err(UnitBuildError::Type)?;
     let checked = check_typed_unit(snapshot, names, type_environment, typed, intake)?;
+    let product_kind = match &checked.products {
+        CheckedProducts::Basic { .. } => {
+            lang_cli_kernel::unit_intake_gate::CheckedProductKind::Basic
+        }
+        CheckedProducts::Constant { .. } => {
+            lang_cli_kernel::unit_intake_gate::CheckedProductKind::Constant
+        }
+        CheckedProducts::PreparedResource { .. } => {
+            lang_cli_kernel::unit_intake_gate::CheckedProductKind::PreparedResource
+        }
+        CheckedProducts::PreparedLoopResource { .. } => {
+            lang_cli_kernel::unit_intake_gate::CheckedProductKind::PreparedLoopResource
+        }
+    };
+    if !lang_cli_kernel::unit_intake_gate::should_run_display_completion(product_kind) {
+        return Ok(checked);
+    }
     let (typed, owned) = match &checked.products {
         CheckedProducts::Basic { typed, owned } => (typed.types(), owned.ownership()),
         CheckedProducts::Constant { typed, owned } => (typed.types(), owned.ownership()),
-        // The sealed intakes reject implicit Display work that could
-        // otherwise be lost behind the ordinary deferred gate.
         CheckedProducts::PreparedResource { .. } | CheckedProducts::PreparedLoopResource { .. } => {
-            return Ok(checked);
+            unreachable!("sealed intakes filtered by unit_intake_gate");
         }
     };
     if let Some(completed) =
@@ -559,33 +574,41 @@ fn select_single_entry(
                 && declaration.name() == name
         })
         .collect::<Vec<_>>();
-    if candidates.is_empty() {
-        return Err(UnitBuildError::SingleEntry(SingleEntryError::Missing(
-            name.to_owned(),
-        )));
-    }
-    if matches!(selection, SingleEntrySelection::Explicit(_)) {
-        return match candidates.as_slice() {
-            [entry] => Ok(NativeUnitEntry::NoArguments(entry.id())),
-            entries => Err(UnitBuildError::SingleEntry(SingleEntryError::Ambiguous {
+    let is_explicit = matches!(selection, SingleEntrySelection::Explicit(_));
+    let valid = if is_explicit {
+        Vec::new()
+    } else {
+        candidates
+            .iter()
+            .filter_map(|declaration| NativeUnitEntry::for_process(names, typed, declaration.id()))
+            .collect::<Vec<_>>()
+    };
+    match lang_cli_kernel::unit_entry_selection::decide_single_entry(
+        is_explicit,
+        candidates.len(),
+        valid.len(),
+    ) {
+        lang_cli_kernel::unit_entry_selection::SingleEntryDecision::Missing => Err(
+            UnitBuildError::SingleEntry(SingleEntryError::Missing(name.to_owned())),
+        ),
+        lang_cli_kernel::unit_entry_selection::SingleEntryDecision::InvalidConventionalShape => {
+            Err(UnitBuildError::SingleEntry(
+                SingleEntryError::InvalidConventionalShape(name.to_owned()),
+            ))
+        }
+        lang_cli_kernel::unit_entry_selection::SingleEntryDecision::Ambiguous(count) => {
+            Err(UnitBuildError::SingleEntry(SingleEntryError::Ambiguous {
                 name: name.to_owned(),
-                count: entries.len(),
-            })),
-        };
-    }
-    let valid = candidates
-        .into_iter()
-        .filter_map(|declaration| NativeUnitEntry::for_process(names, typed, declaration.id()))
-        .collect::<Vec<_>>();
-    match valid.as_slice() {
-        [entry] => Ok(*entry),
-        [] => Err(UnitBuildError::SingleEntry(
-            SingleEntryError::InvalidConventionalShape(name.to_owned()),
-        )),
-        entries => Err(UnitBuildError::SingleEntry(SingleEntryError::Ambiguous {
-            name: name.to_owned(),
-            count: entries.len(),
-        })),
+                count,
+            }))
+        }
+        lang_cli_kernel::unit_entry_selection::SingleEntryDecision::SelectSingle => {
+            if is_explicit {
+                Ok(NativeUnitEntry::NoArguments(candidates[0].id()))
+            } else {
+                Ok(valid[0])
+            }
+        }
     }
 }
 
@@ -732,229 +755,7 @@ fn codegen_error(
 }
 
 #[cfg(test)]
-mod tests {
-    use lang_codegen::NativeUnitEntry;
-    use lang_frontend::{
-        lexer::lex,
-        name_resolution::{
-            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
-        },
-        parser::{ParsedFile, parse_file},
-        source::{SourceId, SourceMap},
-        type_checking::{check_compilation_unit_types, standard_environments},
-    };
-
-    use super::{ProjectEntryError, UnitBuildError, select_project_entry};
-
-    #[test]
-    fn entry_resolver_filters_visibility_body_generics_and_process_shape() {
-        let mut sources = SourceMap::new();
-        let (root_source, root) = parsed(
-            &mut sources,
-            "root/Root.ko",
-            "fun defaultEntry(): Unit {}\n\
-             private fun secret(): Unit {}\n\
-             fun absent(): Unit\n\
-             fun invalid(number: Int): Unit {}\n\
-             fun mixed(number: Int): Unit {}\n\
-             fun mixed(): Unit {}\n\
-             fun ambiguous(): Unit {}\n\
-             fun ambiguous(args: Array<String>): Unit {}\n\
-             fun <T> generic(): Unit {}\n\
-             object notFunction {}\n",
-        );
-        let (tools_source, tools) = parsed(
-            &mut sources,
-            "root/tools/Entries.ko",
-            "package tools\ninternal fun argv(args: Array<String>): Unit {}\n",
-        );
-        let inputs = [
-            SourceUnitInput::new("root", "Root.ko", root_source, &root),
-            SourceUnitInput::new("root", "tools/Entries.ko", tools_source, &tools),
-        ];
-        let (name_environment, type_environment) = standard_environments();
-        let index = index_compilation_unit(&sources, &inputs).expect("unit index");
-        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_environment)
-            .expect("unit names")
-            .validate()
-            .expect("validated names");
-        let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
-            .expect("unit types")
-            .validate()
-            .expect("validated types");
-
-        assert!(matches!(
-            select_project_entry(&segments("defaultEntry"), &inputs, &names, typed.types()),
-            Ok(NativeUnitEntry::NoArguments(_))
-        ));
-        assert!(matches!(
-            select_project_entry(&segments("tools.argv"), &inputs, &names, typed.types()),
-            Ok(NativeUnitEntry::BorrowedArguments(_))
-        ));
-        assert!(matches!(
-            select_project_entry(&segments("mixed"), &inputs, &names, typed.types()),
-            Ok(NativeUnitEntry::NoArguments(_))
-        ));
-        assert!(matches!(
-            select_project_entry(&segments("secret"), &inputs, &names, typed.types()),
-            Err(UnitBuildError::ProjectEntry(
-                ProjectEntryError::Inaccessible(_)
-            ))
-        ));
-        for selector in ["absent", "invalid", "generic", "notFunction"] {
-            assert!(matches!(
-                select_project_entry(&segments(selector), &inputs, &names, typed.types()),
-                Err(UnitBuildError::ProjectEntry(
-                    ProjectEntryError::InvalidShape(_)
-                ))
-            ));
-        }
-        assert!(matches!(
-            select_project_entry(&segments("missing"), &inputs, &names, typed.types()),
-            Err(UnitBuildError::ProjectEntry(ProjectEntryError::Missing(_)))
-        ));
-        assert!(matches!(
-            select_project_entry(&segments("unknown.missing"), &inputs, &names, typed.types()),
-            Err(UnitBuildError::ProjectEntry(ProjectEntryError::Missing(_)))
-        ));
-        assert!(matches!(
-            select_project_entry(&segments("ambiguous"), &inputs, &names, typed.types()),
-            Err(UnitBuildError::ProjectEntry(ProjectEntryError::Ambiguous {
-                count: 2,
-                ..
-            }))
-        ));
-    }
-
-    #[test]
-    fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
-        use super::{SingleEntryError, SingleEntrySelection, select_single_entry};
-        use lang_frontend::analysis::{UnitSourceDescriptor, analyze_unit_names};
-
-        for standard_first in [false, true] {
-            let mut sources = SourceMap::new();
-            let mut descriptors = Vec::new();
-            let (mut name_environment, mut type_environment) = standard_environments();
-            if standard_first {
-                crate::standard_sources::append_standard_sources(
-                    &mut sources,
-                    &mut descriptors,
-                    &mut name_environment,
-                    &mut type_environment,
-                )
-                .unwrap();
-            }
-            let user = sources
-                .add_source(
-                    "User.ko",
-                    "import koven.algorithms.take as main\nfun selected(): Unit {}\n",
-                )
-                .unwrap();
-            descriptors.push(UnitSourceDescriptor::new("single", "User.ko", user));
-            if !standard_first {
-                crate::standard_sources::append_standard_sources(
-                    &mut sources,
-                    &mut descriptors,
-                    &mut name_environment,
-                    &mut type_environment,
-                )
-                .unwrap();
-            }
-            let first_registered = descriptors[0].source_id();
-            let standard = descriptors
-                .iter()
-                .find(|descriptor| descriptor.source_id() != user)
-                .unwrap()
-                .source_id();
-            assert_ne!(user, standard);
-            assert_eq!(
-                first_registered,
-                if standard_first { standard } else { user }
-            );
-            let snapshot = analyze_unit_names(sources, descriptors, name_environment).unwrap();
-            assert!(
-                snapshot.names().diagnostics().is_empty(),
-                "{:?}",
-                snapshot.names().diagnostics()
-            );
-            let units = snapshot.names().index().source_units();
-            assert_eq!(
-                units
-                    .iter()
-                    .map(|unit| snapshot.sources().source_name(unit.source_id()).unwrap())
-                    .collect::<Vec<_>>(),
-                [
-                    "koven-std/koven/algorithms/ranges.ko",
-                    "koven-std/koven/core/display.ko",
-                    "koven-std/koven/core/result.ko",
-                    "koven-std/koven/text/text.ko",
-                    "User.ko",
-                ]
-            );
-            assert_eq!(units[0].source_id(), standard);
-            let user_unit = units.iter().find(|unit| unit.source_id() == user).unwrap();
-            assert_ne!(user_unit.id().index(), 0);
-            assert_eq!(snapshot.sources().source_name(user).unwrap(), "User.ko");
-            let names = snapshot.validated_names().unwrap();
-            let inputs = snapshot.inputs();
-            let typed =
-                check_compilation_unit_types(snapshot.sources(), &inputs, names, &type_environment)
-                    .unwrap()
-                    .validate()
-                    .unwrap();
-            let entry = select_single_entry(
-                user,
-                SingleEntrySelection::Explicit("selected"),
-                names,
-                typed.types(),
-            )
-            .unwrap();
-            let NativeUnitEntry::NoArguments(selected) = entry else {
-                panic!("explicit shape");
-            };
-            let declaration = names
-                .names()
-                .index()
-                .declarations()
-                .iter()
-                .find(|declaration| declaration.id() == selected)
-                .unwrap();
-            assert_eq!(declaration.source_unit(), user_unit.id());
-            assert_eq!(declaration.name(), "selected");
-            assert_eq!(declaration.name_span().source_id(), user);
-            for (selection, expected) in [
-                (SingleEntrySelection::Explicit("main"), "main"),
-                (SingleEntrySelection::Explicit("take"), "take"),
-                (SingleEntrySelection::ConventionalMain, "main"),
-            ] {
-                let error = select_single_entry(user, selection, names, typed.types()).unwrap_err();
-                assert!(
-                    matches!(&error, UnitBuildError::SingleEntry(SingleEntryError::Missing(name)) if name == expected)
-                );
-                assert_eq!(
-                    error.to_string(),
-                    format!("entry `{expected}` was not found")
-                );
-            }
-        }
-    }
-
-    fn parsed(sources: &mut SourceMap, name: &str, text: &str) -> (SourceId, ParsedFile) {
-        let source = sources.add_source(name, text).expect("unique source");
-        let lexed = lex(sources, source).expect("lexing succeeds");
-        let parsed = parse_file(sources, &lexed).expect("parsing succeeds");
-        assert!(
-            parsed.diagnostics().is_empty(),
-            "{:?}",
-            parsed.diagnostics()
-        );
-        (source, parsed)
-    }
-
-    fn segments(selector: &str) -> Vec<String> {
-        selector.split('.').map(str::to_owned).collect()
-    }
-}
+mod tests;
 
 #[cfg(all(test, feature = "d10-catalog-experiment"))]
 #[path = "d10_project_scope_tests.rs"]

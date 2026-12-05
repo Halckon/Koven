@@ -206,10 +206,12 @@ class CheckCiResultsTests(unittest.TestCase):
                 "single_file_unit_diagnostics_preserve_complete_output_and_precede_entry_and_codegen",
                 "bodyless_build_preserves_complete_single_and_project_failures",
             )),
-            ("src/unit_build.rs", "    ", (
+            ("src/unit_build/tests.rs", "", (
                 "unit_single_entry_uses_original_user_source_after_standard_sorting",
             )),
         )
+        self.assertIn("#[cfg(test)]\nmod tests;",
+                      (root / "crates/lang-cli/src/unit_build.rs").read_text())
         for path, indent, names in groups:
             source = (root / "crates/lang-cli" / path).read_text()
             for name in names:

@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2、4、5 |
-| 前置 Spec | [SPEC-0591](0591-result-process-entry.md)、[SPEC-0746](0746-active-result-string-clone.md) |
+| 前置 Spec | [SPEC-0859](0859-result-process-entry.md)、[SPEC-0746](0746-active-result-string-clone.md) |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
 | 语言规范 | [Guide 13](../../guide/13-program-runtime-standard-library.md#pathjoin-词法拼接) |
 

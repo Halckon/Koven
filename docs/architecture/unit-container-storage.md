@@ -27,7 +27,7 @@ tagged case 字段，普通 `basic_type` 仍拒绝 Unit。
 GEP/store、buffer malloc/free call，也没有 Copyable Unit element drop loop。
 普通 Unit producer/entry 仍为 SSA returns `[]`、LLVM `void`，factory 返回既有 header。
 普通聚合、shared-control payload、一般 Value(Unit) 参数和显式 SSA Unit return 仍沿既有验证边界。
-tagged case 的 Unit 字段保留声明索引与零大小布局，见 [SPEC-0590](../specs/active/0590-unit-result-carrier.md)。
+tagged case 的 Unit 字段保留声明索引与零大小布局，见 [SPEC-0858](../specs/active/0858-unit-result-carrier.md)。
 
 ## 逻辑读取与 CFG
 
@@ -71,7 +71,7 @@ CompilationUnit `for`、Inout/field source 与 MoveOnly ZST 完整析构仍不�
 ## Source size与unit String读取
 
 编译单元的 `.size` 使用带源码身份的 descriptor 和同步共享借用。`ContainerLength` 复用 Borrow 形参的 loan，结束本次新建的 loan，再执行 `CallReturn` 清理。
-[Copyable `getOrNull`](../specs/active/0629-copyable-container-get-or-null.md) 复用此接收者路径，支持[稳定字段与活跃 Result 载荷](../specs/active/0682-projected-copyable-get-or-null.md)。命中时复制元素，越界返回 null。已规划的整数 Range 查询在签名前登记可空结果，同型 Map 查询与它共用布局。标量结果可接[按需 Elvis 回退](../specs/active/0668-copyable-get-or-null-elvis.md)，已有布局的 [Copyable 值类、枚举和整数 Range](../specs/active/0841-aggregate-get-or-null-elvis.md)复用同一合流。下标中的 [Result 传播](../specs/active/0633-result-propagation-in-container-index.md) 在 Err 边先结束索引借用再消费控制转移析构。
+[Copyable `getOrNull`](../specs/active/0873-copyable-container-get-or-null.md) 复用此接收者路径，支持[稳定字段与活跃 Result 载荷](../specs/active/0682-projected-copyable-get-or-null.md)。命中时复制元素，越界返回 null。已规划的整数 Range 查询在签名前登记可空结果，同型 Map 查询与它共用布局。标量结果可接[按需 Elvis 回退](../specs/active/0668-copyable-get-or-null-elvis.md)，已有布局的 [Copyable 值类、枚举和整数 Range](../specs/active/0841-aggregate-get-or-null-elvis.md)复用同一合流。下标中的 [Result 传播](../specs/active/0876-result-propagation-in-container-index.md) 在 Err 边先结束索引借用再消费控制转移析构。
 具名/Value/Borrow/group/temporary沿用同一header；Inout 形参以短期共享重借用读取长度。稳定字段由同次 size 的 shared Place 事实准入，读取后逆序结束字段投影链，再消费清理事实。unit Borrow String `==`/`!=`/`+`消费
 current binding，RHS CFG后使用重绑定loan，不隐式clone/消费源。前端replacement保护旧root
 至完整RHS完成；提前return仍按ControlTransfer清理。0274双宿主各37条公共命令及15项CI已通过；完整字节证据见[验收身份](https://github.com/Halckon/Koven/blob/8c6907c238cc0e040bed4541203e450a5f53552b/docs/development/evidence/word-frequency-0274/ci.json)。

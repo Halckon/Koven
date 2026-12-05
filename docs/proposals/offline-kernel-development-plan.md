@@ -299,11 +299,19 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 两份固定 P0 编译器均静默通过连续覆盖源码的静态检查，原生运行的 10 行输出逐字节吻合。在覆盖路径上旧实例依次打印 `original`、`first`，合流后依次打印 `join`、`unrelated`、`replacement`。对条件移交后在合流点覆盖的同一份回归源码，两者的 `check` 和 `run` 均以 `deferred codegen facts` 退出 2；其原生顺序仍缺证据。
 
-单文件宿主可以从直接资源构造或同一文件内已解析的零参工厂取得新实例。工厂须正常返回精确的 Owned 资源类型，函数体仅含标准字面量打印，末句直接返回已核验的资源构造。宿主保留每条打印和构造字面量的源码位置。对同一工厂调用两次，两次赋值产生两个实例身份。返回已有实例、在 RHS 中移交资源及不透明效果仍超出此切片。[工厂投影](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/roots/factory.rs) · [正反例和实例断言](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory.rs)
+单文件宿主可以从直接资源构造或同一文件内已解析的零参工厂取得新实例。工厂须正常返回精确的 Owned 资源类型，函数体仅含标准字面量打印，末句直接返回已核验的资源构造。宿主保留每条打印和构造字面量的源码位置。对同一工厂调用两次，两次赋值产生两个实例身份。这个零参切片只接受新构造；单个 Own 形参的边界见下文。[工厂投影](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/roots/factory.rs) · [正反例和实例断言](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory.rs)
 
-宿主提交 `8fac0a63059c84846ee1791dd6267c7f0bebffd2`。保留[原生样例](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.ko)全部函数，仅在入口删掉最后的标记打印和 `replaceByHandoff()` 调用。用 `scoped_print_witness FILE replaceIf --guarded-main` 生成见证，分别在 `728508a6a9945587526865b741e373752c982a1c`、`0f4f642ac8ec702af4e371ea91a38713b6ba46c7` 对应工件上运行原程序和见证。两者都匹配[冻结输出](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.stdout)的前十行（79 字节）。真臂先打印 `evaluate fresh` 再析构 `old`，假臂将 `old` 保留至 `join` 后。无打印、同值 Unicode 打印加转义、连续两次覆盖三个控制也在两个工件上逐字节匹配。原样保留三次调用的入口可原生输出全部 17 行，当前宿主在遇到第三次调用时拒绝生成见证。
+宿主提交 `8fac0a63059c84846ee1791dd6267c7f0bebffd2`。保留[原生样例](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.ko)全部函数，仅在入口删掉最后的标记打印和 `replaceByHandoff()` 调用。用 `scoped_print_witness FILE replaceIf --guarded-main` 生成见证，分别在 `728508a6a9945587526865b741e373752c982a1c`、`0f4f642ac8ec702af4e371ea91a38713b6ba46c7` 对应工件上运行原程序和见证。两者都匹配[冻结输出](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.stdout)的前十行（79 字节）。真臂先打印 `evaluate fresh` 再析构 `old`，假臂将 `old` 保留至 `join` 后。无打印、同值 Unicode 打印加转义、连续两次覆盖三个控制也在两个工件上逐字节匹配。原样保留三次调用的入口可原生输出全部 17 行；此提交的宿主遇到第三次调用时拒绝生成见证。
+
+入参与返回值为同一名义资源类型时，单个 Own 实参的工厂可以把已接收的资源交给一个已解析的 Unit 消费函数，再直接构造新实例返回。宿主把调用方实参移入一个有显式寿命的形参槽；内层消费读取这个形参，归因到工厂体的调用和实参区间。先后调用同一工厂会再次打开已关闭的形参槽。消费调用前后的字面量打印分别跟随真实程序点。返回原有资源、遗漏消费或调用未知效果均超出此合同。[移交回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory.rs)
+
+宿主提交 `bdaa47eafbc8f6ff173aed7d68dfb5dadf7cdb04`，形参绑定的内核提交 `cad6f9eae687465d84dc984b8158defb67c86f80`。用相同两个固定工件复跑，在真臂调用一次同根工厂，原程序和见证都输出 11 行、91 字节；重复调用并在内部消费前打印，均输出 16 行、161 字节，两组结果各自逐字节一致。
+
+若把真臂改为先消费兄弟槽再将它交给工厂，离线内核在外层实参的第二次使用报告 `MOVE_UNAVAILABLE`。若将仍持有资源的兄弟槽交给工厂，离线轨迹先析构该兄弟实例，工厂返回后才析构覆盖目标；两版编译器在这个**条件分支**样例上的 `check` 与 `run` 均因 `deferred codegen facts` 退出 2。即使先消费覆盖目标，原生结果也相同。此项保留为原生缺口。
 
 同一入口的混合对照将 `sibling` 改成可变槽，真臂先执行 `original = sibling`，再执行 `sibling = fresh()`。#593 和 #600 的固定工件均通过检查，原件与见证逐字节匹配 79 字节预期。真臂先析构 `old`，然后打印工厂求值标记，合流后依次析构新实例和移交的 `sibling` 实例。
+
+回填后追加 `original = afterHandoff(original)`，工厂接收先前从兄弟槽移来的实例。#600 和 #631（`11b3ad55735f4a035f8c774b430da1817f5c3501`，工件 SHA-256 `e4cfb048c4d8e2208b58e53b9b5614cf9183ece7a90be0bd86a082e83cd68262`）的原件与见证均匹配 119 字节预期。省去回填并改交已移空的 `sibling` 时，两份工件首报 L0131，主区间与内核的调用方实参一致。含可达 `BindOwn` 的图暂不提供先前移动查询，`unique_prior_move` 返回 `Unsupported`。上述条件分支中直接交付兄弟槽且不回填的原生缺口在这两份工件上仍存在。
 
 ### 具名资源槽之间的赋值
 

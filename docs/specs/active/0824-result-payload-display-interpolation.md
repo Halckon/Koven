@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 候选基点 | `27c0664eaf7e436ac965486c290bc7df9542a870` |
 | 所属 Phase | Phase 4、5 |
-| 前置 Spec | [SPEC-0617](0617-result-propagation-payloads.md)、[SPEC-0756](0756-copyable-enum-result-success.md) |
+| 前置 Spec | [SPEC-0867](0867-result-propagation-payloads.md)、[SPEC-0756](0756-copyable-enum-result-success.md) |
 | 路线图 | [L2](../../roadmap/by-stage.md#p3-语言增量) |
 | 语言规范 | [Guide 04 表达式与运算符](../../guide/04-expressions-operators.md)、[Guide 03 值语义能力](../../guide/03-types-generics.md#值语义能力) |
 

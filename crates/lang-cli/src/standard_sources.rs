@@ -99,7 +99,9 @@ fn available_standard_root(descriptors: &[UnitSourceDescriptor]) -> String {
         .collect::<BTreeSet<_>>();
     let mut root = STANDARD_ROOT.to_owned();
     // N 个占用 root 至多阻挡 N 个候选；原 root 加 N 个后缀必有空闲项。
-    for suffix in 1..=occupied.len() {
+    let max_candidates =
+        lang_cli_kernel::standard_root::standard_root_candidate_count(occupied.len());
+    for suffix in 1..max_candidates {
         if !occupied.contains(root.as_str()) {
             break;
         }
@@ -116,8 +118,13 @@ fn register(
 ) -> Result<SourceId, UnitBuildError> {
     let display_name = format!("{STANDARD_ROOT}/{path}");
     let mut registered = sources.add_source(&display_name, text);
-    for suffix in 1..=existing {
-        if !matches!(&registered, Err(SourceError::DuplicateSourceName { .. })) {
+    let max_attempts =
+        lang_cli_kernel::standard_register_retry::standard_register_max_attempts(existing);
+    for suffix in 1..max_attempts {
+        let is_dup = matches!(&registered, Err(SourceError::DuplicateSourceName { .. }));
+        if !lang_cli_kernel::standard_register_retry::should_retry_standard_register(
+            is_dup, suffix, existing,
+        ) {
             break;
         }
         registered = sources.add_source(format!("{display_name} [standard source {suffix}]"), text);

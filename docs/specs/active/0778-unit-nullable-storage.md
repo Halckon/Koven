@@ -9,7 +9,7 @@
 | 当前基点 | `312e70f0f913411436398a7e7a0d971c53778156` 的 v1 合流树 |
 | 历史基点 | `bed6b7d4809d0565b0db8af14f097cae179dd818` 的 v1 合流候选 |
 | 路线图 | [N03](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0630](0630-copyable-get-or-null-unit-enum.md) |
+| 前置 Spec | [SPEC-0874](0874-copyable-get-or-null-unit-enum.md) |
 | 语言规范 | [Guide 09](../../guide/09-nullability-errors.md) |
 
 ## 交付
