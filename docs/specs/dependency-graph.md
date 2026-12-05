@@ -182,6 +182,7 @@ subgraph Gactive["现行 active"]
   S0876["S0876<br/>顺序容器 getOrNull 下标中的 Result 传播"]
   S0877["S0877<br/>Float 与 Double 的 Display 文本"]
   S0878["S0878<br/>无库缓冲的 stderr 写入与刷新"]
+  S0879["S0879<br/>基础数学 koven.math"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -588,6 +589,7 @@ ARCH --> S0872
 | SPEC-0876 | active | [0876-result-propagation-in-container-index.md](active/0876-result-propagation-in-container-index.md) |
 | SPEC-0877 | active | [0877-float-display.md](active/0877-float-display.md) |
 | SPEC-0878 | active | [0878-unbuffered-stderr.md](active/0878-unbuffered-stderr.md) |
+| SPEC-0879 | active | [0879-basic-math.md](active/0879-basic-math.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -7,7 +7,7 @@
 - **管线切换门槛**：单文件与 project 两种模式在同一 probe 上的结果必须一致，新管线不得让
   基线中已经通过的 probe 退化（见 `docs/roadmap/v1.json` 的 E2、V0、V2）。
 
-语言语义以 [Guide v0.55](../docs/guide/README.md) 为准；本目录只保存输入与结果，不定义语义。
+语言语义以 [Guide v0.56](../docs/guide/README.md) 为准；本目录只保存输入与结果，不定义语义。
 历史基线 `baseline-aef3f4f8.tsv` 冻结了 PR #120 的 154 个种子探针；后基线 `z` 批次探针与新增
 V1 验收程序补充了 Guide v0.46/v0.47（`koven.text` / `koven.io`、`by` 委托、按名解构、`main(): Result`、
 泛型/闭包/借用、`Rc<T>` 与受限并发）及 V2 全章节负向覆盖，且不改写历史基线文件。
@@ -180,11 +180,11 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 `known_unimplemented` 只接受该程序登记的失败标记。V1/V3 还要求双宿主运行
 和 ASan/LSan 验收通过。需要逐字符处理的现行程序以 `Char` 字面量序列内嵌输入。
 
-## Guide v0.55 章节覆盖矩阵与语义推导对账（V2）
+## Guide v0.56 章节覆盖矩阵与语义推导对账（V2）
 
-`expectations.json` 中每个 probe 与验收程序均通过 `guide_chapter` 绑定到对应的 Guide v0.55 规范章节，并由 `oracle_derivation` 记录逐条语义推导、前端诊断码 `crates/lang-frontend/src/diagnostic.rs` 常量或 Guide 09 abort 合同出处。完整 164 个 probe 与 10 个验收程序的逐项推导表见自动生成并受 `scripts/check_docs.py` 门禁保护的 [ORACLE_AUDIT.md](ORACLE_AUDIT.md)：
+`expectations.json` 中每个 probe 与验收程序均通过 `guide_chapter` 绑定到对应的 Guide v0.56 规范章节，并由 `oracle_derivation` 记录逐条语义推导、前端诊断码 `crates/lang-frontend/src/diagnostic.rs` 常量或 Guide 09 abort 合同出处。完整 164 个 probe 与 10 个验收程序的逐项推导表见自动生成并受 `scripts/check_docs.py` 门禁保护的 [ORACLE_AUDIT.md](ORACLE_AUDIT.md)：
 
-| Guide v0.55 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |
+| Guide v0.56 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |
 |---|---:|---:|---:|---:|---:|---:|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 5 | 4 | 1 | 0 | 0 | 5 / 5 |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 |

@@ -1,8 +1,8 @@
-# Koven v0.55：一致性、Phase 与实施边界
+# Koven v0.56：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.55） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.56） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.55 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.56 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -513,3 +513,9 @@ v0.54 继承 v0.53。[`Float` 与 `Double` 的 Display 文本](03-types-generics
 v0.55 继承 v0.54。[无库缓冲的 stderr](13-program-runtime-standard-library.md#无库缓冲的-stderr)沿 stdout 的
 标准源导入、`Result<Unit, IoError>` 与共享 String 读取合同。Phase 4/5 的定向验收覆盖正常字节、与 stdout
 各自的写入顺序、空写、flush 和宿主写入失败的分类。
+
+## v0.56 启用边界
+
+v0.56 继承 v0.55。[基础数学 `koven.math`](13-program-runtime-standard-library.md#基础数学-kovenmath)经显式导入的
+标准源提供；Phase 4/5 的定向验收覆盖每个重载的普通值、整数 `MIN_VALUE` 的 abort 与 `checkedAbs`、
+浮点 NaN、`±0.0`、无穷与半数取偶，单文件与项目入口逐字节一致。

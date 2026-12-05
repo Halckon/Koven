@@ -1,8 +1,8 @@
-# Koven v0.55：程序入口、Runtime 与标准库
+# Koven v0.56：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.55） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.56） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.55 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.56 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -445,6 +445,25 @@ write 的错误使用 `operation = "stdout.write"` 与 `path = null`。失败分
 flush 与宿主句柄合同，目标为进程标准错误。错误使用 `operation = "stderr.write"` 与
 `path = null`，分类与 stdout 表相同。stderr 与 stdout 之间无库缓冲，各次成功写入按调用顺序
 交给宿主；两条流在同一终端或管道中的交错由宿主决定。abort 报告与 `main` 的 Err 报告保持原有行为。
+
+#### 基础数学 `koven.math`
+
+`koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节只覆盖下表；`pow` 与其他
+以扩展形式出现的成员（如 `absoluteValue`、`sign`）随标量 receiver 的扩展声明另行启用。三角、指数与
+对数函数尚未启用；启用时其结果不保证跨平台逐位一致。
+
+| 声明 | 类型 | 合同 |
+|---|---|---|
+| `const val PI` / `const val E` | `Double` | 最接近 π / e 的 Double |
+| `abs(x)` | `Int`、`Long`、`Float`、`Double` 各一重载 | 整数在 `MIN_VALUE` 处按[整数溢出](04-expressions-operators.md#整数溢出与除零)规则 abort；浮点清除符号位，`abs(NaN)` 为 NaN |
+| `checkedAbs(x)` | `Int`、`Long` 各一重载，返回 `T?` | 结果可表示时返回该值，`MIN_VALUE` 返回 `null`，不 abort |
+| `min(a, b)` / `max(a, b)` | 同类型 `Int`、`Long`、`Float`、`Double` 各一重载 | 浮点任一操作数为 NaN 时结果为 NaN；`-0.0` 小于 `0.0` |
+| `sqrt(x)` | `Float`、`Double` | IEEE 754 正确舍入；负数（不含 `-0.0`）返回 NaN |
+| `floor(x)` / `ceil(x)` | `Float`、`Double` | 向负/正无穷取整，结果仍为浮点；NaN、无穷与 `±0.0` 原样返回 |
+| `round(x)` | `Float`、`Double` | 取最近整数，恰在两整数中间时取偶数（同 Kotlin `round`）；结果仍为浮点 |
+
+`Float` 重载按 `Float` 位宽计算与舍入，不经 `Double` 中转改变结果。除上表外，`koven.math` 不向未导入的
+文件注入名称；同名的用户顶层函数按普通 overload set 规则共存或冲突。
 
 #### 标准流与便利文件
 

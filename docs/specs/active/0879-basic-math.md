@@ -1,0 +1,32 @@
+# SPEC-0879：基础数学 koven.math
+
+> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 koven.math 的声明、原语与原生降级 · **唯一真源**：本实施切片
+
+| 字段 | 值 |
+|---|---|
+| 状态 | in-progress |
+| 所属 Phase | 2、4、5 |
+| 路线图 | [L6b](../../roadmap/by-stage.md#p4-文本与-io) |
+| 语言规范 | [Guide 13 基础数学](../../guide/13-program-runtime-standard-library.md#基础数学-kovenmath) |
+| 启用账本 | [v0.56](../../archive/migrations/v0.56-enablement.md) |
+
+`koven/math/math.ko` 以 Koven 源码声明 `PI`、`E` 与全部重载。整数 `abs`/`checkedAbs`/`min`/`max`
+完全由 Koven 实现：`-x` 沿既有溢出 abort，`checkedAbs` 复用 `checkedSub`。浮点操作经只对该
+标准源身份授权的宿主原语进入 SSA 既有的 `FloatArithmetic`，新增一元 `Abs`、`Sqrt`、`Floor`、`Ceil`、
+`RoundHalfEven` 与二元 `Minimum`、`Maximum`，分别降为 LLVM `fabs`、`sqrt`、`floor`、`ceil`、`roundeven`、
+`minimum`、`maximum` 内建函数，按操作数位宽计算。不新增依赖。
+
+## 非目标
+
+`pow`、`absoluteValue`、`sign` 等扩展形式成员；三角、指数与对数；`koven.time`；随机数。
+
+## 验收
+
+- 单文件与项目入口：每个重载的普通值，整数 `MIN_VALUE` 上 `abs` abort 而 `checkedAbs` 返回 null；
+  浮点 NaN、`±0.0`、`±Infinity`、`x.5` 半数取偶，输出与 OpenJDK `kotlin.math` 等价对照逐字节一致。
+- 用户源码不能调用数学原语；同名用户冒充标准源时不获授权。
+- SSA verifier 拒绝位宽或元数不符的浮点运算。
+
+### 本地回执
+
+待填。
