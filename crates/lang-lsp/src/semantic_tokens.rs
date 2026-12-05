@@ -570,6 +570,7 @@ fn classify_local_symbol(
     span: Span,
     mutable_spans: &[Span],
 ) -> Option<(u32, u32)> {
-    let is_mutable = kind == FrontSymbolKind::Variable && mutable_spans.contains(&span);
+    let is_mutable = matches!(kind, FrontSymbolKind::Variable | FrontSymbolKind::Field)
+        && mutable_spans.contains(&span);
     crate::semantic_tokens_kernel::local_symbol_token_class(kind, is_mutable)
 }

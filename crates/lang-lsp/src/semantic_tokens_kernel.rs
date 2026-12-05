@@ -7,11 +7,14 @@ use lang_frontend::{name_resolution::SymbolKind as FrontSymbolKind, type_checkin
 pub(crate) const TT_CLASS: u32 = 1;
 pub(crate) const TT_INTERFACE: u32 = 2;
 pub(crate) const TT_ENUM: u32 = 3;
+pub(crate) const TT_ENUM_MEMBER: u32 = 4;
 pub(crate) const TT_TYPE_PARAMETER: u32 = 5;
+pub(crate) const TT_PROPERTY: u32 = 8;
 pub(crate) const TT_PARAMETER: u32 = 9;
 pub(crate) const TT_VARIABLE: u32 = 10;
 
 pub(crate) const MOD_READONLY: u32 = 1 << 1;
+pub(crate) const MOD_STATIC: u32 = 1 << 3;
 
 /// 对按 `(line, col)` 单调递增排列的语义 token 执行单步 delta 编码，跳过空长度或同行重叠 span。
 #[inline]
@@ -92,13 +95,18 @@ pub(crate) const fn local_symbol_token_class(
             Some((TT_PARAMETER, 0))
         }
         FrontSymbolKind::TypeParameter => Some((TT_TYPE_PARAMETER, 0)),
-        FrontSymbolKind::ForBinding | FrontSymbolKind::Constant => {
-            Some((TT_VARIABLE, MOD_READONLY))
-        }
+        FrontSymbolKind::ForBinding
+        | FrontSymbolKind::DestructuringBinding
+        | FrontSymbolKind::Constant => Some((TT_VARIABLE, MOD_READONLY)),
         FrontSymbolKind::Variable => {
             let m = if is_mutable { 0 } else { MOD_READONLY };
             Some((TT_VARIABLE, m))
         }
+        FrontSymbolKind::Field => {
+            let m = if is_mutable { 0 } else { MOD_READONLY };
+            Some((TT_PROPERTY, m))
+        }
+        FrontSymbolKind::EnumVariant => Some((TT_ENUM_MEMBER, MOD_STATIC)),
         _ => None,
     }
 }

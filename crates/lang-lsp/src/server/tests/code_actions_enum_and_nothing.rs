@@ -685,3 +685,115 @@ class Holder {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn semantic_tokens_highlight_destructuring_bindings_and_untyped_enum_fields() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let tok_uri: lsp_types::Uri = "file:///sem_tokens/main.ko".parse().expect("uri");
+
+    let tok_src = "\
+enum class Flag { On, Off }
+class Pair(public val first: Int, public var second: Int)
+
+fun run(own pair: Pair): Int {
+    val (left, right) = pair
+    val f = Flag.On
+    val broken: Int = \"oops\"
+    return left + right
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": tok_uri.as_str(), "text": tok_src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    send_request(
+        &client,
+        RequestId::from(812_i32),
+        lsp_types::request::SemanticTokensFullRequest::METHOD,
+        serde_json::to_value(lsp_types::SemanticTokensParams {
+            text_document: TextDocumentIdentifier::new(tok_uri.clone()),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("semTokens"),
+    );
+    let resp: Option<lsp_types::SemanticTokensResult> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let data = match resp.expect("semantic tokens") {
+        lsp_types::SemanticTokensResult::Tokens(t) => t.data,
+        lsp_types::SemanticTokensResult::Partial(p) => p.data,
+    };
+    // Decode `(line, start_col, length, token_type, modifiers)` from delta-encoded tokens.
+    let mut decoded = Vec::new();
+    let mut cur_line = 0u32;
+    let mut cur_col = 0u32;
+    for tok in data {
+        cur_line += tok.delta_line;
+        cur_col = if tok.delta_line == 0 {
+            cur_col + tok.delta_start
+        } else {
+            tok.delta_start
+        };
+        decoded.push((
+            cur_line,
+            cur_col,
+            tok.length,
+            tok.token_type,
+            tok.token_modifiers_bitset,
+        ));
+    }
+    let left_decl = position_of(tok_src, "left", 0);
+    let left_use = position_of(tok_src, "left", 1);
+    let on_decl = position_of(tok_src, "On", 0);
+    let first_decl = position_of(tok_src, "first", 0);
+    // `left` decl & usage -> TT_VARIABLE (10) with MOD_READONLY (2).
+    assert!(
+        decoded.iter().any(|&(l, c, len, tt, _)| l == left_decl.line
+            && c == left_decl.character
+            && len == 4
+            && tt == 10),
+        "expected TT_VARIABLE token for destructuring decl `left`, got {decoded:?}"
+    );
+    assert!(
+        decoded.iter().any(|&(l, c, len, tt, _)| l == left_use.line
+            && c == left_use.character
+            && len == 4
+            && tt == 10),
+        "expected TT_VARIABLE token for destructuring usage `left`, got {decoded:?}"
+    );
+    // Even with a type error (`val broken: Int = "oops"`), untyped fallback keeps EnumVariant (4) & Field (8).
+    assert!(
+        decoded.iter().any(|&(l, c, len, tt, _)| l == on_decl.line
+            && c == on_decl.character
+            && len == 2
+            && tt == 4),
+        "expected TT_ENUM_MEMBER token for `On` in untyped fallback, got {decoded:?}"
+    );
+    assert!(
+        decoded
+            .iter()
+            .any(|&(l, c, len, tt, _)| l == first_decl.line
+                && c == first_decl.character
+                && len == 5
+                && tt == 8),
+        "expected TT_PROPERTY token for `first` in untyped fallback, got {decoded:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
