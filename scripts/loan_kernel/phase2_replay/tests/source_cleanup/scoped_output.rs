@@ -194,3 +194,81 @@ fn the_root_only_join_adapter_keeps_its_constructor_only_declarations() {
     crate::host::with_source(&source, |_, _, _| Ok(())).unwrap();
     assert!(crate::cleanup_input::from_source(&source, "atJoin").is_err());
 }
+
+const HANDOFF: &str = r#"class Resource(val id: String) {
+    deinit() { println(this.id) }
+}
+fun consume(own item: Resource): Unit {
+    println("take")
+    println("done")
+}
+fun observe(early: Boolean): Unit {
+    val item = Resource("root")
+    block {
+        val fresh = Resource("inner")
+        val item = fresh
+        if (early) {
+            consume(item)
+            println("early")
+            return
+        }
+        println("normal")
+    }
+    consume(item)
+    println("after")
+}
+"#;
+
+#[test]
+fn scoped_calls_drop_the_selected_instance_after_the_callee_prints() {
+    // 正常离域先释放同名内层槽。提前返回则在调用中释放它，根槽留到返回。
+    assert_eq!(
+        stdout(HANDOFF),
+        "normal\ninner\ntake\ndone\nroot\nafter\ntake\ndone\ninner\nearly\nroot\n"
+    );
+}
+
+#[test]
+fn a_second_handoff_in_the_return_arm_reports_its_argument() {
+    use koven_offline_kernel::{Failure, cleanup::trace};
+    let text = HANDOFF.replace("println(\"early\")", "consume(item)");
+    let mut arguments = text.match_indices("consume(item)").map(|(offset, _)| {
+        let start = offset + "consume(".len();
+        Span {
+            start,
+            end: start + "item".len(),
+        }
+    });
+    let first = arguments.next().unwrap();
+    let second = arguments.next().unwrap();
+    let input = crate::cleanup_input::scoped_from_source(&text, "observe").unwrap();
+    let Failure::Reject { code, span, .. } = trace::all_returns(&input).unwrap_err() else {
+        panic!("expected a move diagnostic");
+    };
+    assert_eq!(code, "MOVE_UNAVAILABLE");
+    assert_eq!(span, second);
+    assert_eq!(
+        koven_offline_kernel::ownership::unique_prior_move(&input),
+        Ok(Some(first))
+    );
+}
+
+#[test]
+fn scoped_calls_require_ownership_and_a_verified_body() {
+    for (text, expected) in [
+        (
+            HANDOFF.replace("own item", "borrow item"),
+            "requires a direct whole-root Own argument",
+        ),
+        (
+            HANDOFF.replace("println(\"done\")", "println(item.id)"),
+            "expected a plain string literal",
+        ),
+    ] {
+        crate::host::with_source(&text, |_, _, _| Ok(())).unwrap();
+        assert_eq!(
+            crate::cleanup_input::scoped_from_source(&text, "observe").unwrap_err(),
+            expected
+        );
+    }
+}

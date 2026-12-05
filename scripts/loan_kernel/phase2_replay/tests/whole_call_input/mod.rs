@@ -1,9 +1,10 @@
-//! 投影两个局部的直接构造、同步 Borrow/Own 调用、可选的字段调用后赋值及返回名称的消费。
+//! 投影两个根的构造、同步 Borrow/Own 调用、可选根赋值和返回消费。赋值后可再次调用同一字段函数。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
     TypeClass,
 };
+use koven_offline_kernel::{Failure, ownership::check_flow};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
@@ -12,11 +13,16 @@ use lang_frontend::{
         Item, LiteralKind, NameMarker, Statement, VariableKind,
     },
     type_checking::{
-        BuiltinType, CallableResultSource, ParameterMode, UnitAggregateProjectionReceiver,
-        UnitCallTarget, UnitConstructionTarget, UnitTypeId,
+        BuiltinType, CallableResultSource, ExpressionCategory, ParameterMode,
+        UnitAggregateProjectionReceiver, UnitCallTarget, UnitConstructionTarget, UnitTypeId,
     },
 };
 
+mod moves;
+pub(super) use moves::project_moves;
+
+#[path = "../host/deinit.rs"]
+mod deinit;
 #[path = "../host/source.rs"]
 mod source;
 use source::Source;
@@ -28,10 +34,28 @@ struct Root {
     field: UnitSymbolId,
 }
 
+struct FieldSpans {
+    declaration: Span,
+    name: Span,
+}
+
+struct FieldUse {
+    argument: Argument,
+    name: Span,
+}
+
+struct Projection {
+    input: Input,
+    parameters: [Span; 2],
+    fields: Vec<FieldUse>,
+}
+
 struct SourceCall {
+    field_use: Option<FieldUse>,
     op: Op,
-    parameters: Vec<Parameter>,
-    parameter_spans: [Span; 2],
+    target: DeclarationId,
+    shared_ty: usize,
+    owned_ty: usize,
 }
 
 impl<'a> Source<'a> {
@@ -105,7 +129,10 @@ impl<'a> Source<'a> {
         Ok(arguments)
     }
 
-    fn root(&self, statement: StatementId) -> Result<Root, String> {
+    fn binding(
+        &self,
+        statement: StatementId,
+    ) -> Result<(UnitSymbolId, bool, ExpressionId), String> {
         let Statement::LocalVariable { declaration } = self.statement(statement)?.payload() else {
             return Err("expected a local declaration".into());
         };
@@ -124,7 +151,12 @@ impl<'a> Source<'a> {
             VariableKind::Var => true,
             VariableKind::BorrowVal(_) => return Err("expected an owning local".into()),
         };
-        let (ty, field) = self.constructor(*initializer)?;
+        Ok((symbol, mutable, *initializer))
+    }
+
+    fn root(&self, statement: StatementId) -> Result<Root, String> {
+        let (symbol, mutable, initializer) = self.binding(statement)?;
+        let (ty, field) = self.int_root_constructor(initializer)?;
         if self.typed.symbol_type(symbol) != Some(ty) {
             return Err("constructor differs from the local type".into());
         }
@@ -137,7 +169,10 @@ impl<'a> Source<'a> {
     }
 
     /// 初始值和替换值共用同一份 nominal 构造及 Int 字面量检查。
-    fn constructor(&self, expr: ExpressionId) -> Result<(UnitTypeId, UnitSymbolId), String> {
+    fn int_root_constructor(
+        &self,
+        expr: ExpressionId,
+    ) -> Result<(UnitTypeId, UnitSymbolId), String> {
         let [operand] = self.arguments(expr)? else {
             return Err("expected one constructor argument".into());
         };
@@ -154,10 +189,6 @@ impl<'a> Source<'a> {
         if !matches!(class.kind, ClassifierKind::Class { .. })
             || !class.type_parameters.is_empty()
             || !class.supertypes.is_empty()
-            || class
-                .body
-                .as_ref()
-                .is_some_and(|body| !body.members.is_empty())
             || !matches!(class.primary_constructor.as_ref().map(|c| c.fields.as_slice()), Some([f]) if f.kind == VariableKind::Val)
         {
             return Err(
@@ -169,8 +200,26 @@ impl<'a> Source<'a> {
         };
         let ty = ctor.result_type();
         let int = self.builtin(BuiltinType::Int)?;
-        if type_class(self.typed, ty)? != TypeClass::PureMoveOnly
-            || self.typed.expression_type(self.id(expr)) != Some(ty)
+        let members = class
+            .body
+            .as_ref()
+            .map_or(&[][..], |body| body.members.as_slice());
+        match (type_class(self.typed, ty)?, members) {
+            (TypeClass::PureMoveOnly, []) => {}
+            (TypeClass::LexicalResource, [member]) => {
+                let descriptor = self
+                    .typed
+                    .signatures()
+                    .declaration(owner)
+                    .and_then(|d| d.nominal())
+                    .and_then(|n| n.deinit());
+                if !deinit::body(self, *member, descriptor)?.is_empty() {
+                    return Err("expected an empty resource deinit".into());
+                }
+            }
+            _ => return Err("expected no class members or only an empty deinit".into()),
+        }
+        if self.typed.expression_type(self.id(expr)) != Some(ty)
             || arg.argument() != self.id(operand.value)
             || arg.parameter_index() != 0
             || arg.evaluation_index() != 0
@@ -181,10 +230,7 @@ impl<'a> Source<'a> {
             || arg.parameter_type() != int
             || self.typed.expression_type(self.id(operand.value)) != Some(int)
         {
-            return Err(
-                "expected a direct literal construction of the local's exact PureMoveOnly class"
-                    .into(),
-            );
+            return Err("expected a direct literal construction of the local's exact class".into());
         }
         Ok((
             ty,
@@ -202,7 +248,7 @@ impl<'a> Source<'a> {
             ..
         } = self.expression(expr)?.payload()
         else {
-            return Err("expected a fresh root assignment after the field call".into());
+            return Err("expected a direct root assignment after the field call".into());
         };
         let slot = self.local(*target, roots)?;
         let assignment = self
@@ -216,12 +262,33 @@ impl<'a> Source<'a> {
             || assignment.operator() != AssignmentOperator::Assign
             || !assignment.falls_through()
             || assignment.target_type() != root.ty
-            || self.constructor(*value)? != (root.ty, root.field)
         {
-            return Err("expected a fresh value of the mutable root's nominal type".into());
+            return Err("expected an assignment to the resolved mutable root".into());
         }
+        let rhs = self.expression(*value)?;
+        let op = if matches!(rhs.payload(), Expression::Name) {
+            let from = self.local(*value, roots)?;
+            if roots[from].ty != root.ty
+                || self.typed.expression_category(self.id(*value))
+                    != Some(ExpressionCategory::Place)
+            {
+                return Err("expected a root place of the target's nominal type".into());
+            }
+            Op::ReplaceFrom {
+                source: Argument {
+                    local: from,
+                    span: bytes(rhs.span()),
+                },
+                to: slot,
+            }
+        } else {
+            if self.int_root_constructor(*value)? != (root.ty, root.field) {
+                return Err("expected a fresh value of the mutable root's nominal type".into());
+            }
+            Op::ReplaceFresh(slot)
+        };
         Ok(Step {
-            op: Op::ReplaceFresh(slot),
+            op,
             span: bytes(self.statement(statement)?.span()),
         })
     }
@@ -242,9 +309,10 @@ impl<'a> Source<'a> {
         expr: ExpressionId,
         roots: &[Root; 2],
         expected: UnitTypeId,
-    ) -> Result<(usize, Option<Span>), String> {
+    ) -> Result<(usize, Option<FieldSpans>), String> {
         let Expression::Member {
             receiver,
+            name_span,
             safe: false,
             ..
         } = self.expression(expr)?.payload()
@@ -271,7 +339,13 @@ impl<'a> Source<'a> {
             .symbols()
             .get(field.symbol().index())
             .ok_or("missing field declaration")?;
-        Ok((local, Some(bytes(decl.span()))))
+        Ok((
+            local,
+            Some(FieldSpans {
+                declaration: bytes(decl.span()),
+                name: bytes(*name_span),
+            }),
+        ))
     }
 
     fn call(
@@ -279,7 +353,7 @@ impl<'a> Source<'a> {
         expr: ExpressionId,
         roots: &[Root; 2],
         locals: &[Local],
-        types: &mut Vec<TypeClass>,
+        field_ty: usize,
     ) -> Result<SourceCall, String> {
         let args = self.arguments(expr)?;
         let call = self
@@ -311,16 +385,7 @@ impl<'a> Source<'a> {
                 return Err("expected synchronous positional Borrow then Own arguments".into());
             }
         }
-        let signature = self
-            .typed
-            .signatures()
-            .declaration(target)
-            .and_then(|d| d.callable())
-            .ok_or("missing selected source signature")?;
-        let [first_formal, second_formal] = signature.parameters() else {
-            return Err("expected two selected formals".into());
-        };
-        let (borrowed, field_span) =
+        let (borrowed, field_spans) =
             self.borrowed_place(first.value, roots, shared.parameter_type())?;
         let consumed = self.local(second.value, roots)?;
         if roots[consumed].ty != own.parameter_type() {
@@ -336,14 +401,11 @@ impl<'a> Source<'a> {
                 span: bytes(self.expression(second.value)?.span()),
             },
         ];
-        let (op, shared_ty) = if let Some(span) = field_span {
-            // 两个根均为 PureMoveOnly；这个 Int 字段是本切片中唯一新增的实参类型。
-            let ty = types.len();
-            types.push(type_class(self.typed, shared.parameter_type())?);
+        let (op, shared_ty, field_use) = if let Some(sites) = field_spans {
             let field = Field {
                 owner: locals[borrowed].ty,
-                ty,
-                span,
+                ty: field_ty,
+                span: sites.declaration,
             };
             (
                 Op::CallSharedFieldOwn {
@@ -351,7 +413,11 @@ impl<'a> Source<'a> {
                     arguments,
                     field,
                 },
-                ty,
+                field_ty,
+                Some(FieldUse {
+                    argument: arguments[0],
+                    name: sites.name,
+                }),
             )
         } else {
             (
@@ -360,27 +426,21 @@ impl<'a> Source<'a> {
                     arguments: arguments.to_vec(),
                 },
                 locals[borrowed].ty,
+                None,
             )
         };
         Ok(SourceCall {
+            field_use,
             op,
-            parameters: vec![
-                Parameter {
-                    ty: shared_ty,
-                    mode: Mode::Shared,
-                },
-                Parameter {
-                    ty: locals[consumed].ty,
-                    mode: Mode::Own,
-                },
-            ],
-            parameter_spans: [bytes(first_formal.span()), bytes(second_formal.span())],
+            target,
+            shared_ty,
+            owned_ty: locals[consumed].ty,
         })
     }
 }
 
 pub(super) fn project(source: &str, function_name: &str) -> Result<Input, String> {
-    project_with_parameters(source, function_name).map(|(input, _)| input)
+    projection(source, function_name).map(|p| p.input)
 }
 
 /// 中立参数没有声明区间；用同一快照中被选声明的形参为诊断提供第三个锚点。
@@ -388,6 +448,38 @@ pub(super) fn project_with_parameters(
     source: &str,
     function_name: &str,
 ) -> Result<(Input, [Span; 2]), String> {
+    projection(source, function_name).map(|p| (p.input, p.parameters))
+}
+
+/// 保留原始内核结论；仅为同一快照中读取已移出根的字段提供 v1 主区间。
+pub(super) fn check_with_field_location(
+    source: &str,
+    function_name: &str,
+) -> Result<(Result<(), Failure>, Option<Span>), String> {
+    let projection = projection(source, function_name)?;
+    let verdict = check_flow(projection.input);
+    let native_primary = match &verdict {
+        Err(Failure::Reject {
+            code: "LOAN_UNAVAILABLE",
+            local,
+            span,
+            ..
+        }) => {
+            let mut matches = projection
+                .fields
+                .iter()
+                .filter(|field| field.argument.local == *local && field.argument.span == *span);
+            match (matches.next(), matches.next()) {
+                (Some(field), None) => Some(field.name),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    Ok((verdict, native_primary))
+}
+
+fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, function_name)?;
         let facts = Source {
@@ -399,11 +491,16 @@ pub(super) fn project_with_parameters(
         let [first, second, call, tail @ ..] = facts.function_body(decl.id(), 0)? else {
             return Err("expected two root declarations followed by a call".into());
         };
-        let (replacement, ret) = match *tail {
-            [ret] => (None, ret),
-            [assignment, ret] => (Some(assignment), ret),
-            _ => return Err("expected an optional fresh assignment and a return".into()),
-        };
+        let (replacement, repeat, ret) =
+            match *tail {
+                [ret] => (None, None, ret),
+                [assignment, ret] => (Some(assignment), None, ret),
+                [assignment, repeat, ret] => (Some(assignment), Some(repeat), ret),
+                _ => return Err(
+                    "expected a return after an optional root assignment and repeated field call"
+                        .into(),
+                ),
+            };
         let roots = [facts.root(*first)?, facts.root(*second)?];
         if replacement.is_none() && roots.iter().any(|root| root.mutable) {
             return Err("the single-call replay expects immutable roots".into());
@@ -419,10 +516,17 @@ pub(super) fn project_with_parameters(
             })
             .collect::<Vec<_>>();
         let call = facts.expr_statement(*call)?;
-        let mut types = vec![TypeClass::PureMoveOnly; 1 + usize::from(distinct)];
-        let selected = facts.call(call, &roots, &locals, &mut types)?;
-        if replacement.is_some() && !matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
-            return Err("fresh assignment requires a field borrow call".into());
+        let mut types = vec![type_class(typed, roots[0].ty)?];
+        if distinct {
+            types.push(type_class(typed, roots[1].ty)?);
+        }
+        // 每个根的唯一存储字段均已验证为 Int，两个投影共用同一类型槽。
+        let field_ty = types.len();
+        let selected = facts.call(call, &roots, &locals, field_ty)?;
+        if matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
+            types.push(type_class(typed, facts.builtin(BuiltinType::Int)?)?);
+        } else if types.contains(&TypeClass::LexicalResource) || replacement.is_some() {
+            return Err("lexical roots and root assignments require a field borrow call".into());
         }
         let Expression::Return {
             value: Some(value), ..
@@ -441,6 +545,7 @@ pub(super) fn project_with_parameters(
         {
             return Err("expected the exact owned result type".into());
         }
+        let mut fields: Vec<_> = selected.field_use.into_iter().collect();
         let mut statements = vec![
             Step {
                 op: Op::Init(0),
@@ -458,15 +563,44 @@ pub(super) fn project_with_parameters(
         if let Some(assignment) = replacement {
             statements.push(facts.replacement(assignment, &roots)?);
         }
+        if let Some(repeat) = repeat {
+            let expr = facts.expr_statement(repeat)?;
+            let next = facts.call(expr, &roots, &locals, field_ty)?;
+            if next.target != selected.target || !matches!(next.op, Op::CallSharedFieldOwn { .. }) {
+                return Err("expected a repeated field call to the same declaration".into());
+            }
+            fields.extend(next.field_use);
+            statements.push(Step {
+                op: next.op,
+                span: bytes(facts.expression(expr)?.span()),
+            });
+        }
         statements.push(Step {
             op: Op::Move(returned),
             span: bytes(facts.expression(*value)?.span()),
         });
+        let signature = typed
+            .signatures()
+            .declaration(selected.target)
+            .and_then(|d| d.callable())
+            .ok_or("missing selected source signature")?;
+        let [first_formal, second_formal] = signature.parameters() else {
+            return Err("expected two selected formals".into());
+        };
         let input = Input {
             source_len: source.len(),
             types,
             locals,
-            callees: vec![selected.parameters],
+            callees: vec![vec![
+                Parameter {
+                    ty: selected.shared_ty,
+                    mode: Mode::Shared,
+                },
+                Parameter {
+                    ty: selected.owned_ty,
+                    mode: Mode::Own,
+                },
+            ]],
             entry: 0,
             blocks: vec![Block {
                 statements,
@@ -474,6 +608,10 @@ pub(super) fn project_with_parameters(
                 span: bytes(facts.statement(ret)?.span()),
             }],
         };
-        Ok((input, selected.parameter_spans))
+        Ok(Projection {
+            input,
+            parameters: [bytes(first_formal.span()), bytes(second_formal.span())],
+            fields,
+        })
     })
 }

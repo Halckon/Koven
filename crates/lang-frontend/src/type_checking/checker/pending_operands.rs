@@ -1,6 +1,6 @@
 //! Preserve recovery reachability without changing ordinary type or diagnostic checking.
 use super::*;
-use crate::parser::{BinaryOperator, Expression, LiteralKind, StringPart};
+use crate::parser::{BinaryOperator, Expression, StringPart};
 
 pub(super) fn unconditional_operand(expression: &Expression) -> Option<ExpressionId> {
     match expression {
@@ -88,16 +88,8 @@ impl Checker<'_> {
         right: ExpressionId,
     ) -> Result<(ExprCheck, ExprCheck), TypeCheckingError> {
         let equality = matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual);
-        let left_null = equality
-            && matches!(
-                self.ast().expressions().get(left)?.payload(),
-                Expression::Literal(LiteralKind::Null)
-            );
-        let right_null = equality
-            && matches!(
-                self.ast().expressions().get(right)?.payload(),
-                Expression::Literal(LiteralKind::Null)
-            );
+        let left_null = equality && self.is_null_comparison_literal(left)?;
+        let right_null = equality && self.is_null_comparison_literal(right)?;
         let (left_result, right_result) = if left_null && !right_null {
             let right_result = self.check_expression(right, None, None)?;
             let expected = self.null_comparison_expected(right, right_result.ty);

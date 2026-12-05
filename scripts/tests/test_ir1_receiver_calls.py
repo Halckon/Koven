@@ -48,7 +48,8 @@ class ReceiverMatrixTests(unittest.TestCase):
 
     def test_host_requires_a_single_complete_record_and_valid_utf8_coordinates(self):
         source = "中文".encode()
-        reject = b'{"verdict":"REJECT","code":"LOAN_CONFLICT","primary":[0,3],"origin":[3,6]}\n'
+        reject = b'{"verdict":"REJECT","code":"LOAN_CONFLICT","primary":[0,3],"origin":[3,6],"parameter":[0,6]}\n'
+        activation = reject.replace(b"LOAN_CONFLICT", b"LOAN_ACTIVATION_CONFLICT")
         accept = b'{"verdict":"ACCEPT"}'
         records = [
             (reject, "REJECT"), (accept + b"\n", "ACCEPT"), (accept, "ERROR"),
@@ -56,6 +57,12 @@ class ReceiverMatrixTests(unittest.TestCase):
             (b'{"verdict":"ERROR","verdict":"ACCEPT"}\n', "ERROR"),
             (reject.replace(b"[0,3]", b"[false,3]"), "ERROR"),
             (reject.replace(b"[0,3]", b"[0,2]"), "ERROR"),
+            (reject.replace(b"[0,6]", b"null"), "ERROR"),
+            (reject.replace(b"[0,6]", b"[false,6]"), "ERROR"),
+            (reject.replace(b"[0,6]", b"[1,6]"), "ERROR"),
+            (reject.replace(b"[0,6]", b"[0,7]"), "ERROR"),
+            (activation, "ERROR"),
+            (activation.replace(b',"parameter":[0,6]', b""), "REJECT"),
             (accept + b"\n" + accept + b"\n", "ERROR"),
         ]
         for raw, verdict in records:
@@ -64,6 +71,33 @@ class ReceiverMatrixTests(unittest.TestCase):
             ):
                 result = diff._host_check(Path("host"), Path("input.ko"), source)
                 self.assertEqual(verdict, result["verdict"])
+
+    def test_move_parameter_distinguishes_missing_evidence_from_disagreement(self):
+        matrix = {case.name: case for case in cases()}
+
+        def host(args, **kwargs):
+            case = matrix[Path(args[1]).stem]
+            record = {"verdict": "ACCEPT"}
+            if case.conflict:
+                record = {"verdict": "REJECT", "code": case.conflict,
+                          "primary": case.primary, "origin": case.origin}
+                if case.parameter and mode != "missing":
+                    record["parameter"] = case.primary if mode == "misplaced" else case.parameter
+            return CompletedProcess(args, 0, json.dumps(record).encode() + b"\n", b"")
+
+        for mode, exit_code, status, comparable, matched in (
+            ("correct", 0, "MATCH", 12, 12),
+            ("missing", 2, "INCOMPLETE", 10, 10),
+            ("misplaced", 1, "MISMATCH", 12, 10),
+        ):
+            output = io.StringIO()
+            with self.subTest(mode=mode), patch.object(diff.subprocess, "run", side_effect=host), \
+                 patch.object(diff.tdv, "v1_check", return_value={"verdict": "ACCEPT"}), \
+                 patch.object(diff, "_compiler_matches", return_value=True), redirect_stdout(output):
+                self.assertEqual(exit_code, diff.run(Path(__file__), Path(__file__)))
+                report = json.loads(output.getvalue())
+                self.assertEqual((status, comparable, matched),
+                                 (report["status"], report["comparable"], report["matched"]))
 
     def test_missing_tool_preserves_other_engine_disagreement(self):
         data = io.StringIO()

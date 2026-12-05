@@ -10,9 +10,9 @@ use lang_frontend::{
 use std::collections::BTreeMap;
 
 mod entry;
-mod output;
+use super::output::Outputs;
+pub(super) use entry::main_output;
 pub(in super::super) use entry::scoped_main_output_literals;
-use output::Outputs;
 
 pub(in super::super) fn scoped_from_source(source: &str, target: &str) -> Result<Input, String> {
     Ok(project(source, target)?.0)
@@ -161,14 +161,14 @@ impl ScopedGraph {
                             self.finish(Edge::Return, span);
                             returned = true;
                         }
-                        Expression::Call { .. } => {
-                            let literal = facts.literal_text(facts.print_operand(*expression)?)?;
-                            self.outputs
-                                .prints
-                                .entry(self.blocks.len())
-                                .or_default()
-                                .push((self.steps.len(), literal));
-                        }
+                        Expression::Call { .. } => facts.project_statement(
+                            id,
+                            root,
+                            &mut self.slots,
+                            self.blocks.len(),
+                            &mut self.steps,
+                            &mut self.outputs,
+                        )?,
                         _ => return Err("unsupported expression in scoped cleanup".into()),
                     }
                 }
