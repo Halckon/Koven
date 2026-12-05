@@ -118,7 +118,10 @@ pub(crate) fn inlay_hints_for_source(
     for symbol in unit_names.resolution().symbols() {
         if !matches!(
             symbol.kind(),
-            SymbolKind::Variable | SymbolKind::ForBinding | SymbolKind::LambdaParameter
+            SymbolKind::Variable
+                | SymbolKind::ForBinding
+                | SymbolKind::LambdaParameter
+                | SymbolKind::DestructuringBinding
         ) {
             continue;
         }

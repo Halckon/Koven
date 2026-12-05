@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use lang_frontend::{
     name_resolution::{SourceUnitId, SymbolKind as FrontSymbolKind, UnitDeclaration},
-    parser::{Item, NameMarker, ParsedFile},
+    parser::{ClassifierKind, Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
-    type_checking::{CompilationUnitTypes, UnitCallableSignature, UnitFieldSignature},
+    type_checking::{CompilationUnitTypes, NominalKind, UnitCallableSignature, UnitFieldSignature},
 };
 use lsp_types::{DocumentSymbol, Location, SymbolInformation, SymbolKind, Uri};
 
@@ -207,7 +207,7 @@ pub(crate) fn document_symbols(
         out.push(DocumentSymbol {
             name: decl.name().to_owned(),
             detail,
-            kind: map_symbol_kind(decl.kind()),
+            kind: decl_symbol_kind(decl, typed, parsed_file),
             tags: None,
             deprecated: None,
             range,
@@ -256,12 +256,16 @@ pub(crate) fn workspace_symbols(
             .filter(|name| !name.is_default())
             .map(|name| name.segments().join("."));
 
+        let parsed = parsed_files
+            .iter()
+            .find(|p| p.source_id() == decl.name_span().source_id());
+
         if matches_query(decl.name(), &needle) {
             let range = span_range(sources, decl.name_span())?;
             #[allow(deprecated)]
             out.push(SymbolInformation {
                 name: decl.name().to_owned(),
-                kind: map_symbol_kind(decl.kind()),
+                kind: decl_symbol_kind(decl, typed, parsed),
                 tags: None,
                 deprecated: None,
                 location: Location::new(uri.clone(), range),
@@ -310,10 +314,7 @@ pub(crate) fn workspace_symbols(
                     });
                 }
             }
-        } else if let Some(parsed) = parsed_files
-            .iter()
-            .find(|p| p.source_id() == decl.name_span().source_id())
-        {
+        } else if let Some(parsed) = parsed {
             for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
                 if crate::symbols_kernel::is_workspace_fallback_member_kind(kind)
                     && matches_query(&name, &needle)
@@ -536,6 +537,48 @@ pub(crate) fn format_callable_detail(
     let ret =
         format_unit_type(callable.return_type(), typed, names).unwrap_or_else(|| "Unit".to_owned());
     format!("({params}) -> {ret}")
+}
+
+fn decl_symbol_kind(
+    decl: &UnitDeclaration,
+    typed: Option<&CompilationUnitTypes>,
+    parsed_file: Option<&ParsedFile>,
+) -> SymbolKind {
+    if decl.kind() == FrontSymbolKind::Classifier {
+        if let Some(nominal) = typed
+            .and_then(|t| t.signatures().declaration(decl.id()))
+            .and_then(|s| s.nominal())
+        {
+            return match nominal.kind() {
+                NominalKind::Interface => SymbolKind::INTERFACE,
+                NominalKind::EnumClass => SymbolKind::ENUM,
+                NominalKind::Object => SymbolKind::OBJECT,
+                NominalKind::Class | NominalKind::ValueClass => SymbolKind::CLASS,
+            };
+        }
+        if let Some(parsed) = parsed_file
+            && let Ok(node) = parsed.ast().items().get(decl.root())
+        {
+            let payload = match node.payload() {
+                Item::Modified { declaration, .. } => parsed
+                    .ast()
+                    .items()
+                    .get(*declaration)
+                    .ok()
+                    .map(|n| n.payload()),
+                other => Some(other),
+            };
+            if let Some(Item::Classifier(c)) = payload {
+                return match c.kind {
+                    ClassifierKind::Interface { .. } => SymbolKind::INTERFACE,
+                    ClassifierKind::EnumClass { .. } => SymbolKind::ENUM,
+                    ClassifierKind::Object { .. } => SymbolKind::OBJECT,
+                    _ => SymbolKind::CLASS,
+                };
+            }
+        }
+    }
+    map_symbol_kind(decl.kind())
 }
 
 fn map_symbol_kind(kind: FrontSymbolKind) -> SymbolKind {

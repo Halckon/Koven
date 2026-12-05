@@ -890,3 +890,109 @@ fun run(own pair: Pair): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn inlay_hints_emit_destructuring_types_and_symbols_refine_classifier_kinds() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///inlay_sym_kinds/main.ko".parse().expect("uri");
+
+    let src = "\
+interface Renderable {
+    fun draw(): Int
+}
+
+enum class Shade {
+    Light,
+    Dark
+}
+
+object Registry {
+    const val ID: Int = 1
+}
+
+class Boxed(public val id: Int)
+
+value class Pair(public val first: Int, public val second: Int)
+
+fun run(own pair: Pair): Int {
+    val (first, second) = pair
+    return first + second
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. InlayHints should include `: Int` for destructuring bindings `first` and `second`.
+    send_request(
+        &client,
+        RequestId::from(814_i32),
+        InlayHintRequest::METHOD,
+        serde_json::to_value(InlayHintParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: Range::new(Position::new(0, 0), Position::new(30, 0)),
+            work_done_progress_params: Default::default(),
+        })
+        .expect("inlay"),
+    );
+    let hints: Vec<InlayHint> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let int_hints = hints
+        .iter()
+        .filter(|h| matches!(&h.label, lsp_types::InlayHintLabel::String(s) if s == ": Int"))
+        .count();
+    assert_eq!(
+        int_hints, 2,
+        "expected 2 `: Int` InlayHints for `first` and `second`, got {hints:?}"
+    );
+
+    // 2. DocumentSymbol should emit INTERFACE, ENUM, OBJECT, and CLASS.
+    send_request(
+        &client,
+        RequestId::from(815_i32),
+        lsp_types::request::DocumentSymbolRequest::METHOD,
+        serde_json::to_value(lsp_types::DocumentSymbolParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("docSym"),
+    );
+    let sym_resp: Option<lsp_types::DocumentSymbolResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let kind_of = |name: &str| match sym_resp.as_ref().expect("doc symbols") {
+        lsp_types::DocumentSymbolResponse::Nested(s) => {
+            s.iter().find(|i| i.name == name).map(|i| i.kind)
+        }
+        lsp_types::DocumentSymbolResponse::Flat(s) => {
+            s.iter().find(|i| i.name == name).map(|i| i.kind)
+        }
+    };
+    assert_eq!(
+        kind_of("Renderable"),
+        Some(lsp_types::SymbolKind::INTERFACE)
+    );
+    assert_eq!(kind_of("Shade"), Some(lsp_types::SymbolKind::ENUM));
+    assert_eq!(kind_of("Registry"), Some(lsp_types::SymbolKind::OBJECT));
+    assert_eq!(kind_of("Boxed"), Some(lsp_types::SymbolKind::CLASS));
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
