@@ -67,6 +67,7 @@ jobs:
             scripts.tests.test_ir0_attribution_sampler \
             scripts.tests.test_ir0_graph \
             scripts.tests.test_ir0_roadmap_schema \
+            scripts.tests.test_caller_rust_transport \
             scripts.tests.test_ir1_borrow_returns \
             scripts.tests.test_cleanup_drift_replay \
             scripts.tests.test_ir1_cleanup \
@@ -81,6 +82,7 @@ jobs:
             scripts.tests.test_ir1_ownership \
             scripts.tests.test_field_matrix_host \
             scripts.tests.test_field_reborrow_matrix \
+            scripts.tests.test_owned_field_native \
             scripts.tests.test_ir1_reborrow \
             scripts.tests.test_ir1_receiver_calls \
             scripts.tests.test_ir1_straight_line \
@@ -116,6 +118,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.96.0'
+      - name: Check the two offline Cargo workspace boundaries
+        run: python3 -B tests/workspace_boundaries.py
       - run: cargo test --locked --offline
       - name: Replay the six frozen whole-value graphs with their declared capabilities
         working-directory: .
@@ -132,12 +136,45 @@ jobs:
             diff -u <(echo '{"verdict":"ACCEPT"}') -
           "$host" ../differential_cases/receiver-reservation-live-shared.ko |
             diff -u <(echo '{"verdict":"REJECT","code":"LOAN_ACTIVATION_CONFLICT","primary":[296,302],"origin":[284,290]}') -
-      - name: Compare 64 field reborrow snapshots with the frozen v1 results
+          "$host" ../differential_cases/receiver-reservation-move.ko |
+            diff -u <(echo '{"verdict":"REJECT","code":"LOAN_CONFLICT","primary":[306,312],"origin":[284,290],"parameter":[170,187]}') -
+          sed 's/consume(worker)/consume(output)/' ../differential_cases/receiver-reservation-move.ko > "$RUNNER_TEMP/returned.ko"
+          "$host" "$RUNNER_TEMP/returned.ko" |
+            diff -u <(echo '{"verdict":"REJECT","code":"MOVE_UNAVAILABLE","primary":[326,332],"prior_move":[306,312]}') -
+      - name: Compare all 384 field reborrows with the frozen results and frontend diagnostics
         working-directory: .
-        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --rust-only
-      - name: Replay 192 named field calls against the positional reference
+        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --frontend
+      - name: Keep the original field reborrow TSV compatible with its Python reader
         working-directory: .
-        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --named --rust-only
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from scripts.loan_kernel import field_matrix_host
+
+          cases = Path("scripts/loan_kernel/differential_cases")
+          result = field_matrix_host.run([
+              cases / "projected-reborrow-distinct-fields.ko",
+              cases / "projected-reborrow-same-field.ko",
+          ])
+          if result != ("OK", [
+              ("ACCEPT", None, None, None),
+              ("L0135", (183, 184), (172, 181), (81, 101)),
+          ]):
+              raise SystemExit(f"unexpected field reborrow rows: {result}")
+          PYTHON
+      - name: Check both paths of the four caller fixtures through the Rust example
+        working-directory: .
+        run: |
+          python3 - <<'PYTHON'
+          from scripts.loan_kernel import caller_rust_replay as rust, ir1_caller_branches as branches
+          sources = [branches.diff.CORPUS / f"caller-{case}.ko" for case in branches.CASES]
+          status, rows = rust.run(sources)
+          if status != "OK":
+              raise SystemExit(status)
+          for case, source, row in zip(branches.CASES, sources, rows):
+              if not branches.matches_rust(case, source, row):
+                  raise SystemExit(f"{case}: {row}")
+          PYTHON
       - name: Replay finite resource handoffs against the native observation
         shell: bash
         run: |

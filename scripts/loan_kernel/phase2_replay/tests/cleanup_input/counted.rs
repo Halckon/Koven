@@ -2,6 +2,7 @@
 use super::{
     Block, Edge, Input, Op, Slots, Source, Step, at_end, bytes, roots::close_slots, with_unary_body,
 };
+use koven_offline_kernel::input::BlockId;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -48,8 +49,11 @@ fn project_body(
 
     let mut slots = Slots::default();
     let mut entry = Vec::new();
+    // 计数宿主不重放打印，块号仍按下方实际推入的块编号传入。
+    let mut outputs = super::output::Outputs::default();
     for &id in prefix {
-        facts.project_statement(id, true, &mut slots, &mut entry)?;
+        reject_factory_replacement(facts, id)?;
+        facts.project_statement(id, true, &mut slots, 0, &mut entry, &mut outputs)?;
     }
     let inner_span = bytes(facts.statement(inner)?.span());
     let mut blocks = vec![
@@ -104,7 +108,15 @@ fn project_body(
                 let mut statements = Vec::new();
                 let mut arm = Vec::new();
                 for &id in ids {
-                    facts.iteration_step(id, &mut slots, &mut arm, &mut statements)?;
+                    let block = blocks.len();
+                    facts.iteration_step(
+                        id,
+                        &mut slots,
+                        block,
+                        &mut arm,
+                        &mut statements,
+                        &mut outputs,
+                    )?;
                 }
                 close_slots(&arm, at_end(span), &mut statements);
                 blocks.push(Block {
@@ -115,7 +127,16 @@ fn project_body(
             }
             let mut statements = Vec::new();
             for &id in &effects[position + 1..] {
-                facts.project_statement(id, false, &mut slots, &mut statements)?;
+                reject_factory_replacement(facts, id)?;
+                let block = blocks.len();
+                facts.project_statement(
+                    id,
+                    false,
+                    &mut slots,
+                    block,
+                    &mut statements,
+                    &mut outputs,
+                )?;
             }
             blocks.push(Block {
                 statements,
@@ -124,7 +145,14 @@ fn project_body(
             });
             break;
         }
-        facts.iteration_step(id, &mut slots, &mut active, &mut blocks[2].statements)?;
+        facts.iteration_step(
+            id,
+            &mut slots,
+            2,
+            &mut active,
+            &mut blocks[2].statements,
+            &mut outputs,
+        )?;
     }
     close_slots(&active, at_end(inner_span), &mut blocks[tail].statements);
     Ok(slots.into_input(source.len(), blocks))
@@ -135,8 +163,10 @@ impl Source<'_> {
         &self,
         id: StatementId,
         slots: &mut Slots,
+        block: BlockId,
         active: &mut Vec<usize>,
         iteration: &mut Vec<Step>,
+        outputs: &mut super::output::Outputs,
     ) -> Result<(), String> {
         let node = self.statement(id)?;
         if let Statement::LocalVariable { declaration } = *node.payload() {
@@ -158,7 +188,8 @@ impl Source<'_> {
             });
             iteration.push(initializer.into_step(slot, span));
         } else {
-            self.project_statement(id, false, slots, iteration)?;
+            reject_factory_replacement(self, id)?;
+            self.project_statement(id, false, slots, block, iteration, outputs)?;
         }
         Ok(())
     }
@@ -259,4 +290,20 @@ impl Source<'_> {
         }
         self.counter_literal(source, right, "1")
     }
+}
+
+/// 共享投影会内联工厂函数体；计数宿主只接受根间移交和直接构造的替换。
+fn reject_factory_replacement(facts: &Source<'_>, id: StatementId) -> Result<(), String> {
+    let Statement::Expression { expression } = *facts.statement(id)?.payload() else {
+        return Ok(());
+    };
+    let Expression::Assignment { value, .. } = *facts.expression(expression)?.payload() else {
+        return Ok(());
+    };
+    if matches!(facts.expression(value)?.payload(), Expression::Name)
+        || facts.typed.construction(facts.id(value)).is_some()
+    {
+        return Ok(());
+    }
+    Err("counted loops do not replay factory replacements".into())
 }

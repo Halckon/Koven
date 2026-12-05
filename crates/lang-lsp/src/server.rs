@@ -18,8 +18,7 @@ use lsp_types::{
     PositionEncodingKind, PublishDiagnosticsParams, RenameOptions, SaveOptions,
     SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensServerCapabilities,
     ServerCapabilities, ServerInfo, SignatureHelpOptions, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions,
-    TypeDefinitionProviderCapability, Uri,
+    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TypeDefinitionProviderCapability, Uri,
     notification::{
         DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
         DidSaveTextDocument, LogMessage, Notification as LspNotification, PublishDiagnostics,
@@ -332,11 +331,9 @@ fn capabilities(
         text_document_sync: Some(TextDocumentSyncCapability::Options(
             TextDocumentSyncOptions {
                 open_close: Some(true),
-                change: Some(if workspace_manifest {
-                    TextDocumentSyncKind::INCREMENTAL
-                } else {
-                    TextDocumentSyncKind::FULL
-                }),
+                change: Some(crate::server_kernel::text_document_sync_kind(
+                    workspace_manifest,
+                )),
                 will_save: None,
                 will_save_wait_until: None,
                 save: workspace_manifest.then_some(TextDocumentSyncSaveOptions::SaveOptions(
@@ -458,24 +455,33 @@ fn handle_notification(
             )
         }
         SessionState::Unit { session, fallback } => {
-            if options.workspace_manifest
-                && let Some(uri) = notification_document_uri(&notification)
-                && !session.contains_uri(&uri)
-            {
-                return handle_single_document_notification_with_options(
-                    connection,
-                    notification,
-                    fallback,
-                    options.diagnostic_context,
-                    options.workspace_manifest,
-                );
-            }
-            handle_unit_notification_with_options(
-                connection,
-                notification,
-                session,
+            let doc_uri = notification_document_uri(&notification);
+            let in_session = doc_uri
+                .as_ref()
+                .is_some_and(|uri| session.contains_uri(uri));
+            match crate::server_kernel::route_unit_notification(
                 options.workspace_manifest,
-            )
+                doc_uri.is_some(),
+                in_session,
+            ) {
+                crate::server_kernel::UnitNotificationRoute::FallbackSingleDocument => {
+                    handle_single_document_notification_with_options(
+                        connection,
+                        notification,
+                        fallback,
+                        options.diagnostic_context,
+                        options.workspace_manifest,
+                    )
+                }
+                crate::server_kernel::UnitNotificationRoute::SessionUnit => {
+                    handle_unit_notification_with_options(
+                        connection,
+                        notification,
+                        session,
+                        options.workspace_manifest,
+                    )
+                }
+            }
         }
     }
 }
@@ -534,12 +540,15 @@ fn handle_single_document_notification_with_options(
                 apply_content_changes(current_text, &params.content_changes)
                     .map_err(|_| NotificationError::ExpectedSingleFullChange)?
             } else {
-                let [change] = params.content_changes.as_slice() else {
-                    return Err(NotificationError::ExpectedSingleFullChange);
-                };
-                if change.range.is_some() || change.range_length.is_some() {
+                let first = params.content_changes.first();
+                if !crate::server_kernel::is_valid_single_full_change(
+                    params.content_changes.len(),
+                    first.is_some_and(|c| c.range.is_some()),
+                    first.is_some_and(|c| c.range_length.is_some()),
+                ) {
                     return Err(NotificationError::ExpectedSingleFullChange);
                 }
+                let change = &params.content_changes[0];
                 change.text.clone()
             };
             let document = OpenDocument::analyze(
@@ -603,12 +612,15 @@ fn handle_unit_notification_with_options(
                 apply_content_changes(current_text, &params.content_changes)
                     .map_err(|_| NotificationError::ExpectedSingleFullChange)?
             } else {
-                let [change] = params.content_changes.as_slice() else {
-                    return Err(NotificationError::ExpectedSingleFullChange);
-                };
-                if change.range.is_some() || change.range_length.is_some() {
+                let first = params.content_changes.first();
+                if !crate::server_kernel::is_valid_single_full_change(
+                    params.content_changes.len(),
+                    first.is_some_and(|c| c.range.is_some()),
+                    first.is_some_and(|c| c.range_length.is_some()),
+                ) {
                     return Err(NotificationError::ExpectedSingleFullChange);
                 }
+                let change = &params.content_changes[0];
                 change.text.clone()
             };
             session.prepare_change(
@@ -783,11 +795,17 @@ fn definition_response(
             }
         }
     };
-    Ok(match locations.as_slice() {
-        [] => None,
-        [location] => Some(GotoDefinitionResponse::Scalar(location.clone())),
-        _ => Some(GotoDefinitionResponse::Array(locations)),
-    })
+    Ok(
+        match crate::server_kernel::classify_definition_response(locations.len()) {
+            crate::server_kernel::DefinitionResponseShape::Empty => None,
+            crate::server_kernel::DefinitionResponseShape::Scalar => {
+                Some(GotoDefinitionResponse::Scalar(locations[0].clone()))
+            }
+            crate::server_kernel::DefinitionResponseShape::Array => {
+                Some(GotoDefinitionResponse::Array(locations))
+            }
+        },
+    )
 }
 
 fn single_document_definition_locations(

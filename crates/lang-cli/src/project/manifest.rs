@@ -20,11 +20,18 @@ pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest,
     reject_unknown_fields("manifest", &table, &["schema", "version", "project"])?;
 
     let schema = take_string(&mut table, "schema", "schema")?;
-    if schema != "koven.project" {
+    if lang_cli_kernel::manifest_header::validate_manifest_header(
+        schema == lang_cli_kernel::manifest_header::PROJECT_MANIFEST_SCHEMA,
+        lang_cli_kernel::manifest_header::PROJECT_MANIFEST_VERSION,
+        1,
+    ) == lang_cli_kernel::manifest_header::ManifestHeaderCheck::UnsupportedSchema
+    {
         return Err(ProjectLoadError::UnsupportedSchema { found: schema });
     }
     let version = take_integer(&mut table, "version", "version")?;
-    if version != 1 {
+    if lang_cli_kernel::manifest_header::validate_manifest_header(true, version, 1)
+        == lang_cli_kernel::manifest_header::ManifestHeaderCheck::UnsupportedVersion
+    {
         return Err(ProjectLoadError::UnsupportedVersion { found: version });
     }
     let mut project = take_table(&mut table, "project", "project")?;

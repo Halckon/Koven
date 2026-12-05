@@ -1,0 +1,23 @@
+class Resource(val name: String) { deinit() { println(this.name) } }
+value class Pair(val first: Resource, val second: Resource)
+fun quiet(): Resource {
+    return Resource("甲\n尾".clone())
+}
+fun loud(): Resource {
+    println("开 始")
+    println("继续")
+    return Resource("乙 号".clone())
+}
+fun take(own item: Resource): Unit { println("take") }
+fun both(own left: Resource, own right: Resource): Unit { println("both") }
+fun probe(flag: Boolean): Unit {
+    val (first, second) = Pair(second = loud(), first = quiet())
+    if (flag) { both(right = first, left = second) } else { both(first, second) }
+}
+fun main() {
+    probe(false)
+    println("开 始")
+    probe(true)
+    probe(true)
+    println("done")
+}

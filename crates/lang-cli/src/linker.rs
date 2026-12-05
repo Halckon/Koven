@@ -8,11 +8,8 @@ use std::{
     process::Command,
 };
 
-const NATIVE_LINK_DRIVER: &str = if cfg!(target_os = "linux") {
-    "/usr/bin/cc"
-} else {
-    "/usr/bin/clang"
-};
+const NATIVE_LINK_DRIVER: &str =
+    lang_cli_kernel::linker_driver_args::native_link_driver_path(cfg!(target_os = "linux"));
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum LinkerError {
@@ -50,7 +47,7 @@ fn link_with_driver(
         executable.as_os_str().to_owned(),
     ];
     // LLVM lowers dynamic floating-point remainder to libm on Linux.
-    if cfg!(target_os = "linux") {
+    if lang_cli_kernel::linker_driver_args::needs_libm_flag(cfg!(target_os = "linux")) {
         arguments.push("-lm".into());
     }
     // run owns the cancellation scope until its private artifacts are cleaned.
@@ -66,20 +63,30 @@ fn link_with_driver(
         driver: driver.to_path_buf(),
         kind: error.kind(),
     })?;
-    let output = match outcome {
-        RunOutcome::CancelledBeforeStart(signal) => return Err(LinkerError::Cancelled { signal }),
-        RunOutcome::Completed(output) => output,
+    let (cancelled_before, output) = match outcome {
+        RunOutcome::CancelledBeforeStart(signal) => (Some(signal), None),
+        RunOutcome::Completed(output) => (None, Some(output)),
     };
-    if let Some(signal) = control.and_then(RunControl::cancelled) {
-        return Err(LinkerError::Cancelled { signal });
-    }
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(LinkerError::Failure {
-            status: output.status.code(),
-            stderr: output.stderr,
-        })
+    let cancelled_after = control.and_then(RunControl::cancelled);
+    let process_success = output
+        .as_ref()
+        .is_some_and(|completed| completed.status.success());
+    match lang_cli_kernel::linker_outcome::decide_linker_outcome(
+        cancelled_before,
+        cancelled_after,
+        process_success,
+    ) {
+        lang_cli_kernel::linker_outcome::LinkerDecision::Ok => Ok(()),
+        lang_cli_kernel::linker_outcome::LinkerDecision::Cancelled(signal) => {
+            Err(LinkerError::Cancelled { signal })
+        }
+        lang_cli_kernel::linker_outcome::LinkerDecision::Failed => {
+            let output = output.expect("completed output on non-cancelled linker failure");
+            Err(LinkerError::Failure {
+                status: output.status.code(),
+                stderr: output.stderr,
+            })
+        }
     }
 }
 
