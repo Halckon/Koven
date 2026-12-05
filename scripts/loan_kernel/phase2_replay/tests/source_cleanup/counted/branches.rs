@@ -1,0 +1,210 @@
+use super::{FRESH, INITIAL, REPLACE, SOURCE, host, project};
+use koven_offline_kernel::{
+    Failure,
+    cleanup::{
+        FlagWrite, flow_flags,
+        trace::{self, Disposition::*, Instance},
+    },
+    input::Span,
+    ownership::unique_prior_move,
+};
+
+fn source(branch: &str) -> String {
+    SOURCE.replace(
+        REPLACE,
+        &format!("val fresh = Resource(\"next\")\n        {branch}"),
+    )
+}
+
+// 递增后的 round 只在最后一轮等于 limit。零轮直接走出口。
+fn path(limit: usize) -> Vec<usize> {
+    let mut blocks = vec![0, 1];
+    for round in 1..=limit {
+        blocks.extend([2, if round < limit { 4 } else { 5 }, 6, 1]);
+    }
+    blocks.push(3);
+    blocks
+}
+
+#[test]
+fn a_conditional_handoff_closes_the_iteration_slot_only_on_the_retaining_arm() {
+    let initial = Instance {
+        site: INITIAL,
+        occurrence: 1,
+    };
+    let fresh = |occurrence| Instance {
+        site: FRESH,
+        occurrence,
+    };
+    let write = |statement, owned| FlagWrite {
+        statement,
+        owner: 1,
+        owned,
+    };
+    for (branch, handoff) in [
+        ("if (round < limit) { original = fresh }", 4),
+        ("if (round < limit) {} else { original = fresh }", 5),
+    ] {
+        let input = project(&source(branch), "observe").unwrap();
+        let plan = flow_flags(&input).unwrap();
+        assert_eq!(plan.flags, [1].into());
+        assert_eq!(
+            plan.writes,
+            [
+                (2, vec![write(1, true)]),
+                (handoff, vec![write(0, false)]),
+                (6, vec![write(0, false)]),
+            ]
+            .into()
+        );
+        assert_eq!(plan.storage_ends.len(), 1);
+        let local = &plan.storage_ends[&(6, 0)];
+        assert_eq!(local.owner, 1);
+        assert!(!local.always_owned);
+        assert_eq!(local.origins, [FRESH].into());
+        let root = &plan.overwrites[&(handoff, 0)];
+        assert!(root.always_owned);
+        assert_eq!(root.origins, [INITIAL, FRESH].into());
+        assert_eq!(plan.returns[&3], std::slice::from_ref(root));
+
+        let replay = trace::Replay::new(&input).unwrap();
+        for limit in 0..=3 {
+            let actual: Vec<_> = replay
+                .replay(&path(limit))
+                .unwrap()
+                .into_iter()
+                .map(|event| (event.disposition, event.owner, event.instance))
+                .collect();
+            let mut retained = initial;
+            let mut expected = Vec::new();
+            for round in 1..=limit {
+                let moves = if handoff == 4 {
+                    round < limit
+                } else {
+                    round == limit
+                };
+                if moves {
+                    expected.push((Overwrite, 0, retained));
+                    retained = fresh(round);
+                } else {
+                    expected.push((StorageDead, 1, fresh(round)));
+                }
+            }
+            expected.push((Return, 0, retained));
+            assert_eq!(actual, expected, "{branch}, limit={limit}");
+        }
+    }
+}
+
+#[test]
+fn the_common_suffix_runs_before_close_and_sees_moves_from_either_arm() {
+    let text =
+        source("if (round < limit) { consume(fresh) }\n        original = Resource(\"after\")");
+    let input = project(&text, "observe").unwrap();
+    let plan = flow_flags(&input).unwrap();
+    assert!(plan.overwrites.contains_key(&(6, 0)));
+    assert!(!plan.storage_ends[&(6, 1)].always_owned);
+    let events = trace::replay(&input, &path(2)).unwrap();
+    assert_eq!(
+        events.iter().map(|e| e.disposition).collect::<Vec<_>>(),
+        [
+            Own { argument: 0 },
+            Overwrite,
+            Overwrite,
+            StorageDead,
+            Return
+        ]
+    );
+
+    for branch in [
+        "if (round < limit) { consume(fresh) }",
+        "if (round < limit) {} else { consume(fresh) }",
+    ] {
+        let text = source(&format!("{branch}\n        consume(fresh)"));
+        let input = project(&text, "observe").unwrap();
+        let span = |start| Span {
+            start,
+            end: start + "fresh".len(),
+        };
+        let current = text.rfind("fresh").unwrap();
+        let prior = text.find("consume(fresh)").unwrap() + "consume(".len();
+        assert_eq!(
+            flow_flags(&input).unwrap_err(),
+            Failure::Reject {
+                code: "MOVE_UNAVAILABLE",
+                local: 1,
+                span: span(current),
+                conflict: None,
+            }
+        );
+        assert_eq!(unique_prior_move(&input).unwrap(), Some(span(prior)));
+    }
+}
+
+#[test]
+fn neither_arm_can_hide_an_unmodeled_effect_or_a_different_guard() {
+    for branch in [
+        "if (limit < round) { consume(fresh) }",
+        "if (round <= limit) { consume(fresh) }",
+        "if (round < limit) { round = 0 }",
+        "if (round < limit) {} else { break }",
+        "if (round < limit) { val inner = fresh }",
+        "if (round < limit) {}\n        val late = fresh",
+        "if (round < limit) { if (round < limit) { consume(fresh) } }",
+        "if (round < limit) {}\n        if (round < limit) {}",
+    ] {
+        let text = source(branch);
+        host::with_source(&text, |_, _, _| Ok(())).unwrap();
+        assert!(project(&text, "observe").is_err(), "{branch}");
+    }
+}
+
+#[test]
+fn both_arms_can_empty_the_local_without_a_drop_flag() {
+    for (yes, no, first) in [
+        ("original = fresh", "consume(fresh)", Overwrite),
+        ("consume(fresh)", "original = fresh", Own { argument: 0 }),
+    ] {
+        let text = source(&format!("if (round < limit) {{ {yes} }} else {{ {no} }}"));
+        let input = project(&text, "observe").unwrap();
+        let plan = flow_flags(&input).unwrap();
+        assert!(plan.flags.is_empty() && plan.storage_ends.is_empty());
+        let events = trace::replay(&input, &path(2)).unwrap();
+        let own = Own { argument: 0 };
+        let second = if first == Overwrite { own } else { Overwrite };
+        assert_eq!(
+            events.iter().map(|e| e.disposition).collect::<Vec<_>>(),
+            [first, second, Return]
+        );
+        let retained = if first == Overwrite { 1 } else { 2 };
+        assert_eq!(
+            events[2].instance,
+            Instance {
+                site: FRESH,
+                occurrence: retained
+            }
+        );
+    }
+}
+
+#[test]
+fn the_graph_keeps_a_possible_backedge_even_after_the_last_concrete_iteration() {
+    let text = source("if (round < limit) {  } else { consume(original) }");
+    let input = project(&text, "observe").unwrap();
+    // 具体计数只会走一次假臂。整图不推导数值关系，仍可沿回边再次读取同一根。
+    let start = text.rfind("original").unwrap();
+    let span = Span {
+        start,
+        end: start + "original".len(),
+    };
+    assert_eq!(
+        flow_flags(&input).unwrap_err(),
+        Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 0,
+            span,
+            conflict: None,
+        }
+    );
+    assert_eq!(unique_prior_move(&input).unwrap(), Some(span));
+}
