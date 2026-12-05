@@ -302,7 +302,12 @@ impl Source<'_> {
                         if self.typed.construction(self.id(*value)).is_some() {
                             self.constructor(*value)?
                         } else {
-                            self.factory(*value, slots, block, steps, outputs)?
+                            let Some(fresh) =
+                                self.factory(*value, local, slots, block, steps, outputs)?
+                            else {
+                                return Ok(());
+                            };
+                            fresh
                         };
                     if constructed_ty != ty {
                         return Err("replacement must construct the exact target type".into());
