@@ -100,3 +100,27 @@ fn only_a_selected_standard_literal_print_is_recorded() {
         assert!(project_with_prints(&text, "transfer").is_err(), "{text}");
     }
 }
+
+#[test]
+fn a_saved_root_keeps_the_print_of_the_instance_it_received() {
+    // 调用前保存的根是第三个槽，必须沿用来源实例的打印，而不是按槽号错配。
+    let text = SOURCE
+        .replace(
+            "inspect(a.id, b)",
+            "val saved = a\n    inspect(saved.id, b)",
+        )
+        .replace("return a", "return saved");
+    let projection = project_with_prints(&text, "transfer").unwrap();
+    assert_eq!(projection.prints.len(), 3);
+    assert_eq!(projection.prints[2], projection.prints[0]);
+    assert!(project(&text, "transfer").is_err());
+    let events = trace::replay(&projection.input, &[0]).unwrap();
+    let labels: Vec<_> = events
+        .iter()
+        .map(|e| {
+            let span = projection.prints[e.owner].unwrap();
+            (e.disposition, &text[span.start + 1..span.end - 1])
+        })
+        .collect();
+    assert_eq!(labels, [(Own { argument: 1 }, "right"), (Move, "left")]);
+}
