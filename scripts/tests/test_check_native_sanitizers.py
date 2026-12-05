@@ -438,7 +438,7 @@ class ConformanceSanitizerTests(unittest.TestCase):
     def test_requires_all_original_program_and_mode_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             export = Path(temporary)
-            for program, method in (("raii_state_machine", "Session.apply"), ("varint_codec", "Reader.next")):
+            for program, method in GATE.CONFORMANCE_PROGRAMS.items():
                 fixture = ROOT / "conformance/programs" / program
                 original = (fixture / "main.ko").read_bytes()
                 for mode, source in (("single", original), ("project", b"package app\n" + original)):
@@ -448,19 +448,21 @@ class ConformanceSanitizerTests(unittest.TestCase):
                     (case / "expected.txt").write_bytes((fixture / "expected.txt").read_bytes())
                     for name in ("raw.ll", "asan.ll"):
                         (case / name).write_text(name + "\n")
-                    (case / "functions.txt").write_text(f"f7.sample.{method}.s16\n")
+                    package = ".app" if mode == "project" else ""
+                    (case / "functions.txt").write_text(f"f7.koven{package}.{method}.s16\n")
 
             actual = GATE.conformance_identities(export)
             self.assertEqual({row["case"] for row in actual}, {
                 "raii_state_machine-single", "raii_state_machine-project",
                 "varint_codec-single", "varint_codec-project",
+                "word_count-single", "word_count-project",
             })
             project = next(row for row in actual if row["case"] == "varint_codec-project")
             self.assertEqual(project["project_transform"]["target_relpath"], "src/app/main.ko")
             self.assertNotIn("project_toml_sha256", project["project_transform"])
             self.assertEqual(project["project_transform"]["transformed_source_sha256"],
                              project["files"]["main.ko"])
-            self.assertEqual(project["asan_witness"], "f7.sample.Reader.next.s16")
+            self.assertEqual(project["asan_witness"], "f7.koven.app.Reader.next.s16")
 
             case = export / "varint_codec-project"
             for name in ("main.ko", "expected.txt"):
