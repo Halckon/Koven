@@ -1,4 +1,5 @@
 //! 从真实源码的类型事实重放返回来源及调用方的使用。
+mod baseline;
 mod caller_cases;
 mod host;
 mod origin_input;
@@ -399,4 +400,6 @@ fn project_named_arguments_keep_the_formal_origin_and_original_utf8_offsets() {
     );
 }
 
+mod arm_local_cases;
+mod branch_cases;
 mod project_caller_cases;

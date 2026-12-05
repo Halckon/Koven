@@ -1,10 +1,11 @@
 //! 核对词法资源的实际类体，使 Own 参数退出时调用的用户析构也在本切片内。
 use super::Source;
-use crate::host::message;
+#[path = "../host/deinit.rs"]
+mod deinit;
 use lang_frontend::{
     name_resolution::DeclarationId,
     parser::{ClassifierKind, Expression, Item, VariableKind},
-    type_checking::{BuiltinType, UnitAggregateProjectionReceiver, UnitItemId, UnitStatementId},
+    type_checking::{BuiltinType, UnitAggregateProjectionReceiver},
 };
 
 pub(super) fn check(source: &Source<'_>, id: DeclarationId) -> Result<(), String> {
@@ -15,7 +16,6 @@ pub(super) fn check(source: &Source<'_>, id: DeclarationId) -> Result<(), String
         .iter()
         .find(|d| d.id() == id)
         .ok_or("missing resource declaration")?;
-    let unit = source.unit;
     let Item::Classifier(class) = source.item(decl.root())? else {
         return Err("requires a direct resource class".into());
     };
@@ -44,17 +44,7 @@ pub(super) fn check(source: &Source<'_>, id: DeclarationId) -> Result<(), String
     let [member] = body.members.as_slice() else {
         return Err("requires only deinit in the resource body".into());
     };
-    let Item::Deinit { body, .. } = source.ast.items().get(*member).map_err(message)?.payload()
-    else {
-        return Err("missing deinit".into());
-    };
-    let descriptor = nominal.deinit().ok_or("missing resolved deinit")?;
-    if descriptor.item() != UnitItemId::new(unit, *member)
-        || descriptor.body() != UnitStatementId::new(unit, *body)
-    {
-        return Err("deinit must resolve to this body".into());
-    }
-    let [statement] = source.block(*body)? else {
+    let [statement] = deinit::body(source, *member, nominal.deinit())? else {
         return Err("requires one deinit print".into());
     };
     let value = source.print_operand(source.expr_statement(*statement)?)?;

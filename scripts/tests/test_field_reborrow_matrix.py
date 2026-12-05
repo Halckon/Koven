@@ -1,4 +1,6 @@
 import hashlib
+import io
+import json
 from unittest.mock import patch
 import unittest
 from collections import Counter
@@ -9,6 +11,38 @@ from scripts.loan_kernel import field_reborrow_matrix as matrix
 
 
 class FieldMatrixTests(unittest.TestCase):
+    def test_owned_batch_replays_original_sources_and_each_compiler_error_count(self):
+        # 来自 #562 原生成器及 4b907093 编译器的逐例首码和额外错误数。
+        inputs, results = hashlib.sha256(), hashlib.sha256()
+        counts = Counter()
+        with TemporaryDirectory() as directory:
+            for spec, spelling, source, digest, expected, extra in matrix.prepare_cases(
+                    Path(directory), False, owned=True):
+                name = "-".join((*spec, spelling))
+                self.assertEqual(source.relative_to(directory), Path(name, "main.ko"))
+                data = source.read_bytes()
+                self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+                inputs.update(name.encode() + b"\0" + data + b"\0")
+                results.update(f"{name}\t{expected[0]}\t{extra}\n".encode())
+                counts[expected[0]] += 1
+                if name == "val-var-var-borrow-inout-left-reverse":
+                    self.assertEqual(expected, ("L0135", (189, 195), (173, 174), (60, 79)))
+                if name == "var-var-val-inout-inout-right-reverse":
+                    self.assertEqual(expected, ("L0134", (172, 173), (135, 136), (80, 100)))
+        self.assertEqual(counts, {"ACCEPT": 52, "L0134": 52, "L0135": 24})
+        self.assertEqual(inputs.hexdigest(), "b1aacfa99f504ccf3af3876bc88a18eb86a35cfc5ed767bbf37abc33a9600f15")
+        self.assertEqual(results.hexdigest(), "e6b9eec32cbbf224be4c31013b7a2ab9ad2162142b6f43e8e3f5fe2ababd14e1")
+
+    def test_owned_batch_requires_a_distinct_host_entry(self):
+        with TemporaryDirectory() as tmp, patch.object(
+                matrix.field_matrix_host, "run", return_value=("PROCESS_ERROR", [])) as host:
+            report, exit_code = matrix.compare(Path(tmp), None, owned=True)
+            self.assertEqual((report["total"], exit_code), (128, 2))
+            self.assertEqual(host.call_args.kwargs, {"local_owner": True})
+        with patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit) as error:
+            matrix.main(["--rust-only", "--owned", "--named"])
+        self.assertEqual(error.exception.code, 2)
+
     def test_frozen_bytes_and_observations_cover_the_original_64_programs(self):
         reference = matrix.load_reference()
         counts = Counter()
@@ -165,3 +199,75 @@ class FieldMatrixTests(unittest.TestCase):
             self.assertEqual(report["matched"], 0)
             self.assertEqual(compiler.call_count, 64)
             self.assertTrue(all(row["compiler"]["verdict"] == "TIMEOUT" for row in report["failures"]))
+
+    def test_frontend_mode_cannot_select_a_subset_or_another_comparison(self):
+        for flags in (["--named"], ["--owned"], ["--rust-only"], ["--compiler", __file__]):
+            with self.subTest(flags=flags), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error:
+                matrix.main(["--frontend", *flags])
+            self.assertEqual(error.exception.code, 2)
+
+    def frontend_reference(self):
+        # 旧的三个独立入口是合并运行的逐例对照。
+        rows = {}
+        for named, owned in ((False, False), (True, False), (False, True)):
+            with TemporaryDirectory() as directory:
+                for _, _, source, _, expected, extra in matrix.prepare_cases(Path(directory), named, owned=owned):
+                    rows[source.parent.name] = ("MATCH", int(expected[0] != "ACCEPT") + extra, expected)
+        return rows
+
+    def test_frontend_runs_three_batches_and_generates_each_source_once(self):
+        rows = self.frontend_reference()
+        calls = []
+
+        def observe(sources, *, frontend, local_owner=False):
+            calls.append((len(sources), frontend, local_owner))
+            return "OK", [rows.pop(p.parent.name) for p in sources]
+
+        with patch.object(matrix.field_matrix_host, "run", side_effect=observe), patch.object(
+                matrix, "render", wraps=matrix.render) as render, patch("sys.stdout", io.StringIO()) as output:
+            self.assertEqual(matrix.main(["--frontend"]), 0)
+            report = json.loads(output.getvalue())
+        self.assertEqual(render.call_count, 384)
+        self.assertFalse(rows)
+        self.assertEqual(calls, [(64, True, False), (192, True, False), (128, True, True)])
+        self.assertEqual([report[k] for k in ("total", "compared", "frontend_matched", "matched", "kernel_diagnostics")],
+                         [384, 384, 384, 384, 304])
+        self.assertEqual({k: v["kernel_diagnostics"] for k, v in report["groups"].items()},
+                         {"positional": 54, "named": 162, "owned": 88})
+        self.assertEqual(report["failures"], [])
+
+    def test_frontend_checks_agreement_first_spans_and_later_counts_independently(self):
+        rows = self.frontend_reference()
+        first = next(iter(rows))
+        reverse = "reverse-inout-var-var-borrow-inout-left"
+        owned = "val-var-var-borrow-inout-left-reverse"
+        rows[first] = ("DIFFERENT", *rows[first][1:])
+        rows[reverse] = ("MATCH", 1, (*rows[reverse][2][:3], (81, 101)))
+        rows[owned] = ("MATCH", 2, rows[owned][2])
+
+        def observe(sources, **flags):
+            return "OK", [rows[p.parent.name] for p in sources]
+
+        with TemporaryDirectory() as tmp, patch.object(matrix.field_matrix_host, "run", side_effect=observe):
+            report, code = matrix.compare_frontend(Path(tmp))
+        self.assertEqual((code, report["frontend_matched"], report["matched"]), (1, 383, 381))
+        self.assertEqual([(f["group"], f["case"]) for f in report["failures"]],
+                         [("positional", first), ("named", reverse), ("owned", owned)])
+
+    def test_incomplete_frontend_observations_take_priority_and_preserve_other_batches(self):
+        rows = self.frontend_reference()
+
+        def observe(sources, **flags):
+            if len(sources) == 192:
+                return "PROTOCOL_ERROR", []
+            result = [rows[p.parent.name] for p in sources]
+            if len(sources) == 64:
+                result[0] = ("DIFFERENT", *result[0][1:])
+                result[1] = ("HOST_ERROR", None, None)
+            return "OK", result
+
+        with TemporaryDirectory() as tmp, patch.object(matrix.field_matrix_host, "run", side_effect=observe):
+            report, code = matrix.compare_frontend(Path(tmp))
+        self.assertEqual((code, report["total"], report["compared"], report["matched"]), (2, 384, 191, 190))
+        self.assertEqual(report["groups"]["named"]["rust_host"], "PROTOCOL_ERROR")
+        self.assertEqual(report["groups"]["owned"]["matched"], 128)
