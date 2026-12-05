@@ -1,6 +1,6 @@
 //! Boolean outcomes keep the reaching iteration bindings until a consumer selects an edge.
 use super::*;
-use crate::parser::{Expression, LiteralKind, PrefixOperator};
+use crate::parser::{BinaryOperator, Expression, PrefixOperator};
 
 #[derive(Clone, Default)]
 pub(super) struct PendingBooleanEdges {
@@ -40,7 +40,7 @@ impl Checker<'_> {
             return Ok(PendingBooleanEdges::default());
         }
         let mut negated = false;
-        let mut edges = loop {
+        loop {
             match self.ast().expressions().get(expression)?.payload() {
                 Expression::Group { expression: inner } => expression = *inner,
                 Expression::Prefix {
@@ -51,23 +51,26 @@ impl Checker<'_> {
                     expression = *operand;
                     negated = !negated;
                 }
-                Expression::Literal(LiteralKind::Boolean(value)) => {
-                    let bindings = &self.iteration_recovery.bindings;
-                    break PendingBooleanEdges {
-                        yes: value.then(|| bindings.clone()),
-                        no: (!value).then(|| bindings.clone()),
-                    };
-                }
-                _ => {
-                    break self
-                        .iteration_recovery
-                        .boolean_edges
-                        .get(&expression.index())
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            PendingBooleanEdges::unknown(&self.iteration_recovery.bindings)
-                        });
-                }
+                _ => break,
+            }
+        }
+        let mut edges = if let Some(edges) = self
+            .iteration_recovery
+            .boolean_edges
+            .get(&expression.index())
+        {
+            edges.clone()
+        } else {
+            let is_true = self
+                .syntactic_boolean_outcomes
+                .rhs_is_required(expression, BinaryOperator::LogicalAnd);
+            let is_false = self
+                .syntactic_boolean_outcomes
+                .rhs_is_required(expression, BinaryOperator::LogicalOr);
+            let bindings = &self.iteration_recovery.bindings;
+            PendingBooleanEdges {
+                yes: (!is_false).then(|| bindings.clone()),
+                no: (!is_true).then(|| bindings.clone()),
             }
         };
         if negated {
