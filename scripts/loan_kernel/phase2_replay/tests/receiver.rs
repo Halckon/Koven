@@ -99,9 +99,19 @@ fn different_roots_and_intervening_comments_preserve_argument_delivery() {
     }
 
     let consumed_result = MOVE.replace("consume(worker)", "consume(output)");
+    let checked = receiver_input::check_call(&consumed_result, "transfer").unwrap();
     assert_eq!(
-        check_call(&consumed_result, "transfer").unwrap_err(),
-        "return root was moved by the preceding call"
+        checked.result,
+        Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 1,
+            span: site(&consumed_result, "return output", "output", false),
+            conflict: None,
+        })
+    );
+    assert_eq!(
+        checked.prior_move,
+        Some(site(&consumed_result, "consume(output)", "output", false))
     );
     let early_conflict = MOVE.replace("return output", "return worker");
     assert!(matches!(
