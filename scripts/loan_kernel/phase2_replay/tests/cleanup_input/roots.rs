@@ -158,15 +158,15 @@ impl Source<'_> {
             return Err("requires a local of the exact lexical resource type".into());
         }
         let ty = intern(&mut slots.types, ty, class);
-        let local = slots.locals.len();
-        slots.locals.push((
+        let local = intern(
+            &mut slots.locals,
             symbol,
             Local {
                 ty,
                 mutable,
                 scoped,
             },
-        ));
+        );
         Ok((local, initializer))
     }
 
@@ -184,6 +184,24 @@ impl Source<'_> {
             return Err("root operand type differs from the declared slot".into());
         }
         Ok((index, ty))
+    }
+
+    fn assignment_operand(
+        &self,
+        value: ExpressionId,
+        slots: &Slots,
+        ty: UnitTypeId,
+    ) -> Result<Argument, String> {
+        let (local, rhs_type) = self.local(value, slots)?;
+        if rhs_type != ty
+            || self.typed.expression_category(self.id(value)) != Some(ExpressionCategory::Place)
+        {
+            return Err("requires a source place of the target resource type".into());
+        }
+        Ok(Argument {
+            local,
+            span: bytes(self.expression(value)?.span()),
+        })
     }
 
     fn replacement_target(
@@ -294,20 +312,10 @@ impl Source<'_> {
                     let (local, ty) =
                         self.replacement_target(*expression, *target, *value, slots)?;
                     if matches!(self.expression(*value)?.payload(), Expression::Name) {
-                        let (from, rhs_type) = self.local(*value, slots)?;
-                        if rhs_type != ty
-                            || self.typed.expression_category(self.id(*value))
-                                != Some(ExpressionCategory::Place)
-                        {
-                            return Err("requires a root place of the target resource type".into());
-                        }
                         // 槽间移交沿用原构造点，不登记新的构造字面量。
                         steps.push(Step {
                             op: Op::ReplaceFrom {
-                                source: Argument {
-                                    local: from,
-                                    span: bytes(self.expression(*value)?.span()),
-                                },
+                                source: self.assignment_operand(*value, slots, ty)?,
                                 to: local,
                             },
                             span,
