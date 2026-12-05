@@ -382,7 +382,13 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 宿主提交 `531cf2ec37eff89fdf699fe48d0e4a4a09ae6c54` 支持工厂声明一个不可变的局部资源并直接返回该局部。零参工厂可在构造前后打印；单个 Own 形参的工厂可以在消费形参之前或之后构造返回值。宿主根据声明身份识别返回的局部，`Init` 的源码区间指向实际构造表达式。工厂完成打印和消费后，`ReplaceFrom` 把同一个实例交给调用方目标，再关闭空槽。连续调用同一工厂，两次构造具有相同的源码区间和各自的初始化站点。回归分别核对覆盖和出口析构选中的站点。[工厂实现](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/roots/factory.rs) · [源码与轨迹回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory_local.rs)
 
-用 `scoped_print_witness FILE replaceIf --replacement-main` 重放完整入口。七份源码分别覆盖零参工厂、Own 工厂、两者都返回局部、先构造再消费、消费兄弟槽、重复调用以及在构造后打印 Unicode 和转义文字。前五份各输出 17 行、162 字节，后两份分别为 19 行、190 字节和 20 行、182 字节。固定工件来自 `728508a6a9945587526865b741e373752c982a1c`、`0f4f642ac8ec702af4e371ea91a38713b6ba46c7`、`9ffb63d766cabfa755d38098b565d8d33eedc2f5`。21 组原件与见证分别通过 `check` 和 `run`，运行输出与各自独立预期逐字节一致。可变局部、多个局部构造、返回其他实例、未消费的 Own 形参及未知效果仍由宿主拒绝。本组单独记录。
+用 `scoped_print_witness FILE replaceIf --replacement-main` 重放完整入口。七份源码分别覆盖零参工厂、Own 工厂、两者都返回局部、先构造再消费、消费兄弟槽、重复调用以及在构造后打印 Unicode 和转义文字。前五份各输出 17 行、162 字节，后两份分别为 19 行、190 字节和 20 行、182 字节。固定工件来自 `728508a6a9945587526865b741e373752c982a1c`、`0f4f642ac8ec702af4e371ea91a38713b6ba46c7`、`9ffb63d766cabfa755d38098b565d8d33eedc2f5`。21 组原件与见证分别通过 `check` 和 `run`，运行输出与各自独立预期逐字节一致。该版本拒绝可变局部、多个局部构造、返回其他实例、未消费的 Own 形参及未知效果。本组单独记录。
+
+### 返回值移交与工厂出口清理
+
+宿主提交 `e99ef1d7d22e3f3e4a3f954be4d2ca99a74c8931` 支持返回一个具名构造局部时由工厂自动清理仍持有的 Own 形参。返回时，`Transfer` 在真实 `return` 操作数处把实例移入调用表达式的临时槽。宿主依次关闭已空的局部和形参，随后通过调用方赋值处的 `ReplaceFrom` 安装返回值。该操作的 RHS 区间指向实际工厂调用。两个相邻调用可返回源自同一行构造代码的不同实例，各自的返回槽由调用点区分。[位置、身份和拒绝回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory_local.rs)
+
+在原样例第三个调用中，删除内部 `consume(previous)`，改为返回具名的新局部。传入覆盖目标自身时，工厂关闭形参回收旧实例，调用方安装返回值时该目标已空。传入兄弟槽时，工厂先回收兄弟实例，调用方再回收此前的目标。保留构造后打印的异槽对照依次输出 `after construct`、`sibling`、`handed off`、`join`、`handoff result`。#593 和 #600 两个固定工件分别以同槽、异槽和有无构造后打印检查了四份源码，两组版本的原程序与见证输出均逐字节一致。工厂再声明其他待析构局部时，两份原生工件均能执行；此版本的宿主拒绝生成该形态的见证。
 
 在仅调用两次 `replaceIf` 的入口中，真臂先执行 `original = fresh()`，再执行 `original = sibling`。工厂直接返回构造或经局部返回时，第二次赋值都应在合流前析构工厂实例一次。#600、#631 工件运行两种见证均得到预期的 79 字节，原件因待补全的 codegen facts 退出 2。将源槽改为可变并在真臂末尾追加 `sibling = Resource("refill")` 后，原件和见证均匹配 86 字节预期。
 
