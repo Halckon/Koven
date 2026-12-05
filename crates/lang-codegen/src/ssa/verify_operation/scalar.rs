@@ -17,10 +17,9 @@ pub(super) fn float_contract(
         module.type_kind(ty),
         Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
     ) && single_value_result(results) == Some(ty)
-        && match (operator, right) {
-            (FloatOperator::Negate, None) => true,
-            (FloatOperator::Negate, Some(_)) | (_, None) => false,
-            (_, Some(right)) => value_type(function, right) == Some(ty),
+        && match right {
+            None => operator.is_unary(),
+            Some(right) => !operator.is_unary() && value_type(function, right) == Some(ty),
         }
 }
 
@@ -173,6 +172,22 @@ mod tests {
         assert!(!check(FloatOperator::Add, left, None, f32));
         assert!(!check(FloatOperator::Negate, left, Some(left), f32));
         assert!(!check(FloatOperator::Negate, flag, None, boolean));
+        // SPEC-0879：一元数学运算拒绝右操作数，min/max 要求同位宽右操作数。
+        for unary in [
+            FloatOperator::Abs,
+            FloatOperator::Sqrt,
+            FloatOperator::Floor,
+            FloatOperator::Ceil,
+            FloatOperator::RoundHalfEven,
+        ] {
+            assert!(check(unary, left, None, f32));
+            assert!(!check(unary, left, Some(left), f32));
+        }
+        for binary in [FloatOperator::Minimum, FloatOperator::Maximum] {
+            assert!(check(binary, left, Some(left), f32));
+            assert!(!check(binary, left, None, f32));
+            assert!(!check(binary, left, Some(wide), f32));
+        }
         for results in [
             &[][..],
             &[EntityType::Value(f32), EntityType::Value(f32)][..],

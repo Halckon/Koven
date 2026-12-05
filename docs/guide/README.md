@@ -37,7 +37,7 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
-- v0.56 继承 v0.55，启用[基础数学 `koven.math`](13-program-runtime-standard-library.md#基础数学-kovenmath)的常量、取整、开方、绝对值与最值。
+- v0.56 继承 v0.55，启用[基础数学 `koven.math`](13-program-runtime-standard-library.md#基础数学-kovenmath)的取整、开方、绝对值与最值。
   参见[启用账本](../archive/migrations/v0.56-enablement.md)。
 
 - v0.55 继承 v0.54，明确[无库缓冲的 stderr](13-program-runtime-standard-library.md#无库缓冲的-stderr)写入、刷新与错误合同。

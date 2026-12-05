@@ -449,6 +449,23 @@ impl Builder<'_, '_> {
                     index,
                 }
             }
+            // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
+            (TextPrimitiveKind::Math { operation, .. }, operands) => {
+                let operator = math_operator(operation);
+                match operands {
+                    [left] if !operation.is_binary() => ROp::FloatArithmetic {
+                        operator,
+                        left: self.text_index_slot(*left, span)?,
+                        right: None,
+                    },
+                    [left, right] if operation.is_binary() => ROp::FloatArithmetic {
+                        operator,
+                        left: self.text_index_slot(*left, span)?,
+                        right: Some(self.text_index_slot(*right, span)?),
+                    },
+                    _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
+                }
+            }
             _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
         };
         Ok(Lowered::Value(self.typed_value(op, expression)?))
@@ -664,3 +681,20 @@ impl Builder<'_, '_> {
 }
 
 pub(in crate::ssa::refine::build) mod replacement;
+
+/// 前端数学运算到 SSA 浮点运算符的一一对应。
+fn math_operator(
+    operation: lang_frontend::type_checking::MathOperation,
+) -> crate::ssa::model::FloatOperator {
+    use crate::ssa::model::FloatOperator;
+    use lang_frontend::type_checking::MathOperation as M;
+    match operation {
+        M::Abs => FloatOperator::Abs,
+        M::Sqrt => FloatOperator::Sqrt,
+        M::Floor => FloatOperator::Floor,
+        M::Ceil => FloatOperator::Ceil,
+        M::RoundHalfEven => FloatOperator::RoundHalfEven,
+        M::Minimum => FloatOperator::Minimum,
+        M::Maximum => FloatOperator::Maximum,
+    }
+}

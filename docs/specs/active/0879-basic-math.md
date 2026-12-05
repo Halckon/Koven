@@ -10,8 +10,8 @@
 | 语言规范 | [Guide 13 基础数学](../../guide/13-program-runtime-standard-library.md#基础数学-kovenmath) |
 | 启用账本 | [v0.56](../../archive/migrations/v0.56-enablement.md) |
 
-`koven/math/math.ko` 以 Koven 源码声明 `PI`、`E` 与全部重载。整数 `abs`/`checkedAbs`/`min`/`max`
-完全由 Koven 实现：`-x` 沿既有溢出 abort，`checkedAbs` 复用 `checkedSub`。浮点操作经只对该
+`koven/math/math.ko` 以 Koven 源码声明全部重载。整数 `abs`/`checkedAbs`/`min`/`max`
+完全由 Koven 实现：`-x` 沿既有溢出 abort，`checkedAbs` 复用 `checkedMinus`。浮点操作经只对该
 标准源身份授权的宿主原语进入 SSA 既有的 `FloatArithmetic`，新增一元 `Abs`、`Sqrt`、`Floor`、`Ceil`、
 `RoundHalfEven` 与二元 `Minimum`、`Maximum`，分别降为 LLVM `fabs`、`sqrt`、`floor`、`ceil`、`roundeven`、
 `minimum`、`maximum` 内建函数，按操作数位宽计算。不新增依赖。
@@ -19,6 +19,8 @@
 ## 非目标
 
 `pow`、`absoluteValue`、`sign` 等扩展形式成员；三角、指数与对数；`koven.time`；随机数。
+`PI`/`E`：Guide 05 的 `const val` 只接受 Boolean、整数、Char 与 String，对齐 Kotlin 的 `const val PI: Double`
+需要先放宽常量类型，待用户裁定。
 
 ## 验收
 

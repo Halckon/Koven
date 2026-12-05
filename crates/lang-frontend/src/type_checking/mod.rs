@@ -125,7 +125,7 @@ mod string_length;
 mod text_extension;
 mod text_primitive;
 pub use text_extension::{BoundTextExtensionKind as TextExtensionKind, TextExtensionBinding};
-pub use text_primitive::TextPrimitiveKind;
+pub use text_primitive::{MathOperation, TextPrimitiveKind};
 
 use crate::name_resolution::NameEnvironment;
 
@@ -278,6 +278,24 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
             callable,
         )
     });
+    // SPEC-0879：浮点数学原语与文本原语同样全局声明、按授权源身份准入。
+    let math_primitives = [true, false]
+        .into_iter()
+        .flat_map(|double| {
+            MathOperation::ALL
+                .into_iter()
+                .map(move |operation| TextPrimitiveKind::Math { operation, double })
+        })
+        .map(|kind| {
+            let TextPrimitiveKind::Math { operation, double } = kind else {
+                unreachable!("only math kinds are enumerated here")
+            };
+            let symbol = names
+                .declare_function(operation.primitive_name(double))
+                .expect("math primitive names must remain unique");
+            (symbol, IntrinsicCallable::Text(kind))
+        })
+        .collect::<Vec<_>>();
     let stdout_write = names.register_stdout_write_primitive();
     let stderr_write = names.register_stderr_write_primitive();
     let mut types = TypeEnvironment::new(&names);
@@ -293,6 +311,11 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
             IntrinsicCallable::Text(TextPrimitiveKind::StderrWrite),
         )
         .expect("the stderr primitive symbol must match its type environment");
+    for (symbol, callable) in math_primitives {
+        types
+            .bind_intrinsic_callable(symbol, callable)
+            .expect("math primitive symbols must match their type environment");
+    }
     for (symbol, builtin) in builtins {
         types
             .bind_builtin(symbol, builtin)
@@ -423,6 +446,20 @@ mod tests {
             "textUtf8ErrorOffset",
             "textCopyBytes",
             "textCopySlice",
+            "mathDoubleAbs",
+            "mathDoubleSqrt",
+            "mathDoubleFloor",
+            "mathDoubleCeil",
+            "mathDoubleRound",
+            "mathDoubleMin",
+            "mathDoubleMax",
+            "mathFloatAbs",
+            "mathFloatSqrt",
+            "mathFloatFloor",
+            "mathFloatCeil",
+            "mathFloatRound",
+            "mathFloatMin",
+            "mathFloatMax",
             "stdOutputWrite",
             "stdErrorWrite",
         ]);

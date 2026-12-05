@@ -162,5 +162,18 @@ fn verify_text_primitive_signatures_exhaustive() {
                 TextOperandType::Builtin(BuiltinType::String)
             ));
         }
+        TextPrimitiveKind::Math { operation, double } => {
+            let width = if double {
+                BuiltinType::Double
+            } else {
+                BuiltinType::Float
+            };
+            assert_eq!(params.len(), if operation.is_binary() { 2 } else { 1 });
+            assert!(params.iter().all(|param| matches!(
+                param,
+                TextOperandType::Builtin(builtin) if *builtin == width
+            )));
+            assert!(matches!(result, TextOperandType::Builtin(builtin) if builtin == width));
+        }
     }
 }

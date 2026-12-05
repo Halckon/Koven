@@ -41,3 +41,24 @@ fn text_primitive_signatures_never_return_raw_bytes() {
         assert!(!matches!(result, TextOperandType::Bytes));
     }
 }
+
+/// SPEC-0879：每个数学原语的参数与结果同为其位宽的浮点类型，min/max 为二元。
+#[test]
+fn math_primitive_signatures_keep_their_float_width() {
+    use super::{BuiltinType, MathOperation};
+    for double in [true, false] {
+        let width = if double {
+            BuiltinType::Double
+        } else {
+            BuiltinType::Float
+        };
+        for operation in MathOperation::ALL {
+            let (params, result) = TextPrimitiveKind::Math { operation, double }.signature();
+            assert_eq!(params.len(), if operation.is_binary() { 2 } else { 1 });
+            assert!(params.iter().all(
+                |param| matches!(param, TextOperandType::Builtin(builtin) if *builtin == width)
+            ));
+            assert!(matches!(result, TextOperandType::Builtin(builtin) if builtin == width));
+        }
+    }
+}
