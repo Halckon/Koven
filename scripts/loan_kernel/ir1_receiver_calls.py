@@ -100,11 +100,14 @@ def matches_graph(source: Path, fixture: Fixture, result: ownership.OwnershipRes
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
-    parser.add_argument("--phase2-host", type=Path, help="用已编译的 receiver_check 比对十二个源码变体")
+    parser.add_argument("--phase2-host", type=Path, help="用已编译的 receiver_check 比对源码，默认十二例")
+    parser.add_argument("--return-moves", action="store_true", help="仅比对返回已交付根的四例，需 --phase2-host")
     args = parser.parse_args(argv)
+    if args.return_moves and args.phase2_host is None:
+        parser.error("--return-moves requires --phase2-host")
     if args.phase2_host is not None:
         from .receiver_differential import run
-        return run(args.compiler, args.phase2_host)
+        return run(args.compiler, args.phase2_host, return_moves=args.return_moves)
     compiler = args.compiler.resolve(strict=True)
     cases = []
     for name, fixture in FIXTURES.items():

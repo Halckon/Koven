@@ -65,7 +65,8 @@ fn recovery_cannot_supply_an_origin_but_other_rejections_still_rule_out_a_common
 }
 
 #[test]
-fn assignment_support_and_storage_validation_do_not_depend_on_the_failure_count() {
+fn a_coarse_join_report_does_not_hide_the_common_origin_found_by_recovery() {
+    // 合流后槽 1 只是可能有值。粗略检查误报 Move(1)，具体入口恢复证明它总可用。
     let assign = Op::ReplaceFrom {
         source: Argument {
             local: 0,
@@ -74,9 +75,59 @@ fn assignment_support_and_storage_validation_do_not_depend_on_the_failure_count(
         to: 1,
     };
     let mut cfg = fixture(vec![
-        block(&[(Init(0), 1), (Move(0), 4), (Move(0), 8)], Return),
-        block(&[(assign, 12)], Return),
+        block(&[], Branch(1, 2)),
+        block(&[(Init(0), 1)], Goto(3)),
+        block(
+            &[(Init(1), 4), (Init(0), 6), (Move(0), 8), (Move(0), 24)],
+            Goto(3),
+        ),
+        block(&[(assign, 10), (Move(1), 20)], Return),
     ]);
+    cfg.blocks[3].statements[0].span = Span { start: 10, end: 16 };
+    cfg.locals[0].mutable = true;
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    assert_eq!(common_prior_move(&cfg), Ok(Some(site(8))));
+}
+
+#[test]
+fn support_and_storage_validation_do_not_depend_on_the_failure_count() {
+    let mut cfg = fixture(vec![
+        block(&[(Init(0), 1), (Move(0), 4), (Move(0), 8)], Return),
+        block(&[], Return),
+    ]);
+    // 未知字段类型只在可达后阻止查询；两种查询给出同一 Failure。
+    cfg.types.push(TypeClass::Unknown);
+    cfg.callees.push(vec![
+        Parameter {
+            ty: 1,
+            mode: Mode::Shared,
+        },
+        Parameter {
+            ty: 0,
+            mode: Mode::Own,
+        },
+    ]);
+    cfg.blocks[1].statements.push(Statement {
+        op: Op::CallSharedFieldOwn {
+            callee: 0,
+            arguments: [
+                Argument {
+                    local: 0,
+                    span: site(10),
+                },
+                Argument {
+                    local: 1,
+                    span: site(14),
+                },
+            ],
+            field: Field {
+                owner: 0,
+                ty: 1,
+                span: site(2),
+            },
+        },
+        span: Span { start: 8, end: 20 },
+    });
     assert_eq!(common_prior_move(&cfg), Ok(Some(site(4))));
     cfg.blocks[0].edge = Goto(1);
     assert!(matches!(
@@ -85,7 +136,8 @@ fn assignment_support_and_storage_validation_do_not_depend_on_the_failure_count(
     ));
     assert_eq!(common_prior_move(&cfg), unique_prior_move(&cfg));
 
-    cfg.blocks[1].edge = Goto(2);
+    // 去掉不支持的调用，单独检查可达的存储合同错误。
+    cfg.blocks[1] = block(&[], Goto(2));
     cfg.blocks
         .push(block(&[(Init(0), 20), (Init(0), 24)], Return));
     assert!(matches!(unique_prior_move(&cfg), Err(Failure::Invalid(_))));
@@ -265,6 +317,48 @@ fn two_own_arguments_identify_the_first_operand_but_three_report_two_failures() 
 }
 
 #[test]
+fn a_later_borrow_in_the_same_call_can_trace_the_first_owned_operand() {
+    for mode in [Mode::Shared, Mode::Inout] {
+        let mut cfg = call_fixture(
+            vec![block(&[(Init(1), 1)], Goto(1)), call_block(&[1, 1], Return)],
+            &[Mode::Own, mode],
+        );
+        assert!(matches!(
+            check_flow(cfg.clone()),
+            Err(Failure::Reject { code: "LOAN_UNAVAILABLE", span, .. }) if span == site(14)
+        ));
+        assert_eq!(unique_prior_move(&cfg), Ok(Some(site(10))));
+
+        // 先借后交是权限冲突，不能把借用当作消费点。
+        cfg.callees[0].reverse();
+        assert_eq!(unique_prior_move(&cfg), Ok(None));
+    }
+}
+
+#[test]
+fn a_failed_borrow_needs_a_unique_reaching_move_on_every_failing_path() {
+    let mut cfg = call_fixture(
+        vec![
+            block(&[(Init(1), 1)], Branch(1, 2)),
+            block(&[(Move(1), 4)], Goto(3)),
+            block(&[], Goto(3)),
+            call_block(&[1], Return),
+        ],
+        &[Mode::Inout],
+    );
+    assert_eq!(unique_prior_move(&cfg), Ok(Some(site(4))));
+    cfg.locals[1].mutable = false;
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    cfg.callees[0][0].mode = Mode::Shared;
+    cfg.blocks[2] = block(&[(Move(1), 4)], Goto(3));
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    cfg.blocks[0] = block(&[], Branch(1, 2));
+    cfg.blocks[1] = block(&[(Init(1), 1), (Move(1), 4)], Goto(3));
+    cfg.blocks[2] = block(&[], Goto(3));
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+}
+
+#[test]
 fn a_successful_call_consumes_each_owned_root_at_its_own_operand() {
     let mut cfg = call_fixture(
         vec![
@@ -370,3 +464,5 @@ fn invalid_storage_precedes_a_move_witness_and_invalid_structure_precedes_capabi
     cfg.blocks.push(block(&[], Goto(99)));
     assert!(matches!(unique_prior_move(&cfg), Err(Failure::Invalid(_))));
 }
+
+mod linear;

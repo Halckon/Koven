@@ -3,7 +3,7 @@
 import io
 import json
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -29,6 +29,60 @@ class ReceiverCallTests(unittest.TestCase):
 
 
 class ReceiverMatrixTests(unittest.TestCase):
+    def test_return_moves_requires_host_and_counts_only_four_return_variants(self):
+        args = ["--compiler", __file__, "--return-moves"]
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit) as error:
+            calls.main(args)
+        self.assertEqual(2, error.exception.code)
+        self.assertIn("--return-moves requires --phase2-host", errors.getvalue())
+        output = io.StringIO()
+        with patch.object(diff.tdv, "v1_check", return_value={"verdict": "ACCEPT"}), \
+             patch.object(diff, "_host_check", return_value={"verdict": "ACCEPT"}), redirect_stdout(output):
+            self.assertEqual(1, calls.main([*args, "--phase2-host", __file__]))
+        report = json.loads(output.getvalue())
+        self.assertEqual((4, 4, 4), (report["expected_total"], report["total"], report["unique_sources"]))
+        self.assertEqual(["L0131", "L0131", "L0135", "L0135"],
+                         sorted(row["expected"]["v1_code"] for row in report["rows"]))
+
+    def test_return_moves_preserves_earlier_conflict_or_reports_the_consumed_root(self):
+        original = {case.name: case for case in cases()}
+        for case in cases(return_moves=True):
+            base = original[case.name.removesuffix("-return-moved")]
+            operand = case.source.split(b".update(consume(")[1].split(b")")[0]
+            self.assertEqual(base.source.split(b"return ")[0], case.source.split(b"return ")[0])
+            self.assertEqual(operand, case.source.split(b"return ")[1].splitlines()[0])
+            if base.conflict:
+                self.assertEqual((base.conflict, base.primary, base.origin, base.parameter, None),
+                                 (case.conflict, case.primary, case.origin, case.parameter, case.prior_move))
+            else:
+                self.assertEqual(("MOVE_UNAVAILABLE", None, None), (case.conflict, case.origin, case.parameter))
+                self.assertEqual(operand, case.source[slice(*case.primary)])
+                self.assertEqual(operand, case.source[slice(*case.prior_move)])
+                self.assertLess(case.prior_move[0], case.primary[0])
+
+    def test_return_move_requires_exact_v1_diagnostic_and_prior_move_label(self):
+        case = next(c for c in cases(return_moves=True) if c.name.endswith("other-original-return-moved"))
+        source = Path(case.name + ".ko")
+        expected = diff._expected(case)
+        self.assertEqual({"verdict": "REJECT", "code": "MOVE_UNAVAILABLE",
+                          "primary": [326, 332], "prior_move": [306, 312]}, expected)
+
+        def location(start, line, column):
+            return {"source": source.name, "byte_start": start, "byte_end": start + 6,
+                    "start": {"line": line, "column": column}, "end": {"line": line, "column": column + 6}}
+
+        primary = location(326, 11, 12)
+        label = {"kind": "label", "message": "value was moved here", "location": location(306, 10, 27)}
+        error = {"severity": "error", "code": "L0131", "message": "use of moved value",
+                 "primary": primary, "details": [label]}
+        for changes in ({}, {"code": "L0135"}, {"message": "wrong"}, {"primary": label["location"]},
+                        {"details": []}, {"details": [label, label]},
+                        {"details": [dict(label, message="conflicting loan starts here")]},
+                        {"details": [dict(label, location=primary)]}):
+            result = {"verdict": "REJECT", "diagnostics": [{**error, **changes}]}
+            self.assertEqual(not changes, diff._compiler_matches(result, source, case.source, expected), changes)
+
     def test_same_sources_keep_independent_expectations_and_original_byte_spans(self):
         matrix = list(cases())
         self.assertEqual(12, len({row.source for row in matrix}))
@@ -48,7 +102,9 @@ class ReceiverMatrixTests(unittest.TestCase):
 
     def test_host_requires_a_single_complete_record_and_valid_utf8_coordinates(self):
         source = "中文".encode()
-        reject = b'{"verdict":"REJECT","code":"LOAN_CONFLICT","primary":[0,3],"origin":[3,6]}\n'
+        reject = b'{"verdict":"REJECT","code":"LOAN_CONFLICT","primary":[0,3],"origin":[3,6],"parameter":[0,6]}\n'
+        activation = reject.replace(b"LOAN_CONFLICT", b"LOAN_ACTIVATION_CONFLICT")
+        moved = b'{"verdict":"REJECT","code":"MOVE_UNAVAILABLE","primary":[3,6],"prior_move":[0,3]}\n'
         accept = b'{"verdict":"ACCEPT"}'
         records = [
             (reject, "REJECT"), (accept + b"\n", "ACCEPT"), (accept, "ERROR"),
@@ -56,6 +112,15 @@ class ReceiverMatrixTests(unittest.TestCase):
             (b'{"verdict":"ERROR","verdict":"ACCEPT"}\n', "ERROR"),
             (reject.replace(b"[0,3]", b"[false,3]"), "ERROR"),
             (reject.replace(b"[0,3]", b"[0,2]"), "ERROR"),
+            (reject.replace(b"[0,6]", b"null"), "ERROR"),
+            (reject.replace(b"[0,6]", b"[false,6]"), "ERROR"),
+            (reject.replace(b"[0,6]", b"[1,6]"), "ERROR"),
+            (reject.replace(b"[0,6]", b"[0,7]"), "ERROR"),
+            (activation, "ERROR"),
+            (activation.replace(b',"parameter":[0,6]', b""), "REJECT"),
+            (moved, "REJECT"),
+            (moved.replace(b"prior_move", b"origin"), "ERROR"),
+            (moved.replace(b"[0,3]", b"[0,1]"), "ERROR"),
             (accept + b"\n" + accept + b"\n", "ERROR"),
         ]
         for raw, verdict in records:
@@ -64,6 +129,33 @@ class ReceiverMatrixTests(unittest.TestCase):
             ):
                 result = diff._host_check(Path("host"), Path("input.ko"), source)
                 self.assertEqual(verdict, result["verdict"])
+
+    def test_move_parameter_distinguishes_missing_evidence_from_disagreement(self):
+        matrix = {case.name: case for case in cases()}
+
+        def host(args, **kwargs):
+            case = matrix[Path(args[1]).stem]
+            record = {"verdict": "ACCEPT"}
+            if case.conflict:
+                record = {"verdict": "REJECT", "code": case.conflict,
+                          "primary": case.primary, "origin": case.origin}
+                if case.parameter and mode != "missing":
+                    record["parameter"] = case.primary if mode == "misplaced" else case.parameter
+            return CompletedProcess(args, 0, json.dumps(record).encode() + b"\n", b"")
+
+        for mode, exit_code, status, comparable, matched in (
+            ("correct", 0, "MATCH", 12, 12),
+            ("missing", 2, "INCOMPLETE", 10, 10),
+            ("misplaced", 1, "MISMATCH", 12, 10),
+        ):
+            output = io.StringIO()
+            with self.subTest(mode=mode), patch.object(diff.subprocess, "run", side_effect=host), \
+                 patch.object(diff.tdv, "v1_check", return_value={"verdict": "ACCEPT"}), \
+                 patch.object(diff, "_compiler_matches", return_value=True), redirect_stdout(output):
+                self.assertEqual(exit_code, diff.run(Path(__file__), Path(__file__)))
+                report = json.loads(output.getvalue())
+                self.assertEqual((status, comparable, matched),
+                                 (report["status"], report["comparable"], report["matched"]))
 
     def test_missing_tool_preserves_other_engine_disagreement(self):
         data = io.StringIO()
