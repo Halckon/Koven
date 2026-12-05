@@ -710,43 +710,45 @@ fn collect_mutation_targets(
                     right,
                     ..
                 } => {
-                    match operator {
-                        BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
-                            if outcomes.rhs_is_bypassed(*left, *operator) => {}
-                        BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
-                            if !loops.is_empty() && outcomes.may_contain_loop_jump(*right)? =>
-                        {
-                            pending.push(Pending::LogicalRight {
-                                left: *left,
-                                right: *right,
-                                left_result: *operator == BinaryOperator::LogicalAnd,
-                                first_write: targets.len(),
-                            });
+                    if !operand_stops(*left, &mut syntactic_jumps)? {
+                        match operator {
+                            BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
+                                if outcomes.rhs_is_bypassed(*left, *operator) => {}
+                            BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
+                                if !loops.is_empty()
+                                    && outcomes.may_contain_loop_jump(*right)? =>
+                            {
+                                pending.push(Pending::LogicalRight {
+                                    left: *left,
+                                    right: *right,
+                                    left_result: *operator == BinaryOperator::LogicalAnd,
+                                    first_write: targets.len(),
+                                });
+                            }
+                            BinaryOperator::LogicalAnd
+                            | BinaryOperator::LogicalOr
+                            | BinaryOperator::Elvis => {
+                                pending.push(Pending::Conditional(ConditionalSite::RightOperand(
+                                    *right,
+                                )));
+                            }
+                            _ => pending.push(Pending::Expression(*right)),
                         }
-                        BinaryOperator::LogicalAnd
-                        | BinaryOperator::LogicalOr
-                        | BinaryOperator::Elvis => {
-                            pending
-                                .push(Pending::Conditional(ConditionalSite::RightOperand(*right)));
-                        }
-                        _ if !operand_stops(*left, &mut syntactic_jumps)? => {
-                            pending.push(Pending::Expression(*right));
-                        }
-                        _ => {}
                     }
                     pending.push(Pending::Expression(*left));
                 }
                 Expression::Assignment { target, value, .. } => {
-                    let target_completes = expression_completes(*target)?
+                    let target_completes = !operand_stops(*target, &mut syntactic_jumps)?
                         && match ast.expressions().get(*target)?.payload() {
                             // Container writes check the receiver and index without a read.
                             Expression::Index { receiver, index } => {
-                                expression_completes(*receiver)? && expression_completes(*index)?
+                                !operand_stops(*receiver, &mut syntactic_jumps)?
+                                    && !operand_stops(*index, &mut syntactic_jumps)?
                             }
                             _ => true,
                         };
                     if target_completes {
-                        if expression_completes(*value)? {
+                        if !operand_stops(*value, &mut syntactic_jumps)? {
                             // A jump during operand evaluation precedes the store.
                             pending.push(Pending::Write(*target));
                         }
@@ -781,7 +783,7 @@ fn collect_mutation_targets(
                     pending[first_operand..].reverse();
                 }
                 Expression::Index { receiver, index } => {
-                    if expression_completes(*receiver)? {
+                    if !operand_stops(*receiver, &mut syntactic_jumps)? {
                         pending.push(Pending::Expression(*index));
                     }
                     pending.push(Pending::Expression(*receiver));

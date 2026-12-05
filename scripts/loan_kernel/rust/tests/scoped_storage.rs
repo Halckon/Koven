@@ -119,6 +119,15 @@ fn an_own_formal_preserves_the_actual_instance_on_each_loop_entry() {
 }
 
 #[test]
+fn pure_moves_through_transfers_and_own_formals_need_no_resource_instance() {
+    let mut cfg = loop_input();
+    cfg.types[0] = koven_offline_kernel::input::TypeClass::PureMoveOnly;
+    assert_eq!(trace::replay(&cfg, &path(2)), Ok(vec![]));
+    cfg.blocks[1].statements[3].op = Op::BindOwn { from: 0, to: 1 };
+    assert_eq!(trace::replay(&cfg, &path(2)), Ok(vec![]));
+}
+
+#[test]
 fn a_callee_can_enter_only_after_the_actual_argument_is_available() {
     use koven_offline_kernel::{input::Span, ownership};
     let actual = Span { start: 20, end: 21 };
