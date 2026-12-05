@@ -10,10 +10,7 @@ use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     parser::{AssignmentOperator, Expression, Item, NameMarker, Statement, VariableKind},
-    type_checking::{
-        BuiltinType, ExpressionCategory, ParameterMode, UnitCallTarget, UnitConstructionTarget,
-        UnitTypeId, UnitTypeKind, UnitTypeRefId,
-    },
+    type_checking::{ExpressionCategory, ParameterMode, UnitCallTarget, UnitTypeId, UnitTypeRefId},
 };
 
 pub(super) enum Initializer {
@@ -56,34 +53,7 @@ fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {
 
 impl Source<'_> {
     fn constructor(&self, expr: ExpressionId) -> Result<(UnitTypeId, Span), String> {
-        let value = self.direct_operand(expr)?;
-        let literal = self.literal_text(value)?;
-        let ctor = self
-            .typed
-            .construction(self.id(expr))
-            .ok_or("expected a resolved constructor")?;
-        let UnitConstructionTarget::Nominal(owner) = ctor.target() else {
-            return Err("expected direct nominal construction".into());
-        };
-        let [arg] = ctor.arguments() else {
-            return Err("expected one constructor field argument".into());
-        };
-        let ty = ctor.result_type();
-        let string = self.builtin(BuiltinType::String)?;
-        if !matches!(self.typed.types().get(ty), Some(UnitTypeKind::Nominal { declaration, arguments })
-            if *declaration == owner && arguments.is_empty())
-            || self.typed.expression_type(self.id(expr)) != Some(ty)
-            || arg.argument() != self.id(value)
-            || arg.parameter_index() != 0
-            || arg.evaluation_index() != 0
-            || self.typed.expression_type(self.id(value)) != Some(string)
-            || arg.parameter_type() != string
-            || arg.category() != ExpressionCategory::Temporary
-        {
-            return Err("constructor type or literal field mapping differs from the source".into());
-        }
-        super::resource::check(self, owner)?;
-        Ok((ty, literal))
+        self.resource_constructor(expr, |value| self.literal_text(value))
     }
 
     pub(super) fn declare(

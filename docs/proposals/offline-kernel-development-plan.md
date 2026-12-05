@@ -578,11 +578,11 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 ### 局部完整解构与普通字段移出
 
-[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。输入限于一个具名 Own 参数，首条语句完整解构这个值类，后续仅允许把根或某个绑定直接传给单参数、按值接收并返回 Unit 的同步调用。普通字段投影仍走上面的值用途检查。这里不展开任意 initializer、分支或被调函数体。
+[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。源可以是具名 Own 参数、工厂返回值或直接构造的临时值。对于具名参数，完整解构这个值类前，可以先通过单实参调用把整根按值交付一次。解构后允许把根、根的一级字段或某个绑定直接传给按值接收并返回 Unit 的同步调用。所有实参必须显式给出。没有解构的普通字段投影仍走上面的值用途检查。直线入口不展开任意 initializer、分支或被调函数体。下文另有一个分支对照入口。
 
-[单文件宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural.rs)读取 Phase 2 交付的解构身份、模式、实例化类型和绑定符号。字段下标按主构造器声明顺序确定，绑定顺序来自模式。内核先校验整份排列和后续用途，再一次建立所有绑定。Copy 保留源。Consume 在 initializer 消费整根，分量沿用入口字段身份。再次交付根或已移走的绑定时，首个 L0131 同时保留本次实参、先前移动和所选形参区间。
+[单文件宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural.rs)读取 Phase 2 交付的解构身份、模式、实例化类型和绑定符号。字段下标按主构造器声明顺序确定，绑定顺序来自模式。内核先校验整份排列和后续用途，再一次建立所有绑定。Copy 保留源。Consume 要求根仍可用，在 initializer 消费整根，分量沿用入口字段身份。再次交付根或已移走的绑定时，首个 L0131 同时保留本次实参、先前移动和所选形参区间。
 
-成功时只列出本函数的词法资源义务。已经交付的分量按调用次序记录，剩余分量按绑定逆序退出。纯移动分量仍检查可用性，立即释放的位置另计。该查询独立于通用 CFG 清理计划。
+成功时只列出本函数的词法资源义务。已经交付的分量按实参求值次序记录，剩余分量按绑定逆序退出。纯移动分量仍检查可用性，立即释放的位置另计。该查询独立于通用 CFG 清理计划。
 
 从仓库根运行以下两组回归。
 
@@ -603,6 +603,146 @@ cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/
 | second, first | first | second | A、B |
 
 把同样四例的 Pair 换为 `Pair<Resource, Resource>` 后，离线义务不变。两版静态检查仍通过，构建和运行均在 lowering 报 `UnsupportedNode`，退出 2。另一个直接读取泛型聚合字段的对照去掉了解构也失败。具体节点未定位，泛型原生析构仍缺证据。#518 固定语料与 #519 条件析构各自保持原计数。
+
+再缩小到仅构造的对照。沿用带打印析构的 Resource 和泛型 Pair，在 main 内只执行 `val pair = Pair(Resource("A".clone()), Resource("B".clone()))` 和 `println("leave")`。两版静态检查通过，运行仍在 lowering 失败。显式提供构造类型实参或给 pair 标注类型，结果相同。以下变化分别从该最小输入出发。
+
+| 变化 | 两版原生结果 |
+|---|---|
+| 只将 Pair 改为两个具体 Resource 字段的非泛型值类 | 依次打印 leave、B、A |
+| 只移除 Resource 的析构 | 打印 leave |
+| 移除析构，直接解构构造结果，依次交付 first、second 给打印名称的 Own 函数，末行改打印 done | 两种绑定顺序均在 lowering 失败 |
+
+另以 `Pair<Int, Int>` 核对可复制分量。直接构造或从无参工厂返回后按 second、first 绑定，按 first、second 打印均得到 `11 22`。这些对照表明，触发上述资源样例的失败无需读取字段或解构。失败的具体节点仍未定位。
+
+解构后的 `first` 与 `pair.first` 分别检查绑定和源根。宿主复用普通字段投影，核对接收者、字段声明和实例化类型。Copy 根仍可用，所有字段均可复制。Consume 根已移走，读取任一字段均先报 L0131，主区间为成员名，来源为解构右侧。单独交付不可复制字段的 L0132 对照仍要求根可用。绑定的成员和多层投影保持范围外。
+
+上述两版工件对新增五份输入的静态结果一致。复制后混用两种写法并交付整根通过。两个单错例分别读取已消费根的可复制和非复制字段。另两个多错例交换字段读取和绑定重复交付的先后。四例首错的主区间、移动来源及形参区间均匹配。离线查询只返回首错。
+
+解构前交付整根时，宿主只接受一次直接的单实参 Own 调用，按符号核对实参确实是该根。上述两版工件另核对三份静态输入。可复制根在调用和解构后仍能交付两个绑定及整根。消费式解构在初始化表达式处报 L0131，只关联前一次交付的实参。此处没有当前形参，离线结果也不发布绑定交付或析构计划。无论后续是否交付 `first`，两版均只报这一个错误。即使可以预见该错误，超出范围的后缀仍会阻止整份投影。
+
+[工厂返回值解构](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/factory.rs)限于无参入口的首条语句。右侧直接调用同文件、有函数体、无泛型形参的零参顶层函数。宿主按已选声明核对 Owned 结果与解构源类型，保留整个调用区间。临时值没有根符号，后续只能交付绑定。离线义务从正常返回开始，不推断工厂必返回、资源如何构造或调用执行次数。
+
+上述两版工件对同源码分别执行 `check` 和 `run`。正反序各有不交付和交付 first 两例，另有同名重载时交付 first 一例。五例均只打印一次 make，最后打印 done。中间输出在不交付时分别为 B、A 和 A、B，交付时均为 take、A、B。第六例重复交付 first，两版均报 L0131，主区间 [365,370)、首次移动 [349,354)、形参 [241,259)。另在 probe 退出前打印 leave，交付 first 的两种绑定顺序下的输出均为 make、take、A、leave、B、done。泛型聚合的原生缺口仍保留。
+
+同一调用内，宿主按实参书写顺序检查移动，按所选形参定位诊断。交付记录止于调用方。两版工件另对五份双实参源码执行 `check` 和 `run`。三个正例均打印一次 make、both，最后打印 done。下表分开列出调用方的交付顺序和被调方的实际析构输出。
+
+| 实参 | 交付 | 析构输出 |
+|---|---|---|
+| `first, second` | A、B | B、A |
+| `right = second, left = first` | B、A | B、A |
+| `right = first, left = second` | A、B | A、B |
+
+重复交付的两例均报 L0131。按位置两次传入 second 时，第二个实参关联 right。依次写 `right = first, left = first` 时，第二个实参关联 left。两例均核对主区间、首次移动与形参声明。若有任一实参超出投影范围，即使更早的调用会报错，宿主也拒绝整份输入。
+
+[直接构造后解构](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/construction.rs)也限于无参入口首句。外层为值类主构造，实参限 Int 字面量、只接收 Int 字面量的普通类构造（可无参）或上述零参工厂。宿主按 Phase 2 的求值下标找回源码实参，再按字段声明身份和实例化类型核对分量。它按字段保存实参区间，便于把交付和剩余义务追溯到同型实参。内核只处理构造正常完成后的义务，不模拟实参求值或构造中断。
+
+两版工件对下列同源码执行 `check` 和 `run`。工厂 a、b 各打印一次小写标记，返回的资源分别在析构时打印 A、B。表中省略末行 done，交付例均调用打印 take 的接收函数。
+
+| 构造实参 | 绑定顺序 | 交付 | 输出 |
+|---|---|---|---|
+| `second = b(), first = a()` | first, second | 无 | b、a、B、A |
+| `second = b(), first = a()` | second, first | 无 | b、a、A、B |
+| `second = b(), first = a()` | second, first | first | b、a、take、A、B |
+| `first = b(), second = a()` | second, first | first | b、a、take、B、A |
+| `a(), b()` | second, first | first | a、b、take、A、B |
+
+第三行再交付一次 first 时，两版均报 L0131，主区间 [431,436)、首次交付 [415,420)、形参 [282,300)。泛型 Int 双字段重复交付打印 11、22、11、22。混合 Resource 和 Int 时，具体类型重复读取 second 后析构 first，打印 22、22、11。泛型混合例无论显式提供还是推断类型实参，静态检查通过、离线义务相同，原生仍在 lowering 报 `UnsupportedNode`。
+
+### 解构后按分支交付与合流清理
+
+[分支宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural/join.rs)只接收一个 Boolean 守卫。首句直接构造并完整解构两个同型词法资源，随后按该形参分支。两臂和公共后缀各允许零或一次调用，每次显式交付一或两个同型 Own 实参。宿主先投影全部语句，任一处超出范围就拒绝整份输入。
+
+整图从解构正常完成后开始。两个 `Init` 按绑定顺序登记已经持有的分量，位置回指原构造实参。这里没有再次求值、额外的整根实例或可观察的中间状态。两条路径和整图共享 Phase 2 投影，分别计算所有权和退出义务。[同源回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/join.rs)对照逐路径解构、整图可用性、全部返回轨迹和出口标志。沿用上节的 `fields` 测试命令。
+
+| 真臂交付 first 时 | 真路退出 | 假路退出 | 需要标志的绑定 |
+|---|---|---|---|
+| 假臂为空 | second | 两者按绑定逆序 | first |
+| 假臂交付 second | second | first | first、second |
+| 假臂也交付 first | second | second | 无 |
+| 假臂为空，合流后交付 second | 无 | first | first |
+
+第一行反序绑定的计划另交 Python IR2 核对。原计划通过，删去真臂交付后的清零动作报 `DOUBLE_DROP`。合流后重复交付时，整图拒绝并定位公共实参。若两条失败路径的先前移动位置不同，只保留各自的路径原因，整图没有唯一来源。
+
+上述两版固定工件另核对 18 份同源码。两种绑定顺序分别组合三种假臂（空、省略、交付 second）和三种后缀（空、交付 first、交付 second）。两版 `check` 和 `run` 各有 8 例报 L0131，主区间、臂内来源和形参均匹配。其余 10 例离线通过，两个命令均退出 2，报告 `ownership analysis contains deferred codegen facts`。没有一例进入原生执行。这 18 例的退出次序仅有离线证据，#519 原件的缺口和 #518 分母保持不变。
+
+公共后缀可以在最后加一条无值 `return`。显式出口定位到关键字，隐式出口沿用最后语句之后的空区间。宿主对照出口标志、两路轨迹和解构义务，并保留共同调用的重复移动拒绝。单独给前述 18 份源码加上这条返回，两版工件各自的 `check` 和 `run` 结果均与修改前相同。
+
+另取反序绑定、显式返回的两个正控，main 依次传 true、false。两版均运行成功。两臂都为空时，每次打印 b、a、A、B。两臂都交付 first 时，每次打印 b、a、take、A、B。两次调用结束后打印 done。这两例在共同出口的持有状态都与分支选择无关，这组解构对照仍缺按分支决定是否析构的原生证据。
+
+#### 单臂提前返回
+
+允许其中一臂以无值 `return` 结束。该臂在返回关键字处单独清理，只有继续臂继承分支后的交付和出口。两臂均提前返回、返回后还有臂内语句或带值返回仍在范围外。两个出口各自知道哪些绑定仍存活，无需条件标志或写入。反序绑定、假臂提前返回、后缀无调用的计划通过 Python IR2，删掉早退出口的析构后报 `LEAK_ON_RETURN`。
+
+固定公共无值返回，再取 16 份同源对照。上述两版工件各自的 `check` 和 `run` 均有 12 例成功、4 例 L0131。成功组覆盖两种绑定顺序、真臂早退、假臂早退及省略假臂，分别有无后缀交付。main 先传 true 再传 false，最后打印 done。24 次成功运行逐字节吻合，每项一行并保留末尾换行。
+
+| 路径 | 每次 probe 的输出 |
+|---|---|
+| 交付 first 后立即返回 | b、a、take、A、B |
+| 另一臂为空，在后缀交付 first | b、a、take、A、B |
+| 另一臂为空，后缀无调用 | 正序绑定为 b、a、B、A，反序为 b、a、A、B |
+
+若继续臂也已交付 first，后缀再次交付会报 L0131。两种绑定顺序和两个早退方向均核对主区间、先前移动与形参。即使早退臂交付了同一字段，先前移动也只指向继续臂。这组原生成功证据限于两个独立出口，共同出口的条件析构仍有上面的验证缺口。
+
+#### 同一次调用交付两个绑定
+
+[双实参回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/join/dual.rs)将每次调用保留为一条 `CallUnit`。图中的实参编号按源码求值顺序排列，逐路径诊断通过 Phase 2 选中的形参取得声明位置。仅一臂交付两个绑定时，两个槽的占用标志在同一语句正常完成后清零。反序绑定的真臂样例通过 Python IR2，删去第二次清零会报 `DOUBLE_DROP`。
+
+固定 `both(own left: Resource, own right: Resource)`，两种绑定顺序各测七份源码。上述两版工件对这 14 份输入的 `check` 和 `run` 分别得到相同分类。
+
+| 每版例数 | 分支及后缀 | 结果 |
+|---|---|---|
+| 4 | 仅真臂或仅假臂交付两个绑定 | 离线需要两个标志，原生仍因延后事实退出 2 |
+| 2 | 真臂按 `right = first, left = second` 交付，假臂按位置传 first、second | 两臂均可运行 |
+| 2 | 真臂交付 first 后提前返回，后缀按 `right = second, left = first` 交付 | 两条路径均可运行 |
+| 4 | 同次调用重复传 first，或真臂交付 first 后继续到上述后缀 | 各报一处 L0131，指向第二实参及 left 形参 |
+| 2 | 真臂交付两个绑定，后缀又交付两者 | 原生依源码顺序报两处 L0131，先 second 后 first。离线逐路径保留首错，整图无唯一先前移动 |
+
+八次成功运行逐字节核对。两臂都调用 both 时，实参求值均先 first 后 second，进入被调方后真臂打印 both、A、B，假臂打印 both、B、A。提前返回组的真臂打印 take、A、B，假臂打印 both、B、A。各次 probe 开头仍打印 b、a，main 最后打印 done，每项一行。被调方的打印和析构顺序取自原生观察，图上的交付轨迹只说明调用方何时移交各资源。
+
+#### 从交付追到简单被调方的退出
+
+[可选对照](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural/join/sink.rs)从同一轮 Phase 2 取得实际选中的同文件顶层函数。只支持非泛型 Unit 块，函数体为空或仅含编译器绑定的字符串字面量 `println`。沿每条正常返回路径，把同一步、同一语句的全部交付按形参符号归位。每次调用只记录一次函数体的打印位置，然后按形参声明逆序记录析构。每项析构回指原构造实参，被调方退出另附形参位置。调用方剩余资源仍按绑定逆序退出。
+
+[回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/join/dual/sink.rs)覆盖重载选择、连续调用、空体、多次打印、早退和两种绑定顺序。任一选中函数体超出范围或整图有所有权错误，就不交付任何路径。普通交付入口仍只要求调用合同。
+
+沿用上面的 14 份源码及两版工件记录。6 份拒例均无轨迹，4 份延后例只有离线轨迹。其余 4 份按样例中的固定打印补上构造顺序 b、a、析构标签 A、B 和入口末行 done，与已有 8 次成功运行逐字节相同。这一步只核对解构后的打印位置与资源身份，工厂、析构体和入口的通用输出推导仍在范围外。
+
+#### 从单文件入口核对解构后的完整输出
+
+[入口投影](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural/join/output.rs)在同一份 Phase 2 快照中选择用户文件的目标函数和实际入口。它返回按执行次序排列的原字符串字面量区间，包含引号，保留转义。同一位置可以多次出现，同文的不同位置也不能合并。
+
+- 两个构造实参按源码求值顺序各调用一次零参工厂。工厂可以先打印若干字面量，最后直接返回资源构造。唯一的位置实参限字符串字面量或其一次内建 `String.clone`，通过已解析的操作身份核对。
+- 资源须只有一个不可变 String 字段，析构体只打印通过 `this` 读取的该字段。用构造实参位置关联标签，沿上一节的退出轨迹取回对应的原字面量。
+- 单文件 Unit 入口只允许直接打印和用布尔字面量调用目标，均使用位置实参。两臂必须先通过完整核验。入口可重复、倒序或完全不调用目标。额外副作用、间接返回或无法核实的调用会使整份输出不可用，普通所有权投影仍可独立执行。
+
+[回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural/join/dual/output.rs)同时检查执行次序和原始字节位置。除复用前述 14 份源码外，另对以下三份输入执行两版工件的 `check` 和 `run`，12 条命令全部成功。
+
+| 输入 SHA-256 前缀 | 核对点 |
+|---|---|
+| `80a5df03d12b` | 只交换具名构造实参，工厂打印随之交换，退出身份不变 |
+| `bcb6563e4562` | 反序绑定，两处调用同一工厂，每次打印和析构都保留 |
+| `8f0ea450e35a` | 工厂改名，一处无打印、另一处连印两次。入口依次选择假、真、真，中间另有同文打印。标签含中文、空格和转义换行 |
+
+用 [打印见证示例](../../scripts/loan_kernel/phase2_replay/examples/scoped_print_witness.rs) 的 `--destructure-main` 从入口读取全部调用。示例把原字面量按执行次序写入只含打印的程序，转义交给同版编译器处理。以下命令在仓库根目录执行，`KOVENC` 指向要对照的固定编译器。所用[样例](../../scripts/loan_kernel/differential_cases/cleanup-destructured-main.ko)对应表中最后一行。
+
+```sh
+set -eu
+dir=$(mktemp -d)
+source_file=scripts/loan_kernel/differential_cases/cleanup-destructured-main.ko
+cargo run --quiet --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml \
+  --example scoped_print_witness -- "$source_file" probe --destructure-main > "$dir/witness.ko"
+"$KOVENC" run "$source_file" > "$dir/original.stdout"
+"$KOVENC" run "$dir/witness.ko" > "$dir/witness.stdout"
+cmp "$dir/original.stdout" "$dir/witness.stdout"
+```
+
+复用 17 份原件在 `728508a6a9945587526865b741e373752c982a1c` 和 `b71aa5d43a89d1202d57a493e9607b90e40838fa` 的记录。11 份生成见证，按内容去重得到 9 份，两版共运行 18 次，均退出 0 且标准错误为空。
+
+- 7 份原件可运行，两版共 14 组标准输出逐字节相同。
+- 4 份原件仍因延后事实退出 2。见证只能展示离线预测，原生析构顺序仍待核对。
+- 6 份移动拒例均未生成程序，首个移动错误区间与原件首条 L0131 相同。原件可另报第二处错误。
+
+相同标签的打印结果本身不能区分资源身份，身份另由区间和路径回归核对。#518 和 #519 的验收范围保持不变。
 
 ### 跨文件 Shared 返回的 v1 静态基线
 
