@@ -820,14 +820,13 @@ fn generic_and_reference_calls_resolve_while_safe_calls_remain_deferred() {
         assert_eq!(unit.calls().len(), 2);
         assert!(unit.call(generic).is_some());
         assert!(unit.call(referenced).is_some());
-        for (text, reason) in [("optional?.read(1)", DeferredReason::MemberAccess)] {
-            let id = UnitExpressionId::new(source, call(text));
-            assert_eq!(
-                unit.expression_type(id).and_then(|ty| unit.types().get(ty)),
-                Some(&UnitTypeKind::Deferred(reason))
-            );
-            assert!(unit.call(id).is_none());
-        }
+        let safe = UnitExpressionId::new(source, call("optional?.read(1)"));
+        assert_eq!(
+            unit.expression_type(safe)
+                .and_then(|ty| unit.types().get(ty)),
+            Some(&UnitTypeKind::Deferred(DeferredReason::MemberAccess))
+        );
+        assert!(unit.call(safe).is_none());
     }
 }
 
