@@ -1,4 +1,6 @@
 //! 真实条件消费及重初始化源码通过 Phase 2 后，独立内核决定出口动作。
+#[path = "source_cleanup/call_targets.rs"]
+mod call_targets;
 mod cleanup_input;
 #[path = "source_cleanup/explicit_exit.rs"]
 mod explicit_exit;

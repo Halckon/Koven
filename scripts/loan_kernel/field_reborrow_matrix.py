@@ -1,4 +1,4 @@
-"""以 64 份冻结的位置调用为基线，重放位置或具名字段实参。"""
+"""以 64 份冻结的位置调用为基线，重放父形参或本地拥有者的字段实参。"""
 from __future__ import annotations
 
 import argparse
@@ -14,10 +14,10 @@ from tempfile import TemporaryDirectory
 from . import field_matrix_host, kernel_differential as diff
 
 
-def variants():
+def variants(owned=False):
     modes = ("borrow", "inout")
     fields = ("val", "var")
-    return itertools.product(modes, fields, fields, modes, modes, ("left", "right"))
+    return itertools.product(fields if owned else modes, fields, fields, modes, modes, ("left", "right"))
 
 
 def arguments(spec, spelling):
@@ -34,12 +34,16 @@ def arguments(spec, spelling):
 
 def render(spec, spelling="positional"):
     parent, left, right, first, second, _ = spec
-    args = ", ".join(label + ("&" if mode == "inout" else "") + "held." + field
+    owned = parent in ("val", "var")
+    root = "h" if owned else "held"
+    args = ", ".join(label + ("&" if mode == "inout" else "") + root + "." + field
                      for (_, mode, field), label in arguments(spec, spelling))
+    declarations = (f"class Holder({left} left: String, {right} right: String)\n"
+                    f"fun visit({first} seen: String, {second} target: String): Unit {{ }}\n")
+    if owned:
+        return (declarations + f'fun main(): Unit {{ {parent} h = Holder("a", "b"); visit({args}) }}\n').encode()
     parent_arg = "&h" if parent == "inout" else "h"
-    return (f"class Holder({left} left: String, {right} right: String)\n"
-            f"fun visit({first} seen: String, {second} target: String): Unit {{ }}\n"
-            f"fun relay({parent} held: Holder): Unit {{ visit({args}) }}\n"
+    return (declarations + f"fun relay({parent} held: Holder): Unit {{ visit({args}) }}\n"
             f'fun main(): Unit {{ var h = Holder("a", "b"); relay({parent_arg}) }}\n').encode()
 
 
@@ -87,13 +91,16 @@ def first_verdict(native, errors):
 
 
 def locations(spec, source, spelling):
-    """依次定位父形参、求值顺序中的两个形参声明及两个实参访问。"""
+    """依次定位根声明、求值顺序中的两个形参声明及两个实参访问。"""
     args = arguments(spec, spelling)
-    anchors = [(3, b"held", f"fun relay({spec[0]} ".encode())]
+    owned = spec[0] in ("val", "var")
+    root = "h" if owned else "held"
+    declaration = "fun main(): Unit { " if owned else "fun relay("
+    anchors = [(3, root.encode(), f"{declaration}{spec[0]} ".encode())]
     for (name, mode, _), _label in args:
         anchors.append((2, f"{mode} {name}: String".encode(), b"fun visit(" if name == "seen" else b", "))
     for prefix, ((_, mode, field), label) in zip(("visit(", ", "), args):
-        token = b"&" if mode == "inout" else f"held.{field}".encode()
+        token = b"&" if mode == "inout" else f"{root}.{field}".encode()
         anchors.append((3, token, (prefix + label).encode()))
     result = []
     for anchor in anchors:
@@ -136,7 +143,7 @@ def compiler_differences(spec, source, native, expected, extra, spelling="positi
     return changes
 
 
-def prepare_cases(directory, named):
+def prepare_cases(directory, named, *, owned=False):
     reference = load_reference()
     positional = {}
     for spec in variants():
@@ -145,25 +152,28 @@ def prepare_cases(directory, named):
         path.parent.mkdir()
         path.write_bytes(render(spec))
         digest, expected, extra = reference[key]
-        if not named:
+        if not (named or owned):
             yield spec, "positional", path, digest, expected, extra
             continue
         if diff.sha256(path) != digest:
             raise ValueError(f"{key}: positional source differs from frozen reference")
         positional[spec] = expected, extra, locations(spec, path, "positional")
 
-    if not named:
+    if not (named or owned):
         return
-    for spec in variants():
+    for spec in variants(owned):
         parent, left, right, first, second, chosen = spec
-        for spelling in ("named", "mixed", "reverse"):
-            control = spec
+        for spelling in (("positional", "reverse") if owned else ("named", "mixed", "reverse")):
+            # 本地根的 val/var 约束重绑定；inout 父作为不另加只读限制的字段权限对照。
+            control_parent = "inout" if owned else parent
+            control = (control_parent, left, right, first, second, chosen)
             if spelling == "reverse":
                 # 位置对照总是先访问 left。倒序访问不同字段时，字段权限也随位置互换。
                 a, b = (right, left) if chosen == "right" else (left, right)
-                control = (parent, a, b, second, first, chosen)
+                control = (control_parent, a, b, second, first, chosen)
             expected, extra, before = positional[control]
-            path = directory / (spelling + "-" + "-".join(spec)) / "main.ko"
+            name = (*spec, spelling) if owned else (spelling, *spec)
+            path = directory / "-".join(name) / "main.ko"
             path.parent.mkdir()
             data = render(spec, spelling)
             path.write_bytes(data)
@@ -173,16 +183,18 @@ def prepare_cases(directory, named):
             yield spec, spelling, path, hashlib.sha256(data).hexdigest(), (expected[0], *positions), extra
 
 
-def compare(directory, compiler, *, named=False):
-    cases = list(prepare_cases(directory, named))
+def compare(directory, compiler, *, named=False, owned=False):
+    cases = list(prepare_cases(directory, named, owned=owned))
     sources = [case[2] for case in cases]
-    status, rows = field_matrix_host.run(sources)
+    status, rows = field_matrix_host.run(sources, local_owner=True) if owned else field_matrix_host.run(sources)
     report = {"mode": "rust-and-compiler" if compiler else "rust-only", "rust_host": status,
               "compiler_sha256": diff.sha256(compiler) if compiler else None,
               "reference_sha256": diff.sha256(diff.CORPUS / "projected-reborrow-matrix.tsv"),
               "total": len(sources), "matched": 0, "failures": []}
     if named:
         report["argument_layouts"] = ["named", "mixed", "reverse"]
+    if owned:
+        report.update(owner="local", argument_layouts=["positional", "reverse"])
     if status != "OK":
         return report, 2
     first_codes = Counter()
@@ -236,12 +248,14 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--compiler", type=Path, help="同一批 .ko 同时交付指定 kovenc check")
     mode.add_argument("--rust-only", action="store_true", help="仅运行 Rust 宿主并对照冻结结果")
-    parser.add_argument("--named", action="store_true", help="重放具名、混合和倒序调用的 192 份变体")
+    batch = parser.add_mutually_exclusive_group()
+    batch.add_argument("--named", action="store_true", help="重放具名、混合和倒序调用的 192 份变体")
+    batch.add_argument("--owned", action="store_true", help="重放本地拥有者的位置和倒序调用的 128 份变体")
     args = parser.parse_args(argv)
     try:
         compiler = args.compiler.resolve(strict=True) if args.compiler else None
         with TemporaryDirectory() as tmp:
-            report, code = compare(Path(tmp), compiler, named=args.named)
+            report, code = compare(Path(tmp), compiler, named=args.named, owned=args.owned)
     except (OSError, ValueError, KeyError, csv.Error) as error:
         report, code = {"status": "INPUT_ERROR", "reason": str(error)}, 2
     print(json.dumps(report, ensure_ascii=False, indent=2))

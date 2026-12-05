@@ -1,10 +1,9 @@
-//! 一个普通 class 整值父借用，在一次同步 Unit 调用中重借两个一级字段。
-//! 宿主确认普通 class、活跃父借用和直接同步 Unit 调用，交付同一文件中按身份解析的声明。
-//! 实参是直接的 parent.field，可带显式 &。两项权限随本次正常返回结束。
+//! 一次直接同步 Unit 调用中，从同一个普通 class 根借用两个一级字段。
+//! 宿主确认根是活跃父借用或已初始化的局部所有者，交付同一文件中按身份解析的声明。
+//! 实参是直接的 root.field，可带显式 &。两项权限随本次正常返回结束。
 use crate::{
     Failure,
-    field_values::{Field, ValueParameter},
-    input::{Mode, Span, TypeClass},
+    input::{Field, Mode, Span, TypeClass, ValueParameter},
 };
 
 #[derive(Clone, Copy)]
@@ -13,11 +12,27 @@ pub struct FieldDecl {
     pub mutable: bool,
 }
 
+/// span 指向根绑定名称。局部所有者的字段写权限由字段声明决定。
+#[derive(Clone, Copy)]
+pub enum Root {
+    ParentLoan(ValueParameter),
+    LocalOwner { ty: usize, span: Span },
+}
+
+impl Root {
+    fn binding(self) -> (usize, Span, Option<Mode>) {
+        match self {
+            Self::ParentLoan(p) => (p.ty, p.span, Some(p.mode)),
+            Self::LocalOwner { ty, span } => (ty, span, None),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Argument {
-    /// fields 中的实例化字段身份。两个实参都经同一个父绑定访问。
+    /// fields 中的实例化字段身份。两个实参都经同一个根绑定访问。
     pub field: usize,
-    /// 完整的 held.field，显式 & 的区间另行交付。
+    /// 完整的 root.field，显式 & 的区间另行交付。
     pub place: Span,
     pub ampersand: Option<Span>,
 }
@@ -32,10 +47,9 @@ impl Argument {
 pub struct Input {
     pub source_len: usize,
     pub types: Vec<TypeClass>,
-    /// span 指向父形参名；parameters 中的 span 则指向整个形参声明。
-    pub parent: ValueParameter,
+    pub root: Root,
     pub fields: Vec<FieldDecl>,
-    /// 形参按声明顺序排列。
+    /// 形参按声明顺序排列，span 指向整个形参声明。
     pub parameters: [ValueParameter; 2],
     /// 实参按源码求值顺序排列。
     pub arguments: [Argument; 2],
@@ -57,46 +71,36 @@ impl Input {
         let in_source = |s: Span| s.start < s.end && s.end <= self.source_len;
         let valid_formal = |p: ValueParameter| p.ty < self.types.len() && in_source(p.span);
         let [first, second] = self.parameters;
-        if !valid_formal(self.parent)
+        let (root_ty, root_span, parent_mode) = self.root.binding();
+        if root_ty >= self.types.len()
+            || !in_source(root_span)
             || !valid_formal(first)
             || !valid_formal(second)
             || first.span.end >= second.span.start
         {
             return Err(Failure::Invalid("invalid field reborrow formals"));
         }
-        let mut declarations = Vec::with_capacity(self.fields.len());
-        for decl in &self.fields {
-            let f = decl.field;
-            if f.owner >= self.types.len() || f.ty >= self.types.len() || !in_source(f.span) {
-                return Err(Failure::Invalid("invalid field declaration"));
-            }
-            declarations.push((f.span, f.owner, decl.mutable));
-        }
-        // 同一声明在同一实例化类型内只能有一个字段身份，否则别名会变成不相交。
-        declarations.sort_unstable();
-        for pair in declarations.windows(2) {
-            let (left, owner, mutable) = pair[0];
-            let (right, other_owner, other_mutable) = pair[1];
-            if left.end > right.start
-                && (left != right || owner == other_owner || mutable != other_mutable)
-            {
-                return Err(Failure::Invalid(
-                    "inconsistent field declaration identity or mutability",
-                ));
-            }
-        }
-        let mut previous_end = self.parent.span.end;
+        crate::input::validate_field_table(
+            self.source_len,
+            self.types.len(),
+            crate::input::DuplicateFields::Reject,
+            self.fields
+                .iter()
+                .map(|decl| (decl.field, Some(decl.mutable))),
+        )
+        .map_err(Failure::Invalid)?;
+        let mut previous_end = root_span.end;
         for (arg, param) in self.arguments.iter().zip(bound_parameters) {
             let decl = self
                 .fields
                 .get(arg.field)
                 .ok_or(Failure::Invalid("unknown borrowed field"))?;
-            if decl.field.owner != self.parent.ty || decl.field.ty != param.ty {
+            if decl.field.owner != root_ty || decl.field.ty != param.ty {
                 return Err(Failure::Invalid(
                     "field owner or selected parameter differs",
                 ));
             }
-            let name_width = self.parent.span.end - self.parent.span.start;
+            let name_width = root_span.end - root_span.start;
             let field_width = decl.field.span.end - decl.field.span.start;
             if !in_source(arg.place)
                 || arg.access().start <= previous_end
@@ -120,9 +124,9 @@ impl Input {
             }
             previous_end = arg.place.end;
         }
-        if self.parent.mode == Mode::Own
+        if parent_mode == Some(Mode::Own)
             || !matches!(
-                self.types[self.parent.ty],
+                self.types[root_ty],
                 TypeClass::PureMoveOnly | TypeClass::LexicalResource
             )
             || self.parameters.iter().any(|p| {
@@ -131,7 +135,7 @@ impl Input {
             })
         {
             return Err(Failure::Unsupported(
-                "requires resolved borrow or inout field arguments and a borrowed class owner",
+                "requires resolved borrow or inout field arguments and a borrowed or local class owner",
             ));
         }
         Ok(())
@@ -149,6 +153,36 @@ pub fn check_with_bindings(
     input: &Input,
     parameter_indices: [usize; 2],
 ) -> Result<Outcome, Failure> {
+    Ok(match diagnostics(input, parameter_indices)?.next() {
+        None => Outcome::Accepted,
+        Some(Rejection {
+            code,
+            primary,
+            origin,
+            parameter,
+        }) => Outcome::Rejected {
+            code,
+            primary,
+            origin,
+            parameter,
+        },
+    })
+}
+
+/// 一次被拒绝的字段访问。L0134 的起因指向根绑定，L0135 指向先前成功的借用位置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejection {
+    pub code: &'static str,
+    pub primary: Span,
+    pub origin: Span,
+    pub parameter: Span,
+}
+
+/// 两个实参都通过结构校验后，按源码顺序报告拒绝。失败的访问不建立借用。
+pub fn diagnostics(
+    input: &Input,
+    parameter_indices: [usize; 2],
+) -> Result<impl Iterator<Item = Rejection> + '_, Failure> {
     let [first_parameter, second_parameter] = input.parameters;
     let bound_parameters = match parameter_indices {
         [0, 1] => input.parameters,
@@ -160,29 +194,31 @@ pub fn check_with_bindings(
         }
     };
     input.validate(bound_parameters)?;
-    let first = input.arguments[0];
-    for (i, (arg, param)) in input.arguments.iter().zip(bound_parameters).enumerate() {
-        if param.mode == Mode::Inout
-            && (input.parent.mode != Mode::Inout || !input.fields[arg.field].mutable)
-        {
-            return Ok(Outcome::Rejected {
-                code: "L0134",
+    let (_, root_span, parent_mode) = input.root.binding();
+    let mut granted: Option<(Argument, Mode)> = None;
+    Ok(input
+        .arguments
+        .into_iter()
+        .zip(bound_parameters)
+        .filter_map(move |(arg, param)| {
+            let (code, origin) = if param.mode == Mode::Inout
+                && (parent_mode == Some(Mode::Shared) || !input.fields[arg.field].mutable)
+            {
+                ("L0134", root_span)
+            } else if let Some((first, mode)) = granted
+                && arg.field == first.field
+                && (param.mode == Mode::Inout || mode == Mode::Inout)
+            {
+                ("L0135", first.access())
+            } else {
+                granted = Some((arg, param.mode));
+                return None;
+            };
+            Some(Rejection {
+                code,
                 primary: arg.access(),
-                origin: input.parent.span,
+                origin,
                 parameter: param.span,
-            });
-        }
-        if i == 1
-            && arg.field == first.field
-            && (param.mode == Mode::Inout || bound_parameters[0].mode == Mode::Inout)
-        {
-            return Ok(Outcome::Rejected {
-                code: "L0135",
-                primary: arg.access(),
-                origin: first.access(),
-                parameter: param.span,
-            });
-        }
-    }
-    Ok(Outcome::Accepted)
+            })
+        }))
 }

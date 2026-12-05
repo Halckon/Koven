@@ -89,5 +89,35 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+mod completion_kernel;
+#[cfg(kani)]
+mod completion_kernel_kani;
+#[cfg(test)]
+mod completion_kernel_tests;
+mod definition_kernel;
+#[cfg(kani)]
+mod definition_kernel_kani;
+#[cfg(test)]
+mod definition_kernel_tests;
+mod ide_features_kernel;
+#[cfg(kani)]
+mod ide_features_kernel_kani;
+#[cfg(test)]
+mod ide_features_kernel_tests;
+mod navigation_extras_kernel;
+#[cfg(kani)]
+mod navigation_extras_kernel_kani;
+#[cfg(test)]
+mod navigation_extras_kernel_tests;
+mod server_kernel;
+#[cfg(kani)]
+mod server_kernel_kani;
+#[cfg(test)]
+mod server_kernel_tests;
 #[cfg(test)]
 mod single_file_oracle;
+mod unit_session_kernel;
+#[cfg(kani)]
+mod unit_session_kernel_kani;
+#[cfg(test)]
+mod unit_session_kernel_tests;

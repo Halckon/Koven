@@ -34,6 +34,13 @@ class FieldMatrixHostTests(unittest.TestCase):
             ("ACCEPT", None, None, None), ("READ_ERROR", None, None, None),
         ]))
 
+    def test_owned_batch_selects_local_owner_before_every_source(self):
+        completed = subprocess.CompletedProcess([], 0, stdout=b"0\tACCEPT\n")
+        with patch.object(subprocess, "run", return_value=completed) as cargo:
+            self.assertEqual(host.run(self.sources[:1], local_owner=True), ("OK", [("ACCEPT", None, None, None)]))
+        args = cargo.call_args.args[0]
+        self.assertEqual(args[args.index("--") + 1:], ["--local-owner", self.sources[0]])
+
     def test_missing_repeated_malformed_and_out_of_bounds_rows_invalidate_the_batch(self):
         tail = b"1\tACCEPT\n2\tACCEPT\n3\tREAD_ERROR\n"
         for first in (

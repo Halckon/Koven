@@ -1,5 +1,6 @@
 //! 单个 Unit 返回函数的中立输入。局部均为具名的 Own 槽。
 //! 类型表来自类型化输入；槽按声明顺序编号，字节区间相对同一份输入源。
+
 pub type LocalId = usize;
 pub type BlockId = usize;
 
@@ -56,6 +57,46 @@ pub struct Field {
     pub span: Span,
 }
 
+pub(crate) enum DuplicateFields {
+    Reject,
+    AllowIdentical,
+}
+
+/// 一张表的声明均来自同一文件。附加标志在同一声明的各实例化间必须一致，
+/// 字段重借交付可写性，返回来源交付稳定性，值用途无需该标志。
+pub(crate) fn validate_field_table(
+    source_len: usize,
+    type_count: usize,
+    duplicates: DuplicateFields,
+    fields: impl ExactSizeIterator<Item = (Field, Option<bool>)>,
+) -> Result<(), &'static str> {
+    let mut declarations = Vec::with_capacity(fields.len());
+    for (field, flag) in fields {
+        let span = field.span;
+        if field.owner >= type_count
+            || field.ty >= type_count
+            || span.start >= span.end
+            || span.end > source_len
+        {
+            return Err("invalid field declaration");
+        }
+        declarations.push((span, field.owner, field.ty, flag));
+    }
+    // 仅在临时表中合并完全相同的行，证明仍引用输入中实际选中的下标。
+    declarations.sort_unstable();
+    if matches!(duplicates, DuplicateFields::AllowIdentical) {
+        declarations.dedup();
+    }
+    for pair in declarations.windows(2) {
+        let (left, owner, _, flag) = pair[0];
+        let (right, other_owner, _, other_flag) = pair[1];
+        if left.end > right.start && (left != right || owner == other_owner || flag != other_flag) {
+            return Err("inconsistent field declaration identity or mutability");
+        }
+    }
+    Ok(())
+}
+
 /// 已解析操作数的根局部与表达式区间；字段调用另含字段身份。
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
@@ -85,7 +126,7 @@ pub enum Op {
         from: LocalId,
         to: LocalId,
     },
-    /// 同步二元 Unit 调用。位置 0 共享借用根的一级字段，位置 1 按值交付整个局部。
+    /// 同步二元 Unit 调用。Shared 操作数借用一级字段，Own 操作数交付整个局部。两者按源码顺序排列。
     CallSharedFieldOwn {
         callee: usize,
         arguments: [Argument; 2],
@@ -122,7 +163,8 @@ pub struct Input {
     pub source_len: usize,
     pub types: Vec<TypeClass>,
     pub locals: Vec<Local>,
-    /// Phase 2 已解析的直接同步、无失败、返回 Unit 的函数签名，按形参顺序排列。
+    /// Phase 2 已解析的直接同步、无失败、返回 Unit 的调用。每项按实参求值顺序列出对应形参。
+    /// 同一声明在不同调用点若对应不同的形参序列，应分别建项。
     pub callees: Vec<Vec<Parameter>>,
     pub entry: BlockId,
     pub blocks: Vec<Block>,
