@@ -86,6 +86,7 @@ pub(crate) const fn is_visible_local_symbol_kind(kind: FrontSymbolKind) -> bool 
             | FrontSymbolKind::ValueParameter
             | FrontSymbolKind::ForBinding
             | FrontSymbolKind::LambdaParameter
+            | FrontSymbolKind::DestructuringBinding
             | FrontSymbolKind::Constant
             | FrontSymbolKind::TypeParameter
     )

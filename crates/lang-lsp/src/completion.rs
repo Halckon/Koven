@@ -10,7 +10,7 @@ use lang_frontend::{
     },
     parser::{Item, NameMarker, ParsedFile, VisibilityModifier},
     source::SourceId,
-    type_checking::{BuiltinType, CompilationUnitTypes, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, CompilationUnitTypes, NominalKind, UnitTypeId, UnitTypeKind},
 };
 use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, Range, TextEdit};
 
@@ -273,7 +273,7 @@ fn dot_completions(
                 insert_item(
                     &mut items,
                     decl.name(),
-                    map_completion_kind(decl.kind()),
+                    decl_completion_kind(decl, typed),
                     detail,
                     "1",
                 );
@@ -826,7 +826,7 @@ fn scope_completions(
         insert_item(
             &mut items,
             &visible_name,
-            map_completion_kind(decl.kind()),
+            decl_completion_kind(decl, typed),
             detail,
             rank,
         );
@@ -875,7 +875,7 @@ fn scope_completions(
                 decl.name().to_owned(),
                 CompletionItem {
                     label: decl.name().to_owned(),
-                    kind: Some(map_completion_kind(decl.kind())),
+                    kind: Some(decl_completion_kind(decl, typed)),
                     detail,
                     sort_text: Some(format!("2z_{}", decl.name())),
                     additional_text_edits: Some(vec![edit]),
@@ -951,6 +951,26 @@ fn insert_item(
         });
 }
 
+fn decl_completion_kind(
+    decl: &UnitDeclaration,
+    typed: Option<&CompilationUnitTypes>,
+) -> CompletionItemKind {
+    if decl.kind() == FrontSymbolKind::Classifier
+        && let Some(nominal) = typed
+            .and_then(|t| t.signatures().declaration(decl.id()))
+            .and_then(|s| s.nominal())
+    {
+        return match nominal.kind() {
+            NominalKind::Interface => CompletionItemKind::INTERFACE,
+            NominalKind::EnumClass => CompletionItemKind::ENUM,
+            NominalKind::Class | NominalKind::ValueClass | NominalKind::Object => {
+                CompletionItemKind::CLASS
+            }
+        };
+    }
+    map_completion_kind(decl.kind())
+}
+
 fn map_completion_kind(kind: FrontSymbolKind) -> CompletionItemKind {
     match kind {
         FrontSymbolKind::Function => CompletionItemKind::FUNCTION,
@@ -958,7 +978,8 @@ fn map_completion_kind(kind: FrontSymbolKind) -> CompletionItemKind {
         FrontSymbolKind::Variable
         | FrontSymbolKind::ValueParameter
         | FrontSymbolKind::ForBinding
-        | FrontSymbolKind::LambdaParameter => CompletionItemKind::VARIABLE,
+        | FrontSymbolKind::LambdaParameter
+        | FrontSymbolKind::DestructuringBinding => CompletionItemKind::VARIABLE,
         FrontSymbolKind::Field => CompletionItemKind::FIELD,
         FrontSymbolKind::EnumVariant => CompletionItemKind::ENUM_MEMBER,
         FrontSymbolKind::Classifier => CompletionItemKind::CLASS,

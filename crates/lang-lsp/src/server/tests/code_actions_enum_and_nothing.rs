@@ -797,3 +797,96 @@ fun run(own pair: Pair): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn completion_maps_destructuring_binding_to_variable_and_refines_classifier_kinds() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let comp_uri: lsp_types::Uri = "file:///comp_kinds/main.ko".parse().expect("uri");
+
+    let comp_src = "\
+interface Renderable {
+    fun draw(): Int
+}
+
+enum class Shade {
+    Light,
+    Dark
+}
+
+class Pair(public val first: Int, public val second: Int)
+
+fun run(own pair: Pair): Int {
+    val (left, right) = pair
+    val x = 0
+    return x + left + right
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": comp_uri.as_str(), "text": comp_src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    let cursor = position_of(comp_src, "val x = 0", 0);
+    let cursor = Position::new(cursor.line, cursor.character + 8);
+    send_request(
+        &client,
+        RequestId::from(813_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(comp_uri.clone()),
+                position: cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion"),
+    );
+    let comp_resp: Option<CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let items = match comp_resp {
+        Some(CompletionResponse::Array(items)) => items,
+        Some(CompletionResponse::List(list)) => list.items,
+        None => Vec::new(),
+    };
+    let kind_of = |label: &str| items.iter().find(|i| i.label == label).and_then(|i| i.kind);
+    assert_eq!(
+        kind_of("left"),
+        Some(lsp_types::CompletionItemKind::VARIABLE),
+        "expected VARIABLE kind for destructuring binding `left`, got {items:?}"
+    );
+    assert_eq!(
+        kind_of("Renderable"),
+        Some(lsp_types::CompletionItemKind::INTERFACE),
+        "expected INTERFACE kind for `Renderable`"
+    );
+    assert_eq!(
+        kind_of("Shade"),
+        Some(lsp_types::CompletionItemKind::ENUM),
+        "expected ENUM kind for `Shade`"
+    );
+    assert_eq!(
+        kind_of("Pair"),
+        Some(lsp_types::CompletionItemKind::CLASS),
+        "expected CLASS kind for `Pair`"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
