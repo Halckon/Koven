@@ -1,14 +1,11 @@
 //! 从已验证的 Phase 2 事实投影根槽移交、重初始化或嵌套词法域退出。
 mod call_targets;
 mod output;
-mod resource;
 mod roots;
 mod scoped;
-#[path = "../host/source.rs"]
-mod source;
 
+use crate::output_host::Source;
 pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
-use source::Source;
 
 use crate::host::{bytes, function, function_in_source, with_source_at};
 use koven_offline_kernel::input::{
@@ -19,12 +16,8 @@ use lang_frontend::{
     name_resolution::{DeclarationId, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
         Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
-        StringPart,
     },
-    type_checking::{
-        BuiltinType, CallableResultSource, ParameterMode, UnitCallDescriptor, UnitCallTarget,
-        UnitTypeId, UnitTypeRefId,
-    },
+    type_checking::{BuiltinType, CallableResultSource, ParameterMode, UnitTypeId, UnitTypeRefId},
 };
 use roots::Slots;
 
@@ -104,88 +97,6 @@ impl<'a> Source<'a> {
             return Err("function parameter or result differs from the selected contract".into());
         }
         Ok((symbol, block))
-    }
-
-    fn direct_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
-        let Expression::Call {
-            callee,
-            arguments,
-            type_arguments,
-            ..
-        } = self.expression(expr)?.payload()
-        else {
-            return Err("expected a direct unary call".into());
-        };
-        let [arg] = arguments.as_slice() else {
-            return Err("expected one positional argument".into());
-        };
-        if !matches!(self.expression(*callee)?.payload(), Expression::Name)
-            || !type_arguments.is_empty()
-            || arg.named_prefix.is_some()
-            || arg.mode_marker.is_some()
-            || arg.span != self.expression(arg.value)?.span()
-        {
-            return Err("expected a positional direct call without a mode or type argument".into());
-        }
-        Ok(arg.value)
-    }
-
-    fn unary_call(
-        &self,
-        expr: ExpressionId,
-    ) -> Result<(&'a UnitCallDescriptor, ExpressionId), String> {
-        let value = self.direct_operand(expr)?;
-        let call = self
-            .typed
-            .call(self.id(expr))
-            .ok_or("missing selected call")?;
-        let [arg] = call.arguments() else {
-            return Err("expected one resolved argument".into());
-        };
-        if call.receiver().is_some()
-            || call.aborts()
-            || arg.crosses_thread()
-            || !call.instance().type_arguments().is_empty()
-            || call.result_source() != CallableResultSource::Owned
-            || call.return_type() != self.builtin(BuiltinType::Unit)?
-            || self.typed.expression_type(self.id(expr)) != Some(call.return_type())
-            || arg.argument_index() != 0
-            || arg.parameter_index() != 0
-            || self.typed.expression_type(self.id(value)) != Some(arg.parameter_type())
-        {
-            return Err("expected a resolved synchronous unary Unit call".into());
-        }
-        Ok((call, value))
-    }
-
-    fn print_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
-        let (call, value) = self.unary_call(expr)?;
-        if self.is_string_print(call)? {
-            Ok(value)
-        } else {
-            Err("expected the compiler-bound String println".into())
-        }
-    }
-
-    fn is_string_print(&self, call: &UnitCallDescriptor) -> Result<bool, String> {
-        let [arg] = call.arguments() else {
-            return Ok(false);
-        };
-        Ok(matches!(call.target(), UnitCallTarget::External(_))
-            && call.prints_line()
-            && arg.mode() == ParameterMode::Borrow
-            && arg.parameter_type() == self.builtin(BuiltinType::String)?)
-    }
-
-    fn literal_text(&self, expr: ExpressionId) -> Result<Span, String> {
-        let node = self.expression(expr)?;
-        if matches!(node.payload(), Expression::String { parts }
-            if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
-        {
-            Ok(bytes(node.span()))
-        } else {
-            Err("expected a plain string literal".into())
-        }
     }
 
     fn sink(&self, target: DeclarationId, ty: UnitTypeId) -> Result<Vec<Span>, String> {

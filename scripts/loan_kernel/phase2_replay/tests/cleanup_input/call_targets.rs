@@ -1,10 +1,11 @@
 //! 在所支持的单一 if 内，比较源码声明调用的签名、实参及真假两条路径的执行顺序。
 use super::{
     BuiltinType, DeclarationId, Edge, Input, Mode, Op, ParameterMode, Slots, Source, Span,
-    StatementId, UnitCallDescriptor, UnitCallTarget,
+    StatementId,
 };
 use crate::host::bytes;
 use koven_offline_kernel::input::TypeClass;
+use lang_frontend::type_checking::{UnitCallDescriptor, UnitCallTarget};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]

@@ -11,6 +11,8 @@ mod factory_local;
 #[path = "source_cleanup/guarded_output.rs"]
 mod guarded_output;
 mod host;
+#[path = "host/output.rs"]
+mod output_host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
 #[path = "source_cleanup/replacement_main.rs"]
