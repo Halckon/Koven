@@ -2,6 +2,8 @@
 #[path = "source_cleanup/call_targets.rs"]
 mod call_targets;
 mod cleanup_input;
+#[path = "source_cleanup/counted.rs"]
+mod counted;
 #[path = "source_cleanup/explicit_exit.rs"]
 mod explicit_exit;
 #[path = "source_cleanup/factory.rs"]
