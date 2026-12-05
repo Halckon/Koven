@@ -33,3 +33,5 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.46 v1 待决规则启用账本](migrations/v0.46-enablement.md)
 
 - [v0.47 文本与 IO 启用账本](migrations/v0.47-enablement.md)
+
+- [v0.48 Map 中缀求值顺序启用账本](migrations/v0.48-enablement.md)

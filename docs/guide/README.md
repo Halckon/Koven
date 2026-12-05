@@ -1,10 +1,10 @@
-# Koven v0.47 语言规范
+# Koven v0.48 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.47） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.48） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.47 -->
+<!-- current-guide: v0.48 -->
 
-本规范定义 Koven v0.47。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.48。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -36,6 +36,10 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 | 权威边界、Phase、门禁和明确非目标 | [一致性与实施边界](15-conformance-and-staging.md) |
 
 ## 版本与边界
+
+- v0.48 完整继承 v0.47，明确 Map 中缀包含关系先求值左侧键，再求值右侧 Map。
+  规范入口见 [Map 查询规则](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)，
+  [启用账本](../archive/migrations/v0.48-enablement.md)记录用户决议与前版保全。
 
 - v0.47 完整继承 v0.46，启用已批准的 UTF-8 字节文本、严格解析、同步文件／目录／标准流及
   String 长度上限与 checkedPlus；见 [本版边界](15-conformance-and-staging.md#v047-启用边界)。

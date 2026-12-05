@@ -67,6 +67,7 @@ subgraph Gactive["现行 active"]
   S0631["S0631<br/>F6 lang-cli-kernel/selector_segments_guard 项目入口选择器点分段非空与全合法校验双轨证明"]
   S0632["S0632<br/>F6 lang-cli-kernel/package_component_match 单文件包段路径组件匹配与逻辑段计数双轨证明"]
   S0633["S0633<br/>F6 lang-cli-kernel/d10_admission_failure 实验 D10 所有权准入失败诊断与延迟分流双轨证明"]
+  S0857["S0857<br/>Map 中缀包含性检查"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -199,6 +200,7 @@ ARCH --> S0592
 | SPEC-0631 | active | [0631-f6-cli-selector-guard-machine-proof.md](active/0631-f6-cli-selector-guard-machine-proof.md) |
 | SPEC-0632 | active | [0632-f6-cli-package-component-machine-proof.md](active/0632-f6-cli-package-component-machine-proof.md) |
 | SPEC-0633 | active | [0633-f6-cli-d10-admission-failure-machine-proof.md](active/0633-f6-cli-d10-admission-failure-machine-proof.md) |
+| SPEC-0857 | active | [0857-map-membership.md](active/0857-map-membership.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

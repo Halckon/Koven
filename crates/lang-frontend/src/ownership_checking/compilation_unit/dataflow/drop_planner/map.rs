@@ -50,11 +50,24 @@ impl DropPlanner<'_, '_> {
             .typed
             .map_get(self.checker.unit_expression(id))
             .expect("selected unit Map query descriptor");
+        self.map_query(
+            id,
+            [
+                descriptor.receiver().expression(),
+                descriptor.key().expression(),
+            ],
+            state,
+        )
+    }
+
+    pub(super) fn map_query(
+        &mut self,
+        id: ExpressionId,
+        operands: [ExpressionId; 2],
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
         let mut roots = Vec::new();
-        for operand in [
-            descriptor.receiver().expression(),
-            descriptor.key().expression(),
-        ] {
+        for operand in operands {
             if !self.expression(operand, DropExpressionUse::Place, state)? {
                 return Ok(false);
             }

@@ -307,6 +307,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
                 self.plan_elvis(id, left, right, selection, state)
             }
+            Expression::Binary { left, right, .. } if self.checker.is_infix_map_membership(id) => {
+                self.map_query(id, [left, right], state)
+            }
             Expression::Binary {
                 left,
                 operator,

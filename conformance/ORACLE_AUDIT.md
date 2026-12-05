@@ -92,7 +92,7 @@
 | `baseline_diagnostic_audited` | 前端负向诊断码契约确认（`error[Lxxxx]` + `diagnostic.rs::codes` 符号匹配） | 12 | 0 | `compile_fail`: 12 |
 | `baseline_unimplemented_audited` | 已知未实现特性边界确认（绑定 `target_stdout` 与 `v1.json` 路线图阻塞项） | 10 | 0 | `known_unimplemented`: 10 |
 | `post_baseline_audited` | 后基线新增 Guide v0.46/v0.47 与 V2 负向探针（`z` 批次，不改写冻结 `baseline-aef3f4f8.tsv`） | 10 | 0 | `compile_fail`: 5, `known_unimplemented`: 3, `run_ok`: 2 |
-| `expected_txt_file` | V1 验收程序独立 `expected.txt` 黄金标准输出文件绑定（SHA-256 + 行数/字节数校验） | 0 | 10 | `known_unimplemented`: 8, `run_ok`: 2 |
+| `expected_txt_file` | V1 验收程序独立 `expected.txt` 黄金标准输出文件绑定（SHA-256 + 行数/字节数校验） | 0 | 10 | `known_unimplemented`: 7, `run_ok`: 3 |
 
 ### 1.5 标准输出规模与多行形态分布矩阵（`expected_lines` / `expected_bytes`）
 
@@ -130,7 +130,7 @@
 | `FE:L0085` | Phase 2 运算符类型 | 前端操作数或协议约束尚未接入（`INVALID_OPERAND_TYPES`） | 0 | 0 | 1 |
 | `FE:L0148` | Phase 2 导入解析 | 前端标准库包路径或导入目标尚未实现（`UNRESOLVED_IMPORT_TARGET`） | 0 | 2 | 1 |
 | `FE:L0161` | Phase 2 值语义约束 | 前端自动推导 `Hashable` 等值语义协议约束尚未接入（`HASHABLE_TYPE_ARGUMENT_BOUND`） | 0 | 0 | 1 |
-| `FE:L0165` | Phase 2 最终类型准入 | 前端最终类型消费准入显式拦截（`FINAL_TYPE_ANALYSIS_INCOMPLETE`） | 4 | 10 | 4 |
+| `FE:L0165` | Phase 2 最终类型准入 | 前端最终类型消费准入显式拦截（`FINAL_TYPE_ANALYSIS_INCOMPLETE`） | 4 | 10 | 3 |
 | `BE:UnsupportedNode` | Phase 4 SSA Lowering | 后端 SSA 构建阶段尚未支持的语法或语义节点 | 5 | 16 | 0 |
 | `BE:UnsupportedSource` | Phase 4 Native Object | 后端原生目标文件生成阶段尚未支持的调用来源 | 0 | 1 | 0 |
 | `BE:MissingFact` | Phase 3/4 事实交接 | 前端到后端 lowering 所需的所有权或类型事实尚未完备 | 0 | 15 | 0 |
@@ -244,7 +244,7 @@
 |---|---|---:|---:|---|
 | `probes_default_prelude` | 无显式 `import` 探针（默认内建环境） | 157 | 143 / 157 | `p01_int_print`..`x03_if_call_borrow_arg`, `y02_take_no_import` (FE:L0080) |
 | `probes_explicit_import` | 含显式 `import koven.algorithms.take` 探针 | 7 | 5 / 7 | `y01_import_take_for_sum`, `y03_method_take_for`, `y04_take_for_println`, `y05_take_borrow_val_call`, `y06_take_borrow_val_for`, `z06_text_lines_split`, `z07_io_path_join` |
-| `acceptance_programs` | V1 多函数/多类型验收程序（`programs/<name>/main.ko`） | 10 | 2 / 10 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `raii_state_machine`, `text_log_summary`, `varint_codec`, `word_count`, `worker_pipeline` |
+| `acceptance_programs` | V1 多函数/多类型验收程序（`programs/<name>/main.ko`） | 10 | 3 / 10 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `raii_state_machine`, `text_log_summary`, `varint_codec`, `word_count`, `worker_pipeline` |
 
 ## 2. 六个 V1 验收程序（Acceptance Programs）
 
@@ -258,23 +258,23 @@
 | `raii_state_machine` | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | `run_ok` |  | [programs/raii_state_machine/expected.txt](programs/raii_state_machine/expected.txt) | 28 行 / 369 B |  |
 | `text_log_summary` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | `known_unimplemented` | `L1`, `L2`, `L5`, `L21`, `N08` | [programs/text_log_summary/expected.txt](programs/text_log_summary/expected.txt) | 11 行 / 179 B | `FE:L0148` |
 | `varint_codec` | [03-types-generics.md](../docs/guide/03-types-generics.md) | `run_ok` |  | [programs/varint_codec/expected.txt](programs/varint_codec/expected.txt) | 17 行 / 375 B |  |
-| `word_count` | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | `known_unimplemented` | `N02`, `N03`, `L1`, `L2` | [programs/word_count/expected.txt](programs/word_count/expected.txt) | 16 行 / 187 B | `FE:L0165` |
+| `word_count` | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | `run_ok` |  | [programs/word_count/expected.txt](programs/word_count/expected.txt) | 16 行 / 187 B |  |
 | `worker_pipeline` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | `known_unimplemented` | `T1`, `N04`, `L1`, `L2` | [programs/worker_pipeline/expected.txt](programs/worker_pipeline/expected.txt) | 5 行 / 110 B | `FE:L0080` |
 
 ### 2.1 六个 V1 验收程序按路线图阻塞项（`v1.json`）归类对账（17 Roadmap Blockers）
 
 | 路线图条目 ID | 路线图条目标题 | 状态 | 阻塞 Program 数 | 阻塞的验收程序 (`programs`) | 同时阻塞的 Probe 数 |
 |---|---|---|---:|---|---:|
-| `L1` | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable | `todo` | 8 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `text_log_summary`, `word_count`, `worker_pipeline` | 1 |
+| `L1` | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable | `todo` | 7 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `text_log_summary`, `worker_pipeline` | 1 |
 | `L11` | 泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构） | `todo` | 1 | `query_pipeline` | 0 |
-| `L2` | 字符串插值降级："${x}" 要求 x : Display | `todo` | 8 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `text_log_summary`, `word_count`, `worker_pipeline` | 0 |
+| `L2` | 字符串插值降级："${x}" 要求 x : Display | `todo` | 7 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `text_log_summary`, `worker_pipeline` | 0 |
 | `L21` | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1 | `todo` | 1 | `text_log_summary` | 1 |
 | `L3b` | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | `todo` | 1 | `query_pipeline` | 0 |
 | `L5` | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong与checkedPlus；Char迭代、trim、StringBuilder等仍待后继合同 | `todo` | 1 | `text_log_summary` | 1 |
 | `L7` | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | `todo` | 3 | `dag_refcount`, `expr_eval`, `linked_stack` | 2 |
 | `N01` | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | `partial` | 1 | `linked_stack` | 1 |
-| `N02` | when：Int/String/Char/MoveOnly enum subject、enum 方法内 when (this)、project 模式 enum case 条件 | `partial` | 4 | `config_parse`, `dag_refcount`, `expr_eval`, `word_count` | 1 |
-| `N03` | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | `partial` | 2 | `linked_stack`, `word_count` | 2 |
+| `N02` | when：Int/String/Char/MoveOnly enum subject、enum 方法内 when (this)、project 模式 enum case 条件 | `partial` | 3 | `config_parse`, `dag_refcount`, `expr_eval` | 1 |
+| `N03` | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | `partial` | 1 | `linked_stack` | 2 |
 | `N04` | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | `partial` | 2 | `query_pipeline`, `worker_pipeline` | 2 |
 | `N05` | Double/Float 运算与 Char 比较的 native 支持 | `partial` | 2 | `expr_eval`, `query_pipeline` | 0 |
 | `N06` | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | `partial` | 1 | `query_pipeline` | 1 |
@@ -295,7 +295,7 @@
 | `raii_state_machine` | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | 6 / 8 | `p02_interp`, `p12_class_inout`, `p32_deinit`, `p49_when_enum_no_payload`, `q19_deep_return_cleanup`, `q20_replace_field` | `p40_nested_generic_class`, `q08_enum_string_payload` |  |
 | `text_log_summary` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 4 / 7 | `p02_interp`, `p32_deinit`, `q19_deep_return_cleanup`, `s01_result_builtin` | `p16_result_q`, `z06_text_lines_split`, `z10_main_result_ok` | `L1`, `L2`, `L5`, `L21`, `N08` |
 | `varint_codec` | [03-types-generics.md](../docs/guide/03-types-generics.md) | 6 / 8 | `p02_interp`, `p03_long_uint`, `p19_mutablelist`, `s01_result_builtin`, `v11_convert_ok`, `v12_convert_abort` | `p16_result_q`, `p40_nested_generic_class` |  |
-| `word_count` | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 6 / 8 | `p02_interp`, `p19_mutablelist`, `p31_string_ops`, `w01_map_for_sum`, `w02_map_for_order`, `w11_word_count` | `p15_elvis`, `q08_enum_string_payload` | `N02`, `N03`, `L1`, `L2` |
+| `word_count` | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 6 / 8 | `p02_interp`, `p19_mutablelist`, `p31_string_ops`, `w01_map_for_sum`, `w02_map_for_order`, `w11_word_count` | `p15_elvis`, `q08_enum_string_payload` |  |
 | `worker_pipeline` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 4 / 5 | `p02_interp`, `p18_move_closure`, `p31_string_ops`, `z09_named_destructure` | `p27_thread` | `T1`, `N04`, `L1`, `L2` |
 
 ## 3. 16 个 `known_unimplemented` Probe 按路线图阻塞项（`v1.json`）归类对账
@@ -322,17 +322,17 @@
 
 | 路线图条目 | 阶段 | 状态 | 独立解封 Probe (`sole_probes`) | 联合阻塞 Probe (`co_probes`) | P2 A 组贡献数 | 关联 V1 验收程序 |
 |---|---|---|---|---|---:|---|
-| `L1` | `P3` | `todo` | 1 (`p35_value_eq`) | 0 | 0 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `text_log_summary`, `word_count`, `worker_pipeline` |
+| `L1` | `P3` | `todo` | 1 (`p35_value_eq`) | 0 | 0 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `text_log_summary`, `worker_pipeline` |
 | `L11` | `P3` | `todo` | 0 | 0 | 0 | `query_pipeline` |
-| `L2` | `P3` | `todo` | 0 | 0 | 0 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `text_log_summary`, `word_count`, `worker_pipeline` |
+| `L2` | `P3` | `todo` | 0 | 0 | 0 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `text_log_summary`, `worker_pipeline` |
 | `L21` | `P4` | `todo` | 1 (`z10_main_result_ok`) | 0 | 0 | `text_log_summary` |
 | `L3b` | `P3` | `todo` | 0 | 0 | 0 | `query_pipeline` |
 | `L5` | `P4` | `todo` | 1 (`z06_text_lines_split`) | 0 | 0 | `text_log_summary` |
 | `L6` | `P4` | `todo` | 1 (`z07_io_path_join`) | 0 | 0 | - |
 | `L7` | `P3` | `todo` | 0 | 2 (`p21_box_enum`, `q08_enum_string_payload`) | 2 | `dag_refcount`, `expr_eval`, `linked_stack` |
 | `N01` | `P2` | `partial` | 1 (`p40_nested_generic_class`) | 0 | 1 | `linked_stack` |
-| `N02` | `P2` | `partial` | 0 | 1 (`q08_enum_string_payload`) | 1 | `config_parse`, `dag_refcount`, `expr_eval`, `word_count` |
-| `N03` | `P2` | `partial` | 2 (`p15_elvis`, `p25b_linked_recursive`) | 0 | 2 | `linked_stack`, `word_count` |
+| `N02` | `P2` | `partial` | 0 | 1 (`q08_enum_string_payload`) | 1 | `config_parse`, `dag_refcount`, `expr_eval` |
+| `N03` | `P2` | `partial` | 2 (`p15_elvis`, `p25b_linked_recursive`) | 0 | 2 | `linked_stack` |
 | `N04` | `P2` | `partial` | 1 (`q03_fn_ref`) | 1 (`p27_thread`) | 2 | `query_pipeline`, `worker_pipeline` |
 | `N05` | `P2` | `partial` | 0 | 0 | 0 | `expr_eval`, `query_pipeline` |
 | `N06` | `P2` | `partial` | 1 (`p28_companion`) | 0 | 1 | `query_pipeline` |
@@ -346,7 +346,7 @@
 
 | 阶段里程碑 | 阶段核心目标 | 本阶段清零阻塞项 | 本阶段新增解封 Probe | 累计能力通过 (`capability_passed`) | P2 A 组可运行 (`≥ 70 / 74`) | V1 验收程序就绪 |
 |---|---|---|---|---:|---:|---:|
-| **P2 完成** | Native 后端能力补齐（泛型、可空/Result `?`、闭包、浮点/字符与接口分派） | `N01`, `N02`, `N03`, `N04`, `N05`, `N06`, `N07`, `N08` | +6 (`p15_elvis`, `p16_result_q`, `p25b_linked_recursive`, `p28_companion`, `p40_nested_generic_class`, `q03_fn_ref`) | **154 / 164** | **68 / 74** | **2 / 10** |
+| **P2 完成** | Native 后端能力补齐（泛型、可空/Result `?`、闭包、浮点/字符与接口分派） | `N01`, `N02`, `N03`, `N04`, `N05`, `N06`, `N07`, `N08` | +6 (`p15_elvis`, `p16_result_q`, `p25b_linked_recursive`, `p28_companion`, `p40_nested_generic_class`, `q03_fn_ref`) | **154 / 164** | **68 / 74** | **3 / 10** |
 | **P3 完成** | 语言糖、协议与标准库收口（闭包可变捕获、Equatable/Display 插值、位运算、多载荷 enum 与 Pair/to） | `L1`, `L11`, `L2`, `L3b`, `L7`, `S1`, `S6` | +6 (`p21_box_enum`, `p35_value_eq`, `p42_lambda_mutate`, `q08_enum_string_payload`, `s02_pair_builtin`, `s03_to_pair`) | **160 / 164** | **72 / 74** | **8 / 10** |
 | **P4 完成** | 并发与扩展（原生线程 thread 与 JoinHandle） | `L21`, `L5`, `L6`, `T1` | +4 (`p27_thread`, `z06_text_lines_split`, `z07_io_path_join`, `z10_main_result_ok`) | **164 / 164** | **73 / 74** | **10 / 10** |
 
@@ -354,14 +354,14 @@
 
 | 路线图领域 (`area`) | 领域职责说明 | 涉及编译阶段 (`phases`) | 关联阻塞项 | 阻塞 Probe 数 | 阻塞 Program 数 |
 |---|---|---|---|---:|---:|
-| `types` | 类型系统、标量字面量 (`Double`/`Char`)、位运算与 `Equatable`/`Comparable` 协议 (`L1`, `L3b`, `N05`) | `Phase 2`, `Phase 4`, `Phase 5` | `L1`, `L3b`, `N05` | 1 | 8 |
-| `control` | 多载荷与递归 enum 构造及 `when` 解构分派 (`L7`, `N02`) | `Phase 2`, `Phase 3`, `Phase 4` | `L7`, `N02` | 2 | 5 |
+| `types` | 类型系统、标量字面量 (`Double`/`Char`)、位运算与 `Equatable`/`Comparable` 协议 (`L1`, `L3b`, `N05`) | `Phase 2`, `Phase 4`, `Phase 5` | `L1`, `L3b`, `N05` | 1 | 7 |
+| `control` | 多载荷与递归 enum 构造及 `when` 解构分派 (`L7`, `N02`) | `Phase 2`, `Phase 3`, `Phase 4` | `L7`, `N02` | 2 | 4 |
 | `closures` | 函数引用 `::fn` 与移动闭包调用 (`N04`) | `Phase 2`, `Phase 3`, `Phase 4` | `N04`, `S1` | 3 | 2 |
 | `classes` | 泛型 Interface 上界分派与匿名 `companion` 关联调用 (`N06`) | `Phase 2`, `Phase 3`, `Phase 4` | `N06` | 1 | 1 |
-| `errors` | 可空链式访问、Elvis `?:` 与 `Result` `?` 传播 (`N03`, `N08`) | `Phase 2`, `Phase 3`, `Phase 4` | `N03`, `N08` | 3 | 5 |
+| `errors` | 可空链式访问、Elvis `?:` 与 `Result` `?` 传播 (`N03`, `N08`) | `Phase 2`, `Phase 3`, `Phase 4` | `N03`, `N08` | 3 | 4 |
 | `ownership` | 嵌套泛型 class 字段借用、可变写入与所有权证明 (`N01`) | `Phase 2`, `Phase 3`, `Phase 4` | `L11`, `N01` | 1 | 2 |
 | `collections` | 内建 `Pair` 构造与中缀 `to` 糖 (`S6`) | `Phase 2`, `Phase 3`, `Phase 4` | `S6` | 2 | 0 |
-| `text-io` | `Display` 协议与字符串插值求值 (`L2`) | `Phase 2`, `Phase 4`, `Phase 5` | `L2`, `L21`, `L5`, `L6` | 3 | 8 |
+| `text-io` | `Display` 协议与字符串插值求值 (`L2`) | `Phase 2`, `Phase 4`, `Phase 5` | `L2`, `L21`, `L5`, `L6` | 3 | 7 |
 | `stdlib` | 递归堆分配容器 `Box<T>` 与原生线程 `thread`/`JoinHandle` (`N07`, `T1`) | `Phase 2`, `Phase 3`, `Phase 4`, `Phase 5` | `N07`, `T1` | 2 | 4 |
 
 ### 3.4 16 个 `known_unimplemented` Probe 晋升契约与目标输出（`target_stdout`）对账表
@@ -390,10 +390,10 @@
 | 编译器阶段 | 阶段职责范围 | 已生效负向 Probe 数 | 覆盖负向契约 (`FE:Lxxxx` / `abort`) | 关联路线图阻塞项 | 阻塞 Probe 数 | 阻塞 Program 数 |
 |---|---|---:|---|---|---:|---:|
 | **Phase 1 词法与语法解析** | Lexer 词法扫描、Parser AST 构建与恢复契约 (`crates/lang-frontend/src/{lexer,parser}`) | 2 | `FE:L0008`, `FE:L0042` | - | 0 | 0 |
-| **Phase 2 前端名称与类型** | 名称解析、类型检查、运算符/协议约束与最终类型准入 (`crates/lang-frontend/src/type_checking`) | 12 | `FE:L0084`, `FE:L0085`, `FE:L0167`, `FE:L0112`, `FE:L0080`, `FE:L0089`, `FE:L0117`, `FE:L0150` | `L1`, `L11`, `L2`, `L21`, `L3b`, `L5`, `L6`, `L7`, `N01`, `N02`, `N03`, `N04`, `N06`, `N07`, `N08`, `S1`, `S6`, `T1` | 16 | 8 |
-| **Phase 3 所有权与析构** | 借用冲突、部分移动、生命周期证明与逆序 `deinit` 调度 (`crates/lang-frontend/src/ownership`) | 4 | `FE:L0133`, `FE:L0132`, `FE:L0164`, `FE:L0135`, `FE:L0138` | `L11`, `L7`, `N01`, `N02`, `N03`, `N04`, `N06`, `N07`, `N08`, `S1`, `S6`, `T1` | 12 | 8 |
-| **Phase 4 SSA / LLVM / Runtime** | SSA 构建、所有权校验、LLVM IR 生成、原生链接与 `abort` 合同 (`crates/lang-codegen`) | 3 | `abort:integer overflow in +`, `abort:boom`, `abort:value out of range for ULong` | `L1`, `L2`, `L21`, `L3b`, `L5`, `L6`, `L7`, `N01`, `N02`, `N03`, `N04`, `N05`, `N06`, `N07`, `N08`, `S1`, `S6`, `T1` | 16 | 8 |
-| **Phase 5 标准库与并发** | 内建容器、文本/数值协议、`Box`/`Rc` 与原生线程运行时 (`crates/lang-std`) | 0 | - | `L1`, `L21`, `L5`, `L6`, `T1` | 5 | 8 |
+| **Phase 2 前端名称与类型** | 名称解析、类型检查、运算符/协议约束与最终类型准入 (`crates/lang-frontend/src/type_checking`) | 12 | `FE:L0084`, `FE:L0085`, `FE:L0167`, `FE:L0112`, `FE:L0080`, `FE:L0089`, `FE:L0117`, `FE:L0150` | `L1`, `L11`, `L2`, `L21`, `L3b`, `L5`, `L6`, `L7`, `N01`, `N02`, `N03`, `N04`, `N06`, `N07`, `N08`, `S1`, `S6`, `T1` | 16 | 7 |
+| **Phase 3 所有权与析构** | 借用冲突、部分移动、生命周期证明与逆序 `deinit` 调度 (`crates/lang-frontend/src/ownership`) | 4 | `FE:L0133`, `FE:L0132`, `FE:L0164`, `FE:L0135`, `FE:L0138` | `L11`, `L7`, `N01`, `N02`, `N03`, `N04`, `N06`, `N07`, `N08`, `S1`, `S6`, `T1` | 12 | 7 |
+| **Phase 4 SSA / LLVM / Runtime** | SSA 构建、所有权校验、LLVM IR 生成、原生链接与 `abort` 合同 (`crates/lang-codegen`) | 3 | `abort:integer overflow in +`, `abort:boom`, `abort:value out of range for ULong` | `L1`, `L2`, `L21`, `L3b`, `L5`, `L6`, `L7`, `N01`, `N02`, `N03`, `N04`, `N05`, `N06`, `N07`, `N08`, `S1`, `S6`, `T1` | 16 | 7 |
+| **Phase 5 标准库与并发** | 内建容器、文本/数值协议、`Box`/`Rc` 与原生线程运行时 (`crates/lang-std`) | 0 | - | `L1`, `L21`, `L5`, `L6`, `T1` | 5 | 7 |
 
 ## 4. 154 个 Probe 逐项强 Oracle 与语义推导账本
 
