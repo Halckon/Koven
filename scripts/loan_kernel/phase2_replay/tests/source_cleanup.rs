@@ -291,7 +291,7 @@ fn each_live_replacement_drops_the_previous_instance_exactly_once() {
         .replace("        consume(original)\n", "")
         .replace(
             "original = Resource(\"replacement\")",
-            "original = passing(original)",
+            "original = passing(unrelated)",
         )
         + "\nfun passing(own previous: Resource): Resource { return previous }\n";
     host::with_source(&source, |_, _, _| Ok(())).unwrap();
