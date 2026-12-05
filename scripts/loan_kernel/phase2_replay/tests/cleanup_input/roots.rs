@@ -10,10 +10,7 @@ use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     parser::{AssignmentOperator, Expression, Item, NameMarker, Statement, VariableKind},
-    type_checking::{
-        BuiltinType, ExpressionCategory, ParameterMode, UnitCallTarget, UnitConstructionTarget,
-        UnitTypeId, UnitTypeKind, UnitTypeRefId,
-    },
+    type_checking::{ExpressionCategory, ParameterMode, UnitCallTarget, UnitTypeId, UnitTypeRefId},
 };
 
 pub(super) enum Initializer {
@@ -72,34 +69,7 @@ fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {
 
 impl Source<'_> {
     fn constructor(&self, expr: ExpressionId) -> Result<(UnitTypeId, Span), String> {
-        let value = self.direct_operand(expr)?;
-        let literal = self.literal_text(value)?;
-        let ctor = self
-            .typed
-            .construction(self.id(expr))
-            .ok_or("expected a resolved constructor")?;
-        let UnitConstructionTarget::Nominal(owner) = ctor.target() else {
-            return Err("expected direct nominal construction".into());
-        };
-        let [arg] = ctor.arguments() else {
-            return Err("expected one constructor field argument".into());
-        };
-        let ty = ctor.result_type();
-        let string = self.builtin(BuiltinType::String)?;
-        if !matches!(self.typed.types().get(ty), Some(UnitTypeKind::Nominal { declaration, arguments })
-            if *declaration == owner && arguments.is_empty())
-            || self.typed.expression_type(self.id(expr)) != Some(ty)
-            || arg.argument() != self.id(value)
-            || arg.parameter_index() != 0
-            || arg.evaluation_index() != 0
-            || self.typed.expression_type(self.id(value)) != Some(string)
-            || arg.parameter_type() != string
-            || arg.category() != ExpressionCategory::Temporary
-        {
-            return Err("constructor type or literal field mapping differs from the source".into());
-        }
-        super::resource::check(self, owner)?;
-        Ok((ty, literal))
+        self.resource_constructor(expr, |value| self.literal_text(value))
     }
 
     pub(super) fn declare(
@@ -158,15 +128,15 @@ impl Source<'_> {
             return Err("requires a local of the exact lexical resource type".into());
         }
         let ty = intern(&mut slots.types, ty, class);
-        let local = slots.locals.len();
-        slots.locals.push((
+        let local = intern(
+            &mut slots.locals,
             symbol,
             Local {
                 ty,
                 mutable,
                 scoped,
             },
-        ));
+        );
         Ok((local, initializer))
     }
 
@@ -184,6 +154,24 @@ impl Source<'_> {
             return Err("root operand type differs from the declared slot".into());
         }
         Ok((index, ty))
+    }
+
+    fn assignment_operand(
+        &self,
+        value: ExpressionId,
+        slots: &Slots,
+        ty: UnitTypeId,
+    ) -> Result<Argument, String> {
+        let (local, rhs_type) = self.local(value, slots)?;
+        if rhs_type != ty
+            || self.typed.expression_category(self.id(value)) != Some(ExpressionCategory::Place)
+        {
+            return Err("requires a source place of the target resource type".into());
+        }
+        Ok(Argument {
+            local,
+            span: bytes(self.expression(value)?.span()),
+        })
     }
 
     fn replacement_target(
@@ -294,20 +282,10 @@ impl Source<'_> {
                     let (local, ty) =
                         self.replacement_target(*expression, *target, *value, slots)?;
                     if matches!(self.expression(*value)?.payload(), Expression::Name) {
-                        let (from, rhs_type) = self.local(*value, slots)?;
-                        if rhs_type != ty
-                            || self.typed.expression_category(self.id(*value))
-                                != Some(ExpressionCategory::Place)
-                        {
-                            return Err("requires a root place of the target resource type".into());
-                        }
                         // 槽间移交沿用原构造点，不登记新的构造字面量。
                         steps.push(Step {
                             op: Op::ReplaceFrom {
-                                source: Argument {
-                                    local: from,
-                                    span: bytes(self.expression(*value)?.span()),
-                                },
+                                source: self.assignment_operand(*value, slots, ty)?,
                                 to: local,
                             },
                             span,

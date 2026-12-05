@@ -1,6 +1,7 @@
 //! 同步 Unit 调用按实参源序取得权限。活跃借用只存在于该调用内。
 use std::collections::BTreeMap;
 
+use super::FlowEvent;
 use super::slots::{Availability, Slots, set_slot};
 use crate::input::{Argument, Local, LocalId, Mode, Parameter, Span};
 
@@ -16,7 +17,8 @@ pub(super) fn check_call(
     arguments: &[Argument],
     locals: &[Local],
     slots: &mut Slots,
-    reject: &mut impl FnMut(&'static str, LocalId, Span, Option<Span>),
+    linear: bool,
+    emit: &mut impl FnMut(FlowEvent),
 ) {
     let mut active: BTreeMap<LocalId, ActiveLoans> = BTreeMap::new();
     for (parameter, argument) in parameters.iter().zip(arguments) {
@@ -32,17 +34,29 @@ pub(super) fn check_call(
                 .min(),
         };
 
-        if mode == Mode::Inout && !locals[local].mutable {
-            reject("LOAN_IMMUTABLE", local, span, None);
-        } else if slots[local] != Availability::Present {
+        // 逐条查询先求值实参，再检查独占权限。图查询保留原来的首错优先级。
+        let available = slots[local] == Availability::Present;
+        let immutable = mode == Mode::Inout && !locals[local].mutable;
+        let rejection = if immutable && (!linear || available) {
+            Some(("LOAN_IMMUTABLE", None))
+        } else if !available {
             let code = if mode == Mode::Own {
                 "MOVE_UNAVAILABLE"
             } else {
                 "LOAN_UNAVAILABLE"
             };
-            reject(code, local, span, None);
-        } else if let Some(prior) = conflict {
-            reject("LOAN_CONFLICT", local, span, Some(prior));
+            Some((code, None))
+        } else {
+            conflict.map(|prior| ("LOAN_CONFLICT", Some(prior)))
+        };
+        if let Some((code, prior)) = rejection {
+            emit(FlowEvent::Rejected((span, local, code, prior)));
+            // 单块逐条诊断只应用成功实参。图传播和首错检查必须共用原有转移。
+            if linear {
+                continue;
+            }
+        } else if mode == Mode::Own {
+            emit(FlowEvent::Moved(local, span));
         }
 
         match mode {
