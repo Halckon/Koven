@@ -67,7 +67,9 @@ pub(super) fn verify_operation(
         }
         Operation::StringClone { source } => shared_string_loan_type(module, function, *source)
             .is_some_and(|ty| single_value_result(&results) == Some(ty)),
-        Operation::StringByteLength { source } | Operation::StdoutWrite { source } => {
+        Operation::StringByteLength { source }
+        | Operation::StdoutWrite { source }
+        | Operation::StderrWrite { source } => {
             shared_string_loan_type(module, function, *source).is_some()
                 && single_value_result(&results).is_some_and(|ty| is_koven_int(module, ty))
         }

@@ -217,6 +217,9 @@ impl Emitter<'_> {
             ROp::StdoutWrite { source } => Operation::StdoutWrite {
                 source: loan(self.get(*source, span)?, span)?,
             },
+            ROp::StderrWrite { source } => Operation::StderrWrite {
+                source: loan(self.get(*source, span)?, span)?,
+            },
             ROp::StringByteAt { source, index } => Operation::StringByteAt {
                 source: loan(self.get(*source, span)?, span)?,
                 index: self.value(*index, span)?,

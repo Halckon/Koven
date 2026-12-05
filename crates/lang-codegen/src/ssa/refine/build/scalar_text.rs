@@ -441,6 +441,7 @@ impl Builder<'_, '_> {
             }
             (TextPrimitiveKind::ByteLength, [source]) => ROp::StringByteLength { source: *source },
             (TextPrimitiveKind::StdoutWrite, [source]) => ROp::StdoutWrite { source: *source },
+            (TextPrimitiveKind::StderrWrite, [source]) => ROp::StderrWrite { source: *source },
             (TextPrimitiveKind::ByteAt, [source, index]) => {
                 let index = self.text_index_slot(*index, span)?;
                 ROp::StringByteAt {

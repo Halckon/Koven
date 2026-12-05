@@ -47,6 +47,10 @@ pub(crate) enum Operation {
     StdoutWrite {
         source: LoanId,
     },
+    /// SPEC-0878: write an active shared String loan to stderr; same status contract as stdout.
+    StderrWrite {
+        source: LoanId,
+    },
     /// Read one byte after checking the signed Int index; invalid indices Abort.
     StringByteAt {
         source: LoanId,
@@ -548,6 +552,7 @@ impl Operation {
             Self::StringClone { source }
             | Self::StringByteLength { source }
             | Self::StdoutWrite { source }
+            | Self::StderrWrite { source }
             | Self::Utf8ErrorOffset { source }
             | Self::StringCopyBytes { source } => {
                 vec![EntityId::Loan(*source)]

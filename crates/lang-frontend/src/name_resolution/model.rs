@@ -120,6 +120,8 @@ pub struct NameEnvironment {
     path_text_primitives: Vec<ExternalSymbolId>,
     stdout_source: Option<SourceId>,
     stdout_write_primitive: Option<ExternalSymbolId>,
+    stderr_source: Option<SourceId>,
+    stderr_write_primitive: Option<ExternalSymbolId>,
 }
 
 /// 外部环境声明冲突。
@@ -267,14 +269,26 @@ impl NameEnvironment {
 
     /// Install the host identity without exposing the primitive in global lookup.
     pub(crate) fn register_stdout_write_primitive(&mut self) -> ExternalSymbolId {
+        let id = self.register_hidden_function("stdOutputWrite");
+        self.stdout_write_primitive = Some(id);
+        id
+    }
+
+    /// SPEC-0878：stderr 原语与 stdout 对称，同样不进入全局查找。
+    pub(crate) fn register_stderr_write_primitive(&mut self) -> ExternalSymbolId {
+        let id = self.register_hidden_function("stdErrorWrite");
+        self.stderr_write_primitive = Some(id);
+        id
+    }
+
+    fn register_hidden_function(&mut self, name: &str) -> ExternalSymbolId {
         let symbols = Arc::make_mut(&mut self.declarations.symbols);
         let id = ExternalSymbolId(symbols.len());
         symbols.push(ExternalSymbol {
             id,
-            name: "stdOutputWrite".to_owned(),
+            name: name.to_owned(),
             kind: ExternalSymbolKind::Function,
         });
-        self.stdout_write_primitive = Some(id);
         id
     }
 
@@ -289,17 +303,36 @@ impl NameEnvironment {
         Ok(())
     }
 
-    pub(super) fn stdout_write_primitive(
+    /// Grant the stderr primitive only to the host-loaded stderr source.
+    pub fn authorize_stderr_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.stderr_source = Some(source);
+        Ok(())
+    }
+
+    /// 只在对应标准流源码内按原语名解析 stdout/stderr 写入原语。
+    pub(super) fn stream_write_primitive(
         &self,
         source: SourceId,
         name: &str,
     ) -> Option<ExternalSymbolId> {
-        let primitive = self.stdout_write_primitive?;
-        (self.stdout_source == Some(source)
-            && self
-                .symbol(primitive)
-                .is_some_and(|symbol| symbol.name() == name))
-        .then_some(primitive)
+        [
+            (self.stdout_source, self.stdout_write_primitive),
+            (self.stderr_source, self.stderr_write_primitive),
+        ]
+        .into_iter()
+        .find_map(|(authorized, primitive)| {
+            let primitive = primitive?;
+            (authorized == Some(source)
+                && self
+                    .symbol(primitive)
+                    .is_some_and(|symbol| symbol.name() == name))
+            .then_some(primitive)
+        })
     }
 
     fn declare(

@@ -5,6 +5,13 @@ use super::{
 };
 use crate::source::{SourceId, SourceMap};
 
+/// 宿主实际加载的标准流源身份；只有对应源可调用该流的写入原语（SPEC-0842、SPEC-0878）。
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct StreamSources {
+    pub(super) stdout: Option<SourceId>,
+    pub(super) stderr: Option<SourceId>,
+}
+
 impl TypeEnvironment {
     /// Authorize only the actual host-loaded text source; package and path grant no access.
     pub fn authorize_text_source(
@@ -35,8 +42,22 @@ impl TypeEnvironment {
         source: SourceId,
     ) -> Result<(), TypeCheckingError> {
         sources.source_text(source)?;
-        if self.stdout_source != Some(source) {
-            self.stdout_source = Some(source);
+        if self.stream_sources.stdout != Some(source) {
+            self.stream_sources.stdout = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// SPEC-0878: authorize synchronous stderr writes for the exact host-loaded source.
+    pub fn authorize_stderr_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.stream_sources.stderr != Some(source) {
+            self.stream_sources.stderr = Some(source);
             self.advance_snapshot();
         }
         Ok(())

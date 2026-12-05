@@ -1,22 +1,42 @@
-//! Synchronous, unbuffered write-all through the borrowed stdout descriptor.
+//! Synchronous, unbuffered write-all through a borrowed standard descriptor.
 
 use inkwell::values::IntValue;
 
 use super::*;
 
+/// 进程持有的标准输出流；stdout 与 stderr 共用同一 write-all 实现（SPEC-0842、SPEC-0878）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::llvm) enum StandardStream {
+    Stdout,
+    Stderr,
+}
+
+impl StandardStream {
+    fn helper_name(self) -> &'static str {
+        match self {
+            Self::Stdout => "koven.stdout.write",
+            Self::Stderr => "koven.stderr.write",
+        }
+    }
+}
+
 impl<'ctx> RuntimeAbi<'ctx> {
     /// The byte pointer and length come from a verified shared String operand.
-    pub(in crate::llvm) fn emit_stdout_write(
+    pub(in crate::llvm) fn emit_stream_write(
         &self,
         builder: &Builder<'ctx>,
-        _function: FunctionValue<'ctx>,
+        stream: StandardStream,
         bytes: PointerValue<'ctx>,
         length: IntValue<'ctx>,
         name: &str,
     ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
-        let helper = self
-            .stdout_write
-            .ok_or_else(|| LlvmAdapterError::Build("stdout write helper not defined".into()))?;
+        let helper = match stream {
+            StandardStream::Stdout => self.stdout_write,
+            StandardStream::Stderr => self.stderr_write,
+        }
+        .ok_or_else(|| {
+            LlvmAdapterError::Build(format!("{} helper not defined", stream.helper_name()))
+        })?;
         integer_call(builder, helper, &[bytes.into(), length.into()], name)
     }
 }
@@ -49,6 +69,7 @@ pub(super) fn define<'ctx>(
     _: &LlvmModule<'ctx>,
     _: IntType<'ctx>,
     _: FunctionValue<'ctx>,
+    _: StandardStream,
 ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
     Err(LlvmAdapterError::Unsupported(
         "stdout write requires a supported native host".into(),

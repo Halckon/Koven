@@ -42,6 +42,7 @@ pub(super) fn apply_operation(
         | Operation::StringCopySlice { .. }
         | Operation::PrintString { .. }
         | Operation::StdoutWrite { .. }
+        | Operation::StderrWrite { .. }
         | Operation::Utf8ErrorOffset { .. }
         | Operation::StringCopyBytes { .. } => {
             string::apply(module, function, instruction, aliases, state, errors)

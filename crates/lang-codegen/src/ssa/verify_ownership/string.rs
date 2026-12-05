@@ -55,6 +55,7 @@ pub(super) fn apply(
         Operation::StringClone { source }
         | Operation::StringByteLength { source }
         | Operation::StdoutWrite { source }
+        | Operation::StderrWrite { source }
         | Operation::StringByteAt { source, .. }
         | Operation::StringCopySlice { source, .. } => {
             require_string_view(

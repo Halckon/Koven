@@ -6,6 +6,16 @@ use super::*;
 
 #[test]
 fn stdout_write_preserves_prefix_status_and_thread_signal_state() {
+    assert_stream_write_contract(StandardStream::Stdout);
+}
+
+/// SPEC-0878：stderr 复用同一 write-all 实现，只把目标描述符换成 2。
+#[test]
+fn stderr_write_preserves_prefix_status_and_thread_signal_state() {
+    assert_stream_write_contract(StandardStream::Stderr);
+}
+
+fn assert_stream_write_contract(stream: StandardStream) {
     let (triple, machine) = crate::llvm::native_target_machine().expect("native target");
     let context = Context::create();
     let llvm = context.create_module("stdout-write");
@@ -18,7 +28,7 @@ fn stdout_write_preserves_prefix_status_and_thread_signal_state() {
         size.fn_type(&[int.into(), pointer.into(), size.into()], false),
         None,
     );
-    let helper = define(&context, &llvm, size, write).expect("define stdout write helper");
+    let helper = define(&context, &llvm, size, write, stream).expect("define stream write helper");
     assert_eq!(helper.get_linkage(), Linkage::Internal);
     let runtime = RuntimeAbi {
         context: &context,
@@ -28,7 +38,8 @@ fn stdout_write_preserves_prefix_status_and_thread_signal_state() {
         abort_helpers: None,
         abort_location: RefCell::new(None),
         write: Some(write),
-        stdout_write: Some(helper),
+        stdout_write: (stream == StandardStream::Stdout).then_some(helper),
+        stderr_write: (stream == StandardStream::Stderr).then_some(helper),
         free: None,
         payload_sizes: BTreeMap::new(),
         shared_allocation_sizes: BTreeMap::new(),
@@ -45,7 +56,7 @@ fn stdout_write_preserves_prefix_status_and_thread_signal_state() {
     let bytes = wrapper.get_nth_param(0).unwrap().into_pointer_value();
     let len = wrapper.get_nth_param(1).unwrap().into_int_value();
     let result = runtime
-        .emit_stdout_write(&builder, wrapper, bytes, len, "result")
+        .emit_stream_write(&builder, stream, bytes, len, "result")
         .unwrap();
     builder.build_return(Some(&result)).unwrap();
     llvm.verify().expect("verify helper and its caller");
@@ -63,8 +74,13 @@ fn stdout_write_preserves_prefix_status_and_thread_signal_state() {
     } else {
         "/usr/bin/cc"
     };
+    let descriptor = match stream {
+        StandardStream::Stdout => "-DKOVEN_TEST_FD=1",
+        StandardStream::Stderr => "-DKOVEN_TEST_FD=2",
+    };
     let link = Command::new(compiler)
         .arg("-std=c11")
+        .arg(descriptor)
         .arg(&object)
         .arg(&driver_source)
         .arg("-o")
@@ -72,7 +88,7 @@ fn stdout_write_preserves_prefix_status_and_thread_signal_state() {
         .output()
         .unwrap();
     assert!(link.status.success(), "{link:?}");
-    for (mode, stdout) in [
+    for (mode, expected) in [
         ("bytes", "北\0é".as_bytes()),
         ("closed", b""),
         ("nonblocking-pipe", b""),
@@ -88,7 +104,11 @@ fn stdout_write_preserves_prefix_status_and_thread_signal_state() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{mode}: {output:?}");
-        assert_eq!(output.stdout, stdout, "{mode}: {output:?}");
-        assert!(output.stderr.is_empty(), "{mode}: {output:?}");
+        let (written, other) = match stream {
+            StandardStream::Stdout => (&output.stdout, &output.stderr),
+            StandardStream::Stderr => (&output.stderr, &output.stdout),
+        };
+        assert_eq!(written.as_slice(), expected, "{mode}: {output:?}");
+        assert!(other.is_empty(), "{mode}: {output:?}");
     }
 }

@@ -732,7 +732,7 @@ pub struct TypeEnvironment {
     pub(super) range_sources: Vec<SourceId>,
     pub(super) range_extension_sources: Vec<SourceId>,
     pub(super) text_sources: Vec<SourceId>,
-    pub(super) stdout_source: Option<SourceId>,
+    pub(super) stream_sources: super::source_authority::StreamSources,
 }
 
 impl TypeEnvironment {
@@ -746,7 +746,7 @@ impl TypeEnvironment {
             range_sources: Vec::new(),
             range_extension_sources: Vec::new(),
             text_sources: Vec::new(),
-            stdout_source: None,
+            stream_sources: Default::default(),
         }
     }
 

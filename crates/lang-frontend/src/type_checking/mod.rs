@@ -279,6 +279,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         )
     });
     let stdout_write = names.register_stdout_write_primitive();
+    let stderr_write = names.register_stderr_write_primitive();
     let mut types = TypeEnvironment::new(&names);
     types
         .bind_intrinsic_callable(
@@ -286,6 +287,12 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
             IntrinsicCallable::Text(TextPrimitiveKind::StdoutWrite),
         )
         .expect("the stdout primitive symbol must match its type environment");
+    types
+        .bind_intrinsic_callable(
+            stderr_write,
+            IntrinsicCallable::Text(TextPrimitiveKind::StderrWrite),
+        )
+        .expect("the stderr primitive symbol must match its type environment");
     for (symbol, builtin) in builtins {
         types
             .bind_builtin(symbol, builtin)
@@ -417,6 +424,7 @@ mod tests {
             "textCopyBytes",
             "textCopySlice",
             "stdOutputWrite",
+            "stdErrorWrite",
         ]);
         let actual = first_names
             .symbols()
@@ -504,6 +512,7 @@ mod tests {
             ("textCopyBytes", super::TextPrimitiveKind::CopyBytes),
             ("textCopySlice", super::TextPrimitiveKind::CopySlice),
             ("stdOutputWrite", super::TextPrimitiveKind::StdoutWrite),
+            ("stdErrorWrite", super::TextPrimitiveKind::StderrWrite),
         ] {
             assert_eq!(
                 binding(name),

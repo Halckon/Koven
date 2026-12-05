@@ -10,9 +10,14 @@ pub(super) fn run(executable: &Path) -> Output {
 }
 
 pub(super) fn run_with_stdout(executable: &Path, stdout: Stdio) -> Output {
+    run_with_streams(executable, stdout, Stdio::piped())
+}
+
+/// 调用方指定两条输出流，例如把其中一条接到已关闭读端的管道。
+pub(super) fn run_with_streams(executable: &Path, stdout: Stdio, stderr: Stdio) -> Output {
     let mut child = Command::new(executable)
         .stdout(stdout)
-        .stderr(Stdio::piped())
+        .stderr(stderr)
         .spawn()
         .expect("bounded numeric iteration program starts");
     let start = Instant::now();

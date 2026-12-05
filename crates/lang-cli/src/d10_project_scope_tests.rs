@@ -39,7 +39,7 @@ fn real_project_keeps_standard_facts_outside_the_split_envelope() {
 }
 
 fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
-    const PROJECT_SOURCE_COUNT: usize = 9;
+    const PROJECT_SOURCE_COUNT: usize = 10;
     for body in [
         "val parentOld = replace(&a, \"parent\"); var inner = childCount; while(inner > 0) { val old = replace(&a, \"next\"); inner -= 1 }; outer -= 1",
         "var inner = childCount; while(inner > 0) { val old = replace(&a, \"next\"); inner -= 1 }; val parentOld = replace(&a, \"parent\"); outer -= 1",
@@ -71,7 +71,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
         assert!(ledger.matches(owned));
         assert_eq!(ledger.argument_contracts(), facts.call_argument_contracts());
         assert_eq!(ledger.receiver_contracts(), facts.call_receiver_contracts());
-        assert_eq!(ledger.argument_contracts().len(), 147);
+        assert_eq!(ledger.argument_contracts().len(), 148);
         let (captures, closures) = ledger.closure_facts().unwrap();
         assert_eq!(captures, facts.captures());
         assert_eq!(closures, facts.closures());
@@ -229,7 +229,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
                 "koven/text/text.ko" => (16, 75, 75, 7, 32),
                 "koven/core/pair.ko" => (1, 0, 0, 0, 0),
                 "koven/io/path.ko" => (8, 30, 27, 2, 15),
-                "koven/io/stdout.ko" => (2, 1, 1, 0, 1),
+                "koven/io/stdout.ko" | "koven/io/stderr.ko" => (2, 1, 1, 0, 1),
                 "app/a.ko" => (1, 4, 6, 4, 2),
                 "app/z.ko" => (1, 2, 2, 0, 0),
                 other => panic!("unexpected original source {other}"),
@@ -246,7 +246,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
                 facts.construction_plans().len(),
                 facts.ownership_primitives().len()
             ),
-            (13, 154, 147, 0, 5, 39, 2)
+            (13, 155, 148, 0, 5, 46, 2)
         );
         let entry = select_unit_entry(
             UnitEntrySelection::Project {

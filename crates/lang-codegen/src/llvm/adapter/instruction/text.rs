@@ -1,5 +1,6 @@
 //! Text, String and print instruction lowering.
 use super::super::*;
+use crate::llvm::runtime::StandardStream;
 
 impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
     FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources>
@@ -174,14 +175,23 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     ),
                 )?;
             }
-            Operation::StdoutWrite { source } => {
+            Operation::StdoutWrite { source } | Operation::StderrWrite { source } => {
+                let stream = if matches!(instruction.operation, Operation::StdoutWrite { .. }) {
+                    StandardStream::Stdout
+                } else {
+                    StandardStream::Stderr
+                };
                 let [result] = results.as_slice() else {
-                    return Err(invalid_result_count("stdout write", 1, results.len()));
+                    return Err(invalid_result_count(
+                        "standard stream write",
+                        1,
+                        results.len(),
+                    ));
                 };
                 let view = self.string_view(EntityId::Loan(*source))?;
-                let status = self.dependencies.runtime.emit_stdout_write(
+                let status = self.dependencies.runtime.emit_stream_write(
                     &self.builder,
-                    self.llvm_function,
+                    stream,
                     view.bytes(),
                     view.length(),
                     &value_name(*result),

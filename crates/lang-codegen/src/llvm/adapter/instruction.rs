@@ -89,6 +89,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             Operation::PrintLiteral { .. }
             | Operation::PrintString { .. }
             | Operation::StdoutWrite { .. }
+            | Operation::StderrWrite { .. }
             | Operation::StringLiteral { .. }
             | Operation::StringConcat { .. }
             | Operation::StringAppend { .. }

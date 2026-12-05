@@ -536,7 +536,7 @@ impl<'a> UnitResolver<'a> {
                         if namespace == Namespace::Value
                             && let Some(primitive) = self
                                 .environment
-                                .stdout_write_primitive(reference.span().source_id(), name)
+                                .stream_write_primitive(reference.span().source_id(), name)
                         {
                             self.suppressed_unresolved[source_index]
                                 .insert(span_key(reference.span()));

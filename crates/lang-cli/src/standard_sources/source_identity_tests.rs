@@ -16,12 +16,13 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (IO_PATH, "koven.io"),
         (PAIR_PATH, "koven.core"),
         (STDOUT_PATH, "koven.io"),
+        (STDERR_PATH, "koven.io"),
     ] {
         let mut sources = SourceMap::new();
-        let (spelling, expression) = if path == STDOUT_PATH {
-            ("stdOutputWrite", "stdOutputWrite(\"hidden\")")
-        } else {
-            ("missing", "missing")
+        let (spelling, expression) = match path {
+            STDOUT_PATH => ("stdOutputWrite", "stdOutputWrite(\"hidden\")"),
+            STDERR_PATH => ("stdErrorWrite", "stdErrorWrite(\"hidden\")"),
+            _ => ("missing", "missing"),
         };
         let text = format!("package {package}\nfun probe(): Unit {{ {expression} }}\n");
         let start = text.find(spelling).unwrap();
@@ -49,9 +50,16 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert!(types.is_authorized_range_source(descriptors[1].source_id()));
         assert!(types.is_authorized_range_extension_source(descriptors[1].source_id()));
         assert!(types.is_authorized_text_source(descriptors[3].source_id()));
-        let [_, io, pair, stdout] = &descriptors[4..] else {
-            panic!("Display followed by the appended Path, Pair and stdout sources");
+        let [_, io, pair, stdout, stderr] = &descriptors[4..] else {
+            panic!("Display followed by the appended Path, Pair, stdout and stderr sources");
         };
+        assert_eq!(stderr.logical_path(), Some(STDERR_PATH));
+        assert_ne!(stderr.source_id(), user);
+        assert_eq!(
+            sources.source_text(stderr.source_id()).unwrap(),
+            STDERR_TEXT
+        );
+        assert!(!types.is_authorized_text_source(stderr.source_id()));
         assert_eq!(stdout.logical_path(), Some(STDOUT_PATH));
         assert_ne!(stdout.source_id(), user);
         assert_eq!(
