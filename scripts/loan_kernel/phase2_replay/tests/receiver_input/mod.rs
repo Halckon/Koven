@@ -8,7 +8,7 @@ use source::Source as Facts;
 use crate::host::{bytes, function, with_source};
 use koven_offline_kernel::{
     Failure,
-    input::Argument,
+    input::{Argument, Span},
     receiver::{self, Effect},
 };
 use lang_frontend::{
@@ -80,7 +80,7 @@ impl<'a> Facts<'a> {
 pub(super) fn with_projected_call<T>(
     source: &str,
     function_name: &str,
-    inspect: impl FnOnce(&receiver::Input<'_>, usize) -> Result<T, String>,
+    inspect: impl FnOnce(&receiver::Input<'_>, usize, Option<Span>) -> Result<T, String>,
 ) -> Result<T, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, function_name)?;
@@ -109,8 +109,12 @@ pub(super) fn with_projected_call<T>(
         if roots[returned.local].ty != result_type {
             return Err("return root must have the exact caller result type".into());
         }
-        let (receiver, operand, effect, activation) =
+        let (receiver, operand, activation) =
             call::classify(&facts, &roots, facts.expr_statement(*method)?, source)?;
+        let (operand, effect, own_parameter) = match operand {
+            call::Operand::Shared(root, end) => (root, Effect::Shared(end), None),
+            call::Operand::Move(root, parameter) => (root, Effect::Move, Some(parameter)),
+        };
         let mutability: Vec<_> = roots.iter().map(|root| root.mutable).collect();
         let input = receiver::Input {
             source_len: source.len(),
@@ -120,18 +124,27 @@ pub(super) fn with_projected_call<T>(
             effect,
             activation,
         };
-        inspect(&input, returned.local)
+        inspect(&input, returned.local, own_parameter)
     })
 }
 
-pub(super) fn check_call(source: &str, function_name: &str) -> Result<Result<(), Failure>, String> {
-    with_projected_call(source, function_name, |input, returned| {
+#[derive(Debug)]
+pub(super) struct CheckedCall {
+    pub(super) result: Result<(), Failure>,
+    pub(super) own_parameter: Option<Span>,
+}
+
+pub(super) fn check_call(source: &str, function_name: &str) -> Result<CheckedCall, String> {
+    with_projected_call(source, function_name, |input, returned, own_parameter| {
         let result = receiver::check(input);
         // 先交付调用处的拒绝；仅成功执行的 Own 传参会使后续 return 无值可交付。
         if result.is_ok() && matches!(input.effect, Effect::Move) && input.operand.local == returned
         {
             return Err("return root was moved by the preceding call".into());
         }
-        Ok(result)
+        Ok(CheckedCall {
+            result,
+            own_parameter,
+        })
     })
 }

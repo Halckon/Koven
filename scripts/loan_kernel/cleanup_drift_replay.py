@@ -2,7 +2,8 @@
 
     python3 -m scripts.loan_kernel.cleanup_drift_replay --compiler /path/to/kovenc
 
-正控通过时，已知阻塞 KNOWN_DEFERRED 与原生次序恢复 RECOVERED 均退出 0。
+默认模式下，正控通过时，已知阻塞 KNOWN_DEFERRED 与原生次序恢复 RECOVERED 均退出 0。
+另加 --declaration-order 时只比较两种局部声明顺序，分别记录匹配或已知阻塞。
 其余观测为 FAILED。JSON 中的 stdout/stderr 为 UTF-8 文本，非 UTF-8 流用 base64 对象保存。
 """
 
@@ -59,26 +60,59 @@ def observe(compiler, name, contents, command):
         return result
 
 
-def replay(compiler):
-    if not compiler.is_file():
-        raise OSError('compiler must be a regular file')
-    golden = (CORPUS / CONTROL).with_suffix('.stdout').read_bytes()
+def replace_once(data, old, new):
+    if data.count(old) != 1:
+        raise ValueError(f'expected exactly one declaration-order fixture fragment: {old!r}')
+    return data.replace(old, new)
+
+
+def declaration_cases(source, golden):
+    # 两份输入共用显式空假臂和公共 return，只交换相邻声明及其初始化。
+    forward = replace_once(source, b'    }\n    println("join")\n',
+                           b'    } else {}\n    println("join")\n    return\n')
+    original = b'    val original = Resource("original")\n'
+    unrelated = b'    val unrelated = Resource("unrelated")\n'
+    reverse = replace_once(forward, original + unrelated, unrelated + original)
+    # 已交付路径仍在 consume 内析构 original。仅保留路径的退出次序改变。
+    reversed_golden = replace_once(golden, b'retained\njoin\nunrelated\noriginal\n',
+                                   b'retained\njoin\noriginal\nunrelated\n')
+    return [('cleanup-original-first.ko', forward, golden),
+            ('cleanup-unrelated-first.ko', reverse, reversed_golden)]
+
+
+def check_case(compiler, name, contents, golden, allow_deferred):
     expected = {'check': {'returncode': 0, 'stdout': '', 'stderr': ''},
                 'run': {'returncode': 0, 'stdout': stream(golden), 'stderr': ''}}
     deferred = {command: {'returncode': 2, 'stdout': '', 'stderr': message}
                 for command, message in DEFERRED.items()}
-    report = {'compiler_sha256': sha256(compiler), 'golden_sha256': hashlib.sha256(golden).hexdigest(), 'cases': {}}
-    for name in (ORIGINAL, CONTROL):
-        contents = (CORPUS / name).read_bytes()
-        observations = {command: observe(compiler, name, contents, command) for command in ('check', 'run')}
-        if observations == expected:
-            verdict = 'MATCHED'
-        elif name == ORIGINAL and observations == deferred:
-            verdict = 'KNOWN_DEFERRED'
-        else:
-            verdict = 'FAILED'
-        report['cases'][name] = {'source_sha256': hashlib.sha256(contents).hexdigest(),
-                                 'status': verdict, **observations}
+    observations = {command: observe(compiler, name, contents, command) for command in ('check', 'run')}
+    if observations == expected:
+        verdict = 'MATCHED'
+    elif allow_deferred and observations == deferred:
+        verdict = 'KNOWN_DEFERRED'
+    else:
+        verdict = 'FAILED'
+    return {'source_sha256': hashlib.sha256(contents).hexdigest(), 'status': verdict, **observations}
+
+
+def replay(compiler, *, declaration_order=False):
+    if not compiler.is_file():
+        raise OSError('compiler must be a regular file')
+    golden = (CORPUS / CONTROL).with_suffix('.stdout').read_bytes()
+    original = (CORPUS / ORIGINAL).read_bytes()
+    report = {'compiler_sha256': sha256(compiler)}
+    if declaration_order:
+        report['mode'] = 'declaration-order'
+        cases = declaration_cases(original, golden)
+    else:
+        report['golden_sha256'] = hashlib.sha256(golden).hexdigest()
+        cases = [(ORIGINAL, original, golden), (CONTROL, (CORPUS / CONTROL).read_bytes(), golden)]
+    report['cases'] = {}
+    for name, contents, output in cases:
+        case = check_case(compiler, name, contents, output, allow_deferred=name != CONTROL)
+        if declaration_order:
+            case['golden_sha256'] = hashlib.sha256(output).hexdigest()
+        report['cases'][name] = case
     # 本地构建可能在重放期间替换 kovenc，四次观测必须能归到同一工件。
     try:
         final_digest = sha256(compiler) if compiler.is_file() else None
@@ -87,23 +121,27 @@ def replay(compiler):
     if final_digest != report['compiler_sha256']:
         report.update(status='FAILED', final_compiler_sha256=final_digest)
         return report
-    original = report['cases'][ORIGINAL]['status']
-    if report['cases'][CONTROL]['status'] == 'MATCHED' and original == 'MATCHED':
-        report['status'] = 'RECOVERED'
-    elif report['cases'][CONTROL]['status'] == 'MATCHED' and original == 'KNOWN_DEFERRED':
-        report['status'] = 'KNOWN_DEFERRED'
-    else:
+    statuses = {case['status'] for case in report['cases'].values()}
+    if 'FAILED' in statuses:
         report['status'] = 'FAILED'
+    elif declaration_order:
+        report['status'] = 'MIXED' if len(statuses) > 1 else next(iter(statuses))
+    elif report['cases'][ORIGINAL]['status'] == 'MATCHED':
+        report['status'] = 'RECOVERED'
+    else:
+        report['status'] = 'KNOWN_DEFERRED'
     return report
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--compiler', type=Path, required=True)
+    parser.add_argument('--declaration-order', action='store_true',
+                        help='仅比较显式返回时两种声明顺序，结果不参与原件恢复判定')
     args = parser.parse_args(argv)
     try:
-        report = replay(args.compiler.resolve(strict=True))
-    except OSError as error:
+        report = replay(args.compiler.resolve(strict=True), declaration_order=args.declaration_order)
+    except (OSError, ValueError) as error:
         print(json.dumps({'status': 'FAILED', 'error': str(error)}))
         return 2
     print(json.dumps(report, indent=2))

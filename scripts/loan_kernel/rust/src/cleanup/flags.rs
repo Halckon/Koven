@@ -1,9 +1,9 @@
 //! 无环 CFG 正常返回时，按当前槽的占用标志选择析构动作。
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{OwnerResources, origins::resources_with_overwrites};
+use super::{OwnerResources, origins::resources_with_drops, trace::Disposition};
 use crate::Failure;
-use crate::input::{BlockId, LocalId, Mode, Op};
+use crate::input::{Argument, BlockId, Input, LocalId, Op};
 use crate::ownership::Checked;
 
 /// 在指定块的第 `statement` 条语句正常完成后写入；同一语句的写入按列表顺序应用。
@@ -26,22 +26,59 @@ pub struct ReturnFlagPlan {
     pub writes: BTreeMap<BlockId, Vec<FlagWrite>>,
 }
 
+/// 无环图的清理点。语句处先按旧标志决定是否清理，再应用该语句的标志写入。
+#[derive(Debug, PartialEq, Eq)]
+pub struct DagFlagPlan {
+    /// 每个返回块的出口动作，按槽的逆声明序排列。
+    pub returns: BTreeMap<BlockId, Vec<OwnerResources>>,
+    /// 以 (块, 语句位置) 标识覆盖前仍可能持值的目标。
+    pub overwrites: BTreeMap<(BlockId, usize), OwnerResources>,
+    /// 以同样的位置标识离域时仍可能持值的槽。移空的槽没有动作。
+    pub storage_ends: BTreeMap<(BlockId, usize), OwnerResources>,
+    /// 至少一个清理点需要判断占用的槽，入口标志均为 false。
+    pub flags: BTreeSet<LocalId>,
+    pub writes: BTreeMap<BlockId, Vec<FlagWrite>>,
+}
+
+/// 验证无环资源图并按程序点汇总，包括显式词法槽。不同槽的来源独立合流。
+pub fn dag_flags(input: &Input) -> Result<DagFlagPlan, Failure> {
+    let order = super::checked_order(input)?;
+    build_flags(input, &order)
+}
+
 /// 从已检查的根作用域 DAG 生成离线标志计划。每个槽的来源集合保留在出口摘要中。
 pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
+    let plan = build_flags(checked.graph().input(), checked.graph().order())?;
+    Ok(ReturnFlagPlan {
+        returns: plan.returns,
+        overwrites: plan.overwrites,
+        flags: plan.flags,
+        writes: plan.writes,
+    })
+}
+
+fn build_flags(input: &Input, order: &[BlockId]) -> Result<DagFlagPlan, Failure> {
     let mut overwrites = BTreeMap::new();
-    let returns = resources_with_overwrites(checked, |block, index, old| {
-        overwrites.insert((block, index), old);
+    let mut storage_ends = BTreeMap::new();
+    let returns = resources_with_drops(input, order, |site, kind, old| {
+        if kind == Disposition::StorageDead {
+            storage_ends.insert(site, old);
+        } else {
+            overwrites.insert(site, old);
+        }
     })?;
     let flags = returns
         .values()
         .flatten()
         .chain(overwrites.values())
+        .chain(storage_ends.values())
         .filter(|slot| !slot.always_owned)
         .map(|slot| slot.owner)
         .collect();
-    let mut plan = ReturnFlagPlan {
+    let mut plan = DagFlagPlan {
         returns,
         overwrites,
+        storage_ends,
         flags,
         writes: BTreeMap::new(),
     };
@@ -49,9 +86,7 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
         return Ok(plan);
     }
 
-    let graph = checked.graph();
-    let input = graph.input();
-    for &block in graph.order() {
+    for &block in order {
         for (statement, stmt) in input.blocks[block].statements.iter().enumerate() {
             let mut write = |owner, owned| {
                 if plan.flags.contains(&owner) {
@@ -60,6 +95,11 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
                         owner,
                         owned,
                     });
+                }
+            };
+            let mut call = |callee, arguments: &[Argument]| {
+                for (_, owner) in super::owned_arguments(input, callee, arguments) {
+                    write(owner, false);
                 }
             };
             match &stmt.op {
@@ -71,22 +111,14 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
                         write(*to, true);
                     }
                 }
-                Op::Transfer { from, to } => {
+                Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                     write(*from, false);
                     write(*to, true);
                 }
-                Op::CallSharedFieldOwn { .. } => {
-                    return Err(Failure::Unsupported(
-                        "cleanup does not model projected calls",
-                    ));
-                }
-                Op::CallUnit { callee, arguments } => {
-                    for (param, arg) in input.callees[*callee].iter().zip(arguments) {
-                        if param.mode == Mode::Own {
-                            write(arg.local, false);
-                        }
-                    }
-                }
+                Op::CallUnit { callee, arguments } => call(*callee, arguments),
+                Op::CallSharedFieldOwn {
+                    callee, arguments, ..
+                } => call(*callee, arguments),
                 Op::StorageLive(_) => {}
             }
         }

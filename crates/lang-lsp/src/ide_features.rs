@@ -116,10 +116,7 @@ pub(crate) fn inlay_hints_for_source(
     let mut lexed_tokens: Option<Vec<Lexeme>> = None;
     let mut hints = Vec::new();
     for symbol in unit_names.resolution().symbols() {
-        if !matches!(
-            symbol.kind(),
-            SymbolKind::Variable | SymbolKind::ForBinding | SymbolKind::LambdaParameter
-        ) {
+        if !crate::ide_features_kernel::is_inlay_hint_symbol_kind(symbol.kind()) {
             continue;
         }
         let span = symbol.span();
@@ -287,10 +284,11 @@ fn has_explicit_type_annotation(non_trivia_tokens: &[Lexeme], after_name_offset:
 }
 
 fn position_in_range(pos: Position, range: Range) -> bool {
-    (pos.line > range.start.line
-        || (pos.line == range.start.line && pos.character >= range.start.character))
-        && (pos.line < range.end.line
-            || (pos.line == range.end.line && pos.character <= range.end.character))
+    crate::ide_features_kernel::position_in_range_coords(
+        (pos.line, pos.character),
+        (range.start.line, range.start.character),
+        (range.end.line, range.end.character),
+    )
 }
 
 fn variable_declared_with_var(text: &str, name_start: usize) -> bool {
@@ -331,59 +329,51 @@ fn extract_declaration_header(text: &str, ast_span: Option<Span>, name_offset: u
     let Ok(lexed) = lex(&map, sid) else {
         return String::new();
     };
-    let mut paren = 0usize;
-    let mut angle = 0usize;
-    let mut is_value_decl = false;
-    let mut seen_decl_kw = false;
+    let mut scan_state = crate::ide_features_kernel::DeclHeaderScanState::default();
     let mut end = rest.len();
     for lexeme in lexed.lexemes() {
-        match lexeme.kind() {
-            LexemeKind::Token(TokenKind::Keyword(kw)) if !seen_decl_kw => match kw {
-                Keyword::Val | Keyword::Var | Keyword::Const | Keyword::Typealias => {
-                    is_value_decl = true;
-                    seen_decl_kw = true;
-                }
+        let tok = match lexeme.kind() {
+            LexemeKind::Token(TokenKind::Keyword(
+                Keyword::Val | Keyword::Var | Keyword::Const | Keyword::Typealias,
+            )) => crate::ide_features_kernel::DeclHeaderToken::ValueDeclKw,
+            LexemeKind::Token(TokenKind::Keyword(
                 Keyword::Fun
                 | Keyword::Class
                 | Keyword::Interface
                 | Keyword::Object
-                | Keyword::Enum => {
-                    seen_decl_kw = true;
-                }
-                _ => {}
-            },
-            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => paren += 1,
+                | Keyword::Enum,
+            )) => crate::ide_features_kernel::DeclHeaderToken::CallableOrTypeDeclKw,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => {
+                crate::ide_features_kernel::DeclHeaderToken::LeftParen
+            }
             LexemeKind::Token(TokenKind::Symbol(Symbol::RightParen)) => {
-                paren = paren.saturating_sub(1);
+                crate::ide_features_kernel::DeclHeaderToken::RightParen
             }
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Less)) => angle += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Less)) => {
+                crate::ide_features_kernel::DeclHeaderToken::Less
+            }
             LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => {
-                angle = angle.saturating_sub(1);
+                crate::ide_features_kernel::DeclHeaderToken::Greater
             }
-            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBrace)) if paren == 0 && angle == 0 => {
-                end = lexeme.span().start();
-                break;
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBrace)) => {
+                crate::ide_features_kernel::DeclHeaderToken::LeftBrace
             }
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Equal))
-                if !is_value_decl && paren == 0 && angle == 0 =>
-            {
-                end = lexeme.span().start();
-                break;
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Equal)) => {
+                crate::ide_features_kernel::DeclHeaderToken::Equal
             }
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Semicolon)) if paren == 0 && angle == 0 => {
-                end = lexeme.span().start();
-                break;
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Semicolon)) => {
+                crate::ide_features_kernel::DeclHeaderToken::Semicolon
             }
             LexemeKind::Trivia(_)
-                if is_value_decl
-                    && paren == 0
-                    && angle == 0
-                    && rest[lexeme.span().start()..lexeme.span().end()].contains('\n') =>
+                if rest[lexeme.span().start()..lexeme.span().end()].contains('\n') =>
             {
-                end = lexeme.span().start();
-                break;
+                crate::ide_features_kernel::DeclHeaderToken::NewlineTrivia
             }
-            _ => {}
+            _ => crate::ide_features_kernel::DeclHeaderToken::Other,
+        };
+        if crate::ide_features_kernel::step_decl_header_scan(&mut scan_state, tok) {
+            end = lexeme.span().start();
+            break;
         }
     }
     rest[..end].trim().to_owned()
@@ -424,7 +414,7 @@ fn format_unit_type_depth(
     names: &CompilationUnitNames,
     depth: usize,
 ) -> Option<String> {
-    if depth > 16 {
+    if crate::ide_features_kernel::type_format_depth_exceeded(depth) {
         return Some("...".to_owned());
     }
     match typed.types().get(ty)? {

@@ -1,8 +1,8 @@
 use super::whole_call_input::{check_with_field_location, project_with_parameters};
 use super::{AFTER, site};
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{Mode, Op, TypeClass};
-use koven_offline_kernel::ownership::check_flow;
+use koven_offline_kernel::input::{Mode, Op, Span, TypeClass};
+use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
 
 const AFTER_FIELD: &str =
     include_str!("../../../differential_cases/move-after-field-borrow-call.ko");
@@ -232,6 +232,11 @@ fn a_field_call_and_fresh_assignment_preserve_the_returned_roots_availability() 
     }
 }
 
+fn first_handoff(source: &str, name: &str) -> Span {
+    let start = source.find(&format!(".id, {name})")).unwrap() + ".id, ".len();
+    site(start, start + name.len())
+}
+
 #[test]
 fn moving_a_root_after_field_handoff_preserves_the_rhs_and_return_diagnostic_sites() {
     let names = ["original", "unrelated"];
@@ -283,6 +288,18 @@ fn moving_a_root_after_field_handoff_preserves_the_rhs_and_return_diagnostic_sit
                             conflict: None,
                         })
                     });
+                    let handoff = first_handoff(&source, names[owned]);
+                    let prior = if from == owned {
+                        // RHS 和返回都读空槽时，即使同源也有两处失败。
+                        (returned != owned).then_some(handoff)
+                    } else if returned == to {
+                        None
+                    } else if from == to {
+                        Some(handoff) // 自赋值保留实例，另一根只在调用处交付过。
+                    } else {
+                        Some(rhs_span)
+                    };
+                    assert_eq!(unique_prior_move(&input), Ok(prior), "{source}");
                     assert_eq!(check_flow(input), expected, "{source}");
                 }
             }
@@ -417,6 +434,16 @@ fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
                     } else {
                         None
                     };
+                    let prior = if fresh == first {
+                        // 回填抹去首次交付，返回空槽只能追到第二次调用。
+                        (returned == own).then_some(site(owned, owned + names[own].len()))
+                    } else if own == first && returned != first {
+                        Some(first_handoff(&source, names[first]))
+                    } else {
+                        // 第二次调用失败后，返回也失败。
+                        None
+                    };
+                    assert_eq!(unique_prior_move(&input), Ok(prior), "{source}");
                     assert_eq!(
                         check_flow(input).err(),
                         failed.map(|(code, local, span)| Failure::Reject {
@@ -603,5 +630,143 @@ fn only_an_unavailable_field_read_exposes_the_member_name_for_native_comparison(
             check_with_field_location(&control, "transfer").unwrap(),
             (expected, None)
         );
+    }
+}
+
+mod lexical {
+    use super::{AFTER_FIELD, DURING_FIELD, project_with_parameters, site};
+    use crate::{AFTER, host, project};
+    use koven_offline_kernel::{
+        Failure,
+        cleanup::trace::{self, Disposition::*},
+        input::TypeClass::{Copyable, LexicalResource, PureMoveOnly},
+        ownership::check_flow,
+    };
+
+    fn resource(source: &str) -> String {
+        source.replace(
+            "class Resource(val id: Int)",
+            "class Resource(val id: Int) { deinit() {} }",
+        )
+    }
+
+    #[test]
+    fn repeated_field_calls_deliver_two_distinct_instances_of_the_same_slot() {
+        let text = resource(&super::two_calls(1, 1, 1, 0));
+        let input = project(&text, "transfer").unwrap();
+        assert_eq!(input.types, [LexicalResource, Copyable]);
+        let events = trace::replay(&input, &[0]).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| (
+                    e.statement,
+                    e.disposition,
+                    e.owner,
+                    e.instance.site.init_index
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (2, Own { argument: 1 }, 1, 1),
+                (4, Own { argument: 1 }, 1, 3),
+                (5, Move, 0, 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refilled_slot_and_an_overwritten_owner_have_different_cleanup_sites() {
+        let own = (Own { argument: 1 }, 1, 1);
+        for (target, expected) in [
+            ("unrelated", vec![own, (Move, 0, 0), (Return, 1, 3)]),
+            ("original", vec![own, (Overwrite, 0, 0), (Move, 0, 3)]),
+        ] {
+            let text = resource(AFTER_FIELD)
+                .replace(&format!("val {target} ="), &format!("var {target} ="))
+                .replace(
+                    "return original",
+                    &format!("{target} = Resource(3)\n    return original"),
+                );
+            let input = project(&text, "transfer").unwrap();
+            assert_eq!(input.types, [LexicalResource, Copyable]);
+            let events = trace::replay(&input, &[0]).unwrap();
+            assert_eq!(
+                events
+                    .iter()
+                    .map(|e| (e.disposition, e.owner, e.instance.site.init_index))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        let (input, formals) =
+            project_with_parameters(&resource(DURING_FIELD), "transfer").unwrap();
+        assert_eq!(formals[1], site(76, 96));
+        assert_eq!(
+            trace::replay(&input, &[0]),
+            Err(Failure::Reject {
+                code: "LOAN_CONFLICT",
+                local: 0,
+                span: site(223, 231),
+                conflict: Some(site(210, 221)),
+            })
+        );
+    }
+
+    #[test]
+    fn each_nominal_root_keeps_its_own_phase_two_resource_class() {
+        let pair = format!(
+            "class Packet(val id: Int)\n{}",
+            AFTER_FIELD
+                .replace("own second: Resource", "own second: Packet")
+                .replace("unrelated = Resource(2)", "unrelated = Packet(2)")
+        );
+        for (left, right) in [(true, false), (false, true), (true, true)] {
+            let mut text = pair.clone();
+            if left {
+                text = resource(&text);
+            }
+            if right {
+                text = text.replace(
+                    "class Packet(val id: Int)",
+                    "class Packet(val id: Int) { deinit() {} }",
+                );
+            }
+            let input = project(&text, "transfer").unwrap();
+            let class = |is_resource| {
+                if is_resource {
+                    LexicalResource
+                } else {
+                    PureMoveOnly
+                }
+            };
+            assert_eq!(input.types, [class(left), class(right), Copyable]);
+            assert_eq!(check_flow(input.clone()), Ok(()));
+            let events = trace::replay(&input, &[0]).unwrap();
+            let mut expected = Vec::new();
+            if right {
+                expected.push((Own { argument: 1 }, 1));
+            }
+            if left {
+                expected.push((Move, 0));
+            }
+            assert_eq!(
+                events
+                    .iter()
+                    .map(|e| (e.disposition, e.owner))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn neither_effectful_bodies_nor_whole_calls_enter_the_field_slice() {
+        for text in [
+            resource(AFTER_FIELD).replace("deinit() {}", "deinit() { println(\"drop\") }"),
+            resource(AFTER),
+        ] {
+            host::with_source(&text, |_, _, _| Ok(())).unwrap();
+            assert!(project(&text, "transfer").is_err());
+        }
     }
 }

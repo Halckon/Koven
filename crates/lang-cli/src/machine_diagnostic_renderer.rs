@@ -69,7 +69,7 @@ fn diagnostic_value(
 
     Ok(json!({
         "schema": "koven.diagnostic",
-        "version": 1,
+        "version": lang_cli_kernel::machine_diagnostic_schema::MACHINE_DIAGNOSTIC_SCHEMA_VERSION,
         "severity": severity_name(diagnostic.severity()),
         "code": diagnostic.code().to_string(),
         "message": diagnostic.message(),
@@ -103,10 +103,10 @@ fn location_value(
 }
 
 fn severity_name(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-    }
+    lang_cli_kernel::machine_diagnostic_schema::machine_severity_label(matches!(
+        severity,
+        Severity::Error
+    ))
 }
 
 #[derive(Debug)]

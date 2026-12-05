@@ -8,7 +8,11 @@ use koven_offline_kernel::cleanup::{
 use koven_offline_kernel::input::{BlockId, Edge, LocalId, Op};
 use koven_offline_kernel::ownership::Checked;
 
-fn resources(owner: LocalId, always_owned: bool, sites: &[(BlockId, usize)]) -> OwnerResources {
+pub(super) fn resources(
+    owner: LocalId,
+    always_owned: bool,
+    sites: &[(BlockId, usize)],
+) -> OwnerResources {
     OwnerResources {
         owner,
         always_owned,

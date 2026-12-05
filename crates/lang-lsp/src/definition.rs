@@ -186,9 +186,11 @@ impl UnitDefinitionIndex {
             .iter()
             .filter(|entry| {
                 entry.source_unit == source_unit
-                    && entry.reference.start() <= offset
-                    && offset < entry.reference.end()
-                    && !entry.reference.is_empty()
+                    && crate::definition_kernel::span_strictly_contains(
+                        entry.reference.start(),
+                        entry.reference.end(),
+                        offset,
+                    )
             })
             .min_by_key(|entry| entry.reference.len())
             .map_or(&[], |entry| entry.targets.as_slice())
@@ -215,9 +217,11 @@ impl UnitDefinitionIndex {
             .iter()
             .filter(|entry| {
                 entry.source_unit == source_unit
-                    && entry.reference.start() <= offset
-                    && offset < entry.reference.end()
-                    && !entry.reference.is_empty()
+                    && crate::definition_kernel::span_strictly_contains(
+                        entry.reference.start(),
+                        entry.reference.end(),
+                        offset,
+                    )
             })
             .min_by_key(|entry| entry.reference.len());
         let entry = strict.or_else(|| {
@@ -225,9 +229,11 @@ impl UnitDefinitionIndex {
                 .iter()
                 .filter(|entry| {
                     entry.source_unit == source_unit
-                        && entry.reference.start() < offset
-                        && offset == entry.reference.end()
-                        && !entry.reference.is_empty()
+                        && crate::definition_kernel::span_at_right_boundary(
+                            entry.reference.start(),
+                            entry.reference.end(),
+                            offset,
+                        )
                 })
                 .min_by_key(|entry| entry.reference.len())
         })?;
@@ -261,7 +267,10 @@ impl UnitDefinitionIndex {
                 entry.reference.start(),
                 entry.reference.end(),
             );
-            if !include_declaration && target_keys.contains(&entry_key) {
+            if !crate::definition_kernel::should_include_reference(
+                include_declaration,
+                target_keys.contains(&entry_key),
+            ) {
                 continue;
             }
             refs.push(UnitDefinitionTarget {
@@ -285,11 +294,12 @@ impl UnitDefinitionIndex {
         let Some((cursor_span, targets)) = self.entry_at(source_unit, offset) else {
             return Ok(None);
         };
-        if targets.is_empty() {
-            return Ok(None);
-        }
-        if targets.len() > 1 {
-            return Err(RenameError::SharedOverloadReference);
+        match crate::definition_kernel::classify_rename_target_arity(targets.len()) {
+            crate::definition_kernel::RenameTargetArity::Empty => return Ok(None),
+            crate::definition_kernel::RenameTargetArity::SharedOverload => {
+                return Err(RenameError::SharedOverloadReference);
+            }
+            crate::definition_kernel::RenameTargetArity::Single => {}
         }
         let Some(cursor_text) = span_slice(sources, cursor_span) else {
             return Ok(None);
