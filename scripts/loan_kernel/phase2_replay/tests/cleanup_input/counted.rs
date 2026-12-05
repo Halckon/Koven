@@ -1,5 +1,7 @@
 //! 只消去已核实的 Int 计数器。保留真实回边，由整图检查决定资源操作是否合法。
-use super::{Block, Edge, Input, Slots, Source, at_end, bytes, with_unary_body};
+use super::{
+    Block, Edge, Input, Op, Slots, Source, Step, at_end, bytes, roots::close_slots, with_unary_body,
+};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -56,10 +58,34 @@ fn project_body(
         reject_factory_replacement(facts, id)?;
         facts.project_statement(id, true, &mut slots, 0, &mut entry, &mut outputs)?;
     }
+    let mut active = Vec::new();
     for &id in effects {
-        reject_factory_replacement(facts, id)?;
-        facts.project_statement(id, false, &mut slots, 2, &mut iteration, &mut outputs)?;
+        let node = facts.statement(id)?;
+        if let Statement::LocalVariable { declaration } = *node.payload() {
+            if !matches!(
+                facts.item(declaration)?,
+                Item::Variable {
+                    kind: VariableKind::Val,
+                    ..
+                }
+            ) {
+                return Err("expected an immutable iteration local".into());
+            }
+            let (slot, initializer) = facts.declare(declaration, true, &mut slots)?;
+            let span = bytes(node.span());
+            active.push(slot);
+            iteration.push(Step {
+                op: Op::StorageLive(slot),
+                span,
+            });
+            iteration.push(initializer.into_step(slot, span));
+        } else {
+            reject_factory_replacement(facts, id)?;
+            facts.project_statement(id, false, &mut slots, 2, &mut iteration, &mut outputs)?;
+        }
     }
+    let inner_span = bytes(facts.statement(inner)?.span());
+    close_slots(&active, at_end(inner_span), &mut iteration);
     let exit = at_end(bytes(facts.statement(body)?.span()));
     Ok(slots.into_input(
         source.len(),
@@ -77,7 +103,7 @@ fn project_body(
             Block {
                 statements: iteration,
                 edge: Edge::Goto(1),
-                span: bytes(facts.statement(inner)?.span()),
+                span: inner_span,
             },
             Block {
                 statements: vec![],
