@@ -54,6 +54,8 @@ v1 推进时，先在同一套图、语料和预期上重放旧、新两份编�
 
 用上面的 `field_cases` 命令重放两份[源码回归](../../scripts/loan_kernel/phase2_replay/tests/field_cases/mod.rs)，分别核对同一次调用内拒绝后继续交付、移交后逆序具名读取。中立输入及首错兼容性用 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test field_inputs` 验证。
 
+轮换时运行 `bash scripts/loan_kernel/replay_phase2_baseline.sh <含对照测试的宿主提交> <前端提交>`。上述两份拒例和三种先复制再交付的写法会自动与所选前端对照。测试先用手写预期核对离线结果，再为同一源码[独立运行基础所有权检查](../../scripts/loan_kernel/phase2_replay/tests/baseline/mod.rs)。拒例逐项比较诊断数量、次序、严重级别、错误码、主位置以及两个标签的角色和位置，正例还要求前端能交付完整的所有权结果。对照只用于整份文件的预期均已知的样例。前端所有权结果不参与投影，固定编译器的命令行对照仍单独记录。
+
 另从[移交后读取样例](../../scripts/loan_kernel/differential_cases/field-move-read-after-consume.ko)派生 15 例。保留声明，给 `fail` 前增加 `fun part(own item: Resource): Unit {}`，按下表替换函数体。每个字母代表一行调用，多参函数在 `fail` 前按需声明，均取 Own、返回 Unit，类型取对应实参的实例类型。
 
 | 调用记号 | 函数体序列 |
@@ -405,6 +407,8 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 - 逆序具名传入 `second = source, source = source`，分别从第一和第二形参返回，均执行 ssross。
 
 固定 `728508a6a9945587526865b741e373752c982a1c` 和 `b71aa5d43a89d1202d57a493e9607b90e40838fa` 各检查这八份源码，每版均拒绝八份并给出 23 条诊断。合计 328 份输入的首错或成功结果符合预期，223 条诊断的顺序、错误码、主区间、起因和形参区间均匹配。局部身份按主区间对应的声明核对。未重跑原生执行。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins caller_cases::` 可复验仓库中的[同根双实参与范围外输入](../../scripts/loan_kernel/phase2_replay/tests/caller_cases/mod.rs)。
+
+轮换 Git 基线时，直线调用方和普通字段共用同一个测试对照。调用方有 15 份可完整投影的单文件样例。6 份正例要求前端所有权结果通过验证，7 份单错和 2 份三错逐条核对诊断。标签角色按当前英文消息识别，措辞变化也会触发复查。局部编号、字段身份和借用终点仍由离线测试核对。投影失败的输入单独断言，不计入这 15 份。该对照不覆盖跨文件或分支，也不要求本机安装固定编译器。
 
 ### 一级字段重借的 Rust 首诊断
 

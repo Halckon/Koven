@@ -1,4 +1,5 @@
 //! 从拥有源码的 Phase 2 快照重放字段值用途；旧所有权结果仅作为外部对照。
+mod baseline;
 mod field_cases;
 mod field_input;
 mod host;
