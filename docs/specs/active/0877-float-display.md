@@ -35,4 +35,11 @@
 
 ### 本地回执
 
-待填。
+- macOS arm64：`native_cli::float_display` 的单文件与项目入口逐字节符合 JDK 对照，覆盖
+  27 个值、三条 Display 路径。另在仓库外运行 JDK 生成的 8375 值扫描：全部 2098 个 Double 和
+  277 个 Float 的二的幂、3000 个随机位模式 Double、1000 个十进制量级随机 Double、
+  2000 个随机位模式 Float，插值输出与 `Double.toString`/`Float.toString` 全部一致。
+- `query_pipeline` 前 54 行单独运行输出 `delegated sum: 4.0`。完整程序仍以 `UnsupportedNode`
+  停在后续能力：`weighted[0].boosted()` 这种对索引元素调用方法再插值的形态报 `InvalidModel`，
+  Int 版本同样失败，与浮点无关；mutable capture 仍单独验收。登记保持 `known_unimplemented`。
+- Linux x86_64 glibc 未在本地运行，由 PR CI 的 native CLI 作业验证；sanitizer 插桩同样待 CI。

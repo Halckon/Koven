@@ -640,12 +640,7 @@ fn plan_unit_root_set_inner(
                     )
                 })
                 .transpose()?;
-            if let Some((_, builtin)) =
-                super::lowering_support::builtin_display_call(typed, call, receiver)
-            {
-                if super::lowering_support::is_float_builtin(builtin) {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, *span));
-                }
+            if super::lowering_support::builtin_display_call(typed, call, receiver).is_some() {
                 continue;
             }
             let mut target_key = call_routes::resolve_unit_call_instance_with_recipe_failures(

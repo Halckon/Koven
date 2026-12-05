@@ -199,9 +199,7 @@ impl Checker<'_, '_> {
                 receiver,
             )
         {
-            if operand.source_unit() != self.inputs.source_unit
-                || crate::ssa::lowering_support::is_float_builtin(builtin)
-            {
+            if operand.source_unit() != self.inputs.source_unit {
                 return false;
             }
             let operand = operand.expression();
@@ -675,8 +673,13 @@ impl Checker<'_, '_> {
                         .unwrap_or_else(|| self.expression(expression))
             }
             Some(builtin)
-                if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
-                    || super::integer(builtin) =>
+                if matches!(
+                    builtin,
+                    BuiltinType::Boolean
+                        | BuiltinType::Char
+                        | BuiltinType::Float
+                        | BuiltinType::Double
+                ) || super::integer(builtin) =>
             {
                 self.expression(expression)
             }
