@@ -133,7 +133,7 @@ fn finish_flags(
                         write(*to, true);
                     }
                 }
-                Op::Transfer { from, to } => {
+                Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                     write(*from, false);
                     write(*to, true);
                 }
