@@ -436,16 +436,20 @@ pub(super) fn valid_deinit_signature(
     owner: SsaTypeId,
     function: FunctionId,
 ) -> bool {
-    matches!(module.type_kind(owner), Some(SsaTypeKind::HeapOwner { .. }))
-        && module.function(function).is_some_and(|function| {
-            function.receiver
-                == Some(EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target: owner,
-                })
-                && function.return_types.is_empty()
-                && !function.never_returns
-        })
+    let is_heap_owner = matches!(module.type_kind(owner), Some(SsaTypeKind::HeapOwner { .. }));
+    let Some(function) = module.function(function) else {
+        return false;
+    };
+    lang_codegen_kernel::deinit_signature_gate::is_valid_deinit_signature(
+        is_heap_owner,
+        function.receiver
+            == Some(EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: owner,
+            }),
+        function.return_types.len(),
+        function.never_returns,
+    )
 }
 
 /// `Some(niche)` when `inner` may carry an inline nullable wrapper, `None` otherwise.

@@ -70,6 +70,12 @@ subgraph Gactive["现行 active"]
   S0634["S0634<br/>F6 lang-codegen-kernel/inline_nullable_niche 内联空指针优化与整数范围类型端点双轨证明"]
   S0635["S0635<br/>F6 lang-codegen-kernel/ssa_type_ownership 聚合类型所有权格合并律双轨证明"]
   S0636["S0636<br/>F6 lang-codegen-kernel/call_abi_arity 调用 ABI 结果位次与借用槽边界双轨证明"]
+  S0637["S0637<br/>F6 lang-codegen-kernel/target_layout_align 目标布局对齐、无符号位宽上限与字段累加双轨证明"]
+  S0638["S0638<br/>F6 lang-codegen-kernel/ssa_verify_type_rules SSA 类型校验位宽、签名返回与 Map 键门禁双轨证明"]
+  S0639["S0639<br/>F6 lang-codegen-kernel/llvm_int_width LLVM 后端整数位宽分类双射双轨证明"]
+  S0640["S0640<br/>F6 lang-codegen-kernel/tagged_union_storage Tagged Union 底层存储单元计数双轨证明"]
+  S0641["S0641<br/>F6 lang-codegen-kernel/e2_occurrence_bounds E2 双源出现基数与键映射双射双轨证明"]
+  S0642["S0642<br/>F6 lang-codegen-kernel/deinit_signature_gate deinit 析构签名与入口参数门禁双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -129,6 +135,12 @@ S0632 --> S0633
 S0633 --> S0634
 S0634 --> S0635
 S0635 --> S0636
+S0636 --> S0637
+S0637 --> S0638
+S0638 --> S0639
+S0639 --> S0640
+S0640 --> S0641
+S0641 --> S0642
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -208,6 +220,12 @@ ARCH --> S0592
 | SPEC-0634 | active | [0634-f6-codegen-inline-nullable-machine-proof.md](active/0634-f6-codegen-inline-nullable-machine-proof.md) |
 | SPEC-0635 | active | [0635-f6-codegen-type-ownership-machine-proof.md](active/0635-f6-codegen-type-ownership-machine-proof.md) |
 | SPEC-0636 | active | [0636-f6-codegen-call-abi-machine-proof.md](active/0636-f6-codegen-call-abi-machine-proof.md) |
+| SPEC-0637 | active | [0637-f6-codegen-layout-align-machine-proof.md](active/0637-f6-codegen-layout-align-machine-proof.md) |
+| SPEC-0638 | active | [0638-f6-codegen-verify-type-rules-machine-proof.md](active/0638-f6-codegen-verify-type-rules-machine-proof.md) |
+| SPEC-0639 | active | [0639-f6-codegen-llvm-int-width-machine-proof.md](active/0639-f6-codegen-llvm-int-width-machine-proof.md) |
+| SPEC-0640 | active | [0640-f6-codegen-tagged-union-storage-machine-proof.md](active/0640-f6-codegen-tagged-union-storage-machine-proof.md) |
+| SPEC-0641 | active | [0641-f6-codegen-e2-occurrence-bounds-machine-proof.md](active/0641-f6-codegen-e2-occurrence-bounds-machine-proof.md) |
+| SPEC-0642 | active | [0642-f6-codegen-deinit-signature-gate-machine-proof.md](active/0642-f6-codegen-deinit-signature-gate-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

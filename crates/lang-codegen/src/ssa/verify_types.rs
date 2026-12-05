@@ -15,7 +15,7 @@ pub(super) fn verify_types(module: &Module, errors: &mut Vec<VerifyError>) {
             index,
         };
         if let SsaTypeKind::Integer { bits, .. } = kind
-            && !(1..=128).contains(bits)
+            && !lang_codegen_kernel::ssa_verify_type_rules::is_valid_integer_bits(*bits)
         {
             push_type_error(
                 errors,
@@ -321,18 +321,23 @@ fn verify_type_definition(
                     "map container key type must be defined in the same module",
                 );
             }
-            if !matches!(
-                module.type_kind(*key),
-                Some(
-                    SsaTypeKind::StringOwner
-                        | SsaTypeKind::Boolean
-                        | SsaTypeKind::Char
-                        | SsaTypeKind::Integer {
-                            bits: 32,
-                            signed: true
-                        }
-                )
-            ) {
+            let key_kind = match module.type_kind(*key) {
+                Some(SsaTypeKind::StringOwner) => {
+                    lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::StringOwner
+                }
+                Some(SsaTypeKind::Boolean) => {
+                    lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::Boolean
+                }
+                Some(SsaTypeKind::Char) => {
+                    lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::Char
+                }
+                Some(SsaTypeKind::Integer {
+                    bits: 32,
+                    signed: true,
+                }) => lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::SignedInt32,
+                _ => lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::Other,
+            };
+            if !lang_codegen_kernel::ssa_verify_type_rules::is_supported_map_key_kind(key_kind) {
                 push_type_error(
                     errors,
                     id,
@@ -454,19 +459,19 @@ fn verify_callable_signature(
             "a callable view crosses a signature only as a shared loan parameter",
         );
     }
-    if signature.returns.len() > 1 {
-        push_type_error(
-            errors,
-            id,
-            "callable signature supports at most one return type",
-        );
-    }
-    if signature.never_returns && !signature.returns.is_empty() {
-        push_type_error(
-            errors,
-            id,
-            "a non-returning callable cannot declare a result",
-        );
+    if let Err(err) = lang_codegen_kernel::ssa_verify_type_rules::check_callable_signature_shape(
+        signature.returns.len(),
+        signature.never_returns,
+    ) {
+        let reason = match err {
+            lang_codegen_kernel::ssa_verify_type_rules::CallableSignatureShapeError::TooManyReturns => {
+                "callable signature supports at most one return type"
+            }
+            lang_codegen_kernel::ssa_verify_type_rules::CallableSignatureShapeError::NeverReturnsWithResult => {
+                "a non-returning callable cannot declare a result"
+            }
+        };
+        push_type_error(errors, id, reason);
     }
     if signature
         .parameters
