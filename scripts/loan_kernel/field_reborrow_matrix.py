@@ -143,24 +143,33 @@ def compiler_differences(spec, source, native, expected, extra, spelling="positi
     return changes
 
 
-def prepare_cases(directory, named, *, owned=False):
+def positional_cases(directory):
     reference = load_reference()
-    positional = {}
     for spec in variants():
-        key = "-".join(spec)
-        path = directory / key / "main.ko"
+        path = directory / "-".join(spec) / "main.ko"
         path.parent.mkdir()
         path.write_bytes(render(spec))
-        digest, expected, extra = reference[key]
-        if not (named or owned):
-            yield spec, "positional", path, digest, expected, extra
-            continue
-        if diff.sha256(path) != digest:
-            raise ValueError(f"{key}: positional source differs from frozen reference")
-        positional[spec] = expected, extra, locations(spec, path, "positional")
+        yield spec, "positional", path, *reference[path.parent.name]
 
-    if not (named or owned):
-        return
+
+def positional_controls(cases):
+    positional = {}
+    for spec, spelling, path, digest, expected, extra in cases:
+        if diff.sha256(path) != digest:
+            raise ValueError(f"{path.parent.name}: positional source differs from frozen reference")
+        positional[spec] = expected, extra, locations(spec, path, spelling)
+    return positional
+
+
+def prepare_cases(directory, named, *, owned=False):
+    cases = positional_cases(directory)
+    if named or owned:
+        yield from derived_cases(directory, positional_controls(cases), owned)
+    else:
+        yield from cases
+
+
+def derived_cases(directory, positional, owned):
     for spec in variants(owned):
         parent, left, right, first, second, chosen = spec
         for spelling in (("positional", "reverse") if owned else ("named", "mixed", "reverse")):
@@ -243,19 +252,70 @@ def compare(directory, compiler, *, named=False, owned=False):
     return report, 2 if incomplete else int(bool(report["failures"]))
 
 
+def compare_frontend(directory):
+    """共用冻结位置对照。前端与内核一致时，仍须独立核对首错和额外诊断数。"""
+    baseline = list(positional_cases(directory))
+    controls = positional_controls(baseline)
+    groups = {}
+    failures = []
+    counters = ("total", "compared", "frontend_matched", "matched", "kernel_diagnostics")
+    for group in ("positional", "named", "owned"):
+        owned = group == "owned"
+        cases = baseline if group == "positional" else list(derived_cases(directory, controls, owned))
+        status, rows = field_matrix_host.run([case[2] for case in cases], frontend=True, local_owner=owned)
+        stats = dict.fromkeys(counters, 0)
+        stats.update(rust_host=status, total=len(cases))
+        groups[group] = stats
+        if status != "OK":
+            failures.append({"group": group, "rust_host": status})
+            continue
+        for (_, _, source, digest, expected, extra), (agreement, count, first) in zip(cases, rows):
+            case = {"group": group, "case": source.parent.name}
+            if first is None:
+                failures.append(dict(case, rust_host=agreement))
+                continue
+            try:
+                actual_digest = diff.sha256(source)
+            except OSError as error:
+                failures.append(dict(case, source_error=str(error)))
+                continue
+            if actual_digest != digest:
+                failures.append(dict(case, source_sha256=actual_digest, expected_source_sha256=digest))
+                continue
+            stats["compared"] += 1
+            stats["kernel_diagnostics"] += count
+            stats["frontend_matched"] += agreement == "MATCH"
+            additional = max(0, count - 1)
+            if agreement == "MATCH" and first == expected and additional == extra:
+                stats["matched"] += 1
+            else:
+                failures.append(dict(case, frontend=agreement, rust=first, expected=expected,
+                                     additional_errors=additional, expected_additional_errors=extra))
+    report = {key: sum(stats[key] for stats in groups.values()) for key in counters}
+    report.update(mode="frontend", reference_sha256=diff.sha256(diff.CORPUS / "projected-reborrow-matrix.tsv"),
+                  groups=groups, failures=failures)
+    return report, 2 if report["compared"] != report["total"] else int(bool(failures))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--compiler", type=Path, help="同一批 .ko 同时交付指定 kovenc check")
     mode.add_argument("--rust-only", action="store_true", help="仅运行 Rust 宿主并对照冻结结果")
+    mode.add_argument("--frontend", action="store_true", help="重放全部三批，逐例对照前端、内核和冻结结果")
     batch = parser.add_mutually_exclusive_group()
     batch.add_argument("--named", action="store_true", help="重放具名、混合和倒序调用的 192 份变体")
     batch.add_argument("--owned", action="store_true", help="重放本地拥有者的位置和倒序调用的 128 份变体")
     args = parser.parse_args(argv)
+    if args.frontend and (args.named or args.owned):
+        parser.error("--frontend runs all batches and cannot be combined with --named or --owned")
     try:
         compiler = args.compiler.resolve(strict=True) if args.compiler else None
         with TemporaryDirectory() as tmp:
-            report, code = compare(Path(tmp), compiler, named=args.named, owned=args.owned)
+            if args.frontend:
+                report, code = compare_frontend(Path(tmp))
+            else:
+                report, code = compare(Path(tmp), compiler, named=args.named, owned=args.owned)
     except (OSError, ValueError, KeyError, csv.Error) as error:
         report, code = {"status": "INPUT_ERROR", "reason": str(error)}, 2
     print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -141,15 +141,27 @@ jobs:
           sed 's/consume(worker)/consume(output)/' ../differential_cases/receiver-reservation-move.ko > "$RUNNER_TEMP/returned.ko"
           "$host" "$RUNNER_TEMP/returned.ko" |
             diff -u <(echo '{"verdict":"REJECT","code":"MOVE_UNAVAILABLE","primary":[326,332],"prior_move":[306,312]}') -
-      - name: Compare 64 field reborrow snapshots with the frozen v1 results
+      - name: Compare all 384 field reborrows with the frozen results and frontend diagnostics
         working-directory: .
-        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --rust-only
-      - name: Replay 192 named field calls against the positional reference
+        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --frontend
+      - name: Keep the original field reborrow TSV compatible with its Python reader
         working-directory: .
-        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --named --rust-only
-      - name: Replay 128 locally owned field calls against the positional reference
-        working-directory: .
-        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --owned --rust-only
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from scripts.loan_kernel import field_matrix_host
+
+          cases = Path("scripts/loan_kernel/differential_cases")
+          result = field_matrix_host.run([
+              cases / "projected-reborrow-distinct-fields.ko",
+              cases / "projected-reborrow-same-field.ko",
+          ])
+          if result != ("OK", [
+              ("ACCEPT", None, None, None),
+              ("L0135", (183, 184), (172, 181), (81, 101)),
+          ]):
+              raise SystemExit(f"unexpected field reborrow rows: {result}")
+          PYTHON
       - name: Check both paths of the four caller fixtures through the Rust example
         working-directory: .
         run: |

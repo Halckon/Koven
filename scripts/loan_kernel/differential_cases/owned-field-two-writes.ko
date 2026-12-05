@@ -1,0 +1,24 @@
+class Holder(var left: String, val middle: String, var right: String) {
+    deinit() {
+        println("drop")
+        println(this.left)
+        println(this.middle)
+        println(this.right)
+    }
+}
+
+fun visit(inout a: String, borrow b: String, inout c: String): Unit {
+    println(a)
+    println(b)
+    println(c)
+    a = "new-left"
+    c = "new-right"
+    println(a)
+    println(b)
+    println(c)
+}
+
+fun main(): Unit {
+    val h = Holder("left", "middle", "right")
+    visit(c = &h.right, a = &h.left, b = h.middle)
+}
