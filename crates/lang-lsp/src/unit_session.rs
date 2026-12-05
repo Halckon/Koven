@@ -143,12 +143,27 @@ impl UnitSession {
         version: i32,
         text: String,
     ) -> Result<UnitUpdate, UnitSessionError> {
-        self.require_known_uri(uri)?;
-        if self.overlays.contains_key(uri.as_str()) {
-            return Err(UnitSessionError::Protocol(format!(
-                "source-set didOpen duplicated URI {:?}",
-                uri.as_str()
-            )));
+        let known = self
+            .config
+            .sources()
+            .iter()
+            .any(|source| source.uri() == uri);
+        let already_open = self.overlays.contains_key(uri.as_str());
+        if let Err(err) = crate::unit_session_kernel::check_overlay_open(known, already_open) {
+            return Err(match err {
+                crate::unit_session_kernel::OverlayOpenError::UnknownUri => {
+                    UnitSessionError::Protocol(format!(
+                        "source-set didOpen references unknown URI {:?}",
+                        uri.as_str()
+                    ))
+                }
+                crate::unit_session_kernel::OverlayOpenError::DuplicateOpen => {
+                    UnitSessionError::Protocol(format!(
+                        "source-set didOpen duplicated URI {:?}",
+                        uri.as_str()
+                    ))
+                }
+            });
         }
         let mut overlays = self.overlays.clone();
         overlays.insert(uri.as_str().to_owned(), Overlay { version, text });
@@ -162,18 +177,24 @@ impl UnitSession {
         version: i32,
         text: String,
     ) -> Result<UnitUpdate, UnitSessionError> {
-        let Some(current) = self.overlays.get(uri.as_str()) else {
-            return Err(UnitSessionError::Protocol(format!(
-                "source-set didChange references unopened URI {:?}",
-                uri.as_str()
-            )));
-        };
-        if version <= current.version {
-            return Err(UnitSessionError::Protocol(format!(
-                "source-set didChange version {version} is not newer than {} for {:?}",
-                current.version,
-                uri.as_str()
-            )));
+        let current_version = self.overlays.get(uri.as_str()).map(|o| o.version);
+        if let Err(err) = crate::unit_session_kernel::check_overlay_change(current_version, version)
+        {
+            return Err(match err {
+                crate::unit_session_kernel::OverlayChangeError::Unopened => {
+                    UnitSessionError::Protocol(format!(
+                        "source-set didChange references unopened URI {:?}",
+                        uri.as_str()
+                    ))
+                }
+                crate::unit_session_kernel::OverlayChangeError::NonIncreasingVersion => {
+                    UnitSessionError::Protocol(format!(
+                        "source-set didChange version {version} is not newer than {} for {:?}",
+                        current_version.unwrap_or_default(),
+                        uri.as_str()
+                    ))
+                }
+            });
         }
         let mut overlays = self.overlays.clone();
         overlays.insert(uri.as_str().to_owned(), Overlay { version, text });
@@ -342,29 +363,41 @@ impl UnitSession {
 
     /// 校验已关闭的磁盘文档当前内容与快照一致；若已被外部修改或删除则返回 `false`。
     pub(crate) fn is_closed_document_fresh(&self, uri: &Uri) -> bool {
-        if self.overlays.contains_key(uri.as_str()) {
-            return true;
-        }
-        let Some((_, _, sid)) = self.query_context(uri) else {
-            return false;
-        };
-        let Ok(expected) = self
-            .snapshot
-            .analysis
-            .name_snapshot()
-            .sources()
-            .source_text(sid)
-        else {
-            return false;
-        };
+        let has_overlay = self.overlays.contains_key(uri.as_str());
         let is_disk_backed = self.disk_backed_uris.contains(uri.as_str());
-        if let Some(path) = workspace_manifest::file_uri_to_path(uri) {
-            if is_disk_backed || path.exists() {
-                return std::fs::read_to_string(&path).is_ok_and(|disk| disk == expected);
-            }
-            true
+        let file_path = if has_overlay {
+            None
         } else {
-            !is_disk_backed
+            workspace_manifest::file_uri_to_path(uri)
+        };
+        let path_exists = file_path.as_ref().is_some_and(|p| p.exists());
+        match crate::unit_session_kernel::classify_closed_doc_freshness(
+            has_overlay,
+            is_disk_backed,
+            file_path.is_some(),
+            path_exists,
+        ) {
+            crate::unit_session_kernel::ClosedDocFreshnessAction::OpenOverlayFresh => true,
+            crate::unit_session_kernel::ClosedDocFreshnessAction::VirtualFresh => {
+                self.query_context(uri).is_some()
+            }
+            crate::unit_session_kernel::ClosedDocFreshnessAction::MissingDiskPathStale => false,
+            crate::unit_session_kernel::ClosedDocFreshnessAction::ReadAndCompareDisk => {
+                let Some((_, _, sid)) = self.query_context(uri) else {
+                    return false;
+                };
+                let Ok(expected) = self
+                    .snapshot
+                    .analysis
+                    .name_snapshot()
+                    .sources()
+                    .source_text(sid)
+                else {
+                    return false;
+                };
+                file_path
+                    .is_some_and(|path| std::fs::read_to_string(&path).is_ok_and(|d| d == expected))
+            }
         }
     }
 
@@ -400,22 +433,6 @@ impl UnitSession {
             snapshot,
             publications,
         })
-    }
-
-    fn require_known_uri(&self, uri: &Uri) -> Result<(), UnitSessionError> {
-        if self
-            .config
-            .sources()
-            .iter()
-            .any(|source| source.uri() == uri)
-        {
-            Ok(())
-        } else {
-            Err(UnitSessionError::Protocol(format!(
-                "source-set didOpen references unknown URI {:?}",
-                uri.as_str()
-            )))
-        }
     }
 }
 

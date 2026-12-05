@@ -103,3 +103,80 @@ fn conditional_initialization_drops_only_the_instance_on_the_initialized_arm() {
     assert_eq!(trace::replay(&cfg, &[0, 2]), Ok(vec![]));
     assert_eq!(trace::replay(&cfg, &[0, 1, 2]).unwrap(), expected);
 }
+
+#[test]
+fn an_own_formal_preserves_the_actual_instance_on_each_loop_entry() {
+    let mut cfg = loop_input();
+    let original = cfg.clone();
+    cfg.blocks[1].statements[3].op = Op::BindOwn { from: 0, to: 1 };
+    for rounds in [0, 1, 3] {
+        let path = path(rounds);
+        assert_eq!(
+            trace::replay(&cfg, &path).unwrap(),
+            trace::replay(&original, &path).unwrap()
+        );
+    }
+}
+
+#[test]
+fn pure_moves_through_transfers_and_own_formals_need_no_resource_instance() {
+    let mut cfg = loop_input();
+    cfg.types[0] = koven_offline_kernel::input::TypeClass::PureMoveOnly;
+    assert_eq!(trace::replay(&cfg, &path(2)), Ok(vec![]));
+    cfg.blocks[1].statements[3].op = Op::BindOwn { from: 0, to: 1 };
+    assert_eq!(trace::replay(&cfg, &path(2)), Ok(vec![]));
+}
+
+#[test]
+fn a_callee_can_enter_only_after_the_actual_argument_is_available() {
+    use koven_offline_kernel::{input::Span, ownership};
+    let actual = Span { start: 20, end: 21 };
+    let mut cfg = loop_input();
+    cfg.source_len = 22;
+    cfg.locals[0].scoped = false;
+    cfg.blocks = vec![
+        block([], Edge::Branch(1, 2)),
+        block([Op::Init(0)], Edge::Goto(3)),
+        block([], Edge::Goto(3)),
+        block(
+            [
+                Op::StorageLive(1),
+                Op::BindOwn { from: 0, to: 1 },
+                Op::Move(1),
+                Op::StorageDead(1),
+            ],
+            Edge::Return,
+        ),
+    ];
+    cfg.blocks[3].statements[1].span = actual;
+    // 被调体的源码 span 在前。调用者的来源在合流后只可能存在，绑定必须先拒绝。
+    let error = Failure::Reject {
+        code: "MOVE_UNAVAILABLE",
+        local: 0,
+        span: actual,
+        conflict: None,
+    };
+    assert_eq!(trace::all_returns(&cfg).unwrap_err(), error);
+    // 失败恢复为形参提供的可用状态不能作为先前移动的证据。
+    assert!(matches!(
+        ownership::unique_prior_move(&cfg),
+        Err(Failure::Unsupported(_))
+    ));
+    assert_eq!(ownership::check_flow(cfg).unwrap_err(), error);
+}
+
+#[test]
+fn an_own_formal_requires_a_freshly_opened_immutable_slot() {
+    use koven_offline_kernel::ownership;
+    let mut mutable = loop_input();
+    mutable.blocks[1].statements[3].op = Op::BindOwn { from: 0, to: 1 };
+    let mut late = mutable.clone();
+    late.blocks[1].statements.swap(1, 2);
+    mutable.locals[1].mutable = true;
+    for cfg in [mutable, late] {
+        assert!(matches!(
+            ownership::check_flow(cfg),
+            Err(Failure::Invalid(_))
+        ));
+    }
+}

@@ -49,9 +49,13 @@ def _host_check(host, source, data):
             raise ValueError("expected a host JSON object")
         verdict = record.get("verdict")
         if verdict == "REJECT":
-            if set(record) != {"verdict", "code", "primary", "origin"} or record["code"] not in REASONS:
+            code = record.get("code")
+            if code not in REASONS:
                 raise ValueError("invalid host rejection")
-            for key in ("primary", "origin"):
+            spans = ("primary", "origin", "parameter") if code == "LOAN_CONFLICT" else ("primary", "origin")
+            if set(record) != {"verdict", "code", *spans}:
+                raise ValueError(f"expected host {code} with exactly {', '.join(spans)}")
+            for key in spans:
                 span = record[key]
                 if not isinstance(span, list) or len(span) != 2:
                     raise ValueError(f"invalid host {key}")
@@ -140,7 +144,7 @@ def _row(case, directory, compiler, host):
             native = {**_error(error), "diagnostics": native.get("diagnostics", [])}
     host_matches = None
     if replay["verdict"] in COMPARABLE:
-        host_expected = {k: v for k, v in expected.items() if k != "parameter"}
+        host_expected = {k: v for k, v in expected.items() if v is not None}
         host_matches = replay == host_expected
     status = "NOT_COMPARABLE"
     if v1_matches is not None and host_matches is not None:

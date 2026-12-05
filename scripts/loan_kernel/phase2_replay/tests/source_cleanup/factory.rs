@@ -1,0 +1,267 @@
+//! 工厂正常返回新的实例，覆盖时仍需析构目标此前持有的实例。
+use super::{cleanup_input, host};
+use std::path::Path;
+
+const SOURCE: &str = include_str!("../../../differential_cases/cleanup-live-replacement.ko");
+const STDOUT: &str = include_str!("../../../differential_cases/cleanup-live-replacement.stdout");
+
+fn guarded_source() -> String {
+    SOURCE.replace(
+        "    println(\"handoff during rhs\")\n    replaceByHandoff()\n",
+        "",
+    )
+}
+
+fn output(source: &str) -> Result<String, String> {
+    let sites =
+        cleanup_input::guarded_main_output_literals(source, Path::new("Main.ko"), "replaceIf")?;
+    let mut output = String::new();
+    for span in sites {
+        // 这里的测试输入使用未转义的普通字符串。
+        output.push_str(&source[span.start + 1..span.end - 1]);
+        output.push('\n');
+    }
+    Ok(output)
+}
+
+#[test]
+fn factory_refills_the_moved_slot_without_relabeling_the_transferred_instance() {
+    let source = guarded_source()
+        .replace("val sibling =", "var sibling =")
+        .replace(
+            "original = fresh()",
+            "original = sibling\n        sibling = fresh()",
+        );
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\nold\nevaluate fresh\njoin\nfresh result\nsibling\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
+fn an_own_factory_receives_the_transferred_instance_after_the_source_is_refilled() {
+    let source = guarded_source()
+        .replace("val sibling =", "var sibling =")
+        .replace(
+            "original = fresh()",
+            "original = sibling\n        sibling = fresh()\n        original = afterHandoff(original)",
+        );
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\nold\nevaluate fresh\nconsume\nsibling\nhandoff finished\njoin\nfresh result\nhandoff result\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
+fn construction_finishes_before_the_overwritten_instance_is_dropped() {
+    let source = guarded_source();
+    let expected = STDOUT.split_once("handoff during rhs\n").unwrap().0;
+    assert_eq!(output(&source).unwrap(), expected);
+    // 完整入口还执行无条件的移交，不能直接取两条布尔路径作为全部输出。
+    assert!(output(SOURCE).is_err());
+}
+
+#[test]
+fn each_of_two_factories_contributes_its_own_prints_and_returned_instance() {
+    let source = guarded_source()
+        .replace("    println(\"evaluate fresh\")\n", "")
+        .replace(
+            "original = fresh()",
+            "original = fresh()\n        original = next()",
+        )
+        + "\nfun next(): Resource { println(\"next\"); println(\"next\"); return Resource(\"second\") }\n";
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\nold\nnext\nnext\nfresh result\njoin\nsibling\nsecond\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
+fn well_typed_factories_with_unmodeled_effects_do_not_gain_replacement_evidence() {
+    let source = guarded_source();
+    for candidate in [
+        source.replace("println(\"evaluate fresh\")", "sideEffect()")
+            + "\nfun sideEffect(): Unit {}\n",
+        source.replace(
+            "return Resource(\"fresh result\")",
+            "val saved = Resource(\"fresh result\")\n    return saved",
+        ),
+        source
+            .replace("original = fresh()", "original = afterHandoff(original)")
+            .replace("consume(previous)", "println(\"retained until return\")"),
+    ] {
+        host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
+        assert!(output(&candidate).is_err());
+    }
+}
+
+#[test]
+fn repeated_calls_keep_both_print_sites_and_replace_distinct_instances() {
+    use koven_offline_kernel::cleanup::trace::{Disposition, replay};
+    let source = guarded_source()
+        .replace(
+            "original = fresh()",
+            "original = fresh()\n        original = fresh()",
+        )
+        .replace(
+            "println(\"evaluate fresh\")",
+            "println(\"同\")\n    println(\"同\")",
+        );
+    let sites =
+        cleanup_input::guarded_main_output_literals(&source, Path::new("Main.ko"), "replaceIf")
+            .unwrap();
+    let offsets: Vec<_> = source
+        .match_indices("\"同\"")
+        .map(|(offset, _)| offset)
+        .collect();
+    let printed: Vec<_> = sites
+        .into_iter()
+        .filter(|s| &source[s.start..s.end] == "\"同\"")
+        .map(|s| s.start)
+        .collect();
+    assert_eq!(printed, [offsets[0], offsets[1], offsets[0], offsets[1]]);
+
+    let input = cleanup_input::from_source(&source, "replaceIf").unwrap();
+    let events = replay(&input, &[0, 1, 3]).unwrap();
+    let released: Vec<_> = events
+        .iter()
+        .map(|e| {
+            (
+                e.disposition,
+                e.instance.site.block,
+                e.instance.site.init_index,
+            )
+        })
+        .collect();
+    assert_eq!(
+        released,
+        [
+            (Disposition::Overwrite, 0, 0),
+            (Disposition::Overwrite, 1, 0),
+            (Disposition::Return, 0, 1),
+            (Disposition::Return, 1, 1)
+        ]
+    );
+}
+
+#[test]
+fn factory_owns_the_argument_before_the_inner_sink_consumes_it() {
+    use koven_offline_kernel::input::Op;
+    let source = guarded_source()
+        .replace(
+            "original = fresh()",
+            "original = afterHandoff(original)\n        original = afterHandoff(original)",
+        )
+        .replace(
+            "    consume(previous)",
+            "    println(\"before consume\")\n    consume(previous)",
+        );
+    let expected = "overwrite\nbefore consume\nconsume\nold\nhandoff finished\nbefore consume\nconsume\nhandoff result\nhandoff finished\njoin\nsibling\nhandoff result\nretain\njoin\nsibling\nold\n";
+    assert_eq!(output(&source).unwrap(), expected);
+
+    let input = cleanup_input::from_source(&source, "replaceIf").unwrap();
+    let arm = &input.blocks[1].statements;
+    let outer_arguments: Vec<_> = source
+        .match_indices("original = afterHandoff(original)")
+        .take(2)
+        .map(|(start, text)| start + text.rfind("original").unwrap())
+        .collect();
+    let sink_call = source.find("consume(previous)").unwrap();
+    let sink_arg = sink_call + "consume(".len();
+    assert_eq!(arm.len(), 10);
+    for (invocation, operations) in arm.chunks_exact(5).enumerate() {
+        let [live, moved, sink, dead, install] = operations else {
+            unreachable!()
+        };
+        let Op::StorageLive(formal) = live.op else {
+            panic!("missing factory parameter lifetime")
+        };
+        assert!(input.locals[formal].scoped);
+        assert!(matches!(moved.op, Op::BindOwn { from: 0, to } if to == formal));
+        assert_eq!(
+            (moved.span.start, moved.span.end),
+            (
+                outer_arguments[invocation],
+                outer_arguments[invocation] + "original".len()
+            )
+        );
+        let Op::CallUnit { arguments, .. } = &sink.op else {
+            panic!("missing actual sink call")
+        };
+        assert_eq!(
+            (sink.span.start, sink.span.end),
+            (sink_call, sink_call + "consume(previous)".len())
+        );
+        assert_eq!(arguments.len(), 1);
+        assert_eq!(arguments[0].local, formal);
+        assert_eq!(
+            (arguments[0].span.start, arguments[0].span.end),
+            (sink_arg, sink_arg + "previous".len())
+        );
+        assert!(matches!(dead.op, Op::StorageDead(local) if local == formal));
+        assert!(matches!(install.op, Op::ReplaceFresh(0)));
+    }
+}
+
+#[test]
+fn consuming_a_sibling_retires_the_target_only_after_the_factory_returns() {
+    let source = guarded_source().replace("original = fresh()", "original = afterHandoff(sibling)");
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\nconsume\nsibling\nhandoff finished\nold\njoin\nhandoff result\nretain\njoin\nsibling\nold\n"
+    );
+}
+
+#[test]
+fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
+    use koven_offline_kernel::{Failure, cleanup::trace, input::Span};
+    let source = guarded_source().replace(
+        "original = fresh()",
+        "consume(sibling)\n        original = afterHandoff(sibling)",
+    );
+    // 被调方在调用点前后定义，首诊断都应指向调用方失败的实际实参。
+    let begin = source.find("fun afterHandoff(").unwrap();
+    let end = source[begin..].find("\n}").unwrap() + begin + 2;
+    let reordered = format!(
+        "{}{}\n{}",
+        &source[..begin],
+        &source[end..],
+        &source[begin..end]
+    );
+    // 槽间移交也会移空实参，不能在工厂内派生形参不可用的诊断。
+    let transferred = source.replace("consume(sibling)", "original = sibling");
+    for source in [&source, &reordered, &transferred] {
+        host::with_source(source, |_, _, _| Ok(())).unwrap();
+        let input = cleanup_input::from_source(source, "replaceIf").unwrap();
+        let start = source.find("afterHandoff(sibling)").unwrap() + "afterHandoff(".len();
+        assert_eq!(
+            trace::all_returns(&input).unwrap_err(),
+            Failure::Reject {
+                code: "MOVE_UNAVAILABLE",
+                local: 1,
+                span: Span {
+                    start,
+                    end: start + "sibling".len()
+                },
+                conflict: None
+            }
+        );
+    }
+}
+
+#[test]
+fn a_typed_factory_must_consume_its_exact_parameter_and_return_a_fresh_instance() {
+    let source =
+        guarded_source().replace("original = fresh()", "original = afterHandoff(original)");
+    for candidate in [
+        source.replace("consume(previous)", "consume(Resource(\"different\"))"),
+        source
+            .replace("consume(previous)", "println(\"keep\")")
+            .replace("return Resource(\"handoff result\")", "return previous"),
+        source.replace("consume(previous)", "consume(previous)\n    sideEffect()")
+            + "\nfun sideEffect(): Unit {}\n",
+    ] {
+        host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
+        assert!(output(&candidate).is_err());
+    }
+}

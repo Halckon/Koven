@@ -3,7 +3,10 @@ mod host;
 mod receiver_input;
 
 use koven_offline_kernel::{Failure, input::Span};
-use receiver_input::check_call;
+
+fn check_call(source: &str, function_name: &str) -> Result<Result<(), Failure>, String> {
+    receiver_input::check_call(source, function_name).map(|checked| checked.result)
+}
 
 const READ: &str = include_str!("../../differential_cases/receiver-reservation-completed-read.ko");
 const HELD: &str = include_str!("../../differential_cases/receiver-reservation-live-shared.ko");
@@ -47,6 +50,35 @@ fn reservation_conflicts_retain_both_actual_operands_after_edits() {
             );
         }
     }
+}
+
+#[test]
+fn move_conflict_names_the_selected_consumer_parameter_even_with_an_overload() {
+    let source = MOVE.replace(
+        "fun consume(own item: Counter): Int = 1",
+        "fun consume(own item: Int): Int = 0
+fun unused(own item: Counter): Int = 2
+/* 中文移位 */ fun consume(own item: Counter): Int = 1",
+    );
+    let checked = receiver_input::check_call(&source, "transfer").unwrap();
+    assert!(matches!(
+        checked.result,
+        Err(Failure::Reject {
+            code: "LOAN_CONFLICT",
+            ..
+        })
+    ));
+    assert_eq!(
+        checked.own_parameter,
+        Some(site(
+            &source,
+            "fun consume(own item: Counter)",
+            "own item: Counter",
+            false
+        ))
+    );
+    let held = receiver_input::check_call(HELD, "transfer").unwrap();
+    assert_eq!(held.own_parameter, None);
 }
 
 #[test]
@@ -121,7 +153,7 @@ fn completed_read_and_activation_use_the_two_real_closing_delimiters() {
             end,
         }
     };
-    receiver_input::with_projected_call(&source, "transfer", |input, _| {
+    receiver_input::with_projected_call(&source, "transfer", |input, _, _| {
         assert!(matches!(input.effect, Effect::Shared(SharedEnd::InnerReturn(span)) if span == close("/* 内 ) */ )")));
         assert_eq!(input.activation, close("/* 外 ) */ )"));
         Ok(())
