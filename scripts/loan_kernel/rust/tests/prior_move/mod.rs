@@ -342,3 +342,5 @@ fn invalid_storage_precedes_a_move_witness_and_invalid_structure_precedes_capabi
     cfg.blocks.push(block(&[], Goto(99)));
     assert!(matches!(unique_prior_move(&cfg), Err(Failure::Invalid(_))));
 }
+
+mod linear;
