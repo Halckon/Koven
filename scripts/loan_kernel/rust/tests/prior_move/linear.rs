@@ -427,3 +427,37 @@ fn a_moved_immutable_root_fails_before_an_exclusive_loan_can_begin() {
         })
     );
 }
+
+/// 被拒的交付保留原值，所以之后对同一槽的 `Init` 违反存储合同：
+/// 逐条查询整体返回 `Invalid`，图查询仍在首个冲突处 `Reject`。
+#[test]
+fn reinitializing_a_slot_that_kept_its_value_after_a_rejected_handoff_is_invalid() {
+    let mut cfg = fixture(vec![block(
+        &[
+            (Init(0), 2),
+            (
+                CallUnit {
+                    callee: 0,
+                    arguments: vec![arg(0, 6), arg(0, 7)],
+                },
+                6,
+            ),
+            (Init(0), 10),
+        ],
+        Edge::Return,
+    )]);
+    cfg.callees.push(
+        [Mode::Shared, Mode::Own]
+            .map(|mode| Parameter { ty: 0, mode })
+            .into(),
+    );
+    assert!(matches!(linear_diagnostics(&cfg), Err(Failure::Invalid(_))));
+    assert!(matches!(
+        check_flow(cfg),
+        Err(Failure::Reject {
+            code: "LOAN_CONFLICT",
+            local: 0,
+            ..
+        })
+    ));
+}
