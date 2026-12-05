@@ -19,21 +19,50 @@ fn run() -> Result<(), String> {
     };
     let path = PathBuf::from(file);
     let source = fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-    match receiver_input::check_call(&source, "transfer") {
-        Ok(Ok(())) => println!(r#"{{"verdict":"ACCEPT"}}"#),
-        Ok(Err(Failure::Reject {
-            code: code @ ("LOAN_CONFLICT" | "LOAN_ACTIVATION_CONFLICT"),
+    let checked = match receiver_input::check_call(&source, "transfer") {
+        Ok(checked) => checked,
+        Err(detail) => {
+            not_projected(&detail);
+            return Ok(());
+        }
+    };
+    match checked.result {
+        Ok(()) => println!(r#"{{"verdict":"ACCEPT"}}"#),
+        Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            span,
+            conflict: None,
+            ..
+        }) => {
+            let prior = checked
+                .prior_move
+                .ok_or("missing prior receiver argument move")?;
+            println!(
+                r#"{{"verdict":"REJECT","code":"MOVE_UNAVAILABLE","primary":[{},{}],"prior_move":[{},{}]}}"#,
+                span.start, span.end, prior.start, prior.end
+            );
+        }
+        Err(Failure::Reject {
+            code,
             span,
             conflict: Some(origin),
             ..
-        })) => println!(
-            r#"{{"verdict":"REJECT","code":"{code}","primary":[{},{}],"origin":[{},{}]}}"#,
-            span.start, span.end, origin.start, origin.end
-        ),
-        Ok(Err(Failure::Reject { .. })) => return Err("unexpected receiver diagnostic".into()),
-        Ok(Err(Failure::Unsupported(detail))) => not_projected(detail),
-        Err(detail) => not_projected(&detail),
-        Ok(Err(Failure::Invalid(detail))) => {
+        }) => {
+            let parameter = match (code, checked.own_parameter) {
+                ("LOAN_CONFLICT", Some(site)) => {
+                    format!(r#","parameter":[{},{}]"#, site.start, site.end)
+                }
+                ("LOAN_ACTIVATION_CONFLICT", None) => String::new(),
+                _ => return Err("unexpected receiver diagnostic or parameter".into()),
+            };
+            println!(
+                r#"{{"verdict":"REJECT","code":"{code}","primary":[{},{}],"origin":[{},{}]{parameter}}}"#,
+                span.start, span.end, origin.start, origin.end
+            );
+        }
+        Err(Failure::Reject { .. }) => return Err("unexpected receiver diagnostic".into()),
+        Err(Failure::Unsupported(detail)) => not_projected(detail),
+        Err(Failure::Invalid(detail)) => {
             eprintln!("{detail}");
             println!(r#"{{"verdict":"INVALID_GRAPH"}}"#);
         }
