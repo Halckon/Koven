@@ -144,3 +144,58 @@ fn matching_a_callee_still_requires_its_own_mode_and_the_resolved_root_operand()
         assert!(candidate.verify().is_err(), "{change}");
     }
 }
+
+/// 工厂体内的调用随入场内联，必须恰好一次落在 `BindOwn` 与形参 `StorageDead` 之间。
+#[test]
+fn an_inlined_factory_call_must_stay_once_inside_its_factory_entry() {
+    const FACTORY: &str = include_str!("../../../differential_cases/cleanup-live-replacement.ko");
+    let source = FACTORY
+        .replace("    println(\"handoff during rhs\")\n    replaceByHandoff()\n", "")
+        .replace("val sibling =", "var sibling =")
+        .replace(
+            "original = fresh()",
+            "original = sibling\n        sibling = fresh()\n        original = afterHandoff(original)",
+        );
+    let locate = |input: &koven_offline_kernel::input::Input| {
+        input
+            .blocks
+            .iter()
+            .enumerate()
+            .find_map(|(block, b)| {
+                b.statements
+                    .iter()
+                    .position(|step| {
+                        matches!(step.op, Op::CallUnit { .. })
+                            && &source[step.span.start..step.span.end] == "consume(previous)"
+                    })
+                    .map(|index| (block, index))
+            })
+            .expect("the inlined sink call")
+    };
+    let projected = cleanup_input::project_source(&source, "replaceIf").unwrap();
+    let (block, index) = locate(&projected.input);
+    projected.verify().unwrap();
+    for fault in ["delete", "repeat", "false-path", "before-entry"] {
+        let mut candidate = cleanup_input::project_source(&source, "replaceIf").unwrap();
+        let blocks = &mut candidate.input.blocks;
+        match fault {
+            "delete" => {
+                blocks[block].statements.remove(index);
+            }
+            "repeat" => {
+                let call = blocks[block].statements[index].clone();
+                blocks[block].statements.insert(index + 1, call);
+            }
+            "false-path" => {
+                let call = blocks[block].statements.remove(index);
+                blocks[2].statements.push(call);
+            }
+            "before-entry" => {
+                let call = blocks[block].statements.remove(index);
+                blocks[block].statements.insert(0, call);
+            }
+            _ => unreachable!(),
+        }
+        assert!(candidate.verify().is_err(), "{fault}");
+    }
+}

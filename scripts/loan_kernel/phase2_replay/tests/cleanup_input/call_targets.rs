@@ -5,7 +5,7 @@ use super::{
 };
 use crate::host::bytes;
 use koven_offline_kernel::input::TypeClass;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
 struct SourceCall {
@@ -116,6 +116,8 @@ impl SourceCalls {
         }
         self.verify_path(input, true)?;
         self.verify_path(input, false)?;
+        self.verify_inlined_windows(input)?;
+        let mut unseen: BTreeSet<Span> = self.inlined.keys().copied().collect();
         // 全图检查也能发现藏在不可达块中的额外或重复调用。
         for step in input.blocks.iter().flat_map(|block| &block.statements) {
             let Op::CallUnit { callee, arguments } = &step.op else {
@@ -127,6 +129,7 @@ impl SourceCalls {
             let expected = if self.is_direct(step.span) {
                 self.sites.remove(&step.span).ok_or_else(unexpected)?
             } else {
+                unseen.remove(&step.span);
                 self.inlined
                     .get(&step.span)
                     .cloned()
@@ -152,6 +155,58 @@ impl SourceCalls {
                 "missing projected source call at {}..{}",
                 span.start, span.end
             ));
+        }
+        if let Some(span) = unseen.first() {
+            return Err(format!(
+                "missing inlined factory call at {}..{}",
+                span.start, span.end
+            ));
+        }
+        Ok(())
+    }
+
+    /// 内联调用只能出现在工厂入场窗口内：`BindOwn` 打开形参槽，同块的 `StorageDead` 关闭它，
+    /// 期间恰好消费该形参一次。删除、重复或挪出窗口的候选都会被拒绝。
+    fn verify_inlined_windows(&self, input: &Input) -> Result<(), String> {
+        let formals: BTreeSet<usize> = self.inlined.values().map(|call| call.local).collect();
+        for block in &input.blocks {
+            // (形参槽, 是否已消费)
+            let mut open: Option<(usize, bool)> = None;
+            for step in &block.statements {
+                let Span { start, end } = step.span;
+                match &step.op {
+                    Op::BindOwn { to, .. } if formals.contains(to) => {
+                        if open.is_some() {
+                            return Err(format!("nested factory entry at {start}..{end}"));
+                        }
+                        open = Some((*to, false));
+                    }
+                    Op::CallUnit { arguments, .. } if !self.is_direct(step.span) => {
+                        match (&mut open, arguments.as_slice()) {
+                            (Some((formal, seen)), [arg]) if arg.local == *formal && !*seen => {
+                                *seen = true;
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "inlined factory call at {start}..{end} is outside a single factory entry"
+                                ));
+                            }
+                        }
+                    }
+                    Op::StorageDead(local) if formals.contains(local) => match open.take() {
+                        Some((formal, true)) if formal == *local => {}
+                        _ => {
+                            return Err(format!(
+                                "factory entry closes at {start}..{end} without its inlined call"
+                            ));
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            if open.is_some() {
+                return Err("factory entry is still open at the end of its block".into());
+            }
         }
         Ok(())
     }
