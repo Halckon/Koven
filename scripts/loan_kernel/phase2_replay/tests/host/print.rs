@@ -11,7 +11,7 @@ use lang_frontend::{
 };
 
 impl<'a> Source<'a> {
-    pub(super) fn direct_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
+    pub(crate) fn direct_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
         let Expression::Call {
             callee,
             arguments,
@@ -35,7 +35,7 @@ impl<'a> Source<'a> {
         Ok(arg.value)
     }
 
-    pub(super) fn unary_call(
+    pub(crate) fn unary_call(
         &self,
         expr: ExpressionId,
     ) -> Result<(&'a UnitCallDescriptor, ExpressionId), String> {
@@ -63,7 +63,7 @@ impl<'a> Source<'a> {
         Ok((call, value))
     }
 
-    pub(super) fn print_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
+    pub(crate) fn print_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
         let (call, value) = self.unary_call(expr)?;
         if self.is_string_print(call)? {
             Ok(value)
@@ -72,7 +72,7 @@ impl<'a> Source<'a> {
         }
     }
 
-    pub(super) fn is_string_print(&self, call: &UnitCallDescriptor) -> Result<bool, String> {
+    pub(crate) fn is_string_print(&self, call: &UnitCallDescriptor) -> Result<bool, String> {
         let [arg] = call.arguments() else {
             return Ok(false);
         };
@@ -82,7 +82,7 @@ impl<'a> Source<'a> {
             && arg.parameter_type() == self.builtin(BuiltinType::String)?)
     }
 
-    pub(super) fn literal_text(&self, expr: ExpressionId) -> Result<Span, String> {
+    pub(crate) fn literal_text(&self, expr: ExpressionId) -> Result<Span, String> {
         let node = self.expression(expr)?;
         if matches!(node.payload(), Expression::String { parts }
             if parts.iter().all(|part| matches!(part, StringPart::Text(_))))

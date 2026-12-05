@@ -1,0 +1,22 @@
+// 两个消费函数的签名相同，打印内容区分实际目标。
+class Resource(val name: String) {
+    deinit() { println(this.name) }
+}
+
+fun left(own item: Resource): Unit { println("left") }
+fun right(own item: Resource): Unit { println("right") }
+
+fun outside(own item: Resource): Unit { left(item) }
+
+fun atJoin(flag: Boolean): Unit {
+    val first = Resource("first")
+    val second = Resource("second")
+    if (flag) println("branch")
+    left(first)
+    right(second)
+}
+
+fun main(): Unit {
+    atJoin(true)
+    atJoin(false)
+}

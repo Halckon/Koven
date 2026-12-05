@@ -1,12 +1,18 @@
 //! 真实条件消费及重初始化源码通过 Phase 2 后，独立内核决定出口动作。
+#[path = "source_cleanup/call_targets.rs"]
+mod call_targets;
 mod cleanup_input;
 #[path = "source_cleanup/explicit_exit.rs"]
 mod explicit_exit;
 #[path = "source_cleanup/factory.rs"]
 mod factory;
+#[path = "source_cleanup/factory_local.rs"]
+mod factory_local;
 #[path = "source_cleanup/guarded_output.rs"]
 mod guarded_output;
 mod host;
+#[path = "host/output.rs"]
+mod output_host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
 #[path = "source_cleanup/replacement_main.rs"]
@@ -291,7 +297,7 @@ fn each_live_replacement_drops_the_previous_instance_exactly_once() {
         .replace("        consume(original)\n", "")
         .replace(
             "original = Resource(\"replacement\")",
-            "original = passing(original)",
+            "original = passing(unrelated)",
         )
         + "\nfun passing(own previous: Resource): Resource { return previous }\n";
     host::with_source(&source, |_, _, _| Ok(())).unwrap();

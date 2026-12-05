@@ -1,15 +1,11 @@
 //! 从已验证的 Phase 2 事实投影根槽移交、重初始化或嵌套词法域退出。
+mod call_targets;
 mod output;
-#[path = "../host/print.rs"]
-mod print;
-mod resource;
 mod roots;
 mod scoped;
-#[path = "../host/source.rs"]
-mod source;
 
+use crate::output_host::Source;
 pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
-use source::Source;
 
 use crate::host::{bytes, function, function_in_source, with_source_at};
 use koven_offline_kernel::input::{
@@ -150,8 +146,27 @@ fn with_guarded_body<T>(
 }
 
 pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
+    project_source(source, target)?.verify()
+}
+
+/// 候选可被负例改写；槽号对应的原声明和按源码区间独立收集的期望保留在宿主。
+pub(super) struct Projection {
+    pub(super) input: Input,
+    declarations: Vec<DeclarationId>,
+    expected: call_targets::SourceCalls,
+}
+
+impl Projection {
+    pub(super) fn verify(self) -> Result<Input, String> {
+        self.expected.verify(&self.input, &self.declarations)?;
+        Ok(self.input)
+    }
+}
+
+/// 返回尚未核对调用目标的候选，供负例改写后再调用 `verify`。
+pub(super) fn project_source(source: &str, target: &str) -> Result<Projection, String> {
     with_guarded_body(source, None, target, |facts, _, guard, body| {
-        Ok(guarded_body(facts, guard, body, source.len())?.0)
+        Ok(guarded_projection(facts, guard, body, source.len())?.0)
     })
 }
 
@@ -199,6 +214,16 @@ fn guarded_body(
     body: StatementId,
     source_len: usize,
 ) -> Result<(Input, output::Outputs), String> {
+    let (projection, outputs) = guarded_projection(facts, guard, body, source_len)?;
+    Ok((projection.verify()?, outputs))
+}
+
+fn guarded_projection(
+    facts: &Source<'_>,
+    guard: UnitSymbolId,
+    body: StatementId,
+    source_len: usize,
+) -> Result<(Projection, output::Outputs), String> {
     let mut slots = Slots::default();
     let mut outputs = output::Outputs::default();
     let mut before = Vec::new();
@@ -238,6 +263,7 @@ fn guarded_body(
                 at_end(bytes(facts.expression(*expression)?.span()))
             };
             branch = Some((
+                *then_branch,
                 bytes(facts.expression(*condition)?.span()),
                 Block {
                     statements: arm,
@@ -255,7 +281,9 @@ fn guarded_body(
             facts.project_statement(id, true, &mut slots, block, steps, &mut outputs)?;
         }
     }
-    let (condition, then_block, false_edge) = branch.ok_or("missing caller branch")?;
+    let (then_branch, condition, then_block, false_edge) = branch.ok_or("missing caller branch")?;
+    let expected = facts.source_calls(body, then_branch, &slots)?;
+    let declarations = slots.declarations();
     let input = slots.into_input(
         source_len,
         vec![
@@ -277,5 +305,12 @@ fn guarded_body(
             },
         ],
     );
-    Ok((input, outputs))
+    Ok((
+        Projection {
+            input,
+            declarations,
+            expected,
+        },
+        outputs,
+    ))
 }
