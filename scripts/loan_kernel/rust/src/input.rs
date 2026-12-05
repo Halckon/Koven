@@ -1,6 +1,5 @@
 //! 单个 Unit 返回函数的中立输入。局部均为具名的 Own 槽。
 //! 类型表来自类型化输入；槽按声明顺序编号，字节区间相对同一份输入源。
-use crate::Failure;
 
 pub type LocalId = usize;
 pub type BlockId = usize;
@@ -58,35 +57,41 @@ pub struct Field {
     pub span: Span,
 }
 
-/// 单文件字段表按下标表示身份。只有重借查询需要额外核对声明的可写性。
+pub(crate) enum DuplicateFields {
+    Reject,
+    AllowIdentical,
+}
+
+/// 一张表的声明均来自同一文件。附加标志在同一声明的各实例化间必须一致，
+/// 字段重借交付可写性，返回来源交付稳定性，值用途无需该标志。
 pub(crate) fn validate_field_table(
     source_len: usize,
     type_count: usize,
+    duplicates: DuplicateFields,
     fields: impl ExactSizeIterator<Item = (Field, Option<bool>)>,
-) -> Result<(), Failure> {
+) -> Result<(), &'static str> {
     let mut declarations = Vec::with_capacity(fields.len());
-    for (field, mutable) in fields {
+    for (field, flag) in fields {
         let span = field.span;
         if field.owner >= type_count
             || field.ty >= type_count
             || span.start >= span.end
             || span.end > source_len
         {
-            return Err(Failure::Invalid("invalid field declaration"));
+            return Err("invalid field declaration");
         }
-        declarations.push((span, field.owner, mutable));
+        declarations.push((span, field.owner, field.ty, flag));
     }
-    // 不同实例化可共享声明区间并得到不同类型。同一实例化只能有一个下标。
+    // 仅在临时表中合并完全相同的行，证明仍引用输入中实际选中的下标。
     declarations.sort_unstable();
+    if matches!(duplicates, DuplicateFields::AllowIdentical) {
+        declarations.dedup();
+    }
     for pair in declarations.windows(2) {
-        let (left, owner, mutable) = pair[0];
-        let (right, other_owner, other_mutable) = pair[1];
-        if left.end > right.start
-            && (left != right || owner == other_owner || mutable != other_mutable)
-        {
-            return Err(Failure::Invalid(
-                "inconsistent field declaration identity or mutability",
-            ));
+        let (left, owner, _, flag) = pair[0];
+        let (right, other_owner, _, other_flag) = pair[1];
+        if left.end > right.start && (left != right || owner == other_owner || flag != other_flag) {
+            return Err("inconsistent field declaration identity or mutability");
         }
     }
     Ok(())
