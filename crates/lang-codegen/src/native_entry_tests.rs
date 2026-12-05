@@ -256,19 +256,19 @@ fn standard_error_emits_object_while_interpolated_message_fails_before_writing()
         .expect("canonical standard error must emit an object");
     assert!(object.is_file());
 
-    let unsupported = UnitSource::analyze(
+    // SPEC-0877 起浮点插值可构建，原拒绝见证改为对象产出对照。
+    let interpolated = UnitSource::analyze(
         "interpolated-error.ko",
         "fun abortEntry(): Unit { error(\"${1.0}\") }",
     )
     .expect("original source must pass strict Unit admission");
-    unsupported.assert_frontend_clean();
-    let rejected = directory.join("interpolated.o");
-    let error = unsupported
+    interpolated.assert_frontend_clean();
+    let object = directory.join("interpolated.o");
+    interpolated
         .emit(
-            unsupported.declaration("abortEntry", SymbolKind::Function),
-            &rejected,
+            interpolated.declaration("abortEntry", SymbolKind::Function),
+            &object,
         )
-        .expect_err("interpolated String remains unsupported");
-    assert_eq!(error.kind(), NativeObjectErrorKind::UnsupportedSource);
-    assert!(!rejected.exists());
+        .expect("Float interpolation in error emits an object");
+    assert!(object.is_file());
 }

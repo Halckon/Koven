@@ -200,20 +200,20 @@ fn standard_println_links_and_writes_exact_utf8_stdout() {
     assert_eq!(run.stdout, "Hello, World!\n你好\n".as_bytes());
     assert!(run.stderr.is_empty(), "{run:?}");
 
-    let unsupported = UnitSource::analyze(
+    // SPEC-0877 起浮点插值可构建，原拒绝见证改为对象产出对照。
+    let interpolated = UnitSource::analyze(
         "interpolated-println.ko",
         "fun output(): Unit { println(\"${1.0}\") }",
     )
     .expect("original source must pass strict Unit admission");
-    let rejected = directory.join("interpolated-println.o");
-    let error = unsupported
+    let object = directory.join("interpolated-println.o");
+    interpolated
         .emit(
-            unsupported.declaration("output", SymbolKind::Function),
-            &rejected,
+            interpolated.declaration("output", SymbolKind::Function),
+            &object,
         )
-        .expect_err("interpolated println must fail before writing an object");
-    assert_eq!(error.kind(), NativeObjectErrorKind::UnsupportedSource);
-    assert!(!rejected.exists());
+        .expect("Float interpolation in println emits an object");
+    assert!(object.is_file());
 }
 
 #[test]
