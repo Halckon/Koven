@@ -150,11 +150,32 @@ impl<'a> CallSitePlan<'a> {
         arguments: &'a [EntityId],
         results: &[ValueId],
     ) -> Result<Self, CallAbiError> {
-        let result = match (callee.result, results) {
-            (ResultAbi::Void, []) => CallResult::Void,
-            (ResultAbi::Value(_), [value]) => CallResult::Value(*value),
-            (_, [_, _, ..]) => return Err(CallAbiError::MultipleResults),
-            _ => return Err(CallAbiError::ResultRole),
+        let shape = match callee.result {
+            ResultAbi::Void => lang_codegen_kernel::call_abi_arity::CalleeResultShape::Void,
+            ResultAbi::Value(_) => lang_codegen_kernel::call_abi_arity::CalleeResultShape::Value,
+            ResultAbi::BorrowAddress { .. } => {
+                lang_codegen_kernel::call_abi_arity::CalleeResultShape::BorrowAddress
+            }
+            ResultAbi::RangeCarrier { .. } => {
+                lang_codegen_kernel::call_abi_arity::CalleeResultShape::RangeCarrier
+            }
+        };
+        let result = match lang_codegen_kernel::call_abi_arity::check_direct_result_binding(
+            shape,
+            results.len(),
+        ) {
+            lang_codegen_kernel::call_abi_arity::DirectResultBindingCheck::OkVoid => {
+                CallResult::Void
+            }
+            lang_codegen_kernel::call_abi_arity::DirectResultBindingCheck::OkValue => {
+                CallResult::Value(results[0])
+            }
+            lang_codegen_kernel::call_abi_arity::DirectResultBindingCheck::MultipleResults => {
+                return Err(CallAbiError::MultipleResults);
+            }
+            lang_codegen_kernel::call_abi_arity::DirectResultBindingCheck::ResultRoleMismatch => {
+                return Err(CallAbiError::ResultRole);
+            }
         };
         Self::bind(callee, arguments, result)
     }
@@ -205,11 +226,17 @@ impl<'a> CallSitePlan<'a> {
         source: LoanId,
         result: CallResult,
     ) -> Result<Self, CallAbiError> {
-        if !matches!(
+        let param_is_loan = matches!(
             callee.parameters.get(source_parameter),
             Some(ParamAbi::LoanAddress { .. })
-        ) || arguments.get(source_parameter) != Some(&EntityId::Loan(source))
-        {
+        );
+        let arg_matches = arguments.get(source_parameter) == Some(&EntityId::Loan(source));
+        if !lang_codegen_kernel::call_abi_arity::is_valid_borrow_source_slot(
+            source_parameter,
+            callee.parameters.len(),
+            param_is_loan,
+            arg_matches,
+        ) {
             return Err(CallAbiError::BorrowSource);
         }
         Self::bind(callee, arguments, result)
@@ -220,7 +247,10 @@ impl<'a> CallSitePlan<'a> {
         arguments: &'a [EntityId],
         result: CallResult,
     ) -> Result<Self, CallAbiError> {
-        if callee.parameters.len() != arguments.len() {
+        if !lang_codegen_kernel::call_abi_arity::check_call_arity(
+            callee.parameters.len(),
+            arguments.len(),
+        ) {
             return Err(CallAbiError::Arity);
         }
         Ok(Self {

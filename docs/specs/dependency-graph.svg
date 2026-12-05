@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="5112" height="6328" viewBox="0 0 5112 6328" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="5112" height="6796" viewBox="0 0 5112 6796" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="5112" height="6328" fill="#ffffff"/>
+  <rect width="5112" height="6796" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，550 份）</text>
-  <rect x="384" y="30" width="2392" height="6226" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="384" y="30" width="2392" height="6694" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="1580" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="2840" y="186" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="2980" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -56,6 +56,9 @@
   <path d="M 524 5772 C 524 5804, 524 5804, 524 5836" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 5928 C 524 5960, 524 5960, 524 5992" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 6084 C 524 6116, 524 6116, 524 6148" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 6240 C 524 6272, 524 6272, 524 6304" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 6396 C 524 6428, 524 6428, 524 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 6552 C 524 6584, 524 6584, 524 6616" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1580 92, 1580 257, 2860 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1752 92, 1752 266, 3204 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -378,6 +381,21 @@
   <text x="524" y="6189" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
   <text x="524" y="6207" text-anchor="middle" font-size="13">rnel/d10_admis</text>
   <text x="524" y="6225" text-anchor="middle" font-size="13">sion_failure …</text>
+  <rect x="404" y="6304" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="6327" text-anchor="middle" font-size="13" font-weight="600">SPEC-0634</text>
+  <text x="524" y="6345" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="6363" text-anchor="middle" font-size="13">n-kernel/inlin</text>
+  <text x="524" y="6381" text-anchor="middle" font-size="13">e_nullable_ni…</text>
+  <rect x="404" y="6460" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="6483" text-anchor="middle" font-size="13" font-weight="600">SPEC-0635</text>
+  <text x="524" y="6501" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="6519" text-anchor="middle" font-size="13">n-kernel/ssa_t</text>
+  <text x="524" y="6537" text-anchor="middle" font-size="13">ype_ownership…</text>
+  <rect x="404" y="6616" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="6639" text-anchor="middle" font-size="13" font-weight="600">SPEC-0636</text>
+  <text x="524" y="6657" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="6675" text-anchor="middle" font-size="13">n-kernel/call_</text>
+  <text x="524" y="6693" text-anchor="middle" font-size="13">abi_arity 调用 …</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，550 份</text>

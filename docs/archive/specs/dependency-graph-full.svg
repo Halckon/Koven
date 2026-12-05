@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="54744" height="15064" viewBox="0 0 54744 15064" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="54744" height="15532" viewBox="0 0 54744 15532" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="54744" height="15064" fill="#ffffff"/>
+  <rect width="54744" height="15532" fill="#ffffff"/>
   <rect x="40" y="30" width="49912" height="9814" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="24996" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，550 份）</text>
-  <rect x="50016" y="30" width="2392" height="14962" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="50016" y="30" width="2392" height="15430" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="51212" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="52472" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="52612" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -1196,6 +1196,9 @@
   <path d="M 50156 14508 C 50156 14540, 50156 14540, 50156 14572" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 14664 C 50156 14696, 50156 14696, 50156 14728" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 14820 C 50156 14852, 50156 14852, 50156 14884" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 14976 C 50156 15008, 50156 15008, 50156 15040" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 15132 C 50156 15164, 50156 15164, 50156 15196" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 15288 C 50156 15320, 50156 15320, 50156 15352" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -3925,4 +3928,19 @@
   <text x="50156" y="14925" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
   <text x="50156" y="14943" text-anchor="middle" font-size="13">rnel/d10_admis</text>
   <text x="50156" y="14961" text-anchor="middle" font-size="13">sion_failure …</text>
+  <rect x="50036" y="15040" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="15063" text-anchor="middle" font-size="13" font-weight="600">SPEC-0634</text>
+  <text x="50156" y="15081" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="15099" text-anchor="middle" font-size="13">n-kernel/inlin</text>
+  <text x="50156" y="15117" text-anchor="middle" font-size="13">e_nullable_ni…</text>
+  <rect x="50036" y="15196" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="15219" text-anchor="middle" font-size="13" font-weight="600">SPEC-0635</text>
+  <text x="50156" y="15237" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="15255" text-anchor="middle" font-size="13">n-kernel/ssa_t</text>
+  <text x="50156" y="15273" text-anchor="middle" font-size="13">ype_ownership…</text>
+  <rect x="50036" y="15352" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="15375" text-anchor="middle" font-size="13" font-weight="600">SPEC-0636</text>
+  <text x="50156" y="15393" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="15411" text-anchor="middle" font-size="13">n-kernel/call_</text>
+  <text x="50156" y="15429" text-anchor="middle" font-size="13">abi_arity 调用 …</text>
 </svg>
