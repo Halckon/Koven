@@ -1,7 +1,7 @@
-//! 对整值移动失败，在合法执行前缀上查找唯一的先前消费点。
-use super::{inspect_flow, transfer_block, validate_flow_input};
+//! 对移动或借用不可用，在合法执行前缀上查找唯一的先前消费点。
+use super::{inspect_flow, inspect_recovery, transfer_block, validate_flow_input};
 use crate::Failure;
-use crate::input::{BlockId, Input, LocalId, Mode, Op, Span};
+use crate::input::{Argument, BlockId, Input, LocalId, Mode, Op, Span};
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
 
@@ -46,9 +46,9 @@ impl Entry {
     }
 }
 
-/// 对已验证的整值操作查询先前移动；同步调用交付的值定位到具体 Own 实参。
+/// 移动或借用因根不可用而失败时查询先前移动；调用交付定位到 Own 实参，异根赋值定位到 RHS。
 /// 多个失败操作、多个来源或从未持有值均返回 None。
-/// 输入含不支持的可达操作或不符合结构、存储合同，返回相应 Failure。
+/// 输入超出支持的类型或联合路径预算，或不符合结构、存储合同，返回相应 Failure。
 pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
     query(input, true)
 }
@@ -62,42 +62,42 @@ pub fn common_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
 
 fn query(input: &Input, require_single_failure: bool) -> Result<Option<Span>, Failure> {
     validate_flow_input(input)?;
-    let mut root = None;
-    let mut eligible = true;
-    let mut supported = true;
-    inspect_flow(input, |block, state| {
-        supported &= block.statements.iter().all(|stmt| {
-            matches!(
-                stmt.op,
-                Op::StorageLive(_)
-                    | Op::StorageDead(_)
-                    | Op::Init(_)
-                    | Op::ReplaceFresh(_)
-                    | Op::Move(_)
-                    | Op::Transfer { .. }
-                    | Op::CallUnit { .. }
-                    | Op::CallSharedFieldOwn { .. }
-            )
-        });
+    let mut reports = Vec::new();
+    let needs_witness = inspect_flow(input, |block, state| {
         transfer_block(
             input,
             block,
             state,
-            Some(&mut |(_, local, code, _)| {
-                eligible &= code == "MOVE_UNAVAILABLE"
-                    && root.is_none_or(|previous| !require_single_failure && previous == local);
-                root = Some(local);
-            }),
+            Some(&mut |_, diagnostic| reports.push(diagnostic)),
         )
     })?;
-    if !supported {
-        return Err(Failure::Unsupported(
-            "prior move requires whole-value storage, moves or calls",
-        ));
+    if needs_witness {
+        // 粗略合流可能多报。只用具体入口的报告，同一失败实参可从多个入口到达。
+        let mut sites = Vec::new();
+        inspect_recovery(input, |block, index, diagnostic| {
+            sites.push((block, index, diagnostic));
+        })?;
+        sites.dedup();
+        reports = sites
+            .into_iter()
+            .map(|(_, _, diagnostic)| diagnostic)
+            .collect();
     }
-    Ok(root
-        .filter(|_| eligible)
-        .and_then(|local| prior_site(input, local)))
+    let Some(&(_, local, code, _)) = reports.first() else {
+        return Ok(None);
+    };
+    let eligible = if require_single_failure {
+        reports.len() == 1 && matches!(code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE")
+    } else {
+        reports
+            .iter()
+            .all(|&(_, other, code, _)| other == local && code == "MOVE_UNAVAILABLE")
+    };
+    Ok(if eligible {
+        prior_site(input, local)
+    } else {
+        None
+    })
 }
 
 fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
@@ -110,41 +110,68 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
         };
         let block = &input.blocks[id];
         for (index, stmt) in block.statements.iter().enumerate() {
-            let mut consume = |span| match state {
+            let mut access = |span, consumes| match state {
                 State::Available => {
-                    state = State::Moved(Site {
-                        block: id,
-                        statement: index,
-                        span,
-                    });
+                    if consumes {
+                        state = State::Moved(Site {
+                            block: id,
+                            statement: index,
+                            span,
+                        });
+                    }
                     ControlFlow::Continue(())
                 }
                 State::Moved(site) => ControlFlow::Break(Some(site)),
                 State::Unknown => ControlFlow::Break(None),
             };
-            let access = match &stmt.op {
-                Op::StorageLive(slot) | Op::StorageDead(slot) if *slot == local => {
-                    state = State::Unknown;
-                    continue;
-                }
-                // 全图失败均属于当前根，从另一根转入时该源已经通过可用性检查。
-                Op::Init(to) | Op::ReplaceFresh(to) | Op::Transfer { to, .. } if *to == local => {
-                    state = State::Available;
-                    continue;
-                }
-                Op::Move(from) | Op::Transfer { from, .. } if *from == local => consume(stmt.span),
-                Op::CallSharedFieldOwn {
-                    arguments: [_, owned],
-                    ..
-                } if owned.local == local => consume(owned.span),
-                Op::CallUnit { callee, arguments } => input.callees[*callee]
+            // 同一调用内也可能先交付再借用。按实参顺序检查，每次借用只读取状态。
+            let mut call = |callee: usize, arguments: &[Argument]| {
+                input.callees[callee]
                     .iter()
                     .zip(arguments)
-                    .filter(|(p, a)| p.mode == Mode::Own && a.local == local)
-                    .try_for_each(|(_, a)| consume(a.span)),
-                _ => continue,
+                    .filter(|(_, argument)| argument.local == local)
+                    .try_for_each(|(parameter, argument)| {
+                        access(argument.span, parameter.mode == Mode::Own)
+                    })
             };
-            if let ControlFlow::Break(prior) = access {
+            let result = match &stmt.op {
+                Op::StorageLive(slot) | Op::StorageDead(slot) => {
+                    if *slot == local {
+                        state = State::Unknown;
+                    }
+                    continue;
+                }
+                Op::ReplaceFrom { source, to } if source.local == local => {
+                    // 自赋值要求源可用，但保留原实例。
+                    access(source.span, *to != local)
+                }
+                // 绑定失败在实参处截止。只有成功进入被调方才给形参建立新来源。
+                Op::Transfer { from, .. } | Op::BindOwn { from, .. } if *from == local => {
+                    access(stmt.span, true)
+                }
+                // 转入当前根时，另一根 RHS 必已成功，否则全图失败就不会都属于当前根。
+                Op::Init(to)
+                | Op::ReplaceFresh(to)
+                | Op::Transfer { to, .. }
+                | Op::BindOwn { to, .. }
+                | Op::ReplaceFrom { to, .. } => {
+                    if *to == local {
+                        state = State::Available;
+                    }
+                    continue;
+                }
+                Op::Move(from) => {
+                    if *from != local {
+                        continue;
+                    }
+                    access(stmt.span, true)
+                }
+                Op::CallSharedFieldOwn {
+                    callee, arguments, ..
+                } => call(*callee, arguments),
+                Op::CallUnit { callee, arguments } => call(*callee, arguments),
+            };
+            if let ControlFlow::Break(prior) = result {
                 let site = prior?;
                 if witness.replace(site).is_some_and(|other| other != site) {
                     return None;

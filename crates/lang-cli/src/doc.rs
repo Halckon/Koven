@@ -13,16 +13,25 @@ use serde_json::{Value, json};
 use std::{ffi::OsString, fs, path::Path};
 
 pub(super) fn execute(arguments: &[OsString], format: MessageFormat) -> CommandOutput {
-    let [path] = arguments else {
-        return CommandOutput::error(
-            "error: expected one source path\nusage: kovenc doc <path>\n".into(),
-        );
-    };
-    if path.to_string_lossy().starts_with('-') {
-        return CommandOutput::error(
-            "error: unknown doc option\nusage: kovenc doc <path>\n".into(),
-        );
+    match lang_cli_kernel::doc_and_source_set::classify_doc_args(
+        arguments.len(),
+        arguments
+            .first()
+            .is_some_and(|path| path.to_string_lossy().starts_with('-')),
+    ) {
+        lang_cli_kernel::doc_and_source_set::DocArgsKind::SourcePath => {}
+        lang_cli_kernel::doc_and_source_set::DocArgsKind::ExpectedOnePath => {
+            return CommandOutput::error(
+                "error: expected one source path\nusage: kovenc doc <path>\n".into(),
+            );
+        }
+        lang_cli_kernel::doc_and_source_set::DocArgsKind::UnknownOption => {
+            return CommandOutput::error(
+                "error: unknown doc option\nusage: kovenc doc <path>\n".into(),
+            );
+        }
     }
+    let path = &arguments[0];
     match extract(Path::new(path), format) {
         Ok(output) => output,
         Err(error) => CommandOutput::error(format!("error: {error}\n")),
@@ -50,12 +59,19 @@ fn extract(
         let signature = sources.span(id, function.span.start(), function.signature_end)?;
         let mut parameters = Vec::new();
         for parameter in function.parameters {
-            let mode = match parameter.mode {
-                None => "default",
-                Some(ParameterModeMarker::Borrow(_)) => "borrow",
-                Some(ParameterModeMarker::Own(_)) => "own",
-                Some(ParameterModeMarker::Inout(_)) => "inout",
-            };
+            let mode =
+                lang_cli_kernel::doc_param_mode::doc_parameter_mode_label(match parameter.mode {
+                    None => lang_cli_kernel::doc_param_mode::DocParameterMode::Default,
+                    Some(ParameterModeMarker::Borrow(_)) => {
+                        lang_cli_kernel::doc_param_mode::DocParameterMode::Borrow
+                    }
+                    Some(ParameterModeMarker::Own(_)) => {
+                        lang_cli_kernel::doc_param_mode::DocParameterMode::Own
+                    }
+                    Some(ParameterModeMarker::Inout(_)) => {
+                        lang_cli_kernel::doc_param_mode::DocParameterMode::Inout
+                    }
+                });
             parameters.push(json!({"name": sources.slice(parameter.name)?,
                 "type": sources.slice(parameter.type_span)?, "mode": mode,
                 "location": location(&sources, parameter.name)?}));
@@ -69,7 +85,7 @@ fn extract(
         .into_iter()
         .map(|span| location(&sources, span))
         .collect::<Result<Vec<_>, _>>()?;
-    let document = json!({"schema": "koven.api-declarations", "version": 1,
+    let document = json!({"schema": "koven.api-declarations", "version": lang_cli_kernel::doc_param_mode::DOC_API_SCHEMA_VERSION,
         "guideVersion": "0.45", "compilerVersion": env!("CARGO_PKG_VERSION"),
         "validation": "syntax-only", "scope": "top-level-ordinary-functions",
         "source": path.file_name().and_then(|name| name.to_str()),

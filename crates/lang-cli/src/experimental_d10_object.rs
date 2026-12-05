@@ -48,24 +48,29 @@ fn diagnostics(sources: &SourceMap, values: &[Diagnostic]) -> Failure {
 }
 
 pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
-    let [source, entry_flag, entry, output_flag, output] = arguments else {
-        return usage("expected source, explicit --entry and -o object");
-    };
-    if entry_flag != "--entry"
-        || output_flag != "-o"
-        || [source, entry, output]
+    let values_valid = arguments.len() == 5
+        && [&arguments[0], &arguments[2], &arguments[4]]
             .iter()
-            .any(|value| value.is_empty() || value.to_string_lossy().starts_with('-'))
+            .all(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'));
+    if lang_cli_kernel::experimental_d10_args::classify_d10_object_args(
+        arguments.len(),
+        arguments.get(1).is_some_and(|flag| flag == "--entry"),
+        arguments.get(3).is_some_and(|flag| flag == "-o"),
+        values_valid,
+    ) != lang_cli_kernel::experimental_d10_args::D10ObjectArgsKind::Valid
     {
         return usage("expected source, explicit --entry and -o object");
     }
+    let [source, _, entry, _, output] = arguments else {
+        unreachable!("validated 5-argument form");
+    };
     let Some(entry) = entry.to_str() else {
         return usage("entry must be valid UTF-8");
     };
     match emit(Path::new(source), entry, Path::new(output)) {
         Ok(()) => CommandOutput::success(Vec::new()),
         Err(Failure::Diagnostics { human, json }) => CommandOutput {
-            status: 1,
+            status: lang_cli_kernel::experimental_d10_args::d10_failure_exit_code(true),
             stdout: Vec::new(),
             stderr: match message_format {
                 MessageFormat::Human => human.into_bytes(),
@@ -84,44 +89,68 @@ fn usage(message: &str) -> CommandOutput {
 // Reject all existing directory entries, including dangling symlinks. Do not reserve or create
 // anything here. Canonical parent plus a single normal filename is the only output locator.
 fn output_path(source: &Path, output: &Path) -> Result<PathBuf, Failure> {
-    match fs::symlink_metadata(output) {
-        Ok(_) => {
+    let initial = fs::symlink_metadata(output);
+    let initial_not_found = initial
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+    let normal_name = match output.components().next_back() {
+        Some(Component::Normal(name)) => Some(name),
+        _ => None,
+    };
+    match lang_cli_kernel::d10_output_locator::classify_d10_output_initial(
+        initial.is_ok(),
+        initial_not_found,
+        normal_name.is_some(),
+    ) {
+        lang_cli_kernel::d10_output_locator::D10OutputInitialCheck::AlreadyExists => {
             return Err(operational(format!(
                 "output already exists: {}",
                 output.display()
             )));
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
+        lang_cli_kernel::d10_output_locator::D10OutputInitialCheck::InspectError => {
+            let error = initial.expect_err("non-ok symlink_metadata");
             return Err(operational(format!(
                 "cannot inspect output {}: {error}",
                 output.display()
             )));
         }
+        lang_cli_kernel::d10_output_locator::D10OutputInitialCheck::MissingNormalFilename => {
+            return Err(operational("output must end in a normal filename"));
+        }
+        lang_cli_kernel::d10_output_locator::D10OutputInitialCheck::ProceedToParent => {}
     }
-    let Some(Component::Normal(name)) = output.components().next_back() else {
-        return Err(operational("output must end in a normal filename"));
-    };
+    let name = normal_name.expect("validated normal filename");
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let parent = fs::canonicalize(parent).map_err(operational)?;
-    if !parent.is_dir() {
-        return Err(operational("output parent is not a directory"));
-    }
     let normalized = parent.join(name);
-    if fs::canonicalize(source).map_err(operational)? == normalized {
-        return Err(operational("source and object paths overlap"));
-    }
-    // Recheck the resolved locator as well, rather than relying on lexical path inequality.
-    match fs::symlink_metadata(&normalized) {
-        Ok(_) => Err(operational(format!(
-            "output already exists: {}",
-            normalized.display()
-        ))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(normalized),
-        Err(error) => Err(operational(error)),
+    let overlaps = fs::canonicalize(source).map_err(operational)? == normalized;
+    let resolved = fs::symlink_metadata(&normalized);
+    let resolved_not_found = resolved
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+    match lang_cli_kernel::d10_output_locator::classify_d10_output_resolved(
+        parent.is_dir(),
+        overlaps,
+        resolved.is_ok(),
+        resolved_not_found,
+    ) {
+        lang_cli_kernel::d10_output_locator::D10OutputResolvedCheck::ParentNotDir => {
+            Err(operational("output parent is not a directory"))
+        }
+        lang_cli_kernel::d10_output_locator::D10OutputResolvedCheck::OverlapsSource => {
+            Err(operational("source and object paths overlap"))
+        }
+        lang_cli_kernel::d10_output_locator::D10OutputResolvedCheck::AlreadyExists => Err(
+            operational(format!("output already exists: {}", normalized.display())),
+        ),
+        lang_cli_kernel::d10_output_locator::D10OutputResolvedCheck::InspectError => {
+            Err(operational(resolved.expect_err("non-ok symlink_metadata")))
+        }
+        lang_cli_kernel::d10_output_locator::D10OutputResolvedCheck::Ok => Ok(normalized),
     }
 }
 
@@ -196,17 +225,21 @@ fn emit(path: &Path, entry: &str, output: &Path) -> Result<(), Failure> {
         }
         Ok(selected)
     })();
-    let admission_failure = |error| match error {
+    let admission_failure = |error| {
+        match error {
         PrepareNamedEntryError::FinalTypeAdmission(FinalTypeAdmissionError::Diagnostics(
             values,
         )) => diagnostics(sources, &values),
         PrepareNamedEntryError::OwnershipAdmission {
             diagnostics: values,
             deferred,
-        } => {
-            if values.is_empty() {
+        } => match lang_cli_kernel::d10_admission_failure::classify_ownership_admission_failure(
+            values.is_empty(),
+        ) {
+            lang_cli_kernel::d10_admission_failure::OwnershipAdmissionRoute::OperationalDeferred => {
                 operational(format!("ownership remains deferred: {deferred:?}"))
-            } else {
+            }
+            lang_cli_kernel::d10_admission_failure::OwnershipAdmissionRoute::Diagnostics => {
                 diagnostics(sources, &values)
             }
         }
@@ -214,6 +247,7 @@ fn emit(path: &Path, entry: &str, output: &Path) -> Result<(), Failure> {
             operational("explicit entry is not the sealed source wrapper")
         }
         error => operational(format!("{error:?}")),
+    }
     };
     // Exactly one ownership analysis in either branch. A missing/ambiguous CLI selector does
     // not hide a source admission error; successful resolution uses the library's same-object

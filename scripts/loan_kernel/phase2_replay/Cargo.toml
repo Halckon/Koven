@@ -9,5 +9,9 @@ publish = false
 koven-offline-kernel = { path = "../rust" }
 lang-frontend = { path = "../../../crates/lang-frontend" }
 
+[[example]]
+name = "scoped_print_witness"
+test = true
+
 [workspace]
 resolver = "3"

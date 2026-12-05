@@ -50,9 +50,29 @@ impl ResourceIntake {
         ) else {
             return false;
         };
-        owner != body
-            && user_pair.contains(&owner)
-            && user_pair.contains(&body)
-            && user_pair.contains(&callee)
+        let encode = |id: SourceId| -> u32 {
+            if id == user_pair[0] {
+                0
+            } else if id == user_pair[1] {
+                1
+            } else {
+                2
+            }
+        };
+        let body_code = if body == owner {
+            encode(owner)
+        } else {
+            encode(body)
+        };
+        lang_cli_kernel::resource_intake_policy::allows_cross_file_resource_intake(
+            1,
+            false,
+            true,
+            encode(owner),
+            body_code,
+            encode(callee),
+            0,
+            if user_pair[0] == user_pair[1] { 0 } else { 1 },
+        )
     }
 }
