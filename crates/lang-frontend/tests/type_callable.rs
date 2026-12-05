@@ -774,7 +774,7 @@ fn generic_overload_trials_preserve_named_multi_lambda_modes_and_mapping_order()
 }
 
 #[test]
-fn generic_source_calls_instantiate_while_reference_and_safe_calls_remain_deferred() {
+fn generic_and_reference_calls_resolve_while_safe_calls_remain_deferred() {
     let text = "fun <T> identity(own input: T): T = input
                 fun mono(input: Int): Int = input
                 class Sample { fun read(input: Int): Int = input }
@@ -810,12 +810,17 @@ fn generic_source_calls_instantiate_while_reference_and_safe_calls_remain_deferr
                 .and_then(|ty| unit.types().get(ty)),
             Some(&UnitTypeKind::Builtin(BuiltinType::Int))
         );
-        assert_eq!(unit.calls().len(), 1);
+        // Guide 07：`::mono` 是唯一非泛型顶层函数，经函数值的调用按普通函数类型定型。
+        let referenced = UnitExpressionId::new(source, call("reference(1)"));
+        assert_eq!(
+            unit.expression_type(referenced)
+                .and_then(|ty| unit.types().get(ty)),
+            Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+        );
+        assert_eq!(unit.calls().len(), 2);
         assert!(unit.call(generic).is_some());
-        for (text, reason) in [
-            ("reference(1)", DeferredReason::OverloadSelection),
-            ("optional?.read(1)", DeferredReason::MemberAccess),
-        ] {
+        assert!(unit.call(referenced).is_some());
+        for (text, reason) in [("optional?.read(1)", DeferredReason::MemberAccess)] {
             let id = UnitExpressionId::new(source, call(text));
             assert_eq!(
                 unit.expression_type(id).and_then(|ty| unit.types().get(ty)),
