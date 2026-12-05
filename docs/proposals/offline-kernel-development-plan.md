@@ -16,7 +16,13 @@
 | 资源义务与析构校验 | 从通过所有权分析的图独立追踪资源身份和出口义务，另核对候选清理条件、次数与顺序。 | 已检查的资源与控制流事实。 |
 | 差分执行与诊断 | 调用固定 `kovenc`、参考演算及独立图，保留原始分类，比较预期、诊断位置和可用证据。 | 基线与上述模块的公开产物。 |
 
-**首期保持现有 Python 包。** `ir0_graph`、`ir1_ownership`、`ir1_cleanup` 和差分执行器已经有可复用入口。首个 Rust 试验若通过下一阶段复审，使用 `scripts/loan_kernel/rust/` 下的一个私有 package 和自己的 `[workspace]`，通过两个 `cargo metadata --no-deps` 结果核对 workspace 隔离。用 `input`、`graph`、`ownership`、`cleanup` 模块划分职责，依赖限标准库。私有构造确保只有结构合法的图进入所有权分析。宿主和命令行代码留在适配层。Python 当前的 `analyze` 返回判定，清理核对器会重新调用它；Rust 的借用与清理并行前需先冻结通过图的产物、可支持的清理范围、诊断和执行次序证据。初始化、loan、来源共享同一 CFG，按证据决定是否需要共享遍历。
+当前有两个独立的私有 Cargo 工作区。Python 包继续提供参考演算、图模型和差分入口。各实现的判定分别保留，便于轮换 v1 时定位差异。
+
+- [Rust 内核](../../scripts/loan_kernel/rust/Cargo.toml)只用标准库。`input` 定义中立输入，`graph` 校验结构，`ownership` 检查可用性。无环路径上的 `cleanup` 消费检查成功的产物。字段、接收者和返回来源查询各有自己的输入范围。
+- [Phase 2 重放宿主](../../scripts/loan_kernel/phase2_replay/Cargo.toml)通过两条本地测试依赖连接内核和 `lang-frontend`。解析后的声明、类型和源码区间在宿主转换。轮换前端时先固定宿主提交，按下节协议分别重放。
+- [生产工作区检查](../../scripts/check_workspace_dependencies.py)维护生产成员与直接依赖。主干 `49e25944c69eb7d45bcb65ceed0fb44df5f1c3a6` 有六个成员，其中的 `lang-cli-kernel` 属于 CLI。两个离线包都不在其中。
+
+从仓库根运行 `python3 -B scripts/loan_kernel/rust/tests/workspace_boundaries.py` 可单独核对离线边界。现有 Offline Rust Kernel 作业也执行一次。检查通过 `cargo metadata --locked --offline --no-deps` 核对两个私有工作区各自只有一个成员、内核无包依赖、宿主仅有上述两条无条件本地 dev 依赖。它只检查直接声明。源码行为、传递依赖和锁文件更新另行验证。源码基线仍用 Git 提交标识。
 
 后续拆 crate 的条件是出现第二个真实消费者、依赖与编译成本需要隔离，或需要独立发布的稳定数据合同。每一次拆分都要验证依赖方向和接口收益。J30 后由正式架构决策确定生产 crate 放置与 workspace 成员。
 
@@ -30,7 +36,7 @@ v1 推进时，先在同一套图、语料和预期上重放旧、新两份编�
 
 ### 用 v1 的类型事实重放字段切片
 
-完整重放基线为 `78e557317bcae66b1f0161db97cd77f4be676d39`。检出该提交，在仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml`。独立[测试宿主](../../scripts/loan_kernel/phase2_replay/tests/fields.rs)从单文件源码建立通过名称与类型检查的快照，读取指定顶层函数里的直线调用。宿主根据变量绑定确认是同一 Own 根，用实例化字段和所选形参的身份、类型能力及原始字节区间构造输入，再调用 `field_values::check`。超出覆盖范围的语句或有诊断的输入使该次重放失败。内核和生产前端分别位于该宿主的本地测试依赖中；根 workspace 保持五个成员，离线内核仍只需标准库。
+完整重放基线为 `78e557317bcae66b1f0161db97cd77f4be676d39`。检出该提交，在仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml`。独立[测试宿主](../../scripts/loan_kernel/phase2_replay/tests/fields.rs)从单文件源码建立通过名称与类型检查的快照，读取指定顶层函数里的直线调用。宿主根据变量绑定确认是同一 Own 根，用实例化字段和所选形参的身份、类型能力及原始字节区间构造输入，再调用 `field_values::check`。超出覆盖范围的语句或有诊断的输入使该次重放失败。内核和生产前端分别位于该宿主的本地测试依赖中；在该固定提交上，根 workspace 有五个成员，离线内核只需标准库。
 
 首次取证使用主干 `52d69cccdedefe475bf47aee52cb3648d342b91f` 的前端。四份既有源码都通过 Phase 2。内核得到两例接受、两例拒绝，两份 P0 固定编译器的静态诊断与下文字段表一致。将 `first` 改名为 `payload`，再在读取前加入中文注释后，L0132 主区间随源码变为 `192..199`，字段声明和形参变为 `45..52`、`81..99`。交换泛型类型实参，使同一字段实例化为 Int 时，内核和两个编译器都接受。
 
@@ -78,7 +84,7 @@ P0 分工分别核对 Git 基线、差分入口和真实二进制重放。P1 先
 
 ## 独立复审结论
 
-P0 复审确认历史重放须固定独立图源码，轮换时报告须记录实际编译器身份，严格重放须保留二进制工件。本轮用 Git commit 固定源码，用构建记录关联工件。Rust 试验开工前另审成功图产物、清理语义和 workspace 隔离。生产准入随 J30 独立评审。
+P0 复审确认历史重放须固定独立图源码，轮换时报告须记录实际编译器身份，严格重放须保留二进制工件。本轮用 Git commit 固定源码，用构建记录关联工件。Rust 试验的成功图产物、清理语义和 workspace 隔离见下文 P1 记录。生产准入随 J30 独立评审。
 
 ## P0 首轮验证
 
@@ -158,7 +164,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56
 
 ## P1 离线实现与验收
 
-独立 [Rust package](../../scripts/loan_kernel/rust/Cargo.toml) 只依赖标准库。根 workspace 的 `cargo metadata --no-deps` 仍列五个成员，试验 manifest 的同一命令只列试验 package。入口依次是 `graph::validate`、`ownership::analyze` 和 `cleanup::plan` / `cleanup::verify`。每一层只读上一层的成功产物。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml` 可同时重放库测试和 Python 同图对照，宿主需要 `python3`。专用原型工作流已配置同一门禁。
+独立 [Rust package](../../scripts/loan_kernel/rust/Cargo.toml) 只依赖标准库。首轮验收时，根 workspace 的 `cargo metadata --no-deps` 列五个成员，试验 manifest 的同一命令只列试验 package。当前边界见[模块与 crate 边界](#模块与-crate-边界)。入口依次是 `graph::validate`、`ownership::analyze` 和 `cleanup::plan` / `cleanup::verify`。每一层只读上一层的成功产物。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml` 可同时重放库测试和 Python 同图对照，宿主需要 `python3`。专用原型工作流已配置同一门禁。
 
 - `Op::CallUnit` 限于已解析的直接函数、按位置传递的具名整值局部、正常返回 `Unit`。一级共享字段另由上节的 `Op::CallSharedFieldOwn` 表示。实参按源码顺序建立 Shared/Inout 或交付 Own，拒绝保留访问和冲突来源的字节区间。当前层的借用在这次调用返回时结束。
 - 清理器在每条返回路径记录当前 owner 和最初的 `Init` 身份。候选漏掉空路径、错绑资源、遗漏、重复或逆序错误均可复现。遇到可达的 `Inout` 调用，所有权检查仍可通过；精确身份清理返回范围外，因为被调方可替换槽内资源。

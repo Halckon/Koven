@@ -118,6 +118,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.96.0'
+      - name: Check the two offline Cargo workspace boundaries
+        run: python3 -B tests/workspace_boundaries.py
       - run: cargo test --locked --offline
       - name: Replay the six frozen whole-value graphs with their declared capabilities
         working-directory: .
