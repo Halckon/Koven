@@ -449,3 +449,129 @@ fun run(own pair: Pair): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn signature_help_resolves_enum_case_method_and_payload_constructor() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let sig_uri: lsp_types::Uri = "file:///sig_enum/main.ko".parse().expect("uri");
+
+    let sig_src = "\
+enum class Palette {
+    Solo,
+    Pair(count: Int, tag: String);
+
+    fun format(prefix: String, repeat: Int): String = prefix
+}
+
+fun test(): Int {
+    val c = Palette.Solo
+    val text = c.format(\"ok\", 
+    return 0
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": sig_uri.as_str(), "text": sig_src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. Instance method signatureHelp on `EnumCase` receiver `c.format("ok", `.
+    let method_anchor = position_of(sig_src, "c.format(\"ok\", ", 0);
+    let method_pos = Position::new(method_anchor.line, method_anchor.character + 15);
+    send_request(
+        &client,
+        RequestId::from(808_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(sig_uri.clone()),
+                position: method_pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("method sig"),
+    );
+    let method_sig: Option<lsp_types::SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let method_sig = method_sig.expect("signatureHelp for EnumCase receiver method");
+    assert_eq!(method_sig.active_parameter, Some(1));
+    assert!(
+        method_sig.signatures[0]
+            .label
+            .contains("fun format(prefix: String, repeat: Int): String"),
+        "unexpected method signature label: {:?}",
+        method_sig.signatures[0].label
+    );
+
+    // 2. Enum payload constructor signatureHelp on `Palette.Pair(1, `.
+    let sig_src_2 = "\
+enum class Palette {
+    Solo,
+    Pair(count: Int, tag: String);
+
+    fun format(prefix: String, repeat: Int): String = prefix
+}
+
+fun test(): Int {
+    val p = Palette.Pair(1, 
+    return 0
+}
+";
+    send_notification(
+        &client,
+        lsp_types::notification::DidOpenTextDocument::METHOD,
+        serde_json::to_value(lsp_types::DidOpenTextDocumentParams {
+            text_document: lsp_types::TextDocumentItem::new(
+                sig_uri.clone(),
+                "koven".to_owned(),
+                1,
+                sig_src_2.to_owned(),
+            ),
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let ctor_anchor = position_of(sig_src_2, "Palette.Pair(1, ", 0);
+    let ctor_pos = Position::new(ctor_anchor.line, ctor_anchor.character + 16);
+    send_request(
+        &client,
+        RequestId::from(809_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(sig_uri.clone()),
+                position: ctor_pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("ctor sig"),
+    );
+    let ctor_sig: Option<lsp_types::SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let ctor_sig = ctor_sig.expect("signatureHelp for EnumCase payload constructor");
+    assert_eq!(ctor_sig.active_parameter, Some(1));
+    assert_eq!(
+        ctor_sig.signatures[0].label,
+        "Pair(count: Int, tag: String)"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
