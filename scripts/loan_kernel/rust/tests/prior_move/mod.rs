@@ -65,6 +65,31 @@ fn recovery_cannot_supply_an_origin_but_other_rejections_still_rule_out_a_common
 }
 
 #[test]
+fn a_coarse_join_report_does_not_hide_the_common_origin_found_by_recovery() {
+    // 合流后槽 1 只是可能有值。粗略检查误报 Move(1)，具体入口恢复证明它总可用。
+    let assign = Op::ReplaceFrom {
+        source: Argument {
+            local: 0,
+            span: site(12),
+        },
+        to: 1,
+    };
+    let mut cfg = fixture(vec![
+        block(&[], Branch(1, 2)),
+        block(&[(Init(0), 1)], Goto(3)),
+        block(
+            &[(Init(1), 4), (Init(0), 6), (Move(0), 8), (Move(0), 24)],
+            Goto(3),
+        ),
+        block(&[(assign, 10), (Move(1), 20)], Return),
+    ]);
+    cfg.blocks[3].statements[0].span = Span { start: 10, end: 16 };
+    cfg.locals[0].mutable = true;
+    assert_eq!(unique_prior_move(&cfg), Ok(None));
+    assert_eq!(common_prior_move(&cfg), Ok(Some(site(8))));
+}
+
+#[test]
 fn support_and_storage_validation_do_not_depend_on_the_failure_count() {
     let mut cfg = fixture(vec![
         block(&[(Init(0), 1), (Move(0), 4), (Move(0), 8)], Return),
