@@ -1,4 +1,4 @@
-//! 从实际调用目标读取工厂的输出和正常返回的资源构造。
+//! 从实际调用目标读取工厂的打印及返回资源的来源。
 use super::{BlockId, Local, Op, Outputs, Slots, Source, Span, Step, bytes};
 use lang_frontend::{
     ast::ExpressionId,
@@ -14,15 +14,16 @@ use lang_frontend::{
 };
 
 impl Source<'_> {
-    /// 工厂体中的打印与移交发生在调用方覆盖目标槽之前。
+    /// 返回新构造的字面量，或在直接归还时将原实例移回调用方的槽。
     pub(super) fn factory(
         &self,
         expr: ExpressionId,
+        target_local: usize,
         slots: &mut Slots,
         block_id: BlockId,
         steps: &mut Vec<Step>,
         outputs: &mut Outputs,
-    ) -> Result<(UnitTypeId, Span), String> {
+    ) -> Result<Option<(UnitTypeId, Span)>, String> {
         let Expression::Call {
             callee,
             arguments,
@@ -83,11 +84,12 @@ impl Source<'_> {
         let [prefix @ .., last] = self.block(*block)? else {
             return Err("factory needs a final return".into());
         };
-        let formal = match (arguments.as_slice(), parameters.as_slice()) {
+        let binding = match (arguments.as_slice(), parameters.as_slice()) {
             ([], []) => None,
             ([_], [param]) => Some(self.enter_factory(expr, call, param, slots, steps)?),
             _ => return Err("expected a zero-argument factory or a single Own handoff".into()),
         };
+        let formal = binding.map(|(_, formal)| formal);
         let mut consumed = false;
         for &statement in prefix {
             let expression = self.expr_statement(statement)?;
@@ -105,27 +107,44 @@ impl Source<'_> {
                 consumed = true;
             }
         }
-        if formal.is_some() && !consumed {
-            return Err("factory did not hand its Own formal to the sink".into());
-        }
         let Expression::Return {
             keyword_span,
             value: Some(value),
         } = self.expression(self.expr_statement(*last)?)?.payload()
         else {
-            return Err("factory must end with a returned construction".into());
+            return Err("factory must end with a direct return".into());
         };
-        let (constructed, literal) = self.constructor(*value)?;
-        if constructed != ty {
-            return Err("returned constructor differs from the factory result type".into());
-        }
+        let result = if let Some((source, formal)) = binding
+            && !consumed
+        {
+            let (returned, returned_ty) = self.local(*value, slots)?;
+            if source != target_local || returned != formal || returned_ty != ty {
+                return Err(
+                    "Own factory must return its untouched formal to the argument slot".into(),
+                );
+            }
+            steps.push(Step {
+                op: Op::Transfer {
+                    from: formal,
+                    to: source,
+                },
+                span: bytes(self.expression(*value)?.span()),
+            });
+            None
+        } else {
+            let (constructed, literal) = self.constructor(*value)?;
+            if constructed != ty {
+                return Err("returned constructor differs from the factory result type".into());
+            }
+            Some((ty, literal))
+        };
         if let Some(local) = formal {
             steps.push(Step {
                 op: Op::StorageDead(local),
                 span: bytes(*keyword_span),
             });
         }
-        Ok((ty, literal))
+        Ok(result)
     }
 
     fn enter_factory(
@@ -135,7 +154,7 @@ impl Source<'_> {
         parameter: &ValueParameter,
         slots: &mut Slots,
         steps: &mut Vec<Step>,
-    ) -> Result<usize, String> {
+    ) -> Result<(usize, usize), String> {
         let operand = self.direct_operand(expr)?;
         let (from, ty) = self.local(operand, slots)?;
         let UnitCallTarget::Declaration(target) = call.target() else {
@@ -187,6 +206,6 @@ impl Source<'_> {
             op: Op::BindOwn { from, to },
             span: bytes(self.expression(operand)?.span()),
         });
-        Ok(to)
+        Ok((from, to))
     }
 }
