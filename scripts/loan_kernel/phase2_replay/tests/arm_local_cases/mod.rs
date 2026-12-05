@@ -110,35 +110,37 @@ fn both_paths_check_the_second_move_in_the_common_suffix() {
     let source = ARM
         .replace("        println(view)\n", "")
         .replace("        consume(source)\n", "");
-    let source = join(&source, "    consume(source)\n    consume(source)");
-    let moved = "consume(source)";
-    let operand = |at_call| at(at_call + "consume(".len(), "source");
-    let origin = operand(source.find(moved).unwrap());
-    let primary = operand(source.rfind(moved).unwrap());
-    let parameter = at(source.find("own h: Holder").unwrap(), "own h: Holder");
-    let result = replay(&source).unwrap();
-    assert_eq!(
-        result.borrowed,
-        Borrow::Rejected {
-            code: "L0131",
-            local: 0,
-            primary,
-            origin,
-            parameter,
-        }
-    );
-    assert_eq!(
-        result.unborrowed,
-        [
-            Value::Rejected {
+    for source in [source.clone(), source.replace("    } else {\n", "")] {
+        let source = join(&source, "    consume(source)\n    consume(source)");
+        let moved = "consume(source)";
+        let operand = |at_call| at(at_call + "consume(".len(), "source");
+        let origin = operand(source.find(moved).unwrap());
+        let primary = operand(source.rfind(moved).unwrap());
+        let parameter = at(source.find("own h: Holder").unwrap(), "own h: Holder");
+        let result = replay(&source).unwrap();
+        assert_eq!(
+            result.borrowed,
+            Borrow::Rejected {
                 code: "L0131",
+                local: 0,
                 primary,
                 origin,
                 parameter,
-            },
-            Value::Retained
-        ]
-    );
+            }
+        );
+        assert_eq!(
+            result.unborrowed,
+            [
+                Value::Rejected {
+                    code: "L0131",
+                    primary,
+                    origin,
+                    parameter,
+                },
+                Value::Retained
+            ]
+        );
+    }
 }
 
 #[test]
