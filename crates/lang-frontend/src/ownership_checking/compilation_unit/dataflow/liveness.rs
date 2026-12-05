@@ -655,7 +655,21 @@ impl Builder<'_, '_> {
                 right,
                 ..
             } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
-                let mut live = self.expression(right, selection.rhs_use(), live_after.clone())?;
+                if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(left))
+                {
+                    return self.expression(left, ExpressionUse::Read, LiveSet::new());
+                }
+                let right_after = if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(right))
+                {
+                    LiveSet::new()
+                } else {
+                    live_after.clone()
+                };
+                let mut live = self.expression(right, selection.rhs_use(), right_after)?;
                 if selection.may_skip_rhs() {
                     live.extend(live_after);
                 }
@@ -667,7 +681,21 @@ impl Builder<'_, '_> {
                 right,
                 ..
             } => {
-                let mut live = self.expression(right, ExpressionUse::Read, live_after.clone())?;
+                if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(left))
+                {
+                    return self.expression(left, ExpressionUse::Read, LiveSet::new());
+                }
+                let right_after = if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(right))
+                {
+                    LiveSet::new()
+                } else {
+                    live_after.clone()
+                };
+                let mut live = self.expression(right, ExpressionUse::Read, right_after)?;
                 live.extend(live_after);
                 self.expression(left, ExpressionUse::Read, live)
             }
@@ -710,12 +738,18 @@ impl Builder<'_, '_> {
                     let live = if self.checker.is_nothing_expression(descriptor.key()) {
                         LiveSet::new()
                     } else {
+                        let value_after = if self.checker.is_nothing_expression(descriptor.value())
+                        {
+                            LiveSet::new()
+                        } else {
+                            live_after
+                        };
                         self.expression(
                             descriptor.value().expression(),
                             ExpressionUse::Consume {
                                 parameter_span: None,
                             },
-                            live_after,
+                            value_after,
                         )?
                     };
                     let live = self.expression(
@@ -750,12 +784,20 @@ impl Builder<'_, '_> {
                     let live = if self.checker.is_nothing_expression(descriptor.index()) {
                         LiveSet::new()
                     } else {
+                        let value_after = if self
+                            .checker
+                            .is_nothing_expression(self.checker.unit_expression(value))
+                        {
+                            LiveSet::new()
+                        } else {
+                            live_after
+                        };
                         self.expression(
                             value,
                             ExpressionUse::Consume {
                                 parameter_span: None,
                             },
-                            live_after,
+                            value_after,
                         )?
                     };
                     let live = self.expression(
@@ -924,16 +966,17 @@ impl Builder<'_, '_> {
                 {
                     return self.expression(receiver, ExpressionUse::Read, LiveSet::new());
                 }
-                let index_after = if self
+                let index_diverges = self
                     .checker
-                    .is_nothing_expression(self.checker.unit_expression(index))
-                {
+                    .is_nothing_expression(self.checker.unit_expression(index));
+                let index_after = if index_diverges {
                     LiveSet::new()
                 } else {
                     live_after
                 };
                 let outer_roots = self.index_roots.len();
-                if self.checker.element_place_descriptor(id)?.is_some()
+                if !index_diverges
+                    && self.checker.element_place_descriptor(id)?.is_some()
                     && let Some(place) = self.checker.place(id)?
                 {
                     // The actual element access follows index evaluation.

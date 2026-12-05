@@ -508,3 +508,75 @@ fn unit_diverging_binary_rhs_non_null_assert_and_assignment_rhs_truncate_dead_li
         }
     }
 }
+
+#[test]
+fn unit_diverging_elvis_and_map_element_assignment_rhs_and_index_root_truncate_dead_liveness() {
+    let elvis_lhs = "fun peek(borrow s: String): Int = 0\n\
+                     fun failOpt(): Int? = error(\"boom\")\n\
+                     fun run(cond: Boolean): Int {\n\
+                         val s = \"a\"\n\
+                         if (cond) {\n\
+                             val a = peek(s)\n\
+                             val b = failOpt() ?: peek(s)\n\
+                         }\n\
+                         return peek(s)\n\
+                     }";
+    let elvis_rhs = "fun peek(borrow s: String): Int = 0\n\
+                     fun failInt(): Int = error(\"boom\")\n\
+                     fun run(cond: Boolean, opt: Int?): Int {\n\
+                         val s = \"a\"\n\
+                         if (cond) {\n\
+                             val a = opt ?: (peek(s) + failInt())\n\
+                             return a\n\
+                         }\n\
+                         return peek(s)\n\
+                     }";
+    let map_rhs = "fun peek(borrow s: String): Int = 0\n\
+                   fun failStr(): String = error(\"boom\")\n\
+                   fun run(cond: Boolean, inout m: MutableMap<Int, String>): Int {\n\
+                       val s = \"a\"\n\
+                       if (cond) {\n\
+                           val a = peek(s)\n\
+                           m[0] = failStr()\n\
+                       }\n\
+                       return peek(s)\n\
+                   }";
+    let elem_rhs = "fun peek(borrow s: String): Int = 0\n\
+                    fun failStr(): String = error(\"boom\")\n\
+                    fun run(cond: Boolean, inout slots: Array<String>): Int {\n\
+                        val s = \"a\"\n\
+                        if (cond) {\n\
+                            val a = peek(s)\n\
+                            slots[0] = failStr()\n\
+                        }\n\
+                        return peek(s)\n\
+                    }";
+    for (label, text) in [
+        ("elvis_lhs", elvis_lhs),
+        ("elvis_rhs", elvis_rhs),
+        ("map_rhs", map_rhs),
+        ("elem_rhs", elem_rhs),
+    ] {
+        for rooted in [false, true] {
+            let (_, unit) = borrow_rejection_unit::checked(
+                text,
+                "unit_flow_liveness.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                unit.diagnostics().is_empty(),
+                "{label} Unit ({rooted}) diagnostics: {:?}",
+                unit.diagnostics()
+            );
+            assert!(
+                unit.drops().iter().any(|d| {
+                    matches!(d.target(), UnitDropTarget::Named(_))
+                        && matches!(d.point(), UnitDropPoint::CallReturn(_))
+                }),
+                "{label} Unit ({rooted}) should emit CallReturn drop on `peek(s)` when following branch diverges: {:?}",
+                unit.drops()
+            );
+        }
+    }
+}
