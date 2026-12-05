@@ -412,7 +412,12 @@ fn unwrap_nominal_declaration(
         Some(UnitTypeKind::Nullable(inner)) => *inner,
         _ => ty_id,
     };
-    match typed.types().get(inner) {
+    let effective = match typed.types().get(inner) {
+        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+        Some(UnitTypeKind::StaticSelf(target)) => *target,
+        _ => inner,
+    };
+    match typed.types().get(effective) {
         Some(UnitTypeKind::Nominal { declaration, .. }) => Some(*declaration),
         _ => None,
     }

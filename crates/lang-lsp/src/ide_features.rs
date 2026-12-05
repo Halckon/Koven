@@ -269,6 +269,7 @@ fn describe_target(
             SymbolKind::ValueParameter => "param",
             SymbolKind::LambdaParameter => "lambda param",
             SymbolKind::ForBinding => "for",
+            SymbolKind::DestructuringBinding => "val",
             SymbolKind::TypeParameter => "type param",
             SymbolKind::Classifier => "type",
             SymbolKind::EnumVariant => "enum case",

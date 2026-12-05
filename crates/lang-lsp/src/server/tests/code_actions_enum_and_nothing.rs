@@ -2,9 +2,9 @@ use super::*;
 use lsp_types::{
     CodeActionClientCapabilities, CodeActionContext, CodeActionKind, CodeActionLiteralSupport,
     CodeActionOrCommand, CodeActionParams, CodeActionResponse, CompletionParams,
-    CompletionResponse, InlayHint, InlayHintParams, Range, TextDocumentClientCapabilities,
-    TextDocumentPositionParams,
-    request::{CodeActionRequest, Completion, InlayHintRequest},
+    CompletionResponse, GotoDefinitionResponse, Hover, HoverContents, HoverParams, InlayHint,
+    InlayHintParams, Range, TextDocumentClientCapabilities, TextDocumentPositionParams,
+    request::{CodeActionRequest, Completion, GotoTypeDefinition, HoverRequest, InlayHintRequest},
 };
 
 fn code_action_literal_caps() -> lsp_types::ClientCapabilities {
@@ -336,6 +336,111 @@ fun check(): Int {
     assert!(
         hint_labels.iter().any(|l| l == ": String"),
         "expected `: String` InlayHint on `val text = p.label()`, got {hint_labels:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn type_definition_jumps_through_enum_case_and_hover_formats_destructuring_as_val() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let model_uri: lsp_types::Uri = "file:///typedef_hover/model/color.ko".parse().expect("uri");
+    let app_uri: lsp_types::Uri = "file:///typedef_hover/app/main.ko".parse().expect("uri");
+
+    let model_src = "package model\n\npublic enum class Color {\n    Red,\n    Blue\n}\n";
+    let app_src = "\
+package app
+
+import model.Color
+
+class Pair(public val first: Int, public val second: Int)
+
+fun run(own pair: Pair): Int {
+    val chosen = Color.Red
+    val (left, right) = pair
+    val _ = chosen
+    return left + right
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "model/color.ko", "uri": model_uri.as_str(), "text": model_src},
+                {"root": "src", "logicalPath": "app/main.ko", "uri": app_uri.as_str(), "text": app_src}
+            ]
+        }}})),
+    );
+    let d1 = receive_diagnostics(&client);
+    let d2 = receive_diagnostics(&client);
+    assert!(d1.diagnostics.is_empty(), "d1: {:?}", d1.diagnostics);
+    assert!(d2.diagnostics.is_empty(), "d2: {:?}", d2.diagnostics);
+
+    // 1. Go to Type Definition on `chosen` (`EnumCase` -> `model.Color`).
+    let chosen_pos = position_of(app_src, "chosen", 1);
+    send_request(
+        &client,
+        RequestId::from(806_i32),
+        GotoTypeDefinition::METHOD,
+        serde_json::to_value(lsp_types::GotoDefinitionParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(app_uri.clone()),
+                position: chosen_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("typedef"),
+    );
+    let typedef_resp: Option<GotoDefinitionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    match typedef_resp {
+        Some(GotoDefinitionResponse::Scalar(loc)) => {
+            assert_eq!(loc.uri, model_uri);
+            assert_eq!(loc.range.start.line, 2);
+        }
+        other => panic!("expected Scalar typeDefinition to model.Color, got {other:?}"),
+    }
+
+    // 2. Hover on destructuring binding `left` should say `val left: Int`, not `symbol left: Int`.
+    let left_pos = position_of(app_src, "left", 1);
+    send_request(
+        &client,
+        RequestId::from(807_i32),
+        HoverRequest::METHOD,
+        serde_json::to_value(HoverParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(app_uri.clone()),
+                position: left_pos,
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .expect("hover"),
+    );
+    let hover_resp: Option<Hover> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let hover_text = match hover_resp.expect("hover").contents {
+        HoverContents::Markup(m) => m.value,
+        other => panic!("unexpected hover contents: {other:?}"),
+    };
+    assert!(
+        hover_text.contains("val left"),
+        "expected `val left` in hover, got {hover_text:?}"
+    );
+    assert!(
+        !hover_text.contains("symbol left"),
+        "must not render generic `symbol` prefix, got {hover_text:?}"
     );
 
     shutdown(&client);
