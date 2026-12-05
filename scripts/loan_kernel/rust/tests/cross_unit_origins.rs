@@ -3,7 +3,7 @@ use koven_offline_kernel::{
     input::{Mode, Span, TypeClass},
     return_origin::{
         Field, FieldReturn, Formal, Forward, Input, OriginUnit, Signature, UnitFailure,
-        UnitLengths, check_units,
+        UnitLengths, check_units, prove_units,
     },
 };
 
@@ -59,6 +59,53 @@ fn fixture() -> Input<UnitLengths> {
                 span: site(WRAPPER, 204, "leaf(second, source)"),
             },
         ],
+    }
+}
+
+#[test]
+fn leaf_declarations_must_agree_before_any_wrapper_exit_is_judged() {
+    let mut input = fixture();
+    let field = input.fields[0];
+    // 同一声明在另一实例化下可以有不同类型。所选行及其下标仍属于原表。
+    input.types.push(TypeClass::PureMoveOnly);
+    input.fields.insert(
+        0,
+        Field {
+            owner: 2,
+            ty: 0,
+            ..field
+        },
+    );
+    input.returned.field = 1;
+    let proof = prove_units(&input).unwrap();
+    assert_eq!(proof.field(), 1);
+    assert!(std::ptr::eq(proof.field_declaration(), &input.fields[1]));
+
+    input.wrapper.from = 1;
+    assert!(matches!(
+        check_units(&input),
+        Err(UnitFailure::Mismatch { .. })
+    ));
+    for invalid in [
+        Field {
+            owner: 2,
+            stable: false,
+            ..field
+        },
+        Field { ty: 0, ..field },
+        Field {
+            span: Span {
+                start: field.span.start + 1,
+                ..field.span
+            },
+            ..field
+        },
+    ] {
+        input.fields[0] = invalid;
+        assert!(
+            matches!(check_units(&input), Err(UnitFailure::Invalid(_))),
+            "{invalid:?}"
+        );
     }
 }
 

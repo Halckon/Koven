@@ -12,11 +12,13 @@ impl Checker<'_> {
         let outer_facts = self.flow_facts.clone();
         let outer_versions = self.flow_versions.clone();
         let outer_pending = self.iteration_recovery.bindings.clone();
+        let outer_suppressed = std::mem::replace(&mut self.iteration_recovery.suppressed, false);
         let result = self.check_lambda_inner(syntax, expected, expected_span);
         self.flow_facts = outer_facts;
         self.flow_versions = outer_versions;
         // Closure creation neither clears nor leaks pending bindings in its enclosing flow.
         self.iteration_recovery.bindings = outer_pending;
+        self.iteration_recovery.suppressed = outer_suppressed;
         result
     }
 

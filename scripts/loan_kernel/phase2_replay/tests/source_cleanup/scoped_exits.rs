@@ -170,7 +170,7 @@ fn a_fallthrough_arm_and_an_unmodeled_call_are_rejected_after_phase_two() {
     ) + "\nfun emit(borrow text: String): Unit { println(text) }\n";
     for (source, expected) in [
         (fallthrough, "the selected if arm must return"),
-        (call, "expected the compiler-bound String println"),
+        (call, "expected a resolved direct local name"),
     ] {
         crate::host::with_source(&source, |_, _, _| Ok(())).unwrap();
         assert_eq!(

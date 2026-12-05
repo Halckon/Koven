@@ -1,6 +1,7 @@
 """公共合流的原生次序与提前返回正控应当能独立证伪。"""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -18,6 +19,13 @@ CASES = Path(__file__).resolve().parents[1] / 'loan_kernel' / 'differential_case
 ORIGINAL = 'cleanup-conditional-after-join.ko'
 CONTROL = 'cleanup-conditional-early-return-control.ko'
 GOLDEN = (CASES / CONTROL).with_suffix('.stdout').read_bytes()
+FIRST = 'cleanup-original-first.ko'
+LAST = 'cleanup-unrelated-first.ko'
+REVERSED = b'moved\nconsume\noriginal\njoin\nunrelated\nretained\njoin\noriginal\nunrelated\n'
+ORDER_SOURCES = {
+    FIRST: '067a941bc0f6c3e9b58a7826d969359122b9b113d58f9adf7d733ee57749ef9a',
+    LAST: '23e7f3dbe860330bb309d0970d2e50b3c59a3fcb2e42302f96a20e3cde73ac7e',
+}
 EMPTY = (0, b'', b'')
 MATCH = (0, GOLDEN, b'')
 DEFERRED = {
@@ -27,9 +35,10 @@ DEFERRED = {
 
 
 class CleanupDriftReplay(unittest.TestCase):
-    def probe(self, changes, mutate=None, compiler_path=sys.executable):
-        results = {(name, op): value for name in (ORIGINAL, CONTROL)
-                   for op, value in [('check', EMPTY), ('run', MATCH)]}
+    def probe(self, changes, mutate=None, compiler_path=sys.executable, *, order=False):
+        outputs = {FIRST: GOLDEN, LAST: REVERSED} if order else {ORIGINAL: GOLDEN, CONTROL: GOLDEN}
+        results = {(name, op): value for name, golden in outputs.items()
+                   for op, value in [('check', EMPTY), ('run', (0, golden, b''))]}
         results.update(changes)
         seen = []
         directories = []
@@ -38,11 +47,14 @@ class CleanupDriftReplay(unittest.TestCase):
             executable, op, filename = args
             self.assertEqual(Path(executable), Path(compiler_path).resolve())
             source = Path(cwd) / filename
-            self.assertEqual(source.read_bytes(), (CASES / filename).read_bytes())
+            if order:
+                self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), ORDER_SOURCES[filename])
+            else:
+                self.assertEqual(source.read_bytes(), (CASES / filename).read_bytes())
             self.assertNotEqual(Path(cwd).resolve(), CASES.resolve())
             seen.append((filename, op))
             directories.append(Path(cwd))
-            if mutate and (filename, op) == (ORIGINAL, 'check'):
+            if mutate and len(seen) == 1:
                 mutate(source)
             outcome = results[filename, op]
             if isinstance(outcome, Exception):
@@ -51,7 +63,8 @@ class CleanupDriftReplay(unittest.TestCase):
 
         output = io.StringIO()
         with patch('subprocess.run', side_effect=compiler), contextlib.redirect_stdout(output):
-            status = replay.main(['--compiler', str(compiler_path)])
+            args = ['--compiler', str(compiler_path)]
+            status = replay.main(args + (['--declaration-order'] if order else []))
         self.assertCountEqual(seen, results)
         self.assertEqual(len(set(directories)), 4)
         return status, json.loads(output.getvalue())
@@ -61,10 +74,49 @@ class CleanupDriftReplay(unittest.TestCase):
             with self.subTest(wanted=wanted):
                 code, report = self.probe(outcome)
                 self.assertEqual((code, report['status']), (0, wanted))
+                self.assertEqual(set(report), {'compiler_sha256', 'golden_sha256', 'cases', 'status'})
+                self.assertEqual(set(report['cases']), {ORIGINAL, CONTROL})
                 run = report['cases'][ORIGINAL]['run']
                 expected = outcome.get((ORIGINAL, 'run'), MATCH)
                 self.assertEqual((run['returncode'], run['stdout'], run['stderr']),
                                  (expected[0], expected[1].decode(), expected[2].decode()))
+
+    def test_declaration_order_reports_each_variant_without_claiming_recovery(self):
+        for blocked, wanted in [((), 'MATCHED'), ((FIRST,), 'MIXED'), ((LAST,), 'MIXED'),
+                                ((FIRST, LAST), 'KNOWN_DEFERRED')]:
+            with self.subTest(blocked=blocked):
+                changes = {(name, op): DEFERRED[ORIGINAL, op]
+                           for name in blocked for op in ('check', 'run')}
+                code, report = self.probe(changes, order=True)
+                self.assertEqual((code, report['mode'], report['status']), (0, 'declaration-order', wanted))
+                self.assertEqual(set(report['cases']), {FIRST, LAST})
+                for name, golden in [(FIRST, GOLDEN), (LAST, REVERSED)]:
+                    case = report['cases'][name]
+                    self.assertEqual(case['source_sha256'], ORDER_SOURCES[name])
+                    self.assertEqual(case['golden_sha256'], hashlib.sha256(golden).hexdigest())
+                    self.assertEqual(case['status'], 'KNOWN_DEFERRED' if name in blocked else 'MATCHED')
+
+    def test_swapped_drops_partial_results_or_changed_inputs_fail_the_pair(self):
+        for name, result in [(FIRST, (0, REVERSED, b'')), (LAST, MATCH),
+                             (LAST, (0, REVERSED.rstrip(), b'')), (FIRST, DEFERRED[ORIGINAL, 'run']),
+                             (LAST, (0, REVERSED, b'warning'))]:
+            with self.subTest(name=name, result=result):
+                code, report = self.probe({(name, 'run'): result}, order=True)
+                self.assertEqual((code, report['status'], report['cases'][name]['status']),
+                                 (1, 'FAILED', 'FAILED'))
+        code, report = self.probe({}, Path.unlink, order=True)
+        self.assertEqual((code, report['status']), (1, 'FAILED'))
+        with tempfile.TemporaryDirectory() as directory:
+            compiler = Path(directory) / 'kovenc'
+            compiler.write_bytes(b'first')
+            code, report = self.probe({}, lambda _: compiler.write_bytes(b'second'), compiler, order=True)
+            self.assertEqual((code, report['status']), (1, 'FAILED'))
+
+    def test_order_variants_require_unambiguous_source_and_output_fragments(self):
+        source = (CASES / ORIGINAL).read_bytes()
+        for contents, golden in [(source + source, GOLDEN), (source, GOLDEN.rstrip())]:
+            with self.subTest(), self.assertRaises(ValueError):
+                replay.declaration_cases(contents, golden)
 
     def test_partial_recovery_or_wrong_operational_error_is_a_change(self):
         for key, value in [((ORIGINAL, 'check'), EMPTY), ((ORIGINAL, 'run'), MATCH),

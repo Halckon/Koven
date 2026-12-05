@@ -1,15 +1,16 @@
 //! 共享资源声明和槽表，投影根槽上的移交与重初始化。是否占用由内核判断。
+mod factory;
+
+use super::output::Outputs;
 use super::{Block, Input, Mode, Op, Parameter, Source, Span, Step};
 use crate::host::{bytes, message, type_class};
-use koven_offline_kernel::input::{Argument, Local, TypeClass};
+use koven_offline_kernel::cleanup::ResourceId;
+use koven_offline_kernel::input::{Argument, BlockId, Local, TypeClass};
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     parser::{AssignmentOperator, Expression, Item, NameMarker, Statement, VariableKind},
-    type_checking::{
-        BuiltinType, ExpressionCategory, ParameterMode, UnitCallTarget, UnitConstructionTarget,
-        UnitTypeId, UnitTypeKind, UnitTypeRefId,
-    },
+    type_checking::{ExpressionCategory, ParameterMode, UnitCallTarget, UnitTypeId, UnitTypeRefId},
 };
 
 pub(super) enum Initializer {
@@ -51,6 +52,22 @@ pub(super) struct Slots {
 }
 
 impl Slots {
+    /// 按 callee 槽号排列的原声明，供宿主核对投影后的调用目标。
+    pub(super) fn declarations(&self) -> Vec<DeclarationId> {
+        self.callees
+            .iter()
+            .map(|(declaration, _)| *declaration)
+            .collect()
+    }
+
+    pub(super) fn type_slot(&self, ty: UnitTypeId) -> Option<usize> {
+        self.types.iter().position(|(id, _)| *id == ty)
+    }
+
+    pub(super) fn local_slot(&self, symbol: UnitSymbolId) -> Option<usize> {
+        self.locals.iter().position(|(id, _)| *id == symbol)
+    }
+
     pub(super) fn into_input(self, source_len: usize, blocks: Vec<Block>) -> Input {
         Input {
             source_len,
@@ -77,39 +94,8 @@ fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {
 }
 
 impl Source<'_> {
-    fn constructor(&self, expr: ExpressionId) -> Result<UnitTypeId, String> {
-        self.constructor_with_literal(expr).map(|(ty, _)| ty)
-    }
-
-    fn constructor_with_literal(&self, expr: ExpressionId) -> Result<(UnitTypeId, Span), String> {
-        let value = self.direct_operand(expr)?;
-        let literal = self.literal_text(value)?;
-        let ctor = self
-            .typed
-            .construction(self.id(expr))
-            .ok_or("expected a resolved constructor")?;
-        let UnitConstructionTarget::Nominal(owner) = ctor.target() else {
-            return Err("expected direct nominal construction".into());
-        };
-        let [arg] = ctor.arguments() else {
-            return Err("expected one constructor field argument".into());
-        };
-        let ty = ctor.result_type();
-        let string = self.builtin(BuiltinType::String)?;
-        if !matches!(self.typed.types().get(ty), Some(UnitTypeKind::Nominal { declaration, arguments })
-            if *declaration == owner && arguments.is_empty())
-            || self.typed.expression_type(self.id(expr)) != Some(ty)
-            || arg.argument() != self.id(value)
-            || arg.parameter_index() != 0
-            || arg.evaluation_index() != 0
-            || self.typed.expression_type(self.id(value)) != Some(string)
-            || arg.parameter_type() != string
-            || arg.category() != ExpressionCategory::Temporary
-        {
-            return Err("constructor type or literal field mapping differs from the source".into());
-        }
-        super::resource::check(self, owner)?;
-        Ok((ty, literal))
+    fn constructor(&self, expr: ExpressionId) -> Result<(UnitTypeId, Span), String> {
+        self.resource_constructor(expr, |value| self.literal_text(value))
     }
 
     pub(super) fn declare(
@@ -155,7 +141,7 @@ impl Source<'_> {
                 }),
             )
         } else {
-            let (ty, literal) = self.constructor_with_literal(*initializer)?;
+            let (ty, literal) = self.constructor(*initializer)?;
             (ty, Initializer::Construct { literal })
         };
         let class = type_class(self.typed, ty)?;
@@ -168,15 +154,15 @@ impl Source<'_> {
             return Err("requires a local of the exact lexical resource type".into());
         }
         let ty = intern(&mut slots.types, ty, class);
-        let local = slots.locals.len();
-        slots.locals.push((
+        let local = intern(
+            &mut slots.locals,
             symbol,
             Local {
                 ty,
                 mutable,
                 scoped,
             },
-        ));
+        );
         Ok((local, initializer))
     }
 
@@ -196,13 +182,31 @@ impl Source<'_> {
         Ok((index, ty))
     }
 
-    fn assign(
+    fn assignment_operand(
+        &self,
+        value: ExpressionId,
+        slots: &Slots,
+        ty: UnitTypeId,
+    ) -> Result<Argument, String> {
+        let (local, rhs_type) = self.local(value, slots)?;
+        if rhs_type != ty
+            || self.typed.expression_category(self.id(value)) != Some(ExpressionCategory::Place)
+        {
+            return Err("requires a source place of the target resource type".into());
+        }
+        Ok(Argument {
+            local,
+            span: bytes(self.expression(value)?.span()),
+        })
+    }
+
+    fn replacement_target(
         &self,
         expr: ExpressionId,
         target: ExpressionId,
         value: ExpressionId,
         slots: &Slots,
-    ) -> Result<Op, String> {
+    ) -> Result<(usize, UnitTypeId), String> {
         let assignment = self
             .typed
             .assignment(self.id(expr))
@@ -214,35 +218,30 @@ impl Source<'_> {
             || assignment.operator() != AssignmentOperator::Assign
             || !assignment.falls_through()
             || assignment.target_type() != ty
+            || self.typed.expression_type(self.id(value)) != Some(ty)
         {
             return Err("requires a direct same-type replacement on a root slot".into());
         }
-        if matches!(self.expression(value)?.payload(), Expression::Name) {
-            let (source, rhs_type) = self.local(value, slots)?;
-            if rhs_type != ty
-                || self.typed.expression_category(self.id(value)) != Some(ExpressionCategory::Place)
-            {
-                return Err("requires a root place of the target resource type".into());
-            }
-            return Ok(Op::ReplaceFrom {
-                source: Argument {
-                    local: source,
-                    span: bytes(self.expression(value)?.span()),
-                },
-                to: local,
-            });
-        }
-        if self.constructor(value)? != ty {
-            return Err("requires a constructor of the target resource type".into());
-        }
-        Ok(Op::ReplaceFresh(local))
+        Ok((local, ty))
     }
 
-    fn call_step(&self, expr: ExpressionId, slots: &mut Slots) -> Result<Option<Op>, String> {
+    fn call_step(
+        &self,
+        expr: ExpressionId,
+        slots: &mut Slots,
+        block: BlockId,
+        index: usize,
+        outputs: &mut Outputs,
+    ) -> Result<Option<Op>, String> {
         let (call, value) = self.unary_call(expr)?;
         match call.target() {
-            UnitCallTarget::External(_) => {
-                self.literal_text(self.print_operand(expr)?)?;
+            UnitCallTarget::External(_) if self.is_string_print(call)? => {
+                let literal = self.literal_text(value)?;
+                outputs
+                    .prints
+                    .entry(block)
+                    .or_default()
+                    .push((index, literal));
                 Ok(None)
             }
             UnitCallTarget::Declaration(target) => {
@@ -254,7 +253,6 @@ impl Source<'_> {
                 {
                     return Err("requires a direct whole-root Own argument".into());
                 }
-                self.sink(target, ty)?;
                 let callee = intern(
                     &mut slots.callees,
                     target,
@@ -263,6 +261,11 @@ impl Source<'_> {
                         mode: Mode::Own,
                     },
                 );
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    outputs.sinks.entry(callee)
+                {
+                    entry.insert(self.sink(target, ty)?);
+                }
                 Ok(Some(Op::CallUnit {
                     callee,
                     arguments: vec![Argument {
@@ -280,17 +283,20 @@ impl Source<'_> {
         id: StatementId,
         root_scope: bool,
         slots: &mut Slots,
+        block: BlockId,
         steps: &mut Vec<Step>,
+        outputs: &mut Outputs,
     ) -> Result<(), String> {
         let node = self.statement(id)?;
-        let op = match node.payload() {
+        let span = bytes(node.span());
+        let (op, literal) = match node.payload() {
             Statement::LocalVariable { declaration } if root_scope => {
-                let (slot, Initializer::Construct { .. }) =
+                let (slot, Initializer::Construct { literal }) =
                     self.declare(*declaration, false, slots)?
                 else {
                     return Err("root cleanup requires a directly constructed local".into());
                 };
-                Some(Op::Init(slot))
+                (Op::Init(slot), literal)
             }
             Statement::Expression { expression } => match self.expression(*expression)?.payload() {
                 Expression::Assignment {
@@ -298,8 +304,44 @@ impl Source<'_> {
                     operator: AssignmentOperator::Assign,
                     value,
                     ..
-                } => Some(self.assign(*expression, *target, *value, slots)?),
-                Expression::Call { .. } => self.call_step(*expression, slots)?,
+                } => {
+                    let (local, ty) =
+                        self.replacement_target(*expression, *target, *value, slots)?;
+                    if matches!(self.expression(*value)?.payload(), Expression::Name) {
+                        // 槽间移交沿用原构造点，不登记新的构造字面量。
+                        steps.push(Step {
+                            op: Op::ReplaceFrom {
+                                source: self.assignment_operand(*value, slots, ty)?,
+                                to: local,
+                            },
+                            span,
+                        });
+                        return Ok(());
+                    }
+                    let (constructed_ty, literal) =
+                        if self.typed.construction(self.id(*value)).is_some() {
+                            self.constructor(*value)?
+                        } else {
+                            let Some(fresh) =
+                                self.factory(*value, local, slots, block, steps, outputs)?
+                            else {
+                                return Ok(());
+                            };
+                            fresh
+                        };
+                    if constructed_ty != ty {
+                        return Err("replacement must construct the exact target type".into());
+                    }
+                    (Op::ReplaceFresh(local), literal)
+                }
+                Expression::Call { .. } => {
+                    if let Some(op) =
+                        self.call_step(*expression, slots, block, steps.len(), outputs)?
+                    {
+                        steps.push(Step { op, span });
+                    }
+                    return Ok(());
+                }
                 _ => return Err("unsupported expression in a normal cleanup path".into()),
             },
             _ => {
@@ -308,12 +350,14 @@ impl Source<'_> {
                 );
             }
         };
-        if let Some(op) = op {
-            steps.push(Step {
-                op,
-                span: bytes(node.span()),
-            });
-        }
+        outputs.constructors.insert(
+            ResourceId {
+                block,
+                init_index: steps.len(),
+            },
+            literal,
+        );
+        steps.push(Step { op, span });
         Ok(())
     }
 }
