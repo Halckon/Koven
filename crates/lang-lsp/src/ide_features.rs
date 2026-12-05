@@ -5,7 +5,7 @@ use lang_frontend::{
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitSymbolId},
     parser::ParsedFile,
     source::{SourceId, SourceMap, Span},
-    type_checking::{CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
 };
 use lsp_types::{
     Hover, HoverContents, InlayHint, InlayHintKind, InlayHintLabel, MarkupContent, MarkupKind,
@@ -149,6 +149,9 @@ pub(crate) fn inlay_hints_for_source(
         let Some(ty_id) = typed.symbol_type(unit_symbol) else {
             continue;
         };
+        if typed.types().get(ty_id) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)) {
+            continue;
+        }
         let Some(ty_text) = format_unit_type(ty_id, typed, names) else {
             continue;
         };

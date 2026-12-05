@@ -657,7 +657,12 @@ fn add_type_member_completions(
         Some(UnitTypeKind::Nullable(inner)) => *inner,
         _ => ty_id,
     };
-    let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(inner) else {
+    let effective = match typed.types().get(inner) {
+        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+        Some(UnitTypeKind::StaticSelf(target)) => *target,
+        _ => inner,
+    };
+    let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(effective) else {
         return;
     };
     let Some(decl) = names

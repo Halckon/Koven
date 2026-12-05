@@ -1,8 +1,10 @@
 use super::*;
 use lsp_types::{
     CodeActionClientCapabilities, CodeActionContext, CodeActionKind, CodeActionLiteralSupport,
-    CodeActionOrCommand, CodeActionParams, CodeActionResponse, Range,
-    TextDocumentClientCapabilities, request::CodeActionRequest,
+    CodeActionOrCommand, CodeActionParams, CodeActionResponse, CompletionParams,
+    CompletionResponse, InlayHint, InlayHintParams, Range, TextDocumentClientCapabilities,
+    TextDocumentPositionParams,
+    request::{CodeActionRequest, Completion, InlayHintRequest},
 };
 
 fn code_action_literal_caps() -> lsp_types::ClientCapabilities {
@@ -184,6 +186,156 @@ fun diverging(): Int {
     assert!(
         dead_refactors.is_empty(),
         "must not offer `: Nothing` type annotation refactor, got {dead_refactors:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn completion_suggests_instance_members_for_enum_case_receiver() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let comp_uri: lsp_types::Uri = "file:///enum_comp/comp.ko".parse().expect("uri");
+
+    let comp_src = "\
+enum class Color {
+    Red,
+    Blue;
+
+    fun label(): String = \"color\"
+}
+
+fun test(): Int {
+    val c = Color.Red
+    val text = c.
+    return 0
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "comp.ko", "uri": comp_uri.as_str(), "text": comp_src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let dot_pos = position_of(comp_src, "c.", 0);
+    let after_dot = Position::new(dot_pos.line, dot_pos.character + 2);
+    send_request(
+        &client,
+        RequestId::from(804_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(comp_uri.clone()),
+                position: after_dot,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion"),
+    );
+    let comp_resp: Option<CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let labels: Vec<String> = match comp_resp {
+        Some(CompletionResponse::Array(items)) => items.into_iter().map(|i| i.label).collect(),
+        Some(CompletionResponse::List(list)) => list.items.into_iter().map(|i| i.label).collect(),
+        None => Vec::new(),
+    };
+    assert!(
+        labels.iter().any(|l| l == "label"),
+        "expected `label` member completion on `EnumCase` receiver `c.`, got {labels:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn inlay_hints_skip_nothing_binding_and_keep_ordinary_types() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let valid_uri: lsp_types::Uri = "file:///enum_inlay/valid.ko".parse().expect("uri");
+
+    let valid_src = "\
+enum class Palette {
+    Gold,
+    Silver;
+
+    fun label(): String = \"palette\"
+}
+
+fun check(): Int {
+    val p = Palette.Gold
+    val text = p.label()
+    val dead = return 0
+    return 1
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "valid.ko", "uri": valid_uri.as_str(), "text": valid_src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(
+        diag.diagnostics.is_empty(),
+        "valid_src: {:?}",
+        diag.diagnostics
+    );
+
+    send_request(
+        &client,
+        RequestId::from(805_i32),
+        InlayHintRequest::METHOD,
+        serde_json::to_value(InlayHintParams {
+            text_document: TextDocumentIdentifier::new(valid_uri.clone()),
+            range: Range::new(Position::new(0, 0), Position::new(20, 0)),
+            work_done_progress_params: Default::default(),
+        })
+        .expect("inlay"),
+    );
+    let hints: Vec<InlayHint> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let hint_labels: Vec<String> = hints
+        .into_iter()
+        .map(|h| match h.label {
+            lsp_types::InlayHintLabel::String(s) => s,
+            lsp_types::InlayHintLabel::LabelParts(parts) => {
+                parts.into_iter().map(|p| p.value).collect()
+            }
+        })
+        .collect();
+    assert!(
+        !hint_labels.iter().any(|l| l.contains("Nothing")),
+        "InlayHints must skip `: Nothing` on diverging local binding, got {hint_labels:?}"
+    );
+    assert!(
+        hint_labels.iter().any(|l| l == ": String"),
+        "expected `: String` InlayHint on `val text = p.label()`, got {hint_labels:?}"
     );
 
     shutdown(&client);
