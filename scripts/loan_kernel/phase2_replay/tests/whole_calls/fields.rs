@@ -1,4 +1,4 @@
-use super::whole_call_input::project_with_parameters;
+use super::whole_call_input::{check_with_field_location, project_with_parameters};
 use super::{AFTER, site};
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{Mode, Op, Span, TypeClass};
@@ -461,6 +461,92 @@ fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
 }
 
 #[test]
+fn moving_the_survivor_cannot_supply_two_roots_for_the_next_call() {
+    let names = ["original", "unrelated"];
+    for first in 0..2 {
+        for (from, rhs) in names.iter().enumerate() {
+            for (to, target) in names.iter().enumerate() {
+                for own in 0..2 {
+                    for returned in 0..2 {
+                        let source =
+                            two_calls(first, to, own, returned).replace("Resource(3)", rhs);
+                        let (result, member) =
+                            check_with_field_location(&source, "transfer").unwrap();
+                        // 首次调用后只剩一个实例。有效赋值把它放到目标槽，另一槽必为空。
+                        let (code, local, span, name) = if from == first {
+                            let assignment = format!("{target} = {rhs}");
+                            let end = source.find(&assignment).unwrap() + assignment.len();
+                            ("MOVE_UNAVAILABLE", from, site(end - rhs.len(), end), None)
+                        } else if own == to {
+                            let root = 1 - own;
+                            let place = format!("{}.id", names[root]);
+                            let start = source.rfind(&place).unwrap();
+                            let end = start + place.len();
+                            (
+                                "LOAN_UNAVAILABLE",
+                                root,
+                                site(start, end),
+                                Some(site(end - 2, end)),
+                            )
+                        } else {
+                            let arg = format!(", {})", names[own]);
+                            let start = source.rfind(&arg).unwrap() + ", ".len();
+                            (
+                                "MOVE_UNAVAILABLE",
+                                own,
+                                site(start, start + names[own].len()),
+                                None,
+                            )
+                        };
+                        assert_eq!(
+                            result,
+                            Err(Failure::Reject {
+                                code,
+                                local,
+                                span,
+                                conflict: None
+                            }),
+                            "{source}"
+                        );
+                        assert_eq!(member, name, "{source}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn same_root_after_transfer_distinguishes_a_conflict_from_an_empty_field_read() {
+    let source = two_calls(1, 1, 1, 0).replace("Resource(3)", "original");
+    let (prefix, _) = source.rsplit_once("inspect(").unwrap();
+    for (local, root) in ["original", "unrelated"].into_iter().enumerate() {
+        let source = format!("{prefix}inspect({root}.id, {root})\n    return original\n}}");
+        let start = prefix.len() + "inspect(".len();
+        let end = start + root.len() + ".id".len();
+        let field = site(start, end);
+        let owned = site(end + 2, end + 2 + root.len());
+        let (result, member) = check_with_field_location(&source, "transfer").unwrap();
+        // original 已移空，读取字段即失败。unrelated 仍持值，失败发生在交付。
+        let (code, span, conflict, name) = if root == "original" {
+            ("LOAN_UNAVAILABLE", field, None, Some(site(end - 2, end)))
+        } else {
+            ("LOAN_CONFLICT", owned, Some(field), None)
+        };
+        assert_eq!(
+            result,
+            Err(Failure::Reject {
+                code,
+                local,
+                span,
+                conflict
+            })
+        );
+        assert_eq!(member, name);
+    }
+}
+
+#[test]
 fn the_repeated_field_call_resolves_its_own_field_and_requires_the_same_declaration() {
     let source = two_calls(1, 1, 1, 0);
     let first = "inspect(original.id, unrelated)";
@@ -493,7 +579,6 @@ fn the_repeated_field_call_resolves_its_own_field_and_requires_the_same_declarat
     assert_eq!(input.types.len(), 3);
     for unsupported in [
         source.replace("    unrelated = Resource(3)\n", ""),
-        source.replace("unrelated = Resource(3)", "unrelated = original"),
         edit("other(original.id, unrelated)")
             + "\nfun other(borrow first: Int, own second: Resource): Unit {}",
         nominal(edit("inspect(unrelated.id, original)"))
@@ -512,8 +597,6 @@ fn the_repeated_field_call_resolves_its_own_field_and_requires_the_same_declarat
 
 #[test]
 fn only_an_unavailable_field_read_exposes_the_member_name_for_native_comparison() {
-    use super::whole_call_input::check_with_field_location;
-
     for (moved, root) in [(0, "original"), (1, "unrelated")] {
         for returned in 0..2 {
             let source = two_calls(moved, 1 - moved, 1 - moved, returned)
@@ -547,5 +630,143 @@ fn only_an_unavailable_field_read_exposes_the_member_name_for_native_comparison(
             check_with_field_location(&control, "transfer").unwrap(),
             (expected, None)
         );
+    }
+}
+
+mod lexical {
+    use super::{AFTER_FIELD, DURING_FIELD, project_with_parameters, site};
+    use crate::{AFTER, host, project};
+    use koven_offline_kernel::{
+        Failure,
+        cleanup::trace::{self, Disposition::*},
+        input::TypeClass::{Copyable, LexicalResource, PureMoveOnly},
+        ownership::check_flow,
+    };
+
+    fn resource(source: &str) -> String {
+        source.replace(
+            "class Resource(val id: Int)",
+            "class Resource(val id: Int) { deinit() {} }",
+        )
+    }
+
+    #[test]
+    fn repeated_field_calls_deliver_two_distinct_instances_of_the_same_slot() {
+        let text = resource(&super::two_calls(1, 1, 1, 0));
+        let input = project(&text, "transfer").unwrap();
+        assert_eq!(input.types, [LexicalResource, Copyable]);
+        let events = trace::replay(&input, &[0]).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| (
+                    e.statement,
+                    e.disposition,
+                    e.owner,
+                    e.instance.site.init_index
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (2, Own { argument: 1 }, 1, 1),
+                (4, Own { argument: 1 }, 1, 3),
+                (5, Move, 0, 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refilled_slot_and_an_overwritten_owner_have_different_cleanup_sites() {
+        let own = (Own { argument: 1 }, 1, 1);
+        for (target, expected) in [
+            ("unrelated", vec![own, (Move, 0, 0), (Return, 1, 3)]),
+            ("original", vec![own, (Overwrite, 0, 0), (Move, 0, 3)]),
+        ] {
+            let text = resource(AFTER_FIELD)
+                .replace(&format!("val {target} ="), &format!("var {target} ="))
+                .replace(
+                    "return original",
+                    &format!("{target} = Resource(3)\n    return original"),
+                );
+            let input = project(&text, "transfer").unwrap();
+            assert_eq!(input.types, [LexicalResource, Copyable]);
+            let events = trace::replay(&input, &[0]).unwrap();
+            assert_eq!(
+                events
+                    .iter()
+                    .map(|e| (e.disposition, e.owner, e.instance.site.init_index))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        let (input, formals) =
+            project_with_parameters(&resource(DURING_FIELD), "transfer").unwrap();
+        assert_eq!(formals[1], site(76, 96));
+        assert_eq!(
+            trace::replay(&input, &[0]),
+            Err(Failure::Reject {
+                code: "LOAN_CONFLICT",
+                local: 0,
+                span: site(223, 231),
+                conflict: Some(site(210, 221)),
+            })
+        );
+    }
+
+    #[test]
+    fn each_nominal_root_keeps_its_own_phase_two_resource_class() {
+        let pair = format!(
+            "class Packet(val id: Int)\n{}",
+            AFTER_FIELD
+                .replace("own second: Resource", "own second: Packet")
+                .replace("unrelated = Resource(2)", "unrelated = Packet(2)")
+        );
+        for (left, right) in [(true, false), (false, true), (true, true)] {
+            let mut text = pair.clone();
+            if left {
+                text = resource(&text);
+            }
+            if right {
+                text = text.replace(
+                    "class Packet(val id: Int)",
+                    "class Packet(val id: Int) { deinit() {} }",
+                );
+            }
+            let input = project(&text, "transfer").unwrap();
+            let class = |is_resource| {
+                if is_resource {
+                    LexicalResource
+                } else {
+                    PureMoveOnly
+                }
+            };
+            assert_eq!(input.types, [class(left), class(right), Copyable]);
+            assert_eq!(check_flow(input.clone()), Ok(()));
+            let events = trace::replay(&input, &[0]).unwrap();
+            let mut expected = Vec::new();
+            if right {
+                expected.push((Own { argument: 1 }, 1));
+            }
+            if left {
+                expected.push((Move, 0));
+            }
+            assert_eq!(
+                events
+                    .iter()
+                    .map(|e| (e.disposition, e.owner))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn neither_effectful_bodies_nor_whole_calls_enter_the_field_slice() {
+        for text in [
+            resource(AFTER_FIELD).replace("deinit() {}", "deinit() { println(\"drop\") }"),
+            resource(AFTER),
+        ] {
+            host::with_source(&text, |_, _, _| Ok(())).unwrap();
+            assert!(project(&text, "transfer").is_err());
+        }
     }
 }

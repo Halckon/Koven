@@ -3,7 +3,7 @@ mod host;
 mod reborrow_input;
 
 use koven_offline_kernel::{
-    field_reborrow::{Outcome, Root, check_with_bindings},
+    field_reborrow::{Outcome, Rejection, Root, check_with_bindings, diagnostics},
     input::{Mode, Span, TypeClass},
 };
 
@@ -158,6 +158,69 @@ fn reverse_binding_keeps_distinct_field_types_and_reports_the_first_readonly_wri
             origin: at(&text, "held"),
             parameter: at(&text, "inout target: String"),
         }
+    );
+}
+
+fn reversed_errors(text: &str, caller: &str) -> Vec<Rejection> {
+    let (input, bindings) = reborrow_input::from_source(text, caller).unwrap();
+    assert_eq!(bindings, [1, 0]);
+    diagnostics(&input, bindings).unwrap().collect()
+}
+
+#[test]
+fn two_denied_writes_keep_both_markers_and_their_own_selected_parameters() {
+    let parent = r#"class Holder(var left: String, var right: String)
+fun visit(inout seen: String, inout target: String): Unit { }
+fun relay(borrow held: Holder): Unit { visit(target = &held.left, seen = &held.left) }
+fun main(): Unit { var h = Holder("a", "b"); relay(h) }
+"#;
+    let local = r#"class Holder(val left: String, val right: String)
+fun visit(inout seen: String, inout target: String): Unit { }
+fun main(): Unit { var h = Holder("a", "b"); visit(target = &h.right, seen = &h.left) }
+"#;
+    for (text, caller, origin) in [
+        (parent, "relay", at(parent, "held")),
+        (local, "main", s(135, 136)),
+    ] {
+        let second = text.rfind('&').unwrap();
+        let expected = [
+            (at(text, "&"), "inout target: String"),
+            (s(second, second + 1), "inout seen: String"),
+        ]
+        .map(|(primary, formal)| Rejection {
+            code: "L0134",
+            primary,
+            origin,
+            parameter: at(text, formal),
+        });
+        assert_eq!(reversed_errors(text, caller), expected);
+    }
+}
+
+#[test]
+fn a_read_after_the_same_write_conflicts_only_if_the_write_was_granted() {
+    let mutable = r#"class Holder(var left: String, var right: String)
+fun visit(borrow seen: String, inout target: String): Unit { }
+fun main(): Unit { val h = Holder("a", "b"); visit(target = &h.left, seen = h.left) }
+"#;
+    let readonly = mutable.replace("var left:", "val left:");
+    assert_eq!(
+        reversed_errors(&readonly, "main"),
+        [Rejection {
+            code: "L0134",
+            primary: at(&readonly, "&"),
+            origin: s(136, 137),
+            parameter: at(&readonly, "inout target: String"),
+        }]
+    );
+    assert_eq!(
+        reversed_errors(mutable, "main"),
+        [Rejection {
+            code: "L0135",
+            primary: s(189, 195),
+            origin: at(mutable, "&"),
+            parameter: at(mutable, "borrow seen: String"),
+        }]
     );
 }
 

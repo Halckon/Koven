@@ -3,8 +3,7 @@
 //! 实参是直接的 root.field，可带显式 &。两项权限随本次正常返回结束。
 use crate::{
     Failure,
-    field_values::{Field, ValueParameter},
-    input::{Mode, Span, TypeClass},
+    input::{Field, Mode, Span, TypeClass, ValueParameter},
 };
 
 #[derive(Clone, Copy)]
@@ -81,27 +80,13 @@ impl Input {
         {
             return Err(Failure::Invalid("invalid field reborrow formals"));
         }
-        let mut declarations = Vec::with_capacity(self.fields.len());
-        for decl in &self.fields {
-            let f = decl.field;
-            if f.owner >= self.types.len() || f.ty >= self.types.len() || !in_source(f.span) {
-                return Err(Failure::Invalid("invalid field declaration"));
-            }
-            declarations.push((f.span, f.owner, decl.mutable));
-        }
-        // 同一声明在同一实例化类型内只能有一个字段身份，否则别名会变成不相交。
-        declarations.sort_unstable();
-        for pair in declarations.windows(2) {
-            let (left, owner, mutable) = pair[0];
-            let (right, other_owner, other_mutable) = pair[1];
-            if left.end > right.start
-                && (left != right || owner == other_owner || mutable != other_mutable)
-            {
-                return Err(Failure::Invalid(
-                    "inconsistent field declaration identity or mutability",
-                ));
-            }
-        }
+        crate::input::validate_field_table(
+            self.source_len,
+            self.types.len(),
+            self.fields
+                .iter()
+                .map(|decl| (decl.field, Some(decl.mutable))),
+        )?;
         let mut previous_end = root_span.end;
         for (arg, param) in self.arguments.iter().zip(bound_parameters) {
             let decl = self
@@ -166,6 +151,36 @@ pub fn check_with_bindings(
     input: &Input,
     parameter_indices: [usize; 2],
 ) -> Result<Outcome, Failure> {
+    Ok(match diagnostics(input, parameter_indices)?.next() {
+        None => Outcome::Accepted,
+        Some(Rejection {
+            code,
+            primary,
+            origin,
+            parameter,
+        }) => Outcome::Rejected {
+            code,
+            primary,
+            origin,
+            parameter,
+        },
+    })
+}
+
+/// 一次被拒绝的字段访问。L0134 的起因指向根绑定，L0135 指向先前成功的借用位置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejection {
+    pub code: &'static str,
+    pub primary: Span,
+    pub origin: Span,
+    pub parameter: Span,
+}
+
+/// 两个实参都通过结构校验后，按源码顺序报告拒绝。失败的访问不建立借用。
+pub fn diagnostics(
+    input: &Input,
+    parameter_indices: [usize; 2],
+) -> Result<impl Iterator<Item = Rejection> + '_, Failure> {
     let [first_parameter, second_parameter] = input.parameters;
     let bound_parameters = match parameter_indices {
         [0, 1] => input.parameters,
@@ -178,29 +193,30 @@ pub fn check_with_bindings(
     };
     input.validate(bound_parameters)?;
     let (_, root_span, parent_mode) = input.root.binding();
-    let first = input.arguments[0];
-    for (i, (arg, param)) in input.arguments.iter().zip(bound_parameters).enumerate() {
-        if param.mode == Mode::Inout
-            && (parent_mode == Some(Mode::Shared) || !input.fields[arg.field].mutable)
-        {
-            return Ok(Outcome::Rejected {
-                code: "L0134",
+    let mut granted: Option<(Argument, Mode)> = None;
+    Ok(input
+        .arguments
+        .into_iter()
+        .zip(bound_parameters)
+        .filter_map(move |(arg, param)| {
+            let (code, origin) = if param.mode == Mode::Inout
+                && (parent_mode == Some(Mode::Shared) || !input.fields[arg.field].mutable)
+            {
+                ("L0134", root_span)
+            } else if let Some((first, mode)) = granted
+                && arg.field == first.field
+                && (param.mode == Mode::Inout || mode == Mode::Inout)
+            {
+                ("L0135", first.access())
+            } else {
+                granted = Some((arg, param.mode));
+                return None;
+            };
+            Some(Rejection {
+                code,
                 primary: arg.access(),
-                origin: root_span,
+                origin,
                 parameter: param.span,
-            });
-        }
-        if i == 1
-            && arg.field == first.field
-            && (param.mode == Mode::Inout || bound_parameters[0].mode == Mode::Inout)
-        {
-            return Ok(Outcome::Rejected {
-                code: "L0135",
-                primary: arg.access(),
-                origin: first.access(),
-                parameter: param.span,
-            });
-        }
-    }
-    Ok(Outcome::Accepted)
+            })
+        }))
 }

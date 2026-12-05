@@ -1,6 +1,6 @@
 //! 构造、直接移交、可选单层 if/while 与具名返回；所有根均为同一名义结果类型。
 use super::Source;
-use crate::host::{bytes, function, with_source};
+use crate::host::{bytes, function, type_class, with_source};
 use koven_offline_kernel::input::{
     Block, Edge, Input, Local, Op, Span, Statement as Step, TypeClass,
 };
@@ -66,7 +66,7 @@ impl Slots {
                 to: target,
             }
         } else {
-            if facts.constructor(init)?.0 != self.ty {
+            if facts.int_root_constructor(init)?.0 != self.ty {
                 return Err("constructor differs from the local type".into());
             }
             Op::Init(target)
@@ -200,6 +200,10 @@ pub(in super::super) fn project_moves(source: &str, function_name: &str) -> Resu
         if sig.result_source() != CallableResultSource::Owned {
             return Err("expected an owned return".into());
         }
+        let class = type_class(typed, sig.return_type())?;
+        if class != TypeClass::PureMoveOnly {
+            return Err("expected a pure move-only result".into());
+        }
         let body = facts.function_body(decl.id(), sig.parameters().len())?;
         let (&ret, before) = body.split_last().ok_or("expected a final return")?;
         let (declarations, control) = match sig.parameters() {
@@ -257,7 +261,7 @@ pub(in super::super) fn project_moves(source: &str, function_name: &str) -> Resu
             .collect();
         Ok(Input {
             source_len: source.len(),
-            types: vec![TypeClass::PureMoveOnly],
+            types: vec![class],
             locals,
             callees: vec![],
             entry: 0,

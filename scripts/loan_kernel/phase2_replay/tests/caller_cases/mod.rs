@@ -1,9 +1,27 @@
 //! 完整 caller 源码经 Phase 2 提供语句和调用事实，再由独立内核检查最后使用。
-use super::{LAST_USE, LIVE_SOURCE, at, origin_input::caller_outcome};
-use koven_offline_kernel::return_origin::caller::Outcome;
+use super::{LAST_USE, LIVE_SOURCE, at, origin_input::with_straight_caller};
+use koven_offline_kernel::return_origin::caller::{self, Outcome, Rejection};
 
 fn replay(source: &str) -> Result<Outcome, String> {
-    caller_outcome(source, "leaf", "nameOf", "main", "view")
+    with_straight_caller(
+        source,
+        "leaf",
+        "nameOf",
+        "main",
+        "view",
+        caller::check_with_order,
+    )
+}
+
+fn diagnostics(source: &str) -> Result<Vec<Rejection>, String> {
+    with_straight_caller(
+        source,
+        "leaf",
+        "nameOf",
+        "main",
+        "view",
+        |proof, input, order| Ok(caller::diagnostics(proof, input, order)?.collect()),
+    )
 }
 
 fn accepted(source: usize, end: usize) -> Outcome {
@@ -17,6 +35,7 @@ fn accepted(source: usize, end: usize) -> Outcome {
 #[test]
 fn chosen_owner_is_available_after_the_last_complete_read() {
     assert_eq!(replay(LAST_USE).unwrap(), accepted(0, 460));
+    assert!(diagnostics(LAST_USE).unwrap().is_empty());
     assert_eq!(
         replay(LIVE_SOURCE).unwrap(),
         Outcome::Rejected {
@@ -118,6 +137,7 @@ fn unsupported_code_cannot_publish_a_partial_verdict() {
     let opaque = LAST_USE.replace("{ println(h.name) }", "{ consume(h) }");
     for source in [hidden_read, before_loan, after_conflict, nested, opaque] {
         assert!(replay(&source).is_err(), "{source}");
+        assert!(diagnostics(&source).is_err(), "{source}");
     }
 }
 
@@ -228,4 +248,49 @@ fn different_parameter_types_follow_the_named_binding_in_reverse_order() {
         "second = source, source = other",
     );
     assert!(replay(&mismatched).is_err());
+}
+
+#[test]
+fn failed_handoffs_keep_the_selected_occurrence_until_the_borrow_ends() {
+    let named = LIVE_SOURCE
+        .replace(
+            "nameOf(source, other)",
+            "nameOf(second = source, source = source)",
+        )
+        .replace(
+            "    println(view)",
+            concat!(
+                "    consume(source)\n",
+                "    println(view)\n",
+                "    consume(other)\n",
+                "    consume(source)\n",
+                "    consume(source)",
+            ),
+        );
+    let second = named.replace(
+        "from source = leaf(second, source)",
+        "from second = leaf(source, second)",
+    );
+    for (text, label) in [(&named, "source = "), (&second, "second = ")] {
+        let uses: Vec<_> = text
+            .match_indices("consume(source)")
+            .map(|(start, _)| at(start + "consume(".len(), "source"))
+            .collect();
+        let rejection = |code, primary, origin| Rejection {
+            code,
+            local: 0,
+            primary,
+            origin,
+            parameter: at(43, "own h: Holder"),
+        };
+        let borrowed = at(text.rfind(label).unwrap() + label.len(), "source");
+        assert_eq!(
+            diagnostics(text).unwrap(),
+            [
+                rejection("L0135", uses[0], borrowed),
+                rejection("L0135", uses[1], borrowed),
+                rejection("L0131", uses[3], uses[2]),
+            ]
+        );
+    }
 }

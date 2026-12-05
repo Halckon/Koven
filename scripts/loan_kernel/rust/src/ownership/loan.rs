@@ -1,8 +1,8 @@
 //! 同步 Unit 调用按实参源序取得权限。活跃借用只存在于该调用内。
 use std::collections::BTreeMap;
 
+use super::slots::{Availability, Slots, set_slot};
 use crate::input::{Argument, Local, LocalId, Mode, Parameter, Span};
-use crate::ownership::{Availability, Slots, set_slot};
 
 #[derive(Default)]
 struct ActiveLoans {

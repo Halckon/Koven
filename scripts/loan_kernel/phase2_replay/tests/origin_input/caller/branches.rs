@@ -1,4 +1,4 @@
-//! 在已经建立结果绑定的单层 if/else 上，沿两条正常路径重放到共同作用域出口。
+//! 从单层 if 的真假两臂重放到共同出口，省略 else 时假路径直接进入后缀。
 mod arm_local;
 use super::{Event, Outcome, Source, caller, with_caller};
 pub(crate) use arm_local::{ArmLocalPaths, arm_local_paths};
@@ -33,11 +33,11 @@ impl Source<'_> {
         if self.symbol(*condition)? != guard {
             return Err("if must use the caller guard".into());
         }
-        let other = else_branch.ok_or("requires an explicit else arm")?;
-        Ok(Some([
-            self.arm_statements(*then_branch)?,
-            self.arm_statements(other)?,
-        ]))
+        let other = match else_branch {
+            Some(id) => self.arm_statements(*id)?,
+            None => &[],
+        };
+        Ok(Some([self.arm_statements(*then_branch)?, other]))
     }
 }
 

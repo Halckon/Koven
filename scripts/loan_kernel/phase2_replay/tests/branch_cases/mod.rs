@@ -1,4 +1,6 @@
 //! 绑定先于 if/else 的真实源码。分别报告 then、else 经过合流语句后的结果。
+mod matrix;
+
 use super::origin_input::branch_outcomes;
 use koven_offline_kernel::{input::Span, return_origin::caller::Outcome};
 
