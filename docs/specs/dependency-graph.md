@@ -67,6 +67,9 @@ subgraph Gactive["现行 active"]
   S0631["S0631<br/>F6 lang-cli-kernel/selector_segments_guard 项目入口选择器点分段非空与全合法校验双轨证明"]
   S0632["S0632<br/>F6 lang-cli-kernel/package_component_match 单文件包段路径组件匹配与逻辑段计数双轨证明"]
   S0633["S0633<br/>F6 lang-cli-kernel/d10_admission_failure 实验 D10 所有权准入失败诊断与延迟分流双轨证明"]
+  S0634["S0634<br/>F6 lang-codegen-kernel/inline_nullable_niche 内联空指针优化与整数范围类型端点双轨证明"]
+  S0635["S0635<br/>F6 lang-codegen-kernel/ssa_type_ownership 聚合类型所有权格合并律双轨证明"]
+  S0636["S0636<br/>F6 lang-codegen-kernel/call_abi_arity 调用 ABI 结果位次与借用槽边界双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -123,6 +126,9 @@ S0629 --> S0630
 S0630 --> S0631
 S0631 --> S0632
 S0632 --> S0633
+S0633 --> S0634
+S0634 --> S0635
+S0635 --> S0636
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -199,6 +205,9 @@ ARCH --> S0592
 | SPEC-0631 | active | [0631-f6-cli-selector-guard-machine-proof.md](active/0631-f6-cli-selector-guard-machine-proof.md) |
 | SPEC-0632 | active | [0632-f6-cli-package-component-machine-proof.md](active/0632-f6-cli-package-component-machine-proof.md) |
 | SPEC-0633 | active | [0633-f6-cli-d10-admission-failure-machine-proof.md](active/0633-f6-cli-d10-admission-failure-machine-proof.md) |
+| SPEC-0634 | active | [0634-f6-codegen-inline-nullable-machine-proof.md](active/0634-f6-codegen-inline-nullable-machine-proof.md) |
+| SPEC-0635 | active | [0635-f6-codegen-type-ownership-machine-proof.md](active/0635-f6-codegen-type-ownership-machine-proof.md) |
+| SPEC-0636 | active | [0636-f6-codegen-call-abi-machine-proof.md](active/0636-f6-codegen-call-abi-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
