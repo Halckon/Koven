@@ -29,6 +29,20 @@ fn run() -> Result<(), String> {
     match checked.result {
         Ok(()) => println!(r#"{{"verdict":"ACCEPT"}}"#),
         Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            span,
+            conflict: None,
+            ..
+        }) => {
+            let prior = checked
+                .prior_move
+                .ok_or("missing prior receiver argument move")?;
+            println!(
+                r#"{{"verdict":"REJECT","code":"MOVE_UNAVAILABLE","primary":[{},{}],"prior_move":[{},{}]}}"#,
+                span.start, span.end, prior.start, prior.end
+            );
+        }
+        Err(Failure::Reject {
             code,
             span,
             conflict: Some(origin),
