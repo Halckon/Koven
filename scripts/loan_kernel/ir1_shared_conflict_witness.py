@@ -5,7 +5,7 @@ from dataclasses import asdict
 from . import ir0_graph as ir, ir1_ownership, ir1_straight_line, kernel_differential as baseline
 
 
-def _native_matches(observation, source, move, borrowed, formal):
+def matches_native_conflict(observation, source, move, borrowed, formal):
     errors = [d for d in observation.get("diagnostics", []) if d.get("severity") == "error"]
     if len(errors) != 1:
         return False
@@ -76,8 +76,9 @@ def compare_evidence(name, layout, koven, model, v1, prototype):
     field = borrowed.split(".")[1:]
     formal_prefix = b"fun inspect(borrow first: " + (b"Int" if field else b"Resource") + b", "
     loan_arg = (8, borrowed.encode(), b"inspect(")
-    native = _native_matches(v1, koven, (move_line, b"original", prefix), loan_arg,
-                             (3, b"own second: Resource", formal_prefix))
+    native = matches_native_conflict(
+        v1, koven, (move_line, b"original", prefix), loan_arg, (3, b"own second: Resource", formal_prefix)
+    )
     # K1 的报错行定位 move，消息中的行号定位借用；消息只暴露访问种类和共享权限。
     reference = prototype.get("diagnostics") == [
         {"rule": "K1", "line": move_line, "message": "move 与第 8 行建立的 shared loan 冲突"}]

@@ -80,8 +80,8 @@ impl FlowState {
 
 type Rejection = (Span, LocalId, &'static str, Option<Span>);
 
-fn keep_first(first: &mut Option<Rejection>) -> impl FnMut(Rejection) + '_ {
-    |diagnostic| *first = Some(first.map_or(diagnostic, |previous| previous.min(diagnostic)))
+fn keep_first(first: &mut Option<Rejection>) -> impl FnMut(usize, Rejection) + '_ {
+    |_, diagnostic| *first = Some(first.map_or(diagnostic, |previous| previous.min(diagnostic)))
 }
 
 fn verdict(first: Option<Rejection>) -> Result<(), Failure> {
@@ -101,16 +101,16 @@ fn transfer_block(
     input: &Input,
     block: &Block,
     state: &mut FlowState,
-    mut report: Option<&mut dyn FnMut(Rejection)>,
+    mut report: Option<&mut dyn FnMut(usize, Rejection)>,
 ) -> Result<bool, Failure> {
     let mut needs_witness = false;
     let checking = report.is_some();
-    let mut reject = |code, local, span, conflict| {
-        if let Some(report) = report.as_deref_mut() {
-            report((span, local, code, conflict));
-        }
-    };
-    for stmt in &block.statements {
+    for (index, stmt) in block.statements.iter().enumerate() {
+        let mut reject = |code, local, span, conflict| {
+            if let Some(report) = report.as_deref_mut() {
+                report(index, (span, local, code, conflict));
+            }
+        };
         if checking {
             state.check_storage(&stmt.op)?;
         }
@@ -126,7 +126,7 @@ fn transfer_block(
         {
             reject("MOVE_UNAVAILABLE", from, stmt.span, None);
         }
-        // 对这一对操作数，字段借用与后续整值交付重叠当且仅当它们来自同一根。
+        // 字段借用和整值交付在同根上按实参顺序检查，先交付会使后续借用读到空槽。
         let mut call = |callee: usize, arguments: &[Argument]| {
             crate::loan::check_call(
                 &input.callees[callee],
@@ -226,12 +226,23 @@ fn checked_verdict(
     if !needs_witness {
         return verdict(first);
     }
+    let mut first = None;
+    let mut by_source = keep_first(&mut first);
+    inspect_recovery(input, move |_, index, diagnostic| {
+        by_source(index, diagnostic)
+    })?;
+    verdict(first)
+}
+
+fn inspect_recovery(
+    input: &Input,
+    mut report: impl FnMut(BlockId, usize, Rejection),
+) -> Result<(), Failure> {
     // 每个不同的 (块, 入口状态) 按槽数计费，限制错误恢复在分支和回边上的存储开销。
     const MAX_RECOVERY_SLOTS: usize = 4096;
     let max_states = MAX_RECOVERY_SLOTS / input.locals.len().max(1);
     let mut seen = HashSet::new();
     let mut pending = VecDeque::from([(input.entry, FlowState::entry(input))]);
-    let mut first = None;
     while let Some((id, mut state)) = pending.pop_front() {
         if !seen.insert((id, state.clone())) {
             continue;
@@ -242,12 +253,17 @@ fn checked_verdict(
             ));
         }
         let block = &input.blocks[id];
-        transfer_block(input, block, &mut state, Some(&mut keep_first(&mut first)))?;
+        transfer_block(
+            input,
+            block,
+            &mut state,
+            Some(&mut |index, diagnostic| report(id, index, diagnostic)),
+        )?;
         for successor in block.edge.successors() {
             pending.push_back((successor, state.clone()));
         }
     }
-    verdict(first)
+    Ok(())
 }
 
 pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
@@ -255,7 +271,7 @@ pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
     Ok(Checked { graph })
 }
 
-// 调用者已验证结构与可达拓扑序。带显式存储的图仅向完整事件查询交付通过结论。
+// 调用者已验证结构与可达拓扑序。
 pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure> {
     let mut incoming = vec![None; input.blocks.len()];
     incoming[input.entry] = Some(FlowState::entry(input));
@@ -279,7 +295,7 @@ pub fn check_flow(input: Input) -> Result<(), Failure> {
     check_validated_flow(&input)
 }
 
-fn validate_flow_input(input: &Input) -> Result<(), Failure> {
+pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
     crate::graph::validate_structure(input)?;
     if input.locals.iter().any(|local| {
         !matches!(
@@ -445,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn pure_move_only_values_do_not_grant_lexical_cleanup_eligibility() {
+    fn pure_move_only_values_have_no_trace_events_or_return_plan_eligibility() {
         let mut input = scoped_input(vec![block(&[(Op::Init(0), 1)], Edge::Return)]);
         input.types.push(TypeClass::PureMoveOnly);
         input.locals[0].ty = 1;
@@ -454,12 +470,19 @@ mod tests {
             validate(input.clone()),
             Err(Failure::Unsupported(_))
         ));
-        assert!(matches!(
-            crate::cleanup::trace::Replay::new(&input),
-            Err(Failure::Unsupported(_))
-        ));
+        use crate::cleanup::trace;
+        assert_eq!(trace::replay(&input, &[0]), Ok(vec![]));
+        assert_eq!(trace::all_returns(&input), Ok([(vec![0], vec![])].into()));
         for class in [TypeClass::Copyable, TypeClass::Unknown, TypeClass::Error] {
             input.types[1] = class;
+            assert!(matches!(
+                trace::replay(&input, &[0]),
+                Err(Failure::Unsupported(_))
+            ));
+            assert!(matches!(
+                trace::all_returns(&input),
+                Err(Failure::Unsupported(_))
+            ));
             assert!(matches!(
                 check_flow(input.clone()),
                 Err(Failure::Unsupported(_))
