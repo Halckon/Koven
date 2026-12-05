@@ -178,3 +178,13 @@ fn unsupported_guards_and_extra_body_effects_do_not_disappear_from_the_graph() {
         assert!(project_moves(&source, "transfer").is_err());
     }
 }
+
+#[test]
+fn a_lexical_resource_cannot_be_relabelled_as_a_pure_move() {
+    let source = STRAIGHT.replace(
+        "class Resource(val id: Int)",
+        "class Resource(val id: Int) { deinit() {} }",
+    );
+    super::host::with_source(&source, |_, _, _| Ok(())).unwrap();
+    assert!(project_moves(&source, "transfer").is_err());
+}
