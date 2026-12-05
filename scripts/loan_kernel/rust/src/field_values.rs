@@ -51,11 +51,11 @@ impl Input {
         if !type_exists(self.owner) {
             return Err(Failure::Invalid("invalid field owner type"));
         }
-        for field in &self.fields {
-            if !type_exists(field.owner) || !type_exists(field.ty) || !valid_span(field.span) {
-                return Err(Failure::Invalid("invalid field declaration"));
-            }
-        }
+        crate::input::validate_field_table(
+            self.source_len,
+            self.types.len(),
+            self.fields.iter().map(|&field| (field, None)),
+        )?;
         for param in &self.parameters {
             if !type_exists(param.ty) || !valid_span(param.span) {
                 return Err(Failure::Invalid("invalid value parameter declaration"));

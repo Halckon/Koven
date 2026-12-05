@@ -87,6 +87,34 @@ fn instantiated_owner_and_exact_value_type_control_the_selected_declarations() {
 }
 
 #[test]
+fn a_second_identity_cannot_turn_a_move_only_field_into_a_copy() {
+    let mut cfg = input(vec![usage(Some(4), INT, 25)]);
+    // 同一 Pair 的第二个字段原本是 PAYLOAD。不能另给它一个可复制的身份。
+    cfg.fields.push(Field {
+        ty: INT,
+        ..cfg.fields[1]
+    });
+    let result = check(&cfg);
+    assert!(matches!(result, Err(Failure::Invalid(_))), "{result:?}");
+}
+
+#[test]
+fn distinct_declarations_may_touch_but_cannot_overlap_even_if_unused() {
+    let mut cfg = input(vec![usage(Some(1), PAYLOAD, 25)]);
+    // 字段表按身份索引，允许乱序。另一实例化可复用完整声明区间。
+    cfg.fields[0].span = Span { start: 1, end: 4 };
+    cfg.fields[2].span = cfg.fields[0].span;
+    assert!(matches!(
+        check(&cfg),
+        Ok(Outcome::Rejected { code: "L0132", .. })
+    ));
+
+    // 未使用的声明只重叠一部分时，先拒绝坏表，不能给出源码诊断。
+    cfg.fields[2].span = span(2);
+    assert!(matches!(check(&cfg), Err(Failure::Invalid(_))));
+}
+
+#[test]
 fn last_value_use_and_empty_body_preserve_both_move_only_owner_classes() {
     for owner_class in [TypeClass::PureMoveOnly, TypeClass::LexicalResource] {
         let mut cfg = input(vec![]);
@@ -180,6 +208,10 @@ fn all_referenced_ids_and_ranges_are_validated_before_user_rejections() {
         ("owner type", |cfg| cfg.owner = usize::MAX),
         ("field type", |cfg| cfg.fields[0].ty = usize::MAX),
         ("field owner", |cfg| cfg.fields[0].owner = usize::MAX),
+        // 即使类型相同，重复访问也应复用同一个字段下标。
+        ("duplicate field identity", |cfg| {
+            cfg.fields.push(cfg.fields[0])
+        }),
         ("parameter type", |cfg| cfg.parameters[INT].ty = usize::MAX),
         ("field index", |cfg| cfg.uses[1].field = Some(usize::MAX)),
         ("parameter index", |cfg| cfg.uses[1].parameter = usize::MAX),
