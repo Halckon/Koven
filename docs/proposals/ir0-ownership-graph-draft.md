@@ -124,6 +124,7 @@ projection = ".field(", FieldId, ")"       (* class / value class 字段投影 *
 - **归因统计与止损门槛（P0-2）**：`scripts/loan_kernel/ir0_attribution_sampler.py` 与 `scripts/tests/test_ir0_attribution_sampler.py`（4 组单测），结合路径特征（`lowering_facts.rs`、`refine/subset/`、`provider/borrow_result.rs` 等）与标题关键词互斥归入 C1–C4，过滤仅测试侧修改误判，并在真实主干 56 条样本（`92383a60..e428bc5d`）上复核通过。
 - **IR0 两层校验、故障注入与影子差分门槛**：`scripts/loan_kernel/ir0_graph.py` 与 `scripts/tests/test_ir0_graph.py` 覆盖 `Poisoned` / 悬空引用 / 非法 `Span` / `FatalAbort`、用户二次移动分层、`LexicalRequired` + `Conditional(DropFlagId)` 正交组合、`Call.failure_bb` vs `FatalAbort`、`LoanActivate` 两阶段激活冲突与 `evaluate_shadow_diff`。后者的 `passes_differential_gate` 只给出本次差分结论。J30、批准引用与实际差异的对应审查、析构和下游证据仍各自验收。
 - **IR2 接收者预留期**：对[三份已有接收者语料](../../scripts/loan_kernel/ir1_receiver_calls.py)的中立图，在正常返回时为仍存活的 worker 补入显式 Drop。[重放测试](../../scripts/tests/test_ir1_receiver_calls.py)验证临时共享读正常结束、持续共享借用在激活处冲突、实参移走接收者时报告 `MOVE_WHILE_BORROWED`。三份固定 `kovenc check` 工件各自接受第一例，后两例在原有源码位置报 L0135。IR2 检查图上的冲突种类；形参求值顺序和源码位置取证沿用 IR1 对照。
+- **同签名调用目标错换**。单文件 Phase 2 清理宿主从已验证的调用表中，按函数体和表达式字节区间收集直接源码调用的声明身份，沿候选入口分别重放条件真假两条路径，核对直接调用相对于条件的位置、顺序、目标声明、Own 形参及根操作数。将两个 `own Resource → Unit` 函数的目标互换时，图结构及整值所有权仍可通过，声明核验拒绝错图。直接修改源码以互换调用后，新快照接受新的目标绑定。原提交 `f7f62110` 记录：三份已核实身份的固定编译器均静默通过两份源码的静态检查，用 `kovenc run` 执行均输出 9 行（迁移时未重跑，差异样例也未附 `.stdout`）。首行为 `branch`，随后两次调用各输出 `left, first, right, second`；只交换目标的源码各输出 `right, first, left, second`（每项一行）。此切片验证单个宿主内的源码声明调用。内联的工厂体调用随每次入场重复出现，按 Phase 2 调用表核对目标、形参和实参槽，并须恰好一次落在同块 `BindOwn` 与形参 `StorageDead` 之间；单独删除、重复、挪到假路径或入场之前的内联调用均被拒绝；入场窗口本身的个数与所在路径不与源码中的工厂调用点绑定，本切片不核对。它们不参与直接调用的路径顺序。嵌套词法域（scoped）投影不经过这项核对。内建打印与其他资源语句之间的次序、跨 Unit、泛型实例及 ABI 调用仍需单独取证。[正反例](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/call_targets.rs) · [原生样例](../../scripts/loan_kernel/differential_cases/cleanup-call-targets.ko)
 - **整值析构计划对照（P0-1）**：`scripts/loan_kernel/ir1_ir2_lowering.py` 从 `checker.py` 已接受且受支持的函数取得旧析构计划，并构造 `OwnershipGraph`。图的 IR2 校验首先检查结构，再与 `DP.Verifier` 的析构校验结论对照。测试包含移除 `failure_bb` 与析构条件的故障注入。证据范围限于旧计划的整值投影。部分移出、用户拒绝、源区间保真及独立 Loan/Origin 分析仍需单独验收。
 
 2026-11-30 在 `5d979638` 基线的离线切片中重放 `cases/*.lk`。`early_drop` 开、关两模式各扫描 111 个文件，每种模式各得到 1013 条 checker 函数产物记录。上游筛除 516 条，整值投影不支持 92 条，进入对照的 405 条均通过两套校验。这里以 checker 已登记的函数产物为分母，类型或签名阶段尚未生成记录的输入不计作函数对照。
@@ -238,13 +239,16 @@ Rust 的 `field_values` 已按宿主提供的声明身份核对一级字段的�
 
 后续离线对照沿指定轨迹逐项核对离域清理。两份固定编译器实测了具名资源的循环转移和嵌套作用域的正常离域与提前返回。嵌套样例的两条路径分别由逐事件 Rust 重放和独立 Python 词法顺序推导核对。一般 Koven 源码的作用域边界仍由宿主提供。[嵌套离域与提前返回](offline-kernel-development-plan.md#嵌套作用域的正常离域与提前返回)
 
-**主干 `469cb08c32a7c583be77379c77d26d6ad58f2492` 的宿主边界。** 下表标明哪些输入已由宿主从 Phase 2 名称和基础类型快照提取，哪些仍由测试手工提供。Rust 内核负责判定。轮换 v1 前端时，分别重放这些入口可以定位调用绑定、字段身份或文件归属的变化。
+**Phase 2 宿主的验收边界。** 以主干 `c4d2b85471e41717f5c7ed075d348b4c0957ec9e` 为复查点。相对 `469cb08c32a7c583be77379c77d26d6ad58f2492`，字段借用与整值交付、双文件调用方两项已有源码输入。轮换 v1 前端时，从仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls --test origins` 可重放下表中的字段交付和返回借用。固定编译器的差分和原生执行按各链接单独核对。
 
-| 输入 | 已进入主干的证据 | 后续需独立验证 |
+| 输入 | 宿主提取与内核判定 | 证据边界 |
 |---|---|---|
-| 单文件直接调用 | 宿主把两个整值实参映射到局部和形参，并保留返回处移动的区间。方法接收者另有预留、实参求值和激活的回归。[整值调用](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs) · [接收者](../../scripts/loan_kernel/phase2_replay/tests/receiver.rs) | 将直线位置调用的结论扩展到具名实参或控制流时，需要核对具体求值顺序与可达路径。 |
-| 单层字段 | 64 份字段重借源码在宿主、Rust 与固定 v1 工件之间核对首条判定。共享字段与随后整值交付的组合另有手写中立输入回归。[字段矩阵](offline-kernel-development-plan.md#更换编译器后重放-64-份字段重借源码) · [组合调用](../../scripts/loan_kernel/rust/tests/shared_field_own.rs) | 从真实源码为该组合同时提取所选字段、被交付的根及形参声明位置。 |
-| 双文件返回借用 | 在同一快照按文件选择 leaf 与 wrapper，并核对正常返回的来源。更换文件加载顺序时，字节区间仍隶属原文件。[双文件宿主](../../scripts/loan_kernel/phase2_replay/tests/origin_input/project.rs) · [项目回归](../../scripts/loan_kernel/phase2_replay/tests/origins.rs) | 从同一双文件快照提取调用方事件，验证最后使用和提前移动。 |
+| 单文件直接调用 | 按所选声明把整值实参映射到局部和形参，保留返回处移动的区间。[整值调用](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs) | [方法接收者](../../scripts/loan_kernel/phase2_replay/tests/receiver.rs)的预留、实参求值和激活另测。 |
+| 单层字段与整值交付 | [同次调用](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)从源码取得所选字段、被交付的根和 Own 形参位置，核对同根冲突与不同根返回。[字段重借矩阵](offline-kernel-development-plan.md#更换编译器后重放-64-份字段重借源码)另计。 | [再次调用](offline-kernel-development-plan.md#从-phase-2-源码快照重放整值借用与交付)的 16 例中，4 例读取已移出根。该提交的内核标记整个字段表达式，v1 只标记字段名。 |
+| 双文件返回借用 | [直线调用方](offline-kernel-development-plan.md#跨文件返回借用在调用方的最后使用)与 wrapper 同文件。交换文件加载顺序仍按实际来源核对最后读取和提前移动。 | 该入口要求 Own 消费函数与调用方同文件。其他文件的形参位置不能直接复用本文件坐标。 |
+| 单文件分支 | [逐臂重放](offline-kernel-development-plan.md#调用方分支的三方重放)分别核对借用终点、冲突来源和未起借路径的移动。 | [仅一臂起借](offline-kernel-development-plan.md#单文件调用方只在一臂起借)的 234 例有静态对照。原样、仅真、仅假三个入口在两份固定工件上均遇到原生构建错误 `UnsupportedNode`。 |
+
+上表之后，项目宿主已从同一快照提取直线调用方事件。调用方可与 wrapper 同文件，也可独占第三个文件。后者在六种文件加载顺序下核对最后读取和提前消费，两个固定工件另核对输出和拒绝区间。消费形参仍须与调用方同文件。跨编译单元的独立交付仍待验证。[三文件调用方证据](offline-kernel-development-plan.md#调用方独占第三个文件)
 
 J30 的生产准入仍需独立裁决。基线轮换沿用 §2.9 的十例分母，§2.10 的共同出口原件保留单独的原生验收结果。
 
@@ -311,6 +315,19 @@ output=$(mktemp)
 四格退出 2 时 stdout 均为空，stderr 均报告 `ownership analysis contains deferred codegen facts`。两格成功时 stderr 均为空，`check` 无输出。空 `else` 的 `run` 依次打印九行 `moved → consume → original → join → unrelated → retained → join → unrelated → original`。打印型 `else` 在 `retained` 下一行多打印 `retain arm`。两者均以换行结束。用旧提交 `728508a6a9945587526865b741e373752c982a1c` 的工件重放相同的六份输入，六格都是 2 / 2。两份工件之间可观察到的恢复仅限表中带显式 `else` 和尾部 `return` 的两格。[原件](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko) · [九行预期输出](../../scripts/loan_kernel/differential_cases/cleanup-conditional-early-return-control.stdout)
 
 在原始 `.lk` 的参考生成图上，沿两个调用的正常边分别重放消费臂与保留臂，按实际 `SetFlag` 写入决定每条 `Drop` 是否执行。Rust 回归将共同出口的守卫、动作顺序及两臂的实际 owner 序列与生成图逐项比较。消费臂只有 `unrelated`，保留臂依次为 `unrelated`、`original`。交换出口两条 `Drop` 后，旧 IR2 校验器仍接受，但顺序对照会失败。调用失败边和原生运行各自保留独立的验收范围。 [生成图观察器](../../scripts/loan_kernel/rust/tests/generated_drop_oracle.py) · [Rust 对照](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
+
+#### 声明顺序与工件轮换
+
+从仓库根运行 `python3 -m scripts.loan_kernel.cleanup_drift_replay --compiler "$KOVENC" --declaration-order`。此模式只对两份变体各执行一次 `check` 和 `run`。两份都保留显式空 `else` 和公共出口的无值 `return`，只交换相邻的两条局部声明，构造顺序也随之改变。默认命令继续单独判定 #519 原件和提前返回正控。#518 的十例分母不变。
+
+[离线输出回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/guarded_output.rs)按两条路径推导次序。消费路径始终在被调方释放 original。保留路径按声明逆序析构，因此交换声明后预期只改变最后两行，依次打印 original、unrelated。两份预期都包含末尾换行，共 71 字节。
+
+| macOS arm64 工件源码提交 | 先声明 original（输入 SHA-256 前缀 `067a941bc0f6`） | 先声明 unrelated（`23e7f3dbe860`） |
+|---|---|---|
+| `728508a6a9945587526865b741e373752c982a1c` | KNOWN_DEFERRED | KNOWN_DEFERRED |
+| `b71aa5d43a89d1202d57a493e9607b90e40838fa` | MATCHED | KNOWN_DEFERRED |
+
+报告记录实际编译器哈希和每例的源码、预期输出哈希。两命令成功且输出逐字节吻合记 `MATCHED`。两命令分别精确复现已知延后错误记 `KNOWN_DEFERRED`。两例同类时汇总沿用该状态，各占一例时为 `MIXED`，这三种汇总均退出 0。其他结果或工件变化记 `FAILED` 并非零退出。比较工件时须读取每例状态。先声明 original 的成功只适用于该写法。先声明 unrelated 的预期仍缺原生成功证据。两份工件的 #519 原件历史记录均为 `KNOWN_DEFERRED`。
 
 #### 两个 owner 在同一出口的清理
 

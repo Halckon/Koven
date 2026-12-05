@@ -1,13 +1,13 @@
 //! 从已验证的 Phase 2 事实投影根槽移交、重初始化或嵌套词法域退出。
+mod call_targets;
+mod counted;
 mod output;
-mod resource;
 mod roots;
 mod scoped;
-#[path = "../host/source.rs"]
-mod source;
 
+use crate::output_host::Source;
+pub(super) use counted::counted_from_source;
 pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
-use source::Source;
 
 use crate::host::{bytes, function, function_in_source, with_source_at};
 use koven_offline_kernel::input::{
@@ -18,12 +18,8 @@ use lang_frontend::{
     name_resolution::{DeclarationId, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
         Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
-        StringPart,
     },
-    type_checking::{
-        BuiltinType, CallableResultSource, ParameterMode, UnitCallDescriptor, UnitCallTarget,
-        UnitTypeId, UnitTypeRefId,
-    },
+    type_checking::{BuiltinType, CallableResultSource, ParameterMode, UnitTypeId, UnitTypeRefId},
 };
 use roots::Slots;
 
@@ -105,88 +101,6 @@ impl<'a> Source<'a> {
         Ok((symbol, block))
     }
 
-    fn direct_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
-        let Expression::Call {
-            callee,
-            arguments,
-            type_arguments,
-            ..
-        } = self.expression(expr)?.payload()
-        else {
-            return Err("expected a direct unary call".into());
-        };
-        let [arg] = arguments.as_slice() else {
-            return Err("expected one positional argument".into());
-        };
-        if !matches!(self.expression(*callee)?.payload(), Expression::Name)
-            || !type_arguments.is_empty()
-            || arg.named_prefix.is_some()
-            || arg.mode_marker.is_some()
-            || arg.span != self.expression(arg.value)?.span()
-        {
-            return Err("expected a positional direct call without a mode or type argument".into());
-        }
-        Ok(arg.value)
-    }
-
-    fn unary_call(
-        &self,
-        expr: ExpressionId,
-    ) -> Result<(&'a UnitCallDescriptor, ExpressionId), String> {
-        let value = self.direct_operand(expr)?;
-        let call = self
-            .typed
-            .call(self.id(expr))
-            .ok_or("missing selected call")?;
-        let [arg] = call.arguments() else {
-            return Err("expected one resolved argument".into());
-        };
-        if call.receiver().is_some()
-            || call.aborts()
-            || arg.crosses_thread()
-            || !call.instance().type_arguments().is_empty()
-            || call.result_source() != CallableResultSource::Owned
-            || call.return_type() != self.builtin(BuiltinType::Unit)?
-            || self.typed.expression_type(self.id(expr)) != Some(call.return_type())
-            || arg.argument_index() != 0
-            || arg.parameter_index() != 0
-            || self.typed.expression_type(self.id(value)) != Some(arg.parameter_type())
-        {
-            return Err("expected a resolved synchronous unary Unit call".into());
-        }
-        Ok((call, value))
-    }
-
-    fn print_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
-        let (call, value) = self.unary_call(expr)?;
-        if self.is_string_print(call)? {
-            Ok(value)
-        } else {
-            Err("expected the compiler-bound String println".into())
-        }
-    }
-
-    fn is_string_print(&self, call: &UnitCallDescriptor) -> Result<bool, String> {
-        let [arg] = call.arguments() else {
-            return Ok(false);
-        };
-        Ok(matches!(call.target(), UnitCallTarget::External(_))
-            && call.prints_line()
-            && arg.mode() == ParameterMode::Borrow
-            && arg.parameter_type() == self.builtin(BuiltinType::String)?)
-    }
-
-    fn literal_text(&self, expr: ExpressionId) -> Result<Span, String> {
-        let node = self.expression(expr)?;
-        if matches!(node.payload(), Expression::String { parts }
-            if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
-        {
-            Ok(bytes(node.span()))
-        } else {
-            Err("expected a plain string literal".into())
-        }
-    }
-
     fn sink(&self, target: DeclarationId, ty: UnitTypeId) -> Result<Vec<Span>, String> {
         let decl = self
             .names
@@ -216,6 +130,16 @@ fn with_guarded_body<T>(
     target: &str,
     project: impl FnOnce(&Source<'_>, DeclarationId, UnitSymbolId, StatementId) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_unary_body(source, entry_path, target, BuiltinType::Boolean, project)
+}
+
+fn with_unary_body<T>(
+    source: &str,
+    entry_path: Option<&std::path::Path>,
+    target: &str,
+    parameter: BuiltinType,
+    project: impl FnOnce(&Source<'_>, DeclarationId, UnitSymbolId, StatementId) -> Result<T, String>,
+) -> Result<T, String> {
     with_source_at(source, entry_path, |ast, names, typed| {
         let decl = match entry_path {
             Some(_) => function_in_source(names, ast.source_id(), target)?,
@@ -227,15 +151,34 @@ fn with_guarded_body<T>(
             typed,
             unit: decl.source_unit(),
         };
-        let boolean = facts.builtin(BuiltinType::Boolean)?;
-        let (guard, body) = facts.unary_body(decl, ParameterMode::Borrow, boolean)?;
-        project(&facts, decl.id(), guard, body)
+        let ty = facts.builtin(parameter)?;
+        let (symbol, body) = facts.unary_body(decl, ParameterMode::Borrow, ty)?;
+        project(&facts, decl.id(), symbol, body)
     })
 }
 
 pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
+    project_source(source, target)?.verify()
+}
+
+/// 候选可被负例改写；槽号对应的原声明和按源码区间独立收集的期望保留在宿主。
+pub(super) struct Projection {
+    pub(super) input: Input,
+    declarations: Vec<DeclarationId>,
+    expected: call_targets::SourceCalls,
+}
+
+impl Projection {
+    pub(super) fn verify(self) -> Result<Input, String> {
+        self.expected.verify(&self.input, &self.declarations)?;
+        Ok(self.input)
+    }
+}
+
+/// 返回尚未核对调用目标的候选，供负例改写后再调用 `verify`。
+pub(super) fn project_source(source: &str, target: &str) -> Result<Projection, String> {
     with_guarded_body(source, None, target, |facts, _, guard, body| {
-        Ok(guarded_body(facts, guard, body, source.len())?.0)
+        Ok(guarded_projection(facts, guard, body, source.len())?.0)
     })
 }
 
@@ -283,6 +226,16 @@ fn guarded_body(
     body: StatementId,
     source_len: usize,
 ) -> Result<(Input, output::Outputs), String> {
+    let (projection, outputs) = guarded_projection(facts, guard, body, source_len)?;
+    Ok((projection.verify()?, outputs))
+}
+
+fn guarded_projection(
+    facts: &Source<'_>,
+    guard: UnitSymbolId,
+    body: StatementId,
+    source_len: usize,
+) -> Result<(Projection, output::Outputs), String> {
     let mut slots = Slots::default();
     let mut outputs = output::Outputs::default();
     let mut before = Vec::new();
@@ -322,6 +275,7 @@ fn guarded_body(
                 at_end(bytes(facts.expression(*expression)?.span()))
             };
             branch = Some((
+                *then_branch,
                 bytes(facts.expression(*condition)?.span()),
                 Block {
                     statements: arm,
@@ -339,7 +293,9 @@ fn guarded_body(
             facts.project_statement(id, true, &mut slots, block, steps, &mut outputs)?;
         }
     }
-    let (condition, then_block, false_edge) = branch.ok_or("missing caller branch")?;
+    let (then_branch, condition, then_block, false_edge) = branch.ok_or("missing caller branch")?;
+    let expected = facts.source_calls(body, then_branch, &slots)?;
+    let declarations = slots.declarations();
     let input = slots.into_input(
         source_len,
         vec![
@@ -361,5 +317,12 @@ fn guarded_body(
             },
         ],
     );
-    Ok((input, outputs))
+    Ok((
+        Projection {
+            input,
+            declarations,
+            expected,
+        },
+        outputs,
+    ))
 }
