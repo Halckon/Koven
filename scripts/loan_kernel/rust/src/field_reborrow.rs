@@ -83,10 +83,12 @@ impl Input {
         crate::input::validate_field_table(
             self.source_len,
             self.types.len(),
+            crate::input::DuplicateFields::Reject,
             self.fields
                 .iter()
                 .map(|decl| (decl.field, Some(decl.mutable))),
-        )?;
+        )
+        .map_err(Failure::Invalid)?;
         let mut previous_end = root_span.end;
         for (arg, param) in self.arguments.iter().zip(bound_parameters) {
             let decl = self

@@ -54,8 +54,10 @@ impl Input {
         crate::input::validate_field_table(
             self.source_len,
             self.types.len(),
+            crate::input::DuplicateFields::Reject,
             self.fields.iter().map(|&field| (field, None)),
-        )?;
+        )
+        .map_err(Failure::Invalid)?;
         for param in &self.parameters {
             if !type_exists(param.ty) || !valid_span(param.span) {
                 return Err(Failure::Invalid("invalid value parameter declaration"));
