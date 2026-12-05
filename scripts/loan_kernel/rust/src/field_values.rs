@@ -35,6 +35,15 @@ pub enum Outcome {
     },
 }
 
+/// 一次被拒绝的值用途。origin 对 L0131 指向首次整值交付，对 L0132 指向字段声明。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejection {
+    pub code: &'static str,
+    pub primary: Span,
+    pub origin: Span,
+    pub parameter: Span,
+}
+
 impl Input {
     fn validate(&self) -> Result<(), Failure> {
         let type_exists = |ty: usize| ty < self.types.len();
@@ -42,11 +51,13 @@ impl Input {
         if !type_exists(self.owner) {
             return Err(Failure::Invalid("invalid field owner type"));
         }
-        for field in &self.fields {
-            if !type_exists(field.owner) || !type_exists(field.ty) || !valid_span(field.span) {
-                return Err(Failure::Invalid("invalid field declaration"));
-            }
-        }
+        crate::input::validate_field_table(
+            self.source_len,
+            self.types.len(),
+            crate::input::DuplicateFields::Reject,
+            self.fields.iter().map(|&field| (field, None)),
+        )
+        .map_err(Failure::Invalid)?;
         for param in &self.parameters {
             if !type_exists(param.ty) || !valid_span(param.span) {
                 return Err(Failure::Invalid("invalid value parameter declaration"));
@@ -85,53 +96,77 @@ impl Input {
                 ));
             }
         }
+        if !matches!(
+            self.types[self.owner],
+            TypeClass::PureMoveOnly | TypeClass::LexicalResource
+        ) {
+            return Err(Failure::Unsupported("requires a resolved MoveOnly owner"));
+        }
+        for usage in &self.uses {
+            let parameter = self.parameters[usage.parameter];
+            if parameter.mode != Mode::Own
+                || matches!(
+                    self.types[parameter.ty],
+                    TypeClass::Unknown | TypeClass::Error
+                )
+            {
+                return Err(Failure::Unsupported("requires a resolved value parameter"));
+            }
+        }
         Ok(())
+    }
+
+    fn rejection(&self, usage: &ValueUse, transferred: &mut Option<Span>) -> Option<Rejection> {
+        let (code, origin) = if let Some(origin) = *transferred {
+            ("L0131", origin)
+        } else if let Some(id) = usage.field {
+            let field = self.fields[id];
+            if self.types[field.ty] == TypeClass::Copyable {
+                return None;
+            }
+            // 非法的部分移出不消费根，后续整值交付仍可成功。
+            ("L0132", field.span)
+        } else {
+            *transferred = Some(usage.span);
+            return None;
+        };
+        Some(Rejection {
+            code,
+            primary: usage.span,
+            origin,
+            parameter: self.parameters[usage.parameter].span,
+        })
     }
 }
 
-/// 成功结果仅表示整值是否交付。纯 MoveOnly 的 ASAP 析构位置另需活跃性分析。
+/// 先核验整份输入，再按源码求值顺序逐项返回拒绝。失败的重复交付保留第一次移动的位置。
+pub fn diagnostics(input: &Input) -> Result<impl Iterator<Item = Rejection> + '_, Failure> {
+    input.validate()?;
+    let mut transferred = None;
+    Ok(input
+        .uses
+        .iter()
+        .filter_map(move |usage| input.rejection(usage, &mut transferred)))
+}
+
+/// 只报告首错。成功结果仅表示整值是否交付。纯 MoveOnly 的 ASAP 析构位置另需活跃性分析。
 pub fn check(input: &Input) -> Result<Outcome, Failure> {
     input.validate()?;
-    if !matches!(
-        input.types[input.owner],
-        TypeClass::PureMoveOnly | TypeClass::LexicalResource
-    ) {
-        return Err(Failure::Unsupported("requires a resolved MoveOnly owner"));
-    }
-    for usage in &input.uses {
-        let parameter = input.parameters[usage.parameter];
-        if parameter.mode != Mode::Own
-            || matches!(
-                input.types[parameter.ty],
-                TypeClass::Unknown | TypeClass::Error
-            )
-        {
-            return Err(Failure::Unsupported("requires a resolved value parameter"));
-        }
-    }
     let mut transferred = None;
     for usage in &input.uses {
-        let parameter = input.parameters[usage.parameter].span;
-        if let Some(origin) = transferred {
+        if let Some(Rejection {
+            code,
+            primary,
+            origin,
+            parameter,
+        }) = input.rejection(usage, &mut transferred)
+        {
             return Ok(Outcome::Rejected {
-                code: "L0131",
-                primary: usage.span,
+                code,
+                primary,
                 origin,
                 parameter,
             });
-        }
-        if let Some(id) = usage.field {
-            let field = input.fields[id];
-            if input.types[field.ty] != TypeClass::Copyable {
-                return Ok(Outcome::Rejected {
-                    code: "L0132",
-                    primary: usage.span,
-                    origin: field.span,
-                    parameter,
-                });
-            }
-        } else {
-            transferred = Some(usage.span);
         }
     }
     Ok(if transferred.is_some() {

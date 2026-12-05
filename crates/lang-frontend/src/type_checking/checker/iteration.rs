@@ -76,17 +76,23 @@ impl Checker<'_> {
             }
         }
         if let Some((constructor, key, value)) = self.map_parts(source_type) {
-            self.check_map_iteration(
-                statement,
-                binding,
-                source,
-                body,
-                source_type,
-                constructor,
-                key,
-                value,
-                diagnostic_start,
-            )?;
+            let reaches_body = !self
+                .iteration_recovery
+                .abrupt_statements
+                .contains(&statement.index());
+            self.check_loop_paths(checked.falls_through, reaches_body, |checker| {
+                checker.check_map_iteration(
+                    statement,
+                    binding,
+                    source,
+                    body,
+                    source_type,
+                    constructor,
+                    key,
+                    value,
+                    diagnostic_start,
+                )
+            })?;
             return Ok(checked.falls_through);
         }
         let provider = match self.kind(source_type) {

@@ -2,7 +2,7 @@
 use super::{Facts, Root};
 use koven_offline_kernel::{
     input::{Argument, Span},
-    receiver::{Effect, SharedEnd},
+    receiver::SharedEnd,
 };
 use lang_frontend::{
     ast::{ExpressionId, ItemId},
@@ -189,11 +189,13 @@ fn method(
     Err("missing selected method body".into())
 }
 
-fn inner_effect(
-    facts: &Facts<'_>,
-    roots: &[Root],
-    nested: &Call<'_>,
-) -> Result<(Argument, Effect), String> {
+// 形参声明只用于宿主对照。内核只需要实参根和交付效果。
+pub(super) enum Operand {
+    Shared(Argument, SharedEnd),
+    Move(Argument, Span),
+}
+
+fn inner_effect(facts: &Facts<'_>, roots: &[Root], nested: &Call<'_>) -> Result<Operand, String> {
     let int = facts.builtin(BuiltinType::Int)?;
     if nested.selected.return_type() != int {
         return Err("expected an owned Int result".into());
@@ -209,7 +211,7 @@ fn inner_effect(
         {
             return Err("requires a read of the receiver's own Int field".into());
         }
-        return Ok((root, Effect::Shared(SharedEnd::InnerReturn(nested.close))));
+        return Ok(Operand::Shared(root, SharedEnd::InnerReturn(nested.close)));
     }
     let (UnitCallTarget::Declaration(target), Some(operand), [arg]) = (
         nested.selected.target(),
@@ -246,7 +248,10 @@ fn inner_effect(
     {
         return Err("requires a literal Int consumer result".into());
     }
-    Ok((root, Effect::Move))
+    Ok(Operand::Move(
+        root,
+        crate::host::bytes(signature.parameters()[0].span()),
+    ))
 }
 
 pub(super) fn classify(
@@ -254,7 +259,7 @@ pub(super) fn classify(
     roots: &[Root],
     expression: ExpressionId,
     source: &str,
-) -> Result<(Argument, Argument, Effect, Span), String> {
+) -> Result<(Argument, Operand, Span), String> {
     let outer = call(facts, expression, source)?;
     let (receiver, method_body, _) = method(facts, roots, &outer, ParameterMode::Inout)?;
     let FunctionBody::Block(block) = method_body else {
@@ -268,11 +273,10 @@ pub(super) fn classify(
     let (Some(value), [arg]) = (outer.operand, outer.selected.arguments()) else {
         return Err("requires one outer argument".into());
     };
-    let (operand, effect) = match arg.mode() {
-        ParameterMode::Borrow if arg.category() == ExpressionCategory::Place => (
-            facts.root(roots, value)?,
-            Effect::Shared(SharedEnd::CallReturn),
-        ),
+    let operand = match arg.mode() {
+        ParameterMode::Borrow if arg.category() == ExpressionCategory::Place => {
+            Operand::Shared(facts.root(roots, value)?, SharedEnd::CallReturn)
+        }
         ParameterMode::Value
             if arg.parameter_type() == facts.builtin(BuiltinType::Int)?
                 && arg.category() == ExpressionCategory::Temporary =>
@@ -281,5 +285,5 @@ pub(super) fn classify(
         }
         _ => return Err("unsupported outer argument delivery".into()),
     };
-    Ok((receiver, operand, effect, outer.close))
+    Ok((receiver, operand, outer.close))
 }

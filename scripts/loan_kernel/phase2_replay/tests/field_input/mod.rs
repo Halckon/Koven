@@ -1,4 +1,5 @@
 //! 单文件 Phase 2 测试宿主。按所选函数的语句顺序提交普通字段值用途。
+pub(crate) mod structural;
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
     field_values::{Field, Input, ValueParameter, ValueUse},
@@ -58,7 +59,15 @@ struct Replay<'a> {
     parameters: Vec<((UnitSymbolId, &'a UnitCallableInstanceKey), ValueParameter)>,
 }
 
-impl Replay<'_> {
+struct ResolvedValue<'a> {
+    expression: ExpressionId,
+    ty: UnitTypeId,
+    symbol: UnitSymbolId,
+    instance: &'a UnitCallableInstanceKey,
+    parameter: Span,
+}
+
+impl<'a> Replay<'a> {
     fn type_index(&mut self, ty: UnitTypeId) -> Result<usize, String> {
         let class = type_class(self.typed, ty)?;
         Ok(intern(&mut self.types, ty, class))
@@ -102,18 +111,24 @@ impl Replay<'_> {
         }
     }
 
-    fn require_root(&self, expr: ExpressionId) -> Result<(), String> {
+    fn name(&self, expr: ExpressionId) -> Result<UnitSymbolId, String> {
         let node = self.ast.expressions().get(expr).map_err(message)?;
-        let references = self
-            .names
-            .references_at(self.root.source_unit(), node.span());
         if matches!(node.payload(), Expression::Name)
-            && matches!(references, [reference] if reference.target() == &UnitReferenceTarget::Symbol(self.root))
+            && let [reference] = self
+                .names
+                .references_at(self.root.source_unit(), node.span())
+            && let UnitReferenceTarget::Symbol(symbol) = reference.target()
         {
-            Ok(())
-        } else {
-            Err("operand must use the selected Own parameter as its root".into())
+            return Ok(*symbol);
         }
+        Err("requires a resolved direct name".into())
+    }
+
+    fn require_root(&self, expr: ExpressionId) -> Result<(), String> {
+        if self.name(expr)? != self.root {
+            return Err("operand must use the selected Own parameter as its root".into());
+        }
+        Ok(())
     }
 
     fn operand(
@@ -171,12 +186,12 @@ impl Replay<'_> {
         }
     }
 
-    fn append_call_uses(
-        &mut self,
+    // 同时返回声明的形参数，供只接受完整单实参调用的解构入口核对。
+    fn resolved_values(
+        &self,
         expr: ExpressionId,
-        owner: usize,
-        uses: &mut Vec<ValueUse>,
-    ) -> Result<(), String> {
+    ) -> Result<(usize, Vec<ResolvedValue<'a>>), String> {
+        let mut values = Vec::new();
         let unit = self.root.source_unit();
         let node = self.ast.expressions().get(expr).map_err(message)?;
         let Expression::Call {
@@ -240,15 +255,33 @@ impl Replay<'_> {
             {
                 return Err("operand and instantiated parameter must have the same type".into());
             }
-            let (field, span) = self.operand(value, owner)?;
-            let ty = self.type_index(argument.parameter_type())?;
+            values.push(ResolvedValue {
+                expression: value,
+                ty: argument.parameter_type(),
+                symbol,
+                instance: call.instance(),
+                parameter: bytes(parameter.span()),
+            });
+        }
+        Ok((signature.parameters().len(), values))
+    }
+
+    fn append_call_uses(
+        &mut self,
+        expr: ExpressionId,
+        owner: usize,
+        uses: &mut Vec<ValueUse>,
+    ) -> Result<(), String> {
+        for value in self.resolved_values(expr)?.1 {
+            let (field, span) = self.operand(value.expression, owner)?;
+            let ty = self.type_index(value.ty)?;
             let parameter = intern(
                 &mut self.parameters,
-                (symbol, call.instance()),
+                (value.symbol, value.instance),
                 ValueParameter {
                     ty,
                     mode: Mode::Own,
-                    span: bytes(parameter.span()),
+                    span: value.parameter,
                 },
             );
             uses.push(ValueUse {
@@ -259,10 +292,12 @@ impl Replay<'_> {
         }
         Ok(())
     }
-}
-
-pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, String> {
-    with_source(source, |ast, names, typed| {
+    fn open(
+        ast: &'a SyntaxAst,
+        names: &'a CompilationUnitNames,
+        typed: &'a CompilationUnitTypes,
+        selected_name: &str,
+    ) -> Result<(Self, UnitTypeId, &'a [StatementId]), String> {
         let decl = function(names, selected_name)?;
         let signature = typed
             .signatures()
@@ -276,16 +311,14 @@ pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, St
         let [param] = signature.parameters() else {
             return Err("requires a single Own root parameter".into());
         };
-        if param.mode() != ParameterMode::Value
-            || typed.copyability(param.ty()) != Copyability::MoveOnly
-        {
-            return Err("requires a MoveOnly Own root parameter".into());
+        if param.mode() != ParameterMode::Value {
+            return Err("requires an Own root parameter".into());
         }
         if signature.return_type() != unit_type || !signature.type_parameters().is_empty() {
             return Err("requires a concrete Unit-returning function".into());
         }
         let root = param.symbol().ok_or("missing root parameter symbol")?;
-        let mut replay = Replay {
+        let replay = Replay {
             ast,
             names,
             typed,
@@ -295,9 +328,19 @@ pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, St
             fields: vec![],
             parameters: vec![],
         };
-        let owner = replay.type_index(param.ty())?;
+        Ok((replay, param.ty(), body(ast, decl.root())?))
+    }
+}
+
+pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, String> {
+    with_source(source, |ast, names, typed| {
+        let (mut replay, ty, statements) = Replay::open(ast, names, typed, selected_name)?;
+        if typed.copyability(ty) != Copyability::MoveOnly {
+            return Err("requires a MoveOnly Own root parameter".into());
+        }
+        let owner = replay.type_index(ty)?;
         let mut uses = Vec::new();
-        for &statement in body(ast, decl.root())? {
+        for &statement in statements {
             let expr = replay.statement_call(statement)?;
             replay.append_call_uses(expr, owner, &mut uses)?;
         }

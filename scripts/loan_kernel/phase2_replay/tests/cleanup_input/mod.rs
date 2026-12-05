@@ -1,5 +1,6 @@
 //! 从已验证的 Phase 2 事实投影根槽移交、重初始化或嵌套词法域退出。
 mod counted;
+mod output;
 mod resource;
 mod roots;
 mod scoped;
@@ -188,7 +189,7 @@ impl<'a> Source<'a> {
         }
     }
 
-    fn sink(&self, target: DeclarationId, ty: UnitTypeId) -> Result<(), String> {
+    fn sink(&self, target: DeclarationId, ty: UnitTypeId) -> Result<Vec<Span>, String> {
         let decl = self
             .names
             .index()
@@ -197,10 +198,10 @@ impl<'a> Source<'a> {
             .find(|d| d.id() == target)
             .ok_or("missing selected sink")?;
         let (_, block) = self.unary_body(decl, ParameterMode::Value, ty)?;
-        for &id in self.block(block)? {
-            self.literal_text(self.print_operand(self.expr_statement(id)?)?)?;
-        }
-        Ok(())
+        self.block(block)?
+            .iter()
+            .map(|&id| self.literal_text(self.print_operand(self.expr_statement(id)?)?))
+            .collect()
     }
 }
 
@@ -246,12 +247,35 @@ fn with_unary_body<T>(
 
 pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
     with_guarded_body(source, None, target, |facts, _, guard, body| {
-        let mut slots = Slots::default();
-        let mut before = Vec::new();
-        let mut after = Vec::new();
-        let mut branch = None;
-        let statements = facts.block(body)?;
-        let (statements, exit) = if let [prefix @ .., tail] = statements
+        Ok(guarded_body(facts, guard, body, source.len())?.0)
+    })
+}
+
+pub(super) fn guarded_main_output_literals(
+    source: &str,
+    path: &std::path::Path,
+    target: &str,
+) -> Result<Vec<Span>, String> {
+    scoped::main_output(source, path, target, guarded_body, false)
+}
+
+/// 入口可在 Boolean 调用之间执行已验证的零参数直线 Unit 调用。
+pub(super) fn replacement_main_output_literals(
+    source: &str,
+    path: &std::path::Path,
+    target: &str,
+) -> Result<Vec<Span>, String> {
+    scoped::main_output(source, path, target, guarded_body, true)
+}
+
+/// 将函数尾部的显式 Unit return 或自然结束作为同一个正常出口。
+fn normal_statements<'a>(
+    facts: &Source<'a>,
+    body: StatementId,
+) -> Result<(&'a [StatementId], Span), String> {
+    let statements = facts.block(body)?;
+    Ok(
+        if let [prefix @ .., tail] = statements
             && let Statement::Expression { expression } = facts.statement(*tail)?.payload()
             && let Expression::Return {
                 keyword_span,
@@ -261,77 +285,93 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
             (prefix, bytes(*keyword_span))
         } else {
             (statements, at_end(bytes(facts.statement(body)?.span())))
-        };
-        for &id in statements {
-            if let Statement::Expression { expression } = facts.statement(id)?.payload()
-                && let Expression::If {
-                    condition,
-                    then_branch,
-                    else_branch,
-                    ..
-                } = facts.expression(*expression)?.payload()
-            {
-                if branch.is_some() || !facts.is_guard(*condition, guard)? {
-                    return Err("requires one if on the selected Boolean guard".into());
-                }
-                let (elements, then_span) = facts.control_arm(then_branch)?;
-                let mut arm = Vec::new();
-                for &id in elements {
-                    facts.project_statement(id, false, &mut slots, &mut arm)?;
-                }
-                let false_span = if let Some(id) = else_branch {
-                    let (elements, span) = facts.control_arm(id)?;
-                    match elements {
-                        [] => {}
-                        [print] => {
-                            let operand = facts.print_operand(facts.expr_statement(*print)?)?;
-                            facts.literal_text(operand)?;
-                        }
-                        _ => return Err("else requires an empty arm or one literal println".into()),
-                    }
-                    span
-                } else {
-                    at_end(bytes(facts.expression(*expression)?.span()))
-                };
-                branch = Some((
-                    bytes(facts.expression(*condition)?.span()),
-                    Block {
-                        statements: arm,
-                        edge: Edge::Goto(3),
-                        span: then_span,
-                    },
-                    false_span,
-                ));
-            } else {
-                let steps = if branch.is_some() {
-                    &mut after
-                } else {
-                    &mut before
-                };
-                facts.project_statement(id, true, &mut slots, steps)?;
+        },
+    )
+}
+
+fn guarded_body(
+    facts: &Source<'_>,
+    guard: UnitSymbolId,
+    body: StatementId,
+    source_len: usize,
+) -> Result<(Input, output::Outputs), String> {
+    let mut slots = Slots::default();
+    let mut outputs = output::Outputs::default();
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut branch = None;
+    let (statements, exit) = normal_statements(facts, body)?;
+    for &id in statements {
+        if let Statement::Expression { expression } = facts.statement(id)?.payload()
+            && let Expression::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } = facts.expression(*expression)?.payload()
+        {
+            if branch.is_some() || !facts.is_guard(*condition, guard)? {
+                return Err("requires one if on the selected Boolean guard".into());
             }
-        }
-        let (condition, then_block, false_edge) = branch.ok_or("missing caller branch")?;
-        Ok(slots.into_input(
-            source.len(),
-            vec![
+            let (elements, then_span) = facts.control_arm(then_branch)?;
+            let mut arm = Vec::new();
+            for &id in elements {
+                facts.project_statement(id, false, &mut slots, 1, &mut arm, &mut outputs)?;
+            }
+            let false_span = if let Some(id) = else_branch {
+                let (elements, span) = facts.control_arm(id)?;
+                match elements {
+                    [] => {}
+                    [print] => {
+                        let operand = facts.print_operand(facts.expr_statement(*print)?)?;
+                        let literal = facts.literal_text(operand)?;
+                        outputs.prints.entry(2).or_default().push((0, literal));
+                    }
+                    _ => return Err("else requires an empty arm or one literal println".into()),
+                }
+                span
+            } else {
+                at_end(bytes(facts.expression(*expression)?.span()))
+            };
+            branch = Some((
+                bytes(facts.expression(*condition)?.span()),
                 Block {
-                    statements: before,
-                    edge: Edge::Branch(1, 2),
-                    span: condition,
-                },
-                then_block,
-                Block {
-                    statements: vec![],
+                    statements: arm,
                     edge: Edge::Goto(3),
-                    span: false_edge,
+                    span: then_span,
                 },
-                Block {
-                    statements: after,
-                    edge: Edge::Return,
-                    span: exit,
-                },
-            ],
-        ))
-    })
+                false_span,
+            ));
+        } else {
+            let (block, steps) = if branch.is_some() {
+                (3, &mut after)
+            } else {
+                (0, &mut before)
+            };
+            facts.project_statement(id, true, &mut slots, block, steps, &mut outputs)?;
+        }
+    }
+    let (condition, then_block, false_edge) = branch.ok_or("missing caller branch")?;
+    let input = slots.into_input(
+        source_len,
+        vec![
+            Block {
+                statements: before,
+                edge: Edge::Branch(1, 2),
+                span: condition,
+            },
+            then_block,
+            Block {
+                statements: vec![],
+                edge: Edge::Goto(3),
+                span: false_edge,
+            },
+            Block {
+                statements: after,
+                edge: Edge::Return,
+                span: exit,
+            },
+        ],
+    );
+    Ok((input, outputs))
 }

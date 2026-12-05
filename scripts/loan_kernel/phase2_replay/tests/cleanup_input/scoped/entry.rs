@@ -1,8 +1,10 @@
 //! 单文件 conventional main 依次执行直接调用，目标分支的打印轨迹可重复使用。
-use super::{Source, Span, project_body, with_guarded_body};
+mod straight;
+
+use super::{Input, Outputs, Source, Span, project_body, with_guarded_body};
 use lang_frontend::{
     ast::StatementId,
-    name_resolution::SymbolKind,
+    name_resolution::{SymbolKind, UnitSymbolId},
     parser::{Expression, FunctionBody, FunctionForm, Item, LiteralKind},
     type_checking::{
         BuiltinType, CallableResultSource, IntrinsicTypeConstructor, ParameterMode, UnitCallTarget,
@@ -15,17 +17,38 @@ pub(in super::super::super) fn scoped_main_output_literals(
     path: &std::path::Path,
     target: &str,
 ) -> Result<Vec<Span>, String> {
+    main_output(source, path, target, project_body, false)
+}
+
+pub(in super::super) fn main_output(
+    source: &str,
+    path: &std::path::Path,
+    target: &str,
+    project: impl FnOnce(
+        &Source<'_>,
+        UnitSymbolId,
+        StatementId,
+        usize,
+    ) -> Result<(Input, Outputs), String>,
+    allow_straight_calls: bool,
+) -> Result<Vec<Span>, String> {
     with_guarded_body(
         source,
         Some(path),
         target,
         |facts, selected, guard, body| {
             let main = main_body(facts)?;
-            let (input, outputs) = project_body(facts, guard, body, source.len())?;
+            let (input, outputs) = project(facts, guard, body, source.len())?;
             let branches = outputs.by_branch(&input)?;
             let mut literals = Vec::new();
             for &statement in facts.block(main)? {
                 let expr = facts.expr_statement(statement)?;
+                if allow_straight_calls
+                    && matches!(facts.expression(expr)?.payload(), Expression::Call { arguments, .. } if arguments.is_empty())
+                {
+                    literals.extend(straight::output(facts, expr, source.len())?);
+                    continue;
+                }
                 let (call, operand) = facts.unary_call(expr)?;
                 match call.target() {
                     UnitCallTarget::Declaration(id) if id == selected => {
@@ -106,7 +129,16 @@ fn main_body(facts: &Source<'_>) -> Result<StatementId, String> {
     }
     let (main, signature) =
         candidate.ok_or("expected a top-level non-generic zero-argument Unit main block")?;
-    match facts.item(main.root())? {
+    zero_arg_unit_body(facts, main, signature)
+        .map_err(|_| "expected a top-level non-generic zero-argument Unit main block".to_owned())
+}
+
+fn zero_arg_unit_body(
+    facts: &Source<'_>,
+    decl: &lang_frontend::name_resolution::UnitDeclaration,
+    signature: &lang_frontend::type_checking::UnitCallableSignature,
+) -> Result<StatementId, String> {
+    match facts.item(decl.root())? {
         Item::Function {
             extension_receiver: None,
             type_parameters,
@@ -122,10 +154,13 @@ fn main_body(facts: &Source<'_>) -> Result<StatementId, String> {
         } if type_parameters.is_empty()
             && parameters.is_empty()
             && signature.parameters().is_empty()
+            && signature.receiver().is_none()
+            && signature.type_parameters().is_empty()
+            && signature.return_type() == facts.builtin(BuiltinType::Unit)?
             && signature.result_source() == CallableResultSource::Owned =>
         {
             Ok(*block)
         }
-        _ => Err("expected a top-level non-generic zero-argument Unit main block".into()),
+        _ => Err("expected a top-level non-generic zero-argument Unit block".into()),
     }
 }

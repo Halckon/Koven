@@ -94,17 +94,27 @@ fn canonicalize_root(
                 ));
             }
         };
-        if metadata.file_type().is_symlink() {
-            return Err(ProjectLoadError::SymlinkSourceRoot {
-                root: identity,
-                path: current,
-            });
-        }
-        if !metadata.is_dir() {
-            return Err(ProjectLoadError::SourceRootNotDirectory {
-                root: identity,
-                path: current,
-            });
+        match lang_cli_kernel::source_root_segment_guard::classify_root_segment_metadata(
+            true,
+            metadata.file_type().is_symlink(),
+            metadata.is_dir(),
+        ) {
+            lang_cli_kernel::source_root_segment_guard::RootSegmentCheck::Symlink => {
+                return Err(ProjectLoadError::SymlinkSourceRoot {
+                    root: identity,
+                    path: current,
+                });
+            }
+            lang_cli_kernel::source_root_segment_guard::RootSegmentCheck::NotDirectory => {
+                return Err(ProjectLoadError::SourceRootNotDirectory {
+                    root: identity,
+                    path: current,
+                });
+            }
+            lang_cli_kernel::source_root_segment_guard::RootSegmentCheck::Ok => {}
+            lang_cli_kernel::source_root_segment_guard::RootSegmentCheck::Missing => {
+                unreachable!("existing metadata cannot be missing");
+            }
         }
     }
 
@@ -132,10 +142,10 @@ fn canonicalize_root(
 fn reject_logical_root_overlap(roots: &[String]) -> Result<(), ProjectLoadError> {
     for (index, left) in roots.iter().enumerate() {
         for right in &roots[index + 1..] {
-            if left.eq_ignore_ascii_case(right)
-                || is_logical_ancestor(&left.to_ascii_lowercase(), &right.to_ascii_lowercase())
-                || is_logical_ancestor(&right.to_ascii_lowercase(), &left.to_ascii_lowercase())
-            {
+            if lang_cli_kernel::root_overlap::roots_logically_overlap_bytes(
+                left.as_bytes(),
+                right.as_bytes(),
+            ) {
                 return Err(ProjectLoadError::OverlappingSourceRoots {
                     first: left.clone(),
                     second: right.clone(),
@@ -149,9 +159,10 @@ fn reject_logical_root_overlap(roots: &[String]) -> Result<(), ProjectLoadError>
 fn reject_physical_root_overlap(roots: &[CanonicalRoot]) -> Result<(), ProjectLoadError> {
     for (index, left) in roots.iter().enumerate() {
         for right in &roots[index + 1..] {
-            if left.physical_path.starts_with(&right.physical_path)
-                || right.physical_path.starts_with(&left.physical_path)
-            {
+            if lang_cli_kernel::physical_root_overlap::physical_roots_overlap(
+                left.physical_path.starts_with(&right.physical_path),
+                right.physical_path.starts_with(&left.physical_path),
+            ) {
                 return Err(ProjectLoadError::OverlappingSourceRoots {
                     first: left.identity.clone(),
                     second: right.identity.clone(),
@@ -160,12 +171,6 @@ fn reject_physical_root_overlap(roots: &[CanonicalRoot]) -> Result<(), ProjectLo
         }
     }
     Ok(())
-}
-
-fn is_logical_ancestor(left: &str, right: &str) -> bool {
-    right
-        .strip_prefix(left)
-        .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 fn discover_root(
@@ -202,18 +207,21 @@ fn discover_root(
             let file_type = entry.file_type().map_err(|error| {
                 ProjectLoadError::io(IoOperation::InspectEntry, path.clone(), error)
             })?;
-            if file_type.is_symlink() {
-                continue;
-            }
-            if file_type.is_dir() {
-                let name = utf8_entry_name(&entry)?;
-                let mut logical_path = logical_parent.clone();
-                logical_path.push(name.to_owned());
-                child_directories.push((path, logical_path));
-                continue;
-            }
-            if !file_type.is_file() || path.extension() != Some(OsStr::new("ko")) {
-                continue;
+            match lang_cli_kernel::discovery_entry_filter::classify_discovery_entry(
+                file_type.is_symlink(),
+                file_type.is_dir(),
+                file_type.is_file(),
+                path.extension() == Some(OsStr::new("ko")),
+            ) {
+                lang_cli_kernel::discovery_entry_filter::DiscoveryEntryAction::Skip => continue,
+                lang_cli_kernel::discovery_entry_filter::DiscoveryEntryAction::RecurseDirectory => {
+                    let name = utf8_entry_name(&entry)?;
+                    let mut logical_path = logical_parent.clone();
+                    logical_path.push(name.to_owned());
+                    child_directories.push((path, logical_path));
+                    continue;
+                }
+                lang_cli_kernel::discovery_entry_filter::DiscoveryEntryAction::CollectSourceFile => {}
             }
 
             let name = utf8_entry_name(&entry)?;
@@ -223,9 +231,10 @@ fn discover_root(
             let canonical_path = fs::canonicalize(&path).map_err(|error| {
                 ProjectLoadError::io(IoOperation::CanonicalizeSource, path.clone(), error)
             })?;
-            if !canonical_path.starts_with(project_directory)
-                || !canonical_path.starts_with(&root.physical_path)
-            {
+            if !lang_cli_kernel::discovery_entry_filter::source_confined_to_root(
+                canonical_path.starts_with(project_directory),
+                canonical_path.starts_with(&root.physical_path),
+            ) {
                 return Err(ProjectLoadError::SourceRootEscapesProject {
                     root: root.identity.clone(),
                     path: canonical_path,

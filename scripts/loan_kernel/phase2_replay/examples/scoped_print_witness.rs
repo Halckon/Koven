@@ -23,7 +23,7 @@ fn append_literals(program: &mut String, source: &str, spans: &[Span]) -> Result
 }
 
 fn witness() -> Result<String, String> {
-    let usage = "usage: scoped_print_witness FILE FUNCTION (--from-main | (false|true)...)";
+    let usage = "usage: scoped_print_witness FILE FUNCTION (--from-main | --guarded-main | --replacement-main | (false|true)...)";
     let mut args = env::args_os().skip(1);
     let path = PathBuf::from(args.next().ok_or(usage)?);
     let function = args
@@ -31,14 +31,21 @@ fn witness() -> Result<String, String> {
         .and_then(|arg| arg.into_string().ok())
         .ok_or(usage)?;
     let first = args.next().ok_or(usage)?;
-    let from_main = first == "--from-main";
+    let from_main =
+        first == "--from-main" || first == "--guarded-main" || first == "--replacement-main";
     if from_main && args.len() != 0 {
         return Err(usage.into());
     }
     let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut program = String::from("fun main(): Unit {\n");
     if from_main {
-        let spans = cleanup_input::scoped_main_output_literals(&source, &path, &function)?;
+        let spans = if first == "--replacement-main" {
+            cleanup_input::replacement_main_output_literals(&source, &path, &function)?
+        } else if first == "--guarded-main" {
+            cleanup_input::guarded_main_output_literals(&source, &path, &function)?
+        } else {
+            cleanup_input::scoped_main_output_literals(&source, &path, &function)?
+        };
         append_literals(&mut program, &source, &spans)?;
     } else {
         let paths = cleanup_input::scoped_output_literals(&source, &function)?;
