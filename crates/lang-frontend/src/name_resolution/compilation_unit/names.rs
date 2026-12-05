@@ -43,6 +43,7 @@ struct FileBindings {
 
 struct UnitResolver<'a> {
     sources: &'a SourceMap,
+    environment: &'a NameEnvironment,
     inputs: Vec<&'a ParsedFile>,
     index: CompilationUnitIndex,
     local: Vec<NameResolution>,
@@ -56,6 +57,7 @@ struct UnitResolver<'a> {
     suppressed_unresolved: Vec<BTreeSet<(usize, usize)>>,
     builtin: Option<builtin::BuiltinResult>,
     builtin_display: Option<DeclarationId>,
+    builtin_pair: Option<DeclarationId>,
 }
 
 /// 解析一个显式 compilation unit 的 import、可见性、限定路径与普通名称。
@@ -132,9 +134,11 @@ impl<'a> UnitResolver<'a> {
         let builtin =
             builtin::BuiltinResult::locate(environment, &index, &local, &declaration_symbols)?;
         let builtin_display = builtin::locate_display(environment, &index, &inputs)?;
+        let builtin_pair = builtin::locate_pair(environment, &index, &inputs)?;
         let unit_count = inputs.len();
         Ok(Self {
             sources,
+            environment,
             inputs,
             index,
             local,
@@ -148,6 +152,7 @@ impl<'a> UnitResolver<'a> {
             suppressed_unresolved: (0..unit_count).map(|_| BTreeSet::new()).collect(),
             builtin,
             builtin_display,
+            builtin_pair,
         })
     }
 
@@ -211,7 +216,7 @@ impl<'a> UnitResolver<'a> {
             diagnostics,
         )
         .with_value_lookup_hints(self.value_lookup_hints)
-        .with_builtins(builtin_result, self.builtin_display))
+        .with_builtins(builtin_result, self.builtin_display, self.builtin_pair))
     }
 
     fn build_automatic_bindings(&mut self) {
@@ -528,6 +533,21 @@ impl<'a> UnitResolver<'a> {
                             .slice(reference.span())
                             .map_err(NameResolutionError::from)?;
                         let mut namespace = reference.namespace();
+                        if namespace == Namespace::Value
+                            && let Some(primitive) = self
+                                .environment
+                                .stdout_write_primitive(reference.span().source_id(), name)
+                        {
+                            self.suppressed_unresolved[source_index]
+                                .insert(span_key(reference.span()));
+                            self.references.push(UnitNameReference::new(
+                                source,
+                                reference.span(),
+                                Some(namespace),
+                                UnitReferenceTarget::External(primitive),
+                            ));
+                            continue;
+                        }
                         let mut lookup = self.lookup_file_binding(source, namespace, name);
                         if lookup.is_none()
                             && namespace == Namespace::Value
@@ -626,6 +646,9 @@ impl<'a> UnitResolver<'a> {
         source: SourceUnitId,
         reference: &crate::name_resolution::NameReference,
     ) -> Result<Option<UnitReferenceTarget>, CompilationUnitNameError> {
+        if let Some(primitive) = self.environment.path_text_primitive(reference) {
+            return Ok(Some(UnitReferenceTarget::External(primitive)));
+        }
         let name = self
             .sources
             .slice(reference.span())

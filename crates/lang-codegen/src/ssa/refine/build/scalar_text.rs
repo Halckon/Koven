@@ -1,20 +1,20 @@
-//! Integer intrinsics (`inv`, checked conversions), prefix `+`/`-`, `IntRange`/`LongRange`
-//! value operations, `String.clone()`, and trusted text primitives in the refined CFG (SPEC-0371).
+//! Integer intrinsics, prefix `+`/`-`, `IntRange`/`LongRange` value operations, `String.clone()`,
+//! and trusted text primitives in the refined CFG (SPEC-0371).
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::UnitDropPoint,
     parser::{Expression, LiteralKind, PrefixOperator},
     source::Span,
     type_checking::{
-        BuiltinType, IntegerOperationKind, IntegerRangeOperationKind, ParameterMode,
-        StringOperationKind, TextPrimitiveKind,
+        BuiltinType, CheckedIntegerOperator, IntegerOperationKind, IntegerRangeOperationKind,
+        ParameterMode, StringOperationKind, TextPrimitiveKind, UnitTypeKind,
     },
 };
 
 use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{CheckedArithmeticOperator, EntityType, LoanKind, ScalarConstant},
+    model::{CheckedArithmeticOperator, EntityType, LoanKind, ScalarConstant, SsaTypeId},
     refine::body::{RAbort, ROp, RTerm, Slot},
 };
 
@@ -144,7 +144,8 @@ impl Builder<'_, '_> {
         let Some(operand) = self.required(descriptor.receiver().expression())? else {
             return Ok(Lowered::Diverged);
         };
-        let ty = self.ssa_type(self.expression_type(expression)?, span)?;
+        let result_type = self.expression_type(expression)?;
+        let ty = self.ssa_type(result_type, span)?;
         match descriptor.kind() {
             IntegerOperationKind::Invert => Ok(Lowered::Value(self.value(
                 ROp::IntegerNot { operand },
@@ -181,7 +182,98 @@ impl Builder<'_, '_> {
                 self.block = Some(success);
                 Ok(Lowered::Value(result))
             }
+            IntegerOperationKind::ConvertOrNull => {
+                let Some(UnitTypeKind::Nullable(inner)) =
+                    self.inputs.typed.types().get(result_type)
+                else {
+                    return Err(error(LoweringErrorKind::MissingFact, span));
+                };
+                let payload = self.ssa_type(*inner, span)?;
+                self.nullable_checked_integer_operation(
+                    ROp::CheckedIntegerConvert { operand },
+                    payload,
+                    ty,
+                    span,
+                )
+            }
+            IntegerOperationKind::CheckedArithmetic(operator) => {
+                let argument = descriptor
+                    .argument()
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let operand =
+                    self.snapshot_binding_if_name(descriptor.receiver().expression(), operand)?;
+                let Some(right) = self.required(argument.expression())? else {
+                    return Ok(Lowered::Diverged);
+                };
+                let payload = self.ssa_type(
+                    self.expression_type(descriptor.receiver().expression())?,
+                    span,
+                )?;
+                let operator = match operator {
+                    CheckedIntegerOperator::Add => CheckedArithmeticOperator::Add,
+                    CheckedIntegerOperator::Subtract => CheckedArithmeticOperator::Subtract,
+                    CheckedIntegerOperator::Multiply => CheckedArithmeticOperator::Multiply,
+                    CheckedIntegerOperator::Divide => CheckedArithmeticOperator::Divide,
+                    CheckedIntegerOperator::Remainder => CheckedArithmeticOperator::RemainderOrNull,
+                };
+                self.nullable_checked_integer_operation(
+                    ROp::CheckedArithmetic {
+                        operator,
+                        left: operand,
+                        right,
+                    },
+                    payload,
+                    ty,
+                    span,
+                )
+            }
         }
+    }
+
+    fn nullable_checked_integer_operation(
+        &mut self,
+        operation: ROp,
+        payload: SsaTypeId,
+        nullable: SsaTypeId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let boolean = self
+            .inputs
+            .typed
+            .types()
+            .builtin(BuiltinType::Boolean)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let boolean = self.ssa_type(boolean, span)?;
+        let payload = self.body.slot(EntityType::Value(payload));
+        let failed = self.body.slot(EntityType::Value(boolean));
+        self.push(operation, vec![payload, failed], span)?;
+        let failure = self.body.block();
+        let success = self.body.block();
+        let join = self.body.block();
+        self.terminate(
+            RTerm::Branch {
+                condition: failed,
+                when_true: failure,
+                when_false: success,
+            },
+            span,
+        )?;
+        let result = self.body.slot(EntityType::Value(nullable));
+        self.block = Some(failure);
+        self.push(ROp::NullableNull { nullable }, vec![result], span)?;
+        self.goto(join, span)?;
+        self.block = Some(success);
+        self.push(
+            ROp::NullableWrap {
+                nullable,
+                owner: payload,
+            },
+            vec![result],
+            span,
+        )?;
+        self.goto(join, span)?;
+        self.block = Some(join);
+        Ok(Lowered::Value(result))
     }
 
     pub(super) fn integer_range_operation(
@@ -287,7 +379,9 @@ impl Builder<'_, '_> {
                 .aggregate_projection(self.unit(ungrouped))
                 .is_some()
             {
-                let (loan, created, mut drops) = self.field_projection_loan(receiver, span)?;
+                let (loan, created, mut drops) = self
+                    .borrowed_string_field_loan(receiver, receiver_ty, span)?
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                 drops.push(receiver);
                 (loan, created, drops)
             } else {
@@ -346,6 +440,7 @@ impl Builder<'_, '_> {
                 ROp::Utf8ErrorOffset { source: *source }
             }
             (TextPrimitiveKind::ByteLength, [source]) => ROp::StringByteLength { source: *source },
+            (TextPrimitiveKind::StdoutWrite, [source]) => ROp::StdoutWrite { source: *source },
             (TextPrimitiveKind::ByteAt, [source, index]) => {
                 let index = self.text_index_slot(*index, span)?;
                 ROp::StringByteAt {

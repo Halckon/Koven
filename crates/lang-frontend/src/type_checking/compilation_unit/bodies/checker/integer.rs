@@ -8,14 +8,17 @@ use crate::{
     parser::{CallArgument, Expression},
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, ExpressionCategory, TypeCheckingError,
-        UnitExpressionId, UnitFunctionParameterType, UnitIntegerOperationDescriptor, UnitTypeId,
-        UnitTypeKind,
+        BuiltinType, CompilationUnitTypeError, ExpressionCategory, IntegerOperationKind,
+        ParameterMode, TextExtensionKind, TypeCheckingError, UnitExpressionId,
+        UnitFunctionParameterType, UnitIntegerOperationDescriptor, UnitTypeId, UnitTypeKind,
         argument_mapping::{MappedParameter, map_arguments},
     },
 };
 
-use super::{BodyChecker, ExpressionCheck, while_flow::PendingControlSite};
+use super::{
+    BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow, calls::ArgumentCheckStart,
+    while_flow::PendingControlSite,
+};
 
 impl BodyChecker<'_> {
     #[allow(clippy::too_many_arguments)]
@@ -28,6 +31,7 @@ impl BodyChecker<'_> {
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
         return_type: UnitTypeId,
+        text_receiver_start: &mut Option<ArgumentCheckStart>,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let Expression::Member {
             receiver,
@@ -58,8 +62,16 @@ impl BodyChecker<'_> {
         if self.is_resolved_package_receiver(source, receiver)? {
             return Ok(None);
         }
+        let text_start = TextExtensionKind::from_name(member).map(|_| self.argument_check_start());
         let deferred = self.deferred_facts.len();
         let receiver_result = self.check_expression(source, receiver, None, None, return_type)?;
+        if let Some(start) = text_start
+            && self.is_builtin(receiver_result.ty, BuiltinType::String)
+        {
+            // Ordinary resolution reuses the cached receiver and must see its diagnostics.
+            *text_receiver_start = Some(start);
+            return Ok(None);
+        }
         let receiver_exits = self.has_pending_expression_exit(source, receiver, receiver_result)?;
         let expression_site =
             PendingControlSite::Expression(UnitExpressionId::new(source, expression));
@@ -115,10 +127,25 @@ impl BodyChecker<'_> {
                 falls_through: receiver_result.falls_through,
             }));
         }
-        let parameters = Vec::<MappedParameter<UnitTypeId>>::new();
-        match map_arguments(self.sources, &parameters, arguments, call_span, |_| {
-            Ok(false)
-        })? {
+        let parameters = [MappedParameter {
+            name: Some("other".into()),
+            mode: ParameterMode::Borrow,
+            ty: receiver_result.ty,
+            span: None,
+        }];
+        let mapped_parameters: &[_] =
+            if matches!(operation_kind, IntegerOperationKind::CheckedArithmetic(_)) {
+                &parameters
+            } else {
+                &[]
+            };
+        match map_arguments(
+            self.sources,
+            mapped_parameters,
+            arguments,
+            call_span,
+            |_| Ok(false),
+        )? {
             Ok(_) => {}
             Err(error) => {
                 self.emit_mapping_error(error)?;
@@ -131,20 +158,76 @@ impl BodyChecker<'_> {
                 }));
             }
         }
-        let result_type = target_builtin.map_or(receiver_result.ty, |target| self.builtin(target));
         let expression = UnitExpressionId::new(source, expression);
+        let argument = arguments
+            .first()
+            .map(|argument| UnitExpressionId::new(source, argument.value));
+        let mut falls_through = receiver_result.falls_through;
+        if let Some(operand) = argument {
+            let mut flow =
+                CallOperandFlow::after_receiver(self, source, receiver, receiver_result)?;
+            let checked = flow.check(
+                self,
+                source,
+                operand.expression(),
+                Some(receiver_result.ty),
+                None,
+                return_type,
+            )?;
+            falls_through = flow.falls_through();
+            flow.record_completion(self, expression);
+            if !self.is_error(checked.ty)
+                && !self.is_deferred(checked.ty)
+                && !self.assignable(checked.ty, receiver_result.ty)
+            {
+                let primary = self
+                    .file(source)
+                    .ast()
+                    .expressions()
+                    .get(operand.expression())
+                    .map_err(TypeCheckingError::from)?
+                    .span();
+                self.emit(
+                    codes::TYPE_MISMATCH,
+                    "expression type does not match the expected type",
+                    primary,
+                )?;
+                return Ok(Some(ExpressionCheck {
+                    ty: self.error_type(),
+                    falls_through,
+                }));
+            }
+            if self.is_error(checked.ty) {
+                return Ok(Some(ExpressionCheck {
+                    ty: self.error_type(),
+                    falls_through,
+                }));
+            }
+        }
+        let target_type = target_builtin.map_or(receiver_result.ty, |target| self.builtin(target));
+        let result_type = if operation_kind.has_nullable_result() {
+            self.signatures
+                .types_mut()
+                .intern(UnitTypeKind::Nullable(target_type))
+        } else {
+            target_type
+        };
         if self.has_pending_storage_value_since(deferred)
             || self.storage_value_is_pending(UnitExpressionId::new(source, receiver))
+            || argument.is_some_and(|argument| self.storage_value_is_pending(argument))
         {
             self.note_pending_storage_value(expression, result_type);
             return Ok(Some(ExpressionCheck {
                 ty: result_type,
-                falls_through: receiver_result.falls_through,
+                falls_through,
             }));
         }
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
-            parameters: Vec::<UnitFunctionParameterType>::new(),
+            parameters: mapped_parameters
+                .iter()
+                .map(|parameter| UnitFunctionParameterType::new(parameter.mode, parameter.ty))
+                .collect(),
             return_type: result_type,
         });
         self.record_expression(source, callee, function);
@@ -157,13 +240,14 @@ impl BodyChecker<'_> {
             .push(UnitIntegerOperationDescriptor::new(
                 expression,
                 UnitExpressionId::new(source, receiver),
+                argument,
                 receiver_result.ty,
                 result_type,
                 operation_kind,
             ));
         Ok(Some(ExpressionCheck {
             ty: result_type,
-            falls_through: receiver_result.falls_through,
+            falls_through,
         }))
     }
 }

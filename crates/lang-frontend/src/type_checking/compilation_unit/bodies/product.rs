@@ -77,6 +77,8 @@ impl CompilationUnitTypes {
             destructurings: parts.destructurings,
             runtime_field_layouts: parts.runtime_field_layouts,
             ownership_primitives: parts.ownership_primitives,
+            box_value_receivers: parts.box_value_receivers,
+            box_unbox_receivers: parts.box_unbox_receivers,
             rc_operations: parts.rc_operations,
             string_operations: parts.string_operations,
             interpolation_plans: parts.interpolation_plans,
@@ -85,6 +87,7 @@ impl CompilationUnitTypes {
             container_constructions: parts.container_constructions,
             container_sizes: parts.container_sizes,
             range_sizes: parts.range_sizes,
+            container_get_or_nulls: parts.container_get_or_nulls,
             container_appends: parts.container_appends,
             container_clears: parts.container_clears,
             container_remove_ats: parts.container_remove_ats,
@@ -94,6 +97,7 @@ impl CompilationUnitTypes {
             element_places: parts.element_places,
             map_descriptors: parts.map_descriptors,
             nullable: parts.nullable,
+            result_propagations: parts.result_propagations,
             body_diagnostics,
             diagnostics,
         }
@@ -351,6 +355,43 @@ impl CompilationUnitTypes {
             .iter()
             .copied()
             .find(|fact| fact.expression() == expression)
+    }
+
+    /// 返回内建 Box.value 只读投影的源限定 Box receiver。
+    #[must_use]
+    pub fn box_value_receiver(&self, expression: UnitExpressionId) -> Option<UnitExpressionId> {
+        let receiver = *self.box_value_receivers.get(&expression)?;
+        self.has_box_payload_type(expression, receiver)
+            .then_some(receiver)
+    }
+
+    /// Returns the intrinsic call and its consumed Box receiver in source order.
+    pub fn box_unboxes(&self) -> impl Iterator<Item = (UnitExpressionId, UnitExpressionId)> + '_ {
+        self.box_unbox_receivers.keys().filter_map(|&call| {
+            self.box_unbox_receiver(call)
+                .map(|receiver| (call, receiver))
+        })
+    }
+
+    /// Returns the receiver of a proven intrinsic Box.unbox call.
+    pub fn box_unbox_receiver(&self, call: UnitExpressionId) -> Option<UnitExpressionId> {
+        let receiver = *self.box_unbox_receivers.get(&call)?;
+        self.has_box_payload_type(call, receiver)
+            .then_some(receiver)
+    }
+
+    fn has_box_payload_type(&self, result: UnitExpressionId, receiver: UnitExpressionId) -> bool {
+        let Some(ty) = self.expression_type(receiver) else {
+            return false;
+        };
+        let Some(super::super::UnitTypeKind::Intrinsic {
+            constructor: crate::type_checking::IntrinsicTypeConstructor::Box,
+            arguments,
+        }) = self.types().get(ty)
+        else {
+            return false;
+        };
+        matches!(arguments.as_slice(), [payload] if Some(*payload) == self.expression_type(result))
     }
 
     /// 返回源码稳定顺序的 intrinsic `Rc<T>` operation facts。

@@ -6,10 +6,10 @@ mod text;
 pub(in crate::ssa) use storage::aggregate_explode_contract;
 use storage::{
     aggregate_construct_contract, aggregate_copy_explode_contract, aggregate_project_contract,
-    field_exchange_contract, field_place_contract, heap_allocate_contract, heap_field_type,
-    heap_payload_place_contract, inline_field_type, nullable_take_contract, root_exchange_contract,
-    root_place_owner, shared_allocate_contract, shared_payload_place_contract,
-    tagged_construct_contract, tagged_payload_place_contract,
+    box_unbox_contract, field_exchange_contract, field_place_contract, heap_allocate_contract,
+    heap_field_type, heap_payload_place_contract, inline_field_type, nullable_take_contract,
+    root_exchange_contract, root_place_owner, shared_allocate_contract,
+    shared_payload_place_contract, tagged_construct_contract, tagged_payload_place_contract,
 };
 
 use scalar::{binary_contract, checked_arithmetic_contract, comparison_contract, float_contract};
@@ -67,7 +67,7 @@ pub(super) fn verify_operation(
         }
         Operation::StringClone { source } => shared_string_loan_type(module, function, *source)
             .is_some_and(|ty| single_value_result(&results) == Some(ty)),
-        Operation::StringByteLength { source } => {
+        Operation::StringByteLength { source } | Operation::StdoutWrite { source } => {
             shared_string_loan_type(module, function, *source).is_some()
                 && single_value_result(&results).is_some_and(|ty| is_koven_int(module, ty))
         }
@@ -234,6 +234,10 @@ pub(super) fn verify_operation(
         Operation::TaggedPayloadPlace { owner, variant } => {
             tagged_payload_place_contract(module, function, *owner, *variant, &results)
         }
+        Operation::TaggedTake { owner, variant } => value_type(function, *owner)
+            .filter(|ty| module.type_ownership(*ty) == Some(Ownership::MoveOnly))
+            .and_then(|ty| module.tagged_variants(ty)?.get(*variant))
+            .is_some_and(|payload| results == [EntityType::Value(*payload)]),
         Operation::TaggedDiscriminant { owner } => {
             value_type(function, *owner).is_some_and(|ty| {
                 matches!(module.type_kind(ty), Some(SsaTypeKind::TaggedUnion { .. }))
@@ -253,6 +257,7 @@ pub(super) fn verify_operation(
         Operation::HeapPayloadPlace { owner } => {
             heap_payload_place_contract(module, function, *owner, &results)
         }
+        Operation::BoxUnbox { owner } => box_unbox_contract(module, function, *owner, &results),
         Operation::HeapFieldRead { receiver, field } => {
             heap_field_type(module, function, *receiver, *field).is_some_and(|field| {
                 module.type_ownership(field) == Some(Ownership::Copyable)
@@ -518,7 +523,10 @@ pub(super) fn verify_operation(
                 results.as_slice(),
             ) {
                 (
-                    Some(EntityType::Loan { target: actual, .. }),
+                    Some(EntityType::Loan {
+                        target: actual,
+                        kind,
+                    }),
                     [
                         EntityType::Loan {
                             kind: LoanKind::Shared,
@@ -532,6 +540,15 @@ pub(super) fn verify_operation(
                                 module.type_kind(*expected),
                                 Some(SsaTypeKind::InlineNullable { inner, niche: true }) if *inner == actual
                             ))
+                        || (kind == LoanKind::Shared
+                            && matches!(
+                                module.type_kind(actual),
+                                Some(SsaTypeKind::HeapOwner {
+                                    intrinsic_box: false,
+                                    ..
+                                })
+                            )
+                            && matches!(module.type_kind(*expected), Some(SsaTypeKind::NullableHandle { inner }) if *inner == actual))
                 }
                 _ => false,
             }

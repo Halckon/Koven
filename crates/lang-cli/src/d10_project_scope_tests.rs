@@ -29,6 +29,16 @@ impl Drop for Directory {
 }
 #[test]
 fn real_project_keeps_standard_facts_outside_the_split_envelope() {
+    // The full standard package check needs a larger stack than the default test thread.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(assert_real_project_keeps_standard_facts_outside_the_split_envelope)
+        .expect("start the project audit")
+        .join()
+        .unwrap();
+}
+
+fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
     const PROJECT_SOURCE_COUNT: usize = 6;
     for body in [
         "val parentOld = replace(&a, \"parent\"); var inner = childCount; while(inner > 0) { val old = replace(&a, \"next\"); inner -= 1 }; outer -= 1",
@@ -61,11 +71,11 @@ fn real_project_keeps_standard_facts_outside_the_split_envelope() {
         assert!(ledger.matches(owned));
         assert_eq!(ledger.argument_contracts(), facts.call_argument_contracts());
         assert_eq!(ledger.receiver_contracts(), facts.call_receiver_contracts());
-        assert_eq!(ledger.argument_contracts().len(), 67);
+        assert_eq!(ledger.argument_contracts().len(), 119);
         let (captures, closures) = ledger.closure_facts().unwrap();
         assert_eq!(captures, facts.captures());
         assert_eq!(closures, facts.closures());
-        assert_eq!(closures.len(), 1);
+        assert_eq!(closures.len(), 5);
 
         assert!(ledger.matches(&owned.clone()));
         assert_eq!(
@@ -216,7 +226,7 @@ fn real_project_keeps_standard_facts_outside_the_split_envelope() {
             let expected = match source.key().logical_path().unwrap().as_str() {
                 "koven/algorithms/ranges.ko" => (12, 42, 36, 0, 24),
                 "koven/core/result.ko" | "koven/core/display.ko" => (1, 0, 0, 0, 0),
-                "koven/text/text.ko" => (8, 23, 23, 1, 13),
+                "koven/text/text.ko" => (16, 75, 75, 7, 32),
                 "app/a.ko" => (1, 4, 6, 4, 2),
                 "app/z.ko" => (1, 2, 2, 0, 0),
                 other => panic!("unexpected original source {other}"),
@@ -233,7 +243,7 @@ fn real_project_keeps_standard_facts_outside_the_split_envelope() {
                 facts.construction_plans().len(),
                 facts.ownership_primitives().len()
             ),
-            (5, 71, 67, 0, 1, 8, 2)
+            (11, 123, 119, 0, 5, 21, 2)
         );
         let entry = select_unit_entry(
             UnitEntrySelection::Project {

@@ -1,0 +1,79 @@
+package koven.io
+
+public enum class IoErrorKind {
+    InvalidInput,
+    NotFound,
+    PermissionDenied,
+    InvalidEncoding,
+    LimitExceeded,
+    Interrupted,
+    Other
+}
+
+public class IoError(
+    public val kind: IoErrorKind,
+    public val operation: String,
+    public val path: String?,
+    public val description: String
+) {}
+
+private fun containsNul(text: String, length: Int): Boolean {
+    val nul: UByte = 0u
+    var index = 0
+    while (index < length) {
+        if (textByteAt(text, index) == nul) { return true }
+        index = index + 1
+    }
+    return false
+}
+
+private fun validChild(text: String, length: Int): Boolean {
+    val dot: UByte = 46u
+    val slash: UByte = 47u
+    val nul: UByte = 0u
+    if (length == 0) { return false }
+    if (length == 1 && textByteAt(text, 0) == dot) { return false }
+    if (length == 2 && textByteAt(text, 0) == dot && textByteAt(text, 1) == dot) { return false }
+    var index = 0
+    while (index < length) {
+        val byte = textByteAt(text, index)
+        if (byte == slash || byte == nul) { return false }
+        index = index + 1
+    }
+    return true
+}
+
+private fun needsSeparator(text: String, length: Int): Boolean {
+    val slash: UByte = 47u
+    return length != 0 && textByteAt(text, length - 1) != slash
+}
+
+private fun joinedLengthFits(parent: Int, child: Int, separator: Int, limit: Int): Boolean {
+    return parent.toLong() + child.toLong() + separator.toLong() <= limit.toLong()
+}
+
+private fun joinWithinLimit(parent: String, child: String, limit: Int): Result<String, IoError> {
+    val parentLength = textByteLength(parent)
+    if (containsNul(parent, parentLength)) {
+        return Err(IoError(IoErrorKind.InvalidInput, "Path.join", parent.clone(), "parent contains NUL"))
+    }
+    val childLength = textByteLength(child)
+    if (!validChild(child, childLength)) {
+        return Err(IoError(IoErrorKind.InvalidInput, "Path.join", child.clone(), "child is not a single file name"))
+    }
+    val separator = if (needsSeparator(parent, parentLength)) { 1 } else { 0 }
+    if (!joinedLengthFits(parentLength, childLength, separator, limit)) {
+        return Err(IoError(IoErrorKind.LimitExceeded, "Path.join", parent.clone(), "joined path is too long"))
+    }
+
+    if (separator == 0) { return Ok(parent + child) }
+    // A valid child is nonempty. The checked total therefore bounds the prefix.
+    val withSeparator = parent + "/"
+    return Ok(withSeparator + child)
+}
+
+public object Path {
+    public fun join(parent: String, child: String): Result<String, IoError> {
+        return joinWithinLimit(parent, child, 2147483647)
+    }
+}

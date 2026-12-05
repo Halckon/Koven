@@ -41,10 +41,7 @@ impl BodyChecker<'_> {
         }) else {
             return Ok(None);
         };
-        if !self
-            .environment
-            .is_authorized_text_source(self.file(source).source_id())
-        {
+        if !kind.is_authorized_source(self.environment, self.file(source).source_id()) {
             self.emit(
                 codes::UNSUPPORTED_BORROW_FLOW,
                 "text storage operation requires an authorized standard source",

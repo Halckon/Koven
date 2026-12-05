@@ -1,8 +1,6 @@
 //! Reachable compilation-unit body 使用的 scalar storage type 预规划。
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 
-use std::collections::BTreeSet;
-
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{
@@ -14,13 +12,16 @@ use lang_frontend::{
     },
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypes, IntrinsicTypeConstructor, UnitCallTarget,
+        BuiltinType, CompilationUnitTypes, IntegerOperationKind, IntrinsicTypeConstructor,
         UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
 
 use super::{
-    super::{LoweringError, LoweringErrorKind, unit_plan::resolve_concrete_type},
+    super::{
+        LoweringError, LoweringErrorKind,
+        unit_plan::{resolve_concrete_type, static_call_callees},
+    },
     builtin_type, lowering_error,
     scalar::is_integer_builtin,
     span_contains,
@@ -93,6 +94,52 @@ pub(in crate::ssa) fn intern_map_result_types(
     Ok(())
 }
 
+/// Register Range queries before signatures and all expression uses of their result.
+pub(super) fn intern_range_get_or_null_results(
+    module: &mut Module,
+    parsed_by_source: &[&ParsedFile],
+    instances: &[UnitPlannedInstance],
+    typed: &CompilationUnitTypes,
+    types: &mut UnitTypeLowering,
+) -> Result<(), LoweringError> {
+    for instance in instances {
+        let parsed = parsed_by_source
+            .get(instance.source_unit().index())
+            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, instance.span()))?;
+        for query in typed.container_get_or_nulls() {
+            let expression = query.expression();
+            if expression.source_unit() != instance.source_unit() {
+                continue;
+            }
+            let span = parsed
+                .ast()
+                .expressions()
+                .get(expression.expression())
+                .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, instance.span()))?
+                .span();
+            if !span_contains(instance.span(), span) {
+                continue;
+            }
+            let nullable = resolve_concrete_type(
+                typed,
+                query.result_type(),
+                instance.substitutions(),
+                instance.key().static_self(),
+                span,
+            )?;
+            if let Some(UnitTypeKind::Nullable(range)) = typed.types().get(nullable)
+                && matches!(
+                    builtin_type(typed, *range),
+                    Some(BuiltinType::IntRange | BuiltinType::LongRange)
+                )
+            {
+                types.intern_range_get_or_null_result(module, typed, nullable, *range, span)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 只为当前 reachable instance body 中实际出现的已支持 storage type 建立 SSA identity。
 pub(in crate::ssa) fn intern_body_scalar_types(
     module: &mut Module,
@@ -101,7 +148,7 @@ pub(in crate::ssa) fn intern_body_scalar_types(
     typed: &CompilationUnitTypes,
     types: &mut UnitTypeLowering,
 ) -> Result<(), LoweringError> {
-    let static_callees = static_call_callees(parsed, instance, typed)?;
+    let static_callees = static_call_callees(parsed, instance, typed, true)?;
     intern_map_iteration_types(module, parsed, instance, typed, types)?;
     if typed
         .sequential_iterations()
@@ -170,8 +217,7 @@ pub(in crate::ssa) fn intern_body_scalar_types(
         if matches!(typed.types().get(concrete), Some(lang_frontend::type_checking::UnitTypeKind::Nullable(inner))
             if matches!(builtin_type(typed, *inner), Some(BuiltinType::IntRange | BuiltinType::LongRange)))
         {
-            // Map query results were registered before body planning. Otherwise the
-            // existing nullable mapper reports Unsupported rather than a missing ID.
+            // Query layouts are pre-registered; the ordinary mapper rejects this type otherwise.
             types.intern(module, typed, concrete, span)?;
         }
         if typed.map_construction(expression).is_some() {
@@ -207,15 +253,14 @@ pub(in crate::ssa) fn intern_body_scalar_types(
                 types.intern(module, typed, ty, span)?;
             }
         }
-        if typed
+        let integer_operation = typed
             .integer_operation(expression)
-            .is_some_and(|descriptor| {
-                descriptor.kind()
-                    == lang_frontend::type_checking::IntegerOperationKind::CheckedConvert
-            })
-            || checked_operand_type(parsed, instance, typed, expression, concrete)?
-                .and_then(|ty| builtin_type(typed, ty))
-                .is_some_and(is_integer_builtin)
+            .map(|operation| operation.kind());
+        if integer_operation.is_some_and(|kind| {
+            kind == IntegerOperationKind::CheckedConvert || kind.has_nullable_result()
+        }) || checked_operand_type(parsed, instance, typed, expression, concrete)?
+            .and_then(|ty| builtin_type(typed, ty))
+            .is_some_and(is_integer_builtin)
         {
             let boolean = typed
                 .types()
@@ -228,7 +273,9 @@ pub(in crate::ssa) fn intern_body_scalar_types(
             Some(lang_frontend::type_checking::UnitTypeKind::Nullable(inner))
                 if matches!(builtin_type(typed, *inner), Some(BuiltinType::String | BuiltinType::Char)));
         if builtin_type(typed, concrete) != Some(BuiltinType::Unit)
-            && (is_supported_storage_type(typed, concrete) || inline_join)
+            && (is_supported_storage_type(typed, concrete)
+                || inline_join
+                || integer_operation.is_some_and(IntegerOperationKind::has_nullable_result))
         {
             types.intern(module, typed, concrete, span)?;
         }
@@ -570,69 +617,6 @@ pub(in crate::ssa) fn formed_in_function(
     ))
 }
 
-/// Direct declaration calls lower their selected instance, never the callee's template Function value.
-fn static_call_callees(
-    parsed: &ParsedFile,
-    instance: &UnitPlannedInstance,
-    typed: &CompilationUnitTypes,
-) -> Result<BTreeSet<UnitExpressionId>, LoweringError> {
-    let mut callees = BTreeSet::new();
-    for call in typed.calls() {
-        let expression = call.expression();
-        if expression.source_unit() != instance.source_unit() {
-            continue;
-        }
-        let UnitCallTarget::Declaration(target) = call.target() else {
-            continue;
-        };
-        if typed
-            .signatures()
-            .declaration(target)
-            .and_then(|signature| signature.callable())
-            .is_none()
-        {
-            continue;
-        }
-        let node = parsed
-            .ast()
-            .expressions()
-            .get(expression.expression())
-            .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, instance.span()))?;
-        if !span_contains(instance.span(), node.span()) {
-            continue;
-        }
-        let Expression::Call { callee, .. } = node.payload() else {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, node.span()));
-        };
-        mark_static_callee_chain(parsed, expression, *callee, &mut callees)?;
-    }
-    Ok(callees)
-}
-
-/// Parentheses preserve the descriptor-selected static role; arguments and receivers keep their types.
-fn mark_static_callee_chain(
-    parsed: &ParsedFile,
-    call: UnitExpressionId,
-    mut callee: lang_frontend::ast::ExpressionId,
-    callees: &mut BTreeSet<UnitExpressionId>,
-) -> Result<(), LoweringError> {
-    loop {
-        let node = parsed
-            .ast()
-            .expressions()
-            .get(callee)
-            .map_err(|_| LoweringError {
-                kind: LoweringErrorKind::MissingFact,
-                span: None,
-            })?;
-        callees.insert(UnitExpressionId::new(call.source_unit(), callee));
-        let Expression::Group { expression } = node.payload() else {
-            return Ok(());
-        };
-        callee = *expression;
-    }
-}
-
 fn requires_enum_discriminant(
     parsed: &ParsedFile,
     typed: &CompilationUnitTypes,
@@ -778,9 +762,9 @@ pub(super) fn scoped_owned_parameter(
 #[cfg(test)]
 mod tests {
     use lang_frontend::{
-        name_resolution::{SourceUnitInput, index_compilation_unit},
+        name_resolution::SourceUnitInput,
         source::SourceMap,
-        type_checking::{UnitCallableTarget, UnitTypeKind, standard_environments},
+        type_checking::{UnitCallTarget, UnitCallableTarget, UnitTypeKind, standard_environments},
     };
 
     use super::*;
@@ -883,7 +867,7 @@ mod tests {
                 .iter()
                 .find(|instance| instance.key().target() == target)
                 .unwrap();
-            let excluded = static_call_callees(&provider, instance, typed.types()).unwrap();
+            let excluded = static_call_callees(&provider, instance, typed.types(), true).unwrap();
             assert_eq!(excluded.len(), usize::from(direct));
             if direct {
                 let callee = *excluded.first().unwrap();
@@ -938,37 +922,5 @@ mod tests {
                 "concrete callable ABI must come from sealed provenance, not this scalar planner"
             );
         }
-    }
-
-    #[test]
-    fn static_callee_chain_marks_groups_but_keeps_call_arguments() {
-        let mut sources = SourceMap::new();
-        let (source, file) = parsed(
-            &mut sources,
-            "groups.ko",
-            "fun target(value: Int): Unit {}\nfun entry(): Unit { ((target))(1) }",
-        );
-        let (call_id, call) = file
-            .ast()
-            .expressions()
-            .iter()
-            .find(|(_, node)| matches!(node.payload(), Expression::Call { .. }))
-            .unwrap();
-        let Expression::Call {
-            callee, arguments, ..
-        } = call.payload()
-        else {
-            unreachable!();
-        };
-        let inputs = [SourceUnitInput::new("root", "groups.ko", source, &file)];
-        let index = index_compilation_unit(&sources, &inputs).unwrap();
-        let source_unit = index.source_units()[0].id();
-        let call_id = UnitExpressionId::new(source_unit, call_id);
-        let mut excluded = BTreeSet::new();
-        // This private AST-chain test starts after the descriptor's static-role gate.
-        mark_static_callee_chain(&file, call_id, *callee, &mut excluded).unwrap();
-        assert_eq!(excluded.len(), 3, "two groups and the selected name");
-        assert!(!excluded.contains(&call_id));
-        assert!(!excluded.contains(&UnitExpressionId::new(source_unit, arguments[0].value)));
     }
 }

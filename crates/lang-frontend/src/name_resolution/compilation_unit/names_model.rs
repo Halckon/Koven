@@ -177,6 +177,7 @@ pub struct CompilationUnitNames {
     value_lookup_hints: Vec<UnitNameReference>,
     builtin_result: Option<DeclarationId>,
     builtin_display: Option<DeclarationId>,
+    builtin_pair: Option<DeclarationId>,
     diagnostics: Vec<Diagnostic>,
 }
 impl CompilationUnitNames {
@@ -195,6 +196,7 @@ impl CompilationUnitNames {
             value_lookup_hints: Vec::new(),
             builtin_result: None,
             builtin_display: None,
+            builtin_pair: None,
             diagnostics,
         }
     }
@@ -202,9 +204,11 @@ impl CompilationUnitNames {
         mut self,
         result: Option<DeclarationId>,
         display: Option<DeclarationId>,
+        pair: Option<DeclarationId>,
     ) -> Self {
         self.builtin_result = result;
         self.builtin_display = display;
+        self.builtin_pair = pair;
         self
     }
     /// 返回宿主授权标准源中的内建 `Result` 声明；未授权内建环境时为 `None`。
@@ -212,6 +216,10 @@ impl CompilationUnitNames {
     pub const fn builtin_result_declaration(&self) -> Option<DeclarationId> {
         self.builtin_result
     }
+    pub(crate) const fn builtin_pair_declaration(&self) -> Option<DeclarationId> {
+        self.builtin_pair
+    }
+
     pub(crate) const fn builtin_display_declaration(&self) -> Option<DeclarationId> {
         self.builtin_display
     }

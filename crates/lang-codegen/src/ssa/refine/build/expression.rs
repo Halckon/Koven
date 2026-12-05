@@ -96,6 +96,22 @@ impl Builder<'_, '_> {
         }
     }
 
+    pub(super) fn expression_for_storage(
+        &mut self,
+        expression: ExpressionId,
+        expected: UnitTypeId,
+    ) -> Result<Lowered, LoweringError> {
+        if matches!(self.inputs.typed.types().get(expected),
+            Some(UnitTypeKind::Nullable(inner)) if self.is_unit(*inner))
+            && self.is_unit(self.expression_type(expression)?)
+        {
+            return Ok(self
+                .required_unit(expression)?
+                .map_or(Lowered::Diverged, Lowered::Value));
+        }
+        self.expression(expression)
+    }
+
     pub(super) fn typed_value(
         &mut self,
         op: ROp,
@@ -154,6 +170,14 @@ impl Builder<'_, '_> {
                 Lowered::Diverged => Ok(Some(Lowered::Diverged)),
                 _ => Err(error(LoweringErrorKind::InvalidModel, span)),
             };
+        }
+        if typed.box_unbox_receiver(id).is_some() {
+            return self.box_unbox(id, span).map(Some);
+        }
+        if self.inputs.typed.box_value_receiver(id).is_some()
+            && let Some(access) = self.inputs.box_value_access(expression)
+        {
+            return self.box_value_copy(access, span).map(Some);
         }
         if typed.rc_operation(id).is_some() {
             return self.rc_operation(expression, span).map(Some);
@@ -241,6 +265,10 @@ impl Builder<'_, '_> {
                 }
                 self.owner_name(expression, span).map(Lowered::Value)
             }
+            Expression::CallableReference { receiver: None, .. } => self
+                .form_known_function(expression, span)?
+                .map(|(slot, _)| Lowered::Value(slot))
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span)),
             Expression::Member { .. } if self.is_object_type(self.expression_type(expression)?) => {
                 let ty = self.expression_type(expression)?;
                 let aggregate = self.ssa_type(ty, span)?;
@@ -320,6 +348,7 @@ impl Builder<'_, '_> {
                 value,
                 ..
             } => self.compound_assignment(expression, target, operator, value, span),
+            Expression::Propagate { .. } => self.result_propagation(expression, span),
             Expression::Return { value, .. } => self.return_expression(expression, value, span),
             Expression::Break { .. } => self.loop_jump(expression, true, span),
             Expression::Continue { .. } => self.loop_jump(expression, false, span),
@@ -427,12 +456,7 @@ impl Builder<'_, '_> {
                         .active_view(symbol)
                         .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                     let ty = self.ssa_type(narrowed, span)?;
-                    self.consume_views_of(symbol);
-                    return self.value(
-                        ROp::NullableTake { owner, proof },
-                        EntityType::Value(ty),
-                        span,
-                    );
+                    return self.take_nullable_owner(symbol, owner, proof, ty, span);
                 }
             }
             return Err(error(LoweringErrorKind::MissingFact, span));
@@ -600,6 +624,18 @@ impl Builder<'_, '_> {
                 self.deliver(right);
                 return Ok(Lowered::Value(value));
             }
+            if let Some(payload) = crate::ssa::refine::elvis::copyable_value_join(
+                self.inputs,
+                expression,
+                left,
+                right,
+                |symbol| {
+                    self.initialized_int_vals.contains(&symbol)
+                        && self.bindings.contains_key(&symbol)
+                },
+            ) {
+                return self.copyable_elvis_join(expression, left, right, payload, span);
+            }
             if let Some(payload) = crate::ssa::refine::elvis::returning_scalar_parameter(
                 self.inputs,
                 expression,
@@ -642,6 +678,15 @@ impl Builder<'_, '_> {
             self.nullable_equality_binary(expression, left, operator, right, span)?
         {
             return Ok(lowered);
+        }
+        if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+            && let Some(plan) = crate::ssa::refine::value_equality::ValueEquality::nominal(
+                self.inputs,
+                left_type,
+                self.expression_type(right)?,
+            )
+        {
+            return self.nominal_equality(expression, left, operator, right, plan, span);
         }
         let string = matches!(
             self.inputs.typed.types().get(left_type),

@@ -20,6 +20,33 @@ const RUN_USAGE: &str =
     "usage: kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]\n";
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
+pub(super) struct RunOutput {
+    pub(super) response: CommandOutput,
+    pub(super) child_completed: bool,
+}
+
+impl RunOutput {
+    pub(super) fn completed_child(output: std::process::Output) -> Self {
+        Self {
+            response: CommandOutput {
+                status: child_exit_status(output.status),
+                stdout: output.stdout,
+                stderr: output.stderr,
+            },
+            child_completed: true,
+        }
+    }
+}
+
+impl From<CommandOutput> for RunOutput {
+    fn from(response: CommandOutput) -> Self {
+        Self {
+            response,
+            child_completed: false,
+        }
+    }
+}
+
 pub(super) fn execute_build(
     arguments: &[OsString],
     message_format: MessageFormat,
@@ -138,7 +165,7 @@ pub(super) fn execute_build(
     }
 }
 
-pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
+pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> RunOutput {
     if lang_cli_kernel::build_plan_args::classify_native_run_args(
         arguments.len(),
         arguments
@@ -198,7 +225,8 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
                         "unknown run option {}",
                         compiler_arguments[0].to_string_lossy()
                     ),
-                );
+                )
+                .into();
             }
             lang_cli_kernel::native_single_run_args::NativeSingleRunShape::InvalidUsage => {
                 return usage(
@@ -211,13 +239,15 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
                     } else {
                         "expected source and optional `--entry <name>`"
                     },
-                );
+                )
+                .into();
             }
         };
     let control = match crate::run_control::RunControl::install() {
         Ok(control) => control,
         Err(error) => {
-            return CommandOutput::error(format!("error: cannot install run control: {error}\n"));
+            return CommandOutput::error(format!("error: cannot install run control: {error}\n"))
+                .into();
         }
     };
     let mut output = (|| {
@@ -226,7 +256,8 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
             Err(error) => {
                 return CommandOutput::error(format!(
                     "error: cannot create run temporary directory: {error}\n"
-                ));
+                ))
+                .into();
             }
         };
         let object = directory.path().join("program.o");
@@ -254,27 +285,29 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
                 }
                 error => render_error(error, message_format),
             };
-            return finish_run_cleanup(output, directory.cleanup());
+            return finish_run_cleanup(output, directory.cleanup()).into();
         }
-        let output = match control.output(&executable, program_arguments) {
-            Ok(crate::run_control::RunOutcome::Completed(output)) => CommandOutput {
-                status: child_exit_status(output.status),
-                stdout: output.stdout,
-                stderr: output.stderr,
-            },
+        let mut output = match control.output(&executable, program_arguments) {
+            Ok(crate::run_control::RunOutcome::Completed(output)) => {
+                RunOutput::completed_child(output)
+            }
             Ok(crate::run_control::RunOutcome::CancelledBeforeStart(signal)) => CommandOutput {
                 status: (128 + signal) as u8,
                 stdout: Vec::new(),
                 stderr: Vec::new(),
-            },
+            }
+            .into(),
             Err(error) => CommandOutput::error(format!(
                 "error: cannot launch {}: {error}\n",
                 executable.display()
-            )),
+            ))
+            .into(),
         };
-        finish_run_cleanup(output, directory.cleanup())
+        output.response = finish_run_cleanup(output.response, directory.cleanup());
+        output
     })();
     if let Err(error) = control.finish() {
+        let output = &mut output.response;
         output.status =
             lang_cli_kernel::native_args::status_after_run_cleanup(output.status, false);
         if lang_cli_kernel::stderr_newline_join::needs_trailing_newline_before_append(

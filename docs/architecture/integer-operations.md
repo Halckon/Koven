@@ -55,6 +55,24 @@ receiver一次及有限资源控制；PR113实施CI双host另核7个畸形SSA ex
 各Abort exact固定9例由循环断言验收，不承诺stderr或unwind/drop。
 准确实跑head、历史失败与归档CI/main待验见[SPEC-0327](../archive/specs/0327-checked-integer-conversions.md)。
 
+## 不终止的整数转换
+
+[普通局部 `val Int?` 的 Elvis](../specs/active/0758-named-nullable-scalar-elvis.md) 读取已初始化的活动内联槽。
+存在边取值，空边才计算带符号的同型整数字面量。
+
+具名转换描述符区分 `CheckedConvert` 和 `ConvertOrNull`。编译单元 lowering 对两种形式使用
+同一目标闭值域指令。OrNull 的失败边交付可空整数的空值，成功边才包装转换值。
+两边合流沿编译单元为该类型选定的现有可空表示。候选验收见
+[SPEC-0817](../specs/active/0817-integer-convert-or-null.md)。
+
+## 不终止的整数算术
+
+八种整型的五个 checked 成员发布同型的接收者、实参和可空结果。编译单元先读取接收者，在
+实参求值前快照具名标量，再消费现有整数运算的值与失败标志。构造成功或失败结果时复用
+`toXxxOrNull` 的布局选择和两条控制流边。原生可恢复取余在 LLVM 中单独处理有符号最小值
+和 -1，默认运算符仍沿既有 Abort。范围和验收见
+[SPEC-0819](../specs/active/0819-checked-integer-arithmetic.md)。
+
 ## 数值 Range 普通值（SPEC-0328）
 
 环境绑定的 IntRange/LongRange 通过私有 TypeId 注册表映射为 Copyable 三字段 aggregate，

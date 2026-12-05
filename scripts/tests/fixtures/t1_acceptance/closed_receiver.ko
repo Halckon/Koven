@@ -1,0 +1,19 @@
+class Payload(val label: String) {
+    deinit() {
+        println("drop " + this.label)
+    }
+}
+
+fun withoutReceiver(): Sender<Payload> {
+    val (sender, receiver) = channel<Payload>()
+    return sender
+}
+
+fun main(): Unit {
+    val sender = withoutReceiver()
+    println("before send")
+    if (sender.send(Payload("rejected"))) {
+        error("send succeeded after receiver was destroyed")
+    }
+    println("after send")
+}

@@ -1,0 +1,240 @@
+//! Builtin Result propagation using the exact frontend carrier and payload identities.
+use std::collections::BTreeSet;
+
+use lang_frontend::{
+    ast::ExpressionId,
+    name_resolution::UnitSymbolId,
+    ownership_checking::{UnitDropPoint, UnitDropTarget},
+    source::Span,
+    type_checking::{UnitResultPropagationDescriptor, UnitTypeId},
+};
+
+use super::{Builder, IndexReceiver, Lowered};
+use crate::ssa::{
+    lowering_support::{LoweringError, LoweringErrorKind, error},
+    model::{EntityType, ScalarConstant},
+    refine::body::{RAbort, ROp, RTerm, Slot},
+};
+
+impl Builder<'_, '_> {
+    pub(super) fn result_propagation(
+        &mut self,
+        expression: ExpressionId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let id = self.unit(expression);
+        let descriptor = self
+            .inputs
+            .typed
+            .result_propagation(id)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let operand_carrier = self.c(descriptor.operand_carrier());
+        let return_carrier = self.c(descriptor.return_carrier());
+        let operand = descriptor.operand();
+        if operand.source_unit() != self.inputs.source_unit
+            || return_carrier != self.inputs.return_type
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        let Some(owner) = self.required(operand.expression())? else {
+            self.unreachable_drop_points
+                .push(UnitDropPoint::ControlTransfer(id));
+            return Ok(Lowered::Diverged);
+        };
+        // Both successors consume the moved carrier, independently of their exit cleanup.
+        self.deliver(operand.expression());
+        let exit = UnitDropPoint::ControlTransfer(id);
+        let pending_receiver_state =
+            !self.temporaries.is_empty() || !self.index_receiver_loans.is_empty();
+        if self
+            .loops
+            .iter()
+            .any(|frame| frame.seq_for.is_some() || frame.map_for.is_some())
+            || (pending_receiver_state && !self.get_or_null_exit_covers_receivers(exit))
+            || !self.active_views.is_empty()
+            || !self.pending_call_loans.is_empty()
+            || !self.interpolation_owners.is_empty()
+            || !self.result_source_loans.is_empty()
+        {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        let (_, variant, _) = self.variant(operand_carrier, descriptor.success_case(), span)?;
+        let is_success = self.variant_test(owner, variant, false, span)?;
+        let success = self.body.block();
+        let failure = self.body.block();
+        self.terminate(
+            RTerm::Branch {
+                condition: is_success,
+                when_true: success,
+                when_false: failure,
+            },
+            span,
+        )?;
+
+        self.enter(failure);
+        let returned = if operand_carrier == return_carrier {
+            owner
+        } else {
+            self.transfer_result_error(owner, descriptor, operand_carrier, return_carrier, span)?
+        };
+        self.end_enclosing_index_receiver_loans(span)?;
+        self.finish_return_drops(exit, span)?;
+        self.owner_return(expression, Some(returned), false, span)?;
+
+        self.enter(success);
+        self.result_payload_value(
+            owner,
+            operand_carrier,
+            descriptor.success_case(),
+            descriptor.success_field(),
+            self.c(descriptor.success_type()),
+            span,
+        )
+        .map(Lowered::Value)
+    }
+
+    fn get_or_null_exit_covers_receivers(&self, exit: UnitDropPoint) -> bool {
+        if !self.loops.is_empty() || self.index_receivers.is_empty() {
+            return false;
+        }
+        let mut receiver_owners = BTreeSet::new();
+        for receiver in &self.index_receivers {
+            let IndexReceiver::GetOrNull { temporary } = receiver else {
+                return false;
+            };
+            receiver_owners.extend(*temporary);
+        }
+        // Grouped expressions may register several identities for the same owner slot.
+        if self.temporaries.values().copied().collect::<BTreeSet<_>>() != receiver_owners {
+            return false;
+        }
+        self.collect_drops(exit)
+            .into_iter()
+            .filter_map(|(_, target, _)| match target {
+                UnitDropTarget::Temporary(temporary) => self.temporaries.get(&temporary),
+                _ => None,
+            })
+            .all(|owner| receiver_owners.remove(owner))
+            && receiver_owners.is_empty()
+    }
+
+    fn transfer_result_error(
+        &mut self,
+        owner: Slot,
+        descriptor: UnitResultPropagationDescriptor,
+        operand_carrier: UnitTypeId,
+        return_carrier: UnitTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let error_case = descriptor.error_case();
+        let error_field = descriptor.error_field();
+        let (_, operand_variant, _) = self.variant(operand_carrier, error_case, span)?;
+        let (tagged, variant, aggregate) = self.variant(return_carrier, error_case, span)?;
+        if self.types.field_indices.get(&(return_carrier, error_field)) != Some(&0) {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+
+        // TaggedTake requires positive evidence for the exact active variant and owner.
+        // Since the trusted Result declares only Ok and Err, the other edge cannot occur.
+        let is_error = self.variant_test(owner, operand_variant, false, span)?;
+        let active = self.body.block();
+        let invalid = self.body.block();
+        self.terminate(
+            RTerm::Branch {
+                condition: is_error,
+                when_true: active,
+                when_false: invalid,
+            },
+            span,
+        )?;
+        self.enter(invalid);
+        self.terminate(RTerm::Abort(RAbort::UnmatchedWhen), span)?;
+        self.enter(active);
+
+        let field = self.result_payload_value(
+            owner,
+            operand_carrier,
+            error_case,
+            error_field,
+            self.c(descriptor.error_type()),
+            span,
+        )?;
+        let payload = self.value(
+            ROp::AggregateConstruct {
+                aggregate,
+                fields: vec![field],
+            },
+            EntityType::Value(aggregate),
+            span,
+        )?;
+        self.value(
+            ROp::TaggedConstruct {
+                tagged,
+                variant,
+                payload,
+            },
+            EntityType::Value(tagged),
+            span,
+        )
+    }
+
+    fn result_payload_value(
+        &mut self,
+        owner: Slot,
+        carrier: UnitTypeId,
+        case: UnitSymbolId,
+        field: UnitSymbolId,
+        field_type: UnitTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let (_, variant, payload) = self.variant(carrier, case, span)?;
+        let field = *self
+            .types
+            .field_indices
+            .get(&(carrier, field))
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let ty = self.ssa_type(field_type, span)?;
+        let aggregate = if self.move_only(carrier) {
+            if field != 0 {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            Some(self.value(
+                ROp::TaggedTake { owner, variant },
+                EntityType::Value(payload),
+                span,
+            )?)
+        } else {
+            None
+        };
+        // Unit has no payload bits, but its tagged owner is still consumed above.
+        if self.is_unit(field_type) {
+            return self.value(
+                ROp::Constant(ScalarConstant::Unit),
+                EntityType::Value(ty),
+                span,
+            );
+        }
+        if let Some(aggregate) = aggregate {
+            let access = if self.move_only(field_type) {
+                ROp::AggregateExplode { aggregate }
+            } else {
+                ROp::AggregateCopyExplode { aggregate }
+            };
+            return self.value(access, EntityType::Value(ty), span);
+        }
+        let payload = self.value(
+            ROp::TaggedPayloadPlace { owner, variant },
+            EntityType::Place(payload),
+            span,
+        )?;
+        let field = self.value(
+            ROp::FieldPlace {
+                base: payload,
+                field,
+            },
+            EntityType::Place(ty),
+            span,
+        )?;
+        self.value(ROp::ReadPlace { place: field }, EntityType::Value(ty), span)
+    }
+}

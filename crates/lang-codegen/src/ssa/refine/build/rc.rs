@@ -39,6 +39,7 @@ pub(in crate::ssa::refine::build) mod receiver {
             &mut self,
             call: UnitExpressionId,
             descriptor: &UnitCallDescriptor,
+            receiver_reads: &mut Vec<ExpressionId>,
             span: Span,
         ) -> Result<Option<Receiver>, LoweringError> {
             let Some(receiver) = descriptor.receiver() else {
@@ -119,13 +120,36 @@ pub(in crate::ssa::refine::build) mod receiver {
                         .receiver_plans
                         .enter(call, fact, &self.bindings, span)?;
                     let begin_span = fact.map(|fact| fact.begin_span()).unwrap_or(span);
-                    let loan = self.owner_loan(owner, LoanKind::Shared, begin_span)?;
-                    let loan = self.shared_operand(loan, begin_span)?;
                     let mut loans = Vec::new();
-                    if loan.scoped {
-                        loans.push(loan.loan);
-                    }
-                    let mut operand = loan.loan;
+                    let mut operand = if let OwnerRef::Expression(expression) = owner
+                        && self.move_only(self.c(receiver.ty()))
+                        && fact.is_some_and(|fact| {
+                            self.inputs
+                                .shared_result_display_field(descriptor, fact)
+                                .is_some()
+                                || self
+                                    .inputs
+                                    .shared_value_field_display_receiver(descriptor, fact)
+                                    .is_some()
+                        }) {
+                        let (loan, created, reads) = self
+                            .borrowed_string_field_loan(
+                                expression,
+                                self.c(receiver.ty()),
+                                begin_span,
+                            )?
+                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, begin_span))?;
+                        loans = created;
+                        receiver_reads.extend(reads);
+                        loan
+                    } else {
+                        let loan = self.owner_loan(owner, LoanKind::Shared, begin_span)?;
+                        let loan = self.shared_operand(loan, begin_span)?;
+                        if loan.scoped {
+                            loans.push(loan.loan);
+                        }
+                        loan.loan
+                    };
                     if let Some(site) = self
                         .inputs
                         .source_plan

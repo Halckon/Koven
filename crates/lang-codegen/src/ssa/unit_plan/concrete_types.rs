@@ -875,4 +875,32 @@ mod verify_map_tests {
             );
         }
     }
+
+    #[test]
+    fn map_type_verifier_rejects_a_nested_float_field() {
+        use crate::ssa::verify::{VerifyErrorKind, VerifyLocation, verify_program};
+
+        let mut program = Program::default();
+        let module = program.add_module("test");
+        let module = program.module_mut(module).unwrap();
+        let float = module.intern_type(SsaTypeKind::Float32);
+        let boolean = module.intern_type(SsaTypeKind::Boolean);
+        let leaf = module.add_aggregate_type("Leaf", vec![float]).unwrap();
+        let composite = module
+            .add_aggregate_type("Composite", vec![boolean, leaf])
+            .unwrap();
+        let map = module
+            .add_map_container_type(MapContainerKind::Map, composite, boolean)
+            .unwrap();
+        let errors = verify_program(&program).unwrap_err();
+        assert!(errors.errors.iter().any(|error| {
+            error.location == VerifyLocation::Type(map)
+                && matches!(
+                    error.kind,
+                    VerifyErrorKind::InvalidTypeDefinition {
+                        reason: "map key must have a supported Hashable representation"
+                    }
+                )
+        }));
+    }
 }

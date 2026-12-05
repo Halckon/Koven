@@ -408,7 +408,10 @@ pub(in crate::ssa) mod callable_abi {
                 .iter()
                 .map(|instance| (instance.key().clone(), instance.source_token()))
                 .collect();
-            let mut named_sources = std::collections::BTreeSet::new();
+            let addressed_functions = plan
+                .addressed_functions()
+                .collect::<std::collections::BTreeSet<_>>();
+            let mut named_sources = addressed_functions.clone();
             for instance in instances {
                 let runtime_tokens = typed
                     .container_constructions()
@@ -465,6 +468,12 @@ pub(in crate::ssa) mod callable_abi {
                             kind: LoanKind::Shared,
                             target: ty,
                         },
+                        ParameterMode::Inout if addressed_functions.contains(&source) => {
+                            EntityType::Loan {
+                                kind: LoanKind::Exclusive,
+                                target: ty,
+                            }
+                        }
                         ParameterMode::Inout => {
                             return Err(lowering_error(
                                 LoweringErrorKind::UnsupportedNode,

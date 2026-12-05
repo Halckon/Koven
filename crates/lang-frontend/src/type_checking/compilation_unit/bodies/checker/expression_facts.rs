@@ -66,6 +66,10 @@ impl ExpressionExpected<'_> {
                 ..
             } => matches!(self.kind(checker), Some(UnitTypeKind::Builtin(_))),
             Expression::Binary {
+                operator: BinaryOperator::To,
+                ..
+            } => checker.names.builtin_pair_declaration().is_some(),
+            Expression::Binary {
                 operator: BinaryOperator::Elvis,
                 ..
             }
@@ -168,10 +172,12 @@ impl BodyChecker<'_> {
                 .unwrap_or(ExpressionCategory::Temporary);
         }
         let expression = UnitExpressionId::new(source, expression);
-        if self.parts.aggregate_projections.iter().any(|projection| {
-            projection.expression() == expression
-                && projection.kind() == UnitAggregateProjectionKind::Field
-        }) {
+        if self.parts.box_value_receivers.contains_key(&expression)
+            || self.parts.aggregate_projections.iter().any(|projection| {
+                projection.expression() == expression
+                    && projection.kind() == UnitAggregateProjectionKind::Field
+            })
+        {
             return ExpressionCategory::Place;
         }
         if self

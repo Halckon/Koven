@@ -427,8 +427,16 @@ pub(super) fn loan_parameter_requirement(
         Operation::LoanReplace { .. } if !is_owned_field_loan(function, dependencies, loan) => {
             Some("LoanReplace requires an Inout parameter loan or a direct owned heap field loan")
         }
-        Operation::ContainerAppendInout { .. } => {
-            Some("ContainerAppendInout requires an Inout parameter loan")
+        Operation::ContainerAppendInout { .. }
+            if !receiver_field_exchange::is_current_receiver_field_loan(
+                function,
+                dependencies,
+                loan,
+            ) =>
+        {
+            Some(
+                "ContainerAppendInout requires an Inout parameter loan or a direct current receiver field loan",
+            )
         }
         _ => None,
     }

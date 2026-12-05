@@ -1,9 +1,18 @@
 //! Canonical bindings for host-authorized String extensions, independent of carriers.
 use crate::source::{SourceId, Span};
 
+// The closed operation set of the existing F6 signature proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextExtensionKind {
+    ByteLength,
+    ToBytes,
+    SliceBytes,
+    CheckedPlus,
+}
+
 /// Guide-authorized text operations whose standard declarations have been checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextExtensionKind {
+pub enum BoundTextExtensionKind {
     /// 返回 String 的 UTF-8 字节长度。
     ByteLength,
     /// 复制为独立的字节 Array。
@@ -12,6 +21,10 @@ pub enum TextExtensionKind {
     SliceBytes,
     /// 长度超限返回 null 的独立 String 连接。
     CheckedPlus,
+    /// 按 LF 分行并返回独立 String 数组。
+    Lines,
+    /// 按精确分隔符分段并返回文本 Result。
+    Split,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,13 +37,22 @@ pub(crate) enum TextSignatureType {
     Other,
 }
 
-impl TextExtensionKind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextExtensionReturn {
+    Standard(TextSignatureType),
+    StringArray,
+    StringArrayResult,
+}
+
+impl BoundTextExtensionKind {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         match name {
             "byteLength" => Some(Self::ByteLength),
             "toBytes" => Some(Self::ToBytes),
             "sliceBytes" => Some(Self::SliceBytes),
             "checkedPlus" => Some(Self::CheckedPlus),
+            "lines" => Some(Self::Lines),
+            "split" => Some(Self::Split),
             _ => None,
         }
     }
@@ -38,9 +60,32 @@ impl TextExtensionKind {
     pub(crate) fn matches_signature(
         self,
         parameters: &[TextSignatureType],
-        result: TextSignatureType,
+        result: TextExtensionReturn,
     ) -> bool {
-        super::extension_binding_kernel::text_extension_signature_matches(self, parameters, result)
+        let proved_kind = match self {
+            Self::ByteLength => TextExtensionKind::ByteLength,
+            Self::ToBytes => TextExtensionKind::ToBytes,
+            Self::SliceBytes => TextExtensionKind::SliceBytes,
+            Self::CheckedPlus => TextExtensionKind::CheckedPlus,
+            Self::Lines => {
+                return parameters.is_empty() && result == TextExtensionReturn::StringArray;
+            }
+            Self::Split => {
+                return parameters == [TextSignatureType::String]
+                    && result == TextExtensionReturn::StringArrayResult;
+            }
+        };
+        let proved_result = match result {
+            TextExtensionReturn::Standard(result) => result,
+            TextExtensionReturn::StringArray | TextExtensionReturn::StringArrayResult => {
+                TextSignatureType::Other
+            }
+        };
+        super::extension_binding_kernel::text_extension_signature_matches(
+            proved_kind,
+            parameters,
+            proved_result,
+        )
     }
 }
 
@@ -51,7 +96,7 @@ pub struct TextExtensionBinding<C, T> {
     callable: C,
     receiver_type: T,
     receiver_span: Span,
-    kind: TextExtensionKind,
+    kind: BoundTextExtensionKind,
 }
 
 impl<C: Copy, T: Copy> TextExtensionBinding<C, T> {
@@ -61,7 +106,7 @@ impl<C: Copy, T: Copy> TextExtensionBinding<C, T> {
         callable: C,
         receiver_type: T,
         receiver_span: Span,
-        kind: TextExtensionKind,
+        kind: BoundTextExtensionKind,
     ) -> Option<Self> {
         super::extension_binding_kernel::can_bind_text_extension_by(authorized, || {
             receiver_span.source_id() == source
@@ -92,7 +137,7 @@ impl<C: Copy, T: Copy> TextExtensionBinding<C, T> {
         self.receiver_span
     }
     /// 返回已通过标准签名检查的操作类别。
-    pub const fn kind(self) -> TextExtensionKind {
+    pub const fn kind(self) -> BoundTextExtensionKind {
         self.kind
     }
 }

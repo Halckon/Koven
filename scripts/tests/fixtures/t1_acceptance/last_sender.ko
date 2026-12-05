@@ -1,0 +1,17 @@
+fun release(own sender: Sender<String>): Unit {
+}
+
+fun main(): Unit {
+    val (sender, receiver) = channel<String>()
+    val clone = sender.clone()
+    release(sender)
+    val worker: Thread<Unit> = thread(move {
+        if (receiver.receive() != null) {
+            error("empty channel returned a message")
+        }
+        println("receiver observed null")
+        return
+    })
+    release(clone)
+    worker.join()
+}

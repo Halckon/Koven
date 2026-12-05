@@ -15,11 +15,17 @@ const RESULT_PATH: &str = "koven/core/result.ko";
 const RESULT_TEXT: &str = include_str!("../../lang-std/koven/core/result.ko");
 const TEXT_PATH: &str = "koven/text/text.ko";
 const TEXT_TEXT: &str = include_str!("../../lang-std/koven/text/text.ko");
+const IO_PATH: &str = "koven/io/path.ko";
+const IO_TEXT: &str = include_str!("../../lang-std/koven/io/path.ko");
+const PAIR_PATH: &str = "koven/core/pair.ko";
+const PAIR_TEXT: &str = include_str!("../../lang-std/koven/core/pair.ko");
+const STDOUT_PATH: &str = "koven/io/stdout.ko";
+const STDOUT_TEXT: &str = include_str!("../../lang-std/koven/io/stdout.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
 // CLI caller 必须为 map 中每份既有 source 登记一个 descriptor；后续 single adapter 也须保持。
 // N 份既有 source 最多占用 N 个候选展示名；不把该私有边界推广为任意 SourceMap 的计数 API。
-// 依次追加 ranges、result、text、display，既有标准 descriptor 位置保持不变。
+// 依次追加 ranges、result、text、display、io、pair、stdout，既有标准 descriptor 位置保持不变。
 pub(crate) fn append_standard_sources(
     sources: &mut SourceMap,
     descriptors: &mut Vec<UnitSourceDescriptor>,
@@ -47,6 +53,27 @@ pub(crate) fn append_standard_sources(
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, TEXT_PATH, text));
     append_builtin_display(sources, descriptors, names, &root).map_err(UnitBuildError::Source)?;
+    let io = register(sources, descriptors.len(), IO_PATH, IO_TEXT)?;
+    names
+        .authorize_path_text_source(sources, io)
+        .map_err(UnitBuildError::Source)?;
+    types
+        .authorize_text_source(sources, io)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, IO_PATH, io));
+    let pair = register(sources, descriptors.len(), PAIR_PATH, PAIR_TEXT)?;
+    names
+        .authorize_pair_source(sources, pair)
+        .map_err(UnitBuildError::Source)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, PAIR_PATH, pair));
+    let stdout = register(sources, descriptors.len(), STDOUT_PATH, STDOUT_TEXT)?;
+    names
+        .authorize_stdout_source(sources, stdout)
+        .map_err(UnitBuildError::Source)?;
+    types
+        .authorize_stdout_source(sources, stdout)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, STDOUT_PATH, stdout));
     Ok(())
 }
 
@@ -57,7 +84,15 @@ fn available_standard_root(descriptors: &[UnitSourceDescriptor]) -> String {
         .filter(|source| {
             matches!(
                 source.logical_path(),
-                Some(RANGE_PATH | RESULT_PATH | TEXT_PATH | DISPLAY_PATH)
+                Some(
+                    RANGE_PATH
+                        | RESULT_PATH
+                        | TEXT_PATH
+                        | DISPLAY_PATH
+                        | IO_PATH
+                        | PAIR_PATH
+                        | STDOUT_PATH
+                )
             )
         })
         .filter_map(UnitSourceDescriptor::root_identity)

@@ -61,7 +61,9 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             | CheckedArithmeticOperator::Multiply => {
                 self.lower_overflow_intrinsic(operator, left, right, *result, *failed)
             }
-            CheckedArithmeticOperator::Divide | CheckedArithmeticOperator::Remainder => {
+            CheckedArithmeticOperator::Divide
+            | CheckedArithmeticOperator::Remainder
+            | CheckedArithmeticOperator::RemainderOrNull => {
                 self.lower_checked_division(operator, left, right, *result, *failed)
             }
         }
@@ -147,7 +149,7 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             &format!("v{}.zero", failed.index()),
         )?;
         let signed = scalar::integer_signed(self.module, self.function, left)?;
-        let failure = if signed {
+        let unsafe_divisor = if signed {
             let bits = ty.get_bit_width();
             let minimum = ty.const_int(1_u64 << (bits - 1), false);
             let minus_one = ty.const_all_ones();
@@ -168,16 +170,26 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                 is_minus_one,
                 &format!("v{}.signed_overflow", failed.index()),
             )?;
-            self.builder
-                .build_or(is_zero, signed_overflow, &value_name(failed))?
+            self.builder.build_or(
+                is_zero,
+                signed_overflow,
+                &format!("v{}.unsafe_rhs", result.index()),
+            )?
         } else {
-            is_zero.set_name(&value_name(failed));
             is_zero
         };
+        // Avoid LLVM poison on either invalid divisor. Using 1 gives the exact
+        // recoverable remainder for the signed minimum / -1 pair.
+        let failure = if operator == CheckedArithmeticOperator::RemainderOrNull {
+            is_zero
+        } else {
+            unsafe_divisor
+        };
+        failure.set_name(&value_name(failed));
         let safe_right = self
             .builder
             .build_select(
-                failure,
+                unsafe_divisor,
                 one,
                 right_value,
                 &format!("v{}.safe_rhs", result.index()),
@@ -192,11 +204,16 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                 self.builder
                     .build_int_unsigned_div(left_value, safe_right, &value_name(result))?
             }
-            (CheckedArithmeticOperator::Remainder, true) => {
-                self.builder
-                    .build_int_signed_rem(left_value, safe_right, &value_name(result))?
-            }
-            (CheckedArithmeticOperator::Remainder, false) => {
+            (
+                CheckedArithmeticOperator::Remainder | CheckedArithmeticOperator::RemainderOrNull,
+                true,
+            ) => self
+                .builder
+                .build_int_signed_rem(left_value, safe_right, &value_name(result))?,
+            (
+                CheckedArithmeticOperator::Remainder | CheckedArithmeticOperator::RemainderOrNull,
+                false,
+            ) => {
                 self.builder
                     .build_int_unsigned_rem(left_value, safe_right, &value_name(result))?
             }
@@ -233,24 +250,26 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             );
             return Ok(());
         }
-        if self.module.map_result_value(ty).is_some() {
+        if let Some(payload) = self.module.map_result_value(ty) {
+            if matches!(
+                self.module.type_kind(payload),
+                Some(
+                    crate::ssa::model::SsaTypeKind::Float32
+                        | crate::ssa::model::SsaTypeKind::Float64
+                )
+            ) {
+                return self
+                    .lower_nullable_scalar_comparison(operator, left, right, *result, false);
+            }
             return self.lower_map_result_comparison(operator, left, right, *result);
         }
-        if self
-            .module
-            .inline_nullable(ty)
-            .is_some_and(|(inner, niche)| {
-                !niche
-                    && matches!(
-                        self.module.type_kind(inner),
-                        Some(
-                            crate::ssa::model::SsaTypeKind::Float32
-                                | crate::ssa::model::SsaTypeKind::Float64
-                        )
-                    )
-            })
-        {
-            return self.lower_nullable_float_comparison(operator, left, right, *result);
+        if let Some(inner) = self.module.inline_nullable_scalar_equality_inner(ty) {
+            use crate::ssa::model::SsaTypeKind;
+            let integer = matches!(
+                inner,
+                SsaTypeKind::Boolean | SsaTypeKind::Char | SsaTypeKind::Integer { .. }
+            );
+            return self.lower_nullable_scalar_comparison(operator, left, right, *result, integer);
         }
         if matches!(
             self.module.type_kind(ty),
@@ -285,17 +304,18 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         Ok(())
     }
 
-    fn lower_nullable_float_comparison(
+    fn lower_nullable_scalar_comparison(
         &mut self,
         operator: ComparisonOperator,
         left: ValueId,
         right: ValueId,
         result: ValueId,
+        integer: bool,
     ) -> Result<(), LlvmAdapterError> {
         let negate = match operator {
             ComparisonOperator::Equal => false,
             ComparisonOperator::NotEqual => true,
-            _ => return Err(unsupported("nullable float comparison requires equality")),
+            _ => return Err(unsupported("nullable scalar comparison requires equality")),
         };
         let source = self.builder.get_insert_block().ok_or_else(|| {
             LlvmAdapterError::Build("nullable comparison requires a current block".into())
@@ -317,19 +337,43 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         self.builder
             .build_conditional_branch(either_null, join, compare)?;
 
-        // ADR-0033 leaves absent payloads undefined. Extract them only on the present edge.
+        // The shared comparison extracts payloads only when both tags are present.
         self.builder.position_at_end(compare);
         let payload = |value| {
-            self.inline_nullable_payload(value)?
-                .map(|(_, payload)| payload.into_float_value())
-                .ok_or_else(|| unsupported("nullable float comparison requires tagged payloads"))
+            if let Some((_, payload)) = self.inline_nullable_payload(value)? {
+                return Ok(payload);
+            }
+            if self
+                .module
+                .map_result_value(value_type(self.function, value)?)
+                .is_some()
+            {
+                return Ok(self.builder.build_extract_value(
+                    self.struct_value(value)?,
+                    1,
+                    "map.payload",
+                )?);
+            }
+            Err(unsupported(
+                "nullable scalar comparison requires tagged payloads",
+            ))
         };
-        let equal = self.builder.build_float_compare(
-            inkwell::FloatPredicate::OEQ,
-            payload(left)?,
-            payload(right)?,
-            "nullable.payload.equal",
-        )?;
+        let (left, right) = (payload(left)?, payload(right)?);
+        let equal = if integer {
+            self.builder.build_int_compare(
+                IntPredicate::EQ,
+                left.into_int_value(),
+                right.into_int_value(),
+                "nullable.payload.equal",
+            )?
+        } else {
+            self.builder.build_float_compare(
+                inkwell::FloatPredicate::OEQ,
+                left.into_float_value(),
+                right.into_float_value(),
+                "nullable.payload.equal",
+            )?
+        };
         self.builder.build_unconditional_branch(join)?;
 
         self.builder.position_at_end(join);

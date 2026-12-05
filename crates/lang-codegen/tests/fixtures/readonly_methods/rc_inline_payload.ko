@@ -1,0 +1,18 @@
+class TraceResource(val id: Int, val name: String) {
+    deinit() { println("drop #${this.id} " + this.name) }
+}
+value class SharedBox(val res: TraceResource)
+class Edge(val target: Rc<SharedBox>) {
+    fun describe(): Unit { println(this.target.value.res.name) }
+}
+fun runSharedDag(): Unit {
+    val root = Rc(SharedBox(TraceResource(1, "木のé🚲")))
+    val left = Edge(root.share())
+    val right = Edge(root.share())
+    println(root.value.res.name)
+    left.describe()
+    println(root.value.res.name)
+    right.describe()
+    println("leaving scope")
+}
+fun main(): Unit { runSharedDag(); println("done") }

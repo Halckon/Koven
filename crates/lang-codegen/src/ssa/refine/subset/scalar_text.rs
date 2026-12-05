@@ -460,21 +460,37 @@ impl Checker<'_, '_> {
         let result_ty = self.c(descriptor.result_type());
         let kind_ok = match descriptor.kind() {
             IntegerOperationKind::Invert => receiver_ty == result_ty,
-            IntegerOperationKind::CheckedConvert => true,
+            IntegerOperationKind::CheckedConvert => self.integer_type(result_ty),
+            IntegerOperationKind::ConvertOrNull => {
+                matches!(self.kind(result_ty), Some(UnitTypeKind::Nullable(inner))
+                    if self.integer_type(*inner))
+            }
+            IntegerOperationKind::CheckedArithmetic(_) => {
+                self.kind(result_ty) == Some(&UnitTypeKind::Nullable(receiver_ty))
+                    && descriptor.argument().is_some_and(|argument| {
+                        argument.source_unit() == self.inputs.source_unit
+                            && self
+                                .expression_type_of(argument)
+                                .is_some_and(|ty| ty == receiver_ty || self.nothing(ty))
+                    })
+            }
         };
         let ok = descriptor.expression() == id
             && descriptor.receiver().source_unit() == self.inputs.source_unit
             && self.integer_type(receiver_ty)
-            && self.integer_type(result_ty)
             && kind_ok
             && self.expression_type_of(descriptor.receiver()) == Some(receiver_ty)
             && self.expression_type(expression) == Some(result_ty)
-            && crate::ssa::integer::intrinsic_receiver_matches(
+            && crate::ssa::integer::intrinsic_call_matches(
                 self.inputs.parsed,
                 expression,
                 descriptor.receiver().expression(),
+                descriptor.argument().map(UnitExpressionId::expression),
             )
-            && self.expression(descriptor.receiver().expression());
+            && self.expression(descriptor.receiver().expression())
+            && descriptor
+                .argument()
+                .is_none_or(|argument| self.expression(argument.expression()));
         self.migrated |= ok;
         ok
     }
@@ -566,7 +582,16 @@ impl Checker<'_, '_> {
             )) => Some(*owner),
             _ => None,
         };
-        if self.shared_field_read_type(receiver, temporary_parent) == Some(receiver_ty) {
+        let active_payload = self
+            .inputs
+            .typed
+            .aggregate_projection(self.id(self.ungrouped(receiver)))
+            .is_some_and(|field| {
+                self.c(field.ty()) == receiver_ty && self.borrowed_enum_payload(field) == Some(true)
+            });
+        if active_payload
+            || self.shared_field_read_type(receiver, temporary_parent) == Some(receiver_ty)
+        {
             self.migrated = true;
             return true;
         }

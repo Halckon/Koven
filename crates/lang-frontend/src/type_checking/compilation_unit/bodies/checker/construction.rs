@@ -24,6 +24,7 @@ use bounds::BoundCheck;
 
 mod bounds;
 mod intrinsic;
+mod pair;
 
 #[derive(Clone, Copy)]
 enum Target {

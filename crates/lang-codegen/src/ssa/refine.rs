@@ -9,6 +9,7 @@ use lang_frontend::ownership_checking::UnitLoweringFacts;
 pub(in crate::ssa) use type_inputs::{RefineTypes, prepare_types};
 pub(crate) mod arm_loop_receipt;
 mod body;
+mod box_value;
 pub(in crate::ssa) mod build;
 mod named_rotation_entry;
 pub(in crate::ssa) use named_rotation_entry::{
@@ -18,6 +19,7 @@ mod callable_rebinding;
 mod child_cycle_receipt;
 mod common_backing_preflight;
 mod conditional_alias;
+mod container_append;
 mod control_bridge_receipt;
 #[cfg(test)]
 pub(in crate::ssa) mod initializer_probe;
@@ -49,11 +51,13 @@ mod map_exit;
 pub(crate) mod multi_receipt;
 #[deny(dead_code)]
 pub(crate) mod nested_receipt;
+mod nullable_place_argument;
 mod nullable_when;
 mod paired_range_retirement;
 mod receiver_field_replace;
 mod receiver_scalar_return;
 mod unit_argument;
+mod value_equality;
 pub(in crate::ssa) use nullable_when::owned_string_presence_only;
 pub(crate) mod receiver_receipt;
 #[deny(dead_code)]
@@ -456,7 +460,7 @@ impl RefineInputs<'_> {
     }
 
     /// A source-qualified use already narrowed by frontend flow after this control.
-    fn borrowed_narrowing_used_after(&self, symbol: UnitSymbolId, control: Span) -> bool {
+    fn nullable_handle_narrowing_used_after(&self, symbol: UnitSymbolId, control: Span) -> bool {
         self.narrowing_used_after(symbol, control, |kind| {
             matches!(
                 kind,
@@ -465,18 +469,6 @@ impl RefineInputs<'_> {
                         constructor: lang_frontend::type_checking::IntrinsicTypeConstructor::Rc,
                         ..
                     }
-            )
-        })
-    }
-
-    fn rc_narrowing_used_after(&self, symbol: UnitSymbolId, control: Span) -> bool {
-        self.narrowing_used_after(symbol, control, |kind| {
-            matches!(
-                kind,
-                UnitTypeKind::Intrinsic {
-                    constructor: lang_frontend::type_checking::IntrinsicTypeConstructor::Rc,
-                    ..
-                }
             )
         })
     }
@@ -574,49 +566,6 @@ impl RefineInputs<'_> {
                 .place()
                 .is_some_and(|place| place.is_root() && place.root() == symbol))
         .then_some(symbol)
-    }
-
-    fn string_borrow_adaptation(&self, argument: UnitExpressionId, parameter: UnitTypeId) -> bool {
-        let Some(UnitTypeKind::Nullable(inner)) = self.typed.types().get(parameter) else {
-            return false;
-        };
-        matches!(
-            self.typed.types().get(*inner),
-            Some(UnitTypeKind::Builtin(
-                lang_frontend::type_checking::BuiltinType::String
-            ))
-        ) && self
-            .typed
-            .expression_type(argument)
-            .and_then(|ty| self.concrete(ty))
-            == Some(*inner)
-    }
-
-    /// The selected call lends either the named root or a borrow binding's proven origin.
-    fn string_nullable_place_borrow(
-        &self,
-        call: UnitExpressionId,
-        argument: UnitExpressionId,
-        symbol: UnitSymbolId,
-        parameter: UnitTypeId,
-    ) -> bool {
-        self.string_borrow_adaptation(argument, parameter)
-            && self.typed.expression_category(argument) == Some(ExpressionCategory::Place)
-            && self.owned.loans().iter().any(|loan| {
-                loan.call() == call
-                    && loan.argument() == argument
-                    && loan.kind() == LoanKind::Shared
-                    && (matches!(loan.target(), UnitLoanTarget::Place(place)
-                        if place.is_root() && place.root() == symbol)
-                        || self
-                            .owned
-                            .borrow_results()
-                            .bindings()
-                            .iter()
-                            .any(|binding| {
-                                binding.binding() == symbol && binding.origin() == loan.target()
-                            }))
-            })
     }
 
     /// Qualifies the shared field loan and the complete temporary that the call must clean up.

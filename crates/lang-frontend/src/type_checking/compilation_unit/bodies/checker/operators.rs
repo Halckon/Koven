@@ -140,6 +140,18 @@ impl BodyChecker<'_> {
                 unit_lambda_tail,
             );
         }
+        if expression.operator == BinaryOperator::To
+            && let Some(pair) = self.names.builtin_pair_declaration()
+        {
+            return self.check_pair_operator(
+                source,
+                expression,
+                pair,
+                expected,
+                expected_span,
+                return_type,
+            );
+        }
         let BinaryExpression {
             expression,
             left,
@@ -605,9 +617,16 @@ impl BodyChecker<'_> {
         let equality = matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual);
         let left_null = equality && self.is_null_comparison_literal(source, left)?;
         let right_null = equality && self.is_null_comparison_literal(source, right)?;
-        let (left_result, right_result) = if left_null && !right_null {
+        let contextual_map_key = matches!(operator, BinaryOperator::In | BinaryOperator::NotIn)
+            && !self.contextual_integer_types(source, left)?.is_empty();
+        let (left_result, right_result) = if left_null && !right_null || contextual_map_key {
             let right_result = self.check_expression(source, right, None, None, return_type)?;
-            let expected = self.null_comparison_expected(source, right, right_result.ty);
+            // An integer literal has no writes or exits. Select its width from the Map type.
+            let expected = if contextual_map_key {
+                self.map_parts(right_result.ty).map(|(_, key, _)| key)
+            } else {
+                self.null_comparison_expected(source, right, right_result.ty)
+            };
             (
                 self.check_expression(source, left, expected, None, return_type)?,
                 right_result,
@@ -647,6 +666,15 @@ impl BodyChecker<'_> {
             operator_span,
             left_result,
             right_result,
+        )? {
+            return Ok(result);
+        }
+        if let Some(result) = self.check_map_membership(
+            source,
+            expression,
+            operator,
+            (left, left_result),
+            (right, right_result),
         )? {
             return Ok(result);
         }

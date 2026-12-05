@@ -1035,9 +1035,12 @@
         "0358",
         "0372",
         "0378",
-        "0379"
+        "0379",
+        "0639",
+        "0719",
+        "0788"
       ],
-      "note": "0325 只覆盖简单变量赋值的类型。SPEC-0358 在细化层交付字段替换（p12b）、Inout 标量参数（p12c）与 Inout class 参数/receiver（q09）；标量/String 字段的泛型 class 与 inout 方法由 SPEC-0372 迁入细化层，含容器等复合字段的 class 与 p40 由 SPEC-0378 迁入细化层；MoveOnly 局部 var 重赋值由 SPEC-0379 迁入细化层。"
+      "note": "0325 只覆盖简单变量赋值的类型。SPEC-0358 在细化层交付字段替换（p12b）、Inout 标量参数（p12c）与 Inout class 参数/receiver（q09）；标量/String 字段的泛型 class 与 inout 方法由 SPEC-0372 迁入细化层，SPEC-0378 接通复合字段的基础，SPEC-0639/0719 接通泛型 MutableList 字段布局及当前 Inout 接收者的字段追加；MoveOnly 局部 var 重赋值由 SPEC-0379 迁入细化层。SPEC-0788 接通具名局部 Float/Double 复合赋值。"
     },
     {
       "id": "N02",
@@ -1058,9 +1061,10 @@
         "0326",
         "0356",
         "0360",
-        "0379"
+        "0379",
+        "0641"
       ],
-      "note": "SPEC-0356 分步迁入细化层（步 1 无 subject、步 2 有 subject 等值与 in range、步 3 enum is 与 enum 方法内 when (this)）。普通 enum subject 的 when（e01–e04、p49、u01）、enum 方法内 when (this)（p50）、Int subject 与 in range（p08、v16）、语句位置混型（v19）已通过；MoveOnly enum subject 的 is/!is when 与 case 载荷借用由 SPEC-0379 迁入细化层；String subject（p41）的 frontend 清理事实由 SPEC-0357（String when Unit 清理事实）提供，有限literal核由SPEC-0360消费，官方CI待验；复杂候选等边界继续开放。"
+      "note": "SPEC-0356 分步迁入细化层（步 1 无 subject、步 2 有 subject 等值与 in range、步 3 enum is 与 enum 方法内 when (this)）。普通 enum subject 的 when（e01–e04、p49、u01）、enum 方法内 when (this)（p50）、Int subject 与 in range（p08、v16）、语句位置混型（v19）已通过；MoveOnly enum subject 的 is/!is when 与 case 载荷借用由 SPEC-0379 迁入细化层；String subject（p41）的 frontend 清理事实由 SPEC-0357（String when Unit 清理事实）提供，有限literal核由SPEC-0360消费，官方CI待验；复杂候选等边界继续开放。SPEC-0641 接通非空 Char 主体的原生等值选择，两宿主的定向原生回归与分解对照通过。"
     },
     {
       "id": "N03",
@@ -1077,9 +1081,18 @@
       "title": "nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!!",
       "specs": [
         "0220",
-        "0296"
+        "0296",
+        "0635",
+        "0758",
+        "0760",
+        "0764",
+        "0778",
+        "0779",
+        "0839",
+        "0843",
+        "0845"
       ],
-      "note": "nullable 家族 8 个 probe 中除 Elvis 的 p15 外 7 个已通过（2026-10-24 本地实测，E3 试点 SPEC-0350 承接）；p15 待 Guide 15 解除 Elvis 延后。"
+      "note": "SPEC-0635 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。判空后的借用递归字段读取仍待 E3。"
     },
     {
       "id": "N04",
@@ -1099,13 +1112,15 @@
         "0363",
         "0364",
         "0365",
-        "0370"
+        "0370",
+        "0837",
+        "0852"
       ],
       "links": [
         "architecture/borrowed-closure-escape.md",
         "adr/accepted/0034-refine-closures-and-callable-views.md"
       ],
-      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。余 q03（frontend overload 缺口，L0165）、Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。"
+      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。"
     },
     {
       "id": "N05",
@@ -1118,8 +1133,8 @@
         4
       ],
       "title": "Double/Float 运算与 Char 比较的 native 支持",
-      "specs": ["0392"],
-      "note": "SPEC-0392 §470–471：Char 标量比较与 Float/Double 原生标量运算已接入双入口，p05_double、p06_char 转为 run_ok。浮点聚合边界及发布验收仍待复审。"
+      "specs": ["0392", "0869", "0752", "0788"],
+      "note": "SPEC-0392 §470–471：Char 标量比较与 Float/Double 原生标量运算已接入双入口，p05_double、p06_char 转为 run_ok。浮点顺序容器与 Map 值见 SPEC-0869，Copyable 值类浮点字段见 SPEC-0752，局部复合赋值见 SPEC-0788。发布验收待复审。"
     },
     {
       "id": "N06",
@@ -1136,9 +1151,10 @@
       "title": "interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件）",
       "specs": [
         "0323",
-        "0392"
+        "0392",
+        "0818"
       ],
-      "note": "0392 接通接口上界调用的名义实例分派，p11_interface_bound 输出 dog。companion 调用已由 0323 转为正确的静态角色，原生生成仍待接入。"
+      "note": "0392 接通接口上界调用的名义实例分派，p11_interface_bound 输出 dog。SPEC-0818 在 0323 的静态角色上接通现有布局支持的 companion 原生调用。"
     },
     {
       "id": "N07",
@@ -1154,16 +1170,21 @@
       ],
       "title": "Box.value / unbox() 与 Rc.value 字段投影",
       "specs": [
-        "0359"
+        "0359",
+        "0681",
+        "0685",
+        "0689",
+        "0693",
+        "0701"
       ],
-      "note": "SPEC-0359 在细化层交付 Rc 构造、share() 与 Rc.value 投影（p22）；Box.value / unbox() 待 L8 的 Guide 措辞确定后另开 Spec（2026-10-27 用户决定）。"
+      "note": "SPEC-0359 已交付 Rc 投影。SPEC-0693 恢复 Rc 内联资源字段的共享读取。SPEC-0681/0685 承接自有 Box 的只读载荷。SPEC-0689/0701 承接非空自有 Box 的拆箱交付。借用 MoveOnly 枚举的活动载荷仍归 N02/E3。"
     },
     {
       "id": "N08",
       "stage": "P2",
       "area": "errors",
       "priority": "must",
-      "status": "todo",
+      "status": "partial",
       "guide": "enabled",
       "phases": [
         2,
@@ -1174,7 +1195,28 @@
       "links": [
         "guide/09-nullability-errors.md"
       ],
-      "note": "文件 IO（L6）的硬前置。"
+      "specs": [
+        "0862",
+        "0866",
+        "0867",
+        "0876",
+        "0675",
+        "0727",
+        "0740",
+        "0742",
+        "0749",
+        "0781",
+        "0784",
+        "0785",
+        "0789",
+        "0797",
+        "0756",
+        "0822",
+        "0825",
+        "0838",
+        "0840"
+      ],
+      "note": "SPEC-0862/0867 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0866 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0876 接通 getOrNull 下标传播的接收者清理。SPEC-0675 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。原 config_parse 的 MoveOnly 枚举 Borrow Display 仍在跟踪。"
     },
     {
       "id": "N09",
@@ -1212,7 +1254,7 @@
       "stage": "P3",
       "area": "types",
       "priority": "must",
-      "status": "todo",
+      "status": "partial",
       "guide": "enabled",
       "phases": [
         2,
@@ -1221,6 +1263,8 @@
       ],
       "title": "值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable",
       "decision": "D1",
+      "specs": ["0860", "0863", "0865", "0868", "0747", "0814", "0815", "0821", "0823", "0827", "0828", "0829", "0833", "0834", "0836", "0844", "0847", "0848", "0855"],
+      "note": "SPEC-0814 接通 Copyable value class 的声明顺序结构比较，原 p35 在两个入口双宿主通过。SPEC-0815 接通八种可空整数的等值比较。SPEC-0747 接通 Boolean 和 Char 的同型可空及混合等值比较。SPEC-0863/0865 接通八种整数和有限结构值类 Map 键。SPEC-0868 接通按升序序列等值匹配的整数 Range 键，固定 Linux 的当前合流已通过 Range 和含 Range 的结构键双入口原生验收。SPEC-0821 接通非泛型 Copyable 枚举的 Map 键。SPEC-0823 复用既有 owner 路径接通含 String 的非泛型枚举 Map 键。SPEC-0827 接通含非泛型结构值类的 MoveOnly 枚举键，String 可由其他变体或值类字段持有。SPEC-0828 复用现有值类投影读取 Copyable 枚举字段。SPEC-0829 接通 0826 布局所支持的 Copyable 枚举结构键。SPEC-0844 提交闭合 Copyable 泛型值类的直接字段键验收。SPEC-0860 恢复具体 Copyable 枚举的嵌套结构等值。SPEC-0847 接通非泛型值类根中的闭合泛型值类字段。其余结构键和通用显示仍需后续切片。SPEC-0848 接通闭合 Copyable 泛型枚举根键的直接整数、Boolean、Char 载荷。",
       "links": [
         "proposals/v1-freeze-decisions.md"
       ]
@@ -1230,7 +1274,7 @@
       "stage": "P3",
       "area": "text-io",
       "priority": "must",
-      "status": "todo",
+      "status": "partial",
       "guide": "enabled",
       "phases": [
         2,
@@ -1238,7 +1282,8 @@
       ],
       "title": "字符串插值降级：\"${x}\" 要求 x : Display",
       "decision": "D2",
-      "note": "依赖 L1。"
+      "specs": ["0824", "0826", "0751"],
+      "note": "依赖 L1。SPEC-0824 使用普通活动字段读取及现有短共享调用接通标准 Copyable Result 的名义字段插值。SPEC-0826 接通普通 Copyable 枚举的内联值类及活动字段插值。SPEC-0839 接通原 text_log_summary 的受限可空 String 续流对照。原程序的 MoveOnly Borrow 枚举仍在跟踪。SPEC-0751 接通具名自有标准 Result 的活动 Err 名义载荷插值。"
     },
     {
       "id": "L3",
@@ -1262,14 +1307,17 @@
       "stage": "P3",
       "area": "types",
       "priority": "must",
-      "status": "todo",
+      "status": "partial",
       "guide": "needed",
       "phases": [
         2,
         4
       ],
       "title": "转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点",
-      "note": "属于“可能 abort 的 API 必须有不 abort 版本”规则（L20）的一部分。"
+      "specs": [
+        "0817"
+      ],
+      "note": "Guide 04 已启用八整数的 OrNull 转换，SPEC-0817 接通八种整数的 64 组组合，定向验收覆盖越界空值及既有 checked 转换。浮点与 Char 仍待启用规则。"
     },
     {
       "id": "L4",
@@ -1309,13 +1357,14 @@
       "stage": "P3",
       "area": "stdlib",
       "priority": "must",
-      "status": "todo",
+      "status": "partial",
       "guide": "needed",
       "phases": [
         2
       ],
       "title": "Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T",
-      "note": "N07 的规范前置。"
+      "note": "N07 的规范前置。已有前端投影和自有 Box 的只读原生切片分别见 SPEC-0681、SPEC-0685。",
+      "specs": ["0681", "0685"]
     },
     {
       "id": "L9a",
@@ -1361,8 +1410,8 @@
       "phases": [
         2
       ],
-      "title": "is E.Case 从 subject 推断类型实参；L0086→L0084 诊断码统一",
-      "note": "SPEC-0349 已落地 is Case 的 subject 推断：无实参 case type 从 subject（去掉 nullable）同一 enum 实例取 root 实参，覆盖 Result 的 is Ok / is Err；L0086→L0084 诊断码统一仍未做。"
+      "title": "is E.Case 从 subject 推断类型实参与期望类型诊断对齐",
+      "note": "SPEC-0349 已实现从同一 enum 实例推断无实参 case type，原 p37 两入口可运行。Guide 06 已规定 value-context 分支不满足期望类型报 L0084，无效类型测试报 L0106；L0086 保留给 callable 之外的 return。固定 Linux 两入口均已复核。Guide 对无实参 case type 的明确规则仍待同步。"
     },
     {
       "id": "L11",
@@ -1455,27 +1504,38 @@
       "stage": "P3",
       "area": "errors",
       "priority": "must",
-      "status": "active",
+      "status": "done",
       "guide": "enabled",
       "phases": [
         2
       ],
       "title": "丢弃 Result 返回值报诊断（must-use）",
-      "decision": "D14"
+      "decision": "D14",
+      "specs": [
+        "0570"
+      ],
+      "note": "PR #513 的最终双宿主 CI 已通过。传播由 N08 单独验收。"
     },
     {
       "id": "L18",
       "stage": "P3",
       "area": "types",
       "priority": "must",
-      "status": "todo",
-      "guide": "needed",
+      "status": "done",
+      "guide": "enabled",
       "phases": [
         1,
         2
       ],
-      "title": "value class 局部解构改为按字段名匹配",
-      "decision": "D15"
+      "title": "value class 局部解构按字段名匹配",
+      "decision": "D15",
+      "specs": [
+        "0392"
+      ],
+      "links": [
+        "guide/12-collections-destructuring.md#解构与-componentn"
+      ],
+      "note": "D15 已启用。SPEC-0392 §61、§62 和 §64 验收字段名绑定、可见性及退役自动 componentN。PR #512 的 macOS 和 Linux 均以单文件、项目两布局通过逆序正例 z09 和丢弃拒例 z04。"
     },
     {
       "id": "L19",
@@ -1499,8 +1559,8 @@
       "stage": "P3",
       "area": "errors",
       "priority": "must",
-      "status": "todo",
-      "guide": "needed",
+      "status": "partial",
+      "guide": "enabled",
       "phases": [
         2,
         4,
@@ -1510,19 +1570,34 @@
       "links": [
         "proposals/v0.46-language-decisions.md"
       ],
-      "note": "错误模型决策（2026-10-22）：不引入异常与 try/catch。"
+      "specs": [
+        "0870",
+        "0873",
+        "0874",
+        "0876",
+        "0668",
+        "0682",
+        "0817",
+        "0819",
+        "0841"
+      ],
+      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0668 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。"
     },
     {
       "id": "L14",
       "stage": "P3",
       "area": "release",
       "priority": "must",
-      "status": "todo",
-      "guide": "needed",
+      "status": "done",
+      "guide": "enabled",
       "phases": [],
-      "title": "把 v1 不做的内容移出 Guide：unsafe/extern/RawPtr、线程/channel 预声明 API",
+      "title": "按 D6 将 unsafe、extern 与 RawPtr 草图移出 Guide",
       "decision": "D6",
-      "note": "D6 已决：unsafe/extern/RawPtr 移到 proposals；线程 API 按 D5 保留受限版（T1）。"
+      "links": [
+        "guide/13-program-runtime-standard-library.md#受控底层能力的边界",
+        "proposals/unsafe-and-ffi-boundary.md"
+      ],
+      "note": "Guide 13 记录 v1 的边界并指向候选草图。D5 要求的受限线程与 channel 仍由 T1 交付。"
     },
     {
       "id": "S1",
@@ -1603,15 +1678,16 @@
       "stage": "P3",
       "area": "collections",
       "priority": "should",
-      "status": "todo",
-      "guide": "needed",
+      "status": "partial",
+      "guide": "enabled",
       "phases": [
         2,
         3,
         4
       ],
       "title": "Map 带初值构造 mapOf(\"a\" to 1)",
-      "note": "依赖 E4 的 Pair 可见性。"
+      "note": "依赖 E4 标准源接入。Guide v0.51 启用标准 Pair 与中缀 to，SPEC-0832 首片验收；非空 mapOf 参数推导、重复键和清理待后继合同。",
+      "specs": ["0832"]
     },
     {
       "id": "S7",
@@ -1631,7 +1707,7 @@
       "stage": "P4",
       "area": "text-io",
       "priority": "must",
-      "status": "todo",
+      "status": "partial",
       "guide": "enabled",
       "phases": [
         2,
@@ -1643,14 +1719,19 @@
         "guide/13-program-runtime-standard-library.md",
         "proposals/text-input-and-io.md"
       ],
-      "note": "SPEC-0366仅启用已批准表面，不证明实现；SPEC-0367已验收String创建长度前置；SPEC-0368实施可信文本扩展与字节基础，split/lines等仍待后继；未列出索引/indexOf/startsWith/toInt等旧规划目标保留，签名由后继合同冻结。"
+      "note": "SPEC-0366仅启用已批准表面，不证明实现；SPEC-0367已验收String创建长度前置；SPEC-0368实施可信文本扩展与字节基础，SPEC-0731 接通公开 split/lines 与 parseLong；未列出索引/indexOf/startsWith/toInt等旧规划目标保留，签名由后继合同冻结。SPEC-0746 接通活动 String 字段的显式复制。SPEC-0663 对齐 String 和整数 checkedPlus 的同名分派。",
+      "specs": [
+        "0663",
+        "0731",
+        "0746"
+      ]
     },
     {
       "id": "L6",
       "stage": "P4",
       "area": "text-io",
       "priority": "must",
-      "status": "todo",
+      "status": "partial",
       "guide": "enabled",
       "phases": [
         2,
@@ -1664,14 +1745,15 @@
         "proposals/text-input-and-io.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。"
+      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。",
+      "specs": ["0831", "0842"]
     },
     {
       "id": "L21",
       "stage": "P4",
       "area": "text-io",
       "priority": "must",
-      "status": "todo",
+      "status": "partial",
       "guide": "enabled",
       "phases": [
         2,
@@ -1680,7 +1762,16 @@
       ],
       "title": "main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1",
       "decision": "D9",
-      "note": "依赖 E4 与 L1。",
+      "note": "依赖 E4 与 L1。SPEC-0858/0859 接通内建 Result<Unit, String>；SPEC-0861 的直接类与 Copyable 枚举错误已在两宿主验收；MoveOnly 枚举错误的入口、共享 formatter 和活跃载荷析构通过两宿主定向回归。SPEC-0825 的普通返回保留活动 Result 的原载体和入口清理顺序。SPEC-0830 复用已交付的活动 Err 字段共享 loan 接通错误类的显式 Display 方法，格式化后保留原载体交给进程入口。SPEC-0846 接通八种整数、Boolean 和 Char 错误的既有 Display。",
+      "specs": [
+        "0858",
+        "0859",
+        "0861",
+        "0864",
+        "0732",
+        "0830",
+        "0846"
+      ],
       "links": [
         "proposals/v1-freeze-decisions.md"
       ]
@@ -1704,7 +1795,7 @@
         "proposals/thread-transfer.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖 N04（move 闭包）与 L6 runtime；用第七个验收程序验收。2026-10-22 用户确认 v1 必须提供最基础的线程能力（spawn/join，以及 channel），与生态 M4 一致。"
+      "note": "依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide 07 的 thread 参数表写 Unit，Guide 13 的公开签名写 T，正式接线前待统一。"
     },
     {
       "id": "L6b",
@@ -1735,9 +1826,10 @@
         6
       ],
       "title": "十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净",
-      "note": "主干双宿主已有 2 / 10 运行证据，八个程序的阻塞与首败阶段见 SPEC-0567。全部程序的运行与 sanitizer 尚待验收。",
+      "note": "主干双宿主已有 2 / 10 运行证据，八个程序的阻塞与首败阶段见 SPEC-0567。SPEC-0857 的候选补通原始 word_count 的 macOS/Linux 双入口及 Linux 定向 sanitizer；主干 260881ea 的正式 Linux 归档通过前两程序的两种布局，macOS 同次归档待验。",
       "specs": [
-        "0567"
+        "0567",
+        "0857"
       ]
     },
     {
@@ -1753,12 +1845,16 @@
         4
       ],
       "title": "Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE",
-      "note": "回归门禁覆盖 Guide 01–13，主干双宿主 148 / 164 能力通过，离线全语料对账见 SPEC-0567。剩余 16 个探针需逐项解封，按 D16 Z9 分离目标期望与未实现登记。",
+      "note": "回归门禁覆盖 Guide 01–13，主干双宿主 148 / 164 能力通过，离线全语料对账见 SPEC-0567。SPEC-0807 为离线回执绑定原布局命令和编译器路径。SPEC-0808 从冻结语料复验项目变换。SPEC-0809 核对预期 Abort 的完整 stderr 与入口源码位置。SPEC-0820 按公开诊断编号和原源码范围核验全部前端拒例。SPEC-0831/0832 的 z07、s02、s03 原样通过本地 macOS 与固定 Linux 双入口，本地合流候选登记 159/164；正式候选 CI 和剩余阻塞以 Conformance Oracle 账本为准。目标期望与未实现登记按 D16 Z9 继续迁移。",
       "links": [
         "proposals/v1-freeze-decisions.md"
       ],
       "specs": [
-        "0567"
+        "0567",
+        "0807",
+        "0808",
+        "0809",
+        "0820"
       ]
     },
     {
@@ -1773,9 +1869,15 @@
       ],
       "title": "Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序",
       "specs": [
-        "0266"
+        "0266",
+        "0871",
+        "0872",
+        "0875",
+        "0812",
+        "0850",
+        "0854"
       ],
-      "note": "已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。raii_state_machine 和 varint_codec 的两种 rooted Unit 输入已通过 Linux ASan/LSan，见 SPEC-0567。全矩阵及其余八个程序仍待覆盖。"
+      "note": "已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。SPEC-0567 和 SPEC-0812 已复核 raii_state_machine、varint_codec 的原始双布局，并在本地接通 word_count 双布局。正常返回探针的候选本地证据为 132/143，覆盖 264/286 布局，含标准库导入与 Result 进程入口。SPEC-0872/0875 记录导出、应用插桩见证与正式归档来源合同。主干 260881ea 的正式 Linux ASan/LSan 归档复核两程序四布局，联合发布证据与整矩阵仍待覆盖。"
     },
     {
       "id": "V4",
@@ -1804,7 +1906,15 @@
       "guide": "none",
       "phases": [],
       "title": "README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子",
-      "note": "README 与 tour 已于 10-15 按实测改写。"
+      "note": "README 与 tour 已于 10-15 按实测改写。SPEC-0659、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。",
+      "specs": [
+        "0659",
+        "0691",
+        "0700",
+        "0737",
+        "0741",
+        "0816"
+      ]
     },
     {
       "id": "V6",
@@ -1818,7 +1928,22 @@
       ],
       "title": "v1.0 发行：双宿主安装包、使用材料与已知限制",
       "specs": [
-        "0272"
+        "0272",
+        "0722",
+        "0733",
+        "0745",
+        "0750",
+        "0766",
+        "0770",
+        "0805",
+        "0811",
+        "0812",
+        "0813",
+        "0850",
+        "0851",
+        "0853",
+        "0854",
+        "0856"
       ],
       "links": [
         "proposals/measurement-distribution.md",

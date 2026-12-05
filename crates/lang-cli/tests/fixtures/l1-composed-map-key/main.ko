@@ -1,0 +1,13 @@
+value class Key<T>(val item: T)
+value class Outer(val leaf: Key<Long>, val tag: Int)
+
+fun main(): Unit {
+    var table = mutableMapOf<Outer, Int>()
+    table.put(Outer(Key<Long>(4294967336L), 7), 9)
+    table.put(Outer(Key<Long>(4294967336L), 7), 19)
+    if (table.size != 1 || table.get(Outer(Key<Long>(4294967336L), 7)) != 19 ||
+        table.contains(Outer(Key<Long>(40L), 7)) || table.contains(Outer(Key<Long>(4294967336L), 8))) {
+        error("closed generic field and outer tag identify the key")
+    }
+    println("composite map keys")
+}

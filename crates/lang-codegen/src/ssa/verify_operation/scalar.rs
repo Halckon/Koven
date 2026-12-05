@@ -46,15 +46,11 @@ pub(super) fn comparison_contract(
                     Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
                 )
                 || left.is_some_and(|ty| module.is_null_only(ty))
-                || left
-                    .and_then(|ty| module.inline_nullable(ty))
-                    .is_some_and(|(inner, niche)| {
-                        !niche
-                            && matches!(
-                                module.type_kind(inner),
-                                Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
-                            )
-                    })
+                || left.is_some_and(|ty| module.inline_nullable_scalar_equality_inner(ty).is_some())
+                || matches!(
+                    left.and_then(|ty| module.type_kind(module.map_result_value(ty)?)),
+                    Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
+                )
         }
         ComparisonOperator::LessThan
         | ComparisonOperator::LessThanOrEqual
@@ -203,7 +199,16 @@ mod tests {
         };
         assert!(equal(left, left));
         assert!(!equal(left, wide));
-        assert!(!equal(query, query));
+        assert!(equal(query, query));
+        assert!(!equal(query, nullable_left));
+        assert!(!comparison_contract(
+            module,
+            function,
+            ComparisonOperator::LessThan,
+            query,
+            query,
+            &[EntityType::Value(boolean)],
+        ));
         assert!(equal(nullable_left, nullable_left));
         assert!(equal(nullable_wide, nullable_wide));
         assert!(!equal(nullable_left, nullable_wide));

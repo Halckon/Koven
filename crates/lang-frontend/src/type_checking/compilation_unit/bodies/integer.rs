@@ -5,6 +5,7 @@ use crate::type_checking::{IntegerOperationKind, UnitExpressionId, UnitTypeId};
 pub struct UnitIntegerOperationDescriptor {
     expression: UnitExpressionId,
     receiver: UnitExpressionId,
+    argument: Option<UnitExpressionId>,
     receiver_type: UnitTypeId,
     result_type: UnitTypeId,
     kind: IntegerOperationKind,
@@ -13,6 +14,7 @@ impl UnitIntegerOperationDescriptor {
     pub(crate) const fn new(
         expression: UnitExpressionId,
         receiver: UnitExpressionId,
+        argument: Option<UnitExpressionId>,
         receiver_type: UnitTypeId,
         result_type: UnitTypeId,
         kind: IntegerOperationKind,
@@ -20,6 +22,7 @@ impl UnitIntegerOperationDescriptor {
         Self {
             expression,
             receiver,
+            argument,
             receiver_type,
             result_type,
             kind,
@@ -34,6 +37,11 @@ impl UnitIntegerOperationDescriptor {
     #[must_use]
     pub const fn receiver(self) -> UnitExpressionId {
         self.receiver
+    }
+    /// 返回在接收者之后求值的实参。
+    #[must_use]
+    pub const fn argument(self) -> Option<UnitExpressionId> {
+        self.argument
     }
     /// 返回已绑定的整数类型。
     #[must_use]
@@ -57,6 +65,10 @@ impl super::CompilationUnitTypes {
         use crate::type_checking::{ExpressionCategory, UnitTypeKind, integer::is_integer_builtin};
         let mut previous = None;
         self.integer_operations.iter().all(|fact| {
+            let integer = |ty| {
+                matches!(self.types().get(ty), Some(UnitTypeKind::Builtin(builtin))
+                    if is_integer_builtin(*builtin))
+            };
             let ordered = previous.is_none_or(|expression| expression < fact.expression);
             previous = Some(fact.expression);
             ordered
@@ -65,15 +77,34 @@ impl super::CompilationUnitTypes {
                 && self.expression_type(fact.expression) == Some(fact.result_type)
                 && self.expression_type(fact.receiver) == Some(fact.receiver_type)
                 && self.expression_category(fact.expression) == Some(ExpressionCategory::Temporary)
-                && [fact.receiver_type, fact.result_type]
-                    .into_iter()
-                    .all(|ty| {
-                        matches!(self.types().get(ty), Some(UnitTypeKind::Builtin(builtin))
-                        if is_integer_builtin(*builtin))
-                    })
+                && integer(fact.receiver_type)
                 && match fact.kind {
-                    IntegerOperationKind::Invert => fact.receiver_type == fact.result_type,
-                    IntegerOperationKind::CheckedConvert => true,
+                    IntegerOperationKind::Invert => {
+                        fact.argument.is_none() && fact.receiver_type == fact.result_type
+                    }
+                    IntegerOperationKind::CheckedConvert => {
+                        fact.argument.is_none() && integer(fact.result_type)
+                    }
+                    IntegerOperationKind::ConvertOrNull => {
+                        fact.argument.is_none()
+                            && matches!(self.types().get(fact.result_type),
+                                Some(UnitTypeKind::Nullable(inner)) if integer(*inner))
+                    }
+                    IntegerOperationKind::CheckedArithmetic(_) => {
+                        self.types().get(fact.result_type)
+                            == Some(&UnitTypeKind::Nullable(fact.receiver_type))
+                            && fact.argument.is_some_and(|argument| {
+                                argument != fact.expression
+                                    && argument.source_unit() == fact.expression.source_unit()
+                                    && self.expression_type(argument).is_some_and(|ty| {
+                                        ty == fact.receiver_type
+                                            || self.types().get(ty)
+                                                == Some(&UnitTypeKind::Builtin(
+                                                    crate::type_checking::BuiltinType::Nothing,
+                                                ))
+                                    })
+                            })
+                    }
                 }
         })
     }

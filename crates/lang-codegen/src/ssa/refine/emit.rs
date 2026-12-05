@@ -214,6 +214,9 @@ impl Emitter<'_> {
             ROp::StringByteLength { source } => Operation::StringByteLength {
                 source: loan(self.get(*source, span)?, span)?,
             },
+            ROp::StdoutWrite { source } => Operation::StdoutWrite {
+                source: loan(self.get(*source, span)?, span)?,
+            },
             ROp::StringByteAt { source, index } => Operation::StringByteAt {
                 source: loan(self.get(*source, span)?, span)?,
                 index: self.value(*index, span)?,
@@ -281,6 +284,10 @@ impl Emitter<'_> {
                 tagged: *tagged,
                 variant: *variant,
                 payload: self.value(*payload, span)?,
+            },
+            ROp::TaggedTake { owner, variant } => Operation::TaggedTake {
+                owner: self.value(*owner, span)?,
+                variant: *variant,
             },
             ROp::TaggedDiscriminant { owner } => Operation::TaggedDiscriminant {
                 owner: self.value(*owner, span)?,
@@ -416,6 +423,9 @@ impl Emitter<'_> {
                 receiver: loan(self.get(*receiver, span)?, span)?,
                 field: *field,
                 value: self.value(*value, span)?,
+            },
+            ROp::BoxUnbox { owner } => Operation::BoxUnbox {
+                owner: self.value(*owner, span)?,
             },
             ROp::HeapPayloadPlace { owner } => Operation::HeapPayloadPlace {
                 owner: self.value(*owner, span)?,

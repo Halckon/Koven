@@ -20,7 +20,8 @@ fn text_primitive_from_tag(tag: u8) -> TextPrimitiveKind {
         1 => TextPrimitiveKind::ByteAt,
         2 => TextPrimitiveKind::Utf8ErrorOffset,
         3 => TextPrimitiveKind::CopyBytes,
-        _ => TextPrimitiveKind::CopySlice,
+        4 => TextPrimitiveKind::CopySlice,
+        _ => TextPrimitiveKind::StdoutWrite,
     }
 }
 
@@ -96,7 +97,7 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::proof]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 5);
+    kani::assume(tag < 6);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -104,7 +105,7 @@ fn verify_text_primitive_signatures_exhaustive() {
     assert!(!matches!(result, TextOperandType::Bytes));
 
     match kind {
-        TextPrimitiveKind::ByteLength => {
+        TextPrimitiveKind::ByteLength | TextPrimitiveKind::StdoutWrite => {
             assert_eq!(params.len(), 1);
             assert!(matches!(
                 params[0],

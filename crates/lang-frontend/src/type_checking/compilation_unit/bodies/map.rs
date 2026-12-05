@@ -105,13 +105,26 @@ impl UnitMapSizeDescriptor {
     }
 }
 
-/// compilation-unit 中 Map 的 `contains` 方法调用描述符。
+/// Map 查询的源码形态，决定操作数顺序及一次查询后的取反。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnitMapContainsForm {
+    /// 接收者先于键实参。
+    Method,
+    /// 键先于 Map；`!in` 对同次查询取反。
+    Infix {
+        /// Whether the source operator is `!in`.
+        negated: bool,
+    },
+}
+
+/// compilation-unit 中经 Phase 2 检查的 Map 包含性查询。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitMapContainsDescriptor {
     expression: UnitExpressionId,
     receiver: UnitExpressionId,
     key: UnitExpressionId,
     key_type: UnitTypeId,
+    form: UnitMapContainsForm,
 }
 
 impl UnitMapContainsDescriptor {
@@ -120,16 +133,18 @@ impl UnitMapContainsDescriptor {
         receiver: UnitExpressionId,
         key: UnitExpressionId,
         key_type: UnitTypeId,
+        form: UnitMapContainsForm,
     ) -> Self {
         Self {
             expression,
             receiver,
             key,
             key_type,
+            form,
         }
     }
 
-    /// 返回 `contains` 调用的表达式节点。
+    /// 返回包含性查询的表达式节点。
     #[must_use]
     pub const fn expression(self) -> UnitExpressionId {
         self.expression
@@ -151,6 +166,11 @@ impl UnitMapContainsDescriptor {
     #[must_use]
     pub const fn key_type(self) -> UnitTypeId {
         self.key_type
+    }
+    /// 返回经过检查的查询形态。
+    #[must_use]
+    pub const fn form(self) -> UnitMapContainsForm {
+        self.form
     }
 }
 

@@ -148,6 +148,8 @@ mod initializers;
 mod intrinsic_box_rc;
 #[path = "multifile_type_checking/intrinsic_containers.rs"]
 mod intrinsic_containers;
+#[path = "multifile_type_checking/intrinsic_get_or_null.rs"]
+mod intrinsic_get_or_null;
 #[path = "multifile_type_checking/iteration.rs"]
 mod iteration;
 #[path = "multifile_type_checking/lambdas.rs"]

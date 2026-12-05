@@ -8,6 +8,7 @@ mod requirements;
 use requirements::RuntimeRequirements;
 #[cfg(test)]
 mod narrow_tests;
+mod stdout_write;
 pub(crate) mod string;
 
 use std::{
@@ -42,6 +43,7 @@ pub(super) struct RuntimeAbi<'ctx> {
     /// `  at path:line:column\n` for aborts emitted by the instruction being lowered.
     abort_location: RefCell<Option<String>>,
     write: Option<FunctionValue<'ctx>>,
+    stdout_write: Option<FunctionValue<'ctx>>,
     free: Option<FunctionValue<'ctx>>,
     payload_sizes: BTreeMap<SsaTypeId, u64>,
     shared_allocation_sizes: BTreeMap<SsaTypeId, u64>,
@@ -77,16 +79,25 @@ impl<'ctx> RuntimeAbi<'ctx> {
             function
         });
         // Aborts also write their report to stderr (SPEC-0355).
-        let write = (requirements.needs_print || requirements.needs_abort).then(|| {
-            llvm.add_function(
-                "write",
-                size_type.fn_type(
-                    &[context.i32_type().into(), pointer.into(), size_type.into()],
-                    false,
-                ),
-                None,
-            )
-        });
+        let write = (requirements.needs_print
+            || requirements.needs_abort
+            || requirements.needs_stdout_write)
+            .then(|| {
+                llvm.add_function(
+                    "write",
+                    size_type.fn_type(
+                        &[context.i32_type().into(), pointer.into(), size_type.into()],
+                        false,
+                    ),
+                    None,
+                )
+            });
+        let stdout_write = if requirements.needs_stdout_write {
+            let write = write.ok_or_else(|| LlvmAdapterError::Build("write 未声明".into()))?;
+            Some(stdout_write::define(context, llvm, size_type, write)?)
+        } else {
+            None
+        };
         let abort_helpers = match (abort, write) {
             (Some(abort), Some(write)) => Some(abort::AbortHelpers::define(
                 context, llvm, size_type, write, abort,
@@ -124,7 +135,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
         };
 
         let mut payload_sizes = BTreeMap::new();
-        for owner in requirements.allocated_owners {
+        for owner in requirements.heap_payload_owners {
             let payload = module.heap_payload(owner).ok_or_else(|| {
                 LlvmAdapterError::InvalidSsa("heap owner 缺少已定义 payload".to_owned())
             })?;
@@ -174,6 +185,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
             abort_helpers,
             abort_location: RefCell::new(None),
             write,
+            stdout_write,
             free,
             payload_sizes,
             shared_allocation_sizes,
@@ -187,6 +199,12 @@ impl<'ctx> RuntimeAbi<'ctx> {
         self.free
     }
 
+    pub(super) fn heap_payload_size(&self, owner: SsaTypeId) -> Result<u64, LlvmAdapterError> {
+        self.payload_sizes.get(&owner).copied().ok_or_else(|| {
+            LlvmAdapterError::InvalidSsa("heap owner 缺少 target-derived payload size".to_owned())
+        })
+    }
+
     pub(super) fn allocate(
         &self,
         builder: &Builder<'ctx>,
@@ -195,9 +213,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
         payload: BasicValueEnum<'ctx>,
         name: &str,
     ) -> Result<PointerValue<'ctx>, LlvmAdapterError> {
-        let size = self.payload_sizes.get(&owner).copied().ok_or_else(|| {
-            LlvmAdapterError::InvalidSsa("heap allocation 缺少 target-derived size".to_owned())
-        })?;
+        let size = self.heap_payload_size(owner)?;
         let malloc = self
             .malloc
             .ok_or_else(|| LlvmAdapterError::Build("malloc 未声明".to_owned()))?;

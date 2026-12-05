@@ -149,7 +149,10 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
             [
                 "koven-std/koven/algorithms/ranges.ko",
                 "koven-std/koven/core/display.ko",
+                "koven-std/koven/core/pair.ko",
                 "koven-std/koven/core/result.ko",
+                "koven-std/koven/io/path.ko",
+                "koven-std/koven/io/stdout.ko",
                 "koven-std/koven/text/text.ko",
                 "User.ko",
             ]

@@ -737,3 +737,49 @@ fn discarded_result_reports_the_same_error_in_single_and_project_check() {
         }
     }
 }
+
+#[test]
+fn result_propagation_keeps_the_generic_sequence_layout_boundary() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    fs::write(
+        &source,
+        r#"fun <T: Copyable> count(own result: Result<List<T>, String>): Result<Int, String> {
+    val values = result?
+    return Ok(values.size)
+}"#,
+    )
+    .unwrap();
+    let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("error[L0165]") && stderr.contains("error propagation"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn float_compound_assignment_does_not_admit_a_captured_binding() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    fs::write(
+        &source,
+        r#"fun main(): Unit {
+    var outer = 2.0
+    val retained = { outer += 1.0; println("capture") }
+    val local = { var inner = 4.0; inner += 2.0; println("local") }
+}
+"#,
+    )
+    .unwrap();
+    let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("error[L0165]") && stderr.contains("main.ko:3:"),
+        "{stderr}"
+    );
+}

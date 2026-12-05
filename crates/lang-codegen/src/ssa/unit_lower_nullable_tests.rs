@@ -715,3 +715,274 @@ fn assert_projected_when_boundary(original: &str, path: &str, invoke: &str) {
         assert_eq!(sources.slice(span), Ok(&original[start..]));
     }
 }
+
+#[test]
+fn copyable_get_or_null_elvis_extracts_only_when_present_and_calls_fallback_only_when_absent() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+
+    let source = UnitSource::analyze(
+        "lookup.ko",
+        r#"
+fun fallback(): Double = 4.5
+fun read(values: List<Double>, index: Int): Double = values.getOrNull(index) ?: fallback()
+"#,
+    )
+    .expect("typed source");
+    source.assert_frontend_clean();
+    let read = source.declaration("read", SymbolKind::Function);
+    let fallback = source.declaration("fallback", SymbolKind::Function);
+    let (program, entry) = source.lower_entry(read).expect("verified nullable lookup");
+    let module = program.module(entry.module()).unwrap();
+    let function = module.function(entry).unwrap();
+    let fallback = module
+        .functions
+        .iter()
+        .find(|function| function.origin.span() == source.declaration_span(fallback))
+        .unwrap();
+    let mut branches = function.blocks.iter().filter_map(|block| {
+        let TerminatorKind::NullableBranch {
+            when_null,
+            when_non_null,
+            ..
+        } = &block.terminator.as_ref()?.kind
+        else {
+            return None;
+        };
+        Some((when_null, when_non_null))
+    });
+    let (absent, present) = branches.next().expect("Elvis presence decision");
+    assert!(branches.next().is_none());
+    let calls = function
+        .instructions
+        .iter()
+        .filter(|instruction| {
+            matches!(instruction.operation, Operation::DirectCall { callee, .. } if callee == fallback.id)
+        })
+        .collect::<Vec<_>>();
+    let [call] = calls.as_slice() else {
+        panic!("one fallback call");
+    };
+    assert_eq!(call.block, absent.target);
+    let takes = function
+        .instructions
+        .iter()
+        .filter(|instruction| matches!(instruction.operation, Operation::NullableTake { .. }))
+        .collect::<Vec<_>>();
+    let [take] = takes.as_slice() else {
+        panic!("one nullable payload extraction");
+    };
+    assert_eq!(take.block, present.target);
+
+    super::verify::verify_program(&program).expect("lookup SSA validates");
+    crate::llvm::render_verified_program(&program).expect("lookup LLVM validates");
+}
+
+#[test]
+fn projected_get_or_null_borrows_the_field_and_reads_only_the_in_bounds_edge() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+
+    let source = UnitSource::analyze(
+        "field_lookup.ko",
+        r#"
+class Batch(val entries: Array<Int>)
+fun read(own batch: Batch, index: Int): Int? = batch.entries.getOrNull(index)
+"#,
+    )
+    .expect("typed field lookup");
+    source.assert_frontend_clean();
+    let declaration = source.declaration("read", SymbolKind::Function);
+    let (program, entry) = source
+        .lower_entry(declaration)
+        .expect("verified field lookup");
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let instructions = &function.instructions;
+
+    let (element, container) = instructions
+        .iter()
+        .find_map(|instruction| match instruction.operation {
+            Operation::ContainerElementPlace {
+                owner: EntityId::Loan(loan),
+                ..
+            } => Some((instruction, EntityId::Loan(loan))),
+            _ => None,
+        })
+        .expect("one element place from the shared container loan");
+    let (loan, field_place) = instructions
+        .iter()
+        .find_map(|instruction| match instruction.operation {
+            Operation::BorrowBegin {
+                place,
+                kind: LoanKind::Shared,
+            } => instruction
+                .results
+                .first()
+                .map(|loan| (*loan, EntityId::Place(place))),
+            _ => None,
+        })
+        .expect("one field borrow");
+    assert!(instructions.iter().any(|instruction| {
+        instruction.results.contains(&field_place)
+            && matches!(instruction.operation, Operation::FieldPlace { .. })
+    }));
+    let transported = transported_entities(function, loan);
+    assert!(transported.contains(&container));
+    assert!(instructions.iter().any(|instruction| {
+        matches!(instruction.operation, Operation::ContainerLength { owner }
+            if transported.contains(&owner))
+    }));
+    assert!(instructions.iter().any(|instruction| {
+        matches!(instruction.operation, Operation::BorrowEnd { loan }
+            if transported.contains(&EntityId::Loan(loan)))
+    }));
+
+    let [EntityId::Place(element_place)] = element.results.as_slice() else {
+        panic!("element instruction must form a place");
+    };
+    let read = instructions.iter().find(|instruction| {
+        matches!(instruction.operation, Operation::Read { source: crate::ssa::model::PlaceAccess::Place(place) } if place == *element_place)
+    }).expect("one Copyable element read");
+    assert_eq!(read.block, element.block);
+    let absent = instructions
+        .iter()
+        .find(|instruction| matches!(instruction.operation, Operation::NullableNull { .. }))
+        .expect("one bounds failure value");
+    assert!(function.blocks.iter().any(|block| {
+        matches!(block.terminator.as_ref().map(|terminator| &terminator.kind),
+            Some(TerminatorKind::Conditional { when_true, when_false, .. })
+            if when_true.target == read.block && when_false.target == absent.block)
+    }));
+
+    super::verify::verify_program(&program).expect("field lookup SSA validates");
+    crate::llvm::render_verified_program(&program).expect("field lookup LLVM validates");
+}
+
+#[test]
+fn get_or_null_result_error_ends_receiver_loan_before_dropping_the_owner() {
+    use crate::ssa::unit_lower_test_support as support;
+
+    let mut sources = SourceMap::new();
+    let (result_id, result) = support::parsed(
+        &mut sources,
+        "result.ko",
+        include_str!("../../../lang-std/koven/core/result.ko"),
+    );
+    let (app_id, app) = support::parsed(
+        &mut sources,
+        "index_result.ko",
+        r#"package app
+fun index(ok: Boolean): Result<Int, Int> {
+    if (ok) { return Ok(0) }
+    return Err(73)
+}
+fun make(): List<Int> = listOf(7)
+fun read(ok: Boolean): Result<Int, Int> {
+    val value = make().getOrNull(index(ok)?)
+    if (value == null) { return Ok(-1) }
+    return Ok(value)
+}
+"#,
+    );
+    let inputs = [
+        SourceUnitInput::new("std", "koven/core/result.ko", result_id, &result),
+        SourceUnitInput::new("app", "app/Main.ko", app_id, &app),
+    ];
+    let (mut environment, types) = standard_environments();
+    environment
+        .authorize_builtin_source(&sources, result_id)
+        .unwrap();
+    let (names, typed, owned) = support::analyze(&sources, &inputs, &environment, &types);
+    let (program, entry) = super::unit_lower::lower_scalar_unit_with_entry(
+        &sources,
+        &inputs,
+        &names,
+        &types,
+        &typed,
+        &owned,
+        support::declaration(&names, "app", "read"),
+    )
+    .expect("verified index propagation");
+    let module = program.module(entry.module()).unwrap();
+    let function = module.function(entry).unwrap();
+
+    let call_result = |name| {
+        let id = support::declaration(&names, "app", name);
+        let declaration = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|item| item.id() == id)
+            .unwrap();
+        let span = app.ast().items().get(declaration.root()).unwrap().span();
+        let callee = module
+            .functions
+            .iter()
+            .find(|function| function.origin.span() == span)
+            .unwrap();
+        function
+            .instructions
+            .iter()
+            .find(|instruction| {
+                matches!(instruction.operation, Operation::DirectCall { callee: id, .. } if id == callee.id)
+            })
+            .expect("direct call in index lookup")
+            .results[0]
+    };
+    let EntityId::Value(owner) = call_result("make") else {
+        panic!("make returns the temporary owner");
+    };
+    let place = function
+        .instructions
+        .iter()
+        .find(|item| item.operation == Operation::RootPlace { owner })
+        .expect("temporary receiver place");
+    let EntityId::Place(place) = place.results[0] else {
+        panic!("temporary receiver place identity");
+    };
+    let loan = function
+        .instructions
+        .iter()
+        .find(|instruction| {
+            instruction.operation
+                == Operation::BorrowBegin {
+                    place,
+                    kind: LoanKind::Shared,
+                }
+        })
+        .expect("actual receiver shared borrow");
+    let loans = transported_entities(function, loan.results[0]);
+    let owners = transported_entities(function, EntityId::Value(owner));
+    let index_results = transported_entities(function, call_result("index"));
+
+    let mut drops = 0;
+    let mut error_returns = 0;
+    for (drop_at, drop) in function.instructions.iter().enumerate() {
+        if !matches!(drop.operation, Operation::Drop { owner } if owners.contains(&EntityId::Value(owner)))
+        {
+            continue;
+        }
+        drops += 1;
+        assert_eq!(function.instructions[..drop_at].iter().filter(|instruction| {
+            instruction.block == drop.block
+                && matches!(instruction.operation, Operation::BorrowEnd { loan } if loans.contains(&EntityId::Loan(loan)))
+        }).count(), 1, "exact receiver loan ends before its owner is dropped");
+        if matches!(
+            &function.blocks[drop.block.index()].terminator.as_ref().unwrap().kind,
+            TerminatorKind::Return { values }
+                if matches!(values.as_slice(), [value] if index_results.contains(&EntityId::Value(*value)))
+        ) {
+            error_returns += 1;
+        }
+    }
+    assert_eq!(drops, 2, "one receiver drop on each side of propagation");
+    assert_eq!(
+        error_returns, 1,
+        "the Err edge returns the original carrier"
+    );
+    super::verify::verify_program(&program).expect("index propagation SSA validates");
+    crate::llvm::render_verified_program(&program).expect("index propagation LLVM validates");
+}

@@ -80,6 +80,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "TYPE_MISMATCH",
       "oracle_derivation": "println expects String parameter; passing Int (40 + 2) emits TYPE_MISMATCH L0084",
+      "diagnostic_ranges": [
+        [
+          "L0084",
+          1,
+          44,
+          1,
+          45
+        ]
+      ],
       "source_lines": 1,
       "source_bytes": 48
     },
@@ -123,6 +132,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "INVALID_OPERAND_TYPES",
       "oracle_derivation": "comparing Byte with untyped Int literal 3 without conversion emits INVALID_OPERAND_TYPES L0085",
+      "diagnostic_ranges": [
+        [
+          "L0085",
+          1,
+          43,
+          1,
+          45
+        ]
+      ],
       "source_lines": 1,
       "source_bytes": 78
     },
@@ -370,47 +388,37 @@
       "expected_bytes": 5
     },
     "p15_elvis": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "elvis\n",
+      "v046_baseline_exempt": true,
+      "note": "SPEC-0635: expression-bodied Copyable nullable scalar parameter Elvis",
       "source_sha256": "75f1d8ac0260d541281d432ded22837644618f0c8e8c9ac2cb3fb2995ccc4d5e",
       "guide_chapter": "09-nullability-errors.md",
       "baseline_marker": "BE:UnsupportedNode",
-      "allowed_markers": [
-        "BE:UnsupportedNode",
-        "BE:MissingFact",
-        "FE:L0165"
+      "oracle_origin": "v046_spec_contract",
+      "spec_refs": [
+        "SPEC-0635"
       ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "N03"
-      ],
-      "target_stdout": "elvis\n",
-      "oracle_derivation": "f(null) evaluates null ?: 7 -> 7; 7 == 7 holds and prints 'elvis' (blocked by N03)",
+      "oracle_derivation": "f(null) evaluates null ?: 7 -> 7; 7 == 7 holds and prints 'elvis'",
       "source_lines": 2,
       "source_bytes": 89,
       "expected_lines": 1,
       "expected_bytes": 6
     },
     "p16_result_q": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "FE:L0165",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
-      ],
-      "target_stdout": "question\n",
+      "kind": "run_ok",
+      "stdout": "question\n",
       "v046_baseline_exempt": true,
-      "note": "Guide v0.46 E4 (SPEC-0349): Result in builtin env; ? lowering pending N08",
+      "note": "SPEC-0349 builtin Result; SPEC-0862 enables native error propagation in both public entry modes",
       "source_sha256": "1f98ad7148a4842b035b8f1c69996e189991a3b1ffd333794a1c17acb358405b",
       "guide_chapter": "09-nullability-errors.md",
       "baseline_marker": "FE:L0165",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
-        "SPEC-0349"
+        "SPEC-0349",
+        "SPEC-0862"
       ],
-      "roadmap_blockers": [
-        "N08"
-      ],
-      "oracle_derivation": "Result.Ok(21)? unwraps 21 in ? propagation; 21 * 2 == 42 prints 'question' (blocked by N08)",
+      "oracle_derivation": "twice(3) extracts the Ok value with ?, doubles it, and prints 'question'",
       "source_lines": 7,
       "source_bytes": 342,
       "expected_lines": 1,
@@ -569,6 +577,15 @@
       ],
       "diagnostic_symbol": "UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE",
       "oracle_derivation": "top-level runtime var counter violates Guide 05 D4 (SPEC-0343); rejected with UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE L0167",
+      "diagnostic_ranges": [
+        [
+          "L0167",
+          1,
+          1,
+          1,
+          4
+        ]
+      ],
       "source_lines": 3,
       "source_bytes": 128
     },
@@ -602,6 +619,22 @@
         "PARTIAL_MOVE"
       ],
       "oracle_derivation": "cur = cur.next moves non-Copyable Node? field out of borrowed/owned chain, emitting MOVE_FROM_BORROWED_BINDING L0133 and PARTIAL_MOVE L0132",
+      "diagnostic_ranges": [
+        [
+          "L0133",
+          4,
+          15,
+          4,
+          19
+        ],
+        [
+          "L0132",
+          5,
+          60,
+          5,
+          64
+        ]
+      ],
       "source_lines": 8,
       "source_bytes": 280
     },
@@ -662,28 +695,19 @@
       "expected_bytes": 7
     },
     "p28_companion": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "BE:UnsupportedNode",
-        "BE:UnsupportedSource",
-        "BE:MissingFact",
-        "FE:L0165"
-      ],
-      "target_stdout": "companion\n",
+      "kind": "run_ok",
+      "stdout": "companion\n",
       "v046_baseline_exempt": true,
-      "note": "Guide v0.46 anonymous companion { } syntax (SPEC-0342); SPEC-0323 fixed static role, native N06 pending",
+      "note": "SPEC-0323 static role; SPEC-0818 enables native anonymous companion calls in both public entry modes",
       "source_sha256": "5ae15f9b431ebf65c8b9fb6fd3c4d80294a4ec7186135e2effbbd9963b1a5b47",
       "guide_chapter": "08-class-family-members.md",
       "baseline_marker": "ERR",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
-        "SPEC-0342",
-        "SPEC-0323"
+        "SPEC-0323",
+        "SPEC-0818"
       ],
-      "roadmap_blockers": [
-        "N06"
-      ],
-      "oracle_derivation": "anonymous companion function C.make() returns 7 and prints 'companion' (blocked by N06)",
+      "oracle_derivation": "P.origin() constructs a Point through its anonymous companion, then the program prints 'companion'",
       "source_lines": 2,
       "source_bytes": 141,
       "expected_lines": 1,
@@ -768,21 +792,18 @@
       "expected_bytes": 10
     },
     "p35_value_eq": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "veq\n",
+      "v046_baseline_exempt": true,
+      "note": "SPEC-0814: Copyable value-class fields compare in declaration order in both native entries",
       "source_sha256": "182ca40d58f50a800ba3e3cbf99f3616a53165bf703e96dca478f4c14519b435",
       "guide_chapter": "03-types-generics.md",
       "baseline_marker": "BE:UnsupportedNode",
-      "allowed_markers": [
-        "BE:UnsupportedNode",
-        "BE:MissingFact",
-        "FE:L0165"
+      "oracle_origin": "v046_spec_contract",
+      "spec_refs": [
+        "SPEC-0814"
       ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "L1"
-      ],
-      "target_stdout": "veq\n",
-      "oracle_derivation": "structural equality Point(1, 2) == Point(1, 2) holds and prints 'veq' (blocked by L1)",
+      "oracle_derivation": "structural equality Point(1, 2) == Point(1, 2) holds and prints 'veq'",
       "source_lines": 2,
       "source_bytes": 114,
       "expected_lines": 1,
@@ -846,21 +867,18 @@
       "expected_bytes": 9
     },
     "p40_nested_generic_class": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "stack\n",
+      "v046_baseline_exempt": true,
+      "note": "SPEC-0719: append through the current inout receiver's MutableList field",
       "source_sha256": "14c59512f54ed7bcf38ec0e92d5a103ed73d5d70a9289022cb9e690d51724bb1",
       "guide_chapter": "03-types-generics.md",
       "baseline_marker": "BE:UnsupportedNode",
-      "allowed_markers": [
-        "BE:UnsupportedNode",
-        "BE:MissingFact",
-        "FE:L0165"
+      "oracle_origin": "v046_spec_contract",
+      "spec_refs": [
+        "SPEC-0719"
       ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "N01"
-      ],
-      "target_stdout": "stack\n",
-      "oracle_derivation": "Stack<Int>.push(1) mutates generic field items; size == 1 prints 'stack' (blocked by N01)",
+      "oracle_derivation": "Stack<Int>.push(1) mutates generic field items; size == 1 prints 'stack'",
       "source_lines": 4,
       "source_bytes": 216,
       "expected_lines": 1,
@@ -918,6 +936,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "WHEN_BRANCH_TYPE",
       "oracle_derivation": "when expression mixing Int (1) and String ('s') branches is rejected with WHEN_BRANCH_TYPE L0112 (D3)",
+      "diagnostic_ranges": [
+        [
+          "L0112",
+          1,
+          55,
+          1,
+          58
+        ]
+      ],
       "source_lines": 1,
       "source_bytes": 83
     },
@@ -1071,21 +1098,18 @@
       "expected_bytes": 11
     },
     "q03_fn_ref": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "fnref\n",
+      "v046_baseline_exempt": true,
+      "note": "SPEC-0837: explicit top-level function reference and its local indirect call run in both entry modes",
       "source_sha256": "d196edd105977d8231d300f78633d1b0fd431f4c67ec81009ba3c8fbdf67eccb",
       "guide_chapter": "07-calls-lambdas-closures.md",
       "baseline_marker": "FE:L0165",
-      "allowed_markers": [
-        "FE:L0165",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
+      "oracle_origin": "v046_spec_contract",
+      "spec_refs": [
+        "SPEC-0837"
       ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "N04"
-      ],
-      "target_stdout": "fnref\n",
-      "oracle_derivation": "callable reference ::inc applied to 1 yields 2 and prints 'fnref' (blocked by N04)",
+      "oracle_derivation": "explicit reference ::inc produces a function value; calling that value with 1 yields 2 and prints 'fnref'",
       "source_lines": 2,
       "source_bytes": 101,
       "expected_lines": 1,
@@ -1293,6 +1317,22 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "UNSUPPORTED_BORROW_FLOW",
       "oracle_derivation": "borrow T from this on generic class Holder<T> hits UNSUPPORTED_BORROW_FLOW L0164 (roadmap N09)",
+      "diagnostic_ranges": [
+        [
+          "L0164",
+          1,
+          43,
+          1,
+          49
+        ],
+        [
+          "L0164",
+          2,
+          49,
+          2,
+          56
+        ]
+      ],
       "source_lines": 2,
       "source_bytes": 134
     },
@@ -1344,6 +1384,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "UNRESOLVED_NAME",
       "oracle_derivation": "calling nonexistent method Int.fooBar() emits UNRESOLVED_NAME L0080",
+      "diagnostic_ranges": [
+        [
+          "L0080",
+          1,
+          41,
+          1,
+          47
+        ]
+      ],
       "source_lines": 1,
       "source_bytes": 65
     },
@@ -1356,6 +1405,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "UNRESOLVED_NAME",
       "oracle_derivation": "accessing nonexistent property String.length emits UNRESOLVED_NAME L0080",
+      "diagnostic_ranges": [
+        [
+          "L0080",
+          1,
+          45,
+          1,
+          51
+        ]
+      ],
       "source_lines": 1,
       "source_bytes": 67
     },
@@ -1378,42 +1436,36 @@
       "expected_bytes": 15
     },
     "s02_pair_builtin": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "pair\n",
+      "v046_baseline_exempt": true,
+      "note": "SPEC-0832: canonical standard Pair construction is available in both public entry modes",
       "source_sha256": "da2b12054c8606f0ff0198b05d0c473b7ee0e5e7ddbbafe959218cf0d0260ff2",
       "guide_chapter": "02-names-files-packages.md",
       "baseline_marker": "FE:L0080",
-      "allowed_markers": [
-        "FE:L0080",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
+      "oracle_origin": "v046_spec_contract",
+      "spec_refs": [
+        "SPEC-0832"
       ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "S6"
-      ],
-      "target_stdout": "pair\n",
-      "oracle_derivation": "builtin Pair(1, 2).first == 1 holds and prints 'pair' (blocked by S6)",
+      "oracle_derivation": "builtin Pair(1, 2).first == 1 holds and prints 'pair'",
       "source_lines": 1,
       "source_bytes": 79,
       "expected_lines": 1,
       "expected_bytes": 5
     },
     "s03_to_pair": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "to\n",
+      "v046_baseline_exempt": true,
+      "note": "SPEC-0832: infix to constructs the canonical standard Pair in both public entry modes",
       "source_sha256": "cadaf2fa0ece1c1960205d827d080b139f9c3e3db1c3db27a1844ece99780ed1",
-      "guide_chapter": "02-names-files-packages.md",
+      "guide_chapter": "04-expressions-operators.md",
       "baseline_marker": "FE:L0165",
-      "allowed_markers": [
-        "FE:L0165",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
+      "oracle_origin": "v046_spec_contract",
+      "spec_refs": [
+        "SPEC-0832"
       ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "S6"
-      ],
-      "target_stdout": "to\n",
-      "oracle_derivation": "infix 1 to 2 constructs Pair(1, 2); p.first == 1 prints 'to' (blocked by S6)",
+      "oracle_derivation": "infix 1 to 2 constructs the standard Pair(1, 2); p.first == 1 prints 'to'",
       "source_lines": 1,
       "source_bytes": 73,
       "expected_lines": 1,
@@ -1428,6 +1480,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "INVALID_OPERAND_TYPES",
       "oracle_derivation": "postfix ? applied to nullable Int? (instead of Result) emits INVALID_OPERAND_TYPES L0085",
+      "diagnostic_ranges": [
+        [
+          "L0085",
+          1,
+          33,
+          1,
+          34
+        ]
+      ],
       "source_lines": 2,
       "source_bytes": 80
     },
@@ -1645,6 +1706,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "TYPE_MISMATCH",
       "oracle_derivation": "assignment b = 3 yields Unit, so chaining a = (b = 3) for Int var a emits TYPE_MISMATCH L0084 (SPEC-0325)",
+      "diagnostic_ranges": [
+        [
+          "L0084",
+          1,
+          46,
+          1,
+          51
+        ]
+      ],
       "source_lines": 1,
       "source_bytes": 71
     },
@@ -1675,6 +1745,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "NO_COMMON_BRANCH_TYPE",
       "oracle_derivation": "if/else with incompatible Int and String branch types emits NO_COMMON_BRANCH_TYPE L0089 (SPEC-0326)",
+      "diagnostic_ranges": [
+        [
+          "L0089",
+          1,
+          47,
+          1,
+          51
+        ]
+      ],
       "source_lines": 1,
       "source_bytes": 87
     },
@@ -2017,6 +2096,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "LOAN_CONFLICT",
       "oracle_derivation": "calling m.put() while m is borrowed by for-loop iteration emits LOAN_CONFLICT L0135",
+      "diagnostic_ranges": [
+        [
+          "L0135",
+          1,
+          92,
+          1,
+          93
+        ]
+      ],
       "source_lines": 1,
       "source_bytes": 125
     },
@@ -2260,6 +2348,15 @@
       "oracle_origin": "baseline_diagnostic_audited",
       "diagnostic_symbol": "UNRESOLVED_NAME",
       "oracle_derivation": "calling take() without import koven.algorithms.take emits UNRESOLVED_NAME L0080 (Guide v0.45)",
+      "diagnostic_ranges": [
+        [
+          "L0080",
+          1,
+          67,
+          1,
+          71
+        ]
+      ],
       "source_lines": 1,
       "source_bytes": 128
     },
@@ -2334,6 +2431,15 @@
       "source_sha256": "d123aff0bb9076635a92782de7c2761decf222f9980b3e3bc5ed8893c3dc2616",
       "baseline_marker": "POST_BASELINE",
       "diagnostic_symbol": "INVALID_NUMERIC_LITERAL",
+      "diagnostic_ranges": [
+        [
+          "L0008",
+          2,
+          13,
+          2,
+          16
+        ]
+      ],
       "source_lines": 4,
       "source_bytes": 56
     },
@@ -2346,6 +2452,15 @@
       "source_sha256": "febe6da493654ca858e14de10fa4d0cb6127ac6d824774461de79b494b8ce167",
       "baseline_marker": "POST_BASELINE",
       "diagnostic_symbol": "ILLEGAL_OWNED_CAPTURE",
+      "diagnostic_ranges": [
+        [
+          "L0138",
+          3,
+          51,
+          3,
+          52
+        ]
+      ],
       "source_lines": 9,
       "source_bytes": 169
     },
@@ -2358,6 +2473,15 @@
       "source_sha256": "6c62fc6f385751733fdb0d5f8a0ae683f09c4b227003394cbaac95bce52a75ca",
       "baseline_marker": "POST_BASELINE",
       "diagnostic_symbol": "INVALID_BOX_ARGUMENT",
+      "diagnostic_ranges": [
+        [
+          "L0117",
+          4,
+          17,
+          4,
+          28
+        ]
+      ],
       "source_lines": 6,
       "source_bytes": 97
     },
@@ -2370,6 +2494,15 @@
       "source_sha256": "8008b8bbd80833b56d10181aac8905d5b535333afcd18448cb4636ab69382932",
       "baseline_marker": "POST_BASELINE",
       "diagnostic_symbol": "UNSUPPORTED_DESTRUCTURING_FORM",
+      "diagnostic_ranges": [
+        [
+          "L0042",
+          4,
+          10,
+          4,
+          11
+        ]
+      ],
       "source_lines": 6,
       "source_bytes": 128
     },
@@ -2382,22 +2515,23 @@
       "source_sha256": "c20bc9d39b81e76fef58191e6caf92e1e00499f7216af81632e3a7e5483c1d76",
       "baseline_marker": "POST_BASELINE",
       "diagnostic_symbol": "EXACT_IMPORT_BINDING_CONFLICT",
+      "diagnostic_ranges": [
+        [
+          "L0150",
+          1,
+          12,
+          1,
+          18
+        ]
+      ],
       "source_lines": 5,
       "source_bytes": 65
     },
     "z06_text_lines_split": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "FE:L0148",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
-      ],
-      "target_stdout": "text-ok\n",
+      "kind": "run_ok",
+      "stdout": "text-ok\n",
       "guide_chapter": "13-program-runtime-standard-library.md",
-      "roadmap_blockers": [
-        "L5"
-      ],
-      "oracle_derivation": "Guide 13 v0.47 koven.text lines()/split()/parseLong('42') yields 42L and prints 'text-ok' (blocked by L5)",
+      "oracle_derivation": "Guide 13 v0.47 and SPEC-0731: public koven.text lines()/split()/parseLong('42') yields 42L and prints 'text-ok'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "5000d67f5cf793dcb8a862c7c169e3ce8da38b93e3410cb054d1daba7bc83096",
       "baseline_marker": "POST_BASELINE",
@@ -2407,18 +2541,13 @@
       "expected_bytes": 8
     },
     "z07_io_path_join": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "FE:L0148",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
-      ],
-      "target_stdout": "io-path\n",
+      "kind": "run_ok",
+      "stdout": "io-path\n",
       "guide_chapter": "13-program-runtime-standard-library.md",
-      "roadmap_blockers": [
-        "L6"
+      "spec_refs": [
+        "SPEC-0831"
       ],
-      "oracle_derivation": "Guide 13 v0.47 koven.io Path.join('dir', 'file.txt') yields Ok('dir/file.txt') and prints 'io-path' (blocked by L6)",
+      "oracle_derivation": "Guide 13 v0.51 and SPEC-0831: koven.io Path.join('dir', 'file.txt') yields Ok('dir/file.txt') and prints 'io-path'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "cf1679d210e8fc130f07053ea1fb182f14130ed891a0126cdb6b082022fad372",
       "baseline_marker": "POST_BASELINE",
@@ -2454,23 +2583,15 @@
       "expected_bytes": 12
     },
     "z10_main_result_ok": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "FE:L0080",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
-      ],
-      "target_stdout": "main-result\n",
+      "kind": "run_ok",
+      "stdout": "main-result\n",
       "guide_chapter": "13-program-runtime-standard-library.md",
-      "roadmap_blockers": [
-        "L21"
-      ],
-      "oracle_derivation": "Guide 13 conventional `fun main(): Result<Unit, String>` returning Ok(Unit) prints 'main-result' and exits 0 (blocked by L21)",
+      "oracle_derivation": "Guide 13 and SPEC-0732: canonical Result<Unit, String> main returns Ok of the println result and exits 0",
       "oracle_origin": "post_baseline_audited",
-      "source_sha256": "745b9350135ea91711f076314ea07bc86ec0d5f3e41debcae7e99f33fdc15a6e",
+      "source_sha256": "bd92865a77785704589f53aa24a5d3503c87f7b8dbec3bdeb13c65a245b8a1b0",
       "baseline_marker": "POST_BASELINE",
-      "source_lines": 4,
-      "source_bytes": 84,
+      "source_lines": 3,
+      "source_bytes": 75,
       "expected_lines": 1,
       "expected_bytes": 12
     }
@@ -2488,7 +2609,7 @@
       "expected_bytes": 190,
       "oracle_origin": "expected_txt_file",
       "allowed_markers": [
-        "FE:L0165"
+        "BE:UnsupportedNode"
       ],
       "roadmap_blockers": [
         "N02",
@@ -2510,7 +2631,7 @@
       "expected_bytes": 199,
       "oracle_origin": "expected_txt_file",
       "allowed_markers": [
-        "FE:L0165"
+        "BE:UnsupportedNode"
       ],
       "roadmap_blockers": [
         "N02",
@@ -2533,7 +2654,7 @@
       "expected_bytes": 174,
       "oracle_origin": "expected_txt_file",
       "allowed_markers": [
-        "FE:L0165"
+        "BE:UnsupportedNode"
       ],
       "roadmap_blockers": [
         "N02",
@@ -2582,7 +2703,7 @@
       "expected_bytes": 149,
       "oracle_origin": "expected_txt_file",
       "allowed_markers": [
-        "FE:L0161"
+        "BE:UnsupportedNode"
       ],
       "roadmap_blockers": [
         "N04",
@@ -2611,9 +2732,9 @@
     },
     "text_log_summary": {
       "kind": "known_unimplemented",
-      "source_sha256": "347410e489afcfb109f5015de495108c5cfe15b8dc7f15c8bfbf3a0007bc6e4b",
-      "source_lines": 117,
-      "source_bytes": 3708,
+      "source_sha256": "875aacbb16e75339af9e72e885aca9b2f45507e632dba01ee94301c8f5bc7ef6",
+      "source_lines": 116,
+      "source_bytes": 3699,
       "guide_chapter": "13-program-runtime-standard-library.md",
       "expected_file": "programs/text_log_summary/expected.txt",
       "expected_sha256": "4f37dae2bb06c8bc691b7fbba0c4f60d21439a42e80e2c7388de4fe5947156f2",
@@ -2621,7 +2742,7 @@
       "expected_bytes": 179,
       "oracle_origin": "expected_txt_file",
       "allowed_markers": [
-        "FE:L0148"
+        "BE:UnsupportedNode"
       ],
       "roadmap_blockers": [
         "L1",
@@ -2646,7 +2767,7 @@
       "oracle_derivation": "encodes and decodes ZigZag/LEB128 varints over MutableList<UByte> with bitwise shifts and Result checks, printing roundtrip values"
     },
     "word_count": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "e0acd2673ee5ce051246067fb593f7fd4bb6da759aa60ccd0e031629149fb5de",
       "source_lines": 50,
       "source_bytes": 1421,
@@ -2656,15 +2777,6 @@
       "expected_lines": 16,
       "expected_bytes": 187,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "FE:L0165"
-      ],
-      "roadmap_blockers": [
-        "N02",
-        "N03",
-        "L1",
-        "L2"
-      ],
       "oracle_derivation": "counts word frequencies in insertion order over MutableMap<String, Int> and prints summary lines"
     },
     "worker_pipeline": {

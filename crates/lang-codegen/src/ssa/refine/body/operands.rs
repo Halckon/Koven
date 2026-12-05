@@ -50,15 +50,18 @@ impl ROp {
             | Self::StringCopyBytes { source: slot }
             | Self::Utf8ErrorOffset { source: slot }
             | Self::StringByteLength { source: slot }
+            | Self::StdoutWrite { source: slot }
             | Self::NullableWrap { owner: slot, .. }
             | Self::NullableIsNull { owner: slot }
             | Self::NullableLoanIsNull { source: slot }
             | Self::HeapAllocate { payload: slot, .. }
             | Self::HeapPayloadPlace { owner: slot }
+            | Self::BoxUnbox { owner: slot }
             | Self::HeapFieldRead { receiver: slot, .. }
             | Self::TaggedConstruct { payload: slot, .. }
             | Self::TaggedDiscriminant { owner: slot }
             | Self::TaggedPayloadPlace { owner: slot, .. }
+            | Self::TaggedTake { owner: slot, .. }
             | Self::FieldPlace { base: slot, .. }
             | Self::ReadPlace { place: slot }
             | Self::SharedReborrow { source: slot }
@@ -309,7 +312,9 @@ impl ROp {
             | Self::BorrowEnd { loan: owner }
             | Self::AggregateExplode { aggregate: owner }
             | Self::HeapAllocate { payload: owner, .. }
+            | Self::BoxUnbox { owner }
             | Self::TaggedConstruct { payload: owner, .. }
+            | Self::TaggedTake { owner, .. }
             | Self::SharedAllocate { payload: owner, .. }
             | Self::ContainerClear { owner }
             | Self::ContainerRemoveFirst { owner }

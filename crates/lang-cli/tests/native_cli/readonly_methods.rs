@@ -389,3 +389,75 @@ fn public_single_readonly_methods_named_and_moveonly_sources() {
         b"seven\n",
     );
 }
+
+#[test]
+fn rc_inline_payload_read_uses_named_owner_and_borrowed_receiver() {
+    assert_both_native_entries(
+        include_str!("../../../lang-codegen/tests/fixtures/readonly_methods/rc_inline_payload.ko"),
+        "木のé🚲\n木のé🚲\n木のé🚲\n木のé🚲\nleaving scope\ndrop #1 木のé🚲\ndone\n".as_bytes(),
+    );
+}
+
+#[test]
+fn rc_inline_payload_read_cannot_move_or_borrow_exclusively() {
+    let directory = TestDirectory::create();
+    let file = directory.join("main.ko");
+    for (operation, code) in [
+        ("move(root.value.res)", "L0132"),
+        ("exclusive(&root.value.res)", "L0134"),
+    ] {
+        fs::write(
+            &file,
+            format!(
+                r#"class Resource(val name: String)
+value class SharedBox(val res: Resource)
+fun move(own value: Resource): Unit {{}}
+fun exclusive(inout value: Resource): Unit {{}}
+fun main(): Unit {{
+    val root = Rc(SharedBox(Resource("木")))
+    {operation}
+}}
+"#
+            ),
+        )
+        .unwrap();
+        let checked = run([
+            OsStr::new("--message-format=json"),
+            OsStr::new("check"),
+            file.as_os_str(),
+        ]);
+        assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+        assert!(checked.stdout.is_empty(), "{checked:?}");
+        let reported: serde_json::Value = serde_json::from_slice(&checked.stderr).unwrap();
+        assert_eq!(reported["code"], code, "{reported}");
+    }
+}
+
+#[test]
+fn rc_inline_payload_read_through_nested_handles() {
+    use std::fmt::Write as _;
+
+    let depth = 16;
+    let mut source = String::from(
+        r#"class Trace(val name: String) { deinit() { println("drop " + this.name) } }
+value class Layer0(val resource: Trace)
+"#,
+    );
+    let mut value = r#"Rc(Layer0(Trace("終é")))"#.to_owned();
+    for layer in 1..=depth {
+        writeln!(
+            source,
+            "value class Layer{layer}(val next: Rc<Layer{}>)",
+            layer - 1
+        )
+        .unwrap();
+        value = format!("Rc(Layer{layer}({value}))");
+    }
+    let path = ".value.next".repeat(depth);
+    writeln!(
+        source,
+        "fun main(): Unit {{ val chain = {value}; println(chain{path}.value.resource.name) }}"
+    )
+    .unwrap();
+    assert_both_native_entries(&source, "終é\ndrop 終é\n".as_bytes());
+}

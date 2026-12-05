@@ -675,6 +675,21 @@ impl Facts for Unit<'_> {
             UnitCallReceiverOrigin::Expression,
             UnitConstructionTarget::EnumCase(_)
         );
+        if let Some(receiver) = self.typed.box_unbox_receiver(id) {
+            let selection = selection.get_or_insert_with(Selection::default);
+            selection.static_callee = true;
+            selection.receivers.push(receiver.expression());
+        }
+        if let Some(operation) = self.typed.container_get_or_null(id) {
+            let selection = selection.get_or_insert_with(Selection::default);
+            selection.static_callee = true;
+            selection.receivers.push(operation.receiver().expression());
+            selection.types.extend([
+                operation.container_type().index(),
+                operation.element_type().index(),
+                operation.result_type().index(),
+            ]);
+        }
         if let Some(constant) = self
             .typed
             .constants()

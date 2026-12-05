@@ -33,3 +33,10 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.46 v1 待决规则启用账本](migrations/v0.46-enablement.md)
 
 - [v0.47 文本与 IO 启用账本](migrations/v0.47-enablement.md)
+
+- [v0.50 Copyable 顺序容器 getOrNull 启用账本](migrations/v0.50-enablement.md)
+- [v0.51 Path.join 与 Pair/to 启用账本](migrations/v0.51-enablement.md)
+- [v0.52 顶层函数引用启用账本](migrations/v0.52-enablement.md)
+- [v0.53 无库缓冲 stdout 启用账本](migrations/v0.53-enablement.md)
+- [v0.49 Result 异载体传播启用账本](migrations/v0.49-enablement.md)
+- [v0.48 Map 中缀求值顺序启用账本](migrations/v0.48-enablement.md)

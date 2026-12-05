@@ -32,10 +32,7 @@ impl Checker<'_> {
         }) else {
             return Ok(None);
         };
-        if !self
-            .environment
-            .is_authorized_text_source(self.parsed.source_id())
-        {
+        if !kind.is_authorized_source(self.environment, self.parsed.source_id()) {
             self.emit(
                 codes::catalog()?.resolve(codes::UNSUPPORTED_BORROW_FLOW)?,
                 "text storage operation requires an authorized standard source",

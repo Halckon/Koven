@@ -1,11 +1,57 @@
 //! Map 下标赋值按源码顺序求值 receiver/key/value，并取得独占变异权限。
-use super::{AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State};
+use super::{
+    AccessKind, ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, ExpressionUse, Flows,
+    OwnershipCheckingError, State,
+};
 use crate::{
+    ast::ExpressionId,
     diagnostic::{Diagnostic, Severity},
-    type_checking::UnitMapPutDescriptor,
+    ownership_checking::LoanKind,
+    type_checking::{UnitMapContainsForm, UnitMapPutDescriptor},
 };
 
 impl Checker<'_> {
+    pub(super) fn is_infix_map_membership(&self, id: ExpressionId) -> bool {
+        self.typed
+            .map_contains(self.unit_expression(id))
+            .is_some_and(|descriptor| {
+                matches!(descriptor.form(), UnitMapContainsForm::Infix { .. })
+            })
+    }
+
+    pub(super) fn check_map_membership(
+        &mut self,
+        id: ExpressionId,
+        key: ExpressionId,
+        map: ExpressionId,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let errors = self.diagnostics.len();
+        let mut flows = self.check_expression(key, state, ExpressionUse::Read)?;
+        let owner = ActiveLoanOwner::Call(self.unit_expression(id));
+        if let Some(next) = flows.next.as_mut()
+            && self.diagnostics.len() == errors
+            && let Some(place) = self.place(key)?
+        {
+            let span = self.parsed.ast().expressions().get(key)?.span();
+            if self.access_place(&place, AccessKind::SharedLoan, span, None, next)? {
+                // The lookup borrows the completed key across evaluation of the map.
+                next.loans.push(ActiveLoan {
+                    owner,
+                    target: ActiveLoanTarget::Place(self.canonical_borrow_place(&place, next)),
+                    kind: LoanKind::Shared,
+                    reserved: false,
+                    origin: span,
+                });
+            }
+        }
+        let mut flows = self.chain_expression(flows, map, ExpressionUse::Read)?;
+        for edge in flows.states_mut() {
+            edge.loans.retain(|loan| loan.owner != owner);
+        }
+        Ok(flows)
+    }
+
     pub(super) fn check_map_assignment(
         &mut self,
         put: &UnitMapPutDescriptor,

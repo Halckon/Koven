@@ -394,7 +394,7 @@ pub(crate) mod integer_conversion {
             )?;
             let failure = self.builder.build_or(below, above, &value_name(*failed))?;
             // A plain trunc has no poison/side effect. The checked SSA CFG exposes this
-            // temporary only on success; failure branches to Abort without delivery.
+            // temporary only on success. On failure the caller aborts or produces null.
             let converted = self
                 .builder
                 .build_int_truncate(mathematical, target, &name)?;
@@ -534,11 +534,13 @@ pub(crate) mod abort {
                         CheckedArithmeticOperator::Subtract => "integer overflow in -",
                         CheckedArithmeticOperator::Multiply => "integer overflow in *",
                         CheckedArithmeticOperator::Divide => "integer overflow in /",
-                        CheckedArithmeticOperator::Remainder => "integer overflow in %",
+                        CheckedArithmeticOperator::Remainder
+                        | CheckedArithmeticOperator::RemainderOrNull => "integer overflow in %",
                     };
                     match operator {
                         CheckedArithmeticOperator::Divide
-                        | CheckedArithmeticOperator::Remainder => {
+                        | CheckedArithmeticOperator::Remainder
+                        | CheckedArithmeticOperator::RemainderOrNull => {
                             let divisor = self.int_value(*divisor)?;
                             let zero = self.builder.build_int_compare(
                                 IntPredicate::EQ,

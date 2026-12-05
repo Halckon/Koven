@@ -29,8 +29,23 @@ pub(super) enum WhenArgument {
 }
 
 impl Builder<'_, '_> {
-    /// Lend the original String storage as a non-null String? without creating an owner.
     pub(in crate::ssa::refine::build) fn nullable_string_place_argument(
+        &mut self,
+        call: ExpressionId,
+        argument: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> Result<Option<(Slot, Option<Slot>)>, LoweringError> {
+        if !self
+            .inputs
+            .string_borrow_adaptation(self.unit(argument), self.c(parameter))
+        {
+            return Ok(None);
+        }
+        self.nullable_place_argument(call, argument, parameter)
+    }
+
+    /// Lend the original non-null storage using the nullable parameter ABI.
+    pub(in crate::ssa::refine::build) fn nullable_place_argument(
         &mut self,
         call: ExpressionId,
         argument: ExpressionId,
@@ -40,6 +55,10 @@ impl Builder<'_, '_> {
         if !self
             .inputs
             .string_borrow_adaptation(self.unit(argument), parameter)
+            && self
+                .inputs
+                .nullable_class_argument_inner(self.unit(argument), parameter)
+                .is_none()
         {
             return Ok(None);
         }
@@ -50,6 +69,11 @@ impl Builder<'_, '_> {
         }
         let symbol = self.reference(root_span)?;
         if !self.inputs.string_nullable_place_borrow(
+            self.unit(call),
+            self.unit(argument),
+            symbol,
+            parameter,
+        ) && !self.inputs.class_nullable_place_borrow(
             self.unit(call),
             self.unit(argument),
             symbol,
@@ -386,6 +410,23 @@ impl Builder<'_, '_> {
         inner: crate::ssa::model::SsaTypeId,
         span: Span,
     ) -> Result<Slot, LoweringError> {
+        let value = self.take_nullable_owner(symbol, owner, proof, inner, span)?;
+        // The mapping still names the owner on the mutually exclusive null path.
+        self.dead.insert(symbol);
+        self.temporaries.retain(|_, actual| *actual != owner);
+        self.register_temporary(argument, value)?;
+        self.taken_arguments.insert(self.unit(argument));
+        Ok(value)
+    }
+
+    pub(super) fn take_nullable_owner(
+        &mut self,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+        owner: Slot,
+        proof: Slot,
+        inner: crate::ssa::model::SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
         // Only the selected proof is consumed by NullableTake.
         let other_proofs: Vec<_> = self
             .active_views
@@ -403,11 +444,6 @@ impl Builder<'_, '_> {
             span,
         )?;
         self.consume_views_of(symbol);
-        // The mapping still names the owner on the mutually exclusive null path.
-        self.dead.insert(symbol);
-        self.temporaries.retain(|_, actual| *actual != owner);
-        self.register_temporary(argument, value)?;
-        self.taken_arguments.insert(self.unit(argument));
         Ok(value)
     }
 

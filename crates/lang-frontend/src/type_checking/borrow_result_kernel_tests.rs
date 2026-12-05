@@ -33,6 +33,7 @@ fn text_primitive_signatures_never_return_raw_bytes() {
         TextPrimitiveKind::Utf8ErrorOffset,
         TextPrimitiveKind::CopyBytes,
         TextPrimitiveKind::CopySlice,
+        TextPrimitiveKind::StdoutWrite,
     ] {
         let (params, result) = kind.signature();
         assert!(!params.is_empty() && params.len() <= 3);

@@ -1,8 +1,8 @@
-# Koven v0.47：空安全与错误值
+# Koven v0.53：空安全与错误值
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审 nullable、Nothing、Result、error 与 postfix ? 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.53） · **读取时机**：实现或评审 nullable、Nothing、Result、error 与 postfix ? 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.53 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 错误模型
 
@@ -95,20 +95,12 @@ fun readConfig(path: String): Result<Config, IoError> {
   类型必须是 `Result<U, E>`，其中 `E` 精确相同。v1 不把 `?` 开放为用户可实现协议，不传播
   `T?`，也不做 `Into`/`From` 式隐式错误转换；错误类型变化必须由显式 `when` 或后续标准库
   `mapError` 完成。
-- 语义上，`expr?` 等价于：
-
-  ```kotlin
-  val __tmp = expr
-  when (__tmp) {
-      is Ok -> __tmp.success
-      is Err -> return __tmp
-  }
-  ```
-
-  即：`expr` 只求值一次；`Ok` 分支时整个表达式的值是内部的 `success`（按 `Copyable` 规则
-  复制或移动，和[构造与结构移动规则](11-copyability-layout-construction.md)一致）；`Err` 分支时
-  从最近 callable `return` 整个 `__tmp`（而不是重新构造一个新 `Err`）。具名函数和 lambda
-  都是 callable boundary；lambda 内的 `?` 只退出该 lambda，绝不从外层具名函数非局部返回。
+- `expr` 只求值一次。`Ok` 分支把 `success` 交付为 `expr?` 的值，按 `Copyable` 规则复制或移出，
+  并继续当前 callable。该交付沿用[结构移动规则](11-copyability-layout-construction.md)。
+- `Err` 分支从最近 callable 普通提前返回。若 `U` 与 `T` 相同，交付整个原 `Result<T, E>`。
+  若 `U` 与 `T` 不同，从原 `Result<U, E>` 的活动 `Err` 取得原错误值 `E`，构成并交付目标
+  `Result<T, E>` 的 `Err`。Copyable 错误按值交付，MoveOnly 错误转移原所有权。该过程沿用原
+  `E` 的类型和值，省去错误转换或克隆。函数内的 `?` 退出该函数，lambda 内的 `?` 退出该 lambda。
 - `?` 的优先级与 `!!` 相同，归入[表达式与运算符规则](04-expressions-operators.md)运算符层级表的第 1 级（postfix，左结合，
   可连续）。由于 `?.` 是 Kotlin safe-member 的单一最长匹配 token，传播后立即访问普通成员
   必须显式分组为 `(foo()?).bar`；`foo()?.bar` 永远表示 safe member，不解释为 `foo()?` 后
@@ -116,9 +108,9 @@ fun readConfig(path: String): Result<Config, IoError> {
 - `?` 与 `!!` 的差异：`!!` 面向 `T?`，失败时 `error()`（abort，不可恢复）；`?` 面向
   `Result<T, E>`，失败时是**callable 级别的普通提前返回**，把错误值交还给调用者，不终止进程。
   二者不能混用（不能对 `Result<T, E>` 用 `!!`，也不能对 `T?` 用 `?`）。
-- 与[所有权规则](10-ownership-borrowing-drop.md)的交互：`expr?` 对不满足 `Copyable` 的 `T` 同样成立，`Ok`
-  分支消费 `__tmp` 并移出其 `success`（单一分量的消费式解构，复用[结构移动规则](11-copyability-layout-construction.md)的
-  机制）；`Err` 分支整体移动 `__tmp` 用于 `return`。
+- 与[所有权规则](10-ownership-borrowing-drop.md)的交互：当活动载荷为 MoveOnly 时，取值消费
+  原载体并交付该载荷。异载体的 `Err` 路径先形成目标返回值，再按普通 return 规则清理局部值。
+  已交付的错误 owner 由调用者接收。
 
 Parser 只建立 postfix AST，不拥有 callable 返回类型或 `Result` 名称绑定信息，因此在所有
 expression context 接受 `?`；上述 callable、operand 与 `E` 约束由类型检查形成诊断。所有权

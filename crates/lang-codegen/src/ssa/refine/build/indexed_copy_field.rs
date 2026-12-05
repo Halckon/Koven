@@ -7,7 +7,7 @@ use crate::ssa::{
     refine::body::ROp,
 };
 
-use super::{Builder, Lowered};
+use super::{Builder, IndexReceiver, Lowered};
 
 impl Builder<'_, '_> {
     pub(super) fn lower_indexed_copy_field(
@@ -34,7 +34,12 @@ impl Builder<'_, '_> {
             .get(&(field_parent, field.field()))
             .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let Some(index) = self.required(address.index().expression())? else {
+        let Some(index) = self.lower_index_with_receiver(
+            address.index().expression(),
+            &[],
+            IndexReceiver::Other,
+        )?
+        else {
             return Ok(Lowered::Diverged);
         };
         let element = self.ssa_type(owner_type, span)?;

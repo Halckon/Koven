@@ -6,8 +6,12 @@ use std::{
 };
 
 pub(super) fn run(executable: &Path) -> Output {
+    run_with_stdout(executable, Stdio::piped())
+}
+
+pub(super) fn run_with_stdout(executable: &Path, stdout: Stdio) -> Output {
     let mut child = Command::new(executable)
-        .stdout(Stdio::piped())
+        .stdout(stdout)
         .stderr(Stdio::piped())
         .spawn()
         .expect("bounded numeric iteration program starts");

@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 inkwell.workspace = true
 lang-frontend.workspace = true
+libc.workspace = true
 
 [lints]
 workspace = true

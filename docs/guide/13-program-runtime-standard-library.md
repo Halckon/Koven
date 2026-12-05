@@ -1,8 +1,8 @@
-# Koven v0.47：程序入口、Runtime 与标准库
+# Koven v0.53：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.53） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.53 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -337,7 +337,7 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 ## 文本字节与严格解析
 
 文本函数、TextError、ParseError 与 String 扩展由 `koven.text` 显式导入；
-File、Directory、Path、stdin/stdout/stderr、IoError、DirectoryEntry 由 `koven.io` 显式导入。
+File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry 由 `koven.io` 显式导入。
 这些名称不新增关键字，也不绕过标准源码的可信身份与普通可见性。
 
 
@@ -378,7 +378,7 @@ Long 的十进制格式化复用既有 Display 合同，不新增竞争的格式
 返回精确拼接的新独立 String owner；仅长度超限返回 null，分配失败仍 Abort，不承诺恢复 OOM。
 成功结果与 `+` 的内容和所有权一致。该表面不增加 Result 连接或 TextError.LengthExceeded。
 插值的拼接与其他无 Result 的动态 String 创建同样遵守上限；可恢复拼接使用 checkedPlus。
-Path.join 若结果长度超限返回 IoError.LimitExceeded。解码输入 Array 的 size 已受 Int 上限约束；
+Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码输入 Array 的 size 已受 Int 上限约束；
 不能因内部 target usize 可表示更长数据而发布违反上限的 String。clone 不扩大已有长度。
 
 ### 同步 IO 与资源责任
@@ -394,13 +394,52 @@ Path.join 若结果长度超限返回 IoError.LimitExceeded。解码输入 Array
 | `File.writeBytes(path: String, bytes: Array<UByte>): Result<Unit, IoError>` | 创建或截断普通文件，循环短写；失败可能留下前缀，不承诺原子替换／持久化 |
 | `File.writeText(path: String, text: String): Result<Unit, IoError>` | 精确 UTF-8 写出，不自动加换行；资源行为同 writeBytes |
 | `Directory.list(path: String, maxEntries: Int): Result<Array<DirectoryEntry>, IoError>` | 非递归；排除 . 与 ..；超过显式非负上限报错；结果本身无顺序保证 |
-| `Path.join(parent: String, child: String): Result<String, IoError>` | child 必须单个非空文件名，不含路径分隔符且不是 . 或 ..；不提供安全目录遍历保证 |
+| `Path.join(parent: String, child: String): Result<String, IoError>` | 词法拼接，遵循下文 [Path.join](#pathjoin-词法拼接) 合同 |
 | `stdout.write(text: String)`／`stderr.write(text: String)` | 返回 Result<Unit, IoError>；write-all，不自动加换行；不改变现有 println 行为 |
 | `stdout.flush()`／`stderr.flush()` | 返回 Result<Unit, IoError>；把本库缓冲交给宿主，不等于磁盘 fsync |
 | `stdin.readLine(maxBytes: Int): Result<String?, IoError>` | EOF 前无字节为 null，空行为空 String；LF／CRLF 去终止符；EOF 的剩余字节仍返回一行 |
 
-IoError 携带稳定分类、操作和 owned 路径／描述：InvalidInput、NotFound、PermissionDenied、
-InvalidEncoding、LimitExceeded、Interrupted、Other；不把宿主 errno 数值或系统文案作为跨平台 oracle。
+`koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、
+InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class
+`IoError(kind: IoErrorKind, operation: String, path: String?, description: String)`
+提供同名公开只读字段与普通构造器。它独立持有操作、路径和描述。描述供人阅读，跨平台
+错误合同以稳定分类、操作和适用路径为准。
+#### Path.join 词法拼接
+
+`koven.io.Path` 是公开具名单例 object。join 在调用期以 Borrow 读取两项 UTF-8
+String，成功结果是新独立 String，整个操作只处理词法字节。它只将 ASCII `/`
+识别为分隔符。安全目录遍历策略由调用者负责。parent 为空或已有尾 `/` 时直接连接，否则插入一个 `/`。反斜杠、
+已有重复分隔符、parent 点段与其余字节原样保留。
+
+检查按以下顺序。任一失败返回 `operation` 为 `Path.join` 的 IoError，`path`
+独立持有对应的原输入。
+
+1. parent 含 NUL 时返回 InvalidInput，保存原 parent。
+2. child 为空、含 NUL 或 `/`，或恰为 `.`、`..` 时返回 InvalidInput，保存原 child。
+3. 拼接含插入分隔符的 UTF-8 字节数超过 Int.MAX_VALUE 时返回 LimitExceeded，
+   保存原 parent。等于上限仍合法。
+
+#### 无库缓冲的 stdout
+
+`koven.io.stdout` 是显式导入的标准单例。`write(text: String): Result<Unit, IoError>`
+以 Borrow 读取 text，按顺序将全部 UTF-8 字节写到进程标准输出，包括内嵌的 U+0000。
+不添加换行。短写后从已完成位置继续，EINTR 重试。失败时已写入前缀可以保留。
+空写直接返回成功。`flush(): Result<Unit, IoError>` 在无库缓冲的首版直接成功。
+`println` 保留原有公开行为。
+
+write 的错误使用 `operation = "stdout.write"` 与 `path = null`。失败分类如下。
+
+| 宿主原因 | 分类 |
+|---|---|
+| 权限拒绝（EACCES、EPERM） | PermissionDenied |
+| 文件大小或配额超限（EFBIG、EDQUOT） | LimitExceeded |
+| 破管、无效句柄、暂不可写、设备空间不足及其他失败 | Other |
+
+破管（EPIPE）由本次调用返回 Err。非阻塞宿主句柄暂不可写（EAGAIN 或等价错误）时返回 Err。
+标准输出由宿主所有，便利操作不关闭该句柄。
+
+#### 标准流与便利文件
+
 readLine 上限按终止符之前的原始字节计；超额／编码错误后 stdin 状态未恢复，不保证下一次调用续行。
 宿主 EINTR 在无进展时重试，已读写部分保留进度；无法重试的中断才返回 Interrupted。
 

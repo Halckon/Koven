@@ -172,3 +172,211 @@ fun main(): Unit {
         b"if:true\nif:false\nright\nleft:true\nleft:false\nleft\ncalled:true\ndrop\ncalled:false\ndrop\ncalls\nexit\nearly\nsingleton\nwidened\nloop:true\nloop\nloop:false\nnested:true\nnested:false\nnested\njoined\nwhen\ntext:argument\ntext:argument\ntext:delivered\n",
     );
 }
+
+#[test]
+fn native_copyable_floating_field_projection_preserves_width_and_borrowed_reads() {
+    assert_both_native_entries(
+        r#"
+value class Reading(val narrow: Float, val wide: Double)
+
+fun ownedFields(narrow: Float, wide: Double, expectedNarrow: Float?, expectedWide: Double?): Boolean {
+    val reading = Reading(narrow, wide)
+    return reading.narrow == expectedNarrow && reading.wide == expectedWide
+}
+
+fun borrowedFields(reading: Reading, expectedNarrow: Float?, expectedWide: Double?): Boolean {
+    val narrow = reading.narrow
+    val wide = reading.wide
+    return narrow == expectedNarrow && wide == expectedWide &&
+        1f / narrow < 0f && 1.0 / wide < 0.0
+}
+
+fun main(): Unit {
+    val zeroF: Float = 0f
+    val zeroD: Double = 0.0
+    if (!ownedFields(16777216f + 1f, 9007199254740994.0, 16777216f, 9007199254740994.0)) {
+        error("wrong copied floating value")
+    }
+    val reading = Reading(-zeroF, -zeroD)
+    if (!borrowedFields(reading, 0f, 0.0) ||
+        borrowedFields(reading, null, 0.0) ||
+        !borrowedFields(reading, 0f, 0.0) ||
+        borrowedFields(Reading(zeroF / zeroF, zeroD / zeroD), 0f, 0.0)) {
+        error("wrong borrowed floating value")
+    }
+    println("floating field projections")
+}
+"#,
+        b"floating field projections\n",
+    );
+}
+
+#[test]
+fn native_float_containers_preserve_width_and_element_presence() {
+    assert_both_native_entries(
+        r#"fun narrow(zero: Float): Unit {
+    var values = arrayOf<Float>(1.25f, -zero, zero / zero)
+    if (values[0] != 1.25f || 1.0f / values[1] > zero || values[2] == values[2]) {
+        error("float array")
+    }
+    values[0] = 16777216.0f + 1.0f
+    if (values[0] != 16777216.0f) { error("32-bit width") }
+    val present = listOf<Float?>(null, -zero, values[2])
+    if (present[0] != null || present[1] == null || present[2] == null) {
+        error("nullable float value")
+    }
+    val optional = present[1]
+    val item = optional!!
+    if (1.0f / item > zero) { error("lost negative zero") }
+    println("float sequence")
+}
+fun wide(zero: Double): Unit {
+    var values = mutableListOf<Double>(1.0, -zero, zero / zero)
+    var i = 0
+    while (i < 32) {
+        values.add(9007199254740992.0 + 2.0)
+        i = i + 1
+    }
+    if (values.size != 35 || values[34] != 9007199254740994.0) {
+        error("64-bit width after growth")
+    }
+    if (1.0 / values.removeAt(1) > zero || values[1] == values[1]) {
+        error("remove and relocate")
+    }
+    values[0] = 4.5
+    val nullable = arrayOf<Double?>(values[0], null)
+    if (nullable[0] != 4.5 || nullable[1] != null) { error("nullable double value") }
+    println("double sequence")
+}
+fun main(): Unit { narrow(0.0f); wide(0.0) }
+"#,
+        b"float sequence\ndouble sequence\n",
+    );
+}
+
+#[test]
+fn native_float_containers_keep_map_result_comparisons_ieee() {
+    assert_both_native_entries(
+        r#"fun testValues(zero: Float, doubleZero: Double): Unit {
+    var narrow = mutableMapOf<Int, Float>()
+    narrow[1] = -zero
+    narrow[2] = zero / zero
+    if (narrow[0] != null || narrow[1] == null || narrow[2] == null) {
+        error("copyable nullable result")
+    }
+    if (narrow[1] != zero || narrow[2] == narrow[2] || narrow[0] != narrow[9]) {
+        error("IEEE floating Map result comparison")
+    }
+    val f = narrow.remove(1)!!
+    val nan = narrow[2]!!
+    if (1.0f / f > zero || nan == nan || 1 in narrow) { error("float storage") }
+    var wide = mutableMapOf<Int, Double>()
+    wide[2] = 9007199254740994.0
+    wide[3] = -doubleZero
+    var key = 4
+    while (key < 30) {
+        wide.put(key, 6.75)
+        key = key + 1
+    }
+    val stored: Double? = 6.75
+    val wrapped = arrayOf<Double?>(wide[29], null)
+    if (wide[2] != 9007199254740994.0 || wide[29] != stored ||
+        wrapped[0] != stored || wrapped[1] != null || wide.size != 28) {
+        error("double storage and growth")
+    }
+    if (1.0 / wide.remove(3)!! > doubleZero || wide[3] != null) {
+        error("double nullable removal")
+    }
+    println("floating Map values")
+}
+fun main(): Unit { testValues(0.0f, 0.0) }
+"#,
+        b"floating Map values\n",
+    );
+}
+
+#[test]
+fn local_float_compound_assigns_with_its_original_width() {
+    assert_both_native_entries(
+        r#"fun wideOperand(): Double { println("wide operand"); return 2.5 }
+fun narrowOperand(): Float { println("narrow operand"); return 1.5f }
+
+fun main() {
+    var narrow = 8.0f
+    narrow += narrowOperand()
+    narrow -= 1.5f
+    narrow *= 2.0f
+    narrow /= 2.0f
+    narrow %= 3.0f
+    if (narrow != 2.0f) { error("Float compounds") }
+
+    var wide = 7.5
+    wide += wideOperand()
+    wide -= 2.0
+    wide *= 2.0
+    wide /= 2.0
+    wide %= 3.0
+    if (wide != 2.0) { error("Double compounds") }
+
+    var precision = 16777216.0f
+    precision += 1.0f
+    if (precision != 16777216.0f) { error("Float width") }
+    wide /= 0.0
+    if (wide <= 0.0 || wide != wide || 1.0 / wide != 0.0) { error("Double zero divisor") }
+    narrow %= 0.0f
+    if (narrow == narrow) { error("Float NaN") }
+    println("compounds")
+}
+"#,
+        b"narrow operand\nwide operand\ncompounds\n",
+    );
+}
+
+#[test]
+fn local_float_compound_skips_the_write_after_rhs_return() {
+    assert_both_native_entries(
+        r#"fun update(stop: Boolean): Unit {
+    var score = 1.5
+    score += if (stop) {
+        println("returned")
+        return
+    } else {
+        println("continue")
+        2.5
+    }
+    if (score != 4.0) { error("float writeback") }
+    println("stored")
+}
+fun main() {
+    update(true)
+    update(false)
+}
+"#,
+        b"returned\ncontinue\nstored\n",
+    );
+}
+
+#[test]
+fn local_float_compound_keeps_the_pre_rhs_value() {
+    assert_both_native_entries(
+        r#"fun update(branch: Boolean): Unit {
+    var score = 1.5
+    score += if (branch) {
+        println("rhs")
+        score = 20.0
+        2.5
+    } else {
+        1.0
+    }
+    if (branch && score != 4.0) { error("read after reassignment") }
+    if (!branch && score != 2.5) { error("wrong alternative result") }
+    println("stored")
+}
+fun main(): Unit {
+    update(true)
+    update(false)
+}
+"#,
+        b"rhs\nstored\nstored\n",
+    );
+}

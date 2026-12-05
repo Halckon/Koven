@@ -1,5 +1,89 @@
-//! SPEC-0327 ordinary successful conversions; no out-of-range/Abort cases.
+//! Native integer conversions, including the nullable failure path.
 use super::{OsStr, TestDirectory, fs, run};
+use std::fmt::Write as _;
+
+#[test]
+fn integer_conversions_or_null_preserve_bounds_and_evaluate_once() {
+    let integers = [
+        ("Byte", "1"),
+        ("Short", "1"),
+        ("Int", "1"),
+        ("Long", "1L"),
+        ("UByte", "1u"),
+        ("UShort", "1u"),
+        ("UInt", "1u"),
+        ("ULong", "1uL"),
+    ];
+    let mut source = String::new();
+    let mut cases = String::new();
+    for (from, input) in integers {
+        for (to, expected) in integers {
+            let convert = format!("from{from}To{to}");
+            writeln!(
+                source,
+                "fun {convert}(value: {from}): {to}? = value.to{to}OrNull()"
+            )
+            .unwrap();
+            writeln!(
+                source,
+                "fun check{convert}(): Boolean {{\n    val result = {convert}({input})\n    val expected: {to} = {expected}\n    return result != null && result == expected\n}}",
+            )
+            .unwrap();
+            writeln!(
+                cases,
+                "    if (!check{convert}()) {{ error(\"{from} to {to}\") }}"
+            )
+            .unwrap();
+        }
+    }
+    source.push_str(
+        r#"
+fun tick(): Int { println("tick"); return -129 }
+fun checkBounds(): Unit {
+    val below = tick().toByteOrNull()
+    if (below != null) { error("below Byte minimum") }
+    val minimum = (-128).toByteOrNull()
+    val expectedMinimum: Byte = -128
+    if (minimum == null || minimum != expectedMinimum) { error("Byte minimum") }
+    val maximum = 127.toByteOrNull()
+    val expectedMaximum: Byte = 127
+    if (maximum == null || maximum != expectedMaximum) { error("Byte maximum") }
+    val above = 128.toByteOrNull()
+    if (above != null) { error("above Byte maximum") }
+    val zero = 0.toUIntOrNull()
+    if (zero == null || zero != 0u) { error("zero must stay present") }
+    val negative = (-1).toULongOrNull()
+    if (negative != null) { error("negative cannot be unsigned") }
+    val half = 9223372036854775808uL.toLongOrNull()
+    if (half != null) { error("unsigned upper half cannot be signed") }
+    val largest = 18446744073709551615uL.toULongOrNull()
+    if (largest == null || largest != 18446744073709551615uL) { error("ULong maximum") }
+    println("bounds")
+}
+fun main(): Unit {
+"#,
+    );
+    source.push_str(&cases);
+    source.push_str("    checkBounds()\n}\n");
+    super::assert_both_native_entries(&source, b"tick\nbounds\n");
+}
+
+#[test]
+fn integer_conversion_or_null_shares_a_result_layout_with_map_get() {
+    super::assert_both_native_entries(
+        r#"fun report(input: Long): Unit {
+    var numbers = mutableMapOf<Int, Int>()
+    numbers.put(3, 42)
+    if (numbers.get(3) == 42) { println("map") }
+    val result = input.toIntOrNull()
+    if (result != null && result == 42) { println("converted") }
+    if (result == null) { println("out of range") }
+}
+fun main(): Unit { report(42L); report(2147483648L) }
+"#,
+        b"map\nconverted\nmap\nout of range\n",
+    );
+}
 
 #[test]
 fn single_all_integer_conversion_boundaries_execute() {

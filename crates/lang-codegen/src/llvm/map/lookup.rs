@@ -5,7 +5,7 @@ use super::*;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn find_slot<'ctx>(
     context: &'ctx Context,
-    _llvm: &LlvmModule<'ctx>,
+    llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,
     function: FunctionValue<'ctx>,
     types: &TypeMap<'ctx>,
@@ -50,7 +50,7 @@ pub(super) fn find_slot<'ctx>(
     let one = runtime.size_type().const_int(1, false);
     let mask = builder.build_int_sub(capacity, one, "mask")?;
     let hash = build_key_hash(
-        context, builder, function, runtime, module, key_ty, key, name,
+        context, llvm, builder, function, types, runtime, module, key_ty, key, name,
     )?;
     let start_idx = builder.build_and(hash, mask, "start_idx")?;
     let has_cap_end_bb = builder.get_insert_block().unwrap();
@@ -122,7 +122,7 @@ pub(super) fn find_slot<'ctx>(
     };
     let slot_key = builder.build_load(types.basic_type(key_ty)?, key_ptr, "slot_key")?;
     let key_matches = build_key_equal(
-        context, builder, function, runtime, module, key_ty, key, slot_key, name,
+        context, llvm, builder, function, types, runtime, module, key_ty, key, slot_key, name,
     )?;
     builder.build_conditional_branch(key_matches, found, advance)?;
 

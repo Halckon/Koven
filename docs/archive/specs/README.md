@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-0570](0570-result-must-use.md)：Phase 2 Result 丢弃诊断，已按 PR #513 最终双宿主 CI 验收并合入主干。
 - [SPEC-0588](0588-f6-cli-check-args-machine-proof.md)：F6 `lang-cli-kernel/check_args` 检查子命令参数分类与退出码双射双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
 - [SPEC-0587](0587-f6-cli-format-args-machine-proof.md)：F6 `lang-cli-kernel/format_args` 格式化子命令参数分类与 `--check`/输出退出码决策双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。
 - [SPEC-0586](0586-f6-cli-project-manifest-machine-proof.md)：F6 `lang-cli-kernel/project_manifest` 项目名字符集、Windows 盘符前缀与源码根校验双轨证明，经双轨 CI 验收合入 `main@928cd465` 归档。

@@ -103,10 +103,11 @@ impl Builder<'_, '_> {
         } else {
             None
         };
+        let mut receiver_reads = Vec::new();
         let receiver = if is_extension {
             None
         } else {
-            self.receiver_before_arguments(call, &descriptor, span)?
+            self.receiver_before_arguments(call, &descriptor, &mut receiver_reads, span)?
         };
         if let Some(super::super::receiver::Receiver::Ready { ref loans, .. }) = receiver {
             self.pending_call_loans.extend(loans.iter().copied());
@@ -340,6 +341,20 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Borrow
+                && let Some(access) = self.inputs.box_value_argument(
+                    expression,
+                    value_expression,
+                    self.c(parameter_type),
+                )
+            {
+                let (loan, receiver) = self.box_value_call_loan(access, call_arg_span)?;
+                loans.push(loan);
+                self.pending_call_loans.push(loan);
+                view_reads.extend([receiver, value_expression]);
+                lowered_slots[param_slot] = Some(loan);
+                continue;
+            }
+            if mode == ParameterMode::Borrow
                 && let Some((loan, created, rc_receiver)) =
                     self.borrowed_rc_payload_loan(value_expression, self.c(parameter_type), span)?
             {
@@ -364,11 +379,8 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Borrow
-                && let Some((view, local)) = self.nullable_string_place_argument(
-                    expression,
-                    value_expression,
-                    parameter_type,
-                )?
+                && let Some((view, local)) =
+                    self.nullable_place_argument(expression, value_expression, parameter_type)?
             {
                 loans.extend(local);
                 loans.push(view);
@@ -707,6 +719,9 @@ impl Builder<'_, '_> {
             self.drops(UnitDropPoint::AfterExpression(self.unit(callee)))?;
         }
         self.drops(UnitDropPoint::CallReturn(call))?;
+        for read in receiver_reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
         if let Some(receiver_desc) = descriptor.receiver()
             && receiver_desc.mode() != ParameterMode::Value
             && let lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(receiver_expr) =

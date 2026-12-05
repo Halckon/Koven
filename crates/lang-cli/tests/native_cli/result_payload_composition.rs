@@ -1,0 +1,157 @@
+//! Composes Result propagation with nested carriers and concrete enum payloads.
+
+use super::{TestDirectory, assert_both_native_entries, run};
+use std::{ffi::OsStr, fs};
+
+#[test]
+fn nested_result_propagation_keeps_inner_success_and_each_original_error() {
+    assert_both_native_entries(
+        r#"class Guard(val label: String, val continued: String) { deinit() { println(this.label) } }
+
+fun input(state: Int): Result<Result<Int, String>, String> {
+    println("input")
+    if (state == 0) { return Result.Ok<Result<Int, String>, String>(Result.Ok<Int, String>(42)) }
+    if (state == 1) { return Result.Ok<Result<Int, String>, String>(Result.Err<Int, String>("inner-${state}")) }
+    return Result.Err<Result<Int, String>, String>("outer-${state}")
+}
+
+fun show(own result: Result<Long, String>): Unit {
+    when (result) {
+        is Ok -> if (result.success == 42L) { println("value kept") } else { error("wrong value") }
+        is Err -> println(result.error)
+    }
+}
+
+fun forward(state: Int): Result<Long, String> {
+    val guard = Guard("drop", "continued")
+    val value = input(state)??
+    println(guard.continued)
+    return Ok(value.toLong())
+}
+fun main(): Unit {
+    show(forward(0))
+    show(forward(1))
+    show(forward(2))
+}
+"#,
+        b"input\ncontinued\ndrop\nvalue kept\ninput\ndrop\ninner-1\ninput\ndrop\nouter-2\n",
+    );
+}
+
+#[test]
+fn concrete_copyable_generic_enum_result_preserves_instances_and_error() {
+    assert_both_native_entries(
+        r#"enum class Reading<T> { Found(value: T), Fixed(fixed: Long), Missing }
+class Guard(val cleanup: String, val continued: String) {
+    deinit() { println(this.cleanup) }
+}
+
+fun sampleInt(kind: Int, n: Int): Result<Reading<Int>, Int> {
+    println("source int ${kind}")
+    if (kind == 0) { return Err(n) }
+    if (kind == 1) { return Result.Ok<Reading<Int>, Int>(Reading.Found(n)) }
+    if (kind == 2) { return Result.Ok<Reading<Int>, Int>(Reading.Fixed(4294967297L)) }
+    return Result.Ok<Reading<Int>, Int>(Reading.Missing)
+}
+
+fun same(incoming: Result<Reading<Int>, Int>): Result<Reading<Int>, Int> {
+    val reading = incoming?
+    println("continued int")
+    return Ok(reading)
+}
+
+fun reportInt(result: Result<Reading<Int>, Int>) {
+    when (result) {
+        is Err -> println("int error ${result.error}")
+        is Ok -> inspectInt(result.success)
+    }
+}
+
+fun inspectInt(reading: Reading<Int>) {
+    when (reading) {
+        is Reading.Found -> println("found ${reading.value}")
+        is Reading.Fixed -> println("fixed ${reading.fixed}")
+        is Reading.Missing -> println("missing")
+    }
+}
+
+fun sampleLong(ok: Boolean, n: Long): Result<Reading<Long>, String> {
+    println("source long")
+    if (ok) { return Result.Ok<Reading<Long>, String>(Reading.Found(n)) }
+    return Err("original-${n}")
+}
+
+fun cross(own incoming: Result<Reading<Long>, String>): Result<Long, String> {
+    val guard = Guard("drop long", "continued long")
+    val reading = incoming?
+    println(guard.continued)
+    return Ok(inspectLong(reading))
+}
+
+fun inspectLong(reading: Reading<Long>): Long = when (reading) {
+    is Reading.Found -> reading.value
+    is Reading.Fixed -> reading.fixed
+    is Reading.Missing -> 0L
+}
+
+fun reportLong(own result: Result<Long, String>) {
+    when (result) {
+        is Ok -> println("long ${result.success}")
+        is Err -> println(result.error)
+    }
+}
+
+fun main() {
+    val found = sampleInt(1, 41)
+    reportInt(same(found))
+    reportInt(found)
+    reportInt(same(sampleInt(2, 0)))
+    reportInt(same(sampleInt(3, 0)))
+    reportInt(same(sampleInt(0, 73)))
+    reportLong(cross(sampleLong(true, 4294967298L)))
+    reportLong(cross(sampleLong(false, 4294967299L)))
+}
+"#,
+        b"source int 1\ncontinued int\nfound 41\nfound 41\nsource int 2\ncontinued int\nfixed 4294967297\nsource int 3\ncontinued int\nmissing\nsource int 0\nint error 73\nsource long\ncontinued long\ndrop long\nlong 4294967298\nsource long\ndrop long\noriginal-4294967299\n",
+    );
+}
+
+#[test]
+fn canonical_result_does_not_use_generic_enum_success_admission() {
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let source = directory.join("src/main.ko");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"nested-result-boundary\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+
+    for nested in ["Result<Int?, Int>", "Result<Result<Int, Int>, Int>"] {
+        fs::write(
+            &source,
+            format!(
+                "fun forward(input: Result<{nested}, Int>): Result<{nested}, Int> {{ return Ok(input?) }}"
+            ),
+        )
+        .unwrap();
+        let single = run([
+            OsStr::new("--message-format=json"),
+            OsStr::new("check"),
+            source.as_os_str(),
+        ]);
+        let project = run([
+            OsStr::new("--message-format=json"),
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]);
+        for output in [single, project] {
+            assert_eq!(output.status.code(), Some(1), "{nested}: {output:?}");
+            assert!(output.stdout.is_empty(), "{nested}: {output:?}");
+            let diagnostic: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(diagnostic["code"], "L0165", "{nested}: {diagnostic}");
+        }
+    }
+}

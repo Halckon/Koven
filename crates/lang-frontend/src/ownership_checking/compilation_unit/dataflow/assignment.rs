@@ -109,7 +109,10 @@ impl Checker<'_> {
         let target_span = self.parsed.ast().expressions().get(target)?.span();
         let place = self.place(target)?;
         let rc_receiver = self.rc_value_receiver(target)?;
-        if (place.is_some() || rc_receiver.is_some()) && !self.is_mutable_place(target)? {
+        let box_receiver = self.box_value_owner(target)?;
+        if (place.is_some() || rc_receiver.is_some() || box_receiver.is_some())
+            && !self.is_mutable_place(target)?
+        {
             let mut diagnostic = Diagnostic::new(
                 self.sources,
                 Severity::Error,
@@ -129,6 +132,13 @@ impl Checker<'_> {
                     self.sources,
                     self.parsed.ast().expressions().get(receiver)?.span(),
                     "Rc owner provides shared access to the payload",
+                )?;
+            }
+            if let Some(receiver) = box_receiver {
+                diagnostic.add_label(
+                    self.sources,
+                    self.parsed.ast().expressions().get(receiver)?.span(),
+                    "Box.value is read only",
                 )?;
             }
             self.diagnostics.push(diagnostic);

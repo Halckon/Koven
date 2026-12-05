@@ -1,8 +1,8 @@
-# Koven v0.47：表达式与运算符
+# Koven v0.53：表达式与运算符
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审表达式 Parser、优先级和运算语义时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.53） · **读取时机**：实现或评审表达式 Parser、优先级和运算语义时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.53 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 整数溢出与除零
 
@@ -119,7 +119,7 @@ index_suffix      = "[", expression, "]" ;
 确定的左结合链，`!!` 与 `?` 均可重复。`.`、`?.` 和有 receiver 的 `::` 后必须是普通
 `Identifier`，不能用硬关键字或 reserved-word token 冒充名称。无 receiver 的 `::name`
 属于 primary，有 receiver 的 `value::name` 属于 postfix。两类引用在此阶段只产生 AST，名称
-解析、可见性与 callable 类型均属后续阶段。`e!!` 的既有语义不变，仍脱糖为
+解析、可见性与 callable 类型均属后续阶段，见[顶层函数引用](07-calls-lambdas-closures.md#顶层函数引用)。`e!!` 的既有语义不变，仍脱糖为
 `e ?: error("Non-null assertion failed")`。`e?` 建立 `Propagate { value, question_span }`，
 其 `Result<T, E>` 与最近 callable 约束见[空安全与错误值规则](09-nullability-errors.md)；Phase 1 不做类型或上下文拒绝。
 Lexer 的 `?`、`?.`、`?:` 是三个最长匹配 token，parser 不拆分后两者。因而 `result?` 是
@@ -211,6 +211,8 @@ v1 的中缀运算符集合精确封闭为 identifier 拼写 `to`，以及整数
 
 `in` / `!in` 的右侧是表达式；`is` / `!is` 的右侧必须是 `type_ref`。四者共享同一
 non-associative 组，而不是共享同一种右操作数产生式。
+Map 的 `in` / `!in` 先求值左侧键，再求值右侧 Map，规则见
+[Map 查询](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)。
 
 区间、成员 / 类型关系、比较、相等是四个**分别不结合**的组。每组在同一未分组表达式中
 至多出现一次；同组任意第二个运算符都报告 non-associative chain，例如 `a < b <= c`、
@@ -240,6 +242,13 @@ unsupported operator，不能把它们接受为两次 prefix / binary 或 range 
 `|`、`^`、`~`、`<<`、`>>` 没有现行位运算语义；`&` 也只在调用实参入口表示 `Inout`，
 不是通用一元或二元运算符。Koven 使用具名中缀 `shl`、`shr`、`ushr`、`and`、`or`、`xor`；
 位宽屏蔽及结果规则见本页上文。
+
+## 标准 Pair 构造运算符
+
+`left to right` 按源码顺序先求值 left，再求值 right，各求值一次，构造一个标准
+[`Pair<A, B>`](02-names-files-packages.md#标准-pair)，两值依次初始化 first 与 second。
+类型推导、操作数交付和提前退出清理沿用同一标准构造器的两实参规则。解析出的中缀
+`to` 固定绑定标准构造器。该合同的公开入口是中缀表达式。
 
 ## 整数 Range 与显式整数转换
 

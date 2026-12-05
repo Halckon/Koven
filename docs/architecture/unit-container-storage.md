@@ -18,16 +18,16 @@ Diverged 保留已执行前缀并终止构造，不生成后续 operand 或 Cont
 
 `llvm/layout.rs` 用目标 DataLayout 查询空 literal struct `{}` 的 size/alignment，再进入
 既有 checked plan；size=0、stride=0，alignment 不从宿主常量表推断。
-`llvm/type_map.rs` 将 Unit 存在独立 `container_unit_storage` 表，仅
-`container_element_type` 查询可取到；普通 `basic_type` 仍拒绝 Unit。
+`llvm/layout.rs` 的 TypeMap 将 Unit 存在独立 `unit_storage` 表，提供给容器元素和已登记的
+tagged case 字段，普通 `basic_type` 仍拒绝 Unit。
 非 Unit element 复用原 basic type，foreign/unknown/Opaque identity 没有空表示 fallback。
 
 三种 container header 保持原 shape、size、field offsets 与 target alignment。
 空与非空 Unit buffer 都指向非空、对齐、module-private readonly sentinel；没有 Unit element
 GEP/store、buffer malloc/free call，也没有 Copyable Unit element drop loop。
 普通 Unit producer/entry 仍为 SSA returns `[]`、LLVM `void`，factory 返回既有 header。
-这次接入不开放 Unit-field aggregate、shared-control payload、Value(Unit) 参数或显式
-SSA Unit return；一般 callable/storage 能力不能通过 container 查询旁路取得。
+普通聚合、shared-control payload、一般 Value(Unit) 参数和显式 SSA Unit return 仍沿既有验证边界。
+tagged case 的 Unit 字段保留声明索引与零大小布局，见 [SPEC-0858](../specs/active/0858-unit-result-carrier.md)。
 
 ## 逻辑读取与 CFG
 
@@ -70,12 +70,12 @@ CompilationUnit `for`、Inout/field source 与 MoveOnly ZST 完整析构仍不�
 
 ## Source size与unit String读取
 
-普通compilation-unit `.size` 经frontend source-qualified descriptor和同步SharedLoan生成
-`ContainerLength`，复用当前Borrow参数loan，只结束本次新建loan，再执行CallReturn清理。
+编译单元的 `.size` 使用带源码身份的 descriptor 和同步共享借用。`ContainerLength` 复用 Borrow 形参的 loan，结束本次新建的 loan，再执行 `CallReturn` 清理。
+[Copyable `getOrNull`](../specs/active/0873-copyable-container-get-or-null.md) 复用此接收者路径，支持[稳定字段与活跃 Result 载荷](../specs/active/0682-projected-copyable-get-or-null.md)。命中时复制元素，越界返回 null。已规划的整数 Range 查询在签名前登记可空结果，同型 Map 查询与它共用布局。标量结果可接[按需 Elvis 回退](../specs/active/0668-copyable-get-or-null-elvis.md)，已有布局的 [Copyable 值类、枚举和整数 Range](../specs/active/0841-aggregate-get-or-null-elvis.md)复用同一合流。下标中的 [Result 传播](../specs/active/0876-result-propagation-in-container-index.md) 在 Err 边先结束索引借用再消费控制转移析构。
 具名/Value/Borrow/group/temporary沿用同一header；Inout 形参以短期共享重借用读取长度。稳定字段由同次 size 的 shared Place 事实准入，读取后逆序结束字段投影链，再消费清理事实。unit Borrow String `==`/`!=`/`+`消费
 current binding，RHS CFG后使用重绑定loan，不隐式clone/消费源。前端replacement保护旧root
 至完整RHS完成；提前return仍按ControlTransfer清理。0274双宿主各37条公共命令及15项CI已通过；完整字节证据见[验收身份](https://github.com/Halckon/Koven/blob/8c6907c238cc0e040bed4541203e450a5f53552b/docs/development/evidence/word-frequency-0274/ci.json)。
-直接 Inout 形参的 `MutableList.add` 先求值并交付元素，再以独占形参 loan 写回容器头。SSA 拒绝具有活跃派生借用的 append。稳定字段的 Copyable 元素索引保留 receiver 到 index 求值结束；元素复制后结束投影 loan，提前退出按实际目标结束该次索引的借用。`||` 的 last-use 合流及其他投影仍有既有边界。 两个具名自有可变容器的元素交换按实参顺序检查下标并建立独占借用，两个旧值均加载后再写回。提前退出结束已建立的借用。与可变局部根交换时，新根值由 SSA 写回同一绑定。Inout 容器形参经父借用投影元素，父容器写回后旧元素地址失效。参见 [元素交换验收](../specs/active/0392-compiler-layered-review.md#364-r4-具名自有顺序容器的元素-swap) 和 [混合交换验收](../specs/active/0392-compiler-layered-review.md#365-r4-容器元素与可变局部根的混合-swap)。
+直接 Inout 形参复用独占形参 loan；当前 Inout receiver 的直接 `MutableList` 字段在交付元素后建立写回子 loan。SSA 拒绝有活跃派生借用的追加。见 [SPEC-0719](../specs/active/0719-inout-mutable-list-field-append.md)。稳定字段的 Copyable 元素索引保留 receiver 到 index 求值结束；元素复制后结束投影 loan，提前退出按实际目标结束该次索引的借用。`||` 的 last-use 合流及其他投影仍有既有边界。 两个具名自有可变容器的元素交换按实参顺序检查下标并建立独占借用，两个旧值均加载后再写回。提前退出结束已建立的借用。与可变局部根交换时，新根值由 SSA 写回同一绑定。Inout 容器形参经父借用投影元素，父容器写回后旧元素地址失效。参见 [元素交换验收](../specs/active/0392-compiler-layered-review.md#364-r4-具名自有顺序容器的元素-swap) 和 [混合交换验收](../specs/active/0392-compiler-layered-review.md#365-r4-容器元素与可变局部根的混合-swap)。
 
 String 字段的 shared receiver 复用已有 owned 单层字段 place 校验，生成 BorrowBegin，
 不执行 MoveOnly 字段 Read；receiver 调用帧登记父 root，并沿既有 pending loan 协议清理。
@@ -88,7 +88,7 @@ owner 未因此开放；公开矩阵与剩余边界见[文本基础验收](../sp
 普通unit函数的直接`Array<T>`、`List<T>`、`MutableList<T>`参数和返回通过
 `unit_plan/concrete_types.rs::resolve_concrete_type`消费frontend已发布的canonical identity。
 resolver只替换直接元素实参，再用`find`查找具体容器；不intern，不递归展开模板。
-Borrow size继续读取current SharedLoan，own参数/返回沿用原容器表示和唯一清理。
+Borrow size继续读取current SharedLoan，own参数/返回沿用原容器表示和唯一清理。 泛型 class 字段布局见 [SPEC-0639](../specs/active/0639-generic-mutable-list-field-layout.md)。
 
 定向SSA/native覆盖三容器的Int/String空与非空、显式/推断实参、重复Borrow后源复用与own返回；
 另覆盖CFG后的loan重绑定、跨文件同名T隔离、重复实例去重和输入顺序确定性。

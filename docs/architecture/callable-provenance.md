@@ -6,7 +6,10 @@
 `pointer_callable_returns`；事实沿原 typed/ownership 身份链发布，不增加独立验证凭据。
 来源区分 Lambda、真实 Function entry 参数、已唯一选定的普通 source function 与
 已完成 pointer factory 的调用结果；capture 运行时值不参与来源身份。
-单文件 deferred function reference 保持 deferred，不能凭 Function 类型补出已知来源。
+两入口的 `::name` 从 Phase 2 已定型目标取得 `KnownFunction` 来源，沿用裸函数值 ABI。
+直接调用的临时 callee 复用待处理临时值清理，覆盖调用完成和实参提前返回。
+延后目标仍由前端诊断。[语言规则](../guide/07-calls-lambdas-closures.md#顶层函数引用) ·
+[本地双宿主验收](../specs/active/0837-unbound-top-level-function-reference.md#本地双宿主回执)
 
 私有来源图在一次分析内共享 arena，绑定、分支与循环通过有限方程合流。
 while 条件读取预先建立的 header，正常回边和 continue 更新 header，break 仅进入出口；

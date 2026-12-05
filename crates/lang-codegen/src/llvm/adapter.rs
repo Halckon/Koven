@@ -176,6 +176,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 self.llvm,
                 target,
                 native_entry,
+                |id| self.functions.get(&id).map(|declaration| declaration.value),
                 &self.type_map,
                 &self.runtime,
             )?;

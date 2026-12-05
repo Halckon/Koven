@@ -929,3 +929,70 @@ fun main(): Unit {
 }
 #[path = "float_flow.rs"]
 mod float_flow;
+
+#[test]
+fn native_char_when_uses_scalar_equality_in_source_order() {
+    assert_both_native_entries(
+        r#"fun classify(c: Char): Int = when (c) {
+    '7' -> 1
+    '中', '🦀' -> 2
+    else -> 0
+}
+fun subject(): Char { println("subject"); return '中' }
+fun first(): Char { println("first"); return '7' }
+fun second(): Char { println("second"); return '中' }
+fun skipped(): Char { println("unexpected"); return '中' }
+fun ordered(): Int = when (subject()) {
+    first() -> 1
+    second() -> 2
+    skipped() -> 3
+    else -> 0
+}
+fun main(): Unit {
+    if (classify('7') != 1) { error("ASCII match") }
+    if (classify('中') != 2) { error("Unicode match") }
+    if (classify('🦀') != 2) { error("supplementary scalar match") }
+    if (classify('?') != 0) { error("else branch") }
+    if (ordered() != 2) { error("first successful selector") }
+    println("matched")
+}
+"#,
+        b"subject\nfirst\nsecond\nmatched\n",
+    );
+}
+
+#[test]
+fn native_char_when_rejects_a_selector_of_another_type() {
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let source = directory.join("src/main.ko");
+    fs::write(
+        &source,
+        "fun main(): Unit { val answer = when ('x') { 7 -> 1; else -> 0 }; if (answer == 1) { println(\"wrong\") } }\n",
+    )
+    .unwrap();
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"character-when\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+
+    for rejected in [
+        run([OsStr::new("run"), source.as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("main"),
+        ]),
+    ] {
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        assert!(rejected.stdout.is_empty(), "{rejected:?}");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("error[L0107]"),
+            "{rejected:?}"
+        );
+    }
+}

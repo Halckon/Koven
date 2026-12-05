@@ -5,10 +5,11 @@ pub(super) struct RuntimeRequirements {
     pub(super) needs_allocation: bool,
     pub(super) needs_abort: bool,
     pub(super) needs_print: bool,
+    pub(super) needs_stdout_write: bool,
     pub(super) needs_free: bool,
     /// ADR-0033: an empty String literal points at the shared non-null sentinel.
     pub(super) needs_empty_string: bool,
-    pub(super) allocated_owners: BTreeSet<SsaTypeId>,
+    pub(super) heap_payload_owners: BTreeSet<SsaTypeId>,
     pub(super) shared_allocated_owners: BTreeSet<SsaTypeId>,
     pub(super) container_allocations: BTreeSet<SsaTypeId>,
     pub(super) drop_types: BTreeSet<SsaTypeId>,
@@ -23,9 +24,10 @@ impl RuntimeRequirements {
             needs_allocation: false,
             needs_abort: false,
             needs_print: false,
+            needs_stdout_write: false,
             needs_free: false,
             needs_empty_string: false,
-            allocated_owners: BTreeSet::new(),
+            heap_payload_owners: BTreeSet::new(),
             shared_allocated_owners: BTreeSet::new(),
             container_allocations: BTreeSet::new(),
             drop_types: BTreeSet::new(),
@@ -36,7 +38,19 @@ impl RuntimeRequirements {
                     Operation::HeapAllocate { owner, .. } => {
                         requirements.needs_allocation = true;
                         requirements.needs_abort = true;
-                        requirements.allocated_owners.insert(owner);
+                        requirements.heap_payload_owners.insert(owner);
+                    }
+                    Operation::BoxUnbox { owner } => {
+                        let Some(EntityType::Value(owner_type)) = function
+                            .entity(EntityId::Value(owner))
+                            .map(|entity| entity.ty)
+                        else {
+                            return Err(LlvmAdapterError::InvalidSsa(
+                                "box unbox 缺少 owning value".to_owned(),
+                            ));
+                        };
+                        requirements.needs_free = true;
+                        requirements.heap_payload_owners.insert(owner_type);
                     }
                     Operation::SharedAllocate { owner, .. } => {
                         requirements.needs_allocation = true;
@@ -129,6 +143,9 @@ impl RuntimeRequirements {
                     | Operation::StringCopySlice { .. } => {
                         requirements.needs_allocation = true;
                         requirements.needs_abort = true;
+                    }
+                    Operation::StdoutWrite { .. } => {
+                        requirements.needs_stdout_write = true;
                     }
                     Operation::PrintString { .. } => {
                         requirements.needs_print = true;
@@ -280,11 +297,24 @@ impl RuntimeRequirements {
                 requirements.needs_abort = true;
             }
         }
-        if let Some(NativeEntryPlan::BorrowedArguments { arguments, .. }) = native_entry {
-            requirements.needs_allocation = true;
-            requirements.needs_abort = true;
-            requirements.container_allocations.insert(arguments);
-            requirements.collect_drop_type(module, arguments)?;
+        if let Some(plan) = native_entry {
+            if let Some(arguments) = plan.arguments() {
+                requirements.needs_allocation = true;
+                requirements.needs_abort = true;
+                requirements
+                    .container_allocations
+                    .insert(arguments.arguments);
+                requirements.collect_drop_type(module, arguments.arguments)?;
+            }
+            if let Some(result) = plan.result() {
+                requirements.needs_print = true;
+                requirements.collect_drop_type(module, result.carrier)?;
+                if let crate::llvm::entry::ResultErrorDisplay::Nominal { string, .. } =
+                    result.display
+                {
+                    requirements.collect_drop_type(module, string)?;
+                }
+            }
         }
         Ok(requirements)
     }

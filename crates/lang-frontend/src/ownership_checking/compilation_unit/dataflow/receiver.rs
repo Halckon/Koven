@@ -1,7 +1,7 @@
 //! Instance receiver 作为第零调用操作数的 ownership 效果。
 
 use crate::{
-    diagnostic::{Diagnostic, Severity},
+    diagnostic::{Diagnostic, Severity, codes},
     ownership_checking::{LoanKind, UnitCallArgumentOwnershipKind},
     parser::Expression,
     type_checking::{
@@ -430,7 +430,38 @@ impl Checker<'_> {
                 }
             };
         }
+        if contract.kind() == UnitCallArgumentOwnershipKind::ExclusiveLoan
+            && self.box_value_owner(expression)?.is_some()
+        {
+            self.emit_immutable_receiver(contract, None)?;
+            return Ok(None);
+        }
         let Some(place) = self.loan_place(expression)? else {
+            if let Some(owner) = self.temporary_box_payload_owner(expression)? {
+                let kind = match contract.kind() {
+                    UnitCallArgumentOwnershipKind::SharedLoan => {
+                        Some(UnitReceiverOwnershipKind::SharedLoan)
+                    }
+                    UnitCallArgumentOwnershipKind::Value
+                        if self.typed.copyability(contract.receiver_type())
+                            == Copyability::Copyable =>
+                    {
+                        Some(UnitReceiverOwnershipKind::Copy)
+                    }
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    return Ok(Some((UnitReceiverOwnershipTarget::Temporary(owner), kind)));
+                }
+                self.diagnostics.push(Diagnostic::new(
+                    self.sources,
+                    Severity::Error,
+                    codes::catalog()?.resolve(codes::UNSUPPORTED_BORROW_FLOW)?,
+                    "temporary Box.value receiver cannot yet be delivered by value",
+                    contract.receiver_span(),
+                )?);
+                return Ok(None);
+            }
             if contract.kind() == UnitCallArgumentOwnershipKind::SharedLoan
                 && self
                     .typed

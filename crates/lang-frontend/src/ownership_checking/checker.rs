@@ -233,7 +233,11 @@ impl<'a> Checker<'a> {
             return self.check_construction(descriptor, state, usage);
         }
         if let Some(descriptor) = self.typed.integer_operation(id) {
-            return self.check_expression(descriptor.receiver(), state, ExpressionUse::Read);
+            let flows = self.check_expression(descriptor.receiver(), state, ExpressionUse::Read)?;
+            return match descriptor.argument() {
+                Some(argument) => self.chain_expression(flows, argument, ExpressionUse::Read),
+                None => Ok(flows),
+            };
         }
         if let Some(r) = self
             .typed
