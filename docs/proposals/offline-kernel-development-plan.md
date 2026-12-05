@@ -344,7 +344,11 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 同一入口的混合对照将 `sibling` 改成可变槽，真臂先执行 `original = sibling`，再执行 `sibling = fresh()`。#593 和 #600 的固定工件均通过检查，原件与见证逐字节匹配 79 字节预期。真臂先析构 `old`，然后打印工厂求值标记，合流后依次析构新实例和移交的 `sibling` 实例。
 
-回填后追加 `original = afterHandoff(original)`，工厂接收先前从兄弟槽移来的实例。#600 和 #631（`11b3ad55735f4a035f8c774b430da1817f5c3501`，工件 SHA-256 `e4cfb048c4d8e2208b58e53b9b5614cf9183ece7a90be0bd86a082e83cd68262`）的原件与见证均匹配 119 字节预期。省去回填并改交已移空的 `sibling` 时，两份工件首报 L0131，主区间与内核的调用方实参一致。含可达 `BindOwn` 的图暂不提供先前移动查询，`unique_prior_move` 返回 `Unsupported`。上述条件分支中直接交付兄弟槽且不回填的原生缺口在这两份工件上仍存在。
+回填后追加 `original = afterHandoff(original)`，工厂接收先前从兄弟槽移来的实例。#600 和 #631（`11b3ad55735f4a035f8c774b430da1817f5c3501`，工件 SHA-256 `e4cfb048c4d8e2208b58e53b9b5614cf9183ece7a90be0bd86a082e83cd68262`）的原件与见证均匹配 119 字节预期。省去回填并改交已移空的 `sibling` 时，两份工件首报 L0131，主区间与内核的调用方实参一致。上述条件分支中直接交付兄弟槽且不回填的原生缺口在这两份工件上仍存在。
+
+`unique_prior_move` 在 `BindOwn` 处按调用方实参区间记录移交。进入工厂后，形参在自己的词法槽内追踪。绑定失败时，诊断恢复为形参补出的状态不能成为先前移动的证据。[循环与形参回归](../../scripts/loan_kernel/rust/tests/scoped_storage.rs) · [工厂实参回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory.rs)
+
+在 `cleanup-live-replacement.ko` 的双分支入口中，将真臂改为消费、槽间移交或工厂接收 `sibling`，随后再次交给工厂。按原声明顺序，三例的先前移动与 L0131 主区间分别为 `527..534 → 568..575`、`530..537 → 570..577`、`543..550 → 584..591`。连续交付三次时，两次失败都指向首次交付，单失败查询返回 `None`。四例各将工厂定义放在调用前后，#600、#631 共 16 次静态检查，主区间、移动标签和形参声明标签均与源码一致。
 
 完整入口使用 `scoped_print_witness FILE replaceIf --replacement-main`。宿主读取真实 `main`，按出现顺序重放已选中的布尔调用、同文件的直接零参 Unit 块调用和标准字面量打印。零参调用沿一条正常返回路径重放，提前终止后还有语句、调用未知目标或未建模的嵌套调用时拒绝生成。相同打印文字仍保留各自的源码字节区间。[入口回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/replacement_main.rs)
 

@@ -48,27 +48,12 @@ impl Entry {
 
 /// 移动或借用因根不可用而失败时查询先前移动；调用交付定位到 Own 实参，异根赋值定位到 RHS。
 /// 多个失败操作、多个来源或从未持有值均返回 None。
-/// 输入含不支持的可达操作、超过联合路径预算或不符合结构、存储合同，返回相应 Failure。
+/// 输入超出支持的类型或联合路径预算，或不符合结构、存储合同，返回相应 Failure。
 pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
     validate_flow_input(input)?;
     let mut failure = None;
     let mut multiple = false;
-    let mut supported = true;
     let needs_witness = inspect_flow(input, |block, state| {
-        supported &= block.statements.iter().all(|stmt| {
-            matches!(
-                stmt.op,
-                Op::StorageLive(_)
-                    | Op::StorageDead(_)
-                    | Op::Init(_)
-                    | Op::ReplaceFresh(_)
-                    | Op::ReplaceFrom { .. }
-                    | Op::Move(_)
-                    | Op::Transfer { .. }
-                    | Op::CallUnit { .. }
-                    | Op::CallSharedFieldOwn { .. }
-            )
-        });
         transfer_block(
             input,
             block,
@@ -79,11 +64,6 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
             }),
         )
     })?;
-    if !supported {
-        return Err(Failure::Unsupported(
-            "prior move requires whole-value storage, moves or calls",
-        ));
-    }
     if needs_witness {
         // 粗略合流可能多报。只用具体入口的报告，同一失败实参可从多个入口到达。
         let mut previous = None;
@@ -138,32 +118,41 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                     })
             };
             let result = match &stmt.op {
-                Op::StorageLive(slot) | Op::StorageDead(slot) if *slot == local => {
-                    state = State::Unknown;
+                Op::StorageLive(slot) | Op::StorageDead(slot) => {
+                    if *slot == local {
+                        state = State::Unknown;
+                    }
                     continue;
                 }
                 Op::ReplaceFrom { source, to } if source.local == local => {
                     // 自赋值要求源可用，但保留原实例。
                     access(source.span, *to != local)
                 }
+                // 绑定失败在实参处截止。只有成功进入被调方才给形参建立新来源。
+                Op::Transfer { from, .. } | Op::BindOwn { from, .. } if *from == local => {
+                    access(stmt.span, true)
+                }
                 // 转入当前根时，另一根 RHS 必已成功，否则全图唯一失败就不会属于当前根。
                 Op::Init(to)
                 | Op::ReplaceFresh(to)
                 | Op::Transfer { to, .. }
-                | Op::ReplaceFrom { to, .. }
-                    if *to == local =>
-                {
-                    state = State::Available;
+                | Op::BindOwn { to, .. }
+                | Op::ReplaceFrom { to, .. } => {
+                    if *to == local {
+                        state = State::Available;
+                    }
                     continue;
                 }
-                Op::Move(from) | Op::Transfer { from, .. } if *from == local => {
+                Op::Move(from) => {
+                    if *from != local {
+                        continue;
+                    }
                     access(stmt.span, true)
                 }
                 Op::CallSharedFieldOwn {
                     callee, arguments, ..
                 } => call(*callee, arguments),
                 Op::CallUnit { callee, arguments } => call(*callee, arguments),
-                _ => continue,
             };
             if let ControlFlow::Break(prior) = result {
                 let site = prior?;
