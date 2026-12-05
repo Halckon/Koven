@@ -232,7 +232,7 @@ fn consuming_a_sibling_retires_the_target_only_after_the_factory_returns() {
 
 #[test]
 fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
-    use koven_offline_kernel::{Failure, cleanup::trace, input::Span};
+    use koven_offline_kernel::{Failure, cleanup::trace, input::Span, ownership};
     let source = guarded_source().replace(
         "original = fresh()",
         "consume(sibling)\n        original = afterHandoff(sibling)",
@@ -248,10 +248,19 @@ fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
     );
     // 槽间移交也会移空实参，不能在工厂内派生形参不可用的诊断。
     let transferred = source.replace("consume(sibling)", "original = sibling");
-    for source in [&source, &reordered, &transferred] {
+    let repeated = source.replace("consume(sibling)", "original = afterHandoff(sibling)");
+    for source in [&source, &reordered, &transferred, &repeated] {
         host::with_source(source, |_, _, _| Ok(())).unwrap();
         let input = cleanup_input::from_source(source, "replaceIf").unwrap();
-        let start = source.find("afterHandoff(sibling)").unwrap() + "afterHandoff(".len();
+        let start = source.rfind("afterHandoff(sibling)").unwrap() + "afterHandoff(".len();
+        let prior = source[..start].rfind("sibling").unwrap();
+        assert_eq!(
+            ownership::unique_prior_move(&input),
+            Ok(Some(Span {
+                start: prior,
+                end: prior + "sibling".len()
+            }))
+        );
         assert_eq!(
             trace::all_returns(&input).unwrap_err(),
             Failure::Reject {
@@ -265,6 +274,14 @@ fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
             }
         );
     }
+    // 连续三次交付虽有共同来源，但第二、三次是两个不同的失败操作。
+    let third = repeated.replacen(
+        "original = afterHandoff(sibling)",
+        "original = afterHandoff(sibling)\n        original = afterHandoff(sibling)",
+        1,
+    );
+    let input = cleanup_input::from_source(&third, "replaceIf").unwrap();
+    assert_eq!(ownership::unique_prior_move(&input), Ok(None));
 }
 
 #[test]

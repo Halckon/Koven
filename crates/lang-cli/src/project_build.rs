@@ -118,10 +118,12 @@ pub(crate) fn prepare_project_unit(
     }
     // Classify only the IDs assigned to explicit user inputs, not root names
     // or path labels that the added embedded sources may also resemble.
-    let user_pair = match descriptors.as_slice() {
-        [first, second] => Some([first.source_id(), second.source_id()]),
-        _ => None,
-    };
+    let user_pair =
+        if lang_cli_kernel::project_path_guard::project_user_pair_enabled(descriptors.len()) {
+            Some([descriptors[0].source_id(), descriptors[1].source_id()])
+        } else {
+            None
+        };
     let (mut name_environment, mut type_environment) = standard_environments();
     crate::standard_sources::append_standard_sources(
         &mut sources,
@@ -173,17 +175,22 @@ fn validate_project_paths(
         .collect::<Result<Vec<_>, _>>()?;
     for output in outputs {
         if let Ok(output) = fs::canonicalize(output)
-            && (output == manifest || sources.contains(&output))
+            && lang_cli_kernel::project_path_guard::decide_project_output_guard(
+                output == manifest,
+                sources.contains(&output),
+                false,
+                false,
+            ) == lang_cli_kernel::project_path_guard::ProjectOutputGuard::OverlapsInput
         {
             return Err(ProjectBuildError::InvalidPaths(format!(
                 "project output overlaps manifest or source: {}",
                 output.display()
             )));
         }
-        if output
-            .extension()
-            .is_some_and(|extension| extension == "ko")
-        {
+        let is_ko = output.extension().is_some_and(|ext| {
+            lang_cli_kernel::project_ko_output_guard::is_ko_extension_bytes(ext.as_encoded_bytes())
+        });
+        if is_ko {
             let parent = output
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
@@ -193,7 +200,11 @@ fn validate_project_paths(
                     path: parent.to_path_buf(),
                     kind: error.kind(),
                 })?;
-            if roots.iter().any(|root| canonical_parent.starts_with(root)) {
+            let inside_root = roots.iter().any(|root| canonical_parent.starts_with(root));
+            if lang_cli_kernel::project_ko_output_guard::ko_output_enters_source_discovery(
+                is_ko,
+                inside_root,
+            ) {
                 return Err(ProjectBuildError::InvalidPaths(format!(
                     "project output would enter the next source discovery: {}",
                     output.display()

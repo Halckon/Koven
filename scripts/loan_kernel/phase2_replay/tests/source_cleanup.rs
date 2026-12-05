@@ -1,5 +1,9 @@
 //! 真实条件消费及重初始化源码通过 Phase 2 后，独立内核决定出口动作。
+#[path = "source_cleanup/call_targets.rs"]
+mod call_targets;
 mod cleanup_input;
+#[path = "source_cleanup/counted.rs"]
+mod counted;
 #[path = "source_cleanup/explicit_exit.rs"]
 mod explicit_exit;
 #[path = "source_cleanup/factory.rs"]
@@ -11,6 +15,8 @@ mod factory_scope;
 #[path = "source_cleanup/guarded_output.rs"]
 mod guarded_output;
 mod host;
+#[path = "host/output.rs"]
+mod output_host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
 #[path = "source_cleanup/replacement_main.rs"]

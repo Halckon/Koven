@@ -1,24 +1,24 @@
 //! 将所选函数唯一一次直接调用的一级字段借用，投影为离线内核的输入。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
-    field_reborrow::{Argument, FieldDecl, Input},
+    field_reborrow::{Argument, FieldDecl, Input, Root},
     field_values::{Field, ValueParameter},
     input::{Mode, Span},
 };
 use lang_frontend::{
-    ast::{ExpressionId, ItemId, StatementId},
+    ast::{ItemId, StatementId},
     name_resolution::{
         CompilationUnitNames, SourceUnitId, Symbol, SymbolKind, UnitDeclaration,
         UnitReferenceTarget, UnitSymbolId,
     },
     parser::{
         CallArgument, Expression, FunctionBody, FunctionForm, Item, NameMarker,
-        ParameterModeMarker, Statement, SyntaxAst, VariableKind,
+        ParameterModeMarker, Statement, StringPart, SyntaxAst, VariableKind,
     },
     type_checking::{
         BuiltinType, CallableResultSource, CompilationUnitTypes, ExpressionCategory, NominalKind,
         ParameterMode, UnitAggregateProjectionReceiver, UnitCallTarget, UnitCallableSignature,
-        UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -57,7 +57,7 @@ impl<'a> Snapshot<'a> {
         }
     }
 
-    fn statement(&self, id: StatementId) -> Result<&Statement, String> {
+    fn statement(&self, id: StatementId) -> Result<&'a Statement, String> {
         Ok(self.ast.statements().get(id).map_err(message)?.payload())
     }
 
@@ -86,7 +86,7 @@ impl<'a> Snapshot<'a> {
             .ok_or_else(|| "requires a concrete ordinary Unit-returning function".into())
     }
 
-    fn only_expression(&self, caller: &UnitDeclaration) -> Result<ExpressionId, String> {
+    fn statements(&self, caller: &UnitDeclaration) -> Result<&'a [StatementId], String> {
         let Item::Function {
             form:
                 FunctionForm::ImplicitUnitBlock(block)
@@ -100,13 +100,77 @@ impl<'a> Snapshot<'a> {
         else {
             return Err("caller must have a block body".into());
         };
-        if let Statement::Block { elements } = self.statement(*block)?
-            && let [statement] = elements.as_slice()
-            && let Statement::Expression { expression } = self.statement(*statement)?
-        {
-            return Ok(*expression);
+        match self.statement(*block)? {
+            Statement::Block { elements } => Ok(elements.as_slice()),
+            _ => Err("caller must have a block body".into()),
         }
-        Err("caller must contain exactly one call statement".into())
+    }
+
+    fn local_owner(
+        &self,
+        statement: StatementId,
+    ) -> Result<(UnitSymbolId, UnitTypeId, Root), String> {
+        let Statement::LocalVariable { declaration } = self.statement(statement)? else {
+            return Err("requires a local initializer before the call".into());
+        };
+        let Item::Variable {
+            kind: VariableKind::Val | VariableKind::Var,
+            name: NameMarker::Present(name),
+            initializer,
+            ..
+        } = self
+            .ast
+            .items()
+            .get(*declaration)
+            .map_err(message)?
+            .payload()
+        else {
+            return Err("requires a named val or var".into());
+        };
+        let unit = &self.names.source_units()[self.unit.index()];
+        let symbol = unit
+            .resolution()
+            .symbols()
+            .iter()
+            .find(|s| s.span() == *name && s.kind() == SymbolKind::Variable && !s.is_synthetic())
+            .ok_or("missing local variable symbol")?;
+        let root = UnitSymbolId::new(self.unit, symbol.id());
+        let owner = self
+            .typed
+            .symbol_type(root)
+            .ok_or("missing local variable type")?;
+        let constructor = self
+            .typed
+            .construction(UnitExpressionId::new(self.unit, *initializer))
+            .ok_or("local must be initialized by a direct class construction")?;
+        let Some(UnitTypeKind::Nominal { declaration, .. }) = self.typed.types().get(owner) else {
+            return Err("local must have an ordinary class type".into());
+        };
+        if constructor.target() != UnitConstructionTarget::Nominal(*declaration)
+            || constructor.result_type() != owner
+            || !constructor.arguments().iter().all(|a| {
+                self.ast
+                    .expressions()
+                    .get(a.argument().expression())
+                    .is_ok_and(|e| match e.payload() {
+                        Expression::Literal(_) => true,
+                        Expression::String { parts } => {
+                            parts.iter().all(|p| matches!(p, StringPart::Text(_)))
+                        }
+                        _ => false,
+                    })
+            })
+        {
+            return Err("requires an exact class construction with literal arguments".into());
+        }
+        Ok((
+            root,
+            owner,
+            Root::LocalOwner {
+                ty: 0,
+                span: bytes(*name),
+            },
+        ))
     }
 
     /// 主构造器的 AST 保存 val/var。用同一 owner 和声明名称区间与真实字段符号相连。
@@ -197,6 +261,24 @@ impl<'a> Snapshot<'a> {
 }
 
 pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 2]), String> {
+    from_source_with_arity(source, caller)
+}
+
+fn project_array<T, const N: usize>(
+    project: impl FnMut(usize) -> Result<T, String>,
+) -> Result<[T; N], String> {
+    (0..N)
+        .map(project)
+        .collect::<Result<Vec<_>, _>>()?
+        .try_into()
+        .map_err(|_| "unexpected projected argument count".into())
+}
+
+/// N 由本次离线查询指定。所有源码实参和所选形参都必须参与投影。
+pub(super) fn from_source_with_arity<const N: usize>(
+    source: &str,
+    caller: &str,
+) -> Result<(Input<N>, [usize; N]), String> {
     with_source(source, |ast, names, typed| {
         let caller = function(names, caller)?;
         let unit = caller.source_unit();
@@ -210,21 +292,41 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 
                 .builtin(BuiltinType::Unit)
                 .ok_or("missing Unit")?,
         };
-        let [parent] = snap.callable(caller)?.parameters() else {
-            return Err("requires one parent parameter".into());
+        let (root, owner, input_root, statement) = match (
+            snap.callable(caller)?.parameters(),
+            snap.statements(caller)?,
+        ) {
+            ([parent], [statement]) => {
+                let root = parent.symbol().ok_or("missing parent symbol")?;
+                let name = snap.symbol(root, SymbolKind::ValueParameter)?.span();
+                (
+                    root,
+                    parent.ty(),
+                    Root::ParentLoan(ValueParameter {
+                        mode: mode(parent.mode())?,
+                        ty: 0,
+                        span: bytes(name),
+                    }),
+                    *statement,
+                )
+            }
+            ([], [initializer, statement]) => {
+                let (root, owner, input_root) = snap.local_owner(*initializer)?;
+                (root, owner, input_root, *statement)
+            }
+            _ => {
+                return Err(
+                    "requires one parent call or a local initialization followed by one call"
+                        .into(),
+                );
+            }
         };
-        let root = parent.symbol().ok_or("missing parent symbol")?;
-        let parent_name = snap.symbol(root, SymbolKind::ValueParameter)?.span();
-        let owner = parent.ty();
         let mut types = vec![(owner, type_class(typed, owner)?)];
         let mut fields = Vec::new();
-        let parent = ValueParameter {
-            mode: mode(parent.mode())?,
-            ty: 0,
-            span: bytes(parent_name),
+        let Statement::Expression { expression } = snap.statement(statement)? else {
+            return Err("requires a call statement".into());
         };
-
-        let expr = snap.only_expression(caller)?;
+        let expr = *expression;
         let Expression::Call {
             callee,
             arguments,
@@ -251,10 +353,16 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 
         let parameters = snap
             .callable(&names.index().declarations()[target.index()])?
             .parameters();
-        if parameters.len() != 2 || arguments.len() != 2 || call.arguments().len() != 2 {
-            return Err("requires two source arguments and two selected parameters".into());
+        if N == 0 || parameters.len() != N || arguments.len() != N || call.arguments().len() != N {
+            // 保留双实参矩阵命令对范围外输入的原有 stderr。
+            if N == 2 {
+                return Err("requires two source arguments and two selected parameters".into());
+            }
+            return Err(format!(
+                "requires {N} source arguments and {N} selected parameters in a nonempty call"
+            ));
         }
-        let mut parameter = |i: usize| -> Result<_, String> {
+        let formals = project_array(|i| {
             let formal = &parameters[i];
             snap.symbol(
                 formal.symbol().ok_or("missing selected parameter")?,
@@ -265,9 +373,8 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 
                 ty: intern(&mut types, formal.ty(), type_class(typed, formal.ty())?),
                 span: bytes(formal.span()),
             })
-        };
-        let formals = [parameter(0)?, parameter(1)?];
-        let mut bind = |i: usize| -> Result<_, String> {
+        })?;
+        let bound = project_array(|i| {
             let actual = &arguments[i];
             let binding = &call.arguments()[i];
             let selected = binding.parameter_index();
@@ -296,19 +403,27 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 
                 },
                 selected,
             ))
-        };
-        let (first, first_parameter) = bind(0)?;
-        let (second, second_parameter) = bind(1)?;
+        })?;
         Ok((
             Input {
                 source_len: source.len(),
                 types: types.into_iter().map(|(_, class)| class).collect(),
-                parent,
+                root: input_root,
                 fields: fields.into_iter().map(|(_, field)| field).collect(),
                 parameters: formals,
-                arguments: [first, second],
+                arguments: bound.map(|(arg, _)| arg),
             },
-            [first_parameter, second_parameter],
+            bound.map(|(_, index)| index),
         ))
     })
+}
+
+/// 批量重放显式区分本地根与父借用，两种模式各自选择约定的入口函数。
+pub(super) fn matrix_input(source: &str, local: bool) -> Result<(Input, [usize; 2]), String> {
+    let caller = if local { "main" } else { "relay" };
+    let (input, bindings) = from_source(source, caller)?;
+    if matches!(input.root, Root::LocalOwner { .. }) != local {
+        return Err("selected caller has a different field root kind".into());
+    }
+    Ok((input, bindings))
 }
