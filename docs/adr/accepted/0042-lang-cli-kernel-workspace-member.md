@@ -46,7 +46,7 @@ accepted
 
 ## 关联
 
-- 相关 Spec：[SPEC-0583](../../specs/active/0583-f6-cli-args-machine-proof.md)、[SPEC-0584](../../specs/active/0584-f6-cli-diagnostic-escape-machine-proof.md)、[SPEC-0585](../../specs/active/0585-f6-cli-run-control-machine-proof.md)、[SPEC-0586](../../specs/active/0586-f6-cli-project-manifest-machine-proof.md)、[SPEC-0587](../../specs/active/0587-f6-cli-format-args-machine-proof.md)、[SPEC-0588](../../specs/active/0588-f6-cli-check-args-machine-proof.md)
+- 相关 Spec：[SPEC-0583](../../archive/specs/0583-f6-cli-args-machine-proof.md)、[SPEC-0584](../../archive/specs/0584-f6-cli-diagnostic-escape-machine-proof.md)、[SPEC-0585](../../archive/specs/0585-f6-cli-run-control-machine-proof.md)、[SPEC-0586](../../archive/specs/0586-f6-cli-project-manifest-machine-proof.md)、[SPEC-0587](../../archive/specs/0587-f6-cli-format-args-machine-proof.md)、[SPEC-0588](../../archive/specs/0588-f6-cli-check-args-machine-proof.md)
 - 局部扩展的 ADR：[ADR-0002](0002-bootstrap-workspace-layout.md)
 - 取代的 ADR：无
 - 被以下 ADR 取代：无
