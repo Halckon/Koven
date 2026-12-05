@@ -1,8 +1,8 @@
-//! 根作用域具名资源在正常返回路径上的清理义务。
+//! 具名资源在正常返回路径上的清理义务。
 use std::collections::BTreeMap;
 
 use crate::Failure;
-use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Mode, Op};
+use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Mode, Op, TypeClass};
 use crate::ownership::Checked;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,11 +26,21 @@ mod flags;
 mod origins;
 pub mod trace;
 mod uniform;
-pub use flags::{FlagWrite, ReturnFlagPlan, return_flags};
+pub use flags::{
+    FlagWrite, FlowFlagPlan, FlowFlagPlan as DagFlagPlan, ReturnFlagPlan, dag_flags, flow_flags,
+    return_flags,
+};
 pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 
 type Owners = BTreeMap<LocalId, ResourceId>;
+
+// 显式寿命查询必须同时验证存储开闭和所有权，再按同一拓扑序处理清理。
+fn checked_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+    let order = crate::graph::dag_order(input)?;
+    crate::ownership::check_dag(input, &order)?;
+    Ok(order)
+}
 
 // 对每个可达块，按到达它的不同路径数计费，包含入口和 Return 块。
 // 因此单链也按长度收费，串联菱形在枚举或构造部分计划之前就会超限。
@@ -97,10 +107,16 @@ fn replay_events<T>(
     mut init: impl FnMut(ResourceId) -> T,
     mut emit: impl FnMut(usize, trace::Disposition, LocalId, T),
 ) -> Result<(), Failure> {
+    // 整图已检查所有槽。移交和赋值两端同型，纯移动槽无需建立或携带资源实例。
+    let lexical =
+        |local: LocalId| input.types[input.locals[local].ty] == TypeClass::LexicalResource;
     let block = &input.blocks[id];
     for (init_index, stmt) in block.statements.iter().enumerate() {
         let mut call = |callee, arguments: &[Argument]| -> Result<(), Failure> {
             for (argument, owner) in owned_arguments(input, callee, arguments) {
+                if !lexical(owner) {
+                    continue;
+                }
                 let resource = owners
                     .remove(&owner)
                     .ok_or(Failure::Invalid("checked own argument has no resource"))?;
@@ -127,6 +143,9 @@ fn replay_events<T>(
                 }
             }
             Op::Init(local) | Op::ReplaceFresh(local) => {
+                if !lexical(*local) {
+                    continue;
+                }
                 let fresh = init(ResourceId {
                     block: id,
                     init_index,
@@ -139,12 +158,18 @@ fn replay_events<T>(
                 owners.insert(*local, fresh);
             }
             Op::Move(local) => {
+                if !lexical(*local) {
+                    continue;
+                }
                 let resource = owners
                     .remove(local)
                     .ok_or(Failure::Invalid("checked move has no source resource"))?;
                 emit(init_index, trace::Disposition::Move, *local, resource);
             }
             Op::ReplaceFrom { source, to } => {
+                if !lexical(*to) {
+                    continue;
+                }
                 let rhs = owners.remove(&source.local).ok_or(Failure::Invalid(
                     "checked assignment has no source resource",
                 ))?;
@@ -154,7 +179,10 @@ fn replay_events<T>(
                 }
                 owners.insert(*to, rhs);
             }
-            Op::Transfer { from, to } => {
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => {
+                if !lexical(*to) {
+                    continue;
+                }
                 let resource = owners
                     .remove(from)
                     .ok_or(Failure::Invalid("checked transfer has no source resource"))?;

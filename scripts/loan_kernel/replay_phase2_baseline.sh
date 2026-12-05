@@ -19,9 +19,14 @@ git cat-file -e "$host:$manifest"
 snapshot=$(mktemp -d "${TMPDIR:-/tmp}/koven-phase2-replay.XXXXXXXX")
 trap 'rm -rf -- "$snapshot"' EXIT
 
+# tar 读到归档结束标记就可能退出。读完尾部填充，避免 git archive 写入时收到 SIGPIPE。
+extract_snapshot() {
+    tar -x -C "$snapshot" && cat >/dev/null
+}
+
 # 从前端快照排除宿主输入，防止新版本增加的测试在覆盖旧宿主后仍被 Cargo 发现。
-git archive "$frontend" -- . ":(exclude)$kernel" ":(exclude)$fixture" | tar -x -C "$snapshot"
-git archive "$host" -- "$kernel" "$fixture" | tar -x -C "$snapshot"
+git archive "$frontend" -- . ":(exclude)$kernel" ":(exclude)$fixture" | extract_snapshot
+git archive "$host" -- "$kernel" "$fixture" | extract_snapshot
 (
     cd "$snapshot"
     CARGO_TARGET_DIR="$PWD/target" cargo test --locked --offline --manifest-path "$manifest"

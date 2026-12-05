@@ -2,11 +2,15 @@
 mod cleanup_input;
 #[path = "source_cleanup/explicit_exit.rs"]
 mod explicit_exit;
+#[path = "source_cleanup/factory.rs"]
+mod factory;
 #[path = "source_cleanup/guarded_output.rs"]
 mod guarded_output;
 mod host;
 #[path = "../../rust/tests/support/python_replay.rs"]
 mod python_replay;
+#[path = "source_cleanup/replacement_main.rs"]
+mod replacement_main;
 #[path = "source_cleanup/scoped_exits.rs"]
 mod scoped_exits;
 #[path = "source_cleanup/scoped_main.rs"]
@@ -283,20 +287,15 @@ fn each_live_replacement_drops_the_previous_instance_exactly_once() {
     assert_eq!(plan.overwrites.len(), 2);
     assert!(plan.overwrites.values().all(|slot| slot.always_owned));
     assert_eq!(python_replay::verify_flags(input, &plan), "accept");
-    for rhs in ["factory()", "passing(original)"] {
-        let source = REINITIALIZED
-            .replace("        consume(original)\n", "")
-            .replace(
-                "original = Resource(\"replacement\")",
-                &format!("original = {rhs}"),
-            )
-            + "\nfun factory(): Resource { return Resource(\"new\") }\nfun passing(own previous: Resource): Resource { return previous }\n";
-        host::with_source(&source, |_, _, _| Ok(())).unwrap();
-        assert!(
-            cleanup_input::from_source(&source, "atJoin").is_err(),
-            "{rhs}"
-        );
-    }
+    let source = REINITIALIZED
+        .replace("        consume(original)\n", "")
+        .replace(
+            "original = Resource(\"replacement\")",
+            "original = passing(original)",
+        )
+        + "\nfun passing(own previous: Resource): Resource { return previous }\n";
+    host::with_source(&source, |_, _, _| Ok(())).unwrap();
+    assert!(cleanup_input::from_source(&source, "atJoin").is_err());
     let immutable = REINITIALIZED.replace("var original", "val original");
     assert!(cleanup_input::from_source(&immutable, "atJoin").is_err());
 }

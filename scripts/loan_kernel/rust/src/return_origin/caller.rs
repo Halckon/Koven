@@ -1,4 +1,4 @@
-//! wrapper 文件中直线正常返回流的一个 Shared 结果绑定。宿主提供全部用途及完整语句边界。
+//! 调用方文件中直线正常返回流的一个 Shared 结果绑定。宿主提供全部用途及完整语句边界。
 use super::{Proof, UnitLengths};
 use crate::Failure;
 pub use crate::input::ValueParameter;
@@ -217,7 +217,17 @@ pub fn check_in_wrapper(
     input: &Input,
     order: ArgumentOrder,
 ) -> Result<Outcome, Failure> {
-    check_caller(proof, input, order, proof.input.source_len.wrapper, None)
+    check_in_caller_file(proof, input, order, proof.input.source_len.wrapper)
+}
+
+/// 宿主在同一快照选定调用方文件。所有事件和消费形参区间均相对该文件，字段身份仍来自 leaf。
+pub fn check_in_caller_file(
+    proof: &Proof<'_, UnitLengths>,
+    input: &Input,
+    order: ArgumentOrder,
+    caller_len: usize,
+) -> Result<Outcome, Failure> {
+    check_caller(proof, input, order, caller_len, None)
 }
 
 /// 核对宿主给定词法作用域及其中一条完整正常路径的显式结束事件。
@@ -239,40 +249,75 @@ fn check_caller<S>(
 ) -> Result<Outcome, Failure> {
     let end = input.validate(proof, order, source_len, scope)?;
     let source = input.arguments[proof.source_parameter()];
-    let mut live = true;
-    let mut moved = vec![None; input.owners.len()];
-    for &event in &input.events {
-        match event {
-            Event::Use { .. } => {}
-            Event::End { .. } => live = false,
-            Event::Consume {
-                argument,
-                parameter,
-                ..
-            } => {
-                let slot = &mut moved[argument.local];
-                let conflict = if live && argument.local == source.local {
-                    Some(("L0135", source.span))
-                } else {
-                    slot.map(|prior| ("L0131", prior))
-                };
-                if let Some((code, origin)) = conflict {
-                    return Ok(Outcome::Rejected {
-                        code,
-                        local: argument.local,
-                        primary: argument.span,
-                        origin,
-                        parameter: input.parameters[parameter].span,
-                    });
-                }
-                *slot = Some(argument.span);
-            }
-        }
+    if let Some(rejection) = rejections(input, source).next() {
+        return Ok(Outcome::Rejected {
+            code: rejection.code,
+            local: rejection.local,
+            primary: rejection.primary,
+            origin: rejection.origin,
+            parameter: rejection.parameter,
+        });
     }
     Ok(Outcome::Accepted {
         source: source.local,
         field: proof.field(),
         end,
+    })
+}
+
+/// 一次未能完成的交付。起因指向借用来源实参或该局部首次成功移动的位置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejection {
+    pub code: &'static str,
+    pub local: usize,
+    pub primary: Span,
+    pub origin: Span,
+    pub parameter: Span,
+}
+
+/// 单文件直线调用方按最后使用结束借用。先校验整条路径，再按事件顺序报告全部拒绝。
+pub fn diagnostics<'a>(
+    proof: &Proof<'_>,
+    input: &'a Input,
+    order: ArgumentOrder,
+) -> Result<impl Iterator<Item = Rejection> + 'a, Failure> {
+    input.validate(proof, order, proof.input.source_len, None)?;
+    Ok(rejections(input, input.arguments[proof.source_parameter()]))
+}
+
+fn rejections(input: &Input, source: Argument) -> impl Iterator<Item = Rejection> + '_ {
+    let mut live = true;
+    let mut moved = vec![None; input.owners.len()];
+    input.events.iter().filter_map(move |&event| {
+        let (argument, parameter) = match event {
+            Event::Use { .. } => return None,
+            Event::End { .. } => {
+                live = false;
+                return None;
+            }
+            Event::Consume {
+                argument,
+                parameter,
+                ..
+            } => (argument, parameter),
+        };
+        let slot = &mut moved[argument.local];
+        let (code, origin) = if live && argument.local == source.local {
+            ("L0135", source.span)
+        } else if let Some(prior) = *slot {
+            ("L0131", prior)
+        } else {
+            // 只有成功交付才写入移动来源，拒绝后仍可继续检查其他局部。
+            *slot = Some(argument.span);
+            return None;
+        };
+        Some(Rejection {
+            code,
+            local: argument.local,
+            primary: argument.span,
+            origin,
+            parameter: input.parameters[parameter].span,
+        })
     })
 }
 
@@ -370,6 +415,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn separate_caller_bounds_do_not_follow_either_callee_file() {
+        let callee = callee_with_len(UnitLengths {
+            leaf: 500,
+            wrapper: 50,
+        });
+        let proof = return_origin::prove_units(&callee).unwrap();
+        let caller = input(vec![consume(1, 120), use_view(145), Event::End { at: 155 }]);
+        let check = |len| check_in_caller_file(&proof, &caller, ArgumentOrder::Declaration, len);
+        assert_eq!(
+            check(155),
+            Ok(Outcome::Rejected {
+                code: "L0135",
+                local: 1,
+                primary: span(125, 126),
+                origin: span(110, 111),
+                parameter: span(60, 70),
+            })
+        );
+        // 最后读取越过调用方边界时，先拒绝错图，即使前面已有借用冲突。
+        assert!(matches!(check(154), Err(Failure::Invalid(_))));
+        let mut foreign = caller;
+        foreign.parameters[0].span = span(420, 424);
+        assert!(matches!(
+            check_in_caller_file(&proof, &foreign, ArgumentOrder::Declaration, 155),
+            Err(Failure::Invalid(_))
+        ));
+    }
+
     fn use_view(start: usize) -> Event {
         Event::Use {
             operand: span(start + 5, start + 6),
@@ -445,6 +519,81 @@ mod tests {
                 "incorrect owner type or argument location"
             ))
         );
+    }
+
+    #[test]
+    fn recovery_preserves_each_first_move_and_the_actual_consuming_parameter() {
+        let callee = callee();
+        let proof = return_origin::check(&callee).unwrap();
+        let mut cfg = input(vec![
+            consume(0, 120),
+            consume(1, 130),
+            consume(0, 140),
+            use_view(150),
+            Event::End { at: 160 },
+            consume(1, 160),
+            Event::Consume {
+                argument: Argument {
+                    local: 0,
+                    span: span(175, 176),
+                },
+                parameter: 1,
+                statement: span(170, 180),
+            },
+            consume(1, 180),
+        ]);
+        cfg.parameters.push(ValueParameter {
+            ty: 0,
+            mode: Mode::Own,
+            span: span(70, 82),
+        });
+        let rejected = |code, local, start, origin, parameter: usize| Rejection {
+            code,
+            local,
+            primary: span(start, start + 1),
+            origin: span(origin, origin + 1),
+            parameter: cfg.parameters[parameter].span,
+        };
+        assert_eq!(
+            diagnostics(&proof, &cfg, ArgumentOrder::Declaration)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            [
+                rejected("L0135", 1, 135, 110, 0),
+                rejected("L0131", 0, 145, 125, 0),
+                rejected("L0131", 0, 175, 125, 1),
+                rejected("L0131", 1, 185, 165, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_late_invalid_or_unsupported_event_prevents_even_the_first_diagnostic() {
+        let callee = callee();
+        let proof = return_origin::check(&callee).unwrap();
+        let mut cfg = input(vec![consume(1, 120), use_view(130), Event::End { at: 140 }]);
+        cfg.events.push(consume(99, 150));
+        assert!(matches!(
+            diagnostics(&proof, &cfg, ArgumentOrder::Declaration),
+            Err(Failure::Invalid(_))
+        ));
+        cfg.parameters.push(ValueParameter {
+            ty: 0,
+            mode: Mode::Shared,
+            span: span(72, 80),
+        });
+        cfg.events[3] = Event::Consume {
+            argument: Argument {
+                local: 0,
+                span: span(155, 156),
+            },
+            parameter: 1,
+            statement: span(150, 160),
+        };
+        assert!(matches!(
+            diagnostics(&proof, &cfg, ArgumentOrder::Declaration),
+            Err(Failure::Unsupported(_))
+        ));
     }
 
     #[test]

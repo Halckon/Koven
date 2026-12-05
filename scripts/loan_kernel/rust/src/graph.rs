@@ -1,6 +1,7 @@
 //! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
 use crate::Failure;
 use crate::input::{Argument, BlockId, Edge, Field, Input, Mode, Op, Span, TypeClass};
+use std::collections::VecDeque;
 
 #[derive(Debug)]
 pub struct Validated {
@@ -29,6 +30,32 @@ impl Edge {
         .into_iter()
         .flatten()
     }
+}
+
+/// 求可达块的入口不动点。None 表示尚未到达，首次到达和合流变化都要传播。
+pub(crate) fn flow_entries<S: Clone>(
+    input: &Input,
+    entry: S,
+    mut transfer: impl FnMut(BlockId, &mut S) -> Result<(), Failure>,
+    mut merge: impl FnMut(&mut Option<S>, &S) -> bool,
+) -> Result<Vec<Option<S>>, Failure> {
+    let mut incoming = vec![None; input.blocks.len()];
+    incoming[input.entry] = Some(entry);
+    let mut pending = VecDeque::from([input.entry]);
+    let mut queued = vec![false; input.blocks.len()];
+    queued[input.entry] = true;
+    while let Some(id) = pending.pop_front() {
+        queued[id] = false;
+        let mut state = incoming[id].clone().expect("只有已收到入口状态的块才入队");
+        transfer(id, &mut state)?;
+        for successor in input.blocks[id].edge.successors() {
+            if merge(&mut incoming[successor], &state) && !queued[successor] {
+                queued[successor] = true;
+                pending.push_back(successor);
+            }
+        }
+    }
+    Ok(incoming)
 }
 
 fn validate_span(span: Span, source_len: usize) -> Result<(), Failure> {
@@ -62,20 +89,26 @@ fn validate_call(
         {
             return Err(Failure::Invalid("invalid projected field declaration"));
         }
-        if !matches!(params.as_slice(), [shared, own] if shared.mode == Mode::Shared && own.mode == Mode::Own)
-        {
+        let valid_modes = match params.as_slice() {
+            [a, b] => matches!(
+                (a.mode, b.mode),
+                (Mode::Shared, Mode::Own) | (Mode::Own, Mode::Shared)
+            ),
+            _ => false,
+        };
+        if !valid_modes {
             return Err(Failure::Invalid(
                 "projected call requires a shared field and an owned root",
             ));
         }
     }
     let mut previous_end = span.start;
-    for (i, (param, arg)) in params.iter().zip(args).enumerate() {
+    for (param, arg) in params.iter().zip(args) {
         let local = input
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
-        let ty = if i == 0
+        let ty = if param.mode == Mode::Shared
             && let Some(field) = borrowed_field
         {
             if local.ty != field.owner {
@@ -128,7 +161,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
         if block.edge.successors().any(|id| id >= input.blocks.len()) {
             return Err(Failure::Invalid("invalid successor block"));
         }
-        for statement in &block.statements {
+        for (index, statement) in block.statements.iter().enumerate() {
             validate_span(statement.span, input.source_len)?;
             match statement.op {
                 Op::StorageLive(id) | Op::StorageDead(id) => {
@@ -162,12 +195,21 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                         return Err(Failure::Invalid("资源赋值 RHS 源码区间无效"));
                     }
                 }
-                Op::Transfer { from, to } => {
+                Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                     let (Some(source), Some(target)) =
                         (input.locals.get(from), input.locals.get(to))
                     else {
                         return Err(Failure::Invalid("invalid transfer local"));
                     };
+                    if matches!(statement.op, Op::BindOwn { .. })
+                        && (target.mutable
+                            || !target.scoped
+                            || !matches!(
+                            block.statements[..index].last().map(|s| &s.op),
+                            Some(Op::StorageLive(local)) if *local == to))
+                    {
+                        return Err(Failure::Invalid("Own 形参须在绑定前直接打开不可变词法槽"));
+                    }
                     if from == to || source.ty != target.ty {
                         return Err(Failure::Invalid(
                             "transfer requires distinct locals of the same type",
@@ -213,7 +255,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
     Ok(())
 }
 
-/// 清理查询只接受需要词法析构的资源槽。
+/// 返回清理计划只接受需要词法析构的资源槽。
 pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     validate_structure(input)?;
     if input
@@ -242,9 +284,13 @@ pub fn validate(input: Input) -> Result<Validated, Failure> {
     Ok(Validated { input, order })
 }
 
-/// 显式 DFS 栈保存当前路径的后继迭代器。逆后序保证前驱先于合流块。
 pub(crate) fn dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
     validate_input(input)?;
+    validated_dag_order(input)
+}
+
+/// 调用方已验证整图结构及各自允许的槽类型。逆后序保证前驱先于合流块。
+pub(crate) fn validated_dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
     #[derive(Clone, Copy)]
     enum Visit {
         Unseen,

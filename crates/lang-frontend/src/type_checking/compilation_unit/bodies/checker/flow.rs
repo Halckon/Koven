@@ -389,8 +389,8 @@ impl BodyChecker<'_> {
     ) -> Result<ConditionFacts, CompilationUnitTypeError> {
         enum Pending {
             Negate,
-            Right(BinaryOperator, ExpressionId),
-            Join(BinaryOperator, ExpressionId, ConditionFacts),
+            Right(BinaryOperator, ExpressionId, ExpressionId),
+            Join(BinaryOperator, ExpressionId, ExpressionId, ConditionFacts),
         }
         let ast = self.file(source).ast();
         let mut next = id;
@@ -424,7 +424,7 @@ impl BodyChecker<'_> {
                     right,
                     ..
                 } => {
-                    pending.push(Pending::Right(operator, right));
+                    pending.push(Pending::Right(operator, left, right));
                     next = left;
                     continue;
                 }
@@ -434,14 +434,14 @@ impl BodyChecker<'_> {
                 match pending.pop() {
                     None => return Ok(facts),
                     Some(Pending::Negate) => std::mem::swap(&mut facts.0, &mut facts.1),
-                    Some(Pending::Right(operator, right)) => {
-                        pending.push(Pending::Join(operator, right, facts));
+                    Some(Pending::Right(operator, left, right)) => {
+                        pending.push(Pending::Join(operator, left, right, facts));
                         next = right;
                         break;
                     }
-                    Some(Pending::Join(operator, right, left_facts)) => {
+                    Some(Pending::Join(operator, left, right, left_facts)) => {
                         facts = self.join_logical_condition_facts(
-                            source, operator, left_facts, right, facts,
+                            source, operator, left, left_facts, right, facts,
                         )?;
                     }
                 }
@@ -453,6 +453,7 @@ impl BodyChecker<'_> {
         &self,
         source: SourceUnitId,
         operator: BinaryOperator,
+        left: ExpressionId,
         (mut left_true, mut left_false): ConditionFacts,
         right: ExpressionId,
         (right_true, right_false): ConditionFacts,
@@ -470,24 +471,33 @@ impl BodyChecker<'_> {
             carried.retain(|key, _| !writes.contains(key));
         }
         let types = self.signatures.types();
+        let (left_yes, left_no) =
+            self.parts
+                .structural_boolean_outcomes_at(source, self.file(source), left);
         let (right_yes, right_no) =
             self.parts
                 .structural_boolean_outcomes_at(source, self.file(source), right);
         if operator == BinaryOperator::LogicalAnd {
             let when_true = extend_facts(types, &left_true, &right_true);
-            let when_false = if right_no {
-                let right_false_path = extend_facts(types, &left_true, &right_false);
-                intersect_facts(&left_false, &right_false_path)
-            } else {
-                left_false
+            let when_false = match (left_no, right_no) {
+                (true, true) => {
+                    let right_false_path = extend_facts(types, &left_true, &right_false);
+                    intersect_facts(&left_false, &right_false_path)
+                }
+                (true, false) => left_false,
+                (false, true) => extend_facts(types, &left_true, &right_false),
+                (false, false) => BTreeMap::new(),
             };
             Ok((when_true, when_false))
         } else {
-            let when_true = if right_yes {
-                let right_true_path = extend_facts(types, &left_false, &right_true);
-                intersect_facts(&left_true, &right_true_path)
-            } else {
-                left_true
+            let when_true = match (left_yes, right_yes) {
+                (true, true) => {
+                    let right_true_path = extend_facts(types, &left_false, &right_true);
+                    intersect_facts(&left_true, &right_true_path)
+                }
+                (true, false) => left_true,
+                (false, true) => extend_facts(types, &left_false, &right_true),
+                (false, false) => BTreeMap::new(),
             };
             let when_false = extend_facts(types, &left_false, &right_false);
             Ok((when_true, when_false))
