@@ -1,4 +1,5 @@
 //! 同一调用内依源码顺序交付各个实参，形参身份来自本次已选择的声明。
+mod structural;
 use super::{Outcome, Span, check, from_source, host, replay, site};
 
 fn source(callee: &str, arguments: &str) -> String {

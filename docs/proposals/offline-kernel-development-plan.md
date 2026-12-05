@@ -502,6 +502,34 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 在 Python 既有工作列表上计数，带词法资源的循环样例求值 3 个块，#518 的回边拒绝样例求值 7 次、合流状态增长 3 次。循环前串联 1、4、8 个菱形分别求值 6、15、27 次；这些图的最大工作队列均为 2。有限轨迹只证明对应运行。一般循环清理、跨 Unit 包装、生产阶段接入，以及提交生产 ADR 的准入条件留待后续阶段。
 
+### 局部完整解构与普通字段移出
+
+[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。输入限于一个具名 Own 参数，首条语句完整解构这个值类，后续仅允许把根或某个绑定直接传给单参数、按值接收并返回 Unit 的同步调用。普通字段投影仍走上面的值用途检查。这里不展开任意 initializer、分支或被调函数体。
+
+[单文件宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural.rs)读取 Phase 2 交付的解构身份、模式、实例化类型和绑定符号。字段下标按主构造器声明顺序确定，绑定顺序来自模式。内核先校验整份排列和后续用途，再一次建立所有绑定。Copy 保留源。Consume 在 initializer 消费整根，分量沿用入口字段身份。再次交付根或已移走的绑定时，首个 L0131 同时保留本次实参、先前移动和所选形参区间。
+
+成功时只列出本函数的词法资源义务。已经交付的分量按调用次序记录，剩余分量按绑定逆序退出。纯移动分量仍检查可用性，立即释放的位置另计。该查询独立于通用 CFG 清理计划。
+
+从仓库根运行以下两组回归。
+
+```sh
+cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test destructure --test field_values
+cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test fields
+```
+
+[源码对照](../../scripts/loan_kernel/phase2_replay/tests/field_cases/structural.rs)使用 macOS arm64 的两份固定工件 `728508a6a9945587526865b741e373752c982a1c` 和 `b71aa5d43a89d1202d57a493e9607b90e40838fa`。两版均接受显式 Own 的正反序完整解构和复制后交付整根。消费后再交付整根、重复交付分量分别报 L0131，普通非复制字段移出报 L0132，三个区间均匹配。缺失、重复、未知绑定分别在进入内核前报 L0118、L0079、L0080。省略 Int 形参的 own 时两版静态检查通过，宿主拒绝该调用模式。
+
+两个同型资源按声明序标记 A、B。对非泛型 Pair，以下四例的 `check`、构建后独立执行和 `run` 在两版均成功。交付例使用空体接收函数，因而能从打印观察交付后的析构。
+
+| 绑定顺序 | 交付 | 退出时剩余义务 | 原生逐行输出 |
+|---|---|---|---|
+| first, second | 无 | second, first | B、A |
+| second, first | 无 | first, second | A、B |
+| first, second | first | second | A、B |
+| second, first | first | second | A、B |
+
+把同样四例的 Pair 换为 `Pair<Resource, Resource>` 后，离线义务不变。两版静态检查仍通过，构建和运行均在 lowering 报 `UnsupportedNode`，退出 2。另一个直接读取泛型聚合字段的对照去掉了解构也失败。具体节点未定位，泛型原生析构仍缺证据。#518 固定语料与 #519 条件析构各自保持原计数。
+
 ### 跨文件 Shared 返回的 v1 静态基线
 
 [双文件项目](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/project.toml)将 `Holder` 和 `leaf` 放在 `lib` 包，`app.nameOf` 显式导入两者。从项目副本的根目录运行 `"$KOVENC" --message-format=json check --project project.toml`。每个反例从干净副本只改表中一处。区间均为所在文件内的半开字节区间。
