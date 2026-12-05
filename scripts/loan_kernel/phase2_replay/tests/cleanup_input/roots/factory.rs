@@ -112,49 +112,26 @@ impl Source<'_> {
             if !locals.contains(&source.local) {
                 return Err("factory must return one of its constructed locals".into());
             }
-            let slot_ty = slots.locals[source.local].1.ty;
-            let returned = super::intern(
-                &mut slots.locals,
-                SlotKey::CallResult(expr),
-                Local {
-                    ty: slot_ty,
-                    mutable: false,
-                    scoped: true,
-                },
-            );
-            let call_span = bytes(self.expression(expr)?.span());
-            steps.push(Step {
-                op: Op::StorageLive(returned),
-                span: call_span,
-            });
-            steps.push(Step {
-                op: Op::Transfer {
-                    from: source.local,
-                    to: returned,
-                },
-                span: source.span,
-            });
-            ResultValue::Returned(Argument {
-                local: returned,
-                span: call_span,
-            })
-        } else if let Some((source, formal)) = binding
+            self.return_through_slot(expr, source, slots, steps)?
+        } else if let Some((actual, formal)) = binding
             && !consumed
         {
-            let (returned, returned_ty) = self.local(*value, slots)?;
-            if source != target_local || returned != formal || returned_ty != ty {
-                return Err(
-                    "Own factory must return its untouched formal to the argument slot".into(),
-                );
+            let source = self.assignment_operand(*value, slots, ty)?;
+            if source.local != formal {
+                return Err("Own factory must return its untouched formal".into());
             }
-            steps.push(Step {
-                op: Op::Transfer {
-                    from: formal,
-                    to: source,
-                },
-                span: bytes(self.expression(*value)?.span()),
-            });
-            ResultValue::Restored
+            if actual == target_local {
+                steps.push(Step {
+                    op: Op::Transfer {
+                        from: formal,
+                        to: actual,
+                    },
+                    span: source.span,
+                });
+                ResultValue::Restored
+            } else {
+                self.return_through_slot(expr, source, slots, steps)?
+            }
         } else {
             let (constructed, literal) = self.constructor(*value)?;
             if constructed != ty {
@@ -169,6 +146,42 @@ impl Source<'_> {
             });
         }
         Ok(result)
+    }
+
+    /// 返回实例先离开被调方的词法槽，待工厂退出后再覆盖调用方目标。
+    fn return_through_slot(
+        &self,
+        expr: ExpressionId,
+        source: Argument,
+        slots: &mut Slots,
+        steps: &mut Vec<Step>,
+    ) -> Result<ResultValue, String> {
+        let slot_ty = slots.locals[source.local].1.ty;
+        let returned = super::intern(
+            &mut slots.locals,
+            SlotKey::CallResult(expr),
+            Local {
+                ty: slot_ty,
+                mutable: false,
+                scoped: true,
+            },
+        );
+        let call_span = bytes(self.expression(expr)?.span());
+        steps.push(Step {
+            op: Op::StorageLive(returned),
+            span: call_span,
+        });
+        steps.push(Step {
+            op: Op::Transfer {
+                from: source.local,
+                to: returned,
+            },
+            span: source.span,
+        });
+        Ok(ResultValue::Returned(Argument {
+            local: returned,
+            span: call_span,
+        }))
     }
 
     /// 按源码顺序投影构造、打印和显式消费，保留局部声明顺序供退出时逆序析构。
