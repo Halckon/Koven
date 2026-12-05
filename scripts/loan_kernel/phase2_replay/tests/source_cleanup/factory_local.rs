@@ -153,7 +153,7 @@ fn a_named_result_requires_the_proven_owning_local_and_its_complete_body() {
         source.replace("consume(previous)", "consume(original)"),
         source.replace(
             "return original",
-            "val other = Resource(\"other\"); return other",
+            "val other = Resource(\"other\"); return fresh()",
         ),
         source.replace("println(\"after build\")", "unknown()")
             + "\nfun unknown(): Unit { println(\"effect\") }\n",
