@@ -25,6 +25,22 @@ pub(super) enum Initializer {
 }
 
 impl Initializer {
+    pub(super) fn into_step(self, slot: usize, span: Span) -> Step {
+        match self {
+            Self::Construct { .. } => Step {
+                op: Op::Init(slot),
+                span,
+            },
+            Self::Transfer(source) => Step {
+                op: Op::Transfer {
+                    from: source.local,
+                    to: slot,
+                },
+                span: source.span,
+            },
+        }
+    }
+
     /// 仅构造创建实例。整值移交保留原构造点，诊断指向实际读取的名称。
     pub(super) fn emit(
         self,
@@ -34,30 +50,25 @@ impl Initializer {
         steps: &mut Vec<Step>,
         outputs: &mut Outputs,
     ) {
-        let step = match self {
-            Self::Construct { literal } => {
-                outputs.constructors.insert(
-                    ResourceId {
-                        block,
-                        init_index: steps.len(),
-                    },
-                    literal,
-                );
-                Step {
-                    op: Op::Init(slot),
-                    span,
-                }
-            }
-            Self::Transfer(source) => Step {
-                op: Op::Transfer {
-                    from: source.local,
-                    to: slot,
+        if let Self::Construct { literal } = self {
+            outputs.constructors.insert(
+                ResourceId {
+                    block,
+                    init_index: steps.len(),
                 },
-                span: source.span,
-            },
-        };
-        steps.push(step);
+                literal,
+            );
+        }
+        steps.push(self.into_step(slot, span));
     }
+}
+
+/// 移空的槽也要关闭存储寿命，是否析构由内核按路径判断。
+pub(super) fn close_slots(active: &[usize], span: Span, steps: &mut Vec<Step>) {
+    steps.extend(active.iter().rev().map(|&slot| Step {
+        op: Op::StorageDead(slot),
+        span,
+    }));
 }
 
 #[derive(Default)]

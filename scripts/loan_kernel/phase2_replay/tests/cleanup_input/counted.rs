@@ -1,5 +1,8 @@
 //! 只消去已核实的 Int 计数器。保留真实回边，由整图检查决定资源操作是否合法。
-use super::{Block, Edge, Input, Slots, Source, at_end, bytes, with_unary_body};
+use super::{
+    Block, Edge, Input, Op, Slots, Source, Step, at_end, bytes, roots::close_slots, with_unary_body,
+};
+use koven_offline_kernel::input::BlockId;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -41,54 +44,169 @@ fn project_body(
         return Err("expected a counter increment".into());
     };
     let index = facts.counter(source, *counter)?;
-    let (left, right) = facts.binary(condition, BinaryOperator::Less)?;
-    if facts.named_symbol(left)? != index || facts.named_symbol(right)? != limit {
-        return Err("expected the counter below the selected limit".into());
-    }
+    facts.check_bound(condition, index, limit)?;
     facts.increment(source, *increment, index)?;
 
     let mut slots = Slots::default();
     let mut entry = Vec::new();
-    let mut iteration = Vec::new();
-    // 计数宿主不重放打印，块号仍对应下方的入口块 0 和循环体块 2。
+    // 计数宿主不重放打印，块号仍按下方实际推入的块编号传入。
     let mut outputs = super::output::Outputs::default();
     for &id in prefix {
         reject_factory_replacement(facts, id)?;
         facts.project_statement(id, true, &mut slots, 0, &mut entry, &mut outputs)?;
     }
-    for &id in effects {
-        reject_factory_replacement(facts, id)?;
-        facts.project_statement(id, false, &mut slots, 2, &mut iteration, &mut outputs)?;
+    let inner_span = bytes(facts.statement(inner)?.span());
+    let mut blocks = vec![
+        Block {
+            statements: entry,
+            edge: Edge::Goto(1),
+            span: bytes(facts.statement(*counter)?.span()),
+        },
+        Block {
+            statements: vec![],
+            edge: Edge::Branch(2, 3),
+            span: bytes(facts.expression(condition)?.span()),
+        },
+        Block {
+            statements: vec![],
+            edge: Edge::Goto(1),
+            span: inner_span,
+        },
+        Block {
+            statements: vec![],
+            edge: Edge::Return,
+            span: at_end(bytes(facts.statement(body)?.span())),
+        },
+    ];
+    let mut active = Vec::new();
+    let mut tail = 2;
+    for (position, &id) in effects.iter().enumerate() {
+        let node = facts.statement(id)?;
+        if let Statement::Expression { expression } = node.payload()
+            && let Expression::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } = facts.expression(*expression)?.payload()
+        {
+            facts.check_bound(*condition, index, limit)?;
+            let yes = facts.control_arm(then_branch)?;
+            let no = match else_branch {
+                Some(id) => facts.control_arm(id)?,
+                None => (
+                    &[][..],
+                    at_end(bytes(facts.expression(*expression)?.span())),
+                ),
+            };
+            let first = blocks.len();
+            tail = first + 2;
+            blocks[2].edge = Edge::Branch(first, first + 1);
+            blocks[2].span = bytes(facts.expression(*condition)?.span());
+            // 槽编号按声明身份共享，活跃寿命只属于实际进入的臂。
+            for (ids, span) in [yes, no] {
+                let mut statements = Vec::new();
+                let mut arm = Vec::new();
+                for &id in ids {
+                    let block = blocks.len();
+                    facts.iteration_step(
+                        id,
+                        &mut slots,
+                        block,
+                        &mut arm,
+                        &mut statements,
+                        &mut outputs,
+                    )?;
+                }
+                close_slots(&arm, at_end(span), &mut statements);
+                blocks.push(Block {
+                    statements,
+                    edge: Edge::Goto(tail),
+                    span,
+                });
+            }
+            let mut statements = Vec::new();
+            for &id in &effects[position + 1..] {
+                reject_factory_replacement(facts, id)?;
+                let block = blocks.len();
+                facts.project_statement(
+                    id,
+                    false,
+                    &mut slots,
+                    block,
+                    &mut statements,
+                    &mut outputs,
+                )?;
+            }
+            blocks.push(Block {
+                statements,
+                edge: Edge::Goto(1),
+                span: inner_span,
+            });
+            break;
+        }
+        facts.iteration_step(
+            id,
+            &mut slots,
+            2,
+            &mut active,
+            &mut blocks[2].statements,
+            &mut outputs,
+        )?;
     }
-    let exit = at_end(bytes(facts.statement(body)?.span()));
-    Ok(slots.into_input(
-        source.len(),
-        vec![
-            Block {
-                statements: entry,
-                edge: Edge::Goto(1),
-                span: bytes(facts.statement(*counter)?.span()),
-            },
-            Block {
-                statements: vec![],
-                edge: Edge::Branch(2, 3),
-                span: bytes(facts.expression(condition)?.span()),
-            },
-            Block {
-                statements: iteration,
-                edge: Edge::Goto(1),
-                span: bytes(facts.statement(inner)?.span()),
-            },
-            Block {
-                statements: vec![],
-                edge: Edge::Return,
-                span: exit,
-            },
-        ],
-    ))
+    close_slots(&active, at_end(inner_span), &mut blocks[tail].statements);
+    Ok(slots.into_input(source.len(), blocks))
 }
 
 impl Source<'_> {
+    fn iteration_step(
+        &self,
+        id: StatementId,
+        slots: &mut Slots,
+        block: BlockId,
+        active: &mut Vec<usize>,
+        iteration: &mut Vec<Step>,
+        outputs: &mut super::output::Outputs,
+    ) -> Result<(), String> {
+        let node = self.statement(id)?;
+        if let Statement::LocalVariable { declaration } = *node.payload() {
+            if !matches!(
+                self.item(declaration)?,
+                Item::Variable {
+                    kind: VariableKind::Val,
+                    ..
+                }
+            ) {
+                return Err("expected an immutable iteration local".into());
+            }
+            let (slot, initializer) = self.declare(declaration, true, slots)?;
+            let span = bytes(node.span());
+            active.push(slot);
+            iteration.push(Step {
+                op: Op::StorageLive(slot),
+                span,
+            });
+            iteration.push(initializer.into_step(slot, span));
+        } else {
+            reject_factory_replacement(self, id)?;
+            self.project_statement(id, false, slots, block, iteration, outputs)?;
+        }
+        Ok(())
+    }
+
+    fn check_bound(
+        &self,
+        condition: ExpressionId,
+        index: UnitSymbolId,
+        limit: UnitSymbolId,
+    ) -> Result<(), String> {
+        let (left, right) = self.binary(condition, BinaryOperator::Less)?;
+        if self.named_symbol(left)? != index || self.named_symbol(right)? != limit {
+            return Err("expected the counter below the selected limit".into());
+        }
+        Ok(())
+    }
+
     fn counter(&self, source: &str, id: StatementId) -> Result<UnitSymbolId, String> {
         let Statement::LocalVariable { declaration } = *self.statement(id)?.payload() else {
             return Err("expected a local counter".into());
