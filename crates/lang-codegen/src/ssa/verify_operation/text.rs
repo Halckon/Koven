@@ -24,6 +24,8 @@ pub(super) fn string_from_scalar_contract(
             Some(
                 SsaTypeKind::Boolean
                     | SsaTypeKind::Char
+                    | SsaTypeKind::Float32
+                    | SsaTypeKind::Float64
                     | SsaTypeKind::Integer {
                         bits: 8 | 16 | 32 | 64,
                         ..

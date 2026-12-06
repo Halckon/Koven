@@ -76,6 +76,8 @@ mod io_stdout;
 
 #[path = "native_cli/display_interpolation.rs"]
 mod display_interpolation;
+#[path = "native_cli/float_display.rs"]
+mod float_display;
 
 #[path = "native_cli/boxed_enum_result_propagation.rs"]
 mod boxed_enum_result_propagation;

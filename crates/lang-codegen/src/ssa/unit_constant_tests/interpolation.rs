@@ -38,16 +38,12 @@ fn constant_native_lowering_interpolation_converts_cross_file_boolean() {
 }
 
 #[test]
-fn constant_native_lowering_interpolation_rejects_unsupported_float_conversion() {
-    let literal = r#""prefix ${1.0} suffix""#;
-    let consumer = format!("fun entry(own flag: Boolean): String = {literal}");
-    let source = format!("package q\n{consumer}");
+fn constant_native_lowering_interpolation_converts_float() {
+    // SPEC-0877 起浮点插值经 StringFromScalar 降级，原拒绝见证改为接受对照。
+    let consumer = r#"fun entry(own flag: Boolean): String = "prefix ${1.0} suffix""#;
     for _ in 0..2 {
-        let error = try_lower_constant_fixture(&consumer).err().unwrap();
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-        let span = error
-            .span
-            .expect("rejection identifies the whole interpolation");
-        assert_eq!(&source[span.start()..span.end()], literal);
+        let program = try_lower_constant_fixture(consumer)
+            .expect("Float interpolation lowers in the constant fixture");
+        crate::llvm::render_verified_program(&program).unwrap();
     }
 }

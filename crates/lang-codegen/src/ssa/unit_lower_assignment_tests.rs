@@ -370,7 +370,6 @@ pub(in crate::ssa) mod lower_frontend_string_io_unit_comparison_tests {
     use lang_frontend::name_resolution::{SourceUnitKey, SymbolKind};
 
     use super::super::{
-        LoweringErrorKind,
         model::{
             AbortReason, EntityId, Function, FunctionId, Instruction, LoanKind, Operation, Origin,
             Program, ScalarConstant, TerminatorKind,
@@ -681,7 +680,7 @@ pub(in crate::ssa) mod lower_frontend_string_io_unit_comparison_tests {
     }
 
     #[test]
-    fn string_io_nested_interpolation_rejections_unit_comparison() {
+    fn string_io_float_interpolation_lowers_unit_comparison() {
         for (name, text) in [
             (
                 "abortInterpolated",
@@ -695,18 +694,9 @@ pub(in crate::ssa) mod lower_frontend_string_io_unit_comparison_tests {
                 unit.sources().slice(unit.declaration_span(declaration)),
                 Ok(text)
             );
-            let error = unit
-                .lower_entry(declaration)
-                .err()
-                .expect("original nested interpolation remains unsupported");
-            assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-            let span = error
-                .span
-                .expect("nested interpolation retains source span");
-            assert_eq!(span.source_id(), unit.parsed().source_id());
-            assert_eq!(unit.sources().slice(span), Ok("\"${1.0}\""));
-            assert_eq!(span.start(), text.find('"').unwrap());
-            assert_eq!(span.end(), text.rfind('"').unwrap() + 1);
+            // SPEC-0877 起浮点插值可降级，原拒绝对照改为接受对照。
+            unit.lower_entry(declaration)
+                .expect("Float/Double interpolation lowers through StringFromScalar");
         }
     }
     const SOURCE_ERROR: &str = "fun normal(): Unit {}\n\

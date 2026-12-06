@@ -40,8 +40,13 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             .basic_type(value_type(self.function, result)?)?
             .into_struct_type();
         let runtime = self.dependencies.runtime;
+        let kind = self.module.type_kind(value_type(self.function, scalar)?);
+        if let Some(kind @ (SsaTypeKind::Float32 | SsaTypeKind::Float64)) = kind {
+            let single = matches!(kind, SsaTypeKind::Float32);
+            return self.lower_float_string(scalar, result, single, string_type);
+        }
         let value = self.int_value(scalar)?;
-        let string = match self.module.type_kind(value_type(self.function, scalar)?) {
+        let string = match kind {
             Some(SsaTypeKind::Boolean) => {
                 let text = string::boolean_view(self.llvm, &self.builder, runtime, value, &name)?;
                 string::build_owner(
@@ -96,6 +101,53 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 ));
             }
         };
+        self.values.insert(result, string.into());
+        Ok(())
+    }
+
+    /// SPEC-0877：浮点文本先写入栈上缓冲，再按既有 String owner 构造复制。
+    fn lower_float_string(
+        &mut self,
+        scalar: ValueId,
+        result: ValueId,
+        single: bool,
+        string_type: inkwell::types::StructType<'ctx>,
+    ) -> Result<(), LlvmAdapterError> {
+        use crate::llvm::float_display;
+
+        let name = value_name(result);
+        let runtime = self.dependencies.runtime;
+        let value = match self.value(scalar)? {
+            inkwell::values::BasicValueEnum::FloatValue(value) => value,
+            _ => {
+                return Err(LlvmAdapterError::InvalidSsa(
+                    "float display operand is not an LLVM float".to_owned(),
+                ));
+            }
+        };
+        // Float 到 double 的扩展无损；位宽由 `single` 交给回读判定。
+        let value = if single {
+            self.builder
+                .build_float_ext(value, self.context.f64_type(), &format!("{name}.wide"))?
+        } else {
+            value
+        };
+        let scratch = self.entry_alloca(
+            self.context
+                .i8_type()
+                .array_type(float_display::BUFFER_BYTES)
+                .into(),
+            &format!("{name}.float"),
+        )?;
+        let length =
+            float_display::format_into(self.llvm, &self.builder, scratch, value, single, &name)?;
+        let length =
+            self.builder
+                .build_int_cast(length, runtime.size_type(), &format!("{name}.length"))?;
+        let owned =
+            runtime.allocate_string_bytes(&self.builder, self.llvm_function, length, &name)?;
+        self.builder.build_memcpy(owned, 1, scratch, 1, length)?;
+        let string = string::build_owner(&self.builder, string_type, owned, length, length, &name)?;
         self.values.insert(result, string.into());
         Ok(())
     }

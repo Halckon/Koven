@@ -732,6 +732,7 @@ subgraph Gactive["现行 active"]
   S0874["S0874<br/>顺序容器 getOrNull 的 Unit 与 Copyable 枚举"]
   S0875["S0875<br/>v1 正常返回探针批次的发布证据"]
   S0876["S0876<br/>顺序容器 getOrNull 下标中的 Result 传播"]
+  S0877["S0877<br/>Float 与 Double 的 Display 文本"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2817,6 +2818,7 @@ S0874 --> S0841
 | SPEC-0874 | active | [0874-copyable-get-or-null-unit-enum.md](../../specs/active/0874-copyable-get-or-null-unit-enum.md) |
 | SPEC-0875 | active | [0875-v1-run-ok-release-evidence.md](../../specs/active/0875-v1-run-ok-release-evidence.md) |
 | SPEC-0876 | active | [0876-result-propagation-in-container-index.md](../../specs/active/0876-result-propagation-in-container-index.md) |
+| SPEC-0877 | active | [0877-float-display.md](../../specs/active/0877-float-display.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

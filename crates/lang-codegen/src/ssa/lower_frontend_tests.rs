@@ -333,39 +333,21 @@ fn analyze_single_root(text: &str, name: &str) -> (UnitSource, DeclarationId) {
 }
 
 #[test]
-fn rejects_nested_interpolation_in_error_at_whole_file_boundary() {
+fn lowers_float_interpolation_in_error_since_spec_0877() {
+    // SPEC-0877 起浮点插值进入原生切片；原先以此为拒绝见证。
     let text = "fun abortInterpolated(): Unit { error(\"${1.0}\") }";
     let (unit, declaration) = analyze_single_root(text, "abortInterpolated");
-    let error = unit
-        .lower_entry(declaration)
-        .err()
-        .expect("String interpolation remains outside this native slice");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    let span = error
-        .span
-        .expect("nested interpolation retains source span");
-    assert_eq!(span.source_id(), unit.parsed().source_id());
-    assert_eq!(unit.sources().slice(span), Ok("\"${1.0}\""));
-    assert_eq!(span.start(), text.find('"').unwrap());
-    assert_eq!(span.end(), text.rfind('"').unwrap() + 1);
+    unit.lower_entry(declaration)
+        .expect("Float/Double interpolation lowers through StringFromScalar");
 }
 
 #[test]
-fn rejects_nested_interpolation_in_println_at_whole_file_boundary() {
+fn lowers_float_interpolation_in_println_since_spec_0877() {
+    // SPEC-0877 起浮点插值进入原生切片；原先以此为拒绝见证。
     let text = "fun output(): Unit { println(\"${1.0}\") }";
     let (unit, declaration) = analyze_single_root(text, "output");
-    let error = unit
-        .lower_entry(declaration)
-        .err()
-        .expect("interpolated println remains outside this native slice");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    let span = error
-        .span
-        .expect("nested interpolation retains source span");
-    assert_eq!(span.source_id(), unit.parsed().source_id());
-    assert_eq!(unit.sources().slice(span), Ok("\"${1.0}\""));
-    assert_eq!(span.start(), text.find('"').unwrap());
-    assert_eq!(span.end(), text.rfind('"').unwrap() + 1);
+    unit.lower_entry(declaration)
+        .expect("Float/Double interpolation lowers through StringFromScalar");
 }
 
 #[path = "inline_nullable_unit_contract.rs"]

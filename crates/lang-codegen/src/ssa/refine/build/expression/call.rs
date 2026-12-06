@@ -59,9 +59,6 @@ impl Builder<'_, '_> {
             if operand.source_unit() != self.inputs.source_unit {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
-            if crate::ssa::lowering_support::is_float_builtin(builtin) {
-                return Err(error(LoweringErrorKind::UnsupportedNode, span));
-            }
             let operand = operand.expression();
             if builtin == BuiltinType::String {
                 let receiver =

@@ -329,6 +329,7 @@ pub(crate) mod ordered_map_test_support {
     }
 }
 mod decimal;
+mod float_display;
 mod runtime;
 #[cfg(test)]
 mod runtime_tests;
