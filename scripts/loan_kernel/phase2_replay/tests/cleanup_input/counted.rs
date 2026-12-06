@@ -1,4 +1,6 @@
 //! 只消去已核实的 Int 计数器。保留真实回边，由整图检查决定资源操作是否合法。
+mod backedge;
+
 use super::{
     Block, Edge, Input, Op, Slots, Source, Step, at_end, bytes, roots::close_slots, with_unary_body,
 };
@@ -6,7 +8,7 @@ use koven_offline_kernel::{
     Failure,
     cleanup::trace::Replay,
     input::{BlockId, Span},
-    ownership::{common_prior_move, unique_prior_move},
+    ownership::unique_prior_move,
 };
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -56,13 +58,7 @@ impl Counted {
             }
             None => {
                 self.input.blocks[self.tail].edge = backedge;
-                // 首轮合法时，下一轮的不同读取可能都源自同一次消费。
-                // 只在整图证实共同来源后才用它定位回边诊断。
-                let prior = common_prior_move(&self.input);
-                if let (Ok(Some(origin)), Failure::Reject { span, .. }) = (&prior, &mut failure) {
-                    *span = *origin;
-                }
-                prior
+                self.locate_backedge(&mut failure)
             }
         };
         Ok(Some(MoveDiagnostic { failure, prior }))
