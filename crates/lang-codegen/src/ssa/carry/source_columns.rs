@@ -33,7 +33,10 @@ pub(in crate::ssa) fn associate_source<S: SourceSlot>(
     ty: TypeAtMiss,
     missing: LoweringError,
 ) -> Result<ColumnMatch, LoweringError> {
-    if let Some(index) = slots.iter().position(|slot| slot.source() == source) {
+    let matched = slots.iter().position(|slot| slot.source() == source);
+    if let lang_codegen_kernel::carry_column_dedup::CarryColumnChoice::Reused(index) =
+        lang_codegen_kernel::carry_column_dedup::resolve_carry_column_choice(matched, slots.len())
+    {
         return Ok(ColumnMatch::Reused(ColumnId::from_index(index)));
     }
     let ty = match ty {

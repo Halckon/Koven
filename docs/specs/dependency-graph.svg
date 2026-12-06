@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="5112" height="8668" viewBox="0 0 5112 8668" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="5112" height="9604" viewBox="0 0 5112 9604" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="5112" height="8668" fill="#ffffff"/>
+  <rect width="5112" height="9604" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，550 份）</text>
-  <rect x="384" y="30" width="2392" height="8566" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="384" y="30" width="2392" height="9502" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="1580" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="2840" y="186" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="2980" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -71,6 +71,12 @@
   <path d="M 524 8112 C 524 8144, 524 8144, 524 8176" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 8268 C 524 8300, 524 8300, 524 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 8424 C 524 8456, 524 8456, 524 8488" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 8580 C 524 8612, 524 8612, 524 8644" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 8736 C 524 8768, 524 8768, 524 8800" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 8892 C 524 8924, 524 8924, 524 8956" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 9048 C 524 9080, 524 9080, 524 9112" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 9204 C 524 9236, 524 9236, 524 9268" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 9360 C 524 9392, 524 9392, 524 9424" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1580 92, 1580 257, 2860 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1752 92, 1752 266, 3204 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -468,6 +474,36 @@
   <text x="524" y="8529" text-anchor="middle" font-size="13">F6 lang-codege</text>
   <text x="524" y="8547" text-anchor="middle" font-size="13">n-kernel/inout</text>
   <text x="524" y="8565" text-anchor="middle" font-size="13">_alias_disjoi…</text>
+  <rect x="404" y="8644" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="8667" text-anchor="middle" font-size="13" font-weight="600">SPEC-0649</text>
+  <text x="524" y="8685" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="8703" text-anchor="middle" font-size="13">n-kernel/scope</text>
+  <text x="524" y="8721" text-anchor="middle" font-size="13">d_effect_gate…</text>
+  <rect x="404" y="8800" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="8823" text-anchor="middle" font-size="13" font-weight="600">SPEC-0650</text>
+  <text x="524" y="8841" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="8859" text-anchor="middle" font-size="13">n-kernel/domin</text>
+  <text x="524" y="8877" text-anchor="middle" font-size="13">ance_order_ga…</text>
+  <rect x="404" y="8956" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="8979" text-anchor="middle" font-size="13" font-weight="600">SPEC-0651</text>
+  <text x="524" y="8997" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="9015" text-anchor="middle" font-size="13">n-kernel/carry</text>
+  <text x="524" y="9033" text-anchor="middle" font-size="13">_column_dedup…</text>
+  <rect x="404" y="9112" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="9135" text-anchor="middle" font-size="13" font-weight="600">SPEC-0652</text>
+  <text x="524" y="9153" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="9171" text-anchor="middle" font-size="13">n-kernel/ssa_a</text>
+  <text x="524" y="9189" text-anchor="middle" font-size="13">ggregate_unio…</text>
+  <rect x="404" y="9268" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="9291" text-anchor="middle" font-size="13" font-weight="600">SPEC-0653</text>
+  <text x="524" y="9309" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="9327" text-anchor="middle" font-size="13">n-kernel/range</text>
+  <text x="524" y="9345" text-anchor="middle" font-size="13">_view_admissi…</text>
+  <rect x="404" y="9424" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="9447" text-anchor="middle" font-size="13" font-weight="600">SPEC-0654</text>
+  <text x="524" y="9465" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="9483" text-anchor="middle" font-size="13">n-kernel/strin</text>
+  <text x="524" y="9501" text-anchor="middle" font-size="13">g_ownership_o…</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，550 份</text>

@@ -179,20 +179,41 @@ fn verify_type_definition(
         );
     }
     let is_range = |ty| matches!(module.type_kind(ty), Some(SsaTypeKind::RangeView { .. }));
-    let embeds_range = match kind {
-        SsaTypeKind::Aggregate { fields, .. } => fields.iter().copied().any(is_range),
-        SsaTypeKind::SequentialContainer { element, .. } => is_range(*element),
-        SsaTypeKind::MapContainer { key, value, .. } => is_range(*key) || is_range(*value),
-        SsaTypeKind::SharedReference { target }
-        | SsaTypeKind::SharedOwner {
-            payload: Some(target),
-            ..
-        } => is_range(*target),
-        SsaTypeKind::ConcreteClosure { captures, .. } => {
-            captures.iter().any(|capture| is_range(capture.ty))
-        }
-        _ => false,
-    };
+    let forbidden_range_slot =
+        lang_codegen_kernel::range_view_admission::is_range_view_slot_forbidden;
+    let embeds_range =
+        match kind {
+            SsaTypeKind::Aggregate { fields, .. } => {
+                forbidden_range_slot(
+                    lang_codegen_kernel::range_view_admission::RangeViewSlotKind::AggregateField,
+                ) && fields.iter().copied().any(is_range)
+            }
+            SsaTypeKind::SequentialContainer { element, .. } => {
+                forbidden_range_slot(
+                    lang_codegen_kernel::range_view_admission::RangeViewSlotKind::SequentialElement,
+                ) && is_range(*element)
+            }
+            SsaTypeKind::MapContainer { key, value, .. } => {
+                forbidden_range_slot(
+                    lang_codegen_kernel::range_view_admission::RangeViewSlotKind::MapKeyOrValue,
+                ) && (is_range(*key) || is_range(*value))
+            }
+            SsaTypeKind::SharedReference { target } => forbidden_range_slot(
+                lang_codegen_kernel::range_view_admission::RangeViewSlotKind::SharedReferenceTarget,
+            ) && is_range(*target),
+            SsaTypeKind::SharedOwner {
+                payload: Some(target),
+                ..
+            } => forbidden_range_slot(
+                lang_codegen_kernel::range_view_admission::RangeViewSlotKind::SharedOwnerPayload,
+            ) && is_range(*target),
+            SsaTypeKind::ConcreteClosure { captures, .. } => {
+                forbidden_range_slot(
+                    lang_codegen_kernel::range_view_admission::RangeViewSlotKind::ClosureCapture,
+                ) && captures.iter().any(|capture| is_range(capture.ty))
+            }
+            _ => false,
+        };
     if embeds_range {
         push_type_error(
             errors,
@@ -205,15 +226,21 @@ fn verify_type_definition(
         SsaTypeKind::Aggregate {
             fields, ownership, ..
         } => {
-            let derived = if fields
-                .iter()
-                .any(|field| module.type_ownership(*field) == Some(Ownership::MoveOnly))
-            {
-                Ownership::MoveOnly
-            } else {
-                Ownership::Copyable
+            let declared = match ownership {
+                Ownership::Copyable => {
+                    lang_codegen_kernel::ssa_aggregate_union_gate::CompositeOwnership::Copyable
+                }
+                Ownership::MoveOnly => {
+                    lang_codegen_kernel::ssa_aggregate_union_gate::CompositeOwnership::MoveOnly
+                }
             };
-            if *ownership != derived {
+            let any_move_only = fields
+                .iter()
+                .any(|field| module.type_ownership(*field) == Some(Ownership::MoveOnly));
+            if !lang_codegen_kernel::ssa_aggregate_union_gate::is_valid_aggregate_ownership(
+                declared,
+                any_move_only,
+            ) {
                 push_type_error(
                     errors,
                     id,
@@ -231,15 +258,22 @@ fn verify_type_definition(
             ownership,
             ..
         } => {
-            let derived = if variants
-                .iter()
-                .any(|variant| module.type_ownership(*variant) == Some(Ownership::MoveOnly))
-            {
-                Ownership::MoveOnly
-            } else {
-                Ownership::Copyable
+            let declared = match ownership {
+                Ownership::Copyable => {
+                    lang_codegen_kernel::ssa_aggregate_union_gate::CompositeOwnership::Copyable
+                }
+                Ownership::MoveOnly => {
+                    lang_codegen_kernel::ssa_aggregate_union_gate::CompositeOwnership::MoveOnly
+                }
             };
-            if variants.is_empty() || *ownership != derived {
+            let any_move_only = variants
+                .iter()
+                .any(|variant| module.type_ownership(*variant) == Some(Ownership::MoveOnly));
+            if !lang_codegen_kernel::ssa_aggregate_union_gate::is_valid_tagged_union_header(
+                variants.len(),
+                declared,
+                any_move_only,
+            ) {
                 push_type_error(
                     errors,
                     id,
@@ -329,13 +363,14 @@ fn verify_type_definition(
             }
         }
         SsaTypeKind::RangeView { source } => {
-            if !matches!(
+            let is_local_list = matches!(
                 module.type_kind(*source),
                 Some(SsaTypeKind::SequentialContainer {
                     kind: super::model::SequentialContainerKind::List,
                     ..
                 })
-            ) {
+            );
+            if !lang_codegen_kernel::range_view_admission::is_valid_range_source(is_local_list) {
                 push_type_error(errors, id, "range source must be a defined local List");
             }
         }
@@ -495,7 +530,26 @@ fn verify_callable_signature(
     signature: &CallableSignature,
     errors: &mut Vec<VerifyError>,
 ) {
-    if signature.returns.iter().any(|ty|matches!(module.type_kind(*ty),Some(SsaTypeKind::RangeView {..}))) || signature.parameters.iter().any(|p|matches!(p,super::model::EntityType::Value(ty) if matches!(module.type_kind(*ty),Some(SsaTypeKind::RangeView {..})))) {push_type_error(errors,id,"range ABI cannot be erased into an owned callable signature");}
+    if lang_codegen_kernel::range_view_admission::is_range_view_slot_forbidden(
+        lang_codegen_kernel::range_view_admission::RangeViewSlotKind::CallableSignatureValueOrReturn,
+    ) && (signature
+        .returns
+        .iter()
+        .any(|ty| matches!(module.type_kind(*ty), Some(SsaTypeKind::RangeView { .. })))
+        || signature.parameters.iter().any(|p| {
+            matches!(
+                p,
+                super::model::EntityType::Value(ty)
+                    if matches!(module.type_kind(*ty), Some(SsaTypeKind::RangeView { .. }))
+            )
+        }))
+    {
+        push_type_error(
+            errors,
+            id,
+            "range ABI cannot be erased into an owned callable signature",
+        );
+    }
     let has_disallowed_return_view =
         !lang_codegen_kernel::callable_view_admission::is_callable_view_return_allowed()
             && signature

@@ -82,6 +82,12 @@ subgraph Gactive["现行 active"]
   S0646["S0646<br/>F6 lang-codegen-kernel/decimal_buffer_bound LLVM 十进制格式化缓冲区上界与位数计数双轨证明"]
   S0647["S0647<br/>F6 lang-codegen-kernel/map_container_admission Map 值存储、可空 Map 互斥与 NullableHandle 准入双轨证明"]
   S0648["S0648<br/>F6 lang-codegen-kernel/inout_alias_disjointness inout 独占借用不相交性与写回激活门禁双轨证明"]
+  S0649["S0649<br/>F6 lang-codegen-kernel/scoped_effect_gate 作用域可调用包单退出门禁与无环遍历双轨证明"]
+  S0650["S0650<br/>F6 lang-codegen-kernel/dominance_order_gate SSA 定义先于使用与 CFG 支配关系裁决双轨证明"]
+  S0651["S0651<br/>F6 lang-codegen-kernel/carry_column_dedup Carry 列与单前沿槽位复用/追加双轨证明"]
+  S0652["S0652<br/>F6 lang-codegen-kernel/ssa_aggregate_union_gate SSA 聚合与标签联合所有权推导双轨证明"]
+  S0653["S0653<br/>F6 lang-codegen-kernel/range_view_admission RangeView 嵌入槽位禁用与源列表准入双轨证明"]
+  S0654["S0654<br/>F6 lang-codegen-kernel/string_ownership_operand String 视图操作数可用性与独占借用冲突双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -153,6 +159,12 @@ S0644 --> S0645
 S0645 --> S0646
 S0646 --> S0647
 S0647 --> S0648
+S0648 --> S0649
+S0649 --> S0650
+S0650 --> S0651
+S0651 --> S0652
+S0652 --> S0653
+S0653 --> S0654
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -244,6 +256,12 @@ ARCH --> S0592
 | SPEC-0646 | active | [0646-f6-codegen-decimal-buffer-bound-machine-proof.md](active/0646-f6-codegen-decimal-buffer-bound-machine-proof.md) |
 | SPEC-0647 | active | [0647-f6-codegen-map-container-admission-machine-proof.md](active/0647-f6-codegen-map-container-admission-machine-proof.md) |
 | SPEC-0648 | active | [0648-f6-codegen-inout-alias-disjointness-machine-proof.md](active/0648-f6-codegen-inout-alias-disjointness-machine-proof.md) |
+| SPEC-0649 | active | [0649-f6-codegen-scoped-effect-gate-machine-proof.md](active/0649-f6-codegen-scoped-effect-gate-machine-proof.md) |
+| SPEC-0650 | active | [0650-f6-codegen-dominance-order-gate-machine-proof.md](active/0650-f6-codegen-dominance-order-gate-machine-proof.md) |
+| SPEC-0651 | active | [0651-f6-codegen-carry-column-dedup-machine-proof.md](active/0651-f6-codegen-carry-column-dedup-machine-proof.md) |
+| SPEC-0652 | active | [0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md](active/0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md) |
+| SPEC-0653 | active | [0653-f6-codegen-range-view-admission-machine-proof.md](active/0653-f6-codegen-range-view-admission-machine-proof.md) |
+| SPEC-0654 | active | [0654-f6-codegen-string-ownership-operand-machine-proof.md](active/0654-f6-codegen-string-ownership-operand-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
