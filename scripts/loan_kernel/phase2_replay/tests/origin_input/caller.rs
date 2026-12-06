@@ -207,7 +207,10 @@ impl Source<'_> {
         Ok(bytes(parameter.span()))
     }
 
-    fn caller_guard(&self, declaration: &UnitDeclaration) -> Result<Option<UnitSymbolId>, String> {
+    pub(super) fn caller_guard(
+        &self,
+        declaration: &UnitDeclaration,
+    ) -> Result<Option<UnitSymbolId>, String> {
         let signature = self
             .typed
             .signatures()

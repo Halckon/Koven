@@ -1,5 +1,5 @@
 //! 按项目文件和函数名称选定声明，再由该声明的 source unit 取得语法树。
-use super::{Callee, Source, assemble, message};
+use super::{Callee, Source, assemble, caller::CallerBody, message};
 use crate::host::with_snapshot;
 use koven_offline_kernel::return_origin::{self, Input, OriginUnit, UnitLengths, caller};
 use lang_frontend::{
@@ -164,12 +164,73 @@ pub(crate) fn project_caller_in<const N: usize>(
         3 if caller.0 != leaf.0 && caller.0 != wrapper.0 => (),
         _ => return Err("expected the caller in the wrapper or a separate third file".into()),
     }
+    with_project_caller(
+        files,
+        leaf,
+        wrapper,
+        caller,
+        binding,
+        true,
+        |facts, _, proof, body, caller_len| {
+            let (input, order) = body.straight_input(facts)?;
+            caller::check_in_caller_file(proof, &input, order, caller_len)
+                .map_err(|e| format!("caller: {e:?}"))
+        },
+    )
+}
+
+/// 调用方位于双出口 wrapper 所在文件，借用绑定之后只有一个显式 if/else，两条路径都延续到调用方作用域出口。
+pub(crate) fn project_branch_outcomes(
+    files: [(&str, &str); 2],
+    leaf: (&str, &str),
+    wrapper: (&str, &str),
+    caller_name: &str,
+    binding: &str,
+) -> Result<[caller::Outcome; 2], String> {
+    with_project_caller(
+        files,
+        leaf,
+        wrapper,
+        (wrapper.0, caller_name),
+        binding,
+        false,
+        |facts, callee, proof, body, _| {
+            if callee.signature.parameters().len() != 3 {
+                return Err("project branch requires a guarded two-exit wrapper".into());
+            }
+            body.branch_paths(facts, true, |input, order, scope| {
+                caller::check_in_wrapper_at_scope_exit(proof, input, order, scope)
+            })
+        },
+    )
+}
+
+/// 先由被调方建立项目证明，再从所选调用方文件取得借用绑定之后的语句，交给具体路径形态核对。
+/// 直线调用方在读取函数体和建立证明之前先拒绝带条件形参的签名。
+fn with_project_caller<const N: usize, T>(
+    files: [(&str, &str); N],
+    leaf: (&str, &str),
+    wrapper: (&str, &str),
+    caller: (&str, &str),
+    binding: &str,
+    straight: bool,
+    project: impl FnOnce(
+        &Source<'_>,
+        &Callee<'_>,
+        &return_origin::Proof<'_, UnitLengths>,
+        CallerBody<'_>,
+        usize,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
     with_project_origin(
         files,
         leaf,
         wrapper,
         |snap, typed, callee, mut origin, mut types| {
             let (facts, declaration, caller_len) = select(snap, typed, caller)?;
+            if straight && facts.caller_guard(declaration)?.is_some() {
+                return Err("requires a parameterless straight-line caller".into());
+            }
             let prefix =
                 facts.caller_prefix(declaration, binding, &mut types, &mut origin.types)?;
             let proof =
@@ -179,11 +240,8 @@ pub(crate) fn project_caller_in<const N: usize>(
                 project_proof: Some(&proof),
                 ..*callee
             };
-            let (input, order) = prefix
-                .into_body(&facts, &binding_callee)?
-                .straight_input(&facts)?;
-            caller::check_in_caller_file(&proof, &input, order, caller_len)
-                .map_err(|e| format!("caller: {e:?}"))
+            let body = prefix.into_body(&facts, &binding_callee)?;
+            project(&facts, callee, &proof, body, caller_len)
         },
     )
 }
