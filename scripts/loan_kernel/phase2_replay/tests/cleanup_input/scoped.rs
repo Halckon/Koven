@@ -1,4 +1,5 @@
 //! 单个 Boolean 分支提前返回时，只关闭该源码位置之前已进入的词法槽。
+use super::roots::close_slots;
 use super::{Block, Edge, Input, Op, Slots, Source, Span, Step, at_end, bytes, with_guarded_body};
 use lang_frontend::{
     ast::StatementId,
@@ -76,11 +77,7 @@ impl ScopedGraph {
     }
 
     fn close_since(&mut self, mark: usize, span: Span) {
-        self.steps
-            .extend(self.active[mark..].iter().rev().map(|&slot| Step {
-                op: Op::StorageDead(slot),
-                span,
-            }));
+        close_slots(&self.active[mark..], span, &mut self.steps);
     }
 
     /// 返回 true 表示当前源码路径已终止，调用方不再发出该域的正常关闭。
