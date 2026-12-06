@@ -102,10 +102,14 @@ pub(super) fn record_call(
             );
             continue;
         }
+        let is_move_only = module.type_ownership(target) == Some(Ownership::MoveOnly);
+        let is_param = is_move_only && is_parameter_loan(function, reborrows, *loan);
+        let uses_heap =
+            is_move_only && !is_param && loan_uses_heap_storage(function, reborrows, *loan);
         if !lang_codegen_kernel::inout_alias_disjointness::requires_local_root_writeback(
-            module.type_ownership(target) == Some(Ownership::MoveOnly),
-            is_parameter_loan(function, reborrows, *loan),
-            loan_uses_heap_storage(function, reborrows, *loan),
+            is_move_only,
+            is_param,
+            uses_heap,
         ) {
             continue;
         }

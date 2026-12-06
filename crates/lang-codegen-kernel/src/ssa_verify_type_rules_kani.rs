@@ -1,6 +1,6 @@
 use super::ssa_verify_type_rules::{
     CallableSignatureShapeError, MapKeyKind, check_callable_signature_shape,
-    is_supported_map_key_kind, is_valid_integer_bits,
+    check_callable_signature_shape_flags, is_supported_map_key_kind, is_valid_integer_bits,
 };
 
 #[kani::proof]
@@ -14,6 +14,12 @@ fn verify_codegen_callable_sig_shape_full_usize() {
     let return_count: usize = kani::any();
     let never_returns: bool = kani::any();
     let res = check_callable_signature_shape(return_count, never_returns);
+    let flags = check_callable_signature_shape_flags(return_count, never_returns);
+    assert_eq!(flags.too_many_returns, return_count > 1);
+    assert_eq!(
+        flags.never_returns_with_result,
+        never_returns && return_count > 0
+    );
     if return_count > 1 {
         assert_eq!(res, Err(CallableSignatureShapeError::TooManyReturns));
     } else if never_returns && return_count > 0 {

@@ -31,6 +31,27 @@ pub const fn is_valid_integer_bits(bits: u16) -> bool {
     bits >= 1 && bits <= 128
 }
 
+/// Independent diagnostic flags for callable signature shape validation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CallableSignatureShapeFlags {
+    /// True when the signature declares more than one return type.
+    pub too_many_returns: bool,
+    /// True when `never_returns` is set alongside at least one return type.
+    pub never_returns_with_result: bool,
+}
+
+/// Evaluates both callable signature shape invariants independently.
+#[must_use]
+pub const fn check_callable_signature_shape_flags(
+    return_count: usize,
+    never_returns: bool,
+) -> CallableSignatureShapeFlags {
+    CallableSignatureShapeFlags {
+        too_many_returns: return_count > 1,
+        never_returns_with_result: never_returns && return_count > 0,
+    }
+}
+
 /// Checks callable signature return count and non-returning consistency.
 pub const fn check_callable_signature_shape(
     return_count: usize,

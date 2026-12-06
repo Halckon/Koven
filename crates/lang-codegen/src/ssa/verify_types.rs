@@ -584,19 +584,24 @@ fn verify_callable_signature(
             "a callable view crosses a signature only as a shared loan parameter",
         );
     }
-    if let Err(err) = lang_codegen_kernel::ssa_verify_type_rules::check_callable_signature_shape(
-        signature.returns.len(),
-        signature.never_returns,
-    ) {
-        let reason = match err {
-            lang_codegen_kernel::ssa_verify_type_rules::CallableSignatureShapeError::TooManyReturns => {
-                "callable signature supports at most one return type"
-            }
-            lang_codegen_kernel::ssa_verify_type_rules::CallableSignatureShapeError::NeverReturnsWithResult => {
-                "a non-returning callable cannot declare a result"
-            }
-        };
-        push_type_error(errors, id, reason);
+    let shape_flags =
+        lang_codegen_kernel::ssa_verify_type_rules::check_callable_signature_shape_flags(
+            signature.returns.len(),
+            signature.never_returns,
+        );
+    if shape_flags.too_many_returns {
+        push_type_error(
+            errors,
+            id,
+            "callable signature supports at most one return type",
+        );
+    }
+    if shape_flags.never_returns_with_result {
+        push_type_error(
+            errors,
+            id,
+            "a non-returning callable cannot declare a result",
+        );
     }
     if signature
         .parameters
