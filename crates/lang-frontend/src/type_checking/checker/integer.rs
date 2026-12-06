@@ -1,4 +1,4 @@
-use crate::type_checking::integer::integer_member;
+use crate::type_checking::integer::{admits_numeric_operation, integer_member};
 use crate::{
     ast::{ExpressionId, TypeRefId},
     parser::{CallArgument, Expression},
@@ -51,16 +51,8 @@ impl Checker<'_> {
         let receiver_exits = self.pending_expression_exit(receiver, receiver_result.falls_through);
         if !matches!(
             self.kind(receiver_result.ty),
-            TypeKind::Builtin(
-                BuiltinType::Byte
-                    | BuiltinType::Short
-                    | BuiltinType::Int
-                    | BuiltinType::Long
-                    | BuiltinType::UByte
-                    | BuiltinType::UShort
-                    | BuiltinType::UInt
-                    | BuiltinType::ULong
-            )
+            TypeKind::Builtin(receiver)
+                if admits_numeric_operation(*receiver, operation_kind, target_builtin)
         ) {
             if matches!(
                 self.kind(receiver_result.ty),

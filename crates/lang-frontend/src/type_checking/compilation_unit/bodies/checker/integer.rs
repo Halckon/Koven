@@ -1,6 +1,6 @@
 //! Compilation-unit compiler-bound 整数操作。
 
-use crate::type_checking::integer::integer_member;
+use crate::type_checking::integer::{admits_numeric_operation, integer_member};
 use crate::{
     ast::{ExpressionId, TypeRefId},
     diagnostic::codes,
@@ -77,16 +77,8 @@ impl BodyChecker<'_> {
             PendingControlSite::Expression(UnitExpressionId::new(source, expression));
         if !matches!(
             self.signatures.types().get(receiver_result.ty),
-            Some(UnitTypeKind::Builtin(
-                BuiltinType::Byte
-                    | BuiltinType::Short
-                    | BuiltinType::Int
-                    | BuiltinType::Long
-                    | BuiltinType::UByte
-                    | BuiltinType::UShort
-                    | BuiltinType::UInt
-                    | BuiltinType::ULong
-            ))
+            Some(UnitTypeKind::Builtin(receiver))
+                if admits_numeric_operation(*receiver, operation_kind, target_builtin)
         ) {
             if matches!(
                 self.signatures.types().get(receiver_result.ty),

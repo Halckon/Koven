@@ -78,8 +78,9 @@ fn check_with_spans(
 fn explicit_constant_types_are_closed_in_each_namespace() {
     for (ty, value) in [
         ("Int?", "1"),
-        ("Double", "1.5"),
-        ("Float", "1.5f"),
+        // SPEC-0881 起 Float/Double 是常量类型，可空形仍不是。
+        ("Double?", "1.5"),
+        ("Float?", "1.5f"),
         ("() -> Int", "{ 1 }"),
     ] {
         for body in [
@@ -103,11 +104,11 @@ fn explicit_constant_types_are_closed_in_each_namespace() {
 fn inferred_constant_types_and_mismatches_keep_precise_diagnostics() {
     check(
         [
-            "package a\nobject A { const val VALUE = 1.5 }",
+            "package a\nenum class Color { Red }\nobject A { const val VALUE = Color.Red }",
             "package b\nfun unused(): Unit {}",
         ],
         &["L0155"],
-        Some("1.5"),
+        Some("Color.Red"),
     );
     for ty in ["Int", "Double"] {
         check(
@@ -158,6 +159,8 @@ fn closed_scalar_types_remain_available() {
         ("UShort", "1u"),
         ("UInt", "1u"),
         ("ULong", "1uL"),
+        ("Float", "1.5f"),
+        ("Double", "1.5"),
         ("Char", "'文'"),
         ("String", "\"中\""),
     ] {
@@ -174,7 +177,7 @@ fn closed_scalar_types_remain_available() {
 
 #[test]
 fn invalid_cross_file_dependency_does_not_repeat_type_qualification() {
-    for (ty, literal) in [("Double", "1.5"), ("Int?", "1")] {
+    for (ty, literal) in [("Double?", "1.5"), ("Int?", "1")] {
         check(
             [
                 "package a\nimport b.B\nobject A { const val VALUE = B.VALUE }",
@@ -476,10 +479,10 @@ fn invalid_dependency_does_not_create_a_derived_qualification_error() {
     check(
         [
             "package a\nimport b.B\nconst val COPY: Boolean = B.BAD == B.BAD",
-            "package b\nobject B { const val BAD: Double = 1.5 }",
+            "package b\nobject B { const val BAD: Double? = 1.5 }",
         ],
         &["L0155"],
-        Some("Double"),
+        Some("Double?"),
     );
 }
 
@@ -487,11 +490,11 @@ fn invalid_dependency_does_not_create_a_derived_qualification_error() {
 fn invalid_dependency_preserves_independent_explicit_type_qualification() {
     check_two_sources(
         [
-            "package a\nimport b.B\nconst val COPY: Double = B.BAD",
-            "package b\nobject B { const val BAD: Double = 1.5 }",
+            "package a\nimport b.B\nconst val COPY: Double? = B.BAD",
+            "package b\nobject B { const val BAD: Double? = 1.5 }",
         ],
         "L0155",
-        ["Double", "Double"],
+        ["Double?", "Double?"],
     );
 }
 

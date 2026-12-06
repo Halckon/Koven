@@ -43,7 +43,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.lower_integer_range_equal(*left, *right, &results)?
             }
             Operation::CheckedIntegerConvert { operand } => {
-                self.lower_checked_integer_conversion(*operand, &results)?;
+                if !self.lower_float_conversion(*operand, &results)? {
+                    self.lower_checked_integer_conversion(*operand, &results)?;
+                }
             }
             Operation::IntegerBitwise {
                 operator,
@@ -136,7 +138,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
     }
 
     /// 以操作数自身位宽重载调用 LLVM 浮点内建函数（SPEC-0879）。
-    fn float_intrinsic(
+    pub(super) fn float_intrinsic(
         &self,
         name: &str,
         operands: &[FloatValue<'ctx>],

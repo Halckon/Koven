@@ -454,7 +454,6 @@ flush 与宿主句柄合同，目标为进程标准错误。错误使用 `operat
 
 | 声明 | 类型 | 合同 |
 |---|---|---|
-| `const val PI` / `const val E` | `Double` | 最接近 π / e 的 `Double`，与 `kotlin.math.PI` / `kotlin.math.E` 逐位相同 |
 | `abs(x)` | `Int`、`Long`、`Float`、`Double` 各一重载 | 整数在 `MIN_VALUE` 处按[整数溢出](04-expressions-operators.md#整数溢出与除零)规则 abort；浮点清除符号位，`abs(NaN)` 为 NaN |
 | `checkedAbs(x)` | `Int`、`Long` 各一重载，返回 `T?` | 结果可表示时返回该值，`MIN_VALUE` 返回 `null`，不 abort |
 | `min(a, b)` / `max(a, b)` | 同类型 `Int`、`Long`、`Float`、`Double` 各一重载 | 浮点任一操作数为 NaN 时结果为 NaN；`-0.0` 小于 `0.0` |
