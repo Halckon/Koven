@@ -182,6 +182,17 @@ fn the_exclusive_projection_does_not_admit_other_valid_source_shapes() {
             "    return original",
             "    original = Resource(3)\n    return original",
         ),
+        // 主干只投影首个实参上的字段借用；字段在前、独占在后仍不能进入独占调用。
+        DISTINCT
+            .replace(
+                "inout first: Resource, borrow second: Resource",
+                "borrow first: Int, inout second: Resource",
+            )
+            .replace("val unrelated", "var unrelated")
+            .replace(
+                "inspect(&original, unrelated)",
+                "inspect(original.id, &unrelated)",
+            ),
     ] {
         super::host::with_source(&text, |_, _, _| Ok(())).unwrap();
         assert!(project_without_prints(&text, "transfer").is_err(), "{text}");
