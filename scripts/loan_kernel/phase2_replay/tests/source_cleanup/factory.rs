@@ -370,19 +370,74 @@ fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
         output(&source).unwrap(),
         "overwrite\npass\npass\njoin\nsibling\nold\nretain\njoin\nsibling\nold\n"
     );
-    for candidate in [
-        source.replace(
-            "return previous",
-            "val saved = Resource(\"fresh\"); return previous",
-        ),
-        source.replace(
-            "return previous",
-            "val saved = Resource(\"fresh\"); return Resource(\"another\")",
-        ),
+    let fresh = source.replace(
+        "return previous",
+        "val saved = Resource(\"fresh\"); return Resource(\"another\")",
+    );
+    host::with_source(&fresh, |_, _, _| Ok(())).unwrap();
+    assert!(output(&fresh).is_err());
+}
+
+#[test]
+fn returning_the_formal_waits_for_factory_locals_before_installing_the_result() {
+    use koven_offline_kernel::input::Op;
+
+    for (argument, tail) in [
+        ("original", "join\nsibling\nold\n"),
+        ("sibling", "old\njoin\nsibling\n"),
     ] {
-        host::with_source(&candidate, |_, _, _| Ok(())).unwrap();
-        assert!(output(&candidate).is_err());
+        let call = format!("passthrough({argument})");
+        let source = passthrough_source(&format!("original = {call}")).replace(
+            "return previous",
+            "val first = Resource(\"first\"); val last = Resource(\"last\"); return previous",
+        );
+        let graph = cleanup_input::from_source(&source, "replaceIf").unwrap();
+        // 同根提前直回也会打印相同内容，必须检查关闭形参之后才提交赋值。
+        let [.., give, last, first, close, install, end] = graph.blocks[1].statements.as_slice()
+        else {
+            panic!("missing factory exit");
+        };
+        let Op::Transfer { from, to } = give.op else {
+            panic!("missing returned instance");
+        };
+        assert_eq!(&source[give.span.start..give.span.end], "previous");
+        assert!(matches!(last.op, Op::StorageDead(_)));
+        assert!(matches!(first.op, Op::StorageDead(_)));
+        assert!(matches!(close.op, Op::StorageDead(slot) if slot == from));
+        let Op::ReplaceFrom {
+            source: result,
+            to: 0,
+        } = install.op
+        else {
+            panic!("missing assignment after factory exit");
+        };
+        assert_eq!(result.local, to);
+        assert_eq!(&source[result.span.start..result.span.end], call);
+        assert!(matches!(end.op, Op::StorageDead(slot) if slot == to));
+        assert_eq!(
+            output(&source).unwrap(),
+            format!("overwrite\npass\nlast\nfirst\n{tail}retain\njoin\nsibling\nold\n")
+        );
     }
+}
+
+#[test]
+fn a_consumed_formal_cannot_escape_but_a_shadowing_local_can() {
+    let source = passthrough_source("original = passthrough(sibling)").replace(
+        "return previous",
+        "consume(previous); val saved = Resource(\"fresh\"); return previous",
+    );
+    host::with_source(&source, |_, _, _| Ok(())).unwrap();
+    assert!(output(&source).is_err());
+    let shadow = source.replace("val saved", "val previous");
+    assert_eq!(
+        output(&shadow.replace("consume(previous); ", "")).unwrap(),
+        "overwrite\npass\nsibling\nold\njoin\nfresh\nretain\njoin\nsibling\nold\n"
+    );
+    assert_eq!(
+        output(&shadow).unwrap(),
+        "overwrite\npass\nconsume\nsibling\nold\njoin\nfresh\nretain\njoin\nsibling\nold\n"
+    );
 }
 
 #[test]

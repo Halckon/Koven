@@ -107,24 +107,23 @@ impl Source<'_> {
         else {
             return Err("factory must end with a direct return".into());
         };
-        let result = if !locals.is_empty() {
+        let retained = binding.filter(|_| !consumed);
+        let result = if !locals.is_empty() || retained.is_some() {
             let source = self.assignment_operand(*value, slots, ty)?;
-            if !locals.contains(&source.local) {
-                return Err("factory must return one of its constructed locals".into());
+            let returned_argument = retained
+                .filter(|(_, formal)| source.local == *formal)
+                .map(|(actual, _)| actual);
+            if returned_argument.is_none() && !locals.contains(&source.local) {
+                return Err(
+                    "factory must return a constructed local or its untouched formal".into(),
+                );
             }
-            self.return_through_slot(expr, source, slots, steps)?
-        } else if let Some((actual, formal)) = binding
-            && !consumed
-        {
-            let source = self.assignment_operand(*value, slots, ty)?;
-            if source.local != formal {
-                return Err("Own factory must return its untouched formal".into());
-            }
-            if actual == target_local {
+            // 只有无局部的同槽归还可以直接移回；其他返回值须等工厂退出后再赋值。
+            if locals.is_empty() && returned_argument == Some(target_local) {
                 steps.push(Step {
                     op: Op::Transfer {
-                        from: formal,
-                        to: actual,
+                        from: source.local,
+                        to: target_local,
                     },
                     span: source.span,
                 });
