@@ -1,8 +1,8 @@
-# Koven v0.58：一致性、Phase 与实施边界
+# Koven v0.59：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.58） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.59） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.58 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.59 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -531,3 +531,9 @@ operand、可空 expected type、expected 与 operand 冲突时 operand 上的 L
 v0.58 继承 v0.57，[const 类型](05-declarations-callables.md#362-const-类型值与重新物化)增加 `Float`/`Double`。
 Phase 2 的定向验收覆盖
 浮点常量值域与 L0155/L0156 边界，Phase 3/4 覆盖 `-0.0` 等位模式的双入口物化。
+
+## v0.59 启用边界
+
+v0.59 继承 v0.58，[浮点与整数之间的显式转换](04-expressions-operators.md#整数-range-与显式整数转换)
+启用。Phase 2 验收覆盖 28 组转换身份与浮点 OrNull，以及 `toByte`/`toShort`/`inv`/`toFloatOrNull` 的 L0080；
+Phase 4 双入口覆盖向零截断、NaN/无穷/越界的 null 与 Abort，以及就近偶数舍入。

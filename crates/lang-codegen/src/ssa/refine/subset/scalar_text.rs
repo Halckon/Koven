@@ -458,15 +458,31 @@ impl Checker<'_, '_> {
         };
         let receiver_ty = self.c(descriptor.receiver_type());
         let result_ty = self.c(descriptor.result_type());
+        // SPEC-0882：浮点 receiver/目标只经显式转换进入；精确组合已由前端事实校验固定。
+        let numeric = |this: &Self, ty| {
+            this.integer_type(ty)
+                || matches!(
+                    this.kind(ty),
+                    Some(UnitTypeKind::Builtin(
+                        BuiltinType::Float | BuiltinType::Double
+                    ))
+                )
+        };
         let kind_ok = match descriptor.kind() {
-            IntegerOperationKind::Invert => receiver_ty == result_ty,
-            IntegerOperationKind::CheckedConvert => self.integer_type(result_ty),
+            IntegerOperationKind::Invert => {
+                self.integer_type(receiver_ty) && receiver_ty == result_ty
+            }
+            IntegerOperationKind::CheckedConvert => {
+                numeric(self, receiver_ty) && numeric(self, result_ty)
+            }
             IntegerOperationKind::ConvertOrNull => {
-                matches!(self.kind(result_ty), Some(UnitTypeKind::Nullable(inner))
-                    if self.integer_type(*inner))
+                numeric(self, receiver_ty)
+                    && matches!(self.kind(result_ty), Some(UnitTypeKind::Nullable(inner))
+                        if self.integer_type(*inner))
             }
             IntegerOperationKind::CheckedArithmetic(_) => {
-                self.kind(result_ty) == Some(&UnitTypeKind::Nullable(receiver_ty))
+                self.integer_type(receiver_ty)
+                    && self.kind(result_ty) == Some(&UnitTypeKind::Nullable(receiver_ty))
                     && descriptor.argument().is_some_and(|argument| {
                         argument.source_unit() == self.inputs.source_unit
                             && self
@@ -477,7 +493,6 @@ impl Checker<'_, '_> {
         };
         let ok = descriptor.expression() == id
             && descriptor.receiver().source_unit() == self.inputs.source_unit
-            && self.integer_type(receiver_ty)
             && kind_ok
             && self.expression_type_of(descriptor.receiver()) == Some(receiver_ty)
             && self.expression_type(expression) == Some(result_ty)

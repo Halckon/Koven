@@ -7,6 +7,7 @@ mod aggregate;
 mod call;
 mod container;
 mod heap;
+mod numeric_conversion;
 mod place;
 mod scalar;
 mod text;

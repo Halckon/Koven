@@ -127,9 +127,45 @@ pub(crate) fn integer_member(name: &str) -> Option<(IntegerOperationKind, Option
         "toUShort" => BuiltinType::UShort,
         "toUInt" => BuiltinType::UInt,
         "toULong" => BuiltinType::ULong,
+        "toFloat" => BuiltinType::Float,
+        "toDouble" => BuiltinType::Double,
         _ => return None,
     };
     Some((kind, Some(target)))
+}
+
+/// Guide 04（v0.59）：编译器绑定数值操作允许的 receiver/目标组合。
+///
+/// 整数 receiver 保留全部既有操作，另可无失败地 `toFloat()`/`toDouble()`；浮点 receiver 只有
+/// 显式转换：向零截断到 Int/Long/UInt/ULong（含 OrNull），及浮点位宽间的舍入转换。
+/// 浮点目标从不失败，因此没有 `toFloatOrNull`/`toDoubleOrNull`。
+pub(crate) fn admits_numeric_operation(
+    receiver: BuiltinType,
+    kind: IntegerOperationKind,
+    target: Option<BuiltinType>,
+) -> bool {
+    let float_target = matches!(target, Some(BuiltinType::Float | BuiltinType::Double));
+    let truncating_target = matches!(
+        target,
+        Some(BuiltinType::Int | BuiltinType::Long | BuiltinType::UInt | BuiltinType::ULong)
+    );
+    if is_integer_builtin(receiver) {
+        return match kind {
+            IntegerOperationKind::CheckedConvert => {
+                float_target || target.is_some_and(is_integer_builtin)
+            }
+            IntegerOperationKind::ConvertOrNull => target.is_some_and(is_integer_builtin),
+            IntegerOperationKind::Invert | IntegerOperationKind::CheckedArithmetic(_) => true,
+        };
+    }
+    if !matches!(receiver, BuiltinType::Float | BuiltinType::Double) {
+        return false;
+    }
+    match kind {
+        IntegerOperationKind::CheckedConvert => float_target || truncating_target,
+        IntegerOperationKind::ConvertOrNull => truncating_target,
+        IntegerOperationKind::Invert | IntegerOperationKind::CheckedArithmetic(_) => false,
+    }
 }
 
 pub(crate) fn is_integer_builtin(builtin: BuiltinType) -> bool {

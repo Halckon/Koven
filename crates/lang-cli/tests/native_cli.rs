@@ -71,6 +71,8 @@ mod text_bytes;
 
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
+#[path = "native_cli/float_conversion.rs"]
+mod float_conversion;
 #[path = "native_cli/io_path.rs"]
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]

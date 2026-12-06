@@ -1315,9 +1315,10 @@
       ],
       "title": "转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点",
       "specs": [
-        "0817"
+        "0817",
+        "0882"
       ],
-      "note": "Guide 04 已启用八整数的 OrNull 转换，SPEC-0817 接通八种整数的 64 组组合，定向验收覆盖越界空值及既有 checked 转换。浮点与 Char 仍待启用规则。"
+      "note": "Guide 04 已启用八整数的 OrNull 转换，SPEC-0817 接通八种整数的 64 组组合，定向验收覆盖越界空值及既有 checked 转换。Guide v0.59 启用浮点与整数之间的显式转换（SPEC-0882）；Char 码点仍待启用。"
     },
     {
       "id": "L4",

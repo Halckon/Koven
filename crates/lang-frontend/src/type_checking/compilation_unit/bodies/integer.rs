@@ -62,12 +62,25 @@ impl UnitIntegerOperationDescriptor {
 
 impl super::CompilationUnitTypes {
     pub(super) fn integer_operations_are_valid(&self) -> bool {
-        use crate::type_checking::{ExpressionCategory, UnitTypeKind, integer::is_integer_builtin};
+        use crate::type_checking::{
+            ExpressionCategory, UnitTypeKind,
+            integer::{admits_numeric_operation, is_integer_builtin},
+        };
         let mut previous = None;
         self.integer_operations.iter().all(|fact| {
             let integer = |ty| {
                 matches!(self.types().get(ty), Some(UnitTypeKind::Builtin(builtin))
                     if is_integer_builtin(*builtin))
+            };
+            // 转换事实按 Guide 04 的 receiver/目标组合复核，浮点 receiver 只允许显式转换。
+            let admitted = |receiver, kind, target| match (
+                self.types().get(receiver),
+                self.types().get(target),
+            ) {
+                (Some(UnitTypeKind::Builtin(receiver)), Some(UnitTypeKind::Builtin(target))) => {
+                    admits_numeric_operation(*receiver, kind, Some(*target))
+                }
+                _ => false,
             };
             let ordered = previous.is_none_or(|expression| expression < fact.expression);
             previous = Some(fact.expression);
@@ -77,22 +90,26 @@ impl super::CompilationUnitTypes {
                 && self.expression_type(fact.expression) == Some(fact.result_type)
                 && self.expression_type(fact.receiver) == Some(fact.receiver_type)
                 && self.expression_category(fact.expression) == Some(ExpressionCategory::Temporary)
-                && integer(fact.receiver_type)
                 && match fact.kind {
                     IntegerOperationKind::Invert => {
-                        fact.argument.is_none() && fact.receiver_type == fact.result_type
+                        integer(fact.receiver_type)
+                            && fact.argument.is_none()
+                            && fact.receiver_type == fact.result_type
                     }
                     IntegerOperationKind::CheckedConvert => {
-                        fact.argument.is_none() && integer(fact.result_type)
+                        fact.argument.is_none()
+                            && admitted(fact.receiver_type, fact.kind, fact.result_type)
                     }
                     IntegerOperationKind::ConvertOrNull => {
                         fact.argument.is_none()
                             && matches!(self.types().get(fact.result_type),
-                                Some(UnitTypeKind::Nullable(inner)) if integer(*inner))
+                                Some(UnitTypeKind::Nullable(inner))
+                                    if admitted(fact.receiver_type, fact.kind, *inner))
                     }
                     IntegerOperationKind::CheckedArithmetic(_) => {
-                        self.types().get(fact.result_type)
-                            == Some(&UnitTypeKind::Nullable(fact.receiver_type))
+                        integer(fact.receiver_type)
+                            && self.types().get(fact.result_type)
+                                == Some(&UnitTypeKind::Nullable(fact.receiver_type))
                             && fact.argument.is_some_and(|argument| {
                                 argument != fact.expression
                                     && argument.source_unit() == fact.expression.source_unit()
