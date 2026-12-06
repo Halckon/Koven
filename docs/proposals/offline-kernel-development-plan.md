@@ -513,7 +513,7 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 四份固定编译器逐一检查原例、改名、不同名义类和反转交付等八个输入，32 次静态对照吻合。每份工件另对四个接受输入加上读取返回字段的 main，16 次原生运行均按返回身份输出。宿主范围为同文件、整值局部、直接位置实参和空的同步被调函数。投影到字段的借用另有专项验收。
 
-**整值命名实参。** [整值调用宿主](../../scripts/loan_kernel/phase2_replay/tests/whole_call_input/mod.rs)现在也接受一个 Borrow、一个 Own 的命名调用和合法的位置与命名混用。按源码顺序交付两个值表达式，按各自选中的形参取得模式、类型和声明区间。诊断锚点只覆盖值表达式。这个映射限于单次整值调用。构造和字段调用仍要求位置实参。[求值顺序回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/named.rs)
+**整值命名实参。** [整值调用宿主](../../scripts/loan_kernel/phase2_replay/tests/whole_call_input/mod.rs)现在也接受一个 Borrow、一个 Own 的命名调用和合法的位置与命名混用。按源码顺序交付两个值表达式，按各自选中的形参取得模式、类型和声明区间。诊断锚点只覆盖值表达式。这组 Borrow 和 Own 配对限单次调用。构造和字段调用仍要求位置实参。[求值顺序回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/named.rs)
 
 以 #655 为父版，交换声明和求值顺序，并加入同根、返回已交付根、改名和不同名义类型的变体。用 `9ffb63d7` 和 `11b3ad55` 两份固定编译器对照 30 份源码，宿主判定及首错主区间均匹配。
 
@@ -522,11 +522,17 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 - 5 份先移再借，同根读取报 L0131。内核给出 `LOAN_UNAVAILABLE`。上述两组第二实参所选形参的声明区间均与 v1 标签匹配。在该父版上，借用失败的先前移动位置只有 v1 给出。
 - 10 份在返回处报 L0131。内核给出 `MOVE_UNAVAILABLE`，唯一消费位置均指向对应的 Own 值表达式。
 
-**整根独占借用。** [源码回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/exclusive.rs)覆盖两个直接构造的纯移动根、一次空体同步二元 Unit 调用和直接返回。至少一个实参是 Inout，另一项可为 Borrow、Own 或 Inout。按源码顺序检查，按解析结果定位形参。字段独占、额外移交、赋值、重复调用和析构仍在这一组之外。
+**整根独占借用。** [源码回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/exclusive.rs)覆盖两个直接构造的纯移动根、一次或相邻两次空体同步二元 Unit 调用和直接返回。两次调用必须选中同一声明。至少一个实参是 Inout，另一项可为 Borrow、Own 或 Inout。按源码顺序检查，按解析结果定位形参。字段独占、额外移交、赋值、第三次调用和析构仍在这一组之外。
 
 内核保留从 `&` 到根名末尾的完整操作数。逐条查询先检查值是否仍在。失败时主区间是根名，来源是先前交付。随后检查可变性和借用冲突，两者对独占实参均定位到 `&`，分别标注绑定声明和先前借用。两个独占实参即使指向同一根，各自的标记和所选形参仍独立。原图首错查询保留不可变优先的规则。
 
-按编译器二进制 SHA-256 前缀区分证据。三份 `exclusive-call-*.ko` 复用 `4b907093` 的记录。既有 72 例中含 Inout 的 40 例复用 `2fba8389` 和 `e4cfb048` 的记录。六份补充文本由 `e4cfb048` 检查。共 49 份。固定编译器静态记录、同源前端和逐条查询的数量、代码、主区间及有序标签一致。17 份接受，27 份单错，5 份双错。另有一份两次调用文本按范围拒绝。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls exclusive::` 可复查代表性正反例。此处不推断运行时写回或析构，不改变 #518 和 #519 的验收范围。迁到主干时只重跑了宿主回归，上述固定编译器记录沿用原件结果。
+按编译器二进制 SHA-256 前缀区分证据。三份 `exclusive-call-*.ko` 复用 `4b907093` 的记录。既有 72 例中含 Inout 的 40 例复用 `2fba8389` 和 `e4cfb048` 的记录。六份补充文本由 `e4cfb048` 检查。单次调用共 49 份。固定编译器静态记录、同源前端和逐条查询的数量、代码、主区间及有序标签一致。17 份接受，27 份单错，5 份双错。
+
+相邻调用另计 7 份，复用上轮范围外的 1 份，补测 6 份。固定工件 `e4cfb048`、同源前端和逐条查询均为 1 份接受、6 份拒绝，11 条诊断的代码、主区间及有序标签一致。借用在本次调用结束时释放。首轮因冲突未能交付的根可以在次轮交付，返回处只指向次轮。反过来，次轮先成功交付一个根、再借用已移走的另一个根时，两个根各自保留成功交付的位置。两次调用的形参顺序不同时，第二个调用点使用自己的形参序列。
+
+另用同源前端库枚举相邻调用。首形参固定 Inout，次形参取上述三种模式。两个根各取 val 或 var。每次调用的两个实参独立选根，按位置正序或具名逆序书写。最后任选一根返回。共 `3 × 4 × 8 × 8 × 2 = 1536` 份，逐条对照均匹配。按零至四条诊断分组分别为 80、260、624、360、212 份。这组只用了库接口。
+
+运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls exclusive::` 可复查代表性正反例。此处不推断运行时写回或析构，不改变 #518 和 #519 的验收范围。迁到主干时只重跑了宿主回归，上述固定编译器记录和 1536 份库枚举沿用原件结果。
 
 这个宿主也可重放 #518 的 `move-after-field-borrow-call.ko` 和 `move-during-field-borrow-call.ko`。它按所选存储字段的符号解析 `original.id`：声明名为 `19..21`，实例化类型为 `Int`，所属根仍是 `Resource`。不同根时返回保留的对象；同根时内核报 `LOAN_CONFLICT`，v1 报 `L0135`。两者的整值交付区间为 `207..215`，字段借用区间为 `194..205`。宿主从实际选中的第二个形参取得声明区间 `60..80`，与 v1 的标签吻合。配对的 `.lk` 独立图给出 `209..222 ← 195..207`。 [字段借用与交付的源级回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)
 

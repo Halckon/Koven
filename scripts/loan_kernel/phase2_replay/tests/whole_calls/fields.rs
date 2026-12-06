@@ -552,7 +552,7 @@ fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
                         super::whole_call_input::projection(&source, "transfer").unwrap();
                     crate::compare_call_diagnostics(&source, &projected.diagnostics().unwrap());
                     let (input, spans) = (projected.input, projected.parameters);
-                    assert_eq!(spans, [site(41, 58), site(60, 80)]);
+                    assert_eq!(spans, [[site(41, 58), site(60, 80)]]);
                     assert_eq!(input.callees.len(), 1);
                     assert_eq!(input.types, [TypeClass::PureMoveOnly, TypeClass::Copyable]);
                     let steps = &input.blocks[0].statements;

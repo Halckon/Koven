@@ -59,7 +59,8 @@ struct ExclusiveUse {
 
 pub(super) struct Projection {
     pub(super) input: Input,
-    pub(super) parameters: [Span; 2],
+    /// 按内核 callee 编号保存所选形参的声明区间，均按实参求值顺序排列。
+    pub(super) parameters: Vec<[Span; 2]>,
     fields: Vec<FieldUse>,
     /// 按根槽编号保存原始字面量区间；移交得到的根沿用来源实例的打印。
     /// 移交和返回值移出不在本函数执行析构。
@@ -557,7 +558,7 @@ pub(super) fn project_with_parameters(
     source: &str,
     function_name: &str,
 ) -> Result<(Input, [Span; 2]), String> {
-    without_prints(projection(source, function_name)?).map(|p| (p.input, p.parameters))
+    without_prints(projection(source, function_name)?).map(|p| (p.input, p.parameters[0]))
 }
 
 pub(super) fn project_without_prints(
@@ -596,6 +597,13 @@ pub(super) fn check_with_field_location(
         _ => None,
     };
     Ok((verdict, native_primary))
+}
+
+/// 第二个调用点的形参序列不同于首次调用时，改用新增的 callee 编号。
+fn set_callee(op: &mut Op, index: usize) {
+    if let Op::CallUnit { callee, .. } | Op::CallSharedFieldOwn { callee, .. } = op {
+        *callee = index;
+    }
 }
 
 fn field_name(fields: &[FieldUse], local: usize, span: Span) -> Option<Span> {
@@ -644,7 +652,17 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
                 statements.push(step);
                 (call, None, None, ret)
             }
-            [call, assignment, ret] => (call, Some(assignment), None, ret),
+            [call, assignment, ret]
+                if matches!(
+                    facts
+                        .expression(facts.expr_statement(assignment)?)?
+                        .payload(),
+                    Expression::Assignment { .. }
+                ) =>
+            {
+                (call, Some(assignment), None, ret)
+            }
+            [call, repeat, ret] => (call, None, Some(repeat), ret),
             [call, assignment, repeat, ret] => (call, Some(assignment), Some(repeat), ret),
             _ => return Err("expected a supported call sequence and a final return".into()),
         };
@@ -696,6 +714,9 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
         {
             return Err("expected the exact owned result type".into());
         }
+        // 同一声明的两次调用可能以相反顺序传参。顺序不同时第二个调用点使用自己的形参序列。
+        let mut exclusive = selected.exclusive;
+        let mut calls = vec![selected.parameters];
         let mut fields: Vec<_> = selected.field_use.into_iter().collect();
         statements.push(Step {
             op: selected.op,
@@ -706,10 +727,24 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
         }
         if let Some(repeat) = repeat {
             let expr = facts.expr_statement(repeat)?;
-            let next = facts.call(expr, &roots, &locals, field_ty)?;
-            if next.target != selected.target || !matches!(next.op, Op::CallSharedFieldOwn { .. }) {
-                return Err("expected a repeated field call to the same declaration".into());
+            let mut next = facts.call(expr, &roots, &locals, field_ty)?;
+            if next.target != selected.target {
+                return Err("expected both calls to select the same declaration".into());
             }
+            // 相邻调用只覆盖整根独占。原有字段回放仍要求两次调用之间有赋值。
+            if replacement.is_none() {
+                if next.exclusive.is_empty() {
+                    return Err("adjacent calls require a whole-root Inout argument".into());
+                }
+            } else if next.field_use.is_none() {
+                return Err("expected a repeated field call".into());
+            }
+            let sequence = |call: &[ValueParameter; 2]| call.map(|p| (p.ty, p.mode, p.span));
+            if sequence(&next.parameters) != sequence(&calls[0]) {
+                set_callee(&mut next.op, calls.len());
+                calls.push(next.parameters);
+            }
+            exclusive.extend(next.exclusive);
             fields.extend(next.field_use);
             statements.push(Step {
                 op: next.op,
@@ -724,15 +759,16 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
             source_len: source.len(),
             types,
             locals,
-            callees: vec![
-                selected
-                    .parameters
-                    .map(|p| Parameter {
+            callees: calls
+                .iter()
+                .map(|call| {
+                    call.map(|p| Parameter {
                         ty: p.ty,
                         mode: p.mode,
                     })
-                    .to_vec(),
-            ],
+                    .to_vec()
+                })
+                .collect(),
             entry: 0,
             blocks: vec![Block {
                 statements,
@@ -742,10 +778,10 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
         };
         Ok(Projection {
             input,
-            parameters: selected.parameters.map(|p| p.span),
+            parameters: calls.iter().map(|call| call.map(|p| p.span)).collect(),
             fields,
             prints: roots.iter().map(|root| root.print).collect(),
-            exclusive: selected.exclusive,
+            exclusive,
         })
     })
 }

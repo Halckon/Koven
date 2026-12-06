@@ -19,26 +19,31 @@ impl Projection {
         let mut result = Vec::new();
         for rejection in linear_diagnostics(&self.input).map_err(|e| format!("{e:?}"))? {
             let op = &self.input.blocks[0].statements[rejection.statement].op;
-            let formal = |arguments: &[Argument]| {
+            let formal = |callee: usize, arguments: &[Argument]| {
                 let index = arguments
                     .iter()
                     .position(|arg| arg.local == rejection.local && arg.span == rejection.span)
                     .ok_or("missing rejected call argument")?;
                 self.parameters
-                    .get(index)
+                    .get(callee)
+                    .and_then(|sites| sites.get(index))
                     .copied()
                     .ok_or("missing selected parameter")
             };
             let (mut primary, parameter) = match op {
-                Op::CallUnit { arguments, .. } => (rejection.span, Some(formal(arguments)?)),
-                Op::CallSharedFieldOwn { arguments, .. } => {
+                Op::CallUnit { callee, arguments } => {
+                    (rejection.span, Some(formal(*callee, arguments)?))
+                }
+                Op::CallSharedFieldOwn {
+                    callee, arguments, ..
+                } => {
                     let primary = if rejection.code == "LOAN_UNAVAILABLE" {
                         field_name(&self.fields, rejection.local, rejection.span)
                             .ok_or("missing unique field name for rejected read")?
                     } else {
                         rejection.span
                     };
-                    (primary, Some(formal(arguments)?))
+                    (primary, Some(formal(*callee, arguments)?))
                 }
                 _ => (rejection.span, None),
             };
