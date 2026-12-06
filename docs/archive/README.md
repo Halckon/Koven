@@ -46,5 +46,6 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.59 浮点转换启用账本](migrations/v0.59-enablement.md)
 - [v0.60 Char 码点启用账本](migrations/v0.60-enablement.md)
 - [v0.61 整数字面量定型启用账本](migrations/v0.61-enablement.md)
+- [v0.62 文本查询启用账本](migrations/v0.62-enablement.md)
 - [v0.49 Result 异载体传播启用账本](migrations/v0.49-enablement.md)
 - [v0.48 Map 中缀求值顺序启用账本](migrations/v0.48-enablement.md)

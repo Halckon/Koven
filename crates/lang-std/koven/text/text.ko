@@ -44,6 +44,44 @@ borrow fun String.checkedPlus(other: String): String? {
     return this + other
 }
 
+// SPEC-0886：字节级查询。合法 UTF-8 自同步，因此按字节匹配与按 scalar 匹配结果一致。
+private fun textBytesMatch(text: String, start: Int, pattern: String, length: Int): Boolean {
+    var offset = 0
+    while (offset < length) {
+        if (textByteAt(text, start + offset) != textByteAt(pattern, offset)) { return false }
+        offset = offset + 1
+    }
+    return true
+}
+
+private fun textIndexOf(text: String, needle: String): Int {
+    val length = textByteLength(needle)
+    val last = textByteLength(text) - length
+    var start = 0
+    while (start <= last) {
+        if (textBytesMatch(text, start, needle, length)) { return start }
+        start = start + 1
+    }
+    return -1
+}
+
+borrow fun String.startsWith(prefix: String): Boolean {
+    val length = textByteLength(prefix)
+    if (length > textByteLength(this)) { return false }
+    return textBytesMatch(this, 0, prefix, length)
+}
+
+borrow fun String.endsWith(suffix: String): Boolean {
+    val length = textByteLength(suffix)
+    val start = textByteLength(this) - length
+    if (start < 0) { return false }
+    return textBytesMatch(this, start, suffix, length)
+}
+
+borrow fun String.indexOfBytes(needle: String): Int = textIndexOf(this, needle)
+
+borrow fun String.contains(needle: String): Boolean = textIndexOf(this, needle) != -1
+
 enum class ParseError {
     InvalidDigit(offset: Int),
     MissingDigits,
@@ -86,6 +124,19 @@ fun parseLong(text: String): Result<Long, ParseError> {
     }
     if (negative) { return Ok(value) }
     return Ok(-value)
+}
+
+// SPEC-0886：同 parseLong 的词法与错误分类，只把值域收窄到 Int。
+fun parseInt(text: String): Result<Int, ParseError> {
+    val parsed = parseLong(text)
+    when (parsed) {
+        is Ok -> {
+            val wide: Long = parsed.success
+            if (wide < -2147483648L || wide > 2147483647L) { return Err(ParseError.OutOfRange) }
+            return Ok(wide.toInt())
+        }
+        is Err -> return Err(parsed.error)
+    }
 }
 
 private fun textLineEnd(text: String, start: Int, end: Int, length: Int): Int {

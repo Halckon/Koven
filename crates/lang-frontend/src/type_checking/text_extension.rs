@@ -25,6 +25,14 @@ pub enum BoundTextExtensionKind {
     Lines,
     /// 按精确分隔符分段并返回文本 Result。
     Split,
+    /// SPEC-0886：前缀字节匹配。
+    StartsWith,
+    /// SPEC-0886：后缀字节匹配。
+    EndsWith,
+    /// SPEC-0886：首个匹配的字节偏移，未找到为 -1。
+    IndexOfBytes,
+    /// SPEC-0886：是否含有字节子串。
+    Contains,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +50,8 @@ pub(crate) enum TextExtensionReturn {
     Standard(TextSignatureType),
     StringArray,
     StringArrayResult,
+    /// SPEC-0886：布尔查询结果，不进入 F6 证明的封闭签名集合。
+    Boolean,
 }
 
 impl BoundTextExtensionKind {
@@ -53,6 +63,10 @@ impl BoundTextExtensionKind {
             "checkedPlus" => Some(Self::CheckedPlus),
             "lines" => Some(Self::Lines),
             "split" => Some(Self::Split),
+            "startsWith" => Some(Self::StartsWith),
+            "endsWith" => Some(Self::EndsWith),
+            "indexOfBytes" => Some(Self::IndexOfBytes),
+            "contains" => Some(Self::Contains),
             _ => None,
         }
     }
@@ -74,12 +88,21 @@ impl BoundTextExtensionKind {
                 return parameters == [TextSignatureType::String]
                     && result == TextExtensionReturn::StringArrayResult;
             }
+            // SPEC-0886：与 Lines/Split 相同，在 F6 证明集合之外按精确签名闭合。
+            Self::StartsWith | Self::EndsWith | Self::Contains => {
+                return parameters == [TextSignatureType::String]
+                    && result == TextExtensionReturn::Boolean;
+            }
+            Self::IndexOfBytes => {
+                return parameters == [TextSignatureType::String]
+                    && result == TextExtensionReturn::Standard(TextSignatureType::Int);
+            }
         };
         let proved_result = match result {
             TextExtensionReturn::Standard(result) => result,
-            TextExtensionReturn::StringArray | TextExtensionReturn::StringArrayResult => {
-                TextSignatureType::Other
-            }
+            TextExtensionReturn::StringArray
+            | TextExtensionReturn::StringArrayResult
+            | TextExtensionReturn::Boolean => TextSignatureType::Other,
         };
         super::extension_binding_kernel::text_extension_signature_matches(
             proved_kind,
