@@ -1,8 +1,8 @@
-# Koven v0.62：一致性、Phase 与实施边界
+# Koven v0.63：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.62） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.63） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.62 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.63 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -553,3 +553,8 @@ v0.61 继承 v0.60，[整数字面量随对侧定型](03-types-generics.md#相�
 
 v0.62 继承 v0.61，[`koven.text` 字节级查询与 `parseInt`](13-program-runtime-standard-library.md) 启用。
 Phase 4 双入口覆盖多字节文本的前后缀、字节偏移、空模式与 `parseInt` 的边界和三类错误。
+
+## v0.63 启用边界
+
+v0.63 继承 v0.62，仅同步 [Box 访问面](11-copyability-layout-construction.md)与 [case 类型测试实参](06-blocks-control-flow.md)措辞。
+Phase 4 双入口覆盖只读投影、消费拆箱、无实参 case 推断，`check` 覆盖 L0134、L0131 与 L0106。

@@ -75,6 +75,8 @@ mod char_code;
 mod construction_expected;
 #[path = "native_cli/float_conversion.rs"]
 mod float_conversion;
+#[path = "native_cli/guide_box_case.rs"]
+mod guide_box_case;
 #[path = "native_cli/io_path.rs"]
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]

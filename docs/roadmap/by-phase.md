@@ -14,7 +14,7 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 1 | 0 | 3 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 3 | 0 | 1 | 1 | 0 | 0 | 5 |
-| Phase 2 名称/类型 | 27 | 18 | 4 | 10 | 0 | 0 | 59 |
+| Phase 2 名称/类型 | 29 | 16 | 4 | 10 | 0 | 0 | 59 |
 | Phase 3 所有权 | 18 | 8 | 4 | 8 | 0 | 0 | 38 |
 | Phase 4 SSA/native | 22 | 18 | 4 | 8 | 0 | 0 | 52 |
 | Phase 5 标准库 | 2 | 6 | 1 | 3 | 0 | 0 | 12 |
@@ -74,10 +74,10 @@
 | ◐ 部分 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | P3 | 需新增 |  |  | ● |  | ● |  |  |
 | ✅ 已交付 | L4 | IntRange/LongRange 可存储 Copyable 值、in / not in、升序基本 for | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ☐ 未开始 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | P3 | 需新增 |  |  | ● | ● | ● |  |  |
-| ◐ 部分 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 | 需新增 |  |  | ● |  |  |  |  |
+| ✅ 已交付 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 | 需新增 |  |  | ● |  |  |  |  |
 | ✅ 已交付 | L9a | 封闭 if/when 结果 join：不再合并到 Any（D3） | P3 | 已定义 |  |  | ● |  |  |  |  |
 | ✅ 已交付 | L9b | 简单变量普通赋值的类型、Unit 结果与收窄事实失效 | P3 | 已定义 |  |  | ● |  |  |  |  |
-| ◐ 部分 | L9c | is E.Case 从 subject 推断类型实参与期望类型诊断对齐 | P3 | 需新增 |  |  | ● |  |  |  |  |
+| ✅ 已交付 | L9c | is E.Case 从 subject 推断类型实参与期望类型诊断对齐 | P3 | 需新增 |  |  | ● |  |  |  |  |
 | ☐ 未开始 | L11 | 泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构） | P3 | 需新增 |  |  | ● | ● |  |  |  |
 | ✅ 已交付 | L13 | Map 插入序借用遍历（D8） | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | L13b | MutableMap.consume 整体移交为只读 Map | P3 | 已定义 |  |  | ● | ● | ● |  |  |
