@@ -81,3 +81,113 @@ class Impl : Sink {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn enum_case_hover_formats_root_enum_and_destructuring_excludes_self_initializer() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///enum_hover_destr/main.ko".parse().expect("uri");
+
+    let src = "\
+enum class Palette {
+    Gold,
+    Silver
+}
+
+value class Pair(public val first: Int, public val second: Int)
+
+fun run(own pair: Pair): Int {
+    val p = Palette.Gold
+    val (first, second) = pair
+    val _ = p
+    return first + second
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. Hover on `val p = Palette.Gold` should render `val p: Palette`, not `val p: Gold`.
+    let p_pos = position_of(src, "val p =", 0);
+    let p_pos = Position::new(p_pos.line, p_pos.character + 4);
+    send_request(
+        &client,
+        RequestId::from(821_i32),
+        lsp_types::request::HoverRequest::METHOD,
+        serde_json::to_value(lsp_types::HoverParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: p_pos,
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .expect("hover"),
+    );
+    let hover: Option<lsp_types::Hover> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let hover_text = match hover.expect("hover").contents {
+        lsp_types::HoverContents::Markup(m) => m.value,
+        other => panic!("unexpected hover: {other:?}"),
+    };
+    assert!(
+        hover_text.contains("val p: Palette"),
+        "expected `val p: Palette` in hover, got {hover_text:?}"
+    );
+
+    // 2. Completion inside `val (first, second) = |pair` must NOT suggest `first` or `second`.
+    let anchor = position_of(src, "= pair", 0);
+    let cursor = Position::new(anchor.line, anchor.character + 2);
+    send_request(
+        &client,
+        RequestId::from(822_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion"),
+    );
+    let comp: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let labels: Vec<String> = match comp {
+        Some(lsp_types::CompletionResponse::Array(items)) => {
+            items.into_iter().map(|i| i.label).collect()
+        }
+        Some(lsp_types::CompletionResponse::List(list)) => {
+            list.items.into_iter().map(|i| i.label).collect()
+        }
+        None => Vec::new(),
+    };
+    assert!(
+        labels.iter().any(|l| l == "pair"),
+        "expected `pair` in scope completion, got {labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|l| l == "first" || l == "second"),
+        "must not suggest destructuring bindings inside their own initializer, got {labels:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

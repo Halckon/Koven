@@ -494,19 +494,8 @@ fn format_unit_type_depth(
                 Some(format!("{base}<{}>", args.join(", ")))
             }
         }
-        UnitTypeKind::EnumCase { case, .. } => {
-            let name = names
-                .source_units()
-                .iter()
-                .find(|u| u.source_unit() == case.source_unit())
-                .and_then(|u| {
-                    u.resolution()
-                        .symbols()
-                        .iter()
-                        .find(|s| s.id() == case.symbol())
-                })
-                .map_or("case", |s| s.name());
-            Some(name.to_owned())
+        UnitTypeKind::EnumCase { root, .. } => {
+            format_unit_type_depth(*root, typed, names, depth + 1)
         }
         UnitTypeKind::TypeParameter(sym) => {
             let name = names
