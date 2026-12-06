@@ -64,10 +64,14 @@ pub(super) fn verify_types(module: &Module, errors: &mut Vec<VerifyError>) {
     }
     let mut nullable_map_inners = BTreeSet::new();
     for (&nullable, &inner) in &module.nullable_maps {
-        if !module.valid_nullable_map_type(nullable, inner)
-            || module.map_results.contains_key(&nullable)
-            || !nullable_map_inners.insert(inner)
-        {
+        let valid_local = module.valid_nullable_map_type(nullable, inner);
+        let overlaps_result = module.map_results.contains_key(&nullable);
+        let unique_inner = valid_local && !overlaps_result && nullable_map_inners.insert(inner);
+        if !lang_codegen_kernel::map_container_admission::is_valid_nullable_map_entry(
+            valid_local,
+            overlaps_result,
+            unique_inner,
+        ) {
             push_type_error(
                 errors,
                 nullable,
@@ -92,13 +96,18 @@ fn verify_named_identity(
         | SsaTypeKind::ConcreteClosure { name, .. } => name,
         _ => return,
     };
-    if name.is_empty() {
+    let report = lang_codegen_kernel::named_type_identity::check_named_identity(
+        name.len(),
+        named_types.insert(name.clone(), id).is_some(),
+        module.named_type_ids.get(name) == Some(&id),
+    );
+    if report.empty_name {
         push_type_error(errors, id, "named type name must not be empty");
     }
-    if named_types.insert(name.clone(), id).is_some() {
+    if report.duplicate_name {
         push_type_error(errors, id, "named type name must be unique in its module");
     }
-    if module.named_type_ids.get(name) != Some(&id) {
+    if report.index_mismatch {
         push_type_error(
             errors,
             id,
@@ -114,26 +123,51 @@ fn verify_type_definition(
     errors: &mut Vec<VerifyError>,
 ) {
     let is_view = |ty| matches!(module.type_kind(ty), Some(SsaTypeKind::CallableView { .. }));
+    let disallowed_view_slot =
+        |slot| !lang_codegen_kernel::callable_view_admission::is_callable_view_slot_allowed(slot);
     let embeds_view = match kind {
-        SsaTypeKind::Aggregate { fields, .. } => fields.iter().copied().any(is_view),
-        SsaTypeKind::TaggedUnion { variants, .. } => variants.iter().copied().any(is_view),
-        SsaTypeKind::SequentialContainer { element, .. } => is_view(*element),
-        SsaTypeKind::MapContainer { key, value, .. } => is_view(*key) || is_view(*value),
+        SsaTypeKind::Aggregate { fields, .. } => {
+            disallowed_view_slot(lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::AggregateField)
+                && fields.iter().copied().any(is_view)
+        }
+        SsaTypeKind::TaggedUnion { variants, .. } => {
+            disallowed_view_slot(lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::TaggedUnionVariant)
+                && variants.iter().copied().any(is_view)
+        }
+        SsaTypeKind::SequentialContainer { element, .. } => {
+            disallowed_view_slot(lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::SequentialElement)
+                && is_view(*element)
+        }
+        SsaTypeKind::MapContainer { key, value, .. } => {
+            disallowed_view_slot(lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::MapKeyOrValue)
+                && (is_view(*key) || is_view(*value))
+        }
         SsaTypeKind::NullableHandle { inner } | SsaTypeKind::InlineNullable { inner, .. } => {
-            is_view(*inner)
+            disallowed_view_slot(lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::NullableInner)
+                && is_view(*inner)
         }
         SsaTypeKind::HeapOwner {
             payload: Some(target),
             ..
+        } => {
+            disallowed_view_slot(lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::HeapOwnerPayload)
+                && is_view(*target)
         }
-        | SsaTypeKind::SharedOwner {
+        SsaTypeKind::SharedOwner {
             payload: Some(target),
             ..
-        } => is_view(*target),
+        } => {
+            disallowed_view_slot(lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::SharedOwnerPayload)
+                && is_view(*target)
+        }
         // A borrowed closure may share-capture a view (its environment holds a reference to the
         // descriptor); only owned captures would store the view itself.
         SsaTypeKind::ConcreteClosure { captures, .. } => captures.iter().any(|capture| {
-            capture.mode == super::model::ClosureCaptureMode::Owned && is_view(capture.ty)
+            let slot = match capture.mode {
+                ClosureCaptureMode::Owned => lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::OwnedClosureCapture,
+                ClosureCaptureMode::Shared => lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::SharedClosureCapture,
+            };
+            disallowed_view_slot(slot) && is_view(capture.ty)
         }),
         _ => false,
     };
@@ -262,13 +296,20 @@ fn verify_type_definition(
             push_type_error(errors, id, "shared owner declaration must be defined");
         }
         SsaTypeKind::NullableHandle { inner } => {
-            if inner.module() != module.id
-                || !module.type_is_defined(*inner)
-                || !matches!(
-                    module.type_kind(*inner),
-                    Some(SsaTypeKind::HeapOwner { .. } | SsaTypeKind::SharedOwner { .. })
-                )
-            {
+            let inner_kind = match module.type_kind(*inner) {
+                Some(SsaTypeKind::HeapOwner { .. }) => {
+                    lang_codegen_kernel::map_container_admission::NullableHandleInnerKind::HeapOwner
+                }
+                Some(SsaTypeKind::SharedOwner { .. }) => {
+                    lang_codegen_kernel::map_container_admission::NullableHandleInnerKind::SharedOwner
+                }
+                _ => lang_codegen_kernel::map_container_admission::NullableHandleInnerKind::Other,
+            };
+            if !lang_codegen_kernel::map_container_admission::is_valid_nullable_handle_inner(
+                inner.module() == module.id,
+                module.type_is_defined(*inner),
+                inner_kind,
+            ) {
                 push_type_error(
                     errors,
                     id,
@@ -354,10 +395,13 @@ fn verify_type_definition(
                     "map container value type must be defined in the same module",
                 );
             }
-            if matches!(
-                module.type_kind(*value),
-                Some(SsaTypeKind::SharedReference { .. })
-            ) {
+            let value_kind = match module.type_kind(*value) {
+                Some(SsaTypeKind::SharedReference { .. }) => {
+                    lang_codegen_kernel::map_container_admission::MapValueKind::SharedReference
+                }
+                _ => lang_codegen_kernel::map_container_admission::MapValueKind::StorableOwner,
+            };
+            if !lang_codegen_kernel::map_container_admission::is_valid_map_value_kind(value_kind) {
                 push_type_error(errors, id, "map value must own storable data");
             }
         }
@@ -383,36 +427,51 @@ fn verify_type_definition(
             ..
         } => {
             verify_callable_signature(module, id, signature, errors);
-            if captures.is_empty() {
+            let env_fields = module.aggregate_fields(*environment);
+            let header = lang_codegen_kernel::closure_capture_slots::check_closure_capture_header(
+                captures.len(),
+                env_fields.map(|fields| fields.len()),
+            );
+            if header.empty_captures {
                 push_type_error(
                     errors,
                     id,
                     "concrete closure must have at least one capture",
                 );
             }
-            let Some(fields) = module.aggregate_fields(*environment) else {
-                push_type_error(errors, id, "closure environment must be a local aggregate");
-                return;
-            };
-            if fields.len() != captures.len() {
-                push_type_error(errors, id, "closure environment must match capture slots");
-            } else {
-                for (field, capture) in fields.iter().zip(captures) {
-                    let expected = match capture.mode {
-                        ClosureCaptureMode::Owned => Some(capture.ty),
-                        ClosureCaptureMode::Shared => {
-                            module.types.iter().enumerate().find_map(|(index, kind)| {
-                                (*kind == SsaTypeKind::SharedReference { target: capture.ty })
-                                    .then_some(SsaTypeId {
-                                        module: module.id,
-                                        index,
-                                    })
-                            })
+            match header.env_status {
+                lang_codegen_kernel::closure_capture_slots::ClosureEnvStatus::MissingEnvironment => {
+                    push_type_error(errors, id, "closure environment must be a local aggregate");
+                    return;
+                }
+                lang_codegen_kernel::closure_capture_slots::ClosureEnvStatus::SlotCountMismatch => {
+                    push_type_error(errors, id, "closure environment must match capture slots");
+                }
+                lang_codegen_kernel::closure_capture_slots::ClosureEnvStatus::Valid => {
+                    let fields = env_fields.expect("valid header guarantees local aggregate");
+                    for (field, capture) in fields.iter().zip(captures) {
+                        let expected = match capture.mode {
+                            ClosureCaptureMode::Owned => Some(capture.ty),
+                            ClosureCaptureMode::Shared => {
+                                module.types.iter().enumerate().find_map(|(index, kind)| {
+                                    (*kind == SsaTypeKind::SharedReference { target: capture.ty })
+                                        .then_some(SsaTypeId {
+                                            module: module.id,
+                                            index,
+                                        })
+                                })
+                            }
+                        };
+                        if !lang_codegen_kernel::closure_capture_slots::is_closure_slot_aligned(
+                            expected == Some(*field),
+                        ) {
+                            push_type_error(
+                                errors,
+                                id,
+                                "closure environment must match capture slots",
+                            );
+                            break;
                         }
-                    };
-                    if expected != Some(*field) {
-                        push_type_error(errors, id, "closure environment must match capture slots");
-                        break;
                     }
                 }
             }
@@ -437,22 +496,35 @@ fn verify_callable_signature(
     errors: &mut Vec<VerifyError>,
 ) {
     if signature.returns.iter().any(|ty|matches!(module.type_kind(*ty),Some(SsaTypeKind::RangeView {..}))) || signature.parameters.iter().any(|p|matches!(p,super::model::EntityType::Value(ty) if matches!(module.type_kind(*ty),Some(SsaTypeKind::RangeView {..})))) {push_type_error(errors,id,"range ABI cannot be erased into an owned callable signature");}
-    if signature
-        .returns
-        .iter()
-        .any(|ty| module.callable_view_signature(*ty).is_some())
-        || signature.parameters.iter().any(|parameter| {
-            !matches!(
-                parameter,
-                super::model::EntityType::Loan {
-                    kind: super::model::LoanKind::Shared,
-                    ..
-                }
-            ) && module
+    let has_disallowed_return_view =
+        !lang_codegen_kernel::callable_view_admission::is_callable_view_return_allowed()
+            && signature
+                .returns
+                .iter()
+                .any(|ty| module.callable_view_signature(*ty).is_some());
+    let has_disallowed_param_view = signature.parameters.iter().any(|parameter| {
+        let param_kind = match parameter {
+            super::model::EntityType::Loan {
+                kind: super::model::LoanKind::Shared,
+                ..
+            } => lang_codegen_kernel::callable_view_admission::CallableViewParamKind::SharedLoan,
+            super::model::EntityType::Loan {
+                kind: super::model::LoanKind::Exclusive,
+                ..
+            } => lang_codegen_kernel::callable_view_admission::CallableViewParamKind::ExclusiveLoan,
+            super::model::EntityType::Value(_) => {
+                lang_codegen_kernel::callable_view_admission::CallableViewParamKind::Value
+            }
+            super::model::EntityType::Place(_) => {
+                lang_codegen_kernel::callable_view_admission::CallableViewParamKind::Place
+            }
+        };
+        !lang_codegen_kernel::callable_view_admission::is_callable_view_param_allowed(param_kind)
+            && module
                 .callable_view_signature(parameter.semantic_type())
                 .is_some()
-        })
-    {
+    });
+    if has_disallowed_return_view || has_disallowed_param_view {
         push_type_error(
             errors,
             id,
@@ -675,15 +747,28 @@ pub(in crate::ssa) mod module {
         data: &EntityData,
         errors: &mut Vec<VerifyError>,
     ) {
-        let misplaced = match data.ty {
+        let param_kind = match data.ty {
             EntityType::Loan {
                 kind: LoanKind::Shared,
                 ..
-            } => false,
-            other => module
-                .callable_view_signature(other.semantic_type())
-                .is_some(),
+            } => lang_codegen_kernel::callable_view_admission::CallableViewParamKind::SharedLoan,
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                ..
+            } => lang_codegen_kernel::callable_view_admission::CallableViewParamKind::ExclusiveLoan,
+            EntityType::Value(_) => {
+                lang_codegen_kernel::callable_view_admission::CallableViewParamKind::Value
+            }
+            EntityType::Place(_) => {
+                lang_codegen_kernel::callable_view_admission::CallableViewParamKind::Place
+            }
         };
+        let misplaced =
+            !lang_codegen_kernel::callable_view_admission::is_callable_view_param_allowed(
+                param_kind,
+            ) && module
+                .callable_view_signature(data.ty.semantic_type())
+                .is_some();
         if misplaced {
             errors.push(entity_error(
                 entity,
@@ -700,10 +785,11 @@ pub(in crate::ssa) mod module {
         function: &Function,
         errors: &mut Vec<VerifyError>,
     ) {
-        if function
-            .return_types
-            .iter()
-            .any(|ty| module.callable_view_signature(*ty).is_some())
+        if !lang_codegen_kernel::callable_view_admission::is_callable_view_return_allowed()
+            && function
+                .return_types
+                .iter()
+                .any(|ty| module.callable_view_signature(*ty).is_some())
         {
             errors.push(function_error(
                 function,

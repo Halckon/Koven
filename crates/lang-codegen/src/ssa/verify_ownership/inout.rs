@@ -28,11 +28,16 @@ pub(super) fn check_instruction(
         let EntityId::Value(owner) = entity else {
             continue;
         };
-        if let Some(&place) = state.inout_writebacks.get(&owner)
-            && !matches!(instruction.operation, Operation::RootPlaceTake {
+        let pending = state.inout_writebacks.get(&owner).copied();
+        let matches_take = pending.is_some_and(|place| {
+            matches!(instruction.operation, Operation::RootPlaceTake {
                 owner: source, place: actual,
             } if source == owner && actual == place)
-        {
+        });
+        if lang_codegen_kernel::inout_alias_disjointness::is_value_blocked_by_writeback(
+            pending.is_some(),
+            matches_take,
+        ) {
             errors.push(error(
                 VerifyErrorKind::ValueUnavailable { value: owner },
                 VerifyLocation::Instruction(instruction.id),
@@ -81,9 +86,14 @@ pub(super) fn record_call(
             .chain(receiver)
             .filter(|entity| matches!(entity, EntityId::Loan(_)));
         if other_loans.into_iter().any(|other| {
-            *argument == other
-                || (aliases.overlap(*argument, other)
-                    && !aliases.direct_fields.disjoint(*argument, other))
+            let same = *argument == other;
+            let overlap = !same && aliases.overlap(*argument, other);
+            let fields_disjoint = overlap && aliases.direct_fields.disjoint(*argument, other);
+            !lang_codegen_kernel::inout_alias_disjointness::is_exclusive_loan_disjoint(
+                same,
+                overlap,
+                fields_disjoint,
+            )
         }) {
             reject(
                 instruction,
@@ -92,10 +102,11 @@ pub(super) fn record_call(
             );
             continue;
         }
-        if module.type_ownership(target) != Some(Ownership::MoveOnly)
-            || is_parameter_loan(function, reborrows, *loan)
-            || loan_uses_heap_storage(function, reborrows, *loan)
-        {
+        if !lang_codegen_kernel::inout_alias_disjointness::requires_local_root_writeback(
+            module.type_ownership(target) == Some(Ownership::MoveOnly),
+            is_parameter_loan(function, reborrows, *loan),
+            loan_uses_heap_storage(function, reborrows, *loan),
+        ) {
             continue;
         }
         let Some((owner, place)) = local_root(function, reborrows, *loan) else {
@@ -106,10 +117,15 @@ pub(super) fn record_call(
             );
             continue;
         };
-        if !state.values.contains(&owner)
-            || !state.places.contains(&place)
-            || state.inout_writebacks.insert(owner, place).is_some()
-        {
+        let value_ok = state.values.contains(&owner);
+        let place_ok = state.places.contains(&place);
+        let already_pending =
+            value_ok && place_ok && state.inout_writebacks.insert(owner, place).is_some();
+        if !lang_codegen_kernel::inout_alias_disjointness::can_activate_inout_writeback(
+            value_ok,
+            place_ok,
+            already_pending,
+        ) {
             reject(
                 instruction,
                 errors,
