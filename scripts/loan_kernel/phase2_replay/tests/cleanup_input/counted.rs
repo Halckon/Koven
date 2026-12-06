@@ -199,13 +199,12 @@ fn project_body(
             }
             let mut statements = Vec::new();
             for &id in &effects[position + 1..] {
-                reject_factory_replacement(facts, id)?;
                 let block = blocks.len();
-                facts.project_statement(
+                facts.iteration_step(
                     id,
-                    false,
                     &mut slots,
                     block,
+                    &mut active,
                     &mut statements,
                     &mut outputs,
                 )?;

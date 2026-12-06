@@ -154,7 +154,7 @@ fn neither_arm_can_hide_an_unmodeled_effect_or_a_different_guard() {
         "if (round < limit) {}\n        return",
         "if (round < limit) { var inner = fresh }",
         "if (round < limit) {} else { var inner = fresh }",
-        "if (round < limit) {}\n        val late = fresh",
+        "if (round < limit) {}\n        var late = fresh",
         "if (round < limit) { if (round < limit) { consume(fresh) } }",
         "if (round < limit) {}\n        if (round < limit) {}",
     ] {
@@ -435,4 +435,85 @@ fn a_double_move_on_a_continuing_arm_still_points_to_the_first_consumption() {
         );
         assert_eq!(unique_prior_move(&input).unwrap(), Some(operand(prior)));
     }
+}
+
+#[test]
+fn suffix_slots_close_in_reverse_order_only_on_rounds_that_reach_them() {
+    let text = return_source(
+        "if (round < limit) {} else { return }\nval saved = fresh\nval last = Resource(\"last\")",
+    );
+    let input = project(&text, "observe").unwrap();
+    let events = trace::replay(&input, &[0, 1, 2, 4, 6, 1, 2, 4, 6, 1, 2, 5]).unwrap();
+    // 前两轮移交本轮实例。最后一轮直接返回，尚未进入后缀。
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (
+                e.disposition,
+                e.owner,
+                e.instance.site.block,
+                e.instance.occurrence
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (StorageDead, 3, 6, 1),
+            (StorageDead, 2, 2, 1),
+            (StorageDead, 3, 6, 2),
+            (StorageDead, 2, 2, 2),
+            (StorageDead, 1, 2, 3),
+            (Return, 0, 0, 1),
+        ]
+    );
+}
+
+#[test]
+fn a_suffix_binding_reads_the_joined_slot_and_keeps_the_arm_move_location() {
+    let text = return_source("if (round < limit) { consume(fresh) }\nval saved = fresh");
+    let input = project(&text, "observe").unwrap();
+    let operand = |start| Span {
+        start,
+        end: start + "fresh".len(),
+    };
+    let prior = text.find("consume(fresh)").unwrap() + "consume(".len();
+    assert_eq!(
+        flow_flags(&input).unwrap_err(),
+        Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 1,
+            span: operand(text.rfind("fresh").unwrap()),
+            conflict: None,
+        }
+    );
+    assert_eq!(unique_prior_move(&input).unwrap(), Some(operand(prior)));
+
+    // 消费后直接返回时，只有仍持有 fresh 的路径会执行绑定。
+    let early = return_source("if (round < limit) { consume(fresh); return }\nval saved = fresh");
+    let input = project(&early, "observe").unwrap();
+    flow_flags(&input).unwrap();
+}
+
+#[test]
+fn unconditional_suffix_slots_close_before_the_conditional_iteration_slot() {
+    let text = return_source(
+        "if (round < limit) { consume(fresh) }\nval first = Resource(\"first\")\nval last = Resource(\"last\")",
+    );
+    let input = project(&text, "observe").unwrap();
+    let plan = flow_flags(&input).unwrap();
+    assert_eq!(plan.flags, [1].into());
+    let events = trace::replay(&input, &path(2)).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (e.disposition, e.owner))
+            .collect::<Vec<_>>(),
+        [
+            (Own { argument: 0 }, 1),
+            (StorageDead, 3),
+            (StorageDead, 2),
+            (StorageDead, 3),
+            (StorageDead, 2),
+            (StorageDead, 1),
+            (Return, 0),
+        ]
+    );
 }
