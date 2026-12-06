@@ -177,7 +177,6 @@ FOUNDATIONAL_BATCHES = frozenset({"p", "q", "r", "s"})
 FOUNDATIONAL_GROUP_B_PROBES = frozenset(
     {
         "p01_int_print",
-        "p03b_byte_literal_cmp",
         "p25_linked_iter",
         "p43_if_join_any",
         "r01_bogus_member",
@@ -187,6 +186,7 @@ FOUNDATIONAL_GROUP_B_PROBES = frozenset(
 )
 FOUNDATIONAL_GROUP_C_PROBES = frozenset(
     {
+        "p03b_byte_literal_cmp",
         "p23_global_var",
         "p35_value_eq",
         "p37_is_generic_case",
@@ -413,7 +413,7 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "s02_pair_builtin": "builtin Pair(1, 2).first == 1 holds and prints 'pair'",
     "s03_to_pair": "infix 1 to 2 constructs the standard Pair(1, 2); p.first == 1 prints 'to'",
     "t03_vmethod_generic": "generic value class W<Int>(4).get() returns 4 and prints 'vmethod-generic'",
-    "p03b_byte_literal_cmp": "comparing Byte with untyped Int literal 3 without conversion emits INVALID_OPERAND_TYPES L0085",
+    "p03b_byte_literal_cmp": "Guide 03 v0.61 (SPEC-0885): the unsuffixed literal 3 adopts the Byte operand type, so `c == 3` is true and prints 'byte-literal'",
     "p04_overflow": "Int.MAX_VALUE (2147483647) + 1 triggers checked signed addition overflow abort per Guide 04/09",
     "p07_while_var": "while loop sums i=0..9 into s=45; s == 45 holds and prints 'while'",
     "p08_when_int": "name(2) matches the subject equality branch 2 -> 'two' and prints 'two'",
@@ -587,6 +587,12 @@ CONFIRMED_STDOUT_ORACLES: dict[str, str] = {
 
 # Documented Guide v0.46 probe changes and post-aef3f4f8 merged Spec advancements
 V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
+    "p03b_byte_literal_cmp": {
+        "kind": "run_ok",
+        "stdout": "byte-literal\n",
+        "v046_baseline_exempt": True,
+        "note": "SPEC-0885: Guide v0.61 types the integer literal from the Byte operand, so `c == 3` is legal",
+    },
     "p15_elvis": {
         "kind": "run_ok",
         "stdout": "elvis\n",

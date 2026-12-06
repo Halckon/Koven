@@ -11,7 +11,6 @@ from conformance_catalogs import DIAGNOSTIC_RE
 # Each row holds (code, start line, start column, end line, end column).
 PRIMARY_DIAGNOSTIC_RANGES: dict[str, tuple[tuple[str, int, int, int, int], ...]] = {
     "p01_int_print": (("L0084", 1, 44, 1, 45),),
-    "p03b_byte_literal_cmp": (("L0085", 1, 43, 1, 45),),
     "p23_global_var": (("L0167", 1, 1, 1, 4),),
     "p25_linked_iter": (("L0133", 4, 15, 4, 19), ("L0132", 5, 60, 5, 64)),
     "p43_if_join_any": (("L0112", 1, 55, 1, 58),),

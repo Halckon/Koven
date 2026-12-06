@@ -190,7 +190,7 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 |---|---:|---:|---:|---:|---:|---:|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 5 | 4 | 1 | 0 | 0 | 5 / 5 |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 |
-| [03-types-generics.md](../docs/guide/03-types-generics.md) | 11 | 9 | 1 | 1 | 0 | 11 / 11 |
+| [03-types-generics.md](../docs/guide/03-types-generics.md) | 11 | 10 | 0 | 1 | 0 | 11 / 11 |
 | [04-expressions-operators.md](../docs/guide/04-expressions-operators.md) | 10 | 6 | 2 | 2 | 0 | 10 / 10 |
 | [05-declarations-callables.md](../docs/guide/05-declarations-callables.md) | 5 | 3 | 2 | 0 | 0 | 5 / 5 |
 | [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | 19 | 16 | 2 | 0 | 1 | 18 / 19 |
@@ -201,6 +201,6 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 6 | 4 | 1 | 0 | 1 | 5 / 6 |
 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 48 | 47 | 1 | 0 | 0 | 48 / 48 |
 | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 11 | 9 | 1 | 0 | 1 | 10 / 11 |
-| **合计** | **173** | **145** | **19** | **4** | **5** | **168 / 173** |
+| **合计** | **173** | **146** | **18** | **4** | **5** | **168 / 173** |
 
 

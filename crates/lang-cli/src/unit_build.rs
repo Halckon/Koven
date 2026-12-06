@@ -326,10 +326,27 @@ fn check_typed_unit<'a>(
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     if !typed.diagnostics().is_empty() {
+        // SPEC-0890：调用实参内未知成员等 deferred 根因只在 final admission 报出（如 L0080）。
+        // 已有主体诊断时仍运行该门，报告主体诊断与门新增的独立根因；门本身无法在 poisoned
+        // 主体上完成时，回退为原主体诊断，不把内部错误暴露给用户。
+        let diagnostics = match complete_compilation_unit_types(
+            sources,
+            &inputs,
+            names,
+            type_environment,
+            &typed,
+        ) {
+            // 主体已有根因时，L0165“未完成”只是这些根因的级联，不追加。
+            Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) => diagnostics
+                .into_iter()
+                .filter(|d| d.code().to_string() != "L0165" || typed.diagnostics().contains(d))
+                .collect(),
+            Ok(_) | Err(FinalTypeAdmissionError::Internal(_)) => typed.diagnostics().to_vec(),
+        };
         return Err(frontend_diagnostics(
             sources,
             names.names().index().source_units(),
-            typed.diagnostics(),
+            &diagnostics,
         )?);
     }
     match complete_compilation_unit_types(sources, &inputs, names, type_environment, &typed) {

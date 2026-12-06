@@ -34,6 +34,7 @@
 [SPEC-0886：koven.text 字节级查询与 parseInt](0886-text-queries.md)。
 [SPEC-0887：Box 访问面与 case 类型测试措辞同步](0887-guide-box-case-sync.md)。
 [SPEC-0888：tour 数值与文本示例及 README 实测校正](0888-tour-numbers-text.md)。
+[SPEC-0890：已有主体诊断时保留 deferred 成员根因](0890-deferred-member-diagnostic.md)。
 [SPEC-0639：普通泛型 class 的 MutableList 字段布局](0639-generic-mutable-list-field-layout.md)。
 [SPEC-0641：Char 主体的 when 原生等值匹配](0641-char-when.md)。
 [SPEC-0659：范围算法教程对齐双入口标准库加载](0659-range-tour-cli-import.md)。

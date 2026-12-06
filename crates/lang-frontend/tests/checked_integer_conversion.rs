@@ -266,7 +266,8 @@ fn conversion_call_shape_rejects_arguments_and_type_arguments() {
             0 => assert_source_rejection(
                 &observations,
                 &[("L0121", 44, 45)],
-                &[("L0080", 37, 43), ("L0121", 44, 45)],
+                // SPEC-0890：失败调用的 callee 壳不再追加成员级联 L0080。
+                &[("L0121", 44, 45)],
             ),
             1 => assert_source_rejection(&observations, &[("L0091", 37, 43)], &[("L0091", 37, 43)]),
             2 => assert_source_rejection(&observations, &[], &[("L0080", 37, 46)]),
@@ -364,7 +365,8 @@ fn checked_conversion_calls_remain_outside_const_evaluation() {
     assert_source_rejection(
         &constant,
         &[("L0156", 24, 34)],
-        &[("L0156", 24, 34), ("L0080", 26, 32)],
+        // SPEC-0890：常量位置拒绝后的 callee 壳不再追加成员级联 L0080。
+        &[("L0156", 24, 34)],
     );
 }
 
