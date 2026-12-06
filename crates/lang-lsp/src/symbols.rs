@@ -581,6 +581,27 @@ fn decl_symbol_kind(
     map_symbol_kind(decl.kind())
 }
 
+pub(crate) fn format_enum_case_detail(
+    case: &lang_frontend::type_checking::UnitEnumCaseSignature,
+    enum_name: &str,
+    typed: &CompilationUnitTypes,
+    names: &lang_frontend::name_resolution::CompilationUnitNames,
+) -> String {
+    if case.payloads().is_empty() {
+        return enum_name.to_owned();
+    }
+    let params = case
+        .payloads()
+        .iter()
+        .map(|f| {
+            let ty = format_unit_type(f.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
+            format!("{}: {ty}", f.name())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("({params}) -> {enum_name}")
+}
+
 fn map_symbol_kind(kind: FrontSymbolKind) -> SymbolKind {
     crate::symbols_kernel::map_symbol_kind(kind)
 }

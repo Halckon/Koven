@@ -191,3 +191,90 @@ fun run(own pair: Pair): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn completion_formats_enum_payload_constructor_detail_and_snippet() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///enum_payload_comp/main.ko".parse().expect("uri");
+
+    let src = "\
+enum class Palette {
+    Solo,
+    Pair(count: Int, tag: String)
+}
+
+fun test(): Int {
+    val p = Palette.
+    return 0
+}
+";
+    let mut caps = code_action_literal_caps();
+    caps.text_document.as_mut().expect("td").completion =
+        Some(lsp_types::CompletionClientCapabilities {
+            completion_item: Some(lsp_types::CompletionItemCapability {
+                snippet_support: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let dot = position_of(src, "Palette.", 0);
+    let cursor = Position::new(dot.line, dot.character + 8);
+    send_request(
+        &client,
+        RequestId::from(823_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion"),
+    );
+    let comp: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let items = match comp {
+        Some(lsp_types::CompletionResponse::Array(items)) => items,
+        Some(lsp_types::CompletionResponse::List(list)) => list.items,
+        None => Vec::new(),
+    };
+    let solo = items.iter().find(|i| i.label == "Solo").expect("Solo");
+    assert_eq!(solo.detail.as_deref(), Some("Palette"));
+    assert_eq!(solo.insert_text, None);
+
+    let pair = items.iter().find(|i| i.label == "Pair").expect("Pair");
+    assert_eq!(
+        pair.detail.as_deref(),
+        Some("(count: Int, tag: String) -> Palette")
+    );
+    assert_eq!(pair.insert_text.as_deref(), Some("Pair($1)"));
+    assert_eq!(
+        pair.insert_text_format,
+        Some(lsp_types::InsertTextFormat::SNIPPET)
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

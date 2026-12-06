@@ -88,11 +88,12 @@ pub(crate) fn completions_at_with_options(
     let mut items = compute_completions(snapshot, source_unit, source_id, offset);
     if snippet_support {
         for item in &mut items {
-            if matches!(
+            let is_callable = matches!(
                 item.kind,
                 Some(CompletionItemKind::FUNCTION | CompletionItemKind::METHOD)
-            ) && item.insert_text.is_none()
-            {
+            ) || (item.kind == Some(CompletionItemKind::ENUM_MEMBER)
+                && item.detail.as_deref().is_some_and(|d| d.starts_with('(')));
+            if is_callable && item.insert_text.is_none() {
                 let empty_params = item.detail.as_deref().is_some_and(|d| d.starts_with("()"));
                 item.insert_text = Some(if empty_params {
                     format!("{}()", item.label)
@@ -495,11 +496,13 @@ fn add_target_dot_completions(
         );
         for case in nominal.enum_cases() {
             if matches_prefix(case.name(), prefix_lower) {
+                let detail =
+                    crate::symbols::format_enum_case_detail(case, decl.name(), typed, names);
                 insert_item(
                     items,
                     case.name(),
                     CompletionItemKind::ENUM_MEMBER,
-                    Some(decl.name().to_owned()),
+                    Some(detail),
                     "0",
                 );
             }
