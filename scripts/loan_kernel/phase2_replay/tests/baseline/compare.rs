@@ -14,9 +14,9 @@ pub(crate) enum Comparison {
     Different(String),
 }
 
-pub(crate) fn compare_diagnostics(
+pub(crate) fn compare_diagnostics<P: Into<Option<Span>>>(
     text: &str,
-    expected: impl ExactSizeIterator<Item = (&'static str, Span, Span, Span)>,
+    expected: impl ExactSizeIterator<Item = (&'static str, Span, Span, P)>,
 ) -> Result<Comparison, String> {
     let mut sources = SourceMap::new();
     let id = sources
@@ -30,11 +30,11 @@ pub(crate) fn compare_diagnostics(
     )
 }
 
-pub(crate) fn compare_unit_diagnostics(
+pub(crate) fn compare_unit_diagnostics<P: Into<Option<Span>>>(
     sources: SourceMap,
     descriptors: Vec<UnitSourceDescriptor>,
     id: SourceId,
-    expected: impl ExactSizeIterator<Item = (&'static str, Span, Span, Span)>,
+    expected: impl ExactSizeIterator<Item = (&'static str, Span, Span, P)>,
 ) -> Result<Comparison, String> {
     let (names, types) = standard_environments();
     let snapshot = analyze_unit_names(sources, descriptors, names).map_err(host::message)?;
@@ -102,10 +102,10 @@ pub(crate) fn compare_unit_diagnostics(
                 _ => None,
             })
             .collect();
-        let wanted = [
-            (message, (id, origin)),
-            ("selected parameter declared here", (id, parameter)),
-        ];
+        let mut wanted = vec![(message, (id, origin))];
+        if let Some(span) = parameter.into() {
+            wanted.push(("selected parameter declared here", (id, span)));
+        }
         if diagnostic.severity() != Severity::Error
             || diagnostic.code().to_string() != code
             || location(diagnostic.primary_span()) != (id, primary)

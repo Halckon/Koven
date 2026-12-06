@@ -958,6 +958,19 @@ kovenc check cleanup-live-replacement.ko &&
 
 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test replay prior_move::linear`。下文的首错和全图唯一来源查询各自保持原口径。
 
+### 两次字段调用的逐条前端对照
+
+[宿主测试](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)从同一文本独立运行前端所有权检查。按顺序核对数量、严重级别、代码、主区间和每个标签的角色、文件及字节区间。字段读取失败时，内核保留整个实参，宿主用该次访问的成员名与前端比较。调用必须带所选形参标签，返回必须没有这个标签。
+
+| 输入 | 接受 | 单条 L0131 | 两条 L0131 |
+|---|---:|---:|---:|
+| 两个根，枚举首次交付、回填、再次交付、返回各选哪一个 | 4 | 6 | 6 |
+| 上述组合中第二次字段读取和返回均失败的四例，加空析构 | 0 | 0 | 4 |
+
+四份空析构文本中，两份返回追溯首次交付，另两份追溯第二次交付。固定编译器 `b71aa5d4` 的四次静态检查也给出相同区间。普通组旧命令行记录只保留主区间和先前移动，形参由这里的前端库测试逐条核对。
+
+另核对两份冲突文本。在借用字段的同次调用交付同根，随后返回该根，逐条查询和前端均只报 L0135。若中间另一次调用成功交付该根，返回再报 L0131 并指向第二次交付。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls fields::`。这些静态对照不扩大 #518 分母，#519 原生缺口仍保留。
+
 ## Rust 回边上的整值可用性
 
 `ownership::check_flow(Input)` 复用结构与类型能力校验，在允许回边的 CFG 上检查整值操作和直接同步调用。工作列表区分尚不可达的块与入口的全空状态。前驱状态在槽上有分歧时记为“可能持有”，直到所有可达入口稳定后，再检查覆盖、不可用访问及借用冲突。没有可达 Return 的循环也检查其可达操作。成功结果只证明本档位的可用性，循环析构仍需动态资源身份证据。`plan`、`plan_path` 和 `uniform_returns` 通过无环入口 `graph::validate → ownership::analyze → Checked` 取得清理资格。含回边的有限轨迹使用下节的独立入口。

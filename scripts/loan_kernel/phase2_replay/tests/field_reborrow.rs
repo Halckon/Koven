@@ -225,7 +225,7 @@ fn frontend_comparison_checks_the_second_label_even_when_code_and_count_match() 
         compare(&errors[..1]),
         Ok(Comparison::Different(_))
     ));
-    assert!(compare_diagnostics("fun (", std::iter::empty()).is_err());
+    assert!(compare_diagnostics::<Span>("fun (", std::iter::empty()).is_err());
 }
 
 #[test]
