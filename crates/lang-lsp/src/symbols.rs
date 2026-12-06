@@ -6,7 +6,9 @@ use lang_frontend::{
     name_resolution::{SourceUnitId, SymbolKind as FrontSymbolKind, UnitDeclaration},
     parser::{ClassifierKind, Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
-    type_checking::{CompilationUnitTypes, NominalKind, UnitCallableSignature, UnitFieldSignature},
+    type_checking::{
+        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature, UnitFieldSignature,
+    },
 };
 use lsp_types::{DocumentSymbol, Location, SymbolInformation, SymbolKind, Uri};
 
@@ -530,7 +532,12 @@ pub(crate) fn format_callable_detail(
         .map(|param| {
             let name = param.name().unwrap_or("_");
             let ty = format_unit_type(param.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
-            format!("{name}: {ty}")
+            let mode = match param.mode() {
+                ParameterMode::Value => "own ",
+                ParameterMode::Borrow => "",
+                ParameterMode::Inout => "inout ",
+            };
+            format!("{mode}{name}: {ty}")
         })
         .collect::<Vec<_>>()
         .join(", ");

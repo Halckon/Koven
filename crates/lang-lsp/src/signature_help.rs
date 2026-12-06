@@ -7,8 +7,8 @@ use lang_frontend::{
     },
     source::SourceId,
     type_checking::{
-        CompilationUnitTypes, NominalKind, UnitCallableSignature, UnitDeclarationSignature,
-        UnitTypeId, UnitTypeKind,
+        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
+        UnitDeclarationSignature, UnitTypeId, UnitTypeKind,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureHelp, SignatureInformation};
@@ -653,7 +653,12 @@ fn callable_signature_entry(
     for param in callable.parameters() {
         let pname = param.name().unwrap_or("_");
         let ty = format_unit_type(param.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
-        let label = format!("{pname}: {ty}");
+        let mode = match param.mode() {
+            ParameterMode::Value => "own ",
+            ParameterMode::Borrow => "",
+            ParameterMode::Inout => "inout ",
+        };
+        let label = format!("{mode}{pname}: {ty}");
         param_names.push(pname.to_owned());
         param_labels.push(label.clone());
         params.push(ParameterInformation {

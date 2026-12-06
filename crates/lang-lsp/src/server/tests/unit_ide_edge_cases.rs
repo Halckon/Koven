@@ -378,3 +378,122 @@ fun run(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn completion_and_signature_help_preserve_own_and_inout_parameter_modes() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///param_modes_comp_sig/main.ko".parse().expect("uri");
+
+    let src = "\
+fun transfer(own item: String, inout count: Int, borrow tag: String): Int = count
+
+fun test(): Int {
+    val x = transfer(\"a\", 
+    return 0
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. SignatureHelp on `transfer("a", ` should show `own item: String, inout count: Int, tag: String`.
+    let sig_anchor = position_of(src, "transfer(\"a\", ", 0);
+    let sig_pos = Position::new(sig_anchor.line, sig_anchor.character + 14);
+    send_request(
+        &client,
+        RequestId::from(826_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: sig_pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp"),
+    );
+    let sig: Option<lsp_types::SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sig = sig.expect("signatureHelp");
+    assert_eq!(
+        sig.signatures[0].label,
+        "fun transfer(own item: String, inout count: Int, tag: String): Int"
+    );
+
+    // 2. Completion detail for `transfer` in a valid file should include `own` and `inout`.
+    let valid_src = "\
+fun transfer(own item: String, inout count: Int, borrow tag: String): Int = count
+
+fun test(): Int {
+    val x = 0
+    return x
+}
+";
+    send_notification(
+        &client,
+        lsp_types::notification::DidOpenTextDocument::METHOD,
+        serde_json::to_value(lsp_types::DidOpenTextDocumentParams {
+            text_document: lsp_types::TextDocumentItem::new(
+                uri.clone(),
+                "koven".to_owned(),
+                1,
+                valid_src.to_owned(),
+            ),
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let anchor = position_of(valid_src, "val x = 0", 0);
+    let cursor = Position::new(anchor.line, anchor.character + 8);
+    send_request(
+        &client,
+        RequestId::from(827_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion"),
+    );
+    let comp: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let items = match comp {
+        Some(lsp_types::CompletionResponse::Array(items)) => items,
+        Some(lsp_types::CompletionResponse::List(list)) => list.items,
+        None => Vec::new(),
+    };
+    let transfer = items
+        .iter()
+        .find(|i| i.label == "transfer")
+        .expect("transfer");
+    assert_eq!(
+        transfer.detail.as_deref(),
+        Some("(own item: String, inout count: Int, tag: String) -> Int")
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
