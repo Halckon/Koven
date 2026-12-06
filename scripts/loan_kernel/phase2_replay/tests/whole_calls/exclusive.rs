@@ -158,6 +158,68 @@ fn two_exclusive_arguments_keep_both_markers_and_selected_declarations() {
     }
 }
 
+fn followed_by(source: &str, next: &str) -> String {
+    source.replace(
+        "    return original",
+        &format!("    {next}\n    return original"),
+    )
+}
+
+#[test]
+fn a_blocked_handoff_leaves_the_root_for_the_next_call() {
+    let first = DISTINCT
+        .replace("borrow second", "own second")
+        .replace("val unrelated", "var unrelated")
+        .replace("&original, unrelated", "&original, original");
+    let text = followed_by(&first, "inspect(&unrelated, original)");
+    let [blocked, returned] = checked(&text);
+    assert_eq!(blocked.rejection.code, "LOAN_CONFLICT");
+    assert_eq!(blocked.origin, Some(at(&text, "inspect(", "&")));
+    assert_eq!(returned.primary, at(&text, "return ", "original"));
+    assert_eq!(returned.origin, Some(at(&text, "&unrelated, ", "original")));
+}
+
+#[test]
+fn adjacent_calls_release_loans_and_keep_the_second_calls_own_sites() {
+    let first = DISTINCT
+        .replace("borrow second", "inout second")
+        .replace("val unrelated", "var unrelated")
+        .replace("&original, unrelated", "&original, &unrelated");
+    let text = followed_by(
+        &first,
+        "inspect(second = &original, first = & /* 写 */ unrelated)",
+    );
+    let [] = checked(&text);
+    let same = text.replace("写 */ unrelated", "写 */ original");
+    let [error] = checked(&same);
+    assert_eq!(error.primary, at(&same, "first = ", "&"));
+    assert_eq!(error.origin, Some(at(&same, "second = ", "&")));
+    assert_eq!(
+        error.parameter,
+        Some(at(&same, "", "inout first: Resource"))
+    );
+    assert_eq!(
+        error.rejection.span,
+        at(&same, "first = ", "& /* 写 */ original")
+    );
+}
+
+#[test]
+fn each_successful_argument_keeps_its_move_even_when_a_later_argument_fails() {
+    let text = followed_by(
+        &DISTINCT.replace("borrow second", "own second"),
+        "inspect(second = original, first = & /* 已交付 */ unrelated)",
+    );
+    let [write, returned] = checked(&text);
+    assert_eq!(write.primary, at(&text, "已交付 */ ", "unrelated"));
+    assert_eq!(write.origin, Some(at(&text, "&original, ", "unrelated")));
+    assert_eq!(
+        write.parameter,
+        Some(at(&text, "", "inout first: Resource"))
+    );
+    assert_eq!(returned.origin, Some(at(&text, "second = ", "original")));
+}
+
 #[test]
 fn the_exclusive_projection_does_not_admit_other_valid_source_shapes() {
     for text in [
@@ -167,9 +229,21 @@ fn the_exclusive_projection_does_not_admit_other_valid_source_shapes() {
             "class Resource(val id: Int)",
             "class Resource(val id: Int) { deinit() {} }",
         ),
-        DISTINCT.replace(
-            "    return original",
-            "    inspect(&original, unrelated)\n    return original",
+        followed_by(
+            DISTINCT,
+            "inspect(&original, unrelated)\n    inspect(&original, unrelated)",
+        ),
+        followed_by(
+            DISTINCT,
+            "original = Resource(3)\n    inspect(&original, unrelated)",
+        ),
+        followed_by(DISTINCT, "another(&original, unrelated)").replace(
+            "fun transfer",
+            "fun another(inout first: Resource, borrow second: Resource): Unit {}\nfun transfer",
+        ),
+        followed_by(
+            include_str!("../../../differential_cases/move-after-field-borrow-call.ko"),
+            "inspect(original.id, unrelated)",
         ),
         DISTINCT
             .replace("borrow second: Resource", "borrow second: Int")
