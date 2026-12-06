@@ -1,10 +1,10 @@
-# Koven v0.56 语言规范
+# Koven v0.57 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.56） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.57） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.56 -->
+<!-- current-guide: v0.57 -->
 
-本规范定义 Koven v0.56。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.57。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -36,6 +36,9 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 | 权威边界、Phase、门禁和明确非目标 | [一致性与实施边界](15-conformance-and-staging.md) |
 
 ## 版本与边界
+
+- v0.57 继承 v0.56，[constructor 类型实参推导](11-copyability-layout-construction.md#类型实参与受控-expected-result-推导)先采用独立、完整的同 root expected type，再由 operand 推导。
+  参见[启用账本](../archive/migrations/v0.57-enablement.md)。
 
 - v0.56 继承 v0.55，启用[基础数学 `koven.math`](13-program-runtime-standard-library.md#基础数学-kovenmath)的取整、开方、绝对值与最值。
   参见[启用账本](../archive/migrations/v0.56-enablement.md)。

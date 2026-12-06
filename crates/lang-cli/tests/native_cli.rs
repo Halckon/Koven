@@ -69,6 +69,8 @@ mod value_class_equality;
 #[path = "native_cli/text_bytes.rs"]
 mod text_bytes;
 
+#[path = "native_cli/construction_expected.rs"]
+mod construction_expected;
 #[path = "native_cli/io_path.rs"]
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]
