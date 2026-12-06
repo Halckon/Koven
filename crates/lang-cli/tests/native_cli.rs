@@ -81,6 +81,8 @@ mod io_path;
 mod io_stderr;
 #[path = "native_cli/io_stdout.rs"]
 mod io_stdout;
+#[path = "native_cli/literal_operand.rs"]
+mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
 

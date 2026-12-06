@@ -11,7 +11,7 @@
 | 领域（仅 v1 范围） | ✅ 已交付 | ◐ 部分 | ▶ 进行中 | ☐ 未开始 | ❓ 待决策 | ⏸ 延后 | 合计 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 词法与语法 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| 类型、泛型与声明 | 6 | 4 | 0 | 2 | 0 | 0 | 12 |
+| 类型、泛型与声明 | 7 | 4 | 0 | 1 | 0 | 0 | 12 |
 | 控制流 | 2 | 1 | 1 | 2 | 0 | 0 | 6 |
 | 类、接口与成员 | 2 | 1 | 0 | 0 | 0 | 0 | 3 |
 | 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
@@ -46,7 +46,7 @@
 | ◐ 部分 | L9c | is E.Case 从 subject 推断类型实参与期望类型诊断对齐 | P3 语言增量 | v1 建议 | 需新增 | 2 | [0349](../archive/specs/0349-builtin-result-and-check.md) |
 | ✅ 已交付 | L18 | value class 局部解构按字段名匹配（D15） | P3 语言增量 | v1 必做 | 已定义 | 1,2 | [0392](../specs/active/0392-compiler-layered-review.md) [12-collections-destructuring](../guide/12-collections-destructuring.md#解构与-componentn) |
 | ☐ 未开始 | S2 | 泛型推导读取 lambda 返回值（两段式） | P3 语言增量 | v1 建议 | 需新增 | 2 | — |
-| ☐ 未开始 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 语言增量 | v1 建议 | 需新增 | 2 | — |
+| ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 语言增量 | v1 建议 | 已定义 | 2 | [0885](../specs/active/0885-literal-operand-typing.md) |
 | ⏸ 延后 | X06 | 静态不可变存储（顶层 static val，G2） | X v1 之外 | v1.x | 需新增 | 2,3,4 | [global-and-static-state](../proposals/global-and-static-state.md) |
 | ⏸ 延后 | X11 | 泛型多 bound、where、associated type、扩展函数；const 泛型；默认参数/vararg/data class | X v1 之外 | v2 | 需新增 | 1,2 | [restricted-extension-functions](../proposals/restricted-extension-functions.md) |
 
