@@ -194,6 +194,15 @@ impl BodyChecker<'_> {
         {
             return ExpressionCategory::Temporary;
         }
+        // SPEC-0883：`c.code` 语法上是成员访问，但结果是转换产生的新值。
+        if self
+            .parts
+            .integer_operations
+            .iter()
+            .any(|fact| fact.expression() == expression)
+        {
+            return ExpressionCategory::Temporary;
+        }
         if self.is_syntactic_place(source, expression.expression()) {
             ExpressionCategory::Place
         } else {

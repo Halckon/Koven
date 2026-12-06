@@ -31,6 +31,7 @@ mod call_operand_flow;
 mod call_writeback;
 mod callable_body;
 mod calls;
+mod char_code;
 mod closure_writeback;
 mod constant_dependencies;
 mod constant_evaluation;

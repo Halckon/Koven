@@ -458,13 +458,13 @@ impl Checker<'_, '_> {
         };
         let receiver_ty = self.c(descriptor.receiver_type());
         let result_ty = self.c(descriptor.result_type());
-        // SPEC-0882：浮点 receiver/目标只经显式转换进入；精确组合已由前端事实校验固定。
+        // SPEC-0882/0883：浮点与 Char 只经显式转换进入；精确组合已由前端事实校验固定。
         let numeric = |this: &Self, ty| {
             this.integer_type(ty)
                 || matches!(
                     this.kind(ty),
                     Some(UnitTypeKind::Builtin(
-                        BuiltinType::Float | BuiltinType::Double
+                        BuiltinType::Float | BuiltinType::Double | BuiltinType::Char
                     ))
                 )
         };
@@ -478,7 +478,7 @@ impl Checker<'_, '_> {
             IntegerOperationKind::ConvertOrNull => {
                 numeric(self, receiver_ty)
                     && matches!(self.kind(result_ty), Some(UnitTypeKind::Nullable(inner))
-                        if self.integer_type(*inner))
+                        if numeric(self, *inner))
             }
             IntegerOperationKind::CheckedArithmetic(_) => {
                 self.integer_type(receiver_ty)
@@ -496,12 +496,17 @@ impl Checker<'_, '_> {
             && kind_ok
             && self.expression_type_of(descriptor.receiver()) == Some(receiver_ty)
             && self.expression_type(expression) == Some(result_ty)
-            && crate::ssa::integer::intrinsic_call_matches(
+            && (crate::ssa::integer::intrinsic_call_matches(
                 self.inputs.parsed,
                 expression,
                 descriptor.receiver().expression(),
                 descriptor.argument().map(UnitExpressionId::expression),
-            )
+            ) || (descriptor.argument().is_none()
+                && code_point_matches(
+                    self.inputs.parsed,
+                    expression,
+                    descriptor.receiver().expression(),
+                )))
             && self.expression(descriptor.receiver().expression())
             && descriptor
                 .argument()
@@ -884,3 +889,37 @@ impl Checker<'_, '_> {
 }
 
 pub(in crate::ssa::refine) mod control;
+
+/// SPEC-0883：`c.code`（非安全成员访问）或 `Char(code)`（名字 callee、唯一普通实参）。
+fn code_point_matches(
+    parsed: &lang_frontend::parser::ParsedFile,
+    expression: ExpressionId,
+    receiver: ExpressionId,
+) -> bool {
+    let Ok(node) = parsed.ast().expressions().get(expression) else {
+        return false;
+    };
+    match node.payload() {
+        Expression::Member {
+            receiver: actual,
+            safe: false,
+            ..
+        } => *actual == receiver,
+        Expression::Call {
+            callee,
+            type_arguments,
+            arguments,
+            ..
+        } => {
+            type_arguments.is_empty()
+                && matches!(arguments.as_slice(), [argument] if argument.value == receiver
+                    && argument.named_prefix.is_none() && argument.mode_marker.is_none())
+                && parsed
+                    .ast()
+                    .expressions()
+                    .get(*callee)
+                    .is_ok_and(|callee| matches!(callee.payload(), Expression::Name))
+        }
+        _ => false,
+    }
+}

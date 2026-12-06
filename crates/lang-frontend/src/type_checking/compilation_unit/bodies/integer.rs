@@ -64,7 +64,7 @@ impl super::CompilationUnitTypes {
     pub(super) fn integer_operations_are_valid(&self) -> bool {
         use crate::type_checking::{
             ExpressionCategory, UnitTypeKind,
-            integer::{admits_numeric_operation, is_integer_builtin},
+            integer::{admits_code_point_form, admits_numeric_operation, is_integer_builtin},
         };
         let mut previous = None;
         self.integer_operations.iter().all(|fact| {
@@ -79,6 +79,7 @@ impl super::CompilationUnitTypes {
             ) {
                 (Some(UnitTypeKind::Builtin(receiver)), Some(UnitTypeKind::Builtin(target))) => {
                     admits_numeric_operation(*receiver, kind, Some(*target))
+                        || admits_code_point_form(*receiver, kind, *target)
                 }
                 _ => false,
             };

@@ -593,6 +593,7 @@ pub(crate) mod abort {
             }
             // SPEC-0882：浮点目标的转换从不失败，Refine 仍发出的通用 abort 分支不可达，但须可发射。
             Some(crate::ssa::model::SsaTypeKind::Float32) => Ok("Float"),
+            Some(crate::ssa::model::SsaTypeKind::Char) => Ok("Char"),
             Some(crate::ssa::model::SsaTypeKind::Float64) => Ok("Double"),
             _ => Err(unsupported("checked conversion target is not numeric")),
         }

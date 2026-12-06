@@ -1,8 +1,8 @@
-# Koven v0.59：表达式与运算符
+# Koven v0.60：表达式与运算符
 
-> **性质**：规范性语言规范 · **状态**：current（v0.59） · **读取时机**：实现或评审表达式 Parser、优先级和运算语义时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.60） · **读取时机**：实现或评审表达式 Parser、优先级和运算语义时 · **唯一真源**：本页
 
-本页是现行 Koven v0.59 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.60 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 整数溢出与除零
 
@@ -267,7 +267,7 @@ unsupported operator，不能把它们接受为两次 prefix / binary 或 range 
   闭值域内则返回目标类型值，否则沿既有 Abort 终止；先判断值域，不能先截断再判断。
   Int→Long、UInt→Long 总可表示，负 Int→ULong 仍失败，ULong→Long 上半值域失败。
 - 转换成员是编译器绑定身份，不是一般用户扩展、接口或重载授权。沿用普通调用匹配与
-  诊断，不隐式调用转换；Char、Boolean、String、nullable 不因此获得转换。整数之间不启用截断或
+  诊断，不隐式调用转换；Boolean、String、nullable 不因此获得转换，Char 只有下述码点拼写。整数之间不启用截断或
   常量求值；同名风格不意味着 Kotlin 的整数截断语义。
 - 浮点与整数之间（v0.59）：`Float`/`Double` 提供 `toInt()`、`toLong()`、`toUInt()`、`toULong()`，
   先向零截断，截断后的数学值在目标闭值域内则返回，NaN、正负无穷或越界沿 checked 转换 Abort；
@@ -276,6 +276,11 @@ unsupported operator，不能把它们接受为两次 prefix / binary 或 range 
 - 八整数 builtin 与 `Float`/`Double` 各提供 `toFloat()`、`toDouble()`，按 IEEE 754 就近偶数舍入
   得到目标浮点值（`Float`→`Double` 精确，同型为 identity），从不失败，因此没有对应的 OrNull 成员。
   receiver 求值一次；常量初始化器中的转换调用仍是 L0156。
+- Char 码点（v0.60）：`c.code: Int` 返回 Unicode 标量值，从不失败；`Char(code: Int)` 在 `code` 为
+  Unicode 标量值（`0..0x10FFFF` 且不在代理区 `0xD800..0xDFFF`）时返回对应 `Char`，否则沿 checked 转换
+  Abort（目标名 `Char`）；`code.toCharOrNull(): Char?` 只把 Abort 换成 `null`，receiver 必须是 `Int`。
+  `Char(...)` 只接受一个普通 `Int` 实参，不是一般构造授权；`Char.toInt()`、`Int.toChar()` 与其他
+  receiver 的 `toCharOrNull()` 不启用（L0080）。常量初始化器中的码点转换仍是 L0156。
 - 64 个转换各有不 abort 的 `toXxxOrNull(): Xxx?`（如 `toIntOrNull()`），值域与对应 `toXxx()`
   完全相同，只把 Abort 换成返回 `null`。失败时的 abort 消息见
   [Abort 输出合同](09-nullability-errors.md#abort-输出合同)。
