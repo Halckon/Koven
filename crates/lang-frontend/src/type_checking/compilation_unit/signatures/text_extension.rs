@@ -53,6 +53,8 @@ impl SignatureCollector<'_> {
             .is_some_and(|success| self.is_string_array(success))
         {
             TextExtensionReturn::StringArrayResult
+        } else if self.types.get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean)) {
+            TextExtensionReturn::Boolean
         } else {
             TextExtensionReturn::Standard(self.text_signature_type(ty))
         }

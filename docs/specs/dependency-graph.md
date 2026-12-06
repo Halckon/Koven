@@ -189,6 +189,7 @@ subgraph Gactive["现行 active"]
   S0883["S0883<br/>Char 码点"]
   S0884["S0884<br/>Guide v0.54–v0.60 新能力的 conformance 探针"]
   S0885["S0885<br/>二元运算中整数字面量随对侧定型"]
+  S0886["S0886<br/>koven.text 字节级查询与 parseInt"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -605,6 +606,7 @@ ARCH --> S0872
 | SPEC-0883 | active | [0883-char-code-points.md](active/0883-char-code-points.md) |
 | SPEC-0884 | active | [0884-v2-feature-probes.md](active/0884-v2-feature-probes.md) |
 | SPEC-0885 | active | [0885-literal-operand-typing.md](active/0885-literal-operand-typing.md) |
+| SPEC-0886 | active | [0886-text-queries.md](active/0886-text-queries.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

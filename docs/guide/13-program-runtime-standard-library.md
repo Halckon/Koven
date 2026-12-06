@@ -1,8 +1,8 @@
-# Koven v0.61：程序入口、Runtime 与标准库
+# Koven v0.62：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.61） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.62） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.61 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.62 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -354,6 +354,10 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 | `text.split(separator: String): Result<Array<String>, TextError>` | 精确字节分隔、保留空字段；空分隔符报错，不提供隐式逐字符模式 |
 | `text.lines(): Array<String>` | LF 分行，紧邻 LF 的 CR 一并移除；其他 CR 保留；空输入无行，末尾换行不额外产空行 |
 | `parseLong(text: String): Result<Long, ParseError>` | 十进制 ASCII，可选一个正负号，至少一位；不 trim、不接收分隔符／Unicode 数字；越界返回错误 |
+| `parseInt(text: String): Result<Int, ParseError>`（v0.62） | 词法与错误分类同 `parseLong`，值域为 Int |
+| `text.startsWith(prefix: String): Boolean`、`text.endsWith(suffix: String): Boolean`（v0.62） | 精确 UTF-8 字节前缀／后缀；空模式为 true |
+| `text.contains(other: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
+| `text.indexOfBytes(other: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
 
 `TextError` 分类为 InvalidUtf8(offset)、InvalidRange、NotScalarBoundary、EmptySeparator；
 `ParseError` 为 InvalidDigit(offset)、MissingDigits、OutOfRange。偏移均从 0 开始计字节。

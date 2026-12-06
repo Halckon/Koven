@@ -85,6 +85,8 @@ mod io_stdout;
 mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
+#[path = "native_cli/text_queries.rs"]
+mod text_queries;
 
 #[path = "native_cli/display_interpolation.rs"]
 mod display_interpolation;
