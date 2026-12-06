@@ -68,22 +68,44 @@ fn two_local_constructions_remain_distinct_even_at_the_same_source_span() {
         })
         .collect();
     assert_eq!(sites.len(), 2);
-    let transfers: Vec<_> = arm
+    let returns: Vec<_> = arm
+        .iter()
+        .filter_map(|s| {
+            let Op::Transfer { from, to } = s.op else {
+                return None;
+            };
+            let operand = source.find("return original").unwrap() + "return ".len();
+            assert_eq!(
+                (s.span.start, s.span.end),
+                (operand, operand + "original".len())
+            );
+            Some((from, to))
+        })
+        .collect();
+    let assignments: Vec<_> = source
+        .match_indices("original = fresh()")
+        .map(|(start, _)| start)
+        .collect();
+    let commits: Vec<_> = arm
         .iter()
         .filter_map(|s| {
             let Op::ReplaceFrom { source: arg, to } = &s.op else {
                 return None;
             };
-            let operand = source.find("return original").unwrap() + "return ".len();
-            assert_eq!(
-                (arg.span.start, arg.span.end),
-                (operand, operand + "original".len())
-            );
+            assert_eq!(&source[s.span.start..s.span.end], "original = fresh()");
+            assert_eq!(&source[arg.span.start..arg.span.end], "fresh()");
             assert_eq!(*to, 0);
-            Some(arg.local)
+            Some((s.span.start, arg.local))
         })
         .collect();
-    assert_eq!(transfers, [sites[0].1, sites[1].1]);
+    assert_eq!(returns.len(), 2);
+    assert_ne!(returns[0].1, returns[1].1);
+    assert_eq!(commits.len(), 2);
+    for i in 0..2 {
+        assert_eq!(returns[i].0, sites[i].1);
+        assert_ne!(returns[i].0, returns[i].1);
+        assert_eq!(commits[i], (assignments[i], returns[i].1));
+    }
     let released: Vec<_> = replay(&input, &[0, 1, 3])
         .unwrap()
         .into_iter()
@@ -128,10 +150,10 @@ fn a_named_result_requires_the_proven_owning_local_and_its_complete_body() {
             "var original = Resource(\"fresh result\")",
         ),
         source.replace("return original", "return Resource(\"different\")"),
-        source.replace("consume(previous)", "println(\"retained\")"),
+        source.replace("consume(previous)", "consume(original)"),
         source.replace(
             "return original",
-            "val other = Resource(\"other\"); return other",
+            "val other = Resource(\"other\"); return fresh()",
         ),
         source.replace("println(\"after build\")", "unknown()")
             + "\nfun unknown(): Unit { println(\"effect\") }\n",
@@ -140,4 +162,93 @@ fn a_named_result_requires_the_proven_owning_local_and_its_complete_body() {
         host::with_source(&bad, |_, _, _| Ok(())).unwrap();
         assert!(main_output(&bad).is_err());
     }
+}
+
+#[test]
+fn an_unconsumed_parameter_drops_before_the_callers_previous_value() {
+    let base = both_named().replace("    consume(previous)\n", "");
+    for (argument, root) in [("original", 0), ("sibling", 1)] {
+        let src = base.replace(
+            "original = fresh()",
+            &format!("original = afterHandoff({argument})"),
+        );
+        let input = cleanup_input::from_source(&src, "replaceIf").unwrap();
+        let events = replay(&input, &[0, 1, 3]).unwrap();
+        let arm = &input.blocks[1].statements;
+        let formal = arm
+            .iter()
+            .find_map(|s| match s.op {
+                Op::BindOwn { from, to } if from == root => Some(to),
+                _ => None,
+            })
+            .unwrap();
+        let init = arm
+            .iter()
+            .position(|s| matches!(s.op, Op::Init(_)))
+            .unwrap();
+        assert_eq!(
+            (
+                events[0].disposition,
+                events[0].owner,
+                events[0].instance.site.block,
+                events[0].instance.site.init_index
+            ),
+            (Disposition::StorageDead, formal, 0, root)
+        );
+        let expected = if root == 1 {
+            (Disposition::Overwrite, 0)
+        } else {
+            (Disposition::Return, 1)
+        };
+        assert_eq!((events[1].disposition, events[1].owner), expected);
+        assert_eq!(
+            (
+                events[1].instance.site.block,
+                events[1].instance.site.init_index
+            ),
+            (0, expected.1)
+        );
+        assert_eq!(events.len(), 3);
+        assert_eq!(
+            (
+                events[2].disposition,
+                events[2].owner,
+                events[2].instance.site.block,
+                events[2].instance.site.init_index
+            ),
+            (Disposition::Return, 0, 1, init)
+        );
+    }
+    let observed =
+        main_output(&base.replace("afterHandoff(original)", "afterHandoff(sibling)")).unwrap();
+    assert_eq!(
+        observed,
+        GOLD.replace("evaluate fresh\n", "evaluate fresh\nafter build\n")
+            .replace(
+                "consume\nhanded off\nhandoff finished\njoin\nsibling\n",
+                "handoff finished\nsibling\nhanded off\njoin\n"
+            )
+    );
+}
+
+#[test]
+fn a_failed_argument_binding_keeps_its_caller_span_when_the_result_is_named() {
+    use koven_offline_kernel::{Failure, cleanup::trace, input::Span, ownership};
+    let source = both_named().replace("    consume(previous)\n", "").replace(
+        "original = fresh()",
+        "consume(sibling)\n        original = afterHandoff(sibling)",
+    );
+    let start = source.find("afterHandoff(sibling)").unwrap() + "afterHandoff(".len();
+    let input = cleanup_input::from_source(&source, "replaceIf").unwrap();
+    let err = Failure::Reject {
+        code: "MOVE_UNAVAILABLE",
+        local: 1,
+        span: Span {
+            start,
+            end: start + "sibling".len(),
+        },
+        conflict: None,
+    };
+    assert_eq!(trace::all_returns(&input).unwrap_err(), err);
+    assert_eq!(ownership::check_flow(input).unwrap_err(), err);
 }
