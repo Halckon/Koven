@@ -99,6 +99,7 @@ pub fn conditional_returns(
 }
 
 // 两种遍历共享清理点和逆声明序。返回块没有后继，可以直接移走槽表。
+// 摘要追踪全部移动槽，标志计划再按类型区分词法析构与立即释放。
 pub(super) fn summarize_block<S: ReturnSlot, T>(
     input: &Input,
     id: BlockId,
@@ -106,11 +107,18 @@ pub(super) fn summarize_block<S: ReturnSlot, T>(
     mut at_drop: impl FnMut((BlockId, usize), Disposition, LocalId, S),
     at_return: impl Fn(LocalId, S) -> Result<T, Failure>,
 ) -> Result<Option<Vec<T>>, Failure> {
-    replay_events(input, id, owners, S::from, |index, kind, owner, slot| {
-        if matches!(kind, Disposition::Overwrite | Disposition::StorageDead) {
-            at_drop((id, index), kind, owner, slot);
-        }
-    })?;
+    replay_events(
+        input,
+        id,
+        owners,
+        |_| true,
+        S::from,
+        |index, kind, owner, slot| {
+            if matches!(kind, Disposition::Overwrite | Disposition::StorageDead) {
+                at_drop((id, index), kind, owner, slot);
+            }
+        },
+    )?;
     if !matches!(input.blocks[id].edge, Edge::Return) {
         return Ok(None);
     }

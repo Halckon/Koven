@@ -461,10 +461,21 @@ fn mixed_field_calls_track_the_lexical_root_on_either_side() {
         }];
         assert_eq!(trace::replay(&cfg, &[0]).unwrap(), expected);
         assert_eq!(trace::all_returns(&cfg), Ok([(vec![0], expected)].into()));
-        assert!(matches!(
-            cleanup::dag_flags(&cfg),
-            Err(Failure::Unsupported(_))
-        ));
+        // 标志计划的词法出口与轨迹一致，未交付的纯移动根单独立即释放。
+        let plan = cleanup::dag_flags(&cfg).unwrap();
+        let owners = |slots: &[cleanup::OwnerResources]| {
+            slots.iter().map(|slot| slot.owner).collect::<Vec<_>>()
+        };
+        let returned = disposition == Return;
+        assert_eq!(
+            owners(&plan.returns[&0]),
+            if returned { vec![owner] } else { vec![] }
+        );
+        assert_eq!(
+            plan.immediate.returns.get(&0).map(|slots| owners(slots)),
+            (!returned).then(|| vec![0])
+        );
+        assert!(plan.flags.is_empty());
         assert!(matches!(graph::validate(cfg), Err(Failure::Unsupported(_))));
     }
 }
@@ -736,8 +747,18 @@ fn projected_dag_keeps_ownership_storage_and_type_checks() {
     let mut cfg = lexical_call(false);
     cfg.types[1] = TypeClass::PureMoveOnly;
     assert!(matches!(dag_flags(&cfg), Err(Failure::Unsupported(_))));
-    assert!(matches!(
+    // 全纯移动的根都已交付或移出，计划为空；可复制局部仍不进入移动分析。
+    assert_eq!(
         dag_flags(&fixture(false)),
-        Err(Failure::Unsupported(_))
-    ));
+        Ok(cleanup::FlowFlagPlan {
+            returns: [(0, vec![])].into(),
+            ..Default::default()
+        })
+    );
+    let mut cfg = fixture(false);
+    cfg.types[0] = TypeClass::Copyable;
+    assert_eq!(
+        dag_flags(&cfg),
+        Err(Failure::Unsupported("flow requires move-only locals"))
+    );
 }

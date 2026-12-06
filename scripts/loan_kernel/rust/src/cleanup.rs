@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::Failure;
-use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Mode, Op, TypeClass};
+use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Mode, Op};
 use crate::ownership::Checked;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,8 +27,8 @@ mod origins;
 pub mod trace;
 mod uniform;
 pub use flags::{
-    FlagWrite, FlowFlagPlan, FlowFlagPlan as DagFlagPlan, ReturnFlagPlan, dag_flags, flow_flags,
-    return_flags,
+    FlagWrite, FlowFlagPlan, FlowFlagPlan as DagFlagPlan, ImmediateReleases, ReturnFlagPlan,
+    dag_flags, flow_flags, return_flags,
 };
 pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
@@ -36,8 +36,10 @@ pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 type Owners = BTreeMap<LocalId, ResourceId>;
 
 // 显式寿命查询必须同时验证存储开闭和所有权，再按同一拓扑序处理清理。
+// 纯移动槽与词法槽一样检查可用性和存储开闭，其释放由标志计划单独列出。
 fn checked_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
-    let order = crate::graph::dag_order(input)?;
+    crate::ownership::validate_flow_input(input)?;
+    let order = crate::graph::validated_dag_order(input)?;
     crate::ownership::check_dag(input, &order)?;
     Ok(order)
 }
@@ -96,7 +98,7 @@ fn replay_block<T: From<ResourceId>>(
     id: BlockId,
     owners: &mut BTreeMap<LocalId, T>,
 ) -> Result<(), Failure> {
-    replay_events(input, id, owners, T::from, |_, _, _, _| {})
+    replay_events(input, id, owners, |_| true, T::from, |_, _, _, _| {})
 }
 
 // 回调保留交付或析构的语句、动作、持有槽及该次资源身份。
@@ -104,17 +106,16 @@ fn replay_events<T>(
     input: &Input,
     id: BlockId,
     owners: &mut BTreeMap<LocalId, T>,
+    tracked: impl Fn(LocalId) -> bool,
     mut init: impl FnMut(ResourceId) -> T,
     mut emit: impl FnMut(usize, trace::Disposition, LocalId, T),
 ) -> Result<(), Failure> {
-    // 整图已检查所有槽。移交和赋值两端同型，纯移动槽无需建立或携带资源实例。
-    let lexical =
-        |local: LocalId| input.types[input.locals[local].ty] == TypeClass::LexicalResource;
+    // 整图已检查所有槽。移交和赋值两端同型，未追踪的槽无需建立或携带资源实例。
     let block = &input.blocks[id];
     for (init_index, stmt) in block.statements.iter().enumerate() {
         let mut call = |callee, arguments: &[Argument]| -> Result<(), Failure> {
             for (argument, owner) in owned_arguments(input, callee, arguments) {
-                if !lexical(owner) {
+                if !tracked(owner) {
                     continue;
                 }
                 let resource = owners
@@ -143,7 +144,7 @@ fn replay_events<T>(
                 }
             }
             Op::Init(local) | Op::ReplaceFresh(local) => {
-                if !lexical(*local) {
+                if !tracked(*local) {
                     continue;
                 }
                 let fresh = init(ResourceId {
@@ -158,7 +159,7 @@ fn replay_events<T>(
                 owners.insert(*local, fresh);
             }
             Op::Move(local) => {
-                if !lexical(*local) {
+                if !tracked(*local) {
                     continue;
                 }
                 let resource = owners
@@ -167,7 +168,7 @@ fn replay_events<T>(
                 emit(init_index, trace::Disposition::Move, *local, resource);
             }
             Op::ReplaceFrom { source, to } => {
-                if !lexical(*to) {
+                if !tracked(*to) {
                     continue;
                 }
                 let rhs = owners.remove(&source.local).ok_or(Failure::Invalid(
@@ -180,7 +181,7 @@ fn replay_events<T>(
                 owners.insert(*to, rhs);
             }
             Op::Transfer { from, to } | Op::BindOwn { from, to } => {
-                if !lexical(*to) {
+                if !tracked(*to) {
                     continue;
                 }
                 let resource = owners
