@@ -228,7 +228,7 @@ impl BodyChecker<'_> {
                 IntrinsicCallable::Replace
                 | IntrinsicCallable::Swap
                 | IntrinsicCallable::RangeView
-                | IntrinsicCallable::Text(_) => return Ok(None),
+                | IntrinsicCallable::Primitive(_) => return Ok(None),
             };
             return Ok(Some(target));
         }

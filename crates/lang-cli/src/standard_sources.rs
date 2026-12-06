@@ -23,6 +23,8 @@ const STDOUT_PATH: &str = "koven/io/stdout.ko";
 const STDOUT_TEXT: &str = include_str!("../../lang-std/koven/io/stdout.ko");
 const STDERR_PATH: &str = "koven/io/stderr.ko";
 const STDERR_TEXT: &str = include_str!("../../lang-std/koven/io/stderr.ko");
+const MATH_PATH: &str = "koven/math/math.ko";
+const MATH_TEXT: &str = include_str!("../../lang-std/koven/math/math.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
 // CLI caller 必须为 map 中每份既有 source 登记一个 descriptor；后续 single adapter 也须保持。
@@ -84,6 +86,11 @@ pub(crate) fn append_standard_sources(
         .authorize_stderr_source(sources, stderr)
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, STDERR_PATH, stderr));
+    let math = register(sources, descriptors.len(), MATH_PATH, MATH_TEXT)?;
+    types
+        .authorize_math_source(sources, math)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, MATH_PATH, math));
     Ok(())
 }
 
@@ -103,6 +110,7 @@ fn available_standard_root(descriptors: &[UnitSourceDescriptor]) -> String {
                         | PAIR_PATH
                         | STDOUT_PATH
                         | STDERR_PATH
+                        | MATH_PATH
                 )
             )
         })

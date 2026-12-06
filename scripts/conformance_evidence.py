@@ -800,7 +800,7 @@ def render_readme_chapter_table(expectations: dict[str, Any]) -> str:
 
     chapter_stats = summarize_chapter_polarity(expectations)
     lines = [
-        "| Guide v0.55 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |",
+        "| Guide v0.56 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
     tot_all = tot_ok = tot_cf = tot_ab = tot_ku = tot_cap = 0
@@ -830,7 +830,7 @@ README_PROGRAM_TABLE_RE = re.compile(
 )
 
 README_CHAPTER_TABLE_RE = re.compile(
-    r"(\| Guide v0\.(?:4[6789]|5[012345]) 章节 \| Probe 总数 \| `run_ok` \| `compile_fail` \| `runtime_abort` \| `known_unimplemented` \| 能力通过 \(`capability_passed`\) \|\n"
+    r"(\| Guide v0\.(?:4[6789]|5[0123456]) 章节 \| Probe 总数 \| `run_ok` \| `compile_fail` \| `runtime_abort` \| `known_unimplemented` \| 能力通过 \(`capability_passed`\) \|\n"
     r"\|---\|---:\|---:\|---:\|---:\|---:\|---:\|\n"
     r"(?:\| \[[^\n]+\n)+"
     r"\| \*\*合计\*\* \|[^\n]+)"

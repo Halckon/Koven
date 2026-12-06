@@ -75,6 +75,8 @@ mod io_path;
 mod io_stderr;
 #[path = "native_cli/io_stdout.rs"]
 mod io_stdout;
+#[path = "native_cli/math.rs"]
+mod math;
 
 #[path = "native_cli/display_interpolation.rs"]
 mod display_interpolation;

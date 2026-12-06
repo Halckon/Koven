@@ -478,27 +478,27 @@ fn text_results_require_builtin_result_and_authorized_error_identity() {
 
 #[test]
 fn storage_primitives_require_the_host_source_and_exact_borrow_shapes() {
-    use lang_frontend::type_checking::{ParameterMode, TextPrimitiveKind};
+    use lang_frontend::type_checking::{ParameterMode, StandardPrimitiveKind};
     for (source, kind) in [
         (
             "fun run(text: String): Int = textByteLength(text)",
-            TextPrimitiveKind::ByteLength,
+            StandardPrimitiveKind::ByteLength,
         ),
         (
             "fun run(text: String, index: Int): UByte = textByteAt(text, index)",
-            TextPrimitiveKind::ByteAt,
+            StandardPrimitiveKind::ByteAt,
         ),
         (
             "fun run(bytes: Array<UByte>): Int = textUtf8ErrorOffset(bytes)",
-            TextPrimitiveKind::Utf8ErrorOffset,
+            StandardPrimitiveKind::Utf8ErrorOffset,
         ),
         (
             "fun run(bytes: Array<UByte>): String = textCopyBytes(bytes)",
-            TextPrimitiveKind::CopyBytes,
+            StandardPrimitiveKind::CopyBytes,
         ),
         (
             "fun run(text: String, start: Int, end: Int): String = textCopySlice(text, start, end)",
-            TextPrimitiveKind::CopySlice,
+            StandardPrimitiveKind::CopySlice,
         ),
     ] {
         for authorized in [false, true] {

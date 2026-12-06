@@ -17,7 +17,7 @@
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
 | P2 补齐现有 Guide 能力 | 1 | 8 | 0 | 1 | 0 | 0 | 10 |
 | P3 语言增量 | 11 | 7 | 0 | 9 | 0 | 0 | 27 |
-| P4 文本与 IO | 0 | 3 | 0 | 2 | 0 | 0 | 5 |
+| P4 文本与 IO | 0 | 4 | 0 | 1 | 0 | 0 | 5 |
 | P5 验收与发布 | 0 | 3 | 2 | 1 | 0 | 0 | 6 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 11 | 11 |
 
@@ -176,7 +176,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ◐ 部分 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | v1 必做 | 文本与 IO | 已定义 | 2,4,5 | [0831](../specs/active/0831-path-join.md) [0842](../specs/active/0842-unbuffered-stdout.md) [0878](../specs/active/0878-unbuffered-stderr.md) [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。 |
 | ◐ 部分 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | v1 必做 | 文本与 IO | 已定义 | 2,4,5 | [0858](../specs/active/0858-unit-result-carrier.md) [0859](../specs/active/0859-result-process-entry.md) [0861](../specs/active/0861-nominal-result-display.md) [0864](../specs/active/0864-run-child-exit-forwarding.md) [0732](../specs/active/0732-result-entry-oracle-unit.md) [0830](../specs/active/0830-active-result-error-display.md) [0846](../specs/active/0846-scalar-result-process-entry.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 依赖 E4 与 L1。SPEC-0858/0859 接通内建 Result<Unit, String>；SPEC-0861 的直接类与 Copyable 枚举错误已在两宿主验收；MoveOnly 枚举错误的入口、共享 formatter 和活跃载荷析构通过两宿主定向回归。SPEC-0825 的普通返回保留活动 Result 的原载体和入口清理顺序。SPEC-0830 复用已交付的活动 Err 字段共享 loan 接通错误类的显式 Display 方法，格式化后保留原载体交给进程入口。SPEC-0846 接通八种整数、Boolean 和 Char 错误的既有 Display。 |
 | ☐ 未开始 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | v1 必做 | 标准库与运行时 | 需新增 | 2,3,4,5 | [thread-transfer](../proposals/thread-transfer.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide 07 的 thread 参数表写 Unit，Guide 13 的公开签名写 T，正式接线前待统一。 |
-| ☐ 未开始 | L6b | time/sleep/math 基础 API | v1 必做 | 标准库与运行时 | 需新增 | 2,4,5 | [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | — |
+| ◐ 部分 | L6b | time/sleep/math 基础 API | v1 必做 | 标准库与运行时 | 需新增 | 2,4,5 | [0879](../specs/active/0879-basic-math.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | Guide v0.56 启用基础数学 koven.math（SPEC-0879）。pow 等扩展形式成员与 koven.time 等待标量 receiver 扩展声明；用户已裁定 Duration 以开放扩展属性对齐 Kotlin。 |
 
 ## P5 验收与发布
 

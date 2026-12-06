@@ -993,6 +993,10 @@
   <text x="2636" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-0878</text>
   <text x="2636" y="885" text-anchor="middle" font-size="13">无库缓冲的 stderr 写</text>
   <text x="2636" y="903" text-anchor="middle" font-size="13">入与刷新</text>
+  <rect x="8324" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="8444" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0879</text>
+  <text x="8444" y="105" text-anchor="middle" font-size="13">基础数学 koven.mat</text>
+  <text x="8444" y="123" text-anchor="middle" font-size="13">h</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，551 份</text>

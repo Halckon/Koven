@@ -1802,7 +1802,7 @@
       "stage": "P4",
       "area": "stdlib",
       "priority": "must",
-      "status": "todo",
+      "status": "partial",
       "guide": "needed",
       "phases": [
         2,
@@ -1813,7 +1813,9 @@
       "links": [
         "proposals/text-input-and-io.md",
         "proposals/v1-freeze-decisions.md"
-      ]
+      ],
+      "specs": ["0879"],
+      "note": "Guide v0.56 启用基础数学 koven.math（SPEC-0879）。pow 等扩展形式成员与 koven.time 等待标量 receiver 扩展声明；用户已裁定 Duration 以开放扩展属性对齐 Kotlin。"
     },
     {
       "id": "V1",
