@@ -670,6 +670,14 @@ impl Builder<'_, '_> {
                 lang_frontend::type_checking::ConstValue::Char(value),
             ) => ROp::Constant(ScalarConstant::Char(u32::from(*value))),
             (
+                lang_frontend::ownership_checking::ConstantMaterializationKind::InlineCopy,
+                lang_frontend::type_checking::ConstValue::Float(bits),
+            ) => ROp::Constant(ScalarConstant::Float32(*bits)),
+            (
+                lang_frontend::ownership_checking::ConstantMaterializationKind::InlineCopy,
+                lang_frontend::type_checking::ConstValue::Double(bits),
+            ) => ROp::Constant(ScalarConstant::Float64(*bits)),
+            (
                 lang_frontend::ownership_checking::ConstantMaterializationKind::StringTemporary,
                 lang_frontend::type_checking::ConstValue::String(bytes),
             ) => ROp::StringLiteral {

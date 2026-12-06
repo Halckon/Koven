@@ -25,6 +25,10 @@ pub enum ConstValue {
     Char(char),
     /// 编译器持有的 UTF-8 bytes；不表示共享的运行时 String owner。
     String(Arc<[u8]>),
+    /// `Float` 常量的 IEEE 754 binary32 位模式；以位保存以保留 `-0.0` 并维持 `Eq`。
+    Float(u32),
+    /// `Double` 常量的 IEEE 754 binary64 位模式。
+    Double(u64),
 }
 
 impl ConstValue {
@@ -37,6 +41,10 @@ impl ConstValue {
             (Prefix::Not, Self::Boolean(value)) => Some(Self::Boolean(!value)),
             (Prefix::Plus, value @ Self::Integer { .. }) => Some(value),
             (Prefix::Minus, Self::Integer { ty, value }) => Self::integer(ty, -value),
+            (Prefix::Plus, value @ (Self::Float(_) | Self::Double(_))) => Some(value),
+            // 浮点取负只翻转符号位，与运行时 fneg 一致（含 `-0.0` 与 NaN 载荷）。
+            (Prefix::Minus, Self::Float(bits)) => Some(Self::Float(bits ^ (1 << 31))),
+            (Prefix::Minus, Self::Double(bits)) => Some(Self::Double(bits ^ (1 << 63))),
             _ => None,
         }
     }

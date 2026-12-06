@@ -76,7 +76,9 @@ pub(super) fn checked_string_length(left: u64, right: u64) -> Option<u64> {
 pub(super) fn accepts_prefix_operand(operator: PrefixOperator, ty: BuiltinType) -> bool {
     match operator {
         PrefixOperator::Not => ty == BuiltinType::Boolean,
-        PrefixOperator::Plus | PrefixOperator::Minus => integer_bounds(ty).is_some(),
+        PrefixOperator::Plus | PrefixOperator::Minus => {
+            integer_bounds(ty).is_some() || is_float(ty)
+        }
     }
 }
 
@@ -107,8 +109,14 @@ pub(super) fn accepts_binary_operand(operator: BinaryOperator, ty: BuiltinType) 
 /// The enabled constant value domain, shared by single-file and compilation-unit gates.
 pub(super) fn accepts_constant_type(ty: BuiltinType) -> bool {
     integer_bounds(ty).is_some()
+        || is_float(ty)
         || matches!(
             ty,
             BuiltinType::Boolean | BuiltinType::Char | BuiltinType::String
         )
+}
+
+/// Guide 05 §36.2（v0.58）：浮点常量只接受字面量、引用与前缀 `+`/`-`，不做编译期浮点算术。
+fn is_float(ty: BuiltinType) -> bool {
+    matches!(ty, BuiltinType::Float | BuiltinType::Double)
 }

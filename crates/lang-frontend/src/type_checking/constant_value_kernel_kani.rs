@@ -88,6 +88,7 @@ fn verify_integer_bounds_and_constant_domain_exhaustive() {
     let ty = builtin_from_tag(ty_tag);
 
     let is_int = expected_is_integer(ty);
+    let is_float = matches!(ty, BuiltinType::Float | BuiltinType::Double);
     let bounds = integer_bounds(ty);
     assert_eq!(bounds.is_some(), is_int);
     if let Some((min, max)) = bounds {
@@ -106,6 +107,7 @@ fn verify_integer_bounds_and_constant_domain_exhaustive() {
     assert_eq!(
         accepts_constant_type(ty),
         is_int
+            || is_float
             || matches!(
                 ty,
                 BuiltinType::Boolean | BuiltinType::Char | BuiltinType::String
@@ -117,7 +119,7 @@ fn verify_integer_bounds_and_constant_domain_exhaustive() {
     let pop = prefix_from_tag(p_tag);
     let expected_prefix = match pop {
         PrefixOperator::Not => ty == BuiltinType::Boolean,
-        PrefixOperator::Plus | PrefixOperator::Minus => is_int,
+        PrefixOperator::Plus | PrefixOperator::Minus => is_int || is_float,
     };
     assert_eq!(accepts_prefix_operand(pop, ty), expected_prefix);
 
