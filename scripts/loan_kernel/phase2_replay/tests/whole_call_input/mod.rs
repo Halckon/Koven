@@ -1,19 +1,16 @@
-//! 从两个直接构造的根投影调用前移交或调用后赋值、同步 Borrow/Own 调用及返回消费。赋值后可再次调用同一字段函数。
+//! 从两个直接构造的根投影调用前移交或调用后赋值、同步二元调用及返回消费。赋值后可再次调用同一字段函数。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
     TypeClass, ValueParameter,
 };
-use koven_offline_kernel::{
-    Failure,
-    ownership::{LinearRejection, check_flow, linear_diagnostics},
-};
+use koven_offline_kernel::{Failure, ownership::check_flow};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     parser::{
         AssignmentOperator, CallArgument, ClassifierKind, Expression, FunctionBody, FunctionForm,
-        Item, LiteralKind, NameMarker, Statement, VariableKind,
+        Item, LiteralKind, NameMarker, ParameterModeMarker, Statement, VariableKind,
     },
     type_checking::{
         BuiltinType, CallableResultSource, ExpressionCategory, ParameterMode,
@@ -21,7 +18,9 @@ use lang_frontend::{
     },
 };
 
+mod locations;
 mod moves;
+pub(super) use locations::LocatedRejection;
 pub(super) use moves::project_moves;
 
 #[path = "../host/deinit.rs"]
@@ -50,6 +49,14 @@ struct FieldUse {
     name: Span,
 }
 
+/// 整根独占实参：内核操作数从 `&` 覆盖到根名，前端按失败阶段分别指向标记或根名。
+struct ExclusiveUse {
+    operand: Span,
+    marker: Span,
+    name: Span,
+    declaration: Span,
+}
+
 pub(super) struct Projection {
     pub(super) input: Input,
     pub(super) parameters: [Span; 2],
@@ -57,9 +64,11 @@ pub(super) struct Projection {
     /// 按根槽编号保存原始字面量区间；移交得到的根沿用来源实例的打印。
     /// 移交和返回值移出不在本函数执行析构。
     pub(super) prints: Vec<Option<Span>>,
+    exclusive: Vec<ExclusiveUse>,
 }
 
 struct SourceCall {
+    exclusive: Vec<ExclusiveUse>,
     field_use: Option<FieldUse>,
     op: Op,
     target: DeclarationId,
@@ -127,9 +136,6 @@ impl<'a> Source<'a> {
             || !type_arguments.is_empty()
         {
             return Err("expected an unqualified call without explicit type arguments".into());
-        }
-        if arguments.iter().any(|arg| arg.mode_marker.is_some()) {
-            return Err("expected arguments without explicit mode markers".into());
         }
         Ok(arguments)
     }
@@ -210,7 +216,7 @@ impl<'a> Source<'a> {
         let [operand] = self.arguments(expr)? else {
             return Err("expected one constructor argument".into());
         };
-        if operand.named_prefix.is_some() {
+        if operand.named_prefix.is_some() || operand.mode_marker.is_some() {
             return Err("expected a positional constructor argument".into());
         }
         let ctor = self
@@ -424,7 +430,8 @@ impl<'a> Source<'a> {
         }
 
         // CallUnit 按源码顺序逐项取得权限。形参索引只用于查找声明，不能重排操作数。
-        let bind = |i: usize| -> Result<_, String> {
+        let mut exclusive = Vec::new();
+        let mut bind = |i: usize| -> Result<_, String> {
             let binding = &call.arguments()[i];
             let formal = signature
                 .parameters()
@@ -438,29 +445,49 @@ impl<'a> Source<'a> {
                 return Err("expected a synchronous argument matching its selected formal".into());
             }
             let value = args[i].value;
-            let (local, mode, field) = match binding.mode() {
-                ParameterMode::Borrow => {
+            let name = bytes(self.expression(value)?.span());
+            let mut span = name;
+            let (local, mode, field) = match (binding.mode(), args[i].mode_marker) {
+                (ParameterMode::Borrow, None) => {
                     let (local, field) = self.borrowed_place(value, roots, formal.ty())?;
                     (local, Mode::Shared, field)
                 }
-                ParameterMode::Value => {
+                (ParameterMode::Value, None) => {
                     let local = self.local(value, roots)?;
                     if roots[local].ty != formal.ty() {
                         return Err("consumed root differs from selected parameter type".into());
                     }
                     (local, Mode::Own, None)
                 }
-                _ => return Err("expected Borrow or Own".into()),
+                (ParameterMode::Inout, Some(ParameterModeMarker::Inout(marker))) => {
+                    let local = self.local(value, roots)?;
+                    if roots[local].ty != formal.ty() {
+                        return Err("exclusive root differs from selected parameter type".into());
+                    }
+                    let symbol = roots[local].symbol;
+                    let declaration = self.names.source_units()[symbol.source_unit().index()]
+                        .resolution()
+                        .symbols()
+                        .get(symbol.symbol().index())
+                        .ok_or("missing exclusive root declaration")?;
+                    let marker = bytes(marker);
+                    span.start = marker.start;
+                    exclusive.push(ExclusiveUse {
+                        operand: span,
+                        marker,
+                        name,
+                        declaration: bytes(declaration.span()),
+                    });
+                    (local, Mode::Inout, None)
+                }
+                _ => return Err("expected an argument marker matching the selected mode".into()),
             };
             let ty = if field.is_some() {
                 field_ty
             } else {
                 locals[local].ty
             };
-            let argument = Argument {
-                local,
-                span: bytes(self.expression(value)?.span()),
-            };
+            let argument = Argument { local, span };
             Ok((
                 argument,
                 ValueParameter {
@@ -473,11 +500,11 @@ impl<'a> Source<'a> {
         };
         let (first, left, first_field) = bind(0)?;
         let (second, right, second_field) = bind(1)?;
-        if !matches!(
-            (left.mode, right.mode),
-            (Mode::Shared, Mode::Own) | (Mode::Own, Mode::Shared)
-        ) {
-            return Err("expected one Borrow and one Own argument".into());
+        match (left.mode, right.mode) {
+            (Mode::Shared, Mode::Own) | (Mode::Own, Mode::Shared) => {}
+            (Mode::Inout, _) | (_, Mode::Inout)
+                if first_field.is_none() && second_field.is_none() => {}
+            _ => return Err("expected Borrow/Own or a whole-root call with Inout".into()),
         }
         let (op, field_use) = match (first_field, second_field) {
             (None, None) => (
@@ -512,6 +539,7 @@ impl<'a> Source<'a> {
             }
         };
         Ok(SourceCall {
+            exclusive,
             field_use,
             op,
             target,
@@ -530,6 +558,13 @@ pub(super) fn project_with_parameters(
     function_name: &str,
 ) -> Result<(Input, [Span; 2]), String> {
     without_prints(projection(source, function_name)?).map(|p| (p.input, p.parameters))
+}
+
+pub(super) fn project_without_prints(
+    source: &str,
+    function_name: &str,
+) -> Result<Projection, String> {
+    without_prints(projection(source, function_name)?)
 }
 
 /// 不保留打印位置的旧入口继续拒绝有打印的析构体。
@@ -573,52 +608,6 @@ fn field_name(fields: &[FieldUse], local: usize, span: Span) -> Option<Span> {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct LocatedRejection {
-    pub(super) rejection: LinearRejection,
-    pub(super) primary: Span,
-    pub(super) parameter: Option<Span>,
-}
-
-impl Projection {
-    /// 内核保留完整实参。仅字段读取不可用时，前端主区间缩到该次访问的成员名。
-    pub(super) fn diagnostics(&self) -> Result<Vec<LocatedRejection>, String> {
-        let mut result = Vec::new();
-        for rejection in linear_diagnostics(&self.input).map_err(|e| format!("{e:?}"))? {
-            let op = &self.input.blocks[0].statements[rejection.statement].op;
-            let formal = |arguments: &[Argument]| {
-                let index = arguments
-                    .iter()
-                    .position(|arg| arg.local == rejection.local && arg.span == rejection.span)
-                    .ok_or("missing rejected call argument")?;
-                self.parameters
-                    .get(index)
-                    .copied()
-                    .ok_or("missing selected parameter")
-            };
-            let (primary, parameter) = match op {
-                Op::CallUnit { arguments, .. } => (rejection.span, Some(formal(arguments)?)),
-                Op::CallSharedFieldOwn { arguments, .. } => {
-                    let primary = if rejection.code == "LOAN_UNAVAILABLE" {
-                        field_name(&self.fields, rejection.local, rejection.span)
-                            .ok_or("missing unique field name for rejected read")?
-                    } else {
-                        rejection.span
-                    };
-                    (primary, Some(formal(arguments)?))
-                }
-                _ => (rejection.span, None),
-            };
-            result.push(LocatedRejection {
-                rejection,
-                primary,
-                parameter,
-            });
-        }
-        Ok(result)
-    }
-}
-
 pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, function_name)?;
@@ -659,9 +648,6 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
             [call, assignment, repeat, ret] => (call, Some(assignment), Some(repeat), ret),
             _ => return Err("expected a supported call sequence and a final return".into()),
         };
-        if replacement.is_none() && roots.iter().any(|root| root.mutable) {
-            return Err("the single-call replay expects immutable roots".into());
-        }
         let distinct = roots[0].ty != roots[1].ty;
         // 移交只新增局部槽，其类型一定来自前两个构造之一。
         let locals = roots
@@ -680,6 +666,14 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
         // 每个根的唯一存储字段均已验证为 Int，两个投影共用同一类型槽。
         let field_ty = types.len();
         let selected = facts.call(call, &roots, &locals, field_ty)?;
+        // 独占调用只覆盖两个直接构造的根；可变根仅用于独占借用或赋值。
+        if !selected.exclusive.is_empty() {
+            if roots.len() != 2 {
+                return Err("expected two direct pure roots and one exclusive call".into());
+            }
+        } else if replacement.is_none() && roots.iter().any(|root| root.mutable) {
+            return Err("the single-call replay expects immutable roots".into());
+        }
         if matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
             types.push(type_class(typed, facts.builtin(BuiltinType::Int)?)?);
         } else if types.contains(&TypeClass::LexicalResource) || replacement.is_some() {
@@ -751,6 +745,7 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
             parameters: selected.parameters.map(|p| p.span),
             fields,
             prints: roots.iter().map(|root| root.print).collect(),
+            exclusive: selected.exclusive,
         })
     })
 }

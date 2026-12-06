@@ -472,29 +472,6 @@ fn two_calls(first_own: usize, fresh: usize, second_own: usize, returned: usize)
         )
 }
 
-fn compare_field_diagnostics(source: &str, errors: &[crate::whole_call_input::LocatedRejection]) {
-    use crate::compare::{Comparison, compare_diagnostics};
-    let expected = errors.iter().map(|d| {
-        let (code, origin) = match d.rejection.code {
-            "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE" => {
-                assert_eq!(d.rejection.conflict, None);
-                ("L0131", d.rejection.prior_move.expect("successful handoff"))
-            }
-            "LOAN_CONFLICT" => {
-                assert_eq!(d.rejection.prior_move, None);
-                ("L0135", d.rejection.conflict.expect("active loan"))
-            }
-            code => panic!("unexpected field diagnostic {code}"),
-        };
-        (code, d.primary, origin, d.parameter)
-    });
-    assert_eq!(
-        compare_diagnostics(source, expected),
-        Ok(Comparison::Match),
-        "{source}"
-    );
-}
-
 #[test]
 fn a_parameter_label_is_required_only_at_the_call() {
     use crate::compare::{Comparison, compare_diagnostics};
@@ -537,7 +514,7 @@ fn a_conflicting_move_leaves_the_root_available_for_return() {
     };
     assert_eq!(call.rejection.code, "LOAN_CONFLICT");
     assert_eq!(call.parameter, Some(site(60, 80)));
-    compare_field_diagnostics(&text, &errors);
+    crate::compare_call_diagnostics(&text, &errors);
 }
 
 #[test]
@@ -560,7 +537,7 @@ fn a_later_handoff_after_a_conflict_explains_the_failed_return() {
         Some(site(start, start + "original".len()))
     );
     assert_eq!(returned.parameter, None);
-    compare_field_diagnostics(&text, &errors);
+    crate::compare_call_diagnostics(&text, &errors);
 }
 
 #[test]
@@ -573,7 +550,7 @@ fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
                     let source = two_calls(first, fresh, own, returned);
                     let projected =
                         super::whole_call_input::projection(&source, "transfer").unwrap();
-                    compare_field_diagnostics(&source, &projected.diagnostics().unwrap());
+                    crate::compare_call_diagnostics(&source, &projected.diagnostics().unwrap());
                     let (input, spans) = (projected.input, projected.parameters);
                     assert_eq!(spans, [site(41, 58), site(60, 80)]);
                     assert_eq!(input.callees.len(), 1);
@@ -847,7 +824,7 @@ mod lexical {
                     field.rejection.prior_move == result.rejection.prior_move,
                     first == returned
                 );
-                super::compare_field_diagnostics(&text, &errors);
+                crate::compare_call_diagnostics(&text, &errors);
             }
         }
     }
