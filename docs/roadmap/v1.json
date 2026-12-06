@@ -1359,14 +1359,16 @@
       "stage": "P3",
       "area": "stdlib",
       "priority": "must",
-      "status": "partial",
+      "status": "done",
       "guide": "needed",
       "phases": [
         2
       ],
       "title": "Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T",
-      "note": "N07 的规范前置。已有前端投影和自有 Box 的只读原生切片分别见 SPEC-0681、SPEC-0685。",
-      "specs": ["0681", "0685"]
+      "note": "N07 的规范前置。已有前端投影和自有 Box 的只读原生切片分别见 SPEC-0681、SPEC-0685。 SPEC-0887（Guide v0.63）写明只读投影 place 与消费拆箱，删除实现进度注记。",
+      "specs": ["0681", "0685",
+"0887"
+]
     },
     {
       "id": "L9a",
@@ -1404,16 +1406,17 @@
       "stage": "P3",
       "area": "types",
       "priority": "should",
-      "status": "partial",
+      "status": "done",
       "specs": [
-        "0349"
+        "0349",
+        "0887"
       ],
       "guide": "needed",
       "phases": [
         2
       ],
       "title": "is E.Case 从 subject 推断类型实参与期望类型诊断对齐",
-      "note": "SPEC-0349 已实现从同一 enum 实例推断无实参 case type，原 p37 两入口可运行。Guide 06 已规定 value-context 分支不满足期望类型报 L0084，无效类型测试报 L0106；L0086 保留给 callable 之外的 return。固定 Linux 两入口均已复核。Guide 对无实参 case type 的明确规则仍待同步。"
+      "note": "SPEC-0349 已实现从同一 enum 实例推断无实参 case type，原 p37 两入口可运行。Guide 06 已规定 value-context 分支不满足期望类型报 L0084，无效类型测试报 L0106；L0086 保留给 callable 之外的 return。固定 Linux 两入口均已复核。Guide 对无实参 case type 的明确规则仍待同步。 SPEC-0887（Guide v0.63）写明无实参 case 从 subject 取类型实参、显式实参不一致报 L0106。"
     },
     {
       "id": "L11",

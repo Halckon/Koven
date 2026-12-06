@@ -11,7 +11,7 @@
 | 领域（仅 v1 范围） | ✅ 已交付 | ◐ 部分 | ▶ 进行中 | ☐ 未开始 | ❓ 待决策 | ⏸ 延后 | 合计 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 词法与语法 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| 类型、泛型与声明 | 7 | 4 | 0 | 1 | 0 | 0 | 12 |
+| 类型、泛型与声明 | 8 | 3 | 0 | 1 | 0 | 0 | 12 |
 | 控制流 | 2 | 1 | 1 | 2 | 0 | 0 | 6 |
 | 类、接口与成员 | 2 | 1 | 0 | 0 | 0 | 0 | 3 |
 | 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
@@ -19,7 +19,7 @@
 | 函数类型与闭包 | 0 | 1 | 0 | 1 | 0 | 0 | 2 |
 | 集合与迭代 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
 | 文本与 IO | 2 | 4 | 0 | 0 | 0 | 0 | 6 |
-| 标准库与运行时 | 3 | 3 | 0 | 1 | 0 | 0 | 7 |
+| 标准库与运行时 | 4 | 2 | 0 | 1 | 0 | 0 | 7 |
 | 编译器结构 | 4 | 0 | 3 | 0 | 0 | 0 | 7 |
 | 工具链 | 2 | 0 | 2 | 0 | 0 | 0 | 4 |
 | 安全验证 | 1 | 1 | 0 | 1 | 0 | 0 | 3 |
@@ -43,7 +43,7 @@
 | ✅ 已交付 | L3 | 八种整数之间的 checked 转换（越界 Abort） | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0327](../archive/specs/0327-checked-integer-conversions.md) |
 | ◐ 部分 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | P3 语言增量 | v1 必做 | 需新增 | 2,4 | [0817](../specs/active/0817-integer-convert-or-null.md) [0882](../specs/active/0882-float-integer-conversions.md) [0883](../specs/active/0883-char-code-points.md) |
 | ✅ 已交付 | L9b | 简单变量普通赋值的类型、Unit 结果与收窄事实失效 | P3 语言增量 | v1 必做 | 已定义 | 2 | [0325](../archive/specs/0325-simple-variable-assignment-types.md) |
-| ◐ 部分 | L9c | is E.Case 从 subject 推断类型实参与期望类型诊断对齐 | P3 语言增量 | v1 建议 | 需新增 | 2 | [0349](../archive/specs/0349-builtin-result-and-check.md) |
+| ✅ 已交付 | L9c | is E.Case 从 subject 推断类型实参与期望类型诊断对齐 | P3 语言增量 | v1 建议 | 需新增 | 2 | [0349](../archive/specs/0349-builtin-result-and-check.md) [0887](../specs/active/0887-guide-box-case-sync.md) |
 | ✅ 已交付 | L18 | value class 局部解构按字段名匹配（D15） | P3 语言增量 | v1 必做 | 已定义 | 1,2 | [0392](../specs/active/0392-compiler-layered-review.md) [12-collections-destructuring](../guide/12-collections-destructuring.md#解构与-componentn) |
 | ☐ 未开始 | S2 | 泛型推导读取 lambda 返回值（两段式） | P3 语言增量 | v1 建议 | 需新增 | 2 | — |
 | ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 语言增量 | v1 建议 | 已定义 | 2 | [0885](../specs/active/0885-literal-operand-typing.md) |
@@ -136,7 +136,7 @@
 | ✅ 已交付 | B17 | Rc<T> 核心路径与 Koven prelude（error、Pair、Result 源码） | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4 | — |
 | ✅ 已交付 | E4 | Result/Ok/Err 注入内建环境（单文件与 project 相同）；kovenc check 与 --help | P0 止血 | v1 必做 | 已定义 | 5,6 | [0349](../archive/specs/0349-builtin-result-and-check.md) |
 | ◐ 部分 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0359](../archive/specs/0359-refine-rc.md) [0681](../specs/active/0681-box-value-place.md) [0685](../specs/active/0685-box-native-payload.md) [0689](../specs/active/0689-box-unbox-ownership.md) [0693](../specs/active/0693-rc-inline-payload-projection.md) [0701](../specs/active/0701-box-unbox-ssa.md) |
-| ◐ 部分 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 语言增量 | v1 必做 | 需新增 | 2 | [0681](../specs/active/0681-box-value-place.md) [0685](../specs/active/0685-box-native-payload.md) |
+| ✅ 已交付 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 语言增量 | v1 必做 | 需新增 | 2 | [0681](../specs/active/0681-box-value-place.md) [0685](../specs/active/0685-box-native-payload.md) [0887](../specs/active/0887-guide-box-case-sync.md) |
 | ☐ 未开始 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 文本与 IO | v1 必做 | 需新增 | 2,3,4,5 | [thread-transfer](../proposals/thread-transfer.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ◐ 部分 | L6b | time/sleep/math 基础 API | P4 文本与 IO | v1 必做 | 需新增 | 2,4,5 | [0879](../specs/active/0879-basic-math.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ⏸ 延后 | X05 | Weak<T> 与 Rc 环处理；Copyable 显式 opt-in/opt-out | X v1 之外 | v1.x | 需新增 | 2,5 | — |
