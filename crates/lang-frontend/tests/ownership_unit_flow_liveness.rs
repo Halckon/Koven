@@ -120,6 +120,53 @@ fn unit_field_projection_assignment_keeps_owner_live_until_after_assignment() {
 }
 
 #[test]
+fn unit_field_projection_assignment_rhs_call_keeps_owner_live_until_after_assignment() {
+    let text = "class Holder(var item: String)\n\
+                fun read(borrow h: Holder): String = \"b\"\n\
+                fun run(): Int {\n\
+                    var h = Holder(\"a\")\n\
+                    h.item = read(h)\n\
+                    return 0\n\
+                }";
+    for rooted in [false, true] {
+        let (_, unit) = borrow_rejection_unit::checked(
+            text,
+            "unit_flow_liveness.ko",
+            rooted,
+            standard_environments(),
+        );
+        assert!(
+            unit.diagnostics().is_empty(),
+            "Unit ({rooted}) diagnostics: {:?}",
+            unit.diagnostics()
+        );
+        assert!(
+            !unit.drops().iter().any(|d| {
+                matches!(d.target(), UnitDropTarget::Named(_))
+                    && matches!(d.point(), UnitDropPoint::CallReturn(_))
+            }),
+            "Unit ({rooted}) must not drop `h` prematurely at `read(h)` CallReturn before `h.item = read(h)` writes: {:?}",
+            unit.drops()
+        );
+        assert!(
+            unit.drops()
+                .iter()
+                .any(|d| matches!(d.target(), UnitDropTarget::ReplacedField { .. })),
+            "Unit ({rooted}) should still emit ReplacedField drop for `h.item = read(h)`: {:?}",
+            unit.drops()
+        );
+        assert!(
+            unit.drops().iter().any(|d| {
+                matches!(d.target(), UnitDropTarget::Named(_))
+                    && matches!(d.point(), UnitDropPoint::ControlTransfer(_))
+            }),
+            "Unit ({rooted}) should drop `h` at `return 0` after `h.item = read(h)`: {:?}",
+            unit.drops()
+        );
+    }
+}
+
+#[test]
 fn unit_elvis_with_diverging_rhs_preserves_owner_liveness_across_non_null_path() {
     let text = "fun maybe(borrow s: String): Int? = 1\n\
                 fun peek(borrow s: String): Int = 0\n\

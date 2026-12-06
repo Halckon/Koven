@@ -823,24 +823,22 @@ impl Builder<'_, '_> {
                     && self.checker.place(target)?.is_some_and(|place| {
                         place.fields().is_empty() && place.element().is_none()
                     });
-                if !value_diverges
-                    && root_assign
-                    && let Some(place) = self.checker.place(target)?
-                {
-                    live.remove(&place.root());
+                if !value_diverges {
+                    if root_assign {
+                        if let Some(place) = self.checker.place(target)? {
+                            live.remove(&place.root());
+                        }
+                    } else {
+                        live = self.expression(target, ExpressionUse::Read, live)?;
+                    }
                 }
-                live = self.expression(
+                self.expression(
                     value,
                     ExpressionUse::Consume {
                         parameter_span: None,
                     },
                     live,
-                )?;
-                if root_assign || value_diverges {
-                    Ok(live)
-                } else {
-                    self.expression(target, ExpressionUse::Read, live)
-                }
+                )
             }
             Expression::Member { receiver, .. } => {
                 let member = self.checker.unit_expression(id);
