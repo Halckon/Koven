@@ -2,6 +2,7 @@
 members = [
     "crates/lang-frontend",
     "crates/lang-codegen",
+    "crates/lang-codegen-kernel",
     "crates/lang-cli",
     "crates/lang-cli-kernel",
     "crates/lang-lsp",
@@ -22,6 +23,7 @@ fluent-uri = { version = "=0.1.4", default-features = false, features = ["unstab
 inkwell = { version = "0.11.0", default-features = false, features = ["llvm21-1-prefer-dynamic", "target-aarch64", "target-x86", "no-libffi-linking"] }
 lang-cli-kernel = { path = "crates/lang-cli-kernel" }
 lang-codegen = { path = "crates/lang-codegen" }
+lang-codegen-kernel = { path = "crates/lang-codegen-kernel" }
 lang-frontend = { path = "crates/lang-frontend" }
 lsp-server = "0.10.0"
 lsp-types = { version = "0.97.0", default-features = false }

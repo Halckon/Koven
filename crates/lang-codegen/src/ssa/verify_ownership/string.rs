@@ -95,7 +95,7 @@ fn require_string_view(
 ) {
     match operand {
         EntityId::Value(value) => {
-            if require_value(
+            let value_ok = require_value(
                 module,
                 function,
                 value,
@@ -103,8 +103,16 @@ fn require_string_view(
                 location.clone(),
                 origin,
                 errors,
-            ) && has_exclusive_value_loan(function, value, aliases, state)
-            {
+            );
+            let exclusive_conflict =
+                value_ok && has_exclusive_value_loan(function, value, aliases, state);
+            if matches!(
+                lang_codegen_kernel::string_ownership_operand::check_string_value_operand(
+                    value_ok,
+                    exclusive_conflict,
+                ),
+                lang_codegen_kernel::string_ownership_operand::StringViewVerdict::OwnerLoanConflict
+            ) {
                 errors.push(error(
                     VerifyErrorKind::OwnerLoanConflict { value },
                     location,
@@ -113,7 +121,12 @@ fn require_string_view(
             }
         }
         EntityId::Loan(loan) => {
-            if !state.loans.contains(&loan) {
+            if matches!(
+                lang_codegen_kernel::string_ownership_operand::check_string_loan_operand(
+                    state.loans.contains(&loan),
+                ),
+                lang_codegen_kernel::string_ownership_operand::StringViewVerdict::LoanInactive
+            ) {
                 errors.push(error(
                     VerifyErrorKind::LoanInactive { loan },
                     location,

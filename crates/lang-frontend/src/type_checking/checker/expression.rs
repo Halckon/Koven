@@ -287,15 +287,12 @@ impl Checker<'_> {
         if !matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
             return;
         }
-        let is_null = |id| {
-            self.ast()
-                .expressions()
-                .get(id)
-                .is_ok_and(|node| matches!(node.payload(), Expression::Literal(LiteralKind::Null)))
-        };
-        let candidate = match (is_null(*left), is_null(*right)) {
-            (true, false) => *right,
-            (false, true) => *left,
+        let candidate = match (
+            self.is_null_comparison_literal(*left),
+            self.is_null_comparison_literal(*right),
+        ) {
+            (Ok(true), Ok(false)) => *right,
+            (Ok(false), Ok(true)) => *left,
             _ => return,
         };
         let Some(FlowKey::Symbol(symbol)) = self.stable_flow_key(candidate) else {

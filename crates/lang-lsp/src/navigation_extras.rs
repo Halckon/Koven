@@ -191,14 +191,20 @@ pub(crate) fn folding_ranges(
                 }
                 LexemeKind::Trivia(TriviaKind::LineComment) => {
                     let line = span_range(sources, lexeme.span())?.start.line;
-                    match (run_start, run_end) {
-                        (Some(_), Some(prev_end)) if line == prev_end + 1 => {
-                            run_end = Some(line);
+                    let current = run_start.zip(run_end);
+                    match crate::navigation_extras_kernel::step_comment_run(current, line) {
+                        crate::navigation_extras_kernel::CommentRunStep::Extend { start, end } => {
+                            run_start = Some(start);
+                            run_end = Some(end);
                         }
-                        _ => {
+                        crate::navigation_extras_kernel::CommentRunStep::FlushAndStart {
+                            new_start,
+                            new_end,
+                            ..
+                        } => {
                             flush_comment_run(&mut run_start, &mut run_end, &mut seen, &mut out);
-                            run_start = Some(line);
-                            run_end = Some(line);
+                            run_start = Some(new_start);
+                            run_end = Some(new_end);
                         }
                     }
                 }
@@ -278,16 +284,12 @@ fn push_region_fold(
     out: &mut Vec<FoldingRange>,
 ) -> Result<(), PositionMappingError> {
     let range = span_range(sources, span)?;
-    if range.end.line <= range.start.line {
+    let Some(end_line) =
+        crate::navigation_extras_kernel::region_fold_end_line(range.start.line, range.end.line)
+    else {
         return Ok(());
-    }
-    // Keep closing `}` visible on its own line when the region spans 3+ lines.
-    let end_line = if range.end.line > range.start.line + 1 {
-        range.end.line - 1
-    } else {
-        range.end.line
     };
-    if end_line > range.start.line && seen.insert((range.start.line, end_line)) {
+    if seen.insert((range.start.line, end_line)) {
         out.push(FoldingRange {
             start_line: range.start.line,
             start_character: None,
@@ -348,7 +350,10 @@ where
                 && let Some(ty) = typed.expression_type(UnitExpressionId::new(source_unit, expr_id))
             {
                 let len = s.len();
-                if best.is_none_or(|(best_len, _)| len < best_len) {
+                if crate::navigation_extras_kernel::should_replace_innermost_expr(
+                    best.map(|(best_len, _)| best_len),
+                    len,
+                ) {
                     best = Some((len, ty));
                 }
             }

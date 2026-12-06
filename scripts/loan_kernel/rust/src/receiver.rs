@@ -78,6 +78,28 @@ pub fn check(input: &Input<'_>) -> Result<(), Failure> {
     })
 }
 
+/// 核对同一次调用后立即按值返回的根。所有根在调用前均已初始化，
+/// 调用正常完成后只有唯一的 Move 实参可能使根不可用。
+pub fn check_then_return(input: &Input<'_>, returned: Argument) -> Result<(), Failure> {
+    if returned.local >= input.root_mutability.len() {
+        return Err(Failure::Invalid("invalid return root"));
+    }
+    let span = returned.span;
+    if span.start < input.activation.end || span.start >= span.end || span.end > input.source_len {
+        return Err(Failure::Invalid("invalid return span or source order"));
+    }
+    check(input)?;
+    if matches!(input.effect, Effect::Move) && input.operand.local == returned.local {
+        return Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: returned.local,
+            span,
+            conflict: None,
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +161,66 @@ mod tests {
             let mut input = call(effect);
             input.operand.local = 1;
             assert_eq!(check(&input), Ok(()));
+        }
+    }
+
+    #[test]
+    fn only_a_successful_move_can_make_the_immediate_return_unavailable() {
+        let mut input = call(Effect::Move);
+        input.source_len = 13;
+        let mut returned = Argument {
+            local: 0,
+            span: Span { start: 12, end: 13 },
+        };
+        assert_eq!(check_then_return(&input, returned), check(&input));
+        input.operand.local = 1;
+        assert_eq!(check_then_return(&input, returned), Ok(()));
+        returned.local = 1;
+        assert_eq!(
+            check_then_return(&input, returned),
+            Err(Failure::Reject {
+                code: "MOVE_UNAVAILABLE",
+                local: 1,
+                span: returned.span,
+                conflict: None,
+            })
+        );
+        input.root_mutability = &[true, false, false];
+        assert_eq!(
+            check_then_return(
+                &input,
+                Argument {
+                    local: 2,
+                    ..returned
+                }
+            ),
+            Ok(())
+        );
+        for end in [SharedEnd::CallReturn, SharedEnd::InnerReturn(INNER_RETURN)] {
+            input.effect = Effect::Shared(end);
+            assert_eq!(check_then_return(&input, returned), Ok(()));
+        }
+    }
+
+    #[test]
+    fn malformed_return_facts_precede_even_a_conflicting_call() {
+        let mut input = call(Effect::Move);
+        input.source_len = 13;
+        for (local, start, end) in [
+            (2, 12, 13),
+            (0, 11, 13),
+            (0, 12, 12),
+            (0, 13, 12),
+            (0, 12, 14),
+        ] {
+            let returned = Argument {
+                local,
+                span: Span { start, end },
+            };
+            assert!(matches!(
+                check_then_return(&input, returned),
+                Err(Failure::Invalid(_))
+            ));
         }
     }
 

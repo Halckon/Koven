@@ -74,10 +74,17 @@ impl<'e, E> IncomingColumns<'e, E> {
         role: &impl IncomingRole<E>,
     ) -> Result<ColumnMatch, LoweringError> {
         let column = self.collect(role)?;
-        let choice = if let Some(index) = self.columns.iter().position(|other| *other == column) {
-            ColumnMatch::Reused(ColumnId(index))
-        } else {
-            ColumnMatch::Added(self.append(column))
+        let matched = self.columns.iter().position(|other| *other == column);
+        let choice = match lang_codegen_kernel::carry_column_dedup::resolve_carry_column_choice(
+            matched,
+            self.columns.len(),
+        ) {
+            lang_codegen_kernel::carry_column_dedup::CarryColumnChoice::Reused(index) => {
+                ColumnMatch::Reused(ColumnId(index))
+            }
+            lang_codegen_kernel::carry_column_dedup::CarryColumnChoice::Added(_) => {
+                ColumnMatch::Added(self.append(column))
+            }
         };
         self.role_columns.push(choice.column());
         Ok(choice)

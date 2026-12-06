@@ -1,8 +1,8 @@
-//! 根作用域具名资源在正常返回路径上的清理义务。
+//! 具名资源在正常返回路径上的清理义务。
 use std::collections::BTreeMap;
 
 use crate::Failure;
-use crate::input::{Block, BlockId, Edge, Input, LocalId, Mode, Op};
+use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Mode, Op};
 use crate::ownership::Checked;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,11 +26,23 @@ mod flags;
 mod origins;
 pub mod trace;
 mod uniform;
-pub use flags::{FlagWrite, ReturnFlagPlan, return_flags};
+pub use flags::{
+    FlagWrite, FlowFlagPlan, FlowFlagPlan as DagFlagPlan, ImmediateReleases, ReturnFlagPlan,
+    dag_flags, flow_flags, return_flags,
+};
 pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 
 type Owners = BTreeMap<LocalId, ResourceId>;
+
+// 显式寿命查询必须同时验证存储开闭和所有权，再按同一拓扑序处理清理。
+// 纯移动槽与词法槽一样检查可用性和存储开闭，其释放由标志计划单独列出。
+fn checked_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+    crate::ownership::validate_flow_input(input)?;
+    let order = crate::graph::validated_dag_order(input)?;
+    crate::ownership::check_dag(input, &order)?;
+    Ok(order)
+}
 
 // 对每个可达块，按到达它的不同路径数计费，包含入口和 Return 块。
 // 因此单链也按长度收费，串联菱形在枚举或构造部分计划之前就会超限。
@@ -66,13 +78,27 @@ fn check_effects(input: &Input, block: &Block) -> Result<(), Failure> {
     Ok(())
 }
 
+// 两种同步调用都按已校验的形参模式交付整值。先编号再筛选，保留原始实参位置。
+fn owned_arguments<'a>(
+    input: &'a Input,
+    callee: usize,
+    arguments: &'a [Argument],
+) -> impl Iterator<Item = (usize, LocalId)> + 'a {
+    input.callees[callee]
+        .iter()
+        .zip(arguments)
+        .enumerate()
+        .filter(|(_, (param, _))| param.mode == Mode::Own)
+        .map(|(index, (_, arg))| (index, arg.local))
+}
+
 // 同一组资源操作既能传递具体身份，也能传递合流处尚未消除的分歧。
 fn replay_block<T: From<ResourceId>>(
     input: &Input,
     id: BlockId,
     owners: &mut BTreeMap<LocalId, T>,
 ) -> Result<(), Failure> {
-    replay_events(input, id, owners, T::from, |_, _, _, _| {})
+    replay_events(input, id, owners, |_| true, T::from, |_, _, _, _| {})
 }
 
 // 回调保留交付或析构的语句、动作、持有槽及该次资源身份。
@@ -80,11 +106,30 @@ fn replay_events<T>(
     input: &Input,
     id: BlockId,
     owners: &mut BTreeMap<LocalId, T>,
+    tracked: impl Fn(LocalId) -> bool,
     mut init: impl FnMut(ResourceId) -> T,
     mut emit: impl FnMut(usize, trace::Disposition, LocalId, T),
 ) -> Result<(), Failure> {
+    // 整图已检查所有槽。移交和赋值两端同型，未追踪的槽无需建立或携带资源实例。
     let block = &input.blocks[id];
     for (init_index, stmt) in block.statements.iter().enumerate() {
+        let mut call = |callee, arguments: &[Argument]| -> Result<(), Failure> {
+            for (argument, owner) in owned_arguments(input, callee, arguments) {
+                if !tracked(owner) {
+                    continue;
+                }
+                let resource = owners
+                    .remove(&owner)
+                    .ok_or(Failure::Invalid("checked own argument has no resource"))?;
+                emit(
+                    init_index,
+                    trace::Disposition::Own { argument },
+                    owner,
+                    resource,
+                );
+            }
+            Ok(())
+        };
         match &stmt.op {
             // 存储开闭已经过整图验证。关闭空槽（包括移交后的槽）没有析构义务。
             Op::StorageLive(_) => {}
@@ -99,6 +144,9 @@ fn replay_events<T>(
                 }
             }
             Op::Init(local) | Op::ReplaceFresh(local) => {
+                if !tracked(*local) {
+                    continue;
+                }
                 let fresh = init(ResourceId {
                     block: id,
                     init_index,
@@ -111,12 +159,18 @@ fn replay_events<T>(
                 owners.insert(*local, fresh);
             }
             Op::Move(local) => {
+                if !tracked(*local) {
+                    continue;
+                }
                 let resource = owners
                     .remove(local)
                     .ok_or(Failure::Invalid("checked move has no source resource"))?;
                 emit(init_index, trace::Disposition::Move, *local, resource);
             }
             Op::ReplaceFrom { source, to } => {
+                if !tracked(*to) {
+                    continue;
+                }
                 let rhs = owners.remove(&source.local).ok_or(Failure::Invalid(
                     "checked assignment has no source resource",
                 ))?;
@@ -126,34 +180,19 @@ fn replay_events<T>(
                 }
                 owners.insert(*to, rhs);
             }
-            Op::Transfer { from, to } => {
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => {
+                if !tracked(*to) {
+                    continue;
+                }
                 let resource = owners
                     .remove(from)
                     .ok_or(Failure::Invalid("checked transfer has no source resource"))?;
                 owners.insert(*to, resource);
             }
-            Op::CallSharedFieldOwn { .. } => {
-                return Err(Failure::Unsupported(
-                    "cleanup does not model projected calls",
-                ));
-            }
-            Op::CallUnit { callee, arguments } => {
-                for (index, (param, arg)) in
-                    input.callees[*callee].iter().zip(arguments).enumerate()
-                {
-                    if param.mode == Mode::Own {
-                        let resource = owners
-                            .remove(&arg.local)
-                            .ok_or(Failure::Invalid("checked own argument has no resource"))?;
-                        emit(
-                            init_index,
-                            trace::Disposition::Own { argument: index },
-                            arg.local,
-                            resource,
-                        );
-                    }
-                }
-            }
+            Op::CallUnit { callee, arguments } => call(*callee, arguments)?,
+            Op::CallSharedFieldOwn {
+                callee, arguments, ..
+            } => call(*callee, arguments)?,
         }
     }
     Ok(())

@@ -88,19 +88,28 @@ pub(crate) fn completions_at_with_options(
     let mut items = compute_completions(snapshot, source_unit, source_id, offset);
     if snippet_support {
         for item in &mut items {
-            let is_callable = matches!(
-                item.kind,
-                Some(CompletionItemKind::FUNCTION | CompletionItemKind::METHOD)
-            ) || (item.kind == Some(CompletionItemKind::ENUM_MEMBER)
-                && item.detail.as_deref().is_some_and(|d| d.starts_with('(')));
-            if is_callable && item.insert_text.is_none() {
-                let empty_params = item.detail.as_deref().is_some_and(|d| d.starts_with("()"));
-                item.insert_text = Some(if empty_params {
-                    format!("{}()", item.label)
-                } else {
-                    format!("{}($1)", item.label)
-                });
-                item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+            let is_payload_enum_ctor = item.kind == Some(CompletionItemKind::ENUM_MEMBER)
+                && item.detail.as_deref().is_some_and(|d| d.starts_with('('));
+            let snippet_kind = if is_payload_enum_ctor {
+                Some(CompletionItemKind::FUNCTION)
+            } else {
+                item.kind
+            };
+            let empty_params = item.detail.as_deref().is_some_and(|d| d.starts_with("()"));
+            match crate::completion_kernel::classify_completion_snippet(
+                snippet_kind,
+                item.insert_text.is_some(),
+                empty_params,
+            ) {
+                crate::completion_kernel::CompletionSnippetAction::EmptyParens => {
+                    item.insert_text = Some(format!("{}()", item.label));
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                }
+                crate::completion_kernel::CompletionSnippetAction::PlaceholderArg => {
+                    item.insert_text = Some(format!("{}($1)", item.label));
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                }
+                crate::completion_kernel::CompletionSnippetAction::KeepPlain => {}
             }
         }
     }
@@ -264,11 +273,10 @@ fn dot_completions(
                             .zip(qualifier.iter())
                             .all(|(a, b)| a.as_str() == *b)
                 });
-            let accessible = decl.source_unit() == source_unit
-                || matches!(
-                    decl.visibility(),
-                    DeclarationVisibility::Public | DeclarationVisibility::Internal
-                );
+            let accessible = crate::completion_kernel::top_level_accessible(
+                decl.source_unit() == source_unit,
+                decl.visibility(),
+            );
             if matches_pkg && accessible && matches_prefix(decl.name(), &prefix_lower) {
                 let detail = typed.and_then(|t| decl_detail(decl.id(), t, names));
                 insert_item(
@@ -378,11 +386,10 @@ fn dot_completions(
                             .zip(pkg_segs.iter())
                             .all(|(a, b)| a.as_str() == *b)
                 });
-            let accessible = decl.source_unit() == source_unit
-                || matches!(
-                    decl.visibility(),
-                    DeclarationVisibility::Public | DeclarationVisibility::Internal
-                );
+            let accessible = crate::completion_kernel::top_level_accessible(
+                decl.source_unit() == source_unit,
+                decl.visibility(),
+            );
             if pkg_matches && accessible {
                 add_target_dot_completions(
                     names,
@@ -472,7 +479,7 @@ fn add_target_dot_completions(
     {
         let inside_decl = is_inside_nominal_decl(parsed_files, decl, caller_unit, cursor_offset);
         for member in nominal.companion_members() {
-            if (inside_decl || member.visibility() != DeclarationVisibility::Private)
+            if crate::completion_kernel::member_accessible(inside_decl, member.visibility())
                 && matches_prefix(member.name(), prefix_lower)
             {
                 insert_item(
@@ -709,7 +716,7 @@ fn add_nominal_instance_members(
 ) {
     let inside_owner = is_inside_nominal_decl(parsed_files, owner_decl, caller_unit, cursor_offset);
     for field in nominal.fields() {
-        if (inside_owner || field.visibility() != DeclarationVisibility::Private)
+        if crate::completion_kernel::member_accessible(inside_owner, field.visibility())
             && matches_prefix(field.name(), prefix_lower)
         {
             insert_item(
@@ -722,7 +729,7 @@ fn add_nominal_instance_members(
         }
     }
     for member in nominal.members() {
-        if (inside_owner || member.visibility() != DeclarationVisibility::Private)
+        if crate::completion_kernel::member_accessible(inside_owner, member.visibility())
             && matches_prefix(member.name(), prefix_lower)
         {
             insert_item(
@@ -757,7 +764,7 @@ fn add_nominal_instance_members(
         let inside_iface =
             is_inside_nominal_decl(parsed_files, iface_decl, caller_unit, cursor_offset);
         for member in iface_nominal.members() {
-            if (inside_iface || member.visibility() != DeclarationVisibility::Private)
+            if crate::completion_kernel::member_accessible(inside_iface, member.visibility())
                 && matches_prefix(member.name(), prefix_lower)
             {
                 insert_item(
@@ -821,11 +828,8 @@ fn scope_completions(
             continue;
         }
         let detail = typed.and_then(|t| decl_detail(decl.id(), t, names));
-        let rank = if Some(decl.package()) == current_pkg {
-            "1"
-        } else {
-            "2"
-        };
+        let rank =
+            crate::completion_kernel::declaration_rank_tag(Some(decl.package()) == current_pkg);
         insert_item(
             &mut items,
             &visible_name,
@@ -975,18 +979,5 @@ fn decl_completion_kind(
 }
 
 fn map_completion_kind(kind: FrontSymbolKind) -> CompletionItemKind {
-    match kind {
-        FrontSymbolKind::Function => CompletionItemKind::FUNCTION,
-        FrontSymbolKind::Constant => CompletionItemKind::CONSTANT,
-        FrontSymbolKind::Variable
-        | FrontSymbolKind::ValueParameter
-        | FrontSymbolKind::ForBinding
-        | FrontSymbolKind::LambdaParameter
-        | FrontSymbolKind::DestructuringBinding => CompletionItemKind::VARIABLE,
-        FrontSymbolKind::Field => CompletionItemKind::FIELD,
-        FrontSymbolKind::EnumVariant => CompletionItemKind::ENUM_MEMBER,
-        FrontSymbolKind::Classifier => CompletionItemKind::CLASS,
-        FrontSymbolKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
-        _ => CompletionItemKind::TEXT,
-    }
+    crate::completion_kernel::map_completion_kind(kind)
 }
