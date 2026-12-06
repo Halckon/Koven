@@ -1,7 +1,8 @@
 //! 从单层 if 的真假两臂重放到共同出口，省略 else 时假路径直接进入后缀。
 mod arm_local;
-use super::{Event, Outcome, Source, caller, with_caller};
+use super::{ArgumentOrder, CallerBody, Event, Outcome, Source, Span, caller, with_caller};
 pub(crate) use arm_local::{ArmLocalPaths, arm_local_paths};
+use koven_offline_kernel::Failure;
 use lang_frontend::{
     ast::StatementId,
     name_resolution::UnitSymbolId,
@@ -20,6 +21,7 @@ impl Source<'_> {
         &self,
         id: StatementId,
         guard: UnitSymbolId,
+        require_else: bool,
     ) -> Result<Option<[&[StatementId]; 2]>, String> {
         let Expression::If {
             condition,
@@ -35,6 +37,7 @@ impl Source<'_> {
         }
         let other = match else_branch {
             Some(id) => self.arm_statements(*id)?,
+            None if require_else => return Err("project caller requires an explicit else".into()),
             None => &[],
         };
         Ok(Some([self.arm_statements(*then_branch)?, other]))
@@ -54,31 +57,44 @@ pub(crate) fn branch_outcomes(
         wrapper,
         caller,
         binding,
-        |facts, proof, mut body| {
-            let guard = body.guard.ok_or("requires a resolved Boolean guard")?;
-            let mut branch = None;
-            for (index, &statement) in body.remaining.iter().enumerate() {
-                if let Some(arms) = facts.guarded_arms(statement, guard)?
-                    && branch.replace((index, arms)).is_some()
-                {
-                    return Err("requires exactly one if on the caller guard".into());
-                }
-            }
-            let (index, arms) = branch.ok_or("missing caller branch")?;
-            let before = &body.remaining[..index];
-            let after = &body.remaining[index + 1..];
-            // 只有两条完整路径均通过结构验证才交付结果。每条都经过同一份前缀和合流后缀。
-            let [left, right] = arms.map(|arm| {
-                body.input.events.clear();
-                body.input.parameters.clear();
-                for &statement in before.iter().chain(arm).chain(after) {
-                    body.push(facts, statement)?;
-                }
-                body.input.events.push(Event::End { at: body.scope.end });
-                caller::check_at_scope_exit(proof, &body.input, body.order, body.scope)
-                    .map_err(|e| format!("branch path: {e:?}"))
-            });
-            Ok([left?, right?])
+        |facts, proof, body| {
+            body.branch_paths(facts, false, |input, order, scope| {
+                caller::check_at_scope_exit(proof, input, order, scope)
+            })
         },
     )
+}
+
+impl CallerBody<'_> {
+    /// 只有两条完整路径均通过结构验证才交付结果。每条都经过同一份前缀和合流后缀。
+    /// `require_else` 为真时拒绝省略 else 的分支。
+    pub(in super::super) fn branch_paths(
+        mut self,
+        facts: &Source<'_>,
+        require_else: bool,
+        check: impl Fn(&caller::Input, ArgumentOrder, Span) -> Result<Outcome, Failure>,
+    ) -> Result<[Outcome; 2], String> {
+        let guard = self.guard.ok_or("requires a resolved Boolean guard")?;
+        let mut branch = None;
+        for (index, &statement) in self.remaining.iter().enumerate() {
+            if let Some(arms) = facts.guarded_arms(statement, guard, require_else)?
+                && branch.replace((index, arms)).is_some()
+            {
+                return Err("requires exactly one if on the caller guard".into());
+            }
+        }
+        let (index, arms) = branch.ok_or("missing caller branch")?;
+        let before = &self.remaining[..index];
+        let after = &self.remaining[index + 1..];
+        let [left, right] = arms.map(|arm| {
+            self.input.events.clear();
+            self.input.parameters.clear();
+            for &statement in before.iter().chain(arm).chain(after) {
+                self.push(facts, statement)?;
+            }
+            self.input.events.push(Event::End { at: self.scope.end });
+            check(&self.input, self.order, self.scope).map_err(|e| format!("branch path: {e:?}"))
+        });
+        Ok([left?, right?])
+    }
 }
