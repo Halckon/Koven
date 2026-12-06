@@ -701,7 +701,12 @@ fn add_missing_interface_member_actions(
                     let pname = p.name().unwrap_or("_");
                     let pty = format_type_in_scope(p.ty(), typed, names, visible_types, true, 0)
                         .unwrap_or_else(|| "Any".to_owned());
-                    params.push(format!("{pname}: {pty}"));
+                    let mode_prefix = match p.mode() {
+                        ParameterMode::Value => "own ",
+                        ParameterMode::Borrow => "",
+                        ParameterMode::Inout => "inout ",
+                    };
+                    params.push(format!("{mode_prefix}{pname}: {pty}"));
                 }
                 let ret = format_type_in_scope(
                     member.return_type(),
