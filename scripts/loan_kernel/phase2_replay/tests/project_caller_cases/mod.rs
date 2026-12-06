@@ -371,4 +371,24 @@ fn the_straight_project_query_checks_the_caller_signature_before_its_body_or_pro
             .unwrap_err()
         });
     assert_eq!(errors, ["requires a parameterless straight-line caller"; 3]);
+
+    // 第三文件调用方同样在读取函数体和建立证明之前按签名拒绝。
+    let (wrapper, client) = split_caller(&app);
+    let wrong_wrapper = wrapper.replace("leaf(second, source)", "leaf(source, second)");
+    let errors = [
+        (wrapper, client.as_str(), "view"),
+        (&wrong_wrapper, &client, "view"),
+        (wrapper, &client, "missing"),
+    ]
+    .map(|(wrapper, client, binding)| {
+        super::origin_input::project_caller_in(
+            [(CLIENT, client), (APP, wrapper), (LIB, LEAF)],
+            (LIB, "leaf"),
+            (APP, "nameOf"),
+            (CLIENT, "probe"),
+            binding,
+        )
+        .unwrap_err()
+    });
+    assert_eq!(errors, ["requires a parameterless straight-line caller"; 3]);
 }
