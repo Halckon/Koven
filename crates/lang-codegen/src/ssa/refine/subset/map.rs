@@ -12,7 +12,7 @@ use lang_frontend::{
     parser::{BinaryOperator, Expression},
     type_checking::{
         BuiltinType, Copyability, IntrinsicTypeConstructor, UnitCallReceiverOrigin,
-        UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitExpressionId, UnitMapContainsForm, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -211,15 +211,22 @@ impl Checker<'_, '_> {
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.key().source_unit() != self.inputs.source_unit
             || self.c(descriptor.key_type()) != key_ty
-            || !(self.named_map_owner(recv_expr, map_ty, true).is_some()
-                || (self.expression_type_of(descriptor.receiver()) == Some(map_ty)
-                    && self.expression(recv_expr)))
         {
             return false;
         }
+        let owner = |checker: &mut Self| {
+            checker.named_map_owner(recv_expr, map_ty, true).is_some()
+                || checker.expression(recv_expr)
+        };
         let key = descriptor.key().expression();
-        let ok = self.key_or_nothing(key, key_ty)
-            && (self.borrowed_string_name(key) || self.expression(key));
+        let key_is_supported = |checker: &mut Self| {
+            checker.key_or_nothing(key, key_ty)
+                && (checker.borrowed_string_name(key) || checker.expression(key))
+        };
+        let ok = match descriptor.form() {
+            UnitMapContainsForm::Method => owner(self) && key_is_supported(self),
+            UnitMapContainsForm::Infix { .. } => key_is_supported(self) && owner(self),
+        };
         self.migrated |= ok;
         ok
     }

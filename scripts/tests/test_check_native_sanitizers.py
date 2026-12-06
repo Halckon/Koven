@@ -4,6 +4,7 @@ import errno
 import importlib.util
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -437,7 +438,7 @@ class ConformanceSanitizerTests(unittest.TestCase):
     def test_requires_all_original_program_and_mode_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             export = Path(temporary)
-            for program, method in (("raii_state_machine", "Session.apply"), ("varint_codec", "Reader.next")):
+            for program, method in GATE.CONFORMANCE_PROGRAMS.items():
                 fixture = ROOT / "conformance/programs" / program
                 original = (fixture / "main.ko").read_bytes()
                 for mode, source in (("single", original), ("project", b"package app\n" + original)):
@@ -447,19 +448,21 @@ class ConformanceSanitizerTests(unittest.TestCase):
                     (case / "expected.txt").write_bytes((fixture / "expected.txt").read_bytes())
                     for name in ("raw.ll", "asan.ll"):
                         (case / name).write_text(name + "\n")
-                    (case / "functions.txt").write_text(f"f7.sample.{method}.s16\n")
+                    package = ".app" if mode == "project" else ""
+                    (case / "functions.txt").write_text(f"f7.koven{package}.{method}.s16\n")
 
             actual = GATE.conformance_identities(export)
             self.assertEqual({row["case"] for row in actual}, {
                 "raii_state_machine-single", "raii_state_machine-project",
                 "varint_codec-single", "varint_codec-project",
+                "word_count-single", "word_count-project",
             })
             project = next(row for row in actual if row["case"] == "varint_codec-project")
             self.assertEqual(project["project_transform"]["target_relpath"], "src/app/main.ko")
             self.assertNotIn("project_toml_sha256", project["project_transform"])
             self.assertEqual(project["project_transform"]["transformed_source_sha256"],
                              project["files"]["main.ko"])
-            self.assertEqual(project["asan_witness"], "f7.sample.Reader.next.s16")
+            self.assertEqual(project["asan_witness"], "f7.koven.app.Reader.next.s16")
 
             case = export / "varint_codec-project"
             for name in ("main.ko", "expected.txt"):
@@ -526,6 +529,65 @@ class StaticProviderSelectionContracts(unittest.TestCase):
         self.assertIn('len(labels) != 12 or set(labels) != expected_labels', gate)
         self.assertIn('check_map(output, artifacts, clang, symbolizer, asan_env, lsan_entry)', gate)
         self.assertLess(gate.index('provider-identities.json'), gate.index('    for label in labels:'))
+
+
+class ConformanceProgramIdentityTests(unittest.TestCase):
+    WITNESSES = {
+        "raii_state_machine-single": "f4.koven.Session.apply.s27",
+        "raii_state_machine-project": "f4.koven.app.Session.apply.s27",
+        "varint_codec-single": "f7.koven.Reader.next.s16",
+        "varint_codec-project": "f7.koven.app.Reader.next.s16",
+        "word_count-single": "f0.koven.countWords.d30",
+        "word_count-project": "f0.koven.app.countWords.d30",
+    }
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.export = root / "export"
+        self.export.mkdir()
+        # These are the function names and layout paths recorded by the rooted exporter.
+        for label, witness in self.WITNESSES.items():
+            program, mode = label.rsplit("-", 1)
+            fixture = ROOT / "conformance/programs" / program
+            case = self.export / label
+            case.mkdir()
+            header = b"package app\n" if mode == "project" else b""
+            (case / "main.ko").write_bytes(header + (fixture / "main.ko").read_bytes())
+            (case / "expected.txt").write_bytes((fixture / "expected.txt").read_bytes())
+            (case / "functions.txt").write_text(witness + "\n")
+            (case / "raw.ll").touch()
+            (case / "asan.ll").touch()
+
+    def test_rust_exporter_and_identity_gate_register_the_same_programs(self):
+        source = (ROOT / "crates/lang-codegen/src/native_sanitizer_tests/conformance.rs").read_text()
+        program_loop = source.split("for (name, source, expected) in [", 1)[1].split("]", 1)[0]
+        self.assertCountEqual(re.findall(r'program!\("([a-z_]+)"\)', program_loop),
+                              GATE.CONFORMANCE_PROGRAMS)
+
+    def test_registered_layouts_use_their_exact_witness(self):
+        identities = GATE.conformance_identities(self.export)
+        self.assertEqual({row["case"]: row["asan_witness"] for row in identities},
+                         self.WITNESSES)
+
+    def test_incomplete_and_unknown_layouts_are_rejected(self):
+        case = self.export / "word_count-project"
+        parked = case.rename(self.export.parent / case.name)
+        with self.assertRaisesRegex(AssertionError, "registered conformance program/mode exports"):
+            GATE.conformance_identities(self.export)
+        parked.rename(case)
+        (self.export / "word_count-unknown").mkdir()
+        with self.assertRaisesRegex(AssertionError, "registered conformance program/mode exports"):
+            GATE.conformance_identities(self.export)
+
+    def test_wrong_or_duplicate_word_count_witnesses_are_rejected(self):
+        definitions = self.export / "word_count-single" / "functions.txt"
+        for names in ("f0.koven.main.d30\n", "f0.koven.app.countWords.d30\n",
+                      "f0.koven.countWordsExtra.d30\n",
+                      "f0.koven.countWords.d30\nf1.koven.countWords.d31\n"):
+            with self.subTest(names=names):
+                definitions.write_text(names)
+                with self.assertRaisesRegex(AssertionError, "word_count-single: expected one emitted countWords"):
+                    GATE.conformance_identities(self.export)
 
 
 if __name__ == "__main__":

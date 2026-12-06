@@ -7,7 +7,8 @@ use lang_frontend::{
     parser::{AssignmentOperator, BinaryOperator as Operator, Expression},
     source::Span,
     type_checking::{
-        BuiltinType, Copyability, IntrinsicTypeConstructor, UnitExpressionId, UnitTypeKind,
+        BuiltinType, Copyability, IntrinsicTypeConstructor, UnitExpressionId, UnitMapContainsForm,
+        UnitTypeKind,
     },
 };
 
@@ -145,27 +146,34 @@ impl UnitExpressionLowerer<'_> {
             .typed
             .map_contains(id)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let Some((owner, _)) = self.lower_map_operand(descriptor.receiver().expression(), span)?
-        else {
+        let map = descriptor.receiver().expression();
+        let key = descriptor.key().expression();
+        let infix = matches!(descriptor.form(), UnitMapContainsForm::Infix { .. });
+        let (first, second) = if infix { (key, map) } else { (map, key) };
+        let Some((first, _)) = self.lower_map_operand(first, span)? else {
             return Ok(LoweredValue::Diverged);
         };
         let pending_start = self.pending_operands.len();
-        self.pending_operands.push(owner);
-        let key_span = self
+        self.pending_operands.push(first);
+        let second_span = self
             .parsed
             .ast()
             .expressions()
-            .get(descriptor.key().expression())
+            .get(second)
             .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?
             .span();
-        let Some((key, _)) = self.lower_map_operand(descriptor.key().expression(), key_span)?
-        else {
+        let Some((second, _)) = self.lower_map_operand(second, second_span)? else {
             self.pending_operands.truncate(pending_start);
             return Ok(LoweredValue::Diverged);
         };
-        let owner = self.pending_operands.get(pending_start).copied();
+        let first = self.pending_operands.get(pending_start).copied();
         self.pending_operands.truncate(pending_start);
-        let owner = owner.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        let first = first.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        let (owner, key) = if infix {
+            (second, first)
+        } else {
+            (first, second)
+        };
         let bool_ty = self.expression_ssa_type(expression, span)?;
         let result_id = self
             .function
@@ -179,8 +187,13 @@ impl UnitExpressionLowerer<'_> {
         let Some(EntityId::Value(val)) = result_id.1.first().copied() else {
             return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
         };
+        let result = if let UnitMapContainsForm::Infix { negated: true } = descriptor.form() {
+            self.append_scalar(Operation::BooleanNot { operand: val }, bool_ty, span)?
+        } else {
+            LoweredValue::Value(val)
+        };
         self.emit_drops(UnitDropPoint::CallReturn(id))?;
-        Ok(LoweredValue::Value(val))
+        Ok(result)
     }
 
     pub(super) fn lower_map_put(

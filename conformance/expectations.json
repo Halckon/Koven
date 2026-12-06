@@ -2646,7 +2646,7 @@
       "oracle_derivation": "encodes and decodes ZigZag/LEB128 varints over MutableList<UByte> with bitwise shifts and Result checks, printing roundtrip values"
     },
     "word_count": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "e0acd2673ee5ce051246067fb593f7fd4bb6da759aa60ccd0e031629149fb5de",
       "source_lines": 50,
       "source_bytes": 1421,
@@ -2656,15 +2656,6 @@
       "expected_lines": 16,
       "expected_bytes": 187,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "FE:L0165"
-      ],
-      "roadmap_blockers": [
-        "N02",
-        "N03",
-        "L1",
-        "L2"
-      ],
       "oracle_derivation": "counts word frequencies in insertion order over MutableMap<String, Int> and prints summary lines"
     },
     "worker_pipeline": {

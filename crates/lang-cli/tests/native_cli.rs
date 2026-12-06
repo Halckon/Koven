@@ -17,6 +17,8 @@ mod enum_case_borrow;
 mod checked_integer_conversion;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/map_membership.rs"]
+mod map_membership;
 #[path = "native_cli/numeric_iteration.rs"]
 mod numeric_iteration;
 #[path = "native_cli/while_flow.rs"]

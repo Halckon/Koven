@@ -46,7 +46,11 @@ fn v1_programs_export_verified_sanitizer_ir() {
     let directory = std::env::var_os("KOVEN_SANITIZER_CONFORMANCE_ARTIFACTS")
         .map_or_else(|| temporary.join("conformance"), PathBuf::from);
     fs::create_dir(&directory).expect("conformance sanitizer export directory must be new");
-    for (name, source, expected) in [program!("raii_state_machine"), program!("varint_codec")] {
+    for (name, source, expected) in [
+        program!("raii_state_machine"),
+        program!("varint_codec"),
+        program!("word_count"),
+    ] {
         let project = format!("package app\n{source}");
         for (mode, root, path, text) in [
             ("single", "single", "main.ko", source),
@@ -95,7 +99,7 @@ fn export_ir(directory: &Path, label: &str, root: &str, path: &str, text: &str) 
     let (typed, owned) = analyze_basic_unit_ownership(sources, &inputs, names, &types, typed)
         .unwrap()
         .into_result()
-        .expect("both programs use the basic Unit capability");
+        .expect("conformance programs use the basic Unit capability");
     assert!(
         owned.diagnostics().is_empty(),
         "{label}: {:?}",

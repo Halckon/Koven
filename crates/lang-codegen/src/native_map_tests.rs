@@ -766,3 +766,28 @@ fn map_put_control_exit_cases() -> Vec<(String, String, String)> {
     }
     cases
 }
+
+#[test]
+fn native_map_membership_frees_keys_on_normal_and_early_paths() {
+    let source = r#"
+fun key(): String = "live".clone()
+fun table(): Map<String, Int> = mapOf<String, Int>()
+fun query(stop: Boolean): Boolean {
+    return key() !in (if (stop) { return false } else { table() })
+}
+fun borrowed(borrow key: String, stop: Boolean): Boolean {
+    return key in (if (stop) { return true } else { table() })
+}
+fun entry(): Unit {
+    if (query(true) || !query(false)) { error("temporary paths") }
+    val word = key()
+    if (!borrowed(word, true) || borrowed(word, false)) { error("borrowed paths") }
+    println(word)
+}
+"#;
+    let llvm = super::boxed_enum_tests::lower_to_llvm("map_membership_key_drops.ko", source);
+    // The early temporary is first. Each completed query drops its own Map buckets.
+    // The normal temporary is released after its Map, then the caller's key last.
+    let run = super::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 2, 1, 4, 3]);
+    super::boxed_enum_tests::assert_success(&run, b"live\n");
+}

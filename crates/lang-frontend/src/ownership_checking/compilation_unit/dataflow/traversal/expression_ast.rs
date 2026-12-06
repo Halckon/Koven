@@ -119,7 +119,9 @@ impl Checker<'_> {
                 right,
                 ..
             } => {
-                if self.uses_string_binary_operands(left, operator, right) {
+                if self.is_infix_map_membership(id) {
+                    self.check_map_membership(id, left, right, state)
+                } else if self.uses_string_binary_operands(left, operator, right) {
                     self.check_binary_read(id, left, right, state)
                 } else {
                     let flows = self.check_expression(left, state, ExpressionUse::Read)?;

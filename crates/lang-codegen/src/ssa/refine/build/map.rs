@@ -6,7 +6,7 @@ use lang_frontend::{
     ownership_checking::UnitDropPoint,
     parser::{BinaryOperator, Expression},
     source::Span,
-    type_checking::{BuiltinType, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, UnitMapContainsForm, UnitTypeId, UnitTypeKind},
 };
 
 use super::{Builder, Lowered};
@@ -136,44 +136,64 @@ impl Builder<'_, '_> {
             .map_contains(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver().expression();
-        let view = self.narrowed_view(receiver)?;
-        let (owner, drop_receiver) = if let Some(view) = view {
-            (view, true)
-        } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
-            (
-                self.borrowed
-                    .get(&symbol)
-                    .or_else(|| self.bindings.get(&symbol))
-                    .copied()
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
-                false,
-            )
-        } else {
-            let Some(slot) = self.required(receiver)? else {
-                return Ok(Lowered::Diverged);
-            };
-            (slot, true)
+        let key = descriptor.key().expression();
+        let (map_operand, key_operand) = match descriptor.form() {
+            UnitMapContainsForm::Method => {
+                let Some(map_operand) = self.map_contains_owner(receiver, span)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                (map_operand, self.map_contains_key(key)?)
+            }
+            UnitMapContainsForm::Infix { .. } => {
+                let Some(key_operand) = self.map_contains_key(key)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                let Some(map_operand) = self.map_contains_owner(receiver, span)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                (map_operand, Some(key_operand))
+            }
         };
-        let key_expr = descriptor.key().expression();
-        let key = if let Some(loan) = self.borrowed_string_loan(key_expr)? {
-            loan
-        } else {
-            let Some(slot) = self.required(key_expr)? else {
-                return Ok(Lowered::Diverged);
-            };
-            slot
+        let Some(key) = key_operand else {
+            return Ok(Lowered::Diverged);
         };
-        let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
-        let result = self.value(
-            ROp::MapContains { owner, key },
-            EntityType::Value(result_ty),
-            span,
-        )?;
+        let (owner, drop_receiver) = map_operand;
+        let mut result = self.typed_value(ROp::MapContains { owner, key }, expression)?;
+        if let UnitMapContainsForm::Infix { negated: true } = descriptor.form() {
+            result = self.typed_value(ROp::BooleanNot { operand: result }, expression)?;
+        }
         if drop_receiver {
             self.drop_receiver_chain(receiver)?;
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Value(result))
+    }
+
+    fn map_contains_owner(
+        &mut self,
+        receiver: ExpressionId,
+        span: Span,
+    ) -> Result<Option<(Slot, bool)>, LoweringError> {
+        if let Some(view) = self.narrowed_view(receiver)? {
+            return Ok(Some((view, true)));
+        }
+        if let Ok(symbol) = self.named_container_symbol(receiver, span) {
+            let owner = self
+                .borrowed
+                .get(&symbol)
+                .or_else(|| self.bindings.get(&symbol))
+                .copied()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            return Ok(Some((owner, false)));
+        }
+        Ok(self.required(receiver)?.map(|slot| (slot, true)))
+    }
+
+    fn map_contains_key(&mut self, key: ExpressionId) -> Result<Option<Slot>, LoweringError> {
+        if let Some(loan) = self.borrowed_string_loan(key)? {
+            return Ok(Some(loan));
+        }
+        self.required(key)
     }
 
     pub(super) fn map_put(
