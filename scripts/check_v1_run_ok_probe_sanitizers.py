@@ -109,10 +109,12 @@ def check_batch(directory, probes, exporter=None):
     native.assert_export_ran(result.stdout.decode(), RUN_OK_EXPORT_TEST)
 
     identities = verify_exports(directory / "probe-fixtures", probes)
-    return check_layouts(directory, identities, clang, symbolizer)
+    # SPEC-0884：stderr 同属 oracle（如 z12）；未声明的探针仍要求为空。
+    stderr_oracles = {name: spec.get("stderr", "").encode("utf-8") for name, spec in probes.items()}
+    return check_layouts(directory, identities, clang, symbolizer, stderr_oracles)
 
 
-def check_layouts(directory, identities, clang, symbolizer):
+def check_layouts(directory, identities, clang, symbolizer, stderr_oracles=None):
     asan_env = dict(
         ASAN_OPTIONS="detect_leaks=0:halt_on_error=1:abort_on_error=0:exitcode=86",
         ASAN_SYMBOLIZER_PATH=str(symbolizer),
@@ -125,7 +127,9 @@ def check_layouts(directory, identities, clang, symbolizer):
         label = identity["case"]
         case = directory / "probe-fixtures" / label
         try:
-            access = check_layout(case, identity, clang, asan_env, lsan_entry)
+            probe = Path(identity["fixture"]).stem
+            expected_stderr = (stderr_oracles or {}).get(probe, b"")
+            access = check_layout(case, identity, clang, asan_env, lsan_entry, expected_stderr)
         except (AssertionError, OSError, ValueError, subprocess.TimeoutExpired) as error:
             failed.append(dict(case=label, error=str(error)))
             continue
@@ -140,7 +144,7 @@ def check_layouts(directory, identities, clang, symbolizer):
     return completed
 
 
-def check_layout(case, identity, clang, asan_env, lsan_entry):
+def check_layout(case, identity, clang, asan_env, lsan_entry, expected_stderr=b""):
     raw = case / "raw.ll"
     marked = case / "asan.ll"
     instrumented = case / "asan.instrumented.ll"
@@ -152,7 +156,7 @@ def check_layout(case, identity, clang, asan_env, lsan_entry):
     native.checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-c", instrumented, "-o", asan_object],
                    case, "build-asan-object")
     native.check_clean_llvm(case, label, raw, asan_object, (case / "expected.txt").read_bytes(),
-                            clang, asan_env["ASAN_SYMBOLIZER_PATH"], asan_env, lsan_entry)
+                            clang, asan_env["ASAN_SYMBOLIZER_PATH"], asan_env, lsan_entry, expected_stderr)
     return access
 
 

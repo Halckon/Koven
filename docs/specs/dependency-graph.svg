@@ -197,6 +197,9 @@
   <path d="M 7916 138 C 7916 170, 9236 188, 9236 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8972 312 C 8972 344, 4220 344, 4220 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8972 312 C 8972 344, 3428 656, 3428 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 7124 450 C 7124 482, 4484 500, 4484 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 8180 138 C 8180 170, 4484 500, 4484 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 9500 120 C 9500 152, 4484 500, 4484 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 5012 92, 5012 257, 9724 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 5184 92, 5184 266, 10068 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1012,6 +1015,11 @@
   <rect x="9380" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="9500" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0883</text>
   <text x="9500" y="105" text-anchor="middle" font-size="13">Char 码点</text>
+  <rect x="4364" y="532" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="4484" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0884</text>
+  <text x="4484" y="573" text-anchor="middle" font-size="13">Guide v0.54–v0</text>
+  <text x="4484" y="591" text-anchor="middle" font-size="13">.60 新能力的 confo</text>
+  <text x="4484" y="609" text-anchor="middle" font-size="13">rmance 探针</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，551 份</text>

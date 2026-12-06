@@ -739,6 +739,7 @@ subgraph Gactive["现行 active"]
   S0881["S0881<br/>Float 与 Double 常量"]
   S0882["S0882<br/>浮点与整数的显式转换"]
   S0883["S0883<br/>Char 码点"]
+  S0884["S0884<br/>Guide v0.54–v0.60 新能力的 conformance 探针"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2098,6 +2099,9 @@ S0873 --> S0874
 S0873 --> S0876
 S0874 --> S0778
 S0874 --> S0841
+S0875 --> S0884
+S0877 --> S0884
+S0883 --> S0884
 ```
 
 ## 节点链接
@@ -2832,6 +2836,7 @@ S0874 --> S0841
 | SPEC-0881 | active | [0881-float-constants.md](../../specs/active/0881-float-constants.md) |
 | SPEC-0882 | active | [0882-float-integer-conversions.md](../../specs/active/0882-float-integer-conversions.md) |
 | SPEC-0883 | active | [0883-char-code-points.md](../../specs/active/0883-char-code-points.md) |
+| SPEC-0884 | active | [0884-v2-feature-probes.md](../../specs/active/0884-v2-feature-probes.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

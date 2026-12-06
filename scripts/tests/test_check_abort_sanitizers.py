@@ -58,6 +58,12 @@ class AbortSanitizerTests(unittest.TestCase):
             "p45_abort_message-project": ("app.main", b"abort: boom\n  at src/app/main.ko:2:20\n"),
             "v12_convert_abort-single": ("main", b"abort: value out of range for ULong\n  at v12_convert_abort.ko:1:45\n"),
             "v12_convert_abort-project": ("app.main", b"abort: value out of range for ULong\n  at src/app/main.ko:2:45\n"),
+            "z17_float_to_int_abort-single": (
+                "main", b"abort: value out of range for Int\n  at z17_float_to_int_abort.ko:3:16\n",
+            ),
+            "z17_float_to_int_abort-project": (
+                "app.main", b"abort: value out of range for Int\n  at src/app/main.ko:4:16\n",
+            ),
         })
 
     def test_native_sigabrt_with_exact_output_qualifies(self):

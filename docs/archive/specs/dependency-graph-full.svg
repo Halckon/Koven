@@ -1359,6 +1359,9 @@
   <path d="M 57548 138 C 57548 170, 54908 188, 54908 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54644 312 C 54644 344, 51476 344, 51476 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54644 312 C 54644 344, 50420 656, 50420 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 5598 C 50156 5630, 50156 5648, 50156 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 57812 138 C 57812 170, 50156 5648, 50156 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 59132 120 C 59132 152, 50156 5648, 50156 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -4566,4 +4569,9 @@
   <rect x="59012" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="59132" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0883</text>
   <text x="59132" y="105" text-anchor="middle" font-size="13">Char 码点</text>
+  <rect x="50036" y="5680" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="5703" text-anchor="middle" font-size="13" font-weight="600">SPEC-0884</text>
+  <text x="50156" y="5721" text-anchor="middle" font-size="13">Guide v0.54–v0</text>
+  <text x="50156" y="5739" text-anchor="middle" font-size="13">.60 新能力的 confo</text>
+  <text x="50156" y="5757" text-anchor="middle" font-size="13">rmance 探针</text>
 </svg>

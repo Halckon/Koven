@@ -1,6 +1,6 @@
 # Conformance 种子集
 
-本目录是 Koven v1 的固定 conformance 语料：164 个 probe（含冻结于 PR #120 的 154 个历史基线种子与 10 个后基线 `z` 批次探针）与 10 个 V1 验收程序的源码。
+本目录是 Koven v1 的固定 conformance 语料：173 个 probe（含冻结于 PR #120 的 154 个历史基线种子与 19 个后基线 `z` 批次探针）与 10 个 V1 验收程序的源码。
 它承担两件事：
 
 - **回归基准**：每次 review 或管线改动都在同一套 probe 上运行，结果与已记录的基线逐行比较；
@@ -10,14 +10,16 @@
 语言语义以 [Guide v0.60](../docs/guide/README.md) 为准；本目录只保存输入与结果，不定义语义。
 历史基线 `baseline-aef3f4f8.tsv` 冻结了 PR #120 的 154 个种子探针；后基线 `z` 批次探针与新增
 V1 验收程序补充了 Guide v0.46/v0.47（`koven.text` / `koven.io`、`by` 委托、按名解构、`main(): Result`、
-泛型/闭包/借用、`Rc<T>` 与受限并发）及 V2 全章节负向覆盖，且不改写历史基线文件。
+泛型/闭包/借用、`Rc<T>` 与受限并发）及 V2 全章节负向覆盖；z11–z19 覆盖 Guide v0.54–v0.60 新启用的浮点
+Display、stderr、`koven.math`、构造 expected-first、浮点常量、浮点与整数转换及 Char 码点
+（[SPEC-0884](../docs/specs/active/0884-v2-feature-probes.md)），且不改写历史基线文件。
 
 ## 布局
 
 | 路径 | 内容 |
 |---|---|
-| `probes/*.ko` | 164 个独立小程序（含 154 个历史基线种子与 10 个后基线 `z` 批次探针），成功时打印明确输出 |
-| `expectations.json` | 164 个 probe 与 10 个验收程序的机器可读期望（强 oracle、`oracle_origin` 溯源标注、`all_diagnostics` 多诊断码列表、源文件 SHA-256 与 `v046_baseline_exempt` 历史基线豁免标注） |
+| `probes/*.ko` | 173 个独立小程序（含 154 个历史基线种子与 19 个后基线 `z` 批次探针），成功时打印明确输出 |
+| `expectations.json` | 173 个 probe 与 10 个验收程序的机器可读期望（强 oracle、`oracle_origin` 溯源标注、`all_diagnostics` 多诊断码列表、源文件 SHA-256 与 `v046_baseline_exempt` 历史基线豁免标注） |
 | `baseline-aef3f4f8.tsv` | 154 个历史种子 probe 在 PR #120 head `aef3f4f8` 上的冻结结果（来源见下文） |
 | `programs/<name>/main.ko` | 10 个验收程序（V1 目标） |
 | `programs/<name>/expected.txt` | 对应程序 stdout 的精确期望 |
@@ -182,23 +184,23 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 
 ## Guide v0.60 章节覆盖矩阵与语义推导对账（V2）
 
-`expectations.json` 中每个 probe 与验收程序均通过 `guide_chapter` 绑定到对应的 Guide v0.60 规范章节，并由 `oracle_derivation` 记录逐条语义推导、前端诊断码 `crates/lang-frontend/src/diagnostic.rs` 常量或 Guide 09 abort 合同出处。完整 164 个 probe 与 10 个验收程序的逐项推导表见自动生成并受 `scripts/check_docs.py` 门禁保护的 [ORACLE_AUDIT.md](ORACLE_AUDIT.md)：
+`expectations.json` 中每个 probe 与验收程序均通过 `guide_chapter` 绑定到对应的 Guide v0.60 规范章节，并由 `oracle_derivation` 记录逐条语义推导、前端诊断码 `crates/lang-frontend/src/diagnostic.rs` 常量或 Guide 09 abort 合同出处。完整 173 个 probe 与 10 个验收程序的逐项推导表见自动生成并受 `scripts/check_docs.py` 门禁保护的 [ORACLE_AUDIT.md](ORACLE_AUDIT.md)：
 
 | Guide v0.60 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |
 |---|---:|---:|---:|---:|---:|---:|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 5 | 4 | 1 | 0 | 0 | 5 / 5 |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 |
 | [03-types-generics.md](../docs/guide/03-types-generics.md) | 11 | 9 | 1 | 1 | 0 | 11 / 11 |
-| [04-expressions-operators.md](../docs/guide/04-expressions-operators.md) | 6 | 4 | 1 | 1 | 0 | 6 / 6 |
-| [05-declarations-callables.md](../docs/guide/05-declarations-callables.md) | 4 | 2 | 2 | 0 | 0 | 4 / 4 |
+| [04-expressions-operators.md](../docs/guide/04-expressions-operators.md) | 10 | 6 | 2 | 2 | 0 | 10 / 10 |
+| [05-declarations-callables.md](../docs/guide/05-declarations-callables.md) | 5 | 3 | 2 | 0 | 0 | 5 / 5 |
 | [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | 19 | 16 | 2 | 0 | 1 | 18 / 19 |
 | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 9 | 7 | 1 | 0 | 1 | 8 / 9 |
 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | 18 | 17 | 1 | 0 | 0 | 18 / 18 |
 | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 16 | 14 | 1 | 1 | 0 | 16 / 16 |
 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 9 | 6 | 2 | 0 | 1 | 8 / 9 |
-| [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 5 | 3 | 1 | 0 | 1 | 4 / 5 |
+| [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 6 | 4 | 1 | 0 | 1 | 5 / 6 |
 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 48 | 47 | 1 | 0 | 0 | 48 / 48 |
-| [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 8 | 6 | 1 | 0 | 1 | 7 / 8 |
-| **合计** | **164** | **138** | **18** | **3** | **5** | **159 / 164** |
+| [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 11 | 9 | 1 | 0 | 1 | 10 / 11 |
+| **合计** | **173** | **145** | **19** | **4** | **5** | **168 / 173** |
 
 

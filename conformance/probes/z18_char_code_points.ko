@@ -1,0 +1,4 @@
+fun main(): Unit {
+    val letter = 'A'
+    if (letter.code == 65 && Char(0x4E2D) == '中' && 55296.toCharOrNull() == null) { println("char-code") }
+}

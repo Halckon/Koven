@@ -91,7 +91,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         fixture.write_bytes(b"probe")
         std_inputs = [self.repo / source for source in release.STANDARD_INPUT_SOURCES]
         for path in std_inputs:
-            path.parent.mkdir(parents=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(path.name.encode())
         self.git("add", "conformance", "crates")
         self.git("commit", "-qm", "record probe inputs")
