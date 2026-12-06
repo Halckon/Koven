@@ -33,7 +33,7 @@
 - **代数数据类型与完备的类型家族**
   提供用于扁平值布局的 `value class`；用于独占引用堆分配对象的普通 `class`；以及带关联负载的代数数据类型（ADT）`enum class`。
 - **显式无异常错误处理**
-  没有隐式的异常栈展开与 `try`/`catch` 运行时包袱。Guide 定义了可预期失败的 `Result<T, E>` 与后缀 `?` 传播规则；当前普通单文件和 project CLI 尚不自动加载 prelude 中的 `Pair`/`Result` 声明，传播规则不代表这些公开入口已经完整支持 `Result` 传播。不可恢复的不变量破坏直接触发 `error(...)` abort。
+  没有隐式的异常栈展开与 `try`/`catch` 运行时包袱。Guide 定义了可预期失败的 `Result<T, E>` 与后缀 `?` 传播规则；`Result`、`Ok`、`Err` 在单文件与 project 两种入口均为内建名称，后缀 `?` 已有原生支持；`Pair`/`to` 可通过类型检查，原生支持仍限于已记录的组合。不可恢复的不变量破坏直接触发 `error(...)` abort。
 - **LLVM 原生编译**
   生成经过验证的 typed SSA 与 LLVM IR，支持 AArch64 macOS（Mach-O）和 x86_64 Linux + glibc（ELF64）本机可执行文件。
 - **开箱即用的工程化工具链**
@@ -54,9 +54,10 @@
 | 顺序迭代、root replace/swap、资源deinit | [iteration](docs/tutorials/koven-tour.md#iteration)、[root-replace-swap](docs/tutorials/koven-tour.md#root-replace-swap)、[deinit](docs/tutorials/koven-tour.md#deinit) |
 | 参数与多文件工程 | [arguments](docs/tutorials/koven-tour.md#arguments)、[cross-file](docs/tutorials/koven-tour.md#cross-file)  [parameter-report](docs/tutorials/koven-tour.md#parameter-report) |
 | 数字字面量、资源清理及迭代退出 | [numbers-bitwise](docs/tutorials/koven-tour.md#numbers-bitwise)、[scope-cleanup](docs/tutorials/koven-tour.md#scope-cleanup)、[unit-loop-cleanup](docs/tutorials/koven-tour.md#unit-loop-cleanup) |
+| 数值、Char 码点与字节级文本查询 | [numbers-and-text](docs/tutorials/koven-tour.md#numbers-and-text) |
 | 可变place与迭代借用诊断 | [reject-immutable-place](docs/tutorials/koven-tour.md#reject-immutable-place)、[reject-iteration-move](docs/tutorials/koven-tour.md#reject-iteration-move) |
 
-函数声明以`own param: T`表达所有权交付，默认或`borrow param: T`表达共享借用，`inout param: T`表达可变借用；调用点的可变place交付使用`&place`，Borrow不写调用marker。类家族、nullable与Result等语义见[Guide](docs/guide/README.md)，具体native表示与未支持组合以[Architecture](docs/architecture/README.md)为准。词频示例借用参数数组两遍，使用 Map 的 `get`/`put`/`remove`，并不遍历 Map。Guide v0.53 规定单文件与 project 使用相同的 `koven.algorithms` 标准源加载与显式 import 规则。管线迁移和实现缺口由 [SPEC-0341](docs/specs/active/0341-shared-lowering-core.md) 跟踪；规范启用不表示迁移已完成。Map 借用遍历已有有界 single/unit 后端子集，覆盖已验参数、temporary、local/alias 来源、真实实参/callable 出生、有限控制流与替换 epoch、嵌套 provider，以及循环后 owner 返回、Move 或更新；确切组合和独立调用/ABI 前置见[支持矩阵](docs/architecture/map-borrowed-iteration.md)。这些后端回归不新增公开 CLI tour 合同；Field/Inout 原生来源仍按 Guide 延后。集合 `forEach`/`map`/`filter`、未列出的集合 API、String 分词和通用整数格式化仍不能从 Kotlin 经验外推。
+函数声明以`own param: T`表达所有权交付，默认或`borrow param: T`表达共享借用，`inout param: T`表达可变借用；调用点的可变place交付使用`&place`，Borrow不写调用marker。类家族、nullable与Result等语义见[Guide](docs/guide/README.md)，具体native表示与未支持组合以[Architecture](docs/architecture/README.md)为准。词频示例借用参数数组两遍，使用 Map 的 `get`/`put`/`remove`，并不遍历 Map。Guide v0.53 规定单文件与 project 使用相同的 `koven.algorithms` 标准源加载与显式 import 规则。管线迁移和实现缺口由 [SPEC-0341](docs/specs/active/0341-shared-lowering-core.md) 跟踪；规范启用不表示迁移已完成。Map 借用遍历已有有界 single/unit 后端子集，覆盖已验参数、temporary、local/alias 来源、真实实参/callable 出生、有限控制流与替换 epoch、嵌套 provider，以及循环后 owner 返回、Move 或更新；确切组合和独立调用/ABI 前置见[支持矩阵](docs/architecture/map-borrowed-iteration.md)。这些后端回归不新增公开 CLI tour 合同；Field/Inout 原生来源仍按 Guide 延后。集合 `forEach`/`map`/`filter`、未列出的集合 API 和通用整数格式化仍不能从 Kotlin 经验外推；文本只提供 `koven.text` 列出的字节级 API（`split`/`lines`、`startsWith`/`indexOfBytes` 等，见 [numbers-and-text](docs/tutorials/koven-tour.md#numbers-and-text)）。
 
 ---
 

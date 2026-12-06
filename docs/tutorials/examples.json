@@ -729,6 +729,26 @@
       }
     },
     {
+      "id": "numbers-and-text",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "4000000001\n5.0\n7 75 a\n6\n42\nnot an Int\nno separator\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "4000000001\n5.0\n7 75 a\n6\n42\nnot an Int\nno separator\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "parse-setting",
       "status": "executable",
       "args": [],
