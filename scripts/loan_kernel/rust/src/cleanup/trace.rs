@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use super::{ResourceId, check_effects, replay_events, validate_path, visit_returns};
 use crate::Failure;
-use crate::input::{BlockId, Input, LocalId};
+use crate::input::{BlockId, Input, LocalId, TypeClass};
 use crate::ownership::{check_validated_flow, validate_flow_input};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +140,8 @@ impl TraceState {
             input,
             id,
             &mut self.owners,
+            // 轨迹只为词法资源建立实例。
+            |local| input.types[input.locals[local].ty] == TypeClass::LexicalResource,
             |site| Instance { site, occurrence },
             |statement, disposition, owner, instance| {
                 emit(Event {
