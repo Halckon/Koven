@@ -2,6 +2,7 @@
 use super::{
     Block, Edge, Input, Op, Slots, Source, Step, at_end, bytes, roots::close_slots, with_unary_body,
 };
+use koven_offline_kernel::input::BlockId;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -102,37 +103,75 @@ fn project_body(
             tail = first + 2;
             blocks[2].edge = Edge::Branch(first, first + 1);
             blocks[2].span = bytes(facts.expression(*condition)?.span());
-            // 两臂和合流后缀共享槽表，只接受直线操作。统一在回边前关闭本轮槽。
-            for ((ids, span), next) in [
-                (yes, tail),
-                (no, tail),
-                ((&effects[position + 1..], inner_span), 1),
-            ] {
+            // 槽编号按声明身份共享，活跃寿命只属于实际进入的臂。
+            for (ids, span) in [yes, no] {
                 let mut statements = Vec::new();
+                let mut arm = Vec::new();
                 for &id in ids {
-                    reject_factory_replacement(facts, id)?;
                     let block = blocks.len();
-                    facts.project_statement(
+                    facts.iteration_step(
                         id,
-                        false,
                         &mut slots,
                         block,
+                        &mut arm,
                         &mut statements,
                         &mut outputs,
                     )?;
                 }
+                close_slots(&arm, at_end(span), &mut statements);
                 blocks.push(Block {
                     statements,
-                    edge: Edge::Goto(next),
+                    edge: Edge::Goto(tail),
                     span,
                 });
             }
+            let mut statements = Vec::new();
+            for &id in &effects[position + 1..] {
+                reject_factory_replacement(facts, id)?;
+                let block = blocks.len();
+                facts.project_statement(
+                    id,
+                    false,
+                    &mut slots,
+                    block,
+                    &mut statements,
+                    &mut outputs,
+                )?;
+            }
+            blocks.push(Block {
+                statements,
+                edge: Edge::Goto(1),
+                span: inner_span,
+            });
             break;
         }
-        let iteration = &mut blocks[2].statements;
+        facts.iteration_step(
+            id,
+            &mut slots,
+            2,
+            &mut active,
+            &mut blocks[2].statements,
+            &mut outputs,
+        )?;
+    }
+    close_slots(&active, at_end(inner_span), &mut blocks[tail].statements);
+    Ok(slots.into_input(source.len(), blocks))
+}
+
+impl Source<'_> {
+    fn iteration_step(
+        &self,
+        id: StatementId,
+        slots: &mut Slots,
+        block: BlockId,
+        active: &mut Vec<usize>,
+        iteration: &mut Vec<Step>,
+        outputs: &mut super::output::Outputs,
+    ) -> Result<(), String> {
+        let node = self.statement(id)?;
         if let Statement::LocalVariable { declaration } = *node.payload() {
             if !matches!(
-                facts.item(declaration)?,
+                self.item(declaration)?,
                 Item::Variable {
                     kind: VariableKind::Val,
                     ..
@@ -140,7 +179,7 @@ fn project_body(
             ) {
                 return Err("expected an immutable iteration local".into());
             }
-            let (slot, initializer) = facts.declare(declaration, true, &mut slots)?;
+            let (slot, initializer) = self.declare(declaration, true, slots)?;
             let span = bytes(node.span());
             active.push(slot);
             iteration.push(Step {
@@ -149,15 +188,12 @@ fn project_body(
             });
             iteration.push(initializer.into_step(slot, span));
         } else {
-            reject_factory_replacement(facts, id)?;
-            facts.project_statement(id, false, &mut slots, 2, iteration, &mut outputs)?;
+            reject_factory_replacement(self, id)?;
+            self.project_statement(id, false, slots, block, iteration, outputs)?;
         }
+        Ok(())
     }
-    close_slots(&active, at_end(inner_span), &mut blocks[tail].statements);
-    Ok(slots.into_input(source.len(), blocks))
-}
 
-impl Source<'_> {
     fn check_bound(
         &self,
         condition: ExpressionId,

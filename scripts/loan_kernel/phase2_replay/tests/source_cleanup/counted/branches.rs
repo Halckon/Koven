@@ -5,7 +5,7 @@ use koven_offline_kernel::{
         FlagWrite, flow_flags,
         trace::{self, Disposition::*, Instance},
     },
-    input::Span,
+    input::{Op, Span},
     ownership::unique_prior_move,
 };
 
@@ -148,7 +148,8 @@ fn neither_arm_can_hide_an_unmodeled_effect_or_a_different_guard() {
         "if (round <= limit) { consume(fresh) }",
         "if (round < limit) { round = 0 }",
         "if (round < limit) {} else { break }",
-        "if (round < limit) { val inner = fresh }",
+        "if (round < limit) { var inner = fresh }",
+        "if (round < limit) {} else { var inner = fresh }",
         "if (round < limit) {}\n        val late = fresh",
         "if (round < limit) { if (round < limit) { consume(fresh) } }",
         "if (round < limit) {}\n        if (round < limit) {}",
@@ -207,4 +208,110 @@ fn the_graph_keeps_a_possible_backedge_even_after_the_last_concrete_iteration() 
         }
     );
     assert_eq!(unique_prior_move(&input).unwrap(), Some(span));
+}
+
+#[test]
+fn each_arm_closes_its_own_shadowing_locals_before_the_shared_suffix() {
+    let text = source(
+        r#"if (round < limit) {
+            val fresh = Resource("yes")
+            val last = Resource("yes last")
+            original = fresh
+        } else {
+            val fresh = Resource("no")
+            val last = Resource("no last")
+        }
+        consume(fresh)"#,
+    );
+    let input = project(&text, "observe").unwrap();
+    let plan = flow_flags(&input).unwrap();
+    // 只有走入某臂才会到达它的关闭点。另一臂未开启这些槽，不产生条件标志。
+    assert!(plan.flags.is_empty());
+    assert_eq!(
+        plan.storage_ends.keys().copied().collect::<Vec<_>>(),
+        [(4, 5), (5, 4), (5, 5)]
+    );
+    for (block, end, slots) in [
+        (4, text.find("} else").unwrap() + 1, [3, 2]),
+        (
+            5,
+            text.find("}\n        consume(fresh)").unwrap() + 1,
+            [5, 4],
+        ),
+    ] {
+        let steps = &input.blocks[block].statements;
+        for (step, slot) in steps[steps.len() - 2..].iter().zip(slots) {
+            assert!(matches!(step.op, Op::StorageDead(id) if id == slot));
+            assert_eq!(step.span, Span { start: end, end });
+        }
+    }
+    let events = trace::replay(&input, &path(3)).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (
+                e.disposition,
+                e.owner,
+                (e.instance.site.block, e.instance.site.init_index),
+                e.instance.occurrence
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (Overwrite, 0, (0, 0), 1),
+            (StorageDead, 3, (4, 3), 1),
+            (Own { argument: 0 }, 1, (2, 1), 1),
+            (Overwrite, 0, (4, 1), 1),
+            (StorageDead, 3, (4, 3), 2),
+            (Own { argument: 0 }, 1, (2, 1), 2),
+            (StorageDead, 5, (5, 3), 1),
+            (StorageDead, 4, (5, 1), 1),
+            (Own { argument: 0 }, 1, (2, 1), 3),
+            (Return, 0, (4, 1), 2),
+        ]
+    );
+}
+
+#[test]
+fn a_shadowing_initializer_moves_the_outer_slot_only_on_its_arm() {
+    let branch = "if (round < limit) { val fresh = fresh }";
+    let input = project(&source(branch), "observe").unwrap();
+    let plan = flow_flags(&input).unwrap();
+    assert_eq!(plan.flags, [1].into());
+    assert!(plan.storage_ends[&(4, 2)].always_owned);
+    assert!(!plan.storage_ends[&(6, 0)].always_owned);
+    let events = trace::replay(&input, &path(2)).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (
+                e.disposition,
+                e.owner,
+                e.instance.site,
+                e.instance.occurrence
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (StorageDead, 2, FRESH, 1),
+            (StorageDead, 1, FRESH, 2),
+            (Return, 0, INITIAL, 1),
+        ]
+    );
+
+    let text = source(&format!("{branch}\n        consume(fresh)"));
+    let input = project(&text, "observe").unwrap();
+    let span = |start| Span {
+        start,
+        end: start + "fresh".len(),
+    };
+    let prior = text.find("fresh }").unwrap();
+    assert_eq!(
+        flow_flags(&input).unwrap_err(),
+        Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 1,
+            span: span(text.rfind("fresh").unwrap()),
+            conflict: None,
+        }
+    );
+    assert_eq!(unique_prior_move(&input).unwrap(), Some(span(prior)));
 }
