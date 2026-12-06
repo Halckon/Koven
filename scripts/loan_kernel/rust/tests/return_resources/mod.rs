@@ -61,6 +61,31 @@ fn check_small(graph: &Checked, expected: BTreeMap<BlockId, Vec<OwnerResources>>
 }
 
 #[test]
+fn merging_overlapping_origins_keeps_both_sibling_exits_independent() {
+    // 两臂分别持有 A/B 和 B/C。只有共同出口可以看到全部三个来源。
+    let graph = checked(vec![
+        block([], Edge::Branch(1, 2)),
+        block([Op::Init(0)], Edge::Goto(4)),
+        block([], Edge::Branch(3, 5)),
+        block([Op::Init(0)], Edge::Branch(4, 6)),
+        block([], Edge::Branch(7, 8)),
+        block([Op::Init(0)], Edge::Goto(6)),
+        block([], Edge::Branch(8, 9)),
+        block([], Edge::Return),
+        block([], Edge::Return),
+        block([], Edge::Return),
+    ]);
+    let expected = BTreeMap::from([
+        (7, vec![resources(0, true, &[(1, 0), (3, 0)])]),
+        (8, vec![resources(0, true, &[(1, 0), (3, 0), (5, 0)])]),
+        (9, vec![resources(0, true, &[(3, 0), (5, 0)])]),
+    ]);
+    let flow = koven_offline_kernel::cleanup::flow_flags(graph.graph().input()).unwrap();
+    assert_eq!(flow.returns, expected);
+    check_small(&graph, expected);
+}
+
+#[test]
 fn an_empty_arm_keeps_both_other_origins_and_clears_always_owned() {
     for empty_arm in [1, 3, 4] {
         let mut blocks = vec![

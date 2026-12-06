@@ -8,8 +8,10 @@ use std::collections::{HashSet, VecDeque};
 mod loan;
 mod slots;
 
+mod linear;
 mod prior_move;
-pub use prior_move::unique_prior_move;
+pub use linear::{LinearRejection, linear_diagnostics};
+pub use prior_move::{common_prior_move, unique_prior_move};
 
 #[derive(Debug)]
 pub struct Checked {
@@ -67,6 +69,13 @@ impl FlowState {
 
 type Rejection = (Span, LocalId, &'static str, Option<Span>);
 
+// 只有成功交付才能解释后续的空槽。恢复造成的清空不产生移动来源。
+enum FlowEvent {
+    Rejected(Rejection),
+    Moved(LocalId, Span),
+    Forget(LocalId),
+}
+
 fn keep_first(first: &mut Option<Rejection>) -> impl FnMut(usize, Rejection) + '_ {
     |_, diagnostic| *first = Some(first.map_or(diagnostic, |previous| previous.min(diagnostic)))
 }
@@ -83,6 +92,13 @@ fn verdict(first: Option<Rejection>) -> Result<(), Failure> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlowPass {
+    Propagate,
+    Check,
+    Linear,
+}
+
 // None 仅用于计算状态。返回是否遇到需要联合路径见证的赋值，只在入口状态收敛后采纳。
 fn transfer_block(
     input: &Input,
@@ -90,14 +106,33 @@ fn transfer_block(
     state: &mut FlowState,
     mut report: Option<&mut dyn FnMut(usize, Rejection)>,
 ) -> Result<bool, Failure> {
+    let pass = if report.is_some() {
+        FlowPass::Check
+    } else {
+        FlowPass::Propagate
+    };
+    visit_block(input, block, state, pass, |index, event| {
+        if let FlowEvent::Rejected(error) = event
+            && let Some(report) = report.as_deref_mut()
+        {
+            report(index, error);
+        }
+    })
+}
+
+fn visit_block(
+    input: &Input,
+    block: &Block,
+    state: &mut FlowState,
+    pass: FlowPass,
+    mut observe: impl FnMut(usize, FlowEvent),
+) -> Result<bool, Failure> {
+    use FlowEvent::{Forget, Moved, Rejected};
+    let checking = pass != FlowPass::Propagate;
+
     let mut needs_witness = false;
-    let checking = report.is_some();
     for (index, stmt) in block.statements.iter().enumerate() {
-        let mut reject = |code, local, span, conflict| {
-            if let Some(report) = report.as_deref_mut() {
-                report(index, (span, local, code, conflict));
-            }
-        };
+        let mut emit = |event| observe(index, event);
         if checking {
             state.check_storage(&stmt.op)?;
         }
@@ -108,10 +143,12 @@ fn transfer_block(
         {
             return Err(Failure::Invalid("目标局部可能仍持有资源"));
         }
-        if let Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } = stmt.op
-            && slots[from] != Availability::Present
-        {
-            reject("MOVE_UNAVAILABLE", from, stmt.span, None);
+        if let Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } = stmt.op {
+            if slots[from] == Availability::Present {
+                emit(Moved(from, stmt.span));
+            } else {
+                emit(Rejected((stmt.span, from, "MOVE_UNAVAILABLE", None)));
+            }
         }
         // 字段借用和整值交付在同根上按实参顺序检查，先交付会使后续借用读到空槽。
         let mut call = |callee: usize, arguments: &[Argument]| {
@@ -120,27 +157,41 @@ fn transfer_block(
                 arguments,
                 &input.locals,
                 slots,
-                &mut reject,
+                pass == FlowPass::Linear,
+                &mut emit,
             );
         };
         match &stmt.op {
             Op::StorageLive(id) => {
                 set_slot(&mut state.storage, *id, Availability::Present);
+                emit(Forget(*id));
                 set_slot(slots, *id, Availability::Empty);
             }
             Op::StorageDead(id) => {
                 set_slot(&mut state.storage, *id, Availability::Empty);
+                emit(Forget(*id));
                 set_slot(slots, *id, Availability::Empty);
             }
             Op::CallUnit { callee, arguments } => call(*callee, arguments),
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
             } => call(*callee, arguments),
-            Op::Init(to) | Op::ReplaceFresh(to) => set_slot(slots, *to, Availability::Present),
+            Op::Init(to) | Op::ReplaceFresh(to) => {
+                emit(Forget(*to));
+                set_slot(slots, *to, Availability::Present);
+            }
             Op::ReplaceFrom { source, to } => {
                 let rhs = slots[source.local];
                 if rhs != Availability::Present {
-                    reject("MOVE_UNAVAILABLE", source.local, source.span, None);
+                    emit(Rejected((
+                        source.span,
+                        source.local,
+                        "MOVE_UNAVAILABLE",
+                        None,
+                    )));
+                } else if source.local != *to {
+                    emit(Moved(source.local, source.span));
+                    emit(Forget(*to));
                 }
                 if source.local != *to {
                     // 两槽都为 Maybe 时，逐槽合流不能证明存在两槽同时为空的路径。
@@ -155,12 +206,15 @@ fn transfer_block(
             }
             Op::Move(from) => set_slot(slots, *from, Availability::Empty),
             Op::Transfer { from, to } | Op::BindOwn { from, to } => {
-                // 被调体只能在实参成功移交后进入。失败仍归因到调用点，不派生形参不可用。
+                // 正常进入或返回都以交付成功为前提。失败归因到源操作数，避免在另一侧派生空槽错误。
                 let value = if matches!(stmt.op, Op::BindOwn { .. }) {
                     Availability::Present
                 } else {
                     slots[*from]
                 };
+                if value == Availability::Present {
+                    emit(Forget(*to));
+                }
                 set_slot(slots, *to, value);
                 set_slot(slots, *from, Availability::Empty);
             }
@@ -295,23 +349,12 @@ fn inspect_flow(
     input: &Input,
     mut inspect: impl FnMut(&Block, &mut FlowState) -> Result<bool, Failure>,
 ) -> Result<bool, Failure> {
-    let mut incoming = vec![None; input.blocks.len()];
-    incoming[input.entry] = Some(FlowState::entry(input));
-    let mut pending = VecDeque::from([input.entry]);
-    let mut queued = vec![false; input.blocks.len()];
-    queued[input.entry] = true;
-    while let Some(id) = pending.pop_front() {
-        queued[id] = false;
-        let mut state = incoming[id].clone().expect("只有已收到入口状态的块才入队");
-        let block = &input.blocks[id];
-        transfer_block(input, block, &mut state, None)?;
-        for successor in block.edge.successors() {
-            if merge(&mut incoming[successor], &state) && !queued[successor] {
-                queued[successor] = true;
-                pending.push_back(successor);
-            }
-        }
-    }
+    let incoming = crate::graph::flow_entries(
+        input,
+        FlowState::entry(input),
+        |id, state| transfer_block(input, &input.blocks[id], state, None).map(|_| ()),
+        merge,
+    )?;
 
     let mut needs_witness = false;
     for (id, state) in incoming.into_iter().enumerate() {

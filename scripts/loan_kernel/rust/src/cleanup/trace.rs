@@ -58,9 +58,12 @@ impl<'a> Replay<'a> {
     fn visit_path(&self, path: &[BlockId], mut emit: impl FnMut(Event)) -> Result<(), Failure> {
         validate_path(self.input, path)?;
         let mut state = TraceState::default();
-        // 至多八步时直接数此前经过同一块的次数，整条路径最多比较 28 次。
-        // 长路径保留按块索引的计数，避免循环轮次增加时反复扫描前缀。
-        let mut visits = (path.len() > 8).then(|| vec![0; self.input.blocks.len()]);
+        // 八步内最多比较 28 次。大图上的短路也可省去整图计数表，
+        // 但把额外的前缀比较限制在块数的 1/32 以内，避免长循环反复扫描。
+        let steps = path.len();
+        let blocks = self.input.blocks.len();
+        let scan = steps <= 8 || steps.saturating_mul(steps) <= blocks / 16;
+        let mut visits = (!scan).then(|| vec![0; blocks]);
         for (step, &id) in path.iter().enumerate() {
             check_effects(self.input, &self.input.blocks[id])?;
             let occurrence = match &mut visits {

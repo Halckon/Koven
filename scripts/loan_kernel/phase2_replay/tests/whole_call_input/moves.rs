@@ -66,8 +66,13 @@ impl Slots {
                 to: target,
             }
         } else {
-            if facts.int_root_constructor(init)?.0 != self.ty {
+            let (ty, _, print) = facts.int_root_constructor(init)?;
+            if ty != self.ty {
                 return Err("constructor differs from the local type".into());
+            }
+            // 移动宿主不重放析构打印；当前纯移动类型无成员，这里显式拒绝以防范围放宽后被静默丢弃。
+            if print.is_some() {
+                return Err("move replay cannot retain deinit prints".into());
             }
             Op::Init(target)
         };

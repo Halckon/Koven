@@ -261,6 +261,24 @@ impl<'a> Snapshot<'a> {
 }
 
 pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 2]), String> {
+    from_source_with_arity(source, caller)
+}
+
+fn project_array<T, const N: usize>(
+    project: impl FnMut(usize) -> Result<T, String>,
+) -> Result<[T; N], String> {
+    (0..N)
+        .map(project)
+        .collect::<Result<Vec<_>, _>>()?
+        .try_into()
+        .map_err(|_| "unexpected projected argument count".into())
+}
+
+/// N 由本次离线查询指定。所有源码实参和所选形参都必须参与投影。
+pub(super) fn from_source_with_arity<const N: usize>(
+    source: &str,
+    caller: &str,
+) -> Result<(Input<N>, [usize; N]), String> {
     with_source(source, |ast, names, typed| {
         let caller = function(names, caller)?;
         let unit = caller.source_unit();
@@ -335,10 +353,16 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 
         let parameters = snap
             .callable(&names.index().declarations()[target.index()])?
             .parameters();
-        if parameters.len() != 2 || arguments.len() != 2 || call.arguments().len() != 2 {
-            return Err("requires two source arguments and two selected parameters".into());
+        if N == 0 || parameters.len() != N || arguments.len() != N || call.arguments().len() != N {
+            // 保留双实参矩阵命令对范围外输入的原有 stderr。
+            if N == 2 {
+                return Err("requires two source arguments and two selected parameters".into());
+            }
+            return Err(format!(
+                "requires {N} source arguments and {N} selected parameters in a nonempty call"
+            ));
         }
-        let mut parameter = |i: usize| -> Result<_, String> {
+        let formals = project_array(|i| {
             let formal = &parameters[i];
             snap.symbol(
                 formal.symbol().ok_or("missing selected parameter")?,
@@ -349,9 +373,8 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 
                 ty: intern(&mut types, formal.ty(), type_class(typed, formal.ty())?),
                 span: bytes(formal.span()),
             })
-        };
-        let formals = [parameter(0)?, parameter(1)?];
-        let mut bind = |i: usize| -> Result<_, String> {
+        })?;
+        let bound = project_array(|i| {
             let actual = &arguments[i];
             let binding = &call.arguments()[i];
             let selected = binding.parameter_index();
@@ -380,9 +403,7 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 
                 },
                 selected,
             ))
-        };
-        let (first, first_parameter) = bind(0)?;
-        let (second, second_parameter) = bind(1)?;
+        })?;
         Ok((
             Input {
                 source_len: source.len(),
@@ -390,9 +411,9 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 
                 root: input_root,
                 fields: fields.into_iter().map(|(_, field)| field).collect(),
                 parameters: formals,
-                arguments: [first, second],
+                arguments: bound.map(|(arg, _)| arg),
             },
-            [first_parameter, second_parameter],
+            bound.map(|(_, index)| index),
         ))
     })
 }

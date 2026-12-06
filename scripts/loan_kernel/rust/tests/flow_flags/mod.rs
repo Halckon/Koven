@@ -1,0 +1,329 @@
+use super::return_flags::write;
+use super::return_resources::resources;
+use super::{INOUT, OWN, SITE, block, call, input_with_locals};
+use koven_offline_kernel::Failure;
+use koven_offline_kernel::cleanup::trace::Disposition::{
+    Move, Overwrite, Own, Return, StorageDead,
+};
+use koven_offline_kernel::cleanup::{FlowFlagPlan, OwnerResources, dag_flags, flow_flags, trace};
+use koven_offline_kernel::input::{Argument, BlockId, Edge, Input, Op};
+use std::collections::{BTreeMap, BTreeSet};
+
+// 只解释计划中的守卫和写入。具体实例由 trace 跟踪，计划的静态来源必须包含它。
+fn matches_path(input: &Input, plan: &FlowFlagPlan, path: &[BlockId]) -> bool {
+    let events = trace::replay(input, path).unwrap();
+    let mut expected = events
+        .iter()
+        .filter(|e| !matches!(e.disposition, Move | Own { .. }));
+    let mut flags: BTreeMap<_, _> = plan.flags.iter().map(|&owner| (owner, false)).collect();
+    let mut check = |step, statement, kind, slot: &OwnerResources, flags: &BTreeMap<_, bool>| {
+        if !slot.always_owned {
+            match flags.get(&slot.owner) {
+                Some(false) => return true,
+                Some(true) => (),
+                None => return false,
+            }
+        }
+        expected.next().is_some_and(|e| {
+            (e.step, e.statement, e.disposition, e.owner) == (step, statement, kind, slot.owner)
+                && slot.origins.contains(&e.instance.site)
+        })
+    };
+    for (step, &id) in path.iter().enumerate() {
+        let mut writes = plan.writes.get(&id).into_iter().flatten().peekable();
+        let end = input.blocks[id].statements.len();
+        for statement in 0..end {
+            for (kind, actions) in [
+                (Overwrite, &plan.overwrites),
+                (StorageDead, &plan.storage_ends),
+            ] {
+                if let Some(slot) = actions.get(&(id, statement))
+                    && !check(step, statement, kind, slot, &flags)
+                {
+                    return false;
+                }
+            }
+            // 先按旧标志处理当前动作，再按给定顺序提交本语句的写入。回边不重置。
+            while let Some(write) = writes.next_if(|w| w.statement == statement) {
+                let Some(flag) = flags.get_mut(&write.owner) else {
+                    return false;
+                };
+                *flag = write.owned;
+            }
+        }
+        if writes.next().is_some() {
+            return false;
+        }
+        if step + 1 == path.len() {
+            let Some(slots) = plan.returns.get(&id) else {
+                return false;
+            };
+            if !slots
+                .iter()
+                .all(|slot| check(step, end, Return, slot, &flags))
+            {
+                return false;
+            }
+        }
+    }
+    expected.next().is_none()
+}
+
+#[test]
+fn entry_backedge_keeps_the_initial_empty_visit_and_reuses_the_static_site() {
+    let input = input_with_locals(
+        vec![
+            block([Op::ReplaceFresh(0)], Edge::Branch(0, 1)),
+            block([], Edge::Return),
+        ],
+        1,
+    );
+    assert_eq!(
+        dag_flags(&input).unwrap_err(),
+        Failure::Unsupported("reachable cycle")
+    );
+    let plan = flow_flags(&input).unwrap();
+    assert_eq!(
+        plan.overwrites,
+        BTreeMap::from([((0, 0), resources(0, false, &[(0, 0)]))])
+    );
+    assert_eq!(plan.returns[&1], [resources(0, true, &[(0, 0)])]);
+    assert_eq!(plan.flags, BTreeSet::from([0]));
+    assert_eq!(plan.writes, BTreeMap::from([(0, vec![write(0, 0, true)])]));
+    let path = [0, 0, 0, 1];
+    assert!(matches_path(&input, &plan, &[0, 1]));
+    assert!(matches_path(&input, &plan, &path));
+    let events = trace::replay(&input, &path).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.instance.occurrence)
+            .collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+
+    // 两份错误计划的出口都正确。首轮不应析构，后续各轮必须先回收旧实例。
+    let mut bad = plan;
+    bad.overwrites.get_mut(&(0, 0)).unwrap().always_owned = true;
+    assert!(!matches_path(&input, &bad, &[0, 1]));
+    bad.overwrites.clear();
+    assert!(!matches_path(&input, &bad, &path));
+}
+
+#[test]
+fn losing_occupancy_without_adding_an_origin_reaches_the_exit() {
+    // 首次到达出口时持有入口实例。经过回边后为空，来源集合没有增长。
+    let input = input_with_locals(
+        vec![
+            block([Op::Init(0)], Edge::Goto(1)),
+            block([], Edge::Branch(2, 3)),
+            block([], Edge::Return),
+            block([Op::ReplaceFresh(0), call(OWN, 0)], Edge::Goto(1)),
+        ],
+        1,
+    );
+    let plan = flow_flags(&input).unwrap();
+    assert!(matches_path(&input, &plan, &[0, 1, 2]));
+    let path = [0, 1, 3, 1, 3, 1, 2];
+    assert!(matches_path(&input, &plan, &path));
+    let old = resources(0, false, &[(0, 0)]);
+    assert_eq!(plan.overwrites[&(3, 0)], old);
+    assert_eq!(plan.returns[&2], [old]);
+    assert_eq!(plan.flags, BTreeSet::from([0]));
+    assert_eq!(
+        plan.writes,
+        BTreeMap::from([
+            (0, vec![write(0, 0, true)]),
+            (3, vec![write(0, 0, true), write(1, 0, false)]),
+        ])
+    );
+    let mut bad = plan;
+    bad.writes.get_mut(&3).unwrap().pop();
+    assert!(!matches_path(&input, &bad, &path));
+}
+
+#[test]
+fn rotating_owners_need_multiple_rounds_to_collect_all_origins_but_no_flags() {
+    let input = input_with_locals(
+        vec![
+            block([Op::Init(0), Op::Init(1), Op::Init(2)], Edge::Goto(1)),
+            block([], Edge::Branch(2, 3)),
+            block(
+                [
+                    Op::Transfer { from: 0, to: 3 },
+                    Op::Transfer { from: 1, to: 0 },
+                    Op::Transfer { from: 2, to: 1 },
+                    Op::Transfer { from: 3, to: 2 },
+                ],
+                Edge::Goto(1),
+            ),
+            block([], Edge::Return),
+        ],
+        4,
+    );
+    let plan = flow_flags(&input).unwrap();
+    assert_eq!(
+        plan.returns[&3],
+        [2, 1, 0].map(|owner| resources(owner, true, &[(0, 0), (0, 1), (0, 2)]))
+    );
+    assert!(plan.flags.is_empty() && plan.writes.is_empty() && plan.overwrites.is_empty());
+    let path = [0, 1, 2, 1, 2, 1, 3];
+    assert!(matches_path(&input, &plan, &path));
+    let mut bad = plan;
+    bad.returns.get_mut(&3).unwrap().reverse();
+    assert!(!matches_path(&input, &bad, &path));
+}
+
+fn reopened_slots() -> Input {
+    let mut input = input_with_locals(
+        vec![
+            block([Op::StorageLive(0)], Edge::Branch(1, 2)),
+            block([Op::Init(0)], Edge::Goto(2)),
+            block(
+                [
+                    Op::StorageDead(0),
+                    Op::StorageLive(0),
+                    Op::Init(0),
+                    Op::ReplaceFrom {
+                        source: Argument {
+                            local: 0,
+                            span: SITE,
+                        },
+                        to: 0,
+                    },
+                    Op::ReplaceFrom {
+                        source: Argument {
+                            local: 0,
+                            span: SITE,
+                        },
+                        to: 1,
+                    },
+                    Op::StorageDead(0),
+                ],
+                Edge::Goto(0),
+            ),
+            // 不可达块不产生标志写入，也不因调用效果而拒绝整图。
+            block([Op::ReplaceFresh(1), call(INOUT, 1)], Edge::Return),
+        ],
+        2,
+    );
+    input.locals[0].scoped = true;
+    input
+}
+
+#[test]
+fn reopened_slots_drop_only_the_selected_instances_at_the_original_statements() {
+    let mut input = reopened_slots();
+    input.blocks[2].edge = Edge::Branch(0, 3);
+    input.blocks[3] = block([], Edge::Return);
+    let path = [0, 1, 2, 0, 2, 0, 1, 2, 3];
+    let plan = flow_flags(&input).unwrap();
+    assert!(matches_path(&input, &plan, &path));
+
+    // 第一、三轮各关闭一个可选局部。每轮的另一个实例转入根槽，活到下一次覆盖或返回。
+    let events = trace::replay(&input, &path).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (
+                e.disposition,
+                e.instance.site.block,
+                e.instance.site.init_index,
+                e.instance.occurrence
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (StorageDead, 1, 0, 1),
+            (Overwrite, 2, 2, 1),
+            (StorageDead, 1, 0, 2),
+            (Overwrite, 2, 2, 2),
+            (Return, 2, 2, 3)
+        ]
+    );
+
+    // 只改动作种类、语句位置或静态来源，仍须分别发现差异。
+    let mut bad = flow_flags(&input).unwrap();
+    let old = bad.storage_ends.remove(&(2, 0)).unwrap();
+    bad.overwrites.insert((2, 0), old);
+    assert!(!matches_path(&input, &bad, &path));
+
+    let mut bad = flow_flags(&input).unwrap();
+    let old = bad.overwrites.remove(&(2, 4)).unwrap();
+    bad.overwrites.insert((2, 3), old);
+    assert!(!matches_path(&input, &bad, &path));
+
+    let mut bad = flow_flags(&input).unwrap();
+    bad.overwrites.get_mut(&(2, 4)).unwrap().origins = plan.storage_ends[&(2, 0)].origins.clone();
+    assert!(!matches_path(&input, &bad, &path));
+
+    // 提前置位会在首轮析构空的根槽，块末和出口的标志却仍正确。
+    let mut bad = plan;
+    bad.writes.get_mut(&2).unwrap().insert(2, write(3, 1, true));
+    assert!(!matches_path(&input, &bad, &path));
+}
+
+#[test]
+fn nonreturning_loop_still_cleans_each_reopened_slot_and_the_previous_iterations_owner() {
+    let mut input = reopened_slots();
+    let plan = flow_flags(&input).unwrap();
+    assert!(plan.returns.is_empty());
+    assert_eq!(
+        plan.storage_ends,
+        BTreeMap::from([((2, 0), resources(0, false, &[(1, 0)]))])
+    );
+    assert_eq!(
+        plan.overwrites,
+        BTreeMap::from([((2, 4), resources(1, false, &[(2, 2)]))])
+    );
+    assert_eq!(plan.flags, BTreeSet::from([0, 1]));
+    assert_eq!(
+        plan.writes,
+        BTreeMap::from([
+            (1, vec![write(0, 0, true)]),
+            (
+                2,
+                vec![
+                    write(0, 0, false),
+                    write(2, 0, true),
+                    write(4, 0, false),
+                    write(4, 1, true),
+                    write(5, 0, false)
+                ]
+            ),
+        ])
+    );
+    // 去掉回边，保持相同的显式开闭和同槽赋值，两种查询应给出相同计划。
+    input.blocks[2].edge = Edge::Return;
+    assert_eq!(flow_flags(&input).unwrap(), dag_flags(&input).unwrap());
+}
+
+#[test]
+fn structural_errors_then_loop_carried_ownership_errors_precede_opaque_effects() {
+    let mut input = input_with_locals(
+        vec![
+            block([Op::Init(0), call(INOUT, 0)], Edge::Goto(1)),
+            block([Op::Move(0)], Edge::Goto(1)),
+            block([], Edge::Goto(9)),
+        ],
+        1,
+    );
+    assert_eq!(
+        flow_flags(&input).unwrap_err(),
+        Failure::Invalid("invalid successor block")
+    );
+    input.blocks[2].edge = Edge::Return;
+    assert_eq!(
+        flow_flags(&input).unwrap_err(),
+        Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 0,
+            span: SITE,
+            conflict: None,
+        }
+    );
+    input.blocks[1].statements.clear();
+    assert_eq!(
+        flow_flags(&input).unwrap_err(),
+        Failure::Unsupported("opaque inout may replace a resource")
+    );
+}
