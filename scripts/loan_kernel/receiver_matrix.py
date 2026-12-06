@@ -31,6 +31,9 @@ EXPECTED_NAMES = frozenset(
     for root in ("same", "other")
     for spelling in ("original", "renamed")
 )
+RETURN_NAMES = frozenset(
+    name + "-return-moved" for name in EXPECTED_NAMES if name.startswith("receiver-reservation-move-")
+)
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,7 @@ class Case:
     primary: tuple[int, int] | None
     origin: tuple[int, int] | None
     parameter: tuple[int, int] | None
+    prior_move: tuple[int, int] | None = None
 
 
 def replace_once(text: str, original: str, replacement: str) -> str:
@@ -50,8 +54,10 @@ def replace_once(text: str, original: str, replacement: str) -> str:
     return text.replace(original, replacement)
 
 
-def cases():
+def cases(*, return_moves=False):
     for name, fixture in FIXTURES.items():
+        if return_moves and fixture.argument_effect != "move":
+            continue
         original = (CORPUS / f"{name}.ko").read_bytes()
         digest = sha256(original).hexdigest()
         for distinct in (False, True):
@@ -61,7 +67,9 @@ def cases():
             else:
                 call = replace_once(fixture.call, fixture.argument_prefix + "worker", fixture.argument_prefix + operand)
             program = replace_once(original.decode("utf-8"), fixture.call, call)
-            if distinct and fixture.argument_effect == "move":
+            if return_moves:
+                program = replace_once(program, "return output", "return " + operand)
+            elif distinct and fixture.argument_effect == "move":
                 program = replace_once(program, "return output", "return worker")
             for renamed in (False, True):
                 rendered = program
@@ -73,7 +81,7 @@ def cases():
                     root = b"selected"
                 source = rendered.encode("utf-8")
                 conflict = fixture.conflict if not distinct and fixture.conflict else None
-                primary = origin = parameter = None
+                primary = origin = parameter = prior_move = None
                 if conflict:
                     call_bytes = rendered_call.encode("utf-8")
                     start = source.index(call_bytes)
@@ -86,5 +94,15 @@ def cases():
                             raise ValueError("receiver fixture requires one Own parameter anchor")
                         position = source.index(formal)
                         parameter = (position, position + len(formal))
+                elif return_moves:
+                    # 只有异根调用能执行完交付并继续到 return。
+                    conflict = "MOVE_UNAVAILABLE"
+                    moved = b"remainder" if renamed else b"output"
+                    argument = source.index(b"consume(" + moved + b")") + len(b"consume(")
+                    returned = source.index(b"return " + moved) + len(b"return ")
+                    prior_move = (argument, argument + len(moved))
+                    primary = (returned, returned + len(moved))
                 variant = f"{name}-{'other' if distinct else 'same'}-{'renamed' if renamed else 'original'}"
-                yield Case(variant, source, digest, conflict, primary, origin, parameter)
+                if return_moves:
+                    variant += "-return-moved"
+                yield Case(variant, source, digest, conflict, primary, origin, parameter, prior_move)

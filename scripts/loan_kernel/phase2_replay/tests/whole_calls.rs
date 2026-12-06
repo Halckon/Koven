@@ -1,9 +1,15 @@
 //! 从同一份 Phase 2 源码快照提取整值借用、交付和返回处的直接移动。
+#[path = "baseline/compare.rs"]
+mod compare;
+#[path = "whole_calls/exclusive.rs"]
+mod exclusive;
 #[path = "whole_calls/fields.rs"]
 mod fields;
 mod host;
 #[path = "whole_calls/moves.rs"]
 mod moves;
+#[path = "whole_calls/named.rs"]
+mod named;
 mod whole_call_input;
 
 use koven_offline_kernel::Failure;
@@ -16,6 +22,37 @@ const DURING: &str = include_str!("../../differential_cases/move-during-shared-c
 
 fn site(start: usize, end: usize) -> Span {
     Span { start, end }
+}
+
+fn compare_call_diagnostics(source: &str, errors: &[whole_call_input::LocatedRejection]) {
+    use compare::{Comparison, compare_diagnostics};
+    let expected = errors.iter().map(|d| {
+        let code = match d.rejection.code {
+            "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE" => {
+                assert_eq!(d.rejection.conflict, None);
+                assert_eq!(d.origin, d.rejection.prior_move);
+                "L0131"
+            }
+            "LOAN_IMMUTABLE" => "L0134",
+            "LOAN_CONFLICT" => {
+                assert_eq!(d.rejection.prior_move, None);
+                assert!(d.rejection.conflict.is_some());
+                "L0135"
+            }
+            code => panic!("unexpected call diagnostic {code}"),
+        };
+        (
+            code,
+            d.primary,
+            d.origin.expect("diagnostic origin"),
+            d.parameter,
+        )
+    });
+    assert_eq!(
+        compare_diagnostics(source, expected),
+        Ok(Comparison::Match),
+        "{source}"
+    );
 }
 
 #[test]

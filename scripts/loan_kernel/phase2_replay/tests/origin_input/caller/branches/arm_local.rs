@@ -85,7 +85,7 @@ pub(crate) fn arm_local_paths(
             let (prefix, rest) = body.split_at(split);
             let (&branch, join) = rest.split_first().ok_or("missing caller branch")?;
             let [then_arm, else_arm] = facts
-                .guarded_arms(branch, guard)?
+                .guarded_arms(branch, guard, false)?
                 .ok_or("expected a direct if after owner initialization")?;
             let owners = facts.caller_owners(prefix, &mut types, &mut origin.types)?;
             let proof =

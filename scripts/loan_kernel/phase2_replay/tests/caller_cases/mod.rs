@@ -2,26 +2,38 @@
 use super::{LAST_USE, LIVE_SOURCE, at, origin_input::with_straight_caller};
 use koven_offline_kernel::return_origin::caller::{self, Outcome, Rejection};
 
-fn replay(source: &str) -> Result<Outcome, String> {
-    with_straight_caller(
+// 这些单文件样例只有被选中的调用方可能出错。投影失败时没有可供对照的结论。
+fn replay_all(source: &str) -> Result<(Outcome, Vec<Rejection>), String> {
+    let (outcome, rejected) = with_straight_caller(
         source,
         "leaf",
         "nameOf",
         "main",
         "view",
-        caller::check_with_order,
-    )
+        |proof, input, order| {
+            let outcome = caller::check_with_order(proof, input, order)?;
+            let rejected = caller::diagnostics(proof, input, order)?.collect::<Vec<_>>();
+            Ok((outcome, rejected))
+        },
+    )?;
+    super::baseline::assert_diagnostics(
+        source,
+        rejected
+            .iter()
+            .map(|r| (r.code, r.primary, r.origin, r.parameter)),
+    );
+    Ok((outcome, rejected))
 }
 
-fn diagnostics(source: &str) -> Result<Vec<Rejection>, String> {
-    with_straight_caller(
-        source,
-        "leaf",
-        "nameOf",
-        "main",
-        "view",
-        |proof, input, order| Ok(caller::diagnostics(proof, input, order)?.collect()),
-    )
+fn replay(source: &str) -> Result<Outcome, String> {
+    replay_all(source).map(|(outcome, _)| outcome)
+}
+
+fn assert_not_projected(source: &str) {
+    // 查询本身总会成功，只有投影拒绝才能让这个断言通过。
+    let projected =
+        with_straight_caller(source, "leaf", "nameOf", "main", "view", |_, _, _| Ok(()));
+    assert!(projected.is_err(), "{source}");
 }
 
 fn accepted(source: usize, end: usize) -> Outcome {
@@ -34,8 +46,7 @@ fn accepted(source: usize, end: usize) -> Outcome {
 
 #[test]
 fn chosen_owner_is_available_after_the_last_complete_read() {
-    assert_eq!(replay(LAST_USE).unwrap(), accepted(0, 460));
-    assert!(diagnostics(LAST_USE).unwrap().is_empty());
+    assert_eq!(replay_all(LAST_USE).unwrap(), (accepted(0, 460), vec![]));
     assert_eq!(
         replay(LIVE_SOURCE).unwrap(),
         Outcome::Rejected {
@@ -136,8 +147,7 @@ fn unsupported_code_cannot_publish_a_partial_verdict() {
     let nested = LAST_USE.replace("Holder(\"other\")", "Holder(source.name)");
     let opaque = LAST_USE.replace("{ println(h.name) }", "{ consume(h) }");
     for source in [hidden_read, before_loan, after_conflict, nested, opaque] {
-        assert!(replay(&source).is_err(), "{source}");
-        assert!(diagnostics(&source).is_err(), "{source}");
+        assert_not_projected(&source);
     }
 }
 
@@ -247,7 +257,7 @@ fn different_parameter_types_follow_the_named_binding_in_reverse_order() {
         "second = other, source = source",
         "second = source, source = other",
     );
-    assert!(replay(&mismatched).is_err());
+    assert_not_projected(&mismatched);
 }
 
 #[test]
@@ -284,8 +294,9 @@ fn failed_handoffs_keep_the_selected_occurrence_until_the_borrow_ends() {
             parameter: at(43, "own h: Holder"),
         };
         let borrowed = at(text.rfind(label).unwrap() + label.len(), "source");
+        let (_, rejected) = replay_all(text).unwrap();
         assert_eq!(
-            diagnostics(text).unwrap(),
+            rejected,
             [
                 rejection("L0135", uses[0], borrowed),
                 rejection("L0135", uses[1], borrowed),

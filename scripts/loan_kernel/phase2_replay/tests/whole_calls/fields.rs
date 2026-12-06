@@ -1,3 +1,5 @@
+#[path = "fields/prints.rs"]
+mod prints;
 use super::whole_call_input::{check_with_field_location, project_with_parameters};
 use super::{AFTER, site};
 use koven_offline_kernel::Failure;
@@ -8,6 +10,89 @@ const AFTER_FIELD: &str =
     include_str!("../../../differential_cases/move-after-field-borrow-call.ko");
 const DURING_FIELD: &str =
     include_str!("../../../differential_cases/move-during-field-borrow-call.ko");
+
+#[test]
+fn saving_a_root_before_the_call_preserves_the_move_and_member_locations() {
+    let base = AFTER_FIELD.replace("    inspect(", "    val saved = original\n    inspect(");
+    for (returned, expected) in [("saved", Some(site(198, 206))), ("original", None)] {
+        let source = base.replace("return original", &format!("return {returned}"));
+        let (input, formals) = project_with_parameters(&source, "transfer").unwrap();
+        assert_eq!(formals, [site(41, 58), site(60, 80)]);
+        let transfer = &input.blocks[0].statements[2];
+        assert!(matches!(transfer.op, Op::Transfer { from: 0, to: 2 }));
+        assert_eq!(transfer.span, site(198, 206));
+        assert_eq!(unique_prior_move(&input), Ok(expected));
+        assert_eq!(
+            check_with_field_location(&source, "transfer").unwrap(),
+            (
+                Err(Failure::Reject {
+                    code: "LOAN_UNAVAILABLE",
+                    local: 0,
+                    span: site(219, 230),
+                    conflict: None,
+                }),
+                Some(site(228, 230))
+            )
+        );
+    }
+}
+
+#[test]
+fn a_saved_root_can_be_borrowed_consumed_or_returned_using_its_resolved_type() {
+    for template in [AFTER_FIELD, AFTER] {
+        let source = template
+            .replace(
+                "    inspect(original",
+                "    val saved = original\n    inspect(saved",
+            )
+            .replace("return original", "return saved");
+        let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+        assert_eq!(check_flow(input), Ok(()), "{source}");
+    }
+    let source = AFTER_FIELD.replace(
+        "    inspect(original.id, unrelated)",
+        "    val saved = unrelated\n    inspect(original.id, saved)",
+    );
+    let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+    assert!(matches!(
+        input.blocks[0].statements[2].op,
+        Op::Transfer { from: 1, to: 2 }
+    ));
+    assert_eq!(check_flow(input), Ok(()));
+
+    // 两个类都有 id。移交第二根后，字段和名义类型仍来自第二个声明。
+    let source = format!("// 来源 🍂\nclass Packet(val id: Int)\n{source}")
+        .replace("unrelated = Resource", "unrelated = Packet")
+        .replace("transfer(): Resource", "transfer(): Packet")
+        .replace("inspect(original.id, saved)", "inspect(saved.id, original)")
+        .replace("return original", "return saved");
+    let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+    assert_eq!(input.locals[2].ty, input.locals[1].ty);
+    assert_ne!(input.locals[2].ty, input.locals[0].ty);
+    let Op::CallSharedFieldOwn { field, .. } = &input.blocks[0].statements[3].op else {
+        panic!("expected a field of the transferred root");
+    };
+    let id = source.find("id: Int").unwrap();
+    assert_eq!(field.span, site(id, id + 2));
+    assert_eq!(check_flow(input), Ok(()));
+}
+
+#[test]
+fn the_extra_binding_must_be_a_direct_immutable_transfer() {
+    for declaration in [
+        "var saved = original",
+        "val saved = Resource(3)",
+        "val saved = original\n    val again = saved",
+    ] {
+        let source =
+            AFTER_FIELD.replace("    inspect(", &format!("    {declaration}\n    inspect("));
+        super::host::with_source(&source, |_, _, _| Ok(())).unwrap();
+        assert!(
+            project_with_parameters(&source, "transfer").is_err(),
+            "{source}"
+        );
+    }
+}
 
 #[test]
 fn the_field_keeps_its_declared_type_and_full_source_place() {
@@ -388,6 +473,74 @@ fn two_calls(first_own: usize, fresh: usize, second_own: usize, returned: usize)
 }
 
 #[test]
+fn a_parameter_label_is_required_only_at_the_call() {
+    use crate::compare::{Comparison, compare_diagnostics};
+    let text = two_calls(0, 1, 1, 1);
+    let projected = crate::whole_call_input::projection(&text, "transfer").unwrap();
+    let errors = projected.diagnostics().unwrap();
+    let [field, returned] = &errors[..] else {
+        panic!("{errors:?}")
+    };
+    let formal = Some(field.parameter.unwrap());
+    for (call_label, return_label) in [(None, None), (formal, formal)] {
+        let wrong = [
+            (
+                "L0131",
+                field.primary,
+                field.rejection.prior_move.unwrap(),
+                call_label,
+            ),
+            (
+                "L0131",
+                returned.primary,
+                returned.rejection.prior_move.unwrap(),
+                return_label,
+            ),
+        ];
+        assert!(matches!(
+            compare_diagnostics(&text, wrong.into_iter()),
+            Ok(Comparison::Different(_))
+        ));
+    }
+}
+
+#[test]
+fn a_conflicting_move_leaves_the_root_available_for_return() {
+    let text = DURING_FIELD.replace("return unrelated", "return original");
+    let projected = crate::whole_call_input::projection(&text, "transfer").unwrap();
+    let errors = projected.diagnostics().unwrap();
+    let [call] = &errors[..] else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(call.rejection.code, "LOAN_CONFLICT");
+    assert_eq!(call.parameter, Some(site(60, 80)));
+    crate::compare_call_diagnostics(&text, &errors);
+}
+
+#[test]
+fn a_later_handoff_after_a_conflict_explains_the_failed_return() {
+    // 只回填另一个根。original 在第一次调用中交付失败，第二次才移出。
+    let text = two_calls(1, 1, 0, 0).replace(
+        "inspect(original.id, unrelated)",
+        "inspect(original.id, original)",
+    );
+    let projected = crate::whole_call_input::projection(&text, "transfer").unwrap();
+    let errors = projected.diagnostics().unwrap();
+    let [call, returned] = &errors[..] else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(call.rejection.code, "LOAN_CONFLICT");
+    assert_eq!(returned.rejection.code, "MOVE_UNAVAILABLE");
+    let start = text.rfind("original)").unwrap();
+    assert_eq!(
+        returned.rejection.prior_move,
+        Some(site(start, start + "original".len()))
+    );
+    assert_eq!(returned.parameter, None);
+    crate::compare_call_diagnostics(&text, &errors);
+}
+
+#[test]
 fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
     let names = ["original", "unrelated"];
     for first in 0..2 {
@@ -395,8 +548,11 @@ fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
             for own in 0..2 {
                 for returned in 0..2 {
                     let source = two_calls(first, fresh, own, returned);
-                    let (input, spans) = project_with_parameters(&source, "transfer").unwrap();
-                    assert_eq!(spans, [site(41, 58), site(60, 80)]);
+                    let projected =
+                        super::whole_call_input::projection(&source, "transfer").unwrap();
+                    crate::compare_call_diagnostics(&source, &projected.diagnostics().unwrap());
+                    let (input, spans) = (projected.input, projected.parameters);
+                    assert_eq!(spans, [[site(41, 58), site(60, 80)]]);
                     assert_eq!(input.callees.len(), 1);
                     assert_eq!(input.types, [TypeClass::PureMoveOnly, TypeClass::Copyable]);
                     let steps = &input.blocks[0].statements;
@@ -648,6 +804,29 @@ mod lexical {
             "class Resource(val id: Int)",
             "class Resource(val id: Int) { deinit() {} }",
         )
+    }
+
+    #[test]
+    fn unavailable_resource_field_and_return_can_have_different_origins() {
+        for first in 0..2 {
+            for returned in 0..2 {
+                let other = 1 - first;
+                let text = resource(&super::two_calls(first, other, other, returned));
+                let projected = crate::whole_call_input::projection(&text, "transfer").unwrap();
+                let errors = projected.diagnostics().unwrap();
+                let [field, result] = &errors[..] else {
+                    panic!("{errors:?}")
+                };
+                assert_ne!(field.primary, field.rejection.span);
+                assert!(field.parameter.is_some());
+                assert_eq!(result.parameter, None);
+                assert_eq!(
+                    field.rejection.prior_move == result.rejection.prior_move,
+                    first == returned
+                );
+                crate::compare_call_diagnostics(&text, &errors);
+            }
+        }
     }
 
     #[test]

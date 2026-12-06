@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-codegen-kernel` 形式化验证（轨道 D 第一片） |
-| 前置 Spec | [SPEC-0633](0633-f6-cli-d10-admission-failure-machine-proof.md) |
+| 前置 Spec | [SPEC-0633](../../archive/specs/0633-f6-cli-d10-admission-failure-machine-proof.md) |
 | 前置 ADR | [ADR-0043](../../adr/accepted/0043-lang-codegen-kernel-workspace-member.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
