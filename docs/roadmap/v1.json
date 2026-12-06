@@ -1654,12 +1654,16 @@
       "stage": "P3",
       "area": "types",
       "priority": "should",
-      "status": "todo",
-      "guide": "needed",
+      "status": "done",
+      "guide": "enabled",
       "phases": [
         2
       ],
-      "title": "无后缀整数字面量在二元运算中随对侧整数类型定型"
+      "title": "无后缀整数字面量在二元运算中随对侧整数类型定型",
+      "specs": [
+        "0885"
+      ],
+      "note": "Guide v0.61 启用：算术、比较与相等运算中单侧整数字面量对称采用对侧同族整数类型（SPEC-0885）；二元表达式整体的 expected type 传播不在范围内。"
     },
     {
       "id": "S5",

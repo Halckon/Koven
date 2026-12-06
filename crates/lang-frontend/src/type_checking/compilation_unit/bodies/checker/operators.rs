@@ -619,32 +619,57 @@ impl BodyChecker<'_> {
         let right_null = equality && self.is_null_comparison_literal(source, right)?;
         let contextual_map_key = matches!(operator, BinaryOperator::In | BinaryOperator::NotIn)
             && !self.contextual_integer_types(source, left)?.is_empty();
-        let (left_result, right_result) = if left_null && !right_null || contextual_map_key {
-            let right_result = self.check_expression(source, right, None, None, return_type)?;
-            // An integer literal has no writes or exits. Select its width from the Map type.
-            let expected = if contextual_map_key {
-                self.map_parts(right_result.ty).map(|(_, key, _)| key)
+        // SPEC-0885：算术、比较与相等运算中，单侧整数字面量随对侧整数定型（左右对称）。
+        let literal_operands = matches!(
+            operator,
+            BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::Remainder
+                | BinaryOperator::Less
+                | BinaryOperator::Greater
+                | BinaryOperator::LessEqual
+                | BinaryOperator::GreaterEqual
+                | BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+        );
+        let left_literal =
+            literal_operands && !self.contextual_integer_types(source, left)?.is_empty();
+        let right_literal =
+            literal_operands && !self.contextual_integer_types(source, right)?.is_empty();
+        let left_literal_only = left_literal && !right_literal;
+        let (left_result, right_result) =
+            if left_null && !right_null || contextual_map_key || left_literal_only {
+                let right_result = self.check_expression(source, right, None, None, return_type)?;
+                // An integer literal has no writes or exits. Select its width from the other side.
+                let expected = if contextual_map_key {
+                    self.map_parts(right_result.ty).map(|(_, key, _)| key)
+                } else if left_literal_only {
+                    self.literal_operand_expected(source, left, right_result.ty)?
+                } else {
+                    self.null_comparison_expected(source, right, right_result.ty)
+                };
+                (
+                    self.check_expression(source, left, expected, None, return_type)?,
+                    right_result,
+                )
             } else {
-                self.null_comparison_expected(source, right, right_result.ty)
+                let left_result = self.check_expression(source, left, None, None, return_type)?;
+                let left_exits = self.has_pending_expression_exit(source, left, left_result)?;
+                let expected = if right_null && !left_null {
+                    self.null_comparison_expected(source, left, left_result.ty)
+                } else if right_literal && !left_literal {
+                    self.literal_operand_expected(source, right, left_result.ty)?
+                } else {
+                    None
+                };
+                let right_result =
+                    self.check_loop_paths(left_result.falls_through, left_exits, |checker| {
+                        checker.check_expression(source, right, expected, None, return_type)
+                    })?;
+                (left_result, right_result)
             };
-            (
-                self.check_expression(source, left, expected, None, return_type)?,
-                right_result,
-            )
-        } else {
-            let left_result = self.check_expression(source, left, None, None, return_type)?;
-            let left_exits = self.has_pending_expression_exit(source, left, left_result)?;
-            let expected = if right_null && !left_null {
-                self.null_comparison_expected(source, left, left_result.ty)
-            } else {
-                None
-            };
-            let right_result =
-                self.check_loop_paths(left_result.falls_through, left_exits, |checker| {
-                    checker.check_expression(source, right, expected, None, return_type)
-                })?;
-            (left_result, right_result)
-        };
         let pending_exit = self.has_pending_expression_exit(source, left, left_result)?
             && self.has_pending_expression_exit(source, right, right_result)?;
         self.note_pending_exit(
