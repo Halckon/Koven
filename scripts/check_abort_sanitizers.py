@@ -22,6 +22,7 @@ PROBE_EXPRESSIONS = {
     "p04_overflow": "x + 1",
     "p45_abort_message": 'error("boom")',
     "v12_convert_abort": "a.toULong()",
+    "z17_float_to_int_abort": "missing.toInt()",
 }
 ASAN_OPTIONS = "detect_leaks=0:halt_on_error=1:abort_on_error=0:handle_abort=0:exitcode=86"
 CONTROL = b"""#include <unistd.h>
@@ -37,7 +38,7 @@ int main(int argc, char **argv) {
 def probe_layouts(corpus):
     probes = load_expectations(corpus / "expectations.json")["probes"]
     if {name for name, oracle in probes.items() if oracle["kind"] == "runtime_abort"} != PROBE_EXPRESSIONS.keys():
-        raise ValueError("candidate differs from the three original V1 abort probes")
+        raise ValueError("candidate differs from the V1 abort probe catalog")
     for name, expression in PROBE_EXPRESSIONS.items():
         original = (corpus / "probes" / f"{name}.ko").read_bytes()
         oracle = probes[name]

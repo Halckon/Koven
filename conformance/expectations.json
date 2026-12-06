@@ -2594,6 +2594,130 @@
       "source_bytes": 75,
       "expected_lines": 1,
       "expected_bytes": 12
+    },
+    "z11_float_display": {
+      "kind": "run_ok",
+      "stdout": "float-display\n",
+      "guide_chapter": "13-program-runtime-standard-library.md",
+      "oracle_derivation": "Guide 13 v0.54 / SPEC-0877: Float/Double Display matches JVM shortest round-trip text, keeps -0.0, and spells Infinity",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "3a08167f8bce9a48078908865b0a1244eef3015131f42a5f85ef74b5cf5d5672",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 4,
+      "source_bytes": 144,
+      "expected_lines": 1,
+      "expected_bytes": 14
+    },
+    "z12_stderr_write": {
+      "kind": "run_ok",
+      "stdout": "stderr-ok\n",
+      "stderr": "diagnostic\n",
+      "guide_chapter": "13-program-runtime-standard-library.md",
+      "oracle_derivation": "Guide 13 v0.55 / SPEC-0878: koven.io.stderr.write returns Ok and writes only to stderr, leaving stdout untouched",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "fa601cc62ee1601e20230e768e8570e0dd3e35eeb78b789310028f261338a62e",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 8,
+      "source_bytes": 171,
+      "expected_lines": 1,
+      "expected_bytes": 10
+    },
+    "z13_math_basics": {
+      "kind": "run_ok",
+      "stdout": "math-ok\n",
+      "guide_chapter": "13-program-runtime-standard-library.md",
+      "oracle_derivation": "Guide 13 v0.56 / SPEC-0879: koven.math abs/max/sqrt follow kotlin.math; checkedAbs(Int MIN) returns null instead of aborting",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "a76b66a2b6db19998de2d31dc06d52f6eef465cb34362f6fc67e8447a80b2dae",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 11,
+      "source_bytes": 293,
+      "expected_lines": 1,
+      "expected_bytes": 8
+    },
+    "z14_construction_expected": {
+      "kind": "run_ok",
+      "stdout": "expected-first\n",
+      "guide_chapter": "11-copyability-layout-construction.md",
+      "oracle_derivation": "Guide 11 v0.57 / SPEC-0880: a complete expected type Holder<Long> fixes T before operands, so literal 1 is a Long",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "6b911e65fc9ffee106c4b594ca6944a56fdee46df002fe6308205d4731e713d5",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 6,
+      "source_bytes": 170,
+      "expected_lines": 1,
+      "expected_bytes": 15
+    },
+    "z15_const_double": {
+      "kind": "run_ok",
+      "stdout": "const-double\n",
+      "guide_chapter": "05-declarations-callables.md",
+      "oracle_derivation": "Guide 05 v0.58 / SPEC-0881: const val accepts Double and rematerializes exact bits including -0.0",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "dff075a699a102df6566dbd07d38d00d926ef95148dcea52d3d94c22412ac527",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 6,
+      "source_bytes": 177,
+      "expected_lines": 1,
+      "expected_bytes": 13
+    },
+    "z16_float_integer_conversion": {
+      "kind": "run_ok",
+      "stdout": "float-convert\n",
+      "guide_chapter": "04-expressions-operators.md",
+      "oracle_derivation": "Guide 04 v0.59 / SPEC-0882: Double.toInt truncates toward zero, toIntOrNull yields null out of range, toFloat rounds to nearest even",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "5f8324997aa9286d37830c5435ed5860412c90317c423fa6932b13c450a3a853",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 7,
+      "source_bytes": 230,
+      "expected_lines": 1,
+      "expected_bytes": 14
+    },
+    "z17_float_to_int_abort": {
+      "kind": "runtime_abort",
+      "abort_message": "value out of range for Int",
+      "guide_chapter": "04-expressions-operators.md",
+      "oracle_derivation": "Guide 04/09 v0.59 / SPEC-0882: NaN.toInt() fails the checked conversion and aborts with the target name",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "58002c10899b458463b8e010d583d51bf6ddd3ce749b1091b67af883ee4b5d5c",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 4,
+      "source_bytes": 83
+    },
+    "z18_char_code_points": {
+      "kind": "run_ok",
+      "stdout": "char-code\n",
+      "guide_chapter": "04-expressions-operators.md",
+      "oracle_derivation": "Guide 04 v0.60 / SPEC-0883: Char.code yields the scalar value, Char(0x4E2D) builds \u4e2d, and a surrogate toCharOrNull is null",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "4cb28aa43ff0a49ac48865dfb8db06361497eecdd9c4a2c553f44cda6ff46c9c",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 4,
+      "source_bytes": 151,
+      "expected_lines": 1,
+      "expected_bytes": 10
+    },
+    "z19_neg_char_to_int": {
+      "kind": "compile_fail",
+      "diagnostic": "L0080",
+      "guide_chapter": "04-expressions-operators.md",
+      "oracle_derivation": "Guide 04 v0.60 / SPEC-0883 keeps Kotlin-deprecated Char.toInt() disabled; the member lookup emits L0080",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "7dfbe89a0fbf2d2f2a65475e4d16af9592f792b98828e9adbbe91ab2abdacbe9",
+      "baseline_marker": "POST_BASELINE",
+      "diagnostic_symbol": "UNRESOLVED_NAME",
+      "diagnostic_ranges": [
+        [
+          "L0080",
+          2,
+          20,
+          2,
+          25
+        ]
+      ],
+      "source_lines": 3,
+      "source_bytes": 48
     }
   },
   "programs": {

@@ -198,8 +198,8 @@ def assert_disabled(result):
         raise AssertionError(f"disabled probe unexpectedly reported sanitizer detection: {result!r}")
 
 
-def assert_clean(result, expected):
-    if result.returncode or result.stdout != expected or result.stderr:
+def assert_clean(result, expected, expected_stderr=b""):
+    if result.returncode or result.stdout != expected or result.stderr != expected_stderr:
         raise AssertionError(f"clean native fixture differs from its independent oracle: {result!r}")
 
 
@@ -258,17 +258,20 @@ def check_map(directory, map_dir, clang, symbolizer, asan_env, lsan_entry):
             "LSan map: clean program, no leak report"]
 
 
-def check_clean_llvm(directory, name, raw, asan_input, expected, clang, symbolizer, asan_env, lsan_entry):
+def check_clean_llvm(directory, name, raw, asan_input, expected, clang, symbolizer, asan_env, lsan_entry,
+                     expected_stderr=b""):
     asan_exe = directory / f"{name}-asan"
     checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
              asan_input, "-o", asan_exe], directory, f"build-{name}-asan")
-    assert_clean(run([asan_exe], directory, f"run-{name}-asan", timeout=10, env=asan_env), expected)
+    assert_clean(run([asan_exe], directory, f"run-{name}-asan", timeout=10, env=asan_env), expected,
+                 expected_stderr)
     assert_lsan_entry(raw.read_text())
     lsan_exe = directory / f"{name}-lsan"
     checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=leak", "-pthread",
              "-Wl,--wrap=main", raw, lsan_entry, "-o", lsan_exe], directory, f"build-{name}-lsan")
     options = f"detect_leaks=1:exitcode=87:external_symbolizer_path={symbolizer}"
-    assert_clean(run([lsan_exe], directory, f"run-{name}-lsan", timeout=10, env={"LSAN_OPTIONS": options}), expected)
+    assert_clean(run([lsan_exe], directory, f"run-{name}-lsan", timeout=10, env={"LSAN_OPTIONS": options}), expected,
+                 expected_stderr)
 
 
 def conformance_witnesses(definitions, method, mode):

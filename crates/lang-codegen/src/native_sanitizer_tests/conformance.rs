@@ -34,6 +34,12 @@ const RANGES_PATH: &str = "koven/algorithms/ranges.ko";
 const RANGES: &str = include_str!("../../../lang-std/koven/algorithms/ranges.ko");
 const TEXT_PATH: &str = "koven/text/text.ko";
 const TEXT: &str = include_str!("../../../lang-std/koven/text/text.ko");
+const IO_PATH_PATH: &str = "koven/io/path.ko";
+const IO_PATH: &str = include_str!("../../../lang-std/koven/io/path.ko");
+const STDERR_PATH: &str = "koven/io/stderr.ko";
+const STDERR: &str = include_str!("../../../lang-std/koven/io/stderr.ko");
+const MATH_PATH: &str = "koven/math/math.ko";
+const MATH: &str = include_str!("../../../lang-std/koven/math/math.ko");
 
 #[derive(Clone, Copy)]
 enum ExportKind {
@@ -41,6 +47,10 @@ enum ExportKind {
     Abort,
     Ranges,
     Text,
+    /// SPEC-0884：`koven.io.stderr` 及其依赖的 `koven/io/path.ko`。
+    Stderr,
+    /// SPEC-0884：`koven.math`。
+    Math,
 }
 
 macro_rules! program {
@@ -128,6 +138,8 @@ fn v1_run_ok_probe_batch_exports_verified_ir() {
             | "y05_take_borrow_val_call"
             | "y06_take_borrow_val_for" => ExportKind::Ranges,
             "z06_text_lines_split" => ExportKind::Text,
+            "z12_stderr_write" => ExportKind::Stderr,
+            "z13_math_basics" => ExportKind::Math,
             _ => ExportKind::Ordinary,
         };
         for (mode, root, path, text) in [
@@ -150,7 +162,12 @@ fn v1_abort_probes_export_verified_sanitizer_ir() {
         .map_or_else(|| temporary.join("abort-probes"), PathBuf::from);
     fs::create_dir(&directory).expect("abort sanitizer export directory must be new");
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/probes");
-    for name in ["p04_overflow", "p45_abort_message", "v12_convert_abort"] {
+    for name in [
+        "p04_overflow",
+        "p45_abort_message",
+        "v12_convert_abort",
+        "z17_float_to_int_abort",
+    ] {
         let single_path = format!("{name}.ko");
         let source = fs::read_to_string(corpus.join(&single_path)).unwrap();
         let project = format!("package app\n{source}");
@@ -191,22 +208,38 @@ fn export_unit_ir(
         UnitSourceDescriptor::new("koven-std", RESULT_PATH, result),
     ];
     let (mut names, mut types) = standard_environments();
-    let standard = match kind {
-        ExportKind::Ranges => Some((RANGES_PATH, RANGES, "ranges.ko")),
-        ExportKind::Text => Some((TEXT_PATH, TEXT, "text.ko")),
-        ExportKind::Ordinary | ExportKind::Abort => None,
+    // 与 CLI 标准源一致的授权；每份输入同时写出 artifact 供发布证据逐字节核对。
+    let standard: &[(&str, &str, &str)] = match kind {
+        ExportKind::Ranges => &[(RANGES_PATH, RANGES, "ranges.ko")],
+        ExportKind::Text => &[(TEXT_PATH, TEXT, "text.ko")],
+        ExportKind::Stderr => &[
+            (IO_PATH_PATH, IO_PATH, "path.ko"),
+            (STDERR_PATH, STDERR, "stderr.ko"),
+        ],
+        ExportKind::Math => &[(MATH_PATH, MATH, "math.ko")],
+        ExportKind::Ordinary | ExportKind::Abort => &[],
     };
-    if let Some((path, text, artifact)) = standard {
+    for &(path, text, artifact) in standard {
         let source = sources
             .add_source(format!("koven-std/{path}"), text)
             .unwrap();
-        if matches!(kind, ExportKind::Ranges) {
-            types.authorize_range_source(&sources, source).unwrap();
-            types
-                .authorize_range_extension_source(&sources, source)
-                .unwrap();
-        } else {
-            types.authorize_text_source(&sources, source).unwrap();
+        match (kind, path) {
+            (ExportKind::Ranges, _) => {
+                types.authorize_range_source(&sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(&sources, source)
+                    .unwrap();
+            }
+            (ExportKind::Stderr, IO_PATH_PATH) => {
+                names.authorize_path_text_source(&sources, source).unwrap();
+                types.authorize_text_source(&sources, source).unwrap();
+            }
+            (ExportKind::Stderr, _) => {
+                names.authorize_stderr_source(&sources, source).unwrap();
+                types.authorize_stderr_source(&sources, source).unwrap();
+            }
+            (ExportKind::Math, _) => types.authorize_math_source(&sources, source).unwrap(),
+            _ => types.authorize_text_source(&sources, source).unwrap(),
         }
         descriptors.push(UnitSourceDescriptor::new("koven-std", path, source));
         fs::write(directory.join(artifact), text).unwrap();

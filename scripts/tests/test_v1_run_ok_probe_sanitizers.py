@@ -241,6 +241,6 @@ access:
         with TemporaryDirectory() as temporary:
             report = release.verify_v1_probe_sanitizers(Path(temporary), producer.ROOT / "conformance")
             self.assertEqual((report["probes_passed"], report["layouts_passed"]), (0, 0))
-            self.assertEqual((report["probes_total"], report["layouts_total"]), (143, 286))
-            with self.assertRaisesRegex(release.ProbeSanitizerGap, "probes_passed=0/143 layouts_passed=0/286"):
+            self.assertEqual((report["probes_total"], report["layouts_total"]), (150, 300))
+            with self.assertRaisesRegex(release.ProbeSanitizerGap, "probes_passed=0/150 layouts_passed=0/300"):
                 release.require_v1_probe_sanitizers(report)

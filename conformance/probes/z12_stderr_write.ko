@@ -1,0 +1,8 @@
+import koven.io.stderr
+
+fun main(): Unit {
+    when (stderr.write("diagnostic\n")) {
+        is Ok -> println("stderr-ok")
+        is Err -> println("stderr-err")
+    }
+}

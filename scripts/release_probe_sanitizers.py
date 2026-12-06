@@ -16,7 +16,7 @@ from release_program_sanitizers import (
 )
 
 FROZEN_BASELINE_SHA256 = "b75deee477fca8b27f26b361753311c9be1dec00fbc707feeb7bf2af43bd15d0"
-FROZEN_PROBE_CLASSIFICATION_SHA256 = "e0794a2ad6009b805fe11a07e286e1ba336911fc42ead086c6283b6063a75a93"
+FROZEN_PROBE_CLASSIFICATION_SHA256 = "11f27fb81da89cc64d6e2e41699602a3359b8556213b74b479907099f02df225"
 RUN_OK_EXPORT_TEST = "native_sanitizer_tests::conformance::v1_run_ok_probe_batch_exports_verified_ir"
 RUN_OK_BATCH = "run-ok-probes"
 BUILD_RUN_OK_EXPORTER = (
@@ -42,6 +42,10 @@ TEXT_SEGMENTATION_PROBE = "z06_text_lines_split"
 STANDARD_PROBE_INPUTS = {
     "ranges.ko": (RANGE_SOURCE, RANGE_PROBES),
     "text.ko": (TEXT_SOURCE, frozenset({TEXT_SEGMENTATION_PROBE})),
+    # SPEC-0884：v0.55/v0.56 标准库探针，输入与 CLI 授权的同一份源码。
+    "path.ko": ("crates/lang-std/koven/io/path.ko", frozenset({"z12_stderr_write"})),
+    "stderr.ko": ("crates/lang-std/koven/io/stderr.ko", frozenset({"z12_stderr_write"})),
+    "math.ko": ("crates/lang-std/koven/math/math.ko", frozenset({"z13_math_basics"})),
 }
 STANDARD_INPUT_SOURCES = tuple(path for path, _ in STANDARD_PROBE_INPUTS.values())
 FIXED_STACK_PROBES = frozenset({
@@ -697,11 +701,13 @@ def verify_probe_layout(case, row, name, mode, spec, corpus, batch):
     access = verify_batch_ir(raw, marked, instrumented, entry, case.name)
     if any(key not in row or row[key] != value for key, value in access.items()):
         raise ValueError(f"{case.name}: batch ASan access classification differs from the IR")
-    verify_probe_runs(case, batch, expected, access["classification"], digests)
+    # SPEC-0884：标准错误流探针（如 z12）的 stderr 同属 oracle；其余探针仍要求为空。
+    expected_stderr = spec.get("stderr", "").encode("utf-8")
+    verify_probe_runs(case, batch, expected, access["classification"], digests, expected_stderr)
     return digests
 
 
-def verify_probe_runs(case, batch, expected, classification, digests):
+def verify_probe_runs(case, batch, expected, classification, digests, expected_stderr=b""):
     root, clang = batch
     label = case.name
     directory = root / "probe-fixtures" / label
@@ -734,7 +740,7 @@ def verify_probe_runs(case, batch, expected, classification, digests):
             raise ValueError(f"{label}: {kind} link command differs from the batch compiler and inputs")
         if run["argv"] != [target] or run.get("env") != run_env:
             raise ValueError(f"{label}: {kind} run command differs from the batch binary and options")
-        for stream, oracle in (("stdout", expected), ("stderr", b"")):
+        for stream, oracle in (("stdout", expected), ("stderr", expected_stderr)):
             filename = f"run-{binary}.{stream}"
             data = (case / filename).read_bytes()
             if data != oracle:

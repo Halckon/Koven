@@ -68,6 +68,62 @@ POST_BASELINE_PROBES: dict[str, dict[str, Any]] = {
         "guide_chapter": "13-program-runtime-standard-library.md",
         "oracle_derivation": "Guide 13 and SPEC-0732: canonical Result<Unit, String> main returns Ok of the println result and exits 0",
     },
+    # SPEC-0884：Guide v0.54–v0.60 新启用能力的后基线探针；浮点文本期望由 OpenJDK 25 核对。
+    "z11_float_display": {
+        "kind": "run_ok",
+        "stdout": "float-display\n",
+        "guide_chapter": "13-program-runtime-standard-library.md",
+        "oracle_derivation": "Guide 13 v0.54 / SPEC-0877: Float/Double Display matches JVM shortest round-trip text, keeps -0.0, and spells Infinity",
+    },
+    "z12_stderr_write": {
+        "kind": "run_ok",
+        "stdout": "stderr-ok\n",
+        "stderr": "diagnostic\n",
+        "guide_chapter": "13-program-runtime-standard-library.md",
+        "oracle_derivation": "Guide 13 v0.55 / SPEC-0878: koven.io.stderr.write returns Ok and writes only to stderr, leaving stdout untouched",
+    },
+    "z13_math_basics": {
+        "kind": "run_ok",
+        "stdout": "math-ok\n",
+        "guide_chapter": "13-program-runtime-standard-library.md",
+        "oracle_derivation": "Guide 13 v0.56 / SPEC-0879: koven.math abs/max/sqrt follow kotlin.math; checkedAbs(Int MIN) returns null instead of aborting",
+    },
+    "z14_construction_expected": {
+        "kind": "run_ok",
+        "stdout": "expected-first\n",
+        "guide_chapter": "11-copyability-layout-construction.md",
+        "oracle_derivation": "Guide 11 v0.57 / SPEC-0880: a complete expected type Holder<Long> fixes T before operands, so literal 1 is a Long",
+    },
+    "z15_const_double": {
+        "kind": "run_ok",
+        "stdout": "const-double\n",
+        "guide_chapter": "05-declarations-callables.md",
+        "oracle_derivation": "Guide 05 v0.58 / SPEC-0881: const val accepts Double and rematerializes exact bits including -0.0",
+    },
+    "z16_float_integer_conversion": {
+        "kind": "run_ok",
+        "stdout": "float-convert\n",
+        "guide_chapter": "04-expressions-operators.md",
+        "oracle_derivation": "Guide 04 v0.59 / SPEC-0882: Double.toInt truncates toward zero, toIntOrNull yields null out of range, toFloat rounds to nearest even",
+    },
+    "z17_float_to_int_abort": {
+        "kind": "runtime_abort",
+        "abort_message": "value out of range for Int",
+        "guide_chapter": "04-expressions-operators.md",
+        "oracle_derivation": "Guide 04/09 v0.59 / SPEC-0882: NaN.toInt() fails the checked conversion and aborts with the target name",
+    },
+    "z18_char_code_points": {
+        "kind": "run_ok",
+        "stdout": "char-code\n",
+        "guide_chapter": "04-expressions-operators.md",
+        "oracle_derivation": "Guide 04 v0.60 / SPEC-0883: Char.code yields the scalar value, Char(0x4E2D) builds 中, and a surrogate toCharOrNull is null",
+    },
+    "z19_neg_char_to_int": {
+        "kind": "compile_fail",
+        "diagnostic": "L0080",
+        "guide_chapter": "04-expressions-operators.md",
+        "oracle_derivation": "Guide 04 v0.60 / SPEC-0883 keeps Kotlin-deprecated Char.toInt() disabled; the member lookup emits L0080",
+    },
 }
 
 POST_BASELINE_GUIDE_CHAPTERS: dict[str, str] = {
