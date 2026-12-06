@@ -899,6 +899,21 @@ cmp "$dir/original.stdout" "$dir/witness.stdout"
 
 交换两个来源对象，组合位置调用和六种具名顺序、两个布尔值、最后使用前后两种移动时机，共 56 个项目。三份固定 `kovenc` 各接受 28 例、以 L0135 拒绝 28 例。宿主把同名源文件按正逆两种顺序载入，336 次重放均与 v1 静态判定一致。拒例逐一核对移动、借用来源和所选形参的文件路径及字节区间，正例的结束位置另与源码最后一次读取核对。条件包装函数的原生运行缺口和 #519 的条件析构各自保留原记录。
 
+### 双文件包装与调用方分支的组合
+
+若调用方先调用上述双出口包装函数建立借用，再由自己的 Boolean 形参进入一个显式 `if/else`，项目宿主可按 then、else 顺序分别返回结果。两条路径均重放分支前及合流后的语句，使用包装函数所在文件的长度校验区间，外层借用的结束点为调用方块的闭括号。一臂已经出现合法的冲突时，另一臂中超出范围的语句仍会阻止发布部分结果。臂内才建立借用的项目不在此入口范围。定向回归可运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins project_caller_cases::branches`。
+
+将已有 caller 分支语料接到双文件包装上，分别在左臂、右臂或共同后缀移动借用来源，并以仅移动无关对象作为正例。交换两个 owner，组合两种布尔字面量及位置或逆序具名调用，共 32 个项目。四份固定 v1 工件各接受 8 例、以 L0135 拒绝 24 例，三处诊断区间均指向正确文件及字节。宿主按两种同名文件顺序读取，64 次查询的 128 条路径均对齐各自的结束位置或冲突锚点。v1 只报告项目级结果，逐臂预期另按各自执行的源码语句核对。
+
+用 `728508a6` 工件运行八个静态接受项目，每个项目对照三处源码：包装函数为条件双出口或表达式体 `= leaf(second, source)`；调用方在两个臂各读一次或改为一次直线读取；`consume(own h: Holder)` 的函数体为 `println(h.name)`、`println("taken")` 或空体。保留从 `main` 发出的 `probe(true)`、`probe(false)` 两次调用。在该临时项目运行 `"$KOVENC" check --project project.toml` 后运行 `"$KOVENC" run --project project.toml --entry app.main`。96 次静态检查均通过。
+
+| 包装函数 | 消费函数打印字段 | 消费函数打印字面量 | 消费函数为空 |
+|---|---|---|---|
+| 条件双出口 | 16 次退出 1 | 16 次退出 1 | 16 次退出 1 |
+| 表达式体 | 16 次退出 1 | 16 次退出 0 | 16 次退出 0 |
+
+64 次失败均无 stdout，报告 `frontend lowering failed with UnsupportedNode`，失败节点尚未定位。32 次成功均打印了两次所选来源的字段值，打印字面量的消费函数还在每次读取之后输出 `taken`。这些输出验证借用读取的值，消费对象的析构次序仍需单独观测。在历史三份工件上各抽取一个使用逆序具名实参且选择第二个局部对象的项目，全部十二种组合与上表一致。本节迁到主干后只重跑了宿主定向回归，固定工件的静态与原生对照未在迁移后的宿主上重跑。
+
 ### 一层 Shared 包装的原生对照
 
 以 [last-use 正例](../../scripts/loan_kernel/differential_cases/wrapper-origin-last-use.ko) 为输入，两份 P0 固定编译器都接受静态检查。原样运行均退出 2，stdout 为空，报 `frontend lowering failed with UnsupportedNode`。保留同样的 owner 构造、两次消费和字段打印，即使去掉借用返回函数、将 `println(view)` 改为直接读取字段，仍可观察到相同的工具错误。仅凭这条错误不能定位失败的 lowering 节点。

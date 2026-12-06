@@ -177,3 +177,15 @@ fn a_borrowed_unit_result_requires_another_return_contract() {
     assert!(replay(&accepted).is_ok());
     assert!(replay(&borrowed).is_err());
 }
+
+#[test]
+fn a_resolved_caller_parameter_is_not_an_initialized_owner() {
+    let source = OTHER_ARM
+        .replace("borrow spare: Holder", "borrow spare: Boolean")
+        .replace("borrow second: Holder", "borrow second: Boolean")
+        .replace("nameOf(source, other)", "nameOf(source, flag)");
+    assert_eq!(
+        replay(&source).unwrap_err(),
+        "argument must be an initialized owner"
+    );
+}

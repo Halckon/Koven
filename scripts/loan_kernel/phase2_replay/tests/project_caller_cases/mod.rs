@@ -1,4 +1,6 @@
 //! 调用方和消费函数位于同一文件，leaf 的已解析来源决定哪个实参保持活跃。
+mod branches;
+
 use super::{LEAF, at, origin_input::project_caller_outcome};
 use koven_offline_kernel::{input::Span, return_origin::caller::Outcome};
 
@@ -351,4 +353,22 @@ fn a_third_file_cannot_substitute_another_wrapper_or_supply_foreign_consumer_spa
         reason,
         "expected the caller in the wrapper or a separate third file"
     );
+}
+
+#[test]
+fn the_straight_project_query_checks_the_caller_signature_before_its_body_or_proof() {
+    let app = CALLER.replace("fun main()", "fun probe(route: Boolean)");
+    let wrong_origin = app.replace("leaf(second, source)", "leaf(source, second)");
+    let errors =
+        [(&app, "view"), (&wrong_origin, "view"), (&app, "missing")].map(|(text, binding)| {
+            project_caller_outcome(
+                [(LIB, LEAF), (APP, text)],
+                (LIB, "leaf"),
+                (APP, "nameOf"),
+                "probe",
+                binding,
+            )
+            .unwrap_err()
+        });
+    assert_eq!(errors, ["requires a parameterless straight-line caller"; 3]);
 }
