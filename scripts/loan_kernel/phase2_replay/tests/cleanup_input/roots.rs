@@ -40,6 +40,27 @@ impl Initializer {
             },
         }
     }
+
+    /// 仅构造创建实例。整值移交保留原构造点，诊断指向实际读取的名称。
+    pub(super) fn emit(
+        self,
+        slot: usize,
+        span: Span,
+        block: BlockId,
+        steps: &mut Vec<Step>,
+        outputs: &mut Outputs,
+    ) {
+        if let Self::Construct { literal } = self {
+            outputs.constructors.insert(
+                ResourceId {
+                    block,
+                    init_index: steps.len(),
+                },
+                literal,
+            );
+        }
+        steps.push(self.into_step(slot, span));
+    }
 }
 
 /// 移空的槽也要关闭存储寿命，是否析构由内核按路径判断。

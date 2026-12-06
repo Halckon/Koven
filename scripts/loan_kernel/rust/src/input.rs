@@ -121,7 +121,8 @@ pub enum Op {
         from: LocalId,
         to: LocalId,
     },
-    /// 正常进入被调函数时，把调用方的整值实参移入刚开放的 Own 形参槽。
+    /// 调用边界的整值交付。目标是刚开放的不可变 Own 形参槽或返回值槽。
+    /// 只有交付成功才继续执行另一侧。
     BindOwn {
         from: LocalId,
         to: LocalId,

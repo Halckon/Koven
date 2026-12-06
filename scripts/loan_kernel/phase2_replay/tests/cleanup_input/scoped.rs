@@ -1,7 +1,6 @@
 //! 单个 Boolean 分支提前返回时，只关闭该源码位置之前已进入的词法槽。
-use super::roots::{Initializer, close_slots};
+use super::roots::close_slots;
 use super::{Block, Edge, Input, Op, Slots, Source, Span, Step, at_end, bytes, with_guarded_body};
-use koven_offline_kernel::cleanup::ResourceId;
 use lang_frontend::{
     ast::StatementId,
     name_resolution::UnitSymbolId,
@@ -110,16 +109,13 @@ impl ScopedGraph {
                             span,
                         });
                     }
-                    if let Initializer::Construct { literal } = &initializer {
-                        self.outputs.constructors.insert(
-                            ResourceId {
-                                block: self.blocks.len(),
-                                init_index: self.steps.len(),
-                            },
-                            *literal,
-                        );
-                    }
-                    self.steps.push(initializer.into_step(slot, span));
+                    initializer.emit(
+                        slot,
+                        span,
+                        self.blocks.len(),
+                        &mut self.steps,
+                        &mut self.outputs,
+                    );
                 }
                 Statement::Expression { expression } => {
                     match facts.expression(*expression)?.payload() {

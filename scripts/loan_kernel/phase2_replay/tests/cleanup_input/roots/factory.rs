@@ -1,6 +1,5 @@
 //! 从实际调用目标读取工厂的打印及返回资源的来源。
 use super::{Argument, BlockId, Local, Op, Outputs, SlotKey, Slots, Source, Span, Step, bytes};
-use koven_offline_kernel::cleanup::ResourceId;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::SymbolKind,
@@ -114,9 +113,7 @@ impl Source<'_> {
                 .filter(|(_, formal)| source.local == *formal)
                 .map(|(actual, _)| actual);
             if returned_argument.is_none() && !locals.contains(&source.local) {
-                return Err(
-                    "factory must return a constructed local or its untouched formal".into(),
-                );
+                return Err("factory must return a local or its retained formal".into());
             }
             // 只有无局部的同槽归还可以直接移回；其他返回值须等工厂退出后再赋值。
             if locals.is_empty() && returned_argument == Some(target_local) {
@@ -171,7 +168,7 @@ impl Source<'_> {
             span: call_span,
         });
         steps.push(Step {
-            op: Op::Transfer {
+            op: Op::BindOwn {
                 from: source.local,
                 to: returned,
             },
@@ -183,7 +180,7 @@ impl Source<'_> {
         }))
     }
 
-    /// 按源码顺序投影构造、打印和显式消费，保留局部声明顺序供退出时逆序析构。
+    /// 按源码顺序投影初始化、打印和显式消费，保留局部声明顺序供退出时逆序析构。
     fn factory_prefix(
         &self,
         prefix: &[StatementId],
@@ -206,26 +203,18 @@ impl Source<'_> {
                 else {
                     return Err("factory local must be an owning val".into());
                 };
-                let (local, super::Initializer::Construct { literal }) =
-                    self.declare(*declaration, true, slots)?
-                else {
-                    return Err("factory local requires direct construction".into());
-                };
+                let (local, value) = self.declare(*declaration, true, slots)?;
                 steps.push(Step {
                     op: Op::StorageLive(local),
                     span: bytes(node.span()),
                 });
-                outputs.constructors.insert(
-                    ResourceId {
-                        block: block_id,
-                        init_index: steps.len(),
-                    },
-                    literal,
+                value.emit(
+                    local,
+                    bytes(self.expression(*initializer)?.span()),
+                    block_id,
+                    steps,
+                    outputs,
                 );
-                steps.push(Step {
-                    op: Op::Init(local),
-                    span: bytes(self.expression(*initializer)?.span()),
-                });
                 locals.push(local);
                 continue;
             }
