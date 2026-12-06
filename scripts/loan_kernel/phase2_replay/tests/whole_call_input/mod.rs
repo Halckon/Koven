@@ -23,6 +23,8 @@ pub(super) use moves::project_moves;
 
 #[path = "../host/deinit.rs"]
 mod deinit;
+#[path = "../host/print.rs"]
+mod print;
 #[path = "../host/source.rs"]
 mod source;
 use source::Source;
@@ -32,6 +34,7 @@ struct Root {
     symbol: UnitSymbolId,
     ty: UnitTypeId,
     field: UnitSymbolId,
+    print: Option<Span>,
 }
 
 struct FieldSpans {
@@ -44,10 +47,13 @@ struct FieldUse {
     name: Span,
 }
 
-struct Projection {
-    input: Input,
+pub(super) struct Projection {
+    pub(super) input: Input,
     parameters: [Span; 2],
     fields: Vec<FieldUse>,
+    /// 按根槽编号保存原始字面量区间；移交得到的根沿用来源实例的打印。
+    /// 移交和返回值移出不在本函数执行析构。
+    pub(super) prints: Vec<Option<Span>>,
 }
 
 struct SourceCall {
@@ -152,7 +158,7 @@ impl<'a> Source<'a> {
 
     fn root(&self, statement: StatementId) -> Result<Root, String> {
         let (symbol, mutable, initializer) = self.binding(statement)?;
-        let (ty, field) = self.int_root_constructor(initializer)?;
+        let (ty, field, print) = self.int_root_constructor(initializer)?;
         if self.typed.symbol_type(symbol) != Some(ty) {
             return Err("constructor differs from the local type".into());
         }
@@ -161,6 +167,7 @@ impl<'a> Source<'a> {
             symbol,
             ty,
             field,
+            print,
         })
     }
 
@@ -174,12 +181,13 @@ impl<'a> Source<'a> {
         {
             return Err("expected an immutable binding initialized from a same-type root".into());
         }
-        // 移交保留名义类型和字段声明。先前消费位置只覆盖右侧名称。
+        // 移交保留名义类型、字段声明和析构打印。先前消费位置只覆盖右侧名称。
         let root = Root {
             symbol,
             mutable,
             ty: source.ty,
             field: source.field,
+            print: source.print,
         };
         let step = Step {
             op: Op::Transfer {
@@ -195,7 +203,7 @@ impl<'a> Source<'a> {
     fn int_root_constructor(
         &self,
         expr: ExpressionId,
-    ) -> Result<(UnitTypeId, UnitSymbolId), String> {
+    ) -> Result<(UnitTypeId, UnitSymbolId, Option<Span>), String> {
         let [operand] = self.arguments(expr)? else {
             return Err("expected one constructor argument".into());
         };
@@ -230,8 +238,8 @@ impl<'a> Source<'a> {
             .body
             .as_ref()
             .map_or(&[][..], |body| body.members.as_slice());
-        match (type_class(self.typed, ty)?, members) {
-            (TypeClass::PureMoveOnly, []) => {}
+        let print = match (type_class(self.typed, ty)?, members) {
+            (TypeClass::PureMoveOnly, []) => None,
             (TypeClass::LexicalResource, [member]) => {
                 let descriptor = self
                     .typed
@@ -239,12 +247,17 @@ impl<'a> Source<'a> {
                     .declaration(owner)
                     .and_then(|d| d.nominal())
                     .and_then(|n| n.deinit());
-                if !deinit::body(self, *member, descriptor)?.is_empty() {
-                    return Err("expected an empty resource deinit".into());
+                match deinit::body(self, *member, descriptor)? {
+                    [] => None,
+                    [statement] => {
+                        let value = self.print_operand(self.expr_statement(*statement)?)?;
+                        Some(self.literal_text(value)?)
+                    }
+                    _ => return Err("expected at most one deinit print".into()),
                 }
             }
-            _ => return Err("expected no class members or only an empty deinit".into()),
-        }
+            _ => return Err("expected no class members or only deinit".into()),
+        };
         if self.typed.expression_type(self.id(expr)) != Some(ty)
             || arg.argument() != self.id(operand.value)
             || arg.parameter_index() != 0
@@ -262,6 +275,7 @@ impl<'a> Source<'a> {
             ty,
             arg.parameter_symbol()
                 .ok_or("missing source constructor field")?,
+            print,
         ))
     }
 
@@ -308,7 +322,7 @@ impl<'a> Source<'a> {
                 to: slot,
             }
         } else {
-            if self.int_root_constructor(*value)? != (root.ty, root.field) {
+            if self.int_root_constructor(*value)? != (root.ty, root.field, root.print) {
                 return Err("expected a fresh value of the mutable root's nominal type".into());
             }
             Op::ReplaceFresh(slot)
@@ -504,7 +518,7 @@ impl<'a> Source<'a> {
 }
 
 pub(super) fn project(source: &str, function_name: &str) -> Result<Input, String> {
-    projection(source, function_name).map(|p| p.input)
+    without_prints(projection(source, function_name)?).map(|p| p.input)
 }
 
 /// 返回的形参声明区间与中立操作数逐项对应，均按实参求值顺序排列。
@@ -512,7 +526,19 @@ pub(super) fn project_with_parameters(
     source: &str,
     function_name: &str,
 ) -> Result<(Input, [Span; 2]), String> {
-    projection(source, function_name).map(|p| (p.input, p.parameters))
+    without_prints(projection(source, function_name)?).map(|p| (p.input, p.parameters))
+}
+
+/// 不保留打印位置的旧入口继续拒绝有打印的析构体。
+fn without_prints(projection: Projection) -> Result<Projection, String> {
+    if projection.prints.iter().any(Option::is_some) {
+        return Err("this projection cannot retain deinit prints".into());
+    }
+    Ok(projection)
+}
+
+pub(super) fn project_with_prints(source: &str, function_name: &str) -> Result<Projection, String> {
+    projection(source, function_name)
 }
 
 /// 保留原始内核结论；仅为同一快照中读取已移出根的字段提供 v1 主区间。
@@ -520,7 +546,7 @@ pub(super) fn check_with_field_location(
     source: &str,
     function_name: &str,
 ) -> Result<(Result<(), Failure>, Option<Span>), String> {
-    let projection = projection(source, function_name)?;
+    let projection = without_prints(projection(source, function_name)?)?;
     let verdict = check_flow(projection.input);
     let native_primary = match &verdict {
         Err(Failure::Reject {
@@ -674,6 +700,7 @@ fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
             input,
             parameters: selected.parameters.map(|p| p.span),
             fields,
+            prints: roots.iter().map(|root| root.print).collect(),
         })
     })
 }
