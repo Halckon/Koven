@@ -129,6 +129,9 @@ pub(crate) fn integer_member(name: &str) -> Option<(IntegerOperationKind, Option
         "toULong" => BuiltinType::ULong,
         "toFloat" => BuiltinType::Float,
         "toDouble" => BuiltinType::Double,
+        // Guide 04（v0.60）：成员形只承认 `toCharOrNull()`；Abort 形拼写为 `Char(code)`，
+        // `toChar()` 在此识别只为由准入规则给出统一的 L0080。
+        "toChar" => BuiltinType::Char,
         _ => return None,
     };
     Some((kind, Some(target)))
@@ -154,7 +157,10 @@ pub(crate) fn admits_numeric_operation(
             IntegerOperationKind::CheckedConvert => {
                 float_target || target.is_some_and(is_integer_builtin)
             }
-            IntegerOperationKind::ConvertOrNull => target.is_some_and(is_integer_builtin),
+            IntegerOperationKind::ConvertOrNull => {
+                target.is_some_and(is_integer_builtin)
+                    || (receiver == BuiltinType::Int && target == Some(BuiltinType::Char))
+            }
             IntegerOperationKind::Invert | IntegerOperationKind::CheckedArithmetic(_) => true,
         };
     }
@@ -166,6 +172,21 @@ pub(crate) fn admits_numeric_operation(
         IntegerOperationKind::ConvertOrNull => truncating_target,
         IntegerOperationKind::Invert | IntegerOperationKind::CheckedArithmetic(_) => false,
     }
+}
+
+/// Guide 04（v0.60）：只经专用语法取得的码点转换——`c.code`（Char→Int，从不失败）与
+/// `Char(code)`（Int→Char，代理区或越界 Abort）。成员调用闸门不使用本规则，因此 `c.toInt()`
+/// 与 `code.toChar()` 仍不可用。
+pub(crate) fn admits_code_point_form(
+    receiver: BuiltinType,
+    kind: IntegerOperationKind,
+    target: BuiltinType,
+) -> bool {
+    kind == IntegerOperationKind::CheckedConvert
+        && matches!(
+            (receiver, target),
+            (BuiltinType::Char, BuiltinType::Int) | (BuiltinType::Int, BuiltinType::Char)
+        )
 }
 
 pub(crate) fn is_integer_builtin(builtin: BuiltinType) -> bool {

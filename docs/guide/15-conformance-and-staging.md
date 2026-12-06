@@ -1,8 +1,8 @@
-# Koven v0.59：一致性、Phase 与实施边界
+# Koven v0.60：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.59） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.60） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.59 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.60 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -537,3 +537,9 @@ Phase 2 的定向验收覆盖
 v0.59 继承 v0.58，[浮点与整数之间的显式转换](04-expressions-operators.md#整数-range-与显式整数转换)
 启用。Phase 2 验收覆盖 28 组转换身份与浮点 OrNull，以及 `toByte`/`toShort`/`inv`/`toFloatOrNull` 的 L0080；
 Phase 4 双入口覆盖向零截断、NaN/无穷/越界的 null 与 Abort，以及就近偶数舍入。
+
+## v0.60 启用边界
+
+v0.60 继承 v0.59，[Char 码点](04-expressions-operators.md#整数-range-与显式整数转换)启用。Phase 2 验收覆盖
+`c.code`、`Char(code)`、`toCharOrNull()` 的转换身份，以及 `toInt`/`toChar`/非 Int OrNull 的 L0080 与
+非 Int 实参的 L0084；Phase 4 双入口覆盖码点往返、代理区与越界的 null 和 Abort。

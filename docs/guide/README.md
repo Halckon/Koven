@@ -1,10 +1,10 @@
-# Koven v0.59 语言规范
+# Koven v0.60 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.59） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.60） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.59 -->
+<!-- current-guide: v0.60 -->
 
-本规范定义 Koven v0.59。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.60。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -36,6 +36,9 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 | 权威边界、Phase、门禁和明确非目标 | [一致性与实施边界](15-conformance-and-staging.md) |
 
 ## 版本与边界
+
+- v0.60 继承 v0.59，[Char 码点](04-expressions-operators.md#整数-range-与显式整数转换)启用：`c.code` 总成功，`Char(code)` 对代理区与越界码点 Abort，`code.toCharOrNull()` 交付 null。
+  参见[启用账本](../archive/migrations/v0.60-enablement.md)。
 
 - v0.59 继承 v0.58，[Float/Double 与整数之间的显式转换](04-expressions-operators.md#整数-range-与显式整数转换)启用：浮点向零截断到 `Int`/`Long`/`UInt`/`ULong`（越界 Abort 或 OrNull），数值类型 `toFloat`/`toDouble` 就近偶数舍入。
   参见[启用账本](../archive/migrations/v0.59-enablement.md)。

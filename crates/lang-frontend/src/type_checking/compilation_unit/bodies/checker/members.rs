@@ -345,6 +345,19 @@ impl BodyChecker<'_> {
                 falls_through: receiver_result.falls_through,
             });
         }
+        if let Some(ty) = self.char_code_member(
+            UnitExpressionId::new(source, expression),
+            receiver_id,
+            receiver_result.ty,
+            name_span,
+            safe,
+            receiver_pending,
+        )? {
+            return Ok(ExpressionCheck {
+                ty,
+                falls_through: receiver_result.falls_through,
+            });
+        }
         if let Some(ty) = self.container_member_type(
             UnitExpressionId::new(source, expression),
             UnitExpressionId::new(source, receiver),

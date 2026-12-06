@@ -1,4 +1,4 @@
-//! SPEC-0882：浮点参与的显式数值转换；纯整数转换仍由 `lower_checked_integer_conversion` 处理。
+//! SPEC-0882/0883：浮点或 Char 参与的显式数值转换；纯整数转换仍由 `lower_checked_integer_conversion` 处理。
 //!
 //! 浮点→整数先向零截断，再以目标值域在浮点域判界：下界是精确可表示的 `-2^(n-1)` 或 `0`，
 //! 上界用严格小于精确可表示的 `2^k`，NaN 与无穷在有序比较中自然失败。成功值取自饱和转换
@@ -10,8 +10,12 @@ use inkwell::{FloatPredicate, types::IntType, values::FloatValue};
 /// 转换两端的数值类别。
 #[derive(Clone, Copy)]
 enum Numeric {
-    Integer { signed: bool },
+    Integer {
+        signed: bool,
+    },
     Float,
+    /// SPEC-0883：Unicode 标量值，i32 存储。
+    Char,
 }
 
 impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
@@ -21,6 +25,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         match self.module.type_kind(value_type(self.function, value)?) {
             Some(SsaTypeKind::Integer { signed, .. }) => Ok(Numeric::Integer { signed: *signed }),
             Some(SsaTypeKind::Float32 | SsaTypeKind::Float64) => Ok(Numeric::Float),
+            Some(SsaTypeKind::Char) => Ok(Numeric::Char),
             _ => Err(LlvmAdapterError::InvalidSsa(
                 "数值转换的 operand 或结果不是数值类型".to_owned(),
             )),
@@ -66,10 +71,52 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     let source = self.value(operand)?.into_float_value();
                     self.float_to_integer(source, target_type.into_int_type(), signed, &name)?
                 }
+                // `c.code`：Char 与 Int 同为 i32，码点总在 Int 值域内。
+                (Numeric::Char, Numeric::Integer { .. }) => {
+                    (self.int_value(operand)?.into(), never_fails)
+                }
+                (Numeric::Integer { .. }, Numeric::Char) => {
+                    let source = self.int_value(operand)?;
+                    (source.into(), self.invalid_code_point(source, &name)?)
+                }
+                _ => {
+                    return Err(LlvmAdapterError::InvalidSsa(
+                        "Char 只与 Int 互相转换".to_owned(),
+                    ));
+                }
             };
         self.values.insert(*result, converted);
         self.values.insert(*failed, failure.into());
         Ok(true)
+    }
+
+    /// 不是 Unicode 标量值时为真：`code > 0x10FFFF`（无符号比较同时覆盖负数）或落在代理区。
+    fn invalid_code_point(
+        &mut self,
+        code: IntValue<'ctx>,
+        name: &str,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let i32_type = code.get_type();
+        let above = self.builder.build_int_compare(
+            IntPredicate::UGT,
+            code,
+            i32_type.const_int(0x10FFFF, false),
+            &format!("{name}.above"),
+        )?;
+        let offset = self.builder.build_int_sub(
+            code,
+            i32_type.const_int(0xD800, false),
+            &format!("{name}.surrogate_offset"),
+        )?;
+        let surrogate = self.builder.build_int_compare(
+            IntPredicate::ULT,
+            offset,
+            i32_type.const_int(0x800, false),
+            &format!("{name}.surrogate"),
+        )?;
+        Ok(self
+            .builder
+            .build_or(above, surrogate, &format!("{name}.failed"))?)
     }
 
     fn float_to_integer(

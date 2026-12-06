@@ -186,6 +186,7 @@ subgraph Gactive["现行 active"]
   S0880["S0880<br/>constructor 类型实参先读 expected type"]
   S0881["S0881<br/>Float 与 Double 常量"]
   S0882["S0882<br/>浮点与整数的显式转换"]
+  S0883["S0883<br/>Char 码点"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -596,6 +597,7 @@ ARCH --> S0872
 | SPEC-0880 | active | [0880-construction-expected-first.md](active/0880-construction-expected-first.md) |
 | SPEC-0881 | active | [0881-float-constants.md](active/0881-float-constants.md) |
 | SPEC-0882 | active | [0882-float-integer-conversions.md](active/0882-float-integer-conversions.md) |
+| SPEC-0883 | active | [0883-char-code-points.md](active/0883-char-code-points.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -69,6 +69,8 @@ mod value_class_equality;
 #[path = "native_cli/text_bytes.rs"]
 mod text_bytes;
 
+#[path = "native_cli/char_code.rs"]
+mod char_code;
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
 #[path = "native_cli/float_conversion.rs"]
