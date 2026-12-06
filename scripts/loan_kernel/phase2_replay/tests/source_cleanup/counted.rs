@@ -1,6 +1,8 @@
 use super::{cleanup_input::counted_from_source as project, host};
 #[path = "counted/branches.rs"]
 mod branches;
+#[path = "counted/diagnostics.rs"]
+mod diagnostics;
 use koven_offline_kernel::{
     Failure,
     cleanup::{

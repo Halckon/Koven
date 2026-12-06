@@ -6,7 +6,7 @@ mod roots;
 mod scoped;
 
 use crate::output_host::Source;
-pub(super) use counted::counted_from_source;
+pub(super) use counted::{counted_from_source, project_counted};
 pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
 
 use crate::host::{bytes, function, function_in_source, with_source_at};

@@ -2,7 +2,12 @@
 use super::{
     Block, Edge, Input, Op, Slots, Source, Step, at_end, bytes, roots::close_slots, with_unary_body,
 };
-use koven_offline_kernel::input::BlockId;
+use koven_offline_kernel::{
+    Failure,
+    cleanup::trace::Replay,
+    input::{BlockId, Span},
+    ownership::unique_prior_move,
+};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -14,6 +19,59 @@ use lang_frontend::{
 };
 
 pub(in super::super) fn counted_from_source(source: &str, target: &str) -> Result<Input, String> {
+    Ok(project_counted(source, target)?.input)
+}
+
+pub(in super::super) struct Counted {
+    input: Input,
+    tail: BlockId,
+    body: Span,
+}
+
+#[derive(Debug)]
+pub(in super::super) struct MoveDiagnostic {
+    pub(in super::super) failure: Failure,
+    pub(in super::super) prior: Result<Option<Span>, Failure>,
+}
+
+impl Counted {
+    /// 整图先决定是否拒绝。仅在选取移动诊断时，区分本轮错误与回边派生错误。
+    /// 消费私有投影，避免把截断后的图交给清理或路径重放。
+    pub(in super::super) fn move_diagnostic(mut self) -> Result<Option<MoveDiagnostic>, Failure> {
+        let Some(mut failure) = move_failure(&self.input)? else {
+            return Ok(None);
+        };
+        let backedge = std::mem::replace(&mut self.input.blocks[self.tail].edge, Edge::Return);
+        match move_failure(&self.input)? {
+            Some(first @ Failure::Reject { span, .. })
+                if self.body.start <= span.start && span.end <= self.body.end =>
+            {
+                failure = first;
+            }
+            // 入口错误不抑制循环体的回边检查。首轮合法时也保留整图来源。
+            _ => self.input.blocks[self.tail].edge = backedge,
+        }
+        Ok(Some(MoveDiagnostic {
+            failure,
+            prior: unique_prior_move(&self.input),
+        }))
+    }
+}
+
+fn move_failure(input: &Input) -> Result<Option<Failure>, Failure> {
+    match Replay::new(input) {
+        Ok(_) => Ok(None),
+        Err(
+            error @ Failure::Reject {
+                code: "MOVE_UNAVAILABLE",
+                ..
+            },
+        ) => Ok(Some(error)),
+        Err(error) => Err(error),
+    }
+}
+
+pub(in super::super) fn project_counted(source: &str, target: &str) -> Result<Counted, String> {
     with_unary_body(
         source,
         None,
@@ -28,7 +86,7 @@ fn project_body(
     source: &str,
     limit: UnitSymbolId,
     body: StatementId,
-) -> Result<Input, String> {
+) -> Result<Counted, String> {
     let [prefix @ .., counter, tail] = facts.block(body)? else {
         return Err("expected a counter and a final while loop".into());
     };
@@ -169,7 +227,11 @@ fn project_body(
         )?;
     }
     close_slots(&active, at_end(inner_span), &mut blocks[tail].statements);
-    Ok(slots.into_input(source.len(), blocks))
+    Ok(Counted {
+        input: slots.into_input(source.len(), blocks),
+        tail,
+        body: inner_span,
+    })
 }
 
 impl Source<'_> {
