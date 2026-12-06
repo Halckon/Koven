@@ -1311,6 +1311,7 @@
   <path d="M 51740 1230 C 51740 1262, 50420 1436, 50420 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50420 762 C 50420 794, 51212 812, 51212 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50420 762 C 50420 794, 51740 968, 51740 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 6378 C 50156 6410, 50420 6428, 50420 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51212 918 C 51212 950, 51740 968, 51740 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52004 450 C 52004 482, 50948 500, 50948 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52004 450 C 52004 482, 50684 656, 50684 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -4542,4 +4543,8 @@
   <text x="57812" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0877</text>
   <text x="57812" y="105" text-anchor="middle" font-size="13">Float 与 Double</text>
   <text x="57812" y="123" text-anchor="middle" font-size="13"> 的 Display 文本</text>
+  <rect x="50300" y="6460" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50420" y="6483" text-anchor="middle" font-size="13" font-weight="600">SPEC-0878</text>
+  <text x="50420" y="6501" text-anchor="middle" font-size="13">无库缓冲的 stderr 写</text>
+  <text x="50420" y="6519" text-anchor="middle" font-size="13">入与刷新</text>
 </svg>

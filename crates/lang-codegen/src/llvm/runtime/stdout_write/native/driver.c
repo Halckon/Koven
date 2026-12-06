@@ -9,6 +9,11 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+/* 被测描述符：stdout helper 为 1，stderr helper 由编译参数改为 2（SPEC-0878）。 */
+#ifndef KOVEN_TEST_FD
+#define KOVEN_TEST_FD STDOUT_FILENO
+#endif
+
 extern int koven_test_stdout_write(const void *, size_t);
 
 static const unsigned char payload[] = {0xe5, 0x8c, 0x97, 0, 0xc3, 0xa9};
@@ -17,7 +22,7 @@ static void redirect_broken_pipe(void) {
     int fds[2];
     assert(pipe(fds) == 0);
     assert(close(fds[0]) == 0);
-    assert(dup2(fds[1], STDOUT_FILENO) == STDOUT_FILENO);
+    assert(dup2(fds[1], KOVEN_TEST_FD) == KOVEN_TEST_FD);
     assert(close(fds[1]) == 0);
 }
 
@@ -32,7 +37,7 @@ static int full_nonblocking_pipe(void) {
     assert(errno == EAGAIN || errno == EWOULDBLOCK);
     while (write(fds[1], block, 1) > 0) {}
     assert(errno == EAGAIN || errno == EWOULDBLOCK);
-    assert(dup2(fds[1], STDOUT_FILENO) == STDOUT_FILENO);
+    assert(dup2(fds[1], KOVEN_TEST_FD) == KOVEN_TEST_FD);
     assert(close(fds[1]) == 0);
     return fds[0];
 }
@@ -42,7 +47,7 @@ static int redirect_limited_file(void) {
     int fd = mkstemp(path);
     assert(fd >= 0);
     assert(unlink(path) == 0);
-    assert(dup2(fd, STDOUT_FILENO) == STDOUT_FILENO);
+    assert(dup2(fd, KOVEN_TEST_FD) == KOVEN_TEST_FD);
     struct rlimit cap;
     assert(getrlimit(RLIMIT_FSIZE, &cap) == 0);
     cap.rlim_cur = 2;
@@ -57,7 +62,7 @@ int main(int argc, char **argv) {
         return koven_test_stdout_write(payload, sizeof(payload));
     }
     if (strcmp(argv[1], "closed") == 0) {
-        assert(close(STDOUT_FILENO) == 0);
+        assert(close(KOVEN_TEST_FD) == 0);
         assert(koven_test_stdout_write(NULL, 0) == 0);
         assert(koven_test_stdout_write(payload, sizeof(payload)) == 3);
         return 0;
@@ -65,10 +70,10 @@ int main(int argc, char **argv) {
 
     if (strcmp(argv[1], "nonblocking-pipe") == 0) {
         int read_end = full_nonblocking_pipe();
-        const int flags = fcntl(STDOUT_FILENO, F_GETFL);
+        const int flags = fcntl(KOVEN_TEST_FD, F_GETFL);
         assert((flags & O_NONBLOCK) != 0);
         assert(koven_test_stdout_write(payload, sizeof(payload)) == 3);
-        assert(fcntl(STDOUT_FILENO, F_GETFL) == flags);
+        assert(fcntl(KOVEN_TEST_FD, F_GETFL) == flags);
         assert(close(read_end) == 0);
         return 0;
     }

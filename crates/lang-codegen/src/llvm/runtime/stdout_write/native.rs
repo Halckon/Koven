@@ -21,18 +21,23 @@ pub(in super::super) fn define<'ctx>(
     llvm: &LlvmModule<'ctx>,
     size: IntType<'ctx>,
     write: FunctionValue<'ctx>,
+    stream: StandardStream,
 ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
     if size.get_bit_width() != 64
         || llvm.get_triple().as_str().to_bytes() != crate::llvm::native_target_triple()?.as_bytes()
     {
         return Err(LlvmAdapterError::Unsupported(
-            "stdout write requires a supported 64-bit native target".into(),
+            "standard stream write requires a supported 64-bit native target".into(),
         ));
     }
     let int = context.i32_type();
     let pointer = context.ptr_type(AddressSpace::default());
+    let descriptor = match stream {
+        StandardStream::Stdout => libc::STDOUT_FILENO,
+        StandardStream::Stderr => libc::STDERR_FILENO,
+    };
     let helper = llvm.add_function(
-        "koven.stdout.write",
+        stream.helper_name(),
         int.fn_type(&[pointer.into(), size.into()], false),
         Some(Linkage::Internal),
     );
@@ -144,7 +149,7 @@ pub(in super::super) fn define<'ctx>(
     let written = call(
         write,
         &[
-            constant(libc::STDOUT_FILENO).into(),
+            constant(descriptor).into(),
             next_byte.into(),
             request.into(),
         ],

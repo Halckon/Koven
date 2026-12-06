@@ -6,6 +6,7 @@ pub(super) struct RuntimeRequirements {
     pub(super) needs_abort: bool,
     pub(super) needs_print: bool,
     pub(super) needs_stdout_write: bool,
+    pub(super) needs_stderr_write: bool,
     pub(super) needs_free: bool,
     /// ADR-0033: an empty String literal points at the shared non-null sentinel.
     pub(super) needs_empty_string: bool,
@@ -25,6 +26,7 @@ impl RuntimeRequirements {
             needs_abort: false,
             needs_print: false,
             needs_stdout_write: false,
+            needs_stderr_write: false,
             needs_free: false,
             needs_empty_string: false,
             heap_payload_owners: BTreeSet::new(),
@@ -146,6 +148,9 @@ impl RuntimeRequirements {
                     }
                     Operation::StdoutWrite { .. } => {
                         requirements.needs_stdout_write = true;
+                    }
+                    Operation::StderrWrite { .. } => {
+                        requirements.needs_stderr_write = true;
                     }
                     Operation::PrintString { .. } => {
                         requirements.needs_print = true;

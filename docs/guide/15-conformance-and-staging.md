@@ -1,8 +1,8 @@
-# Koven v0.54：一致性、Phase 与实施边界
+# Koven v0.55：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.54） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.55） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.54 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.55 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -507,3 +507,9 @@ v0.50 继承 v0.49。[Guide 12](12-collections-destructuring.md)启用 `Array`�
 v0.54 继承 v0.53。[`Float` 与 `Double` 的 Display 文本](03-types-generics.md#float-与-double-的-display-文本)
 同时约束 `toString()`、字符串插值和以 `Display` 上界实例化的泛型调用。实现验收覆盖两种位宽、
 定点与科学形式的分界、最短往返数字、零与非有限值，以及单文件与项目两个入口。
+
+## v0.55 启用边界
+
+v0.55 继承 v0.54。[无库缓冲的 stderr](13-program-runtime-standard-library.md#无库缓冲的-stderr)沿 stdout 的
+标准源导入、`Result<Unit, IoError>` 与共享 String 读取合同。Phase 4/5 的定向验收覆盖正常字节、与 stdout
+各自的写入顺序、空写、flush 和宿主写入失败的分类。

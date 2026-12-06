@@ -9,6 +9,7 @@ use requirements::RuntimeRequirements;
 #[cfg(test)]
 mod narrow_tests;
 mod stdout_write;
+pub(in crate::llvm) use stdout_write::StandardStream;
 pub(crate) mod string;
 
 use std::{
@@ -44,6 +45,7 @@ pub(super) struct RuntimeAbi<'ctx> {
     abort_location: RefCell<Option<String>>,
     write: Option<FunctionValue<'ctx>>,
     stdout_write: Option<FunctionValue<'ctx>>,
+    stderr_write: Option<FunctionValue<'ctx>>,
     free: Option<FunctionValue<'ctx>>,
     payload_sizes: BTreeMap<SsaTypeId, u64>,
     shared_allocation_sizes: BTreeMap<SsaTypeId, u64>,
@@ -81,7 +83,8 @@ impl<'ctx> RuntimeAbi<'ctx> {
         // Aborts also write their report to stderr (SPEC-0355).
         let write = (requirements.needs_print
             || requirements.needs_abort
-            || requirements.needs_stdout_write)
+            || requirements.needs_stdout_write
+            || requirements.needs_stderr_write)
             .then(|| {
                 llvm.add_function(
                     "write",
@@ -92,12 +95,17 @@ impl<'ctx> RuntimeAbi<'ctx> {
                     None,
                 )
             });
-        let stdout_write = if requirements.needs_stdout_write {
-            let write = write.ok_or_else(|| LlvmAdapterError::Build("write 未声明".into()))?;
-            Some(stdout_write::define(context, llvm, size_type, write)?)
-        } else {
-            None
+        let stream_write = |needed: bool, stream| {
+            needed
+                .then(|| {
+                    let write =
+                        write.ok_or_else(|| LlvmAdapterError::Build("write 未声明".into()))?;
+                    stdout_write::define(context, llvm, size_type, write, stream)
+                })
+                .transpose()
         };
+        let stdout_write = stream_write(requirements.needs_stdout_write, StandardStream::Stdout)?;
+        let stderr_write = stream_write(requirements.needs_stderr_write, StandardStream::Stderr)?;
         let abort_helpers = match (abort, write) {
             (Some(abort), Some(write)) => Some(abort::AbortHelpers::define(
                 context, llvm, size_type, write, abort,
@@ -186,6 +194,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
             abort_location: RefCell::new(None),
             write,
             stdout_write,
+            stderr_write,
             free,
             payload_sizes,
             shared_allocation_sizes,

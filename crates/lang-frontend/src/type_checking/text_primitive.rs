@@ -17,6 +17,8 @@ pub enum TextPrimitiveKind {
     CopySlice,
     /// Write borrowed UTF-8 bytes to stdout and return the internal status.
     StdoutWrite,
+    /// SPEC-0878: write borrowed UTF-8 bytes to stderr and return the internal status.
+    StderrWrite,
 }
 
 #[derive(Clone, Copy)]
@@ -30,7 +32,7 @@ impl TextPrimitiveKind {
         use BuiltinType::{Int, String, UByte};
         use TextOperandType::{Builtin as B, Bytes};
         match self {
-            Self::ByteLength | Self::StdoutWrite => (&[B(String)], B(Int)),
+            Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
             Self::CopyBytes => (&[Bytes], B(String)),
@@ -44,7 +46,8 @@ impl TextPrimitiveKind {
         source: SourceId,
     ) -> bool {
         match self {
-            Self::StdoutWrite => environment.stdout_source == Some(source),
+            Self::StdoutWrite => environment.stream_sources.stdout == Some(source),
+            Self::StderrWrite => environment.stream_sources.stderr == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }

@@ -146,6 +146,9 @@ pub(super) enum ROp {
     StdoutWrite {
         source: Slot,
     },
+    StderrWrite {
+        source: Slot,
+    },
     StringByteAt {
         source: Slot,
         index: Slot,

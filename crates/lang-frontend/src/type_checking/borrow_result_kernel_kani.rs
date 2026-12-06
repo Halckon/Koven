@@ -105,7 +105,9 @@ fn verify_text_primitive_signatures_exhaustive() {
     assert!(!matches!(result, TextOperandType::Bytes));
 
     match kind {
-        TextPrimitiveKind::ByteLength | TextPrimitiveKind::StdoutWrite => {
+        TextPrimitiveKind::ByteLength
+        | TextPrimitiveKind::StdoutWrite
+        | TextPrimitiveKind::StderrWrite => {
             assert_eq!(params.len(), 1);
             assert!(matches!(
                 params[0],

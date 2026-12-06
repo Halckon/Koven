@@ -71,6 +71,8 @@ mod text_bytes;
 
 #[path = "native_cli/io_path.rs"]
 mod io_path;
+#[path = "native_cli/io_stderr.rs"]
+mod io_stderr;
 #[path = "native_cli/io_stdout.rs"]
 mod io_stdout;
 
@@ -577,6 +579,11 @@ fn run<const N: usize>(arguments: [&OsStr; N]) -> Output {
 }
 
 fn assert_both_native_entries(source_text: &str, stdout: &[u8]) {
+    assert_both_native_streams(source_text, stdout, b"");
+}
+
+/// 单文件与项目两个入口都以 0 退出，stdout 与 stderr 各自逐字节相等。
+fn assert_both_native_streams(source_text: &str, stdout: &[u8], stderr: &[u8]) {
     let directory = TestDirectory::create();
     fs::create_dir(directory.join("src")).unwrap();
     let source = directory.join("src/main.ko");
@@ -617,7 +624,7 @@ fn assert_both_native_entries(source_text: &str, stdout: &[u8]) {
         let launched = bounded_iteration_run::run(&executable);
         assert_eq!(launched.status.code(), Some(0), "{label}: {launched:?}");
         assert_eq!(launched.stdout, stdout, "{label}");
-        assert!(launched.stderr.is_empty(), "{launched:?}");
+        assert_eq!(launched.stderr, stderr, "{label}: {launched:?}");
     }
 }
 
