@@ -477,7 +477,6 @@ fn verify_type_definition(
             match header.env_status {
                 lang_codegen_kernel::closure_capture_slots::ClosureEnvStatus::MissingEnvironment => {
                     push_type_error(errors, id, "closure environment must be a local aggregate");
-                    return;
                 }
                 lang_codegen_kernel::closure_capture_slots::ClosureEnvStatus::SlotCountMismatch => {
                     push_type_error(errors, id, "closure environment must match capture slots");
