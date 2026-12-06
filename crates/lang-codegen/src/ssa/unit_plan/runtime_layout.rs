@@ -13,7 +13,7 @@ use lang_frontend::{
 
 use super::{
     UnitPlannedInstance, UnitRuntimeTypeDemand, contains_type_parameter, lowering_error,
-    resolve_concrete_type, span_contains, unit_callable_signature,
+    resolve_concrete_type, span_contains, static_call_callees, unit_callable_signature,
 };
 use crate::ssa::{LoweringError, LoweringErrorKind};
 
@@ -61,8 +61,11 @@ pub(super) fn classify_runtime_type_demands(
                 kind: LoweringErrorKind::MissingFact,
                 span: None,
             })?;
+        let companion_shells = static_call_callees(parsed, instance, typed, false)?;
         for (&expression, &template) in typed.expression_types() {
-            if expression.source_unit() != instance.source_unit() {
+            if expression.source_unit() != instance.source_unit()
+                || companion_shells.contains(&expression)
+            {
                 continue;
             }
             let span = parsed
@@ -312,7 +315,7 @@ pub(crate) fn resolve_nominal_runtime_field_types(
         .collect()
 }
 
-/// SPEC-0191 的递归 recipe 仍限 `List`、单参数 ordinary class 与 direct owner parameter。
+/// 递归 recipe 支持 `List`、单参数普通 class、直接 owner 参数，以及普通 class 的 `MutableList`。
 /// 顶层 nullable 另接受 String、direct owner parameter，或非泛型 ordinary class 中的非泛型 class；
 /// 其余 nullable recipe 不因类型闭合而自动放行；可空堆句柄的 payload 定义由 type mapper 完成。
 fn supported_nested_runtime_field_recipe(
@@ -364,18 +367,23 @@ fn supported_nested_runtime_field_recipe_with(
     match kind {
         UnitTypeKind::TypeParameter(parameter) => owner.type_parameters().contains(parameter),
         UnitTypeKind::Intrinsic {
-            constructor: IntrinsicTypeConstructor::List,
+            constructor,
             arguments,
-        } => matches!(
-            arguments.as_slice(),
-            [argument]
-                if supported_nested_runtime_field_recipe_with(
-                    typed,
-                    owner,
-                    *argument,
-                    visiting,
-                )
-        ),
+        } if *constructor == IntrinsicTypeConstructor::List
+            || (owner.kind() == NominalKind::Class
+                && *constructor == IntrinsicTypeConstructor::MutableList) =>
+        {
+            matches!(
+                arguments.as_slice(),
+                [argument]
+                    if supported_nested_runtime_field_recipe_with(
+                        typed,
+                        owner,
+                        *argument,
+                        visiting,
+                    )
+            )
+        }
         UnitTypeKind::Nominal {
             declaration,
             arguments,

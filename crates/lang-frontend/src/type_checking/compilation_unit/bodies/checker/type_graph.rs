@@ -4,7 +4,7 @@ use super::*;
 use crate::type_checking::UnitTypeTable;
 
 #[derive(Default)]
-pub(super) struct ConcreteTypes {
+pub(in crate::type_checking::compilation_unit) struct ConcreteTypes {
     completed: BTreeMap<UnitTypeId, bool>,
     closed_arguments: bool,
     #[cfg(test)]
@@ -13,7 +13,7 @@ pub(super) struct ConcreteTypes {
 
 impl ConcreteTypes {
     /// Closed arguments may retain enum refinements or known Any without a field recipe.
-    pub(super) fn for_closed_arguments() -> Self {
+    pub(in crate::type_checking::compilation_unit) fn for_closed_arguments() -> Self {
         Self {
             closed_arguments: true,
             ..Self::default()
@@ -21,7 +21,7 @@ impl ConcreteTypes {
     }
 
     /// Cache completed DAG nodes across owners; instance limits do not bound repeated paths.
-    pub(super) fn is_concrete(
+    pub(in crate::type_checking::compilation_unit) fn is_concrete(
         &mut self,
         types: &UnitTypeTable,
         root: UnitTypeId,

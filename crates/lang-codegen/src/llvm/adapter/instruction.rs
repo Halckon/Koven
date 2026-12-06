@@ -7,6 +7,7 @@ mod aggregate;
 mod call;
 mod container;
 mod heap;
+mod numeric_conversion;
 mod place;
 mod scalar;
 mod text;
@@ -88,6 +89,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             }
             Operation::PrintLiteral { .. }
             | Operation::PrintString { .. }
+            | Operation::StdoutWrite { .. }
+            | Operation::StderrWrite { .. }
             | Operation::StringLiteral { .. }
             | Operation::StringConcat { .. }
             | Operation::StringAppend { .. }
@@ -133,10 +136,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::AggregateCopyExplode { .. }
             | Operation::TaggedConstruct { .. }
             | Operation::TaggedPayloadPlace { .. }
+            | Operation::TaggedTake { .. }
             | Operation::TaggedDiscriminant { .. } => {
                 self.lower_instruction_aggregate(instruction, results)?
             }
             Operation::HeapAllocate { .. }
+            | Operation::BoxUnbox { .. }
             | Operation::HeapPayloadPlace { .. }
             | Operation::HeapFieldRead { .. }
             | Operation::HeapFieldReplace { .. }

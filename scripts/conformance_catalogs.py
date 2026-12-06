@@ -25,12 +25,13 @@ PROJECT_TOML_BYTES = (
     b'source-roots = ["src"]\n'
 )
 PROJECT_PACKAGE_HEADER = b"package app\n"
+PROJECT_SOURCE_PATH = "src/app/main.ko"
 
 DIAGNOSTIC_RE = re.compile(rb"(?m)^error\[(L[0-9]{4})\](?:\s|:)")
 BACKEND_RE = re.compile(rb"lowering failed with ([A-Za-z]+)")
 BACKEND_OBJECT_RE = re.compile(rb"native object ([A-Za-z]+):")
 OWNERSHIP_ICE_RE = re.compile(rb"ownership checking failed: [a-z -]+")
-ABORT_FRAME_RE = re.compile(rb"(?m)^  at \S+")
+ABORT_FRAME_RE = re.compile(rb"  at ([^\r\n]+):([1-9][0-9]*):([1-9][0-9]*)\n")
 SIMPLE_PRINTLN_LITERAL_RE = re.compile(r'println\("([^"\\$]*)"\)')
 PACKAGE_DIRECTIVE_RE = re.compile(r"(?m)^\s*package\s+")
 MAIN_ENTRY_RE = re.compile(r"(?m)\bfun\s+main\s*\(")
@@ -214,7 +215,7 @@ PROBE_GUIDE_CHAPTERS: dict[str, str] = {
     "r02_bogus_member_str": "02-names-files-packages.md",
     "s01_result_builtin": "02-names-files-packages.md",
     "s02_pair_builtin": "02-names-files-packages.md",
-    "s03_to_pair": "02-names-files-packages.md",
+    "s03_to_pair": "04-expressions-operators.md",
     "y01_import_take_for_sum": "02-names-files-packages.md",
     "y02_take_no_import": "02-names-files-packages.md",
     "p03b_byte_literal_cmp": "03-types-generics.md",
@@ -330,19 +331,11 @@ PROGRAM_GUIDE_CHAPTERS: dict[str, str] = {
 
 # Explicit mapping from all known_unimplemented probes to blocking item IDs in docs/roadmap/v1.json.
 UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
-    "p15_elvis": ["N03"],
-    "p16_result_q": ["N08"],
     "p21_box_enum": ["N07", "L7"],
     "p25b_linked_recursive": ["N03"],
     "p27_thread": ["T1", "N04"],
-    "p28_companion": ["N06"],
-    "p35_value_eq": ["L1"],
-    "p40_nested_generic_class": ["N01"],
     "p42_lambda_mutate": ["S1"],
-    "q03_fn_ref": ["N04"],
     "q08_enum_string_payload": ["N02", "L7"],
-    "s02_pair_builtin": ["S6"],
-    "s03_to_pair": ["S6"],
     **POST_BASELINE_ROADMAP_BLOCKERS,
 }
 
@@ -353,7 +346,7 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "linked_stack": ["N01", "N03", "N07", "L1", "L2", "L7"],
     "raii_state_machine": [],
     "varint_codec": [],
-    "word_count": ["N02", "N03", "L1", "L2"],
+    "word_count": [],
     "text_log_summary": ["L1", "L2", "L5", "L21", "N08"],
     "query_pipeline": ["N04", "N05", "N06", "L1", "L2", "L3b", "L11", "S1"],
     "dag_refcount": ["N02", "N07", "L1", "L2", "L7"],
@@ -366,15 +359,15 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
 # promise that the program is expected to fail this way forever. An empty list
 # publishes the program as runnable with its existing exact stdout oracle.
 PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
-    "config_parse": ["FE:L0165"],
-    "expr_eval": ["FE:L0165"],
+    "config_parse": ["BE:UnsupportedNode"],
+    "expr_eval": ["BE:UnsupportedNode"],
     "linked_stack": ["FE:L0085"],
     "raii_state_machine": [],
     "varint_codec": [],
-    "word_count": ["FE:L0165"],
-    "text_log_summary": ["FE:L0148"],
-    "query_pipeline": ["FE:L0161"],
-    "dag_refcount": ["FE:L0165"],
+    "word_count": [],
+    "text_log_summary": ["BE:UnsupportedNode"],
+    "query_pipeline": ["BE:UnsupportedNode"],
+    "dag_refcount": ["BE:UnsupportedNode"],
     "worker_pipeline": ["FE:L0080"],
 }
 
@@ -401,8 +394,8 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "p05_double": "Double multiplication 1.5 * 2.0 == 3.0 holds and prints 'double'",
     "p06_char": "Char comparison 'a' < 'b' holds in Unicode scalar order and prints 'char'",
     "p11_interface_bound": "generic greet<T : Named>(Dog()) dispatches Dog.name() and prints 'dog'",
-    "p15_elvis": "f(null) evaluates null ?: 7 -> 7; 7 == 7 holds and prints 'elvis' (blocked by N03)",
-    "p16_result_q": "Result.Ok(21)? unwraps 21 in ? propagation; 21 * 2 == 42 prints 'question' (blocked by N08)",
+    "p15_elvis": "f(null) evaluates null ?: 7 -> 7; 7 == 7 holds and prints 'elvis'",
+    "p16_result_q": "twice(3) extracts the Ok value with ?, doubles it, and prints 'question'",
     "p16b_result_string": "parse(1) selects Result.Ok('good'); exhaustive when selects Ok and prints success once, followed by newline",
     "p17_lambda": "capturing closure { n -> n * k } with k = 3 applied to 7 yields 21 and prints 'lambda'",
     "p17b_lambda_nocapture": "non-capturing lambda { n -> n * 3 } applied to 7 yields 21 and prints 'lambda0'",
@@ -411,14 +404,14 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "p22_rc": "Rc(Data(4)).share().value.n == 4 holds and prints 'rc'",
     "p25b_linked_recursive": "recursive sum(Node(1, Node(2, null))) returns 3 and prints 'rec-list' (blocked by N03)",
     "p27_thread": "thread(move { println('thread') }).join() runs worker closure and prints 'thread' (blocked by T1/N04)",
-    "p28_companion": "anonymous companion function C.make() returns 7 and prints 'companion' (blocked by N06)",
-    "p35_value_eq": "structural equality Point(1, 2) == Point(1, 2) holds and prints 'veq' (blocked by L1)",
-    "p40_nested_generic_class": "Stack<Int>.push(1) mutates generic field items; size == 1 prints 'stack' (blocked by N01)",
+    "p28_companion": "P.origin() constructs a Point through its anonymous companion, then the program prints 'companion'",
+    "p35_value_eq": "structural equality Point(1, 2) == Point(1, 2) holds and prints 'veq'",
+    "p40_nested_generic_class": "Stack<Int>.push(1) mutates generic field items; size == 1 prints 'stack'",
     "q02_lambda_arg_inline": "twice({ n -> n + 1 }) applies +1 twice to 1 -> 3 and prints 'lambda-arg'",
-    "q03_fn_ref": "callable reference ::inc applied to 1 yields 2 and prints 'fnref' (blocked by N04)",
+    "q03_fn_ref": "explicit reference ::inc produces a function value; calling that value with 1 yields 2 and prints 'fnref'",
     "q08_enum_string_payload": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit' (blocked by N02/L7)",
-    "s02_pair_builtin": "builtin Pair(1, 2).first == 1 holds and prints 'pair' (blocked by S6)",
-    "s03_to_pair": "infix 1 to 2 constructs Pair(1, 2); p.first == 1 prints 'to' (blocked by S6)",
+    "s02_pair_builtin": "builtin Pair(1, 2).first == 1 holds and prints 'pair'",
+    "s03_to_pair": "infix 1 to 2 constructs the standard Pair(1, 2); p.first == 1 prints 'to'",
     "t03_vmethod_generic": "generic value class W<Int>(4).get() returns 4 and prints 'vmethod-generic'",
     "p03b_byte_literal_cmp": "comparing Byte with untyped Int literal 3 without conversion emits INVALID_OPERAND_TYPES L0085",
     "p04_overflow": "Int.MAX_VALUE (2147483647) + 1 triggers checked signed addition overflow abort per Guide 04/09",
@@ -594,6 +587,42 @@ CONFIRMED_STDOUT_ORACLES: dict[str, str] = {
 
 # Documented Guide v0.46 probe changes and post-aef3f4f8 merged Spec advancements
 V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
+    "p15_elvis": {
+        "kind": "run_ok",
+        "stdout": "elvis\n",
+        "v046_baseline_exempt": True,
+        "note": "SPEC-0635: expression-bodied Copyable nullable scalar parameter Elvis",
+    },
+    "s02_pair_builtin": {
+        "kind": "run_ok",
+        "stdout": "pair\n",
+        "v046_baseline_exempt": True,
+        "note": "SPEC-0832: canonical standard Pair construction is available in both public entry modes",
+    },
+    "s03_to_pair": {
+        "kind": "run_ok",
+        "stdout": "to\n",
+        "v046_baseline_exempt": True,
+        "note": "SPEC-0832: infix to constructs the canonical standard Pair in both public entry modes",
+    },
+    "q03_fn_ref": {
+        "kind": "run_ok",
+        "stdout": "fnref\n",
+        "v046_baseline_exempt": True,
+        "note": "SPEC-0837: explicit top-level function reference and its local indirect call run in both entry modes",
+    },
+    "p35_value_eq": {
+        "kind": "run_ok",
+        "stdout": "veq\n",
+        "v046_baseline_exempt": True,
+        "note": "SPEC-0814: Copyable value-class fields compare in declaration order in both native entries",
+    },
+    "p40_nested_generic_class": {
+        "kind": "run_ok",
+        "stdout": "stack\n",
+        "v046_baseline_exempt": True,
+        "note": "SPEC-0719: append through the current inout receiver's MutableList field",
+    },
     "p11_interface_bound": {
         "kind": "run_ok",
         "stdout": "dog\n",
@@ -626,11 +655,10 @@ V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
         "note": "SPEC-0392: the frontend accepts Guide 07 mutating capture; S1 still lacks the exclusive-capture native ABI",
     },
     "p28_companion": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["BE:UnsupportedNode", "BE:UnsupportedSource", "BE:MissingFact", "FE:L0165"],
-        "target_stdout": "companion\n",
+        "kind": "run_ok",
+        "stdout": "companion\n",
         "v046_baseline_exempt": True,
-        "note": "Guide v0.46 anonymous companion { } syntax (SPEC-0342); SPEC-0323 fixed static role, native N06 pending",
+        "note": "SPEC-0323 static role; SPEC-0818 enables native anonymous companion calls in both public entry modes",
     },
     "q12_companion_const": {
         "kind": "run_ok",
@@ -663,11 +691,10 @@ V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
         "note": "Guide v0.46 D12 (SPEC-0355): checked conversion emits structured abort message",
     },
     "p16_result_q": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["FE:L0165", "BE:UnsupportedNode", "BE:MissingFact"],
-        "target_stdout": "question\n",
+        "kind": "run_ok",
+        "stdout": "question\n",
         "v046_baseline_exempt": True,
-        "note": "Guide v0.46 E4 (SPEC-0349): Result in builtin env; ? lowering pending N08",
+        "note": "SPEC-0349 builtin Result; SPEC-0862 enables native error propagation in both public entry modes",
     },
     "p16b_result_string": {
         "kind": "run_ok",

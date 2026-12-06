@@ -91,6 +91,11 @@ jobs:
               - 'scripts/install_ci_llvm.sh'
               - 'scripts/check_ci_results.py'
               - 'scripts/check_native_sanitizers.py'
+              - 'scripts/check_abort_sanitizers.py'
+              - 'scripts/tests/test_check_abort_sanitizers.py'
+              - 'scripts/check_v1_run_ok_probe_sanitizers.py'
+              - 'scripts/release_probe_sanitizers.py'
+              - 'scripts/tests/test_v1_run_ok_probe_sanitizers.py'
               - 'scripts/native_lsan_entry.c'
               - 'scripts/tests/test_check_native_sanitizers.py'
               - 'scripts/*generated_owner*.py'
@@ -416,18 +421,60 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: conformance-${{ runner.os }}-${{ github.sha }}
+          name: conformance-${{ runner.os }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/koven-conformance
           if-no-files-found: error
       - name: Linux native sanitizer contracts
         if: runner.os == 'Linux'
         timeout-minutes: 20
         run: python3 scripts/check_native_sanitizers.py --linux --artifacts "$RUNNER_TEMP/koven-sanitizers"
+      - name: Linux V1 run_ok probe sanitizers
+        if: runner.os == 'Linux'
+        timeout-minutes: 35
+        run: |
+          python3 scripts/check_v1_run_ok_probe_sanitizers.py --require-user-asan \
+            --artifacts "$RUNNER_TEMP/koven-sanitizers/run-ok-probes" \
+            e02_enum_when_stmt_println e03_enum_when_bool_val \
+            p02_interp p07_while_var p08_when_int p09_enum_payload p10_generic_fn p12_class_inout \
+            p12b_class_field_assign p12c_inout_param p13_value_class_copy p14_nullable \
+            p14b_nullable_simple p15_elvis p16_result_q p16b_result_string p17_lambda \
+            p17b_lambda_nocapture p18_move_closure p19_mutablelist p20_map p22_rc p24_recursion \
+            p26_borrow_return p28_companion p29_default_super p33_range_in p34_for_range p35_value_eq \
+            p36_conversion p37_is_generic_case p39_removeAt p40_nested_generic_class p41_when_string \
+            p44_method_on_value p44b_method_on_class p46_string_field_class p47_list_index_string \
+            p49_when_enum_no_payload p50_enum_method q01_lambda_local q02_lambda_arg_inline \
+            q05_nullable_param q06_nullable_return_bang q07_result_when_int q09_inout_class_param \
+            q10_var_reassign_string q11_while_list_index q15_borrow_param_string_list \
+            t01_vmethod_bare_field t02_vmethod_bool t03_vmethod_generic t04_vmethod_compute_param \
+            t05_map_loop_continue t06_list_loop_return t08_vmethod_string t09_vmethod_calls_method \
+            t10_map_nested_if_break u01_enum_case_borrow_arg u02_list_add_loop_string \
+            u03_list_of_class_add u04_enum_payload_arg_unit v03_join_nullable v10_range_value \
+            v14_map_consume v15_map_for v16_when_in_range v18_while_nullable_class v20_range_in_list \
+            v21_for_range_return v22_range_with_map w01_map_for_sum w02_map_for_order \
+            w03_map_overwrite_remove w04_map_for_break w05_map_for_return w07_map_nested \
+            w08_map_string_values w09_map_temp_source w10_map_for_continue_count w11_word_count w12 w13 \
+            w14 w15 w16 w17 w18 w19 x01_nullable_class_retest x02_string_nullable_return \
+            x03_if_call_borrow_arg z08_interface_delegation \
+            e01_enum_when_bool_return e04_enum_when_int_return p03_long_uint p05_double \
+            p06_char p11_interface_bound p14c_nullable_int p30_runtime_array \
+            p31_string_ops p32_deinit p38_list_of_strings p48_nested_loops_break \
+            q04_rc_simple q12_companion_const q13_if_expr_value q14_when_subjectless \
+            q16_interface_static q18_value_class_generic q19_deep_return_cleanup q20_replace_field \
+            s01_result_builtin t07_short_circuit_plain v01_assign_unit_value v05_range_in \
+            v06_for_range_sum v07_range_max v08_long_range v09_reverse_empty \
+            v11_convert_ok v13_while_nullable_int v17_convert_in_loop v19_stmt_when_mixed \
+            v23_nested_range_break y01_import_take_for_sum y03_method_take_for y04_take_for_println \
+            y05_take_borrow_val_call y06_take_borrow_val_for z06_text_lines_split z09_named_destructure \
+            z10_main_result_ok
+      - name: Linux V1 expected-abort sanitizer contracts
+        if: runner.os == 'Linux'
+        timeout-minutes: 20
+        run: python3 scripts/check_abort_sanitizers.py "$RUNNER_TEMP/koven-sanitizers/expected-aborts" >/dev/null
       - name: Preserve Linux sanitizer evidence
         if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v7
         with:
-          name: native-sanitizers-${{ runner.os }}-${{ github.sha }}
+          name: native-sanitizers-${{ runner.os }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/koven-sanitizers
           if-no-files-found: error
       - name: Generated resource program contracts
@@ -732,19 +779,20 @@ jobs:
             --sha256 "$RUNNER_TEMP/preview-download/"*.sha256 \
             --evidence "$RUNNER_TEMP/preview-consumer-evidence" \
             --work-parent "$RUNNER_TEMP" --prepare-dependencies
-      - name: Manage the validated local version
+      - name: Manage the validated local version and record lifecycle
         shell: bash
         env:
           KOVEN_PREVIEW_LIBXML2_EVIDENCE: '1'
         run: |
           manager="$RUNNER_TEMP/preview-download/preview_manager.py"
-          root="$RUNNER_TEMP/preview-consumer-evidence/managed 中文"
+          evidence="$RUNNER_TEMP/preview-consumer-evidence"
+          root="$evidence/managed 中文"
           python3 "$manager" --root "$root" install \
             --archive "$RUNNER_TEMP/preview-download/"*.tar.gz \
             --sha256 "$RUNNER_TEMP/preview-download/"*.sha256 > "$RUNNER_TEMP/managed.json"
           version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/managed.json")
           python3 "$manager" --root "$root" use "$version"
-          python3 "$manager" --root "$root" list
+          python3 "$manager" --root "$root" list > "$evidence/managed.list.before.json"
           test -x "$root/current/bin/kovenc"
           before=$(readlink "$root/current")
           printf 'corrupt\n' > "$RUNNER_TEMP/invalid.sha256"
@@ -772,7 +820,9 @@ jobs:
           PYCODE
           python3 "$manager" --root "$root" deactivate
           python3 "$manager" --root "$root" uninstall "$version"
-          test ! -e "$root/versions/$version"
+          [[ ! -e "$root/current" && ! -L "$root/current" ]]
+          [[ ! -e "$root/versions/$version" && ! -L "$root/versions/$version" ]]
+          python3 "$manager" --root "$root" list > "$evidence/managed.list.after.json"
       - name: Preserve installation and command evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -864,19 +914,20 @@ jobs:
             --sha256 "$RUNNER_TEMP/preview-download/"*.sha256 \
             --evidence "$RUNNER_TEMP/preview-consumer-evidence" \
             --work-parent "$RUNNER_TEMP" --prepare-dependencies
-      - name: Manage the validated local version
+      - name: Manage the validated local version and record lifecycle
         shell: bash
         env:
           KOVEN_PREVIEW_LIBXML2_EVIDENCE: '1'
         run: |
           manager="$RUNNER_TEMP/preview-download/preview_manager.py"
-          root="$RUNNER_TEMP/preview-consumer-evidence/managed 中文"
+          evidence="$RUNNER_TEMP/preview-consumer-evidence"
+          root="$evidence/managed 中文"
           /usr/bin/python3 "$manager" --root "$root" install \
             --archive "$RUNNER_TEMP/preview-download/"*.tar.gz \
             --sha256 "$RUNNER_TEMP/preview-download/"*.sha256 > "$RUNNER_TEMP/managed.json"
           version=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/managed.json")
           /usr/bin/python3 "$manager" --root "$root" use "$version"
-          /usr/bin/python3 "$manager" --root "$root" list
+          /usr/bin/python3 "$manager" --root "$root" list > "$evidence/managed.list.before.json"
           test -x "$root/current/bin/kovenc"
           before=$(readlink "$root/current")
           printf 'corrupt\n' > "$RUNNER_TEMP/invalid.sha256"
@@ -904,7 +955,9 @@ jobs:
           PYCODE
           /usr/bin/python3 "$manager" --root "$root" deactivate
           /usr/bin/python3 "$manager" --root "$root" uninstall "$version"
-          test ! -e "$root/versions/$version"
+          [[ ! -e "$root/current" && ! -L "$root/current" ]]
+          [[ ! -e "$root/versions/$version" && ! -L "$root/versions/$version" ]]
+          /usr/bin/python3 "$manager" --root "$root" list > "$evidence/managed.list.after.json"
       - name: Preserve installation and command evidence
         if: always()
         uses: actions/upload-artifact@v7

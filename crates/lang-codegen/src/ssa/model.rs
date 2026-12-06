@@ -197,6 +197,7 @@ pub(crate) enum SsaTypeKind {
     HeapOwner {
         name: String,
         payload: Option<SsaTypeId>,
+        intrinsic_box: bool,
     },
     SharedOwner {
         name: String,
@@ -341,6 +342,27 @@ pub(crate) enum FloatOperator {
     Multiply,
     Divide,
     Remainder,
+    /// SPEC-0879 `koven.math`：清除符号位。
+    Abs,
+    /// IEEE 754 正确舍入开方。
+    Sqrt,
+    Floor,
+    Ceil,
+    /// 取最近整数，恰在中间时取偶数（同 kotlin.math.round）。
+    RoundHalfEven,
+    /// IEEE 754-2019 minimum/maximum：NaN 传播，`-0.0 < 0.0`。
+    Minimum,
+    Maximum,
+}
+
+impl FloatOperator {
+    /// 一元运算没有右操作数；其余运算要求同位宽右操作数。
+    pub(crate) const fn is_unary(self) -> bool {
+        matches!(
+            self,
+            Self::Negate | Self::Abs | Self::Sqrt | Self::Floor | Self::Ceil | Self::RoundHalfEven
+        )
+    }
 }
 
 impl From<CheckedArithmeticOperator> for FloatOperator {
@@ -350,7 +372,9 @@ impl From<CheckedArithmeticOperator> for FloatOperator {
             CheckedArithmeticOperator::Subtract => Self::Subtract,
             CheckedArithmeticOperator::Multiply => Self::Multiply,
             CheckedArithmeticOperator::Divide => Self::Divide,
-            CheckedArithmeticOperator::Remainder => Self::Remainder,
+            CheckedArithmeticOperator::Remainder | CheckedArithmeticOperator::RemainderOrNull => {
+                Self::Remainder
+            }
         }
     }
 }
@@ -362,6 +386,8 @@ pub(crate) enum CheckedArithmeticOperator {
     Multiply,
     Divide,
     Remainder,
+    /// Recoverable remainder fails only for zero; signed minimum by -1 yields zero.
+    RemainderOrNull,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

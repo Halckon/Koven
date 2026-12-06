@@ -157,6 +157,17 @@ impl UnitCallableSignature {
         self.callable_type
     }
 
+    /// 只有普通顶层函数的完整调用合同可由无环境函数指针表示。
+    pub(crate) fn unbound_reference_type(&self) -> Option<UnitTypeId> {
+        (matches!(self.target, UnitCallableTarget::Declaration(_))
+            && self.has_body
+            && self.receiver.is_none()
+            && self.extension_receiver_symbol.is_none()
+            && self.type_parameters.is_empty()
+            && self.result_source == crate::type_checking::CallableResultSource::Owned)
+            .then_some(self.callable_type)
+    }
+
     /// 返回 callable 的规范化可见性。
     #[must_use]
     pub const fn visibility(&self) -> DeclarationVisibility {

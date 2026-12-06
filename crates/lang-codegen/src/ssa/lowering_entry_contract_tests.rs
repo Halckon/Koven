@@ -760,43 +760,25 @@ mod legacy_only {
     }
 
     #[test]
-    fn paired_interpolation_rejection_keeps_exact_unsupported_span() {
+    fn paired_float_interpolation_lowers_on_both_entry_paths() {
         use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 
+        // SPEC-0877 起浮点插值在 MemoryDocument 与 scalar unit 两条入口路径上都可降级；
+        // 原先两路以相同 span 拒绝，现改为两路同样接受。
         for literal in [r#""${17.0}""#, r#"(("before${17.0}after"))"#] {
             let mut sources = SourceMap::new();
             let text = format!("package pair\nfun entry(): String = {literal}");
             let unit = UnitSource::analyze("pair/entry.ko", &text)
                 .expect("original interpolation source passes strict Unit frontend admission");
             unit.assert_frontend_clean();
-            let source = unit.parsed().source_id();
-            assert_eq!(unit.sources().source_name(source), Ok("pair/entry.ko"));
-            assert_eq!(unit.sources().source_text(source), Ok(text.as_str()));
             let entry = unit.declaration("entry", SymbolKind::Function);
-            let entry_span = unit.declaration_span(entry);
-            assert_eq!(entry_span.source_id(), source);
-            let error = unit
-                .lower_entry(entry)
-                .err()
-                .expect("MemoryDocument lowering must reject the original interpolation");
-            assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-            let span = error
-                .span
-                .expect("interpolation rejection retains its source span");
-            assert_eq!(span.source_id(), source);
-            let start = text.find('"').unwrap();
-            let end = text.rfind('"').unwrap() + 1;
-            assert_eq!(
-                source_key(unit.sources(), span),
-                SourceKey("pair/entry.ko".to_owned(), start, end)
-            );
-            assert_eq!(unit.sources().slice(span), Ok(&text[start..end]));
-            assert!(entry_span.start() <= span.start() && span.end() <= entry_span.end());
+            unit.lower_entry(entry)
+                .expect("MemoryDocument lowering accepts Float interpolation");
             let (source, file) = parsed(&mut sources, "pair/entry.ko", &text);
             let (name_environment, environment) = standard_environments();
             let inputs = [SourceUnitInput::new("root", "pair/entry.ko", source, &file)];
             let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &environment);
-            let unit = lower_scalar_unit_with_entry(
+            lower_scalar_unit_with_entry(
                 &sources,
                 &inputs,
                 &names,
@@ -805,17 +787,7 @@ mod legacy_only {
                 &owned,
                 declaration(&names, "pair", "entry"),
             )
-            .err()
-            .expect("lowering must reject");
-            let expected = (
-                LoweringErrorKind::UnsupportedNode,
-                Some(SourceKey(
-                    "pair/entry.ko".to_owned(),
-                    text.find('"').unwrap(),
-                    text.rfind('"').unwrap() + 1,
-                )),
-            );
-            assert_eq!(error_key(&sources, unit), expected);
+            .expect("scalar unit lowering accepts Float interpolation");
         }
     }
 }

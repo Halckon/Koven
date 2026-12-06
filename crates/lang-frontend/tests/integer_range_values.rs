@@ -684,13 +684,16 @@ fn range_identity_does_not_enable_extra_public_apis() {
             "L0082",
             "Int",
         ));
+        // Guide 03 值语义能力表：IntRange/LongRange 满足 Hashable，可作 Map 键；这不是额外公开 API。
         for container in ["Map", "MutableMap"] {
-            negative.extend(rejected_api(
-                &format!("fun probe(value: {container}<{range}, Int>): Unit {{ val marker = 0 }}"),
-                "0",
-                "L0161",
-                range,
-            ));
+            let text =
+                format!("fun probe(value: {container}<{range}, Int>): Unit {{ val marker = 0 }}");
+            for observation in observe_units(&text, "0", None) {
+                assert!(
+                    matches!(observation.complete, Some(Ok(()))),
+                    "{container}<{range}, Int> must be an admitted key type: {observation:?}"
+                );
+            }
         }
     }
     for (observation, builtin) in positive {

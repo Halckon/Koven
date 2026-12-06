@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
@@ -17,7 +17,6 @@ from conformance_catalogs import (
     PROGRAM_PREREQUISITE_PROBES,
     PROGRAM_README_CATALOG,
     PROGRAM_ROADMAP_BLOCKERS,
-    PROGRAM_ALLOWED_MARKERS,
     PROJECT_PACKAGE_HEADER,
     PROJECT_TOML_BYTES,
     SCHEMA_RESULTS,
@@ -33,100 +32,32 @@ from conformance_runner import (
     build_project_source,
     classify_raw,
     compare_item,
+    conformance_run_argv,
     is_internal_error_marker,
+    render_evidence_summary_markdown,
     summarize_comparisons,
 )
 
 
-def render_evidence_summary_markdown(ledger: dict[str, Any]) -> str:
-    """Render deterministic Markdown execution summary (SUMMARY.md) for a conformance evidence bundle."""
-    comp = ledger["compiler"]
-    host = ledger["host"]
-    summary = ledger["summary"]
-    verdict_str = "PASS" if summary["gate_passed"] else "FAIL"
-    fp2 = summary.get("foundational_p2", {})
-    lines = [
-        "# Conformance 回归验收门禁执行摘要（SUMMARY.md）",
-        "",
-        "| 维度 | 值 |",
-        "|---|---|",
-        f"| **门禁结论 (`gate_passed`)** | **{verdict_str}** |",
-        f"| **编译器 Git 提交 (`commit`)** | `{comp['commit']}` |",
-        f"| **编译器二进制 SHA-256** | `{comp['sha256']}` |",
-        f"| **宿主平台 (`system` / `machine`)** | `{host['system']} / {host['machine']}` |",
-        f"| **Probe 能力通过 (`probe_capability_passed`)** | **{summary['probe_capability_passed']} / {summary['total_probes']}** |",
-        f"| **V1 验收程序通过 (`program_run_passed`)** | **{summary['program_run_passed']} / {summary['total_programs']}** |",
-        f"| **P2 基础 A 组可运行 (`foundational_p2`)** | `{fp2.get('group_a_runnable_passed', 0)} / {fp2.get('group_a_evaluated', 0)}` (目标 `≥ {fp2.get('p2_target_min', 70)}`) |",
-        "",
-        "## 1. 比较器状态分布 (`counts`)",
-        "",
-        "| 状态 (`status`) | 数量 |",
-        "|---|---:|",
-    ]
-    for k, v in sorted(summary["counts"].items()):
-        lines.append(f"| `{k}` | {v} |")
+def _load_evidence_json(data: bytes, record: str) -> Any:
+    def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        fields: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"duplicate JSON key {key!r} in {record}")
+            fields[key] = value
+        return fields
 
-    by_batch = summary.get("by_batch", {})
-    if by_batch:
-        lines.extend(
-            [
-                "",
-                "## 2. 按 Probe 批次执行汇总 (`by_batch`)",
-                "",
-                "| 批次 (`probe_batch`) | 总数 | `pass_run` | `pass_diagnostic` | `pass_abort` | `known_unimplemented` | `capability_passed` |",
-                "|---|---:|---:|---:|---:|---:|---:|",
-            ]
-        )
-        for b_key, b_row in by_batch.items():
-            lines.append(
-                f"| `{b_key}` | {b_row['total']} | {b_row['pass_run']} | {b_row['pass_diagnostic']} | "
-                f"{b_row['pass_abort']} | {b_row['known_unimplemented']} | {b_row['capability_passed']} / {b_row['total']} |"
-            )
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_fields)
 
-    by_chapter = summary.get("by_chapter", {})
-    if by_chapter:
-        lines.extend(
-            [
-                "",
-                "## 3. 按 Guide 章节执行汇总 (`by_chapter`)",
-                "",
-                "| Guide 章节 | 总数 | `pass_run` | `pass_diagnostic` | `pass_abort` | `known_unimplemented` | `capability_passed` |",
-                "|---|---:|---:|---:|---:|---:|---:|",
-            ]
-        )
-        for ch_key, ch_row in by_chapter.items():
-            lines.append(
-                f"| `{ch_key}` | {ch_row['total']} | {ch_row['pass_run']} | {ch_row['pass_diagnostic']} | "
-                f"{ch_row['pass_abort']} | {ch_row['known_unimplemented']} | {ch_row['capability_passed']} / {ch_row['total']} |"
-            )
 
-    if summary.get("unexpected_passes"):
-        lines.extend(
-            [
-                "",
-                "## 4. 新晋通过待晋升条目 (`unexpected_passes`)",
-                "",
-            ]
-        )
-        for up_name in summary["unexpected_passes"]:
-            catalog = "PROGRAM_ALLOWED_MARKERS" if up_name in PROGRAM_ALLOWED_MARKERS else "V046_PROBE_OVERRIDES"
-            lines.append(
-                f"- `{up_name}`：已在单文件与工程双模式下退出码 0 且精确匹配 `target_stdout`，请更新 `{catalog}` 并运行 `--init-expectations`。"
-            )
-
-    if summary.get("failures"):
-        lines.extend(
-            [
-                "",
-                "## 5. 阻断项明细 (`failures`)",
-                "",
-            ]
-        )
-        for fail_msg in summary["failures"]:
-            lines.append(f"- `{fail_msg}`")
-
-    lines.append("")
-    return "\n".join(lines)
+def _valid_status(record: Any) -> bool:
+    return (
+        isinstance(record, dict)
+        and "exit" in record
+        and (record["exit"] is None or type(record["exit"]) is int)
+        and type(record.get("timed_out")) is bool
+    )
 
 
 def verify_evidence_bundle(
@@ -136,6 +67,7 @@ def verify_evidence_bundle(
     baseline_path: Path | None = None,
     strict_unreviewed: bool = True,
     require_complete: bool = False,
+    expected_results_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Verify an offline evidence bundle's raw stdout/stderr/status files, matrix.tsv, and results.json against expectations."""
     evidence_dir = evidence_dir.resolve(strict=True)
@@ -149,13 +81,19 @@ def verify_evidence_bundle(
     if not raw_dir.is_dir():
         raise ValueError(f"missing raw/ directory in evidence bundle: {evidence_dir}")
 
-    ledger = json.loads(results_path.read_text(encoding="utf-8"))
+    results_bytes = results_path.read_bytes()
+    if expected_results_sha256 is not None and sha256_bytes(results_bytes) != expected_results_sha256:
+        raise ValueError(f"results.json changed after release identity verification: {results_path}")
+    ledger = _load_evidence_json(results_bytes, "results.json")
     if not isinstance(ledger, dict) or ledger.get("schema") != SCHEMA_RESULTS:
         raise ValueError(f"invalid results.json schema in {results_path}")
 
     compiler = ledger.get("compiler")
     if (
         not isinstance(compiler, dict)
+        or not isinstance(compiler.get("path"), str)
+        or "\0" in compiler["path"]
+        or not PurePosixPath(compiler["path"]).is_absolute()
         or not isinstance(compiler.get("sha256"), str)
         or not re.fullmatch(r"[0-9a-f]{64}", compiler["sha256"])
         or not isinstance(compiler.get("commit"), str)
@@ -195,6 +133,15 @@ def verify_evidence_bundle(
         else {}
     )
 
+    def _entry_name(entry: Any, section: str) -> Any:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("execution"), dict)
+            or not isinstance(entry.get("comparison"), dict)
+        ):
+            raise ValueError(f"malformed entry in results.json {section}")
+        return entry["execution"].get("name")
+
     def _verify_entry(
         entry: dict[str, Any],
         section: str,
@@ -202,9 +149,7 @@ def verify_evidence_bundle(
         exp_spec: dict[str, Any],
         base_row: tuple[str, str] | None,
     ) -> dict[str, Any]:
-        if not isinstance(entry, dict) or "execution" not in entry or "comparison" not in entry:
-            raise ValueError(f"malformed entry in results.json {section}")
-        exec_rec = dict(entry["execution"])
+        exec_rec = entry["execution"]
         comp_rec = entry["comparison"]
         name = exec_rec.get("name")
         if exec_rec.get("source_sha256") != exp_spec["source_sha256"]:
@@ -212,21 +157,34 @@ def verify_evidence_bundle(
                 f"source_sha256 mismatch in results.json for {section}.{name}: "
                 f"recorded {exec_rec.get('source_sha256')}, expected {exp_spec['source_sha256']}"
             )
+        if corpus_root is None:
+            expected_transform = {
+                "kind": "prepend_package_header",
+                "header_sha256": sha256_bytes(PROJECT_PACKAGE_HEADER),
+                "project_toml_sha256": sha256_bytes(PROJECT_TOML_BYTES),
+                "original_source_sha256": exp_spec["source_sha256"],
+            }
+        else:
+            source_relpath = f"{name}.ko" if section == "probes" else f"{name}/main.ko"
+            raw_source = (corpus_root / section / source_relpath).read_bytes()
+            _, expected_transform = build_project_source(raw_source)
+            if expected_transform["original_source_sha256"] != exp_spec["source_sha256"]:
+                raise ValueError(f"source_sha256 mismatch while verifying {section}.{name}")
         pt = exec_rec.get("project_transform")
-        if (
-            not isinstance(pt, dict)
-            or pt.get("kind") != "prepend_package_header"
-            or pt.get("header_sha256") != sha256_bytes(PROJECT_PACKAGE_HEADER)
-            or pt.get("project_toml_sha256") != sha256_bytes(PROJECT_TOML_BYTES)
-            or pt.get("original_source_sha256") != exp_spec["source_sha256"]
+        if not isinstance(pt, dict) or any(
+            pt.get(key) != value for key, value in expected_transform.items()
         ):
             raise ValueError(f"invalid project_transform metadata for {section}.{name}")
 
+        source_basename = "main.ko" if section == "programs" else f"{name}.ko"
+        commands = conformance_run_argv(compiler["path"], source_basename)
         reconstructed_exec = dict(exec_rec)
-        for mode in ("single", "project"):
+        for mode, expected_argv in commands.items():
             m_rec = exec_rec.get(mode)
             if not isinstance(m_rec, dict):
                 raise ValueError(f"missing {mode} execution record for {section}.{name}")
+            if m_rec.get("argv") != expected_argv:
+                raise ValueError(f"command argv mismatch for {section}.{name}.{mode}")
             out_p = raw_dir / f"{raw_prefix_name}.{mode}.stdout"
             err_p = raw_dir / f"{raw_prefix_name}.{mode}.stderr"
             st_p = raw_dir / f"{raw_prefix_name}.{mode}.status.json"
@@ -234,8 +192,12 @@ def verify_evidence_bundle(
                 raise ValueError(f"missing raw artifact files for {section}.{name}.{mode}")
             out_bytes = out_p.read_bytes()
             err_bytes = err_p.read_bytes()
-            st_data = json.loads(st_p.read_text(encoding="utf-8"))
-            if st_data.get("exit") != m_rec.get("exit") or st_data.get("timed_out") != m_rec.get("timed_out"):
+            st_data = _load_evidence_json(st_p.read_bytes(), f"status.json for {section}.{name}.{mode}")
+            if not _valid_status(st_data):
+                raise ValueError(f"malformed status.json for {section}.{name}.{mode}")
+            if not _valid_status(m_rec):
+                raise ValueError(f"malformed execution status in results.json for {section}.{name}.{mode}")
+            if st_data["exit"] != m_rec["exit"] or st_data["timed_out"] != m_rec["timed_out"]:
                 raise ValueError(f"status.json mismatch for {section}.{name}.{mode}")
             if (
                 len(out_bytes) != m_rec.get("stdout_len")
@@ -261,7 +223,10 @@ def verify_evidence_bundle(
             m_with_bytes["stderr_bytes"] = err_bytes
             reconstructed_exec[mode] = m_with_bytes
 
-        recomputed_comp = compare_item(reconstructed_exec, exp_spec, baseline_row=base_row)
+        recomputed_comp = compare_item(
+            reconstructed_exec, exp_spec, baseline_row=base_row,
+            source_basename=source_basename, source_bytes=raw_source if corpus_root is not None else None,
+        )
         if recomputed_comp != comp_rec:
             raise ValueError(
                 f"comparison mismatch for {section}.{name}: recorded {comp_rec}, recomputed {recomputed_comp}"
@@ -276,7 +241,7 @@ def verify_evidence_bundle(
     recomputed_probe_comps: list[dict[str, Any]] = []
     seen_probes: set[str] = set()
     for entry in probe_entries:
-        name = entry.get("execution", {}).get("name")
+        name = _entry_name(entry, "probes")
         if not isinstance(name, str) or name not in expectations["probes"]:
             raise ValueError(f"unknown probe {name!r} in results.json")
         if name in seen_probes:
@@ -289,7 +254,7 @@ def verify_evidence_bundle(
     recomputed_prog_comps: list[dict[str, Any]] = []
     seen_progs: set[str] = set()
     for entry in program_entries:
-        name = entry.get("execution", {}).get("name")
+        name = _entry_name(entry, "programs")
         if not isinstance(name, str) or name not in expectations["programs"]:
             raise ValueError(f"unknown program {name!r} in results.json")
         if name in seen_progs:
@@ -344,8 +309,10 @@ def compare_dual_host_evidence(
     require_same_commit: bool = True,
     require_distinct_systems: bool = False,
     require_complete: bool = False,
+    expected_results_sha256: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     """Verify two evidence bundles (e.g. macOS and Linux CI runs) and assert cross-host parity across all probes and programs."""
+    results_sha_a, results_sha_b = expected_results_sha256 or (None, None)
     ledger_a = verify_evidence_bundle(
         evidence_dir=evidence_dir_a,
         expectations_path=expectations_path,
@@ -353,6 +320,7 @@ def compare_dual_host_evidence(
         baseline_path=baseline_path,
         strict_unreviewed=strict_unreviewed,
         require_complete=require_complete,
+        expected_results_sha256=results_sha_a,
     )
     ledger_b = verify_evidence_bundle(
         evidence_dir=evidence_dir_b,
@@ -361,6 +329,7 @@ def compare_dual_host_evidence(
         baseline_path=baseline_path,
         strict_unreviewed=strict_unreviewed,
         require_complete=require_complete,
+        expected_results_sha256=results_sha_b,
     )
     commit_a = ledger_a["compiler"]["commit"]
     commit_b = ledger_b["compiler"]["commit"]
@@ -831,7 +800,7 @@ def render_readme_chapter_table(expectations: dict[str, Any]) -> str:
 
     chapter_stats = summarize_chapter_polarity(expectations)
     lines = [
-        "| Guide v0.47 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |",
+        "| Guide v0.63 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
     tot_all = tot_ok = tot_cf = tot_ab = tot_ku = tot_cap = 0
@@ -861,7 +830,7 @@ README_PROGRAM_TABLE_RE = re.compile(
 )
 
 README_CHAPTER_TABLE_RE = re.compile(
-    r"(\| Guide v0\.4[67] 章节 \| Probe 总数 \| `run_ok` \| `compile_fail` \| `runtime_abort` \| `known_unimplemented` \| 能力通过 \(`capability_passed`\) \|\n"
+    r"(\| Guide v0\.(?:4[6-9]|[5-9][0-9]) 章节 \| Probe 总数 \| `run_ok` \| `compile_fail` \| `runtime_abort` \| `known_unimplemented` \| 能力通过 \(`capability_passed`\) \|\n"
     r"\|---\|---:\|---:\|---:\|---:\|---:\|---:\|\n"
     r"(?:\| \[[^\n]+\n)+"
     r"\| \*\*合计\*\* \|[^\n]+)"

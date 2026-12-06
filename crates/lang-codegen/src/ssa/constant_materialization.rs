@@ -21,6 +21,12 @@ pub(super) fn operation(
         (ConstantMaterializationKind::InlineCopy, ConstValue::Char(value)) => {
             Operation::Constant(ScalarConstant::Char(u32::from(*value)))
         }
+        (ConstantMaterializationKind::InlineCopy, ConstValue::Float(bits)) => {
+            Operation::Constant(ScalarConstant::Float32(*bits))
+        }
+        (ConstantMaterializationKind::InlineCopy, ConstValue::Double(bits)) => {
+            Operation::Constant(ScalarConstant::Float64(*bits))
+        }
         (ConstantMaterializationKind::StringTemporary, ConstValue::String(bytes)) => {
             Operation::StringLiteral {
                 string: ty,

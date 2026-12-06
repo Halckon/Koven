@@ -37,7 +37,7 @@ LSP 使用独立 adapter 将 scalar column 转为 UTF-16 range；它不复用 CL
 
 Phase 2 用宿主授权的内建 Result 声明识别 L0171。语句结果及 Unit lambda 尾值的丢弃
 沿分组和 if/when 的结果分支检查。值用途保持原有 expected type 与诊断，见
-[SPEC-0570](../specs/active/0570-result-must-use.md)。
+[SPEC-0570](../archive/specs/0570-result-must-use.md)。
 
 ## Fixture harness
 

@@ -107,6 +107,35 @@ fn verify_named_identity(
     }
 }
 
+fn is_supported_map_key(module: &Module, key: SsaTypeId) -> bool {
+    let mut members = vec![key];
+    let mut seen = BTreeSet::new();
+    while let Some(ty) = members.pop() {
+        if !seen.insert(ty) {
+            continue;
+        }
+        match module.type_kind(ty) {
+            Some(
+                SsaTypeKind::Integer {
+                    bits: 8 | 16 | 32 | 64,
+                    ..
+                }
+                | SsaTypeKind::Boolean
+                | SsaTypeKind::Char
+                | SsaTypeKind::StringOwner,
+            ) => {}
+            Some(SsaTypeKind::Aggregate { fields, .. })
+                if !module.map_results.contains_key(&ty) =>
+            {
+                members.extend(fields);
+            }
+            Some(SsaTypeKind::TaggedUnion { variants, .. }) => members.extend(variants),
+            _ => return false,
+        }
+    }
+    true
+}
+
 fn verify_type_definition(
     module: &Module,
     id: SsaTypeId,
@@ -321,18 +350,7 @@ fn verify_type_definition(
                     "map container key type must be defined in the same module",
                 );
             }
-            if !matches!(
-                module.type_kind(*key),
-                Some(
-                    SsaTypeKind::StringOwner
-                        | SsaTypeKind::Boolean
-                        | SsaTypeKind::Char
-                        | SsaTypeKind::Integer {
-                            bits: 32,
-                            signed: true
-                        }
-                )
-            ) {
+            if !is_supported_map_key(module, *key) {
                 push_type_error(
                     errors,
                     id,

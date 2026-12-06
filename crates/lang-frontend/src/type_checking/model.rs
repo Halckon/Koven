@@ -464,6 +464,14 @@ pub enum BuiltinType {
 }
 
 impl BuiltinType {
+    pub(in crate::type_checking) fn has_hashable_implementation(self) -> bool {
+        super::integer::is_integer_builtin(self)
+            || matches!(
+                self,
+                Self::Boolean | Self::Char | Self::String | Self::IntRange | Self::LongRange
+            )
+    }
+
     /// 全部编译器内建类型的规范声明顺序。
     pub const ALL: [Self; 18] = [
         Self::Byte,
@@ -724,6 +732,7 @@ pub struct TypeEnvironment {
     pub(super) range_sources: Vec<SourceId>,
     pub(super) range_extension_sources: Vec<SourceId>,
     pub(super) text_sources: Vec<SourceId>,
+    pub(super) primitive_sources: super::source_authority::PrimitiveSources,
 }
 
 impl TypeEnvironment {
@@ -737,6 +746,7 @@ impl TypeEnvironment {
             range_sources: Vec::new(),
             range_extension_sources: Vec::new(),
             text_sources: Vec::new(),
+            primitive_sources: Default::default(),
         }
     }
 

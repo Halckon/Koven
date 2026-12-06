@@ -144,6 +144,40 @@ class ConformanceGateSelfTests(unittest.TestCase):
                 self.assertIn("missing programs:", stderr.getvalue())
                 self.assertIn("word_count", stderr.getvalue())
 
+    def test_offline_evidence_rejects_duplicate_execution_fields(self) -> None:
+        kovenc = _make_mock_compiler(self.root / "kovenc", 'print("hello")\n')
+        evidence = self.root / "evidence"
+        gate.evaluate_suite(
+            kovenc=kovenc,
+            corpus_root=self.corpus,
+            expectations_path=self.expectations_path,
+            compiler_commit="05b1f3b6",
+            selected_probes=["p01_ok"],
+            include_programs=False,
+            evidence_dir=evidence,
+        )
+        command = ["--verify-evidence", str(evidence), "--corpus", str(self.corpus),
+                   "--expectations", str(self.expectations_path)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.main(command), 0)
+
+        for relative, field, value, context in (
+            ("results.json", "schema", "unexpected schema", "results.json"),
+            ("raw/p01_ok.single.status.json", "exit", 1, "status.json for probes.p01_ok.single"),
+        ):
+            with self.subTest(relative=relative):
+                path = evidence / relative
+                original = path.read_text(encoding="utf-8")
+                path.write_text(f'{{{json.dumps(field)}: {json.dumps(value)},' + original[1:], encoding="utf-8")
+                try:
+                    with (contextlib.redirect_stdout(io.StringIO()) as stdout,
+                          contextlib.redirect_stderr(io.StringIO()) as stderr):
+                        self.assertEqual(gate.main(command), 1)
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertEqual(stderr.getvalue(), f"conformance: error: duplicate JSON key {field!r} in {context}\n")
+                finally:
+                    path.write_text(original, encoding="utf-8")
+
     def test_1_all_expected_cases_pass_and_raw_evidence_files_written(self) -> None:
         kovenc = _make_mock_compiler(
             self.root / "kovenc",
@@ -160,7 +194,8 @@ if b"val x = 1" in src:
     sys.stderr.buffer.write(b"error[L0084]: type mismatch\\n")
     sys.exit(1)
 if b'error("boom")' in src:
-    sys.stderr.buffer.write(b"abort: boom\\n  at main.ko:1:19\\n")
+    path = "src/app/main.ko" if is_project else args[-1]
+    sys.stderr.write(f"abort: boom\\n  at {path}:{2 if is_project else 1}:19\\n")
     sys.exit(134)
 sys.stderr.buffer.write(b"lowering failed with UnsupportedNode\\n")
 sys.exit(1)
@@ -242,6 +277,34 @@ sys.exit(1)
             ),
             0,
         )
+        results_path = evidence_dir / "results.json"
+        original_results = results_path.read_bytes()
+        with self.subTest(case="probe uses the other layout command"):
+            changed = json.loads(original_results)
+            execution = next(row["execution"] for row in changed["probes"] if row["execution"]["name"] == "p01_ok")
+            execution["single"]["argv"] = execution["project"]["argv"]
+            results_path.write_text(json.dumps(changed), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "command argv mismatch for probes.p01_ok.single"):
+                gate.verify_evidence_bundle(evidence_dir, self.expectations_path, self.corpus, self.baseline_path)
+        with self.subTest(case="program uses another compiler"):
+            changed = json.loads(original_results)
+            program, = changed["programs"]
+            program["execution"]["project"]["argv"][0] = "/another/kovenc"
+            results_path.write_text(json.dumps(changed), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "command argv mismatch for programs.word_count.project"):
+                gate.verify_evidence_bundle(evidence_dir, self.expectations_path, self.corpus, self.baseline_path)
+        for invalid_path in ("target/debug/kovenc", "/bad/kovenc\0"):
+            with self.subTest(case="invalid compiler path", path=invalid_path):
+                changed = json.loads(original_results)
+                changed["compiler"]["path"] = invalid_path
+                for row in changed["probes"] + changed["programs"]:
+                    for mode in ("single", "project"):
+                        row["execution"][mode]["argv"][0] = invalid_path
+                results_path.write_text(json.dumps(changed), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "invalid compiler metadata"):
+                    gate.verify_evidence_bundle(evidence_dir, self.expectations_path, self.corpus, self.baseline_path)
+        results_path.write_bytes(original_results)
+
         # Tamper with raw stdout file and verify offline bundle verification catches it
         (evidence_dir / "raw" / "p01_ok.single.stdout").write_bytes(b"tampered\n")
         try:
@@ -652,7 +715,7 @@ sys.exit(0)
         repo_base_path = repo_corpus / "baseline-aef3f4f8.tsv"
 
         loaded = gate.load_expectations(repo_exp_path, corpus_root=repo_corpus)
-        self.assertEqual(len(loaded["probes"]), 164)
+        self.assertEqual(len(loaded["probes"]), 173)
         self.assertEqual(len(loaded["programs"]), 10)
 
         raw_checked_in = json.loads(repo_exp_path.read_text(encoding="utf-8"))
@@ -708,7 +771,8 @@ if b"val x = 1" in src:
     sys.stderr.buffer.write(b"error[L0084]: type mismatch\\n")
     sys.exit(1)
 if b'error("boom")' in src:
-    sys.stderr.buffer.write(b"abort: boom\\n  at main.ko:1:19\\n")
+    path = "src/app/main.ko" if is_project else args[-1]
+    sys.stderr.write(f"abort: boom\\n  at {path}:{2 if is_project else 1}:19\\n")
     sys.exit(134)
 sys.stderr.buffer.write(b"lowering failed with UnsupportedNode\\n")
 sys.exit(1)
@@ -926,13 +990,13 @@ sys.exit(1)
         self.assertEqual(rc_audit, 0)
         parsed_audit = json.loads(audit_out.getvalue())
         self.assertEqual(parsed_audit["schema"], "koven.conformance-audit-summary.v1")
-        self.assertEqual(parsed_audit["total_probes"], 164)
-        self.assertEqual(parsed_audit["probe_capability_passed"], 148)
-        self.assertEqual(parsed_audit["program_run_ok"], 2)
-        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 62)
-        self.assertEqual(parsed_audit["project_transform"]["explicit_import_probes"], 7)
+        self.assertEqual(parsed_audit["total_probes"], 173)
+        self.assertEqual(parsed_audit["probe_capability_passed"], 168)
+        self.assertEqual(parsed_audit["program_run_ok"], 3)
+        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 69)
+        self.assertEqual(parsed_audit["project_transform"]["explicit_import_probes"], 9)
 
-        # Verify parse_tsv_matrix accepts both frozen 154-row baseline and expanded 164-row baseline
+        # Verify parse_tsv_matrix accepts both frozen 154-row baseline and expanded 173-row baseline
         loaded = gate.load_expectations(
             repo_root / "conformance" / "expectations.json",
             corpus_root=repo_root / "conformance",
@@ -948,7 +1012,7 @@ sys.exit(1)
         self.assertEqual(len(legacy_parsed), 154)
         expanded_tsv = legacy_tsv + "".join(f"{name}\tOK\tOK\n" for name in sorted(opt_names))
         expanded_parsed = gate.parse_tsv_matrix(expanded_tsv, expected_names=req_names, optional_names=opt_names)
-        self.assertEqual(len(expanded_parsed), 164)
+        self.assertEqual(len(expanded_parsed), 173)
         with self.assertRaisesRegex(ValueError, "unexpected probe rows"):
             gate.parse_tsv_matrix(
                 expanded_tsv + "z99_unknown\tOK\tOK\n",

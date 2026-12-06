@@ -1,0 +1,1 @@
+fun main(): Unit { val value: Any = 1 }

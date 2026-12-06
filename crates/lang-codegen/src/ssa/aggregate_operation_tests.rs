@@ -1,4 +1,6 @@
+mod box_unbox;
 mod tagged;
+mod value_enum_field;
 
 use crate::test_support::diagnostics::{assert_diagnostic, assert_text_eq};
 use lang_frontend::source::SourceMap;

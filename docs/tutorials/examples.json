@@ -165,6 +165,66 @@
       }
     },
     {
+      "id": "box-payload",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "传感器 A\n传感器 A\nreading 18\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "传感器 A\n传感器 A\nreading 18\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "range-take",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "amber\nblue\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "amber\nblue\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "parse-duration",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "125 ms\ninvalid digit at byte 2\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "125 ms\ninvalid digit at byte 2\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "root-replace-swap",
       "status": "executable",
       "args": [],
@@ -393,6 +453,15 @@
         "src/app/Main.ko": "unit-loop-cleanup"
       },
       "entry": "app.main"
+    },
+    {
+      "id": "reject-discarded-result",
+      "status": "diagnostic",
+      "build": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "{\"code\":\"L0171\",\"details\":[{\"kind\":\"help\",\"message\":\"propagate with `?`, handle with `when`, or bind to a local `val`\"}],\"message\":\"Result value must be used\",\"primary\":{\"byte_end\":67,\"byte_start\":52,\"end\":{\"column\":20,\"line\":4},\"source\":\"source.ko\",\"start\":{\"column\":5,\"line\":4}},\"schema\":\"koven.diagnostic\",\"severity\":\"error\",\"version\":1}\n"
+      }
     },
     {
       "id": "reject-immutable-place",
@@ -638,6 +707,66 @@
           }
         }
       ]
+    },
+    {
+      "id": "text-records",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "温度\nvalue = 25\ninvalid digit at byte 2\nmissing digits\nout of range\nexpected key=value\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "温度\nvalue = 25\ninvalid digit at byte 2\nmissing digits\nout of range\nexpected key=value\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "numbers-and-text",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "4000000001\n5.0\n7 75 a\n6\n42\nnot an Int\nno separator\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "4000000001\n5.0\n7 75 a\n6\n42\nnot an Int\nno separator\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "parse-setting",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "setting: 125\nline 2: invalid digit at byte 2\nline 3: missing digits\nline 4: out of range\nline 5: expected a positive value\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "setting: 125\nline 2: invalid digit at byte 2\nline 3: missing digits\nline 4: out of range\nline 5: expected a positive value\n",
+        "stderr": ""
+      }
     }
   ]
 }

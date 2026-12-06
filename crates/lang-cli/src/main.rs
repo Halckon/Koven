@@ -113,7 +113,14 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             native_command::execute_build(rest, message_format)
         }
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Run => {
-            native_command::execute_run(rest, message_format)
+            let native_command::RunOutput {
+                response,
+                child_completed,
+            } = native_command::execute_run(rest, message_format);
+            if child_completed {
+                return forward_child_output(response, stdout, stderr);
+            }
+            response
         }
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Unknown => global_usage(format!(
             "unknown command {}; expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help`",
@@ -181,6 +188,19 @@ fn write_output(output: CommandOutput, stdout: &mut dyn Write, stderr: &mut dyn 
         flush_ok,
         output.status,
     ))
+}
+
+fn forward_child_output(
+    output: CommandOutput,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    // 独立尝试转发两个流。外层写入或刷新失败时保留已确定的退出码。
+    let _ = stdout.write_all(&output.stdout);
+    let _ = stderr.write_all(&output.stderr);
+    let _ = stdout.flush();
+    let _ = stderr.flush();
+    ExitCode::from(output.status)
 }
 
 #[cfg(test)]

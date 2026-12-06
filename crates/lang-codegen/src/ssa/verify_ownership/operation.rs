@@ -41,6 +41,8 @@ pub(super) fn apply_operation(
         | Operation::StringByteAt { .. }
         | Operation::StringCopySlice { .. }
         | Operation::PrintString { .. }
+        | Operation::StdoutWrite { .. }
+        | Operation::StderrWrite { .. }
         | Operation::Utf8ErrorOffset { .. }
         | Operation::StringCopyBytes { .. } => {
             string::apply(module, function, instruction, aliases, state, errors)
@@ -183,7 +185,10 @@ pub(super) fn apply_operation(
                 ));
             }
         }
-        Operation::AggregateExplode { aggregate } => {
+        Operation::AggregateExplode { aggregate }
+        | Operation::TaggedTake {
+            owner: aggregate, ..
+        } => {
             consume_value(
                 module,
                 function,
@@ -757,7 +762,7 @@ pub(super) fn apply_operation(
                 ));
             }
         }
-        Operation::Consume { owner } => {
+        Operation::Consume { owner } | Operation::BoxUnbox { owner } => {
             consume_value(
                 module,
                 function,

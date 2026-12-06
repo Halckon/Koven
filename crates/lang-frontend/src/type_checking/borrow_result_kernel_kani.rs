@@ -2,7 +2,7 @@ use super::borrow_result_kernel::{
     ParameterBorrowDecision, ParameterBorrowStep, receiver_allows_borrow_return,
     run_parameter_borrow_return, step_parameter_borrow_return,
 };
-use super::text_primitive::{TextOperandType, TextPrimitiveKind};
+use super::text_primitive::{PrimitiveOperandType, StandardPrimitiveKind};
 use super::{BuiltinType, ParameterMode};
 
 fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
@@ -14,13 +14,14 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-fn text_primitive_from_tag(tag: u8) -> TextPrimitiveKind {
+fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
-        0 => TextPrimitiveKind::ByteLength,
-        1 => TextPrimitiveKind::ByteAt,
-        2 => TextPrimitiveKind::Utf8ErrorOffset,
-        3 => TextPrimitiveKind::CopyBytes,
-        _ => TextPrimitiveKind::CopySlice,
+        0 => StandardPrimitiveKind::ByteLength,
+        1 => StandardPrimitiveKind::ByteAt,
+        2 => StandardPrimitiveKind::Utf8ErrorOffset,
+        3 => StandardPrimitiveKind::CopyBytes,
+        4 => StandardPrimitiveKind::CopySlice,
+        _ => StandardPrimitiveKind::StdoutWrite,
     }
 }
 
@@ -96,68 +97,89 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::proof]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 5);
+    kani::assume(tag < 6);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
     assert!(!params.is_empty() && params.len() <= 3);
-    assert!(!matches!(result, TextOperandType::Bytes));
+    assert!(!matches!(result, PrimitiveOperandType::Bytes));
 
     match kind {
-        TextPrimitiveKind::ByteLength => {
+        StandardPrimitiveKind::ByteLength
+        | StandardPrimitiveKind::StdoutWrite
+        | StandardPrimitiveKind::StderrWrite => {
             assert_eq!(params.len(), 1);
             assert!(matches!(
                 params[0],
-                TextOperandType::Builtin(BuiltinType::String)
+                PrimitiveOperandType::Builtin(BuiltinType::String)
             ));
-            assert!(matches!(result, TextOperandType::Builtin(BuiltinType::Int)));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
         }
-        TextPrimitiveKind::ByteAt => {
+        StandardPrimitiveKind::ByteAt => {
             assert_eq!(params.len(), 2);
             assert!(matches!(
                 params[0],
-                TextOperandType::Builtin(BuiltinType::String)
+                PrimitiveOperandType::Builtin(BuiltinType::String)
             ));
             assert!(matches!(
                 params[1],
-                TextOperandType::Builtin(BuiltinType::Int)
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
             ));
             assert!(matches!(
                 result,
-                TextOperandType::Builtin(BuiltinType::UByte)
+                PrimitiveOperandType::Builtin(BuiltinType::UByte)
             ));
         }
-        TextPrimitiveKind::Utf8ErrorOffset => {
+        StandardPrimitiveKind::Utf8ErrorOffset => {
             assert_eq!(params.len(), 1);
-            assert!(matches!(params[0], TextOperandType::Bytes));
-            assert!(matches!(result, TextOperandType::Builtin(BuiltinType::Int)));
-        }
-        TextPrimitiveKind::CopyBytes => {
-            assert_eq!(params.len(), 1);
-            assert!(matches!(params[0], TextOperandType::Bytes));
+            assert!(matches!(params[0], PrimitiveOperandType::Bytes));
             assert!(matches!(
                 result,
-                TextOperandType::Builtin(BuiltinType::String)
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
             ));
         }
-        TextPrimitiveKind::CopySlice => {
+        StandardPrimitiveKind::CopyBytes => {
+            assert_eq!(params.len(), 1);
+            assert!(matches!(params[0], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::String)
+            ));
+        }
+        StandardPrimitiveKind::CopySlice => {
             assert_eq!(params.len(), 3);
             assert!(matches!(
                 params[0],
-                TextOperandType::Builtin(BuiltinType::String)
+                PrimitiveOperandType::Builtin(BuiltinType::String)
             ));
             assert!(matches!(
                 params[1],
-                TextOperandType::Builtin(BuiltinType::Int)
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
             ));
             assert!(matches!(
                 params[2],
-                TextOperandType::Builtin(BuiltinType::Int)
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
             ));
             assert!(matches!(
                 result,
-                TextOperandType::Builtin(BuiltinType::String)
+                PrimitiveOperandType::Builtin(BuiltinType::String)
             ));
+        }
+        StandardPrimitiveKind::Math { operation, double } => {
+            let width = if double {
+                BuiltinType::Double
+            } else {
+                BuiltinType::Float
+            };
+            assert_eq!(params.len(), if operation.is_binary() { 2 } else { 1 });
+            assert!(params.iter().all(|param| matches!(
+                param,
+                PrimitiveOperandType::Builtin(builtin) if *builtin == width
+            )));
+            assert!(matches!(result, PrimitiveOperandType::Builtin(builtin) if builtin == width));
         }
     }
 }

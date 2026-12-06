@@ -1,6 +1,4 @@
 // Koven 标准声明与仓库 bootstrap entries；compiler-bound identity 由标准分析环境发布。
-value class Pair<A, B>(val first: A, val second: B)
-
 fun bootstrapSmoke(): Unit {}
 
 fun bootstrapHello(): Unit {

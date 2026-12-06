@@ -43,3 +43,192 @@ borrow fun String.checkedPlus(other: String): String? {
     if (textByteLength(other) > 2147483647 - textByteLength(this)) { return null }
     return this + other
 }
+
+// SPEC-0886：字节级查询。合法 UTF-8 自同步，因此按字节匹配与按 scalar 匹配结果一致。
+private fun textBytesMatch(text: String, start: Int, pattern: String, length: Int): Boolean {
+    var offset = 0
+    while (offset < length) {
+        if (textByteAt(text, start + offset) != textByteAt(pattern, offset)) { return false }
+        offset = offset + 1
+    }
+    return true
+}
+
+private fun textIndexOf(text: String, needle: String): Int {
+    val length = textByteLength(needle)
+    val last = textByteLength(text) - length
+    var start = 0
+    while (start <= last) {
+        if (textBytesMatch(text, start, needle, length)) { return start }
+        start = start + 1
+    }
+    return -1
+}
+
+borrow fun String.startsWith(prefix: String): Boolean {
+    val length = textByteLength(prefix)
+    if (length > textByteLength(this)) { return false }
+    return textBytesMatch(this, 0, prefix, length)
+}
+
+borrow fun String.endsWith(suffix: String): Boolean {
+    val length = textByteLength(suffix)
+    val start = textByteLength(this) - length
+    if (start < 0) { return false }
+    return textBytesMatch(this, start, suffix, length)
+}
+
+borrow fun String.indexOfBytes(needle: String): Int = textIndexOf(this, needle)
+
+borrow fun String.contains(needle: String): Boolean = textIndexOf(this, needle) != -1
+
+enum class ParseError {
+    InvalidDigit(offset: Int),
+    MissingDigits,
+    OutOfRange
+}
+
+fun parseLong(text: String): Result<Long, ParseError> {
+    val length = textByteLength(text)
+    if (length == 0) { return Err(ParseError.MissingDigits) }
+
+    val plus: UByte = 43u
+    val minus: UByte = 45u
+    val firstByte = textByteAt(text, 0)
+    val negative = firstByte == minus
+    val firstDigit = if (negative || firstByte == plus) { 1 } else { 0 }
+    if (firstDigit == length) { return Err(ParseError.MissingDigits) }
+
+    // Report the first invalid byte even if the valid prefix exceeds Long.
+    val zero: UByte = 48u
+    val nine: UByte = 57u
+    var offset = firstDigit
+    while (offset < length) {
+        val byte = textByteAt(text, offset)
+        if (byte < zero || byte > nine) { return Err(ParseError.InvalidDigit(offset)) }
+        offset = offset + 1
+    }
+
+    // Accumulate negatively so Long.MIN_VALUE remains representable.
+    val cutoff = -922337203685477580L
+    val lastDigitLimit = if (negative) { 8L } else { 7L }
+    var value = 0L
+    offset = firstDigit
+    while (offset < length) {
+        val digit = textByteAt(text, offset).toLong() - 48L
+        if (value < cutoff || (value == cutoff && digit > lastDigitLimit)) {
+            return Err(ParseError.OutOfRange)
+        }
+        value = value * 10L - digit
+        offset = offset + 1
+    }
+    if (negative) { return Ok(value) }
+    return Ok(-value)
+}
+
+// SPEC-0886：同 parseLong 的词法与错误分类，只把值域收窄到 Int。
+fun parseInt(text: String): Result<Int, ParseError> {
+    val parsed = parseLong(text)
+    when (parsed) {
+        is Ok -> {
+            val wide: Long = parsed.success
+            if (wide < -2147483648L || wide > 2147483647L) { return Err(ParseError.OutOfRange) }
+            return Ok(wide.toInt())
+        }
+        is Err -> return Err(parsed.error)
+    }
+}
+
+private fun textLineEnd(text: String, start: Int, end: Int, length: Int): Int {
+    val cr: UByte = 13u
+    if (end < length && end > start && textByteAt(text, end - 1) == cr) {
+        return end - 1
+    }
+    return end
+}
+
+private fun textLines(text: String): Array<String> {
+    val length = textByteLength(text)
+    val lf: UByte = 10u
+    var count = 0
+    var offset = 0
+    while (offset < length) {
+        if (textByteAt(text, offset) == lf) { count = count + 1 }
+        offset = offset + 1
+    }
+    val hasTail = length > 0 && textByteAt(text, length - 1) != lf
+    if (hasTail) { count = count + 1 }
+
+    // Store LF positions, with the input length as the final position for a tail.
+    var ends = Array<Int>(count, { _index -> 0 })
+    var line = 0
+    offset = 0
+    while (offset < length) {
+        if (textByteAt(text, offset) == lf) {
+            ends[line] = offset
+            line = line + 1
+        }
+        offset = offset + 1
+    }
+    if (hasTail) { ends[line] = length }
+    return Array<String>(count, { index ->
+        val start = if (index == 0) { 0 } else { ends[index - 1] + 1 }
+        val end = textLineEnd(text, start, ends[index], length)
+        textCopySlice(text, start, end)
+    })
+}
+
+private fun textSeparatorAt(text: String, separator: String, offset: Int, size: Int): Boolean {
+    var index = 0
+    while (index < size) {
+        if (textByteAt(text, offset + index) != textByteAt(separator, index)) {
+            return false
+        }
+        index = index + 1
+    }
+    return true
+}
+
+private fun textSplit(text: String, separator: String): Result<Array<String>, TextError> {
+    val separatorLength = textByteLength(separator)
+    if (separatorLength == 0) { return Err(TextError.EmptySeparator) }
+
+    val length = textByteLength(text)
+    val lastStart = length - separatorLength
+    var count = 1
+    var offset = 0
+    while (offset <= lastStart) {
+        if (textSeparatorAt(text, separator, offset, separatorLength)) {
+            if (count == 2147483647) { error("split field count exceeds Int") }
+            count = count + 1
+            offset = offset + separatorLength
+        } else {
+            offset = offset + 1
+        }
+    }
+
+    // Full, non-overlapping UTF-8 separator matches end at scalar boundaries.
+    var ends = Array<Int>(count, { _index -> 0 })
+    var field = 0
+    offset = 0
+    while (offset <= lastStart) {
+        if (textSeparatorAt(text, separator, offset, separatorLength)) {
+            ends[field] = offset
+            field = field + 1
+            offset = offset + separatorLength
+        } else {
+            offset = offset + 1
+        }
+    }
+    ends[field] = length
+    val fields = Array<String>(count, { index ->
+        val start = if (index == 0) { 0 } else { ends[index - 1] + separatorLength }
+        textCopySlice(text, start, ends[index])
+    })
+    return Ok(fields)
+}
+
+borrow fun String.lines(): Array<String> = textLines(this)
+
+borrow fun String.split(separator: String): Result<Array<String>, TextError> =
+    textSplit(this, separator)

@@ -573,3 +573,44 @@ fn smart_casted_enum_case_widens_for_inferred_box_rc_and_container_elements() {
     );
     assert!(forward.validate().is_ok());
 }
+
+#[test]
+fn intrinsic_box_value_is_the_existing_payload_place() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "box-value.ko",
+        "value class Point<T>(val item: T)\n\
+         fun readBox(owner: Box<Point<Int>>): Int = (owner.value).item\n\
+         class Holder(val value: Int)\n\
+         fun ordinary(holder: Holder): Int = holder.value",
+    );
+    let inputs = [SourceUnitInput::new("root", "box-value.ko", source, &file)];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+        .expect("literal and generic Box payload selection");
+
+    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    let unit = source_unit(&names, source);
+    let id = UnitExpressionId::new(unit, expression_with_text(&sources, &file, "owner.value"));
+    let owner = UnitExpressionId::new(unit, expression_with_text(&sources, &file, "owner"));
+    assert_eq!(typed.box_value_receiver(id), Some(owner));
+    assert_eq!(
+        typed.expression_category(id),
+        Some(ExpressionCategory::Place)
+    );
+    let UnitTypeKind::Intrinsic { arguments, .. } = typed
+        .expression_type(owner)
+        .and_then(|ty| typed.types().get(ty))
+        .expect("the receiver has the real intrinsic Box type")
+    else {
+        panic!("intrinsic Box receiver");
+    };
+    assert_eq!(typed.expression_type(id), Some(arguments[0]));
+    let ordinary =
+        UnitExpressionId::new(unit, expression_with_text(&sources, &file, "holder.value"));
+    assert_eq!(typed.box_value_receiver(ordinary), None);
+    assert!(typed.aggregate_projection(ordinary).is_some());
+    assert!(typed.validate().is_ok());
+}

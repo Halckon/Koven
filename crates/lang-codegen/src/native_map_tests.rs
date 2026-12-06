@@ -766,3 +766,164 @@ fn map_put_control_exit_cases() -> Vec<(String, String, String)> {
     }
     cases
 }
+
+#[test]
+fn native_map_membership_frees_keys_on_normal_and_early_paths() {
+    let source = r#"
+fun key(): String = "live".clone()
+fun table(): Map<String, Int> = mapOf<String, Int>()
+fun query(stop: Boolean): Boolean {
+    return key() !in (if (stop) { return false } else { table() })
+}
+fun borrowed(borrow key: String, stop: Boolean): Boolean {
+    return key in (if (stop) { return true } else { table() })
+}
+fun entry(): Unit {
+    if (query(true) || !query(false)) { error("temporary paths") }
+    val word = key()
+    if (!borrowed(word, true) || borrowed(word, false)) { error("borrowed paths") }
+    println(word)
+}
+"#;
+    let llvm = super::boxed_enum_tests::lower_to_llvm("map_membership_key_drops.ko", source);
+    // The early temporary is first. Each completed query drops its own Map buckets.
+    // The normal temporary is released after its Map, then the caller's key last.
+    let run = super::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 2, 1, 4, 3]);
+    super::boxed_enum_tests::assert_success(&run, b"live\n");
+}
+
+#[test]
+fn map_structural_key_ir_reuses_helpers_for_repeated_field_types() {
+    let source = r#"
+value class Leaf(val index: Int)
+value class Branch(val left: Leaf, val right: Leaf)
+value class Key(val left: Branch, val right: Branch)
+fun entry(): Unit {
+    var table = mutableMapOf<Key, Int>()
+    val key = Key(Branch(Leaf(1), Leaf(2)), Branch(Leaf(3), Leaf(4)))
+    table.put(key, 9)
+    if (table.get(key) != 9) { error("lookup") }
+}
+"#;
+    let llvm = super::boxed_enum_tests::lower_to_llvm("map_structural_key_helpers.ko", source);
+    for operation in ["hash", "equal"] {
+        let symbol = format!("@koven.map.{operation}.t");
+        let definitions = llvm
+            .lines()
+            .filter(|line| line.starts_with("define internal ") && line.contains(&symbol))
+            .count();
+        assert_eq!(definitions, 3, "one {operation} helper for each aggregate");
+    }
+}
+
+#[test]
+fn native_map_structural_string_key_releases_each_allocation_once() {
+    let source = r#"
+value class MetricKey(val region: String, val tier: Int)
+fun entry(): Unit {
+    var table = mutableMapOf<MetricKey, Int>()
+    table.put(MetricKey("us".clone(), 1), 10)
+    val query = MetricKey("us".clone(), 1)
+    if (table.get(query) != 10) { error("read") }
+    table.put(MetricKey("us".clone(), 1), 20)
+    if (table.remove(query) != 20) { error("remove") }
+    table.put(MetricKey("eu".clone(), 2), 30)
+    if (table.contains(query)) { error("query key remains borrowed") }
+    println("string key")
+}
+"#;
+    let llvm = super::boxed_enum_tests::lower_to_llvm("map_structural_key_drops.ko", source);
+    // One table and four independently allocated String fields.
+    let counted = super::boxed_enum_tests::run_counted_allocations(&llvm, 5);
+    super::boxed_enum_tests::assert_success(&counted, b"string key\n");
+}
+
+#[test]
+fn map_key_helpers_skip_empty_enum_payload_memory() {
+    let llvm = super::boxed_enum_tests::lower_to_llvm(
+        "map-key-empty-payload.ko",
+        r#"
+enum class Key { Full(value: Int), Empty }
+fun entry(): Unit {
+    var table = mutableMapOf<Key, Int>()
+    table.put(Key.Full(7), 5)
+    if (table.contains(Key.Empty)) { println("empty") }
+}
+"#,
+    );
+    for helper in ["@koven.map.hash.t", "@koven.map.equal.t"] {
+        let body = llvm
+            .split("\ndefine ")
+            .find(|definition| {
+                definition
+                    .lines()
+                    .next()
+                    .is_some_and(|head| head.contains(helper))
+            })
+            .unwrap_or_else(|| panic!("missing {helper} helper\n{llvm}"));
+        let (_, cases) = body.split_once("\ncase0:").expect("nonempty variant");
+        let (full, empty) = cases.split_once("\ncase1:").expect("empty variant");
+        let (empty, _) = empty.split_once("\n}").expect("helper end");
+        assert!(
+            full.contains("load "),
+            "{helper} must load its active payload\n{full}"
+        );
+        for instruction in ["alloca ", "getelementptr ", "load ", "store "] {
+            assert!(
+                !empty.contains(instruction),
+                "{helper} empty variant contains {instruction:?}\n{empty}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_enum_map_keys_release_each_string_and_table_allocation() {
+    let source = r#"
+enum class Part { Text(text: String), Unset }
+enum class Key { Name(part: Part), Alias(part: Part), Empty }
+
+fun entry(): Unit {
+    var table = mutableMapOf<Key, Int>()
+    table.put(Key.Name(Part.Text("北\0部".clone())), 10)
+    val query = Key.Name(Part.Text("北\0部".clone()))
+    table.put(Key.Alias(Part.Text("北\0部".clone())), 12)
+    table.put(Key.Name(Part.Text("北\0部".clone())), 20)
+    if (table.remove(query) != 20 || query in table) { error("remove active String") }
+    if (Key.Alias(Part.Text("北\0部")) !in table) { error("preserve other tag") }
+    table.put(Key.Empty, 30)
+    println("enum key allocations")
+}
+"#;
+    let llvm = super::boxed_enum_tests::lower_to_llvm("enum_map_key_drops.ko", source);
+    // The map buffer and four owner Strings returned by clone.
+    let run = super::boxed_enum_tests::run_counted_allocations(&llvm, 5);
+    super::boxed_enum_tests::assert_success(&run, b"enum key allocations\n");
+}
+
+#[test]
+fn native_string_enum_value_class_keys_release_each_owned_field() {
+    let source = r#"
+value class Part(val text: String, val marker: String, val number: Long)
+enum class Key { First(part: Part), Empty }
+
+fun make(): Key = Key.First(Part("北\0部".clone(), "tag".clone(), 4294967297L))
+
+fun entry(): Unit {
+    var table = mutableMapOf<Key, Int>()
+    table.put(make(), 1)
+    val query = make()
+    table.put(make(), 2)
+    if (table.remove(query) != 2 || query in table) { error("remove mixed key") }
+    table.put(make(), 3)
+    table.put(Key.Empty, 4)
+    val fixed = table.consume()
+    if (fixed[query] != 3 || fixed[Key.Empty] != 4) { error("consume mixed key") }
+    println("mixed key allocations")
+}
+"#;
+    let llvm = super::boxed_enum_tests::lower_to_llvm("mixed_map_key_drops.ko", source);
+    // Four keys allocate two Strings each, and one buffer holds the Map buckets.
+    let run = super::boxed_enum_tests::run_counted_allocations(&llvm, 9);
+    super::boxed_enum_tests::assert_success(&run, b"mixed key allocations\n");
+}

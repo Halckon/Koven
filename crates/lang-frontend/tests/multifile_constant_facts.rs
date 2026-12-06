@@ -119,7 +119,7 @@ fn any_constant_or_runtime_error_prevents_partial_publication() {
     for failure in [
         "const val BAD = 1 / 0",
         "const val BAD = BAD",
-        "const val BAD: Double = 1.5",
+        "const val BAD: Double = 1.5 * 2.0",
         "fun call(): Int = 1\nconst val BAD = call()",
         "fun bad(): Int = true",
         "const val BAD: Array<Int<String>>? = null",

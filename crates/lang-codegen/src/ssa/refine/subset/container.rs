@@ -23,12 +23,13 @@ use super::Checker;
 mod borrowed_element;
 #[cfg(test)]
 mod compound_drop_work;
+mod get_or_null;
 mod runtime_statement;
 mod standalone_array_for;
 
 impl Checker<'_, '_> {
     /// A concrete sequential container (`Array<T>`, `List<T>`, `MutableList<T>`) whose
-    /// element type is a supported non-`Unit` storage type.
+    /// element type is a supported storage type.
     pub(super) fn container_element(&self, ty: UnitTypeId) -> Option<UnitTypeId> {
         self.container_element_seen(ty, &mut BTreeSet::new())
     }
@@ -60,6 +61,7 @@ impl Checker<'_, '_> {
         let typed = self.inputs.typed;
         typed.container_construction(id).is_some()
             || typed.container_size(id).is_some()
+            || typed.container_get_or_null(id).is_some()
             || typed.element_place(id).is_some()
             || typed.container_append(id).is_some()
             || typed.container_clear(id).is_some()
@@ -78,6 +80,9 @@ impl Checker<'_, '_> {
         }
         if typed.container_size(id).is_some() {
             return self.container_size(expression);
+        }
+        if typed.container_get_or_null(id).is_some() {
+            return self.container_get_or_null(expression);
         }
         if typed.element_place(id).is_some() {
             return self.container_index(expression);
@@ -138,17 +143,15 @@ impl Checker<'_, '_> {
         }
         let ok = match descriptor.kind() {
             ContainerConstructionKind::EmptyMutableList => {
-                !self.unit(element_ty)
-                    && descriptor.container() == SequentialContainerKind::MutableList
+                descriptor.container() == SequentialContainerKind::MutableList
                     && arguments.is_empty()
                     && descriptor.parameter_modes().is_empty()
             }
             ContainerConstructionKind::ListForm => {
-                !self.unit(element_ty)
-                    && descriptor
-                        .parameter_modes()
-                        .iter()
-                        .all(|mode| *mode == ParameterMode::Value)
+                descriptor
+                    .parameter_modes()
+                    .iter()
+                    .all(|mode| *mode == ParameterMode::Value)
                     && arguments.iter().all(|argument| {
                         argument.named_prefix.is_none()
                             && argument.mode_marker.is_none()
@@ -499,10 +502,10 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver().expression();
-        let Some(symbol) = self.named_container_binding(receiver, container_ty) else {
-            return false;
-        };
-        if self.parameter_mode(symbol) == Some(ParameterMode::Borrow) {
+        let named_mutable = self
+            .named_container_binding(receiver, container_ty)
+            .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow));
+        if !named_mutable && self.inputs.container_append_field(id).is_none() {
             return false;
         }
         let element = descriptor.element().expression();
@@ -713,8 +716,10 @@ impl Checker<'_, '_> {
         };
         let descriptor = plan.descriptor();
         let source_id = self.id(source);
+        let success_field = self.inputs.result_success_iteration_field(plan, source);
         let (place_root, is_temporary) = match plan.source() {
             Some(UnitLoanTarget::Place(place)) if place.is_root() => (Some(place.root()), false),
+            Some(UnitLoanTarget::Place(_)) if success_field.is_some() => (None, false),
             Some(UnitLoanTarget::Temporary(_)) => (None, true),
             _ => return false,
         };
@@ -756,6 +761,10 @@ impl Checker<'_, '_> {
             if !self.expression(source) {
                 return false;
             }
+        } else if let Some(field) = success_field {
+            if self.borrowed_enum_payload(field) != Some(true) {
+                return false;
+            }
         } else {
             let Some(root) = place_root else {
                 return false;
@@ -790,6 +799,7 @@ impl Checker<'_, '_> {
                 self.note_nullable(element_ty);
                 self.known.insert(*symbol);
                 self.for_borrowed.insert(*symbol);
+                self.sequential_elements.insert(*symbol);
             }
             UnitSequentialIterationBinding::Destructure(parts) => {
                 if !(self.value_class(element_ty) || self.move_value_class(element_ty)) {
@@ -835,6 +845,9 @@ impl Checker<'_, '_> {
         } else {
             self.loop_body(body)
         };
+        if let UnitSequentialIterationBinding::Name(symbol) = descriptor.binding() {
+            self.sequential_elements.remove(symbol);
+        }
         self.has_temporary_for_requiring_anchor |=
             ok && is_temporary && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {
@@ -905,6 +918,22 @@ impl Checker<'_, '_> {
                     )
             })
             .any(|(_, candidate)| !self.inside_enclosing_lambda(span, candidate.span()))
+    }
+
+    pub(super) fn span_has_result_propagation(&self, span: Span) -> bool {
+        self.inputs
+            .parsed
+            .ast()
+            .expressions()
+            .iter()
+            .any(|(id, candidate)| {
+                let target = candidate.span();
+                span.source_id() == target.source_id()
+                    && span.start() <= target.start()
+                    && target.end() <= span.end()
+                    && self.inputs.typed.result_propagation(self.id(id)).is_some()
+                    && !self.inside_enclosing_lambda(span, target)
+            })
     }
 
     fn inside_enclosing_lambda(&self, span: Span, target: Span) -> bool {

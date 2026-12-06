@@ -1,12 +1,14 @@
 //! Re-elaborate implicit formatter bodies from confirmed source-level execution facts.
 
 use crate::{
-    name_resolution::{CompilationUnitNames, SourceUnitInput, ValidatedCompilationUnitNames},
+    name_resolution::{
+        CompilationUnitNames, DeclarationId, SourceUnitInput, ValidatedCompilationUnitNames,
+    },
     ownership_checking::CompilationUnitOwnership,
-    source::SourceMap,
+    source::{SourceMap, Span},
     type_checking::{
         CompilationUnitTypeError, CompilationUnitTypes, CompletedUnitCalls, TypeEnvironment,
-        check_types_with_completed_calls,
+        UnitCallableTarget, UnitTypeId, check_types_with_completed_calls,
     },
 };
 
@@ -24,6 +26,41 @@ pub fn complete_unit_display_types(
     complete_display_types(sources, inputs, names.names(), environment, typed, owned)
 }
 
+/// Recheck with the selected process signature's concrete formatter as an implicit body root.
+/// The receiver type id belongs to a top-level signature, established before body completion.
+pub fn complete_process_display_types(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &CompilationUnitTypes,
+    owned: &CompilationUnitOwnership,
+    entry: DeclarationId,
+) -> Result<Option<CompilationUnitTypes>, CompilationUnitTypeError> {
+    let Some(callable) = typed
+        .signatures()
+        .declaration(entry)
+        .and_then(|entry| entry.callable())
+    else {
+        return Ok(None);
+    };
+    let Some(result) = typed.process_result_display(names, callable.return_type()) else {
+        return Ok(None);
+    };
+    let Some(requirement) = typed.direct_process_display_requirement(result) else {
+        return Ok(None);
+    };
+    complete_display_types_with_root(
+        sources,
+        inputs,
+        names.names(),
+        environment,
+        typed,
+        owned,
+        Some((result.error, requirement, callable.name_span())),
+    )
+}
+
 pub(super) fn complete_display_types(
     sources: &SourceMap,
     inputs: &[SourceUnitInput<'_>],
@@ -31,6 +68,18 @@ pub(super) fn complete_display_types(
     environment: &TypeEnvironment,
     typed: &CompilationUnitTypes,
     owned: &CompilationUnitOwnership,
+) -> Result<Option<CompilationUnitTypes>, CompilationUnitTypeError> {
+    complete_display_types_with_root(sources, inputs, names, environment, typed, owned, None)
+}
+
+fn complete_display_types_with_root(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &CompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &CompilationUnitTypes,
+    owned: &CompilationUnitOwnership,
+    process_display: Option<(UnitTypeId, UnitCallableTarget, Span)>,
 ) -> Result<Option<CompilationUnitTypes>, CompilationUnitTypeError> {
     if !super::unit_display_completion_kernel::display_completion_identity_valid_by(
         || typed.is_compatible_with_raw(sources, inputs, names, environment),
@@ -53,7 +102,7 @@ pub(super) fn complete_display_types(
         .filter(|evaluation| evaluation.completes())
         .filter_map(|evaluation| Some((evaluation.operand(), evaluation.requirement()?)))
         .collect::<std::collections::BTreeMap<_, _>>();
-    if display.is_empty() {
+    if display.is_empty() && process_display.is_none() {
         return Ok(None);
     }
     let explicit = typed
@@ -72,7 +121,11 @@ pub(super) fn complete_display_types(
         inputs,
         names,
         environment,
-        Some(&CompletedUnitCalls { explicit, display }),
+        Some(&CompletedUnitCalls {
+            explicit,
+            display,
+            process_display,
+        }),
     )
     .map(Some)
 }

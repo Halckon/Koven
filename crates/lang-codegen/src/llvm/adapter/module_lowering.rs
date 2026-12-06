@@ -394,7 +394,7 @@ pub(crate) mod integer_conversion {
             )?;
             let failure = self.builder.build_or(below, above, &value_name(*failed))?;
             // A plain trunc has no poison/side effect. The checked SSA CFG exposes this
-            // temporary only on success; failure branches to Abort without delivery.
+            // temporary only on success. On failure the caller aborts or produces null.
             let converted = self
                 .builder
                 .build_int_truncate(mathematical, target, &name)?;
@@ -534,11 +534,13 @@ pub(crate) mod abort {
                         CheckedArithmeticOperator::Subtract => "integer overflow in -",
                         CheckedArithmeticOperator::Multiply => "integer overflow in *",
                         CheckedArithmeticOperator::Divide => "integer overflow in /",
-                        CheckedArithmeticOperator::Remainder => "integer overflow in %",
+                        CheckedArithmeticOperator::Remainder
+                        | CheckedArithmeticOperator::RemainderOrNull => "integer overflow in %",
                     };
                     match operator {
                         CheckedArithmeticOperator::Divide
-                        | CheckedArithmeticOperator::Remainder => {
+                        | CheckedArithmeticOperator::Remainder
+                        | CheckedArithmeticOperator::RemainderOrNull => {
                             let divisor = self.int_value(*divisor)?;
                             let zero = self.builder.build_int_compare(
                                 IntPredicate::EQ,
@@ -589,7 +591,11 @@ pub(crate) mod abort {
                     _ => return Err(unsupported("checked conversion target width")),
                 })
             }
-            _ => Err(unsupported("checked conversion target is not an integer")),
+            // SPEC-0882：浮点目标的转换从不失败，Refine 仍发出的通用 abort 分支不可达，但须可发射。
+            Some(crate::ssa::model::SsaTypeKind::Float32) => Ok("Float"),
+            Some(crate::ssa::model::SsaTypeKind::Char) => Ok("Char"),
+            Some(crate::ssa::model::SsaTypeKind::Float64) => Ok("Double"),
+            _ => Err(unsupported("checked conversion target is not numeric")),
         }
     }
 }

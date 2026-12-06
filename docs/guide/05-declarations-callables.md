@@ -1,8 +1,8 @@
-# Koven v0.47：声明与 Callable
+# Koven v0.63：声明与 Callable
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.63） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.63 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Callable 与函数值
 
@@ -16,7 +16,6 @@ fun makeAdder(n: Int): (Int) -> Int {
 }
 
 val ref = ::globalFunction
-val boundRef = obj::method
 ```
 
 - 函数类型 `(ParamTypes) -> ReturnType` 是一等类型。
@@ -33,7 +32,7 @@ val boundRef = obj::method
 - 单态化为具体闭包结构体（捕获环境 + 函数指针），无捕获的函数值直接是裸函数指针，零成本抽象。
 - 函数类型可以带 `move` 前缀（`move (ParamTypes) -> ReturnType`），表示只接受不含任何借用捕获的闭包，详见[调用与 Closure](07-calls-lambdas-closures.md)。
 - `::globalFunction` 与 `obj::method` 在 Phase 1 只建立未绑定 / 绑定 callable reference AST；
-  名称是否存在、可见性、重载选择和最终 callable 类型都由后续名称解析与类型检查判定。
+  名称、可见性和 callable 类型由后续阶段判定。启用的无接收者形状见[顶层函数引用](07-calls-lambdas-closures.md#顶层函数引用)。
 
 ## 函数返回类型
 
@@ -326,12 +325,14 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
 
 ### 36.2 const 类型、值与重新物化
 
-- v1 首轮 const 类型封闭为 `Boolean`、`Byte`/`Short`/`Int`/`Long`、`UByte`/`UShort`/`UInt`/
-  `ULong`、`Char` 与 `String`。整数值按声明类型的精确 width/signedness 规范化，`Char` 是 Unicode
-  scalar，`String` 是 compiler-owned UTF-8 bytes。其他 builtin、nullable、function、nominal、
-  enum、value class、Box/Rc/容器或类型参数使用 L0155；Float/Double 等待后继扩展。
+- v1 const 类型封闭为 `Boolean`、`Byte`/`Short`/`Int`/`Long`、`UByte`/`UShort`/`UInt`/
+  `ULong`、`Float`/`Double`、`Char` 与 `String`。整数值按声明类型的精确 width/signedness 规范化，
+  `Float`/`Double` 是字面量按[浮点字面量规则](03-types-generics.md#相容字面量与运算符)正确舍入后的
+  IEEE 754 binary32/binary64 值（保留 `-0.0`），`Char` 是 Unicode scalar，`String` 是 compiler-owned
+  UTF-8 bytes。其他 builtin、nullable、function、nominal、enum、value class、Box/Rc/容器或类型参数
+  使用 L0155。
 - const declaration 不是普通 variable owner。const initializer 内的依赖只读取 compiler value，
-  不产生 runtime value；每个运行时 use 才内联或重新物化：Boolean/整数/Char 直接产生
+  不产生 runtime value；每个运行时 use 才内联或重新物化：Boolean/整数/浮点/Char 直接产生
   Copyable value；String use 从同一 UTF-8 bytes 新建一个普通 String literal temporary owner，
   按[所有权规则](10-ownership-borrowing-drop.md)的 Value/Borrow/return/ASAP drop 规则处理。两个运行时 use 不共享 String owner，也不
   隐式 Rc/retain。
@@ -341,8 +342,9 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
 ### 36.3 封闭 const expression 与求值失败
 
 - initializer 只接受上述类型的 literal、group、其他 const reference（含 `Type.CONST`）、prefix
-  `+`/`-`/`!`、整数 `+ - * / %`、具名中缀位运算（`shl`, `shr`, `ushr`, `and`, `or`, `xor`）与比较/相等、Boolean `&&`/`||`、String `+`/相等。所有 operand
-  仍先按普通 Phase 2 类型规则检查；本列表只决定通过类型检查后是否可在编译期求值。
+  `+`/`-`/`!`（浮点取负只翻转符号位）、整数 `+ - * / %`、具名中缀位运算（`shl`, `shr`, `ushr`, `and`, `or`, `xor`）与比较/相等、Boolean `&&`/`||`、String `+`/相等。所有 operand
+  仍先按普通 Phase 2 类型规则检查；本列表只决定通过类型检查后是否可在编译期求值。浮点没有
+  编译期二元算术、比较或相等，`const val TAU: Double = PI * 2.0` 使用 L0156。
 - 普通 `val`/参数/field/`this`、call、constructor、lambda、assignment、`if`/`when`、Elvis、
   safe call、`!!`、postfix `?`、range/`to`、container/index 与 String interpolation 均不是 const
   expression。编译器不执行“看起来纯”的用户函数；首个非法子表达式使用 L0156。

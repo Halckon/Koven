@@ -17,10 +17,9 @@ pub(super) fn float_contract(
         module.type_kind(ty),
         Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
     ) && single_value_result(results) == Some(ty)
-        && match (operator, right) {
-            (FloatOperator::Negate, None) => true,
-            (FloatOperator::Negate, Some(_)) | (_, None) => false,
-            (_, Some(right)) => value_type(function, right) == Some(ty),
+        && match right {
+            None => operator.is_unary(),
+            Some(right) => !operator.is_unary() && value_type(function, right) == Some(ty),
         }
 }
 
@@ -46,15 +45,11 @@ pub(super) fn comparison_contract(
                     Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
                 )
                 || left.is_some_and(|ty| module.is_null_only(ty))
-                || left
-                    .and_then(|ty| module.inline_nullable(ty))
-                    .is_some_and(|(inner, niche)| {
-                        !niche
-                            && matches!(
-                                module.type_kind(inner),
-                                Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
-                            )
-                    })
+                || left.is_some_and(|ty| module.inline_nullable_scalar_equality_inner(ty).is_some())
+                || matches!(
+                    left.and_then(|ty| module.type_kind(module.map_result_value(ty)?)),
+                    Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
+                )
         }
         ComparisonOperator::LessThan
         | ComparisonOperator::LessThanOrEqual
@@ -177,6 +172,22 @@ mod tests {
         assert!(!check(FloatOperator::Add, left, None, f32));
         assert!(!check(FloatOperator::Negate, left, Some(left), f32));
         assert!(!check(FloatOperator::Negate, flag, None, boolean));
+        // SPEC-0879：一元数学运算拒绝右操作数，min/max 要求同位宽右操作数。
+        for unary in [
+            FloatOperator::Abs,
+            FloatOperator::Sqrt,
+            FloatOperator::Floor,
+            FloatOperator::Ceil,
+            FloatOperator::RoundHalfEven,
+        ] {
+            assert!(check(unary, left, None, f32));
+            assert!(!check(unary, left, Some(left), f32));
+        }
+        for binary in [FloatOperator::Minimum, FloatOperator::Maximum] {
+            assert!(check(binary, left, Some(left), f32));
+            assert!(!check(binary, left, None, f32));
+            assert!(!check(binary, left, Some(wide), f32));
+        }
         for results in [
             &[][..],
             &[EntityType::Value(f32), EntityType::Value(f32)][..],
@@ -203,7 +214,16 @@ mod tests {
         };
         assert!(equal(left, left));
         assert!(!equal(left, wide));
-        assert!(!equal(query, query));
+        assert!(equal(query, query));
+        assert!(!equal(query, nullable_left));
+        assert!(!comparison_contract(
+            module,
+            function,
+            ComparisonOperator::LessThan,
+            query,
+            query,
+            &[EntityType::Value(boolean)],
+        ));
         assert!(equal(nullable_left, nullable_left));
         assert!(equal(nullable_wide, nullable_wide));
         assert!(!equal(nullable_left, nullable_wide));

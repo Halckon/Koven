@@ -906,21 +906,7 @@ impl BodyChecker<'_> {
     }
 
     pub(super) fn is_hashable_type(&self, ty: UnitTypeId) -> bool {
-        match self.signatures.types().get(ty) {
-            Some(UnitTypeKind::Builtin(
-                crate::type_checking::BuiltinType::Int
-                | crate::type_checking::BuiltinType::Boolean
-                | crate::type_checking::BuiltinType::Char
-                | crate::type_checking::BuiltinType::String,
-            )) => true,
-            Some(UnitTypeKind::TypeParameter(parameter)) => self
-                .signatures
-                .type_parameter(*parameter)
-                .is_some_and(|desc| {
-                    desc.bound() == UnitTypeParameterBound::Capability(Capability::Hashable)
-                }),
-            _ => false,
-        }
+        self.signatures.satisfies_hashable_bound(ty)
     }
 
     pub(super) fn normalize_environment_type(&mut self, ty: &EnvironmentType) -> UnitTypeId {

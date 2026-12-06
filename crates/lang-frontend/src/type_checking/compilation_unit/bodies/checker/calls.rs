@@ -30,7 +30,7 @@ mod text_extension;
 mod text_primitive;
 
 #[derive(Clone, Copy)]
-struct ArgumentCheckStart {
+pub(super) struct ArgumentCheckStart {
     diagnostics: usize,
     deferred_facts: usize,
 }
@@ -54,7 +54,7 @@ impl BodyChecker<'_> {
         self.unresolved_call()
     }
 
-    fn argument_check_start(&self) -> ArgumentCheckStart {
+    pub(super) fn argument_check_start(&self) -> ArgumentCheckStart {
         ArgumentCheckStart {
             diagnostics: self.diagnostics.len(),
             deferred_facts: self.deferred_facts.len(),
@@ -106,7 +106,20 @@ impl BodyChecker<'_> {
         )? {
             return Ok(result);
         }
+        let mut text_receiver_start = None;
         if let Some(result) = self.check_integer_operation_call(
+            source,
+            expression,
+            call_span,
+            callee,
+            type_arguments,
+            arguments,
+            return_type,
+            &mut text_receiver_start,
+        )? {
+            return Ok(result);
+        }
+        if let Some(result) = self.check_string_clone_call(
             source,
             expression,
             call_span,
@@ -117,10 +130,9 @@ impl BodyChecker<'_> {
         )? {
             return Ok(result);
         }
-        if let Some(result) = self.check_string_clone_call(
+        if let Some(result) = self.check_box_unbox_call(
             source,
             expression,
-            call_span,
             callee,
             type_arguments,
             arguments,
@@ -156,7 +168,7 @@ impl BodyChecker<'_> {
                 _ => None,
             })
             .cloned();
-        let argument_start = self.argument_check_start();
+        let argument_start = text_receiver_start.unwrap_or_else(|| self.argument_check_start());
         let (explicit_types, explicit_storage_failures) =
             self.resolve_explicit_call_types(source, type_arguments)?;
         let mut candidates = match target.clone() {

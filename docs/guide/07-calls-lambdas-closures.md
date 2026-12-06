@@ -1,8 +1,8 @@
-# Koven v0.47：调用、Lambda 与 Closure
+# Koven v0.63：调用、Lambda 与 Closure
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.63） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.63 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Closure Capture 与跨线程转移
 
@@ -142,6 +142,17 @@ MoveOnly 字段。存在 capture/transfer 诊断时不发布可执行 capture/dr
 
 ---
 
+## 顶层函数引用
+
+`::name` 使用当前位置的普通 Value 名称查找、词法遮蔽和可见性规则。查找结果须为
+唯一可见、具有函数体的非泛型顶层普通函数，且其返回契约可由普通函数类型表示。
+查找若得到重载集合，期望类型不参与选择。绑定成员、泛型目标和带 `borrow ... from`
+等来源契约的返回保留现行实现边界。
+
+引用继承声明的参数顺序、参数模式和返回类型。求值产生无捕获的普通函数值，
+通过该值调用沿普通函数类型的实参契约。原函数的声明参数名不成为间接调用的命名入口。
+Phase 2 发布唯一目标和完整函数类型后，后续阶段沿用具名无捕获函数值的既有事实与 ABI。
+
 ## 泛型 Callable 实例化与 Overload-Lambda 隔离
 
 ### 范围与边界
@@ -150,7 +161,7 @@ v1 只为源码具名顶层函数和实例 member 函数实例化 callable 类�
 类型实参 `f<A, B>(...)`，也可以完全省略并从实参推导；不接受部分类型实参、`_` 占位、默认
 类型实参、`where` 约束或把未填项留给返回上下文。普通函数值没有 callable 泛型参数，class
 constructor 遵守[构造规则](11-copyability-layout-construction.md#名义值与-intrinsic-box-构造)，
-跨文件 overload 遵守 compilation-unit 类型规则；callable reference 与 safe call 未进入现行范围。
+跨文件 overload 遵守 compilation-unit 类型规则。顶层函数引用遵守本章的独立选择规则，safe call 仍留待后继。
 
 泛型推导保持单向和局部：只读取本次调用中已经具有确定类型的非 lambda 实参，包括具名
 函数值；不从调用结果的 expected type、赋值后的使用、lambda body、未定型 lambda 参数或

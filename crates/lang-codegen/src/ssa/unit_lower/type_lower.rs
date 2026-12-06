@@ -6,8 +6,8 @@ use lang_frontend::{
     name_resolution::{DeclarationId, UnitSymbolId, ValidatedCompilationUnitNames},
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypes, IntrinsicTypeConstructor, NominalKind, UnitTypeId,
-        UnitTypeKind,
+        BuiltinType, CompilationUnitTypes, Copyability, IntrinsicTypeConstructor, NominalKind,
+        UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -142,6 +142,29 @@ impl UnitTypeLowering {
         }
         .map_err(|_| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
         self.record_type_identity(ty, result, span)
+    }
+
+    pub(super) fn intern_range_get_or_null_result(
+        &mut self,
+        module: &mut Module,
+        typed: &CompilationUnitTypes,
+        nullable: UnitTypeId,
+        range: UnitTypeId,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let range = self.intern(module, typed, range, span)?;
+        if let Some(&existing) = self.type_ids.get(&nullable) {
+            // A Map query may already have fixed the Unit's nullable type identity.
+            if module.nullable_inner(existing) != Some(range) {
+                return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
+            }
+            return Ok(());
+        }
+        let result = module
+            .add_inline_nullable_type(range)
+            .map_err(|_| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
+        self.record_type_identity(nullable, result, span)?;
+        Ok(())
     }
 
     fn record_type_identity(
@@ -480,7 +503,7 @@ impl UnitTypeLowering {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         };
         let owner = module
-            .declare_heap_owner(format!("Box#u{}", ty.index()))
+            .declare_box_owner(format!("Box#u{}", ty.index()))
             .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
         self.type_ids.insert(ty, owner);
         self.pending_owners.insert(
@@ -505,9 +528,6 @@ impl UnitTypeLowering {
         let [element] = arguments else {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         };
-        if is_float_container_argument(typed, *element) {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        }
         let kind = match constructor {
             IntrinsicTypeConstructor::Array => SsaContainerKind::Array,
             IntrinsicTypeConstructor::List => SsaContainerKind::List,
@@ -540,7 +560,7 @@ impl UnitTypeLowering {
         let [key, val] = arguments else {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         };
-        if is_float_container_argument(typed, *key) || is_float_container_argument(typed, *val) {
+        if is_floating_map_key(typed, *key) {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
         }
         let kind = match constructor {
@@ -551,14 +571,29 @@ impl UnitTypeLowering {
         let nullable_value = matches!(typed.types().get(*val), Some(UnitTypeKind::Nullable(_)));
         let key = self.intern_inner(module, typed, *key, span)?;
         let val = self.intern_inner(module, typed, *val, span)?;
-        // Query-result identity may be cached, but only the approved handle is Map storage.
         if nullable_value
             && !matches!(
                 module.type_kind(val),
                 Some(SsaTypeKind::NullableHandle { .. })
             )
         {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+            // A scalar slot uses the Unit's existing nullable type, including a registered
+            // query result when a different Map with a non-nullable value uses the same type.
+            let scalar = module
+                .nullable_inner(val)
+                .and_then(|inner| module.type_kind(inner));
+            if !matches!(
+                scalar,
+                Some(
+                    SsaTypeKind::Boolean
+                        | SsaTypeKind::Char
+                        | SsaTypeKind::Integer { .. }
+                        | SsaTypeKind::Float32
+                        | SsaTypeKind::Float64
+                )
+            ) {
+                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+            }
         }
         let storage = module
             .add_map_container_type(kind, key, val)
@@ -742,7 +777,7 @@ impl UnitTypeLowering {
     }
 }
 
-fn is_float_container_argument(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
+fn is_floating_map_key(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
     let inner = match typed.types().get(ty) {
         Some(UnitTypeKind::Nullable(inner)) => *inner,
         _ => ty,
@@ -789,13 +824,13 @@ pub(super) fn is_supported_storage_type(typed: &CompilationUnitTypes, ty: UnitTy
                 | IntrinsicTypeConstructor::MutableList,
             arguments,
         }) => {
-            matches!(arguments.as_slice(), [element] if !is_float_container_argument(typed, *element) && is_supported_storage_type(typed, *element))
+            matches!(arguments.as_slice(), [element] if is_supported_storage_type(typed, *element))
         }
         Some(UnitTypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap,
             arguments,
         }) => {
-            matches!(arguments.as_slice(), [key, val] if !is_float_container_argument(typed, *key) && !is_float_container_argument(typed, *val) && is_supported_storage_type(typed, *key) && is_supported_storage_type(typed, *val))
+            matches!(arguments.as_slice(), [key, val] if !is_floating_map_key(typed, *key) && is_supported_storage_type(typed, *key) && is_supported_storage_type(typed, *val))
         }
         Some(UnitTypeKind::Nullable(inner)) => {
             crate::ssa::lowering_support::is_null_only(typed, ty)
@@ -845,6 +880,7 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
         Some(UnitTypeKind::Builtin(
             BuiltinType::Boolean
             | BuiltinType::Char
+            | BuiltinType::Unit
             | BuiltinType::String
             | BuiltinType::Float
             | BuiltinType::Double
@@ -865,11 +901,18 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())
             .is_some_and(|nominal| {
-                nominal.kind() == NominalKind::ValueClass
-                    && arguments.len() == nominal.type_parameters().len()
-                    && (nominal.type_parameters().is_empty()
-                        || resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)
-                            .is_ok())
+                arguments.len() == nominal.type_parameters().len()
+                    && match nominal.kind() {
+                        NominalKind::ValueClass => {
+                            nominal.type_parameters().is_empty()
+                                || resolve_nominal_runtime_field_types(
+                                    typed, ty, nominal, arguments,
+                                )
+                                .is_ok()
+                        }
+                        NominalKind::EnumClass => typed.copyability(ty) == Copyability::Copyable,
+                        _ => false,
+                    }
             }),
         _ => false,
     }

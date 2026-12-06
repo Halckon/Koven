@@ -112,6 +112,5 @@ fun main(): Result<Unit, AppError> {
         is Err -> println("err: ${resBroken.error}")
     }
 
-    checkInvalidUtf8()
-    return Ok(Unit)
+    return Ok(checkInvalidUtf8())
 }

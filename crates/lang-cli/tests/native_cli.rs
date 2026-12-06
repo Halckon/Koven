@@ -4,6 +4,8 @@
 mod bounded_iteration_run;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
+#[path = "native_cli/nullable_elvis.rs"]
+mod nullable_elvis;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
 
@@ -13,14 +15,29 @@ mod build_outputs;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
 
+#[path = "native_cli/checked_integer_arithmetic.rs"]
+mod checked_integer_arithmetic;
+#[path = "native_cli/checked_integer_composition.rs"]
+mod checked_integer_composition;
 #[path = "native_cli/checked_integer_conversion.rs"]
 mod checked_integer_conversion;
+#[path = "native_cli/integer_map_keys.rs"]
+mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/map_membership.rs"]
+mod map_membership;
 #[path = "native_cli/numeric_iteration.rs"]
 mod numeric_iteration;
+#[path = "native_cli/structural_map_keys.rs"]
+mod structural_map_keys;
 #[path = "native_cli/while_flow.rs"]
 mod while_flow;
+
+#[path = "native_cli/container_get_or_null.rs"]
+mod container_get_or_null;
+#[path = "native_cli/container_get_or_null_copyable_nullable.rs"]
+mod container_get_or_null_copyable_nullable;
 
 #[path = "native_cli/mutable_list_delivery.rs"]
 mod mutable_list_delivery;
@@ -28,17 +45,79 @@ mod mutable_list_delivery;
 #[path = "native_cli/final_type_admission.rs"]
 mod final_type_admission;
 
+#[path = "native_cli/function_reference.rs"]
+mod function_reference;
+
 #[path = "native_cli/runtime_constructor.rs"]
 mod runtime_constructor;
 
 #[path = "native_cli/readonly_methods.rs"]
 mod readonly_methods;
 
+#[path = "native_cli/recursive_class_refine.rs"]
+mod recursive_class_refine;
+
+#[path = "native_cli/nullable_boolean_char_equality.rs"]
+mod nullable_boolean_char_equality;
+#[path = "native_cli/nullable_integer_equality.rs"]
+mod nullable_integer_equality;
+#[path = "native_cli/nullable_map_values.rs"]
+mod nullable_map_values;
+#[path = "native_cli/value_class_equality.rs"]
+mod value_class_equality;
+
 #[path = "native_cli/text_bytes.rs"]
 mod text_bytes;
 
+#[path = "native_cli/char_code.rs"]
+mod char_code;
+#[path = "native_cli/construction_expected.rs"]
+mod construction_expected;
+#[path = "native_cli/float_conversion.rs"]
+mod float_conversion;
+#[path = "native_cli/guide_box_case.rs"]
+mod guide_box_case;
+#[path = "native_cli/io_path.rs"]
+mod io_path;
+#[path = "native_cli/io_stderr.rs"]
+mod io_stderr;
+#[path = "native_cli/io_stdout.rs"]
+mod io_stdout;
+#[path = "native_cli/literal_operand.rs"]
+mod literal_operand;
+#[path = "native_cli/math.rs"]
+mod math;
+#[path = "native_cli/text_queries.rs"]
+mod text_queries;
+
+#[path = "native_cli/display_interpolation.rs"]
+mod display_interpolation;
+#[path = "native_cli/float_display.rs"]
+mod float_display;
+
+#[path = "native_cli/boxed_enum_result_propagation.rs"]
+mod boxed_enum_result_propagation;
+
 #[path = "native_cli/builtin_result.rs"]
 mod builtin_result;
+
+#[path = "native_cli/builtin_pair.rs"]
+mod builtin_pair;
+
+#[path = "native_cli/nullable_result_propagation.rs"]
+mod nullable_result_propagation;
+
+#[path = "native_cli/result_payload_composition.rs"]
+mod result_payload_composition;
+
+#[path = "native_cli/sequence_result_propagation.rs"]
+mod sequence_result_propagation;
+
+#[path = "native_cli/value_class_result_propagation.rs"]
+mod value_class_result_propagation;
+
+#[path = "native_cli/process_result.rs"]
+mod process_result;
 
 #[path = "native_cli/final_debug_artifacts.rs"]
 mod final_debug_artifacts;
@@ -514,6 +593,11 @@ fn run<const N: usize>(arguments: [&OsStr; N]) -> Output {
 }
 
 fn assert_both_native_entries(source_text: &str, stdout: &[u8]) {
+    assert_both_native_streams(source_text, stdout, b"");
+}
+
+/// 单文件与项目两个入口都以 0 退出，stdout 与 stderr 各自逐字节相等。
+fn assert_both_native_streams(source_text: &str, stdout: &[u8], stderr: &[u8]) {
     let directory = TestDirectory::create();
     fs::create_dir(directory.join("src")).unwrap();
     let source = directory.join("src/main.ko");
@@ -554,7 +638,7 @@ fn assert_both_native_entries(source_text: &str, stdout: &[u8]) {
         let launched = bounded_iteration_run::run(&executable);
         assert_eq!(launched.status.code(), Some(0), "{label}: {launched:?}");
         assert_eq!(launched.stdout, stdout, "{label}");
-        assert!(launched.stderr.is_empty(), "{launched:?}");
+        assert_eq!(launched.stderr, stderr, "{label}: {launched:?}");
     }
 }
 
@@ -577,6 +661,97 @@ fn run_forwards_abort_report_and_signal_status() {
             source.to_str().unwrap()
         )
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn run_preserves_child_status_and_surviving_stream_after_broken_pipe() {
+    use std::{io::pipe, process::Stdio};
+
+    fn broken_pipe() -> Stdio {
+        let (reader, writer) = pipe().unwrap();
+        drop(reader);
+        Stdio::from(writer)
+    }
+
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let source = directory.join("src/main.ko");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"native-entry\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    let temp = directory.join("run-tmp");
+    fs::create_dir(&temp).unwrap();
+
+    for arguments in [
+        &[source.as_os_str()][..],
+        &[
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("main"),
+        ],
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kovenc"));
+        command.arg("run").args(arguments).env("TMPDIR", &temp);
+
+        fs::write(
+            &source,
+            "fun main(): Unit {\n  println(\"before\")\n  error(\"stop here\")\n}\n",
+        )
+        .unwrap();
+        let output = command.stderr(broken_pipe()).output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(128 + libc::SIGABRT),
+            "{output:?}"
+        );
+        assert_eq!(output.stdout, b"before\n", "{output:?}");
+
+        let output = command
+            .stdout(broken_pipe())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(128 + libc::SIGABRT),
+            "{output:?}"
+        );
+        assert!(
+            output.stderr.starts_with(b"abort: stop here\n"),
+            "{output:?}"
+        );
+
+        fs::write(&source, "fun main(): Unit { println(\"done\") }\n").unwrap();
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+
+        fs::write(&source, "fun main(): Unit { missing() }\n").unwrap();
+        let output = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let output = command.stderr(broken_pipe()).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+
+        // 系统链接器也使用 TMPDIR。这里只检查 kovenc 拥有的运行目录。
+        let run_directories = fs::read_dir(&temp)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| {
+                let name = name.to_string_lossy();
+                name.starts_with("koven-run-") || name.starts_with("koven-project-run-")
+            })
+            .collect::<Vec<_>>();
+        assert!(run_directories.is_empty(), "{run_directories:?}");
+    }
 }
 
 #[test]

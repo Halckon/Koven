@@ -145,7 +145,9 @@ impl Checker<'_, '_> {
             let inner_ok = match self.kind(nullable) {
                 Some(UnitTypeKind::Nullable(inner))
                     if self.nothing(*inner)
+                        || self.unit(*inner)
                         || self.nullable_scalar_inner(*inner)
+                        || self.enum_type(*inner)
                         || self.range_type(*inner)
                         || self.value_class(*inner) =>
                 {
@@ -275,12 +277,12 @@ impl Checker<'_, '_> {
             if (then_continues || else_continues)
                 && (!else_continues || else_views.contains(&symbol))
                 && (match self.parameter_mode(symbol) {
-                    Some(ParameterMode::Borrow | ParameterMode::Inout) => {
-                        self.inputs.borrowed_narrowing_used_after(symbol, span)
-                    }
-                    None | Some(ParameterMode::Value) if then_continues != else_continues => {
-                        self.inputs.rc_narrowing_used_after(symbol, span)
-                    }
+                    Some(ParameterMode::Borrow | ParameterMode::Inout) => self
+                        .inputs
+                        .nullable_handle_narrowing_used_after(symbol, span),
+                    None | Some(ParameterMode::Value) if then_continues != else_continues => self
+                        .inputs
+                        .nullable_handle_narrowing_used_after(symbol, span),
                     _ => false,
                 })
             {

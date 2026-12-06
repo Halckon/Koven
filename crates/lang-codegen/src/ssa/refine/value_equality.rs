@@ -1,0 +1,201 @@
+//! Structural equality plans for existing Copyable nominal storage.
+
+use std::collections::BTreeSet;
+
+use lang_frontend::{
+    name_resolution::UnitSymbolId,
+    type_checking::{
+        BuiltinType, Copyability, NominalKind, UnitNominalSignature, UnitTypeId, UnitTypeKind,
+    },
+};
+
+use super::RefineInputs;
+use crate::ssa::{
+    lowering_support::is_integer_builtin,
+    unit_plan::{resolve_enum_runtime_payload_types, resolve_nominal_runtime_field_types},
+};
+
+pub(super) enum ValueEquality {
+    Always,
+    Scalar,
+    Range,
+    Nullable(UnitTypeId, Box<ValueEquality>),
+    Fields(Vec<(UnitTypeId, ValueEquality)>),
+    Enum(UnitTypeId, Vec<EnumCaseEquality>),
+}
+
+pub(super) struct EnumCaseEquality {
+    pub(super) case: UnitSymbolId,
+    pub(super) fields: Vec<(UnitTypeId, ValueEquality)>,
+}
+
+impl ValueEquality {
+    pub(super) fn nominal(
+        inputs: &RefineInputs<'_>,
+        left: UnitTypeId,
+        right: UnitTypeId,
+    ) -> Option<Self> {
+        let storage = |ty| match inputs.typed.types().get(ty) {
+            Some(UnitTypeKind::EnumCase { root, .. }) => inputs.concrete(*root).unwrap_or(*root),
+            _ => ty,
+        };
+        let left = storage(left);
+        let right = storage(right);
+        let types = inputs.typed.types();
+        if !matches!(types.get(left), Some(UnitTypeKind::Nominal { .. }))
+            || (left != right
+                && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
+        {
+            return None;
+        }
+        Self::for_type(inputs, left, &mut BTreeSet::new())
+    }
+
+    pub(super) fn requires_discriminant(&self) -> bool {
+        match self {
+            Self::Enum(..) => true,
+            Self::Fields(fields) => fields.iter().any(|(_, plan)| plan.requires_discriminant()),
+            Self::Nullable(_, plan) => plan.requires_discriminant(),
+            _ => false,
+        }
+    }
+
+    fn for_type(
+        inputs: &RefineInputs<'_>,
+        ty: UnitTypeId,
+        active: &mut BTreeSet<UnitTypeId>,
+    ) -> Option<Self> {
+        let typed = inputs.typed;
+        if typed.copyability(ty) != Copyability::Copyable {
+            return None;
+        }
+        match typed.types().get(ty)? {
+            UnitTypeKind::Builtin(builtin) => Self::builtin(*builtin),
+            UnitTypeKind::Nullable(inner) => {
+                if typed.types().get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)) {
+                    Some(Self::Always)
+                } else {
+                    Some(Self::Nullable(
+                        *inner,
+                        Box::new(Self::for_type(inputs, *inner, active)?),
+                    ))
+                }
+            }
+            UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } => {
+                let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+                if nominal.kind() == NominalKind::EnumClass {
+                    return Self::inline_enum(inputs, ty, nominal, &mut BTreeSet::new());
+                }
+                if nominal.kind() != NominalKind::ValueClass || !active.insert(ty) {
+                    return None;
+                }
+                let fields = resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)
+                    .ok()?
+                    .into_iter()
+                    .map(|field| Some((field, Self::for_type(inputs, field, active)?)))
+                    .collect::<Option<Vec<_>>>()?;
+                active.remove(&ty);
+                if fields.iter().all(|(_, plan)| matches!(plan, Self::Always)) {
+                    Some(Self::Always)
+                } else {
+                    Some(Self::Fields(fields))
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn builtin(builtin: BuiltinType) -> Option<Self> {
+        match builtin {
+            BuiltinType::Unit => Some(Self::Always),
+            BuiltinType::IntRange | BuiltinType::LongRange => Some(Self::Range),
+            BuiltinType::Boolean | BuiltinType::Char | BuiltinType::Float | BuiltinType::Double => {
+                Some(Self::Scalar)
+            }
+            builtin if is_integer_builtin(builtin) => Some(Self::Scalar),
+            _ => None,
+        }
+    }
+
+    fn inline_enum(
+        inputs: &RefineInputs<'_>,
+        ty: UnitTypeId,
+        nominal: &UnitNominalSignature,
+        seen: &mut BTreeSet<UnitTypeId>,
+    ) -> Option<Self> {
+        let typed = inputs.typed;
+        // A comparison inlines each concrete enum payload layout once.
+        if typed.copyability(ty) != Copyability::Copyable || !seen.insert(ty) {
+            return None;
+        }
+        let payloads = resolve_enum_runtime_payload_types(typed, ty, inputs.span).ok()?;
+        let cases = nominal
+            .enum_cases()
+            .iter()
+            .zip(payloads)
+            .map(|(case, fields)| {
+                let fields = fields
+                    .into_iter()
+                    .map(|field| Some((field, Self::enum_payload(inputs, field, seen)?)))
+                    .collect::<Option<_>>()?;
+                Some(EnumCaseEquality {
+                    case: case.type_symbol(),
+                    fields,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some(Self::Enum(ty, cases))
+    }
+
+    fn enum_payload(
+        inputs: &RefineInputs<'_>,
+        ty: UnitTypeId,
+        seen: &mut BTreeSet<UnitTypeId>,
+    ) -> Option<Self> {
+        let typed = inputs.typed;
+        match typed.types().get(ty)? {
+            UnitTypeKind::Builtin(builtin)
+                if is_integer_builtin(*builtin)
+                    || matches!(builtin, BuiltinType::Boolean | BuiltinType::Char) =>
+            {
+                Some(Self::Scalar)
+            }
+            UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } => {
+                let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+                if nominal.kind() == NominalKind::EnumClass {
+                    return Self::inline_enum(inputs, ty, nominal, seen);
+                }
+                if nominal.kind() != NominalKind::ValueClass
+                    || !nominal.type_parameters().is_empty()
+                    || !arguments.is_empty()
+                    || typed.copyability(ty) != Copyability::Copyable
+                {
+                    return None;
+                }
+                let fields = resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)
+                    .ok()?
+                    .into_iter()
+                    .map(|field| {
+                        // A nominal enum payload has one inline value-class layer. Unit
+                        // fields lack a first-class LLVM representation in that aggregate.
+                        let UnitTypeKind::Builtin(builtin) = typed.types().get(field)? else {
+                            return None;
+                        };
+                        if *builtin == BuiltinType::Unit {
+                            return None;
+                        }
+                        Some((field, Self::builtin(*builtin)?))
+                    })
+                    .collect::<Option<_>>()?;
+                Some(Self::Fields(fields))
+            }
+            _ => None,
+        }
+    }
+}

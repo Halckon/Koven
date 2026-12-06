@@ -24,6 +24,7 @@ use bounds::BoundCheck;
 
 mod bounds;
 mod intrinsic;
+mod pair;
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -74,6 +75,17 @@ impl BodyChecker<'_> {
             .map_err(TypeCheckingError::from)?
             .span();
         if matches!(target, Target::Invalid) {
+            if let Some(check) = self.check_char_construction(
+                source,
+                expression,
+                callee,
+                callee_span,
+                type_arguments,
+                arguments,
+                return_type,
+            )? {
+                return Ok(Some(check));
+            }
             self.check_construction_operands(source, arguments, return_type)?;
             self.emit(
                 codes::INVALID_CONSTRUCTION_TARGET,

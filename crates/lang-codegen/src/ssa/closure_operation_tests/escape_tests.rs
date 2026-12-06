@@ -595,6 +595,7 @@ enum CleanDelivery {
     Aggregate,
     OwnedCapture,
     Cfg,
+    BoxUnbox,
 }
 
 fn known_clean_delivery(storage: CleanStorage, delivery: CleanDelivery) -> Program {
@@ -665,7 +666,17 @@ fn known_clean_delivery(storage: CleanStorage, delivery: CleanDelivery) -> Progr
             outer_thunk = Some(thunk);
             closure
         }
-        CleanDelivery::Direct | CleanDelivery::Cfg => clean_type,
+        CleanDelivery::Direct | CleanDelivery::Cfg | CleanDelivery::BoxUnbox => clean_type,
+    };
+    let box_owner = match delivery {
+        CleanDelivery::BoxUnbox => {
+            let owner = module.declare_box_owner("Box").expect("Box owner");
+            module
+                .define_heap_owner(owner, clean_type)
+                .expect("Box payload");
+            Some(owner)
+        }
+        _ => None,
     };
     let (main, entry, _) = add_function(module, "main", &[], vec![result_type], &origin);
     let function = module.function_mut(main).expect("main");
@@ -699,6 +710,27 @@ fn known_clean_delivery(storage: CleanStorage, delivery: CleanDelivery) -> Progr
     let clean = append_values(function, entry, construction, &[clean_type], &origin)[0];
     let (return_block, returned) = match delivery {
         CleanDelivery::Direct => (entry, clean),
+        CleanDelivery::BoxUnbox => {
+            let shell = box_owner.expect("concrete Box owner");
+            let owner = append_values(
+                function,
+                entry,
+                Operation::HeapAllocate {
+                    owner: shell,
+                    payload: clean,
+                },
+                &[shell],
+                &origin,
+            )[0];
+            let extracted = append_values(
+                function,
+                entry,
+                Operation::BoxUnbox { owner },
+                &[clean_type],
+                &origin,
+            )[0];
+            (entry, extracted)
+        }
         CleanDelivery::Aggregate => {
             let wrapper = append_values(
                 function,
@@ -784,4 +816,45 @@ fn borrowed_closure_escape_allows_nullable_null_and_its_owned_wrappers_and_cfg()
 #[test]
 fn borrowed_closure_escape_allows_inactive_tagged_and_its_owned_wrappers_and_cfg() {
     assert_known_clean_deliveries(CleanStorage::InactiveTaggedCapture);
+}
+
+#[test]
+fn box_unbox_preserves_inactive_tagged_capture_proof() {
+    let mut program =
+        known_clean_delivery(CleanStorage::InactiveTaggedCapture, CleanDelivery::BoxUnbox);
+    verify_program(&program)
+        .expect("the actual returned variant remains capture-free after Box allocation and unbox");
+
+    let origin = origin();
+    let module = &mut program.modules[0];
+    let main = &module.functions[0];
+    let payload = main.return_types[0];
+    let shell = main
+        .instructions
+        .iter()
+        .find_map(|instruction| match instruction.operation {
+            Operation::HeapAllocate { owner, .. } => Some(owner),
+            _ => None,
+        })
+        .expect("the fixture must allocate a Box");
+    let (id, entry, params) =
+        add_function(module, "extract_unknown", &[shell], vec![payload], &origin);
+    let function = module.function_mut(id).unwrap();
+    let result = append_values(
+        function,
+        entry,
+        Operation::BoxUnbox { owner: params[0] },
+        &[payload],
+        &origin,
+    )[0];
+    function
+        .set_terminator(
+            entry,
+            TerminatorKind::Return {
+                values: vec![result],
+            },
+            origin.clone(),
+        )
+        .unwrap();
+    assert_owned_escape_rejected((program, VerifyLocation::Terminator(entry), origin));
 }

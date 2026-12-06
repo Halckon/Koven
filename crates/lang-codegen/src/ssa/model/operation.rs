@@ -43,6 +43,14 @@ pub(crate) enum Operation {
     StringByteLength {
         source: LoanId,
     },
+    /// Write an active shared String loan to stdout and return the internal status as Int.
+    StdoutWrite {
+        source: LoanId,
+    },
+    /// SPEC-0878: write an active shared String loan to stderr; same status contract as stdout.
+    StderrWrite {
+        source: LoanId,
+    },
     /// Read one byte after checking the signed Int index; invalid indices Abort.
     StringByteAt {
         source: LoanId,
@@ -85,14 +93,15 @@ pub(crate) enum Operation {
         left: ValueId,
         right: Option<ValueId>,
     },
-    /// 返回算术结果与失败标志；lowering 必须把失败标志导向 `Abort`。
+    /// 返回算术结果与失败标志。失败边不得交付该结果，默认运算符转入
+    /// `Abort`，可恢复运算交付空值。
     CheckedArithmetic {
         operator: CheckedArithmeticOperator,
         left: ValueId,
         right: ValueId,
     },
     /// Returns target-typed value and Boolean failure. Failed values have no semantic value.
-    /// Bounds use the original mathematical operand; lowering routes failure to Abort.
+    /// Bounds use the original mathematical operand; the caller handles the failure flag.
     CheckedIntegerConvert {
         operand: ValueId,
     },
@@ -214,6 +223,10 @@ pub(crate) enum Operation {
         owner: ValueId,
         variant: usize,
     },
+    TaggedTake {
+        owner: ValueId,
+        variant: usize,
+    },
     TaggedDiscriminant {
         owner: ValueId,
     },
@@ -222,6 +235,10 @@ pub(crate) enum Operation {
         payload: ValueId,
     },
     HeapPayloadPlace {
+        owner: ValueId,
+    },
+    /// Transfers the payload out of an intrinsic Box and frees the outer allocation.
+    BoxUnbox {
         owner: ValueId,
     },
     /// Read one Copyable payload field through an active heap-owner receiver loan.
@@ -534,6 +551,8 @@ impl Operation {
             Self::PrintString { value } => vec![EntityId::Loan(*value)],
             Self::StringClone { source }
             | Self::StringByteLength { source }
+            | Self::StdoutWrite { source }
+            | Self::StderrWrite { source }
             | Self::Utf8ErrorOffset { source }
             | Self::StringCopyBytes { source } => {
                 vec![EntityId::Loan(*source)]
@@ -624,7 +643,8 @@ impl Operation {
             Self::AggregateProject { aggregate, .. }
             | Self::AggregateExplode { aggregate }
             | Self::AggregateCopyExplode { aggregate }
-            | Self::HeapPayloadPlace { owner: aggregate } => {
+            | Self::HeapPayloadPlace { owner: aggregate }
+            | Self::BoxUnbox { owner: aggregate } => {
                 vec![EntityId::Value(*aggregate)]
             }
             Self::HeapFieldRead { receiver, .. } => vec![EntityId::Loan(*receiver)],
@@ -657,8 +677,9 @@ impl Operation {
                 vec![EntityId::Value(*owner), EntityId::Loan(*proof)]
             }
             Self::TaggedConstruct { payload, .. } => vec![EntityId::Value(*payload)],
-            Self::TaggedPayloadPlace { owner, .. } => vec![EntityId::Value(*owner)],
-            Self::TaggedDiscriminant { owner } => vec![EntityId::Value(*owner)],
+            Self::TaggedPayloadPlace { owner, .. }
+            | Self::TaggedTake { owner, .. }
+            | Self::TaggedDiscriminant { owner } => vec![EntityId::Value(*owner)],
             Self::HeapAllocate { payload, .. } => vec![EntityId::Value(*payload)],
             Self::SharedAllocate { payload, .. } => vec![EntityId::Value(*payload)],
             Self::ContainerConstruct { elements, .. } => {
@@ -807,189 +828,4 @@ pub(crate) enum ScalarConstant {
 }
 
 #[cfg(test)]
-mod map_with_tests {
-    //! 正常源码产物的真实 slot、共享 callback 与清理合同；不改写 IR。
-    use crate::ssa::{
-        borrow_memory_test_support::single as memory_unit, borrow_storage_contract_tests::unit,
-        model::*, verify::verify_program,
-    };
-    #[test]
-    fn map_with_memory_and_rooted_verify_real_slot_callback_and_temporary_cleanup() {
-        for (name, text, _) in crate::native_map_with_cases::cases() {
-            for program in [memory_unit(&text).unwrap(), unit(&text).unwrap()] {
-                verify_program(&program).unwrap();
-                let module = &program.modules[0];
-                let llvm = crate::llvm::render_verified_program(&program).unwrap();
-                let mut queries = 0;
-                for function in &module.functions {
-                    for (index, i) in function.instructions.iter().enumerate() {
-                        let Operation::MapWithValue {
-                            source,
-                            key,
-                            action,
-                        } = i.operation
-                        else {
-                            continue;
-                        };
-                        queries += 1;
-                        let result = function.entity(i.results[0]).unwrap().ty;
-                        assert!(crate::ssa::verify_ownership::root_exchange::integer::map::verify_map_operation(
-                            module,
-                            function,
-                            &i.operation,
-                            &[result]
-                        ));
-                        assert!(!crate::ssa::verify_ownership::root_exchange::integer::map::verify_map_operation(
-                            module,
-                            function,
-                            &Operation::MapWithValue {
-                                source: action,
-                                key,
-                                action
-                            },
-                            &[result]
-                        ));
-                        assert!(!crate::ssa::verify_ownership::root_exchange::integer::map::verify_map_operation(
-                            module,
-                            function,
-                            &Operation::MapWithValue {
-                                source,
-                                key,
-                                action: source
-                            },
-                            &[result]
-                        ));
-                        assert!(!crate::ssa::verify_ownership::root_exchange::integer::map::verify_map_operation(
-                            module,
-                            function,
-                            &i.operation,
-                            &[function.entity(EntityId::Loan(source)).unwrap().ty]
-                        ));
-                        let source_type = function
-                            .entity(EntityId::Loan(source))
-                            .unwrap()
-                            .ty
-                            .semantic_type();
-                        let value_type = module.map_container(source_type).unwrap().2;
-                        let action_type = function
-                            .entity(EntityId::Loan(action))
-                            .unwrap()
-                            .ty
-                            .semantic_type();
-                        let signature = module.callable_signature(action_type).unwrap();
-                        assert_eq!(
-                            signature.parameters,
-                            [EntityType::Loan {
-                                kind: LoanKind::Shared,
-                                target: value_type
-                            }]
-                        );
-                        assert!(signature.returns.is_empty());
-                        let end = |target| {
-                            function.instructions.iter().position(
-                                |j| matches!(j.operation,Operation::BorrowEnd {loan} if loan==target),
-                            )
-                        };
-                        let action_end = end(action).unwrap();
-                        assert!(index < action_end);
-                        let EntityId::Loan(key_loan) = key else {
-                            unreachable!()
-                        };
-                        let key_end = end(key_loan).unwrap();
-                        assert!(index < key_end);
-                        if let Some(source_end) = end(source) {
-                            assert!(index < source_end);
-                        }
-                        // A real temporary key/callback must be dropped after its loan has ended.
-                        for (loan, ended) in [(key_loan, key_end), (action, action_end)] {
-                            let place =
-                                function
-                                    .instructions
-                                    .iter()
-                                    .find_map(|j| match j.operation {
-                                        Operation::BorrowBegin { place, .. }
-                                            if j.results == [EntityId::Loan(loan)] =>
-                                        {
-                                            Some(place)
-                                        }
-                                        _ => None,
-                                    });
-                            let owner = place.and_then(|place| {
-                                function
-                                    .instructions
-                                    .iter()
-                                    .find_map(|j| match j.operation {
-                                        Operation::RootPlace { owner }
-                                            if j.results == [EntityId::Place(place)] =>
-                                        {
-                                            Some(owner)
-                                        }
-                                        _ => None,
-                                    })
-                            });
-                            if let Some(owner)=owner.and_then(|owner|function.instructions.iter().position(|j|matches!(j.operation,Operation::Drop {owner:current} if current==owner))) {assert!(ended<owner,"{name}");}
-                        }
-                    }
-                }
-                assert!(queries > 0);
-                assert_eq!(
-                    llvm.lines()
-                        .filter(|l| l.contains("with.value.slot")
-                            && l.contains(" = getelementptr")
-                            && l.ends_with(", i32 0, i32 2"))
-                        .count(),
-                    queries
-                );
-                for body in llvm
-                    .split("with.found")
-                    .skip(1)
-                    .filter(|s| s.starts_with(':'))
-                {
-                    let found = body.split("with.missing").next().unwrap();
-                    assert_eq!(found.lines().filter(|l| l.contains("call void")).count(), 1);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn map_with_value_rejects_a_non_returning_callback_signature() {
-        use crate::ssa::verify::{VerifyErrorKind, VerifyLocation};
-
-        let (_, text, _) = crate::native_map_with_cases::cases()
-            .into_iter()
-            .next()
-            .unwrap();
-        let mut program = unit(&text).unwrap();
-        let module = &mut program.modules[0];
-        let (instruction, ty) = module
-            .functions
-            .iter()
-            .find_map(|function| {
-                function.instructions.iter().find_map(|instruction| {
-                    let Operation::MapWithValue { action, .. } = instruction.operation else {
-                        return None;
-                    };
-                    let ty = function.entity(EntityId::Loan(action))?.ty.semantic_type();
-                    Some((instruction.id, ty))
-                })
-            })
-            .unwrap();
-        let (SsaTypeKind::FunctionPointer { signature }
-        | SsaTypeKind::ConcreteClosure { signature, .. }) = &mut module.types[ty.index()]
-        else {
-            panic!("expected a callback");
-        };
-        signature.never_returns = true;
-        assert!(
-            verify_program(&program)
-                .unwrap_err()
-                .errors
-                .iter()
-                .any(|error| {
-                    error.location == VerifyLocation::Instruction(instruction)
-                        && matches!(error.kind, VerifyErrorKind::OperationContract { .. })
-                })
-        );
-    }
-}
+mod map_with_tests;

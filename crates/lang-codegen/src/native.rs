@@ -27,6 +27,22 @@ use lang_frontend::{
     },
 };
 
+mod process_entry;
+
+#[cfg(test)]
+pub(crate) fn plan_sanitizer_entry(
+    names: &ValidatedCompilationUnitNames,
+    types: &CompilationUnitTypes,
+    declaration: DeclarationId,
+    program: &crate::ssa::model::Program,
+    function: crate::ssa::model::FunctionId,
+) -> Result<NativeEntryPlan, NativeObjectError> {
+    let entry = NativeUnitEntry::NoArguments(declaration);
+    let returned = process_entry::validate(names, types, entry)?;
+    // The registered Result fixture uses the built-in String display route.
+    process_entry::plan(program, entry, function, returned, None)
+}
+
 use crate::{
     llvm,
     llvm::entry::NativeEntryPlan,
@@ -38,14 +54,16 @@ static NEXT_UNIT_OBJECT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 /// 已由 project entry resolver 选择的 compilation-unit process entry。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeUnitEntry {
-    /// `() -> Unit` entry。
+    /// Zero-argument process entry.
     NoArguments(DeclarationId),
-    /// shared Borrow `(Array<String>) -> Unit` entry。
+    /// Process entry borrowing `Array<String>`.
     BorrowedArguments(DeclarationId),
 }
 
 impl NativeUnitEntry {
-    const fn declaration(self) -> DeclarationId {
+    /// Source declaration selected before process wrapper planning.
+    #[must_use]
+    pub const fn declaration(self) -> DeclarationId {
         match self {
             Self::NoArguments(declaration) | Self::BorrowedArguments(declaration) => declaration,
         }
@@ -277,10 +295,28 @@ pub fn emit_native_owned_unit_object(
 ) -> Result<(), NativeObjectError> {
     let entry = entry.into();
     let sources = unit.sources();
-    validate_unit_entry(unit.names(), unit.types(), entry)?;
-    let (program, function) =
-        lower_owned_unit_with_entry(unit, entry.declaration()).map_err(map_lowering_error)?;
-    let plan = native_unit_entry_plan(&program, entry, function)?;
+    let returned = process_entry::validate(unit.names(), unit.types(), entry)?;
+    let (program, function, formatter) = if let Some(route) = process_entry::resolve_display(
+        unit.names(),
+        unit.types(),
+        unit.ownership(),
+        entry,
+        returned,
+    )? {
+        let (program, function, formatter) =
+            crate::ssa::unit_lower::constant::lower_owned_process_display(
+                unit,
+                entry.declaration(),
+                &route,
+            )
+            .map_err(map_lowering_error)?;
+        (program, function, Some(formatter))
+    } else {
+        let (program, function) =
+            lower_owned_unit_with_entry(unit, entry.declaration()).map_err(map_lowering_error)?;
+        (program, function, None)
+    };
+    let plan = process_entry::plan(&program, entry, function, returned, formatter)?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_object(&program, sources, plan, temporary.path())
         .map_err(|error| map_backend_error(sources, &program, error))?;
@@ -419,13 +455,32 @@ pub fn emit_native_const_owned_unit_object(
 ) -> Result<(), NativeObjectError> {
     let entry = entry.into();
     let sources = unit.sources();
-    validate_unit_entry(unit.names(), unit.types(), entry)?;
-    let (program, function) = crate::ssa::unit_lower::constant::lower_const_owned_unit_with_entry(
-        unit,
-        entry.declaration(),
-    )
-    .map_err(map_lowering_error)?;
-    let plan = native_unit_entry_plan(&program, entry, function)?;
+    let returned = process_entry::validate(unit.names(), unit.types(), entry)?;
+    let (program, function, formatter) = if let Some(route) = process_entry::resolve_display(
+        unit.names(),
+        unit.types(),
+        unit.ownership(),
+        entry,
+        returned,
+    )? {
+        let (program, function, formatter) =
+            crate::ssa::unit_lower::constant::lower_const_owned_process_display(
+                unit,
+                entry.declaration(),
+                &route,
+            )
+            .map_err(map_lowering_error)?;
+        (program, function, Some(formatter))
+    } else {
+        let (program, function) =
+            crate::ssa::unit_lower::constant::lower_const_owned_unit_with_entry(
+                unit,
+                entry.declaration(),
+            )
+            .map_err(map_lowering_error)?;
+        (program, function, None)
+    };
+    let plan = process_entry::plan(&program, entry, function, returned, formatter)?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_object(&program, sources, plan, temporary.path())
         .map_err(|error| map_backend_error(sources, &program, error))?;
@@ -548,9 +603,9 @@ pub(crate) fn map_lowering_error(error: LoweringError) -> NativeObjectError {
         }
         LoweringErrorKind::FrontendDiagnostics => NativeObjectErrorKind::FrontendDiagnostics,
         LoweringErrorKind::BlockingDeferred => NativeObjectErrorKind::BlockingDeferred,
-        LoweringErrorKind::UnsupportedNode
-        | LoweringErrorKind::UnsupportedCompanionCall
-        | LoweringErrorKind::InstanceLimitExceeded => NativeObjectErrorKind::UnsupportedSource,
+        LoweringErrorKind::UnsupportedNode | LoweringErrorKind::InstanceLimitExceeded => {
+            NativeObjectErrorKind::UnsupportedSource
+        }
         LoweringErrorKind::MissingFact
         | LoweringErrorKind::InvalidLiteral
         | LoweringErrorKind::InvalidModel
@@ -559,11 +614,7 @@ pub(crate) fn map_lowering_error(error: LoweringError) -> NativeObjectError {
     NativeObjectError {
         kind,
         span: error.span,
-        detail: if error.kind == LoweringErrorKind::UnsupportedCompanionCall {
-            "companion function calls are not supported by native code generation".to_owned()
-        } else {
-            format!("frontend lowering failed with {:?}", error.kind)
-        },
+        detail: format!("frontend lowering failed with {:?}", error.kind),
         diagnostic: None,
     }
 }

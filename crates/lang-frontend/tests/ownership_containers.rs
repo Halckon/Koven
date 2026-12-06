@@ -10,6 +10,9 @@ use lang_frontend::{
 #[path = "support/parser_test_assertions.rs"]
 mod parser_test_assertions;
 
+#[path = "ownership_containers/get_or_null.rs"]
+mod get_or_null;
+
 #[path = "ownership_containers/mutable_unit.rs"]
 mod mutable_unit;
 

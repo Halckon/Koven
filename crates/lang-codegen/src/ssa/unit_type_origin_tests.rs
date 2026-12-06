@@ -808,7 +808,8 @@ mod lambda_preflight_tests {
                 assert!(!checkpoint.mapper.type_ids().contains_key(&dead.storage));
                 let program = facts.verified_program();
                 let module = &program.modules[0];
-                assert!(module.nullable_maps.is_empty());
+                // E3 Refine 合流后 `MutableMap<Int, Int?>?` 已受支持，类型表可登记该形态；
+                // 死局部的排除以下方"无任何指令来自 dead"为准，原生运行已核对。
                 let thunks = module
                     .functions
                     .iter()
@@ -916,13 +917,10 @@ mod lambda_preflight_tests {
                 assert!(!checkpoint.mapper.type_ids().contains_key(&rejected.storage));
                 checkpoint.run(&facts, good.initializer).unwrap();
                 assert!(!checkpoint.mapper.type_ids().contains_key(&rejected.storage));
-                let error = checkpoint.run(&facts, bad.initializer).unwrap_err();
-                facts.rejected(error, rejected.origin, "(null)");
-                let error = match lower_owned_unit_with_entry(facts.view, facts.entry) {
-                    Ok(_) => panic!("the unsupported sibling nullable Map must be rejected"),
-                    Err(error) => error,
-                };
-                facts.rejected(error, rejected.origin, "(null)");
+                // E3 Refine 合流后可空值 Map 已受支持：兄弟 lambda 各用自身初始化器且都能降级，
+                // 原生运行已核对。
+                checkpoint.run(&facts, bad.initializer).unwrap();
+                assert!(lower_owned_unit_with_entry(facts.view, facts.entry).is_ok());
             },
         );
     }

@@ -18,10 +18,13 @@ import time
 
 PREFIX = 'koven-preview'
 EXAMPLE = 'examples/parameter-report'
+DEPENDENCY_PREPARATION_TIMEOUT_SECONDS = 1200
 TOOLS = ('preview_manager.py', 'check_tutorial.py', 'check_preview_install.py', 'preview_host.py',
          'install_preview_dependencies.sh', 'install_ci_llvm.sh')
 TARGET_HOSTS = {'aarch64-apple-darwin': ('Darwin', 'arm64'),
                 'x86_64-unknown-linux-gnu': ('Linux', 'x86_64')}
+BUILD_IDENTITY_FIELDS = ('source_commit', 'source_tree', 'lock_sha256', 'target', 'profile',
+                         'rustc', 'cargo', 'build_argv', 'binary_sha256', 'compiler_origin', 'path_remaps')
 REQUIRED = {'bin/kovenc', 'README.md', 'licenses/NOTICE',
             f'{EXAMPLE}/project.toml', f'{EXAMPLE}/contract.json',
             *(f'tools/{name}' for name in TOOLS),
@@ -32,12 +35,16 @@ ENVIRONMENT_KEYS = ('PATH', 'CC', 'CXX', 'LLVM_SYS_211_PREFIX', 'LLVM_CONFIG_PAT
                     'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'LANG', 'LC_ALL', 'TMPDIR')
 
 
-def sha256(path):
+def sha256_stream(source):
     digest = hashlib.sha256()
-    with path.open('rb') as source:
-        for block in iter(lambda: source.read(1024 * 1024), b''):
-            digest.update(block)
+    for block in iter(lambda: source.read(1024 * 1024), b''):
+        digest.update(block)
     return digest.hexdigest()
+
+
+def sha256(path):
+    with path.open('rb') as source:
+        return sha256_stream(source)
 
 
 def safe_path(name):
@@ -60,12 +67,19 @@ def load_json(data):
     return json.loads(data, object_pairs_hook=pairs)
 
 
-def verify_archive(archive, checksum):
-    """Preflight the complete archive and manifest; never execute unchecked tools."""
+def verify_archive_checksum(archive, checksum):
     line = checksum.read_text(encoding='utf-8').strip()
     match = re.fullmatch(r'([a-fA-F0-9]{64})\s+\*?([^\n]+)', line)
-    if not match or match[2] != archive.name or match[1].lower() != sha256(archive):
-        raise ValueError('archive SHA256 or checksum filename mismatch')
+    if match and match[2] == archive.name:
+        digest = sha256(archive)
+        if match[1].lower() == digest:
+            return digest
+    raise ValueError('archive SHA256 or checksum filename mismatch')
+
+
+def verify_archive(archive, checksum, *, bind_local_consumer=True):
+    """Preflight the complete archive and manifest; never execute unchecked tools."""
+    verify_archive_checksum(archive, checksum)
     with tarfile.open(archive, 'r:*') as tar:
         entries = {}
         for member in tar.getmembers():
@@ -81,7 +95,7 @@ def verify_archive(archive, checksum):
         if manifest_member is None or not manifest_member.isfile():
             raise ValueError('missing package manifest')
         manifest = load_json(tar.extractfile(manifest_member).read())
-        if (manifest.get('schema') != 'koven.preview.v1'
+        if (not isinstance(manifest, dict) or manifest.get('schema') != 'koven.preview.v1'
                 or not re.fullmatch(r'[a-f0-9]{40}', manifest.get('source_commit', ''))
                 or not isinstance(manifest.get('target'), str) or not manifest['target']
                 or manifest.get('profile') != 'release' or not isinstance(manifest.get('host'), dict)
@@ -104,8 +118,6 @@ def verify_archive(archive, checksum):
             raise ValueError('missing or invalid source/build identity')
         if not REQUIRED <= set(declared):
             raise ValueError('missing required package files')
-        if manifest['binary_sha256'] != declared['bin/kovenc'].get('sha256'):
-            raise ValueError('binary identity differs from the declared CLI file')
         for name, metadata in declared.items():
             safe_path(name)
             if name not in REQUIRED and not name.startswith(('licenses/', 'provenance/')):
@@ -116,6 +128,8 @@ def verify_archive(archive, checksum):
                     or type(metadata['size']) is not int or metadata['size'] < 0
                     or type(metadata['mode']) is not int or metadata['mode'] not in (0o644, 0o755)):
                 raise ValueError(f'invalid file metadata: {name}')
+        if manifest['binary_sha256'] != declared['bin/kovenc']['sha256']:
+            raise ValueError('binary identity differs from the declared CLI file')
         expected_files = {f'{PREFIX}/{name}' for name in declared} | {f'{PREFIX}/manifest.json'}
         actual_files = {name for name, member in entries.items() if member.isfile()}
         if actual_files != expected_files:
@@ -124,6 +138,9 @@ def verify_archive(archive, checksum):
         for name in expected_files:
             allowed_dirs.update(parent.as_posix() for parent in PurePosixPath(name).parents
                                 if parent.as_posix() != '.')
+        conflicting_parent = min(actual_files & allowed_dirs, default=None)
+        if conflicting_parent is not None:
+            raise ValueError(f'archive file is also a directory: {conflicting_parent}')
         if any(member.isdir() and name not in allowed_dirs for name, member in entries.items()):
             raise ValueError('extra archive directory')
         for name, metadata in declared.items():
@@ -132,9 +149,17 @@ def verify_archive(archive, checksum):
             if (member.size != metadata['size'] or member.mode != metadata['mode']
                     or hashlib.sha256(data).hexdigest() != metadata['sha256']):
                 raise ValueError(f'package file checksum, size or mode mismatch: {name}')
+            if name == 'provenance/build.json':
+                build = load_json(data)
+                if not isinstance(build, dict):
+                    raise ValueError('preview build provenance must be a JSON object')
+                for field in BUILD_IDENTITY_FIELDS:
+                    if build.get(field) != manifest.get(field):
+                        raise ValueError(f'preview build provenance {field} differs from manifest')
         if not declared['bin/kovenc']['mode'] & 0o111:
             raise ValueError('packaged CLI is not executable')
-        if sha256(Path(__file__).resolve()) != declared['tools/check_preview_install.py']['sha256']:
+        if (bind_local_consumer
+                and sha256(Path(__file__).resolve()) != declared['tools/check_preview_install.py']['sha256']):
             raise ValueError('consumer bootstrap differs from packaged consumer')
         row = load_json(tar.extractfile(entries[f'{PREFIX}/{EXAMPLE}/contract.json']).read())
         validate_contract(row)
@@ -262,7 +287,7 @@ def check(archive, checksum, evidence, prepare_dependencies=False, work_parent=N
         if prepare_dependencies:
             execute(['bash', str(package / 'tools/install_preview_dependencies.sh')],
                     None, package,
-                    result['preparation'], timeout=1200)
+                    result['preparation'], timeout=DEPENDENCY_PREPARATION_TIMEOUT_SECONDS)
         host = import_tool('preview_consumer_host', package / 'tools/preview_host.py')
         result['host_inspection'] = {'commands': [], 'partial': {}}
         consumer_host = host.inspect_host(package / 'bin/kovenc', evidence=result['host_inspection'])

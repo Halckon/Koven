@@ -1,6 +1,18 @@
 //! Shared Display receiver and layout queries for refine admission and construction.
 
-use lang_frontend::type_checking::{BuiltinType, UnitExpressionId, UnitTypeId, UnitTypeKind};
+use lang_frontend::{
+    ownership_checking::{
+        OwnershipBindingKind, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget,
+    },
+    parser::Expression,
+    type_checking::{
+        BuiltinType, Copyability, NominalKind, UnitAggregateProjectionDescriptor,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallDescriptor,
+        UnitCallReceiverOrigin, UnitCallTarget, UnitCallableTarget, UnitDisplayTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
+    },
+};
 
 use super::RefineInputs;
 
@@ -9,10 +21,7 @@ impl RefineInputs<'_> {
         &self,
         call: UnitExpressionId,
         operand: UnitExpressionId,
-    ) -> Option<&lang_frontend::ownership_checking::UnitReceiverOwnershipTarget> {
-        use lang_frontend::{
-            ownership_checking::UnitReceiverOwnershipKind, type_checking::UnitCallReceiverOrigin,
-        };
+    ) -> Option<&UnitReceiverOwnershipTarget> {
         let descriptor = self.typed.call(call)?;
         let receiver = descriptor.receiver()?;
         let fact = self.owned.receiver_fact(call)?;
@@ -21,6 +30,211 @@ impl RefineInputs<'_> {
             && fact.source() == UnitCallReceiverOrigin::Expression(operand)
             && fact.receiver_type() == receiver.ty())
         .then_some(fact.target())
+    }
+
+    /// The explicit Display receiver borrows exactly the active Err field.
+    pub(super) fn shared_result_display_field(
+        &self,
+        call: &UnitCallDescriptor,
+        fact: &UnitReceiverOwnershipFact,
+    ) -> Option<UnitAggregateProjectionDescriptor> {
+        let receiver = call.receiver()?;
+        let UnitCallReceiverOrigin::Expression(operand) = receiver.origin() else {
+            return None;
+        };
+        let UnitReceiverOwnershipTarget::Place(place) = fact.target() else {
+            return None;
+        };
+        if fact.call() != call.expression()
+            || fact.kind() != UnitReceiverOwnershipKind::SharedLoan
+            || fact.source() != receiver.origin()
+            || fact.receiver_type() != receiver.ty()
+            || operand.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        let ungroup = |expression| {
+            crate::ssa::borrow_result_support::ungroup(self.parsed, expression, self.span).ok()
+        };
+        let field = self.typed.aggregate_projection(UnitExpressionId::new(
+            self.source_unit,
+            ungroup(operand.expression())?,
+        ))?;
+        let UnitAggregateProjectionReceiver::Expression(parent) = field.receiver() else {
+            return None;
+        };
+        let UnitTypeKind::EnumCase { root, case } = self
+            .typed
+            .types()
+            .get(self.typed.expression_type(parent)?)?
+        else {
+            return None;
+        };
+        let carrier = self.concrete(*root)?;
+        let display = self.typed.process_result_display(self.names, carrier)?;
+        let UnitDisplayTarget::Requirement(requirement) = display.target else {
+            return None;
+        };
+        let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(carrier)? else {
+            return None;
+        };
+        let cases = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?
+            .enum_cases();
+        let active_case = cases.get(display.err_variant)?;
+        let [payload] = active_case.payloads() else {
+            return None;
+        };
+        if field.kind() != UnitAggregateProjectionKind::Field
+            || active_case.type_symbol() != *case
+            || payload.symbol() != field.field()
+            || self.concrete(receiver.ty()) != Some(display.error)
+            || self.concrete(field.ty()) != Some(display.error)
+            || parent.source_unit() != self.source_unit
+            || place.fields() != [field.field()]
+            || !place.elements().is_empty()
+        {
+            return None;
+        }
+        let UnitCallTarget::Symbol(target) = call.target() else {
+            return None;
+        };
+        let target = UnitCallableTarget::Symbol(target);
+        if target != requirement {
+            let UnitTypeKind::Nominal { declaration, .. } =
+                self.typed.types().get(display.error)?
+            else {
+                return None;
+            };
+            let nominal = self
+                .typed
+                .signatures()
+                .declaration(*declaration)?
+                .nominal()?;
+            if !nominal.static_dispatch_overrides().iter().any(|witness| {
+                witness.requirement() == requirement && witness.implementation() == target
+            }) {
+                return None;
+            }
+        }
+        let owner = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(ungroup(parent.expression())?)
+            .ok()?;
+        let span = owner.span();
+        (matches!(owner.payload(), Expression::Name)
+            && self.references.get(&(span.start(), span.end())) == Some(&place.root()))
+        .then_some(field)
+    }
+
+    /// Matches a direct Display call to one stable field of a named value class.
+    pub(super) fn shared_value_field_display_receiver(
+        &self,
+        call: &UnitCallDescriptor,
+        fact: &UnitReceiverOwnershipFact,
+    ) -> Option<()> {
+        let receiver = call.receiver()?;
+        let UnitCallReceiverOrigin::Expression(operand) = receiver.origin() else {
+            return None;
+        };
+        let UnitReceiverOwnershipTarget::Place(place) = fact.target() else {
+            return None;
+        };
+        if fact.call() != call.expression()
+            || fact.source() != receiver.origin()
+            || fact.receiver_type() != receiver.ty()
+            || fact.kind() != UnitReceiverOwnershipKind::SharedLoan
+            || operand.source_unit() != self.source_unit
+        {
+            return None;
+        }
+
+        let ungroup = |expression| {
+            crate::ssa::borrow_result_support::ungroup(self.parsed, expression, self.span).ok()
+        };
+        let field = self.typed.aggregate_projection(UnitExpressionId::new(
+            self.source_unit,
+            ungroup(operand.expression())?,
+        ))?;
+        let UnitAggregateProjectionReceiver::Expression(parent) = field.receiver() else {
+            return None;
+        };
+        let receiver_type = self.concrete(receiver.ty())?;
+        if field.kind() != UnitAggregateProjectionKind::Field
+            || self.concrete(field.ty())? != receiver_type
+            || parent.source_unit() != self.source_unit
+            || place.as_field_path() != Some(&[field.field()])
+        {
+            return None;
+        }
+
+        let UnitTypeKind::Nominal {
+            declaration: parent_decl,
+            arguments: parent_args,
+        } = self
+            .typed
+            .types()
+            .get(self.concrete(self.typed.expression_type(parent)?)?)?
+        else {
+            return None;
+        };
+        let parent_type = self
+            .typed
+            .signatures()
+            .declaration(*parent_decl)?
+            .nominal()?;
+        if parent_type.kind() != NominalKind::ValueClass || !parent_args.is_empty() {
+            return None;
+        }
+
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = self.typed.types().get(receiver_type)?
+        else {
+            return None;
+        };
+        if !arguments.is_empty() {
+            return None;
+        }
+        let UnitDisplayTarget::Requirement(requirement) = self
+            .typed
+            .concrete_display_target(self.names, receiver_type)?
+        else {
+            return None;
+        };
+        let UnitCallTarget::Symbol(symbol) = call.target() else {
+            return None;
+        };
+        let target = UnitCallableTarget::Symbol(symbol);
+        let nominal = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?;
+        if target != requirement
+            && !nominal.static_dispatch_overrides().iter().any(|witness| {
+                witness.requirement() == requirement && witness.implementation() == target
+            })
+        {
+            return None;
+        }
+
+        let owner = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(ungroup(parent.expression())?)
+            .ok()?;
+        let span = owner.span();
+        (matches!(owner.payload(), Expression::Name)
+            && self.references.get(&(span.start(), span.end())) == Some(&place.root()))
+        .then_some(())
     }
 
     /// A refined enum binding is read from its existing enum storage.
@@ -34,6 +248,139 @@ impl RefineInputs<'_> {
             _ => (ty, false),
         };
         self.concrete(layout).map(|ty| (ty, enum_case))
+    }
+
+    /// A named owner of the standard Result, narrowed to its declared Err payload.
+    pub(super) fn owned_result_error_display_payload(
+        &self,
+        operand: UnitExpressionId,
+        ty: UnitTypeId,
+    ) -> Option<UnitAggregateProjectionDescriptor> {
+        let types = self.typed.types();
+        if operand.source_unit() != self.source_unit
+            || !matches!(types.get(ty), Some(UnitTypeKind::Nominal { .. }))
+            || self.typed.copyability(ty) != Copyability::MoveOnly
+        {
+            return None;
+        }
+        let projection = self.typed.aggregate_projection(operand)?;
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return None;
+        };
+        if projection.kind() != UnitAggregateProjectionKind::Field
+            || projection.expression() != operand
+            || self.concrete(projection.ty()) != Some(ty)
+            || receiver.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        let UnitTypeKind::EnumCase { root, case } =
+            types.get(self.typed.expression_type(receiver)?)?
+        else {
+            return None;
+        };
+        let carrier = self.concrete(*root)?;
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = types.get(carrier)?
+        else {
+            return None;
+        };
+        let [_, error] = arguments.as_slice() else {
+            return None;
+        };
+        if Some(*declaration) != self.names.builtin_result_declaration() || *error != ty {
+            return None;
+        }
+        let err = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?
+            .enum_cases()
+            .iter()
+            .find(|variant| variant.type_symbol() == *case && variant.name() == "Err")?;
+        let [field] = err.payloads() else {
+            return None;
+        };
+        let owner = crate::ssa::borrow_result_support::ungroup(
+            self.parsed,
+            receiver.expression(),
+            self.span,
+        )
+        .ok()?;
+        let owner = self.parsed.ast().expressions().get(owner).ok()?;
+        let span = owner.span();
+        let symbol = *self.references.get(&(span.start(), span.end()))?;
+        (field.symbol() == projection.field()
+            && matches!(owner.payload(), Expression::Name)
+            && self.concrete(self.typed.symbol_type(symbol)?) == Some(carrier)
+            && (self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
+                || self
+                    .owned
+                    .formed_owned_locals()
+                    .binary_search(&symbol)
+                    .is_ok()))
+        .then_some(projection)
+    }
+
+    /// An active field using the existing Copyable enum projection path.
+    pub(super) fn copyable_enum_display_payload(
+        &self,
+        operand: UnitExpressionId,
+        ty: UnitTypeId,
+    ) -> bool {
+        let types = self.typed.types();
+        let Some(UnitTypeKind::Nominal {
+            declaration: payload,
+            arguments: payload_arguments,
+        }) = types.get(ty)
+        else {
+            return false;
+        };
+        if self.typed.copyability(ty) != Copyability::Copyable {
+            return false;
+        }
+        let Some(projection) = self.typed.aggregate_projection(operand) else {
+            return false;
+        };
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return false;
+        };
+        if projection.kind() != UnitAggregateProjectionKind::Field
+            || self.concrete(projection.ty()) != Some(ty)
+            || receiver.source_unit() != operand.source_unit()
+        {
+            return false;
+        }
+        let Some(UnitTypeKind::EnumCase { root, .. }) = self
+            .typed
+            .expression_type(receiver)
+            .and_then(|ty| types.get(ty))
+        else {
+            return false;
+        };
+        let Some(root) = self.concrete(*root) else {
+            return false;
+        };
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = types.get(root)
+        else {
+            return false;
+        };
+        self.typed.copyability(root) == Copyability::Copyable
+            && (Some(*declaration) == self.names.builtin_result_declaration()
+                || (arguments.is_empty()
+                    && payload_arguments.is_empty()
+                    && self
+                        .typed
+                        .signatures()
+                        .declaration(*payload)
+                        .and_then(|signature| signature.nominal())
+                        .is_some_and(|nominal| nominal.kind() == NominalKind::ValueClass)))
     }
 
     pub(super) fn builtin_display(

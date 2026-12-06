@@ -1,0 +1,16 @@
+enum class Key<T> { Found(value: T), Alternate(value: T), Empty }
+fun key(value: Long): Key<Long> = Key.Found(value)
+fun alternate(value: Long): Key<Long> = Key.Alternate(value)
+fun empty(): Key<Long> = Key.Empty
+
+fun main(): Unit {
+    var index = mutableMapOf<Key<Long>, Int>()
+    index.put(key(4294967336L), 19)
+    index.put(key(4294967336L), 29)
+    index.put(alternate(4294967336L), 39)
+    index.put(empty(), 49)
+    if (index.size != 3 || index.get(key(4294967336L)) != 29 ||
+        index.get(alternate(4294967336L)) != 39 || index.get(empty()) != 49 ||
+        index.contains(key(40L))) { error("enum key equality") }
+    println("generic enum keys")
+}

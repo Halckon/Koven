@@ -475,7 +475,9 @@ fn interface_delegation_validates_targets_types_and_conflicts() {
 fn unit_postfix_nodes_keep_distinct_raw_deferrals() {
     use lang_frontend::type_checking::{UnitTypeKind, UnitTypeRefId};
 
+    // `deferred` 是重载集合，引用按 Guide 07 保持 OverloadSelection 延迟。
     let text = "fun deferred(input: Int): Int = input
+        fun deferred(input: Long): Long = input
         class Sample {
             fun inspect(): Unit {
                 val top: Any = this

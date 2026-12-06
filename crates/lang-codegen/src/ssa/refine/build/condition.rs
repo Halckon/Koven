@@ -912,24 +912,24 @@ impl Builder<'_, '_> {
         &mut self,
         inherited: &[super::View],
         span: Span,
-        keep_owned_rc: bool,
+        keep_owned: bool,
     ) -> Result<(), LoweringError> {
         let mut views = std::mem::take(&mut self.active_views);
         let mut ending = Vec::new();
         views.retain(|view| {
             if inherited.iter().any(|outer| outer.slot == view.slot)
                 || (self.shared_nullable_proof(view)
-                    && self.inputs.borrowed_narrowing_used_after(view.symbol, span))
-                || (keep_owned_rc
+                    && self.inputs.nullable_handle_narrowing_used_after(view.symbol, span))
+                || (keep_owned
                     && view.when_scope.is_none()
                     && self.bindings.contains_key(&view.symbol)
                     && matches!(
                         self.body.slots[view.slot.0],
                         EntityType::Loan { kind: LoanKind::Shared, target }
                             if matches!(self.types.ssa_types.get(target.index()),
-                                Some(crate::ssa::model::SsaTypeKind::SharedOwner { .. }))
+                                Some(crate::ssa::model::SsaTypeKind::StringOwner | crate::ssa::model::SsaTypeKind::SharedOwner { .. }))
                     )
-                    && self.inputs.rc_narrowing_used_after(view.symbol, span))
+                    && self.inputs.nullable_handle_narrowing_used_after(view.symbol, span))
             {
                 true
             } else {

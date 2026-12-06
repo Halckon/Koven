@@ -64,13 +64,28 @@ impl Module {
         &mut self,
         name: impl Into<String>,
     ) -> Result<SsaTypeId, ModelError> {
-        let name = name.into();
+        self.declare_unique_owner(name.into(), false)
+    }
+
+    pub(crate) fn declare_box_owner(
+        &mut self,
+        name: impl Into<String>,
+    ) -> Result<SsaTypeId, ModelError> {
+        self.declare_unique_owner(name.into(), true)
+    }
+
+    fn declare_unique_owner(
+        &mut self,
+        name: String,
+        intrinsic_box: bool,
+    ) -> Result<SsaTypeId, ModelError> {
         self.check_new_type_name(&name)?;
         Ok(self.push_named_type(
             name.clone(),
             SsaTypeKind::HeapOwner {
                 name,
                 payload: None,
+                intrinsic_box,
             },
         ))
     }
@@ -356,6 +371,25 @@ impl Module {
         }
     }
 
+    /// Tagged scalar equality compares the payload only when both values are present.
+    pub(crate) fn inline_nullable_scalar_equality_inner(
+        &self,
+        ty: SsaTypeId,
+    ) -> Option<&SsaTypeKind> {
+        let (inner, niche) = self.inline_nullable(ty)?;
+        let kind = self.type_kind(inner)?;
+        (!niche
+            && matches!(
+                kind,
+                SsaTypeKind::Boolean
+                    | SsaTypeKind::Char
+                    | SsaTypeKind::Integer { .. }
+                    | SsaTypeKind::Float32
+                    | SsaTypeKind::Float64
+            ))
+        .then_some(kind)
+    }
+
     pub(crate) fn add_integer_range_type(
         &mut self,
         endpoint: SsaTypeId,
@@ -428,24 +462,29 @@ pub(super) fn valid_deinit_signature(
     owner: SsaTypeId,
     function: FunctionId,
 ) -> bool {
-    matches!(module.type_kind(owner), Some(SsaTypeKind::HeapOwner { .. }))
-        && module.function(function).is_some_and(|function| {
-            function.receiver
-                == Some(EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target: owner,
-                })
-                && function.return_types.is_empty()
-                && !function.never_returns
+    matches!(
+        module.type_kind(owner),
+        Some(SsaTypeKind::HeapOwner {
+            intrinsic_box: false,
+            ..
         })
+    ) && module.function(function).is_some_and(|function| {
+        function.receiver
+            == Some(EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: owner,
+            })
+            && function.return_types.is_empty()
+            && !function.never_returns
+    })
 }
 
 /// `Some(niche)` when `inner` may carry an inline nullable wrapper, `None` otherwise.
 pub(super) fn inline_nullable_niche(module: &Module, inner: SsaTypeId) -> Option<bool> {
-    use SsaTypeKind::{Boolean, Char, Float32, Float64, Integer, Uninhabited};
+    use SsaTypeKind::{Boolean, Char, Float32, Float64, Integer, Uninhabited, Unit};
 
     match module.type_kind(inner)? {
-        Boolean | Char | Float32 | Float64 | Integer { .. } | Uninhabited => Some(false),
+        Boolean | Char | Float32 | Float64 | Integer { .. } | Uninhabited | Unit => Some(false),
         SsaTypeKind::Aggregate { .. } if module.presence_payload_type(inner).is_none() => {
             Some(false)
         }

@@ -124,17 +124,39 @@ fn returned_on_edge<'a>(function: &'a Function, mut edge: &'a Edge) -> ValueId {
 }
 
 #[test]
-fn original_elvis_stops_at_the_exact_ordinary_unit_expression() {
+fn original_elvis_copies_the_present_value_or_returns_the_fallback() {
     let text = "fun choose(input: Int?): Int = input ?: 0";
     let (unit, entry) = analyze_single_root(text, "choose");
-    let error = unit
-        .lower_entry(entry)
-        .err()
-        .expect("Elvis exposes no partially lowered Unit program");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    let origin = error.span.expect("Unit boundary has a source span");
-    assert_eq!(origin.source_id(), unit.parsed().source_id());
-    assert_eq!(unit.sources().slice(origin), Ok("input ?: 0"));
+    let (program, entry) = unit.lower_entry(entry).expect("ordinary Int Elvis lowers");
+    verify_program(&program).unwrap();
+    render_verified_program(&program).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let (when_null, when_non_null, proof) = function
+        .blocks
+        .iter()
+        .find_map(|block| match &block.terminator.as_ref()?.kind {
+            TerminatorKind::NullableBranch {
+                when_null,
+                when_non_null,
+                view,
+                ..
+            } => Some((when_null, when_non_null, *view)),
+            _ => None,
+        })
+        .expect("Elvis branches on the nullable argument");
+    assert!(literal(function, returned_on_edge(function, when_null), 0));
+    let present = function.block(when_non_null.target).unwrap();
+    let TerminatorKind::Branch(join) = &present.terminator.as_ref().unwrap().kind else {
+        panic!("the non-null edge forwards its payload to the Elvis result");
+    };
+    assert!(matches!(
+        definition(function, returned_on_edge(function, join)),
+        Operation::NullableTake { proof: actual, .. } if *actual == proof
+    ));
 }
 
 #[test]

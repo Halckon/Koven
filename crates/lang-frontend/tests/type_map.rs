@@ -17,6 +17,15 @@ use parser_test_assertions::parse_file_twice;
 #[path = "type_map/consume.rs"]
 mod consume;
 
+#[path = "type_map/generic_enum_keys.rs"]
+mod generic_enum_keys;
+
+#[path = "type_map/generic_value_keys.rs"]
+mod generic_value_keys;
+
+#[path = "type_map/value_enum_keys.rs"]
+mod value_enum_keys;
+
 fn parsed(text: &str) -> (SourceMap, ParsedFile) {
     let mut sources = SourceMap::new();
     let source = sources.add_source("map_test.ko", text).expect("source");
@@ -128,6 +137,204 @@ fn unit_map_signatures_check_hashable_and_storable_arguments() {
             !typed.diagnostics().is_empty(),
             "Any must not enter Map storage in a signature"
         );
+    }
+}
+
+#[test]
+fn structural_map_keys_share_signature_and_body_admission() {
+    let source = r#"
+        fun <K : Hashable> accepts(key: K): Unit {}
+        fun table(key: Composite): Map<Composite, Int> {
+            accepts(key)
+            return mapOf<Composite, Int>()
+        }
+        value class MetricKey(val region: String, val tier: Int)
+        fun counters(): Unit {
+            var counts: MutableMap<MetricKey, Int> = mutableMapOf()
+            val key = MetricKey("us", 1)
+            accepts(key)
+            counts[key] = 3
+            val found: Int? = counts[MetricKey("us", 1)]
+        }
+        value class Composite(val leaf: Leaf, val rank: UInt)
+        value class Leaf(val live: Boolean, val code: Char, val epoch: Long)
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
+fn structural_map_keys_require_each_nested_field_to_be_hashable() {
+    for leaf in [
+        "value class Leaf(val number: Float)",
+        "value class Leaf(val number: Double)",
+        "class Leaf(val number: Int) { fun hashCode(): Int = 0 }",
+    ] {
+        let source = format!(
+            "{leaf}\n\
+             value class Composite(val leaf: Leaf)\n\
+             fun bad(table: Map<Composite, Int>): Unit {{}}\n\
+             fun badConstruction(): Unit {{ val table = mutableMapOf<Composite, Int>() }}"
+        );
+        let (sources, entries) = checked_entries(&source);
+        for typed in entries {
+            let diagnostics = typed.diagnostics();
+            assert_eq!(diagnostics.len(), 2, "{leaf}: {diagnostics:?}");
+            for diagnostic in diagnostics {
+                assert_eq!(diagnostic.code().to_string(), "L0161");
+                assert_eq!(
+                    sources.slice(diagnostic.primary_span()).unwrap(),
+                    "Composite"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn copyable_enum_map_keys_share_signature_body_and_bound_admission() {
+    let source = r#"
+        fun <K : Hashable> accepts(key: K): Unit {}
+        fun collection(key: Key): Map<Key, Int> {
+            accepts(key)
+            return mapOf<Key, Int>()
+        }
+        enum class Part { Number(number: Long), Empty }
+        enum class Key { Code(part: Part, enabled: Boolean), Empty }
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
+fn move_only_enum_map_keys_share_signature_body_and_bound_admission() {
+    let source = r#"
+        fun <K : Hashable> accepts(key: K): Unit {}
+        fun collection(key: Key): Map<Key, Int> {
+            accepts(key)
+            return mapOf<Key, Int>()
+        }
+        enum class Part { Text(text: String), Empty }
+        enum class Key { Code(part: Part, enabled: Boolean), Empty }
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
+fn string_enum_map_keys_use_existing_hashable_value_class_payloads() {
+    let positive = r#"
+        value class Part(val number: Long, val flag: Boolean)
+        value class OwnedPart(val text: String)
+        enum class Key { First(part: Part), Text(marker: String), Empty }
+        enum class OwnedKey { First(part: OwnedPart), Empty }
+        fun <K : Hashable> accepts(key: K): Unit {}
+        fun collection(key: Key): Map<Key, Int> {
+            accepts(key)
+            return mapOf<Key, Int>()
+        }
+        fun ownedCollection(key: OwnedKey): Map<OwnedKey, Int> {
+            accepts(key)
+            return mapOf<OwnedKey, Int>()
+        }
+    "#;
+    for typed in checked_entries(positive).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+
+    let negative = r#"
+        value class Part(val number: Float)
+        enum class Key { First(part: Part, marker: String), Empty }
+        fun invalid(table: Map<Key, Int>): Unit {}
+        fun invalidConstruction(): Unit { val table = mutableMapOf<Key, Int>() }
+    "#;
+    let (sources, entries) = checked_entries(negative);
+    for typed in entries {
+        assert_eq!(typed.diagnostics().len(), 2, "{:?}", typed.diagnostics());
+        for diagnostic in typed.diagnostics() {
+            assert_eq!(diagnostic.code().to_string(), "L0161");
+            assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), "Key");
+        }
+    }
+}
+
+#[test]
+fn copyable_enum_map_keys_accept_hashable_value_class_leaves() {
+    let source = r#"
+        value class Part(val range: LongRange, val live: Boolean, val letter: Char)
+        enum class Key { First(part: Part), Empty }
+        fun <K : Hashable> accepts(key: K): Unit {}
+        fun collection(key: Key): Map<Key, Int> {
+            accepts(key)
+            return mapOf<Key, Int>()
+        }
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
+fn copyable_enum_map_keys_require_hashable_leaf_fields_in_value_class_payloads() {
+    for declaration in [
+        "value class Part(val number: Float)",
+        "value class Part(val empty: Unit)",
+        "value class Inner(val number: Int)\nvalue class Part(val inner: Inner)",
+        "enum class Inner { Number(number: Int), Empty }\nvalue class Part(val inner: Inner)",
+    ] {
+        let source = format!(
+            "{declaration}\n\
+             enum class Key {{ First(part: Part), Empty }}\n\
+             fun invalid(table: Map<Key, Int>): Unit {{}}\n\
+             fun invalidConstruction(): Unit {{ val table = mutableMapOf<Key, Int>() }}"
+        );
+        let (sources, entries) = checked_entries(&source);
+        for typed in entries {
+            assert_eq!(
+                typed.diagnostics().len(),
+                2,
+                "{source}: {:?}",
+                typed.diagnostics()
+            );
+            for diagnostic in typed.diagnostics() {
+                assert_eq!(diagnostic.code().to_string(), "L0161");
+                assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), "Key");
+            }
+        }
+    }
+}
+
+#[test]
+fn enum_map_keys_reject_unsupported_payloads() {
+    for (declarations, key) in [
+        (
+            "enum class Part { Number(number: Long), Invalid(number: Float) }\n\
+             enum class Key { Code(part: Part), Empty }",
+            "Key",
+        ),
+        (
+            "enum class Part { Text(text: String), Invalid(number: Double) }\n\
+             enum class Key { Code(part: Part), Empty }",
+            "Key",
+        ),
+    ] {
+        let source = format!(
+            "{declarations}\n\
+             fun bad(table: Map<{key}, Int>): Unit {{}}\n\
+             fun badConstruction(): Unit {{ val table = mutableMapOf<{key}, Int>() }}"
+        );
+        let (sources, entries) = checked_entries(&source);
+        for typed in entries {
+            let diagnostics = typed.diagnostics();
+            assert_eq!(diagnostics.len(), 2, "{source}: {diagnostics:?}");
+            for diagnostic in diagnostics {
+                assert_eq!(diagnostic.code().to_string(), "L0161");
+                assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), key);
+            }
+        }
     }
 }
 

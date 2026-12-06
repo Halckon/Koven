@@ -144,7 +144,7 @@ impl Checker<'_> {
                 IntrinsicCallable::Replace
                 | IntrinsicCallable::Swap
                 | IntrinsicCallable::RangeView
-                | IntrinsicCallable::Text(_) => return Ok(None),
+                | IntrinsicCallable::Primitive(_) => return Ok(None),
             };
             return self
                 .check_list_form_construction(call, kind, expected)

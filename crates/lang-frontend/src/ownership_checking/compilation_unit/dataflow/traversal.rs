@@ -356,13 +356,18 @@ impl Checker<'_> {
             .typed
             .diagnostic_integer_operation(self.unit_expression(id))
         {
-            return self
-                .check_expression(
-                    descriptor.receiver().expression(),
-                    state,
-                    ExpressionUse::Read,
-                )
-                .map(ExpressionStep::Complete);
+            let flows = self.check_expression(
+                descriptor.receiver().expression(),
+                state,
+                ExpressionUse::Read,
+            )?;
+            return match descriptor.argument() {
+                Some(argument) => {
+                    self.chain_expression(flows, argument.expression(), ExpressionUse::Read)
+                }
+                None => Ok(flows),
+            }
+            .map(ExpressionStep::Complete);
         }
         if let Some(descriptor) = self.typed.container_size(self.unit_expression(id)) {
             return self

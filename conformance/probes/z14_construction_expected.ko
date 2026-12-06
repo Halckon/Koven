@@ -1,0 +1,6 @@
+class Holder<T>(val value: T)
+
+fun main(): Unit {
+    val wide: Holder<Long> = Holder(1)
+    if (wide.value + 4000000000L == 4000000001L) { println("expected-first") }
+}

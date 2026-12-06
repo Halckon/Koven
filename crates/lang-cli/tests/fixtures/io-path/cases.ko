@@ -1,0 +1,81 @@
+import koven.io.IoError
+import koven.io.IoErrorKind
+import koven.io.Path as Paths
+
+private fun showPath(path: String?): Unit {
+    if (path == null) {
+        println("absent")
+    } else {
+        if (path == "") {
+            println("present-empty")
+        } else {
+            if (path == "p\0q") { println("parent-nul") }
+            else if (path == "c\0d") { println("child-nul") }
+            else { println(path) }
+        }
+    }
+}
+
+private fun checkDescription(description: String): Unit {
+    if (description == "") { error("empty description") }
+}
+
+private fun showError(err: IoError): Unit {
+    when (err.kind) {
+        is IoErrorKind.InvalidInput -> println("invalid")
+        is IoErrorKind.LimitExceeded -> println("limit")
+        is IoErrorKind.Other -> println("other")
+        else -> error("unexpected kind")
+    }
+    println(err.operation)
+    showPath(err.path)
+    checkDescription(err.description)
+}
+
+private fun show(parent: String, child: String): Unit {
+    val ownedParent = parent.clone()
+    val ownedChild = child.clone()
+    val joined = Paths.join(ownedParent, ownedChild)
+    when (joined) {
+        is Ok -> println(joined.success)
+        is Err -> showError(joined.error)
+    }
+    if (ownedParent != parent || ownedChild != child) { error("borrowed input changed") }
+}
+
+private fun joinUsing(receiver: Paths, parent: String, child: String): Result<String, IoError> {
+    return receiver.join(parent, child)
+}
+
+private fun resultFromScope(child: String): Result<String, IoError> {
+    val parent = "x".clone()
+    val ownedChild = child.clone()
+    return joinUsing(Paths, parent, ownedChild)
+}
+
+fun main(): Unit {
+    show("dir", "file.txt")
+    show("", "é")
+    show("/", ".hidden")
+    show("d//", "文件")
+    show("../é", "a\\b")
+    show("~", "*.txt")
+    show("p\0q", "..")
+    show("dir", "c\0d")
+    show("dir", "")
+    show("dir", ".")
+    show("dir", "..")
+    show("dir", "a/b")
+    val owned = resultFromScope("é")
+    when (owned) {
+        is Ok -> println(owned.success)
+        is Err -> error("unexpected failure")
+    }
+    val rejected = resultFromScope("..")
+    when (rejected) {
+        is Ok -> error("invalid path")
+        is Err -> showError(rejected.error)
+    }
+    val manual = IoError(IoErrorKind.Other, "manual", null, "message")
+    showError(manual)
+}

@@ -490,12 +490,15 @@ impl BodyChecker<'_> {
                 type_ref,
                 ..
             } => self.check_cast(source, expression, type_ref, return_type)?,
-            Expression::Propagate { value, .. } => {
-                self.check_propagate(source, value, return_type)?
-            }
-            Expression::CallableReference { receiver, .. } => {
-                self.check_callable_reference(source, receiver, return_type)?
-            }
+            Expression::Propagate {
+                value,
+                question_span,
+            } => self.check_propagate(source, expression, value, question_span, return_type)?,
+            Expression::CallableReference {
+                receiver,
+                name_span,
+                ..
+            } => self.check_callable_reference(source, receiver, name_span, return_type)?,
             Expression::Assignment {
                 target,
                 operator,

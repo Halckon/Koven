@@ -422,3 +422,134 @@ fun use() {{ accept {{ input -> input; make() }} }}
         assert_eq!(fixture.type_diagnostics(), expected_codes, "{text}");
     }
 }
+
+#[test]
+fn result_propagation_preserves_pending_writes_on_the_err_exit() {
+    let dirty = r#"items = listOf("${listOf<Unbound>()}")"#;
+    let cases = [
+        format!(
+            "fun update(inout items: List<String>, incoming: Result<Int, Int>): Result<Int, Int> {{
+                {dirty}
+                val n = incoming?
+                items = listOf<String>()
+                return Ok(n)
+            }}
+            fun caller(): Int {{
+                var items = listOf<String>()
+                val result = update(&items, Err(19))
+                return items.size
+            }}"
+        ),
+        format!(
+            "fun caller(incoming: Result<Int, Int>): Int {{
+                var items = listOf<String>()
+                val update: () -> Result<Int, Int> = {{
+                    {dirty}
+                    val n = incoming?
+                    items = listOf<String>()
+                    Ok(n)
+                }}
+                val result = update()
+                return items.size
+            }}"
+        ),
+    ];
+    for text in &cases {
+        let mut fixture = Fixture::new(&[("Main.ko", text)]);
+        fixture
+            .names
+            .declare_type("Unbound")
+            .expect("external type");
+        let names = fixture.resolve().validate().expect("valid names");
+        let inputs = fixture.inputs();
+        let typed = check_compilation_unit_types(&fixture.sources, &inputs, &names, &fixture.types)
+            .expect("unit types check internally");
+        let Err(lang_frontend::type_checking::FinalTypeAdmissionError::Diagnostics(diagnostics)) =
+            lang_frontend::type_checking::complete_compilation_unit_types(
+                &fixture.sources,
+                &inputs,
+                &names,
+                &fixture.types,
+                &typed,
+            )
+        else {
+            panic!("pending write must reach the caller: {text}");
+        };
+        let diagnostics = diagnostics
+            .iter()
+            .map(|diagnostic| {
+                (
+                    diagnostic.code().to_string(),
+                    fixture.sources.slice(diagnostic.primary_span()).unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            diagnostics,
+            [
+                ("L0165".to_owned(), "Unbound"),
+                ("L0165".to_owned(), "items"),
+            ],
+            "only the Ok path overwrites the pending write: {text}"
+        );
+    }
+}
+
+#[test]
+fn invalid_propagation_reports_the_operator_and_keeps_its_primary_cause() {
+    let cases = [
+        (
+            "fun f(value: Int?): Result<Int, String> { val n = value?; return Ok(1) }",
+            "L0085",
+            "error propagation requires a Result operand",
+        ),
+        (
+            "enum class Other<T, E> { Ok(success: T), Err(error: E) }\n\
+             fun f(value: Other<Int, String>): Result<Int, String> { val n = value?; return Ok(1) }",
+            "L0085",
+            "error propagation requires a Result operand",
+        ),
+        (
+            "fun f(value: Result<Int, String>): Unit { val n = value? }",
+            "L0084",
+            "error propagation requires a Result return type for the enclosing callable",
+        ),
+        (
+            "fun f(value: Result<Int, String>): Result<Int, String?> { val n = value?; return Ok(1) }",
+            "L0084",
+            "error propagation requires the same Result error type as the enclosing callable",
+        ),
+        (
+            "fun f(value: Result<Int?, String>): Result<Long, Int> { val n = value?; return Ok(42L) }",
+            "L0084",
+            "error propagation requires the same Result error type as the enclosing callable",
+        ),
+        (
+            "fun <E, F> f(value: Result<Int, E>, fallback: Result<Int, F>): Result<Int, F> { val n = value?; return fallback }",
+            "L0084",
+            "error propagation requires the same Result error type as the enclosing callable",
+        ),
+        (
+            "fun f(value: Result<Int, String>): Result<Int, String> {\n    \
+                 val inside: () -> Unit = { val n = value? }\n    return Ok(1)\n}",
+            "L0084",
+            "error propagation requires a Result return type for the enclosing callable",
+        ),
+    ];
+    for (text, code, message) in cases {
+        let fixture = Fixture::new(&[("Main.ko", text)]);
+        let names = fixture.resolve().validate().expect("valid names");
+        let inputs = fixture.inputs();
+        let typed = check_compilation_unit_types(&fixture.sources, &inputs, &names, &fixture.types)
+            .expect("unit types check internally");
+        let [diagnostic] = typed.diagnostics() else {
+            panic!(
+                "one primary diagnostic for {text}: {:?}",
+                typed.diagnostics()
+            );
+        };
+        assert_eq!(diagnostic.code().to_string(), code, "{text}");
+        assert_eq!(diagnostic.message(), message, "{text}");
+        assert_eq!(fixture.sources.slice(diagnostic.primary_span()), Ok("?"));
+    }
+}

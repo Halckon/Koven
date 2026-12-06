@@ -86,6 +86,31 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )?;
                 self.places.insert(result, pointer);
             }
+            Operation::TaggedTake { owner, variant } => {
+                let [result] = results.as_slice() else {
+                    return Err(invalid_result_count("tagged take", 1, results.len()));
+                };
+                let tagged_type = value_type(self.function, *owner)?;
+                let name = value_name(*result);
+                let layout = self.dependencies.type_map.tagged_layout(tagged_type)?;
+                let tagged_type = layout.value;
+                let payload = *layout
+                    .payloads
+                    .get(*variant)
+                    .ok_or_else(|| unsupported("invalid tagged take variant"))?;
+                // Reuse one stack slot even if a guarded take executes in a loop.
+                let scratch = self.entry_alloca(tagged_type.into(), &format!("{name}.owner"))?;
+                self.builder
+                    .build_store(scratch, self.struct_value(*owner)?)?;
+                let place = self.builder.build_struct_gep(
+                    tagged_type,
+                    scratch,
+                    1,
+                    &format!("{name}.payload"),
+                )?;
+                let value = self.builder.build_load(payload, place, &name)?;
+                self.values.insert(*result, value);
+            }
             Operation::TaggedDiscriminant { owner } => {
                 let [result] = results.as_slice() else {
                     return Err(invalid_result_count(

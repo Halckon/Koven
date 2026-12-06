@@ -178,6 +178,77 @@ fn nullable_float_equality_guards_payload_reads_with_and_without_break() {
 }
 
 #[test]
+fn nullable_integer_equality_reads_payloads_only_when_both_are_present() {
+    let (program, _) = route("fun f(a: Int?, b: Int): Boolean = a == b");
+    let llvm = crate::llvm::render_verified_program(&program.expect("comparison lowers"))
+        .expect("comparison LLVM verifies");
+    let (before, present) = llvm
+        .split_once("\nnullable.compare.present:")
+        .expect("the tag test has a dedicated present edge");
+    let (present, _) = present
+        .split_once("\nnullable.compare.join:")
+        .expect("both comparison outcomes join");
+    assert!(before.contains("label %nullable.compare.join, label %nullable.compare.present"));
+    assert!(!before.contains("nullable.payload = extractvalue"));
+    assert_eq!(present.matches("extractvalue").count(), 2);
+    assert!(present.contains("icmp eq i32"));
+}
+
+#[test]
+fn nullable_boolean_char_equality_uses_the_declared_inline_payloads_in_both_routes() {
+    use crate::ssa::{model::SsaTypeKind, verify_operation::value_type};
+
+    for (name, payload, width) in [
+        ("Boolean", SsaTypeKind::Boolean, 1),
+        ("Char", SsaTypeKind::Char, 32),
+    ] {
+        let refined_source = format!("fun f(a: {name}?, b: {name}): Boolean = a == b");
+        let fallback_source = format!(
+            r#"fun missing(): Nothing? = null
+fun f(a: {name}?, b: {name}): Unit {{
+    if (b != a) {{ println("different") }}
+    for (label in arrayOf("loop")) {{ println(label); missing()!! }}
+}}"#
+        );
+        for (source, expected_route) in [(refined_source, true), (fallback_source, false)] {
+            let (program, refined) = route(&source);
+            assert_eq!(refined, expected_route, "{source}");
+            let program = program.expect("nullable Boolean and Char comparisons lower");
+            let module = &program.modules[0];
+            let mut comparison_payloads = Vec::new();
+            for function in &module.functions {
+                for instruction in &function.instructions {
+                    if let Operation::Compare { left, right, .. } = instruction.operation
+                        && let Some(layout) = value_type(function, left)
+                        && let Some((inner, niche)) = module.inline_nullable(layout)
+                    {
+                        assert_eq!(value_type(function, right), Some(layout));
+                        assert!(!niche);
+                        comparison_payloads.push(module.type_kind(inner).unwrap());
+                    }
+                }
+            }
+            assert_eq!(comparison_payloads, [&payload]);
+
+            let llvm = crate::llvm::render_verified_program(&program)
+                .expect("nullable Boolean and Char comparisons verify through LLVM");
+            let (before, present) = llvm
+                .split_once("\nnullable.compare.present:")
+                .expect("a dedicated present edge follows the two tags");
+            let (present, _) = present
+                .split_once("\nnullable.compare.join:")
+                .expect("both comparison outcomes join");
+            assert!(
+                before.contains("label %nullable.compare.join, label %nullable.compare.present")
+            );
+            assert!(!before.contains("nullable.payload = extractvalue"));
+            assert_eq!(present.matches("extractvalue").count(), 2);
+            assert!(present.contains(&format!("icmp eq i{width}")));
+        }
+    }
+}
+
+#[test]
 fn array_for_joins_plain_and_nullable_floats() {
     for (ty, literal) in [("Float", "1.0f"), ("Double", "1.0")] {
         let source = format!(
@@ -582,8 +653,13 @@ fun f(): Unit {
     );
 }
 
+#[path = "routing/map_lookup_elvis.rs"]
+mod map_lookup_elvis;
 #[path = "routing/singleton_exit.rs"]
 mod singleton_exit;
+
+#[path = "routing/recursive_class_refine.rs"]
+mod recursive_class_refine;
 
 // Phi IDs are not ownership roots. Check every real input on each block
 // parameter, including backedges; a cycle without the expected concrete
@@ -823,3 +899,66 @@ fun main(): Unit {
 
 #[path = "routing_indexed_fields.rs"]
 mod indexed_fields;
+
+#[test]
+fn floating_value_class_fields_use_their_declared_refined_projection_layouts() {
+    use crate::ssa::model::{PlaceAccess, SsaTypeKind};
+
+    let source = r#"
+value class Reading(val marker: Int, val wide: Double, val narrow: Float)
+
+fun f(narrow: Float, reading: Reading, expectedNarrow: Float?, expectedWide: Double?): Boolean {
+    val local = Reading(7, 1.0, narrow)
+    return local.narrow == expectedNarrow && reading.wide == expectedWide
+}
+"#;
+    let (program, refined) = route(source);
+    assert!(
+        refined,
+        "floating fields must lower in Refine with nullable comparisons"
+    );
+    let program = program.expect("both field copies lower");
+    let module = &program.modules[0];
+    let function = module
+        .functions
+        .iter()
+        .find(|function| function.name.starts_with("koven.p.f.d"))
+        .expect("entry function");
+    let instructions = &function.instructions;
+    let result_type = |id| {
+        let ty = function
+            .entity(id)
+            .expect("instruction result")
+            .ty
+            .semantic_type();
+        module.type_kind(ty).expect("result type")
+    };
+    assert!(instructions.iter().any(|instruction| {
+        matches!(instruction.operation, Operation::AggregateProject { field: 2, .. })
+            && matches!(instruction.results.as_slice(), [value] if result_type(*value) == &SsaTypeKind::Float32)
+    }));
+
+    let field = instructions
+        .iter()
+        .position(|instruction| {
+            matches!(
+                instruction.operation,
+                Operation::SharedFieldLoan { field: 1, .. }
+            )
+        })
+        .expect("the borrowed value class uses a field loan");
+    let [EntityId::Loan(field_loan)] = instructions[field].results.as_slice() else {
+        panic!("one field loan");
+    };
+    let read = &instructions[field + 1];
+    assert!(
+        matches!(read.operation, Operation::Read { source: PlaceAccess::Loan(loan) } if loan == *field_loan)
+    );
+    assert!(
+        matches!(read.results.as_slice(), [value] if result_type(*value) == &SsaTypeKind::Float64)
+    );
+    assert!(
+        matches!(instructions[field + 2].operation, Operation::BorrowEnd { loan } if loan == *field_loan)
+    );
+    crate::llvm::render_verified_program(&program).expect("floating field projections verify");
+}

@@ -11,7 +11,7 @@ pub struct UnitCallDescriptor {
     pub(super) result_source: crate::type_checking::CallableResultSource,
     pub(super) range_construction:
         Option<crate::type_checking::RangeConstructionDescriptor<UnitExpressionId, UnitTypeId>>,
-    pub(super) text_primitive: Option<crate::type_checking::TextPrimitiveKind>,
+    pub(super) text_primitive: Option<crate::type_checking::StandardPrimitiveKind>,
     pub(super) display_requirement: bool,
     pub(super) receiver: Option<UnitCallReceiverDescriptor>,
     pub(super) arguments: Vec<UnitCallArgumentDescriptor>,
@@ -27,7 +27,7 @@ impl UnitCallDescriptor {
     }
 
     /// 返回本次成功调用所绑定的可信文本存储操作。
-    pub const fn text_primitive(&self) -> Option<crate::type_checking::TextPrimitiveKind> {
+    pub const fn text_primitive(&self) -> Option<crate::type_checking::StandardPrimitiveKind> {
         self.text_primitive
     }
 

@@ -1,0 +1,19 @@
+value class Key<T>(val item: T)
+value class OwnedOuter(val leaf: Key<Long>, val label: String)
+
+fun main(): Unit {
+    var table = mutableMapOf<OwnedOuter, Int>()
+    val stored = OwnedOuter(Key<Long>(4294967336L), "label".clone())
+    table.put(stored, 19)
+    val probe = OwnedOuter(Key<Long>(4294967336L), "label".clone())
+    if (table.get(probe) != 19 || !table.contains(probe) ||
+        table.contains(OwnedOuter(Key<Long>(40L), "label".clone())) ||
+        table.contains(OwnedOuter(Key<Long>(4294967336L), "other".clone()))) {
+        error("hash and equality use both fields")
+    }
+    table.put(OwnedOuter(Key<Long>(4294967336L), "label".clone()), 29)
+    if (table.size != 1 || table.remove(probe) != 29 || table.contains(probe)) {
+        error("replace and remove the owned key")
+    }
+    println("owned composite map keys")
+}

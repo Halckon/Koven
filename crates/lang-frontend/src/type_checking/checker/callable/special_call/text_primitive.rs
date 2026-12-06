@@ -1,7 +1,7 @@
 //! Fixed storage signatures reuse ordinary argument mapping and final call checking.
 use super::*;
 use crate::type_checking::{
-    IntrinsicTypeConstructor, argument_mapping::map_arguments, text_primitive::TextOperandType,
+    IntrinsicTypeConstructor, argument_mapping::map_arguments, text_primitive::PrimitiveOperandType,
 };
 
 impl Checker<'_> {
@@ -32,10 +32,7 @@ impl Checker<'_> {
         }) else {
             return Ok(None);
         };
-        if !self
-            .environment
-            .is_authorized_text_source(self.parsed.source_id())
-        {
+        if !kind.is_authorized_source(self.environment, self.parsed.source_id()) {
             self.emit(
                 codes::catalog()?.resolve(codes::UNSUPPORTED_BORROW_FLOW)?,
                 "text storage operation requires an authorized standard source",
@@ -126,10 +123,10 @@ impl Checker<'_> {
         Ok(Some(result))
     }
 
-    fn text_operand_type(&mut self, shape: TextOperandType) -> TypeId {
+    fn text_operand_type(&mut self, shape: PrimitiveOperandType) -> TypeId {
         match shape {
-            TextOperandType::Builtin(builtin) => self.builtin(builtin),
-            TextOperandType::Bytes => {
+            PrimitiveOperandType::Builtin(builtin) => self.builtin(builtin),
+            PrimitiveOperandType::Bytes => {
                 let element = self.builtin(BuiltinType::UByte);
                 self.types.intern(TypeKind::Intrinsic {
                     constructor: IntrinsicTypeConstructor::Array,

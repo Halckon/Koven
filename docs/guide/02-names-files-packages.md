@@ -1,8 +1,8 @@
-# Koven v0.47：名称、文件、Package 与 Import
+# Koven v0.63：名称、文件、Package 与 Import
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.63） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.63 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 单文件输入与共同名称解析
 
@@ -43,18 +43,26 @@ frontend 仍不得自行推根或读取文件系统。
 | `koven.io` | 标准同步 IO 源；具体资产路径由实施 Spec 冻结 | 显式 import File、Directory、Path、标准流及其错误／条目类型 |
 | `koven.core` | `crates/lang-std/koven/core/result.ko` | 声明内建环境的 `Result<T, E>`、`Ok`、`Err`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/display.ko` | 声明 [Guide03](03-types-generics.md) 的预声明接口 `Display`；按下文内建环境规则无需 import |
+| `koven.core` | `crates/lang-std/koven/core/pair.ko` | 声明 [Pair](#标准-pair)，按下文内建环境规则无需 import |
 
 文本／IO 表面以 [Guide13](13-program-runtime-standard-library.md#文本字节与严格解析) 为准。
 资产路径和可信加载身份由实施 Spec 冻结；缺失实现不得注入占位声明或按用户源码拼写授予特权。
 标准源码是用户单文件之外的受信任标准输入，不改变“只加载一个用户文件”的约束。
 加载 package 不等于自动导入名称；内建环境也不等于隐式 wildcard import。内建环境包含
-`Result<T, E>`、`Ok`、`Err` 与 `Display`，两模式相同、不需要 import；它们遵守普通词法遮蔽规则，同一
-package 中的同名顶层声明与之冲突时使用既有的绑定冲突诊断。除此之外不自动加载或导入其他
-prelude 名称（`Pair` 与 `to` 留待后续版本），未绑定的普通名称仍为 L0080。
+`Result<T, E>`、`Ok`、`Err`、`Display` 与 `Pair`，两模式相同且不需要 import。它们遵守同一组
+普通词法遮蔽和同包顶层绑定冲突规则。未绑定的普通名称仍为 L0080。
 单文件 import 只能解析实际加载的上述标准 package 与该文件自己所在的 package。
 导入其他用户 package 时使用 L0148，诊断说明“该 package 未加载”并提示使用 `--project`；
 不得把失败 directive 忽略，或延后冒充普通名称未知。已加载 package 中不存在的目标、
 不可见目标、绑定冲突与歧义继续分别遵守本页既有 L0148–L0151 规则。
+
+### 标准 Pair
+
+受信任标准源声明 `koven.core.Pair<A, B>`。它是具有 `val first: A` 和 `val second: B` 的
+普通泛型 value class，公开构造器按 first、second 的声明顺序接收相应值。类型推导、条件
+Copyable、构造、字段访问、解构与清理沿用[普通值类](11-copyability-layout-construction.md)规则。
+显式 `Pair(...)` 按普通名字解析。[中缀 `to`](04-expressions-operators.md#标准-pair-构造运算符)
+直接选择来自受信任标准源的构造器。
 
 ### 文件内词法名称解析
 

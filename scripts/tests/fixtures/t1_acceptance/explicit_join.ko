@@ -1,0 +1,20 @@
+class Payload(val label: String) {
+    deinit() {
+        println("drop " + this.label)
+    }
+}
+
+fun consumeWorker(): Unit {
+    val input = Payload("input")
+    val worker: Thread<Payload> = thread(move {
+        println("worker owns " + input.label)
+        return Payload("result")
+    })
+    val result = worker.join()
+    println("caller owns " + result.label)
+}
+
+fun main(): Unit {
+    consumeWorker()
+    println("outside")
+}

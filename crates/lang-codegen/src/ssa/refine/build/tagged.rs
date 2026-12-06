@@ -89,6 +89,20 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         };
         let result_ty = self.c(descriptor.result_type());
+        let types = self.inputs.typed.types();
+        let nullable_unit_success = if let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = types.get(result_ty)
+            && Some(*declaration) == self.inputs.names.builtin_result_declaration()
+            && let [success, failure] = arguments.as_slice()
+            && matches!(types.get(*success), Some(UnitTypeKind::Nullable(inner)) if self.is_unit(*inner))
+            && types.get(*failure) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+        {
+            Some(*success)
+        } else {
+            None
+        };
         let move_enum = self.move_only(result_ty);
         let mut arguments = descriptor.arguments().iter().collect::<Vec<_>>();
         arguments.sort_by_key(|argument| argument.evaluation_index());
@@ -99,10 +113,18 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let value_expression = argument.argument().expression();
-            let Some(value) = self.required(value_expression)? else {
+            let param_ty = self.c(argument.parameter_type());
+            let value = if self.is_unit(param_ty)
+                || (nullable_unit_success == Some(param_ty)
+                    && self.is_unit(self.expression_type(value_expression)?))
+            {
+                self.required_unit(value_expression)
+            } else {
+                self.required(value_expression)
+            };
+            let Some(value) = value? else {
                 return Ok(Lowered::Diverged);
             };
-            let param_ty = self.c(argument.parameter_type());
             let mut value = self.adapt(value, value_expression, param_ty)?;
             if move_enum
                 && argument.category() == lang_frontend::type_checking::ExpressionCategory::Place
@@ -150,7 +172,7 @@ impl Builder<'_, '_> {
     }
 
     /// `discriminant(owner) == variant`, negated for `!is`.
-    fn variant_test(
+    pub(super) fn variant_test(
         &mut self,
         owner: Slot,
         variant: usize,
@@ -404,22 +426,44 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         let (_, variant, payload) = self.variant(root, case, span)?;
-        let result = self.ssa_type(self.expression_type(expression)?, span)?;
-        let base = self.value(
+        let result_ty = self.expression_type(expression)?;
+        if self.is_unit(result_ty) {
+            // The typed projection and receiver cleanup above still apply to a zero-sized field.
+            return Ok(Lowered::Unit);
+        }
+        let result = self.ssa_type(result_ty, span)?;
+        let base = self.tagged_payload_place(owner, variant, payload, span)?;
+        self.copy_tagged_payload_field(base, field, result, span)
+            .map(Lowered::Value)
+    }
+
+    pub(super) fn tagged_payload_place(
+        &mut self,
+        owner: Slot,
+        variant: usize,
+        payload: SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        self.value(
             ROp::TaggedPayloadPlace { owner, variant },
             EntityType::Place(payload),
             span,
-        )?;
+        )
+    }
+
+    pub(super) fn copy_tagged_payload_field(
+        &mut self,
+        base: Slot,
+        field: usize,
+        result: SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
         let place = self.value(
             ROp::FieldPlace { base, field },
             EntityType::Place(result),
             span,
         )?;
-        Ok(Lowered::Value(self.value(
-            ROp::ReadPlace { place },
-            EntityType::Value(result),
-            span,
-        )?))
+        self.value(ROp::ReadPlace { place }, EntityType::Value(result), span)
     }
 
     /// The receiver value when its type is `root`; a Borrow receiver is copied out.

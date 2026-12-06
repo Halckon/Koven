@@ -1,0 +1,17 @@
+class Payload(val label: String) {
+    deinit() {
+        println("drop " + this.label)
+    }
+}
+
+fun dropWorker(): Unit {
+    val worker: Thread<Payload> = thread(move {
+        println("worker returning")
+        return Payload("implicit result")
+    })
+}
+
+fun main(): Unit {
+    dropWorker()
+    println("outside")
+}

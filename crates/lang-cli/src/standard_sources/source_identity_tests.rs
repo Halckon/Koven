@@ -13,10 +13,20 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (RESULT_PATH, "koven.core"),
         (TEXT_PATH, "koven.text"),
         (DISPLAY_PATH, "koven.core"),
+        (IO_PATH, "koven.io"),
+        (PAIR_PATH, "koven.core"),
+        (STDOUT_PATH, "koven.io"),
+        (STDERR_PATH, "koven.io"),
+        (MATH_PATH, "koven.math"),
     ] {
         let mut sources = SourceMap::new();
-        let text = format!("package {package}\nfun probe(): Unit {{ missing }}\n");
-        let start = text.find("missing").unwrap();
+        let (spelling, expression) = match path {
+            STDOUT_PATH => ("stdOutputWrite", "stdOutputWrite(\"hidden\")"),
+            STDERR_PATH => ("stdErrorWrite", "stdErrorWrite(\"hidden\")"),
+            _ => ("missing", "missing"),
+        };
+        let text = format!("package {package}\nfun probe(): Unit {{ {expression} }}\n");
+        let start = text.find(spelling).unwrap();
         let display = format!("koven-std/{path}");
         let user = sources.add_source(&display, &text).unwrap();
         let original = UnitSourceDescriptor::new("koven-std", path, user);
@@ -41,6 +51,35 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert!(types.is_authorized_range_source(descriptors[1].source_id()));
         assert!(types.is_authorized_range_extension_source(descriptors[1].source_id()));
         assert!(types.is_authorized_text_source(descriptors[3].source_id()));
+        let [_, io, pair, stdout, stderr, math] = &descriptors[4..] else {
+            panic!("Display followed by the appended Path, Pair, stdout, stderr and math sources");
+        };
+        assert_eq!(math.logical_path(), Some(MATH_PATH));
+        assert_ne!(math.source_id(), user);
+        assert_eq!(sources.source_text(math.source_id()).unwrap(), MATH_TEXT);
+        assert!(!types.is_authorized_text_source(math.source_id()));
+        assert_eq!(stderr.logical_path(), Some(STDERR_PATH));
+        assert_ne!(stderr.source_id(), user);
+        assert_eq!(
+            sources.source_text(stderr.source_id()).unwrap(),
+            STDERR_TEXT
+        );
+        assert!(!types.is_authorized_text_source(stderr.source_id()));
+        assert_eq!(stdout.logical_path(), Some(STDOUT_PATH));
+        assert_ne!(stdout.source_id(), user);
+        assert_eq!(
+            sources.source_text(stdout.source_id()).unwrap(),
+            STDOUT_TEXT
+        );
+        assert!(!types.is_authorized_text_source(stdout.source_id()));
+        assert_eq!(pair.logical_path(), Some(PAIR_PATH));
+        assert_ne!(pair.source_id(), user);
+        assert_eq!(sources.source_text(pair.source_id()).unwrap(), PAIR_TEXT);
+        assert_eq!(io.logical_path(), Some(IO_PATH));
+        assert_ne!(io.source_id(), user);
+        assert_eq!(sources.source_text(io.source_id()).unwrap(), IO_TEXT);
+        assert!(types.is_authorized_text_source(io.source_id()));
+        assert!(!types.is_authorized_range_source(io.source_id()));
         // 先通过真实 index/name 链，旧实现在此返回 DuplicateSourceKey。
         let snapshot = analyze_unit_names(sources, descriptors, names).unwrap();
         let [diagnostic] = snapshot.names().diagnostics() else {
@@ -49,7 +88,10 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert_eq!(diagnostic.code().to_string(), "L0080");
         assert_eq!(
             diagnostic.primary_span(),
-            snapshot.sources().span(user, start, start + 7).unwrap()
+            snapshot
+                .sources()
+                .span(user, start, start + spelling.len())
+                .unwrap()
         );
         assert_eq!(snapshot.sources().source_name(user).unwrap(), display);
         for standard in &snapshot.descriptors()[1..] {

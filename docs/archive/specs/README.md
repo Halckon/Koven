@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-0570](0570-result-must-use.md)：Phase 2 Result 丢弃诊断，已按 PR #513 最终双宿主 CI 验收并合入主干。
 - [SPEC-0633](0633-f6-cli-d10-admission-failure-machine-proof.md)：F6 `lang-cli-kernel/d10_admission_failure` 实验 D10 所有权准入失败诊断与延迟分流双轨证明，经 PR #639 远端主 CI 与 F6 双轨作业验收合入 `main@ab09e64a5` 归档。
 - [SPEC-0632](0632-f6-cli-package-component-machine-proof.md)：F6 `lang-cli-kernel/package_component_match` 单文件包段路径组件匹配与逻辑段计数双轨证明，经 PR #639 远端主 CI 与 F6 双轨作业验收合入 `main@ab09e64a5` 归档。
 - [SPEC-0631](0631-f6-cli-selector-guard-machine-proof.md)：F6 `lang-cli-kernel/selector_segments_guard` 项目入口选择器点分段非空与全合法校验双轨证明，经 PR #639 远端主 CI 与 F6 双轨作业验收合入 `main@ab09e64a5` 归档。

@@ -1,0 +1,6 @@
+fun main(): Unit {
+    val worker: Thread<Unit> = thread(move {
+        error("T1 worker abort")
+    })
+    worker.join()
+}

@@ -67,6 +67,14 @@ impl BodyChecker<'_> {
             )?;
             return Ok(Some(self.error_type()));
         }
+        if name == "getOrNull" {
+            self.emit(
+                codes::INVALID_CONTAINER_MEMBER,
+                "getOrNull must be called as a method",
+                name_span,
+            )?;
+            return Ok(Some(self.error_type()));
+        }
         if name == "add" {
             if container == SequentialContainerKind::MutableList {
                 self.emit(

@@ -5,7 +5,7 @@ use lang_frontend::{
     ownership_checking::ConstructionRootKind,
     parser::Expression,
     type_checking::{
-        Copyability, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
+        BuiltinType, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
         UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitConstructionTarget,
         UnitEnumCaseSignature, UnitNominalSignature, UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
@@ -15,7 +15,7 @@ use super::Checker;
 use crate::ssa::unit_plan::resolve_enum_runtime_payload_types;
 
 impl Checker<'_, '_> {
-    /// A concrete Copyable enum whose inline payloads have finite tagged or scalar layouts.
+    /// A concrete Copyable enum whose payloads have supported inline layouts.
     pub(super) fn enum_type(&self, ty: UnitTypeId) -> bool {
         self.copyable_enum_type_seen(ty, &mut BTreeSet::new(), &mut BTreeMap::new())
     }
@@ -29,23 +29,83 @@ impl Checker<'_, '_> {
         if let Some(&supported) = completed.get(&ty) {
             return supported;
         }
-        let Some(cases) = self
+        let Some((signature, _)) = self
             .enum_signature(ty)
             .filter(|_| self.copyability_of(ty) == Copyability::Copyable)
-            .and_then(|_| self.enum_payload_types(ty))
         else {
+            return false;
+        };
+        let Some(cases) = self.enum_payload_types(ty) else {
             return false;
         };
         // A repeated type would require infinite inline storage.
         if !active.insert(ty) {
             return false;
         }
-        let supported = cases.into_iter().flatten().all(|payload| {
-            self.scalar(payload) || self.copyable_enum_type_seen(payload, active, completed)
-        });
+        let (nullable_result_success, result_value_success, result_value_error) = match self
+            .kind(ty)
+        {
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) if Some(*declaration) == self.inputs.names.builtin_result_declaration()
+                && let [success, error] = arguments.as_slice() =>
+            {
+                let nullable_success = matches!(
+                    self.kind(*success),
+                    Some(UnitTypeKind::Nullable(inner))
+                        if self.nullable_scalar_inner(*inner)
+                            || (self.unit(*inner)
+                                && self.kind(*error) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+                )
+                .then_some(*success);
+                let non_generic_value = |ty| {
+                    self.value_signature(ty)
+                        .is_some_and(|(_, args)| args.is_empty())
+                };
+                let value_success = non_generic_value(*success).then_some(*success);
+                let value_error = ((self.kind(*success)
+                    == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                    || value_success.is_some())
+                    && non_generic_value(*error))
+                .then_some(*error);
+                (nullable_success, value_success, value_error)
+            }
+            _ => (None, None, None),
+        };
+        let inline_value_payloads = signature.type_parameters().is_empty();
+        let supported = cases
+            .into_iter()
+            .zip(signature.enum_cases())
+            .all(|(payloads, case)| {
+                payloads.into_iter().all(|payload| {
+                    self.unit(payload)
+                        || self.nullable_scalar_inner(payload)
+                        || (case.name() == "Ok" && nullable_result_success == Some(payload))
+                        || (case.name() == "Ok"
+                            && result_value_success == Some(payload)
+                            && self.value_class_seen(payload, active))
+                        || (case.name() == "Err"
+                            && result_value_error == Some(payload)
+                            && self.value_class_seen(payload, active))
+                        || self.copyable_enum_type_seen(payload, active, completed)
+                        || (inline_value_payloads && self.copyable_enum_value_payload(payload))
+                })
+            });
         active.remove(&ty);
         completed.insert(ty, supported);
         supported
+    }
+
+    /// A non-generic value-class payload with Copyable leaf storage.
+    fn copyable_enum_value_payload(&self, ty: UnitTypeId) -> bool {
+        matches!(self.kind(ty), Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
+            && self.copyability_of(ty) == Copyability::Copyable
+            && self.value_fields(ty).is_some_and(|fields| {
+                fields.into_iter().all(|field| {
+                    self.unit(field) || self.nullable_scalar_inner(field) || self.range_type(field)
+                })
+            })
     }
 
     /// A concrete MoveOnly `enum class` whose payloads are supported storage types.
@@ -71,7 +131,7 @@ impl Checker<'_, '_> {
         let ok = cases
             .iter()
             .flatten()
-            .all(|payload| self.storage_type_seen(*payload, active));
+            .all(|&payload| self.unit(payload) || self.storage_type_seen(payload, active));
         active.remove(&ty);
         ok
     }
@@ -294,10 +354,11 @@ impl Checker<'_, '_> {
         let Some(projection) = typed.aggregate_projection(id) else {
             return false;
         };
+        let field_ty = self.c(projection.ty());
         if projection.kind() != UnitAggregateProjectionKind::Field
-            || self.expression_type_of(id) != Some(self.c(projection.ty()))
-            || !self.storage_type(self.c(projection.ty()))
-            || self.copyability_of(self.c(projection.ty())) != Copyability::Copyable
+            || self.expression_type_of(id) != Some(field_ty)
+            || !(self.unit(field_ty) || self.storage_type(field_ty))
+            || self.copyability_of(field_ty) != Copyability::Copyable
         {
             return false;
         }

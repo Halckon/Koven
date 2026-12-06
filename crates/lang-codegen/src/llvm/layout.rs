@@ -428,7 +428,7 @@ fn unsigned_max(bits: u32) -> u128 {
 pub(crate) mod type_map {
     //! Target-aware LLVM type and aggregate layout mapping.
 
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use inkwell::{
         AddressSpace,
@@ -448,8 +448,8 @@ pub(crate) mod type_map {
         void_type: VoidType<'ctx>,
         pointer_type: PointerType<'ctx>,
         types: BTreeMap<SsaTypeId, BasicTypeEnum<'ctx>>,
-        // Unit storage is deliberately absent from the general ABI/aggregate type table.
-        container_unit_storage: BTreeMap<SsaTypeId, BasicTypeEnum<'ctx>>,
+        // Unit storage is selected only at explicit container and tagged case boundaries.
+        unit_storage: BTreeMap<SsaTypeId, BasicTypeEnum<'ctx>>,
         aggregates: BTreeMap<SsaTypeId, StructType<'ctx>>,
         tagged_layouts: BTreeMap<SsaTypeId, TaggedLayout<'ctx>>,
         container_layouts: BTreeMap<SsaTypeId, ContainerLayout<'ctx>>,
@@ -486,6 +486,13 @@ pub(crate) mod type_map {
     pub(crate) struct TaggedLayout<'ctx> {
         pub(crate) value: StructType<'ctx>,
         pub(crate) payloads: Vec<StructType<'ctx>>,
+        payload_store_sizes: Vec<u64>,
+    }
+
+    impl TaggedLayout<'_> {
+        pub(crate) fn payload_store_size(&self, variant: usize) -> Option<u64> {
+            self.payload_store_sizes.get(variant).copied()
+        }
     }
 
     impl<'ctx> TypeMap<'ctx> {
@@ -497,7 +504,7 @@ pub(crate) mod type_map {
             // Validate the closed SSA type graph before creating LLVM composite types.
             let layout_plan = TargetLayoutPlan::build(context, module, target)?;
             let mut types = BTreeMap::new();
-            let mut container_unit_storage = BTreeMap::new();
+            let mut unit_storage = BTreeMap::new();
             let mut aggregates = BTreeMap::new();
             let mut containers = BTreeMap::new();
             let mut closures = BTreeMap::new();
@@ -532,11 +539,15 @@ pub(crate) mod type_map {
                     }
                     // ADR-0033: inner types precede their nullable identity in the type table.
                     SsaTypeKind::InlineNullable { inner, niche } => {
-                        let inner = types.get(inner).copied().ok_or_else(|| {
-                            LlvmAdapterError::Unsupported(
-                                "inline nullable inner 不具有 LLVM storage".to_owned(),
-                            )
-                        })?;
+                        let inner = types
+                            .get(inner)
+                            .or_else(|| unit_storage.get(inner))
+                            .copied()
+                            .ok_or_else(|| {
+                                LlvmAdapterError::Unsupported(
+                                    "inline nullable inner 不具有 LLVM storage".to_owned(),
+                                )
+                            })?;
                         if *niche {
                             Some(inner)
                         } else {
@@ -612,7 +623,7 @@ pub(crate) mod type_map {
                         Some(closure.into())
                     }
                     SsaTypeKind::Unit => {
-                        container_unit_storage.insert(id, context.struct_type(&[], false).into());
+                        unit_storage.insert(id, context.struct_type(&[], false).into());
                         None
                     }
                     SsaTypeKind::Uninhabited => Some(context.struct_type(&[], false).into()),
@@ -672,6 +683,12 @@ pub(crate) mod type_map {
                 })
                 .collect::<Result<BTreeMap<_, _>, _>>()?;
 
+            let tagged_payloads = tagged
+                .keys()
+                .filter_map(|id| module.tagged_variants(*id))
+                .flatten()
+                .copied()
+                .collect::<BTreeSet<_>>();
             for (id, aggregate) in &aggregates {
                 let fields = module.aggregate_fields(*id).ok_or_else(|| {
                     LlvmAdapterError::InvalidSsa("aggregate type 缺少字段定义".to_owned())
@@ -679,11 +696,19 @@ pub(crate) mod type_map {
                 let fields = fields
                     .iter()
                     .map(|field| {
-                        types.get(field).copied().ok_or_else(|| {
-                            LlvmAdapterError::Unsupported(
-                                "aggregate 字段不具有 LLVM first-class 表示".to_owned(),
-                            )
-                        })
+                        types
+                            .get(field)
+                            .or_else(|| {
+                                unit_storage
+                                    .get(field)
+                                    .filter(|_| tagged_payloads.contains(id))
+                            })
+                            .copied()
+                            .ok_or_else(|| {
+                                LlvmAdapterError::Unsupported(
+                                    "aggregate 字段不具有 LLVM first-class 表示".to_owned(),
+                                )
+                            })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 aggregate.set_body(&fields, false);
@@ -704,11 +729,11 @@ pub(crate) mod type_map {
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let maximum_size = payloads
+                let payload_store_sizes = payloads
                     .iter()
                     .map(|payload| target.get_store_size(payload))
-                    .max()
-                    .unwrap_or(0);
+                    .collect::<Vec<_>>();
+                let maximum_size = payload_store_sizes.iter().copied().max().unwrap_or(0);
                 let maximum_alignment = payloads
                     .iter()
                     .map(|payload| target.get_abi_alignment(payload))
@@ -730,14 +755,21 @@ pub(crate) mod type_map {
                 })?;
                 let storage = storage_unit.array_type(units);
                 value.set_body(&[context.i32_type().into(), storage.into()], false);
-                tagged_layouts.insert(id, TaggedLayout { value, payloads });
+                tagged_layouts.insert(
+                    id,
+                    TaggedLayout {
+                        value,
+                        payloads,
+                        payload_store_sizes,
+                    },
+                );
             }
 
             let mut result = Self {
                 void_type: context.void_type(),
                 pointer_type: pointer,
                 types,
-                container_unit_storage,
+                unit_storage,
                 aggregates,
                 tagged_layouts,
                 container_layouts: BTreeMap::new(),
@@ -807,7 +839,7 @@ pub(crate) mod type_map {
             &self,
             ty: SsaTypeId,
         ) -> Result<BasicTypeEnum<'ctx>, LlvmAdapterError> {
-            self.container_unit_storage
+            self.unit_storage
                 .get(&ty)
                 .copied()
                 .map_or_else(|| self.basic_type(ty), Ok)

@@ -13,11 +13,11 @@
 | Phase | ✅ 已交付 | ◐ 部分 | ▶ 进行中 | ☐ 未开始 | ❓ 待决策 | ⏸ 延后 | 合计 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 1 | 0 | 3 | 0 | 0 | 0 | 4 |
-| Phase 1 Parser | 2 | 0 | 1 | 2 | 0 | 0 | 5 |
-| Phase 2 名称/类型 | 24 | 7 | 5 | 23 | 0 | 0 | 59 |
-| Phase 3 所有权 | 18 | 6 | 4 | 10 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 22 | 8 | 4 | 18 | 0 | 0 | 52 |
-| Phase 5 标准库 | 2 | 0 | 1 | 9 | 0 | 0 | 12 |
+| Phase 1 Parser | 3 | 0 | 1 | 1 | 0 | 0 | 5 |
+| Phase 2 名称/类型 | 29 | 16 | 4 | 10 | 0 | 0 | 59 |
+| Phase 3 所有权 | 18 | 8 | 4 | 8 | 0 | 0 | 38 |
+| Phase 4 SSA/native | 22 | 18 | 4 | 8 | 0 | 0 | 52 |
+| Phase 5 标准库 | 2 | 6 | 1 | 3 | 0 | 0 | 12 |
 | Phase 6 工具 | 8 | 1 | 2 | 0 | 0 | 0 | 11 |
 
 ## 矩阵
@@ -65,41 +65,41 @@
 | ◐ 部分 | N05 | Double/Float 运算与 Char 比较的 native 支持 | P2 | 已定义 |  |  |  |  | ● |  |  |
 | ◐ 部分 | N06 | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
-| ☐ 未开始 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
+| ◐ 部分 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ☐ 未开始 | N09 | borrow T from this（泛型类 receiver 来源） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N10 | 单文件独有缺口：普通 class 方法、泛型 value class 方法、class inout 方法、if 作值 | P2 | 已定义 |  |  |  |  | ● |  |  |
-| ☐ 未开始 | L1 | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable（D1） | P3 | 已定义 |  |  | ● |  | ● | ● |  |
-| ☐ 未开始 | L2 | 字符串插值降级："${x}" 要求 x : Display（D2） | P3 | 已定义 |  |  | ● |  | ● |  |  |
+| ◐ 部分 | L1 | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable（D1） | P3 | 已定义 |  |  | ● |  | ● | ● |  |
+| ◐ 部分 | L2 | 字符串插值降级："${x}" 要求 x : Display（D2） | P3 | 已定义 |  |  | ● |  | ● |  |  |
 | ✅ 已交付 | L3 | 八种整数之间的 checked 转换（越界 Abort） | P3 | 已定义 |  |  | ● | ● | ● |  |  |
-| ☐ 未开始 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | P3 | 需新增 |  |  | ● |  | ● |  |  |
+| ◐ 部分 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | P3 | 需新增 |  |  | ● |  | ● |  |  |
 | ✅ 已交付 | L4 | IntRange/LongRange 可存储 Copyable 值、in / not in、升序基本 for | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ☐ 未开始 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | P3 | 需新增 |  |  | ● | ● | ● |  |  |
-| ☐ 未开始 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 | 需新增 |  |  | ● |  |  |  |  |
+| ✅ 已交付 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 | 需新增 |  |  | ● |  |  |  |  |
 | ✅ 已交付 | L9a | 封闭 if/when 结果 join：不再合并到 Any（D3） | P3 | 已定义 |  |  | ● |  |  |  |  |
 | ✅ 已交付 | L9b | 简单变量普通赋值的类型、Unit 结果与收窄事实失效 | P3 | 已定义 |  |  | ● |  |  |  |  |
-| ◐ 部分 | L9c | is E.Case 从 subject 推断类型实参；L0086→L0084 诊断码统一 | P3 | 需新增 |  |  | ● |  |  |  |  |
+| ✅ 已交付 | L9c | is E.Case 从 subject 推断类型实参与期望类型诊断对齐 | P3 | 需新增 |  |  | ● |  |  |  |  |
 | ☐ 未开始 | L11 | 泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构） | P3 | 需新增 |  |  | ● | ● |  |  |  |
 | ✅ 已交付 | L13 | Map 插入序借用遍历（D8） | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | L13b | MutableMap.consume 整体移交为只读 Map | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | L15 | while 保守流事实：条件为真的 body 事实与写入/回边/break 失效 | P3 | 已定义 |  |  | ● |  |  |  |  |
 | ☐ 未开始 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | P3 | 需新增 |  |  | ● | ● | ● | ● |  |
-| ▶ 进行中 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | P3 | 已定义 |  |  | ● |  |  |  |  |
-| ☐ 未开始 | L18 | value class 局部解构改为按字段名匹配（D15） | P3 | 需新增 |  | ● | ● |  |  |  |  |
+| ✅ 已交付 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | P3 | 已定义 |  |  | ● |  |  |  |  |
+| ✅ 已交付 | L18 | value class 局部解构按字段名匹配（D15） | P3 | 已定义 |  | ● | ● |  |  |  |  |
 | ✅ 已交付 | L19 | companion 语法改为 `companion { }`，语义不变（不产生对象）（D13） | P3 | 需新增 |  | ● | ● |  |  |  |  |
-| ☐ 未开始 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | P3 | 需新增 |  |  | ● |  | ● | ● |  |
-| ☐ 未开始 | L14 | 把 v1 不做的内容移出 Guide：unsafe/extern/RawPtr、线程/channel 预声明 API（D6） | P3 | 需新增 |  |  |  |  |  |  |  |
+| ◐ 部分 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | P3 | 已定义 |  |  | ● |  | ● | ● |  |
+| ✅ 已交付 | L14 | 按 D6 将 unsafe、extern 与 RawPtr 草图移出 Guide（D6） | P3 | 已定义 |  |  |  |  |  |  |  |
 | ☐ 未开始 | S1 | 非逃逸闭包以 exclusive loan 可变捕获 var（D7） | P3 | 需新增 |  |  | ● | ● | ● |  |  |
 | ☐ 未开始 | S2 | 泛型推导读取 lambda 返回值（两段式） | P3 | 需新增 |  |  | ● |  |  |  |  |
 | ☐ 未开始 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | P3 | 需新增 |  |  | ● | ● | ● | ● |  |
-| ☐ 未开始 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 | 需新增 |  |  | ● |  |  |  |  |
+| ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 | 已定义 |  |  | ● |  |  |  |  |
 | ☐ 未开始 | S5 | while/for 循环标签 | P3 | 需新增 |  | ● | ● |  | ● |  |  |
-| ☐ 未开始 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 | 需新增 |  |  | ● | ● | ● |  |  |
+| ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 | 需新增 |  |  | ● | ● |  |  |  |
-| ☐ 未开始 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong与checkedPlus；Char迭代、trim、StringBuilder等仍待后继合同 | P4 | 已定义 |  |  | ● |  | ● | ● |  |
-| ☐ 未开始 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
-| ☐ 未开始 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
+| ◐ 部分 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong与checkedPlus；Char迭代、trim、StringBuilder等仍待后继合同 | P4 | 已定义 |  |  | ● |  | ● | ● |  |
+| ◐ 部分 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
+| ◐ 部分 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ☐ 未开始 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 | 需新增 |  |  | ● | ● | ● | ● |  |
-| ☐ 未开始 | L6b | time/sleep/math 基础 API | P4 | 需新增 |  |  | ● |  | ● | ● |  |
+| ◐ 部分 | L6b | time/sleep/math 基础 API | P4 | 需新增 |  |  | ● |  | ● | ● |  |
 | ▶ 进行中 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | P5 | — |  |  |  |  |  |  | ● |
 | ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | P5 | — |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | P5 | — |  |  |  |  | ● |  |  |
