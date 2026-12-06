@@ -11,7 +11,7 @@ mod slots;
 mod linear;
 mod prior_move;
 pub use linear::{LinearRejection, linear_diagnostics};
-pub use prior_move::unique_prior_move;
+pub use prior_move::{common_prior_move, unique_prior_move};
 
 #[derive(Debug)]
 pub struct Checked {

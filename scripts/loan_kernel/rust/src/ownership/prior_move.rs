@@ -1,4 +1,4 @@
-//! 对单次移动或借用不可用，在合法执行前缀上查找唯一的先前消费点。
+//! 对移动或借用不可用，在合法执行前缀上查找唯一的先前消费点。
 use super::{inspect_flow, inspect_recovery, transfer_block, validate_flow_input};
 use crate::Failure;
 use crate::input::{Argument, BlockId, Input, LocalId, Mode, Op, Span};
@@ -50,37 +50,54 @@ impl Entry {
 /// 多个失败操作、多个来源或从未持有值均返回 None。
 /// 输入超出支持的类型或联合路径预算，或不符合结构、存储合同，返回相应 Failure。
 pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
+    query(input, true)
+}
+
+/// 允许多个失败操作，但所有可达错误都必须是同一根的 MOVE_UNAVAILABLE。
+/// 只比较各合法执行前缀首次失败的消费来源。来源缺失或站点不同则返回 None。
+/// 支持的输入和错误优先级与 [unique_prior_move] 相同。
+pub fn common_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
+    query(input, false)
+}
+
+fn query(input: &Input, require_single_failure: bool) -> Result<Option<Span>, Failure> {
     validate_flow_input(input)?;
-    let mut failure = None;
-    let mut multiple = false;
+    let mut reports = Vec::new();
     let needs_witness = inspect_flow(input, |block, state| {
         transfer_block(
             input,
             block,
             state,
-            Some(&mut |_, diagnostic| {
-                multiple |= failure.is_some();
-                failure = Some(diagnostic);
-            }),
+            Some(&mut |_, diagnostic| reports.push(diagnostic)),
         )
     })?;
     if needs_witness {
         // 粗略合流可能多报。只用具体入口的报告，同一失败实参可从多个入口到达。
-        let mut previous = None;
-        multiple = false;
+        let mut sites = Vec::new();
         inspect_recovery(input, |block, index, diagnostic| {
-            let current = (block, index, diagnostic);
-            multiple |= previous.is_some_and(|prior| prior != current);
-            previous = Some(current);
+            sites.push((block, index, diagnostic));
         })?;
-        failure = previous.map(|(_, _, diagnostic)| diagnostic);
+        sites.dedup();
+        reports = sites
+            .into_iter()
+            .map(|(_, _, diagnostic)| diagnostic)
+            .collect();
     }
-    match failure {
-        Some((_, local, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE", _)) if !multiple => {
-            Ok(prior_site(input, local))
-        }
-        _ => Ok(None),
-    }
+    let Some(&(_, local, code, _)) = reports.first() else {
+        return Ok(None);
+    };
+    let eligible = if require_single_failure {
+        reports.len() == 1 && matches!(code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE")
+    } else {
+        reports
+            .iter()
+            .all(|&(_, other, code, _)| other == local && code == "MOVE_UNAVAILABLE")
+    };
+    Ok(if eligible {
+        prior_site(input, local)
+    } else {
+        None
+    })
 }
 
 fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
@@ -132,7 +149,7 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                 Op::Transfer { from, .. } | Op::BindOwn { from, .. } if *from == local => {
                     access(stmt.span, true)
                 }
-                // 转入当前根时，另一根 RHS 必已成功，否则全图唯一失败就不会属于当前根。
+                // 转入当前根时，另一根 RHS 必已成功，否则全图失败就不会都属于当前根。
                 Op::Init(to)
                 | Op::ReplaceFresh(to)
                 | Op::Transfer { to, .. }
