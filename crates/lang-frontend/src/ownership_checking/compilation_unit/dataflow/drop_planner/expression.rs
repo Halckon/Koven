@@ -286,7 +286,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 ..
             } => self.expression(operand, DropExpressionUse::Read, state),
             Expression::Propagate { value, .. } => {
-                self.expression(value, DropExpressionUse::Read, state)?;
+                if !self.expression(value, DropExpressionUse::Read, state)? {
+                    return Ok(false);
+                }
                 for owned in state.values.iter().rev() {
                     self.push_fact(PlannerDropFact::new(
                         PlannerDropPoint::ControlTransfer(id),
@@ -306,6 +308,22 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 ..
             } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
                 self.plan_elvis(id, left, right, selection, state)
+            }
+            Expression::Binary {
+                left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } => {
+                if !self.expression(left, DropExpressionUse::Read, state)? {
+                    return Ok(false);
+                }
+                let mut continuing = vec![state.clone()];
+                if self.expression(right, DropExpressionUse::Read, state)? {
+                    continuing.push(std::mem::take(state));
+                }
+                *state = super::model::merge_value_states(continuing);
+                Ok(true)
             }
             Expression::Binary {
                 left,

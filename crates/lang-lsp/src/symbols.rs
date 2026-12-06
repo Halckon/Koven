@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 
 use lang_frontend::{
     name_resolution::{SourceUnitId, SymbolKind as FrontSymbolKind, UnitDeclaration},
-    parser::{Item, NameMarker, ParsedFile},
+    parser::{ClassifierKind, Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
-    type_checking::{CompilationUnitTypes, UnitCallableSignature, UnitFieldSignature},
+    type_checking::{
+        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature, UnitFieldSignature,
+    },
 };
 use lsp_types::{DocumentSymbol, Location, SymbolInformation, SymbolKind, Uri};
 
@@ -147,6 +149,27 @@ pub(crate) fn document_symbols(
                         });
                     }
                 }
+                if let Some(parsed) = parsed_file {
+                    for (name, kind, full, sel) in
+                        ast_classifier_members(sources, parsed, decl.root())
+                    {
+                        if kind == SymbolKind::CONSTANT {
+                            let r = span_range(sources, full)?;
+                            let sr = span_range(sources, sel)?;
+                            #[allow(deprecated)]
+                            children.push(DocumentSymbol {
+                                name,
+                                detail: None,
+                                kind,
+                                tags: None,
+                                deprecated: None,
+                                range: r,
+                                selection_range: sr,
+                                children: None,
+                            });
+                        }
+                    }
+                }
             } else if let Some(ty_text) = format_unit_type(sig.ty(), typed, names) {
                 detail = Some(ty_text);
             }
@@ -186,7 +209,7 @@ pub(crate) fn document_symbols(
         out.push(DocumentSymbol {
             name: decl.name().to_owned(),
             detail,
-            kind: map_symbol_kind(decl.kind()),
+            kind: decl_symbol_kind(decl, typed, parsed_file),
             tags: None,
             deprecated: None,
             range,
@@ -235,12 +258,16 @@ pub(crate) fn workspace_symbols(
             .filter(|name| !name.is_default())
             .map(|name| name.segments().join("."));
 
+        let parsed = parsed_files
+            .iter()
+            .find(|p| p.source_id() == decl.name_span().source_id());
+
         if matches_query(decl.name(), &needle) {
             let range = span_range(sources, decl.name_span())?;
             #[allow(deprecated)]
             out.push(SymbolInformation {
                 name: decl.name().to_owned(),
-                kind: map_symbol_kind(decl.kind()),
+                kind: decl_symbol_kind(decl, typed, parsed),
                 tags: None,
                 deprecated: None,
                 location: Location::new(uri.clone(), range),
@@ -289,10 +316,7 @@ pub(crate) fn workspace_symbols(
                     });
                 }
             }
-        } else if let Some(parsed) = parsed_files
-            .iter()
-            .find(|p| p.source_id() == decl.name_span().source_id())
-        {
+        } else if let Some(parsed) = parsed {
             for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
                 if crate::symbols_kernel::is_workspace_fallback_member_kind(kind)
                     && matches_query(&name, &needle)
@@ -508,13 +532,81 @@ pub(crate) fn format_callable_detail(
         .map(|param| {
             let name = param.name().unwrap_or("_");
             let ty = format_unit_type(param.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
-            format!("{name}: {ty}")
+            let mode = match param.mode() {
+                ParameterMode::Value => "own ",
+                ParameterMode::Borrow => "",
+                ParameterMode::Inout => "inout ",
+            };
+            format!("{mode}{name}: {ty}")
         })
         .collect::<Vec<_>>()
         .join(", ");
     let ret =
         format_unit_type(callable.return_type(), typed, names).unwrap_or_else(|| "Unit".to_owned());
     format!("({params}) -> {ret}")
+}
+
+fn decl_symbol_kind(
+    decl: &UnitDeclaration,
+    typed: Option<&CompilationUnitTypes>,
+    parsed_file: Option<&ParsedFile>,
+) -> SymbolKind {
+    if decl.kind() == FrontSymbolKind::Classifier {
+        if let Some(nominal) = typed
+            .and_then(|t| t.signatures().declaration(decl.id()))
+            .and_then(|s| s.nominal())
+        {
+            return match nominal.kind() {
+                NominalKind::Interface => SymbolKind::INTERFACE,
+                NominalKind::EnumClass => SymbolKind::ENUM,
+                NominalKind::Object => SymbolKind::OBJECT,
+                NominalKind::Class | NominalKind::ValueClass => SymbolKind::CLASS,
+            };
+        }
+        if let Some(parsed) = parsed_file
+            && let Ok(node) = parsed.ast().items().get(decl.root())
+        {
+            let payload = match node.payload() {
+                Item::Modified { declaration, .. } => parsed
+                    .ast()
+                    .items()
+                    .get(*declaration)
+                    .ok()
+                    .map(|n| n.payload()),
+                other => Some(other),
+            };
+            if let Some(Item::Classifier(c)) = payload {
+                return match c.kind {
+                    ClassifierKind::Interface { .. } => SymbolKind::INTERFACE,
+                    ClassifierKind::EnumClass { .. } => SymbolKind::ENUM,
+                    ClassifierKind::Object { .. } => SymbolKind::OBJECT,
+                    _ => SymbolKind::CLASS,
+                };
+            }
+        }
+    }
+    map_symbol_kind(decl.kind())
+}
+
+pub(crate) fn format_enum_case_detail(
+    case: &lang_frontend::type_checking::UnitEnumCaseSignature,
+    enum_name: &str,
+    typed: &CompilationUnitTypes,
+    names: &lang_frontend::name_resolution::CompilationUnitNames,
+) -> String {
+    if case.payloads().is_empty() {
+        return enum_name.to_owned();
+    }
+    let params = case
+        .payloads()
+        .iter()
+        .map(|f| {
+            let ty = format_unit_type(f.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
+            format!("{}: {ty}", f.name())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("({params}) -> {enum_name}")
 }
 
 fn map_symbol_kind(kind: FrontSymbolKind) -> SymbolKind {

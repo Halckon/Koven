@@ -351,7 +351,9 @@ pub(crate) fn local_symbols_in_scope<'a>(
             }
             if matches!(
                 sym.kind(),
-                FrontSymbolKind::Variable | FrontSymbolKind::Constant
+                FrontSymbolKind::Variable
+                    | FrontSymbolKind::Constant
+                    | FrontSymbolKind::DestructuringBinding
             ) && is_offset_inside_own_initializer(parsed_file, sym.span(), offset)
             {
                 continue;

@@ -1,8 +1,9 @@
 use lang_frontend::{name_resolution::SymbolKind as FrontSymbolKind, type_checking::NominalKind};
 
 use super::semantic_tokens_kernel::{
-    MOD_READONLY, TT_CLASS, TT_ENUM, TT_INTERFACE, TT_PARAMETER, TT_VARIABLE, delta_encode_step,
-    diff_token_window, local_symbol_token_class, nominal_kind_token_type,
+    MOD_READONLY, MOD_STATIC, TT_CLASS, TT_ENUM, TT_ENUM_MEMBER, TT_INTERFACE, TT_PARAMETER,
+    TT_PROPERTY, TT_VARIABLE, delta_encode_step, diff_token_window, local_symbol_token_class,
+    nominal_kind_token_type,
 };
 
 #[test]
@@ -41,6 +42,22 @@ fn diff_token_window_and_classifications_match_contract() {
     assert_eq!(
         local_symbol_token_class(FrontSymbolKind::Variable, true),
         Some((TT_VARIABLE, 0))
+    );
+    assert_eq!(
+        local_symbol_token_class(FrontSymbolKind::DestructuringBinding, false),
+        Some((TT_VARIABLE, MOD_READONLY))
+    );
+    assert_eq!(
+        local_symbol_token_class(FrontSymbolKind::Field, false),
+        Some((TT_PROPERTY, MOD_READONLY))
+    );
+    assert_eq!(
+        local_symbol_token_class(FrontSymbolKind::Field, true),
+        Some((TT_PROPERTY, 0))
+    );
+    assert_eq!(
+        local_symbol_token_class(FrontSymbolKind::EnumVariant, false),
+        Some((TT_ENUM_MEMBER, MOD_STATIC))
     );
     assert_eq!(
         local_symbol_token_class(FrontSymbolKind::LambdaParameter, false),
