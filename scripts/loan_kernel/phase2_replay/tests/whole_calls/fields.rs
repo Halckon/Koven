@@ -472,6 +472,97 @@ fn two_calls(first_own: usize, fresh: usize, second_own: usize, returned: usize)
         )
 }
 
+fn compare_field_diagnostics(source: &str, errors: &[crate::whole_call_input::LocatedRejection]) {
+    use crate::compare::{Comparison, compare_diagnostics};
+    let expected = errors.iter().map(|d| {
+        let (code, origin) = match d.rejection.code {
+            "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE" => {
+                assert_eq!(d.rejection.conflict, None);
+                ("L0131", d.rejection.prior_move.expect("successful handoff"))
+            }
+            "LOAN_CONFLICT" => {
+                assert_eq!(d.rejection.prior_move, None);
+                ("L0135", d.rejection.conflict.expect("active loan"))
+            }
+            code => panic!("unexpected field diagnostic {code}"),
+        };
+        (code, d.primary, origin, d.parameter)
+    });
+    assert_eq!(
+        compare_diagnostics(source, expected),
+        Ok(Comparison::Match),
+        "{source}"
+    );
+}
+
+#[test]
+fn a_parameter_label_is_required_only_at_the_call() {
+    use crate::compare::{Comparison, compare_diagnostics};
+    let text = two_calls(0, 1, 1, 1);
+    let projected = crate::whole_call_input::projection(&text, "transfer").unwrap();
+    let errors = projected.diagnostics().unwrap();
+    let [field, returned] = &errors[..] else {
+        panic!("{errors:?}")
+    };
+    let formal = Some(field.parameter.unwrap());
+    for (call_label, return_label) in [(None, None), (formal, formal)] {
+        let wrong = [
+            (
+                "L0131",
+                field.primary,
+                field.rejection.prior_move.unwrap(),
+                call_label,
+            ),
+            (
+                "L0131",
+                returned.primary,
+                returned.rejection.prior_move.unwrap(),
+                return_label,
+            ),
+        ];
+        assert!(matches!(
+            compare_diagnostics(&text, wrong.into_iter()),
+            Ok(Comparison::Different(_))
+        ));
+    }
+}
+
+#[test]
+fn a_conflicting_move_leaves_the_root_available_for_return() {
+    let text = DURING_FIELD.replace("return unrelated", "return original");
+    let projected = crate::whole_call_input::projection(&text, "transfer").unwrap();
+    let errors = projected.diagnostics().unwrap();
+    let [call] = &errors[..] else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(call.rejection.code, "LOAN_CONFLICT");
+    assert_eq!(call.parameter, Some(site(60, 80)));
+    compare_field_diagnostics(&text, &errors);
+}
+
+#[test]
+fn a_later_handoff_after_a_conflict_explains_the_failed_return() {
+    // 只回填另一个根。original 在第一次调用中交付失败，第二次才移出。
+    let text = two_calls(1, 1, 0, 0).replace(
+        "inspect(original.id, unrelated)",
+        "inspect(original.id, original)",
+    );
+    let projected = crate::whole_call_input::projection(&text, "transfer").unwrap();
+    let errors = projected.diagnostics().unwrap();
+    let [call, returned] = &errors[..] else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(call.rejection.code, "LOAN_CONFLICT");
+    assert_eq!(returned.rejection.code, "MOVE_UNAVAILABLE");
+    let start = text.rfind("original)").unwrap();
+    assert_eq!(
+        returned.rejection.prior_move,
+        Some(site(start, start + "original".len()))
+    );
+    assert_eq!(returned.parameter, None);
+    compare_field_diagnostics(&text, &errors);
+}
+
 #[test]
 fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
     let names = ["original", "unrelated"];
@@ -480,7 +571,10 @@ fn a_second_field_call_uses_the_current_value_and_its_actual_argument_sites() {
             for own in 0..2 {
                 for returned in 0..2 {
                     let source = two_calls(first, fresh, own, returned);
-                    let (input, spans) = project_with_parameters(&source, "transfer").unwrap();
+                    let projected =
+                        super::whole_call_input::projection(&source, "transfer").unwrap();
+                    compare_field_diagnostics(&source, &projected.diagnostics().unwrap());
+                    let (input, spans) = (projected.input, projected.parameters);
                     assert_eq!(spans, [site(41, 58), site(60, 80)]);
                     assert_eq!(input.callees.len(), 1);
                     assert_eq!(input.types, [TypeClass::PureMoveOnly, TypeClass::Copyable]);
@@ -733,6 +827,29 @@ mod lexical {
             "class Resource(val id: Int)",
             "class Resource(val id: Int) { deinit() {} }",
         )
+    }
+
+    #[test]
+    fn unavailable_resource_field_and_return_can_have_different_origins() {
+        for first in 0..2 {
+            for returned in 0..2 {
+                let other = 1 - first;
+                let text = resource(&super::two_calls(first, other, other, returned));
+                let projected = crate::whole_call_input::projection(&text, "transfer").unwrap();
+                let errors = projected.diagnostics().unwrap();
+                let [field, result] = &errors[..] else {
+                    panic!("{errors:?}")
+                };
+                assert_ne!(field.primary, field.rejection.span);
+                assert!(field.parameter.is_some());
+                assert_eq!(result.parameter, None);
+                assert_eq!(
+                    field.rejection.prior_move == result.rejection.prior_move,
+                    first == returned
+                );
+                super::compare_field_diagnostics(&text, &errors);
+            }
+        }
     }
 
     #[test]

@@ -4,7 +4,10 @@ use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
     TypeClass, ValueParameter,
 };
-use koven_offline_kernel::{Failure, ownership::check_flow};
+use koven_offline_kernel::{
+    Failure,
+    ownership::{LinearRejection, check_flow, linear_diagnostics},
+};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
@@ -49,7 +52,7 @@ struct FieldUse {
 
 pub(super) struct Projection {
     pub(super) input: Input,
-    parameters: [Span; 2],
+    pub(super) parameters: [Span; 2],
     fields: Vec<FieldUse>,
     /// 按根槽编号保存原始字面量区间；移交得到的根沿用来源实例的打印。
     /// 移交和返回值移出不在本函数执行析构。
@@ -554,22 +557,69 @@ pub(super) fn check_with_field_location(
             local,
             span,
             ..
-        }) => {
-            let mut matches = projection
-                .fields
-                .iter()
-                .filter(|field| field.argument.local == *local && field.argument.span == *span);
-            match (matches.next(), matches.next()) {
-                (Some(field), None) => Some(field.name),
-                _ => None,
-            }
-        }
+        }) => field_name(&projection.fields, *local, *span),
         _ => None,
     };
     Ok((verdict, native_primary))
 }
 
-fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
+fn field_name(fields: &[FieldUse], local: usize, span: Span) -> Option<Span> {
+    let mut matches = fields
+        .iter()
+        .filter(|field| field.argument.local == local && field.argument.span == span);
+    match (matches.next(), matches.next()) {
+        (Some(field), None) => Some(field.name),
+        _ => None,
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct LocatedRejection {
+    pub(super) rejection: LinearRejection,
+    pub(super) primary: Span,
+    pub(super) parameter: Option<Span>,
+}
+
+impl Projection {
+    /// 内核保留完整实参。仅字段读取不可用时，前端主区间缩到该次访问的成员名。
+    pub(super) fn diagnostics(&self) -> Result<Vec<LocatedRejection>, String> {
+        let mut result = Vec::new();
+        for rejection in linear_diagnostics(&self.input).map_err(|e| format!("{e:?}"))? {
+            let op = &self.input.blocks[0].statements[rejection.statement].op;
+            let formal = |arguments: &[Argument]| {
+                let index = arguments
+                    .iter()
+                    .position(|arg| arg.local == rejection.local && arg.span == rejection.span)
+                    .ok_or("missing rejected call argument")?;
+                self.parameters
+                    .get(index)
+                    .copied()
+                    .ok_or("missing selected parameter")
+            };
+            let (primary, parameter) = match op {
+                Op::CallUnit { arguments, .. } => (rejection.span, Some(formal(arguments)?)),
+                Op::CallSharedFieldOwn { arguments, .. } => {
+                    let primary = if rejection.code == "LOAN_UNAVAILABLE" {
+                        field_name(&self.fields, rejection.local, rejection.span)
+                            .ok_or("missing unique field name for rejected read")?
+                    } else {
+                        rejection.span
+                    };
+                    (primary, Some(formal(arguments)?))
+                }
+                _ => (rejection.span, None),
+            };
+            result.push(LocatedRejection {
+                rejection,
+                primary,
+                parameter,
+            });
+        }
+        Ok(result)
+    }
+}
+
+pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, function_name)?;
         let facts = Source {
