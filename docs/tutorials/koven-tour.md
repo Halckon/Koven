@@ -2,7 +2,7 @@
 
 > **性质**：当前教程 · **状态**：current · **读取时机**：运行最小示例时 · **唯一真源**：本页源码，Guide 定义语义
 
-本页依据现行 [Guide v0.53](../guide/README.md)，展示已验的能力组合。每个具名 Koven fence 都已在库存登记。
+本页依据现行 [Guide v0.63](../guide/README.md)，展示已验的能力组合。每个具名 Koven fence 都已在库存登记。
 可执行与诊断示例有输出合同；`planned-thread` 仅登记状态和原因，尚无输出合同，不计通过。
 单文件例使用 `kovenc build source.ko -o program`，运行生成产物，再使用 `kovenc run source.ko`。
 输出合同见 `examples.json`；尚未执行的恢复验收不会标为通过。
@@ -460,6 +460,54 @@ fun showRecord(line: String): Unit {
 fun main(): Unit {
     val rows = "温度=25\r\npressure=12x\nvoltage=\npower=9223372036854775808\ncomment".lines()
     for (row in rows) { showRecord(row) }
+}
+```
+
+## numbers-and-text
+
+Guide v0.54–v0.62 新增的数值与文本能力：整数字面量随对侧定型（`big + 1` 仍是 `Long`）；
+`koven.math.sqrt` 与浮点显示；浮点到整数的显式截断 `toInt()`；Char 码点 `code` 与 `Char(code)`；
+以及 `koven.text` 的字节级查询。`indexOfBytes` 返回 UTF-8 **字节**偏移（`温度` 占 6 字节），
+可直接交给 `sliceBytes`；`parseInt` 与 `parseLong` 共享词法与错误分类。
+
+```koven numbers-and-text
+import koven.math.sqrt
+import koven.text.byteLength
+import koven.text.indexOfBytes
+import koven.text.parseInt
+import koven.text.sliceBytes
+import koven.text.startsWith
+
+fun doubled(line: String): Unit {
+    val at = line.indexOfBytes("=")
+    if (at == -1) {
+        println("no separator")
+        return
+    }
+    val value = line.sliceBytes(at + 1, line.byteLength())
+    when (value) {
+        is Ok -> {
+            val parsed = parseInt(value.success)
+            when (parsed) {
+                is Ok -> println("${parsed.success * 2}")
+                is Err -> println("not an Int")
+            }
+        }
+        is Err -> println("bad range")
+    }
+}
+
+fun main(): Unit {
+    val big: Long = 4000000000L
+    println("${big + 1}")
+    val side = 3.0
+    println("${sqrt(side * side + 16.0)}")
+    println("${7.9.toInt()} ${'K'.code} ${Char(97)}")
+    val line = "温度=21"
+    if (line.startsWith("温度")) { println("${line.indexOfBytes("=")}") }
+    doubled(line)
+    doubled("压力=12x")
+    doubled("comment")
 }
 ```
 
