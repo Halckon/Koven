@@ -331,6 +331,29 @@ fn pure_move_slots_are_released_apart_from_lexical_drops_but_share_flags() {
         "DOUBLE_DROP: 3 对状态为 Moved 的 1 执行重复析构"
     );
 
+    // 显式词法槽离域时，仍可能持有的纯移动值同样另列，并由占用标志决定是否释放。
+    let mut scoped = fixture(vec![
+        block(
+            &[(Op::StorageLive(1), 1), (Op::Init(1), 2), (Op::Init(0), 4)],
+            Edge::Branch(1, 2),
+        ),
+        block(&[(Op::Move(1), 10)], Edge::Goto(3)),
+        block(&[], Edge::Goto(3)),
+        block(&[(Op::StorageDead(1), 30)], Edge::Return),
+    ]);
+    scoped.types.push(TypeClass::PureMoveOnly);
+    scoped.locals[1].ty = 1;
+    scoped.locals[1].scoped = true;
+    let plan = dag_flags(&scoped).unwrap();
+    assert_eq!(plan.returns[&3], [held(0, true, &[(0, 2)])]);
+    assert_eq!(plan.storage_ends, [].into());
+    assert_eq!(
+        plan.immediate.storage_ends,
+        [((3, 0), held(1, false, &[(0, 1)]))].into()
+    );
+    assert_eq!(plan.immediate.returns, [].into());
+    assert_eq!(plan.flags, [1].into());
+
     // 其他清理计划没有立即释放的表示，继续只接受词法资源。
     assert_eq!(
         graph::validate(input.clone()).unwrap_err(),

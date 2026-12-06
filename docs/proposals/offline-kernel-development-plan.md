@@ -1113,7 +1113,7 @@ cargo run --quiet --locked --offline --example trace_handoffs |
 
 ### 纯移动槽的立即释放
 
-`cleanup::dag_flags` 接受纯移动槽与词法资源混合的无环图。两类槽一起检查可用性、借用和存储开闭，再按同一程序点汇总占用。纯移动槽的返回、覆盖和离域释放列在 `immediate` 中，不进入词法动作的逆声明序。两类槽共用占用标志：条件持有的纯移动槽同样需要标志，确定为空的槽没有动作。依赖固定的 `graph::validate` 的计划查询没有立即释放的表示，仍拒绝纯移动局部。Python IR2 按局部的析构策略核对合并后的计划，删掉纯移动槽的出口释放、覆盖前释放或移交后的标志清除，分别报 `LEAK_ON_RETURN`、`OVERWRITE_WITHOUT_DROP` 和 `DOUBLE_DROP`。本切片只验证手写中立图，未接 Phase 2 源码和固定编译器对照。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test replay flag_plan::pure_move_slots`。[混合标志计划](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)
+`cleanup::dag_flags` 接受纯移动槽与词法资源混合的无环图。两类槽一起检查可用性、借用和存储开闭，再按同一程序点汇总占用。纯移动槽的返回、覆盖和离域释放列在 `immediate` 中，不进入词法动作的逆声明序。两类槽共用占用标志：条件持有的纯移动槽同样需要标志，确定为空的槽没有动作。`flow_flags` 及依赖 `graph::validate` 的计划查询没有立即释放的表示，仍拒绝纯移动局部。Python IR2 按局部的析构策略核对合并后的出口与覆盖释放，删掉纯移动槽的出口释放、覆盖前释放或移交后的标志清除，分别报 `LEAK_ON_RETURN`、`OVERWRITE_WITHOUT_DROP` 和 `DOUBLE_DROP`。该桥不编码显式存储边界，离域释放只有 Rust 断言。本切片只验证手写中立图，未接 Phase 2 源码和固定编译器对照。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test replay flag_plan::pure_move_slots`。[混合标志计划](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)
 
 ### 有限轨迹核验的峰值内存
 
