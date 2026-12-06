@@ -1,8 +1,8 @@
-# Koven v0.56：Copyable、布局、构造与结构移动
+# Koven v0.57：Copyable、布局、构造与结构移动
 
-> **性质**：规范性语言规范 · **状态**：current（v0.56） · **读取时机**：实现或评审 Copyable、Box、有限布局、构造和结构化移动时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.57） · **读取时机**：实现或评审 Copyable、Box、有限布局、构造和结构化移动时 · **唯一真源**：本页
 
-本页是现行 Koven v0.56 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.57 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## `Copyable` 推导与显式 Opt-out 边界
 
@@ -144,28 +144,30 @@ move-after-use、drop、容器类型、`Transferable`、companion 或 codegen。
 
 省略类型实参时按以下封闭顺序求解，不能交换步骤或从后续使用反推：
 
-1. 先按源码顺序检查已经定型的非 lambda 构造 operand，并用
+1. 先读取在进入本次 construction 检查前已经独立确定、完整规范化且不含 constructor-local /
+   deferred unknown 的 expected type，例如显式变量/返回标注、已定型的 enclosing context，或唯一
+   且已经实例化的 callable 参数；可空 expected type 取其非空内层。只有其外层 identity 精确等于
+   本次 nominal root 或 intrinsic Box 时，才按声明顺序一次取得全部类型实参，不再从 operand
+   推导。尚有多个 overload 候选时的 candidate-local expected type，以及仍需由本次 construction
+   反向完成的外层泛型 callable 参数，都不能作为第 1 步输入。
+2. 没有第 1 步可用的 expected type 时，按源码顺序检查已经定型的非 lambda 构造 operand，并用
    [候选实例化与 Bound](07-calls-lambdas-closures.md#候选实例化与-bound)的精确结构匹配从对应
    字段/payload/Box 参数提取类型参数；无 expected type 的数字字面量先按
-   [字面量规则](03-types-generics.md#相容字面量与运算符)默认定型。
-2. 若仍有未决参数，只能读取在进入本次 construction 检查前已经独立确定、完整规范化且不含
-   constructor-local / deferred unknown 的 expected type，例如显式变量/返回标注、已定型的
-   enclosing context，或唯一且已经实例化的 callable 参数。只有其外层 identity 精确等于本次
-   nominal root 或 intrinsic Box 时，才按声明顺序补齐类型实参。尚有多个 overload 候选时的
-   candidate-local expected type，以及仍需由本次 construction 反向完成的外层泛型 callable
-   参数，都不能作为第 2 步输入；此时必须由 operand 得到完整解或显式写出 constructor 类型
-   实参。operand 与合法 expected type 对同一参数给出不同规范化 `TypeId` 时推导失败，不做
-   common type、widening 或型变。
+   [字面量规则](03-types-generics.md#相容字面量与运算符)默认定型。不同 operand 对同一参数给出
+   不同规范化 `TypeId`，或仍有未决参数时推导失败，不做 common type、widening 或型变。
 3. 获得完整替换后检查 interface、`Copyable`、`Transferable` bound，再用替换后的 Value 参数
-   类型单向检查全部 operand 与 lambda。lambda body 不参与第 1/2 步推导；只剩 lambda 能提供
-   类型信息时必须写显式类型实参或提供第 2 步允许的独立、完整同 root expected type。
+   类型单向检查全部 operand 与 lambda；operand 与替换后的参数类型不符时（包括与第 1 步
+   expected type 冲突）按普通类型不匹配在该 operand 上报告。lambda body 不参与第 1/2 步推导；
+   只剩 lambda 能提供类型信息时必须写显式类型实参或提供第 1 步允许的独立、完整同 root
+   expected type。
 
 这项 expected-result 规则是 constructor/case 的窄化例外，不改变
 [泛型 Callable 实例化](07-calls-lambdas-closures.md#泛型-callable-实例化与-overload-lambda-隔离)的
 单向规则。它使 `val ok: Result<Int, String> = Result.Ok(1)`、
-`val empty: Empty<String> = Empty()` 和泛型无 payload case
-`val none: Option<Int> = Option.None` 可确定；脱离同 root expected type 的 `Empty()` /
-`Option.None`，或只有被第 2 步排除的 candidate-local expected 时使用 L0144，而不是发明
+`val wide: Holder<Long> = Holder(1)`（字面量按 `Long` 定型）、`val empty: Empty<String> = Empty()`
+和泛型无 payload case `val none: Option<Int> = Option.None` 可确定；`val bad: Holder<String> = Holder(1)`
+在 `1` 上报告类型不匹配。脱离同 root expected type 的 `Empty()` / `Option.None`，或只有被第 1 步
+排除的 candidate-local expected 时使用 L0144，而不是发明
 `Option<Int>.None` 新语法。成功实例 key 由构造 target
 和声明顺序的完整类型实参组成，与源码是否显式无关。
 
@@ -202,7 +204,7 @@ move-after-use、drop、容器类型、`Transferable`、companion 或 codegen。
 | 错误码 | 稳定含义 | primary / 关联位置 |
 |---|---|---|
 | L0143 | type-position callee 不是可构造的 class/value class/case/intrinsic Box | primary 为 callee 名称；label 指向实际 type 声明（若有） |
-| L0144 | constructor/case 无法从 operand 与合法的独立同 root expected type 得到完整一致的类型实参 | primary 为 constructor/case 名称；labels 指向未决/冲突类型参数声明 |
+| L0144 | 没有合法的独立同 root expected type 时，constructor/case 无法从 operand 得到完整一致的类型实参 | primary 为 constructor/case 名称；labels 指向未决/冲突类型参数声明 |
 | L0145 | 单态 nominal/enum/Box 的 target size/alignment/payload storage 无法表示 | primary 为触发实例化的 constructor/type use；label 指向来源类型声明或超限字段/case |
 
 L0091、L0093、L0115、L0141 继续分别表示 arity、interface、`Copyable`、`Transferable` bound；

@@ -1,8 +1,8 @@
-# Koven v0.56：一致性、Phase 与实施边界
+# Koven v0.57：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.56） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.57） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.56 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.57 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -519,3 +519,9 @@ v0.55 继承 v0.54。[无库缓冲的 stderr](13-program-runtime-standard-librar
 v0.56 继承 v0.55。[基础数学 `koven.math`](13-program-runtime-standard-library.md#基础数学-kovenmath)经显式导入的
 标准源提供；Phase 4/5 的定向验收覆盖每个重载的普通值、整数 `MIN_VALUE` 的 abort 与 `checkedAbs`、
 浮点 NaN、`±0.0`、无穷与半数取偶，单文件与项目入口逐字节一致。
+
+## v0.57 启用边界
+
+v0.57 继承 v0.56，[constructor 类型实参推导](11-copyability-layout-construction.md#类型实参与受控-expected-result-推导)
+先采用独立、完整的同 root expected type，再由 operand 推导。Phase 2 的定向验收覆盖 expected type 定型字面量
+operand、可空 expected type、expected 与 operand 冲突时 operand 上的 L0084，以及无 expected 时冲突 operand 的 L0144。

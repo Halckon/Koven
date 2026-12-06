@@ -41,5 +41,6 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.54 浮点 Display 文本启用账本](migrations/v0.54-enablement.md)
 - [v0.55 无库缓冲 stderr 启用账本](migrations/v0.55-enablement.md)
 - [v0.56 基础数学启用账本](migrations/v0.56-enablement.md)
+- [v0.57 constructor 推导顺序启用账本](migrations/v0.57-enablement.md)
 - [v0.49 Result 异载体传播启用账本](migrations/v0.49-enablement.md)
 - [v0.48 Map 中缀求值顺序启用账本](migrations/v0.48-enablement.md)
