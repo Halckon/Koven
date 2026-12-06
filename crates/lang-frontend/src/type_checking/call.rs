@@ -174,7 +174,7 @@ pub struct CallDescriptor {
     instance: CallableInstanceKey,
     return_type: TypeId,
     result_source: super::CallableResultSource,
-    text_primitive: Option<super::TextPrimitiveKind>,
+    text_primitive: Option<super::StandardPrimitiveKind>,
     range_construction: Option<super::RangeConstructionDescriptor<ExpressionId, TypeId>>,
     receiver: Option<CallReceiverDescriptor>,
     arguments: Vec<CallArgumentDescriptor>,
@@ -184,11 +184,11 @@ pub struct CallDescriptor {
 
 impl CallDescriptor {
     /// 返回本次成功调用所绑定的可信文本存储操作。
-    pub const fn text_primitive(&self) -> Option<super::TextPrimitiveKind> {
+    pub const fn text_primitive(&self) -> Option<super::StandardPrimitiveKind> {
         self.text_primitive
     }
     #[cfg(test)]
-    pub(crate) fn set_text_primitive(&mut self, kind: super::TextPrimitiveKind) {
+    pub(crate) fn set_text_primitive(&mut self, kind: super::StandardPrimitiveKind) {
         self.text_primitive = Some(kind);
     }
 

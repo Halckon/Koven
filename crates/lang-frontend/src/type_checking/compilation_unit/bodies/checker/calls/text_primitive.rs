@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     source::Span,
-    type_checking::{IntrinsicTypeConstructor, text_primitive::TextOperandType},
+    type_checking::{IntrinsicTypeConstructor, text_primitive::PrimitiveOperandType},
 };
 
 impl BodyChecker<'_> {
@@ -145,10 +145,10 @@ impl BodyChecker<'_> {
         Ok(Some(result))
     }
 
-    fn text_operand_type(&mut self, shape: TextOperandType) -> UnitTypeId {
+    fn text_operand_type(&mut self, shape: PrimitiveOperandType) -> UnitTypeId {
         match shape {
-            TextOperandType::Builtin(builtin) => self.builtin(builtin),
-            TextOperandType::Bytes => {
+            PrimitiveOperandType::Builtin(builtin) => self.builtin(builtin),
+            PrimitiveOperandType::Bytes => {
                 let element = self.builtin(BuiltinType::UByte);
                 self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
                     constructor: IntrinsicTypeConstructor::Array,

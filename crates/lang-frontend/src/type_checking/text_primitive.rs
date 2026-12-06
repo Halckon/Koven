@@ -1,10 +1,12 @@
-//! Storage-only text operations. Public algorithms remain in the trusted Koven source.
+//! 标准源专属原语：文本存储、标准流写入（SPEC-0842/0878）与浮点数学（SPEC-0879）。
+//! 公开算法留在可信 Koven 源码中。文件名与调用描述访问器 `text_primitive()` 保持原名：
+//! 前者是 F6 形式化工作流的路径触发条件，后者遍布 E3 Refine 的准入判定。
 use super::{BuiltinType, ExternalTypeBinding, IntrinsicCallable, TypeEnvironment};
 use crate::{name_resolution::ExternalSymbolId, source::SourceId};
 
-/// 封闭的文本存储原语；只有宿主授权的文本源可发布对应调用事实。
+/// 封闭的标准源原语；只有宿主授权的对应标准源可发布调用事实。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum TextPrimitiveKind {
+pub enum StandardPrimitiveKind {
     /// 读取已经满足 Int 长度不变量的 UTF-8 字节数。
     ByteLength,
     /// 读取范围内的一个字节，非法索引 Abort。
@@ -86,15 +88,15 @@ impl MathOperation {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum TextOperandType {
+pub(crate) enum PrimitiveOperandType {
     Builtin(BuiltinType),
     Bytes,
 }
 
-impl TextPrimitiveKind {
-    pub(crate) fn signature(self) -> (&'static [TextOperandType], TextOperandType) {
+impl StandardPrimitiveKind {
+    pub(crate) fn signature(self) -> (&'static [PrimitiveOperandType], PrimitiveOperandType) {
         use BuiltinType::{Double, Float, Int, String, UByte};
-        use TextOperandType::{Builtin as B, Bytes};
+        use PrimitiveOperandType::{Builtin as B, Bytes};
         match self {
             Self::Math {
                 operation,
@@ -131,9 +133,9 @@ impl TypeEnvironment {
     pub(crate) fn text_primitive_kind(
         &self,
         external: ExternalSymbolId,
-    ) -> Option<TextPrimitiveKind> {
+    ) -> Option<StandardPrimitiveKind> {
         match self.binding(external) {
-            Some(ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::Text(kind))) => {
+            Some(ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::Primitive(kind))) => {
                 Some(*kind)
             }
             _ => None,

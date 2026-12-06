@@ -125,7 +125,7 @@ mod string_length;
 mod text_extension;
 mod text_primitive;
 pub use text_extension::{BoundTextExtensionKind as TextExtensionKind, TextExtensionBinding};
-pub use text_primitive::{MathOperation, TextPrimitiveKind};
+pub use text_primitive::{MathOperation, StandardPrimitiveKind};
 
 use crate::name_resolution::NameEnvironment;
 
@@ -251,23 +251,23 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         ("rangeView", IntrinsicCallable::RangeView),
         (
             "textByteLength",
-            IntrinsicCallable::Text(TextPrimitiveKind::ByteLength),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::ByteLength),
         ),
         (
             "textByteAt",
-            IntrinsicCallable::Text(TextPrimitiveKind::ByteAt),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::ByteAt),
         ),
         (
             "textUtf8ErrorOffset",
-            IntrinsicCallable::Text(TextPrimitiveKind::Utf8ErrorOffset),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::Utf8ErrorOffset),
         ),
         (
             "textCopyBytes",
-            IntrinsicCallable::Text(TextPrimitiveKind::CopyBytes),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::CopyBytes),
         ),
         (
             "textCopySlice",
-            IntrinsicCallable::Text(TextPrimitiveKind::CopySlice),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::CopySlice),
         ),
     ]
     .map(|(name, callable)| {
@@ -284,16 +284,16 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         .flat_map(|double| {
             MathOperation::ALL
                 .into_iter()
-                .map(move |operation| TextPrimitiveKind::Math { operation, double })
+                .map(move |operation| StandardPrimitiveKind::Math { operation, double })
         })
         .map(|kind| {
-            let TextPrimitiveKind::Math { operation, double } = kind else {
+            let StandardPrimitiveKind::Math { operation, double } = kind else {
                 unreachable!("only math kinds are enumerated here")
             };
             let symbol = names
                 .declare_function(operation.primitive_name(double))
                 .expect("math primitive names must remain unique");
-            (symbol, IntrinsicCallable::Text(kind))
+            (symbol, IntrinsicCallable::Primitive(kind))
         })
         .collect::<Vec<_>>();
     let stdout_write = names.register_stdout_write_primitive();
@@ -302,13 +302,13 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     types
         .bind_intrinsic_callable(
             stdout_write,
-            IntrinsicCallable::Text(TextPrimitiveKind::StdoutWrite),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::StdoutWrite),
         )
         .expect("the stdout primitive symbol must match its type environment");
     types
         .bind_intrinsic_callable(
             stderr_write,
-            IntrinsicCallable::Text(TextPrimitiveKind::StderrWrite),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::StderrWrite),
         )
         .expect("the stderr primitive symbol must match its type environment");
     for (symbol, callable) in math_primitives {
@@ -363,7 +363,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
             .expect("fresh intrinsic callable symbols must match their type environment");
         if matches!(
             callable,
-            IntrinsicCallable::Text(TextPrimitiveKind::ByteLength | TextPrimitiveKind::ByteAt)
+            IntrinsicCallable::Primitive(
+                StandardPrimitiveKind::ByteLength | StandardPrimitiveKind::ByteAt
+            )
         ) {
             names.register_path_text_primitive(symbol);
         }
@@ -540,20 +542,20 @@ mod tests {
             );
         }
         for (name, kind) in [
-            ("textByteLength", super::TextPrimitiveKind::ByteLength),
-            ("textByteAt", super::TextPrimitiveKind::ByteAt),
+            ("textByteLength", super::StandardPrimitiveKind::ByteLength),
+            ("textByteAt", super::StandardPrimitiveKind::ByteAt),
             (
                 "textUtf8ErrorOffset",
-                super::TextPrimitiveKind::Utf8ErrorOffset,
+                super::StandardPrimitiveKind::Utf8ErrorOffset,
             ),
-            ("textCopyBytes", super::TextPrimitiveKind::CopyBytes),
-            ("textCopySlice", super::TextPrimitiveKind::CopySlice),
-            ("stdOutputWrite", super::TextPrimitiveKind::StdoutWrite),
-            ("stdErrorWrite", super::TextPrimitiveKind::StderrWrite),
+            ("textCopyBytes", super::StandardPrimitiveKind::CopyBytes),
+            ("textCopySlice", super::StandardPrimitiveKind::CopySlice),
+            ("stdOutputWrite", super::StandardPrimitiveKind::StdoutWrite),
+            ("stdErrorWrite", super::StandardPrimitiveKind::StderrWrite),
         ] {
             assert_eq!(
                 binding(name),
-                &ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::Text(kind))
+                &ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::Primitive(kind))
             );
         }
         assert!(

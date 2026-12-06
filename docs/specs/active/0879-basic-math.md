@@ -43,5 +43,8 @@
 
 未在本机运行：Linux x86_64 原生与 sanitizer（CI）；完整 codegen lib 与 frontend 全量。
 
-实现说明：数学原语沿用 `TextPrimitiveKind`（新增 `Math` 变体）以复用既有的调用描述与 Refine 准入路径，
-避免改动 E3 Refine 的多处准入判定；该枚举名已不再只表示文本原语，记为命名债。
+实现说明：数学原语并入既有标准源原语族（新增 `Math` 变体）以复用调用描述与 Refine 准入路径，
+避免改动 E3 Refine 的多处准入判定。按用户同意，原 `TextPrimitiveKind`/`TextOperandType`/`IntrinsicCallable::Text`
+更名为 `StandardPrimitiveKind`/`PrimitiveOperandType`/`IntrinsicCallable::Primitive`；`text_primitive.rs` 文件名
+（F6 工作流路径触发）与描述访问器 `text_primitive()`（E3 准入判定）保持原名。F6 Lean 模型中的同名类型属形式化
+轨道，不在本片修改。

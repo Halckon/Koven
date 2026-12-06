@@ -7,7 +7,7 @@ use lang_frontend::{
     source::Span,
     type_checking::{
         BuiltinType, CheckedIntegerOperator, IntegerOperationKind, IntegerRangeOperationKind,
-        ParameterMode, StringOperationKind, TextPrimitiveKind, UnitTypeKind,
+        ParameterMode, StandardPrimitiveKind, StringOperationKind, UnitTypeKind,
     },
 };
 
@@ -421,13 +421,15 @@ impl Builder<'_, '_> {
     pub(super) fn text_primitive_call(
         &mut self,
         expression: ExpressionId,
-        kind: TextPrimitiveKind,
+        kind: StandardPrimitiveKind,
         lowered: &[Slot],
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let op = match (kind, lowered) {
-            (TextPrimitiveKind::CopyBytes, [source]) => ROp::StringCopyBytes { source: *source },
-            (TextPrimitiveKind::CopySlice, [source, start, end]) => {
+            (StandardPrimitiveKind::CopyBytes, [source]) => {
+                ROp::StringCopyBytes { source: *source }
+            }
+            (StandardPrimitiveKind::CopySlice, [source, start, end]) => {
                 let start = self.text_index_slot(*start, span)?;
                 let end = self.text_index_slot(*end, span)?;
                 ROp::StringCopySlice {
@@ -436,13 +438,15 @@ impl Builder<'_, '_> {
                     end,
                 }
             }
-            (TextPrimitiveKind::Utf8ErrorOffset, [source]) => {
+            (StandardPrimitiveKind::Utf8ErrorOffset, [source]) => {
                 ROp::Utf8ErrorOffset { source: *source }
             }
-            (TextPrimitiveKind::ByteLength, [source]) => ROp::StringByteLength { source: *source },
-            (TextPrimitiveKind::StdoutWrite, [source]) => ROp::StdoutWrite { source: *source },
-            (TextPrimitiveKind::StderrWrite, [source]) => ROp::StderrWrite { source: *source },
-            (TextPrimitiveKind::ByteAt, [source, index]) => {
+            (StandardPrimitiveKind::ByteLength, [source]) => {
+                ROp::StringByteLength { source: *source }
+            }
+            (StandardPrimitiveKind::StdoutWrite, [source]) => ROp::StdoutWrite { source: *source },
+            (StandardPrimitiveKind::StderrWrite, [source]) => ROp::StderrWrite { source: *source },
+            (StandardPrimitiveKind::ByteAt, [source, index]) => {
                 let index = self.text_index_slot(*index, span)?;
                 ROp::StringByteAt {
                     source: *source,
@@ -450,7 +454,7 @@ impl Builder<'_, '_> {
                 }
             }
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
-            (TextPrimitiveKind::Math { operation, .. }, operands) => {
+            (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);
                 match operands {
                     [left] if !operation.is_binary() => ROp::FloatArithmetic {
