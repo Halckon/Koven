@@ -278,3 +278,103 @@ fun test(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn hover_renders_method_header_and_highlight_tracks_parenthesized_write() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///method_hover_write/main.ko".parse().expect("uri");
+
+    let src = "\
+class Counter(public var value: Int) {
+    /// Increment counter by `delta`.
+    public fun bump(delta: Int): Int = this.value + delta
+}
+
+fun run(): Int {
+    var x = 1
+    (x) = 2
+    val c = Counter(x)
+    return c.bump(3)
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. Hover on `c.bump(3)` should show full method header & doc comment, not bare `fun bump`.
+    let bump_pos = position_of(src, "bump(3)", 0);
+    send_request(
+        &client,
+        RequestId::from(824_i32),
+        lsp_types::request::HoverRequest::METHOD,
+        serde_json::to_value(lsp_types::HoverParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: bump_pos,
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .expect("hover"),
+    );
+    let hover: Option<lsp_types::Hover> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let hover_text = match hover.expect("hover").contents {
+        lsp_types::HoverContents::Markup(m) => m.value,
+        other => panic!("unexpected hover: {other:?}"),
+    };
+    assert!(
+        hover_text.contains("public fun bump(delta: Int): Int"),
+        "expected full method signature in hover, got {hover_text:?}"
+    );
+    assert!(
+        hover_text.contains("Increment counter by `delta`."),
+        "expected doc comment in method hover, got {hover_text:?}"
+    );
+
+    // 2. DocumentHighlight on `(x) = 2` should classify `x` as WRITE.
+    let x_write_pos = position_of(src, "(x) = 2", 0);
+    let x_write_pos = Position::new(x_write_pos.line, x_write_pos.character + 1);
+    send_request(
+        &client,
+        RequestId::from(825_i32),
+        lsp_types::request::DocumentHighlightRequest::METHOD,
+        serde_json::to_value(lsp_types::DocumentHighlightParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: x_write_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("highlight"),
+    );
+    let highlights: Option<Vec<lsp_types::DocumentHighlight>> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let highlights = highlights.expect("highlights");
+    assert!(
+        highlights.iter().any(|h| {
+            h.range.start == x_write_pos && h.kind == Some(lsp_types::DocumentHighlightKind::WRITE)
+        }),
+        "expected WRITE highlight on parenthesized `(x) = 2`, got {highlights:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

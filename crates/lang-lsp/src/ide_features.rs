@@ -3,7 +3,7 @@
 use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitSymbolId},
-    parser::ParsedFile,
+    parser::{Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
     type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
 };
@@ -239,7 +239,7 @@ fn describe_target(
         return (Some(fallback), docs);
     }
 
-    // 2. Local symbol (val/var/parameter/field/type param/etc.)
+    // 2. Local symbol (val/var/parameter/field/type param/member fun/etc.)
     if let Some(unit_names) = names
         .source_units()
         .iter()
@@ -250,6 +250,20 @@ fn describe_target(
             .iter()
             .find(|s| s.span() == target_span)
     {
+        if symbol.kind() == SymbolKind::Function {
+            let ast_span = parsed_files
+                .iter()
+                .find(|p| p.source_id() == target_span.source_id())
+                .and_then(|p| find_function_item_span(p, target_span));
+            let header = extract_declaration_header(target_text, ast_span, target_span.start());
+            if !header.is_empty() {
+                let docs = extract_leading_doc_comment(
+                    target_text,
+                    ast_span.map_or(target_span.start(), Span::start),
+                );
+                return (Some(header), docs);
+            }
+        }
         let unit_symbol = UnitSymbolId::new(target_unit, symbol.id());
         let ty_suffix = typed
             .and_then(|t| {
@@ -318,6 +332,37 @@ fn variable_declared_with_var(text: &str, name_start: usize) -> bool {
         prev.map(|l| l.kind()),
         Some(LexemeKind::Token(TokenKind::Keyword(Keyword::Var)))
     )
+}
+
+fn find_function_item_span(parsed: &ParsedFile, name_span: Span) -> Option<Span> {
+    let mut best: Option<Span> = None;
+    for (_, node) in parsed.ast().items().iter() {
+        let matches = match node.payload() {
+            Item::Function {
+                name: NameMarker::Present(s),
+                ..
+            } => *s == name_span,
+            Item::Modified { declaration, .. } => parsed
+                .ast()
+                .items()
+                .get(*declaration)
+                .ok()
+                .is_some_and(|inner| {
+                    matches!(
+                        inner.payload(),
+                        Item::Function { name: NameMarker::Present(s), .. } if *s == name_span
+                    )
+                }),
+            _ => false,
+        };
+        if matches {
+            let span = node.span();
+            if best.is_none_or(|b| span.len() > b.len()) {
+                best = Some(span);
+            }
+        }
+    }
+    best
 }
 
 fn extract_declaration_header(text: &str, ast_span: Option<Span>, name_offset: usize) -> String {
