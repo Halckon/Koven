@@ -51,6 +51,10 @@ def integerBounds (ty : BuiltinType) : Option (Int × Int) :=
 def isIntegerType (ty : BuiltinType) : Bool :=
   (integerBounds ty).isSome
 
+/-- Guide 05 §36.2（v0.58）：Float/Double 常量只经字面量、引用与前缀 `+`/`-` 求值。 -/
+def isFloatType (ty : BuiltinType) : Bool :=
+  ty == .float || ty == .double
+
 def evalIntegerDivRem (ty : BuiltinType) (isDiv : Bool) (left right : Int) : Option Int :=
   match integerBounds ty with
   | none => none
@@ -68,7 +72,7 @@ def shiftMask (width : Nat) (right : Nat) : Nat :=
 def acceptsPrefixOperand (op : PrefixOperator) (ty : BuiltinType) : Bool :=
   match op with
   | .not => ty == .boolean
-  | .plus | .minus => isIntegerType ty
+  | .plus | .minus => isIntegerType ty || isFloatType ty
 
 def acceptsBinaryOperand (op : BinaryOperator) (ty : BuiltinType) : Bool :=
   match op with
@@ -80,7 +84,7 @@ def acceptsBinaryOperand (op : BinaryOperator) (ty : BuiltinType) : Bool :=
   | _ => false
 
 def acceptsConstantType (ty : BuiltinType) : Bool :=
-  isIntegerType ty || ty == .boolean || ty == .char || ty == .string
+  isIntegerType ty || isFloatType ty || ty == .boolean || ty == .char || ty == .string
 
 /-- Theorem 1 (`unbounded`): `checkedStringLength` is exact, bounded, and commutative. -/
 theorem checkedStringLength_exact_and_bounded (left right : Nat) :
@@ -151,9 +155,11 @@ theorem restoreSigned_in_bounds_and_shiftMask_lt_width
 /-- Theorem 5 (`complete finite domain`): Exact prefix operand and constant type domains. -/
 theorem acceptsPrefix_and_constantType_exact (op : PrefixOperator) (ty : BuiltinType) :
     (acceptsPrefixOperand op ty = true ↔
-      (op = .not ∧ ty = .boolean) ∨ ((op = .plus ∨ op = .minus) ∧ isIntegerType ty = true)) ∧
+      (op = .not ∧ ty = .boolean) ∨
+      ((op = .plus ∨ op = .minus) ∧ (isIntegerType ty = true ∨ isFloatType ty = true))) ∧
     (acceptsConstantType ty = true ↔
-      isIntegerType ty = true ∨ ty = .boolean ∨ ty = .char ∨ ty = .string) := by
+      isIntegerType ty = true ∨ isFloatType ty = true ∨
+      ty = .boolean ∨ ty = .char ∨ ty = .string) := by
   cases op <;> cases ty <;> decide
 
 /-- Theorem 6 (`complete finite domain`): Exact binary operand domain partition. -/

@@ -1002,6 +1002,10 @@
   <text x="8708" y="105" text-anchor="middle" font-size="13">constructor 类型</text>
   <text x="8708" y="123" text-anchor="middle" font-size="13">实参先读 expected </text>
   <text x="8708" y="141" text-anchor="middle" font-size="13">type</text>
+  <rect x="8852" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="8972" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0881</text>
+  <text x="8972" y="105" text-anchor="middle" font-size="13">Float 与 Double</text>
+  <text x="8972" y="123" text-anchor="middle" font-size="13"> 常量</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，551 份</text>

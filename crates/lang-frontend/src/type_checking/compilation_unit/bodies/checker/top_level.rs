@@ -169,7 +169,7 @@ impl BodyChecker<'_> {
             };
             self.emit(
                 codes::INVALID_CONSTANT_TYPE,
-                "constant type must be Boolean, an integer, Char, or String",
+                "constant type must be Boolean, an integer, Float, Double, Char, or String",
                 span,
             )?;
         } else {

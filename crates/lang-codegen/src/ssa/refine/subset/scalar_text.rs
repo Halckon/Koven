@@ -852,6 +852,14 @@ impl Checker<'_, '_> {
                 Some(UnitTypeKind::Builtin(BuiltinType::Char))
             ),
             lang_frontend::type_checking::ConstValue::String(_) => self.string(ty),
+            lang_frontend::type_checking::ConstValue::Float(_) => matches!(
+                self.kind(ty),
+                Some(UnitTypeKind::Builtin(BuiltinType::Float))
+            ),
+            lang_frontend::type_checking::ConstValue::Double(_) => matches!(
+                self.kind(ty),
+                Some(UnitTypeKind::Builtin(BuiltinType::Double))
+            ),
         };
         if supported {
             self.migrated = true;

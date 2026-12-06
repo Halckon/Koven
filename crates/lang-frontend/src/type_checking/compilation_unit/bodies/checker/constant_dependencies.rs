@@ -482,7 +482,10 @@ impl BodyChecker<'_> {
                 .map_err(TypeCheckingError::from)?;
             match node.payload() {
                 Expression::Literal(
-                    LiteralKind::Boolean(_) | LiteralKind::Integer(_) | LiteralKind::Char,
+                    LiteralKind::Boolean(_)
+                    | LiteralKind::Integer(_)
+                    | LiteralKind::Float(_)
+                    | LiteralKind::Char,
                 ) => {}
                 Expression::String { parts }
                     if parts.iter().all(|part| matches!(part, StringPart::Text(_))) => {}

@@ -14,6 +14,24 @@ fn math_overloads_match_kotlin_math_on_both_entries() {
 }
 
 /// 整数 `abs(MIN_VALUE)` 沿 Guide 04 溢出规则 abort（不同于 Kotlin 的环绕），不 abort 的入口是 `checkedAbs`。
+/// SPEC-0881：Float/Double 常量按位物化；`-0.0` 保留符号，常量间引用与对象内常量同样可用。
+#[test]
+fn float_constants_materialize_exact_bits_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+const val HALF: Float = -0.5f
+const val NEGATIVE_ZERO: Double = -0.0
+const val COPY: Double = +NEGATIVE_ZERO
+object Limits { const val TINY: Double = 0.1 }
+
+fun main(): Unit {
+    println("${HALF} ${NEGATIVE_ZERO} ${COPY} ${Limits.TINY} ${1.0 / NEGATIVE_ZERO}")
+}
+"#,
+        b"-0.5 -0.0 -0.0 0.1 -Infinity\n",
+    );
+}
+
 #[test]
 fn integer_abs_of_min_value_aborts() {
     let directory = TestDirectory::create();

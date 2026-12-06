@@ -29,7 +29,10 @@ impl Checker<'_> {
             let valid = match node.payload() {
                 Expression::Error => return Ok(()),
                 Expression::Literal(
-                    LiteralKind::Integer(_) | LiteralKind::Boolean(_) | LiteralKind::Char,
+                    LiteralKind::Integer(_)
+                    | LiteralKind::Float(_)
+                    | LiteralKind::Boolean(_)
+                    | LiteralKind::Char,
                 ) => true,
                 Expression::Group { expression } => {
                     pending.push(*expression);
