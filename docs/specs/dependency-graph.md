@@ -192,6 +192,7 @@ subgraph Gactive["现行 active"]
   S0886["S0886<br/>koven.text 字节级查询与 parseInt"]
   S0887["S0887<br/>Box 访问面与 case 类型测试措辞同步"]
   S0888["S0888<br/>tour 数值与文本示例及 README 实测校正"]
+  S0889["S0889<br/>thread 结果类型统一为 T"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -611,6 +612,7 @@ ARCH --> S0872
 | SPEC-0886 | active | [0886-text-queries.md](active/0886-text-queries.md) |
 | SPEC-0887 | active | [0887-guide-box-case-sync.md](active/0887-guide-box-case-sync.md) |
 | SPEC-0888 | active | [0888-tour-numbers-text.md](active/0888-tour-numbers-text.md) |
+| SPEC-0889 | active | [0889-thread-result-type.md](active/0889-thread-result-type.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

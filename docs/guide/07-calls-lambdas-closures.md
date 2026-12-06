@@ -1,8 +1,8 @@
-# Koven v0.63：调用、Lambda 与 Closure
+# Koven v0.64：调用、Lambda 与 Closure
 
-> **性质**：规范性语言规范 · **状态**：current（v0.63） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.64） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.63 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.64 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Closure Capture 与跨线程转移
 
@@ -489,13 +489,13 @@ Phase 2 先按源码顺序解析每个 argument 的类型和表达式类别，�
 | `arrayOf(...)` / `listOf(...)` / `mutableListOf(...)` | 每个元素位置都是内部重复的 `Value T`，等价于重复 `own` |
 | `Array<T>(size, initializer)` / `List<T>(size, initializer)` | 两个参数均为 `Borrow`；类型依次为 `Int`、`(Int) -> T`，后者的无标记 `Int` 参数同样是 `Borrow` |
 | `MutableList<T>.add(value)` | `Value T`，声明端 `own` |
-| `thread(task)` | `Value (move () -> Unit)`，声明端 `own` |
+| `thread(task)` | `Value (move () -> T)`，声明端 `own`；`T` 须 `Transferable`，结果由 `join(): T` 交付（v0.64） |
 | `channel<T>()`、`join()`、`receive()` | 无参数 |
 | `Sender<T>.send(value)` | `Value T`，声明端 `own` |
 
 其中 `(Int) -> T` 的 `Int` 参数无 marker，因此是 `Borrow`；表格中的“声明端 `own`”只解释
 规范签名，不是调用点语法。上表所有 `Value` 与 `Borrow` 参数在调用点都不写 marker。
-`println` 的可打印类型集合、channel / thread 的具体返回类型及普通集合算法由对应 Phase 2 / 5
+`println` 的可打印类型集合、channel 的具体返回类型及普通集合算法由对应 Phase 2 / 5
 规范确定；这些留白不允许改变上表的模式或让 parser 按名称特判。
 
 具名函数 `ValueParameter`、函数类型参数和 `CallArgument` 共用现行 AST / parser。声明 marker
