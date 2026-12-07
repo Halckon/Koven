@@ -46,10 +46,8 @@ fn verify_codegen_fold_negated_i32_index_no_overflow() {
     let value: i32 = kani::any();
     let has_negation: bool = kani::any();
     let negate: bool = kani::any();
-    // Soundness precondition: negate implies has_negation in production.
-    kani::assume(!negate || has_negation);
     let result = fold_negated_i32_index(value, has_negation, negate);
-    if has_negation && value == i32::MIN {
+    if (has_negation || negate) && value == i32::MIN {
         assert_eq!(result, None);
     } else {
         assert!(result.is_some());

@@ -256,12 +256,30 @@ impl Path {
                     }
                     self.disposed = Some(selected);
                 } else {
-                    let allowed = (self.nonempty == Some(false) || self.local.is_some())
-                        && take(&mut self.incoming, owner)
-                        || self.outer.is_some() && take(&mut self.thin, owner)
-                        || self.choose_local == Some(false) && take(&mut self.list, owner);
-                    if !allowed {
+                    let matches_incoming = self.incoming == Some(id);
+                    let matches_thin = self.thin == Some(id);
+                    let matches_list = self.list == Some(id);
+                    let nonempty_false = self.nonempty == Some(false);
+                    let has_local = self.local.is_some();
+                    let has_outer = self.outer.is_some();
+                    let choose_local_false = self.choose_local == Some(false);
+                    if !lang_codegen_kernel::nested_carrier_gate::is_nested_early_drop_allowed(
+                        nonempty_false,
+                        has_local,
+                        matches_incoming,
+                        has_outer,
+                        matches_thin,
+                        choose_local_false,
+                        matches_list,
+                    ) {
                         return None;
+                    }
+                    if (nonempty_false || has_local) && matches_incoming {
+                        self.incoming.take();
+                    } else if has_outer && matches_thin {
+                        self.thin.take();
+                    } else if choose_local_false && matches_list {
+                        self.list.take();
                     }
                 }
             }

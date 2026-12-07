@@ -138,16 +138,27 @@ pub(super) fn verify(module: &Module, f: &Function) -> Option<()> {
     let incoming = f.block(when_false.target)?;
     let local_done = blocks_branch(local)?;
     let incoming_done = blocks_branch(incoming)?;
-    if local_done.target != incoming_done.target {
-        return None;
-    }
     let done = f.block(local_done.target)?;
-    if [entry.id, local.id, incoming.id, done.id]
+    let distinct_four = [entry.id, local.id, incoming.id, done.id]
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>()
         .len()
-        != 4
-    {
+        == 4;
+    let carrier_count = |block: &Block| {
+        block
+            .parameters
+            .iter()
+            .copied()
+            .filter(|id| is_carrier(module, f, *id))
+            .count()
+    };
+    if !lang_codegen_kernel::rhs_join_gate::is_rhs_diamond_topology(
+        local_done.target == incoming_done.target,
+        distinct_four,
+        carrier_count(local),
+        carrier_count(incoming),
+        carrier_count(done),
+    ) {
         return None;
     }
 
@@ -155,18 +166,8 @@ pub(super) fn verify(module: &Module, f: &Function) -> Option<()> {
     let local_cb = receive(f, when_true, *cb)?;
     let incoming_list = receive(f, when_false, *list)?;
     let incoming_cb = receive(f, when_false, *cb)?;
-    for (block, expected) in [(local, local_cb), (incoming, incoming_cb)] {
-        if !is_carrier(module, f, expected)
-            || block
-                .parameters
-                .iter()
-                .copied()
-                .filter(|id| is_carrier(module, f, *id))
-                .count()
-                != 1
-        {
-            return None;
-        }
+    if !is_carrier(module, f, local_cb) || !is_carrier(module, f, incoming_cb) {
+        return None;
     }
     let constructed = formed_and_retired(module, f, local, local_list, local_cb)?;
     let false_ops = relevant(f, incoming)?;
@@ -180,16 +181,7 @@ pub(super) fn verify(module: &Module, f: &Function) -> Option<()> {
     }
 
     let selected = receive(f, local_done, constructed)?;
-    if receive(f, incoming_done, incoming_cb)? != selected
-        || !is_carrier(module, f, selected)
-        || done
-            .parameters
-            .iter()
-            .copied()
-            .filter(|id| is_carrier(module, f, *id))
-            .count()
-            != 1
-    {
+    if receive(f, incoming_done, incoming_cb)? != selected || !is_carrier(module, f, selected) {
         return None;
     }
     let last = relevant(f, done)?;

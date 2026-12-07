@@ -606,23 +606,33 @@ pub(in crate::ssa) fn verify_cfg_types(
                 );
             }
             TerminatorKind::Return { values } => {
-                if function.borrow_return.is_some() || function.never_returns {
-                    errors.push(VerifyError {
-                        kind: VerifyErrorKind::ReturnType { index: 0 },
-                        location: VerifyLocation::Terminator(block.id),
-                        origin: Some(terminator.origin.clone()),
-                    });
+                let header_and_arity_valid =
+                    lang_codegen_kernel::function_header_gate::is_valid_normal_return_terminator(
+                        function.borrow_return.is_some(),
+                        function.never_returns,
+                        values.len(),
+                        function.return_types.len(),
+                    );
+                if !header_and_arity_valid {
+                    if function.borrow_return.is_some() || function.never_returns {
+                        errors.push(VerifyError {
+                            kind: VerifyErrorKind::ReturnType { index: 0 },
+                            location: VerifyLocation::Terminator(block.id),
+                            origin: Some(terminator.origin.clone()),
+                        });
+                    }
+                    if values.len() != function.return_types.len() {
+                        errors.push(VerifyError {
+                            kind: VerifyErrorKind::ReturnArity {
+                                expected: function.return_types.len(),
+                                actual: values.len(),
+                            },
+                            location: VerifyLocation::Terminator(block.id),
+                            origin: Some(terminator.origin.clone()),
+                        });
+                    }
                 }
-                if values.len() != function.return_types.len() {
-                    errors.push(VerifyError {
-                        kind: VerifyErrorKind::ReturnArity {
-                            expected: function.return_types.len(),
-                            actual: values.len(),
-                        },
-                        location: VerifyLocation::Terminator(block.id),
-                        origin: Some(terminator.origin.clone()),
-                    });
-                } else {
+                if values.len() == function.return_types.len() {
                     for (index, (value, expected)) in
                         values.iter().zip(&function.return_types).enumerate()
                     {

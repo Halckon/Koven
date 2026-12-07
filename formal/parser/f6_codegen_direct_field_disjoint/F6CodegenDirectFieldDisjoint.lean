@@ -26,7 +26,7 @@ def pathDisjointFromReceiverField (path : DirectPath) (root ty field : Nat) : Bo
 def i32Min : Int := -2147483648
 
 def foldNegatedI32Index (value : Int) (hasNegation negate : Bool) : Option Int :=
-  if hasNegation && value == i32Min then none
+  if (hasNegation || negate) && value == i32Min then none
   else if negate then some (-value)
   else some value
 

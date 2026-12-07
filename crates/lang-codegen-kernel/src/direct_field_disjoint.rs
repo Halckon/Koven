@@ -84,7 +84,7 @@ pub const fn fold_negated_i32_index(value: i32, has_negation: bool, negate: bool
     if has_negation && value == i32::MIN {
         None
     } else if negate {
-        Some(-value)
+        value.checked_neg()
     } else {
         Some(value)
     }

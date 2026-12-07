@@ -717,15 +717,23 @@ fn has_exclusive_loan(
     let provider = element_swap::projection_provider(function, place)
         .filter(|loan| state.loans.contains(loan));
     state.loans.iter().any(|loan| {
-        lang_codegen_kernel::exclusive_loan_conflict::place_exclusive_loan_conflicts(
-            loan_kind(function, *loan) == LoanKind::Exclusive,
-            aliases.overlap(EntityId::Place(place), EntityId::Loan(*loan)),
-            aliases
+        let is_exclusive = loan_kind(function, *loan) == LoanKind::Exclusive;
+        let overlaps =
+            is_exclusive && aliases.overlap(EntityId::Place(place), EntityId::Loan(*loan));
+        let disjoint = overlaps
+            && aliases
                 .direct_fields
-                .disjoint_elements(EntityId::Place(place), EntityId::Loan(*loan)),
-            provider.is_some_and(|source| {
+                .disjoint_elements(EntityId::Place(place), EntityId::Loan(*loan));
+        let same_or_ancestor = overlaps
+            && !disjoint
+            && provider.is_some_and(|source| {
                 reborrows.same_origin(source, *loan) || reborrows.has_exact_ancestor(source, *loan)
-            }),
+            });
+        lang_codegen_kernel::exclusive_loan_conflict::place_exclusive_loan_conflicts(
+            is_exclusive,
+            overlaps,
+            disjoint,
+            same_or_ancestor,
         )
     })
 }

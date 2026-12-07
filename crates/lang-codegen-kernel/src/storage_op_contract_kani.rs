@@ -61,4 +61,14 @@ fn verify_nullable_loan_presence_and_field_exchange() {
             )
         );
     }
+    let fc: bool = kani::any();
+    let unit: bool = kani::any();
+    let closure: bool = kani::any();
+    let repl_match: bool = kani::any();
+    let loan_excl: bool = kani::any();
+    let res_single: bool = kani::any();
+    assert_eq!(
+        field_exchange_contract_holds(fc, unit, closure, repl_match, loan_excl, res_single),
+        is_exchangeable_storage_type(fc, unit, closure) && repl_match && loan_excl && res_single
+    );
 }

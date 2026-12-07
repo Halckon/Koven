@@ -36,4 +36,5 @@ fn fold_negated_i32_index_rejects_min_with_negation() {
     assert_eq!(fold_negated_i32_index(i32::MIN, true, true), None);
     assert_eq!(fold_negated_i32_index(5, true, true), Some(-5));
     assert_eq!(fold_negated_i32_index(5, true, false), Some(5));
+    assert_eq!(fold_negated_i32_index(i32::MIN, false, true), None);
 }

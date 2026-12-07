@@ -18,7 +18,12 @@ MANIFEST_PATH = REPO_ROOT / "formal/parser/f6_lean_manifest.json"
 def verify_slice(entry: dict) -> int:
     wd = REPO_ROOT / entry["working_directory"]
     mod = entry["module"]
-    expected = set(entry["theorems"])
+    raw_theorems = entry.get("theorems")
+    if not isinstance(raw_theorems, list) or not raw_theorems:
+        sys.exit(f"error: slice {mod} has empty or missing theorems list")
+    expected = set(raw_theorems)
+    if len(expected) != len(raw_theorems):
+        sys.exit(f"error: slice {mod} has duplicate theorem names in manifest")
 
     subprocess.run(["lake", "build"], cwd=wd, check=True)
     subprocess.run(
@@ -75,6 +80,33 @@ def main() -> None:
     args = parser.parse_args()
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    if not isinstance(manifest, list) or not manifest:
+        sys.exit("error: f6_lean_manifest.json must be a non-empty list")
+
+    seen_dirs: set[str] = set()
+    seen_mods: set[str] = set()
+    for entry in manifest:
+        wd_str = entry.get("working_directory", "")
+        mod_str = entry.get("module", "")
+        if not wd_str or wd_str in seen_dirs:
+            sys.exit(f"error: missing or duplicate working_directory in manifest: {wd_str!r}")
+        if not mod_str or mod_str in seen_mods:
+            sys.exit(f"error: missing or duplicate module in manifest: {mod_str!r}")
+        seen_dirs.add(wd_str)
+        seen_mods.add(mod_str)
+
+    if not args.filter:
+        disk_dirs = {
+            f"formal/parser/{p.name}"
+            for p in (REPO_ROOT / "formal/parser").iterdir()
+            if p.is_dir() and p.name.startswith("f6_")
+        }
+        missing_from_manifest = sorted(disk_dirs - seen_dirs)
+        if missing_from_manifest:
+            sys.exit(
+                f"error: formal/parser/f6_* directories missing from manifest: {missing_from_manifest}"
+            )
+
     selected = [
         e
         for e in manifest
