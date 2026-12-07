@@ -175,6 +175,7 @@ subgraph Gactive["现行 active"]
   S0896["S0896<br/>Equatable 泛型上界"]
   S0897["S0897<br/>相等运算的 Equatable 准入"]
   S0898["S0898<br/>project manifest 语言版本字段"]
+  S0899["S0899<br/>教程补充 Equatable 上界与语言版本字段"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -556,6 +557,7 @@ ARCH --> S0872
 | SPEC-0896 | active | [0896-equatable-bound.md](active/0896-equatable-bound.md) |
 | SPEC-0897 | active | [0897-equality-capability.md](active/0897-equality-capability.md) |
 | SPEC-0898 | active | [0898-project-language-version.md](active/0898-project-language-version.md) |
+| SPEC-0899 | active | [0899-tour-equatable-bound.md](active/0899-tour-equatable-bound.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
