@@ -744,6 +744,12 @@ impl BodyChecker<'_> {
                     "type argument does not satisfy its Hashable bound",
                     "Hashable bound declared here",
                 ),
+                UnitTypeParameterBound::Capability(Capability::Equatable) => (
+                    !self.is_equatable_type(argument),
+                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                    "type argument does not satisfy its Equatable bound",
+                    "Equatable bound declared here",
+                ),
                 UnitTypeParameterBound::Any | UnitTypeParameterBound::Error => continue,
             };
             if failed {
@@ -907,6 +913,10 @@ impl BodyChecker<'_> {
 
     pub(super) fn is_hashable_type(&self, ty: UnitTypeId) -> bool {
         self.signatures.satisfies_hashable_bound(ty)
+    }
+
+    pub(super) fn is_equatable_type(&self, ty: UnitTypeId) -> bool {
+        self.signatures.satisfies_equatable_bound(ty)
     }
 
     pub(super) fn normalize_environment_type(&mut self, ty: &EnvironmentType) -> UnitTypeId {

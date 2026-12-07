@@ -18,6 +18,26 @@ use crate::{
 use super::{CallRecovery, Checker, ExprCheck, container::ContainerCall};
 
 impl Checker<'_> {
+    /// SPEC-0896：判定给定类型是否满足 `Equatable` 能力约束（与 compilation-unit 同一保守子集）。
+    pub(in crate::type_checking) fn is_equatable_type(&self, ty: TypeId) -> bool {
+        match self.kind(ty) {
+            TypeKind::Builtin(builtin) => builtin.has_equatable_implementation(),
+            TypeKind::TypeParameter(symbol) => self
+                .type_parameters
+                .iter()
+                .find(|descriptor| descriptor.symbol() == *symbol)
+                .is_some_and(|descriptor| {
+                    matches!(
+                        descriptor.bound(),
+                        TypeParameterBound::Capability(
+                            Capability::Equatable | Capability::Hashable
+                        )
+                    )
+                }),
+            _ => self.is_hashable_type(ty),
+        }
+    }
+
     /// 判定给定类型是否满足 `Hashable` 能力约束。
     pub(in crate::type_checking) fn is_hashable_type(&self, ty: TypeId) -> bool {
         match self.kind(ty) {

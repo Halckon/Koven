@@ -39,6 +39,7 @@ pub(super) enum BoundFailureKind {
     Copyable,
     Transferable,
     Hashable,
+    Equatable,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,6 +70,7 @@ impl Checker<'_> {
                 self.transferability_of(actual) == Transferability::Transferable
             }
             TypeParameterBound::Capability(Capability::Hashable) => self.is_hashable_type(actual),
+            TypeParameterBound::Capability(Capability::Equatable) => self.is_equatable_type(actual),
         })
     }
 
@@ -237,6 +239,9 @@ impl Checker<'_> {
                 TypeParameterBound::Capability(Capability::Hashable) => {
                     (!self.is_hashable_type(actual)).then_some(BoundFailureKind::Hashable)
                 }
+                TypeParameterBound::Capability(Capability::Equatable) => {
+                    (!self.is_equatable_type(actual)).then_some(BoundFailureKind::Equatable)
+                }
             };
             if let Some(kind) = kind {
                 return Ok(Err(InstantiationFailure::Bound {
@@ -352,6 +357,10 @@ impl Checker<'_> {
                         self.hashable_type_argument_bound_code,
                         "type argument does not satisfy its Hashable bound",
                     ),
+                    BoundFailureKind::Equatable => (
+                        self.hashable_type_argument_bound_code,
+                        "type argument does not satisfy its Equatable bound",
+                    ),
                 };
                 self.emit_with_label(
                     code,
@@ -452,7 +461,9 @@ impl Checker<'_> {
                     Some(
                         TypeParameterBound::Any
                         | TypeParameterBound::Interface(_)
-                        | TypeParameterBound::Capability(Capability::Copyable | Capability::Hashable),
+                        | TypeParameterBound::Capability(
+                            Capability::Copyable | Capability::Hashable | Capability::Equatable,
+                        ),
                     )
                     | None => Transferability::NotTransferable,
                 }

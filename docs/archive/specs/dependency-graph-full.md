@@ -746,6 +746,7 @@ subgraph Gactive["现行 active"]
   S0888["S0888<br/>tour 数值与文本示例及 README 实测校正"]
   S0889["S0889<br/>thread 结果类型统一为 T"]
   S0895["S0895<br/>受限线程 API 归入 koven.concurrent"]
+  S0896["S0896<br/>Equatable 泛型上界"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2109,6 +2110,7 @@ S0875 --> S0884
 S0877 --> S0884
 S0883 --> S0884
 S0889 --> S0895
+S0895 --> S0896
 ```
 
 ## 节点链接
@@ -2850,6 +2852,7 @@ S0889 --> S0895
 | SPEC-0888 | active | [0888-tour-numbers-text.md](../../specs/active/0888-tour-numbers-text.md) |
 | SPEC-0889 | active | [0889-thread-result-type.md](../../specs/active/0889-thread-result-type.md) |
 | SPEC-0895 | active | [0895-koven-concurrent-package.md](../../specs/active/0895-koven-concurrent-package.md) |
+| SPEC-0896 | active | [0896-equatable-bound.md](../../specs/active/0896-equatable-bound.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

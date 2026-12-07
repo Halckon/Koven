@@ -479,6 +479,17 @@ impl SignatureCollector<'_> {
                                 CapabilityState::No
                             }
                         }
+                        UnitTypeParameterBound::Capability(Capability::Equatable) => {
+                            if self.has_unbound_external_head(argument) {
+                                CapabilityState::Unknown
+                            } else if self
+                                .is_equatable_type_with_inline_errors(argument, invalid_inline)
+                            {
+                                CapabilityState::Yes
+                            } else {
+                                CapabilityState::No
+                            }
+                        }
                         _ => continue,
                     };
                     if state == CapabilityState::No {
@@ -509,6 +520,11 @@ impl SignatureCollector<'_> {
                     codes::HASHABLE_TYPE_ARGUMENT_BOUND,
                     "type argument does not satisfy its Hashable bound",
                     "Hashable bound declared here",
+                ),
+                UnitTypeParameterBound::Capability(Capability::Equatable) => (
+                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                    "type argument does not satisfy its Equatable bound",
+                    "Equatable bound declared here",
                 ),
                 _ => continue,
             };
@@ -740,6 +756,30 @@ impl SignatureCollector<'_> {
                 self.type_parameters.get(&symbol).is_some_and(|parameter| {
                     parameter.bound() == UnitTypeParameterBound::Capability(Capability::Hashable)
                 })
+            },
+            |ty| match self.copyability(ty, None, invalid_inline) {
+                CapabilityState::Yes => Copyability::Copyable,
+                CapabilityState::No => Copyability::MoveOnly,
+                CapabilityState::Unknown => Copyability::Unknown,
+                CapabilityState::Error => Copyability::Error,
+            },
+        )
+    }
+
+    /// SPEC-0896：签名阶段的 Equatable 判定，与函数体阶段共用同一保守子集。
+    fn is_equatable_type_with_inline_errors(
+        &self,
+        ty: UnitTypeId,
+        invalid_inline: &BTreeSet<DeclarationId>,
+    ) -> bool {
+        crate::type_checking::compilation_unit::hashability::is_equatable_type(
+            &self.types,
+            ty,
+            |declaration| self.nominals.get(&declaration),
+            |symbol| {
+                self.type_parameters
+                    .get(&symbol)
+                    .map(|parameter| parameter.bound())
             },
             |ty| match self.copyability(ty, None, invalid_inline) {
                 CapabilityState::Yes => Copyability::Copyable,

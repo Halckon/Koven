@@ -848,6 +848,7 @@ impl<'a> Checker<'a> {
             TypeKind::Capability(Capability::Copyable) => "Copyable".to_owned(),
             TypeKind::Capability(Capability::Transferable) => "Transferable".to_owned(),
             TypeKind::Capability(Capability::Hashable) => "Hashable".to_owned(),
+            TypeKind::Capability(Capability::Equatable) => "Equatable".to_owned(),
             TypeKind::IntegerLiteral(_) => "integer literal".to_owned(),
             TypeKind::Error => "<error>".to_owned(),
             TypeKind::Deferred(reason) => format!("<deferred:{reason:?}>"),

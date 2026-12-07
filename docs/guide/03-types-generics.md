@@ -1,8 +1,8 @@
-# Koven v0.65：类型与泛型
+# Koven v0.66：类型与泛型
 
-> **性质**：规范性语言规范 · **状态**：current（v0.65） · **读取时机**：实现或评审类型引用、类型检查、泛型实例化与名义关系时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.66） · **读取时机**：实现或评审类型引用、类型检查、泛型实例化与名义关系时 · **唯一真源**：本页
 
-本页是现行 Koven v0.65 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.66 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 基础类型与类型种类
 
@@ -239,7 +239,8 @@ Borrow。四者的满足条件：
   只有在 `A == B` 时相同，不从接口关系推导协变/逆变。
 - 无显式 bound 的类型参数等价于顶层约束 `Any`，但参数本身在单态化后有具体表示，不等于把
   值擦除成运行时 `Any`。显式单一 bound 只允许：一个可带类型实参的 interface，或编译器
-  预声明的 `Copyable` / `Transferable` 能力；显式 `Any` 与省略 bound 等价。普通
+  预声明的 `Copyable` / `Transferable` 能力，或[值语义能力](#值语义能力) `Equatable` / `Hashable` /
+  `Comparable`（v0.66）；显式 `Any` 与省略 bound 等价。普通
   class/value/enum/object、nullable、函数
   类型和另一个类型参数不能作为 v1 上界；这种精确限制避免引入类继承、交集类型和递归
   F-bound。
@@ -343,6 +344,7 @@ Borrow。四者的满足条件：
 | L0091 | 名义类型实参数量不等于声明参数数量 | primary 为 use-site 类型实参表或类型名；label 指向声明参数表/名称 |
 | L0092 | 类型参数 bound 不是 `Any`、interface 或预声明能力 | primary 为 bound TypeRef；label 指向类型参数名称 |
 | L0093 | 类型实参不满足已可判定的 interface bound | primary 为该实参；label 指向声明 bound |
+| L0161 | 类型实参不满足值语义能力 bound（`Equatable`/`Hashable`，v0.66 登记） | primary 为该实参；label 指向声明 bound |
 | L0094 | interface 被用于需要运行时值表示的位置 | primary 为完整 TypeRef；label 指向 interface 声明 |
 | L0095 | class-family supertype 不是 interface，或同一 interface 声明重复实例化 | primary 为后出现的 supertype；label 指向实际声明或首次实例 |
 | L0096 | interface 继承图形成环 | primary 为闭环 edge 的 TypeRef；label 按路径顺序指向先前 edge |

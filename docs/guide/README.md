@@ -1,10 +1,10 @@
-# Koven v0.65 语言规范
+# Koven v0.66 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.65） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.66） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.65 -->
+<!-- current-guide: v0.66 -->
 
-本规范定义 Koven v0.65。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.66。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -36,6 +36,8 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 | 权威边界、Phase、门禁和明确非目标 | [一致性与实施边界](15-conformance-and-staging.md) |
 
 ## 版本与边界
+
+- v0.66 继承 v0.65，Guide 03 泛型 bound 规则与值语义能力统一（可写 `Equatable`/`Hashable`/`Comparable`），登记 L0161。
 
 - v0.65 继承 v0.64，受限线程 API 由标准 package `koven.concurrent` 显式 import 提供，不再称预声明。
 
