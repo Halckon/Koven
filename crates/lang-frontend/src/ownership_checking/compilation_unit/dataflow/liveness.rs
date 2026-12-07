@@ -442,11 +442,25 @@ impl Builder<'_, '_> {
             }
             Expression::Group { expression } => self.expression(expression, usage, live_after),
             Expression::String { parts } => {
-                let mut live = live_after;
-                for part in parts.into_iter().rev() {
-                    if let StringPart::Interpolation { expression, .. } = part {
-                        live = self.expression(expression, ExpressionUse::Read, live)?;
-                    }
+                let expressions: Vec<_> = parts
+                    .into_iter()
+                    .filter_map(|part| match part {
+                        StringPart::Interpolation { expression, .. } => Some(expression),
+                        StringPart::Text(_) | StringPart::Error(_) => None,
+                    })
+                    .collect();
+                let terminating = expressions.iter().position(|&expression| {
+                    self.checker
+                        .is_nothing_expression(self.checker.unit_expression(expression))
+                });
+                let evaluated = terminating.map_or(expressions.len(), |index| index + 1);
+                let mut live = if terminating.is_some() {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
+                for expression in expressions.into_iter().take(evaluated).rev() {
+                    live = self.expression(expression, ExpressionUse::Read, live)?;
                 }
                 Ok(live)
             }
@@ -544,7 +558,12 @@ impl Builder<'_, '_> {
                         if let WhenCondition::Expression(expression)
                         | WhenCondition::Contains { expression, .. } = condition
                         {
-                            let (can_match, can_miss) = if subject.is_none() {
+                            let (can_match, can_miss) = if self
+                                .checker
+                                .is_nothing_expression(self.checker.unit_expression(expression))
+                            {
+                                (false, false)
+                            } else if subject.is_none() {
                                 self.checker.ordinary_condition_outcomes(expression)
                             } else {
                                 (true, true)
@@ -607,13 +626,23 @@ impl Builder<'_, '_> {
                     .chain(self.index_roots.iter().copied())
                     .collect())
             }
-            Expression::NonNullAssert { operand, .. } => self.expression(
-                operand,
-                ExpressionUse::Consume {
-                    parameter_span: None,
-                },
-                live_after,
-            ),
+            Expression::NonNullAssert { operand, .. } => {
+                let after = if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(id))
+                {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
+                self.expression(
+                    operand,
+                    ExpressionUse::Consume {
+                        parameter_span: None,
+                    },
+                    after,
+                )
+            }
             Expression::Prefix { operand, .. }
             | Expression::Cast {
                 expression: operand,
@@ -632,14 +661,66 @@ impl Builder<'_, '_> {
                 right,
                 ..
             } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
-                let mut live = self.expression(right, selection.rhs_use(), live_after.clone())?;
+                if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(left))
+                {
+                    return self.expression(left, ExpressionUse::Read, LiveSet::new());
+                }
+                let right_after = if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(right))
+                {
+                    LiveSet::new()
+                } else {
+                    live_after.clone()
+                };
+                let mut live = self.expression(right, selection.rhs_use(), right_after)?;
                 if selection.may_skip_rhs() {
                     live.extend(live_after);
                 }
                 self.expression(left, ExpressionUse::Read, live)
             }
+            Expression::Binary {
+                left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } => {
+                if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(left))
+                {
+                    return self.expression(left, ExpressionUse::Read, LiveSet::new());
+                }
+                let right_after = if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(right))
+                {
+                    LiveSet::new()
+                } else {
+                    live_after.clone()
+                };
+                let mut live = self.expression(right, ExpressionUse::Read, right_after)?;
+                live.extend(live_after);
+                self.expression(left, ExpressionUse::Read, live)
+            }
             Expression::Binary { left, right, .. } => {
-                let live = self.expression(right, ExpressionUse::Read, live_after)?;
+                if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(left))
+                {
+                    return self.expression(left, ExpressionUse::Read, LiveSet::new());
+                }
+                let right_after = if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(right))
+                {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
+                let live = self.expression(right, ExpressionUse::Read, right_after)?;
                 self.expression(left, ExpressionUse::Read, live)
             }
             Expression::Assignment {
@@ -653,13 +734,30 @@ impl Builder<'_, '_> {
                     .typed
                     .map_put(self.checker.unit_expression(target))
                 {
-                    let live = self.expression(
-                        descriptor.value().expression(),
-                        ExpressionUse::Consume {
-                            parameter_span: None,
-                        },
-                        live_after,
-                    )?;
+                    if self.checker.is_nothing_expression(descriptor.receiver()) {
+                        return self.expression(
+                            descriptor.receiver().expression(),
+                            ExpressionUse::Read,
+                            LiveSet::new(),
+                        );
+                    }
+                    let live = if self.checker.is_nothing_expression(descriptor.key()) {
+                        LiveSet::new()
+                    } else {
+                        let value_after = if self.checker.is_nothing_expression(descriptor.value())
+                        {
+                            LiveSet::new()
+                        } else {
+                            live_after
+                        };
+                        self.expression(
+                            descriptor.value().expression(),
+                            ExpressionUse::Consume {
+                                parameter_span: None,
+                            },
+                            value_after,
+                        )?
+                    };
                     let live = self.expression(
                         descriptor.key().expression(),
                         ExpressionUse::Consume {
@@ -674,13 +772,6 @@ impl Builder<'_, '_> {
                     );
                 }
                 if let Some(descriptor) = self.checker.element_place_descriptor(target)? {
-                    let live = self.expression(
-                        value,
-                        ExpressionUse::Consume {
-                            parameter_span: None,
-                        },
-                        live_after,
-                    )?;
                     if descriptor.index().source_unit() != self.checker.source_unit
                         || descriptor.receiver().source_unit() != self.checker.source_unit
                     {
@@ -689,6 +780,32 @@ impl Builder<'_, '_> {
                             expression: target.index(),
                         });
                     }
+                    if self.checker.is_nothing_expression(descriptor.receiver()) {
+                        return self.expression(
+                            descriptor.receiver().expression(),
+                            ExpressionUse::Read,
+                            LiveSet::new(),
+                        );
+                    }
+                    let live = if self.checker.is_nothing_expression(descriptor.index()) {
+                        LiveSet::new()
+                    } else {
+                        let value_after = if self
+                            .checker
+                            .is_nothing_expression(self.checker.unit_expression(value))
+                        {
+                            LiveSet::new()
+                        } else {
+                            live_after
+                        };
+                        self.expression(
+                            value,
+                            ExpressionUse::Consume {
+                                parameter_span: None,
+                            },
+                            value_after,
+                        )?
+                    };
                     let live = self.expression(
                         descriptor.index().expression(),
                         ExpressionUse::Read,
@@ -700,26 +817,34 @@ impl Builder<'_, '_> {
                         live,
                     );
                 }
-                let mut live = live_after;
-                if operator == AssignmentOperator::Assign
-                    && let Some(place) = self.checker.place(target)?
-                    && place.fields().is_empty()
-                    && place.element().is_none()
-                {
-                    live.remove(&place.root());
+                let value_diverges = self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(value));
+                let mut live = if value_diverges {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
+                let root_assign = operator == AssignmentOperator::Assign
+                    && self.checker.place(target)?.is_some_and(|place| {
+                        place.fields().is_empty() && place.element().is_none()
+                    });
+                if !value_diverges {
+                    if root_assign {
+                        if let Some(place) = self.checker.place(target)? {
+                            live.remove(&place.root());
+                        }
+                    } else {
+                        live = self.expression(target, ExpressionUse::Read, live)?;
+                    }
                 }
-                live = self.expression(
+                self.expression(
                     value,
                     ExpressionUse::Consume {
                         parameter_span: None,
                     },
                     live,
-                )?;
-                if operator == AssignmentOperator::Assign {
-                    Ok(live)
-                } else {
-                    self.expression(target, ExpressionUse::Read, live)
-                }
+                )
             }
             Expression::Member { receiver, .. } => {
                 let member = self.checker.unit_expression(id);
@@ -759,12 +884,52 @@ impl Builder<'_, '_> {
             Expression::Call {
                 callee, arguments, ..
             } => {
+                let receiver = self
+                    .checker
+                    .receiver_contracts_by_call
+                    .get(&self.checker.unit_expression(id))
+                    .copied();
+                match receiver.map(|contract| (contract.source(), contract.kind())) {
+                    Some((
+                        crate::type_checking::UnitCallReceiverOrigin::Expression(receiver),
+                        kind,
+                    )) if self.checker.is_nothing_expression(receiver) => {
+                        let usage = if kind == UnitCallArgumentOwnershipKind::Value {
+                            ExpressionUse::Consume {
+                                parameter_span: None,
+                            }
+                        } else {
+                            ExpressionUse::Read
+                        };
+                        return self.expression(receiver.expression(), usage, LiveSet::new());
+                    }
+                    None if self
+                        .checker
+                        .is_nothing_expression(self.checker.unit_expression(callee)) =>
+                    {
+                        return self.expression(callee, ExpressionUse::Read, LiveSet::new());
+                    }
+                    _ => {}
+                }
                 let contracts = self
                     .checker
                     .contracts_by_call
                     .get(&self.checker.unit_expression(id));
-                let mut live = live_after;
-                for (index, argument) in arguments.into_iter().enumerate().rev() {
+                let terminating = arguments.iter().position(|argument| {
+                    self.checker
+                        .is_nothing_expression(self.checker.unit_expression(argument.value))
+                });
+                let evaluated = terminating.map_or(arguments.len(), |index| index + 1);
+                let call_diverges = terminating.is_some()
+                    || self
+                        .checker
+                        .is_nothing_expression(self.checker.unit_expression(id));
+                let mut live = if call_diverges {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
+                for (index, argument) in arguments.into_iter().take(evaluated).enumerate().rev() {
                     let argument_usage = if contracts
                         .and_then(|contracts| contracts.get(index))
                         .is_some_and(|contract| {
@@ -778,11 +943,6 @@ impl Builder<'_, '_> {
                     };
                     live = self.expression(argument.value, argument_usage, live)?;
                 }
-                let receiver = self
-                    .checker
-                    .receiver_contracts_by_call
-                    .get(&self.checker.unit_expression(id))
-                    .copied();
                 match receiver.map(|contract| (contract.source(), contract.kind())) {
                     Some((
                         crate::type_checking::UnitCallReceiverOrigin::Expression(receiver),
@@ -804,14 +964,29 @@ impl Builder<'_, '_> {
                 }
             }
             Expression::Index { receiver, index } => {
+                if self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(receiver))
+                {
+                    return self.expression(receiver, ExpressionUse::Read, LiveSet::new());
+                }
+                let index_diverges = self
+                    .checker
+                    .is_nothing_expression(self.checker.unit_expression(index));
+                let index_after = if index_diverges {
+                    LiveSet::new()
+                } else {
+                    live_after
+                };
                 let outer_roots = self.index_roots.len();
-                if self.checker.element_place_descriptor(id)?.is_some()
+                if !index_diverges
+                    && self.checker.element_place_descriptor(id)?.is_some()
                     && let Some(place) = self.checker.place(id)?
                 {
                     // The actual element access follows index evaluation.
                     self.index_roots.push(place.root());
                 }
-                let live = self.expression(index, ExpressionUse::Read, live_after);
+                let live = self.expression(index, ExpressionUse::Read, index_after);
                 self.index_roots.truncate(outer_roots);
                 self.expression(receiver, ExpressionUse::Read, live?)
             }

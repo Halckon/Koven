@@ -27,6 +27,10 @@ impl DropPlanner<'_, '_> {
             descriptor.value().expression(),
         ] {
             if !self.expression(operand, DropExpressionUse::Consume, state)? {
+                state.pending_borrows.retain(|(call, _)| *call != target);
+                state
+                    .pending_temporaries
+                    .retain(|pending| pending.control != target);
                 return Ok(false);
             }
             self.register_value_argument(target, operand, state)?;
@@ -69,6 +73,10 @@ impl DropPlanner<'_, '_> {
         let mut roots = Vec::new();
         for operand in operands {
             if !self.expression(operand, DropExpressionUse::Place, state)? {
+                state.pending_borrows.retain(|(call, _)| *call != id);
+                state
+                    .pending_temporaries
+                    .retain(|pending| pending.control != id);
                 return Ok(false);
             }
             if let Some(place) = self.checker.place(operand)? {

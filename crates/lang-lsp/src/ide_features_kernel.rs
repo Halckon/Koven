@@ -27,7 +27,10 @@ pub(crate) const fn type_format_depth_exceeded(depth: usize) -> bool {
 pub(crate) const fn is_inlay_hint_symbol_kind(kind: SymbolKind) -> bool {
     matches!(
         kind,
-        SymbolKind::Variable | SymbolKind::ForBinding | SymbolKind::LambdaParameter
+        SymbolKind::Variable
+            | SymbolKind::ForBinding
+            | SymbolKind::LambdaParameter
+            | SymbolKind::DestructuringBinding
     )
 }
 

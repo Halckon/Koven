@@ -6,7 +6,7 @@ use koven_offline_kernel::cleanup::trace::Disposition::{
     Move, Overwrite, Own, Return, StorageDead,
 };
 use koven_offline_kernel::cleanup::{FlowFlagPlan, OwnerResources, dag_flags, flow_flags, trace};
-use koven_offline_kernel::input::{Argument, BlockId, Edge, Input, Op};
+use koven_offline_kernel::input::{Argument, BlockId, Edge, Input, Op, TypeClass};
 use std::collections::{BTreeMap, BTreeSet};
 
 // 只解释计划中的守卫和写入。具体实例由 trace 跟踪，计划的静态来源必须包含它。
@@ -326,4 +326,89 @@ fn structural_errors_then_loop_carried_ownership_errors_precede_opaque_effects()
         flow_flags(&input).unwrap_err(),
         Failure::Unsupported("opaque inout may replace a resource")
     );
+}
+
+// 把纯移动类型改记为词法资源，同一图的全词法计划可逐路径对照轨迹。
+fn as_lexical(input: &Input) -> Input {
+    let mut lexical = input.clone();
+    for ty in &mut lexical.types {
+        if *ty == TypeClass::PureMoveOnly {
+            *ty = TypeClass::LexicalResource;
+        }
+    }
+    lexical
+}
+
+// 混合计划的两类动作合并回同一位置。出口按逆声明序，即持有槽编号降序。
+fn merged(input: &Input, mut plan: FlowFlagPlan) -> FlowFlagPlan {
+    let pure = |owner: usize| input.types[input.locals[owner].ty] == TypeClass::PureMoveOnly;
+    for slot in plan.returns.values().flatten() {
+        assert!(!pure(slot.owner));
+    }
+    for (block, slots) in std::mem::take(&mut plan.immediate.returns) {
+        assert!(!slots.is_empty() && slots.iter().all(|s| pure(s.owner)));
+        let exit = plan.returns.get_mut(&block).unwrap();
+        exit.extend(slots);
+        exit.sort_by_key(|s| std::cmp::Reverse(s.owner));
+    }
+    for (lexical, immediate) in [
+        (
+            &mut plan.overwrites,
+            std::mem::take(&mut plan.immediate.overwrites),
+        ),
+        (
+            &mut plan.storage_ends,
+            std::mem::take(&mut plan.immediate.storage_ends),
+        ),
+    ] {
+        assert!(lexical.values().all(|s| !pure(s.owner)));
+        assert!(immediate.values().all(|s| pure(s.owner)));
+        lexical.extend(immediate);
+    }
+    plan
+}
+
+#[test]
+fn loop_plans_release_pure_slots_where_the_all_lexical_plan_drops_them() {
+    // 回边上每轮重开并离域的槽，以及槽间赋值，全部改为纯移动。
+    let mut reopened = reopened_slots();
+    reopened.blocks[2].edge = Edge::Branch(0, 3);
+    reopened.blocks[3] = block([], Edge::Return);
+    reopened.types[0] = TypeClass::PureMoveOnly;
+    // 纯移动槽经回边移空，词法槽每轮被覆盖，两者在同一出口合流。
+    let mut mixed = input_with_locals(
+        vec![
+            block([Op::Init(0), Op::Init(1)], Edge::Goto(1)),
+            block([], Edge::Branch(2, 3)),
+            block([], Edge::Return),
+            block(
+                [Op::ReplaceFresh(0), call(OWN, 0), Op::ReplaceFresh(1)],
+                Edge::Goto(1),
+            ),
+        ],
+        2,
+    );
+    mixed.types.push(TypeClass::PureMoveOnly);
+    mixed.types.swap(0, 1);
+    mixed.locals[1].ty = 1;
+    for (input, paths) in [
+        (
+            reopened,
+            vec![vec![0, 2, 3], vec![0, 1, 2, 0, 2, 0, 1, 2, 3]],
+        ),
+        (mixed, vec![vec![0, 1, 2], vec![0, 1, 3, 1, 3, 1, 2]]),
+    ] {
+        let plan = flow_flags(&input).unwrap();
+        assert!(
+            !plan.immediate.overwrites.is_empty()
+                || !plan.immediate.storage_ends.is_empty()
+                || !plan.immediate.returns.is_empty()
+        );
+        let lexical = as_lexical(&input);
+        let reference = flow_flags(&lexical).unwrap();
+        for path in &paths {
+            assert!(matches_path(&lexical, &reference, path));
+        }
+        assert_eq!(merged(&input, plan), reference);
+    }
 }

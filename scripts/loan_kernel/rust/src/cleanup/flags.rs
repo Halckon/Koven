@@ -62,15 +62,18 @@ pub fn dag_flags(input: &Input) -> Result<FlowFlagPlan, Failure> {
 }
 
 /// 允许回边，来源表示静态构造位置。同一位置的不同动态实例由 trace 区分。
+/// 纯移动槽同样检查，其释放另列在 `immediate`。
 pub fn flow_flags(input: &Input) -> Result<FlowFlagPlan, Failure> {
-    crate::graph::validate_input(input)?;
+    crate::ownership::validate_flow_input(input)?;
     crate::ownership::check_validated_flow(input)?;
     let mut reachable = Vec::new();
     let mut plan = FlowFlagPlan::default();
     plan.returns = flow_resources(input, &mut reachable, |site, kind, old| {
         plan.record(site, kind, old)
     })?;
-    finish_flags(input, &reachable, plan)
+    let mut plan = finish_flags(input, &reachable, plan)?;
+    plan.split_immediate(input);
+    Ok(plan)
 }
 
 /// 从已检查的根作用域 DAG 生成离线标志计划。每个槽的来源集合保留在出口摘要中。
@@ -87,13 +90,13 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
 impl FlowFlagPlan {
     // 标志按全部槽算出后，再把纯移动槽的动作移出词法列表。
     fn split_immediate(&mut self, input: &Input) {
-        let pure = |slot: &OwnerResources| {
-            input.types[input.locals[slot.owner].ty] == TypeClass::PureMoveOnly
-        };
+        let pure = |owner: LocalId| input.types[input.locals[owner].ty] == TypeClass::PureMoveOnly;
+        // 全词法图没有可移出的动作，跳过逐项重建。
+        if !(0..input.locals.len()).any(pure) {
+            return;
+        }
         for (&block, slots) in &mut self.returns {
-            let (released, lexical): (Vec<_>, Vec<_>) =
-                std::mem::take(slots).into_iter().partition(pure);
-            *slots = lexical;
+            let released: Vec<_> = slots.extract_if(.., |slot| pure(slot.owner)).collect();
             if !released.is_empty() {
                 self.immediate.returns.insert(block, released);
             }
@@ -102,11 +105,7 @@ impl FlowFlagPlan {
             (&mut self.overwrites, &mut self.immediate.overwrites),
             (&mut self.storage_ends, &mut self.immediate.storage_ends),
         ] {
-            let (pure_sites, lexical) = std::mem::take(all)
-                .into_iter()
-                .partition(|(_, slot)| pure(slot));
-            *all = lexical;
-            *released = pure_sites;
+            released.extend(all.extract_if(.., |_, slot| pure(slot.owner)));
         }
     }
 

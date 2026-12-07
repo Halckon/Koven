@@ -10,7 +10,7 @@ use lang_frontend::{
     },
     parser::{Item, NameMarker, ParsedFile, VisibilityModifier},
     source::SourceId,
-    type_checking::{BuiltinType, CompilationUnitTypes, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, CompilationUnitTypes, NominalKind, UnitTypeId, UnitTypeKind},
 };
 use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, Range, TextEdit};
 
@@ -89,9 +89,16 @@ pub(crate) fn completions_at_with_options(
     let mut items = compute_completions(snapshot, source_unit, source_id, offset);
     if snippet_support {
         for item in &mut items {
+            let is_payload_enum_ctor = item.kind == Some(CompletionItemKind::ENUM_MEMBER)
+                && item.detail.as_deref().is_some_and(|d| d.starts_with('('));
+            let snippet_kind = if is_payload_enum_ctor {
+                Some(CompletionItemKind::FUNCTION)
+            } else {
+                item.kind
+            };
             let empty_params = item.detail.as_deref().is_some_and(|d| d.starts_with("()"));
             match crate::completion_kernel::classify_completion_snippet(
-                item.kind,
+                snippet_kind,
                 item.insert_text.is_some(),
                 empty_params,
             ) {
@@ -276,7 +283,7 @@ fn dot_completions(
                 insert_item(
                     &mut items,
                     decl.name(),
-                    map_completion_kind(decl.kind()),
+                    decl_completion_kind(decl, typed),
                     detail,
                     "1",
                 );
@@ -497,11 +504,13 @@ fn add_target_dot_completions(
         );
         for case in nominal.enum_cases() {
             if matches_prefix(case.name(), prefix_lower) {
+                let detail =
+                    crate::symbols::format_enum_case_detail(case, decl.name(), typed, names);
                 insert_item(
                     items,
                     case.name(),
                     CompletionItemKind::ENUM_MEMBER,
-                    Some(decl.name().to_owned()),
+                    Some(detail),
                     "0",
                 );
             }
@@ -659,7 +668,12 @@ fn add_type_member_completions(
         Some(UnitTypeKind::Nullable(inner)) => *inner,
         _ => ty_id,
     };
-    let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(inner) else {
+    let effective = match typed.types().get(inner) {
+        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+        Some(UnitTypeKind::StaticSelf(target)) => *target,
+        _ => inner,
+    };
+    let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(effective) else {
         return;
     };
     let Some(decl) = names
@@ -820,7 +834,7 @@ fn scope_completions(
         insert_item(
             &mut items,
             &visible_name,
-            map_completion_kind(decl.kind()),
+            decl_completion_kind(decl, typed),
             detail,
             rank,
         );
@@ -869,7 +883,7 @@ fn scope_completions(
                 decl.name().to_owned(),
                 CompletionItem {
                     label: decl.name().to_owned(),
-                    kind: Some(map_completion_kind(decl.kind())),
+                    kind: Some(decl_completion_kind(decl, typed)),
                     detail,
                     sort_text: Some(format!("2z_{}", decl.name())),
                     additional_text_edits: Some(vec![edit]),
@@ -943,6 +957,26 @@ fn insert_item(
             sort_text: Some(format!("{rank}_{name}")),
             ..CompletionItem::default()
         });
+}
+
+fn decl_completion_kind(
+    decl: &UnitDeclaration,
+    typed: Option<&CompilationUnitTypes>,
+) -> CompletionItemKind {
+    if decl.kind() == FrontSymbolKind::Classifier
+        && let Some(nominal) = typed
+            .and_then(|t| t.signatures().declaration(decl.id()))
+            .and_then(|s| s.nominal())
+    {
+        return match nominal.kind() {
+            NominalKind::Interface => CompletionItemKind::INTERFACE,
+            NominalKind::EnumClass => CompletionItemKind::ENUM,
+            NominalKind::Class | NominalKind::ValueClass | NominalKind::Object => {
+                CompletionItemKind::CLASS
+            }
+        };
+    }
+    map_completion_kind(decl.kind())
 }
 
 fn map_completion_kind(kind: FrontSymbolKind) -> CompletionItemKind {

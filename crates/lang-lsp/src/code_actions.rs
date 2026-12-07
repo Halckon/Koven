@@ -10,7 +10,7 @@ use lang_frontend::{
     },
     parser::{ClassifierKind, Item, NameMarker, ParsedFile},
     source::SourceId,
-    type_checking::{CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
 };
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
@@ -274,7 +274,8 @@ pub(crate) fn code_actions(
             let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(source_unit, sym.id())) else {
                 continue;
             };
-            let Some(ty_text) = format_type_in_scope(ty_id, typed, names, &visible_types, 0) else {
+            let Some(ty_text) = format_type_in_scope(ty_id, typed, names, &visible_types, false, 0)
+            else {
                 continue;
             };
             let name_end = span_range(sources, *name_span)?.end;
@@ -328,6 +329,7 @@ fn is_constructible_classifier(
                 c.kind,
                 ClassifierKind::Class { .. }
                     | ClassifierKind::ValueClass { .. }
+                    | ClassifierKind::EnumClass { .. }
                     | ClassifierKind::Object { .. }
             )
     )
@@ -339,16 +341,25 @@ fn format_type_in_scope(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
     visible_types: &[(String, DeclarationId)],
+    allow_nothing: bool,
     depth: usize,
 ) -> Option<String> {
     if depth > 16 {
         return None;
     }
     match typed.types().get(ty)? {
+        UnitTypeKind::Builtin(BuiltinType::Nothing) if !allow_nothing => None,
         UnitTypeKind::Builtin(b) => Some(b.name().to_owned()),
         UnitTypeKind::Nullable(inner) => Some(format!(
             "{}?",
-            format_type_in_scope(*inner, typed, names, visible_types, depth + 1)?
+            format_type_in_scope(
+                *inner,
+                typed,
+                names,
+                visible_types,
+                allow_nothing,
+                depth + 1
+            )?
         )),
         UnitTypeKind::Function {
             move_only,
@@ -357,7 +368,14 @@ fn format_type_in_scope(
         } => {
             let mut params = Vec::with_capacity(parameters.len());
             for p in parameters {
-                let pt = format_type_in_scope(p.ty(), typed, names, visible_types, depth + 1)?;
+                let pt = format_type_in_scope(
+                    p.ty(),
+                    typed,
+                    names,
+                    visible_types,
+                    allow_nothing,
+                    depth + 1,
+                )?;
                 let mode = match p.mode() {
                     ParameterMode::Value => "own ",
                     ParameterMode::Borrow => "",
@@ -365,7 +383,14 @@ fn format_type_in_scope(
                 };
                 params.push(format!("{mode}{pt}"));
             }
-            let ret = format_type_in_scope(*return_type, typed, names, visible_types, depth + 1)?;
+            let ret = format_type_in_scope(
+                *return_type,
+                typed,
+                names,
+                visible_types,
+                allow_nothing,
+                depth + 1,
+            )?;
             let prefix = if *move_only { "move " } else { "" };
             Some(format!("{prefix}({}) -> {ret}", params.join(", ")))
         }
@@ -384,6 +409,7 @@ fn format_type_in_scope(
                         typed,
                         names,
                         visible_types,
+                        allow_nothing,
                         depth + 1,
                     )?);
                 }
@@ -405,6 +431,7 @@ fn format_type_in_scope(
                         typed,
                         names,
                         visible_types,
+                        allow_nothing,
                         depth + 1,
                     )?);
                 }
@@ -424,10 +451,10 @@ fn format_type_in_scope(
             .map(|s| s.name().to_owned()),
         UnitTypeKind::StaticSelf(_) => Some("Self".to_owned()),
         UnitTypeKind::Capability(cap) => Some(format!("{cap:?}")),
-        UnitTypeKind::EnumCase { .. }
-        | UnitTypeKind::IntegerLiteral(_)
-        | UnitTypeKind::Deferred(_)
-        | UnitTypeKind::Error => None,
+        UnitTypeKind::EnumCase { root, .. } => {
+            format_type_in_scope(*root, typed, names, visible_types, allow_nothing, depth + 1)
+        }
+        UnitTypeKind::IntegerLiteral(_) | UnitTypeKind::Deferred(_) | UnitTypeKind::Error => None,
     }
 }
 
@@ -672,13 +699,24 @@ fn add_missing_interface_member_actions(
                 let mut params = Vec::with_capacity(member.parameters().len());
                 for p in member.parameters() {
                     let pname = p.name().unwrap_or("_");
-                    let pty = format_type_in_scope(p.ty(), typed, names, visible_types, 0)
+                    let pty = format_type_in_scope(p.ty(), typed, names, visible_types, true, 0)
                         .unwrap_or_else(|| "Any".to_owned());
-                    params.push(format!("{pname}: {pty}"));
+                    let mode_prefix = match p.mode() {
+                        ParameterMode::Value => "own ",
+                        ParameterMode::Borrow => "",
+                        ParameterMode::Inout => "inout ",
+                    };
+                    params.push(format!("{mode_prefix}{pname}: {pty}"));
                 }
-                let ret =
-                    format_type_in_scope(member.return_type(), typed, names, visible_types, 0)
-                        .unwrap_or_else(|| "Unit".to_owned());
+                let ret = format_type_in_scope(
+                    member.return_type(),
+                    typed,
+                    names,
+                    visible_types,
+                    true,
+                    0,
+                )
+                .unwrap_or_else(|| "Unit".to_owned());
                 stubs.push(format!(
                     "    public override fun {}({}): {ret} {{ error(\"TODO\") }}",
                     member.name(),
