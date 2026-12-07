@@ -16,55 +16,21 @@ use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, Range, Tex
 
 use crate::{
     code_actions::import_insertion_point,
-    ide_features::format_unit_type,
+    ide_features::{
+        format_unit_type, format_unit_type_with_substitutions as format_subst_type,
+        nominal_type_substitutions,
+    },
     scope_query::{
         collect_qualifier_segments, expression_type_ending_at, find_local_symbol_in_scope,
         find_receiver_expression_start, is_inside_nominal_decl, local_symbols_in_scope,
         non_trivia_tokens_through, recover_unit_snapshot, replace_span_with_spaces,
         replace_span_with_zero, visible_declarations,
     },
-    symbols::format_callable_detail,
+    symbols::{
+        format_callable_detail, format_callable_detail_with_substitutions as format_subst_callable,
+    },
     unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
-
-/// 除 `BuiltinType::ALL` 外，由 `standard_environments()` 预声明的能力与内建泛型类型构造器。
-const BUILTIN_CAPABILITIES_AND_INTRINSICS: &[&str] = &[
-    "Array",
-    "Box",
-    "Copyable",
-    "Hashable",
-    "List",
-    "Map",
-    "MutableList",
-    "MutableMap",
-    "Rc",
-    "Transferable",
-    "View",
-];
-
-const BUILTIN_FUNCTIONS: &[(&str, &str)] = &[
-    ("println", "(value: String) -> Unit"),
-    ("error", "(message: String) -> Nothing"),
-    ("listOf", "(vararg elements: T) -> List<T>"),
-    ("mutableListOf", "(vararg elements: T) -> MutableList<T>"),
-    ("mapOf", "(vararg entries: Pair<K, V>) -> Map<K, V>"),
-    (
-        "mutableMapOf",
-        "(vararg entries: Pair<K, V>) -> MutableMap<K, V>",
-    ),
-    ("arrayOf", "(vararg elements: T) -> Array<T>"),
-    ("replace", "(inout place: T, own value: T) -> T"),
-    ("swap", "(inout a: T, inout b: T) -> Unit"),
-    ("rangeView", "(range: IntRange) -> View<Int>"),
-    ("textByteLength", "(text: String) -> Int"),
-    ("textByteAt", "(text: String, index: Int) -> UByte"),
-    ("textUtf8ErrorOffset", "(bytes: Array<UByte>) -> Int"),
-    ("textCopyBytes", "(bytes: Array<UByte>) -> String"),
-    (
-        "textCopySlice",
-        "(text: String, start: Int, end: Int) -> String",
-    ),
-];
 
 /// 计算给定位置的补全候选（支持 `.` / `?.` 成员与多段包补全、作用域/导入感知标识符补全与可选 Snippet）。
 #[allow(dead_code)]
@@ -519,6 +485,7 @@ fn add_target_dot_completions(
             add_nominal_instance_members(
                 decl,
                 nominal,
+                &[],
                 typed,
                 names,
                 parsed_files,
@@ -672,7 +639,11 @@ fn add_type_member_completions(
         Some(UnitTypeKind::StaticSelf(target)) => *target,
         _ => inner,
     };
-    let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(effective) else {
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(effective)
+    else {
         return;
     };
     let Some(decl) = names
@@ -683,15 +654,17 @@ fn add_type_member_completions(
     else {
         return;
     };
-    let Some(sig) = typed.signatures().declaration(*declaration) else {
-        return;
-    };
-    let Some(nominal) = sig.nominal() else {
+    let Some(nominal) = typed
+        .signatures()
+        .declaration(*declaration)
+        .and_then(|s| s.nominal())
+    else {
         return;
     };
     add_nominal_instance_members(
         decl,
         nominal,
+        arguments,
         typed,
         names,
         parsed_files,
@@ -706,6 +679,7 @@ fn add_type_member_completions(
 fn add_nominal_instance_members(
     owner_decl: &UnitDeclaration,
     nominal: &lang_frontend::type_checking::UnitNominalSignature,
+    type_args: &[UnitTypeId],
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
     parsed_files: &[ParsedFile],
@@ -715,6 +689,7 @@ fn add_nominal_instance_members(
     items: &mut BTreeMap<String, CompletionItem>,
 ) {
     let inside_owner = is_inside_nominal_decl(parsed_files, owner_decl, caller_unit, cursor_offset);
+    let owner_subst = nominal_type_substitutions(nominal, type_args, None);
     for field in nominal.fields() {
         if crate::completion_kernel::member_accessible(inside_owner, field.visibility())
             && matches_prefix(field.name(), prefix_lower)
@@ -723,7 +698,7 @@ fn add_nominal_instance_members(
                 items,
                 field.name(),
                 CompletionItemKind::FIELD,
-                format_unit_type(field.ty(), typed, names),
+                format_subst_type(field.ty(), typed, names, Some(&owner_subst)),
                 "0",
             );
         }
@@ -736,14 +711,23 @@ fn add_nominal_instance_members(
                 items,
                 member.name(),
                 CompletionItemKind::METHOD,
-                Some(format_callable_detail(member, typed, names)),
+                Some(format_subst_callable(
+                    member,
+                    typed,
+                    names,
+                    Some(&owner_subst),
+                )),
                 "1",
             );
         }
     }
     // Inherited interface methods.
     for &iface_ty in nominal.interfaces() {
-        let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(iface_ty) else {
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments: iface_args,
+        }) = typed.types().get(iface_ty)
+        else {
             continue;
         };
         let Some(iface_decl) = names
@@ -761,6 +745,7 @@ fn add_nominal_instance_members(
         else {
             continue;
         };
+        let iface_subst = nominal_type_substitutions(iface_nominal, iface_args, Some(&owner_subst));
         let inside_iface =
             is_inside_nominal_decl(parsed_files, iface_decl, caller_unit, cursor_offset);
         for member in iface_nominal.members() {
@@ -771,7 +756,12 @@ fn add_nominal_instance_members(
                     items,
                     member.name(),
                     CompletionItemKind::METHOD,
-                    Some(format_callable_detail(member, typed, names)),
+                    Some(format_subst_callable(
+                        member,
+                        typed,
+                        names,
+                        Some(&iface_subst),
+                    )),
                     "2",
                 );
             }
@@ -893,7 +883,7 @@ fn scope_completions(
     }
 
     // 3. Builtin functions and types from standard_environments().
-    for &(name, sig) in BUILTIN_FUNCTIONS {
+    for &(name, sig) in crate::completion_kernel::BUILTIN_FUNCTIONS {
         if matches_prefix(name, &prefix_lower) {
             insert_item(
                 &mut items,
@@ -904,11 +894,11 @@ fn scope_completions(
             );
         }
     }
-    for ty in BuiltinType::ALL
-        .iter()
-        .map(|b| b.name())
-        .chain(BUILTIN_CAPABILITIES_AND_INTRINSICS.iter().copied())
-    {
+    for ty in BuiltinType::ALL.iter().map(|b| b.name()).chain(
+        crate::completion_kernel::BUILTIN_CAPABILITIES_AND_INTRINSICS
+            .iter()
+            .copied(),
+    ) {
         if matches_prefix(ty, &prefix_lower) {
             insert_item(
                 &mut items,

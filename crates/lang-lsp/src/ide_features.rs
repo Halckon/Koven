@@ -1,11 +1,16 @@
 //! LSP IDE 语义查询：Hover、Inlay Hints 与 Rename 校验/准备。
 
+use std::collections::BTreeMap;
+
 use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitSymbolId},
     parser::{Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
-    type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, CompilationUnitTypes, ParameterMode, UnitNominalSignature, UnitTypeId,
+        UnitTypeKind,
+    },
 };
 use lsp_types::{
     Hover, HoverContents, InlayHint, InlayHintKind, InlayHintLabel, MarkupContent, MarkupKind,
@@ -448,19 +453,43 @@ fn extract_leading_doc_comment(text: &str, name_offset: usize) -> Option<String>
     }
 }
 
+/// 为泛型 nominal 实例构造类型参数替换表（可叠加父级替换表以支持泛型接口继承）。
+pub(crate) fn nominal_type_substitutions(
+    nominal: &UnitNominalSignature,
+    arguments: &[UnitTypeId],
+    parent: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
+) -> BTreeMap<UnitSymbolId, UnitTypeId> {
+    let mut map = parent.cloned().unwrap_or_default();
+    for (&param, &arg) in nominal.type_parameters().iter().zip(arguments.iter()) {
+        map.insert(param, arg);
+    }
+    map
+}
+
 /// 将 `UnitTypeId` 格式化为可读的 Koven 类型文本；错误/未决类型返回 `None`。
 pub(crate) fn format_unit_type(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, 0)
+    format_unit_type_depth(ty, typed, names, None, 0)
+}
+
+/// 带泛型类型参数替换表格式化 `UnitTypeId`。
+pub(crate) fn format_unit_type_with_substitutions(
+    ty: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
+) -> Option<String> {
+    format_unit_type_depth(ty, typed, names, substitutions, 0)
 }
 
 fn format_unit_type_depth(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
+    substitutions: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
     depth: usize,
 ) -> Option<String> {
     if crate::ide_features_kernel::type_format_depth_exceeded(depth) {
@@ -469,7 +498,8 @@ fn format_unit_type_depth(
     match typed.types().get(ty)? {
         UnitTypeKind::Builtin(b) => Some(format!("{b:?}")),
         UnitTypeKind::Nullable(inner) => {
-            let inner_text = format_unit_type_depth(*inner, typed, names, depth + 1)?;
+            let inner_text =
+                format_unit_type_depth(*inner, typed, names, substitutions, depth + 1)?;
             if matches!(
                 typed.types().get(*inner),
                 Some(UnitTypeKind::Function { .. })
@@ -486,7 +516,7 @@ fn format_unit_type_depth(
         } => {
             let mut params = Vec::with_capacity(parameters.len());
             for p in parameters {
-                let pt = format_unit_type_depth(p.ty(), typed, names, depth + 1)?;
+                let pt = format_unit_type_depth(p.ty(), typed, names, substitutions, depth + 1)?;
                 let mode = match p.mode() {
                     ParameterMode::Value => "own ",
                     ParameterMode::Borrow => "",
@@ -494,7 +524,7 @@ fn format_unit_type_depth(
                 };
                 params.push(format!("{mode}{pt}"));
             }
-            let ret = format_unit_type_depth(*return_type, typed, names, depth + 1)?;
+            let ret = format_unit_type_depth(*return_type, typed, names, substitutions, depth + 1)?;
             let prefix = if *move_only { "move " } else { "" };
             Some(format!("{prefix}({}) -> {ret}", params.join(", ")))
         }
@@ -513,7 +543,13 @@ fn format_unit_type_depth(
             } else {
                 let mut args = Vec::with_capacity(arguments.len());
                 for arg in arguments {
-                    args.push(format_unit_type_depth(*arg, typed, names, depth + 1)?);
+                    args.push(format_unit_type_depth(
+                        *arg,
+                        typed,
+                        names,
+                        substitutions,
+                        depth + 1,
+                    )?);
                 }
                 Some(format!("{base}<{}>", args.join(", ")))
             }
@@ -528,15 +564,24 @@ fn format_unit_type_depth(
             } else {
                 let mut args = Vec::with_capacity(arguments.len());
                 for arg in arguments {
-                    args.push(format_unit_type_depth(*arg, typed, names, depth + 1)?);
+                    args.push(format_unit_type_depth(
+                        *arg,
+                        typed,
+                        names,
+                        substitutions,
+                        depth + 1,
+                    )?);
                 }
                 Some(format!("{base}<{}>", args.join(", ")))
             }
         }
         UnitTypeKind::EnumCase { root, .. } => {
-            format_unit_type_depth(*root, typed, names, depth + 1)
+            format_unit_type_depth(*root, typed, names, substitutions, depth + 1)
         }
         UnitTypeKind::TypeParameter(sym) => {
+            if let Some(target) = substitutions.and_then(|map| map.get(sym).copied()) {
+                return format_unit_type_depth(target, typed, names, substitutions, depth + 1);
+            }
             let name = names
                 .source_units()
                 .iter()
