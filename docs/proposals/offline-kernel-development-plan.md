@@ -179,6 +179,8 @@ scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56
 
 [字段源码回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)从 Phase 2 的名义类型和资源能力生成根类型表。不保留打印位置的入口中，单个不可变 `Int` 字段的普通类可以没有成员，也可以只有一个空 `deinit`。后者须核对已解析的析构声明和体身份。两根都需要词法清理时，可直接重放交付、覆盖、返回值移出和剩余析构。回填已移空的第二根并返回第一根时，出口只清理新实例。覆盖第一根时先析构旧实例，返回值移出后出口为空。混合根也可检查可用性并重放轨迹，只有词法资源产生事件。同一投影的无环标志计划把回填后仍持有的纯移动根列为出口立即释放，把覆盖仍持有的纯移动根列为赋值前立即释放；交换两类根后，词法释放与轨迹的覆盖和出口事件一致。整值调用入口保持原范围。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls fields::lexical`。
 
+[单臂字段调用](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/guarded.rs)允许调用方只有一个 Boolean 形参，并把唯一一次字段调用放进省略 else 的 `if (flag) { ... }`。宿主核对条件就是该形参、臂内只有一次字段调用且有花括号，投影为条件入口、调用臂和共同返回三块。显式 else、臂内多余语句、字面量条件、非 Boolean 形参、无条件调用和整值调用均不投影。词法第二根只在跳过调用的路径上于出口析构，标志在构造时置位、交付时清除；纯移动第二根共用该标志并列为出口立即释放。臂内同根借用与交付报 L0135，返回一条路径已交付的根报 L0131。上文条件调用的原件均因 deferred codegen facts 退出 2，本切片没有原生对照。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls guarded`。
+
 重复字段调用另用离线轨迹核对同一槽先后交付的两个实例。#600、#631 的原生对照不含该例，分别对其余八份输入执行原件 `check`，另在末尾添加 `fun main(): Unit { val result = transfer() }` 执行 `run`。同根冲突均报 L0135，主区间 `223..231`、共享字段 `210..221`、形参 `76..96` 与投影一致。其余七份均通过，包括宿主排除的整根借用和打印析构。打印例输出两行 `drop`，其余六份没有输出。离线轨迹核对当前函数的交付、移出和本地析构义务。原生输出无法观测空析构的次数和顺序。
 
 [保留打印位置的字段投影](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields/prints.rs)另接受仅调用一次标准 `println`、实参为纯字符串字面量的析构体。两个宿主共用已解析调用检查。按槽保留字面量的源码区间，转义仍保留原始拼写。旧入口继续拒绝有打印的析构体。

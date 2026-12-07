@@ -1,4 +1,5 @@
 //! 从两个直接构造的根投影调用前移交或调用后赋值、同步二元调用及返回消费。赋值后可再次调用同一字段函数。
+//! 单个 Boolean 形参可把唯一一次字段调用放进省略 else 的 if 臂。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
@@ -121,6 +122,49 @@ impl<'a> Source<'a> {
             _ => return Err("expected an owned result and block body".into()),
         };
         self.block(body)
+    }
+
+    /// `if (guard) { call }` 省略 else，臂内只有一次调用。返回调用语句、条件与右花括号区间。
+    fn guarded_call(
+        &self,
+        source: &str,
+        id: StatementId,
+        guard: UnitSymbolId,
+    ) -> Result<(StatementId, Span, Span), String> {
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch: None,
+            ..
+        } = self.expression(self.expr_statement(id)?)?.payload()
+        else {
+            return Err("expected one if without else around the call".into());
+        };
+        if self.named_symbol(*condition)? != guard
+            || self.typed.expression_type(self.id(*condition))
+                != Some(self.builtin(BuiltinType::Boolean)?)
+        {
+            return Err("condition must be the caller's Boolean parameter".into());
+        }
+        let body = self.statement(*then_branch)?;
+        let (Statement::ControlBody { elements }, span) = (body.payload(), body.span()) else {
+            return Err("expected a braced control body".into());
+        };
+        let [call] = elements[..] else {
+            return Err("expected exactly one call in the guarded arm".into());
+        };
+        let braced = source
+            .as_bytes()
+            .get(span.start()..span.end())
+            .is_some_and(|text| text.starts_with(b"{") && text.ends_with(b"}"));
+        if !braced {
+            return Err("expected a braced control body".into());
+        }
+        let close = Span {
+            start: span.end() - 1,
+            end: span.end(),
+        };
+        Ok((call, bytes(self.expression(*condition)?.span()), close))
     }
 
     fn arguments(&self, expr: ExpressionId) -> Result<&'a [CallArgument], String> {
@@ -625,7 +669,23 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
             typed,
             unit: decl.source_unit(),
         };
-        let [first, second, tail @ ..] = facts.function_body(decl.id(), 0)? else {
+        let sig = typed
+            .signatures()
+            .declaration(decl.id())
+            .and_then(|decl| decl.callable())
+            .ok_or("missing caller signature")?;
+        let guard = match sig.parameters() {
+            [] => None,
+            [formal]
+                if formal.mode() == ParameterMode::Borrow
+                    && formal.ty() == facts.builtin(BuiltinType::Boolean)? =>
+            {
+                Some(formal.symbol().ok_or("missing Boolean parameter binding")?)
+            }
+            _ => return Err("expected zero parameters or one Boolean guard".into()),
+        };
+        let [first, second, tail @ ..] = facts.function_body(decl.id(), sig.parameters().len())?
+        else {
             return Err("expected two root declarations followed by a call".into());
         };
         let mut roots = vec![facts.root(*first)?, facts.root(*second)?];
@@ -639,7 +699,16 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
                 span: bytes(facts.statement(*second)?.span()),
             },
         ];
+        let mut arm = None;
         let (call, replacement, repeat, ret) = match *tail {
+            [guarded, ret] if let Some(guard) = guard => {
+                let (call, condition, close) = facts.guarded_call(source, guarded, guard)?;
+                arm = Some((condition, close));
+                (call, None, None, ret)
+            }
+            _ if guard.is_some() => {
+                return Err("a guarded caller allows only one guarded call before return".into());
+            }
             [call, ret] => (call, None, None, ret),
             [binding, call, ret]
                 if matches!(
@@ -694,6 +763,8 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
         }
         if matches!(selected.op, Op::CallSharedFieldOwn { .. }) {
             types.push(type_class(typed, facts.builtin(BuiltinType::Int)?)?);
+        } else if arm.is_some() {
+            return Err("the guarded arm requires a field borrow call".into());
         } else if types.contains(&TypeClass::LexicalResource) || replacement.is_some() {
             return Err("lexical roots and root assignments require a field borrow call".into());
         }
@@ -704,11 +775,6 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
             return Err("expected an explicit value return".into());
         };
         let returned = facts.local(*value, &roots)?;
-        let sig = typed
-            .signatures()
-            .declaration(decl.id())
-            .and_then(|decl| decl.callable())
-            .ok_or("missing caller signature")?;
         if sig.result_source() != CallableResultSource::Owned
             || roots[returned].ty != sig.return_type()
         {
@@ -755,7 +821,7 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
             op: Op::Move(returned),
             span: bytes(facts.expression(*value)?.span()),
         });
-        let input = Input {
+        let mut input = Input {
             source_len: source.len(),
             types,
             locals,
@@ -770,11 +836,37 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
                 })
                 .collect(),
             entry: 0,
-            blocks: vec![Block {
+            blocks: vec![],
+        };
+        let exit = bytes(facts.statement(ret)?.span());
+        input.blocks = match arm {
+            None => vec![Block {
                 statements,
                 edge: Edge::Return,
-                span: bytes(facts.statement(ret)?.span()),
+                span: exit,
             }],
+            // 入口按条件分支；调用臂在右花括号处汇入返回块，省略的假臂直接到达返回块。
+            Some((condition, close)) => {
+                let returned = statements.pop().ok_or("missing return step")?;
+                let call = statements.pop().ok_or("missing guarded call")?;
+                vec![
+                    Block {
+                        statements,
+                        edge: Edge::Branch(1, 2),
+                        span: condition,
+                    },
+                    Block {
+                        statements: vec![call],
+                        edge: Edge::Goto(2),
+                        span: close,
+                    },
+                    Block {
+                        statements: vec![returned],
+                        edge: Edge::Return,
+                        span: exit,
+                    },
+                ]
+            }
         };
         Ok(Projection {
             input,
