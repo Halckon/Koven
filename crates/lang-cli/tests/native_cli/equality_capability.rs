@@ -1,0 +1,51 @@
+//! SPEC-0897：Guide 03 的 `==`/`!=` 要求操作数满足 Equatable。确定不满足的类型（普通 class、
+//! 无 Equatable/Hashable 上界的类型参数、Rc、Map、函数类型）报 L0085；与 `null` 比较始终允许。
+use super::{OsStr, TestDirectory, assert_both_native_entries, fs, run};
+
+/// `check` 单文件，返回 (退出码, stderr)。
+fn check(text: &str) -> (Option<i32>, String) {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    fs::write(&source, text).unwrap();
+    let output = run([OsStr::new("check"), source.as_os_str()]);
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn equality_rejects_operands_that_are_never_equatable() {
+    for source in [
+        "class Plain(val x: Int)\nfun main(): Unit { val a = Plain(1)\n val b = Plain(1)\n if (a == b) { println(\"same\") } }\n",
+        "class Plain(val x: Int)\nfun main(): Unit { val a = Plain(1)\n val b = Plain(2)\n if (a != b) { println(\"diff\") } }\n",
+        "fun <T> same(left: T, right: T): Boolean = left == right\nfun main(): Unit { println(\"${same(1, 1)}\") }\n",
+        "fun <T : Copyable> same(left: T, right: T): Boolean = left == right\nfun main(): Unit { println(\"${same(1, 1)}\") }\n",
+    ] {
+        let (code, stderr) = check(source);
+        assert_eq!(code, Some(1), "{source}\n{stderr}");
+        assert!(stderr.contains("error[L0085]"), "{source}\n{stderr}");
+    }
+}
+
+#[test]
+fn equality_keeps_equatable_operands_and_null_comparisons() {
+    assert_both_native_entries(
+        r#"
+class Plain(val x: Int)
+value class Point(val x: Int, val y: Int)
+
+fun <T : Equatable> same(left: T, right: T): Boolean = left == right
+
+fun find(flag: Boolean): Plain? = if (flag) Plain(1) else null
+
+fun main(): Unit {
+    val missing = find(false)
+    val present = find(true)
+    println("${missing == null} ${present != null}")
+    println("${Point(1, 2) == Point(1, 2)} ${same(3, 3)} ${same("a", "b")}")
+}
+"#,
+        b"true true\ntrue true false\n",
+    );
+}
