@@ -1,13 +1,16 @@
 //! 用 v1 解析器逐个可调用体统计控制流与局部形状，为所有权图的规模档位提供真实分布。
 //!
-//! 用法：`corpus_shape <名称>=<目录或文件> ...`。每个语料输出一行 TSV 汇总；
+//! 用法：`corpus_shape <名称>=<路径>[,<路径>...] ...`。每个语料输出一行 TSV 汇总；
 //! 追加 `--top N` 时另列估算块数最大的 N 个可调用体。结果只依赖输入文件内容与排序后的路径。
+//! 带 Error 诊断的文件（失败用例、恢复语料）不计入形状，只计数；前端内部错误使整次运行失败。
 //!
 //! 可调用体是具名函数、`deinit` 与 lambda；节点归入区间最内层的可调用体。估算块数是 AST
-//! 上的上界近似，不是 v1 SSA 的实际块数：入口 1，`if` 有 else 加 3、无 else 加 2，`when`
+//! 上的近似，不是 v1 SSA 的实际块数：入口 1，`if` 有 else 加 3、无 else 加 2，`when`
 //! 每臂加 1 再加汇合 1，循环加 3，`&&`、`||`、`?:` 与安全调用各加 2，`return`、`break`、
-//! `continue` 各加 1。槽上界取形参、具名局部与调用结果之和。
+//! `continue` 各加 1；未计 `?` 传播、`!!`、`as?` 等出口。槽数取形参、具名局部与调用结果之和，
+//! 不含无名临时值，也未与 v1 lowering 的实际槽表对照。
 use lang_frontend::{
+    diagnostic::Severity,
     lexer::lex,
     parser::{
         BinaryOperator, Expression, ForBinding, FunctionBody, FunctionForm, Item, Statement,
@@ -36,9 +39,14 @@ impl Shape {
     }
 }
 
-/// 按路径排序收集 `.ko` 文件，保证输出确定。
+/// 按路径排序收集 `.ko` 文件，保证输出确定；不跟随符号链接，避免成环。
 fn collect(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    if path.is_file() {
+    let meta =
+        fs::symlink_metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_file() {
         if path.extension().is_some_and(|ext| ext == "ko") {
             out.push(path.to_path_buf());
         }
@@ -59,19 +67,23 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// 解析单个文件并返回其中每个可调用体的形状；无法词法分析的文件返回 None。
+/// 解析单个文件并返回其中每个可调用体的形状；带 Error 诊断的文件返回 None。
 fn shapes(path: &Path, label: &str) -> Result<Option<Vec<Shape>>, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut sources = SourceMap::new();
     let id = sources
         .add_source(label.to_string(), text)
         .map_err(|error| format!("{error:?}"))?;
-    let Ok(tokens) = lex(&sources, id) else {
+    let tokens = lex(&sources, id).map_err(|error| format!("{label}: {error:?}"))?;
+    let parsed = parse_file(&sources, &tokens).map_err(|error| format!("{label}: {error:?}"))?;
+    let failed = tokens
+        .diagnostics()
+        .iter()
+        .chain(parsed.diagnostics())
+        .any(|diagnostic| diagnostic.severity() == Severity::Error);
+    if failed {
         return Ok(None);
-    };
-    let Ok(parsed) = parse_file(&sources, &tokens) else {
-        return Ok(None);
-    };
+    }
     let ast = parsed.ast();
     // 可调用体：(区间, 形状)。
     let mut callables: Vec<(usize, usize, Shape)> = Vec::new();
@@ -241,31 +253,35 @@ fn run() -> Result<(), String> {
         top = args
             .get(at + 1)
             .and_then(|n| n.parse().ok())
+            .filter(|&n: &usize| n > 0)
             .ok_or("--top 需要一个正整数")?;
         args.drain(at..=at + 1);
     }
     if args.is_empty() {
-        return Err("用法：corpus_shape <名称>=<目录或文件> ... [--top N]".into());
+        return Err("用法：corpus_shape <名称>=<路径>[,<路径>...] ... [--top N]".into());
     }
     println!(
-        "corpus\tfiles\tskipped\tcallables\tblocks p50/p90/p99/max\tslots\tbranches\tloops\tblocks×slots"
+        "corpus\tfiles\terror_files\tcallables\tblocks p50/p90/p99/max\tslots\tbranches\tloops\tblocks×slots"
     );
     let mut all = Vec::new();
     for arg in &args {
-        let (name, root) = arg.split_once('=').ok_or("参数须为 名称=路径")?;
-        let root = Path::new(root);
-        let mut files = Vec::new();
-        collect(root, &mut files)?;
-        let (mut corpus, mut skipped) = (Vec::new(), 0);
-        for file in &files {
-            let relative = file.strip_prefix(root).unwrap_or(file);
-            let label = format!("{name}/{}", relative.display());
-            match shapes(file, &label)? {
-                Some(found) => corpus.extend(found),
-                None => skipped += 1,
+        let (name, roots) = arg.split_once('=').ok_or("参数须为 名称=路径")?;
+        let (mut corpus, mut skipped, mut count) = (Vec::new(), 0, 0);
+        for root in roots.split(',').map(Path::new) {
+            let mut files = Vec::new();
+            collect(root, &mut files)?;
+            count += files.len();
+            let base = root.file_name().map(Path::new).unwrap_or(root);
+            for file in &files {
+                let relative = base.join(file.strip_prefix(root).unwrap_or(file));
+                let label = relative.display().to_string();
+                match shapes(file, &label)? {
+                    Some(found) => corpus.extend(found),
+                    None => skipped += 1,
+                }
             }
         }
-        println!("{}", summary(name, &corpus, files.len(), skipped));
+        println!("{}", summary(name, &corpus, count, skipped));
         all.extend(corpus);
     }
     if top > 0 {

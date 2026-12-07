@@ -1432,35 +1432,35 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 ### 语料形状
 
-[corpus_shape](../../scripts/loan_kernel/phase2_replay/examples/corpus_shape.rs) 用 v1 词法与语法分析器读取 `.ko` 文件。具名函数、`deinit` 和 lambda 各算一个可调用体，AST 节点归入区间最内层的可调用体。块数是 AST 上的近似，不是 v1 SSA 的实际块数：入口记 1；`if` 有 else 加 3、无 else 加 2；`when` 每臂加 1，另加汇合 1；循环加 3；`&&`、`||`、`?:` 和安全成员访问各加 2；`return`、`break`、`continue` 各加 1。槽数取形参、具名局部和调用结果之和，是内核槽表的上界。手算核对 `while-flow-0330/success.ko` 的 `normal`：9 槽、5 块，与工具输出一致。
+[corpus_shape](../../scripts/loan_kernel/phase2_replay/examples/corpus_shape.rs) 用 v1 词法与语法分析器读取 `.ko` 文件。具名函数、`deinit` 和 lambda 各算一个可调用体，AST 节点归入区间最内层的可调用体。块数是 AST 上的近似，不是 v1 SSA 的实际块数，也未计 `?` 传播、`!!`、`as?` 等出口：入口记 1；`if` 有 else 加 3、无 else 加 2；`when` 每臂加 1，另加汇合 1；循环加 3；`&&`、`||`、`?:` 和安全成员访问各加 2；`return`、`break`、`continue` 各加 1。槽数取形参、具名局部和调用结果之和，不含无名临时值，未与 v1 lowering 的实际槽表对照。带 Error 诊断的文件是失败用例或恢复语料，只计数，不计入形状。手算核对 `while-flow-0330/success.ko` 的 `normal`：9 槽、5 块，与工具输出一致。
 
-在主干 `56306b5cb` 上从独立宿主目录运行 `cargo run --release --locked --offline --example corpus_shape -- crates=<仓库>/crates conformance=<仓库>/conformance scripts=<仓库>/scripts docs=<仓库>/docs editors=<仓库>/editors`。两次运行的输出逐字节相同，全部文件都能完成词法和语法分析。
+在主干 `56306b5cb` 上从独立宿主目录运行 `cargo run --release --locked --offline --example corpus_shape -- crates=<仓库>/crates conformance=<仓库>/conformance scripts=<仓库>/scripts docs+editors=<仓库>/docs,<仓库>/editors`。两次运行的输出逐字节相同。
 
-| 语料 | 文件 | 可调用体 | 块 P50/P90/P99/最大 | 槽 P50/P90/P99/最大 | 循环 P99/最大 | 块 × 槽最大 |
+| 语料 | 文件（含 Error 诊断） | 可调用体 | 块 P50/P90/P99/最大 | 槽 P50/P90/P99/最大 | 循环 P99/最大 | 块 × 槽最大 |
 |---|---:|---:|---|---|---|---:|
-| `crates` | 488 | 2,146 | 1/8/18/196 | 3/12/32/198 | 2/4 | 38,808 |
-| `conformance` | 174 | 326 | 3/8/19/25 | 3/9/27/43 | 2/2 | 675 |
-| `scripts` | 56 | 170 | 1/4/5/5 | 2/8/10/17 | 1/1 | 68 |
-| `docs`、`editors` | 21 | 31 | 1/4/23/23 | 2/4/13/13 | 3/3 | 195 |
+| `crates` | 488（26） | 2,129 | 1/8/18/196 | 3/12/32/198 | 2/4 | 38,808 |
+| `conformance` | 174（2） | 324 | 3/8/19/25 | 3/9/27/43 | 2/2 | 675 |
+| `scripts` | 56（0） | 170 | 1/4/5/5 | 2/8/10/17 | 1/1 | 68 |
+| `docs`、`editors` | 21（14） | 16 | 1/5/15/15 | 1/4/13/13 | 3/3 | 195 |
 
-最大的可调用体是 `crates/lang-cli/tests/fixtures/checked-integer-conversion-0327/success.ko` 中的一个测试主函数，196 块、198 槽、无循环。其余可调用体均不超过 51 块、154 槽。现有语料全部是标准库、测试夹具、一致性探针和教程，没有大型真实项目；大档和超大档只能按上界外推，不能代表真实分布。
+最大的可调用体是 `crates/lang-cli/tests/fixtures/checked-integer-conversion-0327/success.ko` 的 `main`，含 65 个带 else 的 `if`，196 块、198 槽、无循环。其余可调用体均不超过 51 块、154 槽。现有语料全部是标准库、测试夹具、一致性探针和教程，没有大型真实项目；大档和超大档只能按上界外推，不能代表真实分布。
 
 ### 档位基线
 
-档位按上表取整：S 为 8 块 × 4 槽，覆盖 P90；M 为 32 × 32，覆盖 P99；L 为 256 × 256，覆盖已观察到的最大值；XL 为 4,096 × 4,096，只作压力上界，约为最大实例的 430 倍。图形状沿用 [measure_flow](../../scripts/loan_kernel/rust/examples/measure_flow.rs) 的链与回边，与真实分支结构不同。Apple M4、macOS 26.6.2、Rust 1.96.0 release，同一档内四种查询交替启动，各取七个独立进程的查询耗时和整进程峰值 RSS 中位数。
+档位按上表取整：S 为 8 块 × 12 槽，覆盖块与槽的 P90；M 为 32 × 32，覆盖 P99；L 为 256 × 256，覆盖已观察到的最大值；XL 为 4,096 × 4,096，只作压力上界，约为最大实例的 430 倍。图形状沿用 [measure_flow](../../scripts/loan_kernel/rust/examples/measure_flow.rs) 的链与回边，与真实分支结构不同。Apple M4、macOS 26.6.2、Rust 1.96.0 release，同一档内四种查询交替启动，各取七个独立进程的查询耗时和整进程峰值 RSS 中位数。
 
 | 档位 | 块 × 槽 | `dag-analyze` µs / MiB | `loop-flow` | `dag-overwrites` | `loop-origins` |
 |---|---:|---:|---:|---:|---:|
-| S | 8 × 4 | 11.0 / 1.61 | 11.2 / 1.61 | 18.9 / 1.64 | 26.4 / 1.66 |
+| S | 8 × 12 | 9.6 / 1.61 | 10.9 / 1.61 | 24.0 / 1.69 | 34.3 / 1.72 |
 | M | 32 × 32 | 14.3 / 1.62 | 11.4 / 1.61 | 29.6 / 1.69 | 68.4 / 1.77 |
 | L | 256 × 256 | 26.2 / 1.72 | 18.8 / 1.66 | 113.5 / 2.06 | 2,378.0 / 7.31 |
 | XL | 4,096 × 4,096 | 191.5 / 2.48 | 121.9 / 2.06 | 1,535.0 / 7.11 | 827,357.8 / 1,425.81 |
 
-逐块改写状态的入口使共享快照失效，代表稠密最坏情形：
+前三种入口逐块改写状态，使共享快照失效，代表稠密最坏情形；`loop-joined` 让各槽在入口分支各得一个构造点，回边合流后每槽有两个来源：
 
 | 档位 | `dag-values-analyze` | `loop-values` | `loop-storage` | `loop-joined` |
 |---|---:|---:|---:|---:|
-| S | 12.6 / 1.61 | 13.6 / 1.61 | 15.5 / 1.61 | 32.4 / 1.66 |
+| S | 10.2 / 1.61 | 11.5 / 1.61 | 13.0 / 1.61 | 48.6 / 1.73 |
 | M | 17.9 / 1.67 | 22.1 / 1.67 | 28.4 / 1.72 | 143.9 / 1.83 |
 | L | 35.8 / 1.77 | 58.9 / 1.81 | 90.1 / 1.94 | 5,156.4 / 7.45 |
 | XL | 263.1 / 2.95 | 4,009.1 / 18.81 | 7,994.9 / 35.83 | 1,948,344.0 / 1,427.62 |
@@ -1471,9 +1471,9 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 以下结论只描述当前实现。各条依据可在所列代码位置复核，或来自经典数据流框架。
 
-- **可用性分析终止。** [`check_flow`](../../scripts/loan_kernel/rust/src/ownership.rs) 的每个块入口第一次收到前驱状态时直接复制，之后的合流只会把不一致的槽改成 `Maybe`（[`merge_slots`](../../scripts/loan_kernel/rust/src/ownership/slots.rs)）。三值格高度为 2，每个块入口最多改变 1 + 2S 次，S 为槽数。[工作表](../../scripts/loan_kernel/rust/src/graph.rs)只在入口改变时重新入队，所以块转移总次数不超过 B(1 + 2S)，B 为可达块数。这是 Kildall 与 Kam–Ullman 单调框架的有限高度论证。
+- **可用性分析终止。** [`check_flow`](../../scripts/loan_kernel/rust/src/ownership.rs) 的每个块入口第一次收到前驱状态时直接复制，之后的合流只会把不一致的槽改成 `Maybe`（[`merge_slots`](../../scripts/loan_kernel/rust/src/ownership/slots.rs)）。首次到达算一次变化；此后值表与存储表的每个槽至多改变一次（从 `Empty` 或 `Present` 变为 `Maybe`），两张表合计 2S 次，S 为槽数。入口块初始即入队，之后的回边合流同样至多带来 2S 次变化。因此每个块入口至多改变 1 + 2S 次。[工作表](../../scripts/loan_kernel/rust/src/graph.rs)只在入口改变时重新入队，所以块转移总次数不超过 B(1 + 2S)，B 为可达块数。这是 Kildall 与 Kam–Ullman 单调框架的有限高度论证。
 - **`Maybe` 合流的可靠性。** `Maybe` 表示到达路径之间不一致。移出和借用要求值为 `Present`，初始化与转移的目标要求值为 `Empty`，存储开闭要求精确的开或关。`Maybe` 在两类要求下都被拒绝，所以合流只会使判定更保守。替换赋值的源与目标同为 `Maybe` 时，逐槽状态不能证明存在两者同时为空的路径，此时另求路径见证。
-- **来源分析终止。** [来源表](../../scripts/loan_kernel/rust/src/cleanup/origins.rs)的[合流](../../scripts/loan_kernel/rust/src/cleanup/uniform.rs)只增加持有者，每个持有者的构造点集合只增不减，`always_owned` 只会由真变为假。每个块入口的变化次数不超过各槽构造点数加 2 的总和，同样有限。
-- **逐槽独立。** 两种状态都按槽号逐项合流，一个槽的结果不依赖其他槽。因此可以只在使用某槽的位置传播该槽，即稀疏求值，也可以把三值编成两位位集，用按位运算合流。两者目前都没有实现；上节测量表明，现有语料规模下没有必要。
+- **来源分析终止。** [来源表](../../scripts/loan_kernel/rust/src/cleanup/origins.rs)的[合流](../../scripts/loan_kernel/rust/src/cleanup/uniform.rs)只增加持有者，每个持有者的构造点集合只增不减，`always_owned` 只会由真变为假。来源会随转移在槽间搬移，因此记 c 为能到达某槽的构造点数。每次入口变化至少新增一个持有者、一个构造点，或使一个 `always_owned` 变假，所以每个块入口的变化次数不超过各槽 c + 2 之和，同样有限。
+- **合流逐槽，转移跨槽。** 两种状态都按槽号逐项合流，所以可以把三值编成两位位集，用按位运算合流。转移函数并非逐槽独立：`Transfer`、`BindOwn` 把源槽状态搬到目标槽，`ReplaceFrom` 的结果和路径见证同时依赖源与目标，来源分析也随移动搬运来源。只在使用某槽的位置传播该槽的稀疏求值不能直接成立，至少要沿转移链传播。借用检查的冲突只在同一局部内比较。两种改动目前都没有实现；上节测量表明，现有语料规模下没有必要。
 - **全路径与标志计划。** [`cleanup::plan`](../../scripts/loan_kernel/rust/src/cleanup.rs) 枚举全部返回路径，路径数随串联分支指数增长，因此设 4,096 个路径前缀的预算，只作对照工具。`dag_flags`、`flow_flags` 与 rustc 的析构细化同类，为每个槽维护占用标志，块数和槽数均为多项式规模，是可推广的形式。
 - **工作表次序。** 当前按入队先后处理。按逆后序处理通常需要更少的迭代，但没有对照测量。S 至 L 档的单次查询在微秒到毫秒级，此项暂不改动。
