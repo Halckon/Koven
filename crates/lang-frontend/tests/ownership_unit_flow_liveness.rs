@@ -627,3 +627,159 @@ fn unit_diverging_elvis_and_map_element_assignment_rhs_and_index_root_truncate_d
         }
     }
 }
+
+#[test]
+fn unit_diverging_non_nothing_typed_operands_truncate_dead_liveness() {
+    let binary_call_lhs = "fun makeInt(x: Int): Int = x\n\
+                           fun peek(borrow s: String): Int = 0\n\
+                           fun run(cond: Boolean): Int {\n\
+                               val s = \"a\"\n\
+                               if (cond) {\n\
+                                   val a = peek(s)\n\
+                                   val _ = makeInt(return 0) == peek(s)\n\
+                               }\n\
+                               return 0\n\
+                           }";
+    let call_diverging_arg = "fun makeInt(x: Int): Int = x\n\
+                              fun sink(a: Int, b: Int, c: Int): Int = 0\n\
+                              fun peek(borrow s: String): Int = 0\n\
+                              fun run(cond: Boolean): Int {\n\
+                                  val s = \"a\"\n\
+                                  if (cond) {\n\
+                                      sink(peek(s), makeInt(return 0), peek(s))\n\
+                                  }\n\
+                                  return 0\n\
+                              }";
+    let string_diverging_part = "fun makeInt(x: Int): Int = x\n\
+                                 fun peek(borrow s: String): Int = 0\n\
+                                 fun run(cond: Boolean): Int {\n\
+                                     val s = \"a\"\n\
+                                     if (cond) {\n\
+                                         val _ = \"${peek(s)}-${makeInt(return 0)}-${peek(s)}\"\n\
+                                     }\n\
+                                     return 0\n\
+                                 }";
+    for (label, text) in [
+        ("binary_call_lhs", binary_call_lhs),
+        ("call_diverging_arg", call_diverging_arg),
+        ("string_diverging_part", string_diverging_part),
+    ] {
+        for rooted in [false, true] {
+            let (_, unit) = borrow_rejection_unit::checked(
+                text,
+                "unit_flow_liveness.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                unit.diagnostics().is_empty(),
+                "{label} Unit ({rooted}) diagnostics: {:?}",
+                unit.diagnostics()
+            );
+            let call_return_drops: Vec<_> = unit
+                .drops()
+                .iter()
+                .filter(|d| {
+                    matches!(d.target(), UnitDropTarget::Named(_))
+                        && matches!(d.point(), UnitDropPoint::CallReturn(_))
+                })
+                .collect();
+            assert_eq!(
+                call_return_drops.len(),
+                1,
+                "{label} Unit ({rooted}) should emit 1 CallReturn drop on live `peek(s)` when trailing `peek(s)` after diverging non-Nothing operand is dead, got {call_return_drops:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unit_diverging_for_source_and_when_subject_truncate_dead_liveness() {
+    let for_source = "fun makeInt(x: Int): Int = x\n\
+                      fun peek(borrow s: String): Int = 0\n\
+                      fun run(cond: Boolean): Int {\n\
+                          val s = \"a\"\n\
+                          if (cond) {\n\
+                              val a = peek(s)\n\
+                              for (item in makeInt(return 0)..1) {\n\
+                                  val b = peek(s)\n\
+                              }\n\
+                          }\n\
+                          return peek(s)\n\
+                      }";
+    let when_subject = "fun makeInt(x: Int): Int = x\n\
+                        fun peek(borrow s: String): Int = 0\n\
+                        fun run(cond: Boolean): Int {\n\
+                            val s = \"a\"\n\
+                            if (cond) {\n\
+                                val a = peek(s)\n\
+                                val _ = when (makeInt(return 0)) {\n\
+                                    1 -> peek(s)\n\
+                                    else -> 0\n\
+                                }\n\
+                            }\n\
+                            return peek(s)\n\
+                        }";
+    for (label, text) in [("for_source", for_source), ("when_subject", when_subject)] {
+        for rooted in [false, true] {
+            let (_, unit) = borrow_rejection_unit::checked(
+                text,
+                "unit_flow_liveness.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                unit.diagnostics().is_empty(),
+                "{label} Unit ({rooted}) diagnostics: {:?}",
+                unit.diagnostics()
+            );
+            let call_return_drops: Vec<_> = unit
+                .drops()
+                .iter()
+                .filter(|d| {
+                    matches!(d.target(), UnitDropTarget::Named(_))
+                        && matches!(d.point(), UnitDropPoint::CallReturn(_))
+                })
+                .collect();
+            assert_eq!(
+                call_return_drops.len(),
+                2,
+                "{label} Unit ({rooted}) should emit 2 CallReturn drops (one before diverging `{label}`, one at `return peek(s)`), got {call_return_drops:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unit_diverging_non_nothing_index_does_not_keep_array_root_live() {
+    let text = "fun peek(borrow slots: Array<Int>): Int = 0\n\
+                fun makeIndex(a: Int, b: Int): Int = a + b\n\
+                fun run(cond: Boolean): Int {\n\
+                    val slots = arrayOf(1, 2)\n\
+                    if (cond) {\n\
+                        val _ = slots[makeIndex(peek(slots), return 0)]\n\
+                    }\n\
+                    return 0\n\
+                }";
+    for rooted in [false, true] {
+        let (_, unit) = borrow_rejection_unit::checked(
+            text,
+            "unit_flow_liveness.ko",
+            rooted,
+            standard_environments(),
+        );
+        assert!(
+            unit.diagnostics().is_empty(),
+            "Unit ({rooted}) diagnostics: {:?}",
+            unit.diagnostics()
+        );
+        assert!(
+            unit.drops().iter().any(|d| {
+                matches!(d.target(), UnitDropTarget::Named(_))
+                    && matches!(d.point(), UnitDropPoint::CallReturn(_))
+            }),
+            "Unit ({rooted}) should emit CallReturn drop on `peek(slots)` when diverging non-Nothing index never accesses `slots[...]`: {:?}",
+            unit.drops()
+        );
+    }
+}

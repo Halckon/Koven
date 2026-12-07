@@ -468,10 +468,17 @@ fn format_unit_type_depth(
     }
     match typed.types().get(ty)? {
         UnitTypeKind::Builtin(b) => Some(format!("{b:?}")),
-        UnitTypeKind::Nullable(inner) => Some(format!(
-            "{}?",
-            format_unit_type_depth(*inner, typed, names, depth + 1)?
-        )),
+        UnitTypeKind::Nullable(inner) => {
+            let inner_text = format_unit_type_depth(*inner, typed, names, depth + 1)?;
+            if matches!(
+                typed.types().get(*inner),
+                Some(UnitTypeKind::Function { .. })
+            ) {
+                Some(format!("({inner_text})?"))
+            } else {
+                Some(format!("{inner_text}?"))
+            }
+        }
         UnitTypeKind::Function {
             move_only,
             parameters,
