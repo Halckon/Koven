@@ -139,14 +139,14 @@ pub(super) fn nullable_loan_presence_contract(
                 Some(SsaTypeKind::NullableHandle { .. }) => {
                     lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::NullableHandleOther
                 }
+                _ if module.nullable_string_payload(target).is_some() => {
+                    lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::NullableString
+                }
                 Some(SsaTypeKind::InlineNullable { .. }) => {
                     lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::InlineNullable
                 }
                 _ if module.map_result_value(target).is_some() => {
                     lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::MapResult
-                }
-                _ if module.nullable_string_payload(target).is_some() => {
-                    lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::NullableString
                 }
                 _ => lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::Other,
             };

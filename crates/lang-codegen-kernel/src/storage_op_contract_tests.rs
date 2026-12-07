@@ -32,4 +32,10 @@ fn storage_op_contracts_enforce_exchange_and_nullable_loan_rules() {
     assert!(!field_exchange_contract_holds(
         true, false, true, true, true, true
     ));
+    assert!(nullable_loan_presence_allowed(
+        true,
+        false,
+        NullableLoanTargetKind::NullableString,
+        true
+    ));
 }

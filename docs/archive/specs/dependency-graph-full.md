@@ -657,6 +657,12 @@ subgraph Gactive["现行 active"]
   S0670["S0670<br/>F6 lang-codegen-kernel/invariant_loop_phase 不变游标循环四块拓扑与退役阶段状态机双轨证明"]
   S0671["S0671<br/>F6 lang-codegen-kernel/nested_carrier_gate 嵌套封闭载体签名、调用洁净度与三分支完备门禁双轨证明"]
   S0672["S0672<br/>F6 lang-codegen-kernel/rhs_join_gate RHS 局部所有权汇合签名、菱形拓扑与终结序列双轨证明"]
+  S0673["S0673<br/>F6 lang-codegen-kernel/ownership_consume_gate 值消费错误优先级、线性跨块 live-in 支配与退出借用保留双轨证明"]
+  S0674["S0674<br/>F6 lang-codegen-kernel/exclusive_loan_conflict 独占 Place 借用冲突、可空借用分支优先级与回写守卫双轨证明"]
+  S0675["S0675<br/>F6 lang-codegen-kernel/closure_escape_gate 闭包逃逸写入覆写/单调性、结果类型上界与投影 Place 门禁双轨证明"]
+  S0676["S0676<br/>F6 lang-codegen-kernel/integer_fits_bound 整数位宽适配无溢出边界、位运算宽度与 Int 规范宽度双轨证明"]
+  S0677["S0677<br/>F6 lang-codegen-kernel/container_access_contract 顺序容器长度、元素投影独占限制与可变替换契约双轨证明"]
+  S0678["S0678<br/>F6 lang-codegen-kernel/loan_mutation_contract LoanMutate/LoanReplace 互斥、SharedReborrow 字符串 Niche 与 Consume/Drop 契约双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1892,6 +1898,12 @@ S0668 --> S0669
 S0669 --> S0670
 S0670 --> S0671
 S0671 --> S0672
+S0672 --> S0673
+S0673 --> S0674
+S0674 --> S0675
+S0675 --> S0676
+S0676 --> S0677
+S0677 --> S0678
 ```
 
 ## 节点链接
@@ -2544,6 +2556,12 @@ S0671 --> S0672
 | SPEC-0670 | active | [0670-f6-codegen-invariant-loop-phase-machine-proof.md](../../specs/active/0670-f6-codegen-invariant-loop-phase-machine-proof.md) |
 | SPEC-0671 | active | [0671-f6-codegen-nested-carrier-gate-machine-proof.md](../../specs/active/0671-f6-codegen-nested-carrier-gate-machine-proof.md) |
 | SPEC-0672 | active | [0672-f6-codegen-rhs-join-gate-machine-proof.md](../../specs/active/0672-f6-codegen-rhs-join-gate-machine-proof.md) |
+| SPEC-0673 | active | [0673-f6-codegen-ownership-consume-gate-machine-proof.md](../../specs/active/0673-f6-codegen-ownership-consume-gate-machine-proof.md) |
+| SPEC-0674 | active | [0674-f6-codegen-exclusive-loan-conflict-machine-proof.md](../../specs/active/0674-f6-codegen-exclusive-loan-conflict-machine-proof.md) |
+| SPEC-0675 | active | [0675-f6-codegen-closure-escape-gate-machine-proof.md](../../specs/active/0675-f6-codegen-closure-escape-gate-machine-proof.md) |
+| SPEC-0676 | active | [0676-f6-codegen-integer-fits-bound-machine-proof.md](../../specs/active/0676-f6-codegen-integer-fits-bound-machine-proof.md) |
+| SPEC-0677 | active | [0677-f6-codegen-container-access-contract-machine-proof.md](../../specs/active/0677-f6-codegen-container-access-contract-machine-proof.md) |
+| SPEC-0678 | active | [0678-f6-codegen-loan-mutation-contract-machine-proof.md](../../specs/active/0678-f6-codegen-loan-mutation-contract-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

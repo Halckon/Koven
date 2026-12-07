@@ -105,8 +105,10 @@ mod callable_view_admission_kani;
 mod carry_column_dedup_kani;
 #[cfg(kani)]
 mod closure_capture_slots_kani;
+pub mod closure_escape_gate;
 #[cfg(kani)]
 mod closure_root_take_gate_kani;
+pub mod container_access_contract;
 #[cfg(kani)]
 mod decimal_buffer_bound_kani;
 #[cfg(kani)]
@@ -119,19 +121,23 @@ mod dominance_order_gate_kani;
 mod e2_occurrence_bounds_kani;
 #[cfg(kani)]
 mod element_swap_gate_kani;
+pub mod exclusive_loan_conflict;
 pub mod function_header_gate;
 #[cfg(kani)]
 mod inline_nullable_niche_kani;
 #[cfg(kani)]
 mod inout_alias_disjointness_kani;
+pub mod integer_fits_bound;
 pub mod invariant_loop_phase;
 #[cfg(kani)]
 mod llvm_int_width_kani;
+pub mod loan_mutation_contract;
 #[cfg(kani)]
 mod map_container_admission_kani;
 #[cfg(kani)]
 mod named_type_identity_kani;
 pub mod nested_carrier_gate;
+pub mod ownership_consume_gate;
 pub mod provider_lease_gate;
 #[cfg(kani)]
 mod range_view_admission_kani;

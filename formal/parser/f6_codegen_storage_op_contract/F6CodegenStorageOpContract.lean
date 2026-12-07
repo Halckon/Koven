@@ -29,7 +29,7 @@ def nullableLoanPresenceAllowed (isShared isExclusive : Bool) (target : Nullable
     false
   else if isShared then
     match target with
-    | .nullableHandleToSharedOwner | .nullableHandleOther | .inlineNullable | .mapResult => true
+    | .nullableHandleToSharedOwner | .nullableHandleOther | .inlineNullable | .mapResult | .nullableString => true
     | _ => false
   else if isExclusive then
     match target with

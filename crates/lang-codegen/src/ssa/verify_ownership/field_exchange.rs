@@ -582,11 +582,13 @@ pub(in crate::ssa) mod closure_escape {
                 };
                 if let Some((access, replacement, whole_root)) = write {
                     for (owner, exact) in &self.affected[&access] {
-                        if whole_root && *exact {
-                            state[*owner] = replacement;
-                        } else {
-                            state[*owner] |= replacement;
-                        }
+                        state[*owner] =
+                            lang_codegen_kernel::closure_escape_gate::escape_write_next_state(
+                                state[*owner],
+                                replacement,
+                                whole_root,
+                                *exact,
+                            );
                     }
                     if matches!(instruction.operation, Operation::Mutate { .. }) {
                         let target = content_index(self.function, access);
@@ -595,7 +597,11 @@ pub(in crate::ssa) mod closure_escape {
                 }
                 for result in &instruction.results {
                     let index = content_index(self.function, *result);
-                    state[index] = self.defaults[index] && proof.unwrap_or(true);
+                    state[index] = lang_codegen_kernel::closure_escape_gate::escape_result_state(
+                        self.defaults[index],
+                        proof.is_some(),
+                        proof.unwrap_or(false),
+                    );
                 }
             }
 
@@ -640,8 +646,11 @@ pub(in crate::ssa) mod closure_escape {
             for block in &function.blocks {
                 for parameter in &block.parameters {
                     if let EntityId::Place(place) = parameter {
-                        projected[place.index()] = !incoming[place.index()]
-                            || !aliases.overlap(EntityId::Place(*place), EntityId::Place(*place));
+                        projected[place.index()] =
+                            lang_codegen_kernel::closure_escape_gate::entry_place_is_projected(
+                                incoming[place.index()],
+                                aliases.overlap(EntityId::Place(*place), EntityId::Place(*place)),
+                            );
                     }
                 }
             }
@@ -970,7 +979,12 @@ pub(in crate::ssa) mod closure_escape {
                         .is_some_and(|loan| types.contains(loan.ty.semantic_type())),
                     Operation::HeapFieldExchange { replacement, .. }
                     | Operation::HeapReceiverFieldExchange { replacement, .. } => may(*replacement),
-                    Operation::Mutate { place, value } => proof.is_projected(*place) && may(*value),
+                    Operation::Mutate { place, value } => {
+                        lang_codegen_kernel::closure_escape_gate::mutate_place_escapes(
+                            proof.is_projected(*place),
+                            may(*value),
+                        )
+                    }
                     Operation::LoanMutate { value, .. } | Operation::LoanReplace { value, .. } => {
                         may(*value)
                     }

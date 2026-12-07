@@ -126,9 +126,9 @@ pub(super) fn verify_ownership(
             &terminator.origin,
             errors,
         );
-        if !matches!(
-            terminator.kind,
-            TerminatorKind::Abort | TerminatorKind::Unreachable
+        if lang_codegen_kernel::exclusive_loan_conflict::terminator_checks_pending_writebacks(
+            matches!(terminator.kind, TerminatorKind::Abort),
+            matches!(terminator.kind, TerminatorKind::Unreachable),
         ) {
             for &value in state.inout_writebacks.keys() {
                 errors.push(error(
@@ -214,10 +214,25 @@ pub(super) fn verify_ownership(
                         }
                     }
                     TerminatorKind::NullableLoanBranch { source, .. } => {
-                        let kind = if state.loans.contains(&source) {
-                            element_swap::suspended_root_use(function, &reborrows, &state, source)
-                        } else {
-                            Some(VerifyErrorKind::LoanInactive { loan: source })
+                        let loan_active = state.loans.contains(&source);
+                        let suspended = loan_active
+                            .then(|| {
+                                element_swap::suspended_root_use(
+                                    function, &reborrows, &state, source,
+                                )
+                            })
+                            .flatten();
+                        let kind = match lang_codegen_kernel::exclusive_loan_conflict::check_nullable_loan_branch(
+                            loan_active,
+                            suspended.is_some(),
+                        ) {
+                            lang_codegen_kernel::exclusive_loan_conflict::NullableLoanBranchStatus::Ok => None,
+                            lang_codegen_kernel::exclusive_loan_conflict::NullableLoanBranchStatus::LoanInactive => {
+                                Some(VerifyErrorKind::LoanInactive { loan: source })
+                            }
+                            lang_codegen_kernel::exclusive_loan_conflict::NullableLoanBranchStatus::SuspendedRootUse => {
+                                suspended
+                            }
                         };
                         if let Some(kind) = kind {
                             errors.push(error(
@@ -340,13 +355,13 @@ fn release_borrow_parameters(
         .filter(|entity| matches!(entity, EntityId::Loan(_)))
         .collect::<BTreeSet<_>>();
     state.loans.retain(|loan| {
-        if reborrows.is_derived(*loan, aliases) {
-            return true;
-        }
-        !aliases
-            .roots
-            .get(&EntityId::Loan(*loan))
-            .is_some_and(|roots| roots.iter().any(|root| parameters.contains(root)))
+        lang_codegen_kernel::ownership_consume_gate::should_retain_loan_at_exit(
+            reborrows.is_derived(*loan, aliases),
+            aliases
+                .roots
+                .get(&EntityId::Loan(*loan))
+                .is_some_and(|roots| roots.iter().any(|root| parameters.contains(root))),
+        )
     });
 }
 
@@ -490,27 +505,39 @@ fn consume_value(
     origin: &super::model::Origin,
     errors: &mut Vec<VerifyError>,
 ) -> bool {
-    if !is_move_only(module, function, value) {
-        return true;
-    }
-    if !state.values.contains(&value) {
-        errors.push(error(
-            VerifyErrorKind::ValueUnavailable { value },
-            location,
-            origin,
-        ));
-        return false;
-    }
-    if state.loans.iter().any(|loan| {
-        !allowed_loans.contains(loan)
-            && aliases.overlap(EntityId::Value(value), EntityId::Loan(*loan))
-    }) {
-        errors.push(error(
-            VerifyErrorKind::OwnerLoanConflict { value },
-            location,
-            origin,
-        ));
-        return false;
+    let move_only = is_move_only(module, function, value);
+    let available = state.values.contains(&value);
+    let has_conflict = move_only
+        && available
+        && state.loans.iter().any(|loan| {
+            !allowed_loans.contains(loan)
+                && aliases.overlap(EntityId::Value(value), EntityId::Loan(*loan))
+        });
+    match lang_codegen_kernel::ownership_consume_gate::check_consume_value(
+        move_only,
+        available,
+        has_conflict,
+    ) {
+        lang_codegen_kernel::ownership_consume_gate::ConsumeValueStatus::AllowedCopyable => {
+            return true;
+        }
+        lang_codegen_kernel::ownership_consume_gate::ConsumeValueStatus::ValueUnavailable => {
+            errors.push(error(
+                VerifyErrorKind::ValueUnavailable { value },
+                location,
+                origin,
+            ));
+            return false;
+        }
+        lang_codegen_kernel::ownership_consume_gate::ConsumeValueStatus::OwnerLoanConflict => {
+            errors.push(error(
+                VerifyErrorKind::OwnerLoanConflict { value },
+                location,
+                origin,
+            ));
+            return false;
+        }
+        lang_codegen_kernel::ownership_consume_gate::ConsumeValueStatus::ConsumedMoveOnly => {}
     }
     state.values.remove(&value);
     let invalidated_places = state
@@ -650,7 +677,11 @@ fn verify_linear_live_ins(
                 .blocks
                 .first()
                 .is_some_and(|entry| entry.parameters.contains(&entity));
-        if linear && !entry_loan_parameter && definition_block(function, entity) != use_block {
+        if lang_codegen_kernel::ownership_consume_gate::is_hidden_linear_live_in(
+            linear,
+            entry_loan_parameter,
+            definition_block(function, entity) == use_block,
+        ) {
             errors.push(error(
                 VerifyErrorKind::HiddenLinearLiveIn { entity },
                 location.clone(),
@@ -686,14 +717,16 @@ fn has_exclusive_loan(
     let provider = element_swap::projection_provider(function, place)
         .filter(|loan| state.loans.contains(loan));
     state.loans.iter().any(|loan| {
-        loan_kind(function, *loan) == LoanKind::Exclusive
-            && aliases.overlap(EntityId::Place(place), EntityId::Loan(*loan))
-            && !aliases
+        lang_codegen_kernel::exclusive_loan_conflict::place_exclusive_loan_conflicts(
+            loan_kind(function, *loan) == LoanKind::Exclusive,
+            aliases.overlap(EntityId::Place(place), EntityId::Loan(*loan)),
+            aliases
                 .direct_fields
-                .disjoint_elements(EntityId::Place(place), EntityId::Loan(*loan))
-            && !provider.is_some_and(|source| {
+                .disjoint_elements(EntityId::Place(place), EntityId::Loan(*loan)),
+            provider.is_some_and(|source| {
                 reborrows.same_origin(source, *loan) || reborrows.has_exact_ancestor(source, *loan)
-            })
+            }),
+        )
     })
 }
 

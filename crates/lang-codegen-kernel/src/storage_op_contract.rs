@@ -66,6 +66,7 @@ pub const fn nullable_loan_presence_allowed(
                 | NullableLoanTargetKind::NullableHandleOther
                 | NullableLoanTargetKind::InlineNullable
                 | NullableLoanTargetKind::MapResult
+                | NullableLoanTargetKind::NullableString
         )
     } else if is_exclusive_loan {
         matches!(
