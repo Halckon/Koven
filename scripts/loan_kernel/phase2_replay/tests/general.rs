@@ -199,3 +199,58 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
         }
     }
 }
+
+#[test]
+fn intrinsic_operations_follow_the_guide_parameter_contracts() {
+    // Guide 12：put 与 add 取得实参所有权，remove/get/contains 只借用 key，下标赋值是 put；
+    // Guide 13：String.clone 只共享借用 receiver。期望值已与前端诊断逐例对照。
+    let head = "fun use(borrow s: String): Unit {}\nfun run(own k: String, own v: String) {\n    ";
+    let map = "var m = mutableMapOf<String, String>()\n    ";
+    for (body, expected) in [
+        (
+            format!("{map}m.put(k, v)\n    use(k)"),
+            Some("LOAN_UNAVAILABLE k"),
+        ),
+        (
+            format!("{map}m.put(k, v)\n    use(v)"),
+            Some("LOAN_UNAVAILABLE v"),
+        ),
+        (
+            format!("{map}m[k] = v\n    use(v)"),
+            Some("LOAN_UNAVAILABLE v"),
+        ),
+        (
+            format!("{map}m.put(k.clone(), v)\n    val r = m.remove(k)\n    use(k)"),
+            None,
+        ),
+        (
+            "var l = mutableListOf<String>()\n    l.add(k)\n    use(k)".to_string(),
+            Some("LOAN_UNAVAILABLE k"),
+        ),
+        (
+            "val l = listOf(k, k)".to_string(),
+            Some("MOVE_UNAVAILABLE k"),
+        ),
+        (
+            "val c = k.clone()\n    use(k)\n    use(c)\n    use(v)".to_string(),
+            None,
+        ),
+    ] {
+        let source = format!("{head}{body}\n}}\n");
+        assert_eq!(verdict(&source, "run").as_deref(), expected, "{body}");
+    }
+}
+
+#[test]
+fn inout_receivers_on_immutable_bindings_stay_out_of_scope() {
+    // Guide 08：普通 class 的 val handle 可调用 Inout method，内核的 Inout 却要求可变根。
+    let source = "class Counter(var n: Int) {\n    inout fun bump(): Unit { this.n = this.n + 1 }\n}\n\
+fun run() {\n    val c = Counter(0)\n    c.bump()\n}\n";
+    let error = project(source, "run")
+        .err()
+        .expect("不可变根上的 Inout receiver 应在范围外");
+    assert!(
+        error.contains("inout receiver on an immutable binding"),
+        "{error}"
+    );
+}
