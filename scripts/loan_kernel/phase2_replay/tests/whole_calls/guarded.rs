@@ -1,6 +1,7 @@
 //! 唯一一次字段调用位于省略 else 的 if 臂：交付只发生在一条路径上，出口按占用标志清理。
+use crate::compare::{Comparison, compare_diagnostics};
 use crate::project;
-use crate::whole_call_input::projection;
+use crate::whole_call_input::{project_with_parameters, projection};
 use koven_offline_kernel::{
     Failure,
     cleanup::{
@@ -8,6 +9,7 @@ use koven_offline_kernel::{
         trace::{self, Disposition::*},
     },
     input::{Edge, Op, Span, TypeClass::*},
+    ownership::unique_prior_move,
 };
 
 const GUARDED: &str = "class Resource(val id: Int) { deinit() {} }
@@ -64,7 +66,14 @@ fn the_guarded_call_becomes_one_arm_and_the_omitted_else_joins_at_the_return() {
         [ref call] if matches!(call.op, Op::CallSharedFieldOwn { .. })
             && call.span == at(GUARDED, "inspect(original.id, unrelated)")
     ));
-    assert!(matches!(input.blocks[2].statements[0].op, Op::Move(0)));
+    assert!(matches!(
+        input.blocks[0].statements[..],
+        [ref a, ref b] if matches!((&a.op, &b.op), (Op::Init(0), Op::Init(1)))
+    ));
+    assert!(matches!(
+        input.blocks[2].statements[..],
+        [ref ret] if matches!(ret.op, Op::Move(0))
+    ));
 }
 
 #[test]
@@ -122,19 +131,27 @@ fn a_conflict_in_the_arm_and_a_return_after_one_path_delivered_are_rejected() {
         "inspect(original.id, unrelated)",
         "inspect(original.id, original)",
     );
-    let input = project(&same, "transfer").unwrap();
+    let (input, formals) = project_with_parameters(&same, "transfer").unwrap();
     let call = at(&same, "inspect(original.id, original)");
+    let owned = Span {
+        start: call.end - "original)".len(),
+        end: call.end - 1,
+    };
     assert_eq!(
         dag_flags(&input),
         Err(Failure::Reject {
             code: "LOAN_CONFLICT",
             local: 0,
-            span: Span {
-                start: call.end - "original)".len(),
-                end: call.end - 1,
-            },
+            span: owned,
             conflict: Some(at(&same, "original.id")),
         })
+    );
+    // 多块投影不经逐条诊断；直接用内核首错对照 Phase 2 前端的完整诊断。
+    assert_eq!(formals[1], at(&same, "own second: Resource"));
+    let expected = [("L0135", owned, at(&same, "original.id"), Some(formals[1]))];
+    assert_eq!(
+        compare_diagnostics(&same, expected.into_iter()),
+        Ok(Comparison::Match)
     );
     let returned = GUARDED.replace("return original", "return unrelated");
     let input = project(&returned, "transfer").unwrap();
@@ -155,6 +172,18 @@ fn a_conflict_in_the_arm_and_a_return_after_one_path_delivered_are_rejected() {
             start: value,
             end: value + "unrelated".len()
         }
+    );
+    // 先前移交只在调用臂上发生，仍唯一指向调用中的实参。
+    let delivered = at(&returned, "unrelated)");
+    let delivered = Span {
+        end: delivered.end - 1,
+        ..delivered
+    };
+    assert_eq!(unique_prior_move(&input), Ok(Some(delivered)));
+    let expected = [("L0131", span, delivered, None)];
+    assert_eq!(
+        compare_diagnostics(&returned, expected.into_iter()),
+        Ok(Comparison::Match)
     );
 }
 
@@ -191,6 +220,18 @@ fn shapes_outside_the_single_guarded_field_call_are_not_projected() {
                 &format!("{call}    }}\n"),
                 "    inspect(original.id, unrelated)\n",
             ),
+        ),
+        (
+            "a transfer before the guard",
+            "a guarded caller allows only one guarded call before return",
+            GUARDED.replace("    if (flag)", "    val saved = original\n    if (flag)"),
+        ),
+        (
+            "unbraced arm",
+            "expected a braced control body",
+            GUARDED
+                .replace("if (flag) {\n", "if (flag)\n")
+                .replace("unrelated)\n    }\n", "unrelated)\n"),
         ),
         (
             "whole-value call in the arm",
