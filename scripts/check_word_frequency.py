@@ -28,7 +28,7 @@ def prepare(directory, sources):
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(source, encoding='utf-8')
     (directory / 'project.toml').write_text(
-        'schema = "koven.project"\nversion = 1\n\n[project]\n'
+        'schema = "koven.project"\nversion = 1\n\n[project]\nlanguage-version = "1"\n'
         'name = "word-frequency"\nsource-roots = ["src"]\n', encoding='utf-8')
 
 

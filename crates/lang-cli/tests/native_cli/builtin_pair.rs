@@ -90,7 +90,7 @@ fn standard_pair_keeps_the_ownership_and_package_diagnostics() {
         let manifest = directory.join("project.toml");
         fs::write(
             &manifest,
-            "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"pair-check\"\nsource-roots = [\"src\"]\n",
+            "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"pair-check\"\nsource-roots = [\"src\"]\n",
         )
         .unwrap();
         fs::write(&source, text).unwrap();

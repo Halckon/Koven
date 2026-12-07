@@ -72,6 +72,7 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         arguments.first().and_then(|command| command.to_str()),
         cfg!(feature = "d10-catalog-experiment"),
     );
+    warn_missing_language_version(route, message_format, rest, stderr);
     let output = match route {
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Help => {
             let help = HELP.as_bytes().to_vec();
@@ -172,6 +173,35 @@ fn parse_global_options(
         Err(lang_cli_kernel::cli_args::GlobalOptionError::DuplicateOption) => Err(global_usage(
             "`--message-format` may only be specified once",
         )),
+    }
+}
+
+/// ADR-0044：`check`/`build`/`run --project` 在人类可读格式下，manifest 缺少语言版本时先提示一行。
+fn warn_missing_language_version(
+    route: lang_cli_kernel::subcommand_dispatch::SubcommandRoute,
+    message_format: MessageFormat,
+    rest: &[OsString],
+    stderr: &mut dyn Write,
+) {
+    use lang_cli_kernel::subcommand_dispatch::SubcommandRoute;
+    if !matches!(message_format, MessageFormat::Human)
+        || !matches!(
+            route,
+            SubcommandRoute::Check | SubcommandRoute::Build | SubcommandRoute::Run
+        )
+    {
+        return;
+    }
+    let Some(manifest) = rest
+        .iter()
+        .position(|argument| argument == "--project")
+        .and_then(|index| rest.get(index + 1))
+    else {
+        return;
+    };
+    if let Some(warning) = project::missing_language_version_warning(std::path::Path::new(manifest))
+    {
+        let _ = stderr.write_all(warning.as_bytes());
     }
 }
 

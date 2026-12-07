@@ -46,7 +46,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
     ] {
         let d = Directory::new();
         let manifest = d.0.join("project.toml");
-        fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"d10-scope\"\nsource-roots = [\"src\"]\n").unwrap();
+        fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"d10-scope\"\nsource-roots = [\"src\"]\n").unwrap();
         fs::write(d.0.join("src/app/a.ko"), format!("package app\nfun run(count: Int, childCount: Int) {{ var a = \"first\"; var b = \"kept\"; var outer = count; while(outer > 0) {{ {body} }}; println(a); println(b) }}")).unwrap();
         fs::write(
             d.0.join("src/app/z.ko"),

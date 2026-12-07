@@ -308,7 +308,7 @@ impl TestProject {
         self.write(
             "project.toml",
             &format!(
-                "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"cli-project\"\nsource-roots = [{roots}]\n"
+                "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"cli-project\"\nsource-roots = [{roots}]\n"
             ),
         );
         self.join("project.toml")

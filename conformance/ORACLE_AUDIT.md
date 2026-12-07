@@ -249,7 +249,7 @@
 
 ### 1.15 单文件与 Project 双模式变换契约（`package app` + `app.main`）对账矩阵
 
-- **Project 模式变换规则（`prepend_package_header`）**：自动向源码前置 `package app\n`（`12 B`，SHA-256 `75d99e22087438b6…`）写入 `src/app/main.ko`，配合固定 `project.toml`（SHA-256 `698c7c35fe8b6169…`）以 `kovenc run --project project.toml --entry app.main` 执行，要求单文件与工程模式结果记号及 `stdout` 字节 100% 一致：
+- **Project 模式变换规则（`prepend_package_header`）**：自动向源码前置 `package app\n`（`12 B`，SHA-256 `75d99e22087438b6…`）写入 `src/app/main.ko`，配合固定 `project.toml`（SHA-256 `ccd5fae1240c8083…`）以 `kovenc run --project project.toml --entry app.main` 执行，要求单文件与工程模式结果记号及 `stdout` 字节 100% 一致：
 
 | 双模式变换分组 (`cohort`) | 分组语义与文件头特征 | 条目数量 | 双模式能力通过 (`capability_passed`) | 关联条目 / 代表性样本 |
 |---|---|---:|---:|---|

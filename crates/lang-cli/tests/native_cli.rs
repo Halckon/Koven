@@ -609,7 +609,7 @@ fn assert_both_native_streams(source_text: &str, stdout: &[u8], stderr: &[u8]) {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"native-entry\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"native-entry\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
 
@@ -684,7 +684,7 @@ fn run_preserves_child_status_and_surviving_stream_after_broken_pipe() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"native-entry\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"native-entry\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
     let temp = directory.join("run-tmp");

@@ -20,7 +20,7 @@ SCHEMA_RESULTS = "koven.conformance-results.v1"
 PROJECT_TOML_BYTES = (
     b'schema = "koven.project"\n'
     b"version = 1\n\n"
-    b"[project]\n"
+    b"[project]\nlanguage-version = \"1\"\n"
     b'name = "probe"\n'
     b'source-roots = ["src"]\n'
 )

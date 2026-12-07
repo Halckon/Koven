@@ -116,7 +116,7 @@ class ReleaseActionsTests(unittest.TestCase):
         }
         rendered = {
             **texts,
-            "project.toml": ('schema = "koven.project"\nversion = 1\n\n[project]\n'
+            "project.toml": ('schema = "koven.project"\nversion = 1\n\n[project]\nlanguage-version = "1"\n'
                              'name = "tutorial"\nsource-roots = ["src"]\n'),
             "contract.json": json.dumps(row, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         }

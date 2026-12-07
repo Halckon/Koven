@@ -80,7 +80,7 @@ fn infix_membership_rejects_wrong_key_types_and_overlapping_key_access() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"map-membership\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"map-membership\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
 

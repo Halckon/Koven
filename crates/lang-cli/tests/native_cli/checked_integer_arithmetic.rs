@@ -124,7 +124,7 @@ fun badNamed(left: Int): Int? = left.checkedTimes(value = 2)
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"checked-arithmetic\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"checked-arithmetic\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
     for (text, expected) in [
