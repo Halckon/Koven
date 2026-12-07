@@ -173,6 +173,7 @@
   <path d="M 6860 450 C 6860 482, 4220 500, 4220 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7388 138 C 7388 170, 4220 500, 4220 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8708 120 C 8708 152, 4220 500, 4220 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 10028 138 C 10028 170, 9236 188, 9236 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 10292 138 C 10292 170, 1052 500, 1052 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 10292 138 C 10292 170, 3164 344, 3164 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 10292 138 C 10292 170, 3428 344, 3428 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -900,6 +901,10 @@
   <text x="11084" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0894</text>
   <text x="11084" y="105" text-anchor="middle" font-size="13">F6 codegen 内核与</text>
   <text x="11084" y="123" text-anchor="middle" font-size="13"> v1 刷新分支语义对齐</text>
+  <rect x="9116" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="9236" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0895</text>
+  <text x="9236" y="261" text-anchor="middle" font-size="13">受限线程 API 归入 ko</text>
+  <text x="9236" y="279" text-anchor="middle" font-size="13">ven.concurrent</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，596 份</text>

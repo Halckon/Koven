@@ -1,12 +1,14 @@
-# Koven v0.64：程序入口、Runtime 与标准库
+# Koven v0.65：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.64） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.65） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.64 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.65 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
 ```kotlin
+import koven.concurrent.*
+
 val worker: Thread<Int> = thread(move { compute() })
 val result: Int = worker.join()
 
@@ -16,6 +18,10 @@ val text: String? = receiver.receive()
 ```
 
 v1 提供受限线程：只转移所有权，没有共享内存。
+
+- **名称来源**（v0.65）：`thread`、`channel`、`Thread`、`Channel`、`Sender`、`Receiver` 由标准 package
+  `koven.concurrent` 提供，须显式 exact 或 wildcard import，不属于内建环境。`join`、`send`、`clone`、
+  `receive` 是对应类型的成员，取得值后无需另行 import。
 
 - **创建**：`fun <T> thread(own body: move () -> T): Thread<T>`，要求 `T` 满足 `Transferable`，
   body 的全部捕获满足 `Transferable`（判定见[所有权规则](10-ownership-borrowing-drop.md)）。函数类型的

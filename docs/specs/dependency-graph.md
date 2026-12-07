@@ -170,6 +170,7 @@ subgraph Gactive["现行 active"]
   S0892["S0892<br/>普通泛型 class 的 MutableList 字段布局"]
   S0893["S0893<br/>Char 主体的 when 原生等值匹配"]
   S0894["S0894<br/>F6 codegen 内核与 v1 刷新分支语义对齐"]
+  S0895["S0895<br/>受限线程 API 归入 koven.concurrent"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -343,6 +344,7 @@ S0874 --> S0841
 S0875 --> S0884
 S0877 --> S0884
 S0883 --> S0884
+S0889 --> S0895
 S0891 --> S0668
 S0891 --> S0758
 S0891 --> S0760
@@ -543,6 +545,7 @@ ARCH --> S0872
 | SPEC-0892 | active | [0892-generic-mutable-list-field-layout.md](active/0892-generic-mutable-list-field-layout.md) |
 | SPEC-0893 | active | [0893-char-when.md](active/0893-char-when.md) |
 | SPEC-0894 | active | [0894-f6-codegen-kernel-refresh-alignment.md](active/0894-f6-codegen-kernel-refresh-alignment.md) |
+| SPEC-0895 | active | [0895-koven-concurrent-package.md](active/0895-koven-concurrent-package.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
