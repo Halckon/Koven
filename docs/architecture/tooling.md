@@ -13,7 +13,7 @@
 - `--message-format=json` 的版本化 JSON Lines 语言诊断；
 - 显式 `project.toml` 的本地 project build/run；`source-set --project <project.toml>` 导出 ADR-0021 v1 base JSON。 project build 的裸相对 `.ko` 输出按 cwd 检查 canonical 父目录，与 `./` 拼写一致；source root 内仍拒绝，避免污染后续 discovery。
 
-project loader 校验 version 1 manifest、root/logical path、symlink/overlap 和 physical file identity，发布稳定只读 source set；导出保留完整文本与逻辑身份，以 canonical file URI 展示，不分析源码。
+project loader 校验 version 1 manifest（`[project] language-version` 可选且只接受 `"1"`，缺失时 `check`/`build`/`run --project` 在人类可读格式下于 stderr 提示一行，退出码不变，见 [ADR-0044](../adr/accepted/0044-project-language-version.md)）、root/logical path、symlink/overlap 和 physical file identity，发布稳定只读 source set；导出保留完整文本与逻辑身份，以 canonical file URI 展示，不分析源码。
 std 依次登记 ranges、result、text、display、io、pair。完整标准键碰撞时按相关占用 root 数有界选择首个空闲 `koven-std-N` 供标准源共享，保留用户 root/path 与显示名。宿主按真实 SourceId 分别授权 Result、Display、Pair 或文本原语，Path 复用文本原语。原 SourceMap 移入 `UnitNameSnapshot` 保全源码和名称事实。[SPEC-0831](../specs/active/0831-path-join.md) · [SPEC-0832](../specs/active/0832-standard-pair-to.md)
 `project_build` 与 single bootstrap 共用 `unit_build`（`check_unit_frontend` 跑全部 frontend gate，`emit_unit_object` 其后选入口并生成 object），借 snapshot/同轮类型环境推进；标准 loader/core 共用中立错误，CLI 不从 cwd/祖先猜 manifest。
 共同链在完整 names 前缀后 gate；typed diagnostics 由宿主拦截且先于 entry，再由 `complete_compilation_unit_types`
