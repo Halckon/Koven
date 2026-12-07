@@ -23,20 +23,13 @@ fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
     }
 }
 
-/// receiver 位置的操作数。
-fn receiver(value: UnitExpressionId, mode: ParameterMode) -> Operand {
-    Operand {
-        receiver: true,
-        ..operand(value, mode)
-    }
-}
-
 struct Operand {
     value: ExpressionId,
     mode: ParameterMode,
     /// 调用点显式 `&` 的起点；前端的独占借用诊断从这里开始。
     marker: Option<usize>,
-    /// 是否处于方法 receiver 位置。
+    /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
+    /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
     receiver: bool,
 }
 
@@ -122,7 +115,7 @@ impl Builder<'_> {
         }))
     }
 
-    /// 成员链 `a.b.c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
+    /// 成员与下标链 `a.b[i].c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
     fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
         let span = bytes(self.src.expression(expr)?.span());
         let mut current = expr;
@@ -130,6 +123,13 @@ impl Builder<'_> {
             match self.src.expression(current)?.payload() {
                 Expression::Group { expression } => current = *expression,
                 Expression::Member { receiver, .. } => current = *receiver,
+                // 元素下标同样借用整个容器根；下标表达式若触及跟踪值，求值顺序未建模。
+                Expression::Index { receiver, index } => {
+                    if self.touches(*index)? {
+                        return Err("general: index touches a tracked value".into());
+                    }
+                    current = *receiver;
+                }
                 Expression::Name if current != expr => {
                     return Ok(match self.name(current)? {
                         Some(Val::Place(local, _)) => Some((local, span)),
@@ -463,57 +463,57 @@ impl Builder<'_> {
                 (None, Vec::new())
             } else if let Some(found) = typed.map_put(id) {
                 let rest = vec![operand(found.key(), Value), operand(found.value(), Value)];
-                (Some(receiver(found.receiver(), Inout)), rest)
+                (Some(operand(found.receiver(), Inout)), rest)
             } else if let Some(found) = typed.map_get(id) {
                 (
-                    Some(receiver(found.receiver(), Borrow)),
+                    Some(operand(found.receiver(), Borrow)),
                     vec![operand(found.key(), Borrow)],
                 )
             } else if let Some(found) = typed.map_contains(id) {
                 (
-                    Some(receiver(found.receiver(), Borrow)),
+                    Some(operand(found.receiver(), Borrow)),
                     vec![operand(found.key(), Borrow)],
                 )
             } else if let Some(found) = typed.map_remove(id) {
                 (
-                    Some(receiver(found.receiver(), Inout)),
+                    Some(operand(found.receiver(), Inout)),
                     vec![operand(found.key(), Borrow)],
                 )
             } else if let Some(found) = typed.container_append(id) {
                 (
-                    Some(receiver(found.receiver(), Inout)),
+                    Some(operand(found.receiver(), Inout)),
                     vec![operand(found.element(), Value)],
                 )
             } else if let Some(found) = typed.container_clear(id) {
-                (Some(receiver(found.receiver(), Inout)), Vec::new())
+                (Some(operand(found.receiver(), Inout)), Vec::new())
             } else if let Some(found) = typed.container_remove_at(id) {
                 (
-                    Some(receiver(found.receiver(), Inout)),
+                    Some(operand(found.receiver(), Inout)),
                     vec![operand(found.index(), Borrow)],
                 )
             } else if let Some(found) = typed.container_remove_last(id) {
-                (Some(receiver(found.receiver(), Inout)), Vec::new())
+                (Some(operand(found.receiver(), Inout)), Vec::new())
             } else if let Some(found) = typed.container_remove_first(id) {
-                (Some(receiver(found.receiver(), Inout)), Vec::new())
+                (Some(operand(found.receiver(), Inout)), Vec::new())
             } else if let Some(found) = typed.container_insert_at(id) {
                 let rest = vec![
                     operand(found.index(), Borrow),
                     operand(found.element(), Value),
                 ];
-                (Some(receiver(found.receiver(), Inout)), rest)
+                (Some(operand(found.receiver(), Inout)), rest)
             } else if let Some(found) = typed.string_operation(id) {
                 if found.result_mode() != Value {
                     return Err("general: string operation without an owned result".into());
                 }
                 (
-                    Some(receiver(found.receiver(), found.receiver_mode())),
+                    Some(operand(found.receiver(), found.receiver_mode())),
                     Vec::new(),
                 )
             } else if let Some(found) = typed.rc_operation(id) {
                 if found.kind() != RcOperationKind::Share {
                     return Err("general: rc operation other than share".into());
                 }
-                (Some(receiver(found.receiver(), Borrow)), Vec::new())
+                (Some(operand(found.receiver(), Borrow)), Vec::new())
             } else {
                 return Ok(None);
             };

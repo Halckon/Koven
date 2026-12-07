@@ -1518,3 +1518,34 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 此前六种专用投影合计只接受 45 个函数（1.9%）。范围外原因中最多的是：Phase 2 未给出选定目标的调用（名称形式 370、成员形式 119），借用返回或表达式体函数（311），移动专属元素的 `for` 绑定（101）。按函数数，下一切片应先处理未选定目标的调用。
 
 首轮独立复审发现：字段 `&` 被降为共享借用，借用形参上的独占借用和成员写入被当作读取，因而前端拒绝的写法会被内核接受。现有语料恰好没有这些写法，所以对照结果仍是 0 不一致。回归复审又发现 Copyable 值上的独占借用会丢失可变性与同一调用内的别名冲突（L0134、L0135），语料中还有一例 lambda 可变捕获的冲突。修正后，这些写法一律报告范围外，[general](../../scripts/loan_kernel/phase2_replay/tests/general.rs) 中的反例回归在去掉对应规则时失败。语料对照只能证明“已覆盖写法上一致”，不能证明投影可靠；新增覆盖的写法须先有反例回归。
+
+### 第二切片：内建操作
+
+首个切片的范围外原因中，最多的是 Phase 2 未给出一般调用事实的调用。逐名统计后，它们几乎都是内建操作：`mutableMapOf` 等容器与 Map 构造、`clone`，以及随后的 Map 与顺序容器操作。Phase 2 为这些操作另有专用事实（`container_construction`、`map_put`、`container_append`、`string_operation`、`rc_operation` 等），只给出 receiver 与实参表达式，参数模式由 Guide 规定。
+
+投影按以下契约给出模式，见 `intrinsic_operands`：
+
+| 操作 | receiver | 实参 | 依据 |
+|---|---|---|---|
+| `arrayOf`、`listOf`、`mutableListOf`、运行时长度构造 | — | 取 Phase 2 的 `parameter_modes` | Guide 12「封闭的构造操作」 |
+| `mapOf()`、`mutableMapOf()` | — | 无 | Guide 12「`Map` / `MutableMap`」 |
+| `put(key, value)`，含 `map[key] = value` | Inout | key、value 为 Value | 同上 |
+| `get(key)`、`contains(key)` | Borrow | key 为 Borrow | 同上 |
+| `remove(key)` | Inout | key 为 Borrow | 同上 |
+| `add`、`insertAt`、`clear`、`removeAt`、`removeFirst`、`removeLast` | Inout | 元素为 Value，下标为 Borrow | Guide 12 |
+| `String.clone()`、`Rc.share()` | Borrow | 无 | Guide 13 |
+
+语法实参必须与事实中的实参按源码顺序逐一对应，否则报告范围外。元素下标 `l[i]` 作为借用实参时，借用整个容器根。普通 `class` 的 `val` handle 可以调用 Inout method（Guide 08），而内核的 Inout 要求可变根，因此用户方法上的这类 receiver 报告范围外；内建容器的 Inout receiver 仍要求可变 place，由内核按 `LOAN_IMMUTABLE` 拒绝，与前端 L0134 一致。`requireValue`、`withValue` 等借用返回或带回调的操作、`Rc` 的 `value`、顺序容器的下标赋值仍在范围外。
+
+同一主干源码上的结果：
+
+| 项 | 首个切片 | 第二切片 |
+|---|---:|---:|
+| 含跟踪槽，与前端对照 | 322（13.7%） | 548（23.2%） |
+| 其中双方接受 / 双方拒绝 | 303 / 18 | 529 / 18 |
+| 结论不一致 | 0 | 0 |
+| 无跟踪槽，前端也接受 | 805 | 855（36.3%） |
+
+新增模式的反例都先在仓库外与前端诊断逐例对照，再写入 [general](../../scripts/loan_kernel/phase2_replay/tests/general.rs)。独立复审发现，借用实参中的元素下标会丢掉对容器根的借用：`f(l[0], l.removeAt(0))` 被前端以 L0135 拒绝，内核却接受。这个缺陷在首个切片中已经存在，只是容器操作可以投影后才容易触发；修正后该写法报告范围外，`both(l[0], &l)` 由双方以相同主区间拒绝。另有一处已知的过严：`f(l.size, &l)` 中成员读取被投影为共享借用，与随后的独占借用冲突，前端则接受。这只会误拒，不会放过错误程序。
+
+剩余范围外原因中最多的是：借用返回或表达式体函数（311），移动专属元素的 `for` 绑定（138），未覆盖的成员调用（88），借用局部（71）。
