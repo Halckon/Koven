@@ -108,7 +108,15 @@ impl Checker<'_> {
                 } else {
                     ExpressionUse::Read
                 };
-                self.check_expression(value, state, usage)
+                let mut flows = self.check_expression(value, state, usage)?;
+                if self
+                    .typed
+                    .expression_falls_through(self.unit_expression(id))
+                    == Some(false)
+                {
+                    flows.next = None;
+                }
+                Ok(flows)
             }
             Expression::Binary {
                 left,

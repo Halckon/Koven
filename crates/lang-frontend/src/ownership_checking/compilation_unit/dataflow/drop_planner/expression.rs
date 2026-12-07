@@ -332,7 +332,12 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     self.finish_return_iterations(id, &mut exiting);
                     self.drop_all(PlannerDropPoint::ControlTransfer(id), &mut exiting);
                 }
-                Ok(true)
+                let completes = self
+                    .checker
+                    .typed
+                    .expression_falls_through(self.checker.unit_expression(id))
+                    != Some(false);
+                Ok(completes)
             }
             Expression::Binary {
                 left,

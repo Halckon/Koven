@@ -497,3 +497,162 @@ fun test(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn code_actions_interface_stub_preserves_receiver_mode_and_substitutes_generic_args() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let doc_uri: lsp_types::Uri = "file:///stub_receiver_generic/main.ko"
+        .parse()
+        .expect("uri");
+
+    let doc_src = "\
+interface Boxed<T> {
+    inout fun set(value: T): Unit
+    own fun unwrap(): T
+}
+
+class IntBox : Boxed<Int> {
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": doc_uri.as_str(), "text": doc_src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let impl_pos = position_of(doc_src, "IntBox", 0);
+    send_request(
+        &client,
+        RequestId::from(828_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(doc_uri.clone()),
+            range: Range::new(impl_pos, impl_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("stub ca"),
+    );
+    let stub_actions: CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let stub_json = serde_json::to_string(&stub_actions).expect("json");
+    assert!(
+        stub_json.contains("public override inout fun set(value: Int): Unit"),
+        "expected `inout` receiver mode and substituted `Int` in generated stub, got {stub_json}"
+    );
+    assert!(
+        stub_json.contains("public override own fun unwrap(): Int"),
+        "expected `own` receiver mode and substituted `Int` in generated stub, got {stub_json}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn nullable_function_type_parenthesizes_in_hover_and_skips_invalid_explicit_type_action() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///nullable_fn_type/main.ko".parse().expect("uri");
+
+    let src = "\
+fun run(cond: Boolean): Int {
+    val f: (Int) -> Int = { x -> x + 1 }
+    val cb = if (cond) { f } else { null }
+    val _ = cb
+    return 0
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. Hover on `cb` should render `((Int) -> Int)?`, not `(Int) -> Int?`.
+    let cb_pos = position_of(src, "val cb =", 0);
+    let cb_pos = Position::new(cb_pos.line, cb_pos.character + 4);
+    send_request(
+        &client,
+        RequestId::from(829_i32),
+        lsp_types::request::HoverRequest::METHOD,
+        serde_json::to_value(lsp_types::HoverParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cb_pos,
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .expect("hover"),
+    );
+    let hover: Option<lsp_types::Hover> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let hover_text = match hover.expect("hover").contents {
+        lsp_types::HoverContents::Markup(m) => m.value,
+        other => panic!("unexpected hover: {other:?}"),
+    };
+    assert!(
+        hover_text.contains("val cb: ((Int) -> Int)?"),
+        "expected parenthesized nullable function type `((Int) -> Int)?` in hover, got {hover_text:?}"
+    );
+
+    // 2. Refactor code action must NOT offer invalid `: (Int) -> Int?` explicit type annotation.
+    send_request(
+        &client,
+        RequestId::from(830_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: Range::new(cb_pos, cb_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("refactor ca"),
+    );
+    let actions: CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    assert!(
+        actions.is_empty(),
+        "must not emit invalid explicit type annotation for nullable function type, got {actions:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

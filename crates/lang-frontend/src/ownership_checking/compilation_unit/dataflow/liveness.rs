@@ -90,6 +90,11 @@ pub(super) fn build(
 }
 
 impl Builder<'_, '_> {
+    fn diverges(&self, expr: UnitExpressionId) -> bool {
+        self.checker.is_nothing_expression(expr)
+            || self.checker.typed.expression_falls_through(expr) == Some(false)
+    }
+
     fn item(&mut self, id: ItemId) -> Result<(), OwnershipCheckingError> {
         match self.checker.parsed.ast().items().get(id)?.payload().clone() {
             Item::Modified { declaration, .. } => self.item(declaration)?,
@@ -239,6 +244,9 @@ impl Builder<'_, '_> {
                 }
             }
             Statement::For { source, body, .. } => {
+                if self.diverges(self.checker.unit_expression(source)) {
+                    return self.expression(source, ExpressionUse::Read, LiveSet::new());
+                }
                 let bindings = self
                     .checker
                     .typed
@@ -297,6 +305,9 @@ impl Builder<'_, '_> {
         mut live_after: LiveSet,
     ) -> Result<LiveSet, OwnershipCheckingError> {
         loop {
+            if self.diverges(self.checker.unit_expression(id)) {
+                live_after.clear();
+            }
             live_after.extend(self.index_roots.iter().copied());
             self.expression_after[id.index()] = live_after.clone();
             if self.checker.is_constant_use(id) {
@@ -407,7 +418,7 @@ impl Builder<'_, '_> {
             arguments.sort_by_key(|argument| argument.evaluation_index());
             let terminating = arguments
                 .iter()
-                .position(|argument| self.checker.is_nothing_expression(argument.argument()));
+                .position(|argument| self.diverges(argument.argument()));
             let evaluated = terminating.map_or(arguments.len(), |index| index + 1);
             let mut live = if terminating.is_some() {
                 LiveSet::new()
@@ -450,8 +461,7 @@ impl Builder<'_, '_> {
                     })
                     .collect();
                 let terminating = expressions.iter().position(|&expression| {
-                    self.checker
-                        .is_nothing_expression(self.checker.unit_expression(expression))
+                    self.diverges(self.checker.unit_expression(expression))
                 });
                 let evaluated = terminating.map_or(expressions.len(), |index| index + 1);
                 let mut live = if terminating.is_some() {
@@ -503,6 +513,11 @@ impl Builder<'_, '_> {
             Expression::When {
                 subject, entries, ..
             } => {
+                if let Some(subject) = subject
+                    && self.diverges(self.checker.unit_expression(subject))
+                {
+                    return self.expression(subject, ExpressionUse::Read, LiveSet::new());
+                }
                 // An implicit String comparison reads the subject after each candidate.
                 let string_subject = if let Some(subject) = subject
                     && self
@@ -558,16 +573,14 @@ impl Builder<'_, '_> {
                         if let WhenCondition::Expression(expression)
                         | WhenCondition::Contains { expression, .. } = condition
                         {
-                            let (can_match, can_miss) = if self
-                                .checker
-                                .is_nothing_expression(self.checker.unit_expression(expression))
-                            {
-                                (false, false)
-                            } else if subject.is_none() {
-                                self.checker.ordinary_condition_outcomes(expression)
-                            } else {
-                                (true, true)
-                            };
+                            let (can_match, can_miss) =
+                                if self.diverges(self.checker.unit_expression(expression)) {
+                                    (false, false)
+                                } else if subject.is_none() {
+                                    self.checker.ordinary_condition_outcomes(expression)
+                                } else {
+                                    (true, true)
+                                };
                             if !can_miss {
                                 live.clear();
                             }
@@ -627,10 +640,7 @@ impl Builder<'_, '_> {
                     .collect())
             }
             Expression::NonNullAssert { operand, .. } => {
-                let after = if self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(id))
-                {
+                let after = if self.diverges(self.checker.unit_expression(id)) {
                     LiveSet::new()
                 } else {
                     live_after
@@ -661,16 +671,10 @@ impl Builder<'_, '_> {
                 right,
                 ..
             } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
-                if self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(left))
-                {
+                if self.diverges(self.checker.unit_expression(left)) {
                     return self.expression(left, ExpressionUse::Read, LiveSet::new());
                 }
-                let right_after = if self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(right))
-                {
+                let right_after = if self.diverges(self.checker.unit_expression(right)) {
                     LiveSet::new()
                 } else {
                     live_after.clone()
@@ -687,16 +691,10 @@ impl Builder<'_, '_> {
                 right,
                 ..
             } => {
-                if self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(left))
-                {
+                if self.diverges(self.checker.unit_expression(left)) {
                     return self.expression(left, ExpressionUse::Read, LiveSet::new());
                 }
-                let right_after = if self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(right))
-                {
+                let right_after = if self.diverges(self.checker.unit_expression(right)) {
                     LiveSet::new()
                 } else {
                     live_after.clone()
@@ -706,16 +704,10 @@ impl Builder<'_, '_> {
                 self.expression(left, ExpressionUse::Read, live)
             }
             Expression::Binary { left, right, .. } => {
-                if self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(left))
-                {
+                if self.diverges(self.checker.unit_expression(left)) {
                     return self.expression(left, ExpressionUse::Read, LiveSet::new());
                 }
-                let right_after = if self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(right))
-                {
+                let right_after = if self.diverges(self.checker.unit_expression(right)) {
                     LiveSet::new()
                 } else {
                     live_after
@@ -734,18 +726,17 @@ impl Builder<'_, '_> {
                     .typed
                     .map_put(self.checker.unit_expression(target))
                 {
-                    if self.checker.is_nothing_expression(descriptor.receiver()) {
+                    if self.diverges(descriptor.receiver()) {
                         return self.expression(
                             descriptor.receiver().expression(),
                             ExpressionUse::Read,
                             LiveSet::new(),
                         );
                     }
-                    let live = if self.checker.is_nothing_expression(descriptor.key()) {
+                    let live = if self.diverges(descriptor.key()) {
                         LiveSet::new()
                     } else {
-                        let value_after = if self.checker.is_nothing_expression(descriptor.value())
-                        {
+                        let value_after = if self.diverges(descriptor.value()) {
                             LiveSet::new()
                         } else {
                             live_after
@@ -780,20 +771,17 @@ impl Builder<'_, '_> {
                             expression: target.index(),
                         });
                     }
-                    if self.checker.is_nothing_expression(descriptor.receiver()) {
+                    if self.diverges(descriptor.receiver()) {
                         return self.expression(
                             descriptor.receiver().expression(),
                             ExpressionUse::Read,
                             LiveSet::new(),
                         );
                     }
-                    let live = if self.checker.is_nothing_expression(descriptor.index()) {
+                    let live = if self.diverges(descriptor.index()) {
                         LiveSet::new()
                     } else {
-                        let value_after = if self
-                            .checker
-                            .is_nothing_expression(self.checker.unit_expression(value))
-                        {
+                        let value_after = if self.diverges(self.checker.unit_expression(value)) {
                             LiveSet::new()
                         } else {
                             live_after
@@ -817,9 +805,7 @@ impl Builder<'_, '_> {
                         live,
                     );
                 }
-                let value_diverges = self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(value));
+                let value_diverges = self.diverges(self.checker.unit_expression(value));
                 let mut live = if value_diverges {
                     LiveSet::new()
                 } else {
@@ -893,7 +879,7 @@ impl Builder<'_, '_> {
                     Some((
                         crate::type_checking::UnitCallReceiverOrigin::Expression(receiver),
                         kind,
-                    )) if self.checker.is_nothing_expression(receiver) => {
+                    )) if self.diverges(receiver) => {
                         let usage = if kind == UnitCallArgumentOwnershipKind::Value {
                             ExpressionUse::Consume {
                                 parameter_span: None,
@@ -903,10 +889,7 @@ impl Builder<'_, '_> {
                         };
                         return self.expression(receiver.expression(), usage, LiveSet::new());
                     }
-                    None if self
-                        .checker
-                        .is_nothing_expression(self.checker.unit_expression(callee)) =>
-                    {
+                    None if self.diverges(self.checker.unit_expression(callee)) => {
                         return self.expression(callee, ExpressionUse::Read, LiveSet::new());
                     }
                     _ => {}
@@ -916,14 +899,11 @@ impl Builder<'_, '_> {
                     .contracts_by_call
                     .get(&self.checker.unit_expression(id));
                 let terminating = arguments.iter().position(|argument| {
-                    self.checker
-                        .is_nothing_expression(self.checker.unit_expression(argument.value))
+                    self.diverges(self.checker.unit_expression(argument.value))
                 });
                 let evaluated = terminating.map_or(arguments.len(), |index| index + 1);
-                let call_diverges = terminating.is_some()
-                    || self
-                        .checker
-                        .is_nothing_expression(self.checker.unit_expression(id));
+                let call_diverges =
+                    terminating.is_some() || self.diverges(self.checker.unit_expression(id));
                 let mut live = if call_diverges {
                     LiveSet::new()
                 } else {
@@ -964,15 +944,10 @@ impl Builder<'_, '_> {
                 }
             }
             Expression::Index { receiver, index } => {
-                if self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(receiver))
-                {
+                if self.diverges(self.checker.unit_expression(receiver)) {
                     return self.expression(receiver, ExpressionUse::Read, LiveSet::new());
                 }
-                let index_diverges = self
-                    .checker
-                    .is_nothing_expression(self.checker.unit_expression(index));
+                let index_diverges = self.diverges(self.checker.unit_expression(index));
                 let index_after = if index_diverges {
                     LiveSet::new()
                 } else {
