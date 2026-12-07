@@ -5,6 +5,8 @@ mod compare;
 mod exclusive;
 #[path = "whole_calls/fields.rs"]
 mod fields;
+#[path = "whole_calls/guarded.rs"]
+mod guarded;
 mod host;
 #[path = "whole_calls/moves.rs"]
 mod moves;
