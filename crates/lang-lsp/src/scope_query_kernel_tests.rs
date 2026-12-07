@@ -43,5 +43,8 @@ fn angle_brackets_and_bounds_match_expected_rules() {
         None
     );
     assert!(is_visible_local_symbol_kind(FrontSymbolKind::Variable));
+    assert!(is_visible_local_symbol_kind(
+        FrontSymbolKind::DestructuringBinding
+    ));
     assert!(!is_visible_local_symbol_kind(FrontSymbolKind::Field));
 }

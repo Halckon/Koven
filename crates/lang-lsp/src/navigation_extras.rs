@@ -84,18 +84,21 @@ pub(crate) fn collect_assignment_write_spans(
     let mut writes = BTreeSet::new();
     if let Some(parsed) = parsed_file {
         for (_, node) in parsed.ast().expressions().iter() {
-            if let Expression::Assignment { target, .. } = node.payload()
-                && let Ok(target_node) = parsed.ast().expressions().get(*target)
-            {
-                match target_node.payload() {
-                    Expression::Name => {
-                        let s = target_node.span();
-                        writes.insert((s.start(), s.end()));
+            if let &Expression::Assignment { mut target, .. } = node.payload() {
+                while let Ok(target_node) = parsed.ast().expressions().get(target) {
+                    match target_node.payload() {
+                        Expression::Group { expression } => target = *expression,
+                        Expression::Name => {
+                            let s = target_node.span();
+                            writes.insert((s.start(), s.end()));
+                            break;
+                        }
+                        Expression::Member { name_span, .. } => {
+                            writes.insert((name_span.start(), name_span.end()));
+                            break;
+                        }
+                        _ => break,
                     }
-                    Expression::Member { name_span, .. } => {
-                        writes.insert((name_span.start(), name_span.end()));
-                    }
-                    _ => {}
                 }
             }
         }
@@ -417,7 +420,12 @@ fn unwrap_nominal_declaration(
         Some(UnitTypeKind::Nullable(inner)) => *inner,
         _ => ty_id,
     };
-    match typed.types().get(inner) {
+    let effective = match typed.types().get(inner) {
+        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+        Some(UnitTypeKind::StaticSelf(target)) => *target,
+        _ => inner,
+    };
+    match typed.types().get(effective) {
         Some(UnitTypeKind::Nominal { declaration, .. }) => Some(*declaration),
         _ => None,
     }

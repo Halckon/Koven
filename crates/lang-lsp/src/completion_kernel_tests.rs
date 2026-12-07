@@ -34,4 +34,8 @@ fn completion_snippet_and_visibility_match_rules() {
         map_completion_kind(FrontSymbolKind::LambdaParameter),
         CompletionItemKind::VARIABLE
     );
+    assert_eq!(
+        map_completion_kind(FrontSymbolKind::DestructuringBinding),
+        CompletionItemKind::VARIABLE
+    );
 }

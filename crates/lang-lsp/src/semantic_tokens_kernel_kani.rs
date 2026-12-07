@@ -3,8 +3,9 @@
 use lang_frontend::{name_resolution::SymbolKind as FrontSymbolKind, type_checking::NominalKind};
 
 use super::semantic_tokens_kernel::{
-    MOD_READONLY, TT_CLASS, TT_ENUM, TT_INTERFACE, TT_PARAMETER, TT_TYPE_PARAMETER, TT_VARIABLE,
-    delta_encode_step, diff_token_window, local_symbol_token_class, nominal_kind_token_type,
+    MOD_READONLY, MOD_STATIC, TT_CLASS, TT_ENUM, TT_ENUM_MEMBER, TT_INTERFACE, TT_PARAMETER,
+    TT_PROPERTY, TT_TYPE_PARAMETER, TT_VARIABLE, delta_encode_step, diff_token_window,
+    local_symbol_token_class, nominal_kind_token_type,
 };
 
 #[kani::proof]
@@ -82,7 +83,7 @@ fn verify_lsp_semantic_nominal_and_local_symbol_exhaustive() {
     assert_eq!(tt, expected_tt);
 
     let sym_tag: u8 = kani::any();
-    kani::assume(sym_tag < 10);
+    kani::assume(sym_tag < 11);
     let is_mutable: bool = kani::any();
     let sym = match sym_tag {
         0 => FrontSymbolKind::Function,
@@ -94,7 +95,8 @@ fn verify_lsp_semantic_nominal_and_local_symbol_exhaustive() {
         6 => FrontSymbolKind::TypeParameter,
         7 => FrontSymbolKind::ForBinding,
         8 => FrontSymbolKind::Field,
-        _ => FrontSymbolKind::EnumVariant,
+        9 => FrontSymbolKind::EnumVariant,
+        _ => FrontSymbolKind::DestructuringBinding,
     };
     let actual = local_symbol_token_class(sym, is_mutable);
     let expected = match sym {
@@ -102,14 +104,13 @@ fn verify_lsp_semantic_nominal_and_local_symbol_exhaustive() {
             Some((TT_PARAMETER, 0))
         }
         FrontSymbolKind::TypeParameter => Some((TT_TYPE_PARAMETER, 0)),
-        FrontSymbolKind::ForBinding | FrontSymbolKind::Constant => {
-            Some((TT_VARIABLE, MOD_READONLY))
-        }
+        FrontSymbolKind::ForBinding
+        | FrontSymbolKind::DestructuringBinding
+        | FrontSymbolKind::Constant => Some((TT_VARIABLE, MOD_READONLY)),
         FrontSymbolKind::Variable => Some((TT_VARIABLE, if is_mutable { 0 } else { MOD_READONLY })),
-        FrontSymbolKind::Function
-        | FrontSymbolKind::Classifier
-        | FrontSymbolKind::Field
-        | FrontSymbolKind::EnumVariant => None,
+        FrontSymbolKind::Field => Some((TT_PROPERTY, if is_mutable { 0 } else { MOD_READONLY })),
+        FrontSymbolKind::EnumVariant => Some((TT_ENUM_MEMBER, MOD_STATIC)),
+        FrontSymbolKind::Function | FrontSymbolKind::Classifier => None,
         _ => None,
     };
     assert_eq!(actual, expected);
