@@ -150,6 +150,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let elapsed = match ownership_back_edge {
         Some(_) if mixed => return Err("mixed 只适用于来源与覆盖测量".into()),
+        None if mixed && slot_count < 2 => return Err("mixed 至少需要两个槽才有纯移动槽".into()),
         Some(back_edge) => measure_ownership(mode, block_count, slot_count, back_edge)?,
         None => measure_origins(mode, block_count, slot_count, mixed),
     };
