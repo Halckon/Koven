@@ -124,25 +124,22 @@
       "expected_bytes": 7
     },
     "p03b_byte_literal_cmp": {
-      "kind": "compile_fail",
+      "kind": "run_ok",
+      "stdout": "byte-literal\n",
+      "v046_baseline_exempt": true,
+      "note": "SPEC-0885: Guide v0.61 types the integer literal from the Byte operand, so `c == 3` is legal",
       "source_sha256": "9e6616f6a11e9fbdecb1b2a6c1c236cc2847a4c2dbcbce00ff3b31cd239933a8",
       "guide_chapter": "03-types-generics.md",
       "baseline_marker": "FE:L0085",
-      "diagnostic": "L0085",
-      "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "INVALID_OPERAND_TYPES",
-      "oracle_derivation": "comparing Byte with untyped Int literal 3 without conversion emits INVALID_OPERAND_TYPES L0085",
-      "diagnostic_ranges": [
-        [
-          "L0085",
-          1,
-          43,
-          1,
-          45
-        ]
+      "oracle_origin": "v046_spec_contract",
+      "spec_refs": [
+        "SPEC-0885"
       ],
+      "oracle_derivation": "Guide 03 v0.61 (SPEC-0885): the unsuffixed literal 3 adopts the Byte operand type, so `c == 3` is true and prints 'byte-literal'",
       "source_lines": 1,
-      "source_bytes": 78
+      "source_bytes": 78,
+      "expected_lines": 1,
+      "expected_bytes": 13
     },
     "p04_overflow": {
       "kind": "runtime_abort",

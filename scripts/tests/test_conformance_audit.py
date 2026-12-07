@@ -407,13 +407,13 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         base_evo = gate.summarize_baseline_evolution(loaded)
         self.assertEqual(base_evo["regressed_from_baseline_ok"], [])
         self.assertEqual(len(base_evo["baseline_ok_preserved"]), 89)
-        self.assertEqual(len(base_evo["promoted_to_run_ok"]), 44)
+        self.assertEqual(len(base_evo["promoted_to_run_ok"]), 45)
         self.assertIn("p15_elvis", base_evo["promoted_to_run_ok"])
         self.assertIn("p40_nested_generic_class", base_evo["promoted_to_run_ok"])
         self.assertIn("q03_fn_ref", base_evo["promoted_to_run_ok"])
         self.assertEqual(len(base_evo["upgraded_to_structured_abort"]), 3)
         self.assertEqual(len(base_evo["upgraded_to_compile_fail"]), 1)
-        self.assertEqual(len(base_evo["baseline_compile_fail_preserved"]), 12)
+        self.assertEqual(len(base_evo["baseline_compile_fail_preserved"]), 11)
         self.assertEqual(len(base_evo["remaining_known_unimplemented"]), 5)
         self.assertEqual(len(base_evo["post_baseline_added"]), 19)
         self.assertEqual(
@@ -425,7 +425,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         exempt_probes = [
             name for name, spec in loaded["probes"].items() if spec.get("v046_baseline_exempt")
         ]
-        self.assertEqual(len(exempt_probes), 50)
+        self.assertEqual(len(exempt_probes), 51)
         for name in exempt_probes:
             spec = loaded["probes"][name]
             srefs = spec.get("spec_refs", [])
@@ -437,7 +437,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
                 self.assertTrue((repo_root / relpath).is_file())
                 self.assertIn(status, ("active", "archived"))
         spec_trace = gate.summarize_v046_spec_traceability(loaded, repo_root)
-        self.assertEqual(len(spec_trace), 24)
+        self.assertEqual(len(spec_trace), 25)
         covered_by_specs = {
             p for info in spec_trace.values() for p in info["probes"]
         }
@@ -456,17 +456,17 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         )
         self.assertEqual(origin_stats["single_println_literal"]["probes"], 31)
         self.assertEqual(origin_stats["source_trace_audited"]["probes"], 57)
-        self.assertEqual(origin_stats["v046_spec_contract"]["probes"], 50)
-        self.assertEqual(origin_stats["baseline_diagnostic_audited"]["probes"], 12)
+        self.assertEqual(origin_stats["v046_spec_contract"]["probes"], 51)
+        self.assertEqual(origin_stats["baseline_diagnostic_audited"]["probes"], 11)
         self.assertEqual(origin_stats["baseline_unimplemented_audited"]["probes"], 4)
         self.assertEqual(origin_stats["post_baseline_audited"]["probes"], 19)
         self.assertEqual(origin_stats["expected_txt_file"]["programs"], 10)
 
         # 13. Verify expected_lines/expected_bytes across all output-bearing probes and summarize_output_shape_distribution
         shape_stats = gate.summarize_output_shape_distribution(loaded)
-        self.assertEqual(len(shape_stats["single_line_probes"]), 130)
+        self.assertEqual(len(shape_stats["single_line_probes"]), 131)
         self.assertEqual(len(shape_stats["multi_line_probes"]), 20)
-        self.assertEqual(len(shape_stats["zero_stdout_probes"]), 23)
+        self.assertEqual(len(shape_stats["zero_stdout_probes"]), 22)
         self.assertEqual(
             len(shape_stats["single_line_probes"])
             + len(shape_stats["multi_line_probes"])
@@ -536,9 +536,9 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(cohort["groups"]["A"]["runnable"], 69)
         self.assertEqual(cohort["groups"]["A"]["compile_fail"], ["q17_generic_class"])
         self.assertEqual(len(cohort["groups"]["A"]["known_unimplemented"]), 4)
-        self.assertEqual(cohort["groups"]["B"]["total"], 7)
-        self.assertEqual(len(cohort["groups"]["B"]["compile_fail"]), 7)
-        self.assertEqual(cohort["groups"]["C"]["total"], 4)
+        self.assertEqual(cohort["groups"]["B"]["total"], 6)
+        self.assertEqual(len(cohort["groups"]["B"]["compile_fail"]), 6)
+        self.assertEqual(cohort["groups"]["C"]["total"], 5)
         self.assertEqual(cohort["p2_gap_to_target"], 1)
         v2_ready = gate.summarize_v2_chapter_readiness(loaded)
         self.assertEqual(set(v2_ready.keys()), set(gate.VALID_GUIDE_CHAPTERS))
@@ -593,7 +593,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         phase_mat = gate.summarize_compiler_phase_matrix(loaded, roadmap_items)
         self.assertEqual(set(phase_mat.keys()), {1, 2, 3, 4, 5})
         self.assertEqual(len(phase_mat[1]["active_negative_probes"]), 2)
-        self.assertEqual(len(phase_mat[2]["active_negative_probes"]), 13)
+        self.assertEqual(len(phase_mat[2]["active_negative_probes"]), 12)
         self.assertEqual(len(phase_mat[3]["active_negative_probes"]), 4)
         self.assertEqual(len(phase_mat[4]["active_negative_probes"]), 4)
         self.assertEqual(len(phase_mat[4]["blocked_probes"]), 5)

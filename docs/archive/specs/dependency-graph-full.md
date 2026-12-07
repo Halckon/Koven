@@ -763,6 +763,7 @@ subgraph Gactive["现行 active"]
   S0887["S0887<br/>Box 访问面与 case 类型测试措辞同步"]
   S0888["S0888<br/>tour 数值与文本示例及 README 实测校正"]
   S0889["S0889<br/>thread 结果类型统一为 T"]
+  S0890["S0890<br/>已有主体诊断时保留 deferred 成员根因"]
   S0891["S0891<br/>Copyable 可空标量参数的 Elvis 原生交付"]
   S0892["S0892<br/>普通泛型 class 的 MutableList 字段布局"]
   S0893["S0893<br/>Char 主体的 when 原生等值匹配"]
@@ -2910,6 +2911,7 @@ S0892 --> S0719
 | SPEC-0887 | active | [0887-guide-box-case-sync.md](../../specs/active/0887-guide-box-case-sync.md) |
 | SPEC-0888 | active | [0888-tour-numbers-text.md](../../specs/active/0888-tour-numbers-text.md) |
 | SPEC-0889 | active | [0889-thread-result-type.md](../../specs/active/0889-thread-result-type.md) |
+| SPEC-0890 | active | [0890-deferred-member-diagnostic.md](../../specs/active/0890-deferred-member-diagnostic.md) |
 | SPEC-0891 | active | [0891-copyable-parameter-elvis.md](../../specs/active/0891-copyable-parameter-elvis.md) |
 | SPEC-0892 | active | [0892-generic-mutable-list-field-layout.md](../../specs/active/0892-generic-mutable-list-field-layout.md) |
 | SPEC-0893 | active | [0893-char-when.md](../../specs/active/0893-char-when.md) |

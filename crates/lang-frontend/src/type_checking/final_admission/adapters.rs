@@ -302,7 +302,7 @@ macro_rules! selected {
                 operation.result_type().index(),
             ]);
         }
-        if let Some(operation) = typed.integer_operation(id) {
+        if let Some(operation) = typed.diagnostic_integer_operation(id) {
             selected = true;
             result.static_callee = true;
             result.receivers.push(operation.receiver().local());

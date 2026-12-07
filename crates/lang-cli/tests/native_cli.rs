@@ -73,6 +73,8 @@ mod text_bytes;
 mod char_code;
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
+#[path = "native_cli/deferred_member_diagnostic.rs"]
+mod deferred_member_diagnostic;
 #[path = "native_cli/float_conversion.rs"]
 mod float_conversion;
 #[path = "native_cli/guide_box_case.rs"]
