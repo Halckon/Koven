@@ -53,6 +53,8 @@ struct Builder<'a> {
     type_ids: Vec<UnitTypeId>,
     locals: Vec<Local>,
     symbols: Vec<(UnitSymbolId, LocalId)>,
+    /// 以 `var` 声明的 Copyable 局部；只有它们可以作为写入目标。
+    copyable_vars: Vec<UnitSymbolId>,
     borrowed: Vec<UnitSymbolId>,
     callees: Vec<Vec<Parameter>>,
     blocks: Vec<Block>,
@@ -101,6 +103,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             type_ids: Vec::new(),
             locals: Vec::new(),
             symbols: Vec::new(),
+            copyable_vars: Vec::new(),
             borrowed: Vec::new(),
             callees: Vec::new(),
             blocks: Vec::new(),
@@ -387,6 +390,9 @@ impl Builder<'_> {
             return self.effects(*initializer);
         }
         let Some(class) = self.move_only(symbol)? else {
+            if matches!(kind, lang_frontend::parser::VariableKind::Var) {
+                self.copyable_vars.push(symbol);
+            }
             return self.effects(*initializer);
         };
         self.reject_component_move(*initializer)?;

@@ -91,6 +91,10 @@ fn constructs_that_touch_tracked_values_are_reported_out_of_scope() {
             "lambda captures",
         ),
         (
+            "val r = Resource(1)\n    var n = 0\n    val f = { n = n + 1 }",
+            "lambda writes",
+        ),
+        (
             "val r = Resource(1)\n    val k = maybe() ?: return",
             "jump inside an expression",
         ),
@@ -136,7 +140,10 @@ fn field_borrows_hold_the_root_for_the_whole_call() {
     let error = project(WRITEBACK, "main")
         .err()
         .expect("字段级独占借用应在范围外");
-    assert!(error.contains("exclusive borrow of a component"), "{error}");
+    assert!(
+        error.contains("exclusive borrow of an untracked place"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -159,7 +166,8 @@ fn exclusive_access_through_components_or_borrowed_parameters_stays_out_of_scope
     let base = "class Resource(var id: Int)\nclass Holder(var left: String, var right: String)\n\
 value class Point(var x: Int, val r: Resource)\nfun bump(inout v: Int): Unit {}\n\
 fun visit(inout target: String, borrow whole: Holder): Unit {}\n\
-fun mutate(inout item: Resource): Unit {}\n";
+fun mutate(inout item: Resource): Unit {}\n\
+fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
     for (signature, body) in [
         (
             "",
@@ -175,6 +183,13 @@ fun mutate(inout item: Resource): Unit {}\n";
             "val keep = Resource(0)\n    input.id = 2",
         ),
         ("", "val keep = Resource(0)\n    keep.id = 2"),
+        // Copyable 值上的可变性与同一调用内的别名冲突（L0134/L0135）同样不由根级模型表达。
+        ("", "val keep = Resource(0)\n    val n = 1\n    bump(&n)"),
+        ("", "val keep = Resource(0)\n    var n = 1\n    two(&n, &n)"),
+        (
+            "",
+            "val keep = Resource(0)\n    val q = Pair(1)\n    q.x += 1",
+        ),
     ] {
         let source = format!("{base}fun run({signature}) {{\n    {body}\n}}\n");
         // 必须是投影自身的范围外原因，而不是源码有名称或类型错误。

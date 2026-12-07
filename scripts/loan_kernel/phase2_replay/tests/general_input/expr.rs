@@ -21,6 +21,18 @@ struct Operand {
 }
 
 impl Builder<'_> {
+    /// 名称是否解析到以 `var` 声明的 Copyable 局部。
+    fn copyable_var(&self, expr: ExpressionId) -> Result<bool, String> {
+        let node = self.src.expression(expr)?;
+        if !matches!(node.payload(), Expression::Name) {
+            return Ok(false);
+        }
+        let refs = self.src.names.references_at(self.src.unit, node.span());
+        Ok(matches!(refs, [reference]
+            if matches!(reference.target(), UnitReferenceTarget::Symbol(symbol)
+                if self.copyable_vars.contains(symbol))))
+    }
+
     /// 名称解析到跟踪槽或借用形参时返回对应来源；其他表达式返回 None。
     fn name(&self, expr: ExpressionId) -> Result<Option<Val>, String> {
         let node = self.src.expression(expr)?;
@@ -193,6 +205,16 @@ impl Builder<'_> {
                 if self.touches(expr)? {
                     return Err("general: lambda captures a tracked value".into());
                 }
+                // 可变捕获与同一调用中其他实参的别名冲突未建模；体内有写入的 lambda 一律范围外。
+                let span = self.src.expression(expr)?.span();
+                if self.src.ast.expressions().iter().any(|(_, node)| {
+                    let inner = node.span();
+                    span.start() <= inner.start()
+                        && inner.end() <= span.end()
+                        && matches!(node.payload(), Expression::Assignment { .. })
+                }) {
+                    return Err("general: lambda writes a captured place".into());
+                }
             }
             Expression::Prefix { operand, .. } | Expression::NonNullAssert { operand, .. } => {
                 self.read_expr(*operand)?
@@ -287,9 +309,10 @@ impl Builder<'_> {
             }
             Some(Val::Borrowed) => return Err("general: assigns to a borrowed parameter".into()),
             _ => {
-                // 写入跟踪值或借用形参的成员需要独占访问与可变性检查，根级模型未表达，报告范围外。
-                if !matches!(self.name(target)?, Some(Val::Other)) && self.touches(target)? {
-                    return Err("general: writes into a tracked or borrowed value".into());
+                // 成员、元素、形参与 `val` 的写入需要可变性与独占访问检查，根级模型未表达，
+                // 报告范围外；只保留对 `var` Copyable 局部的整值写入。
+                if !self.copyable_var(target)? {
+                    return Err("general: writes into a place other than a var local".into());
                 }
                 // 写入未跟踪位置（字段、元素或 Copyable 局部）：跟踪值整值移入。
                 match rhs {
@@ -374,12 +397,10 @@ impl Builder<'_> {
                 self.reject_component_move(operand.value)?;
             } else if operand.mode == ParameterMode::Inout
                 && !matches!(self.name(operand.value)?, Some(Val::Place(..)))
-                && self.touches(operand.value)?
             {
-                // 字段或借用形参上的独占借用需要字段级冲突与可变性检查，根级模型未表达。
-                return Err(
-                    "general: exclusive borrow of a component or borrowed parameter".into(),
-                );
+                // 跟踪槽以外的独占借用（字段、借用形参、Copyable 值）需要可变性与别名冲突检查，
+                // 根级模型未表达。
+                return Err("general: exclusive borrow of an untracked place".into());
             } else if let Some((local, at)) = self.member_root(operand.value)? {
                 // 成员的共享借用投影成根的 Shared 借用：仍要求根可用，并与同一调用中
                 // 整根的交付或独占借用冲突。
