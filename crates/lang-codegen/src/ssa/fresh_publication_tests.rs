@@ -5,7 +5,12 @@ use lang_frontend::ownership_checking::{check_compilation_unit_ownership, with_l
 
 fn check_unit(fails: bool) {
     let tail = if fails {
-        r#"fun later(source:String,other:String,flag:Boolean):Unit {consume("${1.0}")}"#
+        // 前端合法、codegen 尚不支持：泛型实例的 Double 参数（SPEC-0900 记录的 lowering 缺口）。
+        // 原见证 `"${1.0}"` 已由 Double 插值接通而失效（SPEC-0901）。
+        concat!(
+            r#"fun later(source:String,other:String,flag:Boolean):Unit {consume("${same(1.0, 2.0)}")}"#,
+            "\nfun <T : Equatable> same(left:T,right:T):Boolean = left == right"
+        )
     } else {
         "fun later(source:String,flag:Boolean):Unit {while(flag){borrow val x=view(source);consume(x);consume(x)}}"
     };
@@ -62,13 +67,13 @@ fn check_unit(fails: bool) {
             if fails {
                 let error = result
                     .err()
-                    .expect("FE legal interpolation remains unsupported in CG");
+                    .expect("FE legal generic Double instance remains unsupported in CG");
                 assert_eq!(
                     error.kind,
                     crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode
                 );
                 let rejected = error.span.expect("actual later body error span");
-                assert_eq!(sources.slice(rejected).unwrap(), "\"${1.0}\"");
+                assert_eq!(sources.slice(rejected).unwrap(), "left");
                 assert!(rejected.start() > text.find("fun later").unwrap());
                 assert!(verified.is_empty());
                 assert!(receipts.is_empty());
