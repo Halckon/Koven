@@ -94,7 +94,7 @@ fun main(): Unit {
     .unwrap();
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"stderr\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"stderr\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
 

@@ -8,7 +8,12 @@ use super::error::{ProjectLoadError, SourceRootError};
 pub(super) struct ProjectManifest {
     pub(super) name: String,
     pub(super) source_roots: Vec<String>,
+    /// ADR-0044：manifest 是否显式写出 `project.language-version`（缺失时按 v1 处理）。
+    pub(super) language_version_declared: bool,
 }
+
+/// ADR-0044：本编译器支持的全部语言版本取值。
+pub(super) const SUPPORTED_LANGUAGE_VERSIONS: &[&str] = &["1"];
 
 pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest, ProjectLoadError> {
     let mut table = text
@@ -35,7 +40,18 @@ pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest,
         return Err(ProjectLoadError::UnsupportedVersion { found: version });
     }
     let mut project = take_table(&mut table, "project", "project")?;
-    reject_unknown_fields("project", &project, &["name", "source-roots"])?;
+    reject_unknown_fields(
+        "project",
+        &project,
+        &["name", "source-roots", "language-version"],
+    )?;
+    let language_version_declared = project.contains_key("language-version");
+    if language_version_declared {
+        let version = take_string(&mut project, "language-version", "project.language-version")?;
+        if !SUPPORTED_LANGUAGE_VERSIONS.contains(&version.as_str()) {
+            return Err(ProjectLoadError::UnsupportedLanguageVersion { found: version });
+        }
+    }
 
     let name = take_string(&mut project, "name", "project.name")?;
     if !valid_project_name(&name) {
@@ -66,7 +82,11 @@ pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest,
         });
     }
 
-    Ok(ProjectManifest { name, source_roots })
+    Ok(ProjectManifest {
+        name,
+        source_roots,
+        language_version_declared,
+    })
 }
 
 fn reject_unknown_fields(

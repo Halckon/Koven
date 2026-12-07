@@ -1942,6 +1942,7 @@
         6
       ],
       "title": "v1.0 发行：双宿主安装包、使用材料与已知限制",
+      "note": "SPEC-0898/ADR-0044：project.toml 增加 language-version（v1 只接受 \"1\"）。",
       "specs": [
         "0272",
         "0722",

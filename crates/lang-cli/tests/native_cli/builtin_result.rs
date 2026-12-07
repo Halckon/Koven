@@ -43,7 +43,7 @@ fn builtin_result_constructs_and_matches_without_declaration_or_import() {
     let manifest = root.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"builtin-result\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"builtin-result\"\nsource-roots = [\"src\"]\n",
     )
     .expect("project manifest write");
     let project = run([

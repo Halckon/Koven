@@ -661,3 +661,32 @@ fn root_error_selection_is_independent_of_manifest_order() {
         ));
     }
 }
+
+/// SPEC-0898 / ADR-0044：`language-version` 只认 `"1"`；缺失按 v1 处理并留给 CLI 提示。
+#[test]
+fn manifest_language_version_accepts_only_one_and_records_absence() {
+    let path = Path::new("project.toml");
+    let declared = |value: &str| {
+        format!(
+            "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"hello\"\nlanguage-version = {value}\nsource-roots = [\"src\"]\n"
+        )
+    };
+    let parsed = parse_manifest(path, &declared("\"1\"")).expect("language-version 1");
+    assert!(parsed.language_version_declared);
+    let missing = parse_manifest(path, &manifest(&["src"])).expect("missing language-version");
+    assert!(!missing.language_version_declared);
+
+    let error = parse_manifest(path, &declared("\"2\"")).expect_err("unsupported version");
+    assert!(
+        matches!(&error, ProjectLoadError::UnsupportedLanguageVersion { found } if found == "2"),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("supported: \"1\""), "{error}");
+    assert!(matches!(
+        parse_manifest(path, &declared("1")),
+        Err(ProjectLoadError::InvalidFieldType {
+            field: "project.language-version",
+            ..
+        })
+    ));
+}

@@ -744,7 +744,7 @@ fn check_build_run_program_both_modes(program: &str, expected: &[u8]) {
     )
     .unwrap();
     let manifest = root.join("project.toml");
-    fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"text-bytes\"\nsource-roots = [\"src\"]\n").unwrap();
+    fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"text-bytes\"\nsource-roots = [\"src\"]\n").unwrap();
     let checked = run([
         OsStr::new("check"),
         OsStr::new("--project"),

@@ -31,7 +31,7 @@ fn matching_io_path_user_source_cannot_read_trusted_text_storage() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"forged-path\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"forged-path\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
 
@@ -88,7 +88,7 @@ fun main() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"path-coexistence\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"path-coexistence\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
     let output = run([

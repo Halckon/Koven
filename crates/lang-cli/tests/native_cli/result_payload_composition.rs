@@ -124,7 +124,7 @@ fn canonical_result_does_not_use_generic_enum_success_admission() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"nested-result-boundary\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"nested-result-boundary\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
 

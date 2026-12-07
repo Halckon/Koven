@@ -271,6 +271,7 @@ schema = "koven.project"
 version = 1
 
 [project]
+language-version = "1"
 name = "tutorial"
 source-roots = ["src"]
 ```

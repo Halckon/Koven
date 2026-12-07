@@ -9,7 +9,7 @@ fn process_result_scalar_errors_use_existing_display_in_both_entries() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"scalar-display\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"scalar-display\"\nsource-roots = [\"src\"]\n",
     )
     .expect("scalar Result project manifest");
 
@@ -62,7 +62,7 @@ fn process_result_scalar_entry_cleans_up_locals_and_only_formats_err() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"scalar-exit\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"scalar-exit\"\nsource-roots = [\"src\"]\n",
     )
     .expect("scalar Result project manifest");
     fs::write(
@@ -134,7 +134,7 @@ fn process_result_unit_success_and_owned_error_preserve_streams() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"process-result\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"process-result\"\nsource-roots = [\"src\"]\n",
     )
     .expect("Result project manifest");
     fs::write(
@@ -211,7 +211,7 @@ internal fun main(args: Array<String>): Result<Unit, String> {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"process-result\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"process-result\"\nsource-roots = [\"src\"]\n",
     ).expect("project manifest write");
     let single = run([
         OsStr::new("run"),
@@ -297,7 +297,7 @@ fun success(): Result<Unit, Trace> = Ok(println("success"))
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"nominal-display\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"nominal-display\"\nsource-roots = [\"src\"]\n",
     )
     .expect("nominal Result project manifest");
 
@@ -368,7 +368,7 @@ fun success(): Result<Unit, Label> = Ok(println("success"))
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"enum-display\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"enum-display\"\nsource-roots = [\"src\"]\n",
     ).expect("Copyable enum Result project manifest");
     for (entry, exit, stdout, stderr) in [
         (
@@ -436,7 +436,7 @@ fun success(): Result<Unit, Issue> = Ok(println("success"))
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"owned-enum-display\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"owned-enum-display\"\nsource-roots = [\"src\"]\n",
     )
     .expect("MoveOnly enum Result project manifest");
 
@@ -495,6 +495,7 @@ fn process_result_returns_whole_owned_carrier_from_active_when_arms() {
         r#"schema = "koven.project"
 version = 1
 [project]
+language-version = "1"
 name = "active-result-return"
 source-roots = ["src"]
 "#,
@@ -602,7 +603,7 @@ fn process_result_direct_display_on_active_error_keeps_the_original_owner() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"active-error-display\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"active-error-display\"\nsource-roots = [\"src\"]\n",
     )
     .expect("project manifest");
     fs::write(

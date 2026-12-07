@@ -25,7 +25,7 @@ impl Project {
             fs::create_dir_all(self.0.join(root)).unwrap();
         }
         fs::write(self.0.join("project.toml"), format!(
-            "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"example\"\nsource-roots = {roots:?}\n"
+            "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"example\"\nsource-roots = {roots:?}\n"
         )).unwrap();
     }
     fn run(&self) -> Output {

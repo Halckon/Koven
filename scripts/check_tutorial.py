@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 TUTORIAL_MARKDOWN = "docs/tutorials/koven-tour.md"
 TUTORIAL_EXAMPLES = "docs/tutorials/examples.json"
-TUTORIAL_PROJECT = ('schema = "koven.project"\nversion = 1\n\n[project]\n'
+TUTORIAL_PROJECT = ('schema = "koven.project"\nversion = 1\n\n[project]\nlanguage-version = "1"\n'
                     'name = "tutorial"\nsource-roots = ["src"]\n')
 
 
@@ -131,7 +131,7 @@ def check(cli, selected=None):
                     destination.write_text(source)
                 if "files" in row:
                     (directory / "project.toml").write_text(
-                        'schema = "koven.project"\nversion = 1\n\n[project]\n'
+                        'schema = "koven.project"\nversion = 1\n\n[project]\nlanguage-version = "1"\n'
                         'name = "tutorial"\nsource-roots = ["src"]\n')
                 run_case(cli, row, case, directory)
                 passed += 1

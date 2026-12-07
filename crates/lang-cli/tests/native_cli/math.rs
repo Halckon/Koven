@@ -77,7 +77,7 @@ fn user_sources_cannot_call_math_primitives() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"forged-math\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"forged-math\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
     for arguments in [

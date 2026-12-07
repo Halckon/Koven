@@ -641,7 +641,7 @@ fn workspace_manifest_rename_rejects_stale_closed_disk_file() {
     let dir = dir.canonicalize().expect("canonicalize temp dir");
     std::fs::write(
         dir.join("project.toml"),
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"demo\"\nsource-roots = [\"src\"]\n",
     )
     .expect("project.toml");
     let math_path = dir.join("src/demo/math.ko");

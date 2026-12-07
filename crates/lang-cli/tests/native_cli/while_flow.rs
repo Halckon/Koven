@@ -974,7 +974,7 @@ fn native_char_when_rejects_a_selector_of_another_type() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"character-when\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"character-when\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
 

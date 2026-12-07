@@ -25,6 +25,8 @@ pub(crate) enum ProjectLoadError {
     UnsupportedSchema { found: String },
     /// manifest version 不是整数 `1`。
     UnsupportedVersion { found: i64 },
+    /// ADR-0044：`project.language-version` 不是本编译器支持的取值。
+    UnsupportedLanguageVersion { found: String },
     /// `project.name` 不满足 ASCII identity 约束。
     InvalidProjectName { name: String },
     /// `project.source-roots` 为空。
@@ -133,6 +135,17 @@ impl fmt::Display for ProjectLoadError {
             }
             Self::UnsupportedVersion { found } => {
                 write!(formatter, "unsupported project manifest version {found}")
+            }
+            Self::UnsupportedLanguageVersion { found } => {
+                let supported = super::manifest::SUPPORTED_LANGUAGE_VERSIONS
+                    .iter()
+                    .map(|version| format!("{version:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(
+                    formatter,
+                    "unsupported project.language-version {found:?}; supported: {supported}"
+                )
             }
             Self::InvalidProjectName { name } => {
                 write!(formatter, "invalid project.name {name:?}")

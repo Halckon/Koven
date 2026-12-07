@@ -26,7 +26,7 @@ fn verify_source_breakpoint(project: bool) {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema=\"koven.project\"\nversion=1\n[project]\nname=\"debug\"\nsource-roots=[\"src\"]\n",
+        "schema=\"koven.project\"\nversion=1\n[project]\nlanguage-version = \"1\"\nname=\"debug\"\nsource-roots=[\"src\"]\n",
     )
     .expect("manifest write");
     let built = if project {
@@ -70,7 +70,7 @@ fn project_multiple_roots_retain_unicode_source_breakpoint() {
     .unwrap();
     let manifest = directory.join("project.toml");
     fs::write(&manifest,
-        "schema=\"koven.project\"\nversion=1\n[project]\nname=\"debug\"\nsource-roots=[\"应用 源\",\"共享 源\"]\n").unwrap();
+        "schema=\"koven.project\"\nversion=1\n[project]\nlanguage-version = \"1\"\nname=\"debug\"\nsource-roots=[\"应用 源\",\"共享 源\"]\n").unwrap();
     let executable = directory.join("程序 调试");
     let built = run([
         "build".as_ref(),

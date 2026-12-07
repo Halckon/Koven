@@ -81,7 +81,7 @@ fun main(): Result<Unit, String> {
     .unwrap();
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"stdout\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"stdout\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
 

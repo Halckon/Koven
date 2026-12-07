@@ -92,7 +92,7 @@ fun early(): Unit {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"null-assertions\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"null-assertions\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
 
