@@ -20,6 +20,9 @@ mod int_comparisons;
 #[path = "range_project_cli/boolean_short_circuit.rs"]
 mod boolean_short_circuit;
 
+#[path = "range_project_cli/equatable_bound.rs"]
+mod equatable_bound;
+
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 struct Project(PathBuf);
 impl Project {

@@ -15,6 +15,22 @@ use super::{
     bodies::{ConcreteTypes, unit_copyability},
 };
 
+impl BuiltinType {
+    pub(in crate::type_checking) fn has_hashable_implementation(self) -> bool {
+        is_integer_builtin(self)
+            || matches!(
+                self,
+                Self::Boolean | Self::Char | Self::String | Self::IntRange | Self::LongRange
+            )
+    }
+
+    /// SPEC-0896：Guide 03 的内建 Equatable 类型（Hashable 之外另含浮点与 `Unit`）。
+    pub(in crate::type_checking) fn has_equatable_implementation(self) -> bool {
+        self.has_hashable_implementation()
+            || matches!(self, Self::Float | Self::Double | Self::Unit)
+    }
+}
+
 impl CompilationUnitSignatures {
     /// 是否具有当前支持的 Hashable 能力或该能力的显式类型参数约束。
     #[must_use]
@@ -30,6 +46,51 @@ impl CompilationUnitSignatures {
             },
             |ty| unit_copyability(self, ty),
         )
+    }
+
+    /// SPEC-0896：是否具有当前原生支持的 Equatable 能力或其显式类型参数约束。
+    #[must_use]
+    pub fn satisfies_equatable_bound(&self, ty: UnitTypeId) -> bool {
+        is_equatable_type(
+            self.types(),
+            ty,
+            |declaration| self.declaration(declaration)?.nominal(),
+            |symbol| {
+                self.type_parameter(symbol)
+                    .map(|parameter| parameter.bound())
+            },
+            |ty| unit_copyability(self, ty),
+        )
+    }
+}
+
+/// SPEC-0896：Guide 03 Equatable 表的保守原生子集——内建标量（含浮点与 `Unit`）、带
+/// `Equatable`/`Hashable` 上界的类型参数（`Hashable` 蕴含 `Equatable`），以及已支持的
+/// Hashable 结构类型。表中其余 Equatable 类型（容器、`Box`、可空）待原生 `==` 接通后放宽。
+pub(super) fn is_equatable_type<'a>(
+    types: &UnitTypeTable,
+    ty: UnitTypeId,
+    nominal: impl Fn(DeclarationId) -> Option<&'a UnitNominalSignature>,
+    bound_of: impl Fn(UnitSymbolId) -> Option<UnitTypeParameterBound>,
+    copyability: impl Fn(UnitTypeId) -> Copyability,
+) -> bool {
+    match types.get(ty) {
+        Some(UnitTypeKind::Builtin(builtin)) => builtin.has_equatable_implementation(),
+        Some(UnitTypeKind::TypeParameter(parameter)) => matches!(
+            bound_of(*parameter),
+            Some(UnitTypeParameterBound::Capability(
+                Capability::Equatable | Capability::Hashable
+            ))
+        ),
+        _ => is_hashable_type(
+            types,
+            ty,
+            nominal,
+            |symbol| {
+                bound_of(symbol) == Some(UnitTypeParameterBound::Capability(Capability::Hashable))
+            },
+            copyability,
+        ),
     }
 }
 

@@ -298,7 +298,14 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         .collect::<Vec<_>>();
     let stdout_write = names.register_stdout_write_primitive();
     let stderr_write = names.register_stderr_write_primitive();
+    // SPEC-0896：Equatable 追加在末尾，保持既有标准符号编号不变。
+    let equatable = names
+        .declare_type("Equatable")
+        .expect("the Equatable capability name must remain unique");
     let mut types = TypeEnvironment::new(&names);
+    types
+        .bind_capability(equatable, Capability::Equatable)
+        .expect("the Equatable capability symbol must match its type environment");
     types
         .bind_intrinsic_callable(
             stdout_write,
@@ -464,6 +471,7 @@ mod tests {
             "mathFloatMax",
             "stdOutputWrite",
             "stdErrorWrite",
+            "Equatable",
         ]);
         let actual = first_names
             .symbols()
@@ -514,6 +522,10 @@ mod tests {
         assert_eq!(
             binding("Hashable"),
             &ExternalTypeBinding::Capability(Capability::Hashable)
+        );
+        assert_eq!(
+            binding("Equatable"),
+            &ExternalTypeBinding::Capability(Capability::Equatable)
         );
         for (name, intrinsic) in [
             ("Box", IntrinsicTypeConstructor::Box),
