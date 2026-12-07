@@ -84,14 +84,24 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         else {
             return Err("general: expected a top-level function without receiver".into());
         };
+        // 表达式体 `= expression` 等价于只含 `return expression` 的块。
         let body = match form {
             FunctionForm::ImplicitUnitBlock(block)
             | FunctionForm::Explicit {
                 result_source: None,
                 body: FunctionBody::Block(block),
                 ..
-            } => *block,
-            _ => return Err("general: expected a block body without borrowed result".into()),
+            } => Ok(*block),
+            FunctionForm::Explicit {
+                result_source: None,
+                body: FunctionBody::Expression { expression, .. },
+                ..
+            } => Err(*expression),
+            FunctionForm::Explicit {
+                result_source: Some(_),
+                ..
+            } => return Err("general: function with a borrowed result".into()),
+            _ => return Err("general: function without a body".into()),
         };
         if !type_parameters.is_empty() {
             return Err("general: generic function".into());
@@ -128,7 +138,13 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
                 _ => builder.borrowed.push(symbol),
             }
         }
-        builder.statements(builder.src.block(body)?)?;
+        match body {
+            Ok(block) => builder.statements(builder.src.block(block)?)?,
+            Err(expression) => {
+                builder.consume(expression)?;
+                builder.close_to(0);
+            }
+        }
         builder.finish(Edge::Return);
         let tracked = builder.locals.len();
         Ok(Projection {

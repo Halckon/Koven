@@ -299,3 +299,26 @@ fun f(borrow s: String, own t: String): Unit {{}}\n"
     let error = project(&source, "run").err().expect("应在范围外");
     assert!(error.contains("reserved by the same call"), "{error}");
 }
+
+#[test]
+fn expression_bodies_and_whole_container_handoffs_follow_the_frontend() {
+    // 表达式体等价于 `return expression`；`consume()` 整体移交 Map（Guide 12），之后读取
+    // `size` 时前端把诊断标在 receiver 上。期望值已与前端诊断逐例对照。
+    let pre = "fun count(borrow m: Map<String, Int>): Unit {}\n";
+    let map = "fun run(own k: String) {\n    var m = mutableMapOf<String, Int>()\n    m.put(k, 1)\n    val r = m.consume()\n    ";
+    for (source, expected) in [
+        (format!("{pre}{map}count(r)\n}}\n"), None),
+        (format!("{pre}{map}val n = m.size\n}}\n"), Some("LOAN_UNAVAILABLE m")),
+        (
+            "fun run(own k: String) {\n    var l = mutableListOf(k)\n    val o = l\n    val n = l.size\n}\n".to_string(),
+            Some("LOAN_UNAVAILABLE l"),
+        ),
+        ("fun run(own k: String): String = k\n".to_string(), None),
+        (
+            "fun run(own k: String): Int = two(k, k)\nfun two(own a: String, own b: String): Int = 1\n".to_string(),
+            Some("MOVE_UNAVAILABLE k"),
+        ),
+    ] {
+        assert_eq!(verdict(&source, "run").as_deref(), expected, "{source}");
+    }
+}
