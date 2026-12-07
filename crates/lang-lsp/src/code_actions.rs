@@ -823,7 +823,13 @@ fn add_missing_interface_member_actions(
             && let Some(rbrace) = body.right_brace_span
         {
             let pos = utf16_position(sources, source_id, rbrace.start())?;
-            (pos, format!("{}{nl}", stubs.join(nl)))
+            let line_start = text[..rbrace.start()].rfind('\n').map_or(0, |i| i + 1);
+            let leading_nl = if text[line_start..rbrace.start()].trim().is_empty() {
+                ""
+            } else {
+                nl
+            };
+            (pos, format!("{leading_nl}{}{nl}", stubs.join(nl)))
         } else {
             let pos = utf16_position(sources, source_id, root_node.span().end())?;
             (pos, format!(" {{{nl}{}{nl}}}", stubs.join(nl)))

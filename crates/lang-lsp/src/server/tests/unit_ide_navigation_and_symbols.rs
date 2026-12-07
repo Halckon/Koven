@@ -840,3 +840,78 @@ fun <R : Reader<Int>> useReader(r: R): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn code_actions_interface_stub_inserts_leading_newline_in_single_line_empty_body() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///stub_single_line_body/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+interface Greet {
+    fun hello(): Int
+}
+
+class Impl : Greet {}
+";
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(lsp_types::TextDocumentClientCapabilities {
+            code_action: Some(lsp_types::CodeActionClientCapabilities {
+                code_action_literal_support: Some(lsp_types::CodeActionLiteralSupport {
+                    code_action_kind: Default::default(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let impl_pos = position_of(src, "Impl", 0);
+    send_request(
+        &client,
+        RequestId::from(916_i32),
+        lsp_types::request::CodeActionRequest::METHOD,
+        serde_json::to_value(lsp_types::CodeActionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: lsp_types::Range::new(impl_pos, impl_pos),
+            context: lsp_types::CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![lsp_types::CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("ca"),
+    );
+    let actions: lsp_types::CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let json = serde_json::to_string(&actions).expect("json");
+    assert!(
+        json.contains("\\n    public override fun hello(): Int { error(\\\"TODO\\\") }\\n"),
+        "expected leading and trailing newline when inserting stub into single-line `{{}}`, got {json}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
