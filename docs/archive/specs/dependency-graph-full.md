@@ -639,6 +639,15 @@ subgraph Gactive["现行 active"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
   S0567["S0567<br/>v1 双宿主验收证据首片"]
   S0570["S0570<br/>Result 丢弃诊断"]
+  S0655["S0655<br/>F6 lang-codegen-kernel/direct_field_disjoint 直接字段/元素不相交性与常量取反折叠双轨证明"]
+  S0656["S0656<br/>F6 lang-codegen-kernel/reborrow_end_gate 借用结束优先级裁决与唯一来源等价性双轨证明"]
+  S0657["S0657<br/>F6 lang-codegen-kernel/element_swap_gate 元素投影提供者、借用冲突与 ProjectedSwap 准入双轨证明"]
+  S0658["S0658<br/>F6 lang-codegen-kernel/receiver_field_gate 接收者字段读取、堆字段借用预检与交换来源双轨证明"]
+  S0659["S0659<br/>F6 lang-codegen-kernel/root_exchange_gate 根交换精确来源、字段交换冲突与操作数不相交双轨证明"]
+  S0660["S0660<br/>F6 lang-codegen-kernel/closure_root_take_gate 闭包 RootPlaceTake 就绪优先级与共享捕获准入双轨证明"]
+  S0661["S0661<br/>F6 lang-codegen-kernel/borrow_return_gate BorrowReturn 预检优先级与借用调用参数门禁双轨证明"]
+  S0662["S0662<br/>F6 lang-codegen-kernel/scoped_worker_gate 作用域可调用包打包形态与 Worker 签名头准入双轨证明"]
+  S0663["S0663<br/>F6 lang-codegen-kernel/runtime_drop_glue_gate LLVM 运行时析构胶水类型分类与 free 依赖双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1856,6 +1865,15 @@ S0650 --> S0651
 S0651 --> S0652
 S0652 --> S0653
 S0653 --> S0654
+S0654 --> S0655
+S0655 --> S0656
+S0656 --> S0657
+S0657 --> S0658
+S0658 --> S0659
+S0659 --> S0660
+S0660 --> S0661
+S0661 --> S0662
+S0662 --> S0663
 ```
 
 ## 节点链接
@@ -2490,6 +2508,15 @@ S0653 --> S0654
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
 | SPEC-0570 | active | [0570-result-must-use.md](../../specs/active/0570-result-must-use.md) |
+| SPEC-0655 | active | [0655-f6-codegen-direct-field-disjoint-machine-proof.md](../../specs/active/0655-f6-codegen-direct-field-disjoint-machine-proof.md) |
+| SPEC-0656 | active | [0656-f6-codegen-reborrow-end-gate-machine-proof.md](../../specs/active/0656-f6-codegen-reborrow-end-gate-machine-proof.md) |
+| SPEC-0657 | active | [0657-f6-codegen-element-swap-gate-machine-proof.md](../../specs/active/0657-f6-codegen-element-swap-gate-machine-proof.md) |
+| SPEC-0658 | active | [0658-f6-codegen-receiver-field-gate-machine-proof.md](../../specs/active/0658-f6-codegen-receiver-field-gate-machine-proof.md) |
+| SPEC-0659 | active | [0659-f6-codegen-root-exchange-gate-machine-proof.md](../../specs/active/0659-f6-codegen-root-exchange-gate-machine-proof.md) |
+| SPEC-0660 | active | [0660-f6-codegen-closure-root-take-machine-proof.md](../../specs/active/0660-f6-codegen-closure-root-take-machine-proof.md) |
+| SPEC-0661 | active | [0661-f6-codegen-borrow-return-gate-machine-proof.md](../../specs/active/0661-f6-codegen-borrow-return-gate-machine-proof.md) |
+| SPEC-0662 | active | [0662-f6-codegen-scoped-worker-gate-machine-proof.md](../../specs/active/0662-f6-codegen-scoped-worker-gate-machine-proof.md) |
+| SPEC-0663 | active | [0663-f6-codegen-runtime-drop-glue-machine-proof.md](../../specs/active/0663-f6-codegen-runtime-drop-glue-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

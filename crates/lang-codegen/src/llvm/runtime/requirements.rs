@@ -297,6 +297,74 @@ impl RuntimeRequirements {
         if module.type_ownership(ty) != Some(Ownership::MoveOnly) || !self.drop_types.insert(ty) {
             return Ok(());
         }
+        let kernel_kind = match module.type_kind(ty) {
+            Some(SsaTypeKind::Aggregate { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::Aggregate
+            }
+            Some(SsaTypeKind::TaggedUnion { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::TaggedUnion
+            }
+            Some(SsaTypeKind::HeapOwner { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::HeapOwner
+            }
+            Some(SsaTypeKind::SharedOwner { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::SharedOwner
+            }
+            Some(SsaTypeKind::NullableHandle { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::NullableHandle
+            }
+            Some(SsaTypeKind::InlineNullable { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::InlineNullable
+            }
+            Some(SsaTypeKind::SequentialContainer { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::SequentialContainer
+            }
+            Some(SsaTypeKind::MapContainer { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::MapContainer
+            }
+            Some(SsaTypeKind::StringOwner) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::StringOwner
+            }
+            Some(SsaTypeKind::ScopedOwningCallable) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::ScopedOwningCallable
+            }
+            Some(SsaTypeKind::Opaque { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::Opaque
+            }
+            Some(SsaTypeKind::ZeroSized { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::ZeroSized
+            }
+            Some(SsaTypeKind::FunctionPointer { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::FunctionPointer
+            }
+            Some(SsaTypeKind::CallableView { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::CallableView
+            }
+            Some(SsaTypeKind::ConcreteClosure { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::ConcreteClosure
+            }
+            Some(SsaTypeKind::RangeView { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::RangeView
+            }
+            Some(SsaTypeKind::SharedReference { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::SharedReference
+            }
+            Some(
+                SsaTypeKind::Unit
+                | SsaTypeKind::Uninhabited
+                | SsaTypeKind::Boolean
+                | SsaTypeKind::Char
+                | SsaTypeKind::Float32
+                | SsaTypeKind::Float64
+                | SsaTypeKind::Integer { .. },
+            )
+            | None => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::PrimitiveOrUnknown
+            }
+        };
+        if lang_codegen_kernel::runtime_drop_glue_gate::drop_glue_needs_free(kernel_kind) {
+            self.needs_free = true;
+        }
         match module.type_kind(ty) {
             Some(SsaTypeKind::Aggregate { fields, .. }) => {
                 for field in fields {
