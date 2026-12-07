@@ -6,7 +6,7 @@ use koven_offline_kernel::input::{Block, Edge, Input, Local, Op, Span, Statement
 use koven_offline_kernel::{cleanup, graph, ownership};
 
 const SITE: Span = Span { start: 0, end: 1 };
-const USAGE: &str = "measure_flow <loop-flow|dag-flow|dag-analyze|dag-values-analyze|loop-values|loop-storage|loop-origins|loop-joined|loop-overwrites|dag-overwrites> <blocks> <slots>";
+const USAGE: &str = "measure_flow <loop-flow|dag-flow|dag-analyze|dag-values-analyze|loop-values|loop-storage|loop-origins|loop-joined|loop-overwrites|dag-overwrites> <blocks> <slots> [mixed]";
 
 fn empty_chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
     let mut blocks: Vec<_> = (0..block_count)
@@ -54,9 +54,16 @@ fn chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
 }
 
 // 全部槽一直持有资源，分别测单来源、迟到的第二来源和逐块覆盖一个槽。
-fn measure_origins(mode: &str, blocks: usize, slots: usize) -> Duration {
+// mixed 把奇数槽改为纯移动，同样的释放改列为立即释放。
+fn measure_origins(mode: &str, blocks: usize, slots: usize, mixed: bool) -> Duration {
     let cyclic = mode != "dag-overwrites";
     let mut input = empty_chain(blocks, slots, cyclic);
+    if mixed {
+        input.types.push(TypeClass::PureMoveOnly);
+        for local in input.locals.iter_mut().skip(1).step_by(2) {
+            local.ty = 1;
+        }
+    }
     input.blocks[0].statements = (0..slots).map(|slot| statement(Op::Init(slot))).collect();
     let overwrites = match mode {
         "loop-origins" => 0,
@@ -86,12 +93,19 @@ fn measure_origins(mode: &str, blocks: usize, slots: usize) -> Duration {
     }
     .expect("来源测量图须通过清理检查");
     let elapsed = start.elapsed();
-    assert_eq!(plan.returns[&(blocks - 1)].len(), slots);
-    assert_eq!(plan.overwrites.len(), overwrites);
+    let pure = if mixed { slots / 2 } else { 0 };
+    let exit = blocks - 1;
+    assert_eq!(plan.returns[&exit].len(), slots - pure);
+    assert_eq!(plan.immediate.returns.get(&exit).map_or(0, Vec::len), pure);
+    // 逐块覆盖只作用于词法槽 0；joined 覆盖全部槽，其中纯移动槽另列。
+    let pure_overwrites = if mode == "loop-joined" { pure } else { 0 };
+    assert_eq!(plan.overwrites.len(), overwrites - pure_overwrites);
+    assert_eq!(plan.immediate.overwrites.len(), pure_overwrites);
     if mode == "loop-joined" {
         assert!(
-            plan.returns[&(blocks - 1)]
+            plan.returns[&exit]
                 .iter()
+                .chain(plan.immediate.returns.get(&exit).into_iter().flatten())
                 .all(|slot| slot.origins.len() == 2)
         );
     }
@@ -118,8 +132,10 @@ fn fill_body(input: &mut Input, scoped: bool) {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [mode, blocks, slots] = args.as_slice() else {
-        return Err(USAGE.into());
+    let (mode, blocks, slots, mixed) = match args.as_slice() {
+        [mode, blocks, slots] => (mode, blocks, slots, false),
+        [mode, blocks, slots, flag] if flag == "mixed" => (mode, blocks, slots, true),
+        _ => return Err(USAGE.into()),
     };
     let ownership_back_edge = match mode.as_str() {
         "loop-flow" | "loop-values" | "loop-storage" => Some(true),
@@ -133,8 +149,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(USAGE.into());
     }
     let elapsed = match ownership_back_edge {
+        Some(_) if mixed => return Err("mixed 只适用于来源与覆盖测量".into()),
+        None if mixed && slot_count < 2 => return Err("mixed 至少需要两个槽才有纯移动槽".into()),
         Some(back_edge) => measure_ownership(mode, block_count, slot_count, back_edge)?,
-        None => measure_origins(mode, block_count, slot_count),
+        None => measure_origins(mode, block_count, slot_count, mixed),
     };
     println!(
         "{mode}\t{block_count}\t{slot_count}\t{}",

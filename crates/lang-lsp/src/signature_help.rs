@@ -7,8 +7,8 @@ use lang_frontend::{
     },
     source::SourceId,
     type_checking::{
-        CompilationUnitTypes, NominalKind, UnitCallableSignature, UnitDeclarationSignature,
-        UnitTypeId, UnitTypeKind,
+        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
+        UnitDeclarationSignature, UnitTypeId, UnitTypeKind,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureHelp, SignatureInformation};
@@ -215,6 +215,19 @@ pub(crate) fn signature_help_at(
                                     entries.push(callable_signature_entry(sibling, typed, names));
                                 }
                             }
+                        } else if let Some(case) = nominal
+                            .enum_cases()
+                            .iter()
+                            .find(|c| c.name_span() == target.span && !c.payloads().is_empty())
+                            && !seen_member_spans.contains(&case.name_span())
+                        {
+                            seen_member_spans.push(case.name_span());
+                            entries.push(fields_constructor_signature_entry(
+                                case.name(),
+                                case.payloads(),
+                                typed,
+                                names,
+                            ));
                         }
                     }
                 }
@@ -466,6 +479,16 @@ fn resolve_dot_callee_signatures(
                     }
                 }
             }
+            for case in nominal.enum_cases() {
+                if case.name() == callee_name && !case.payloads().is_empty() {
+                    entries.push(fields_constructor_signature_entry(
+                        case.name(),
+                        case.payloads(),
+                        typed,
+                        names,
+                    ));
+                }
+            }
         }
     }
 }
@@ -485,7 +508,12 @@ fn push_type_method_signatures(
         Some(UnitTypeKind::Nullable(inner)) => *inner,
         _ => ty_id,
     };
-    let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(inner) else {
+    let effective = match typed.types().get(inner) {
+        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+        Some(UnitTypeKind::StaticSelf(target)) => *target,
+        _ => inner,
+    };
+    let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(effective) else {
         return;
     };
     let Some(owner_decl) = names
@@ -575,28 +603,42 @@ fn push_decl_signature(
     } else if let Some(nominal) = sig.nominal()
         && matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
     {
-        let mut params = Vec::with_capacity(nominal.fields().len());
-        let mut param_labels = Vec::with_capacity(nominal.fields().len());
-        let mut param_names = Vec::with_capacity(nominal.fields().len());
-        for field in nominal.fields() {
-            let ty = format_unit_type(field.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
-            let label = format!("{}: {ty}", field.name());
-            param_names.push(field.name().to_owned());
-            param_labels.push(label.clone());
-            params.push(ParameterInformation {
-                label: ParameterLabel::Simple(label),
-                documentation: None,
-            });
-        }
-        out.push(SignatureEntry {
-            info: SignatureInformation {
-                label: format!("{name}({})", param_labels.join(", ")),
-                documentation: None,
-                parameters: Some(params),
-                active_parameter: None,
-            },
-            param_names,
+        out.push(fields_constructor_signature_entry(
+            name,
+            nominal.fields(),
+            typed,
+            names,
+        ));
+    }
+}
+
+fn fields_constructor_signature_entry(
+    name: &str,
+    fields: &[lang_frontend::type_checking::UnitFieldSignature],
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+) -> SignatureEntry {
+    let mut params = Vec::with_capacity(fields.len());
+    let mut param_labels = Vec::with_capacity(fields.len());
+    let mut param_names = Vec::with_capacity(fields.len());
+    for field in fields {
+        let ty = format_unit_type(field.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
+        let label = format!("{}: {ty}", field.name());
+        param_names.push(field.name().to_owned());
+        param_labels.push(label.clone());
+        params.push(ParameterInformation {
+            label: ParameterLabel::Simple(label),
+            documentation: None,
         });
+    }
+    SignatureEntry {
+        info: SignatureInformation {
+            label: format!("{name}({})", param_labels.join(", ")),
+            documentation: None,
+            parameters: Some(params),
+            active_parameter: None,
+        },
+        param_names,
     }
 }
 
@@ -611,7 +653,12 @@ fn callable_signature_entry(
     for param in callable.parameters() {
         let pname = param.name().unwrap_or("_");
         let ty = format_unit_type(param.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
-        let label = format!("{pname}: {ty}");
+        let mode = match param.mode() {
+            ParameterMode::Value => "own ",
+            ParameterMode::Borrow => "",
+            ParameterMode::Inout => "inout ",
+        };
+        let label = format!("{mode}{pname}: {ty}");
         param_names.push(pname.to_owned());
         param_labels.push(label.clone());
         params.push(ParameterInformation {

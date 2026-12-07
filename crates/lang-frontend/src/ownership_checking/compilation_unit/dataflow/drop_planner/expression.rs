@@ -347,6 +347,22 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             }
             Expression::Binary {
                 left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } => {
+                if !self.expression(left, DropExpressionUse::Read, state)? {
+                    return Ok(false);
+                }
+                let mut continuing = vec![state.clone()];
+                if self.expression(right, DropExpressionUse::Read, state)? {
+                    continuing.push(std::mem::take(state));
+                }
+                *state = super::model::merge_value_states(continuing);
+                Ok(true)
+            }
+            Expression::Binary {
+                left,
                 operator,
                 right,
                 ..

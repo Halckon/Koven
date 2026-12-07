@@ -770,6 +770,7 @@ subgraph Gactive["现行 active"]
   S0894["S0894<br/>F6 codegen 内核与 v1 刷新分支语义对齐"]
   S0895["S0895<br/>受限线程 API 归入 koven.concurrent"]
   S0896["S0896<br/>Equatable 泛型上界"]
+  S0897["S0897<br/>相等运算的 Equatable 准入"]
   S0898["S0898<br/>project manifest 语言版本字段"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
@@ -2156,6 +2157,7 @@ S0891 --> S0758
 S0891 --> S0760
 S0892 --> S0719
 S0895 --> S0896
+S0896 --> S0897
 ```
 
 ## 节点链接
@@ -2921,6 +2923,7 @@ S0895 --> S0896
 | SPEC-0894 | active | [0894-f6-codegen-kernel-refresh-alignment.md](../../specs/active/0894-f6-codegen-kernel-refresh-alignment.md) |
 | SPEC-0895 | active | [0895-koven-concurrent-package.md](../../specs/active/0895-koven-concurrent-package.md) |
 | SPEC-0896 | active | [0896-equatable-bound.md](../../specs/active/0896-equatable-bound.md) |
+| SPEC-0897 | active | [0897-equality-capability.md](../../specs/active/0897-equality-capability.md) |
 | SPEC-0898 | active | [0898-project-language-version.md](../../specs/active/0898-project-language-version.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
