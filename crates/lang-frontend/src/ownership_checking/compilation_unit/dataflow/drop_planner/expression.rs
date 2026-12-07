@@ -299,7 +299,12 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 if let Some(receiver) = state.this {
                     self.push_this_fact(PlannerDropPoint::ControlTransfer(id), receiver);
                 }
-                Ok(true)
+                let completes = self
+                    .checker
+                    .typed
+                    .expression_falls_through(self.checker.unit_expression(id))
+                    != Some(false);
+                Ok(completes)
             }
             Expression::Binary {
                 left,

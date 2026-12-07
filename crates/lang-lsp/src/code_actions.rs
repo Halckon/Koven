@@ -1,6 +1,6 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lang_frontend::{
     lexer::{LexemeKind, Symbol, TokenKind},
@@ -274,7 +274,8 @@ pub(crate) fn code_actions(
             let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(source_unit, sym.id())) else {
                 continue;
             };
-            let Some(ty_text) = format_type_in_scope(ty_id, typed, names, &visible_types, false, 0)
+            let Some(ty_text) =
+                format_type_in_scope(ty_id, typed, names, &visible_types, None, false, 0)
             else {
                 continue;
             };
@@ -341,6 +342,7 @@ fn format_type_in_scope(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
     visible_types: &[(String, DeclarationId)],
+    substitutions: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
     allow_nothing: bool,
     depth: usize,
 ) -> Option<String> {
@@ -350,17 +352,26 @@ fn format_type_in_scope(
     match typed.types().get(ty)? {
         UnitTypeKind::Builtin(BuiltinType::Nothing) if !allow_nothing => None,
         UnitTypeKind::Builtin(b) => Some(b.name().to_owned()),
-        UnitTypeKind::Nullable(inner) => Some(format!(
-            "{}?",
-            format_type_in_scope(
-                *inner,
-                typed,
-                names,
-                visible_types,
-                allow_nothing,
-                depth + 1
-            )?
-        )),
+        UnitTypeKind::Nullable(inner) => {
+            if matches!(
+                typed.types().get(*inner),
+                Some(UnitTypeKind::Function { .. })
+            ) {
+                return None;
+            }
+            Some(format!(
+                "{}?",
+                format_type_in_scope(
+                    *inner,
+                    typed,
+                    names,
+                    visible_types,
+                    substitutions,
+                    allow_nothing,
+                    depth + 1
+                )?
+            ))
+        }
         UnitTypeKind::Function {
             move_only,
             parameters,
@@ -373,6 +384,7 @@ fn format_type_in_scope(
                     typed,
                     names,
                     visible_types,
+                    substitutions,
                     allow_nothing,
                     depth + 1,
                 )?;
@@ -388,6 +400,7 @@ fn format_type_in_scope(
                 typed,
                 names,
                 visible_types,
+                substitutions,
                 allow_nothing,
                 depth + 1,
             )?;
@@ -409,6 +422,7 @@ fn format_type_in_scope(
                         typed,
                         names,
                         visible_types,
+                        substitutions,
                         allow_nothing,
                         depth + 1,
                     )?);
@@ -431,6 +445,7 @@ fn format_type_in_scope(
                         typed,
                         names,
                         visible_types,
+                        substitutions,
                         allow_nothing,
                         depth + 1,
                     )?);
@@ -438,22 +453,41 @@ fn format_type_in_scope(
                 Some(format!("{base}<{}>", args.join(", ")))
             }
         }
-        UnitTypeKind::TypeParameter(sym) => names
-            .source_units()
-            .iter()
-            .find(|u| u.source_unit() == sym.source_unit())
-            .and_then(|u| {
-                u.resolution()
-                    .symbols()
-                    .iter()
-                    .find(|s| s.id() == sym.symbol())
-            })
-            .map(|s| s.name().to_owned()),
+        UnitTypeKind::TypeParameter(sym) => {
+            if let Some(target) = substitutions.and_then(|map| map.get(sym).copied()) {
+                return format_type_in_scope(
+                    target,
+                    typed,
+                    names,
+                    visible_types,
+                    None,
+                    allow_nothing,
+                    depth + 1,
+                );
+            }
+            names
+                .source_units()
+                .iter()
+                .find(|u| u.source_unit() == sym.source_unit())
+                .and_then(|u| {
+                    u.resolution()
+                        .symbols()
+                        .iter()
+                        .find(|s| s.id() == sym.symbol())
+                })
+                .map(|s| s.name().to_owned())
+        }
         UnitTypeKind::StaticSelf(_) => Some("Self".to_owned()),
         UnitTypeKind::Capability(cap) => Some(format!("{cap:?}")),
-        UnitTypeKind::EnumCase { root, .. } => {
-            format_type_in_scope(*root, typed, names, visible_types, allow_nothing, depth + 1)
-        }
+        UnitTypeKind::EnumCase { root, .. } => format_type_in_scope(
+            *root,
+            typed,
+            names,
+            visible_types,
+            substitutions,
+            allow_nothing,
+            depth + 1,
+        ),
         UnitTypeKind::IntegerLiteral(_) | UnitTypeKind::Deferred(_) | UnitTypeKind::Error => None,
     }
 }
@@ -675,7 +709,7 @@ fn add_missing_interface_member_actions(
         for &iface_ty in nominal.interfaces() {
             let Some(UnitTypeKind::Nominal {
                 declaration: iface_id,
-                ..
+                arguments: iface_args,
             }) = typed.types().get(iface_ty)
             else {
                 continue;
@@ -687,6 +721,12 @@ fn add_missing_interface_member_actions(
             else {
                 continue;
             };
+            let substitutions: BTreeMap<UnitSymbolId, UnitTypeId> = iface_nominal
+                .type_parameters()
+                .iter()
+                .copied()
+                .zip(iface_args.iter().copied())
+                .collect();
             for member in iface_nominal.members() {
                 if existing_methods.contains(member.name())
                     || !seen_names.insert(member.name().to_owned())
@@ -699,8 +739,16 @@ fn add_missing_interface_member_actions(
                 let mut params = Vec::with_capacity(member.parameters().len());
                 for p in member.parameters() {
                     let pname = p.name().unwrap_or("_");
-                    let pty = format_type_in_scope(p.ty(), typed, names, visible_types, true, 0)
-                        .unwrap_or_else(|| "Any".to_owned());
+                    let pty = format_type_in_scope(
+                        p.ty(),
+                        typed,
+                        names,
+                        visible_types,
+                        Some(&substitutions),
+                        true,
+                        0,
+                    )
+                    .unwrap_or_else(|| "Any".to_owned());
                     let mode_prefix = match p.mode() {
                         ParameterMode::Value => "own ",
                         ParameterMode::Borrow => "",
@@ -713,12 +761,18 @@ fn add_missing_interface_member_actions(
                     typed,
                     names,
                     visible_types,
+                    Some(&substitutions),
                     true,
                     0,
                 )
                 .unwrap_or_else(|| "Unit".to_owned());
+                let receiver_prefix = match member.receiver().map(|r| r.mode()) {
+                    Some(ParameterMode::Value) => "own ",
+                    Some(ParameterMode::Inout) => "inout ",
+                    Some(ParameterMode::Borrow) | None => "",
+                };
                 stubs.push(format!(
-                    "    public override fun {}({}): {ret} {{ error(\"TODO\") }}",
+                    "    public override {receiver_prefix}fun {}({}): {ret} {{ error(\"TODO\") }}",
                     member.name(),
                     params.join(", ")
                 ));
