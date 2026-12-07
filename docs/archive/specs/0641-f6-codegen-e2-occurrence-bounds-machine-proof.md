@@ -1,10 +1,10 @@
 # SPEC-0641：F6 `lang-codegen-kernel/e2_occurrence_bounds` E2 双源出现基数与键映射双射双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 `lang-codegen-kernel/e2_occurrence_bounds` 局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done · **读取时机**：实施或验收 `lang-codegen-kernel/e2_occurrence_bounds` 局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-codegen-kernel` 形式化验证（轨道 D 第八片） |
 | 前置 Spec | [SPEC-0640](0640-f6-codegen-tagged-union-storage-machine-proof.md) |
@@ -40,4 +40,4 @@
 
 - [x] `formal/parser/f6_codegen_e2_occurrences/F6CodegenE2Occurrences.lean` 在 Lean 4 `v4.14.0` 下通过 `lake build` 与 `lake env lean -DwarningAsError=true F6CodegenE2Occurrences.lean`（6 条定理，零 `sorry`、零警告）；`#print axioms` 实测：`arityCount_classify_roundtrip`、`pairBijective_iff_eq`、`pairBijective_refl` 零公理依赖，`classifyArity_some_iff`、`callerSlot_bounds_exact` 仅依赖 `[propext]`，`classifyArity_zero_and_ge3_none` 仅依赖 `[propext, Quot.sound]`
 - [x] `crates/lang-codegen-kernel` 全量单测、`cargo clippy -p lang-codegen-kernel --all-targets -- -D warnings`、`cargo fmt --check` 及本机 Kani 0.68.0 验证通过
-- [ ] 接入 `parser-formal-f6.yml`，待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 已接入 `parser-formal-f6.yml` 并经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档

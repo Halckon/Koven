@@ -1,10 +1,10 @@
 # SPEC-0637：F6 `lang-codegen-kernel/target_layout_align` 目标布局对齐、无符号位宽上限与字段累加双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 `lang-codegen-kernel/target_layout_align` 局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done · **读取时机**：实施或验收 `lang-codegen-kernel/target_layout_align` 局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-codegen-kernel` 形式化验证（轨道 D 第四片） |
 | 前置 Spec | [SPEC-0636](0636-f6-codegen-call-abi-machine-proof.md) |
@@ -40,4 +40,4 @@
 
 - [x] `formal/parser/f6_codegen_layout_align/F6CodegenLayoutAlign.lean` 在 Lean 4 `v4.14.0` 下通过 `lake build` 与 `lake env lean -DwarningAsError=true F6CodegenLayoutAlign.lean`（6 条定理，零 `sorry`、零警告）；`#print axioms` 实测：`alignUp_zero_none`、`unsignedMax_zero`、`stepField_zeroAlign_err` 仅依赖 `[propext]`，其余 3 条仅依赖 `[propext, Quot.sound]`
 - [x] `crates/lang-codegen-kernel` 全量单测、`cargo clippy -p lang-codegen-kernel --all-targets -- -D warnings`、`cargo fmt --check` 及本机 Kani 0.68.0 验证通过
-- [ ] 接入 `parser-formal-f6.yml`，待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 已接入 `parser-formal-f6.yml` 并经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档
