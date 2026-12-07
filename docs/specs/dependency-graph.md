@@ -31,6 +31,15 @@ subgraph Gactive["现行 active"]
   S0661["S0661<br/>F6 lang-codegen-kernel/borrow_return_gate BorrowReturn 预检优先级与借用调用参数门禁双轨证明"]
   S0662["S0662<br/>F6 lang-codegen-kernel/scoped_worker_gate 作用域可调用包打包形态与 Worker 签名头准入双轨证明"]
   S0663["S0663<br/>F6 lang-codegen-kernel/runtime_drop_glue_gate LLVM 运行时析构胶水类型分类与 free 依赖双轨证明"]
+  S0664["S0664<br/>F6 lang-codegen-kernel/scalar_op_contract 浮点、比较、二元与检查算术操作契约双轨证明"]
+  S0665["S0665<br/>F6 lang-codegen-kernel/storage_op_contract 存储交换、元素交换与可空借用存在性契约双轨证明"]
+  S0666["S0666<br/>F6 lang-codegen-kernel/text_op_contract 字符串字面量、标量转串与字符串二元视图契约双轨证明"]
+  S0667["S0667<br/>F6 lang-codegen-kernel/abi_boundary_binding KovenNative 返回终结符与调用参数角色绑定双轨证明"]
+  S0668["S0668<br/>F6 lang-codegen-kernel/function_header_gate 函数头、非返回约束与非空边证明封闭性门禁双轨证明"]
+  S0669["S0669<br/>F6 lang-codegen-kernel/provider_lease_gate Map 游标租约校验、入口定义可用性与不动点预算双轨证明"]
+  S0670["S0670<br/>F6 lang-codegen-kernel/invariant_loop_phase 不变游标循环四块拓扑与退役阶段状态机双轨证明"]
+  S0671["S0671<br/>F6 lang-codegen-kernel/nested_carrier_gate 嵌套封闭载体签名、调用洁净度与三分支完备门禁双轨证明"]
+  S0672["S0672<br/>F6 lang-codegen-kernel/rhs_join_gate RHS 局部所有权汇合签名、菱形拓扑与终结序列双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -52,6 +61,15 @@ S0659 --> S0660
 S0660 --> S0661
 S0661 --> S0662
 S0662 --> S0663
+S0663 --> S0664
+S0664 --> S0665
+S0665 --> S0666
+S0666 --> S0667
+S0667 --> S0668
+S0668 --> S0669
+S0669 --> S0670
+S0670 --> S0671
+S0671 --> S0672
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -91,6 +109,15 @@ ARCH --> S0655
 | SPEC-0661 | active | [0661-f6-codegen-borrow-return-gate-machine-proof.md](active/0661-f6-codegen-borrow-return-gate-machine-proof.md) |
 | SPEC-0662 | active | [0662-f6-codegen-scoped-worker-gate-machine-proof.md](active/0662-f6-codegen-scoped-worker-gate-machine-proof.md) |
 | SPEC-0663 | active | [0663-f6-codegen-runtime-drop-glue-machine-proof.md](active/0663-f6-codegen-runtime-drop-glue-machine-proof.md) |
+| SPEC-0664 | active | [0664-f6-codegen-scalar-op-contract-machine-proof.md](active/0664-f6-codegen-scalar-op-contract-machine-proof.md) |
+| SPEC-0665 | active | [0665-f6-codegen-storage-op-contract-machine-proof.md](active/0665-f6-codegen-storage-op-contract-machine-proof.md) |
+| SPEC-0666 | active | [0666-f6-codegen-text-op-contract-machine-proof.md](active/0666-f6-codegen-text-op-contract-machine-proof.md) |
+| SPEC-0667 | active | [0667-f6-codegen-abi-boundary-binding-machine-proof.md](active/0667-f6-codegen-abi-boundary-binding-machine-proof.md) |
+| SPEC-0668 | active | [0668-f6-codegen-function-header-gate-machine-proof.md](active/0668-f6-codegen-function-header-gate-machine-proof.md) |
+| SPEC-0669 | active | [0669-f6-codegen-provider-lease-gate-machine-proof.md](active/0669-f6-codegen-provider-lease-gate-machine-proof.md) |
+| SPEC-0670 | active | [0670-f6-codegen-invariant-loop-phase-machine-proof.md](active/0670-f6-codegen-invariant-loop-phase-machine-proof.md) |
+| SPEC-0671 | active | [0671-f6-codegen-nested-carrier-gate-machine-proof.md](active/0671-f6-codegen-nested-carrier-gate-machine-proof.md) |
+| SPEC-0672 | active | [0672-f6-codegen-rhs-join-gate-machine-proof.md](active/0672-f6-codegen-rhs-join-gate-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

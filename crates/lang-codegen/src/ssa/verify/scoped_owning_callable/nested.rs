@@ -10,10 +10,19 @@ use crate::ssa::model::{
 use std::collections::BTreeSet;
 
 pub(super) fn signature(module: &Module, f: &Function, parameters: &[EntityId]) -> bool {
-    matches!(parameters, [owner, flags]
-        if is_carrier(module, f, *owner)
-            && invariant_loop::list_parameter(module, f, *flags))
-        && f.blocks.len() > 4
+    let (owner_ok, flags_ok) = match parameters {
+        [owner, flags] => (
+            is_carrier(module, f, *owner),
+            invariant_loop::list_parameter(module, f, *flags),
+        ),
+        _ => (false, false),
+    };
+    lang_codegen_kernel::nested_carrier_gate::is_nested_carrier_signature(
+        parameters.len(),
+        owner_ok,
+        flags_ok,
+        f.blocks.len(),
+    )
 }
 
 pub(super) fn empty_thunk(module: &Module, f: &Function, callable: ValueId) -> bool {
@@ -208,14 +217,27 @@ impl Path {
                 } else {
                     return None;
                 };
-                if self.provider.is_some()
-                    || self.element.is_some()
-                    || self.incoming.is_some()
-                    || self.local.is_some()
-                    || self.list.is_some()
-                    || self.payload.is_some()
-                    || (selected != Selected::Thin && self.thin.is_some())
-                {
+                let sel = match selected {
+                    Selected::Thin => {
+                        lang_codegen_kernel::nested_carrier_gate::NestedSelection::Thin
+                    }
+                    Selected::Incoming => {
+                        lang_codegen_kernel::nested_carrier_gate::NestedSelection::Incoming
+                    }
+                    Selected::Local => {
+                        lang_codegen_kernel::nested_carrier_gate::NestedSelection::Local
+                    }
+                };
+                if !lang_codegen_kernel::nested_carrier_gate::is_nested_invoke_clean(
+                    self.provider.is_some(),
+                    self.element.is_some(),
+                    self.incoming.is_some(),
+                    self.local.is_some(),
+                    self.list.is_some(),
+                    self.payload.is_some(),
+                    sel,
+                    self.thin.is_some(),
+                ) {
                     return None;
                 }
                 self.invocation = Some((id, selected));
@@ -478,8 +500,13 @@ pub(super) fn verify(module: &Module, f: &Function) -> Option<()> {
             _ => return None,
         }
     }
-    (blocks.len() == f.blocks.len()
-        && split.len() == 2
-        && outcomes == BTreeSet::from([Selected::Thin, Selected::Incoming, Selected::Local]))
+    lang_codegen_kernel::nested_carrier_gate::is_nested_verify_complete(
+        blocks.len(),
+        f.blocks.len(),
+        split.len(),
+        outcomes.contains(&Selected::Thin),
+        outcomes.contains(&Selected::Incoming),
+        outcomes.contains(&Selected::Local),
+    )
     .then_some(())
 }

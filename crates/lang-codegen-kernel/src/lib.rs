@@ -94,6 +94,7 @@ mod tagged_union_storage_tests;
 #[cfg(test)]
 mod target_layout_align_tests;
 
+pub mod abi_boundary_binding;
 #[cfg(kani)]
 mod borrow_return_gate_kani;
 #[cfg(kani)]
@@ -118,26 +119,32 @@ mod dominance_order_gate_kani;
 mod e2_occurrence_bounds_kani;
 #[cfg(kani)]
 mod element_swap_gate_kani;
+pub mod function_header_gate;
 #[cfg(kani)]
 mod inline_nullable_niche_kani;
 #[cfg(kani)]
 mod inout_alias_disjointness_kani;
+pub mod invariant_loop_phase;
 #[cfg(kani)]
 mod llvm_int_width_kani;
 #[cfg(kani)]
 mod map_container_admission_kani;
 #[cfg(kani)]
 mod named_type_identity_kani;
+pub mod nested_carrier_gate;
+pub mod provider_lease_gate;
 #[cfg(kani)]
 mod range_view_admission_kani;
 #[cfg(kani)]
 mod reborrow_end_gate_kani;
 #[cfg(kani)]
 mod receiver_field_gate_kani;
+pub mod rhs_join_gate;
 #[cfg(kani)]
 mod root_exchange_gate_kani;
 #[cfg(kani)]
 mod runtime_drop_glue_gate_kani;
+pub mod scalar_op_contract;
 #[cfg(kani)]
 mod scoped_effect_gate_kani;
 #[cfg(kani)]
@@ -148,9 +155,11 @@ mod ssa_aggregate_union_gate_kani;
 mod ssa_type_ownership_kani;
 #[cfg(kani)]
 mod ssa_verify_type_rules_kani;
+pub mod storage_op_contract;
 #[cfg(kani)]
 mod string_ownership_operand_kani;
 #[cfg(kani)]
 mod tagged_union_storage_kani;
 #[cfg(kani)]
 mod target_layout_align_kani;
+pub mod text_op_contract;

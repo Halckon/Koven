@@ -160,6 +160,15 @@ on:
       - 'formal/parser/f6_codegen_borrow_return_gate/**'
       - 'formal/parser/f6_codegen_scoped_worker_gate/**'
       - 'formal/parser/f6_codegen_runtime_drop_glue/**'
+      - 'formal/parser/f6_codegen_scalar_op_contract/**'
+      - 'formal/parser/f6_codegen_storage_op_contract/**'
+      - 'formal/parser/f6_codegen_text_op_contract/**'
+      - 'formal/parser/f6_codegen_abi_boundary_binding/**'
+      - 'formal/parser/f6_codegen_function_header_gate/**'
+      - 'formal/parser/f6_codegen_provider_lease_gate/**'
+      - 'formal/parser/f6_codegen_invariant_loop_phase/**'
+      - 'formal/parser/f6_codegen_nested_carrier_gate/**'
+      - 'formal/parser/f6_codegen_rhs_join_gate/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -443,6 +452,14 @@ on:
       - 'crates/lang-codegen/src/ssa/verify_ownership/range/borrow_result.rs'
       - 'crates/lang-codegen/src/ssa/verify/scoped_owning_callable.rs'
       - 'crates/lang-codegen/src/llvm/runtime/requirements.rs'
+      - 'crates/lang-codegen/src/ssa/verify_operation/scalar.rs'
+      - 'crates/lang-codegen/src/ssa/verify_operation/storage.rs'
+      - 'crates/lang-codegen/src/ssa/verify_operation/text.rs'
+      - 'crates/lang-codegen/src/ssa/verify.rs'
+      - 'crates/lang-codegen/src/ssa/verify_ownership/aliases/provider_lifetime.rs'
+      - 'crates/lang-codegen/src/ssa/verify/scoped_owning_callable/invariant_loop.rs'
+      - 'crates/lang-codegen/src/ssa/verify/scoped_owning_callable/nested.rs'
+      - 'crates/lang-codegen/src/ssa/verify/scoped_owning_callable/rhs.rs'
       - '.github/workflows/parser-formal-f6.yml'
   push:
     branches:
@@ -603,6 +620,15 @@ on:
       - 'formal/parser/f6_codegen_borrow_return_gate/**'
       - 'formal/parser/f6_codegen_scoped_worker_gate/**'
       - 'formal/parser/f6_codegen_runtime_drop_glue/**'
+      - 'formal/parser/f6_codegen_scalar_op_contract/**'
+      - 'formal/parser/f6_codegen_storage_op_contract/**'
+      - 'formal/parser/f6_codegen_text_op_contract/**'
+      - 'formal/parser/f6_codegen_abi_boundary_binding/**'
+      - 'formal/parser/f6_codegen_function_header_gate/**'
+      - 'formal/parser/f6_codegen_provider_lease_gate/**'
+      - 'formal/parser/f6_codegen_invariant_loop_phase/**'
+      - 'formal/parser/f6_codegen_nested_carrier_gate/**'
+      - 'formal/parser/f6_codegen_rhs_join_gate/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -886,6 +912,14 @@ on:
       - 'crates/lang-codegen/src/ssa/verify_ownership/range/borrow_result.rs'
       - 'crates/lang-codegen/src/ssa/verify/scoped_owning_callable.rs'
       - 'crates/lang-codegen/src/llvm/runtime/requirements.rs'
+      - 'crates/lang-codegen/src/ssa/verify_operation/scalar.rs'
+      - 'crates/lang-codegen/src/ssa/verify_operation/storage.rs'
+      - 'crates/lang-codegen/src/ssa/verify_operation/text.rs'
+      - 'crates/lang-codegen/src/ssa/verify.rs'
+      - 'crates/lang-codegen/src/ssa/verify_ownership/aliases/provider_lifetime.rs'
+      - 'crates/lang-codegen/src/ssa/verify/scoped_owning_callable/invariant_loop.rs'
+      - 'crates/lang-codegen/src/ssa/verify/scoped_owning_callable/nested.rs'
+      - 'crates/lang-codegen/src/ssa/verify/scoped_owning_callable/rhs.rs'
       - '.github/workflows/parser-formal-f6.yml'
   workflow_dispatch:
 
@@ -898,7 +932,7 @@ concurrency:
 
 jobs:
   lean4-model-proof:
-    name: F6 Lean 4 Model Proofs (all 155 F6 slices, 936 theorems)
+    name: F6 Lean 4 Model Proofs (all 164 F6 slices, 990 theorems)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -1063,7 +1097,16 @@ jobs:
             formal/parser/f6_codegen_borrow_return_gate/.lake
             formal/parser/f6_codegen_scoped_worker_gate/.lake
             formal/parser/f6_codegen_runtime_drop_glue/.lake
-          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain', 'formal/parser/f6_constant_value/lean-toolchain', 'formal/parser/f6_place_overlap/lean-toolchain', 'formal/parser/f6_borrow_return/lean-toolchain', 'formal/parser/f6_loan_conflict/lean-toolchain', 'formal/parser/f6_expression_use/lean-toolchain', 'formal/parser/f6_source_authority/lean-toolchain', 'formal/parser/f6_flow_effects/lean-toolchain', 'formal/parser/f6_nullable_when/lean-toolchain', 'formal/parser/f6_when_prefix_jumps/lean-toolchain', 'formal/parser/f6_result_source/lean-toolchain', 'formal/parser/f6_handoff_gate/lean-toolchain', 'formal/parser/f6_constant_graph/lean-toolchain', 'formal/parser/f6_loop_no_carry/lean-toolchain', 'formal/parser/f6_borrow_last_use/lean-toolchain', 'formal/parser/f6_element_index/lean-toolchain', 'formal/parser/f6_extension_binding/lean-toolchain', 'formal/parser/f6_final_admission/lean-toolchain', 'formal/parser/f6_display_completion/lean-toolchain', 'formal/parser/f6_range_type_uses/lean-toolchain', 'formal/parser/f6_unit_recovery/lean-toolchain', 'formal/parser/f6_canonical_table/lean-toolchain', 'formal/parser/f6_cleanup_condition/lean-toolchain', 'formal/parser/f6_callable_provenance/lean-toolchain', 'formal/parser/f6_constant_evaluation/lean-toolchain', 'formal/parser/f6_map_iteration/lean-toolchain', 'formal/parser/f6_declaration_index/lean-toolchain', 'formal/parser/f6_lsp_position/lean-toolchain', 'formal/parser/f6_lsp_semantic_tokens/lean-toolchain', 'formal/parser/f6_lsp_rename/lean-toolchain', 'formal/parser/f6_lsp_diagnostic_adapter/lean-toolchain', 'formal/parser/f6_lsp_signature_help/lean-toolchain', 'formal/parser/f6_lsp_workspace_manifest/lean-toolchain', 'formal/parser/f6_lsp_source_set/lean-toolchain', 'formal/parser/f6_lsp_symbols/lean-toolchain', 'formal/parser/f6_lsp_scope_query/lean-toolchain', 'formal/parser/f6_lsp_code_actions/lean-toolchain', 'formal/parser/f6_cli_args/lean-toolchain', 'formal/parser/f6_cli_diagnostic_escape/lean-toolchain', 'formal/parser/f6_cli_run_control/lean-toolchain', 'formal/parser/f6_cli_project_manifest/lean-toolchain', 'formal/parser/f6_cli_format_args/lean-toolchain', 'formal/parser/f6_cli_check_args/lean-toolchain', 'formal/parser/f6_cli_native_args/lean-toolchain', 'formal/parser/f6_cli_project_args/lean-toolchain', 'formal/parser/f6_cli_doc_source_set/lean-toolchain', 'formal/parser/f6_lsp_definition/lean-toolchain', 'formal/parser/f6_lsp_navigation_extras/lean-toolchain', 'formal/parser/f6_lsp_ide_features/lean-toolchain', 'formal/parser/f6_lsp_completion/lean-toolchain', 'formal/parser/f6_lsp_unit_session/lean-toolchain', 'formal/parser/f6_lsp_server/lean-toolchain', 'formal/parser/f6_cli_root_overlap/lean-toolchain', 'formal/parser/f6_cli_bootstrap_paths/lean-toolchain', 'formal/parser/f6_cli_standard_root/lean-toolchain', 'formal/parser/f6_cli_build_plan_args/lean-toolchain', 'formal/parser/f6_cli_linker_outcome/lean-toolchain', 'formal/parser/f6_cli_artifact_staging/lean-toolchain', 'formal/parser/f6_cli_unit_entry_selection/lean-toolchain', 'formal/parser/f6_cli_experimental_d10/lean-toolchain', 'formal/parser/f6_cli_project_path_guard/lean-toolchain', 'formal/parser/f6_cli_discovery_filter/lean-toolchain', 'formal/parser/f6_cli_machine_diag/lean-toolchain', 'formal/parser/f6_cli_unit_intake_gate/lean-toolchain', 'formal/parser/f6_cli_subcommand_dispatch/lean-toolchain', 'formal/parser/f6_cli_experimental_d10_split/lean-toolchain', 'formal/parser/f6_cli_resource_intake/lean-toolchain', 'formal/parser/f6_cli_manifest_header/lean-toolchain', 'formal/parser/f6_cli_doc_param_mode/lean-toolchain', 'formal/parser/f6_cli_stderr_join/lean-toolchain', 'formal/parser/f6_cli_signal_exit_status/lean-toolchain', 'formal/parser/f6_cli_root_segment_guard/lean-toolchain', 'formal/parser/f6_cli_temp_dir_retry/lean-toolchain', 'formal/parser/f6_cli_output_preflight/lean-toolchain', 'formal/parser/f6_cli_linker_driver_args/lean-toolchain', 'formal/parser/f6_cli_standard_register_retry/lean-toolchain', 'formal/parser/f6_cli_debug_bundle/lean-toolchain', 'formal/parser/f6_cli_parent_dir_fallback/lean-toolchain', 'formal/parser/f6_cli_stage_reserve_retry/lean-toolchain', 'formal/parser/f6_cli_native_build_args/lean-toolchain', 'formal/parser/f6_cli_native_run_args/lean-toolchain', 'formal/parser/f6_cli_build_cleanup_status/lean-toolchain', 'formal/parser/f6_cli_d10_output_locator/lean-toolchain', 'formal/parser/f6_cli_project_ko_guard/lean-toolchain', 'formal/parser/f6_cli_physical_root_overlap/lean-toolchain', 'formal/parser/f6_cli_selector_guard/lean-toolchain', 'formal/parser/f6_cli_package_component/lean-toolchain', 'formal/parser/f6_cli_d10_admission_failure/lean-toolchain', 'formal/parser/f6_codegen_inline_nullable/lean-toolchain', 'formal/parser/f6_codegen_type_ownership/lean-toolchain', 'formal/parser/f6_codegen_call_abi/lean-toolchain', 'formal/parser/f6_codegen_layout_align/lean-toolchain', 'formal/parser/f6_codegen_verify_type_rules/lean-toolchain', 'formal/parser/f6_codegen_llvm_int_width/lean-toolchain', 'formal/parser/f6_codegen_tagged_storage/lean-toolchain', 'formal/parser/f6_codegen_e2_occurrences/lean-toolchain', 'formal/parser/f6_codegen_deinit_gate/lean-toolchain', 'formal/parser/f6_codegen_callable_view/lean-toolchain', 'formal/parser/f6_codegen_named_identity/lean-toolchain', 'formal/parser/f6_codegen_closure_slots/lean-toolchain', 'formal/parser/f6_codegen_decimal_buffer/lean-toolchain', 'formal/parser/f6_codegen_map_admission/lean-toolchain', 'formal/parser/f6_codegen_inout_alias/lean-toolchain', 'formal/parser/f6_codegen_scoped_effect/lean-toolchain', 'formal/parser/f6_codegen_dominance_gate/lean-toolchain', 'formal/parser/f6_codegen_carry_columns/lean-toolchain', 'formal/parser/f6_codegen_agg_union_gate/lean-toolchain', 'formal/parser/f6_codegen_range_view/lean-toolchain', 'formal/parser/f6_codegen_string_operand/lean-toolchain', 'formal/parser/f6_codegen_direct_field_disjoint/lean-toolchain', 'formal/parser/f6_codegen_reborrow_end_gate/lean-toolchain', 'formal/parser/f6_codegen_element_swap_gate/lean-toolchain', 'formal/parser/f6_codegen_receiver_field_gate/lean-toolchain', 'formal/parser/f6_codegen_root_exchange_gate/lean-toolchain', 'formal/parser/f6_codegen_closure_root_take/lean-toolchain', 'formal/parser/f6_codegen_borrow_return_gate/lean-toolchain', 'formal/parser/f6_codegen_scoped_worker_gate/lean-toolchain', 'formal/parser/f6_codegen_runtime_drop_glue/lean-toolchain') }}
+            formal/parser/f6_codegen_scalar_op_contract/.lake
+            formal/parser/f6_codegen_storage_op_contract/.lake
+            formal/parser/f6_codegen_text_op_contract/.lake
+            formal/parser/f6_codegen_abi_boundary_binding/.lake
+            formal/parser/f6_codegen_function_header_gate/.lake
+            formal/parser/f6_codegen_provider_lease_gate/.lake
+            formal/parser/f6_codegen_invariant_loop_phase/.lake
+            formal/parser/f6_codegen_nested_carrier_gate/.lake
+            formal/parser/f6_codegen_rhs_join_gate/.lake
+          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain', 'formal/parser/f6_constant_value/lean-toolchain', 'formal/parser/f6_place_overlap/lean-toolchain', 'formal/parser/f6_borrow_return/lean-toolchain', 'formal/parser/f6_loan_conflict/lean-toolchain', 'formal/parser/f6_expression_use/lean-toolchain', 'formal/parser/f6_source_authority/lean-toolchain', 'formal/parser/f6_flow_effects/lean-toolchain', 'formal/parser/f6_nullable_when/lean-toolchain', 'formal/parser/f6_when_prefix_jumps/lean-toolchain', 'formal/parser/f6_result_source/lean-toolchain', 'formal/parser/f6_handoff_gate/lean-toolchain', 'formal/parser/f6_constant_graph/lean-toolchain', 'formal/parser/f6_loop_no_carry/lean-toolchain', 'formal/parser/f6_borrow_last_use/lean-toolchain', 'formal/parser/f6_element_index/lean-toolchain', 'formal/parser/f6_extension_binding/lean-toolchain', 'formal/parser/f6_final_admission/lean-toolchain', 'formal/parser/f6_display_completion/lean-toolchain', 'formal/parser/f6_range_type_uses/lean-toolchain', 'formal/parser/f6_unit_recovery/lean-toolchain', 'formal/parser/f6_canonical_table/lean-toolchain', 'formal/parser/f6_cleanup_condition/lean-toolchain', 'formal/parser/f6_callable_provenance/lean-toolchain', 'formal/parser/f6_constant_evaluation/lean-toolchain', 'formal/parser/f6_map_iteration/lean-toolchain', 'formal/parser/f6_declaration_index/lean-toolchain', 'formal/parser/f6_lsp_position/lean-toolchain', 'formal/parser/f6_lsp_semantic_tokens/lean-toolchain', 'formal/parser/f6_lsp_rename/lean-toolchain', 'formal/parser/f6_lsp_diagnostic_adapter/lean-toolchain', 'formal/parser/f6_lsp_signature_help/lean-toolchain', 'formal/parser/f6_lsp_workspace_manifest/lean-toolchain', 'formal/parser/f6_lsp_source_set/lean-toolchain', 'formal/parser/f6_lsp_symbols/lean-toolchain', 'formal/parser/f6_lsp_scope_query/lean-toolchain', 'formal/parser/f6_lsp_code_actions/lean-toolchain', 'formal/parser/f6_cli_args/lean-toolchain', 'formal/parser/f6_cli_diagnostic_escape/lean-toolchain', 'formal/parser/f6_cli_run_control/lean-toolchain', 'formal/parser/f6_cli_project_manifest/lean-toolchain', 'formal/parser/f6_cli_format_args/lean-toolchain', 'formal/parser/f6_cli_check_args/lean-toolchain', 'formal/parser/f6_cli_native_args/lean-toolchain', 'formal/parser/f6_cli_project_args/lean-toolchain', 'formal/parser/f6_cli_doc_source_set/lean-toolchain', 'formal/parser/f6_lsp_definition/lean-toolchain', 'formal/parser/f6_lsp_navigation_extras/lean-toolchain', 'formal/parser/f6_lsp_ide_features/lean-toolchain', 'formal/parser/f6_lsp_completion/lean-toolchain', 'formal/parser/f6_lsp_unit_session/lean-toolchain', 'formal/parser/f6_lsp_server/lean-toolchain', 'formal/parser/f6_cli_root_overlap/lean-toolchain', 'formal/parser/f6_cli_bootstrap_paths/lean-toolchain', 'formal/parser/f6_cli_standard_root/lean-toolchain', 'formal/parser/f6_cli_build_plan_args/lean-toolchain', 'formal/parser/f6_cli_linker_outcome/lean-toolchain', 'formal/parser/f6_cli_artifact_staging/lean-toolchain', 'formal/parser/f6_cli_unit_entry_selection/lean-toolchain', 'formal/parser/f6_cli_experimental_d10/lean-toolchain', 'formal/parser/f6_cli_project_path_guard/lean-toolchain', 'formal/parser/f6_cli_discovery_filter/lean-toolchain', 'formal/parser/f6_cli_machine_diag/lean-toolchain', 'formal/parser/f6_cli_unit_intake_gate/lean-toolchain', 'formal/parser/f6_cli_subcommand_dispatch/lean-toolchain', 'formal/parser/f6_cli_experimental_d10_split/lean-toolchain', 'formal/parser/f6_cli_resource_intake/lean-toolchain', 'formal/parser/f6_cli_manifest_header/lean-toolchain', 'formal/parser/f6_cli_doc_param_mode/lean-toolchain', 'formal/parser/f6_cli_stderr_join/lean-toolchain', 'formal/parser/f6_cli_signal_exit_status/lean-toolchain', 'formal/parser/f6_cli_root_segment_guard/lean-toolchain', 'formal/parser/f6_cli_temp_dir_retry/lean-toolchain', 'formal/parser/f6_cli_output_preflight/lean-toolchain', 'formal/parser/f6_cli_linker_driver_args/lean-toolchain', 'formal/parser/f6_cli_standard_register_retry/lean-toolchain', 'formal/parser/f6_cli_debug_bundle/lean-toolchain', 'formal/parser/f6_cli_parent_dir_fallback/lean-toolchain', 'formal/parser/f6_cli_stage_reserve_retry/lean-toolchain', 'formal/parser/f6_cli_native_build_args/lean-toolchain', 'formal/parser/f6_cli_native_run_args/lean-toolchain', 'formal/parser/f6_cli_build_cleanup_status/lean-toolchain', 'formal/parser/f6_cli_d10_output_locator/lean-toolchain', 'formal/parser/f6_cli_project_ko_guard/lean-toolchain', 'formal/parser/f6_cli_physical_root_overlap/lean-toolchain', 'formal/parser/f6_cli_selector_guard/lean-toolchain', 'formal/parser/f6_cli_package_component/lean-toolchain', 'formal/parser/f6_cli_d10_admission_failure/lean-toolchain', 'formal/parser/f6_codegen_inline_nullable/lean-toolchain', 'formal/parser/f6_codegen_type_ownership/lean-toolchain', 'formal/parser/f6_codegen_call_abi/lean-toolchain', 'formal/parser/f6_codegen_layout_align/lean-toolchain', 'formal/parser/f6_codegen_verify_type_rules/lean-toolchain', 'formal/parser/f6_codegen_llvm_int_width/lean-toolchain', 'formal/parser/f6_codegen_tagged_storage/lean-toolchain', 'formal/parser/f6_codegen_e2_occurrences/lean-toolchain', 'formal/parser/f6_codegen_deinit_gate/lean-toolchain', 'formal/parser/f6_codegen_callable_view/lean-toolchain', 'formal/parser/f6_codegen_named_identity/lean-toolchain', 'formal/parser/f6_codegen_closure_slots/lean-toolchain', 'formal/parser/f6_codegen_decimal_buffer/lean-toolchain', 'formal/parser/f6_codegen_map_admission/lean-toolchain', 'formal/parser/f6_codegen_inout_alias/lean-toolchain', 'formal/parser/f6_codegen_scoped_effect/lean-toolchain', 'formal/parser/f6_codegen_dominance_gate/lean-toolchain', 'formal/parser/f6_codegen_carry_columns/lean-toolchain', 'formal/parser/f6_codegen_agg_union_gate/lean-toolchain', 'formal/parser/f6_codegen_range_view/lean-toolchain', 'formal/parser/f6_codegen_string_operand/lean-toolchain', 'formal/parser/f6_codegen_direct_field_disjoint/lean-toolchain', 'formal/parser/f6_codegen_reborrow_end_gate/lean-toolchain', 'formal/parser/f6_codegen_element_swap_gate/lean-toolchain', 'formal/parser/f6_codegen_receiver_field_gate/lean-toolchain', 'formal/parser/f6_codegen_root_exchange_gate/lean-toolchain', 'formal/parser/f6_codegen_closure_root_take/lean-toolchain', 'formal/parser/f6_codegen_borrow_return_gate/lean-toolchain', 'formal/parser/f6_codegen_scoped_worker_gate/lean-toolchain', 'formal/parser/f6_codegen_runtime_drop_glue/lean-toolchain', 'formal/parser/f6_codegen_scalar_op_contract/lean-toolchain', 'formal/parser/f6_codegen_storage_op_contract/lean-toolchain', 'formal/parser/f6_codegen_text_op_contract/lean-toolchain', 'formal/parser/f6_codegen_abi_boundary_binding/lean-toolchain', 'formal/parser/f6_codegen_function_header_gate/lean-toolchain', 'formal/parser/f6_codegen_provider_lease_gate/lean-toolchain', 'formal/parser/f6_codegen_invariant_loop_phase/lean-toolchain', 'formal/parser/f6_codegen_nested_carrier_gate/lean-toolchain', 'formal/parser/f6_codegen_rhs_join_gate/lean-toolchain') }}
       - name: Install elan if missing
         run: |
           if ! command -v elan >/dev/null 2>&1; then
@@ -10177,8 +10220,531 @@ jobs:
           print("all 6 F6CodegenRuntimeDropGlue theorems depend only on allowed core Lean axioms")
           PY
 
+      - name: Build F6CodegenScalarOpContract with warnings as errors
+        working-directory: formal/parser/f6_codegen_scalar_op_contract
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CodegenScalarOpContract.lean
+      - name: Verify F6CodegenScalarOpContract theorem axiom dependencies
+        working-directory: formal/parser/f6_codegen_scalar_op_contract
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CodegenScalarOpContract
+          #print axioms F6CodegenScalarOpContract.floatContract_negate_rejects_rhs
+          #print axioms F6CodegenScalarOpContract.floatContract_binary_requires_matching_rhs
+          #print axioms F6CodegenScalarOpContract.comparisonContract_requires_matching_bool
+          #print axioms F6CodegenScalarOpContract.comparisonContract_ordering_requires_ordered
+          #print axioms F6CodegenScalarOpContract.binaryContract_arith_requires_int_result
+          #print axioms F6CodegenScalarOpContract.checkedArith_iff
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CodegenScalarOpContract.floatContract_negate_rejects_rhs",
+              "F6CodegenScalarOpContract.floatContract_binary_requires_matching_rhs",
+              "F6CodegenScalarOpContract.comparisonContract_requires_matching_bool",
+              "F6CodegenScalarOpContract.comparisonContract_ordering_requires_ordered",
+              "F6CodegenScalarOpContract.binaryContract_arith_requires_int_result",
+              "F6CodegenScalarOpContract.checkedArith_iff",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CodegenScalarOpContract theorems depend only on allowed core Lean axioms")
+          PY
+      - name: Build F6CodegenStorageOpContract with warnings as errors
+        working-directory: formal/parser/f6_codegen_storage_op_contract
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CodegenStorageOpContract.lean
+      - name: Verify F6CodegenStorageOpContract theorem axiom dependencies
+        working-directory: formal/parser/f6_codegen_storage_op_contract
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CodegenStorageOpContract
+          #print axioms F6CodegenStorageOpContract.exchangeableStorage_rejects_closure
+          #print axioms F6CodegenStorageOpContract.exchangeableStorage_unit_nonclosure_ok
+          #print axioms F6CodegenStorageOpContract.elementSwap_without_root_requires_empty
+          #print axioms F6CodegenStorageOpContract.elementSwap_with_root_requires_target
+          #print axioms F6CodegenStorageOpContract.nullableLoanPresence_exclusive_rejects_inline
+          #print axioms F6CodegenStorageOpContract.fieldExchange_requires_exchangeable_and_exclusive
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CodegenStorageOpContract.exchangeableStorage_rejects_closure",
+              "F6CodegenStorageOpContract.exchangeableStorage_unit_nonclosure_ok",
+              "F6CodegenStorageOpContract.elementSwap_without_root_requires_empty",
+              "F6CodegenStorageOpContract.elementSwap_with_root_requires_target",
+              "F6CodegenStorageOpContract.nullableLoanPresence_exclusive_rejects_inline",
+              "F6CodegenStorageOpContract.fieldExchange_requires_exchangeable_and_exclusive",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CodegenStorageOpContract theorems depend only on allowed core Lean axioms")
+          PY
+      - name: Build F6CodegenTextOpContract with warnings as errors
+        working-directory: formal/parser/f6_codegen_text_op_contract
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CodegenTextOpContract.lean
+      - name: Verify F6CodegenTextOpContract theorem axiom dependencies
+        working-directory: formal/parser/f6_codegen_text_op_contract
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CodegenTextOpContract
+          #print axioms F6CodegenTextOpContract.stringLiteral_rejects_oversize
+          #print axioms F6CodegenTextOpContract.stringLiteral_requires_utf8_and_owner
+          #print axioms F6CodegenTextOpContract.stringFromScalar_other_false
+          #print axioms F6CodegenTextOpContract.stringViewOperand_place_false
+          #print axioms F6CodegenTextOpContract.stringViewOperand_exclusive_nonnullable_false
+          #print axioms F6CodegenTextOpContract.stringBinaryResult_iff
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CodegenTextOpContract.stringLiteral_rejects_oversize",
+              "F6CodegenTextOpContract.stringLiteral_requires_utf8_and_owner",
+              "F6CodegenTextOpContract.stringFromScalar_other_false",
+              "F6CodegenTextOpContract.stringViewOperand_place_false",
+              "F6CodegenTextOpContract.stringViewOperand_exclusive_nonnullable_false",
+              "F6CodegenTextOpContract.stringBinaryResult_iff",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CodegenTextOpContract theorems depend only on allowed core Lean axioms")
+          PY
+      - name: Build F6CodegenAbiBoundaryBinding with warnings as errors
+        working-directory: formal/parser/f6_codegen_abi_boundary_binding
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CodegenAbiBoundaryBinding.lean
+      - name: Verify F6CodegenAbiBoundaryBinding theorem axiom dependencies
+        working-directory: formal/parser/f6_codegen_abi_boundary_binding
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CodegenAbiBoundaryBinding
+          #print axioms F6CodegenAbiBoundaryBinding.bindReturn_void_iff
+          #print axioms F6CodegenAbiBoundaryBinding.bindReturn_value_iff
+          #print axioms F6CodegenAbiBoundaryBinding.bindReturn_borrow_iff
+          #print axioms F6CodegenAbiBoundaryBinding.bindReturn_range_iff
+          #print axioms F6CodegenAbiBoundaryBinding.bindArgument_place_always_none
+          #print axioms F6CodegenAbiBoundaryBinding.bindArgument_loan_iff
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CodegenAbiBoundaryBinding.bindReturn_void_iff",
+              "F6CodegenAbiBoundaryBinding.bindReturn_value_iff",
+              "F6CodegenAbiBoundaryBinding.bindReturn_borrow_iff",
+              "F6CodegenAbiBoundaryBinding.bindReturn_range_iff",
+              "F6CodegenAbiBoundaryBinding.bindArgument_place_always_none",
+              "F6CodegenAbiBoundaryBinding.bindArgument_loan_iff",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CodegenAbiBoundaryBinding theorems depend only on allowed core Lean axioms")
+          PY
+      - name: Build F6CodegenFunctionHeaderGate with warnings as errors
+        working-directory: formal/parser/f6_codegen_function_header_gate
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CodegenFunctionHeaderGate.lean
+      - name: Verify F6CodegenFunctionHeaderGate theorem axiom dependencies
+        working-directory: formal/parser/f6_codegen_function_header_gate
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CodegenFunctionHeaderGate
+          #print axioms F6CodegenFunctionHeaderGate.instanceReceiver_rejects_place
+          #print axioms F6CodegenFunctionHeaderGate.neverReturns_rejects_any_result
+          #print axioms F6CodegenFunctionHeaderGate.neverReturns_false_always_ok
+          #print axioms F6CodegenFunctionHeaderGate.normalReturn_rejects_borrow_or_never
+          #print axioms F6CodegenFunctionHeaderGate.nonNullEdgeArity_iff
+          #print axioms F6CodegenFunctionHeaderGate.proofClosedNonNull_unique_rejects_entry
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CodegenFunctionHeaderGate.instanceReceiver_rejects_place",
+              "F6CodegenFunctionHeaderGate.neverReturns_rejects_any_result",
+              "F6CodegenFunctionHeaderGate.neverReturns_false_always_ok",
+              "F6CodegenFunctionHeaderGate.normalReturn_rejects_borrow_or_never",
+              "F6CodegenFunctionHeaderGate.nonNullEdgeArity_iff",
+              "F6CodegenFunctionHeaderGate.proofClosedNonNull_unique_rejects_entry",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CodegenFunctionHeaderGate theorems depend only on allowed core Lean axioms")
+          PY
+      - name: Build F6CodegenProviderLeaseGate with warnings as errors
+        working-directory: formal/parser/f6_codegen_provider_lease_gate
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CodegenProviderLeaseGate.lean
+      - name: Verify F6CodegenProviderLeaseGate theorem axiom dependencies
+        working-directory: formal/parser/f6_codegen_provider_lease_gate
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CodegenProviderLeaseGate
+          #print axioms F6CodegenProviderLeaseGate.mapLease_inactive_source_first
+          #print axioms F6CodegenProviderLeaseGate.mapLease_no_cursor_ok_iff
+          #print axioms F6CodegenProviderLeaseGate.mapLease_with_cursor_missing
+          #print axioms F6CodegenProviderLeaseGate.mapLease_with_cursor_ok_iff
+          #print axioms F6CodegenProviderLeaseGate.entryDefAvailable_same_block_inst_false
+          #print axioms F6CodegenProviderLeaseGate.providerBudget_at_least_256
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CodegenProviderLeaseGate.mapLease_inactive_source_first",
+              "F6CodegenProviderLeaseGate.mapLease_no_cursor_ok_iff",
+              "F6CodegenProviderLeaseGate.mapLease_with_cursor_missing",
+              "F6CodegenProviderLeaseGate.mapLease_with_cursor_ok_iff",
+              "F6CodegenProviderLeaseGate.entryDefAvailable_same_block_inst_false",
+              "F6CodegenProviderLeaseGate.providerBudget_at_least_256",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CodegenProviderLeaseGate theorems depend only on allowed core Lean axioms")
+          PY
+      - name: Build F6CodegenInvariantLoopPhase with warnings as errors
+        working-directory: formal/parser/f6_codegen_invariant_loop_phase
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CodegenInvariantLoopPhase.lean
+      - name: Verify F6CodegenInvariantLoopPhase theorem axiom dependencies
+        working-directory: formal/parser/f6_codegen_invariant_loop_phase
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CodegenInvariantLoopPhase
+          #print axioms F6CodegenInvariantLoopPhase.loopShape_requires_four_blocks
+          #print axioms F6CodegenInvariantLoopPhase.loopShape_owner_count_one_or_two
+          #print axioms F6CodegenInvariantLoopPhase.stepDonePhase_borrowEnd_from_zero
+          #print axioms F6CodegenInvariantLoopPhase.stepDonePhase_borrowEnd_nonzero_none
+          #print axioms F6CodegenInvariantLoopPhase.stepDonePhase_scalarConst_preserves
+          #print axioms F6CodegenInvariantLoopPhase.stepDonePhase_other_none
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CodegenInvariantLoopPhase.loopShape_requires_four_blocks",
+              "F6CodegenInvariantLoopPhase.loopShape_owner_count_one_or_two",
+              "F6CodegenInvariantLoopPhase.stepDonePhase_borrowEnd_from_zero",
+              "F6CodegenInvariantLoopPhase.stepDonePhase_borrowEnd_nonzero_none",
+              "F6CodegenInvariantLoopPhase.stepDonePhase_scalarConst_preserves",
+              "F6CodegenInvariantLoopPhase.stepDonePhase_other_none",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CodegenInvariantLoopPhase theorems depend only on allowed core Lean axioms")
+          PY
+      - name: Build F6CodegenNestedCarrierGate with warnings as errors
+        working-directory: formal/parser/f6_codegen_nested_carrier_gate
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CodegenNestedCarrierGate.lean
+      - name: Verify F6CodegenNestedCarrierGate theorem axiom dependencies
+        working-directory: formal/parser/f6_codegen_nested_carrier_gate
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CodegenNestedCarrierGate
+          #print axioms F6CodegenNestedCarrierGate.nestedSig_requires_two_params_and_gt4_blocks
+          #print axioms F6CodegenNestedCarrierGate.nestedInvokeClean_requires_no_live_aux
+          #print axioms F6CodegenNestedCarrierGate.nestedInvokeClean_nonthin_requires_no_thin
+          #print axioms F6CodegenNestedCarrierGate.nestedInvokeClean_thin_allows_thin
+          #print axioms F6CodegenNestedCarrierGate.nestedEarlyDrop_none_taken_false
+          #print axioms F6CodegenNestedCarrierGate.nestedVerifyComplete_requires_all_three_outcomes
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CodegenNestedCarrierGate.nestedSig_requires_two_params_and_gt4_blocks",
+              "F6CodegenNestedCarrierGate.nestedInvokeClean_requires_no_live_aux",
+              "F6CodegenNestedCarrierGate.nestedInvokeClean_nonthin_requires_no_thin",
+              "F6CodegenNestedCarrierGate.nestedInvokeClean_thin_allows_thin",
+              "F6CodegenNestedCarrierGate.nestedEarlyDrop_none_taken_false",
+              "F6CodegenNestedCarrierGate.nestedVerifyComplete_requires_all_three_outcomes",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CodegenNestedCarrierGate theorems depend only on allowed core Lean axioms")
+          PY
+      - name: Build F6CodegenRhsJoinGate with warnings as errors
+        working-directory: formal/parser/f6_codegen_rhs_join_gate
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CodegenRhsJoinGate.lean
+      - name: Verify F6CodegenRhsJoinGate theorem axiom dependencies
+        working-directory: formal/parser/f6_codegen_rhs_join_gate
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CodegenRhsJoinGate
+          #print axioms F6CodegenRhsJoinGate.rhsSig_requires_three_params_and_four_blocks
+          #print axioms F6CodegenRhsJoinGate.rhsSig_iff
+          #print axioms F6CodegenRhsJoinGate.rhsDiamond_requires_single_carrier_per_block
+          #print axioms F6CodegenRhsJoinGate.rhsDiamond_requires_merged_target
+          #print axioms F6CodegenRhsJoinGate.rhsDoneTerminal_rejects_abort
+          #print axioms F6CodegenRhsJoinGate.rhsDoneTerminal_iff
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CodegenRhsJoinGate.rhsSig_requires_three_params_and_four_blocks",
+              "F6CodegenRhsJoinGate.rhsSig_iff",
+              "F6CodegenRhsJoinGate.rhsDiamond_requires_single_carrier_per_block",
+              "F6CodegenRhsJoinGate.rhsDiamond_requires_merged_target",
+              "F6CodegenRhsJoinGate.rhsDoneTerminal_rejects_abort",
+              "F6CodegenRhsJoinGate.rhsDoneTerminal_iff",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CodegenRhsJoinGate theorems depend only on allowed core Lean axioms")
+          PY
+
   kani-bounded-rust:
-    name: F6 Kani Bounded Rust Proofs (all 155 F6 slices, 458 harnesses)
+    name: F6 Kani Bounded Rust Proofs (all 164 F6 slices, 485 harnesses)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -10674,4 +11240,31 @@ jobs:
             --harness verify_codegen_scoped_worker_one_owner_ignores_distinct \
             --harness verify_codegen_drop_glue_needs_free_iff \
             --harness verify_codegen_drop_glue_borrowed_and_primitive_invalid \
-            --harness verify_codegen_drop_glue_unsupported_exact
+            --harness verify_codegen_drop_glue_unsupported_exact \
+            --harness verify_float_contract_arity_and_type \
+            --harness verify_comparison_contract_polarity \
+            --harness verify_binary_and_checked_arithmetic_contract \
+            --harness verify_exchangeable_storage_excludes_closures \
+            --harness verify_element_swap_root_result_duality \
+            --harness verify_nullable_loan_presence_and_field_exchange \
+            --harness verify_string_literal_bound_and_utf8 \
+            --harness verify_string_view_role_and_nullable \
+            --harness verify_string_from_scalar_and_binary \
+            --harness verify_bind_return_role_exhaustiveness \
+            --harness verify_bind_argument_role_rejects_place \
+            --harness verify_bind_argument_role_exact_match \
+            --harness verify_receiver_and_never_returns_header \
+            --harness verify_normal_return_terminator_gate \
+            --harness verify_non_null_edge_arity_and_proof_closure \
+            --harness verify_map_lease_access_priority \
+            --harness verify_entry_definition_availability \
+            --harness verify_provider_budget_lower_bound \
+            --harness verify_loop_shape_four_block_and_owner_bound \
+            --harness verify_done_phase_single_owner_sequence \
+            --harness verify_done_phase_two_owner_sequence \
+            --harness verify_nested_signature_and_completion \
+            --harness verify_nested_invoke_cleanliness \
+            --harness verify_nested_early_drop_rules \
+            --harness verify_rhs_join_signature_bounds \
+            --harness verify_rhs_diamond_topology \
+            --harness verify_rhs_done_terminal_contract

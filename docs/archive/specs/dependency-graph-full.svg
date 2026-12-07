@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="54744" height="19744" viewBox="0 0 54744 19744" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="54744" height="21148" viewBox="0 0 54744 21148" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="54744" height="19744" fill="#ffffff"/>
+  <rect width="54744" height="21148" fill="#ffffff"/>
   <rect x="40" y="30" width="49912" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="24996" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，616 份）</text>
-  <rect x="50016" y="30" width="2392" height="19642" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="50016" y="30" width="2392" height="21046" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="51212" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="52472" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="52612" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -1226,6 +1226,15 @@
   <path d="M 50156 19188 C 50156 19220, 50156 19220, 50156 19252" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 19344 C 50156 19376, 50156 19376, 50156 19408" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 19500 C 50156 19532, 50156 19532, 50156 19564" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 19656 C 50156 19688, 50156 19688, 50156 19720" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 19812 C 50156 19844, 50156 19844, 50156 19876" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 19968 C 50156 20000, 50156 20000, 50156 20032" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 20124 C 50156 20156, 50156 20156, 50156 20188" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 20280 C 50156 20312, 50156 20312, 50156 20344" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 20436 C 50156 20468, 50156 20468, 50156 20500" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 20592 C 50156 20624, 50156 20624, 50156 20656" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 20748 C 50156 20780, 50156 20780, 50156 20812" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 20904 C 50156 20936, 50156 20936, 50156 20968" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -4105,4 +4114,49 @@
   <text x="50156" y="19605" text-anchor="middle" font-size="13">F6 lang-codege</text>
   <text x="50156" y="19623" text-anchor="middle" font-size="13">n-kernel/runti</text>
   <text x="50156" y="19641" text-anchor="middle" font-size="13">me_drop_glue_…</text>
+  <rect x="50036" y="19720" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="19743" text-anchor="middle" font-size="13" font-weight="600">SPEC-0664</text>
+  <text x="50156" y="19761" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="19779" text-anchor="middle" font-size="13">n-kernel/scala</text>
+  <text x="50156" y="19797" text-anchor="middle" font-size="13">r_op_contract…</text>
+  <rect x="50036" y="19876" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="19899" text-anchor="middle" font-size="13" font-weight="600">SPEC-0665</text>
+  <text x="50156" y="19917" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="19935" text-anchor="middle" font-size="13">n-kernel/stora</text>
+  <text x="50156" y="19953" text-anchor="middle" font-size="13">ge_op_contrac…</text>
+  <rect x="50036" y="20032" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="20055" text-anchor="middle" font-size="13" font-weight="600">SPEC-0666</text>
+  <text x="50156" y="20073" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="20091" text-anchor="middle" font-size="13">n-kernel/text_</text>
+  <text x="50156" y="20109" text-anchor="middle" font-size="13">op_contract 字…</text>
+  <rect x="50036" y="20188" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="20211" text-anchor="middle" font-size="13" font-weight="600">SPEC-0667</text>
+  <text x="50156" y="20229" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="20247" text-anchor="middle" font-size="13">n-kernel/abi_b</text>
+  <text x="50156" y="20265" text-anchor="middle" font-size="13">oundary_bindi…</text>
+  <rect x="50036" y="20344" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="20367" text-anchor="middle" font-size="13" font-weight="600">SPEC-0668</text>
+  <text x="50156" y="20385" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="20403" text-anchor="middle" font-size="13">n-kernel/funct</text>
+  <text x="50156" y="20421" text-anchor="middle" font-size="13">ion_header_ga…</text>
+  <rect x="50036" y="20500" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="20523" text-anchor="middle" font-size="13" font-weight="600">SPEC-0669</text>
+  <text x="50156" y="20541" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="20559" text-anchor="middle" font-size="13">n-kernel/provi</text>
+  <text x="50156" y="20577" text-anchor="middle" font-size="13">der_lease_gat…</text>
+  <rect x="50036" y="20656" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="20679" text-anchor="middle" font-size="13" font-weight="600">SPEC-0670</text>
+  <text x="50156" y="20697" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="20715" text-anchor="middle" font-size="13">n-kernel/invar</text>
+  <text x="50156" y="20733" text-anchor="middle" font-size="13">iant_loop_pha…</text>
+  <rect x="50036" y="20812" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="20835" text-anchor="middle" font-size="13" font-weight="600">SPEC-0671</text>
+  <text x="50156" y="20853" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="20871" text-anchor="middle" font-size="13">n-kernel/neste</text>
+  <text x="50156" y="20889" text-anchor="middle" font-size="13">d_carrier_gat…</text>
+  <rect x="50036" y="20968" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="20991" text-anchor="middle" font-size="13" font-weight="600">SPEC-0672</text>
+  <text x="50156" y="21009" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="50156" y="21027" text-anchor="middle" font-size="13">n-kernel/rhs_j</text>
+  <text x="50156" y="21045" text-anchor="middle" font-size="13">oin_gate RHS …</text>
 </svg>

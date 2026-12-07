@@ -175,12 +175,14 @@ pub(in crate::ssa) fn verify_function_structure(
     }
 
     if let Some(receiver) = function.receiver {
-        let valid_receiver = !matches!(receiver, EntityType::Place(_))
-            && function.blocks[0]
+        let valid_receiver = lang_codegen_kernel::function_header_gate::is_valid_instance_receiver(
+            matches!(receiver, EntityType::Place(_)),
+            function.blocks[0]
                 .parameters
                 .first()
                 .and_then(|parameter| function.entity(*parameter))
-                .is_some_and(|parameter| parameter.ty == receiver);
+                .is_some_and(|parameter| parameter.ty == receiver),
+        );
         if !valid_receiver {
             errors.push(function_error(
                 function,
@@ -191,11 +193,12 @@ pub(in crate::ssa) fn verify_function_structure(
         }
     }
 
-    if function.never_returns
-        && (!function.return_types.is_empty()
-            || function.borrow_return.is_some()
-            || function.carrier_return.is_some())
-    {
+    if !lang_codegen_kernel::function_header_gate::is_valid_never_returns_header(
+        function.never_returns,
+        function.return_types.len(),
+        function.borrow_return.is_some(),
+        function.carrier_return.is_some(),
+    ) {
         errors.push(function_error(
             function,
             VerifyErrorKind::OperationContract {
@@ -742,7 +745,10 @@ fn verify_non_null_edge(
         .block(edge.target)
         .expect("structure phase proved edge target existence");
     let location = VerifyLocation::Edge { source, successor };
-    if target.parameters.len() != edge.arguments.len() + 1 {
+    if !lang_codegen_kernel::function_header_gate::is_valid_non_null_edge_arity(
+        target.parameters.len(),
+        edge.arguments.len(),
+    ) {
         errors.push(VerifyError {
             kind: VerifyErrorKind::EdgeArity {
                 expected: target.parameters.len(),
@@ -855,8 +861,12 @@ fn non_null_target_is_proof_closed(
             } => {
                 when_null.target != target
                     && (when_non_null.target != target
-                        || (*view == expected_view
-                            && unique_source.is_none_or(|source| source == block.id)))
+                        || lang_codegen_kernel::function_header_gate::is_proof_closed_non_null_edge(
+                            unique_source.is_some(),
+                            target.index() == 0,
+                            *view == expected_view,
+                            unique_source.is_some_and(|source| source == block.id),
+                        ))
             }
             TerminatorKind::Return { .. }
             | TerminatorKind::RangeReturn { .. }

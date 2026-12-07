@@ -13,15 +13,22 @@ pub(super) fn is_int_list(module: &Module, ty: SsaTypeId) -> bool {
 }
 
 pub(super) fn signature(module: &Module, f: &Function, parameters: &[EntityId]) -> bool {
-    let [list, incoming, flag] = parameters else {
-        return false;
+    let (list_ok, carrier_ok, flag_ok) = match parameters {
+        [list, incoming, flag] => (
+            matches!(f.entity(*list).map(|v| v.ty), Some(EntityType::Value(ty)) if is_int_list(module, ty)),
+            matches!(incoming, EntityId::Value(_)) && is_carrier(module, f, *incoming),
+            matches!(f.entity(*flag).map(|v| v.ty), Some(EntityType::Loan { kind: LoanKind::Shared, target })
+                if module.type_kind(target) == Some(&SsaTypeKind::Boolean)),
+        ),
+        _ => (false, false, false),
     };
-    f.blocks.len() == 4
-        && matches!(f.entity(*list).map(|v| v.ty), Some(EntityType::Value(ty)) if is_int_list(module, ty))
-        && matches!(incoming, EntityId::Value(_))
-        && is_carrier(module, f, *incoming)
-        && matches!(f.entity(*flag).map(|v| v.ty), Some(EntityType::Loan { kind: LoanKind::Shared, target })
-            if module.type_kind(target) == Some(&SsaTypeKind::Boolean))
+    lang_codegen_kernel::rhs_join_gate::is_rhs_join_signature(
+        parameters.len(),
+        f.blocks.len(),
+        list_ok,
+        carrier_ok,
+        flag_ok,
+    )
 }
 
 fn receive(f: &Function, edge: &Edge, owner: EntityId) -> Option<EntityId> {
@@ -190,12 +197,25 @@ pub(super) fn verify(module: &Module, f: &Function) -> Option<()> {
         return None;
     };
     let terminator = done.terminator.as_ref()?;
-    (matches!(invoke.operation, Operation::CallableInvoke { callable, ref arguments }
-            if EntityId::Value(callable) == selected && arguments.is_empty())
-        && matches!(dispose.operation, Operation::Drop { owner } if EntityId::Value(owner) == selected)
-        && invoke.results.is_empty()
-        && dispose.results.is_empty()
-        && terminator.abort.is_none()
-        && matches!(&terminator.kind, TerminatorKind::Return { values } if values.is_empty()))
-        .then_some(())
+    let (invoke_matches, invoke_args_empty) = match &invoke.operation {
+        Operation::CallableInvoke {
+            callable,
+            arguments,
+        } => (EntityId::Value(*callable) == selected, arguments.is_empty()),
+        _ => (false, false),
+    };
+    let drop_matches = matches!(
+        dispose.operation,
+        Operation::Drop { owner } if EntityId::Value(owner) == selected
+    );
+    lang_codegen_kernel::rhs_join_gate::is_rhs_done_terminal_valid(
+        invoke_matches,
+        invoke_args_empty,
+        invoke.results.is_empty(),
+        drop_matches,
+        dispose.results.is_empty(),
+        terminator.abort.is_none(),
+        matches!(&terminator.kind, TerminatorKind::Return { values } if values.is_empty()),
+    )
+    .then_some(())
 }
