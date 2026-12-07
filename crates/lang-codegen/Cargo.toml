@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 inkwell.workspace = true
+lang-codegen-kernel.workspace = true
 lang-frontend.workspace = true
 libc.workspace = true
 

@@ -1,4 +1,4 @@
-# SPEC-0639：普通泛型 class 的 MutableList 字段布局
+# SPEC-0892：普通泛型 class 的 MutableList 字段布局
 
 > **性质**：交付合同与验收账本 · **状态**：in-progress · **读取时机**：排查普通泛型 class 的可变列表字段 · **唯一真源**：本切片实现与验收
 

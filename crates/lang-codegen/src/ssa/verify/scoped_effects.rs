@@ -45,7 +45,7 @@ pub(crate) fn certify_source_packs(module: &Module) -> Result<(), ScopedEffectEr
             return Err(ScopedEffectError::CyclicCaller(caller.id()));
         }
     }
-    if found {
+    if lang_codegen_kernel::scoped_effect_gate::is_source_packs_certified(found) {
         Ok(())
     } else {
         Err(ScopedEffectError::NoPack)
@@ -191,15 +191,23 @@ fn single_unit_exit(function: &Function) -> bool {
     let [entry] = function.blocks.as_slice() else {
         return false;
     };
-    !function.never_returns
-        && function.receiver.is_none()
-        && function.return_types.is_empty()
-        && function.borrow_return.is_none()
-        && function.carrier_return.is_none()
-        && entry.terminator.as_ref().is_some_and(|term| {
-            term.abort.is_none()
-                && matches!(&term.kind, TerminatorKind::Return { values } if values.is_empty())
-        })
+    let (has_abort, return_values_empty) = match entry.terminator.as_ref() {
+        Some(term) => (
+            term.abort.is_some(),
+            matches!(&term.kind, TerminatorKind::Return { values } if values.is_empty()),
+        ),
+        None => (true, false),
+    };
+    lang_codegen_kernel::scoped_effect_gate::is_single_unit_exit_header(
+        function.blocks.len(),
+        function.never_returns,
+        function.receiver.is_some(),
+        function.return_types.is_empty(),
+        function.borrow_return.is_some(),
+        function.carrier_return.is_some(),
+        has_abort,
+        return_values_empty,
+    )
 }
 
 fn finite_owned_list_thunk(module: &Module, thunk: &Function, list: SsaTypeId) -> bool {
@@ -259,7 +267,7 @@ fn finite_owned_list_thunk(module: &Module, thunk: &Function, list: SsaTypeId) -
         }
         loans.push(*loan);
     }
-    called && loans.is_empty()
+    lang_codegen_kernel::scoped_effect_gate::is_finite_list_thunk_complete(called, loans.is_empty())
 }
 
 fn list_reader(reader: &Function, list_loan: EntityType) -> bool {
@@ -314,5 +322,8 @@ fn acyclic(function: &Function) -> bool {
             }
         }
     }
-    visited == function.blocks.len()
+    lang_codegen_kernel::scoped_effect_gate::is_acyclic_visit_complete(
+        visited,
+        function.blocks.len(),
+    )
 }

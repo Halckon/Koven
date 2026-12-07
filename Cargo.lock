@@ -134,9 +134,14 @@ name = "lang-codegen"
 version = "0.1.0"
 dependencies = [
  "inkwell",
+ "lang-codegen-kernel",
  "lang-frontend",
  "libc",
 ]
+
+[[package]]
+name = "lang-codegen-kernel"
+version = "0.1.0"
 
 [[package]]
 name = "lang-frontend"

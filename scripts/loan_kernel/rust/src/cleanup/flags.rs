@@ -7,7 +7,7 @@ use super::{
     trace::Disposition,
 };
 use crate::Failure;
-use crate::input::{Argument, BlockId, Input, LocalId, Op};
+use crate::input::{Argument, BlockId, Input, LocalId, Op, TypeClass};
 use crate::ownership::Checked;
 
 /// 在指定块的第 `statement` 条语句正常完成后写入；同一语句的写入按列表顺序应用。
@@ -42,9 +42,20 @@ pub struct FlowFlagPlan {
     /// 至少一个清理点需要判断占用的槽。每次调用仅在首次进入时初始化为 false，回边沿用标志。
     pub flags: BTreeSet<LocalId>,
     pub writes: BTreeMap<BlockId, Vec<FlagWrite>>,
+    /// 纯移动槽的释放。它们不进入上面的词法动作，但与词法槽共用占用标志。
+    pub immediate: ImmediateReleases,
+}
+
+/// 纯移动槽在与词法动作相同的位置立即释放。没有析构顺序要求，只有非空出口才列出。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ImmediateReleases {
+    pub returns: BTreeMap<BlockId, Vec<OwnerResources>>,
+    pub overwrites: BTreeMap<(BlockId, usize), OwnerResources>,
+    pub storage_ends: BTreeMap<(BlockId, usize), OwnerResources>,
 }
 
 /// 验证无环资源图并按程序点汇总，包括显式词法槽。不同槽的来源独立合流。
+/// 纯移动槽同样检查，其释放另列在 `immediate`。
 pub fn dag_flags(input: &Input) -> Result<FlowFlagPlan, Failure> {
     let order = super::checked_order(input)?;
     build_flags(input, &order)
@@ -74,6 +85,31 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
 }
 
 impl FlowFlagPlan {
+    // 标志按全部槽算出后，再把纯移动槽的动作移出词法列表。
+    fn split_immediate(&mut self, input: &Input) {
+        let pure = |slot: &OwnerResources| {
+            input.types[input.locals[slot.owner].ty] == TypeClass::PureMoveOnly
+        };
+        for (&block, slots) in &mut self.returns {
+            let (released, lexical): (Vec<_>, Vec<_>) =
+                std::mem::take(slots).into_iter().partition(pure);
+            *slots = lexical;
+            if !released.is_empty() {
+                self.immediate.returns.insert(block, released);
+            }
+        }
+        for (all, released) in [
+            (&mut self.overwrites, &mut self.immediate.overwrites),
+            (&mut self.storage_ends, &mut self.immediate.storage_ends),
+        ] {
+            let (pure_sites, lexical) = std::mem::take(all)
+                .into_iter()
+                .partition(|(_, slot)| pure(slot));
+            *all = lexical;
+            *released = pure_sites;
+        }
+    }
+
     fn record(&mut self, site: (BlockId, usize), kind: Disposition, old: OwnerResources) {
         if kind == Disposition::StorageDead {
             self.storage_ends.insert(site, old);
@@ -87,7 +123,9 @@ fn build_flags(input: &Input, order: &[BlockId]) -> Result<FlowFlagPlan, Failure
     let mut plan = FlowFlagPlan::default();
     plan.returns =
         resources_with_drops(input, order, |site, kind, old| plan.record(site, kind, old))?;
-    finish_flags(input, order, plan)
+    let mut plan = finish_flags(input, order, plan)?;
+    plan.split_immediate(input);
+    Ok(plan)
 }
 
 fn finish_flags(

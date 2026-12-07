@@ -304,14 +304,22 @@ impl Module {
     }
 
     fn aggregate_ownership(&self, fields: &[SsaTypeId]) -> Result<Ownership, ModelError> {
-        let mut ownership = Ownership::Copyable;
+        let mut ownership = lang_codegen_kernel::ssa_type_ownership::SsaOwnership::Copyable;
         for field in fields {
             self.check_type_id(*field)?;
-            if self.type_ownership(*field) == Some(Ownership::MoveOnly) {
-                ownership = Ownership::MoveOnly;
-            }
+            let field_own = match self.type_ownership(*field) {
+                Some(Ownership::MoveOnly) => {
+                    lang_codegen_kernel::ssa_type_ownership::SsaOwnership::MoveOnly
+                }
+                _ => lang_codegen_kernel::ssa_type_ownership::SsaOwnership::Copyable,
+            };
+            ownership =
+                lang_codegen_kernel::ssa_type_ownership::join_ssa_ownership(ownership, field_own);
         }
-        Ok(ownership)
+        Ok(match ownership {
+            lang_codegen_kernel::ssa_type_ownership::SsaOwnership::Copyable => Ownership::Copyable,
+            lang_codegen_kernel::ssa_type_ownership::SsaOwnership::MoveOnly => Ownership::MoveOnly,
+        })
     }
 
     pub(super) fn check_new_type_name(&self, name: &str) -> Result<(), ModelError> {
@@ -397,10 +405,10 @@ impl Module {
         self.check_type_id(endpoint)?;
         if !matches!(
             self.type_kind(endpoint),
-            Some(SsaTypeKind::Integer {
-                bits: 32 | 64,
-                signed: true
-            })
+            Some(SsaTypeKind::Integer { bits, signed })
+                if lang_codegen_kernel::inline_nullable_niche::is_valid_integer_range_endpoint(
+                    *signed, *bits
+                )
         ) {
             return Err(ModelError::ExpectedAggregate { ty: endpoint });
         }
@@ -426,10 +434,10 @@ impl Module {
         };
         matches!(
             self.type_kind(endpoint),
-            Some(SsaTypeKind::Integer {
-                bits: 32 | 64,
-                signed: true
-            })
+            Some(SsaTypeKind::Integer { bits, signed })
+                if lang_codegen_kernel::inline_nullable_niche::is_valid_integer_range_endpoint(
+                    *signed, *bits
+                )
         ) && *first == endpoint
             && *last == endpoint
             && matches!(self.type_kind(*empty), Some(SsaTypeKind::Boolean))
@@ -462,36 +470,57 @@ pub(super) fn valid_deinit_signature(
     owner: SsaTypeId,
     function: FunctionId,
 ) -> bool {
-    matches!(
+    // SPEC-0891：intrinsic Box 不承载用户 deinit；内核只接收“用户 HeapOwner”布尔。
+    let is_heap_owner = matches!(
         module.type_kind(owner),
         Some(SsaTypeKind::HeapOwner {
             intrinsic_box: false,
             ..
         })
-    ) && module.function(function).is_some_and(|function| {
+    );
+    let Some(function) = module.function(function) else {
+        return false;
+    };
+    lang_codegen_kernel::deinit_signature_gate::is_valid_deinit_signature(
+        is_heap_owner,
         function.receiver
             == Some(EntityType::Loan {
                 kind: LoanKind::Shared,
                 target: owner,
-            })
-            && function.return_types.is_empty()
-            && !function.never_returns
-    })
+            }),
+        function.return_types.len(),
+        function.never_returns,
+    )
 }
 
 /// `Some(niche)` when `inner` may carry an inline nullable wrapper, `None` otherwise.
 pub(super) fn inline_nullable_niche(module: &Module, inner: SsaTypeId) -> Option<bool> {
     use SsaTypeKind::{Boolean, Char, Float32, Float64, Integer, Uninhabited, Unit};
 
-    match module.type_kind(inner)? {
-        Boolean | Char | Float32 | Float64 | Integer { .. } | Uninhabited | Unit => Some(false),
-        SsaTypeKind::Aggregate { .. } if module.presence_payload_type(inner).is_none() => {
-            Some(false)
-        }
-        SsaTypeKind::TaggedUnion { .. } => Some(false),
-        SsaTypeKind::StringOwner | SsaTypeKind::SequentialContainer { .. } => Some(true),
-        _ => None,
-    }
+    let (kind, has_presence) = match module.type_kind(inner)? {
+        // SPEC-0891：Unit? 与其他标量同用独立存在位（SPEC-0778）。
+        Boolean | Char | Float32 | Float64 | Integer { .. } | Uninhabited | Unit => (
+            lang_codegen_kernel::inline_nullable_niche::InlineNullableInnerKind::ScalarOrUninhabited,
+            false,
+        ),
+        SsaTypeKind::Aggregate { .. } => (
+            lang_codegen_kernel::inline_nullable_niche::InlineNullableInnerKind::Aggregate,
+            module.presence_payload_type(inner).is_some(),
+        ),
+        SsaTypeKind::TaggedUnion { .. } => (
+            lang_codegen_kernel::inline_nullable_niche::InlineNullableInnerKind::TaggedUnion,
+            false,
+        ),
+        SsaTypeKind::StringOwner | SsaTypeKind::SequentialContainer { .. } => (
+            lang_codegen_kernel::inline_nullable_niche::InlineNullableInnerKind::NichePointerOwner,
+            false,
+        ),
+        _ => (
+            lang_codegen_kernel::inline_nullable_niche::InlineNullableInnerKind::Unsupported,
+            false,
+        ),
+    };
+    lang_codegen_kernel::inline_nullable_niche::classify_inline_nullable_niche(kind, has_presence)
 }
 
 #[cfg(test)]

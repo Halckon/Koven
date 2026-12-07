@@ -618,9 +618,27 @@ subgraph Gactive["现行 active"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
   S0567["S0567<br/>v1 双宿主验收证据首片"]
-  S0635["S0635<br/>Copyable 可空标量参数的 Elvis 原生交付"]
-  S0639["S0639<br/>普通泛型 class 的 MutableList 字段布局"]
-  S0641["S0641<br/>Char 主体的 when 原生等值匹配"]
+  S0634["S0634<br/>F6 lang-codegen-kernel/inline_nullable_niche 内联空指针优化与整数范围类型端点双轨证明"]
+  S0635["S0635<br/>F6 lang-codegen-kernel/ssa_type_ownership 聚合类型所有权格合并律双轨证明"]
+  S0636["S0636<br/>F6 lang-codegen-kernel/call_abi_arity 调用 ABI 结果位次与借用槽边界双轨证明"]
+  S0637["S0637<br/>F6 lang-codegen-kernel/target_layout_align 目标布局对齐、无符号位宽上限与字段累加双轨证明"]
+  S0638["S0638<br/>F6 lang-codegen-kernel/ssa_verify_type_rules SSA 类型校验位宽、签名返回与 Map 键门禁双轨证明"]
+  S0639["S0639<br/>F6 lang-codegen-kernel/llvm_int_width LLVM 后端整数位宽分类双射双轨证明"]
+  S0640["S0640<br/>F6 lang-codegen-kernel/tagged_union_storage Tagged Union 底层存储单元计数双轨证明"]
+  S0641["S0641<br/>F6 lang-codegen-kernel/e2_occurrence_bounds E2 双源出现基数与键映射双射双轨证明"]
+  S0642["S0642<br/>F6 lang-codegen-kernel/deinit_signature_gate deinit 析构签名与入口参数门禁双轨证明"]
+  S0643["S0643<br/>F6 lang-codegen-kernel/callable_view_admission CallableView 参数、返回与存储槽位准入双轨证明"]
+  S0644["S0644<br/>F6 lang-codegen-kernel/named_type_identity 命名 SSA 类型身份与索引一致性双轨证明"]
+  S0645["S0645<br/>F6 lang-codegen-kernel/closure_capture_slots 具体闭包捕获与环境聚合槽位匹配双轨证明"]
+  S0646["S0646<br/>F6 lang-codegen-kernel/decimal_buffer_bound LLVM 十进制格式化缓冲区上界与位数计数双轨证明"]
+  S0647["S0647<br/>F6 lang-codegen-kernel/map_container_admission Map 值存储、可空 Map 互斥与 NullableHandle 准入双轨证明"]
+  S0648["S0648<br/>F6 lang-codegen-kernel/inout_alias_disjointness inout 独占借用不相交性与写回激活门禁双轨证明"]
+  S0649["S0649<br/>F6 lang-codegen-kernel/scoped_effect_gate 作用域可调用包单退出门禁与无环遍历双轨证明"]
+  S0650["S0650<br/>F6 lang-codegen-kernel/dominance_order_gate SSA 定义先于使用与 CFG 支配关系裁决双轨证明"]
+  S0651["S0651<br/>F6 lang-codegen-kernel/carry_column_dedup Carry 列与单前沿槽位复用/追加双轨证明"]
+  S0652["S0652<br/>F6 lang-codegen-kernel/ssa_aggregate_union_gate SSA 聚合与标签联合所有权推导双轨证明"]
+  S0653["S0653<br/>F6 lang-codegen-kernel/range_view_admission RangeView 嵌入槽位禁用与源列表准入双轨证明"]
+  S0654["S0654<br/>F6 lang-codegen-kernel/string_ownership_operand String 视图操作数可用性与独占借用冲突双轨证明"]
   S0659["S0659<br/>范围算法教程对齐双入口标准库加载"]
   S0663["S0663<br/>String 与整数 checkedPlus 的同名分派"]
   S0668["S0668<br/>顺序容器 Copyable 标量的 Elvis 回退"]
@@ -744,6 +762,10 @@ subgraph Gactive["现行 active"]
   S0886["S0886<br/>koven.text 字节级查询与 parseInt"]
   S0887["S0887<br/>Box 访问面与 case 类型测试措辞同步"]
   S0888["S0888<br/>tour 数值与文本示例及 README 实测校正"]
+  S0891["S0891<br/>Copyable 可空标量参数的 Elvis 原生交付"]
+  S0892["S0892<br/>普通泛型 class 的 MutableList 字段布局"]
+  S0893["S0893<br/>Char 主体的 when 原生等值匹配"]
+  S0894["S0894<br/>F6 codegen 内核与 v1 刷新分支语义对齐"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1971,10 +1993,27 @@ S0629 --> S0630
 S0630 --> S0631
 S0631 --> S0632
 S0632 --> S0633
-S0635 --> S0668
-S0635 --> S0758
-S0635 --> S0760
-S0639 --> S0719
+S0633 --> S0634
+S0634 --> S0635
+S0635 --> S0636
+S0636 --> S0637
+S0637 --> S0638
+S0638 --> S0639
+S0639 --> S0640
+S0640 --> S0641
+S0641 --> S0642
+S0642 --> S0643
+S0643 --> S0644
+S0644 --> S0645
+S0645 --> S0646
+S0646 --> S0647
+S0647 --> S0648
+S0648 --> S0649
+S0649 --> S0650
+S0650 --> S0651
+S0651 --> S0652
+S0652 --> S0653
+S0653 --> S0654
 S0663 --> S0839
 S0668 --> S0841
 S0675 --> S0742
@@ -2106,6 +2145,10 @@ S0874 --> S0841
 S0875 --> S0884
 S0877 --> S0884
 S0883 --> S0884
+S0891 --> S0668
+S0891 --> S0758
+S0891 --> S0760
+S0892 --> S0719
 ```
 
 ## 节点链接
@@ -2719,9 +2762,27 @@ S0883 --> S0884
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
-| SPEC-0635 | active | [0635-copyable-parameter-elvis.md](../../specs/active/0635-copyable-parameter-elvis.md) |
-| SPEC-0639 | active | [0639-generic-mutable-list-field-layout.md](../../specs/active/0639-generic-mutable-list-field-layout.md) |
-| SPEC-0641 | active | [0641-char-when.md](../../specs/active/0641-char-when.md) |
+| SPEC-0634 | active | [0634-f6-codegen-inline-nullable-machine-proof.md](../../specs/active/0634-f6-codegen-inline-nullable-machine-proof.md) |
+| SPEC-0635 | active | [0635-f6-codegen-type-ownership-machine-proof.md](../../specs/active/0635-f6-codegen-type-ownership-machine-proof.md) |
+| SPEC-0636 | active | [0636-f6-codegen-call-abi-machine-proof.md](../../specs/active/0636-f6-codegen-call-abi-machine-proof.md) |
+| SPEC-0637 | active | [0637-f6-codegen-layout-align-machine-proof.md](../../specs/active/0637-f6-codegen-layout-align-machine-proof.md) |
+| SPEC-0638 | active | [0638-f6-codegen-verify-type-rules-machine-proof.md](../../specs/active/0638-f6-codegen-verify-type-rules-machine-proof.md) |
+| SPEC-0639 | active | [0639-f6-codegen-llvm-int-width-machine-proof.md](../../specs/active/0639-f6-codegen-llvm-int-width-machine-proof.md) |
+| SPEC-0640 | active | [0640-f6-codegen-tagged-union-storage-machine-proof.md](../../specs/active/0640-f6-codegen-tagged-union-storage-machine-proof.md) |
+| SPEC-0641 | active | [0641-f6-codegen-e2-occurrence-bounds-machine-proof.md](../../specs/active/0641-f6-codegen-e2-occurrence-bounds-machine-proof.md) |
+| SPEC-0642 | active | [0642-f6-codegen-deinit-signature-gate-machine-proof.md](../../specs/active/0642-f6-codegen-deinit-signature-gate-machine-proof.md) |
+| SPEC-0643 | active | [0643-f6-codegen-callable-view-admission-machine-proof.md](../../specs/active/0643-f6-codegen-callable-view-admission-machine-proof.md) |
+| SPEC-0644 | active | [0644-f6-codegen-named-type-identity-machine-proof.md](../../specs/active/0644-f6-codegen-named-type-identity-machine-proof.md) |
+| SPEC-0645 | active | [0645-f6-codegen-closure-capture-slots-machine-proof.md](../../specs/active/0645-f6-codegen-closure-capture-slots-machine-proof.md) |
+| SPEC-0646 | active | [0646-f6-codegen-decimal-buffer-bound-machine-proof.md](../../specs/active/0646-f6-codegen-decimal-buffer-bound-machine-proof.md) |
+| SPEC-0647 | active | [0647-f6-codegen-map-container-admission-machine-proof.md](../../specs/active/0647-f6-codegen-map-container-admission-machine-proof.md) |
+| SPEC-0648 | active | [0648-f6-codegen-inout-alias-disjointness-machine-proof.md](../../specs/active/0648-f6-codegen-inout-alias-disjointness-machine-proof.md) |
+| SPEC-0649 | active | [0649-f6-codegen-scoped-effect-gate-machine-proof.md](../../specs/active/0649-f6-codegen-scoped-effect-gate-machine-proof.md) |
+| SPEC-0650 | active | [0650-f6-codegen-dominance-order-gate-machine-proof.md](../../specs/active/0650-f6-codegen-dominance-order-gate-machine-proof.md) |
+| SPEC-0651 | active | [0651-f6-codegen-carry-column-dedup-machine-proof.md](../../specs/active/0651-f6-codegen-carry-column-dedup-machine-proof.md) |
+| SPEC-0652 | active | [0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md](../../specs/active/0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md) |
+| SPEC-0653 | active | [0653-f6-codegen-range-view-admission-machine-proof.md](../../specs/active/0653-f6-codegen-range-view-admission-machine-proof.md) |
+| SPEC-0654 | active | [0654-f6-codegen-string-ownership-operand-machine-proof.md](../../specs/active/0654-f6-codegen-string-ownership-operand-machine-proof.md) |
 | SPEC-0659 | active | [0659-range-tour-cli-import.md](../../specs/active/0659-range-tour-cli-import.md) |
 | SPEC-0663 | active | [0663-text-checked-plus-collision.md](../../specs/active/0663-text-checked-plus-collision.md) |
 | SPEC-0668 | active | [0668-copyable-get-or-null-elvis.md](../../specs/active/0668-copyable-get-or-null-elvis.md) |
@@ -2845,6 +2906,10 @@ S0883 --> S0884
 | SPEC-0886 | active | [0886-text-queries.md](../../specs/active/0886-text-queries.md) |
 | SPEC-0887 | active | [0887-guide-box-case-sync.md](../../specs/active/0887-guide-box-case-sync.md) |
 | SPEC-0888 | active | [0888-tour-numbers-text.md](../../specs/active/0888-tour-numbers-text.md) |
+| SPEC-0891 | active | [0891-copyable-parameter-elvis.md](../../specs/active/0891-copyable-parameter-elvis.md) |
+| SPEC-0892 | active | [0892-generic-mutable-list-field-layout.md](../../specs/active/0892-generic-mutable-list-field-layout.md) |
+| SPEC-0893 | active | [0893-char-when.md](../../specs/active/0893-char-when.md) |
+| SPEC-0894 | active | [0894-f6-codegen-kernel-refresh-alignment.md](../../specs/active/0894-f6-codegen-kernel-refresh-alignment.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

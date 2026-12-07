@@ -8,7 +8,7 @@
 | 所属 Phase | 4 |
 | 基点 | `65e750b5dc4f04b8ed70c212318f5ec7ded3dad4` 的 v1 合流候选 |
 | 路线图 | [N03](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0865](0865-structural-map-keys.md)、[SPEC-0635](0635-copyable-parameter-elvis.md) |
+| 前置 Spec | [SPEC-0865](0865-structural-map-keys.md)、[SPEC-0891](0891-copyable-parameter-elvis.md) |
 | 语言规范 | [Guide 03 基础表达式](../../guide/03-types-generics.md)、[Guide 12 Map 查询](../../guide/12-collections-destructuring.md#map--mutablemap-键值容器所有权规范) |
 
 ## 交付

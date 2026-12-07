@@ -9,7 +9,7 @@
 | 当前基点 | `9c124027283f89b0d5bc1a3dd6e274f7e8b892ab` 的 v1 合流树 |
 | 历史基点 | `939ffc7dd63328e7cc5319fd5533d7e65c8adbcd` |
 | 路线图 | N01、V2 |
-| 前置 Spec | [SPEC-0639](0639-generic-mutable-list-field-layout.md) |
+| 前置 Spec | [SPEC-0892](0892-generic-mutable-list-field-layout.md) |
 | 语言规范 | [Guide 10](../../guide/10-ownership-borrowing-drop.md)、[Guide 12](../../guide/12-collections-destructuring.md) |
 
 ## 交付

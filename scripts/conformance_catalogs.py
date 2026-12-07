@@ -591,7 +591,7 @@ V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
         "kind": "run_ok",
         "stdout": "elvis\n",
         "v046_baseline_exempt": True,
-        "note": "SPEC-0635: expression-bodied Copyable nullable scalar parameter Elvis",
+        "note": "SPEC-0891: expression-bodied Copyable nullable scalar parameter Elvis",
     },
     "s02_pair_builtin": {
         "kind": "run_ok",

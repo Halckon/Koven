@@ -8,7 +8,8 @@ use inkwell::{
 };
 
 /// At most 20 magnitude digits and one sign.
-pub(super) const BUFFER_BYTES: u32 = 21;
+pub(super) const BUFFER_BYTES: u32 =
+    lang_codegen_kernel::decimal_buffer_bound::DECIMAL_BUFFER_BYTES;
 
 /// Returns the address and byte count of the fully initialized suffix.
 pub(super) fn format_into<'ctx>(

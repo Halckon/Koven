@@ -1,4 +1,4 @@
-# SPEC-0641：Char 主体的 when 原生等值匹配
+# SPEC-0893：Char 主体的 when 原生等值匹配
 
 > **性质**：交付合同与验收账本 · **状态**：in-progress · **读取时机**：维护 Char 主体的 when 降级 · **唯一真源**：本切片实现与验收
 
@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 所属 Phase | 4 |
 | 当前基点 | `9e0075aa6e8c6d3a8b4cbff6dffd026badcf3c1c` 的 v1 合流树 |
-| 来源 | `e4d6ff0bc20a234bb1ed81cf3c147b42ea5924e5` 的历史 SPEC-0641 切片 |
+| 来源 | `e4d6ff0bc20a234bb1ed81cf3c147b42ea5924e5` 的历史 SPEC-0893 切片 |
 | 路线图 | N02 |
 | 语言规范 | [Guide 06](../../guide/06-blocks-control-flow.md#when) |
 

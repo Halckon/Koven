@@ -11,10 +11,13 @@ pub(super) enum Occurrences<T> {
 }
 impl<T> Occurrences<T> {
     pub(super) fn from_vec(values: Vec<T>) -> Option<Self> {
-        match values.len() {
-            1 => Some(Self::Single(values.into_iter().next()?)),
-            2 => Some(Self::Pair(values.try_into().ok()?)),
-            _ => None,
+        match lang_codegen_kernel::e2_occurrence_bounds::classify_occurrence_arity(values.len())? {
+            lang_codegen_kernel::e2_occurrence_bounds::OccurrenceArity::Single => {
+                Some(Self::Single(values.into_iter().next()?))
+            }
+            lang_codegen_kernel::e2_occurrence_bounds::OccurrenceArity::Pair => {
+                Some(Self::Pair(values.try_into().ok()?))
+            }
         }
     }
     pub(super) fn as_slice(&self) -> &[T] {
@@ -71,9 +74,12 @@ impl EntryKeys {
             .collect::<Option<Vec<_>>>()?;
         // Both directions: repeated key must reuse its function; distinct keys cannot alias it.
         if values.iter().any(|(key, id)| {
-            values
-                .iter()
-                .any(|(other, other_id)| (key == other) != (id == other_id))
+            values.iter().any(|(other, other_id)| {
+                !lang_codegen_kernel::e2_occurrence_bounds::pair_binding_bijective(
+                    key == other,
+                    id == other_id,
+                )
+            })
         }) {
             return None;
         }

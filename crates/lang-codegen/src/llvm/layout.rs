@@ -157,15 +157,22 @@ impl LayoutCalculator<'_, '_> {
             Some(SsaTypeKind::Float32) => self.llvm_layout(self.context.f32_type().into()),
             Some(SsaTypeKind::Float64) => self.llvm_layout(self.context.f64_type().into()),
             Some(SsaTypeKind::Integer { bits, .. }) => {
-                let integer = match bits {
-                    8 => self.context.i8_type(),
-                    16 => self.context.i16_type(),
-                    32 => self.context.i32_type(),
-                    64 => self.context.i64_type(),
-                    _ => {
-                        return Err(LlvmAdapterError::Unsupported(
+                let width = lang_codegen_kernel::llvm_int_width::classify_llvm_int_width(*bits)
+                    .ok_or_else(|| {
+                        LlvmAdapterError::Unsupported(
                             "target layout only supports 8/16/32/64-bit integers".to_owned(),
-                        ));
+                        )
+                    })?;
+                let integer = match width {
+                    lang_codegen_kernel::llvm_int_width::LlvmIntWidth::I8 => self.context.i8_type(),
+                    lang_codegen_kernel::llvm_int_width::LlvmIntWidth::I16 => {
+                        self.context.i16_type()
+                    }
+                    lang_codegen_kernel::llvm_int_width::LlvmIntWidth::I32 => {
+                        self.context.i32_type()
+                    }
+                    lang_codegen_kernel::llvm_int_width::LlvmIntWidth::I64 => {
+                        self.context.i64_type()
                     }
                 };
                 self.llvm_layout(integer.into())
@@ -352,30 +359,33 @@ pub(super) fn checked_record(
     let mut size = 0_u128;
     let mut alignment = 1_u128;
     for field in fields {
-        if field.alignment == 0 {
-            return Err(invalid_layout(
-                ty,
-                LayoutQuantity::Alignment,
-                LayoutFailure::InvalidAlignment { value: 0 },
-            ));
-        }
-        size = align_up(size, field.alignment).ok_or_else(|| {
-            invalid_layout(ty, LayoutQuantity::Size, LayoutFailure::ArithmeticOverflow)
-        })?;
-        size = size.checked_add(field.size).ok_or_else(|| {
-            invalid_layout(ty, LayoutQuantity::Size, LayoutFailure::ArithmeticOverflow)
-        })?;
-        if size > maximum {
-            return Err(invalid_layout(
+        (size, alignment) = lang_codegen_kernel::target_layout_align::step_record_field(
+            size,
+            alignment,
+            field.size,
+            field.alignment,
+            maximum,
+        )
+        .map_err(|err| match err {
+            lang_codegen_kernel::target_layout_align::LayoutStepFailure::ZeroAlignment => {
+                invalid_layout(
+                    ty,
+                    LayoutQuantity::Alignment,
+                    LayoutFailure::InvalidAlignment { value: 0 },
+                )
+            }
+            lang_codegen_kernel::target_layout_align::LayoutStepFailure::ArithmeticOverflow => {
+                invalid_layout(ty, LayoutQuantity::Size, LayoutFailure::ArithmeticOverflow)
+            }
+            lang_codegen_kernel::target_layout_align::LayoutStepFailure::ExceedsTarget {
+                value,
+                maximum,
+            } => invalid_layout(
                 ty,
                 LayoutQuantity::Size,
-                LayoutFailure::ExceedsTarget {
-                    value: size,
-                    maximum,
-                },
-            ));
-        }
-        alignment = alignment.max(field.alignment);
+                LayoutFailure::ExceedsTarget { value, maximum },
+            ),
+        })?;
     }
     size = align_up(size, alignment).ok_or_else(|| {
         invalid_layout(ty, LayoutQuantity::Size, LayoutFailure::ArithmeticOverflow)
@@ -394,15 +404,7 @@ pub(super) fn checked_record(
 }
 
 fn align_up(value: u128, alignment: u128) -> Option<u128> {
-    if alignment == 0 {
-        return None;
-    }
-    let remainder = value % alignment;
-    if remainder == 0 {
-        Some(value)
-    } else {
-        value.checked_add(alignment - remainder)
-    }
+    lang_codegen_kernel::target_layout_align::align_up_u128(value, alignment)
 }
 
 fn invalid_layout(
@@ -418,11 +420,7 @@ fn invalid_layout(
 }
 
 fn unsigned_max(bits: u32) -> u128 {
-    match bits {
-        0 => 0,
-        1..=127 => (1_u128 << bits) - 1,
-        _ => u128::MAX,
-    }
+    lang_codegen_kernel::target_layout_align::unsigned_max_u128(bits)
 }
 
 pub(crate) mod type_map {
@@ -741,18 +739,24 @@ pub(crate) mod type_map {
                     .unwrap_or(1)
                     .max(1);
                 let storage_unit = integer_for_alignment(context, target, maximum_alignment)?;
-                let unit_size = target.get_store_size(&storage_unit).max(1);
-                let units = maximum_size.div_ceil(unit_size);
-                let units = u32::try_from(units).map_err(|_| {
-                    LlvmAdapterError::InvalidLayout(crate::llvm::layout::TargetLayoutError {
-                        ty: id,
-                        quantity: crate::llvm::layout::LayoutQuantity::Size,
-                        failure: crate::llvm::layout::LayoutFailure::ExceedsTarget {
-                            value: u128::from(maximum_size),
-                            maximum: u128::from(u32::MAX) * u128::from(unit_size),
-                        },
-                    })
-                })?;
+                let unit_size = lang_codegen_kernel::tagged_union_storage::effective_unit_size(
+                    target.get_store_size(&storage_unit),
+                );
+                let units =
+                    lang_codegen_kernel::tagged_union_storage::compute_tagged_storage_units(
+                        maximum_size,
+                        unit_size,
+                    )
+                    .ok_or_else(|| {
+                        LlvmAdapterError::InvalidLayout(crate::llvm::layout::TargetLayoutError {
+                            ty: id,
+                            quantity: crate::llvm::layout::LayoutQuantity::Size,
+                            failure: crate::llvm::layout::LayoutFailure::ExceedsTarget {
+                                value: u128::from(maximum_size),
+                                maximum: u128::from(u32::MAX) * u128::from(unit_size),
+                            },
+                        })
+                    })?;
                 let storage = storage_unit.array_type(units);
                 value.set_body(&[context.i32_type().into(), storage.into()], false);
                 tagged_layouts.insert(
@@ -969,12 +973,12 @@ pub(crate) mod type_map {
         context: &'ctx Context,
         bits: u16,
     ) -> Result<IntType<'ctx>, LlvmAdapterError> {
-        match bits {
-            8 => Ok(context.i8_type()),
-            16 => Ok(context.i16_type()),
-            32 => Ok(context.i32_type()),
-            64 => Ok(context.i64_type()),
-            _ => Err(LlvmAdapterError::Unsupported(
+        match lang_codegen_kernel::llvm_int_width::classify_llvm_int_width(bits) {
+            Some(lang_codegen_kernel::llvm_int_width::LlvmIntWidth::I8) => Ok(context.i8_type()),
+            Some(lang_codegen_kernel::llvm_int_width::LlvmIntWidth::I16) => Ok(context.i16_type()),
+            Some(lang_codegen_kernel::llvm_int_width::LlvmIntWidth::I32) => Ok(context.i32_type()),
+            Some(lang_codegen_kernel::llvm_int_width::LlvmIntWidth::I64) => Ok(context.i64_type()),
+            None => Err(LlvmAdapterError::Unsupported(
                 "LLVM adapter 只接受 8/16/32/64-bit integer".to_owned(),
             )),
         }

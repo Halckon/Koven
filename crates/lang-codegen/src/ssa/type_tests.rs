@@ -275,6 +275,43 @@ fn verifier_rejects_undefined_mismatched_and_inline_cyclic_types() {
 }
 
 #[test]
+fn verifier_reports_both_errors_when_never_returns_callable_has_two_returns() {
+    let mut program = Program::default();
+    let module_id = program.add_module("invalid-sig");
+    let module = program.module_mut(module_id).expect("module must exist");
+    let int_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bad_sig = module.intern_type(SsaTypeKind::FunctionPointer {
+        signature: super::model::CallableSignature {
+            parameters: Vec::new(),
+            returns: vec![int_ty, int_ty],
+            never_returns: true,
+        },
+    });
+    let errors = verify_program(&program).expect_err("invalid signature must be rejected");
+    assert!(errors.errors.iter().any(|error| {
+        error.location == VerifyLocation::Type(bad_sig)
+            && matches!(
+                error.kind,
+                VerifyErrorKind::InvalidTypeDefinition {
+                    reason: "callable signature supports at most one return type"
+                }
+            )
+    }));
+    assert!(errors.errors.iter().any(|error| {
+        error.location == VerifyLocation::Type(bad_sig)
+            && matches!(
+                error.kind,
+                VerifyErrorKind::InvalidTypeDefinition {
+                    reason: "a non-returning callable cannot declare a result"
+                }
+            )
+    }));
+}
+
+#[test]
 fn named_types_can_be_used_in_function_signatures_after_definition() {
     let mut program = Program::default();
     let module_id = program.add_module("signature");

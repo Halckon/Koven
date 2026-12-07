@@ -8,7 +8,7 @@
 | 所属 Phase | 4 |
 | 基点 | `3ade40a35266b790d56b90112f50001049a35e5d` 的 v1 合流候选 |
 | 路线图 | [N03](../../roadmap/by-stage.md#p2-补齐现有-guide-能力)、[L3b](../../roadmap/by-stage.md#p3-语言增量) |
-| 前置 Spec | [SPEC-0817](0817-integer-convert-or-null.md)、[SPEC-0635](0635-copyable-parameter-elvis.md) |
+| 前置 Spec | [SPEC-0817](0817-integer-convert-or-null.md)、[SPEC-0891](0891-copyable-parameter-elvis.md) |
 
 ## 当前恢复范围
 

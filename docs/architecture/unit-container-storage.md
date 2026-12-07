@@ -88,7 +88,7 @@ owner 未因此开放；公开矩阵与剩余边界见[文本基础验收](../sp
 普通unit函数的直接`Array<T>`、`List<T>`、`MutableList<T>`参数和返回通过
 `unit_plan/concrete_types.rs::resolve_concrete_type`消费frontend已发布的canonical identity。
 resolver只替换直接元素实参，再用`find`查找具体容器；不intern，不递归展开模板。
-Borrow size继续读取current SharedLoan，own参数/返回沿用原容器表示和唯一清理。 泛型 class 字段布局见 [SPEC-0639](../specs/active/0639-generic-mutable-list-field-layout.md)。
+Borrow size继续读取current SharedLoan，own参数/返回沿用原容器表示和唯一清理。 泛型 class 字段布局见 [SPEC-0892](../specs/active/0892-generic-mutable-list-field-layout.md)。
 
 定向SSA/native覆盖三容器的Int/String空与非空、显式/推断实参、重复Borrow后源复用与own返回；
 另覆盖CFG后的loan重绑定、跨文件同名T隔离、重复实例去重和输入顺序确定性。

@@ -74,22 +74,30 @@ fn verify_entity_dominates(
             (block, Some(instruction_positions[instruction.index()]))
         }
     };
-    if definition_block == use_block {
-        if let Some(definition_position) = definition_position
-            && use_position.is_some_and(|use_position| definition_position >= use_position)
-        {
+    let same_block = definition_block == use_block;
+    let def_dominates_use =
+        !same_block && dominators[use_block.index()].contains(&definition_block.index());
+    match lang_codegen_kernel::dominance_order_gate::check_entity_dominance(
+        same_block,
+        definition_position,
+        use_position,
+        def_dominates_use,
+    ) {
+        lang_codegen_kernel::dominance_order_gate::DominanceVerdict::Valid => {}
+        lang_codegen_kernel::dominance_order_gate::DominanceVerdict::UseBeforeDefinition => {
             errors.push(VerifyError {
                 kind: VerifyErrorKind::UseBeforeDefinition { entity },
                 location,
                 origin: Some(origin.clone()),
             });
         }
-    } else if !dominators[use_block.index()].contains(&definition_block.index()) {
-        errors.push(VerifyError {
-            kind: VerifyErrorKind::NonDominatingUse { entity },
-            location,
-            origin: Some(origin.clone()),
-        });
+        lang_codegen_kernel::dominance_order_gate::DominanceVerdict::NonDominatingUse => {
+            errors.push(VerifyError {
+                kind: VerifyErrorKind::NonDominatingUse { entity },
+                location,
+                origin: Some(origin.clone()),
+            });
+        }
     }
 }
 

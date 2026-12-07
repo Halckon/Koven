@@ -1036,11 +1036,11 @@
         "0372",
         "0378",
         "0379",
-        "0639",
+        "0892",
         "0719",
         "0788"
       ],
-      "note": "0325 只覆盖简单变量赋值的类型。SPEC-0358 在细化层交付字段替换（p12b）、Inout 标量参数（p12c）与 Inout class 参数/receiver（q09）；标量/String 字段的泛型 class 与 inout 方法由 SPEC-0372 迁入细化层，SPEC-0378 接通复合字段的基础，SPEC-0639/0719 接通泛型 MutableList 字段布局及当前 Inout 接收者的字段追加；MoveOnly 局部 var 重赋值由 SPEC-0379 迁入细化层。SPEC-0788 接通具名局部 Float/Double 复合赋值。"
+      "note": "0325 只覆盖简单变量赋值的类型。SPEC-0358 在细化层交付字段替换（p12b）、Inout 标量参数（p12c）与 Inout class 参数/receiver（q09）；标量/String 字段的泛型 class 与 inout 方法由 SPEC-0372 迁入细化层，SPEC-0378 接通复合字段的基础，SPEC-0892/0719 接通泛型 MutableList 字段布局及当前 Inout 接收者的字段追加；MoveOnly 局部 var 重赋值由 SPEC-0379 迁入细化层。SPEC-0788 接通具名局部 Float/Double 复合赋值。"
     },
     {
       "id": "N02",
@@ -1062,9 +1062,9 @@
         "0356",
         "0360",
         "0379",
-        "0641"
+        "0893"
       ],
-      "note": "SPEC-0356 分步迁入细化层（步 1 无 subject、步 2 有 subject 等值与 in range、步 3 enum is 与 enum 方法内 when (this)）。普通 enum subject 的 when（e01–e04、p49、u01）、enum 方法内 when (this)（p50）、Int subject 与 in range（p08、v16）、语句位置混型（v19）已通过；MoveOnly enum subject 的 is/!is when 与 case 载荷借用由 SPEC-0379 迁入细化层；String subject（p41）的 frontend 清理事实由 SPEC-0357（String when Unit 清理事实）提供，有限literal核由SPEC-0360消费，官方CI待验；复杂候选等边界继续开放。SPEC-0641 接通非空 Char 主体的原生等值选择，两宿主的定向原生回归与分解对照通过。"
+      "note": "SPEC-0356 分步迁入细化层（步 1 无 subject、步 2 有 subject 等值与 in range、步 3 enum is 与 enum 方法内 when (this)）。普通 enum subject 的 when（e01–e04、p49、u01）、enum 方法内 when (this)（p50）、Int subject 与 in range（p08、v16）、语句位置混型（v19）已通过；MoveOnly enum subject 的 is/!is when 与 case 载荷借用由 SPEC-0379 迁入细化层；String subject（p41）的 frontend 清理事实由 SPEC-0357（String when Unit 清理事实）提供，有限literal核由SPEC-0360消费，官方CI待验；复杂候选等边界继续开放。SPEC-0893 接通非空 Char 主体的原生等值选择，两宿主的定向原生回归与分解对照通过。"
     },
     {
       "id": "N03",
@@ -1082,7 +1082,7 @@
       "specs": [
         "0220",
         "0296",
-        "0635",
+        "0891",
         "0758",
         "0760",
         "0764",
@@ -1092,7 +1092,7 @@
         "0843",
         "0845"
       ],
-      "note": "SPEC-0635 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。判空后的借用递归字段读取仍待 E3。"
+      "note": "SPEC-0891 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。判空后的借用递归字段读取仍待 E3。"
     },
     {
       "id": "N04",
