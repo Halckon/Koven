@@ -29,6 +29,12 @@ impl BuiltinType {
         self.has_hashable_implementation()
             || matches!(self, Self::Float | Self::Double | Self::Unit)
     }
+
+    /// SPEC-0900：当前原生可排序的内建 Comparable 类型（整数、`Char`、浮点）。
+    /// Guide 03 中 `String` 也满足 Comparable，但字符串排序尚未接通，暂不计入。
+    pub(in crate::type_checking) fn has_comparable_implementation(self) -> bool {
+        is_integer_builtin(self) || matches!(self, Self::Char | Self::Float | Self::Double)
+    }
 }
 
 impl CompilationUnitSignatures {
@@ -85,12 +91,21 @@ impl CompilationUnitSignatures {
                     .map(|parameter| parameter.bound()),
                 Some(
                     UnitTypeParameterBound::Capability(
-                        Capability::Equatable | Capability::Hashable
+                        Capability::Equatable | Capability::Hashable | Capability::Comparable
                     ) | UnitTypeParameterBound::Error
                 ) | None
             ),
             _ => false,
         }
+    }
+
+    /// SPEC-0900：是否具有当前原生支持的 Comparable 能力或其显式类型参数约束。
+    #[must_use]
+    pub fn satisfies_comparable_bound(&self, ty: UnitTypeId) -> bool {
+        is_comparable_type(self.types(), ty, |symbol| {
+            self.type_parameter(symbol)
+                .map(|parameter| parameter.bound())
+        })
     }
 
     /// SPEC-0896：是否具有当前原生支持的 Equatable 能力或其显式类型参数约束。
@@ -124,7 +139,7 @@ pub(super) fn is_equatable_type<'a>(
         Some(UnitTypeKind::TypeParameter(parameter)) => matches!(
             bound_of(*parameter),
             Some(UnitTypeParameterBound::Capability(
-                Capability::Equatable | Capability::Hashable
+                Capability::Equatable | Capability::Hashable | Capability::Comparable
             ))
         ),
         _ => is_hashable_type(
@@ -336,4 +351,20 @@ pub(super) fn is_hashable_type<'a>(
         }
     }
     true
+}
+
+/// SPEC-0900：Guide 03 Comparable 的当前原生子集——内建整数、`Char`、浮点，以及带
+/// `Comparable` 上界的类型参数。
+pub(super) fn is_comparable_type(
+    types: &UnitTypeTable,
+    ty: UnitTypeId,
+    bound_of: impl Fn(UnitSymbolId) -> Option<UnitTypeParameterBound>,
+) -> bool {
+    match types.get(ty) {
+        Some(UnitTypeKind::Builtin(builtin)) => builtin.has_comparable_implementation(),
+        Some(UnitTypeKind::TypeParameter(parameter)) => {
+            bound_of(*parameter) == Some(UnitTypeParameterBound::Capability(Capability::Comparable))
+        }
+        _ => false,
+    }
 }

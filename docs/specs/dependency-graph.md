@@ -175,6 +175,7 @@ subgraph Gactive["现行 active"]
   S0897["S0897<br/>相等运算的 Equatable 准入"]
   S0898["S0898<br/>project manifest 语言版本字段"]
   S0899["S0899<br/>教程补充 Equatable 上界与语言版本字段"]
+  S0900["S0900<br/>Comparable 泛型上界"]
   S0901["S0901<br/>更新 fresh publication 回滚测试的不支持见证"]
   S0902["S0902<br/>范围算法教程对齐双入口标准库加载"]
   S0903["S0903<br/>String 与整数 checkedPlus 的同名分派"]
@@ -564,6 +565,7 @@ ARCH --> S0872
 | SPEC-0897 | active | [0897-equality-capability.md](active/0897-equality-capability.md) |
 | SPEC-0898 | active | [0898-project-language-version.md](active/0898-project-language-version.md) |
 | SPEC-0899 | active | [0899-tour-equatable-bound.md](active/0899-tour-equatable-bound.md) |
+| SPEC-0900 | active | [0900-comparable-bound.md](active/0900-comparable-bound.md) |
 | SPEC-0901 | active | [0901-fresh-publication-witness.md](active/0901-fresh-publication-witness.md) |
 | SPEC-0902 | active | [0902-range-tour-cli-import.md](active/0902-range-tour-cli-import.md) |
 | SPEC-0903 | active | [0903-text-checked-plus-collision.md](active/0903-text-checked-plus-collision.md) |

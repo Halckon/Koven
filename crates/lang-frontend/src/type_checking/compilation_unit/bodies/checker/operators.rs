@@ -727,8 +727,7 @@ impl BodyChecker<'_> {
             | BinaryOperator::Greater
             | BinaryOperator::LessEqual
             | BinaryOperator::GreaterEqual => (left_result.ty == right_result.ty
-                && (self.is_numeric(left_result.ty)
-                    || self.is_builtin(left_result.ty, BuiltinType::Char)))
+                && self.is_orderable(left_result.ty))
             .then_some(boolean),
             BinaryOperator::Equal | BinaryOperator::NotEqual => ((self
                 .assignable(left_result.ty, right_result.ty)

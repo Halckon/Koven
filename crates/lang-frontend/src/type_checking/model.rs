@@ -523,6 +523,8 @@ pub enum Capability {
     Hashable,
     /// Value supports structural `==` / `!=`（SPEC-0896，Guide 03 值语义能力）。
     Equatable,
+    /// Value supports `<`/`>`/`<=`/`>=`（SPEC-0900，Guide 03 值语义能力）。
+    Comparable,
 }
 
 /// 由类型环境显式绑定、不能由源码同名声明冒充的内建类型构造器。
