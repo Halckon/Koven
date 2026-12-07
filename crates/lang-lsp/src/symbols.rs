@@ -317,6 +317,22 @@ pub(crate) fn workspace_symbols(
                     });
                 }
             }
+            if let Some(parsed) = parsed {
+                for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
+                    if kind == SymbolKind::CONSTANT && matches_query(&name, &needle) {
+                        let range = span_range(sources, sel)?;
+                        #[allow(deprecated)]
+                        out.push(SymbolInformation {
+                            name,
+                            kind,
+                            tags: None,
+                            deprecated: None,
+                            location: Location::new(uri.clone(), range),
+                            container_name: container.clone(),
+                        });
+                    }
+                }
+            }
         } else if let Some(parsed) = parsed {
             for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
                 if crate::symbols_kernel::is_workspace_fallback_member_kind(kind)

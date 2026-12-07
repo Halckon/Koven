@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use lang_frontend::{
     lexer::{LexemeKind, TriviaKind, lex},
     name_resolution::{Namespace, SourceUnitId, UnitSymbolId},
-    parser::{Expression, Item, ParsedFile, Statement},
+    parser::{Expression, Item, ParameterModeMarker, ParsedFile, Statement},
     source::{SourceId, Span},
     type_checking::{UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
@@ -77,29 +77,47 @@ pub(crate) fn document_highlights(
     Ok(out)
 }
 
-/// 收集当前文件内所有赋值左侧写入位置的 `(start, end)` 字节范围。
+fn record_write_target(
+    parsed: &ParsedFile,
+    mut target: lang_frontend::ast::ExpressionId,
+    writes: &mut BTreeSet<(usize, usize)>,
+) {
+    while let Ok(target_node) = parsed.ast().expressions().get(target) {
+        match target_node.payload() {
+            Expression::Group { expression } => target = *expression,
+            Expression::Name => {
+                let s = target_node.span();
+                writes.insert((s.start(), s.end()));
+                break;
+            }
+            Expression::Member { name_span, .. } => {
+                writes.insert((name_span.start(), name_span.end()));
+                break;
+            }
+            _ => break,
+        }
+    }
+}
+
+/// 收集当前文件内所有赋值左侧与 `inout` 实参写入位置的 `(start, end)` 字节范围。
 pub(crate) fn collect_assignment_write_spans(
     parsed_file: Option<&ParsedFile>,
 ) -> BTreeSet<(usize, usize)> {
     let mut writes = BTreeSet::new();
     if let Some(parsed) = parsed_file {
         for (_, node) in parsed.ast().expressions().iter() {
-            if let &Expression::Assignment { mut target, .. } = node.payload() {
-                while let Ok(target_node) = parsed.ast().expressions().get(target) {
-                    match target_node.payload() {
-                        Expression::Group { expression } => target = *expression,
-                        Expression::Name => {
-                            let s = target_node.span();
-                            writes.insert((s.start(), s.end()));
-                            break;
+            match node.payload() {
+                &Expression::Assignment { target, .. } => {
+                    record_write_target(parsed, target, &mut writes);
+                }
+                Expression::Call { arguments, .. } => {
+                    for arg in arguments {
+                        if matches!(arg.mode_marker, Some(ParameterModeMarker::Inout(_))) {
+                            record_write_target(parsed, arg.value, &mut writes);
                         }
-                        Expression::Member { name_span, .. } => {
-                            writes.insert((name_span.start(), name_span.end()));
-                            break;
-                        }
-                        _ => break,
                     }
                 }
+                _ => {}
             }
         }
     }
@@ -413,22 +431,22 @@ where
 }
 
 fn unwrap_nominal_declaration(
-    ty_id: UnitTypeId,
+    mut ty_id: UnitTypeId,
     typed: &lang_frontend::type_checking::CompilationUnitTypes,
 ) -> Option<lang_frontend::name_resolution::DeclarationId> {
-    let inner = match typed.types().get(ty_id) {
-        Some(UnitTypeKind::Nullable(inner)) => *inner,
-        _ => ty_id,
-    };
-    let effective = match typed.types().get(inner) {
-        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
-        Some(UnitTypeKind::StaticSelf(target)) => *target,
-        _ => inner,
-    };
-    match typed.types().get(effective) {
-        Some(UnitTypeKind::Nominal { declaration, .. }) => Some(*declaration),
-        _ => None,
+    for _ in 0..16 {
+        match typed.types().get(ty_id)? {
+            UnitTypeKind::Nullable(inner)
+            | UnitTypeKind::EnumCase { root: inner, .. }
+            | UnitTypeKind::StaticSelf(inner) => ty_id = *inner,
+            UnitTypeKind::Intrinsic { arguments, .. } if arguments.len() == 1 => {
+                ty_id = arguments[0];
+            }
+            UnitTypeKind::Nominal { declaration, .. } => return Some(*declaration),
+            _ => return None,
+        }
     }
+    None
 }
 
 fn decl_location_response<F>(

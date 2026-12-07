@@ -39,8 +39,11 @@ pub(crate) const fn map_symbol_kind(kind: FrontSymbolKind) -> SymbolKind {
     }
 }
 
-/// 判断 AST 回退成员种类是否应纳入 `workspace/symbol` 结果（仅方法与枚举变体）。
+/// 判断 AST 回退成员种类是否应纳入 `workspace/symbol` 结果（方法、枚举变体与伴生常量）。
 #[inline]
 pub(crate) const fn is_workspace_fallback_member_kind(kind: SymbolKind) -> bool {
-    matches!(kind, SymbolKind::METHOD | SymbolKind::ENUM_MEMBER)
+    matches!(
+        kind,
+        SymbolKind::METHOD | SymbolKind::ENUM_MEMBER | SymbolKind::CONSTANT
+    )
 }
