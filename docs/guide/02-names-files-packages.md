@@ -1,8 +1,8 @@
-# Koven v0.64：名称、文件、Package 与 Import
+# Koven v0.65：名称、文件、Package 与 Import
 
-> **性质**：规范性语言规范 · **状态**：current（v0.64） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.65） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
 
-本页是现行 Koven v0.64 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.65 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 单文件输入与共同名称解析
 
@@ -41,6 +41,7 @@ frontend 仍不得自行推根或读取文件系统。
 | `koven.algorithms` | `crates/lang-std/koven/algorithms/ranges.ko` | 按本页 import/可见性规则使用 List/View `take`、`drop`、`dropLast` |
 | `koven.text` | 标准文本源；具体资产路径由实施 Spec 冻结 | 显式 import 文本函数、错误类型与 String 扩展，不自动进入内建环境 |
 | `koven.io` | 标准同步 IO 源；具体资产路径由实施 Spec 冻结 | 显式 import File、Directory、Path、标准流及其错误／条目类型 |
+| `koven.concurrent` | 受限线程标准源；具体资产路径由 T1 实施 Spec 冻结（v0.65） | 显式 import `thread`、`channel`、`Thread`、`Channel`、`Sender`、`Receiver`，不自动进入内建环境 |
 | `koven.core` | `crates/lang-std/koven/core/result.ko` | 声明内建环境的 `Result<T, E>`、`Ok`、`Err`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/display.ko` | 声明 [Guide03](03-types-generics.md) 的预声明接口 `Display`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/pair.ko` | 声明 [Pair](#标准-pair)，按下文内建环境规则无需 import |

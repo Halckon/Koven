@@ -200,6 +200,7 @@
   <path d="M 7124 450 C 7124 482, 4484 500, 4484 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8180 138 C 8180 170, 4484 500, 4484 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9500 120 C 9500 152, 4484 500, 4484 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 10820 138 C 10820 170, 9500 188, 9500 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 5672 92, 5672 257, 11044 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 5844 92, 5844 266, 11388 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1040,6 +1041,10 @@
   <text x="10820" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0889</text>
   <text x="10820" y="105" text-anchor="middle" font-size="13">thread 结果类型统一为</text>
   <text x="10820" y="123" text-anchor="middle" font-size="13"> T</text>
+  <rect x="9380" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="9500" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0895</text>
+  <text x="9500" y="261" text-anchor="middle" font-size="13">受限线程 API 归入 ko</text>
+  <text x="9500" y="279" text-anchor="middle" font-size="13">ven.concurrent</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，551 份</text>

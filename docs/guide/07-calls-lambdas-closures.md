@@ -1,8 +1,8 @@
-# Koven v0.64：调用、Lambda 与 Closure
+# Koven v0.65：调用、Lambda 与 Closure
 
-> **性质**：规范性语言规范 · **状态**：current（v0.64） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.65） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.64 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.65 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Closure Capture 与跨线程转移
 
@@ -121,8 +121,8 @@ class、有限 enum、普通 class、`Box<T>` 与三种顺序容器按实际字�
 v1 跨线程入口只接受编译器可查询 capture facts 的 move lambda 或已知无捕获函数值。
 
 跨线程转移不是从函数名或 `move` 函数类型推测的效果。typed callable target 必须携带由
-`TypeEnvironment` 绑定的封闭 cross-thread effect；预声明 `thread(task)` 的 task 位置和
-`Sender.send(value)` 的 value 位置具有该 effect，源码同名函数不获得；线程 API 本身见
+`TypeEnvironment` 绑定的封闭 cross-thread effect；受信任标准源 `koven.concurrent` 中 `thread(task)` 的 task
+位置和 `Sender.send(value)` 的 value 位置具有该 effect（v0.65），用户源码同名函数不获得；线程 API 本身见
 [受限线程](13-program-runtime-standard-library.md#线程channel-与-move-closure)。对应 operand 或 move
 closure capture 不满足 `Transferable` 时产生 L0139。`Shareable`、跨线程借用和完整多线程
 数据流继续属于 v2。
