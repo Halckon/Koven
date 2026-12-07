@@ -1,0 +1,62 @@
+[
+  {
+    "working_directory": "formal/v2_kernel/kb1_drop_obligation",
+    "module": "V2Kb1DropObligation",
+    "theorems": [
+      "V2Kb1DropObligation.joinAvail_comm",
+      "V2Kb1DropObligation.joinAvail_assoc",
+      "V2Kb1DropObligation.joinAvail_idem",
+      "V2Kb1DropObligation.joinAvail_upper_bounds",
+      "V2Kb1DropObligation.canEarlyDrop_iff",
+      "V2Kb1DropObligation.barriers_prevent_early_drop",
+      "V2Kb1DropObligation.exitCleanup_sound",
+      "V2Kb1DropObligation.compatible_join_left",
+      "V2Kb1DropObligation.compatible_join_right",
+      "V2Kb1DropObligation.open_disarms_outer_and_transfers_fields"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb2_kb3_loan_origin",
+    "module": "V2Kb2Kb3LoanOrigin",
+    "theorems": [
+      "V2Kb2Kb3LoanOrigin.isPrefix_refl",
+      "V2Kb2Kb3LoanOrigin.placesOverlap_refl",
+      "V2Kb2Kb3LoanOrigin.placesOverlap_symm",
+      "V2Kb2Kb3LoanOrigin.placesOverlap_root_disjoint",
+      "V2Kb2Kb3LoanOrigin.placesOverlap_sibling_disjoint",
+      "V2Kb2Kb3LoanOrigin.accessConflicts_exclusive_always",
+      "V2Kb2Kb3LoanOrigin.accessConflicts_monotone",
+      "V2Kb2Kb3LoanOrigin.originJoin_upper_bounds",
+      "V2Kb2Kb3LoanOrigin.originJoin_inflationary",
+      "V2Kb2Kb3LoanOrigin.observable_holder_keeps_origin_live"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb4_capability_derivation",
+    "module": "V2Kb4CapabilityDerivation",
+    "theorems": [
+      "V2Kb4CapabilityDerivation.evalCond_condAnd",
+      "V2Kb4CapabilityDerivation.condAnd_unsat_absorbing",
+      "V2Kb4CapabilityDerivation.condAnd_monotone",
+      "V2Kb4CapabilityDerivation.condAll_unsat_of_mem",
+      "V2Kb4CapabilityDerivation.deinit_forbids_copyable_and_earlyDrop",
+      "V2Kb4CapabilityDerivation.borrowT_transferable_iff_shareable",
+      "V2Kb4CapabilityDerivation.arcT_shareable_iff_transferable_and_shareable",
+      "V2Kb4CapabilityDerivation.weak_leaf_axioms"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb5_existential_abstraction",
+    "module": "V2Kb5ExistentialAbstraction",
+    "theorems": [
+      "V2Kb5ExistentialAbstraction.pack_zero_alloc_and_preserves_metadata",
+      "V2Kb5ExistentialAbstraction.payloadAccess_forbids_overwrite",
+      "V2Kb5ExistentialAbstraction.slotAccess_allows_overwrite_iff_exact_ty",
+      "V2Kb5ExistentialAbstraction.swap_rejects_two_payload_accesses",
+      "V2Kb5ExistentialAbstraction.swap_accepts_two_slot_accesses",
+      "V2Kb5ExistentialAbstraction.opened_payload_never_matches_concrete_or_any",
+      "V2Kb5ExistentialAbstraction.same_preserves_access_mode",
+      "V2Kb5ExistentialAbstraction.modeRefines_slot_to_payload_asymmetric"
+    ]
+  }
+]
