@@ -1115,6 +1115,21 @@ cargo run --quiet --locked --offline --example trace_handoffs |
 
 `cleanup::dag_flags` 接受纯移动槽与词法资源混合的无环图。两类槽一起检查可用性、借用和存储开闭，再按同一程序点汇总占用。纯移动槽的返回、覆盖和离域释放列在 `immediate` 中，不进入词法动作的逆声明序。两类槽共用占用标志：条件持有的纯移动槽同样需要标志，确定为空的槽没有动作。带回边的 `flow_flags` 以同样方式分列。依赖 `graph::validate` 的计划查询没有立即释放的表示，仍拒绝纯移动局部。Python IR2 按局部的析构策略核对合并后的出口与覆盖释放，删掉纯移动槽的出口释放、覆盖前释放或移交后的标志清除，分别报 `LEAK_ON_RETURN`、`OVERWRITE_WITHOUT_DROP` 和 `DOUBLE_DROP`。该桥不编码显式存储边界，离域释放只有 Rust 断言。Phase 2 字段投影另有[源码回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields/lexical.rs)。IR2 桥不编码字段调用，该回归只用同一投影的轨迹核对词法部分。回边图另把纯移动类型改记为词法资源：全词法计划逐路径对照轨迹，混合计划合并两类动作后须与之相同。[回边回归](../../scripts/loan_kernel/rust/tests/flow_flags/mod.rs)覆盖每轮重开离域、槽间赋值，以及经回边移空的纯移动槽与每轮覆盖的词法槽合流。尚未做固定编译器对照。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test replay flag_plan::pure_move_slots` 和同一 manifest 的 `--test uniform_returns flow_flags::loop_plans_release_pure_slots`。[混合标志计划](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)
 
+#### 混合标志计划的成本
+
+[measure_flow](../../scripts/loan_kernel/rust/examples/measure_flow.rs) 的 `loop-origins`、`loop-joined`、`loop-overwrites`、`dag-overwrites` 可追加 `mixed`，把奇数槽改为纯移动；同样的释放改列为立即释放，断言两类动作的数量。以 #717 之前的 `a7ad59e7e` 为基线（其驱动只测全词法），在 Apple M4、macOS 26.6.2、Rust 1.96.0 release 上每组交替启动三版独立进程七次，取查询耗时与峰值 RSS 的中位数（ms / MiB）。
+
+| 模式 | 块 × 槽 | 基线全词法 | 本版全词法 | 本版混合 |
+|---|---:|---:|---:|---:|
+| `loop-origins` | 512 × 256 | 6.801 / 12.781 | 6.816 / 12.828 | 7.104 / 12.859 |
+| `loop-joined` | 512 × 256 | 14.088 / 12.938 | 14.570 / 12.984 | 14.366 / 13.016 |
+| `loop-overwrites` | 512 × 256 | 7.431 / 13.172 | 7.655 / 13.219 | 7.741 / 13.203 |
+| `dag-overwrites` | 512 × 256 | 0.259 / 2.312 | 0.249 / 2.344 | 0.286 / 2.375 |
+| `loop-overwrites` | 8 × 2 | 0.045 / 1.656 | 0.049 / 1.672 | 0.038 / 1.656 |
+| `dag-overwrites` | 512 × 2 | 0.198 / 2.188 | 0.211 / 2.203 | 0.181 / 2.203 |
+
+首轮实现在分流时重建整张覆盖表，全词法 `dag-overwrites` 也要付出这笔开销。同机交替十五次的耗时中位数为：512 × 256 时基线 0.236 ms、改前 0.299 ms、改后 0.231 ms；512 × 2 时依次为 0.197、0.240、0.181 ms。现在没有纯移动局部的图直接跳过分流，混合图只取出纯移动项。该机负载波动明显，另一轮全表各格与上表相差可达四成，三版之间也没有一致的先后；只有改前全词法无环覆盖的增幅在专项交替测量中复现。上述数据只说明分流不再给全词法图增加可见开销，混合图与同形全词法图处于同一量级；不构成端到端或长期稳定的提速结论。
+
 ### 有限轨迹核验的峰值内存
 
 `verify` 按执行次序将实际事件与候选逐条比较。候选失配后继续检查所选路径，因此路径后段遇到不透明 Inout 时仍报告该操作超出范围。调用者持有候选和路径，每次核验还保存块访问次数与当前持有的实例。`replay` 仍返回完整的事件序列。

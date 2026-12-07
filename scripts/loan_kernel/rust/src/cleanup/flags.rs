@@ -90,13 +90,13 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
 impl FlowFlagPlan {
     // 标志按全部槽算出后，再把纯移动槽的动作移出词法列表。
     fn split_immediate(&mut self, input: &Input) {
-        let pure = |slot: &OwnerResources| {
-            input.types[input.locals[slot.owner].ty] == TypeClass::PureMoveOnly
-        };
+        let pure = |owner: LocalId| input.types[input.locals[owner].ty] == TypeClass::PureMoveOnly;
+        // 全词法图没有可移出的动作，跳过逐项重建。
+        if !(0..input.locals.len()).any(pure) {
+            return;
+        }
         for (&block, slots) in &mut self.returns {
-            let (released, lexical): (Vec<_>, Vec<_>) =
-                std::mem::take(slots).into_iter().partition(pure);
-            *slots = lexical;
+            let released: Vec<_> = slots.extract_if(.., |slot| pure(slot.owner)).collect();
             if !released.is_empty() {
                 self.immediate.returns.insert(block, released);
             }
@@ -105,11 +105,7 @@ impl FlowFlagPlan {
             (&mut self.overwrites, &mut self.immediate.overwrites),
             (&mut self.storage_ends, &mut self.immediate.storage_ends),
         ] {
-            let (pure_sites, lexical) = std::mem::take(all)
-                .into_iter()
-                .partition(|(_, slot)| pure(slot));
-            *all = lexical;
-            *released = pure_sites;
+            released.extend(all.extract_if(.., |_, slot| pure(slot.owner)));
         }
     }
 
