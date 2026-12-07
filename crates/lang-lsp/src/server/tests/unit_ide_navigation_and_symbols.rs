@@ -261,3 +261,165 @@ fun main(): Int = Config.MAX_RETRIES
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn hover_on_generic_field_projection_renders_substituted_concrete_type() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///generic_field_hover/main.ko".parse().expect("uri");
+
+    let src = "\
+class Boxed<U>(public val item: U)
+
+fun run(b: Boxed<Int>): Int {
+    return b.item
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    let item_ref = position_of(src, "b.item", 0);
+    let pos = Position::new(item_ref.line, item_ref.character + 2);
+    send_request(
+        &client,
+        RequestId::from(907_i32),
+        lsp_types::request::HoverRequest::METHOD,
+        serde_json::to_value(lsp_types::HoverParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: pos,
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .expect("hover"),
+    );
+    let hover: Option<lsp_types::Hover> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let hover_text = match hover.expect("hover").contents {
+        lsp_types::HoverContents::Markup(m) => m.value,
+        other => panic!("unexpected hover: {other:?}"),
+    };
+    assert!(
+        hover_text.contains("field item: Int"),
+        "expected substituted concrete type `field item: Int` in hover, got {hover_text:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn semantic_tokens_mark_companion_constants_with_static_and_readonly_modifiers() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///semtok_companion_const/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+class Config {
+    companion {
+        public const val MAX_RETRIES: Int = 3
+    }
+}
+
+fun main(): Int = Config.MAX_RETRIES
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    send_request(
+        &client,
+        RequestId::from(908_i32),
+        lsp_types::request::SemanticTokensFullRequest::METHOD,
+        serde_json::to_value(lsp_types::SemanticTokensParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("semtok"),
+    );
+    let resp: Option<lsp_types::SemanticTokensResult> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let tokens = match resp.expect("semtok") {
+        lsp_types::SemanticTokensResult::Tokens(t) => t.data,
+        other => panic!("unexpected semtok: {other:?}"),
+    };
+
+    let mut decoded = Vec::new();
+    let mut line = 0u32;
+    let mut col = 0u32;
+    for tok in tokens {
+        line += tok.delta_line;
+        col = if tok.delta_line == 0 {
+            col + tok.delta_start
+        } else {
+            tok.delta_start
+        };
+        decoded.push((
+            line,
+            col,
+            tok.length,
+            tok.token_type,
+            tok.token_modifiers_bitset,
+        ));
+    }
+
+    let mod_readonly = 1u32 << 1;
+    let mod_static = 1u32 << 3;
+    let decl_pos = position_of(src, "MAX_RETRIES", 0);
+    let ref_pos = position_of(src, "MAX_RETRIES", 1);
+
+    let decl_tok = decoded
+        .iter()
+        .find(|&&(l, c, _, _, _)| l == decl_pos.line && c == decl_pos.character)
+        .expect("decl token for MAX_RETRIES");
+    assert_eq!(
+        decl_tok.4 & (mod_readonly | mod_static),
+        mod_readonly | mod_static,
+        "expected both READONLY and STATIC on companion constant decl, got {decl_tok:?}"
+    );
+
+    let ref_tok = decoded
+        .iter()
+        .find(|&&(l, c, _, _, _)| l == ref_pos.line && c == ref_pos.character)
+        .expect("ref token for MAX_RETRIES");
+    assert_eq!(
+        ref_tok.4 & (mod_readonly | mod_static),
+        mod_readonly | mod_static,
+        "expected both READONLY and STATIC on companion constant ref, got {ref_tok:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitSymbolId},
-    parser::{Item, NameMarker, ParsedFile},
+    parser::{Expression, Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
     type_checking::{
-        BuiltinType, CompilationUnitTypes, ParameterMode, UnitNominalSignature, UnitTypeId,
-        UnitTypeKind,
+        BuiltinType, CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitNominalSignature,
+        UnitTypeId, UnitTypeKind,
     },
 };
 use lsp_types::{
@@ -52,13 +52,36 @@ pub(crate) fn hover_at(
         return Ok(None);
     };
 
+    let parsed_files = snapshot.name_snapshot().parsed_files();
+    let ref_expr_type = if source_unit != target.source_unit || ref_span != target.span {
+        typed.and_then(|t| {
+            let parsed = parsed_files
+                .iter()
+                .find(|p| p.source_id() == ref_span.source_id())?;
+            parsed
+                .ast()
+                .expressions()
+                .iter()
+                .find_map(|(expr_id, node)| {
+                    matches!(
+                        node.payload(),
+                        Expression::Member { name_span, .. } if *name_span == ref_span
+                    )
+                    .then(|| t.expression_type(UnitExpressionId::new(source_unit, expr_id)))
+                    .flatten()
+                })
+        })
+    } else {
+        None
+    };
     let (signature, doc_comment) = describe_target(
         names,
         typed,
-        snapshot.name_snapshot().parsed_files(),
+        parsed_files,
         target.source_unit,
         target.span,
         target_text,
+        ref_expr_type,
     );
     let Some(signature) = signature else {
         return Ok(None);
@@ -212,6 +235,7 @@ fn describe_target(
     target_unit: SourceUnitId,
     target_span: Span,
     target_text: &str,
+    ref_expr_type: Option<UnitTypeId>,
 ) -> (Option<String>, Option<String>) {
     // 1. Top-level or member declaration
     if let Some(decl) = names
@@ -266,8 +290,12 @@ fn describe_target(
         let unit_symbol = UnitSymbolId::new(target_unit, symbol.id());
         let ty_suffix = typed
             .and_then(|t| {
-                t.symbol_type(unit_symbol)
-                    .and_then(|ty| format_unit_type(ty, t, names))
+                let effective_ty = if symbol.kind() == SymbolKind::Field {
+                    ref_expr_type.or_else(|| t.symbol_type(unit_symbol))
+                } else {
+                    t.symbol_type(unit_symbol)
+                };
+                effective_ty.and_then(|ty| format_unit_type(ty, t, names))
             })
             .map(|ty| format!(": {ty}"))
             .unwrap_or_default();
