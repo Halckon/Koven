@@ -62,15 +62,18 @@ pub fn dag_flags(input: &Input) -> Result<FlowFlagPlan, Failure> {
 }
 
 /// 允许回边，来源表示静态构造位置。同一位置的不同动态实例由 trace 区分。
+/// 纯移动槽同样检查，其释放另列在 `immediate`。
 pub fn flow_flags(input: &Input) -> Result<FlowFlagPlan, Failure> {
-    crate::graph::validate_input(input)?;
+    crate::ownership::validate_flow_input(input)?;
     crate::ownership::check_validated_flow(input)?;
     let mut reachable = Vec::new();
     let mut plan = FlowFlagPlan::default();
     plan.returns = flow_resources(input, &mut reachable, |site, kind, old| {
         plan.record(site, kind, old)
     })?;
-    finish_flags(input, &reachable, plan)
+    let mut plan = finish_flags(input, &reachable, plan)?;
+    plan.split_immediate(input);
+    Ok(plan)
 }
 
 /// 从已检查的根作用域 DAG 生成离线标志计划。每个槽的来源集合保留在出口摘要中。
