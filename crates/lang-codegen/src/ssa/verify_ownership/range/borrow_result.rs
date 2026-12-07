@@ -26,32 +26,46 @@ pub(in crate::ssa::verify_ownership) fn verify_return(
         return;
     };
     let expected = BTreeSet::from([EntityId::Loan(parameter)]);
-    if aliases.roots.get(&EntityId::Loan(loan)) != Some(&expected) {
-        errors.push(error(
-            VerifyErrorKind::ReturnType { index: 0 },
-            location.clone(),
-            origin,
-        ));
-        return;
-    }
-    if !state.loans.contains(&loan) {
-        errors.push(error(
-            VerifyErrorKind::LoanInactive { loan },
-            location.clone(),
-            origin,
-        ));
-        return;
-    }
-    if let Some(dependent) = dependencies.active_descendant(loan, aliases, state) {
-        errors.push(error(
-            VerifyErrorKind::LoanDependencyActive {
-                parent: loan,
-                dependent,
-            },
-            location.clone(),
-            origin,
-        ));
-        return;
+    let roots_match = aliases.roots.get(&EntityId::Loan(loan)) == Some(&expected);
+    let loan_active = state.loans.contains(&loan);
+    let dependent = if roots_match && loan_active {
+        dependencies.active_descendant(loan, aliases, state)
+    } else {
+        None
+    };
+    match lang_codegen_kernel::borrow_return_gate::check_borrow_return_precheck(
+        roots_match,
+        loan_active,
+        dependent.is_some(),
+    ) {
+        lang_codegen_kernel::borrow_return_gate::BorrowReturnPrecheck::ReturnTypeMismatch => {
+            errors.push(error(
+                VerifyErrorKind::ReturnType { index: 0 },
+                location.clone(),
+                origin,
+            ));
+            return;
+        }
+        lang_codegen_kernel::borrow_return_gate::BorrowReturnPrecheck::LoanInactive => {
+            errors.push(error(
+                VerifyErrorKind::LoanInactive { loan },
+                location.clone(),
+                origin,
+            ));
+            return;
+        }
+        lang_codegen_kernel::borrow_return_gate::BorrowReturnPrecheck::LoanDependencyActive => {
+            errors.push(error(
+                VerifyErrorKind::LoanDependencyActive {
+                    parent: loan,
+                    dependent: dependent.expect("checked active descendant"),
+                },
+                location.clone(),
+                origin,
+            ));
+            return;
+        }
+        lang_codegen_kernel::borrow_return_gate::BorrowReturnPrecheck::CheckOriginChain => {}
     }
     let mut current = loan;
     let mut visited = BTreeSet::new();
@@ -149,23 +163,36 @@ pub(in crate::ssa::verify_ownership) fn verify_call_arguments(
                     errors,
                     "helper Borrow requires proved current callable capture contents",
                 );
-                if !state.loans.contains(&loan) {
-                    errors.push(error(
-                        VerifyErrorKind::LoanInactive { loan },
-                        location.clone(),
-                        origin,
-                    ));
-                } else if loan_kind(function, loan) == LoanKind::Exclusive
-                    && let Some(dependent) = reborrows.active_descendant(loan, aliases, state)
-                {
-                    errors.push(error(
-                        VerifyErrorKind::LoanDependencyActive {
-                            parent: loan,
-                            dependent,
-                        },
-                        location.clone(),
-                        origin,
-                    ));
+                let loan_active = state.loans.contains(&loan);
+                let is_exclusive = loan_kind(function, loan) == LoanKind::Exclusive;
+                let dependent = if loan_active && is_exclusive {
+                    reborrows.active_descendant(loan, aliases, state)
+                } else {
+                    None
+                };
+                match lang_codegen_kernel::borrow_return_gate::check_call_loan_argument(
+                    loan_active,
+                    is_exclusive,
+                    dependent.is_some(),
+                ) {
+                    lang_codegen_kernel::borrow_return_gate::CallLoanArgVerdict::LoanInactive => {
+                        errors.push(error(
+                            VerifyErrorKind::LoanInactive { loan },
+                            location.clone(),
+                            origin,
+                        ));
+                    }
+                    lang_codegen_kernel::borrow_return_gate::CallLoanArgVerdict::LoanDependencyActive => {
+                        errors.push(error(
+                            VerifyErrorKind::LoanDependencyActive {
+                                parent: loan,
+                                dependent: dependent.expect("checked active descendant"),
+                            },
+                            location.clone(),
+                            origin,
+                        ));
+                    }
+                    lang_codegen_kernel::borrow_return_gate::CallLoanArgVerdict::Valid => {}
                 }
             }
             EntityId::Place(place) => {

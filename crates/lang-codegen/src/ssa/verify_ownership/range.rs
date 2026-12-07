@@ -393,29 +393,46 @@ fn end_source(
     origin: &super::super::model::Origin,
     errors: &mut Vec<VerifyError>,
 ) {
-    if let Some(owner) = live_descriptor(function, source, state)
-        .or_else(|| closure_loans.live_owner_holding(source, state))
-    {
-        errors.push(error(
-            VerifyErrorKind::OwnerLoanConflict { value: owner },
-            location,
-            origin,
-        ));
-    } else if let Some(dependent) = dependencies.active_descendant(source, aliases, state) {
-        errors.push(error(
-            VerifyErrorKind::LoanDependencyActive {
-                parent: source,
-                dependent,
-            },
-            location,
-            origin,
-        ));
-    } else if !state.loans.remove(&source) {
-        errors.push(error(
-            VerifyErrorKind::LoanInactive { loan: source },
-            location,
-            origin,
-        ));
+    let holder = live_descriptor(function, source, state)
+        .or_else(|| closure_loans.live_owner_holding(source, state));
+    let dependent = if holder.is_none() {
+        dependencies.active_descendant(source, aliases, state)
+    } else {
+        None
+    };
+    let removed = holder.is_none() && dependent.is_none() && state.loans.remove(&source);
+    match lang_codegen_kernel::reborrow_end_gate::check_loan_end(
+        holder.is_some(),
+        dependent.is_some(),
+        removed,
+    ) {
+        lang_codegen_kernel::reborrow_end_gate::LoanEndVerdict::OwnerLoanConflict => {
+            errors.push(error(
+                VerifyErrorKind::OwnerLoanConflict {
+                    value: holder.expect("checked live holder"),
+                },
+                location,
+                origin,
+            ));
+        }
+        lang_codegen_kernel::reborrow_end_gate::LoanEndVerdict::LoanDependencyActive => {
+            errors.push(error(
+                VerifyErrorKind::LoanDependencyActive {
+                    parent: source,
+                    dependent: dependent.expect("checked active descendant"),
+                },
+                location,
+                origin,
+            ));
+        }
+        lang_codegen_kernel::reborrow_end_gate::LoanEndVerdict::LoanInactive => {
+            errors.push(error(
+                VerifyErrorKind::LoanInactive { loan: source },
+                location,
+                origin,
+            ));
+        }
+        lang_codegen_kernel::reborrow_end_gate::LoanEndVerdict::Ended => {}
     }
 }
 

@@ -25,16 +25,20 @@ pub(super) fn check_provider(
     instruction: &Instruction,
     errors: &mut Vec<VerifyError>,
 ) {
-    let kind = if !state.loans.contains(&loan) {
-        VerifyErrorKind::LoanInactive { loan }
-    } else if loan_kind(function, loan) == LoanKind::Exclusive
-        && !inout::is_parameter_loan(function, reborrows, loan)
-    {
-        VerifyErrorKind::OperationContract {
-            reason: "exclusive element projection requires an Inout parameter",
+    let kind = match lang_codegen_kernel::element_swap_gate::check_element_provider(
+        state.loans.contains(&loan),
+        loan_kind(function, loan) == LoanKind::Exclusive,
+        inout::is_parameter_loan(function, reborrows, loan),
+    ) {
+        lang_codegen_kernel::element_swap_gate::ElementProviderVerdict::LoanInactive => {
+            VerifyErrorKind::LoanInactive { loan }
         }
-    } else {
-        return;
+        lang_codegen_kernel::element_swap_gate::ElementProviderVerdict::ExclusiveRequiresInoutParam => {
+            VerifyErrorKind::OperationContract {
+                reason: "exclusive element projection requires an Inout parameter",
+            }
+        }
+        lang_codegen_kernel::element_swap_gate::ElementProviderVerdict::Valid => return,
     };
     errors.push(error(
         kind,
@@ -75,20 +79,24 @@ fn borrow_conflicts(
 ) -> bool {
     let provider = projection_provider(function, place);
     if provider.is_some_and(|loan| {
-        !state.loans.contains(&loan)
-            || (requested == LoanKind::Exclusive
-                && loan_kind(function, loan) != LoanKind::Exclusive)
+        lang_codegen_kernel::element_swap_gate::provider_borrow_conflicts(
+            state.loans.contains(&loan),
+            requested == LoanKind::Exclusive,
+            loan_kind(function, loan) == LoanKind::Exclusive,
+        )
     }) {
         return true;
     }
     state.loans.iter().any(|loan| {
-        !provider.is_some_and(|provider| reborrows.same_origin(provider, *loan))
-            && aliases.overlap(EntityId::Place(place), EntityId::Loan(*loan))
-            && !aliases
+        lang_codegen_kernel::element_swap_gate::loan_borrow_conflicts(
+            provider.is_some_and(|provider| reborrows.same_origin(provider, *loan)),
+            aliases.overlap(EntityId::Place(place), EntityId::Loan(*loan)),
+            aliases
                 .direct_fields
-                .disjoint(EntityId::Place(place), EntityId::Loan(*loan))
-            && (requested == LoanKind::Exclusive
-                || loan_kind(function, *loan) == LoanKind::Exclusive)
+                .disjoint(EntityId::Place(place), EntityId::Loan(*loan)),
+            requested == LoanKind::Exclusive,
+            loan_kind(function, *loan) == LoanKind::Exclusive,
+        )
     })
 }
 
@@ -330,17 +338,20 @@ fn apply(
 ) {
     let [left, right] = loans.map(EntityId::Loan);
     let location = VerifyLocation::Instruction(instruction.id);
-    if left == right
-        || (aliases.overlap(left, right) && !aliases.direct_fields.disjoint(left, right))
-        || !loans[usize::from(root.is_some())..].iter().all(|loan| {
-            reborrows.flows.origins.get(loan).is_some_and(|origins| {
-                !origins.is_empty()
-                    && origins
-                        .iter()
-                        .all(|origin| is_mutable_projection(module, function, *origin))
-            })
+    let all_mutable_projections = loans[usize::from(root.is_some())..].iter().all(|loan| {
+        reborrows.flows.origins.get(loan).is_some_and(|origins| {
+            !origins.is_empty()
+                && origins
+                    .iter()
+                    .all(|origin| is_mutable_projection(module, function, *origin))
         })
-    {
+    });
+    if !lang_codegen_kernel::element_swap_gate::projected_swap_operands_valid(
+        left == right,
+        aliases.overlap(left, right),
+        aliases.direct_fields.disjoint(left, right),
+        all_mutable_projections,
+    ) {
         errors.push(error(
             VerifyErrorKind::OperationContract {
                 reason: "projected swap requires disjoint direct mutable places",

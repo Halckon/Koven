@@ -9,7 +9,7 @@
 | 历史基点 | `6c54720616bfd6d5936f198bc7d61dd856d9f0b8` 的 v1 合流候选 |
 | 所属 Phase | 4 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0675](0675-nullable-result-success.md)、[SPEC-0740](0740-copyable-value-class-result-success.md) |
+| 前置 Spec | [SPEC-0905](0905-nullable-result-success.md)、[SPEC-0740](0740-copyable-value-class-result-success.md) |
 | 语言规范 | [Guide 08](../../guide/08-class-family-members.md#value-class)、[Guide 09](../../guide/09-nullability-errors.md) |
 
 ## 交付

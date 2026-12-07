@@ -41,25 +41,38 @@ pub(super) fn read_field(
     };
     let location = VerifyLocation::Instruction(instruction.id);
     let origin = &instruction.origin;
-    if !state.loans.contains(receiver) {
-        errors.push(error(
-            VerifyErrorKind::LoanInactive { loan: *receiver },
-            location.clone(),
-            origin,
-        ));
-    } else if loan_kind(function, *receiver) == LoanKind::Exclusive
-        && let Some(dependent) = receiver_field_exchange::dependent_on_field(
+    let receiver_active = state.loans.contains(receiver);
+    let receiver_exclusive = loan_kind(function, *receiver) == LoanKind::Exclusive;
+    let dependent = if receiver_active && receiver_exclusive {
+        receiver_field_exchange::dependent_on_field(
             function, *receiver, *field, aliases, reborrows, state,
         )
-    {
-        errors.push(error(
-            VerifyErrorKind::LoanDependencyActive {
-                parent: *receiver,
-                dependent,
-            },
-            location.clone(),
-            origin,
-        ));
+    } else {
+        None
+    };
+    match lang_codegen_kernel::receiver_field_gate::check_receiver_field_read(
+        receiver_active,
+        receiver_exclusive,
+        dependent.is_some(),
+    ) {
+        lang_codegen_kernel::receiver_field_gate::ReceiverReadVerdict::LoanInactive => {
+            errors.push(error(
+                VerifyErrorKind::LoanInactive { loan: *receiver },
+                location.clone(),
+                origin,
+            ));
+        }
+        lang_codegen_kernel::receiver_field_gate::ReceiverReadVerdict::LoanDependencyActive => {
+            errors.push(error(
+                VerifyErrorKind::LoanDependencyActive {
+                    parent: *receiver,
+                    dependent: dependent.expect("checked field dependent"),
+                },
+                location.clone(),
+                origin,
+            ));
+        }
+        lang_codegen_kernel::receiver_field_gate::ReceiverReadVerdict::Valid => {}
     }
     if instruction.results.first().is_some_and(|result| {
         function
@@ -171,31 +184,38 @@ pub(super) fn apply(
     match instruction.operation {
         Operation::ExclusiveHeapFieldLoan { base, .. }
         | Operation::SharedHeapFieldLoan { base, .. } => {
-            if !state.loans.contains(&base) {
-                errors.push(error(
-                    VerifyErrorKind::LoanInactive { loan: base },
-                    location,
-                    origin,
-                ));
-                return;
-            }
-            if loan_kind(function, base) == LoanKind::Shared {
-                return;
+            match lang_codegen_kernel::receiver_field_gate::check_heap_field_loan_precheck(
+                state.loans.contains(&base),
+                loan_kind(function, base) == LoanKind::Shared,
+                is_inout_base(function, reborrows, base),
+            ) {
+                lang_codegen_kernel::receiver_field_gate::HeapFieldLoanPrecheck::LoanInactive => {
+                    errors.push(error(
+                        VerifyErrorKind::LoanInactive { loan: base },
+                        location,
+                        origin,
+                    ));
+                    return;
+                }
+                lang_codegen_kernel::receiver_field_gate::HeapFieldLoanPrecheck::SharedPassthrough => {
+                    return;
+                }
+                lang_codegen_kernel::receiver_field_gate::HeapFieldLoanPrecheck::InvalidInoutBase => {
+                    errors.push(error(
+                        VerifyErrorKind::OperationContract {
+                            reason: "heap field loan requires an exact Inout receiver or parameter",
+                        },
+                        location,
+                        origin,
+                    ));
+                    return;
+                }
+                lang_codegen_kernel::receiver_field_gate::HeapFieldLoanPrecheck::CheckDependents => {}
             }
             let exclusive = matches!(
                 instruction.operation,
                 Operation::ExclusiveHeapFieldLoan { .. }
             );
-            if !is_inout_base(function, reborrows, base) {
-                errors.push(error(
-                    VerifyErrorKind::OperationContract {
-                        reason: "heap field loan requires an exact Inout receiver or parameter",
-                    },
-                    location,
-                    origin,
-                ));
-                return;
-            }
             let [child] = instruction.results.as_slice() else {
                 unreachable!("exclusive projection result type verified");
             };
@@ -242,19 +262,24 @@ pub(super) fn apply(
                     .collect::<Option<Vec<_>>>()
                     .filter(|parents| !parents.is_empty())
             });
-            let provenance_error = match parents {
-                None => Some(
-                    "receiver field exchange requires an exclusive direct field projection loan",
-                ),
-                Some(parents)
-                    if !parents
-                        .iter()
-                        .all(|&parent| is_current_receiver(function, reborrows, parent)) =>
-                {
-                    Some("receiver field exchange requires the current Inout receiver")
-                }
-                Some(_) => None,
-            };
+            let all_current_receiver = parents.as_ref().is_some_and(|parents| {
+                parents
+                    .iter()
+                    .all(|&parent| is_current_receiver(function, reborrows, parent))
+            });
+            let provenance_error =
+                match lang_codegen_kernel::receiver_field_gate::check_receiver_exchange_provenance(
+                    parents.is_some(),
+                    all_current_receiver,
+                ) {
+                    lang_codegen_kernel::receiver_field_gate::ReceiverExchangeProvenance::MissingFieldProjection => Some(
+                        "receiver field exchange requires an exclusive direct field projection loan",
+                    ),
+                    lang_codegen_kernel::receiver_field_gate::ReceiverExchangeProvenance::NotCurrentReceiver => Some(
+                        "receiver field exchange requires the current Inout receiver",
+                    ),
+                    lang_codegen_kernel::receiver_field_gate::ReceiverExchangeProvenance::Valid => None,
+                };
             if let Some(reason) = provenance_error {
                 errors.push(error(
                     VerifyErrorKind::OperationContract { reason },

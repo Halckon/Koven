@@ -1200,7 +1200,7 @@
         "0866",
         "0867",
         "0876",
-        "0675",
+        "0905",
         "0727",
         "0740",
         "0742",
@@ -1216,7 +1216,7 @@
         "0838",
         "0840"
       ],
-      "note": "SPEC-0862/0867 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0866 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0876 接通 getOrNull 下标传播的接收者清理。SPEC-0675 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。原 config_parse 的 MoveOnly 枚举 Borrow Display 仍在跟踪。"
+      "note": "SPEC-0862/0867 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0866 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0876 接通 getOrNull 下标传播的接收者清理。SPEC-0905 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。原 config_parse 的 MoveOnly 枚举 Borrow Display 仍在跟踪。"
     },
     {
       "id": "N09",
@@ -1580,13 +1580,13 @@
         "0873",
         "0874",
         "0876",
-        "0668",
+        "0904",
         "0682",
         "0817",
         "0819",
         "0841"
       ],
-      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0668 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。"
+      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。"
     },
     {
       "id": "L14",
@@ -1729,9 +1729,9 @@
         "guide/13-program-runtime-standard-library.md",
         "proposals/text-input-and-io.md"
       ],
-      "note": "SPEC-0366仅启用已批准表面，不证明实现；SPEC-0367已验收String创建长度前置；SPEC-0368实施可信文本扩展与字节基础，SPEC-0731 接通公开 split/lines 与 parseLong；未列出索引/indexOf/startsWith/toInt等旧规划目标保留，签名由后继合同冻结。SPEC-0746 接通活动 String 字段的显式复制。SPEC-0663 对齐 String 和整数 checkedPlus 的同名分派。 SPEC-0886 启用字节级 startsWith/endsWith/contains、indexOfBytes 与 parseInt（Guide v0.62）。",
+      "note": "SPEC-0366仅启用已批准表面，不证明实现；SPEC-0367已验收String创建长度前置；SPEC-0368实施可信文本扩展与字节基础，SPEC-0731 接通公开 split/lines 与 parseLong；未列出索引/indexOf/startsWith/toInt等旧规划目标保留，签名由后继合同冻结。SPEC-0746 接通活动 String 字段的显式复制。SPEC-0903 对齐 String 和整数 checkedPlus 的同名分派。 SPEC-0886 启用字节级 startsWith/endsWith/contains、indexOfBytes 与 parseInt（Guide v0.62）。",
       "specs": [
-        "0663",
+        "0903",
         "0731",
         "0746",
         "0886"
@@ -1920,9 +1920,9 @@
       "guide": "none",
       "phases": [],
       "title": "README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子",
-      "note": "README 与 tour 已于 10-15 按实测改写。SPEC-0659、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。 SPEC-0888 新增 tour numbers-and-text（v0.54–v0.62 数值与文本能力）并按实测校正 README 的 Result/文本描述。 SPEC-0899 新增 tour equatable-bound（v0.66 Equatable 上界）并说明 language-version。",
+      "note": "README 与 tour 已于 10-15 按实测改写。SPEC-0902、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。 SPEC-0888 新增 tour numbers-and-text（v0.54–v0.62 数值与文本能力）并按实测校正 README 的 Result/文本描述。 SPEC-0899 新增 tour equatable-bound（v0.66 Equatable 上界）并说明 language-version。",
       "specs": [
-        "0659",
+        "0902",
         "0691",
         "0700",
         "0737",

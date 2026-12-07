@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 4 |
-| 前置 Spec | [SPEC-0663](0663-text-checked-plus-collision.md) |
+| 前置 Spec | [SPEC-0903](0903-text-checked-plus-collision.md) |
 | 路线图 | [N03](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
 | 语言规范 | [Guide 09](../../guide/09-nullability-errors.md) |
 

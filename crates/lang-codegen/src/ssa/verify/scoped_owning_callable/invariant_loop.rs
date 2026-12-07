@@ -84,15 +84,18 @@ pub(super) fn verify(module: &Module, f: &Function, orig: &[EntityId]) -> Option
     let done = f.block(when_false.target)?;
     let back = branch(body)?;
     let ret = done.terminator.as_ref()?;
-    if [entry.id, header.id, body.id, done.id]
+    let distinct_blocks = [entry.id, header.id, body.id, done.id]
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>()
-        .len()
-        != 4
-        || back.target != header.id
-        || ret.abort.is_some()
-        || !matches!(&ret.kind, TerminatorKind::Return { values } if values.is_empty())
-    {
+        .len();
+    if !lang_codegen_kernel::invariant_loop_phase::is_valid_invariant_loop_shape(
+        f.blocks.len(),
+        distinct_blocks,
+        orig.len(),
+        back.target == header.id,
+        ret.abort.is_none()
+            && matches!(&ret.kind, TerminatorKind::Return { values } if values.is_empty()),
+    ) {
         return None;
     }
 
@@ -238,30 +241,39 @@ pub(super) fn verify(module: &Module, f: &Function, orig: &[EntityId]) -> Option
     let d_provider = receive(f, when_false, h_provider)?;
     let mut phase = 0;
     for instruction in instructions(f, done)? {
-        match instruction.operation {
-            Operation::BorrowEnd { loan } if EntityId::Loan(loan) == d_provider && phase == 0 => {
-                phase = 1
+        let op = match instruction.operation {
+            Operation::BorrowEnd { loan } if EntityId::Loan(loan) == d_provider => {
+                lang_codegen_kernel::invariant_loop_phase::DoneBlockOp::ProviderBorrowEnd
             }
             Operation::CallableInvoke {
                 callable,
                 ref arguments,
-            } if phase > 0
-                && phase % 2 == 1
-                && arguments.is_empty()
-                && d_owner.get((phase - 1) / 2) == Some(&EntityId::Value(callable)) =>
-            {
-                phase += 1
+            } if arguments.is_empty() => {
+                match d_owner
+                    .iter()
+                    .position(|id| *id == EntityId::Value(callable))
+                {
+                    Some(idx) => {
+                        lang_codegen_kernel::invariant_loop_phase::DoneBlockOp::InvokeOwner(idx)
+                    }
+                    None => lang_codegen_kernel::invariant_loop_phase::DoneBlockOp::Other,
+                }
             }
-            Operation::Drop { owner }
-                if phase > 0
-                    && phase % 2 == 0
-                    && d_owner.get((phase - 1) / 2) == Some(&EntityId::Value(owner)) =>
-            {
-                phase += 1
+            Operation::Drop { owner } => {
+                match d_owner.iter().position(|id| *id == EntityId::Value(owner)) {
+                    Some(idx) => {
+                        lang_codegen_kernel::invariant_loop_phase::DoneBlockOp::DropOwner(idx)
+                    }
+                    None => lang_codegen_kernel::invariant_loop_phase::DoneBlockOp::Other,
+                }
             }
-            _ if scalar(instruction) => {}
-            _ => return None,
-        }
+            _ if scalar(instruction) => {
+                lang_codegen_kernel::invariant_loop_phase::DoneBlockOp::ScalarConst
+            }
+            _ => lang_codegen_kernel::invariant_loop_phase::DoneBlockOp::Other,
+        };
+        phase = lang_codegen_kernel::invariant_loop_phase::step_done_phase(phase, op)?;
     }
-    (phase == 1 + 2 * orig.len()).then_some(())
+    lang_codegen_kernel::invariant_loop_phase::is_done_phase_complete(phase, orig.len())
+        .then_some(())
 }

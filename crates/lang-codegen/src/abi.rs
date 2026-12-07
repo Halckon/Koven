@@ -90,20 +90,51 @@ impl FnAbiPlan {
     /// derived loans. This binding selects the physical return without requiring
     /// the returned LoanId to be the formal LoanId.
     pub(crate) fn bind_return(&self, terminator: &TerminatorKind) -> Option<ReturnOperand> {
-        match (self.result, terminator) {
-            (ResultAbi::Void, TerminatorKind::Return { values }) if values.is_empty() => {
+        let abi = match self.result {
+            ResultAbi::Void => lang_codegen_kernel::abi_boundary_binding::ReturnAbiKind::Void,
+            ResultAbi::Value(_) => lang_codegen_kernel::abi_boundary_binding::ReturnAbiKind::Value,
+            ResultAbi::BorrowAddress { .. } => {
+                lang_codegen_kernel::abi_boundary_binding::ReturnAbiKind::BorrowAddress
+            }
+            ResultAbi::RangeCarrier { .. } => {
+                lang_codegen_kernel::abi_boundary_binding::ReturnAbiKind::RangeCarrier
+            }
+        };
+        let term = match terminator {
+            TerminatorKind::Return { values } if values.is_empty() => {
+                lang_codegen_kernel::abi_boundary_binding::TerminatorReturnKind::ReturnEmpty
+            }
+            TerminatorKind::Return { values } if values.len() == 1 => {
+                lang_codegen_kernel::abi_boundary_binding::TerminatorReturnKind::ReturnSingle
+            }
+            TerminatorKind::Return { .. } => {
+                lang_codegen_kernel::abi_boundary_binding::TerminatorReturnKind::ReturnMultiple
+            }
+            TerminatorKind::RangeReturn { .. } => {
+                lang_codegen_kernel::abi_boundary_binding::TerminatorReturnKind::RangeReturn
+            }
+            TerminatorKind::BorrowReturn { .. } => {
+                lang_codegen_kernel::abi_boundary_binding::TerminatorReturnKind::BorrowReturn
+            }
+            _ => lang_codegen_kernel::abi_boundary_binding::TerminatorReturnKind::Other,
+        };
+        let bound = lang_codegen_kernel::abi_boundary_binding::bind_return_role(abi, term)?;
+        match (bound, terminator) {
+            (lang_codegen_kernel::abi_boundary_binding::BoundReturnKind::Void, _) => {
                 Some(ReturnOperand::Void)
             }
-            (ResultAbi::Value(_), TerminatorKind::Return { values }) => match values.as_slice() {
-                [value] => Some(ReturnOperand::Value(*value)),
-                _ => None,
-            },
-            (ResultAbi::RangeCarrier { .. }, TerminatorKind::RangeReturn { view, .. }) => {
-                Some(ReturnOperand::Value(*view))
-            }
-            (ResultAbi::BorrowAddress { .. }, TerminatorKind::BorrowReturn { loan }) => {
-                Some(ReturnOperand::BorrowAddress(*loan))
-            }
+            (
+                lang_codegen_kernel::abi_boundary_binding::BoundReturnKind::Value,
+                TerminatorKind::Return { values },
+            ) => Some(ReturnOperand::Value(values[0])),
+            (
+                lang_codegen_kernel::abi_boundary_binding::BoundReturnKind::Value,
+                TerminatorKind::RangeReturn { view, .. },
+            ) => Some(ReturnOperand::Value(*view)),
+            (
+                lang_codegen_kernel::abi_boundary_binding::BoundReturnKind::BorrowAddress,
+                TerminatorKind::BorrowReturn { loan },
+            ) => Some(ReturnOperand::BorrowAddress(*loan)),
             _ => None,
         }
     }
@@ -266,18 +297,54 @@ impl<'a> CallSitePlan<'a> {
         self.parameters
             .iter()
             .zip(self.arguments)
-            .map(|(parameter, argument)| match (parameter, argument) {
-                (ParamAbi::Value { .. }, EntityId::Value(value)) => Ok(ArgumentAbi::Value(*value)),
-                (ParamAbi::LoanAddress { .. }, EntityId::Loan(loan)) => {
-                    Ok(ArgumentAbi::LoanAddress(*loan))
-                }
-                (ParamAbi::ScopedOwner { ty, .. }, EntityId::Value(entity)) => {
-                    Ok(ArgumentAbi::ScopedOwner {
+            .map(|(parameter, argument)| {
+                let param_role = match parameter {
+                    ParamAbi::Value { .. } => {
+                        lang_codegen_kernel::abi_boundary_binding::ParamRoleKind::Value
+                    }
+                    ParamAbi::LoanAddress { .. } => {
+                        lang_codegen_kernel::abi_boundary_binding::ParamRoleKind::LoanAddress
+                    }
+                    ParamAbi::ScopedOwner { .. } => {
+                        lang_codegen_kernel::abi_boundary_binding::ParamRoleKind::ScopedOwner
+                    }
+                };
+                let arg_role = match argument {
+                    EntityId::Value(_) => {
+                        lang_codegen_kernel::abi_boundary_binding::ArgEntityKind::Value
+                    }
+                    EntityId::Loan(_) => {
+                        lang_codegen_kernel::abi_boundary_binding::ArgEntityKind::Loan
+                    }
+                    EntityId::Place(_) => {
+                        lang_codegen_kernel::abi_boundary_binding::ArgEntityKind::Place
+                    }
+                };
+                let bound = lang_codegen_kernel::abi_boundary_binding::bind_argument_role(
+                    param_role, arg_role,
+                )
+                .ok_or(CallAbiError::ArgumentRole)?;
+                match (bound, parameter, argument) {
+                    (
+                        lang_codegen_kernel::abi_boundary_binding::BoundArgKind::Value,
+                        _,
+                        EntityId::Value(value),
+                    ) => Ok(ArgumentAbi::Value(*value)),
+                    (
+                        lang_codegen_kernel::abi_boundary_binding::BoundArgKind::LoanAddress,
+                        _,
+                        EntityId::Loan(loan),
+                    ) => Ok(ArgumentAbi::LoanAddress(*loan)),
+                    (
+                        lang_codegen_kernel::abi_boundary_binding::BoundArgKind::ScopedOwner,
+                        ParamAbi::ScopedOwner { ty, .. },
+                        EntityId::Value(entity),
+                    ) => Ok(ArgumentAbi::ScopedOwner {
                         entity: *entity,
                         ty: *ty,
-                    })
+                    }),
+                    _ => Err(CallAbiError::ArgumentRole),
                 }
-                _ => Err(CallAbiError::ArgumentRole),
             })
     }
 }

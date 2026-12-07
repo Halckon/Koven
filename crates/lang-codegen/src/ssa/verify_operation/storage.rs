@@ -21,14 +21,16 @@ pub(super) fn root_exchange_contract(
     else {
         return false;
     };
-    (is_first_class(module, ty) || matches!(module.type_kind(ty), Some(SsaTypeKind::Unit)))
-        && !matches!(
+    lang_codegen_kernel::storage_op_contract::is_exchangeable_storage_type(
+        is_first_class(module, ty),
+        matches!(module.type_kind(ty), Some(SsaTypeKind::Unit)),
+        matches!(
             module.type_kind(ty),
             Some(SsaTypeKind::ConcreteClosure { .. })
-        )
-        && owners
-            .iter()
-            .all(|owner| value_type(function, *owner) == Some(ty))
+        ),
+    ) && owners
+        .iter()
+        .all(|owner| value_type(function, *owner) == Some(ty))
         && loans.iter().all(|loan| {
             entity_type(function, EntityId::Loan(*loan))
                 == EntityType::Loan {
@@ -68,13 +70,13 @@ pub(super) fn element_swap_contract(
     else {
         return false;
     };
-    ty == entity_type(function, EntityId::Loan(right))
-        && match root {
-            Some(root) => {
-                value_type(function, root) == Some(target) && results == [EntityType::Value(target)]
-            }
-            None => results.is_empty(),
-        }
+    lang_codegen_kernel::storage_op_contract::element_swap_result_matches(
+        ty == entity_type(function, EntityId::Loan(right)),
+        root.is_some(),
+        root.is_some_and(|root| value_type(function, root) == Some(target)),
+        results == [EntityType::Value(target)],
+        results.is_empty(),
+    )
 }
 
 pub(super) fn root_place_owner(
@@ -123,27 +125,49 @@ pub(super) fn nullable_loan_presence_contract(
     source: model::LoanId,
     results: &[EntityType],
 ) -> bool {
-    let nullable = match function.entity(EntityId::Loan(source)).map(|e| e.ty) {
-        Some(EntityType::Loan {
-            kind: LoanKind::Shared,
-            target,
-        }) => {
-            matches!(
-                module.type_kind(target),
-                Some(SsaTypeKind::NullableHandle { .. } | SsaTypeKind::InlineNullable { .. })
-            ) || module.map_result_value(target).is_some()
+    let (is_shared, is_exclusive, target_kind) = match function
+        .entity(EntityId::Loan(source))
+        .map(|e| e.ty)
+    {
+        Some(EntityType::Loan { kind, target }) => {
+            let target_kind = match module.type_kind(target) {
+                Some(SsaTypeKind::NullableHandle { inner })
+                    if matches!(module.type_kind(*inner), Some(SsaTypeKind::SharedOwner { .. })) =>
+                {
+                    lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::NullableHandleToSharedOwner
+                }
+                Some(SsaTypeKind::NullableHandle { .. }) => {
+                    lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::NullableHandleOther
+                }
+                _ if module.nullable_string_payload(target).is_some() => {
+                    lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::NullableString
+                }
+                Some(SsaTypeKind::InlineNullable { .. }) => {
+                    lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::InlineNullable
+                }
+                _ if module.map_result_value(target).is_some() => {
+                    lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::MapResult
+                }
+                _ => lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::Other,
+            };
+            (
+                matches!(kind, LoanKind::Shared),
+                matches!(kind, LoanKind::Exclusive),
+                target_kind,
+            )
         }
-        Some(EntityType::Loan {
-            kind: LoanKind::Exclusive,
-            target,
-        }) => {
-            matches!(module.type_kind(target), Some(SsaTypeKind::NullableHandle { inner })
-                if matches!(module.type_kind(*inner), Some(SsaTypeKind::SharedOwner { .. })))
-                || module.nullable_string_payload(target).is_some()
-        }
-        _ => false,
+        _ => (
+            false,
+            false,
+            lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::Other,
+        ),
     };
-    nullable && single_value_result(results).is_some_and(|ty| is_boolean(module, ty))
+    lang_codegen_kernel::storage_op_contract::nullable_loan_presence_allowed(
+        is_shared,
+        is_exclusive,
+        target_kind,
+        single_value_result(results).is_some_and(|ty| is_boolean(module, ty)),
+    )
 }
 
 pub(super) fn nullable_take_contract(
@@ -322,18 +346,21 @@ pub(super) fn field_exchange_contract(
     replacement: ValueId,
     results: &[EntityType],
 ) -> bool {
-    (is_first_class(module, field) || matches!(module.type_kind(field), Some(SsaTypeKind::Unit)))
-        && !matches!(
+    lang_codegen_kernel::storage_op_contract::field_exchange_contract_holds(
+        is_first_class(module, field),
+        matches!(module.type_kind(field), Some(SsaTypeKind::Unit)),
+        matches!(
             module.type_kind(field),
             Some(SsaTypeKind::ConcreteClosure { .. })
-        )
-        && value_type(function, replacement) == Some(field)
-        && entity_type(function, EntityId::Loan(loan))
+        ),
+        value_type(function, replacement) == Some(field),
+        entity_type(function, EntityId::Loan(loan))
             == EntityType::Loan {
                 kind: LoanKind::Exclusive,
                 target: field,
-            }
-        && results == [EntityType::Value(field)]
+            },
+        results == [EntityType::Value(field)],
+    )
 }
 
 pub(super) fn heap_field_type(
