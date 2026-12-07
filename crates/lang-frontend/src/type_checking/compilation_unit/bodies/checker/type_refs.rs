@@ -750,6 +750,12 @@ impl BodyChecker<'_> {
                     "type argument does not satisfy its Equatable bound",
                     "Equatable bound declared here",
                 ),
+                UnitTypeParameterBound::Capability(Capability::Comparable) => (
+                    !self.is_comparable_type(argument),
+                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                    "type argument does not satisfy its Comparable bound",
+                    "Comparable bound declared here",
+                ),
                 UnitTypeParameterBound::Any | UnitTypeParameterBound::Error => continue,
             };
             if failed {
@@ -913,19 +919,6 @@ impl BodyChecker<'_> {
 
     pub(super) fn is_hashable_type(&self, ty: UnitTypeId) -> bool {
         self.signatures.satisfies_hashable_bound(ty)
-    }
-
-    /// SPEC-0897：相等运算的 Equatable 否定判定（见 `CompilationUnitSignatures::rejects_equality`）。
-    pub(super) fn rejects_equality(
-        &self,
-        left: super::ExpressionCheck,
-        right: super::ExpressionCheck,
-    ) -> bool {
-        self.signatures.rejects_equality(left.ty, right.ty)
-    }
-
-    pub(super) fn is_equatable_type(&self, ty: UnitTypeId) -> bool {
-        self.signatures.satisfies_equatable_bound(ty)
     }
 
     pub(super) fn normalize_environment_type(&mut self, ty: &EnvironmentType) -> UnitTypeId {

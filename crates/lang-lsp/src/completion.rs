@@ -33,6 +33,7 @@ const BUILTIN_CAPABILITIES_AND_INTRINSICS: &[&str] = &[
     "Box",
     "Copyable",
     "Equatable",
+    "Comparable",
     "Hashable",
     "List",
     "Map",

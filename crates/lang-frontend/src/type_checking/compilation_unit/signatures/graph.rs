@@ -488,7 +488,8 @@ impl SignatureCollector<'_> {
                             Capability::Copyable
                             | Capability::Transferable
                             | Capability::Hashable
-                            | Capability::Equatable,
+                            | Capability::Equatable
+                            | Capability::Comparable,
                         )
                         | UnitTypeParameterBound::Error => {}
                     }

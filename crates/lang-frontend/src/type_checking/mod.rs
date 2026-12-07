@@ -302,10 +302,17 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     let equatable = names
         .declare_type("Equatable")
         .expect("the Equatable capability name must remain unique");
+    // SPEC-0900：Comparable 继续追加在末尾。
+    let comparable = names
+        .declare_type("Comparable")
+        .expect("the Comparable capability name must remain unique");
     let mut types = TypeEnvironment::new(&names);
     types
         .bind_capability(equatable, Capability::Equatable)
         .expect("the Equatable capability symbol must match its type environment");
+    types
+        .bind_capability(comparable, Capability::Comparable)
+        .expect("the Comparable capability symbol must match its type environment");
     types
         .bind_intrinsic_callable(
             stdout_write,
@@ -472,6 +479,7 @@ mod tests {
             "stdOutputWrite",
             "stdErrorWrite",
             "Equatable",
+            "Comparable",
         ]);
         let actual = first_names
             .symbols()
@@ -526,6 +534,10 @@ mod tests {
         assert_eq!(
             binding("Equatable"),
             &ExternalTypeBinding::Capability(Capability::Equatable)
+        );
+        assert_eq!(
+            binding("Comparable"),
+            &ExternalTypeBinding::Capability(Capability::Comparable)
         );
         for (name, intrinsic) in [
             ("Box", IntrinsicTypeConstructor::Box),

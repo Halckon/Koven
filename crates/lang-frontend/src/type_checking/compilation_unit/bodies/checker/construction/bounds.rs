@@ -155,6 +155,12 @@ impl BodyChecker<'_> {
                         "constructor type argument does not satisfy its Equatable bound",
                     ))
                 }
+                UnitTypeParameterBound::Capability(Capability::Comparable) => {
+                    (!self.is_comparable_type(actual)).then_some((
+                        codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                        "constructor type argument does not satisfy its Comparable bound",
+                    ))
+                }
             };
             if let Some((code, message)) = failure {
                 self.emit_maybe_label(

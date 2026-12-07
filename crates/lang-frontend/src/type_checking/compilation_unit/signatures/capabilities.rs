@@ -490,6 +490,23 @@ impl SignatureCollector<'_> {
                                 CapabilityState::No
                             }
                         }
+                        UnitTypeParameterBound::Capability(Capability::Comparable) => {
+                            if self.has_unbound_external_head(argument) {
+                                CapabilityState::Unknown
+                            } else if crate::type_checking::compilation_unit::hashability::is_comparable_type(
+                                &self.types,
+                                argument,
+                                |symbol| {
+                                    self.type_parameters
+                                        .get(&symbol)
+                                        .map(|parameter| parameter.bound())
+                                },
+                            ) {
+                                CapabilityState::Yes
+                            } else {
+                                CapabilityState::No
+                            }
+                        }
                         _ => continue,
                     };
                     if state == CapabilityState::No {
@@ -525,6 +542,11 @@ impl SignatureCollector<'_> {
                     codes::HASHABLE_TYPE_ARGUMENT_BOUND,
                     "type argument does not satisfy its Equatable bound",
                     "Equatable bound declared here",
+                ),
+                UnitTypeParameterBound::Capability(Capability::Comparable) => (
+                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                    "type argument does not satisfy its Comparable bound",
+                    "Comparable bound declared here",
                 ),
                 _ => continue,
             };

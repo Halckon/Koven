@@ -77,6 +77,7 @@ mod top_level;
 mod trial;
 pub(in crate::type_checking::compilation_unit) mod type_graph;
 mod type_refs;
+mod value_capabilities;
 mod when;
 mod while_flow;
 
