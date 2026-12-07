@@ -1,0 +1,410 @@
+//! 通用投影：把任意已通过 Phase 2 的顶层非泛型块函数投影成可用性内核输入。
+//!
+//! 只跟踪 Own 形参和局部中的移动专属槽。读取跟踪槽投影成单形参 Shared 调用，
+//! 调用实参按 Phase 2 选中的形参模式投影成 `CallUnit` 操作数。语句级 `if`、`when`、
+//! 循环和跳转建立控制流，嵌套作用域内的跟踪局部带显式存储寿命。凡是触及跟踪槽、
+//! 但本切片尚不能投影的构造，一律以 `Err` 报告为范围外，不静默丢弃所有权效果。
+mod expr;
+
+use crate::host::{bytes, function, type_class, with_source};
+use crate::output_host::Source;
+use koven_offline_kernel::input::{
+    Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Span, Statement as Step,
+    TypeClass,
+};
+use lang_frontend::type_checking::UnitTypeId;
+use lang_frontend::{
+    ast::StatementId,
+    name_resolution::{SymbolKind, UnitSymbolId},
+    parser::{
+        ForBinding, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
+    },
+};
+
+/// 投影结果：内核输入，以及被跟踪的槽数（为 0 时投影不含任何所有权效果）。
+pub(crate) struct Projection {
+    pub(crate) input: Input,
+    pub(crate) tracked: usize,
+}
+
+/// 名称解析到的值来源。
+#[derive(Clone, Copy)]
+enum Val {
+    /// 跟踪槽及该次出现的区间。
+    Place(LocalId, Span),
+    /// 移动专属但未跟踪的借用形参；消费它属于范围外。
+    Borrowed,
+    /// 不涉及跟踪槽的值。
+    Other,
+}
+
+/// 一个循环：continue 目标、break 目标及进入循环体前的作用域深度。
+struct Loop {
+    header: BlockId,
+    exit: BlockId,
+    depth: usize,
+}
+
+struct Builder<'a> {
+    src: Source<'a>,
+    span: Span,
+    /// 按 Phase 2 类型身份去重的类型表；同一类型的槽共用下标，转移要求两侧相同。
+    types: Vec<TypeClass>,
+    type_ids: Vec<UnitTypeId>,
+    locals: Vec<Local>,
+    symbols: Vec<(UnitSymbolId, LocalId)>,
+    borrowed: Vec<UnitSymbolId>,
+    callees: Vec<Vec<Parameter>>,
+    blocks: Vec<Block>,
+    current: BlockId,
+    /// 每层词法作用域内按声明顺序开放的显式寿命槽；第 0 层是函数根。
+    scopes: Vec<Vec<LocalId>>,
+    loops: Vec<Loop>,
+}
+
+pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
+    with_source(source, |ast, names, typed| {
+        let decl = function(names, function_name)?;
+        let src = Source {
+            ast,
+            names,
+            typed,
+            unit: decl.source_unit(),
+        };
+        let node = ast.items().get(decl.root()).map_err(crate::host::message)?;
+        let Item::Function {
+            extension_receiver: None,
+            type_parameters,
+            parameters,
+            form,
+            ..
+        } = src.item(decl.root())?
+        else {
+            return Err("general: expected a top-level function without receiver".into());
+        };
+        let body = match form {
+            FunctionForm::ImplicitUnitBlock(block)
+            | FunctionForm::Explicit {
+                result_source: None,
+                body: FunctionBody::Block(block),
+                ..
+            } => *block,
+            _ => return Err("general: expected a block body without borrowed result".into()),
+        };
+        if !type_parameters.is_empty() {
+            return Err("general: generic function".into());
+        }
+        let mut builder = Builder {
+            src,
+            span: bytes(node.span()),
+            types: Vec::new(),
+            type_ids: Vec::new(),
+            locals: Vec::new(),
+            symbols: Vec::new(),
+            borrowed: Vec::new(),
+            callees: Vec::new(),
+            blocks: Vec::new(),
+            current: 0,
+            scopes: vec![Vec::new()],
+            loops: Vec::new(),
+        };
+        builder.current = builder.block();
+        for parameter in parameters {
+            let NameMarker::Present(name) = parameter.name else {
+                return Err("general: unnamed parameter".into());
+            };
+            let symbol = builder.src.symbol_at(name, SymbolKind::ValueParameter)?;
+            let Some(class) = builder.move_only(symbol)? else {
+                continue;
+            };
+            match parameter.mode_marker {
+                Some(ParameterModeMarker::Own(_)) => {
+                    let local = builder.local(symbol, class, false, false);
+                    builder.push(Op::Init(local), bytes(parameter.span));
+                }
+                _ => builder.borrowed.push(symbol),
+            }
+        }
+        builder.statements(builder.src.block(body)?)?;
+        builder.finish(Edge::Return);
+        let tracked = builder.locals.len();
+        Ok(Projection {
+            input: Input {
+                source_len: source.len(),
+                types: builder.types,
+                locals: builder.locals,
+                callees: builder.callees,
+                entry: 0,
+                blocks: builder.blocks,
+            },
+            tracked,
+        })
+    })
+}
+
+impl Builder<'_> {
+    fn block(&mut self) -> BlockId {
+        self.blocks.push(Block {
+            statements: Vec::new(),
+            edge: Edge::Return,
+            span: self.span,
+        });
+        self.blocks.len() - 1
+    }
+
+    fn push(&mut self, op: Op, span: Span) {
+        self.blocks[self.current].statements.push(Step { op, span });
+    }
+
+    /// 以 `edge` 结束当前块，并转入一个新块；跳转之后的语句落在不可达块中。
+    fn finish(&mut self, edge: Edge) {
+        self.blocks[self.current].edge = edge;
+    }
+
+    fn jump(&mut self, edge: Edge) {
+        self.finish(edge);
+        self.current = self.block();
+    }
+
+    /// 符号类型为移动专属时返回其类型与类别；Copyable 返回 None。
+    fn move_only(&self, symbol: UnitSymbolId) -> Result<Option<(UnitTypeId, TypeClass)>, String> {
+        let ty = self
+            .src
+            .typed
+            .symbol_type(symbol)
+            .ok_or("general: unresolved symbol type")?;
+        match type_class(self.src.typed, ty)? {
+            TypeClass::Copyable => Ok(None),
+            class => Ok(Some((ty, class))),
+        }
+    }
+
+    fn local(
+        &mut self,
+        symbol: UnitSymbolId,
+        (id, class): (UnitTypeId, TypeClass),
+        mutable: bool,
+        scoped: bool,
+    ) -> LocalId {
+        let ty = match self.type_ids.iter().position(|known| *known == id) {
+            Some(index) => index,
+            None => {
+                self.type_ids.push(id);
+                self.types.push(class);
+                self.types.len() - 1
+            }
+        };
+        self.locals.push(Local {
+            ty,
+            mutable,
+            scoped,
+        });
+        let local = self.locals.len() - 1;
+        self.symbols.push((symbol, local));
+        local
+    }
+
+    /// 读取跟踪槽：投影成单形参 Shared 调用，使内核检查其可用性。
+    fn read(&mut self, local: LocalId, span: Span) {
+        self.callees.push(vec![Parameter {
+            ty: self.locals[local].ty,
+            mode: Mode::Shared,
+        }]);
+        let callee = self.callees.len() - 1;
+        self.push(
+            Op::CallUnit {
+                callee,
+                arguments: vec![koven_offline_kernel::input::Argument { local, span }],
+            },
+            span,
+        );
+    }
+
+    /// 关闭深度大于 `depth` 的各层作用域中仍开放的槽，由内向外、按声明逆序。
+    fn close_to(&mut self, depth: usize) {
+        let closing: Vec<LocalId> = self.scopes[depth + 1..]
+            .iter()
+            .rev()
+            .flat_map(|scope| scope.iter().rev().copied())
+            .collect();
+        for local in closing {
+            self.push(Op::StorageDead(local), self.span);
+        }
+    }
+
+    fn statements(&mut self, elements: &[StatementId]) -> Result<(), String> {
+        for &id in elements {
+            self.statement(id)?;
+        }
+        Ok(())
+    }
+
+    /// 在新的词法作用域中投影一组语句，正常离开时按声明逆序关闭本层槽。
+    fn scoped(&mut self, elements: &[StatementId]) -> Result<(), String> {
+        self.scopes.push(Vec::new());
+        self.statements(elements)?;
+        let depth = self.scopes.len() - 2;
+        self.close_to(depth);
+        self.scopes.pop();
+        Ok(())
+    }
+
+    fn arm(&mut self, id: StatementId) -> Result<(), String> {
+        match self.src.statement(id)?.payload() {
+            Statement::ControlBody { elements } | Statement::Block { elements } => {
+                let elements = elements.clone();
+                self.scoped(&elements)
+            }
+            _ => self.scoped(&[id]),
+        }
+    }
+
+    fn statement(&mut self, id: StatementId) -> Result<(), String> {
+        let node = self.src.statement(id)?;
+        let span = bytes(node.span());
+        match node.payload() {
+            Statement::Block { elements } => {
+                let elements = elements.clone();
+                self.scoped(&elements)
+            }
+            Statement::LocalVariable { declaration } => self.declare(*declaration, span),
+            Statement::LocalDestructuring {
+                initializer,
+                bindings,
+                ..
+            } => {
+                if self.touches(*initializer)? || self.any_move_only(bindings)? {
+                    return Err("general: destructuring of a move-only value".into());
+                }
+                self.effects(*initializer)
+            }
+            Statement::While {
+                condition, body, ..
+            } => {
+                let header = self.block();
+                self.finish(Edge::Goto(header));
+                self.current = header;
+                self.read_expr(*condition)?;
+                self.looped(header, *body)
+            }
+            Statement::For {
+                binding,
+                source,
+                body,
+                ..
+            } => {
+                let names = match binding {
+                    ForBinding::Name(name) => vec![*name],
+                    ForBinding::Destructuring { names, .. } => names.clone(),
+                };
+                if self.any_move_only(&names)? {
+                    return Err("general: loop binding of a move-only element".into());
+                }
+                self.read_expr(*source)?;
+                let header = self.block();
+                self.finish(Edge::Goto(header));
+                self.current = header;
+                self.looped(header, *body)
+            }
+            Statement::Loop { body, .. } => {
+                let header = self.block();
+                self.finish(Edge::Goto(header));
+                self.current = header;
+                let exit = self.block();
+                self.loops.push(Loop {
+                    header,
+                    exit,
+                    depth: self.scopes.len() - 1,
+                });
+                self.arm(*body)?;
+                self.loops.pop();
+                self.finish(Edge::Goto(header));
+                self.current = exit;
+                Ok(())
+            }
+            Statement::Expression { expression } => self.expression_statement(*expression),
+            Statement::Error | Statement::LambdaBody { .. } | Statement::ControlBody { .. } => {
+                Err("general: unexpected statement".into())
+            }
+        }
+    }
+
+    /// 一组绑定名中是否有移动专属类型的符号；本切片不跟踪这些绑定。
+    fn any_move_only(&self, names: &[NameMarker]) -> Result<bool, String> {
+        let resolution = self.src.names.source_units()[self.src.unit.index()].resolution();
+        for marker in names {
+            let NameMarker::Present(span) = marker else {
+                continue;
+            };
+            let Some(symbol) = resolution.symbols().iter().find(|s| s.span() == *span) else {
+                return Err("general: unresolved binding".into());
+            };
+            let symbol = UnitSymbolId::new(self.src.unit, symbol.id());
+            if self.move_only(symbol)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 当前块是循环头：分出循环体与出口，循环体末尾回到头部。
+    fn looped(&mut self, header: BlockId, body: StatementId) -> Result<(), String> {
+        let entry = self.block();
+        let exit = self.block();
+        self.finish(Edge::Branch(entry, exit));
+        self.current = entry;
+        self.loops.push(Loop {
+            header,
+            exit,
+            depth: self.scopes.len() - 1,
+        });
+        self.arm(body)?;
+        self.loops.pop();
+        self.finish(Edge::Goto(header));
+        self.current = exit;
+        Ok(())
+    }
+
+    fn declare(
+        &mut self,
+        declaration: lang_frontend::ast::ItemId,
+        span: Span,
+    ) -> Result<(), String> {
+        let Item::Variable {
+            kind,
+            name: NameMarker::Present(name),
+            initializer,
+            ..
+        } = self.src.item(declaration)?
+        else {
+            return Err("general: unnamed local".into());
+        };
+        let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
+        if matches!(kind, lang_frontend::parser::VariableKind::BorrowVal(_)) {
+            if self.touches(*initializer)? {
+                return Err("general: borrow local of a tracked value".into());
+            }
+            return self.effects(*initializer);
+        }
+        let Some(class) = self.move_only(symbol)? else {
+            return self.effects(*initializer);
+        };
+        self.reject_component_move(*initializer)?;
+        let value = self.value(*initializer)?;
+        let scoped = self.scopes.len() > 1;
+        let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
+        let local = self.local(symbol, class, mutable, scoped);
+        if scoped {
+            self.scopes.last_mut().expect("作用域栈非空").push(local);
+            self.push(Op::StorageLive(local), span);
+        }
+        match value {
+            Val::Place(from, at) => self.push(Op::Transfer { from, to: local }, at),
+            Val::Borrowed => {
+                return Err("general: local initialized from a borrowed parameter".into());
+            }
+            Val::Other => self.push(Op::Init(local), span),
+        }
+        Ok(())
+    }
+}

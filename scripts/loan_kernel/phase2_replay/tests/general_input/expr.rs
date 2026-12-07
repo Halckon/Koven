@@ -1,0 +1,521 @@
+//! 表达式投影：求值次序上的读取、移交、调用与语句级控制流。
+use super::{Builder, Val};
+use crate::host::bytes;
+use koven_offline_kernel::input::{Argument, Edge, Mode, Op, Parameter, Span};
+use lang_frontend::{
+    ast::ExpressionId,
+    name_resolution::UnitReferenceTarget,
+    parser::{
+        AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart,
+        WhenCondition, WhenEntry,
+    },
+    type_checking::{ParameterMode, UnitCallReceiverOrigin},
+};
+
+/// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
+struct Operand {
+    value: ExpressionId,
+    mode: ParameterMode,
+    /// 调用点显式 `&` 的起点；前端的独占借用诊断从这里开始。
+    marker: Option<usize>,
+}
+
+impl Builder<'_> {
+    /// 名称解析到跟踪槽或借用形参时返回对应来源；其他表达式返回 None。
+    fn name(&self, expr: ExpressionId) -> Result<Option<Val>, String> {
+        let node = self.src.expression(expr)?;
+        if !matches!(node.payload(), Expression::Name) {
+            return Ok(None);
+        }
+        let refs = self.src.names.references_at(self.src.unit, node.span());
+        let [reference] = refs else {
+            return Ok(Some(Val::Other));
+        };
+        let UnitReferenceTarget::Symbol(symbol) = reference.target() else {
+            return Ok(Some(Val::Other));
+        };
+        if let Some(&(_, local)) = self.symbols.iter().rev().find(|(s, _)| s == symbol) {
+            return Ok(Some(Val::Place(local, bytes(node.span()))));
+        }
+        if self.borrowed.contains(symbol) {
+            return Ok(Some(Val::Borrowed));
+        }
+        Ok(Some(Val::Other))
+    }
+
+    /// 子树中是否出现跟踪槽或借用形参的名称。只看名称，不判断其用途。
+    pub(super) fn touches(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        for (id, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(self.name(id)?, Some(Val::Place(..) | Val::Borrowed))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 子树中是否出现对给定跟踪槽的名称引用。
+    fn mentions(&self, expr: ExpressionId, locals: &[usize]) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        for (id, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(self.name(id)?, Some(Val::Place(local, _)) if locals.contains(&local))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 子树中是否出现 `return`、`break`、`continue` 或 `?` 传播。
+    fn jumps(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        Ok(self.src.ast.expressions().iter().any(|(_, node)| {
+            let inner = node.span();
+            span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(
+                    node.payload(),
+                    Expression::Return { .. }
+                        | Expression::Break { .. }
+                        | Expression::Continue { .. }
+                        | Expression::Propagate { .. }
+                )
+        }))
+    }
+
+    /// 成员链 `a.b.c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
+    fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
+        let span = bytes(self.src.expression(expr)?.span());
+        let mut current = expr;
+        loop {
+            match self.src.expression(current)?.payload() {
+                Expression::Group { expression } => current = *expression,
+                Expression::Member { receiver, .. } => current = *receiver,
+                Expression::Name if current != expr => {
+                    return Ok(match self.name(current)? {
+                        Some(Val::Place(local, _)) => Some((local, span)),
+                        _ => None,
+                    });
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+
+    /// 被消费的表达式若是跟踪值的成员或元素且自身移动专属，即部分移出，属于范围外。
+    pub(super) fn reject_component_move(&self, expr: ExpressionId) -> Result<(), String> {
+        let mut current = expr;
+        while let Expression::Group { expression } = self.src.expression(current)?.payload() {
+            current = *expression;
+        }
+        if !matches!(
+            self.src.expression(current)?.payload(),
+            Expression::Member { .. } | Expression::Index { .. }
+        ) || !self.touches(current)?
+        {
+            return Ok(());
+        }
+        let ty = self
+            .src
+            .typed
+            .expression_type(self.src.id(current))
+            .ok_or("general: unresolved component type")?;
+        if crate::host::type_class(self.src.typed, ty)?
+            != koven_offline_kernel::input::TypeClass::Copyable
+        {
+            return Err("general: moves a component of a tracked value".into());
+        }
+        Ok(())
+    }
+
+    /// 未解析调用的被调形状，仅用于归类范围外原因。
+    fn callee_kind(&self, callee: ExpressionId) -> Result<&'static str, String> {
+        Ok(match self.src.expression(callee)?.payload() {
+            Expression::Name => "name",
+            Expression::Member { .. } => "member",
+            Expression::Call { .. } => "call",
+            _ => "other",
+        })
+    }
+
+    /// 求值后丢弃结果；跟踪槽按读取处理。
+    pub(super) fn effects(&mut self, expr: ExpressionId) -> Result<(), String> {
+        self.read_expr(expr)
+    }
+
+    pub(super) fn read_expr(&mut self, expr: ExpressionId) -> Result<(), String> {
+        if let Val::Place(local, span) = self.value(expr)? {
+            self.read(local, span);
+        }
+        Ok(())
+    }
+
+    /// 消费表达式的值：跟踪槽整值移出，借用形参属于范围外。
+    fn consume(&mut self, expr: ExpressionId) -> Result<(), String> {
+        self.reject_component_move(expr)?;
+        match self.value(expr)? {
+            Val::Place(local, span) => self.push(Op::Move(local), span),
+            Val::Borrowed => return Err("general: consumes a borrowed parameter".into()),
+            Val::Other => {}
+        }
+        Ok(())
+    }
+
+    /// 按求值次序投影表达式的效果。直接名称不产生效果，由调用方决定读取或移出。
+    pub(super) fn value(&mut self, expr: ExpressionId) -> Result<Val, String> {
+        if let Some(val) = self.name(expr)? {
+            return Ok(val);
+        }
+        let node = self.src.expression(expr)?;
+        let span = bytes(node.span());
+        match node.payload() {
+            Expression::Name
+            | Expression::This
+            | Expression::Literal(_)
+            | Expression::CallableReference { .. }
+            | Expression::SuperMember { .. } => {}
+            Expression::Group { expression } => return self.value(*expression),
+            Expression::String { parts } => {
+                for part in parts.clone() {
+                    if let StringPart::Interpolation { expression, .. } = part {
+                        self.read_expr(expression)?;
+                    }
+                }
+            }
+            Expression::Lambda { .. } => {
+                if self.touches(expr)? {
+                    return Err("general: lambda captures a tracked value".into());
+                }
+            }
+            Expression::Prefix { operand, .. } | Expression::NonNullAssert { operand, .. } => {
+                self.read_expr(*operand)?
+            }
+            Expression::Cast { expression, .. } | Expression::TypeTest { expression, .. } => {
+                self.read_expr(*expression)?
+            }
+            Expression::Binary {
+                left,
+                operator,
+                right,
+                ..
+            } => {
+                let (left, right) = (*left, *right);
+                let short = matches!(
+                    operator,
+                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr | BinaryOperator::Elvis
+                );
+                if short && self.touches(right)? {
+                    return Err("general: short-circuit operand touches a tracked value".into());
+                }
+                self.read_expr(left)?;
+                self.read_expr(right)?;
+            }
+            Expression::Member {
+                receiver,
+                name_span,
+                ..
+            } => {
+                // 直接读取跟踪槽的字段时，前端把诊断标在字段名上。
+                let (receiver, name_span) = (*receiver, *name_span);
+                match self.name(receiver)? {
+                    Some(Val::Place(local, _)) => self.read(local, bytes(name_span)),
+                    _ => self.read_expr(receiver)?,
+                }
+            }
+            Expression::Index { receiver, index } => {
+                let (receiver, index) = (*receiver, *index);
+                self.read_expr(receiver)?;
+                self.read_expr(index)?;
+            }
+            Expression::Assignment {
+                target,
+                operator,
+                value,
+                ..
+            } => self.assign(*target, *operator, *value, span)?,
+            Expression::Call { .. } => self.call(expr, span)?,
+            Expression::Return { .. } | Expression::Break { .. } | Expression::Continue { .. } => {
+                return Err("general: jump inside an expression".into());
+            }
+            Expression::If { .. } | Expression::When { .. } => {
+                if self.touches(expr)? || self.jumps(expr)? {
+                    return Err("general: control flow inside an expression".into());
+                }
+            }
+            Expression::Propagate { .. } => {
+                return Err("general: propagation exit".into());
+            }
+            Expression::Error => return Err("general: error expression".into()),
+        }
+        Ok(Val::Other)
+    }
+
+    fn assign(
+        &mut self,
+        target: ExpressionId,
+        operator: AssignmentOperator,
+        value: ExpressionId,
+        span: Span,
+    ) -> Result<(), String> {
+        self.reject_component_move(value)?;
+        let rhs = self.value(value)?;
+        match self.name(target)? {
+            Some(Val::Place(to, _)) => {
+                if operator != AssignmentOperator::Assign {
+                    return Err("general: compound assignment to a tracked value".into());
+                }
+                match rhs {
+                    Val::Place(local, at) => self.push(
+                        Op::ReplaceFrom {
+                            source: Argument { local, span: at },
+                            to,
+                        },
+                        span,
+                    ),
+                    Val::Borrowed => {
+                        return Err("general: assigns from a borrowed parameter".into());
+                    }
+                    Val::Other => self.push(Op::ReplaceFresh(to), span),
+                }
+            }
+            Some(Val::Borrowed) => return Err("general: assigns to a borrowed parameter".into()),
+            _ => {
+                // 写入跟踪值或借用形参的成员需要独占访问与可变性检查，根级模型未表达，报告范围外。
+                if !matches!(self.name(target)?, Some(Val::Other)) && self.touches(target)? {
+                    return Err("general: writes into a tracked or borrowed value".into());
+                }
+                // 写入未跟踪位置（字段、元素或 Copyable 局部）：跟踪值整值移入。
+                match rhs {
+                    Val::Place(local, at) => self.push(Op::Move(local), at),
+                    Val::Borrowed => {
+                        return Err("general: stores a borrowed parameter".into());
+                    }
+                    Val::Other => {}
+                }
+                if !matches!(self.name(target)?, Some(Val::Other)) {
+                    self.read_expr(target)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 已解析调用或构造：先按源码次序求值非名称实参，再以一次 `CallUnit` 取得各名称实参的权限。
+    fn call(&mut self, expr: ExpressionId, span: Span) -> Result<(), String> {
+        let Expression::Call {
+            callee, arguments, ..
+        } = self.src.expression(expr)?.payload()
+        else {
+            unreachable!("调用方已匹配 Call");
+        };
+        let (callee, arguments) = (*callee, arguments.clone());
+        let id = self.src.id(expr);
+        let mut operands = Vec::new();
+        if let Some(call) = self.src.typed.call(id) {
+            if let Some(receiver) = call.receiver() {
+                if let UnitCallReceiverOrigin::Expression(receiver_expr) = receiver.origin() {
+                    operands.push(Operand {
+                        value: receiver_expr.expression(),
+                        mode: receiver.mode(),
+                        marker: None,
+                    });
+                }
+            } else if !matches!(self.src.expression(callee)?.payload(), Expression::Name) {
+                self.read_expr(callee)?;
+            }
+            let mut by_argument: Vec<_> = call.arguments().to_vec();
+            by_argument.sort_by_key(|binding| binding.argument_index());
+            if by_argument.len() != arguments.len() {
+                return Err("general: call arguments differ from the selected binding".into());
+            }
+            for (syntax, binding) in arguments.iter().zip(&by_argument) {
+                operands.push(Operand {
+                    value: syntax.value,
+                    mode: binding.mode(),
+                    marker: match syntax.mode_marker {
+                        Some(ParameterModeMarker::Inout(marker)) => Some(marker.start()),
+                        _ => None,
+                    },
+                });
+            }
+        } else if let Some(construction) = self.src.typed.construction(id) {
+            let mut ordered: Vec<_> = construction.arguments().to_vec();
+            ordered.sort_by_key(|argument| argument.evaluation_index());
+            for argument in ordered {
+                operands.push(Operand {
+                    value: argument.argument().expression(),
+                    mode: argument.mode(),
+                    marker: None,
+                });
+            }
+        } else {
+            return Err(format!(
+                "general: call without a selected target {}",
+                self.callee_kind(callee)?
+            ));
+        }
+
+        let mut parameters = Vec::new();
+        let mut taken = Vec::new();
+        for operand in operands {
+            let mode = match operand.mode {
+                ParameterMode::Value => Mode::Own,
+                ParameterMode::Borrow => Mode::Shared,
+                ParameterMode::Inout => Mode::Inout,
+            };
+            if operand.mode == ParameterMode::Value {
+                self.reject_component_move(operand.value)?;
+            } else if operand.mode == ParameterMode::Inout
+                && !matches!(self.name(operand.value)?, Some(Val::Place(..)))
+                && self.touches(operand.value)?
+            {
+                // 字段或借用形参上的独占借用需要字段级冲突与可变性检查，根级模型未表达。
+                return Err(
+                    "general: exclusive borrow of a component or borrowed parameter".into(),
+                );
+            } else if let Some((local, at)) = self.member_root(operand.value)? {
+                // 成员的共享借用投影成根的 Shared 借用：仍要求根可用，并与同一调用中
+                // 整根的交付或独占借用冲突。
+                parameters.push(Parameter {
+                    ty: self.locals[local].ty,
+                    mode,
+                });
+                taken.push(Argument { local, span: at });
+                continue;
+            }
+            // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作；
+            // 后续操作数再触及这些根时求值顺序会被调换，报告为范围外。
+            let earlier: Vec<usize> = taken.iter().map(|argument| argument.local).collect();
+            if !earlier.is_empty()
+                && self.name(operand.value)?.is_none()
+                && self.mentions(operand.value, &earlier)?
+            {
+                return Err("general: operand touches a root reserved by the same call".into());
+            }
+            match self.value(operand.value)? {
+                Val::Place(local, mut at) => {
+                    if let Some(start) = operand.marker {
+                        at.start = start;
+                    }
+                    parameters.push(Parameter {
+                        ty: self.locals[local].ty,
+                        mode,
+                    });
+                    taken.push(Argument { local, span: at });
+                }
+                Val::Borrowed if operand.mode == ParameterMode::Value => {
+                    return Err("general: consumes a borrowed parameter".into());
+                }
+                Val::Borrowed | Val::Other => {}
+            }
+        }
+        if !taken.is_empty() {
+            self.callees.push(parameters);
+            let callee = self.callees.len() - 1;
+            self.push(
+                Op::CallUnit {
+                    callee,
+                    arguments: taken,
+                },
+                span,
+            );
+        }
+        Ok(())
+    }
+
+    /// 语句级表达式：控制流在此建立块，其余表达式按读取处理。
+    pub(super) fn expression_statement(&mut self, expr: ExpressionId) -> Result<(), String> {
+        let node = self.src.expression(expr)?;
+        match node.payload().clone() {
+            Expression::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.read_expr(condition)?;
+                let (then_block, join) = (self.block(), self.block());
+                let else_block = if else_branch.is_some() {
+                    self.block()
+                } else {
+                    join
+                };
+                self.finish(Edge::Branch(then_block, else_block));
+                self.current = then_block;
+                self.arm(then_branch)?;
+                self.finish(Edge::Goto(join));
+                if let Some(otherwise) = else_branch {
+                    self.current = else_block;
+                    self.arm(otherwise)?;
+                    self.finish(Edge::Goto(join));
+                }
+                self.current = join;
+                Ok(())
+            }
+            Expression::When {
+                subject, entries, ..
+            } => {
+                if let Some(subject) = subject {
+                    self.read_expr(subject)?;
+                }
+                self.when(&entries)
+            }
+            Expression::Return { value, .. } => {
+                if let Some(value) = value {
+                    self.consume(value)?;
+                }
+                self.close_to(0);
+                self.jump(Edge::Return);
+                Ok(())
+            }
+            Expression::Break { .. } | Expression::Continue { .. } => {
+                let is_break = matches!(node.payload(), Expression::Break { .. });
+                let target = self.loops.last().ok_or("general: jump outside a loop")?;
+                let (to, depth) = (
+                    if is_break { target.exit } else { target.header },
+                    target.depth,
+                );
+                self.close_to(depth);
+                self.jump(Edge::Goto(to));
+                Ok(())
+            }
+            _ => self.read_expr(expr),
+        }
+    }
+
+    /// 逐个条件测试 `when` 的各臂；没有 else 臂时，最后一次测试失败直接汇合。
+    fn when(&mut self, entries: &[WhenEntry]) -> Result<(), String> {
+        let join = self.block();
+        for entry in entries {
+            if entry.else_span.is_some() {
+                self.arm(entry.body)?;
+                self.finish(Edge::Goto(join));
+                self.current = join;
+                return Ok(());
+            }
+            for condition in &entry.conditions {
+                match condition {
+                    WhenCondition::Expression(expression)
+                    | WhenCondition::Contains { expression, .. } => self.read_expr(*expression)?,
+                    WhenCondition::TypeTest { .. } => {}
+                }
+            }
+            let (body, next) = (self.block(), self.block());
+            self.finish(Edge::Branch(body, next));
+            self.current = body;
+            self.arm(entry.body)?;
+            self.finish(Edge::Goto(join));
+            self.current = next;
+        }
+        self.finish(Edge::Goto(join));
+        self.current = join;
+        Ok(())
+    }
+}

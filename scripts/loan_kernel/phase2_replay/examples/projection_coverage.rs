@@ -12,6 +12,8 @@ mod cleanup_input;
 #[allow(dead_code, unused_imports)]
 #[path = "../tests/field_input/mod.rs"]
 mod field_input;
+#[path = "../tests/general_input/mod.rs"]
+mod general_input;
 #[allow(dead_code, unused_imports)]
 #[path = "../tests/host/mod.rs"]
 mod host;
@@ -24,10 +26,12 @@ mod whole_call_input;
 
 use koven_offline_kernel::{Failure, field_values, input::Input, ownership::check_flow};
 use lang_frontend::{
+    analysis::{UnitSourceDescriptor, analyze_basic_unit_ownership, analyze_unit_names},
     diagnostic::Severity,
     lexer::lex,
     parser::{Item, NameMarker, parse_file},
     source::SourceMap,
+    type_checking::{check_compilation_unit_types, standard_environments},
 };
 use std::{
     collections::BTreeMap,
@@ -66,6 +70,17 @@ const PROJECTIONS: [(&str, Projection); 6] = [
     }),
 ];
 
+/// 通用投影的累计结果：无移动专属槽的函数单列，其余与前端逐函数对照。
+#[derive(Default)]
+struct General {
+    trivial: usize,
+    same_span: usize,
+    cells: BTreeMap<String, usize>,
+    reasons: BTreeMap<String, usize>,
+    mismatches: Vec<String>,
+    panics: usize,
+}
+
 /// 一个投影的累计结果。
 #[derive(Default)]
 struct Tally {
@@ -102,7 +117,10 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 }
 
 /// 返回无 Error 诊断文件中按源码顺序的顶层具名函数；带错文件返回 None。
-fn top_functions(text: &str) -> Result<Option<Vec<String>>, String> {
+/// 顶层函数名及其条目区间 `[start, end)`。
+type Functions = Vec<(String, usize, usize)>;
+
+fn top_functions(text: &str) -> Result<Option<Functions>, String> {
     let mut sources = SourceMap::new();
     let id = sources
         .add_source("coverage.ko".to_string(), text.to_string())
@@ -119,7 +137,9 @@ fn top_functions(text: &str) -> Result<Option<Vec<String>>, String> {
     }
     let mut names = Vec::new();
     for &root in parsed.roots() {
-        let mut item = parsed.ast().items().get(root).map_err(|e| e.to_string())?;
+        let node = parsed.ast().items().get(root).map_err(|e| e.to_string())?;
+        let (start, end) = (node.span().start(), node.span().end());
+        let mut item = node;
         while let Item::Modified { declaration, .. } = item.payload() {
             item = parsed
                 .ast()
@@ -132,15 +152,63 @@ fn top_functions(text: &str) -> Result<Option<Vec<String>>, String> {
             ..
         } = item.payload()
         {
-            names.push(
-                sources
-                    .slice(*span)
-                    .map_err(|e| format!("{e:?}"))?
-                    .to_string(),
-            );
+            let name = sources.slice(*span).map_err(|e| format!("{e:?}"))?;
+            names.push((name.to_string(), start, end));
         }
     }
     Ok(Some(names))
+}
+
+/// 前端 Phase 3 对整个文件报告的 Error 诊断主区间起点；名称或类型阶段已报错时返回 None。
+/// 前端自身不支持而非语义拒绝的诊断：`UNSUPPORTED_BORROW_FLOW`、
+/// `UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE` 与 `UNSUPPORTED_LEGACY_RECEIVER`。
+const UNSUPPORTED: [&str; 3] = ["L0164", "L0167", "L0170"];
+
+fn frontend_rejections(text: &str) -> Result<Option<Vec<(usize, bool)>>, String> {
+    let mut sources = SourceMap::new();
+    let id = sources
+        .add_source("coverage.ko".to_string(), text.to_string())
+        .map_err(|e| format!("{e:?}"))?;
+    let (names_env, types_env) = standard_environments();
+    let snapshot = analyze_unit_names(
+        sources,
+        vec![UnitSourceDescriptor::memory_document(id)],
+        names_env,
+    )
+    .map_err(|e| e.to_string())?;
+    if !snapshot.names().diagnostics().is_empty() {
+        return Ok(None);
+    }
+    let Some(names) = snapshot.validated_names() else {
+        return Ok(None);
+    };
+    let inputs = snapshot.inputs();
+    let typed = check_compilation_unit_types(snapshot.sources(), &inputs, names, &types_env)
+        .map_err(|e| e.to_string())?;
+    if !typed.diagnostics().is_empty() {
+        return Ok(None);
+    }
+    // 前端内部错误只使该文件不可对照，不中断统计。
+    let Ok(Ok((_, owned))) =
+        analyze_basic_unit_ownership(snapshot.sources(), &inputs, names, &types_env, typed)
+            .map(|outcome| outcome.into_result())
+    else {
+        return Ok(None);
+    };
+    Ok(Some(
+        owned
+            .diagnostics()
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| {
+                let code = d.code().to_string();
+                (
+                    d.primary_span().start(),
+                    UNSUPPORTED.contains(&code.as_str()),
+                )
+            })
+            .collect(),
+    ))
 }
 
 /// 把拒绝原因归类：去掉数字和引号内的名称，只保留前 72 个字符。
@@ -174,9 +242,20 @@ fn failure_name(failure: &Failure) -> String {
 }
 
 fn verdict(input: Input) -> String {
+    verdict_at(input).0
+}
+
+/// 可用性内核的结论；拒绝时另给主区间起点。
+fn verdict_at(input: Input) -> (String, Option<usize>) {
     match check_flow(input) {
-        Ok(()) => "accept".into(),
-        Err(failure) => failure_name(&failure),
+        Ok(()) => ("accept".into(), None),
+        Err(failure) => {
+            let at = match failure {
+                Failure::Reject { span, .. } => Some(span.start),
+                _ => None,
+            };
+            (failure_name(&failure), at)
+        }
     }
 }
 
@@ -202,14 +281,85 @@ fn run() -> Result<(), String> {
     panic::set_hook(Box::new(|_| {}));
     let (mut functions, mut skipped, mut any) = (0, 0, 0);
     let mut tallies: Vec<Tally> = PROJECTIONS.iter().map(|_| Tally::default()).collect();
+    let mut general = General::default();
     for file in &files {
         let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
         let Some(names) = top_functions(&text)? else {
             skipped += 1;
             continue;
         };
-        for name in &names {
+        let frontend = frontend_rejections(&text)?;
+        for (name, start, end) in &names {
             functions += 1;
+            match panic::catch_unwind(AssertUnwindSafe(|| general_input::project(&text, name))) {
+                Ok(Ok(projection)) if projection.tracked == 0 => {
+                    general.trivial += 1;
+                    // 无跟踪槽时内核无从拒绝；前端在函数内仍有语义拒绝，说明投影漏掉了某种效果。
+                    if frontend.as_ref().is_some_and(|spans| {
+                        spans
+                            .iter()
+                            .any(|(s, unsupported)| start <= s && s < end && !unsupported)
+                    }) {
+                        general
+                            .mismatches
+                            .push(format!("{}:{name} trivial_frontend_reject", file.display()));
+                    }
+                }
+                Ok(Ok(projection)) => {
+                    let (kernel, at) = verdict_at(projection.input);
+                    let inside: Option<Vec<bool>> = frontend.as_ref().map(|spans| {
+                        spans
+                            .iter()
+                            .filter(|(s, _)| start <= s && s < end)
+                            .map(|(_, unsupported)| *unsupported)
+                            .collect()
+                    });
+                    let v1 = inside.as_ref().map(|flags| flags.iter().any(|u| !u));
+                    let v1_unsupported = inside
+                        .as_ref()
+                        .is_some_and(|flags| !flags.is_empty() && flags.iter().all(|u| *u));
+                    let cell = match (kernel.as_str(), v1) {
+                        _ if v1_unsupported => "frontend_unsupported".to_string(),
+                        (_, None) => "frontend_unavailable".to_string(),
+                        ("accept", Some(false)) => "both_accept".to_string(),
+                        (k, Some(true)) if k.starts_with("reject") => "both_reject".to_string(),
+                        ("accept", Some(true)) => "frontend_only_reject".to_string(),
+                        (k, Some(false)) if k.starts_with("reject") => {
+                            "kernel_only_reject".to_string()
+                        }
+                        (k, Some(_)) => format!("kernel_{k}"),
+                    };
+                    if !matches!(
+                        cell.as_str(),
+                        "both_accept" | "both_reject" | "frontend_unsupported"
+                    ) {
+                        general
+                            .mismatches
+                            .push(format!("{}:{name} {cell} {kernel}", file.display()));
+                    }
+                    // 双方都拒绝时，核对内核的主区间是否落在前端某条诊断的主区间起点上。
+                    if cell == "both_reject"
+                        && let (Some(at), Some(spans)) = (at, frontend.as_ref())
+                    {
+                        if spans.iter().any(|(s, _)| start <= s && s < end && *s == at) {
+                            general.same_span += 1;
+                        } else {
+                            let inside: Vec<usize> = spans
+                                .iter()
+                                .filter(|(s, _)| start <= s && s < end)
+                                .map(|(s, _)| *s)
+                                .collect();
+                            general.mismatches.push(format!(
+                                "{}:{name} reject_span_differs at={at} frontend={inside:?}",
+                                file.display()
+                            ));
+                        }
+                    }
+                    *general.cells.entry(cell).or_default() += 1;
+                }
+                Ok(Err(reason)) => *general.reasons.entry(bucket(&reason)).or_default() += 1,
+                Err(_) => general.panics += 1,
+            }
             let mut covered = false;
             for ((_, project), tally) in PROJECTIONS.iter().zip(&mut tallies) {
                 match panic::catch_unwind(AssertUnwindSafe(|| project(&text, name))) {
@@ -246,6 +396,27 @@ fn run() -> Result<(), String> {
         for (reason, count) in top.into_iter().take(reasons) {
             println!("  {count}\t{reason}");
         }
+    }
+    let compared: usize = general.cells.values().sum();
+    let cells: Vec<String> = general
+        .cells
+        .iter()
+        .map(|(k, n)| format!("{k}={n}"))
+        .collect();
+    println!(
+        "general\ttrivial={}\twith_slots={compared}\tpanics={}\tsame_reject_span={}\t[{}]",
+        general.trivial,
+        general.panics,
+        general.same_span,
+        cells.join(", ")
+    );
+    let mut top: Vec<_> = general.reasons.iter().collect();
+    top.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    for (reason, count) in top.into_iter().take(reasons) {
+        println!("  {count}\t{reason}");
+    }
+    for mismatch in &general.mismatches {
+        println!("  mismatch\t{mismatch}");
     }
     Ok(())
 }
