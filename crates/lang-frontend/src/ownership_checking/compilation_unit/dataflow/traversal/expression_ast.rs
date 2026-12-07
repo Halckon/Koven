@@ -95,9 +95,17 @@ impl Checker<'_> {
             | Expression::TypeTest {
                 expression: operand,
                 ..
-            }
-            | Expression::Propagate { value: operand, .. } => {
-                self.check_expression(operand, state, ExpressionUse::Read)
+            } => self.check_expression(operand, state, ExpressionUse::Read),
+            Expression::Propagate { value: operand, .. } => {
+                let mut flows = self.check_expression(operand, state, ExpressionUse::Read)?;
+                if self
+                    .typed
+                    .expression_falls_through(self.unit_expression(id))
+                    == Some(false)
+                {
+                    flows.next = None;
+                }
+                Ok(flows)
             }
             Expression::Binary {
                 left,
