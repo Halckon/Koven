@@ -1,5 +1,26 @@
 # 完成 Specs
 
+- [SPEC-0654](0654-f6-codegen-string-ownership-operand-machine-proof.md)：F6 `lang-codegen-kernel/string_ownership_operand` String 视图操作数可用性与独占借用冲突双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0653](0653-f6-codegen-range-view-admission-machine-proof.md)：F6 `lang-codegen-kernel/range_view_admission` `RangeView` 嵌入槽位禁用与源列表准入双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0652](0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md)：F6 `lang-codegen-kernel/ssa_aggregate_union_gate` SSA 聚合与标签联合所有权推导双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0651](0651-f6-codegen-carry-column-dedup-machine-proof.md)：F6 `lang-codegen-kernel/carry_column_dedup` Carry 列与单前沿槽位复用/追加双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0650](0650-f6-codegen-dominance-order-gate-machine-proof.md)：F6 `lang-codegen-kernel/dominance_order_gate` SSA 定义先于使用与 CFG 支配关系裁决双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0649](0649-f6-codegen-scoped-effect-gate-machine-proof.md)：F6 `lang-codegen-kernel/scoped_effect_gate` 作用域可调用包单退出门禁与无环遍历双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0648](0648-f6-codegen-inout-alias-disjointness-machine-proof.md)：F6 `lang-codegen-kernel/inout_alias_disjointness` `inout` 独占借用不相交性与写回激活门禁双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0647](0647-f6-codegen-map-container-admission-machine-proof.md)：F6 `lang-codegen-kernel/map_container_admission` Map 值存储、可空 Map 互斥与 NullableHandle 准入双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0646](0646-f6-codegen-decimal-buffer-bound-machine-proof.md)：F6 `lang-codegen-kernel/decimal_buffer_bound` LLVM 十进制格式化缓冲区上界与位数计数双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0645](0645-f6-codegen-closure-capture-slots-machine-proof.md)：F6 `lang-codegen-kernel/closure_capture_slots` 具体闭包捕获与环境聚合槽位匹配双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0644](0644-f6-codegen-named-type-identity-machine-proof.md)：F6 `lang-codegen-kernel/named_type_identity` 命名 SSA 类型身份与索引一致性双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0643](0643-f6-codegen-callable-view-admission-machine-proof.md)：F6 `lang-codegen-kernel/callable_view_admission` `CallableView` 参数、返回与存储槽位准入双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0642](0642-f6-codegen-deinit-signature-gate-machine-proof.md)：F6 `lang-codegen-kernel/deinit_signature_gate` `deinit` 析构签名与入口参数门禁双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0641](0641-f6-codegen-e2-occurrence-bounds-machine-proof.md)：F6 `lang-codegen-kernel/e2_occurrence_bounds` E2 双源出现基数与键映射双射双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0640](0640-f6-codegen-tagged-union-storage-machine-proof.md)：F6 `lang-codegen-kernel/tagged_union_storage` Tagged Union 底层存储单元计数双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0639](0639-f6-codegen-llvm-int-width-machine-proof.md)：F6 `lang-codegen-kernel/llvm_int_width` LLVM 后端整数位宽分类双射双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0638](0638-f6-codegen-verify-type-rules-machine-proof.md)：F6 `lang-codegen-kernel/ssa_verify_type_rules` SSA 类型校验位宽、签名返回与 Map 键门禁双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0637](0637-f6-codegen-layout-align-machine-proof.md)：F6 `lang-codegen-kernel/target_layout_align` 目标布局对齐、无符号位宽上限与字段累加双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0636](0636-f6-codegen-call-abi-machine-proof.md)：F6 `lang-codegen-kernel/call_abi_arity` 调用 ABI 结果位次与借用槽边界双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0635](0635-f6-codegen-type-ownership-machine-proof.md)：F6 `lang-codegen-kernel/ssa_type_ownership` 聚合类型所有权格合并律双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
+- [SPEC-0634](0634-f6-codegen-inline-nullable-machine-proof.md)：F6 `lang-codegen-kernel/inline_nullable_niche` 内联空指针优化与整数范围类型端点双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
 - [SPEC-0633](0633-f6-cli-d10-admission-failure-machine-proof.md)：F6 `lang-cli-kernel/d10_admission_failure` 实验 D10 所有权准入失败诊断与延迟分流双轨证明，经 PR #639 远端主 CI 与 F6 双轨作业验收合入 `main@ab09e64a5` 归档。
 - [SPEC-0632](0632-f6-cli-package-component-machine-proof.md)：F6 `lang-cli-kernel/package_component_match` 单文件包段路径组件匹配与逻辑段计数双轨证明，经 PR #639 远端主 CI 与 F6 双轨作业验收合入 `main@ab09e64a5` 归档。
 - [SPEC-0631](0631-f6-cli-selector-guard-machine-proof.md)：F6 `lang-cli-kernel/selector_segments_guard` 项目入口选择器点分段非空与全合法校验双轨证明，经 PR #639 远端主 CI 与 F6 双轨作业验收合入 `main@ab09e64a5` 归档。
@@ -166,7 +187,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 595 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 616 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

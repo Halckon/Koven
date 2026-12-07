@@ -190,22 +190,43 @@ impl ClosureLoans {
     ) -> bool {
         let source = self.take_sources[&instruction.id];
         let captures = self.dependencies(source);
-        let kind = if source != owner && !captures.is_disjoint(self.dependencies(owner)) {
-            // Equal or overlapping unions cannot prove which loans the replaced
-            // and currently stored values own on each incoming path.
-            VerifyErrorKind::OperationContract {
-                reason: "root take has ambiguous capture loans after a raw place write",
-            }
-        } else if let Some(&loan) = captures.iter().find(|loan| !state.loans.contains(loan)) {
-            VerifyErrorKind::LoanInactive { loan }
-        } else if source != owner
-            && let Some(holder) = captures
+        let source_differs = source != owner;
+        let captures_overlap = source_differs && !captures.is_disjoint(self.dependencies(owner));
+        let inactive_loan = captures
+            .iter()
+            .copied()
+            .find(|loan| !state.loans.contains(loan));
+        let live_holder = if source_differs && !captures_overlap && inactive_loan.is_none() {
+            captures
                 .iter()
                 .find_map(|loan| self.live_owner_holding(*loan, state))
-        {
-            VerifyErrorKind::OwnerLoanConflict { value: holder }
         } else {
-            return true;
+            None
+        };
+        let kind = match lang_codegen_kernel::closure_root_take_gate::check_root_take_ready(
+            source_differs,
+            captures_overlap,
+            inactive_loan.is_some(),
+            live_holder.is_some(),
+        ) {
+            lang_codegen_kernel::closure_root_take_gate::RootTakeVerdict::AmbiguousCaptures => {
+                // Equal or overlapping unions cannot prove which loans the replaced
+                // and currently stored values own on each incoming path.
+                VerifyErrorKind::OperationContract {
+                    reason: "root take has ambiguous capture loans after a raw place write",
+                }
+            }
+            lang_codegen_kernel::closure_root_take_gate::RootTakeVerdict::LoanInactive => {
+                VerifyErrorKind::LoanInactive {
+                    loan: inactive_loan.expect("checked inactive capture"),
+                }
+            }
+            lang_codegen_kernel::closure_root_take_gate::RootTakeVerdict::OwnerLoanConflict => {
+                VerifyErrorKind::OwnerLoanConflict {
+                    value: live_holder.expect("checked live holder"),
+                }
+            }
+            lang_codegen_kernel::closure_root_take_gate::RootTakeVerdict::Ready => return true,
         };
         errors.push(error(
             kind,
@@ -307,18 +328,33 @@ pub(super) fn apply_construct(
                     errors,
                     "capturing a callable view requires proved current capture contents",
                 );
-                if !state.loans.contains(loan) {
-                    errors.push(error(
-                        VerifyErrorKind::LoanInactive { loan: *loan },
-                        location.clone(),
-                        origin,
-                    ));
-                } else if let Some(owner) = closure_loans.live_owner_holding(*loan, state) {
-                    errors.push(error(
-                        VerifyErrorKind::OwnerLoanConflict { value: owner },
-                        location.clone(),
-                        origin,
-                    ));
+                let loan_active = state.loans.contains(loan);
+                let live_holder = if loan_active {
+                    closure_loans.live_owner_holding(*loan, state)
+                } else {
+                    None
+                };
+                match lang_codegen_kernel::closure_root_take_gate::check_shared_capture_operand(
+                    loan_active,
+                    live_holder.is_some(),
+                ) {
+                    lang_codegen_kernel::closure_root_take_gate::SharedCaptureVerdict::LoanInactive => {
+                        errors.push(error(
+                            VerifyErrorKind::LoanInactive { loan: *loan },
+                            location.clone(),
+                            origin,
+                        ));
+                    }
+                    lang_codegen_kernel::closure_root_take_gate::SharedCaptureVerdict::OwnerLoanConflict => {
+                        errors.push(error(
+                            VerifyErrorKind::OwnerLoanConflict {
+                                value: live_holder.expect("checked live holder"),
+                            },
+                            location.clone(),
+                            origin,
+                        ));
+                    }
+                    lang_codegen_kernel::closure_root_take_gate::SharedCaptureVerdict::Valid => {}
                 }
             }
         }

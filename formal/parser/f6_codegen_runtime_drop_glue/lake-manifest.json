@@ -1,0 +1,5 @@
+{"version": "1.1.0",
+ "packagesDir": ".lake/packages",
+ "packages": [],
+ "name": "f6_codegen_runtime_drop_glue",
+ "lakeDir": ".lake"}

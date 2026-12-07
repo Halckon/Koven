@@ -46,7 +46,7 @@ accepted
 
 ## 关联
 
-- 相关 Spec：[SPEC-0634](../../specs/active/0634-f6-codegen-inline-nullable-machine-proof.md)、[SPEC-0635](../../specs/active/0635-f6-codegen-type-ownership-machine-proof.md)、[SPEC-0636](../../specs/active/0636-f6-codegen-call-abi-machine-proof.md)
+- 相关 Spec：[SPEC-0634](../../archive/specs/0634-f6-codegen-inline-nullable-machine-proof.md)、[SPEC-0635](../../archive/specs/0635-f6-codegen-type-ownership-machine-proof.md)、[SPEC-0636](../../archive/specs/0636-f6-codegen-call-abi-machine-proof.md)
 - 局部扩展的 ADR：[ADR-0002](0002-bootstrap-workspace-layout.md)、[ADR-0042](0042-lang-cli-kernel-workspace-member.md)
 - 取代的 ADR：无
 - 被以下 ADR 取代：无

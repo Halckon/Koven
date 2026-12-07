@@ -13,15 +13,22 @@ pub(super) fn is_int_list(module: &Module, ty: SsaTypeId) -> bool {
 }
 
 pub(super) fn signature(module: &Module, f: &Function, parameters: &[EntityId]) -> bool {
-    let [list, incoming, flag] = parameters else {
-        return false;
+    let (list_ok, carrier_ok, flag_ok) = match parameters {
+        [list, incoming, flag] => (
+            matches!(f.entity(*list).map(|v| v.ty), Some(EntityType::Value(ty)) if is_int_list(module, ty)),
+            matches!(incoming, EntityId::Value(_)) && is_carrier(module, f, *incoming),
+            matches!(f.entity(*flag).map(|v| v.ty), Some(EntityType::Loan { kind: LoanKind::Shared, target })
+                if module.type_kind(target) == Some(&SsaTypeKind::Boolean)),
+        ),
+        _ => (false, false, false),
     };
-    f.blocks.len() == 4
-        && matches!(f.entity(*list).map(|v| v.ty), Some(EntityType::Value(ty)) if is_int_list(module, ty))
-        && matches!(incoming, EntityId::Value(_))
-        && is_carrier(module, f, *incoming)
-        && matches!(f.entity(*flag).map(|v| v.ty), Some(EntityType::Loan { kind: LoanKind::Shared, target })
-            if module.type_kind(target) == Some(&SsaTypeKind::Boolean))
+    lang_codegen_kernel::rhs_join_gate::is_rhs_join_signature(
+        parameters.len(),
+        f.blocks.len(),
+        list_ok,
+        carrier_ok,
+        flag_ok,
+    )
 }
 
 fn receive(f: &Function, edge: &Edge, owner: EntityId) -> Option<EntityId> {
@@ -131,16 +138,27 @@ pub(super) fn verify(module: &Module, f: &Function) -> Option<()> {
     let incoming = f.block(when_false.target)?;
     let local_done = blocks_branch(local)?;
     let incoming_done = blocks_branch(incoming)?;
-    if local_done.target != incoming_done.target {
-        return None;
-    }
     let done = f.block(local_done.target)?;
-    if [entry.id, local.id, incoming.id, done.id]
+    let distinct_four = [entry.id, local.id, incoming.id, done.id]
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>()
         .len()
-        != 4
-    {
+        == 4;
+    let carrier_count = |block: &Block| {
+        block
+            .parameters
+            .iter()
+            .copied()
+            .filter(|id| is_carrier(module, f, *id))
+            .count()
+    };
+    if !lang_codegen_kernel::rhs_join_gate::is_rhs_diamond_topology(
+        local_done.target == incoming_done.target,
+        distinct_four,
+        carrier_count(local),
+        carrier_count(incoming),
+        carrier_count(done),
+    ) {
         return None;
     }
 
@@ -148,18 +166,8 @@ pub(super) fn verify(module: &Module, f: &Function) -> Option<()> {
     let local_cb = receive(f, when_true, *cb)?;
     let incoming_list = receive(f, when_false, *list)?;
     let incoming_cb = receive(f, when_false, *cb)?;
-    for (block, expected) in [(local, local_cb), (incoming, incoming_cb)] {
-        if !is_carrier(module, f, expected)
-            || block
-                .parameters
-                .iter()
-                .copied()
-                .filter(|id| is_carrier(module, f, *id))
-                .count()
-                != 1
-        {
-            return None;
-        }
+    if !is_carrier(module, f, local_cb) || !is_carrier(module, f, incoming_cb) {
+        return None;
     }
     let constructed = formed_and_retired(module, f, local, local_list, local_cb)?;
     let false_ops = relevant(f, incoming)?;
@@ -173,16 +181,7 @@ pub(super) fn verify(module: &Module, f: &Function) -> Option<()> {
     }
 
     let selected = receive(f, local_done, constructed)?;
-    if receive(f, incoming_done, incoming_cb)? != selected
-        || !is_carrier(module, f, selected)
-        || done
-            .parameters
-            .iter()
-            .copied()
-            .filter(|id| is_carrier(module, f, *id))
-            .count()
-            != 1
-    {
+    if receive(f, incoming_done, incoming_cb)? != selected || !is_carrier(module, f, selected) {
         return None;
     }
     let last = relevant(f, done)?;
@@ -190,12 +189,25 @@ pub(super) fn verify(module: &Module, f: &Function) -> Option<()> {
         return None;
     };
     let terminator = done.terminator.as_ref()?;
-    (matches!(invoke.operation, Operation::CallableInvoke { callable, ref arguments }
-            if EntityId::Value(callable) == selected && arguments.is_empty())
-        && matches!(dispose.operation, Operation::Drop { owner } if EntityId::Value(owner) == selected)
-        && invoke.results.is_empty()
-        && dispose.results.is_empty()
-        && terminator.abort.is_none()
-        && matches!(&terminator.kind, TerminatorKind::Return { values } if values.is_empty()))
-        .then_some(())
+    let (invoke_matches, invoke_args_empty) = match &invoke.operation {
+        Operation::CallableInvoke {
+            callable,
+            arguments,
+        } => (EntityId::Value(*callable) == selected, arguments.is_empty()),
+        _ => (false, false),
+    };
+    let drop_matches = matches!(
+        dispose.operation,
+        Operation::Drop { owner } if EntityId::Value(owner) == selected
+    );
+    lang_codegen_kernel::rhs_join_gate::is_rhs_done_terminal_valid(
+        invoke_matches,
+        invoke_args_empty,
+        invoke.results.is_empty(),
+        drop_matches,
+        dispose.results.is_empty(),
+        terminator.abort.is_none(),
+        matches!(&terminator.kind, TerminatorKind::Return { values } if values.is_empty()),
+    )
+    .then_some(())
 }
