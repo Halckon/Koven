@@ -99,12 +99,12 @@ def main() -> None:
         disk_dirs = {
             f"formal/v2_kernel/{p.name}"
             for p in (REPO_ROOT / "formal/v2_kernel").iterdir()
-            if p.is_dir() and p.name.startswith("kb")
+            if p.is_dir() and (p / "lakefile.lean").is_file()
         }
         missing_from_manifest = sorted(disk_dirs - seen_dirs)
         if missing_from_manifest:
             sys.exit(
-                f"error: formal/v2_kernel/kb* directories missing from manifest: {missing_from_manifest}"
+                f"error: formal/v2_kernel Lean packages missing from manifest: {missing_from_manifest}"
             )
 
     selected = [

@@ -2,16 +2,21 @@
 
 > **性质**：非规范设计期形式化模型 · **工具链**：`leanprover/lean4:v4.14.0`（零 Mathlib） · **证据等级**：`proved (model, unbounded)`
 
-本目录落实 [v2 内核形式化验证提案](../../docs/proposals/v2-kernel-formal-verification-plan.md) §2 的设计期小演算机证，对应 KB1–KB5 四组基底核心不变量。所有模块保持零第三方依赖，不修改现行 Guide 规则，也不改变生产编译器路径。
+本目录落实 [v2 内核形式化验证提案](../../docs/proposals/v2-kernel-formal-verification-plan.md) §2 / §4 与 [离线所有权内核形式化验证](../../docs/proposals/offline-kernel-formal-verification.md)（T1–T5）的设计期小演算机证。所有模块保持零第三方依赖，不修改现行 Guide 规则，也不改变生产编译器路径。
 
-## 模块清单
+## 模块清单（9 包 / 81 条无界模型级定理）
 
-| 目录 | 模块 | 对应基底 | 定理数 | 核心证明内容 |
-|---|---|---|---|---|
+| 目录 | 模块 | 对应基底 / 性质 | 定理数 | 核心证明内容 |
+|---|---|---|---:|---|
 | `kb1_drop_obligation` | `V2Kb1DropObligation` | KB1 | 10 | 三值可用性半格、D10 裸指针屏障与存活借用屏障、单轨出口清理恰好一次/零双重释放、`open` 解除外层 `deinit` 并移交字段义务 |
-| `kb2_kb3_loan_origin` | `V2Kb2Kb3LoanOrigin` | KB2 / KB3 | 10 | 任意深度 `Place` 路径重叠代数（自反、对称、异根不相交、同层兄弟字段任意后缀不相交）、K1 冲突矩阵单调性、Origin 并集上界与膨胀步、K3 可观察持有者保活 |
+| `kb2_kb3_loan_origin` | `V2Kb2Kb3LoanOrigin` | KB2 / KB3 | 10 | 任意深度 `Place` 路径重叠代数、K1 冲突矩阵单调性、Origin 并集上界与膨胀步、K3 可观察持有者保活 |
 | `kb4_capability_derivation` | `V2Kb4CapabilityDerivation` | KB4 | 8 | 能力条件合取代数与单调性、任意长度结构体 `unsat` 不可伪造、`deinit` 阻断 `Copyable`/`EarlyDrop`、`borrow T` / `Arc<T>` / `Weak<T>` 跨能力公理 |
 | `kb5_existential_abstraction` | `V2Kb5ExistentialAbstraction` | KB5 | 8 | `pack` 零隐式分配与能力位/析构表保持、X1 槽位与载荷覆盖判定、X2+X4 存在类型打开关闭 `swap`/`overwrite` 漏洞、`same` 模式保持与 K12 非对称细化 |
+| `cfg_worklist_termination` | `V2CfgWorklistTermination` | T1 / T2 | 14 | 任意块数 `B` 与槽数 `S` 下工作表转移次数严格上界 `B * (1 + 2 * S)`（不依赖转移函数单调性） |
+| `cfg_acyclic_soundness` | `V2CfgAcyclicSoundness` | T3 / T4 | 8 | 任意长度无环操作序列的抽象-具体相容保持与运行期检查可靠性（T3），以及 `ReplaceFrom` 逐槽合流不可分反例（T4） |
+| `kb6_kb8_cell_suspend` | `V2Kb6Kb8CellSuspend` | KB6 / KB8 | 8 | `deinit`/同步函数禁挂起（S0）、K12 挂起细化、S6 挂起前必析构与 S2 帧保留三类判定、S5 并行全帧可转移、S7 帧销毁清单无漏、K19 内部可变流向门控 |
+| `kb4_fixed_point` | `V2Kb4FixedPoint` | KB4 GFP / T5 | 7 | `D` 声明 × 7 能力最大不动点 `7 * D` 步终止上界，以及来源分析 `(holders, sites, alwaysOwned)` 单调势能严格递减（T5） |
+| `u0_aliasing_failure_safety` | `V2U0AliasingFailureSafety` | U0 AL / FS | 8 | 异分配无别名、共享只读兼容、同分配非 `cell` 写冲突与不可变写禁止（AL1–AL5）；任意深度所有者栈 LIFO 失败清理零泄漏与 `deinit`/二次失败确定性中止（FS1–FS5） |
 
 ## 本地校验命令
 

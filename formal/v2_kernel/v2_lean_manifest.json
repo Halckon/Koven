@@ -58,5 +58,80 @@
       "V2Kb5ExistentialAbstraction.same_preserves_access_mode",
       "V2Kb5ExistentialAbstraction.modeRefines_slot_to_payload_asymmetric"
     ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/cfg_worklist_termination",
+    "module": "V2CfgWorklistTermination",
+    "theorems": [
+      "V2CfgWorklistTermination.mergeSlot_comm",
+      "V2CfgWorklistTermination.mergeSlot_idem",
+      "V2CfgWorklistTermination.slotsPot_le_length",
+      "V2CfgWorklistTermination.slotPot_merge_le",
+      "V2CfgWorklistTermination.slotPot_merge_lt_of_ne",
+      "V2CfgWorklistTermination.slotsPot_merge_le",
+      "V2CfgWorklistTermination.slotsPot_merge_lt_of_ne",
+      "V2CfgWorklistTermination.blockPot_update_lt_of_ne",
+      "V2CfgWorklistTermination.cfgPot_update_lt_of_ne",
+      "V2CfgWorklistTermination.mergeSlots_length",
+      "V2CfgWorklistTermination.updateCfg_preserves_wf",
+      "V2CfgWorklistTermination.cfgPot_replicate_none",
+      "V2CfgWorklistTermination.worklist_steps_le_pot",
+      "V2CfgWorklistTermination.t2_worklist_termination_bound"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/cfg_acyclic_soundness",
+    "module": "V2CfgAcyclicSoundness",
+    "theorems": [
+      "V2CfgAcyclicSoundness.setList_length",
+      "V2CfgAcyclicSoundness.getD_setList",
+      "V2CfgAcyclicSoundness.compat_present_forces_conc",
+      "V2CfgAcyclicSoundness.checkAbs_sound",
+      "V2CfgAcyclicSoundness.setList_preserves_compat",
+      "V2CfgAcyclicSoundness.step_preserves_compat",
+      "V2CfgAcyclicSoundness.t3_acyclic_trace_soundness",
+      "V2CfgAcyclicSoundness.t4_per_slot_not_separable"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb6_kb8_cell_suspend",
+    "module": "V2Kb6Kb8CellSuspend",
+    "theorems": [
+      "V2Kb6Kb8CellSuspend.deinit_and_sync_forbid_suspend",
+      "V2Kb6Kb8CellSuspend.suspendRefines_asymmetric",
+      "V2Kb6Kb8CellSuspend.s6_dropped_not_retained",
+      "V2Kb6Kb8CellSuspend.observable_or_addressTaken_retained",
+      "V2Kb6Kb8CellSuspend.s5_no_nontransferable_retained",
+      "V2Kb6Kb8CellSuspend.s6_exempts_dead_local_from_s5",
+      "V2Kb6Kb8CellSuspend.s7_cleanup_accounts_for_owned_retained",
+      "V2Kb6Kb8CellSuspend.k19_borrow_flow_iff_cell"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb4_fixed_point",
+    "module": "V2Kb4FixedPoint",
+    "theorems": [
+      "V2Kb4FixedPoint.trueCount_replicate_true",
+      "V2Kb4FixedPoint.trueCount_tightened_le",
+      "V2Kb4FixedPoint.trueCount_tightened_lt_of_ne",
+      "V2Kb4FixedPoint.kb4_gfp_terminates_within_bound",
+      "V2Kb4FixedPoint.kb4_gfp_decl_bound",
+      "V2Kb4FixedPoint.t5_origin_pot_le",
+      "V2Kb4FixedPoint.t5_origin_pot_strict_decrease"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/u0_aliasing_failure_safety",
+    "module": "V2U0AliasingFailureSafety",
+    "theorems": [
+      "V2U0AliasingFailureSafety.al_disjoint_allocs_always_safe",
+      "V2U0AliasingFailureSafety.al_shared_read_read_safe",
+      "V2U0AliasingFailureSafety.al_same_alloc_write_conflicts_noncell",
+      "V2U0AliasingFailureSafety.al_immutable_noncell_write_forbidden",
+      "V2U0AliasingFailureSafety.fs_cleanup_length_eq_live_count",
+      "V2U0AliasingFailureSafety.fs_post_cleanup_zero_leaks",
+      "V2U0AliasingFailureSafety.fs_lifo_newest_first",
+      "V2U0AliasingFailureSafety.fs_deinit_or_double_fault_aborts"
+    ]
   }
 ]
