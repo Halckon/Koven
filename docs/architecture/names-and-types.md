@@ -153,7 +153,7 @@ environment 会在遍历前返回内部错误。
 4. 发布 source-qualified call、construction、projection、container、Rc、nullable、assignment、lambda、
    receiver、control-flow 和插值计划，计划保留文本、标准 Display 转换与提前退出步骤，供所有权清理消费；
 5. 无类型诊断且无阻塞 deferred fact 时产生 validated typed unit。
-callable 选择使用冻结签名并隔离候选。[String checkedPlus](../specs/active/0663-text-checked-plus-collision.md) 经已定型接收者回到普通成员查找，沿受信文本签名和显式导入选择。接口上界提供签名和继承替换，调用事实保留真实参数类型与接收者模式。实例队列将具体 `StaticSelf` 传到默认体及委托端点。隐式 Display 的额外实例按所有权确认的调用路径补齐，补齐后的 typed 产物重新配对所有权事实。
+callable 选择使用冻结签名并隔离候选。[String checkedPlus](../specs/active/0903-text-checked-plus-collision.md) 经已定型接收者回到普通成员查找，沿受信文本签名和显式导入选择。接口上界提供签名和继承替换，调用事实保留真实参数类型与接收者模式。实例队列将具体 `StaticSelf` 传到默认体及委托端点。隐式 Display 的额外实例按所有权确认的调用路径补齐，补齐后的 typed 产物重新配对所有权事实。
 签名表发布默认体覆盖和委托祖先目标，显式 `super<I>` 有独立接收者标记。名义类型、泛型、接口、静态委托、能力、String、Box/Rc 和顺序容器共享
 canonical type identity；Unit 签名和 body 的结构能力保留确定否决，泛型调用与名义构造在字段能力待定时延迟发布描述符；构造的部分推断仅用于诊断。名义与 intrinsic 构造完成性继承实参的正常后继，保留静态结果类型并继续检查不可达后缀诊断；仅在存在正常后继时执行最终构造结果适配，终止实参不抹除泛型推导或参数检查；nominal推导预检查缓存的实参也仅在正常完成时补充适配，显式与推导均保静态身份；对应 `construction_completion` 双布局回归。已完成实参检查后若构造失败，保留已计算的完成性与后缀诊断，仍返回 Error、不发布构造描述符或 ownership 资格；不会因诊断把终止前缀恢复成普通后继。 nominal参数的推导预检查与最终检查复用源码顺序的普通/pending可达状态，不可达后缀仍检查诊断但不污染外层loop退出；恢复检查复用普通调用的顺序检查器；存储拒绝分支保Error expected并复用同一双状态隔离不可达退出。Box 签名仅接受 value/enum 名义 kind，实参根错误不追加 kind 诊断。ordinary class、value class、enum、interface 与 intrinsic 身份保持区分；顺序容器和 Rc 的签名存储校验保留重载形状。泛型调用签名、成员与顶层函数体的有界实例化拒绝不可存储的具体实参；名义字段、payload 与接口上界通过有限参数义务传播至类型引用及构造入口，失败候选撤回本轮新增类型。[泛型body需求](unit-container-storage.md#普通泛型body的具体需求)仍由frontend发布。
 

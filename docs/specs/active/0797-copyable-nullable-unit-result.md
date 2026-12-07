@@ -9,7 +9,7 @@
 | 历史基点 | `954692a53a36a695fb84853bf5e3fd5a12c5d961` 的 SPEC-0796 合流候选 |
 | 所属 Phase | 2 和 4，消费既有 Phase 3 退出事实 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0675](0675-nullable-result-success.md)、[SPEC-0778](0778-unit-nullable-storage.md)、[SPEC-0781](0781-nullable-unit-result-success.md) |
+| 前置 Spec | [SPEC-0905](0905-nullable-result-success.md)、[SPEC-0778](0778-unit-nullable-storage.md)、[SPEC-0781](0781-nullable-unit-result-success.md) |
 | 语言规范 | [Guide 09](../../guide/09-nullability-errors.md#resultt-e-与-postfix-) |
 
 ## 合同

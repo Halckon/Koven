@@ -41,23 +41,26 @@ pub(in crate::ssa) fn verify_pack(
         return false;
     };
     // No supplied code/drop pointers: the only operand is the entire concrete closure.
-    signature.parameters.is_empty()
-        && signature.returns.is_empty()
-        && !signature.never_returns
-        && !captures.is_empty()
-        && (captures.iter().all(|capture| {
-            capture.mode == ClosureCaptureMode::Owned
-                && matches!(
-                    module.type_kind(capture.ty),
-                    Some(SsaTypeKind::StringOwner | SsaTypeKind::Integer { .. })
-                )
-        }) || (matches!(captures.as_slice(), [capture] if capture.mode == ClosureCaptureMode::Owned
-            && rhs::is_int_list(module, capture.ty))
-            && function.blocks.first().is_some_and(|entry| {
-                rhs::signature(module, function, &entry.parameters)
-                    || nested::signature(module, function, &entry.parameters)
-            })))
-        && matches!(results, [EntityType::Value(result)] if carrier_type(module, *result))
+    let captures_allowed = captures.iter().all(|capture| {
+        capture.mode == ClosureCaptureMode::Owned
+            && matches!(
+                module.type_kind(capture.ty),
+                Some(SsaTypeKind::StringOwner | SsaTypeKind::Integer { .. })
+            )
+    }) || (matches!(captures.as_slice(), [capture] if capture.mode == ClosureCaptureMode::Owned
+        && rhs::is_int_list(module, capture.ty))
+        && function.blocks.first().is_some_and(|entry| {
+            rhs::signature(module, function, &entry.parameters)
+                || nested::signature(module, function, &entry.parameters)
+        }));
+    lang_codegen_kernel::scoped_worker_gate::scoped_pack_shape_valid(
+        signature.parameters.is_empty(),
+        signature.returns.is_empty(),
+        signature.never_returns,
+        !captures.is_empty(),
+        captures_allowed,
+        matches!(results, [EntityType::Value(result)] if carrier_type(module, *result)),
+    )
 }
 
 pub(in crate::ssa) fn verify_wrap(
@@ -113,17 +116,19 @@ fn worker_parameters<'a>(module: &Module, function: &'a Function) -> Option<&'a 
         }
         _ => return None,
     };
-    (owners
-        .iter()
-        .copied()
-        .all(|param| matches!(param, EntityId::Value(_)) && is_carrier(module, function, param))
-        && (owners.len() != 2 || owners[0] != owners[1])
-        && function.receiver.is_none()
-        && function.return_types.is_empty()
-        && function.borrow_return.is_none()
-        && function.carrier_return.is_none()
-        && !function.never_returns)
-        .then_some(owners)
+    lang_codegen_kernel::scoped_worker_gate::scoped_worker_header_valid(
+        owners.len(),
+        owners.len() != 2 || owners[0] != owners[1],
+        owners.iter().copied().all(|param| {
+            matches!(param, EntityId::Value(_)) && is_carrier(module, function, param)
+        }),
+        function.receiver.is_some(),
+        !function.return_types.is_empty(),
+        function.borrow_return.is_some(),
+        function.carrier_return.is_some(),
+        function.never_returns,
+    )
+    .then_some(owners)
 }
 
 pub(in crate::ssa) fn direct_worker_arguments(

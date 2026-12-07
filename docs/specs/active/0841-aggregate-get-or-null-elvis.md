@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 4 |
-| 前置 Spec | [SPEC-0668](0668-copyable-get-or-null-elvis.md)、[SPEC-0874](0874-copyable-get-or-null-unit-enum.md) |
+| 前置 Spec | [SPEC-0904](0904-copyable-get-or-null-elvis.md)、[SPEC-0874](0874-copyable-get-or-null-unit-enum.md) |
 | 路线图 | [L20](../../roadmap/by-stage.md#p3-语言增量) |
 | 语言规范 | [Guide 12](../../guide/12-collections-destructuring.md#索引是-place不是隐式-owned-返回) |
 

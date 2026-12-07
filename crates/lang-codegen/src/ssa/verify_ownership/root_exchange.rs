@@ -63,13 +63,16 @@ pub(super) fn apply(
             ));
         }
     }
-    if allowed_loans.len() != loans.len()
-        || owners.iter().enumerate().any(|(index, owner)| {
-            owners[..index]
-                .iter()
-                .any(|other| aliases.overlap(EntityId::Value(*owner), EntityId::Value(*other)))
-        })
-    {
+    let has_overlapping_owners = owners.iter().enumerate().any(|(index, owner)| {
+        owners[..index]
+            .iter()
+            .any(|other| aliases.overlap(EntityId::Value(*owner), EntityId::Value(*other)))
+    });
+    if !lang_codegen_kernel::root_exchange_gate::root_swap_operands_disjoint(
+        allowed_loans.len(),
+        loans.len(),
+        has_overlapping_owners,
+    ) {
         errors.push(error(
             VerifyErrorKind::OperationContract {
                 reason: "root swap operands must be disjoint",
@@ -136,15 +139,19 @@ pub(in crate::ssa) fn exact_place(
 ) -> bool {
     let owner_roots = &aliases.roots[&EntityId::Value(owner)];
     let place_roots = &aliases.roots[&EntityId::Place(place)];
-    !owner_roots.is_empty()
-        && owner_roots == place_roots
-        && exact_path(
-            function,
-            owner,
-            EntityId::Place(place),
-            &mut BTreeSet::new(),
-            false,
-        )
+    lang_codegen_kernel::root_exchange_gate::exact_provenance_valid(
+        !owner_roots.is_empty(),
+        owner_roots == place_roots,
+        !owner_roots.is_empty()
+            && owner_roots == place_roots
+            && exact_path(
+                function,
+                owner,
+                EntityId::Place(place),
+                &mut BTreeSet::new(),
+                false,
+            ),
+    )
 }
 
 /// Inline fields remain inside the overwritten root storage; allocation projections do not.
@@ -172,15 +179,19 @@ fn exact_root(function: &Function, owner: ValueId, loan: LoanId, aliases: &Alias
     // and CFG joins can have equal origin sets with mismatched owner/loan pairings.
     let owner_roots = &aliases.roots[&EntityId::Value(owner)];
     let loan_roots = &aliases.roots[&EntityId::Loan(loan)];
-    !owner_roots.is_empty()
-        && owner_roots == loan_roots
-        && exact_path(
-            function,
-            owner,
-            EntityId::Loan(loan),
-            &mut BTreeSet::new(),
-            false,
-        )
+    lang_codegen_kernel::root_exchange_gate::exact_provenance_valid(
+        !owner_roots.is_empty(),
+        owner_roots == loan_roots,
+        !owner_roots.is_empty()
+            && owner_roots == loan_roots
+            && exact_path(
+                function,
+                owner,
+                EntityId::Loan(loan),
+                &mut BTreeSet::new(),
+                false,
+            ),
+    )
 }
 
 fn exact_path(

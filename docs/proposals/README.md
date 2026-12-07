@@ -41,6 +41,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [L4 独占视图试金石与反例矩阵（之二 L4）](l4-exclusive-view-litmus.md)：原地排序（`MutSlice.splitAt` + `swap`）、二维矩阵行视图、链表可写游标难点对照与六类 L4 必测反例矩阵
 - [IR0 所有权图规格前置草案与多阶段路线图脚本设计（之八 J27–J30）](ir0-ownership-graph-draft.md)：IR0 归因统计模板与降级门槛、所有权图最小语句集/place 文法/失败出口预留边、以及 `gen_roadmap.py` 多阶段扩展设计
 - [离线所有权内核开发计划](offline-kernel-development-plan.md)：可迁移基线、模块与 crate 边界、分阶段离线验收
+- [离线所有权内核的形式化验证](offline-kernel-formal-verification.md)：待证性质 T1–T6、Lean 模型与 Rust 实现的对应、有界穷举和分阶段验收
 - [路线 S 挂起与生成器试金石（之七 S3/S4）](suspend-generator-litmus.md)：二叉树中序遍历生成器、单线程异步回显服务器与作用域取消（含在途 IO 交接）及五类反例矩阵
 - [路线 X 存在类型试金石与反例矩阵（之三 X2/X3）](existential-visitor-litmus.md)：借用 existential 零分配访问者、事件总线 `MutableList<EventHandler>`、`Result<T, Error>` 单 `?` 转换及五类反例矩阵
 - [借用内核演算（内核 MVP 第 1–3 步）](loan-kernel-calculus.md)：参考检查器原型的语法、规则、用例清单与原型得到的发现
@@ -64,6 +65,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [D10 独立 loop 证明候选](d10-independent-loop-proof.md)：独立 catalog、结构边和 SSA replay 的架构约束，未启用
 - [D10 child 未修改根最窄候选](d10-child-pass-through-root.md)：两根、单根更新的隔离设计，未启用
 - [Parser 分阶段形式化验证计划](parser-formal-verification-plan.md)：Phase 1，待评审
+- [v2 内核形式化验证提案](v2-kernel-formal-verification-plan.md)：设计期 KB1–KB5 小演算机证、实现期原生双轨与生产边界映射审计清单（含 U0 别名/失败安全机检）
 - [Origin / IO 讨论审计与候选基线](origin-io-candidate-baseline.md)：安全不变量、六项验收矩阵与未决实施门槛，非完整定稿
 
 ## 候选依赖与推进顺序

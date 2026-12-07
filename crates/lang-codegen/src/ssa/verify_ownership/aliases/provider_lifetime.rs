@@ -61,20 +61,21 @@ impl EntryProjection {
         entity: EntityId,
     ) -> bool {
         let definition = function.entity(entity).expect("verified entity").definition;
-        let defining_block = match definition {
-            Definition::BlockParameter { block, .. } => block,
-            Definition::InstructionResult { instruction, .. } => {
-                let defining_block = function
+        let (is_block_param, defining_block) = match definition {
+            Definition::BlockParameter { block, .. } => (true, block),
+            Definition::InstructionResult { instruction, .. } => (
+                false,
+                function
                     .instruction(instruction)
                     .expect("verified instruction")
-                    .block;
-                if defining_block == block {
-                    return false;
-                }
-                defining_block
-            }
+                    .block,
+            ),
         };
-        self.dominators[block.index()].contains(&defining_block.index())
+        lang_codegen_kernel::provider_lease_gate::entry_definition_available(
+            is_block_param,
+            defining_block == block,
+            self.dominators[block.index()].contains(&defining_block.index()),
+        )
     }
 }
 
@@ -244,7 +245,6 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
     let projection = EntryProjection::new(function);
     let mut queue = VecDeque::from([(entry, initial)]);
     let mut visited = BTreeSet::<(BlockId, State)>::new();
-    let budget = function.blocks.len().saturating_mul(256).max(256);
     while let Some((block_id, mut state)) = queue.pop_front() {
         projection.retain_entry(function, block_id, &mut state);
         if has_nullable_borrow {
@@ -253,7 +253,10 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
         if !visited.insert((block_id, state.clone())) {
             continue;
         }
-        if visited.len() > budget {
+        if lang_codegen_kernel::provider_lease_gate::budget_exceeded(
+            visited.len(),
+            function.blocks.len(),
+        ) {
             errors.push(VerifyError {
                 kind: VerifyErrorKind::OperationContract {
                     reason: "provider provenance fixed-point budget exceeded",
@@ -502,23 +505,34 @@ fn map_reference(
     source: LoanId,
     cursor: Option<ValueId>,
 ) -> Result<Reference, VerifyErrorKind> {
-    let reference = state
-        .loans
-        .get(&source)
-        .filter(|reference| reference.live)
-        .ok_or(VerifyErrorKind::LoanInactive { loan: source })?;
-    if let Some(cursor) = cursor {
-        let cursor = state
-            .cursors
-            .get(&cursor)
-            .ok_or(VerifyErrorKind::OperationContract {
+    let reference = state.loans.get(&source);
+    let source_live = reference.is_some_and(|r| r.live);
+    let cursor_ref = cursor.and_then(|c| state.cursors.get(&c));
+    let lineage_matches = reference
+        .zip(cursor_ref)
+        .is_some_and(|(r, c)| c.lineage == r.lineage);
+    match lang_codegen_kernel::provider_lease_gate::check_map_lease_access(
+        source_live,
+        cursor.is_some(),
+        cursor_ref.is_some(),
+        cursor_ref.is_some_and(|c| c.live),
+        lineage_matches,
+    ) {
+        lang_codegen_kernel::provider_lease_gate::MapLeaseStatus::Ok => {
+            Ok(reference.expect("live source reference").clone())
+        }
+        lang_codegen_kernel::provider_lease_gate::MapLeaseStatus::SourceLoanInactive => {
+            Err(VerifyErrorKind::LoanInactive { loan: source })
+        }
+        lang_codegen_kernel::provider_lease_gate::MapLeaseStatus::MissingCursor => {
+            Err(VerifyErrorKind::OperationContract {
                 reason: "Map cursor must originate from First/Next and explicit CFG transport",
-            })?;
-        if !cursor.live || cursor.lineage != reference.lineage {
-            return Err(VerifyErrorKind::OperationContract {
+            })
+        }
+        lang_codegen_kernel::provider_lease_gate::MapLeaseStatus::CursorLeaseMismatch => {
+            Err(VerifyErrorKind::OperationContract {
                 reason: "Map cursor and source must belong to the same live provider lease",
-            });
+            })
         }
     }
-    Ok(reference.clone())
 }

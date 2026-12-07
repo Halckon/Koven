@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 所属 Phase | 4、F6 |
 | 语言规范 | 不改 |
-| 相关 Spec | [SPEC-0634](0634-f6-codegen-inline-nullable-machine-proof.md)、[SPEC-0638](0638-f6-codegen-verify-type-rules-machine-proof.md)、[SPEC-0642](0642-f6-codegen-deinit-signature-gate-machine-proof.md) |
+| 相关 Spec | [SPEC-0634](../../archive/specs/0634-f6-codegen-inline-nullable-machine-proof.md)、[SPEC-0638](../../archive/specs/0638-f6-codegen-verify-type-rules-machine-proof.md)、[SPEC-0642](../../archive/specs/0642-f6-codegen-deinit-signature-gate-machine-proof.md) |
 
 ## 背景
 

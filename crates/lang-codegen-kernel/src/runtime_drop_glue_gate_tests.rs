@@ -1,0 +1,34 @@
+use crate::runtime_drop_glue_gate::{
+    DropGlueAction, DropGlueTypeKind, classify_drop_glue_action, drop_glue_needs_free,
+};
+
+#[test]
+fn drop_glue_classification_covers_all_categories() {
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::Aggregate),
+        DropGlueAction::RecurseNoFree
+    );
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::HeapOwner),
+        DropGlueAction::FreeAndRecurse
+    );
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::StringOwner),
+        DropGlueAction::FreeLeaf
+    );
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::ZeroSized),
+        DropGlueAction::NoOp
+    );
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::Opaque),
+        DropGlueAction::Unsupported
+    );
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::RangeView),
+        DropGlueAction::InvalidSsa
+    );
+    assert!(drop_glue_needs_free(DropGlueTypeKind::MapContainer));
+    assert!(drop_glue_needs_free(DropGlueTypeKind::StringOwner));
+    assert!(!drop_glue_needs_free(DropGlueTypeKind::ConcreteClosure));
+}
