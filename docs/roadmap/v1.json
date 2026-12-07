@@ -1805,7 +1805,7 @@
         "proposals/thread-transfer.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide 07 的 thread 参数表写 Unit，Guide 13 的公开签名写 T，正式接线前待统一。"
+      "note": "依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide v0.64（SPEC-0889）已把 Guide 07 的 thread 参数类型统一为 move () -> T，与 Guide 13 一致。"
     },
     {
       "id": "L6b",

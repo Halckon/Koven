@@ -165,6 +165,7 @@ subgraph Gactive["现行 active"]
   S0886["S0886<br/>koven.text 字节级查询与 parseInt"]
   S0887["S0887<br/>Box 访问面与 case 类型测试措辞同步"]
   S0888["S0888<br/>tour 数值与文本示例及 README 实测校正"]
+  S0889["S0889<br/>thread 结果类型统一为 T"]
   S0891["S0891<br/>Copyable 可空标量参数的 Elvis 原生交付"]
   S0892["S0892<br/>普通泛型 class 的 MutableList 字段布局"]
   S0893["S0893<br/>Char 主体的 when 原生等值匹配"]
@@ -537,6 +538,7 @@ ARCH --> S0872
 | SPEC-0886 | active | [0886-text-queries.md](active/0886-text-queries.md) |
 | SPEC-0887 | active | [0887-guide-box-case-sync.md](active/0887-guide-box-case-sync.md) |
 | SPEC-0888 | active | [0888-tour-numbers-text.md](active/0888-tour-numbers-text.md) |
+| SPEC-0889 | active | [0889-thread-result-type.md](active/0889-thread-result-type.md) |
 | SPEC-0891 | active | [0891-copyable-parameter-elvis.md](active/0891-copyable-parameter-elvis.md) |
 | SPEC-0892 | active | [0892-generic-mutable-list-field-layout.md](active/0892-generic-mutable-list-field-layout.md) |
 | SPEC-0893 | active | [0893-char-when.md](active/0893-char-when.md) |
