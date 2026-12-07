@@ -730,9 +730,10 @@ impl BodyChecker<'_> {
                 && (self.is_numeric(left_result.ty)
                     || self.is_builtin(left_result.ty, BuiltinType::Char)))
             .then_some(boolean),
-            BinaryOperator::Equal | BinaryOperator::NotEqual => (self
+            BinaryOperator::Equal | BinaryOperator::NotEqual => ((self
                 .assignable(left_result.ty, right_result.ty)
                 || self.assignable(right_result.ty, left_result.ty))
+                && (left_null || right_null || !self.rejects_equality(left_result, right_result)))
             .then_some(boolean),
             BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr => (self
                 .is_builtin(left_result.ty, BuiltinType::Boolean)

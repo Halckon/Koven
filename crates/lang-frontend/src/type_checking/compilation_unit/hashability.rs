@@ -48,6 +48,51 @@ impl CompilationUnitSignatures {
         )
     }
 
+    /// SPEC-0897：相等运算是否因操作数确定不满足 Equatable 而被拒绝；任一侧为
+    /// `Nothing`/`Nothing?` 时按 Guide 03 始终允许。
+    #[must_use]
+    pub fn rejects_equality(&self, left: UnitTypeId, right: UnitTypeId) -> bool {
+        let nothing = |ty| match self.types().get(ty) {
+            Some(UnitTypeKind::Builtin(BuiltinType::Nothing)) => true,
+            Some(UnitTypeKind::Nullable(inner)) => matches!(
+                self.types().get(*inner),
+                Some(UnitTypeKind::Builtin(BuiltinType::Nothing))
+            ),
+            _ => false,
+        };
+        !nothing(left) && !nothing(right) && self.is_never_equatable(left)
+    }
+
+    /// SPEC-0897：Guide 03 表中确定不满足 Equatable 的类型，其 `==`/`!=` 报 L0085。
+    /// 只拒绝确定的否定情形；其余 Equatable 类型即使原生尚未接通也不在此拒绝。
+    #[must_use]
+    pub fn is_never_equatable(&self, ty: UnitTypeId) -> bool {
+        use crate::type_checking::IntrinsicTypeConstructor::{Map, MutableMap, Rc};
+        match self.types().get(ty) {
+            Some(UnitTypeKind::Nullable(inner)) => self.is_never_equatable(*inner),
+            Some(UnitTypeKind::Function { .. }) => true,
+            Some(UnitTypeKind::Nominal { declaration, .. }) => matches!(
+                self.declaration(*declaration)
+                    .and_then(|declaration| declaration.nominal())
+                    .map(|nominal| nominal.kind()),
+                Some(NominalKind::Class)
+            ),
+            Some(UnitTypeKind::Intrinsic { constructor, .. }) => {
+                matches!(constructor, Rc | Map | MutableMap)
+            }
+            Some(UnitTypeKind::TypeParameter(parameter)) => !matches!(
+                self.type_parameter(*parameter)
+                    .map(|parameter| parameter.bound()),
+                Some(
+                    UnitTypeParameterBound::Capability(
+                        Capability::Equatable | Capability::Hashable
+                    ) | UnitTypeParameterBound::Error
+                ) | None
+            ),
+            _ => false,
+        }
+    }
+
     /// SPEC-0896：是否具有当前原生支持的 Equatable 能力或其显式类型参数约束。
     #[must_use]
     pub fn satisfies_equatable_bound(&self, ty: UnitTypeId) -> bool {
