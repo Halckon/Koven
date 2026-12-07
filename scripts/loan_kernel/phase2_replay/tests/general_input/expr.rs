@@ -147,6 +147,18 @@ impl Builder<'_> {
         while let Expression::Group { expression } = self.src.expression(current)?.payload() {
             current = *expression;
         }
+        // `!!` 与 `?:` 在值位置移出其左操作数；投影只把它们当作读取，触及跟踪值时报告范围外。
+        if matches!(
+            self.src.expression(current)?.payload(),
+            Expression::NonNullAssert { .. }
+                | Expression::Binary {
+                    operator: BinaryOperator::Elvis,
+                    ..
+                }
+        ) && self.touches(current)?
+        {
+            return Err("general: non-null or elvis operand moves a tracked value".into());
+        }
         if !matches!(
             self.src.expression(current)?.payload(),
             Expression::Member { .. } | Expression::Index { .. }
@@ -516,11 +528,19 @@ impl Builder<'_> {
                     Vec::new(),
                 )
             } else if let Some(found) = typed.map_consume(id) {
-                // Guide 12：`consume()` 整体移交 owned 本地根，源 binding 之后不可用。
+                // Guide 12：`consume()` 整体移交 owned 本地根，源 binding 之后不可用；形参、
+                // 字段、临时值等其他 receiver 由前端拒绝（L0130、L0132），报告范围外。
+                let receiver = found.receiver().expression();
+                if !matches!(self.name(receiver)?,
+                    Some(Val::Place(local, _)) if local >= self.parameters)
+                {
+                    return Err("general: consume of a receiver other than an owned local".into());
+                }
                 (Some(operand(found.receiver(), Value)), Vec::new())
             } else if let Some(found) = typed.integer_operation(id) {
-                // Guide 04：整数转换与按位取反只对 Copyable 整数 receiver 求值一次。
-                (Some(operand(found.receiver(), Borrow)), Vec::new())
+                // Guide 04：整数转换与按位取反对 Copyable 整数 receiver 求值一次，按值复制；
+                // 字段 receiver 的读取沿用字段名上的诊断位置。
+                (Some(operand(found.receiver(), Value)), Vec::new())
             } else if let Some(found) = typed.rc_operation(id) {
                 if found.kind() != RcOperationKind::Share {
                     return Err("general: rc operation other than share".into());

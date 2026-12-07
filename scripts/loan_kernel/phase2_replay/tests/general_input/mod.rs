@@ -53,6 +53,8 @@ struct Builder<'a> {
     type_ids: Vec<UnitTypeId>,
     locals: Vec<Local>,
     symbols: Vec<(UnitSymbolId, LocalId)>,
+    /// 形参占据跟踪槽表的前缀；此后的槽都是函数体内声明的局部。
+    parameters: usize,
     /// 以 `var` 声明的 Copyable 局部；只有它们可以作为写入目标。
     copyable_vars: Vec<UnitSymbolId>,
     borrowed: Vec<UnitSymbolId>,
@@ -113,6 +115,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             type_ids: Vec::new(),
             locals: Vec::new(),
             symbols: Vec::new(),
+            parameters: 0,
             copyable_vars: Vec::new(),
             borrowed: Vec::new(),
             callees: Vec::new(),
@@ -138,6 +141,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
                 _ => builder.borrowed.push(symbol),
             }
         }
+        builder.parameters = builder.locals.len();
         match body {
             Ok(block) => builder.statements(builder.src.block(block)?)?,
             Err(expression) => {

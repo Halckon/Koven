@@ -322,3 +322,38 @@ fn expression_bodies_and_whole_container_handoffs_follow_the_frontend() {
         assert_eq!(verdict(&source, "run").as_deref(), expected, "{source}");
     }
 }
+
+#[test]
+fn moves_the_projection_cannot_express_stay_out_of_scope() {
+    // 前端对这些写法报 L0130 / L0131；投影若把 `!!`、`?:` 当作读取或把形参交给 consume，
+    // 内核就会接受。表达式体返回借用形参同样不能当作读取。
+    let pre = "class R(val id: Int)\nfun take(own r: R): Unit {}\nclass P(val a: R, val b: R)\n";
+    for (function, reason) in [
+        (
+            "fun run(own r: R?) { val p = P(r!!, r!!) }",
+            "non-null or elvis",
+        ),
+        (
+            "fun run(own r: R?) { take(r ?: R(1)) }",
+            "non-null or elvis",
+        ),
+        (
+            "fun run(own m: MutableMap<String, Int>) { val r = m.consume() }",
+            "consume of a receiver other than an owned local",
+        ),
+        ("fun run(borrow r: R): R = r", "borrowed parameter"),
+    ] {
+        let source = format!("{pre}{function}\n");
+        match project(&source, "run") {
+            Ok(projection) => panic!("{function} 应在范围外，tracked={}", projection.tracked),
+            Err(error) => assert!(error.contains(reason), "{function}: {error}"),
+        }
+    }
+    // 整数转换按值复制 receiver：读取已移出根的字段时，诊断与前端一样标在字段名上。
+    let source =
+        format!("{pre}fun run(own r: R): Long {{\n    take(r)\n    return r.id.toLong()\n}}\n");
+    assert_eq!(
+        verdict(&source, "run").as_deref(),
+        Some("LOAN_UNAVAILABLE id")
+    );
+}
