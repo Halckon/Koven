@@ -2,7 +2,7 @@
 
 > **性质**：当前教程 · **状态**：current · **读取时机**：运行最小示例时 · **唯一真源**：本页源码，Guide 定义语义
 
-本页依据现行 [Guide v0.63](../guide/README.md)，展示已验的能力组合。每个具名 Koven fence 都已在库存登记。
+本页依据现行 [Guide v0.66](../guide/README.md)，展示已验的能力组合。每个具名 Koven fence 都已在库存登记。
 可执行与诊断示例有输出合同；`planned-thread` 仅登记状态和原因，尚无输出合同，不计通过。
 单文件例使用 `kovenc build source.ko -o program`，运行生成产物，再使用 `kovenc run source.ko`。
 输出合同见 `examples.json`；尚未执行的恢复验收不会标为通过。
@@ -276,6 +276,8 @@ name = "tutorial"
 source-roots = ["src"]
 ```
 
+`language-version = "1"` 声明项目针对的语言版本；省略时按 `"1"` 处理，`check`/`build`/`run`
+会在 stderr 给出一行提示。
 使用 `kovenc build --project project.toml --entry app.start -o program`，
 或 `kovenc run --project project.toml --entry app.start`。
 本例集中展示跨文件普通函数调用；跨文件顺序迭代及退出另见 [unit-loop-cleanup](#unit-loop-cleanup)。
@@ -509,6 +511,32 @@ fun main(): Unit {
     doubled(line)
     doubled("压力=12x")
     doubled("comment")
+}
+```
+
+## equatable-bound
+
+Guide v0.66 允许泛型参数以值语义能力作上界。`<T : Equatable>` 让函数体可以对 `T` 使用
+`==`；整数、`String` 和 value class 都满足它，普通 `class` 不满足（报 L0161）。
+未加上界的 `T` 也不能写 `==`，因为调用方可能传入普通 `class`。
+
+```koven equatable-bound
+fun <T : Equatable> same(left: T, right: T): Boolean = left == right
+
+fun <T : Equatable> countOf(target: T, values: List<T>): Int {
+    var count = 0
+    for (value in values) {
+        if (value == target) { count = count + 1 }
+    }
+    return count
+}
+
+value class Point(val x: Int, val y: Int)
+
+fun main(): Unit {
+    println("${same(1, 1)} ${same("a", "b")} ${same(Point(1, 2), Point(1, 2))}")
+    println("${countOf("ok", listOf("ok", "fail", "ok"))}")
+    println("${countOf(Point(0, 0), listOf(Point(0, 0), Point(1, 0)))}")
 }
 ```
 

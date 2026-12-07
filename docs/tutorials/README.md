@@ -5,7 +5,7 @@
 [当前 Koven tour](koven-tour.md)依据 [Guide v0.63](../guide/README.md)，以可执行示例展示已验的能力组合。教程具名示例的源码存放在 Markdown。
 `examples.json` 保存这些示例的完整输出合同，`scripts/check_tutorial.py` 使用真实 CLI 验收。
 跨文件合同按路径引用本页 fence ID，自动生成现行 project manifest；源码不在 JSON 重复。
-定向验收可重复传入 `--example ID`。CI 默认选择 23 个正例和 5 个负例，共 39 组执行合同（第 23 项 `numbers-and-text` 见 SPEC-0888）。
+定向验收可重复传入 `--example ID`。CI 默认选择 24 个正例和 5 个负例，共 40 组执行合同（第 23 项 `numbers-and-text` 见 SPEC-0888，第 24 项 `equatable-bound` 见 SPEC-0899）。
 `parameter-report` 的四组 argv 共用一份三文件源码，每组执行 build、直接运行产物和 run。
 `argv-word-frequency` 共九组，第九组核对 32 种词的增长、覆盖与首次顺序。原 17 项由 0262/0268 提供双宿主证据。
 原新增5项及当时22项完整选集的双宿主实际证据见 [SPEC-0271](../archive/specs/0271-tour-combination-coverage.md)；PR49实现head已通过双宿主CI。第23项及本轮23项完整选集已在PR50实现head通过双宿主CI，验收见0273。

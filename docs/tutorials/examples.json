@@ -749,6 +749,26 @@
       }
     },
     {
+      "id": "equatable-bound",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "true false true\n2\n1\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "true false true\n2\n1\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "parse-setting",
       "status": "executable",
       "args": [],
