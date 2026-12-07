@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
     name_resolution::{
-        CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId, UnitSymbolId,
+        CompilationUnitNames, DeclarationId, DeclarationVisibility, Namespace, SourceUnitId,
+        UnitSymbolId,
     },
     source::SourceId,
     type_checking::{
         CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
-        UnitDeclarationSignature, UnitTypeId, UnitTypeKind,
+        UnitDeclarationSignature, UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureHelp, SignatureInformation};
@@ -190,9 +191,29 @@ pub(crate) fn signature_help_at(
                             .iter()
                             .find(|m| m.name_span() == target.span);
                         if let Some(member) = matched_instance {
+                            let subst = is_dot_call
+                                .then(|| {
+                                    receiver_substitutions_for_owner(
+                                        typed,
+                                        names,
+                                        parsed_file,
+                                        active_su,
+                                        active_sid,
+                                        text,
+                                        &tokens[..callee_idx - 1],
+                                        decl.id(),
+                                        nominal,
+                                    )
+                                })
+                                .flatten();
                             if !seen_member_spans.contains(&member.name_span()) {
                                 seen_member_spans.push(member.name_span());
-                                entries.push(callable_signature_entry(member, typed, names));
+                                entries.push(callable_signature_entry_with_substitutions(
+                                    member,
+                                    typed,
+                                    names,
+                                    subst.as_ref(),
+                                ));
                             }
                             for sibling in nominal.members() {
                                 if sibling.name() == member.name()
@@ -201,7 +222,12 @@ pub(crate) fn signature_help_at(
                                         || sibling.visibility() != DeclarationVisibility::Private)
                                 {
                                     seen_member_spans.push(sibling.name_span());
-                                    entries.push(callable_signature_entry(sibling, typed, names));
+                                    entries.push(callable_signature_entry_with_substitutions(
+                                        sibling,
+                                        typed,
+                                        names,
+                                        subst.as_ref(),
+                                    ));
                                 }
                             }
                         } else if let Some(member) = matched_companion {
@@ -497,6 +523,89 @@ fn resolve_dot_callee_signatures(
     }
 }
 
+fn unwrap_to_nominal_type(
+    mut ty_id: UnitTypeId,
+    typed: &CompilationUnitTypes,
+) -> Option<(DeclarationId, &[UnitTypeId])> {
+    for _ in 0..8 {
+        match typed.types().get(ty_id)? {
+            UnitTypeKind::Nullable(inner)
+            | UnitTypeKind::EnumCase { root: inner, .. }
+            | UnitTypeKind::StaticSelf(inner) => ty_id = *inner,
+            UnitTypeKind::TypeParameter(sym) => {
+                let UnitTypeParameterBound::Interface(iface_ty) =
+                    typed.signatures().type_parameter(*sym)?.bound()
+                else {
+                    return None;
+                };
+                ty_id = iface_ty;
+            }
+            UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } => return Some((*declaration, arguments.as_slice())),
+            _ => return None,
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn receiver_substitutions_for_owner(
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    parsed_file: Option<&lang_frontend::parser::ParsedFile>,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    text: &str,
+    receiver_tokens: &[Lexeme],
+    owner_decl_id: DeclarationId,
+    owner_nominal: &lang_frontend::type_checking::UnitNominalSignature,
+) -> Option<BTreeMap<UnitSymbolId, UnitTypeId>> {
+    let recv_tok = receiver_tokens.last()?;
+    let expr_start = find_receiver_expression_start(receiver_tokens);
+    let ty_id = expression_type_ending_at(
+        typed,
+        parsed_file,
+        source_unit,
+        expr_start,
+        recv_tok.span().end(),
+    )
+    .or_else(|| {
+        let recv_name = &text[recv_tok.span().start()..recv_tok.span().end()];
+        let (sym_id, _) = find_local_symbol_in_scope(
+            names,
+            parsed_file,
+            source_unit,
+            source_id,
+            recv_tok.span().start(),
+            recv_name,
+        )?;
+        typed.symbol_type(UnitSymbolId::new(source_unit, sym_id))
+    })?;
+    let (recv_decl_id, recv_args) = unwrap_to_nominal_type(ty_id, typed)?;
+    let recv_nominal = typed.signatures().declaration(recv_decl_id)?.nominal()?;
+    let recv_subst = nominal_type_substitutions(recv_nominal, recv_args, None);
+    if recv_decl_id == owner_decl_id {
+        return Some(recv_subst);
+    }
+    for &iface_ty in recv_nominal.interfaces() {
+        if let Some(UnitTypeKind::Nominal {
+            declaration: iface_id,
+            arguments: iface_args,
+        }) = typed.types().get(iface_ty)
+            && *iface_id == owner_decl_id
+        {
+            return Some(nominal_type_substitutions(
+                owner_nominal,
+                iface_args,
+                Some(&recv_subst),
+            ));
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_type_method_signatures(
     ty_id: UnitTypeId,
@@ -508,22 +617,10 @@ fn push_type_method_signatures(
     cursor_offset: usize,
     entries: &mut Vec<SignatureEntry>,
 ) {
-    let inner = match typed.types().get(ty_id) {
-        Some(UnitTypeKind::Nullable(inner)) => *inner,
-        _ => ty_id,
-    };
-    let effective = match typed.types().get(inner) {
-        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
-        Some(UnitTypeKind::StaticSelf(target)) => *target,
-        _ => inner,
-    };
-    let Some(UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    }) = typed.types().get(effective)
-    else {
+    let Some((declaration, arguments)) = unwrap_to_nominal_type(ty_id, typed) else {
         return;
     };
+    let declaration = &declaration;
     let Some(owner_decl) = names
         .index()
         .declarations()

@@ -10,7 +10,10 @@ use lang_frontend::{
     },
     parser::{Item, NameMarker, ParsedFile, VisibilityModifier},
     source::SourceId,
-    type_checking::{BuiltinType, CompilationUnitTypes, NominalKind, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, CompilationUnitTypes, NominalKind, UnitTypeId, UnitTypeKind,
+        UnitTypeParameterBound,
+    },
 };
 use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, Range, TextEdit};
 
@@ -621,7 +624,7 @@ fn add_companion_constant_completions(
 
 #[allow(clippy::too_many_arguments)]
 fn add_type_member_completions(
-    ty_id: UnitTypeId,
+    mut ty_id: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
     parsed_files: &[ParsedFile],
@@ -630,22 +633,37 @@ fn add_type_member_completions(
     prefix_lower: &str,
     items: &mut BTreeMap<String, CompletionItem>,
 ) {
-    let inner = match typed.types().get(ty_id) {
-        Some(UnitTypeKind::Nullable(inner)) => *inner,
-        _ => ty_id,
-    };
-    let effective = match typed.types().get(inner) {
-        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
-        Some(UnitTypeKind::StaticSelf(target)) => *target,
-        _ => inner,
-    };
-    let Some(UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    }) = typed.types().get(effective)
-    else {
+    let mut resolved = None;
+    for _ in 0..8 {
+        match typed.types().get(ty_id) {
+            Some(
+                UnitTypeKind::Nullable(inner)
+                | UnitTypeKind::EnumCase { root: inner, .. }
+                | UnitTypeKind::StaticSelf(inner),
+            ) => ty_id = *inner,
+            Some(UnitTypeKind::TypeParameter(sym)) => {
+                if let Some(desc) = typed.signatures().type_parameter(*sym)
+                    && let UnitTypeParameterBound::Interface(iface_ty) = desc.bound()
+                {
+                    ty_id = iface_ty;
+                } else {
+                    return;
+                }
+            }
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) => {
+                resolved = Some((*declaration, arguments.as_slice()));
+                break;
+            }
+            _ => return,
+        }
+    }
+    let Some((declaration, arguments)) = resolved else {
         return;
     };
+    let declaration = &declaration;
     let Some(decl) = names
         .index()
         .declarations()

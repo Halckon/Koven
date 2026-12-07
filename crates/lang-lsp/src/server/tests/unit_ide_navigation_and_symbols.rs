@@ -472,6 +472,7 @@ fun run(): String {
         .response_result
         .expect("expected rename to succeed in file using Display");
     let edit: Option<lsp_types::WorkspaceEdit> = serde_json::from_value(edit_val).expect("edit");
+    #[allow(clippy::mutable_key_type)]
     let changes = edit.expect("workspace edit").changes.expect("changes");
     let file_edits = changes.get(&uri).expect("file edits");
     assert_eq!(file_edits.len(), 2, "expected 2 edits, got {file_edits:?}");
@@ -630,6 +631,207 @@ fun main(): Int = Config.MAX_RETRIES
         max_retries.detail.as_deref(),
         Some("Int"),
         "expected type detail `Int` for companion constant, got {max_retries:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn signature_help_on_complete_generic_method_call_substitutes_type_arguments() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///sig_complete_generic/main.ko".parse().expect("uri");
+
+    let src = "\
+class Boxed<U>(public val item: U) {
+    public inout fun replaceWith(next: U): Unit {}
+}
+
+fun test(inout b: Boxed<Int>): Int {
+    b.replaceWith(42)
+    return 0
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    let anchor = position_of(src, "b.replaceWith(42)", 0);
+    let pos = Position::new(
+        anchor.line,
+        anchor.character + "b.replaceWith(".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(912_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp"),
+    );
+    let sig: Option<lsp_types::SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sig = sig.expect("signatureHelp");
+    assert_eq!(
+        sig.signatures[0].label, "inout fun replaceWith(next: Int): Unit",
+        "expected substituted concrete type `Int` on complete generic method call, got {:?}",
+        sig.signatures
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn bounded_type_parameter_supports_member_completion_signature_help_and_type_definition() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///bounded_tp_lsp/main.ko".parse().expect("uri");
+
+    let valid_src = "\
+interface Reader<T> {
+    fun read(fallback: T): T
+}
+
+fun <R : Reader<Int>> useReader(r: R): Int {
+    return r.read(1)
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": valid_src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. Go-to-typeDefinition on `r` in `r.read(1)` should jump to `interface Reader`.
+    let reader_decl_pos = position_of(valid_src, "Reader", 0);
+    let r_pos = position_of(valid_src, "r.read(1)", 0);
+    send_request(
+        &client,
+        RequestId::from(913_i32),
+        GotoTypeDefinition::METHOD,
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "position": r_pos,
+        }),
+    );
+    let td: Option<GotoDefinitionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let Some(GotoDefinitionResponse::Scalar(loc)) = td else {
+        panic!("expected scalar typeDefinition to Reader for bounded type param `r`, got {td:?}");
+    };
+    assert_eq!(loc.uri, uri);
+    assert_eq!(loc.range.start, reader_decl_pos);
+
+    // 2. SignatureHelp on complete `r.read(1)` should substitute `T -> Int`.
+    let sig_pos = Position::new(r_pos.line, r_pos.character + "r.read(".len() as u32);
+    send_request(
+        &client,
+        RequestId::from(914_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: sig_pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp"),
+    );
+    let sig: Option<lsp_types::SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sig = sig.expect("signatureHelp");
+    assert_eq!(
+        sig.signatures[0].label, "fun read(fallback: Int): Int",
+        "expected substituted interface bound signature on `r.read(1)`, got {:?}",
+        sig.signatures
+    );
+
+    // 3. Dot-completion on `r.` should suggest `read` with substituted detail `(fallback: Int) -> Int`.
+    let dot_src = valid_src.replace("return r.read(1)", "val x = r.\n    return 0");
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                uri.clone(),
+                "koven".to_owned(),
+                1,
+                dot_src.clone(),
+            ),
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let dot_anchor = position_of(&dot_src, "r.", 0);
+    let dot_pos = Position::new(dot_anchor.line, dot_anchor.character + 2);
+    send_request(
+        &client,
+        RequestId::from(915_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: dot_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion"),
+    );
+    let comp: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let items = match comp {
+        Some(lsp_types::CompletionResponse::Array(items)) => items,
+        Some(lsp_types::CompletionResponse::List(list)) => list.items,
+        None => Vec::new(),
+    };
+    let read_item = items
+        .iter()
+        .find(|i| i.label == "read")
+        .expect("expected `read` completion on bounded type parameter `r.`");
+    assert_eq!(
+        read_item.detail.as_deref(),
+        Some("(fallback: Int) -> Int"),
+        "expected substituted detail on bounded type parameter method, got {read_item:?}"
     );
 
     shutdown(&client);

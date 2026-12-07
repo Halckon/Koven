@@ -7,7 +7,7 @@ use lang_frontend::{
     name_resolution::{Namespace, SourceUnitId, UnitSymbolId},
     parser::{Expression, Item, ParameterModeMarker, ParsedFile, Statement},
     source::{SourceId, Span},
-    type_checking::{UnitExpressionId, UnitTypeId, UnitTypeKind},
+    type_checking::{UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeParameterBound},
 };
 use lsp_types::{
     DocumentHighlight, DocumentHighlightKind, FoldingRange, FoldingRangeKind,
@@ -441,6 +441,14 @@ fn unwrap_nominal_declaration(
             | UnitTypeKind::StaticSelf(inner) => ty_id = *inner,
             UnitTypeKind::Intrinsic { arguments, .. } if arguments.len() == 1 => {
                 ty_id = arguments[0];
+            }
+            UnitTypeKind::TypeParameter(sym) => {
+                let UnitTypeParameterBound::Interface(iface_ty) =
+                    typed.signatures().type_parameter(*sym)?.bound()
+                else {
+                    return None;
+                };
+                ty_id = iface_ty;
             }
             UnitTypeKind::Nominal { declaration, .. } => return Some(*declaration),
             _ => return None,
