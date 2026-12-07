@@ -177,7 +177,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56
 
 原生独立对照给 `Resource(val id: Int)` 增加按编号打印的析构，调用空体 `inspect(borrow first: Int, own second: Resource)`。#600、#631 对 10 个原件及其中 5 个去掉析构的等字节长度对照各执行 `check` 和 `run`，两版结果一致。借用 1 的字段并交付 2 后，先析构 2，调用方用完返回的 1 后再析构 1。若返回前用 3 覆盖 1，依次析构 2、1、3。若将 1 移入已空的槽再返回，仍只析构 2、1。同根冲突报 L0135，返回或再次交付已移走的根报 L0131。条件调用的四种组合（返回原根或 Unit，各配省略或显式空假臂）均因 deferred codegen facts 退出 2。上述按编号分支打印的析构体超出字段源码投影范围，这些运行只作原生对照。
 
-[字段源码回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)从 Phase 2 的名义类型和资源能力生成根类型表。不保留打印位置的入口中，单个不可变 `Int` 字段的普通类可以没有成员，也可以只有一个空 `deinit`。后者须核对已解析的析构声明和体身份。两根都需要词法清理时，可直接重放交付、覆盖、返回值移出和剩余析构。回填已移空的第二根并返回第一根时，出口只清理新实例。覆盖第一根时先析构旧实例，返回值移出后出口为空。混合根也可检查可用性并重放轨迹，只有词法资源产生事件。整值调用入口保持原范围。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls fields::lexical`。
+[字段源码回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields.rs)从 Phase 2 的名义类型和资源能力生成根类型表。不保留打印位置的入口中，单个不可变 `Int` 字段的普通类可以没有成员，也可以只有一个空 `deinit`。后者须核对已解析的析构声明和体身份。两根都需要词法清理时，可直接重放交付、覆盖、返回值移出和剩余析构。回填已移空的第二根并返回第一根时，出口只清理新实例。覆盖第一根时先析构旧实例，返回值移出后出口为空。混合根也可检查可用性并重放轨迹，只有词法资源产生事件。同一投影的无环标志计划把回填后仍持有的纯移动根列为出口立即释放，把覆盖仍持有的纯移动根列为赋值前立即释放；交换两类根后，词法释放与轨迹的覆盖和出口事件一致。整值调用入口保持原范围。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls fields::lexical`。
 
 重复字段调用另用离线轨迹核对同一槽先后交付的两个实例。#600、#631 的原生对照不含该例，分别对其余八份输入执行原件 `check`，另在末尾添加 `fun main(): Unit { val result = transfer() }` 执行 `run`。同根冲突均报 L0135，主区间 `223..231`、共享字段 `210..221`、形参 `76..96` 与投影一致。其余七份均通过，包括宿主排除的整根借用和打印析构。打印例输出两行 `drop`，其余六份没有输出。离线轨迹核对当前函数的交付、移出和本地析构义务。原生输出无法观测空析构的次数和顺序。
 
@@ -1113,7 +1113,7 @@ cargo run --quiet --locked --offline --example trace_handoffs |
 
 ### 纯移动槽的立即释放
 
-`cleanup::dag_flags` 接受纯移动槽与词法资源混合的无环图。两类槽一起检查可用性、借用和存储开闭，再按同一程序点汇总占用。纯移动槽的返回、覆盖和离域释放列在 `immediate` 中，不进入词法动作的逆声明序。两类槽共用占用标志：条件持有的纯移动槽同样需要标志，确定为空的槽没有动作。`flow_flags` 及依赖 `graph::validate` 的计划查询没有立即释放的表示，仍拒绝纯移动局部。Python IR2 按局部的析构策略核对合并后的出口与覆盖释放，删掉纯移动槽的出口释放、覆盖前释放或移交后的标志清除，分别报 `LEAK_ON_RETURN`、`OVERWRITE_WITHOUT_DROP` 和 `DOUBLE_DROP`。该桥不编码显式存储边界，离域释放只有 Rust 断言。本切片只验证手写中立图，未接 Phase 2 源码和固定编译器对照。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test replay flag_plan::pure_move_slots`。[混合标志计划](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)
+`cleanup::dag_flags` 接受纯移动槽与词法资源混合的无环图。两类槽一起检查可用性、借用和存储开闭，再按同一程序点汇总占用。纯移动槽的返回、覆盖和离域释放列在 `immediate` 中，不进入词法动作的逆声明序。两类槽共用占用标志：条件持有的纯移动槽同样需要标志，确定为空的槽没有动作。`flow_flags` 及依赖 `graph::validate` 的计划查询没有立即释放的表示，仍拒绝纯移动局部。Python IR2 按局部的析构策略核对合并后的出口与覆盖释放，删掉纯移动槽的出口释放、覆盖前释放或移交后的标志清除，分别报 `LEAK_ON_RETURN`、`OVERWRITE_WITHOUT_DROP` 和 `DOUBLE_DROP`。该桥不编码显式存储边界，离域释放只有 Rust 断言。Phase 2 字段投影另有[源码回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/fields/lexical.rs)。IR2 桥不编码字段调用，该回归只用同一投影的轨迹核对词法部分。尚未做固定编译器对照。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test replay flag_plan::pure_move_slots`。[混合标志计划](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)
 
 ### 有限轨迹核验的峰值内存
 
