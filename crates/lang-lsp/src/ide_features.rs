@@ -310,7 +310,13 @@ fn describe_target(
             SymbolKind::Constant => "const val",
             SymbolKind::Function => "fun",
             SymbolKind::Field => "field",
-            SymbolKind::ValueParameter => "param",
+            SymbolKind::ValueParameter => {
+                match parameter_declared_mode(target_text, target_span.start()) {
+                    "own " => "param own",
+                    "inout " => "param inout",
+                    _ => "param",
+                }
+            }
             SymbolKind::LambdaParameter => "lambda param",
             SymbolKind::ForBinding => "for",
             SymbolKind::DestructuringBinding => "val",
@@ -343,23 +349,32 @@ fn position_in_range(pos: Position, range: Range) -> bool {
 }
 
 fn variable_declared_with_var(text: &str, name_start: usize) -> bool {
-    let prefix = &text[..name_start];
+    matches!(
+        preceding_non_trivia_token(text, name_start).map(|(kind, _)| kind),
+        Some(LexemeKind::Token(TokenKind::Keyword(Keyword::Var)))
+    )
+}
+
+fn parameter_declared_mode(text: &str, name_start: usize) -> &'static str {
+    match preceding_non_trivia_token(text, name_start) {
+        Some((LexemeKind::Token(TokenKind::Identifier), "own")) => "own ",
+        Some((LexemeKind::Token(TokenKind::Identifier), "inout")) => "inout ",
+        _ => "",
+    }
+}
+
+fn preceding_non_trivia_token(text: &str, offset: usize) -> Option<(LexemeKind, &str)> {
+    let prefix = &text[..offset];
     let mut map = SourceMap::new();
-    let Ok(sid) = map.add_source("<var-kind>", prefix) else {
-        return false;
-    };
-    let Ok(lexed) = lex(&map, sid) else {
-        return false;
-    };
+    let sid = map.add_source("<decl-kw>", prefix).ok()?;
+    let lexed = lex(&map, sid).ok()?;
     let prev = lexed
         .lexemes()
         .iter()
         .rev()
-        .find(|l| !matches!(l.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof));
-    matches!(
-        prev.map(|l| l.kind()),
-        Some(LexemeKind::Token(TokenKind::Keyword(Keyword::Var)))
-    )
+        .find(|l| !matches!(l.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof))?;
+    let span = prev.span();
+    Some((prev.kind(), prefix.get(span.start()..span.end())?))
 }
 
 fn find_function_item_span(parsed: &ParsedFile, name_span: Span) -> Option<Span> {

@@ -1,5 +1,7 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
+mod unused_imports;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lang_frontend::{
@@ -10,7 +12,10 @@ use lang_frontend::{
     },
     parser::{ClassifierKind, Item, NameMarker, ParsedFile},
     source::SourceId,
-    type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind,
+        UnitTypeParameterBound,
+    },
 };
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
@@ -214,7 +219,7 @@ pub(crate) fn code_actions(
 
         // 1c. QuickFix: Remove unused exact imports intersecting `requested_range`.
         if let Some(parsed) = parsed_file {
-            add_unused_import_actions(
+            unused_imports::add_unused_import_actions(
                 names,
                 parsed,
                 sources,
@@ -515,6 +520,13 @@ fn resolve_nominal_type_spelling(
         .declarations()
         .iter()
         .find(|d| d.id() == target_id)?;
+    if Some(decl.name_span().source_id()) == names.builtin_display_source()
+        && !visible_types
+            .iter()
+            .any(|(n, id)| n == decl.name() && *id != target_id)
+    {
+        return Some(decl.name().to_owned());
+    }
     let pkg = names
         .index()
         .packages()
@@ -774,11 +786,11 @@ fn add_missing_interface_member_actions(
                 let type_param_prefix = if member.type_parameters().is_empty() {
                     String::new()
                 } else {
-                    let tp_names: Vec<&str> = member
+                    let tp_names: Vec<String> = member
                         .type_parameters()
                         .iter()
                         .map(|&tp_sym| {
-                            names
+                            let tp_name = names
                                 .source_units()
                                 .iter()
                                 .find(|u| u.source_unit() == tp_sym.source_unit())
@@ -788,7 +800,23 @@ fn add_missing_interface_member_actions(
                                         .iter()
                                         .find(|s| s.id() == tp_sym.symbol())
                                 })
-                                .map_or("T", |s| s.name())
+                                .map_or("T", |s| s.name());
+                            match typed.signatures().type_parameter(tp_sym).map(|d| d.bound()) {
+                                Some(UnitTypeParameterBound::Interface(b)) => format_type_in_scope(
+                                    b,
+                                    typed,
+                                    names,
+                                    visible_types,
+                                    Some(&substitutions),
+                                    true,
+                                    0,
+                                )
+                                .map_or_else(|| tp_name.to_owned(), |s| format!("{tp_name} : {s}")),
+                                Some(UnitTypeParameterBound::Capability(c)) => {
+                                    format!("{tp_name} : {c:?}")
+                                }
+                                _ => tp_name.to_owned(),
+                            }
                         })
                         .collect();
                     format!("<{}> ", tp_names.join(", "))
@@ -889,98 +917,4 @@ fn is_abstract_interface_method(
         }
     }
     true
-}
-
-#[allow(clippy::too_many_arguments)]
-fn add_unused_import_actions(
-    names: &CompilationUnitNames,
-    parsed: &ParsedFile,
-    sources: &lang_frontend::source::SourceMap,
-    source_unit: SourceUnitId,
-    source_id: SourceId,
-    text: &str,
-    uri: &Uri,
-    doc_version: Option<i32>,
-    requested_range: Range,
-    supports_document_changes: bool,
-    actions: &mut Vec<CodeActionOrCommand>,
-) -> Result<(), PositionMappingError> {
-    if parsed.imports().is_empty() {
-        return Ok(());
-    }
-    let import_spans: Vec<(usize, usize)> = parsed
-        .imports()
-        .iter()
-        .map(|i| (i.span.start(), i.span.end()))
-        .collect();
-    let mut used_decls: BTreeSet<DeclarationId> = BTreeSet::new();
-    for r in names.references() {
-        if r.source_unit() != source_unit || r.span().source_id() != source_id {
-            continue;
-        }
-        let in_import = import_spans
-            .iter()
-            .any(|&(s, e)| s <= r.span().start() && r.span().end() <= e);
-        if in_import {
-            continue;
-        }
-        match r.target() {
-            UnitReferenceTarget::Declaration(id) => {
-                used_decls.insert(*id);
-            }
-            UnitReferenceTarget::OverloadSet(ids) => {
-                used_decls.extend(ids.iter().copied());
-            }
-            _ => {}
-        }
-    }
-
-    for import in parsed.imports() {
-        if import.wildcard_span.is_some() {
-            continue;
-        }
-        let imp_range = span_range(sources, import.span)?;
-        if !ranges_overlap(imp_range, requested_range) {
-            continue;
-        }
-        let mut target_decls: Vec<DeclarationId> = Vec::new();
-        for r in names.references() {
-            if r.source_unit() == source_unit
-                && r.span().source_id() == source_id
-                && import.span.start() <= r.span().start()
-                && r.span().end() <= import.span.end()
-            {
-                match r.target() {
-                    UnitReferenceTarget::Declaration(id) => target_decls.push(*id),
-                    UnitReferenceTarget::OverloadSet(ids) => {
-                        target_decls.extend(ids.iter().copied())
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if target_decls.is_empty() || target_decls.iter().any(|id| used_decls.contains(id)) {
-            continue;
-        }
-        // Delete the full import line (including trailing newline when on its own line).
-        let end_byte = crate::code_actions_kernel::unused_import_delete_end(
-            text.as_bytes(),
-            import.span.end(),
-        );
-        let start_pos = utf16_position(sources, source_id, import.span.start())?;
-        let end_pos = utf16_position(sources, source_id, end_byte)?;
-        let edit = build_single_file_edit(
-            uri,
-            doc_version,
-            TextEdit::new(Range::new(start_pos, end_pos), String::new()),
-            supports_document_changes,
-        );
-        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-            title: "Remove unused import".to_owned(),
-            kind: Some(CodeActionKind::QUICKFIX),
-            edit: Some(edit),
-            ..CodeAction::default()
-        }));
-    }
-    Ok(())
 }
