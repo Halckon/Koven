@@ -423,3 +423,218 @@ fun main(): Int = Config.MAX_RETRIES
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn rename_succeeds_in_file_using_builtin_display() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///rename_display/main.ko".parse().expect("uri");
+
+    let src = "\
+fun <T : Display> show(x: T): String = x.toString()
+
+fun run(): String {
+    val item = 42
+    return show(item)
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    let item_pos = position_of(src, "item = 42", 0);
+    send_request(
+        &client,
+        RequestId::from(909_i32),
+        lsp_types::request::Rename::METHOD,
+        serde_json::to_value(lsp_types::RenameParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: item_pos,
+            },
+            new_name: "value".to_owned(),
+            work_done_progress_params: Default::default(),
+        })
+        .expect("rename"),
+    );
+    let resp = receive_response(&client);
+    let edit_val = resp
+        .response_result
+        .expect("expected rename to succeed in file using Display");
+    let edit: Option<lsp_types::WorkspaceEdit> = serde_json::from_value(edit_val).expect("edit");
+    let changes = edit.expect("workspace edit").changes.expect("changes");
+    let file_edits = changes.get(&uri).expect("file edits");
+    assert_eq!(file_edits.len(), 2, "expected 2 edits, got {file_edits:?}");
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn code_actions_interface_stub_preserves_generic_method_type_parameters() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///stub_generic_method/main.ko".parse().expect("uri");
+
+    let src = "\
+interface Mapper {
+    fun <U> identity(x: U): U
+}
+
+class Impl : Mapper {
+}
+";
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(lsp_types::TextDocumentClientCapabilities {
+            code_action: Some(lsp_types::CodeActionClientCapabilities {
+                code_action_literal_support: Some(lsp_types::CodeActionLiteralSupport {
+                    code_action_kind: Default::default(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let impl_pos = position_of(src, "Impl", 0);
+    send_request(
+        &client,
+        RequestId::from(910_i32),
+        lsp_types::request::CodeActionRequest::METHOD,
+        serde_json::to_value(lsp_types::CodeActionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: lsp_types::Range::new(impl_pos, impl_pos),
+            context: lsp_types::CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![lsp_types::CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("ca"),
+    );
+    let actions: lsp_types::CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let json = serde_json::to_string(&actions).expect("json");
+    assert!(
+        json.contains("public override fun <U> identity(x: U): U"),
+        "expected `<U>` type parameter list in generated interface stub, got {json}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn document_symbols_include_type_detail_for_companion_constants() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///doc_sym_companion_const/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+class Config {
+    companion {
+        public const val MAX_RETRIES: Int = 3
+    }
+}
+
+fun main(): Int = Config.MAX_RETRIES
+";
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(lsp_types::TextDocumentClientCapabilities {
+            document_symbol: Some(lsp_types::DocumentSymbolClientCapabilities {
+                hierarchical_document_symbol_support: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    send_request(
+        &client,
+        RequestId::from(911_i32),
+        lsp_types::request::DocumentSymbolRequest::METHOD,
+        serde_json::to_value(lsp_types::DocumentSymbolParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("docSym"),
+    );
+    let resp: Option<lsp_types::DocumentSymbolResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let nested = match resp.expect("docSym") {
+        lsp_types::DocumentSymbolResponse::Nested(syms) => syms,
+        other => panic!("expected nested DocumentSymbol, got {other:?}"),
+    };
+    let config = nested.iter().find(|s| s.name == "Config").expect("Config");
+    let max_retries = config
+        .children
+        .as_ref()
+        .expect("children")
+        .iter()
+        .find(|c| c.name == "MAX_RETRIES")
+        .expect("MAX_RETRIES");
+    assert_eq!(max_retries.kind, lsp_types::SymbolKind::CONSTANT);
+    assert_eq!(
+        max_retries.detail.as_deref(),
+        Some("Int"),
+        "expected type detail `Int` for companion constant, got {max_retries:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

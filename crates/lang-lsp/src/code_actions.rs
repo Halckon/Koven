@@ -771,8 +771,30 @@ fn add_missing_interface_member_actions(
                     Some(ParameterMode::Inout) => "inout ",
                     Some(ParameterMode::Borrow) | None => "",
                 };
+                let type_param_prefix = if member.type_parameters().is_empty() {
+                    String::new()
+                } else {
+                    let tp_names: Vec<&str> = member
+                        .type_parameters()
+                        .iter()
+                        .map(|&tp_sym| {
+                            names
+                                .source_units()
+                                .iter()
+                                .find(|u| u.source_unit() == tp_sym.source_unit())
+                                .and_then(|u| {
+                                    u.resolution()
+                                        .symbols()
+                                        .iter()
+                                        .find(|s| s.id() == tp_sym.symbol())
+                                })
+                                .map_or("T", |s| s.name())
+                        })
+                        .collect();
+                    format!("<{}> ", tp_names.join(", "))
+                };
                 stubs.push(format!(
-                    "    public override {receiver_prefix}fun {}({}): {ret} {{ error(\"TODO\") }}",
+                    "    public override {receiver_prefix}fun {type_param_prefix}{}({}): {ret} {{ error(\"TODO\") }}",
                     member.name(),
                     params.join(", ")
                 ));

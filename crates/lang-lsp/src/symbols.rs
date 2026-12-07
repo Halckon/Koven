@@ -151,16 +151,28 @@ pub(crate) fn document_symbols(
                     }
                 }
                 if let Some(parsed) = parsed_file {
+                    let unit_names = names
+                        .source_units()
+                        .iter()
+                        .find(|u| u.source_unit() == source_unit);
                     for (name, kind, full, sel) in
                         ast_classifier_members(sources, parsed, decl.root())
                     {
                         if kind == SymbolKind::CONSTANT {
                             let r = span_range(sources, full)?;
                             let sr = span_range(sources, sel)?;
+                            let const_detail = unit_names
+                                .and_then(|u| {
+                                    u.resolution().symbols().iter().find(|s| s.span() == sel)
+                                })
+                                .and_then(|sym| {
+                                    typed.symbol_type(UnitSymbolId::new(source_unit, sym.id()))
+                                })
+                                .and_then(|ty| format_unit_type(ty, typed, names));
                             #[allow(deprecated)]
                             children.push(DocumentSymbol {
                                 name,
-                                detail: None,
+                                detail: const_detail,
                                 kind,
                                 tags: None,
                                 deprecated: None,
