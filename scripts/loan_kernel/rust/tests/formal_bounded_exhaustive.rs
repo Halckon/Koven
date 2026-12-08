@@ -494,3 +494,83 @@ fn t6_scoped_storage_dag_flags_matches_trace_all_returns() {
         "expected rich scoped-storage coverage, got {checked_dags} DAGs / {checked_storage_ends} storage_ends / {checked_overwrites} overwrites"
     );
 }
+
+/// T6 `ReplaceFrom` 扩展：在含跨槽赋值与同槽自赋值（`source == to`）的菱形 DAG 上，
+/// 核对 `cleanup::return_flags` 的 `Overwrite` 与 `Return` 动作与 `trace::all_returns` 逐路径一致。
+#[test]
+fn t6_replace_from_and_self_assign_flag_plan_matches_trace_all_returns() {
+    let mk_replace = |src: usize, dst: usize, pos: usize| Op::ReplaceFrom {
+        source: koven_offline_kernel::input::Argument {
+            local: src,
+            span: Span {
+                start: pos,
+                end: pos + 1,
+            },
+        },
+        to: dst,
+    };
+
+    let mut checked_dags = 0usize;
+    let mut checked_overwrites = 0usize;
+
+    // 0: Init(0), optional Init(1) -> Branch(1, 2) -> 3 (ReplaceFrom) -> Return
+    let b0_pool = [vec![Op::Init(0)], vec![Op::Init(0), Op::Init(1)]];
+    let branch_pool = [vec![], vec![Op::Init(1)], vec![Op::Move(1)]];
+    let b3_pool = [
+        vec![mk_replace(0, 1, 300)], // cross-slot replace (target may be owned or empty)
+        vec![mk_replace(0, 0, 300)], // self-assignment (must NOT drop slot 0)
+    ];
+
+    for b0 in &b0_pool {
+        for b1 in &branch_pool {
+            for b2 in &branch_pool {
+                for b3 in &b3_pool {
+                    let input = mk_input(
+                        2,
+                        vec![
+                            mk_block(b0.clone(), Edge::Branch(1, 2), 10),
+                            mk_block(b1.clone(), Edge::Goto(3), 100),
+                            mk_block(b2.clone(), Edge::Goto(3), 200),
+                            mk_block(b3.clone(), Edge::Return, 300),
+                        ],
+                    );
+                    let Ok(valid) = validate(input.clone()) else {
+                        continue;
+                    };
+                    let Ok(checked) = analyze(valid) else {
+                        continue;
+                    };
+                    let full_plan = cleanup::plan(&checked).unwrap();
+                    let full_traces = trace::all_returns(&input).unwrap();
+                    let flag_plan = cleanup::return_flags(&checked).unwrap();
+                    checked_dags += 1;
+
+                    for (path, actions) in &full_plan {
+                        let expected_owners: Vec<usize> = actions.iter().map(|a| a.owner).collect();
+                        let expected_overwrites: Vec<(usize, usize, usize)> = full_traces[path]
+                            .iter()
+                            .filter(|ev| ev.disposition == trace::Disposition::Overwrite)
+                            .map(|ev| (ev.step, ev.statement, ev.owner))
+                            .collect();
+                        let (actual_overwrites, actual_owners) =
+                            simulate_flag_plan_full(&input, &flag_plan, path);
+                        assert_eq!(
+                            actual_overwrites, expected_overwrites,
+                            "T6 ReplaceFrom overwrite mismatch on path {path:?}"
+                        );
+                        assert_eq!(
+                            actual_owners, expected_owners,
+                            "T6 ReplaceFrom return mismatch on path {path:?}"
+                        );
+                        checked_overwrites += expected_overwrites.len();
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        checked_dags >= 10 && checked_overwrites >= 6,
+        "expected ReplaceFrom DAG & overwrite coverage, got {checked_dags} DAGs / {checked_overwrites} overwrites"
+    );
+}

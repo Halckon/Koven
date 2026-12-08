@@ -266,5 +266,43 @@
       "V2Kb2Od1BindingSlotAndSubstmt.observable_deinit_always_live",
       "V2Kb2Od1BindingSlotAndSubstmt.later_or_exit_use_stays_live"
     ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb1_rc_weak_refcell_guard",
+    "module": "V2Kb1RcWeakRefcellGuard",
+    "theorems": [
+      "V2Kb1RcWeakRefcellGuard.rc_vs_weak_drop_barrier",
+      "V2Kb1RcWeakRefcellGuard.rc_and_weak_never_copyable_or_parallel_safe",
+      "V2Kb1RcWeakRefcellGuard.tryBorrowShared_preserves_wf",
+      "V2Kb1RcWeakRefcellGuard.tryBorrowMut_preserves_wf",
+      "V2Kb1RcWeakRefcellGuard.releaseShared_preserves_wf",
+      "V2Kb1RcWeakRefcellGuard.releaseMut_preserves_wf",
+      "V2Kb1RcWeakRefcellGuard.exclusive_guard_blocks_all_borrows",
+      "V2Kb1RcWeakRefcellGuard.guard_acquire_and_deinit_roundtrip"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb8_structured_scope_and_generator",
+    "module": "V2Kb8StructuredScopeAndGenerator",
+    "theorems": [
+      "V2Kb8StructuredScopeAndGenerator.scope_safe_iff_drops_before_source",
+      "V2Kb8StructuredScopeAndGenerator.scope_declared_before_source_unsafe",
+      "V2Kb8StructuredScopeAndGenerator.scope_after_two_sources_safe",
+      "V2Kb8StructuredScopeAndGenerator.yield_forbidden_in_sync_and_deinit",
+      "V2Kb8StructuredScopeAndGenerator.yield_forbids_frame_local",
+      "V2Kb8StructuredScopeAndGenerator.lending_gen_blocks_advance_and_drop_when_live",
+      "V2Kb8StructuredScopeAndGenerator.lending_gen_restores_advance_and_drop_when_dead"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb1_open_and_deinit_composition",
+    "module": "V2Kb1OpenAndDeinitComposition",
+    "theorems": [
+      "V2Kb1OpenAndDeinitComposition.k24_forbids_open_inside_deinit",
+      "V2Kb1OpenAndDeinitComposition.k25_forbids_open_on_cell_or_carrier",
+      "V2Kb1OpenAndDeinitComposition.k25_allows_open_on_local_member_owned_deinit",
+      "V2Kb1OpenAndDeinitComposition.open_live_obligations_eq_owned_fields",
+      "V2Kb1OpenAndDeinitComposition.open_field_cleanup_zero_leaks"
+    ]
   }
 ]

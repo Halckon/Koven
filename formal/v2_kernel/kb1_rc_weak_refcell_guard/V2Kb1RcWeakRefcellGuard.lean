@@ -1,0 +1,161 @@
+/-
+  V2 Kernel Design-Time Proof — KB1/KB4/KB6 `Rc`/`Weak` Drop Barriers & `RefCell` Guard Invariant
+  ===============================================================================================
+  Models:
+    1. `Rc` vs `Weak` drop-policy & thread-binding axioms (§70 Z32.lk / C7.cap):
+       - Strong `Rc` carries an observable `deinit` barrier when `Weak` exists (`EarlyDrop = false`),
+         requiring a drop flag on single-branch move.
+       - `Weak` only decrements weak count (`EarlyDrop = true`), allowing zero-flag early/compensation drop.
+       - Neither `Rc` nor `Weak` is `Copyable`, `Transferable`, or `Shareable` (forbidden across `parallel suspend`).
+    2. `RefCell` dynamic borrow-flag state machine (§71 Z33.lk):
+       - Invariant `wfBorrow`: `!(exclusiveHeld && sharedCount > 0)`.
+       - `tryBorrowShared` / `tryBorrowMut` / `releaseShared` / `releaseMut` preserve `wfBorrow`
+         and guard `deinit` restores the exact prior borrow state.
+
+  Zero Mathlib; pinned to Lean 4 v4.14.0.
+  Evidence level: proved (model, unbounded).
+-/
+
+namespace V2Kb1RcWeakRefcellGuard
+
+inductive RcHandleKind where
+  | rcStrong
+  | weakRef
+  deriving DecidableEq, Repr
+
+structure HandlePolicy where
+  earlyDrop : Bool
+  copyable : Bool
+  transferable : Bool
+  shareable : Bool
+  needsFlagOnSingleBranchMove : Bool
+  deriving DecidableEq, Repr
+
+def handlePolicy : RcHandleKind → HandlePolicy
+  | .rcStrong =>
+    { earlyDrop := false
+    , copyable := false
+    , transferable := false
+    , shareable := false
+    , needsFlagOnSingleBranchMove := true
+    }
+  | .weakRef =>
+    { earlyDrop := true
+    , copyable := false
+    , transferable := false
+    , shareable := false
+    , needsFlagOnSingleBranchMove := false
+    }
+
+/-- Dynamic borrow-flag state of a `RefCell` runtime cell (§71). -/
+structure RefCellState where
+  sharedCount : Nat
+  exclusiveHeld : Bool
+  deriving DecidableEq, Repr
+
+/-- Mutual-exclusion invariant: an exclusive `RefMut` guard and any shared `Ref` guard
+    can NEVER coexist simultaneously. -/
+def wfRefCell (s : RefCellState) : Prop :=
+  s.exclusiveHeld = true → s.sharedCount = 0
+
+def tryBorrowShared (s : RefCellState) : Option RefCellState :=
+  if s.exclusiveHeld then none
+  else some { s with sharedCount := s.sharedCount + 1 }
+
+def tryBorrowMut (s : RefCellState) : Option RefCellState :=
+  if s.exclusiveHeld || s.sharedCount != 0 then none
+  else some { s with exclusiveHeld := true }
+
+def releaseShared (s : RefCellState) : RefCellState :=
+  { s with sharedCount := s.sharedCount - 1 }
+
+def releaseMut (s : RefCellState) : RefCellState :=
+  { s with exclusiveHeld := false }
+
+-- ============================================================================
+-- Theorem 1–2: `Rc` vs `Weak` drop barrier & parallel-transfer prohibition
+-- ============================================================================
+
+theorem rc_vs_weak_drop_barrier :
+    (handlePolicy .rcStrong).earlyDrop = false ∧
+    (handlePolicy .rcStrong).needsFlagOnSingleBranchMove = true ∧
+    (handlePolicy .weakRef).earlyDrop = true ∧
+    (handlePolicy .weakRef).needsFlagOnSingleBranchMove = false := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem rc_and_weak_never_copyable_or_parallel_safe (k : RcHandleKind) :
+    (handlePolicy k).copyable = false ∧
+    (handlePolicy k).transferable = false ∧
+    (handlePolicy k).shareable = false := by
+  cases k <;> exact ⟨rfl, rfl, rfl⟩
+
+-- ============================================================================
+-- Theorem 3–8: `RefCell` dynamic borrow mutual exclusion & guard drop restoration
+-- ============================================================================
+
+theorem tryBorrowShared_preserves_wf (s s' : RefCellState)
+    (h : tryBorrowShared s = some s') :
+    wfRefCell s' := by
+  unfold tryBorrowShared at h
+  cases hex : s.exclusiveHeld
+  · simp only [hex, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+    subst h
+    intro hcontra
+    simp [hex] at hcontra
+  · simp [hex] at h
+
+theorem tryBorrowMut_preserves_wf (s s' : RefCellState)
+    (h : tryBorrowMut s = some s') :
+    wfRefCell s' := by
+  unfold tryBorrowMut at h
+  cases hex : s.exclusiveHeld
+  · cases hcnt : s.sharedCount
+    · simp only [hex, hcnt, bne_self_eq_false, Bool.or_false, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      intro _
+      rfl
+    · simp [hex, hcnt] at h
+  · simp [hex] at h
+
+theorem releaseShared_preserves_wf (s : RefCellState) (hwf : wfRefCell s) :
+    wfRefCell (releaseShared s) := by
+  intro hex
+  have h0 := hwf hex
+  simp [releaseShared, h0]
+
+theorem releaseMut_preserves_wf (s : RefCellState) :
+    wfRefCell (releaseMut s) := by
+  intro hex
+  simp [releaseMut] at hex
+
+/-- Holding an exclusive `RefMut` guard blocks BOTH another `tryBorrowMut` and `tryBorrowShared`. -/
+theorem exclusive_guard_blocks_all_borrows (s : RefCellState) (hex : s.exclusiveHeld = true) :
+    tryBorrowMut s = none ∧ tryBorrowShared s = none := by
+  simp [tryBorrowMut, tryBorrowShared, hex]
+
+/-- Acquiring a `Ref` or `RefMut` guard and running its `deinit` (`releaseShared` / `releaseMut`)
+    restores the exact prior `RefCellState`. -/
+theorem guard_acquire_and_deinit_roundtrip (s s' : RefCellState) :
+    (tryBorrowShared s = some s' → releaseShared s' = s) ∧
+    (tryBorrowMut s = some s' → releaseMut s' = s) := by
+  constructor
+  · intro h
+    unfold tryBorrowShared at h
+    cases hex : s.exclusiveHeld
+    · simp only [hex, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      cases s
+      simp_all [releaseShared]
+    · simp [hex] at h
+  · intro h
+    unfold tryBorrowMut at h
+    cases hex : s.exclusiveHeld
+    · cases hcnt : s.sharedCount
+      · simp only [hex, hcnt, bne_self_eq_false, Bool.or_false, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+        subst h
+        cases s
+        simp_all [releaseMut]
+      · simp [hex, hcnt] at h
+    · simp [hex] at h
+
+end V2Kb1RcWeakRefcellGuard
