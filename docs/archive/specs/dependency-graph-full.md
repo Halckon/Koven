@@ -800,6 +800,7 @@ subgraph Gactive["现行 active"]
   S0904["S0904<br/>顺序容器 Copyable 标量的 Elvis 回退"]
   S0905["S0905<br/>Result 可空标量成功值的传播"]
   S0906["S0906<br/>koven.text trim 系列"]
+  S0907["S0907<br/>koven.text toCharArray"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2211,6 +2212,7 @@ S0904 --> S0841
 S0905 --> S0742
 S0905 --> S0781
 S0905 --> S0797
+S0906 --> S0907
 ```
 
 ## 节点链接
@@ -3006,6 +3008,7 @@ S0905 --> S0797
 | SPEC-0904 | active | [0904-copyable-get-or-null-elvis.md](../../specs/active/0904-copyable-get-or-null-elvis.md) |
 | SPEC-0905 | active | [0905-nullable-result-success.md](../../specs/active/0905-nullable-result-success.md) |
 | SPEC-0906 | active | [0906-text-trim.md](../../specs/active/0906-text-trim.md) |
+| SPEC-0907 | active | [0907-text-to-char-array.md](../../specs/active/0907-text-to-char-array.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

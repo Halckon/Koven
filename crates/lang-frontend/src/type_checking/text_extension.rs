@@ -39,6 +39,8 @@ pub enum BoundTextExtensionKind {
     TrimStart,
     /// SPEC-0906：只去掉结尾的空白 scalar。
     TrimEnd,
+    /// SPEC-0907：按 UTF-8 scalar 解码为独立复制的 Char 数组。
+    ToCharArray,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,8 @@ pub(crate) enum TextExtensionReturn {
     Standard(TextSignatureType),
     StringArray,
     StringArrayResult,
+    /// SPEC-0907：Char 数组结果，不进入 F6 证明的封闭签名集合。
+    CharArray,
     /// SPEC-0886：布尔查询结果，不进入 F6 证明的封闭签名集合。
     Boolean,
 }
@@ -76,6 +80,7 @@ impl BoundTextExtensionKind {
             "trim" => Some(Self::Trim),
             "trimStart" => Some(Self::TrimStart),
             "trimEnd" => Some(Self::TrimEnd),
+            "toCharArray" => Some(Self::ToCharArray),
             _ => None,
         }
     }
@@ -111,11 +116,16 @@ impl BoundTextExtensionKind {
                 return parameters.is_empty()
                     && result == TextExtensionReturn::Standard(TextSignatureType::String);
             }
+            // SPEC-0907：按“无参数、返回 Array<Char>”精确闭合。
+            Self::ToCharArray => {
+                return parameters.is_empty() && result == TextExtensionReturn::CharArray;
+            }
         };
         let proved_result = match result {
             TextExtensionReturn::Standard(result) => result,
             TextExtensionReturn::StringArray
             | TextExtensionReturn::StringArrayResult
+            | TextExtensionReturn::CharArray
             | TextExtensionReturn::Boolean => TextSignatureType::Other,
         };
         super::extension_binding_kernel::text_extension_signature_matches(
