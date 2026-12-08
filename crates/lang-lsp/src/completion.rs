@@ -183,6 +183,16 @@ fn compute_completions(
         );
     }
 
+    if snapshot.typed().is_none()
+        && !prefix.is_empty()
+        && let Some(last) = tokens.last()
+        && let Some(repaired_text) = replace_span_with_zero(text, last.span().start(), erase_end)
+        && let Some((repaired, repaired_su, repaired_sid)) =
+            recover_unit_snapshot(snapshot, source_unit, source_id, repaired_text)
+    {
+        return scope_completions(&repaired, repaired_su, repaired_sid, clamped, prefix);
+    }
+
     scope_completions(snapshot, source_unit, source_id, clamped, prefix)
 }
 
@@ -852,7 +862,10 @@ fn decl_detail(
     if let Some(callable) = sig.callable() {
         Some(format_callable_detail(callable, typed, names))
     } else {
-        format_unit_type(sig.ty(), typed, names)
+        typed
+            .symbol_type(sig.symbol())
+            .and_then(|ty| format_unit_type(ty, typed, names))
+            .or_else(|| format_unit_type(sig.ty(), typed, names))
     }
 }
 

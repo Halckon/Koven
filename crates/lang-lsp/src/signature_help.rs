@@ -600,9 +600,10 @@ fn receiver_substitutions_for_owner(
     None
 }
 
-type CallableSignatureKey = (Option<ParameterMode>, Vec<(ParameterMode, Option<String>)>);
+pub(crate) type CallableSignatureKey =
+    (Option<ParameterMode>, Vec<(ParameterMode, Option<String>)>);
 
-fn callable_signature_key(
+pub(crate) fn callable_signature_key(
     callable: &UnitCallableSignature,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,

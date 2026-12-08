@@ -183,7 +183,11 @@ pub(crate) fn document_symbols(
                         }
                     }
                 }
-            } else if let Some(ty_text) = format_unit_type(sig.ty(), typed, names) {
+            } else if let Some(ty_text) = typed
+                .symbol_type(sig.symbol())
+                .and_then(|ty| format_unit_type(ty, typed, names))
+                .or_else(|| format_unit_type(sig.ty(), typed, names))
+            {
                 detail = Some(ty_text);
             }
         } else if let Some(parsed) = parsed_file {

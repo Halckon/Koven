@@ -542,7 +542,8 @@ where
     // Case 2: Cursor is on an `interface` method -> find overriding methods in concrete implementors.
     let mut iface_owner_and_method: Option<(
         lang_frontend::name_resolution::DeclarationId,
-        String,
+        &lang_frontend::type_checking::UnitNominalSignature,
+        &lang_frontend::type_checking::UnitCallableSignature,
     )> = None;
     for decl in names.index().declarations() {
         if decl.namespace() != Namespace::Type {
@@ -563,11 +564,11 @@ where
             .iter()
             .find(|m| m.name_span() == target.span)
         {
-            iface_owner_and_method = Some((decl.id(), member.name().to_owned()));
+            iface_owner_and_method = Some((decl.id(), nominal, member));
             break;
         }
     }
-    if let Some((iface_id, method_name)) = iface_owner_and_method {
+    if let Some((iface_id, iface_nominal, iface_member)) = iface_owner_and_method {
         let mut locations = Vec::new();
         for decl in names.index().declarations() {
             if decl.namespace() != Namespace::Type || decl.id() == iface_id {
@@ -583,17 +584,34 @@ where
             if nominal.kind() == lang_frontend::type_checking::NominalKind::Interface {
                 continue;
             }
-            let implements = nominal.interfaces().iter().any(|&ty| {
-                matches!(
-                    typed.types().get(ty),
-                    Some(UnitTypeKind::Nominal { declaration, .. }) if *declaration == iface_id
-                )
-            });
-            if !implements {
+            let iface_args =
+                nominal
+                    .interfaces()
+                    .iter()
+                    .find_map(|&ty| match typed.types().get(ty) {
+                        Some(UnitTypeKind::Nominal {
+                            declaration,
+                            arguments,
+                        }) if *declaration == iface_id => Some(arguments.as_slice()),
+                        _ => None,
+                    });
+            let Some(iface_args) = iface_args else {
                 continue;
-            }
+            };
+            let iface_subst = [crate::ide_features::nominal_type_substitutions(
+                iface_nominal,
+                iface_args,
+            )];
+            let expected_key = crate::signature_help::callable_signature_key(
+                iface_member,
+                typed,
+                names,
+                &iface_subst,
+            );
             for member in nominal.members() {
-                if member.name() == method_name
+                if member.name() == iface_member.name()
+                    && crate::signature_help::callable_signature_key(member, typed, names, &[])
+                        == expected_key
                     && let Some(uri) = uri_for_unit(decl.source_unit())
                 {
                     let range = span_range(sources, member.name_span())?;
