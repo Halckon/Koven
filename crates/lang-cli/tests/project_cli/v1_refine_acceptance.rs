@@ -1,10 +1,10 @@
 //! Verify specific Refine delivery cases through both ordinary CLI entries.
 use super::*;
 
-const QUERY: &str = include_str!("../../../../conformance/programs/query_pipeline/main.ko");
+#[path = "../../../lang-codegen/tests/fixtures/v1_refine_sources.rs"]
+mod v1_refine_sources;
 const QUERY_STDOUT: &[u8] =
     include_bytes!("../../../../conformance/programs/query_pipeline/expected.txt");
-const STACK: &str = include_str!("../../../../conformance/programs/linked_stack/main.ko");
 const STACK_STDOUT: &[u8] =
     include_bytes!("../../../../conformance/programs/linked_stack/expected.txt");
 
@@ -52,9 +52,7 @@ fn query_pipeline_with_named_function_value_runs_on_both_default_entries() {
     // The frozen original retains the reference syntax for the v1 integration
     // branch. Main exercises the same program and oracle with its existing
     // named function value contract, not a second function-reference route.
-    let reference = "::isHigh";
-    assert_eq!(QUERY.matches(reference).count(), 1);
-    let accepted = QUERY.replacen(reference, "isHigh", 1);
+    let accepted = v1_refine_sources::query_source();
     verify_both("query-pipeline-named-function", &accepted, QUERY_STDOUT);
 }
 
@@ -62,8 +60,6 @@ fn query_pipeline_with_named_function_value_runs_on_both_default_entries() {
 fn narrowed_linked_stack_runs_on_both_default_entries() {
     // Keep the frozen source and its diagnostic intact. Only the legal
     // acceptance variant uses the while-guard smart cast.
-    let spelling = "val node = rest!!";
-    assert_eq!(STACK.matches(spelling).count(), 1);
-    let accepted = STACK.replacen(spelling, "val node = rest", 1);
+    let accepted = v1_refine_sources::stack_source();
     verify_both("linked-stack-narrowed", &accepted, STACK_STDOUT);
 }

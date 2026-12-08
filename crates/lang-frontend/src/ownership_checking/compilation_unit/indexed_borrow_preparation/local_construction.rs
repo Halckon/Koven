@@ -20,11 +20,11 @@ pub(super) fn collect(
     typed: &CompilationUnitTypes,
     planner: &[UnitConstructionOwnershipPlan],
 ) -> Option<Vec<UnitConstructionOwnershipPlan>> {
-    let unit = prepared.caller.source_unit();
+    let unit = prepared.caller().source_unit();
     if names.index().source_units().get(unit.index())?.source_id() != parsed.source_id() {
         return None;
     }
-    let UnitLoanTarget::Place(place) = prepared.binding.origin() else {
+    let UnitLoanTarget::Place(place) = prepared.caller_binding().origin() else {
         return None;
     };
     let root = place.root();
@@ -51,7 +51,7 @@ pub(super) fn collect(
                 ..
             },
         ..
-    } = ast.items().get(prepared.caller.item()).ok()?.payload()
+    } = ast.items().get(prepared.caller().item()).ok()?.payload()
     else {
         return None;
     };

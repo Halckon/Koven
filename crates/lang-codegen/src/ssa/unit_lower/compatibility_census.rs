@@ -3,6 +3,8 @@ use super::*;
 use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
+mod v1_delivery;
+
 type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;
 
 thread_local! {
@@ -20,6 +22,13 @@ pub(super) fn completed(path: &'static str, function: &crate::ssa::model::Functi
             ));
         }
     });
+}
+
+fn observe<T>(lower: impl FnOnce() -> T) -> (T, Counts) {
+    COMPLETED.with(|slot| assert!(slot.replace(Some(BTreeMap::new())).is_none()));
+    let lowered = lower();
+    let completed = COMPLETED.with(|slot| slot.take().unwrap());
+    (lowered, completed)
 }
 
 #[test]
@@ -81,9 +90,7 @@ fn census_conformance_ordinary_unit() {
             println!("case\t{relative}\tno-unique-main");
             continue;
         };
-        COMPLETED.with(|slot| assert!(slot.replace(Some(BTreeMap::new())).is_none()));
-        let lowered = unit.lower_entry(*entry);
-        let completed = COMPLETED.with(|slot| slot.take().unwrap());
+        let (lowered, completed) = observe(|| unit.lower_entry(*entry));
         let (program, entry) = match lowered {
             Ok(result) => result,
             Err(error) => {

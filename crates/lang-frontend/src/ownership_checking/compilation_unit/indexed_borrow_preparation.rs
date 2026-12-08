@@ -29,6 +29,13 @@ use super::{CompilationUnitOwnership, ValidatedCompilationUnitOwnership};
 /// exact planned instance identities before a future codegen route can use it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexedBorrowPreparation {
+    // This receipt is rare. Keep the by-value Unit analysis product small on
+    // ordinary code paths that do not publish an indexed borrow.
+    data: Box<IndexedBorrowPreparationData>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IndexedBorrowPreparationData {
     typed_owner: Arc<()>,
     caller: UnitItemId,
     caller_declaration: DeclarationId,
@@ -53,7 +60,7 @@ pub(super) struct CheckedIndexedLocalPair {
 
 impl CheckedIndexedLocalPair {
     pub(super) fn proves(&self, producer: IndexedBorrowReturnTrace) -> bool {
-        self.prepared.producer == producer
+        self.prepared.data.producer == producer
     }
 
     /// The current probe only exposes this as a diagnostic observation.
@@ -73,33 +80,33 @@ struct OrdinaryIndexedLocalCleanup {
 impl IndexedBorrowPreparation {
     /// A producer receipt must be lowered with the type analysis that made it.
     pub fn matches_analysis(&self, typed: &CompilationUnitTypes) -> bool {
-        Arc::ptr_eq(&self.typed_owner, typed.analysis_owner())
+        Arc::ptr_eq(&self.data.typed_owner, typed.analysis_owner())
     }
 
     /// Physical Unit item containing the checked direct call.
     pub fn caller(&self) -> UnitItemId {
-        self.caller
+        self.data.caller
     }
 
     /// Authored ordinary caller to resolve in the same frozen instance plan.
     /// This declaration is not an entry selection or a SourceToken.
     pub fn caller_declaration(&self) -> DeclarationId {
-        self.caller_declaration
+        self.data.caller_declaration
     }
 
     /// Physical Unit item containing the authenticated return edge.
     pub fn producer(&self) -> UnitItemId {
-        self.producer.item
+        self.data.producer.item
     }
 
     /// Declaration of the function that produced the borrowed field.
     pub fn callee(&self) -> DeclarationId {
-        self.producer.declaration
+        self.data.producer.declaration
     }
 
     /// Signed source formal that anchors the producer projection.
     pub fn root(&self) -> UnitSymbolId {
-        self.producer.source
+        self.data.producer.source
     }
 
     /// Ordered element addressing followed by any middle field, then the leaf.
@@ -111,53 +118,53 @@ impl IndexedBorrowPreparation {
         UnitAggregateProjectionDescriptor,
     ) {
         (
-            self.producer.address,
-            self.producer.middle,
-            self.producer.leaf,
+            self.data.producer.address,
+            self.data.producer.middle,
+            self.data.producer.leaf,
         )
     }
 
     /// Exact normally dispatched call observed by ownership before ordinary
     /// publication withheld the rejected Unit's broader provenance.
     pub fn checked_call(&self) -> UnitExpressionId {
-        self.transport.source_loan().call()
+        self.data.transport.source_loan().call()
     }
 
     /// Exact zero-argument, direct calls into the prepared caller observed
     /// before the rejected Unit withheld ordinary call provenance. This is
     /// worklist reachability only, not an ownership or cleanup receipt.
     pub fn checked_direct_predecessor(&self, call: UnitExpressionId) -> bool {
-        self.direct_predecessors.binary_search(&call).is_ok()
+        self.data.direct_predecessors.binary_search(&call).is_ok()
     }
 
     /// Exact checked initializer metadata kept private to this paired route.
     pub fn caller_binding(
         &self,
     ) -> &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget> {
-        &self.binding
+        &self.data.binding
     }
 
     /// Actual retirement of that binding; not authority for other cleanup edges.
     pub fn caller_binding_end(&self) -> BorrowBindingEndFact<UnitSymbolId, UnitDropPoint> {
-        self.end
+        self.data.end
     }
 
     /// Whether the normal planner certified one full local cleanup chain:
     /// acquisition, handoff and retirement, then drop of the same List.
     pub fn has_observed_ordinary_retirement(&self) -> bool {
-        self.ordinary_local_cleanup.is_some()
+        self.data.ordinary_local_cleanup.is_some()
     }
 
     /// Unique actual caller-owned drop, if any. A borrowed formal has no
     /// owner drop; this never grants authority to publish other caller facts.
     pub fn source_owner_drop(&self) -> Option<&UnitDropFact> {
-        self.source_owner_drop.as_ref()
+        self.data.source_owner_drop.as_ref()
     }
 
     /// Ordered construction rows for a checked local owner. A checked
     /// empty List yields Some(empty); a formal or unproved local yields None.
     pub fn caller_constructions(&self) -> Option<&[UnitConstructionOwnershipPlan]> {
-        self.caller_constructions.as_deref()
+        self.data.caller_constructions.as_deref()
     }
 
     pub(super) fn retain_local_constructions(
@@ -179,37 +186,37 @@ impl IndexedBorrowPreparation {
         typed: &CompilationUnitTypes,
         rows: &[UnitConstructionOwnershipPlan],
     ) -> bool {
-        self.caller_constructions = (self.matches_analysis(typed)
-            && (self.ordinary_local_cleanup.is_none()
+        self.data.caller_constructions = (self.matches_analysis(typed)
+            && (self.data.ordinary_local_cleanup.is_none()
                 || matches!(
-                    self.binding.origin(),
+                    self.data.binding.origin(),
                     UnitLoanTarget::Place(place) if place.is_root()
                         && caller_argument::matches(
-                            &self.producer, self.caller, names, parsed, typed,
+                            &self.data.producer, self.data.caller, names, parsed, typed,
                             caller_argument::LocalBorrowOperand {
                                 call: self.checked_call(),
-                                argument: self.transport.source_loan().argument(),
+                                argument: self.data.transport.source_loan().argument(),
                                 owner: place.root(),
                             },
                         )
                 )))
         .then(|| local_construction::collect(self, names, parsed, typed, rows))
         .flatten();
-        self.caller_constructions.is_some()
+        self.data.caller_constructions.is_some()
     }
 
     /// A local-root route may only use the normal planner's retirement and
     /// authored construction rows. An isolated replay is audit evidence, not
     /// admission. Formals require a separate entry-loan contract.
     pub(super) fn has_ordinary_local_contract(&self) -> bool {
-        let UnitLoanTarget::Place(place) = self.binding.origin() else {
+        let UnitLoanTarget::Place(place) = self.data.binding.origin() else {
             return false;
         };
-        self.ordinary_retirement
-            && self.ordinary_local_cleanup.is_some()
+        self.data.ordinary_retirement
+            && self.data.ordinary_local_cleanup.is_some()
             && place.is_root()
-            && place.root().source_unit() == self.caller.source_unit()
-            && self.caller_constructions.is_some()
+            && place.root().source_unit() == self.data.caller.source_unit()
+            && self.data.caller_constructions.is_some()
             && self
                 .source_owner_drop()
                 .is_some_and(|drop| drop.target() == UnitDropTarget::Named(place.root()))
@@ -217,7 +224,7 @@ impl IndexedBorrowPreparation {
 
     /// Actual planner transport of the original source token.
     pub fn transport(&self) -> &UnitBorrowBindingTransportFact {
-        &self.transport
+        &self.data.transport
     }
 }
 
@@ -267,7 +274,7 @@ impl CompilationUnitOwnership {
         (self.matches_raw_types(typed)
             && final_types.is_same_analysis(typed)
             && preparation.matches_analysis(typed)
-            && matches_only_producer_refusal(self.diagnostics(), preparation.producer))
+            && matches_only_producer_refusal(self.diagnostics(), preparation.data.producer))
         .then_some(preparation)
     }
 }
@@ -376,13 +383,13 @@ pub(super) fn prepare_ordinary_local<'a, 's>(
     ) {
         return None;
     }
-    let UnitLoanTarget::Place(place) = prepared.binding.origin() else {
+    let UnitLoanTarget::Place(place) = prepared.data.binding.origin() else {
         return None;
     };
     let drop = prepared.source_owner_drop()?;
-    if !prepared.ordinary_retirement
+    if !prepared.data.ordinary_retirement
         || !place.is_root()
-        || place.root().source_unit() != prepared.caller.source_unit()
+        || place.root().source_unit() != prepared.data.caller.source_unit()
         || drop.target() != UnitDropTarget::Named(place.root())
         || !source.formed_owned_locals.contains(&place.root())
     {
@@ -390,10 +397,10 @@ pub(super) fn prepare_ordinary_local<'a, 's>(
     }
     let expected_drop = *drop;
     let (observation, retirement) =
-        ordinary_retirement_action(observations, &prepared.transport, prepared.end)?;
+        ordinary_retirement_action(observations, &prepared.data.transport, prepared.data.end)?;
     let owner_drop = observation.indexed_local_drop_after(&retirement)?;
     if retirement.index >= owner_drop.index
-        || expected_drop.point() != prepared.end.point()
+        || expected_drop.point() != prepared.data.end.point()
         || !matches!(
             observation.action(&owner_drop),
             Some(UnitLoanAction::Cleanup {
@@ -404,7 +411,7 @@ pub(super) fn prepare_ordinary_local<'a, 's>(
     {
         return None;
     }
-    prepared.ordinary_local_cleanup = Some(OrdinaryIndexedLocalCleanup {
+    prepared.data.ordinary_local_cleanup = Some(OrdinaryIndexedLocalCleanup {
         retirement,
         owner_drop,
     });
@@ -601,17 +608,19 @@ fn correlate_planned_return<'a>(
     direct_predecessors.sort_unstable();
     direct_predecessors.dedup();
     Some(IndexedBorrowPreparation {
-        typed_owner: Arc::clone(typed.analysis_owner()),
-        caller: continuity.caller,
-        caller_declaration: caller.caller_declaration,
-        producer: *producer,
-        binding: binding.clone(),
-        end: continuity.end,
-        transport: transport.clone(),
-        source_owner_drop,
-        caller_constructions: None,
-        direct_predecessors,
-        ordinary_retirement,
-        ordinary_local_cleanup: None,
+        data: Box::new(IndexedBorrowPreparationData {
+            typed_owner: Arc::clone(typed.analysis_owner()),
+            caller: continuity.caller,
+            caller_declaration: caller.caller_declaration,
+            producer: *producer,
+            binding: binding.clone(),
+            end: continuity.end,
+            transport: transport.clone(),
+            source_owner_drop,
+            caller_constructions: None,
+            direct_predecessors,
+            ordinary_retirement,
+            ordinary_local_cleanup: None,
+        }),
     })
 }

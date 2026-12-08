@@ -3,6 +3,11 @@ use super::*;
 
 impl DropPlanner<'_, '_> {
     pub(super) fn run(mut self) -> Result<Self, OwnershipCheckingError> {
+        self.run_in_place()?;
+        Ok(self)
+    }
+
+    pub(super) fn run_in_place(&mut self) -> Result<(), OwnershipCheckingError> {
         for &root in self.checker.parsed.roots() {
             if self.route_nested_callable_root(root)? {
                 continue;
@@ -86,7 +91,7 @@ impl DropPlanner<'_, '_> {
                 drop_start,
             );
         }
-        Ok(self)
+        Ok(())
     }
 
     #[cfg(feature = "d10-catalog-experiment")]

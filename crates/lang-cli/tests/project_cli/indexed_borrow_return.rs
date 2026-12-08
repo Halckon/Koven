@@ -65,6 +65,107 @@ fn indexed_borrow_return_uses_ordinary_project_check_and_run() {
     }
 }
 
+fn build_indexed_fixture(dir: &TestProject, caller: &str, project: bool, output: &Path) -> Output {
+    if project {
+        let manifest = dir.manifest(&["src"]);
+        dir.write("src/app/Lens.ko", &format!("package app\n{PRODUCER}"));
+        dir.write(
+            "src/app/Caller.ko",
+            &format!("package app\n{caller}{ENTRY}"),
+        );
+        project_build(&manifest, "app.main", output, None)
+    } else {
+        dir.write("borrow.ko", &format!("{PRODUCER}{caller}{ENTRY}"));
+        run([
+            OsStr::new("build"),
+            dir.join("borrow.ko").as_os_str(),
+            OsStr::new("-o"),
+            output.as_os_str(),
+        ])
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn indexed_borrow_return_checks_computed_bounds_before_normal_output() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let in_bounds_operand = "lens(source, 0)";
+    assert_eq!(CALLER.matches(in_bounds_operand).count(), 1);
+    // The original index calculation is i + i. Operand 1 checks index 2
+    // against a one-element source, without changing the proof shape.
+    let caller = CALLER.replacen(in_bounds_operand, "lens(source, 1)", 1);
+    for project in [false, true] {
+        let dir = TestProject::create("indexed-borrow-bounds-abort");
+        let executable = dir.join("app");
+        clean(
+            build_indexed_fixture(&dir, &caller, project, &executable),
+            b"",
+        );
+        // Set the core-dump limit only in the child, and pass its path as
+        // an operand, not as interpolated shell text.
+        let output = Command::new("bash")
+            .args([
+                "-c",
+                "ulimit -c 0 || exit 125; exec \"$1\"",
+                "indexed-bounds",
+            ])
+            .arg(&executable)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.signal(),
+            Some(6),
+            "project={project}: {output:?}"
+        );
+        assert!(output.stdout.is_empty(), "project={project}: {output:?}");
+        assert!(
+            output
+                .stderr
+                .starts_with(b"abort: index 2 out of bounds for size 1\n"),
+            "project={project}: {output:?}"
+        );
+    }
+}
+
+#[test]
+fn indexed_borrow_return_does_not_admit_a_still_live_owner() {
+    let last_use = "    println(live)\n";
+    assert_eq!(CALLER.matches(last_use).count(), 1);
+    // This is still a freshly constructed, immutable named List with the
+    // same checked call. The later owner read precludes same-edge cleanup.
+    let caller = CALLER.replacen(last_use, "    println(live)\n    val n = source.size\n", 1);
+    for project in [false, true] {
+        let dir = TestProject::create("indexed-borrow-owner-still-live");
+        let executable = dir.join("must-not-exist");
+        let output = build_indexed_fixture(&dir, &caller, project, &executable);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "project={project}: {output:?}"
+        );
+        assert!(output.stdout.is_empty(), "project={project}: {output:?}");
+        let diagnostics = std::str::from_utf8(&output.stderr).unwrap();
+        let file = if project {
+            String::from("src/app/Lens.ko:4:")
+        } else {
+            format!("{}:3:", dir.join("borrow.ko").display())
+        };
+        let diagnostic = format!("error[L0164] {file}");
+        assert!(
+            diagnostics
+                .lines()
+                .any(|line| line.starts_with(&diagnostic)),
+            "project={project}: {diagnostics}"
+        );
+        assert!(
+            !executable.exists(),
+            "project={project}: unproved unit emitted an executable"
+        );
+    }
+}
+
 #[test]
 fn indexed_borrow_return_without_a_checked_caller_remains_a_diagnostic() {
     let dir = TestProject::create("indexed-borrow-no-caller");

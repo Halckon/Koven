@@ -4,9 +4,9 @@ use lang_frontend::{
     name_resolution::UnitSymbolId,
     parser::{Expression, WhenCondition},
     type_checking::{
-        IntrinsicTypeConstructor, NominalKind, ParameterMode, UnitAggregateProjectionKind,
-        UnitAggregateProjectionReceiver, UnitCallTarget, UnitExpressionId, UnitTypeId,
-        UnitTypeKind, UnitTypeRefId,
+        Copyability, IntrinsicTypeConstructor, NominalKind, ParameterMode,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
 
@@ -49,18 +49,19 @@ impl RefineInputs<'_> {
         }
     }
 
-    /// An ordinary shared formal, not an owned local or an exclusive loan.
+    /// A shared MoveOnly enum formal, not a Copyable value or an exclusive loan.
     pub(super) fn borrowed_enum_subject(
         &self,
         subject: ExpressionId,
         root: UnitTypeId,
     ) -> Option<UnitSymbolId> {
         let symbol = self.borrowed_enum_name(UnitExpressionId::new(self.source_unit, subject))?;
-        (self
-            .parameters
-            .iter()
-            .zip(&self.modes)
-            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+        (self.typed.copyability(root) == Copyability::MoveOnly
+            && self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
             && self
                 .typed
                 .symbol_type(symbol)
