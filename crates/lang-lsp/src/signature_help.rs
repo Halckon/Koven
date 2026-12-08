@@ -537,6 +537,58 @@ fn resolve_dot_callee_signatures(
         }
     }
 
+    // C0. Package-qualified nominal type receiver (`lib.Greeter.create(`, `lib.Palette.Pair(`).
+    if qualifier.len() >= 2 {
+        let (pkg_segs, type_name) = (
+            &qualifier[..qualifier.len() - 1],
+            qualifier[qualifier.len() - 1],
+        );
+        for decl in names.index().declarations() {
+            if decl.namespace() != Namespace::Type || decl.name() != type_name {
+                continue;
+            }
+            let pkg_matches = names
+                .index()
+                .packages()
+                .get(decl.package().index())
+                .and_then(|p| p.name())
+                .is_some_and(|p| {
+                    p.segments().len() == pkg_segs.len()
+                        && p.segments()
+                            .iter()
+                            .zip(pkg_segs.iter())
+                            .all(|(a, b)| a.as_str() == *b)
+                });
+            let accessible = decl.source_unit() == source_unit
+                || matches!(
+                    decl.visibility(),
+                    DeclarationVisibility::Public | DeclarationVisibility::Internal
+                );
+            if pkg_matches
+                && accessible
+                && let Some(nominal) = typed
+                    .signatures()
+                    .declaration(decl.id())
+                    .and_then(|s| s.nominal())
+            {
+                push_nominal_static_signatures(
+                    decl,
+                    nominal,
+                    callee_name,
+                    typed,
+                    names,
+                    parsed_files,
+                    source_unit,
+                    cursor_offset,
+                    entries,
+                );
+            }
+        }
+        if !entries.is_empty() {
+            return;
+        }
+    }
+
     // C. Companion methods on a visible nominal type (`MyGreeter.create(`); instance methods ONLY for `object`.
     for (visible_name, decl) in visible_declarations(names, parsed_file, sources, source_unit) {
         if visible_name == recv_name
@@ -546,34 +598,58 @@ fn resolve_dot_callee_signatures(
                 .declaration(decl.id())
                 .and_then(|s| s.nominal())
         {
-            let inside_decl =
-                is_inside_nominal_decl(parsed_files, decl, source_unit, cursor_offset);
-            for member in nominal.companion_members() {
-                if member.name() == callee_name
-                    && (inside_decl || member.visibility() != DeclarationVisibility::Private)
-                {
-                    entries.push(callable_signature_entry(member, typed, names));
-                }
+            push_nominal_static_signatures(
+                decl,
+                nominal,
+                callee_name,
+                typed,
+                names,
+                parsed_files,
+                source_unit,
+                cursor_offset,
+                entries,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_nominal_static_signatures(
+    decl: &lang_frontend::name_resolution::UnitDeclaration,
+    nominal: &lang_frontend::type_checking::UnitNominalSignature,
+    callee_name: &str,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    parsed_files: &[lang_frontend::parser::ParsedFile],
+    source_unit: SourceUnitId,
+    cursor_offset: usize,
+    entries: &mut Vec<SignatureEntry>,
+) {
+    let inside_decl = is_inside_nominal_decl(parsed_files, decl, source_unit, cursor_offset);
+    for member in nominal.companion_members() {
+        if member.name() == callee_name
+            && (inside_decl || member.visibility() != DeclarationVisibility::Private)
+        {
+            entries.push(callable_signature_entry(member, typed, names));
+        }
+    }
+    if nominal.kind() == NominalKind::Object {
+        for member in nominal.members() {
+            if member.name() == callee_name
+                && (inside_decl || member.visibility() != DeclarationVisibility::Private)
+            {
+                entries.push(callable_signature_entry(member, typed, names));
             }
-            if nominal.kind() == NominalKind::Object {
-                for member in nominal.members() {
-                    if member.name() == callee_name
-                        && (inside_decl || member.visibility() != DeclarationVisibility::Private)
-                    {
-                        entries.push(callable_signature_entry(member, typed, names));
-                    }
-                }
-            }
-            for case in nominal.enum_cases() {
-                if case.name() == callee_name && !case.payloads().is_empty() {
-                    entries.push(fields_constructor_signature_entry(
-                        case.name(),
-                        case.payloads(),
-                        typed,
-                        names,
-                    ));
-                }
-            }
+        }
+    }
+    for case in nominal.enum_cases() {
+        if case.name() == callee_name && !case.payloads().is_empty() {
+            entries.push(fields_constructor_signature_entry(
+                case.name(),
+                case.payloads(),
+                typed,
+                names,
+            ));
         }
     }
 }
