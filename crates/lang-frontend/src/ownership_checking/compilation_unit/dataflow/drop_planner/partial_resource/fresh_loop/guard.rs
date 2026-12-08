@@ -57,10 +57,14 @@ pub(super) fn expected(
             };
             Some(*expression)
         };
+        // The current emitter authenticates the transfer in the taken SSA block
+        // itself. A scalar write in the arm can split that block (e.g. checked
+        // addition), so it needs a separate edge proof. Writes before/after the
+        // authored guard are still permitted.
         if !prefix
             .iter()
             .copied()
-            .all(|stmt| expression(stmt).is_some_and(plain))
+            .all(|stmt| expression(stmt).is_some_and(|id| static_output(checker, id).is_some()))
         {
             return None;
         }

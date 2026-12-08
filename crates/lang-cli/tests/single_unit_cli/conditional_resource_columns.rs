@@ -167,13 +167,37 @@ fun main(): Unit {
     let denied = directory.invoke("human", &["check", "fresh-loop-double-move.ko"]);
     assert_eq!(denied.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&denied.stderr).contains("error[L0131]"));
+    // Advance the loop state before the guard. The taken edge skips the
+    // tail marker but still destroys its retained owner.
     let jump = source.replace(
-        "println(\"tail\")",
-        "if (i == 1) { continue }; println(\"tail\")",
+        "println(\"tail\")\n        take = !take\n        i = i + 1",
+        "take = !take\n        i = i + 1\n        if (i == 2) { continue }\n        println(\"tail\")",
     );
     assert_ne!(jump, source);
     directory.write("fresh-loop-jump.ko", &jump);
-    let denied = directory.invoke("human", &["check", "fresh-loop-jump.ko"]);
+    let checked = directory.invoke("human", &["check", "fresh-loop-jump.ko"]);
+    assert_output(&checked, 0, "", "");
+    let actual = directory.invoke("human", &["run", "fresh-loop-jump.ko"]);
+    assert_output(
+        &actual,
+        0,
+        concat!(
+            "done\n",
+            "transfer\ndrop 0\ntail\ndone\n",
+            "transfer\ndrop 0\ntail\nretain\ndrop 1\ndone\n",
+            "transfer\ndrop 0\ntail\nretain\ndrop 1\ntransfer\ndrop 2\ntail\nretain\ntail\ndrop 3\ndone\n",
+        ),
+        "",
+    );
+    // A checked write confined to the taken arm can add a CFG edge. The
+    // bounded same-block transfer proof must not admit that body.
+    let branch_write = source.replace(
+        "println(\"tail\")",
+        "if (i == 1) { i = i + 1; continue }; println(\"tail\")",
+    );
+    assert_ne!(branch_write, source);
+    directory.write("fresh-loop-branch-write.ko", &branch_write);
+    let denied = directory.invoke("human", &["check", "fresh-loop-branch-write.ko"]);
     assert_output(
         &denied,
         2,
