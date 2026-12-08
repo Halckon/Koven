@@ -389,3 +389,120 @@ fun main(): Int = LIMIT
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn inlay_hints_emit_inferred_type_for_unannotated_const_val() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///const_inlay_hint/main.ko".parse().expect("uri");
+
+    let src = "\
+const val LIMIT = 42
+const val EXPLICIT: Int = 7
+
+fun main(): Int = LIMIT + EXPLICIT
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    send_request(
+        &client,
+        RequestId::from(928_i32),
+        lsp_types::request::InlayHintRequest::METHOD,
+        serde_json::to_value(lsp_types::InlayHintParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: Range::new(Position::new(0, 0), Position::new(4, 0)),
+            work_done_progress_params: Default::default(),
+        })
+        .expect("inlay"),
+    );
+    let hints: Option<Vec<lsp_types::InlayHint>> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let hints = hints.expect("hints");
+    assert_eq!(
+        hints.len(),
+        1,
+        "expected exactly 1 inlay hint for unannotated `const val LIMIT`, got {hints:?}"
+    );
+    assert_eq!(hints[0].position.line, 0);
+    assert!(
+        matches!(&hints[0].label, lsp_types::InlayHintLabel::String(s) if s == ": Int"),
+        "expected `: Int` inlay hint label, got {:?}",
+        hints[0].label
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn type_definition_unwraps_function_return_type_to_nominal_declaration() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///typedef_fn_return/main.ko".parse().expect("uri");
+
+    let src = "\
+value class Point(public val x: Int)
+
+fun makePoint(): Point = Point(1)
+
+fun run(): Int {
+    val p = makePoint()
+    return p.x
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    let point_decl_pos = position_of(src, "Point", 0);
+    let call_pos = position_of(src, "makePoint()", 1);
+    send_request(
+        &client,
+        RequestId::from(929_i32),
+        lsp_types::request::GotoTypeDefinition::METHOD,
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "position": call_pos,
+        }),
+    );
+    let td: Option<GotoDefinitionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let Some(GotoDefinitionResponse::Scalar(loc)) = td else {
+        panic!("expected scalar typeDefinition to Point on `makePoint()`, got {td:?}");
+    };
+    assert_eq!(loc.uri, uri);
+    assert_eq!(loc.range.start, point_decl_pos);
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

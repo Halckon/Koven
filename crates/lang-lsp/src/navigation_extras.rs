@@ -438,7 +438,10 @@ fn unwrap_nominal_declaration(
         match typed.types().get(ty_id)? {
             UnitTypeKind::Nullable(inner)
             | UnitTypeKind::EnumCase { root: inner, .. }
-            | UnitTypeKind::StaticSelf(inner) => ty_id = *inner,
+            | UnitTypeKind::StaticSelf(inner)
+            | UnitTypeKind::Function {
+                return_type: inner, ..
+            } => ty_id = *inner,
             UnitTypeKind::Intrinsic { arguments, .. } if arguments.len() == 1 => {
                 ty_id = arguments[0];
             }
