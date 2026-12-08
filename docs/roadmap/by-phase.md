@@ -95,7 +95,7 @@
 | ☐ 未开始 | S5 | while/for 循环标签 | P3 | 需新增 |  | ● | ● |  | ● |  |  |
 | ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 | 需新增 |  |  | ● | ● |  |  |  |
-| ◐ 部分 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong与checkedPlus；Char迭代、trim、StringBuilder等仍待后继合同 | P4 | 已定义 |  |  | ● |  | ● | ● |  |
+| ◐ 部分 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询与trim系列；Char迭代、StringBuilder等仍待后继合同 | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ◐ 部分 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ◐ 部分 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ☐ 未开始 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 | 需新增 |  |  | ● | ● | ● | ● |  |

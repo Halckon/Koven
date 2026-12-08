@@ -82,6 +82,81 @@ borrow fun String.indexOfBytes(needle: String): Int = textIndexOf(this, needle)
 
 borrow fun String.contains(needle: String): Boolean = textIndexOf(this, needle) != -1
 
+// SPEC-0906：offset 处 scalar 属于 Kotlin Char.isWhitespace 集合时返回其 UTF-8 字节数，否则为 0。
+// 集合：U+0009–000D、U+001C–0020、U+00A0、U+1680、U+2000–200A、U+2028、U+2029、U+202F、U+205F、U+3000。
+// String 总是合法 UTF-8，多字节前导字节之后的续字节必然存在。
+private fun textWhitespaceAt(text: String, offset: Int): Int {
+    val lead = textByteAt(text, offset).toInt()
+    // 0x09–0x0D、0x1C–0x20
+    if ((lead >= 9 && lead <= 13) || (lead >= 28 && lead <= 32)) { return 1 }
+    // U+00A0 = C2 A0
+    if (lead == 194) {
+        if (textByteAt(text, offset + 1).toInt() == 160) { return 2 }
+        return 0
+    }
+    if (lead < 225 || lead > 227) { return 0 }
+    val second = textByteAt(text, offset + 1).toInt()
+    val third = textByteAt(text, offset + 2).toInt()
+    // U+1680 = E1 9A 80；U+3000 = E3 80 80
+    if (lead == 225) {
+        if (second == 154 && third == 128) { return 3 }
+        return 0
+    }
+    if (lead == 227) {
+        if (second == 128 && third == 128) { return 3 }
+        return 0
+    }
+    // U+205F = E2 81 9F
+    if (second == 129) {
+        if (third == 159) { return 3 }
+        return 0
+    }
+    if (second != 128) { return 0 }
+    // U+2000–200A = E2 80 80–8A；U+2028/2029/202F = E2 80 A8/A9/AF
+    if ((third >= 128 && third <= 138) || third == 168 || third == 169 || third == 175) { return 3 }
+    return 0
+}
+
+// 首个非空白 scalar 的字节偏移；全为空白时为 length。
+private fun textTrimStartOffset(text: String, length: Int): Int {
+    var start = 0
+    while (start < length) {
+        val size = textWhitespaceAt(text, start)
+        if (size == 0) { return start }
+        start = start + size
+    }
+    return length
+}
+
+// 自 length 向前跳过尾部空白 scalar，不越过 start；返回保留部分的结束偏移。
+private fun textTrimEndOffset(text: String, start: Int, length: Int): Int {
+    var end = length
+    while (end > start) {
+        var scalar = end - 1
+        while (!scalarBoundary(text, scalar, length)) { scalar = scalar - 1 }
+        if (textWhitespaceAt(text, scalar) == 0) { return end }
+        end = scalar
+    }
+    return start
+}
+
+// trim 系列返回复制出的新 String，源保持有效；对齐 Kotlin 同名成员。
+borrow fun String.trim(): String {
+    val length = textByteLength(this)
+    val start = textTrimStartOffset(this, length)
+    return textCopySlice(this, start, textTrimEndOffset(this, start, length))
+}
+
+borrow fun String.trimStart(): String {
+    val length = textByteLength(this)
+    return textCopySlice(this, textTrimStartOffset(this, length), length)
+}
+
+borrow fun String.trimEnd(): String {
+    val length = textByteLength(this)
+    return textCopySlice(this, 0, textTrimEndOffset(this, 0, length))
+}
+
 enum class ParseError {
     InvalidDigit(offset: Int),
     MissingDigits,

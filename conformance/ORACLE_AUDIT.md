@@ -1,10 +1,10 @@
-# Conformance 强 Oracle 语义推导与 Guide v0.66 章节覆盖对账账本
+# Conformance 强 Oracle 语义推导与 Guide v0.67 章节覆盖对账账本
 
 > 本文件由 `python3 scripts/conformance_gate.py --init-expectations` 从 `conformance/expectations.json` 确定性生成，并由 `scripts/check_docs.py`（`DocsChecker.check_conformance_corpus`）与 `scripts/tests/test_conformance_gate.py` 自动校验同步。
 
-## 1. Guide v0.66 章节覆盖与正/负向极性汇总（173 Probes）
+## 1. Guide v0.67 章节覆盖与正/负向极性汇总（173 Probes）
 
-| Guide v0.66 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
+| Guide v0.67 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
 |---|---:|---:|---:|---:|---:|---:|---|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 5 | 4 | 1 | 0 | 0 | 5 / 5 | `both_positive_and_negative` |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
@@ -200,7 +200,7 @@
 
 ### 1.12 语料库源码规模、LF 尾换行卫生契约与章节源码分布汇总
 
-| Guide v0.66 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
+| Guide v0.67 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
 |---|---|---:|---:|---|---:|---:|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 词法 | 5 | 14 行 / 454 B | - | 0 行 / 0 B | 14 行 / 454 B |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 名称、文件、Package 与 Import | 6 | 8 行 / 584 B | - | 0 行 / 0 B | 8 行 / 584 B |
@@ -281,7 +281,7 @@
 | `L2` | 字符串插值降级："${x}" 要求 x : Display | `partial` | 7 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `text_log_summary`, `worker_pipeline` | 0 |
 | `L21` | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1 | `partial` | 1 | `text_log_summary` | 0 |
 | `L3b` | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | `partial` | 1 | `query_pipeline` | 0 |
-| `L5` | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong与checkedPlus；Char迭代、trim、StringBuilder等仍待后继合同 | `partial` | 1 | `text_log_summary` | 0 |
+| `L5` | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询与trim系列；Char迭代、StringBuilder等仍待后继合同 | `partial` | 1 | `text_log_summary` | 0 |
 | `L7` | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | `todo` | 3 | `dag_refcount`, `expr_eval`, `linked_stack` | 2 |
 | `N01` | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | `partial` | 1 | `linked_stack` | 0 |
 | `N02` | when：Int/String/Char/MoveOnly enum subject、enum 方法内 when (this)、project 模式 enum case 条件 | `partial` | 3 | `config_parse`, `dag_refcount`, `expr_eval` | 1 |

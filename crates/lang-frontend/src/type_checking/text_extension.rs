@@ -33,6 +33,12 @@ pub enum BoundTextExtensionKind {
     IndexOfBytes,
     /// SPEC-0886：是否含有字节子串。
     Contains,
+    /// SPEC-0906：去掉两端 Kotlin 空白 scalar，返回复制的新 String。
+    Trim,
+    /// SPEC-0906：只去掉开头的空白 scalar。
+    TrimStart,
+    /// SPEC-0906：只去掉结尾的空白 scalar。
+    TrimEnd,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +73,9 @@ impl BoundTextExtensionKind {
             "endsWith" => Some(Self::EndsWith),
             "indexOfBytes" => Some(Self::IndexOfBytes),
             "contains" => Some(Self::Contains),
+            "trim" => Some(Self::Trim),
+            "trimStart" => Some(Self::TrimStart),
+            "trimEnd" => Some(Self::TrimEnd),
             _ => None,
         }
     }
@@ -96,6 +105,11 @@ impl BoundTextExtensionKind {
             Self::IndexOfBytes => {
                 return parameters == [TextSignatureType::String]
                     && result == TextExtensionReturn::Standard(TextSignatureType::Int);
+            }
+            // SPEC-0906：同样在 F6 证明集合之外，按“无参数、返回 String”精确闭合。
+            Self::Trim | Self::TrimStart | Self::TrimEnd => {
+                return parameters.is_empty()
+                    && result == TextExtensionReturn::Standard(TextSignatureType::String);
             }
         };
         let proved_result = match result {
