@@ -4,7 +4,7 @@
 
 本目录落实 [v2 内核形式化验证提案](../../docs/proposals/v2-kernel-formal-verification-plan.md) §2 / §4 与 [离线所有权内核形式化验证](../../docs/proposals/offline-kernel-formal-verification.md)（T1–T5 / F-5）的设计期小演算机证。所有模块保持零第三方依赖，不修改现行 Guide 规则，也不改变生产编译器路径。
 
-## 模块清单（15 包 / 139 条无界模型级定理）
+## 模块清单（18 包 / 160 条无界模型级定理）
 
 | 目录 | 模块 | 对应基底 / 性质 | 定理数 | 核心证明内容 |
 |---|---|---|---:|---|
@@ -23,6 +23,9 @@
 | `kb1_partial_move_and_replace` | `V2Kb1PartialMoveAndReplace` | K23 / K24 / K26 | 8 | `deinit` 外禁部分移出、内可移出（K23/K24）；部分移出阻断整值使用并精确扣减剩余析构数（K8）；`replace` 要求 `empty` 且保持整值可用与析构数不变（K26） |
 | `kb3_recursive_view_folding` | `V2Kb3RecursiveViewFolding` | K16（递归折叠） | 9 | 递归路径折叠幂等性、任意后缀有界深度折叠、保守前缀可靠性、递归边界覆盖任意深层访问，以及兄弟字段隔离与单调性 |
 | `kb2_closure_capture_and_escape` | `V2Kb2ClosureCaptureAndEscape` | 闭包 / L0137 / C3 | 7 | 零捕获全能力、独占捕获禁 `Copyable`（K8）、任意借用捕获触发 `L0137` 禁逃逸（无视 `from`）、只读 `Shareable` 捕获满足作用域并行 `Transferable` |
+| `cfg_scoped_storage_soundness` | `V2CfgScopedStorageSoundness` | 显式存储寿命双表 T3 | 9 | `storage` 与 `values` 双表相容保持、`StorageLive`/`StorageDead`/`Init`/`Move`/`ReplaceFresh` 全操作可靠性，以及 `Return` 边界无未关闭显式寿命槽 |
+| `kb1_break_and_temporary_cleanup` | `V2Kb1BreakAndTemporaryCleanup` | §66 `break` / §68 临时值 | 5 | 动作驱动的循环 `break` 局部零泄漏且外层不变、移走后 `break` 出口合流为 `maybeMoved`，以及多实参表达式中途失败逆序零泄漏 |
+| `kb2_od1_binding_slot_and_substmt` | `V2Kb2Od1BindingSlotAndSubstmt` | OD1 A1 / §81 语句内活性 | 7 | 禁止裸借用参数与局部借用变量显式取址（保留字段投影与 `Slot`）；语句内细粒度活性严格精化整句近似，同时保证 `pending`（含两阶段父借用）与 `deinit` 持有者恒存活 |
 
 ## 本地与 CI 校验
 

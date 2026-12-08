@@ -227,5 +227,44 @@
       "V2Kb2ClosureCaptureAndEscape.non_transferable_val_or_excl_blocks_transferable",
       "V2Kb2ClosureCaptureAndEscape.shared_shareable_closure_is_transferable"
     ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/cfg_scoped_storage_soundness",
+    "module": "V2CfgScopedStorageSoundness",
+    "theorems": [
+      "V2CfgScopedStorageSoundness.setList_length",
+      "V2CfgScopedStorageSoundness.getD_setList",
+      "V2CfgScopedStorageSoundness.compat_empty_forces_conc",
+      "V2CfgScopedStorageSoundness.compat_present_forces_conc",
+      "V2CfgScopedStorageSoundness.setList_preserves_compatVec",
+      "V2CfgScopedStorageSoundness.checkAbs_dual_sound",
+      "V2CfgScopedStorageSoundness.step_preserves_compatDual",
+      "V2CfgScopedStorageSoundness.trace_dual_soundness",
+      "V2CfgScopedStorageSoundness.return_closed_sound"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb1_break_and_temporary_cleanup",
+    "module": "V2Kb1BreakAndTemporaryCleanup",
+    "theorems": [
+      "V2Kb1BreakAndTemporaryCleanup.execCleanup_zero_leaks",
+      "V2Kb1BreakAndTemporaryCleanup.break_cleans_loop_locals_and_preserves_outer",
+      "V2Kb1BreakAndTemporaryCleanup.move_then_break_joins_exit_to_maybeMoved",
+      "V2Kb1BreakAndTemporaryCleanup.mid_expr_fail_zero_leaks_and_lifo",
+      "V2Kb1BreakAndTemporaryCleanup.cleanupOrder_length_eq_liveCount"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb2_od1_binding_slot_and_substmt",
+    "module": "V2Kb2Od1BindingSlotAndSubstmt",
+    "theorems": [
+      "V2Kb2Od1BindingSlotAndSubstmt.od1_forbids_all_bare_borrow_slots",
+      "V2Kb2Od1BindingSlotAndSubstmt.od1_allows_owned_projection_and_slot",
+      "V2Kb2Od1BindingSlotAndSubstmt.substmt_refines_coarse",
+      "V2Kb2Od1BindingSlotAndSubstmt.earlier_last_use_non_pending_is_dead",
+      "V2Kb2Od1BindingSlotAndSubstmt.pending_loan_always_live",
+      "V2Kb2Od1BindingSlotAndSubstmt.observable_deinit_always_live",
+      "V2Kb2Od1BindingSlotAndSubstmt.later_or_exit_use_stays_live"
+    ]
   }
 ]

@@ -343,3 +343,154 @@ fn cyclic_cfg_check_flow_and_flow_flags_verdicts_agree() {
     assert_eq!(total_tested, 2 * body_ops.len() * 3);
     assert!(accepted >= 5, "expected valid cyclic CFGs, got {accepted}");
 }
+
+type DropSite = (usize, usize, usize);
+
+/// 沿一条具体返回路径完整模拟 `FlowFlagPlan`（覆盖 `overwrites`、`storage_ends`、`returns` 三类清理点）。
+fn simulate_flow_flag_plan_full(
+    input: &Input,
+    plan: &cleanup::FlowFlagPlan,
+    path: &[usize],
+) -> (Vec<DropSite>, Vec<DropSite>, Vec<usize>) {
+    let mut flags: BTreeMap<usize, bool> = plan.flags.iter().map(|&id| (id, false)).collect();
+    let mut overwrite_drops = Vec::new();
+    let mut storage_end_drops = Vec::new();
+
+    for (step, &block_id) in path.iter().enumerate() {
+        let stmt_count = input.blocks[block_id].statements.len();
+        let writes = plan.writes.get(&block_id);
+        for stmt_idx in 0..stmt_count {
+            if let Some(ow) = plan.overwrites.get(&(block_id, stmt_idx))
+                && (ow.always_owned || *flags.get(&ow.owner).unwrap_or(&false))
+            {
+                overwrite_drops.push((step, stmt_idx, ow.owner));
+            }
+            if let Some(sd) = plan.storage_ends.get(&(block_id, stmt_idx))
+                && (sd.always_owned || *flags.get(&sd.owner).unwrap_or(&false))
+            {
+                storage_end_drops.push((step, stmt_idx, sd.owner));
+            }
+            if let Some(block_writes) = writes {
+                for &FlagWrite {
+                    statement,
+                    owner,
+                    owned,
+                } in block_writes
+                {
+                    if statement == stmt_idx {
+                        flags.insert(owner, owned);
+                    }
+                }
+            }
+        }
+    }
+
+    let exit_block = *path.last().expect("non-empty return path");
+    let mut return_drops = Vec::new();
+    if let Some(entries) = plan.returns.get(&exit_block) {
+        for entry in entries {
+            if entry.always_owned || *flags.get(&entry.owner).unwrap_or(&false) {
+                return_drops.push(entry.owner);
+            }
+        }
+    }
+    (overwrite_drops, storage_end_drops, return_drops)
+}
+
+/// T6 显式存储寿命扩展：在含 `StorageLive` / `StorageDead` 的 4 块 2 槽菱形 DAG 上，
+/// 核对 `cleanup::dag_flags` 模拟的 `Overwrite`、`StorageDead`、`Return` 三类动作
+/// 与 `trace::all_returns` 逐路径完全一致。
+#[test]
+fn t6_scoped_storage_dag_flags_matches_trace_all_returns() {
+    let branch_ops: Vec<Vec<Op>> = vec![
+        vec![],
+        vec![Op::Init(1)],
+        vec![Op::Move(0)],
+        vec![Op::ReplaceFresh(0)],
+        vec![Op::Init(1), Op::Move(1)],
+        vec![Op::Init(1), Op::ReplaceFresh(1)],
+    ];
+
+    let mut checked_dags = 0usize;
+    let mut checked_storage_ends = 0usize;
+    let mut checked_overwrites = 0usize;
+
+    // local 0: root mutable; local 1: explicit scoped mutable
+    for b1 in &branch_ops {
+        for b2 in &branch_ops {
+            let input = Input {
+                source_len: 1000,
+                types: vec![TypeClass::LexicalResource],
+                locals: vec![
+                    Local {
+                        ty: 0,
+                        mutable: true,
+                        scoped: false,
+                    },
+                    Local {
+                        ty: 0,
+                        mutable: true,
+                        scoped: true,
+                    },
+                ],
+                callees: vec![],
+                entry: 0,
+                blocks: vec![
+                    mk_block(
+                        vec![Op::Init(0), Op::StorageLive(1)],
+                        Edge::Branch(1, 2),
+                        10,
+                    ),
+                    mk_block(b1.clone(), Edge::Goto(3), 100),
+                    mk_block(b2.clone(), Edge::Goto(3), 200),
+                    mk_block(vec![Op::StorageDead(1)], Edge::Return, 300),
+                ],
+            };
+            let Ok(flag_plan) = cleanup::dag_flags(&input) else {
+                continue;
+            };
+            let full_traces = trace::all_returns(&input).expect("trace::all_returns succeeds");
+            checked_dags += 1;
+
+            for (path, events) in &full_traces {
+                let expected_overwrites: Vec<(usize, usize, usize)> = events
+                    .iter()
+                    .filter(|ev| ev.disposition == trace::Disposition::Overwrite)
+                    .map(|ev| (ev.step, ev.statement, ev.owner))
+                    .collect();
+                let expected_storage_ends: Vec<(usize, usize, usize)> = events
+                    .iter()
+                    .filter(|ev| ev.disposition == trace::Disposition::StorageDead)
+                    .map(|ev| (ev.step, ev.statement, ev.owner))
+                    .collect();
+                let expected_returns: Vec<usize> = events
+                    .iter()
+                    .filter(|ev| ev.disposition == trace::Disposition::Return)
+                    .map(|ev| ev.owner)
+                    .collect();
+
+                let (actual_overwrites, actual_storage_ends, actual_returns) =
+                    simulate_flow_flag_plan_full(&input, &flag_plan, path);
+                assert_eq!(
+                    actual_overwrites, expected_overwrites,
+                    "T6 scoped overwrite mismatch on path {path:?}"
+                );
+                assert_eq!(
+                    actual_storage_ends, expected_storage_ends,
+                    "T6 scoped storage_end mismatch on path {path:?}"
+                );
+                assert_eq!(
+                    actual_returns, expected_returns,
+                    "T6 scoped return mismatch on path {path:?}"
+                );
+                checked_overwrites += expected_overwrites.len();
+                checked_storage_ends += expected_storage_ends.len();
+            }
+        }
+    }
+
+    assert!(
+        checked_dags >= 20 && checked_storage_ends >= 20 && checked_overwrites >= 10,
+        "expected rich scoped-storage coverage, got {checked_dags} DAGs / {checked_storage_ends} storage_ends / {checked_overwrites} overwrites"
+    );
+}
