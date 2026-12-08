@@ -1,8 +1,10 @@
 use super::*;
 use lsp_types::{
-    CompletionParams, CompletionResponse, GotoDefinitionResponse, SignatureHelp,
-    SignatureHelpParams, TextDocumentPositionParams,
-    request::{Completion, GotoImplementation, SignatureHelpRequest},
+    CodeActionClientCapabilities, CodeActionContext, CodeActionKind, CodeActionLiteralSupport,
+    CodeActionParams, CodeActionResponse, CompletionParams, CompletionResponse,
+    GotoDefinitionResponse, Range, SignatureHelp, SignatureHelpParams,
+    TextDocumentClientCapabilities, TextDocumentPositionParams,
+    request::{CodeActionRequest, Completion, GotoImplementation, SignatureHelpRequest},
 };
 
 #[test]
@@ -207,6 +209,94 @@ fun test(m: Identity): Int = m.map(1)
         1,
         "expected deduplicated generic override signature, got {:?}",
         sig.signatures
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn code_actions_interface_stub_skips_members_satisfied_by_delegation() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch737_delegation_stub/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+interface Alpha {
+    fun alpha(): Int
+}
+
+interface Beta {
+    fun beta(): Int
+}
+
+class AlphaImpl : Alpha {
+    public override fun alpha(): Int = 1
+}
+
+class Wrapper(val inner: AlphaImpl) : Alpha by inner, Beta {
+}
+";
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            code_action: Some(CodeActionClientCapabilities {
+                code_action_literal_support: Some(CodeActionLiteralSupport {
+                    code_action_kind: Default::default(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let wrapper_pos = position_of(src, "Wrapper", 0);
+    send_request(
+        &client,
+        RequestId::from(994_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: Range::new(wrapper_pos, wrapper_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("ca"),
+    );
+    let actions: CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let json = serde_json::to_string(&actions).expect("json");
+    assert!(
+        json.contains("public override fun beta(): Int"),
+        "expected missing stub for `Beta.beta()`, got {json}"
+    );
+    assert!(
+        !json.contains("fun alpha()"),
+        "must not generate duplicate stub for delegated `Alpha.alpha()`, got {json}"
     );
 
     shutdown(&client);

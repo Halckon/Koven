@@ -745,6 +745,13 @@ fn add_missing_interface_member_actions(
                 )
             })
             .collect();
+        let delegated_targets: Vec<_> = typed
+            .signatures()
+            .delegations()
+            .iter()
+            .filter(|plan| plan.owner() == decl.id())
+            .flat_map(|plan| plan.forwarders().iter().map(|f| f.requirement()))
+            .collect();
         let owner_tp_names: BTreeSet<String> = nominal
             .type_parameters()
             .iter()
@@ -776,6 +783,9 @@ fn add_missing_interface_member_actions(
                 .collect();
             let subst_slice = [substitutions.clone()];
             for member in iface_nominal.members() {
+                if delegated_targets.contains(&member.target()) {
+                    continue;
+                }
                 let sig_key = (
                     member.name().to_owned(),
                     crate::signature_help::callable_signature_key(
