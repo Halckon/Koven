@@ -6,7 +6,7 @@ use std::{
 };
 
 use lang_frontend::{
-    analysis::{UnitSourceDescriptor, analyze_unit_names},
+    analysis::{UnitSourceDescriptor, analyze_unit_names, append_builtin_display},
     diagnostic::{Diagnostic, Severity},
     lexer::{LexemeKind, TokenKind, lex},
     name_resolution::SourceUnitId,
@@ -234,7 +234,14 @@ pub(crate) fn verify_rename_preserves_bindings(
     shifted_targets.sort_unstable();
     shifted_targets.dedup();
 
-    let (name_env, type_env) = standard_environments();
+    let (mut name_env, type_env) = standard_environments();
+    append_builtin_display(
+        &mut new_sources,
+        &mut descriptors,
+        &mut name_env,
+        "koven-std",
+    )
+    .map_err(|e| RenameError::Internal(e.to_string()))?;
     let name_snapshot = analyze_unit_names(new_sources, descriptors, name_env)
         .map_err(|e| RenameError::Internal(e.to_string()))?;
 

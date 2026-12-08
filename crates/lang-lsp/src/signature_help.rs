@@ -1,20 +1,25 @@
 //! `textDocument/signatureHelp` 实现：支持未闭合调用恢复、显式泛型调用、零字段构造器、可见性约束与具名实参高亮。
 
+use std::collections::BTreeMap;
+
 use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
     name_resolution::{
-        CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId, UnitSymbolId,
+        CompilationUnitNames, DeclarationId, DeclarationVisibility, Namespace, SourceUnitId,
+        UnitSymbolId,
     },
     source::SourceId,
     type_checking::{
         CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
-        UnitDeclarationSignature, UnitTypeId, UnitTypeKind,
+        UnitDeclarationSignature, UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureHelp, SignatureInformation};
 
 use crate::{
-    ide_features::format_unit_type,
+    ide_features::{
+        format_unit_type, format_unit_type_with_substitutions, nominal_type_substitutions,
+    },
     scope_query::{
         collect_qualifier_segments, expression_type_ending_at, find_local_symbol_in_scope,
         find_receiver_expression_start, is_inside_nominal_decl, non_trivia_tokens_through,
@@ -186,9 +191,27 @@ pub(crate) fn signature_help_at(
                             .iter()
                             .find(|m| m.name_span() == target.span);
                         if let Some(member) = matched_instance {
+                            let subst = is_dot_call
+                                .then(|| {
+                                    receiver_substitutions_for_owner(
+                                        typed,
+                                        names,
+                                        parsed_file,
+                                        active_su,
+                                        active_sid,
+                                        text,
+                                        &tokens[..callee_idx - 1],
+                                        decl.id(),
+                                        nominal,
+                                    )
+                                })
+                                .flatten()
+                                .unwrap_or_default();
                             if !seen_member_spans.contains(&member.name_span()) {
                                 seen_member_spans.push(member.name_span());
-                                entries.push(callable_signature_entry(member, typed, names));
+                                entries.push(callable_signature_entry_with_substitutions(
+                                    member, typed, names, &subst,
+                                ));
                             }
                             for sibling in nominal.members() {
                                 if sibling.name() == member.name()
@@ -197,7 +220,9 @@ pub(crate) fn signature_help_at(
                                         || sibling.visibility() != DeclarationVisibility::Private)
                                 {
                                     seen_member_spans.push(sibling.name_span());
-                                    entries.push(callable_signature_entry(sibling, typed, names));
+                                    entries.push(callable_signature_entry_with_substitutions(
+                                        sibling, typed, names, &subst,
+                                    ));
                                 }
                             }
                         } else if let Some(member) = matched_companion {
@@ -493,6 +518,110 @@ fn resolve_dot_callee_signatures(
     }
 }
 
+fn unwrap_to_nominal_type(
+    mut ty_id: UnitTypeId,
+    typed: &CompilationUnitTypes,
+) -> Option<(DeclarationId, &[UnitTypeId])> {
+    for _ in 0..8 {
+        match typed.types().get(ty_id)? {
+            UnitTypeKind::Nullable(inner)
+            | UnitTypeKind::EnumCase { root: inner, .. }
+            | UnitTypeKind::StaticSelf(inner) => ty_id = *inner,
+            UnitTypeKind::TypeParameter(sym) => {
+                let UnitTypeParameterBound::Interface(iface_ty) =
+                    typed.signatures().type_parameter(*sym)?.bound()
+                else {
+                    return None;
+                };
+                ty_id = iface_ty;
+            }
+            UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } => return Some((*declaration, arguments.as_slice())),
+            _ => return None,
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn receiver_substitutions_for_owner(
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    parsed_file: Option<&lang_frontend::parser::ParsedFile>,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    text: &str,
+    receiver_tokens: &[Lexeme],
+    owner_decl_id: DeclarationId,
+    owner_nominal: &lang_frontend::type_checking::UnitNominalSignature,
+) -> Option<Vec<BTreeMap<UnitSymbolId, UnitTypeId>>> {
+    let recv_tok = receiver_tokens.last()?;
+    let expr_start = find_receiver_expression_start(receiver_tokens);
+    let ty_id = expression_type_ending_at(
+        typed,
+        parsed_file,
+        source_unit,
+        expr_start,
+        recv_tok.span().end(),
+    )
+    .or_else(|| {
+        let recv_name = &text[recv_tok.span().start()..recv_tok.span().end()];
+        let (sym_id, _) = find_local_symbol_in_scope(
+            names,
+            parsed_file,
+            source_unit,
+            source_id,
+            recv_tok.span().start(),
+            recv_name,
+        )?;
+        typed.symbol_type(UnitSymbolId::new(source_unit, sym_id))
+    })?;
+    let (recv_decl_id, recv_args) = unwrap_to_nominal_type(ty_id, typed)?;
+    let recv_nominal = typed.signatures().declaration(recv_decl_id)?.nominal()?;
+    let recv_subst = nominal_type_substitutions(recv_nominal, recv_args);
+    if recv_decl_id == owner_decl_id {
+        return Some(vec![recv_subst]);
+    }
+    for &iface_ty in recv_nominal.interfaces() {
+        if let Some(UnitTypeKind::Nominal {
+            declaration: iface_id,
+            arguments: iface_args,
+        }) = typed.types().get(iface_ty)
+            && *iface_id == owner_decl_id
+        {
+            return Some(vec![
+                nominal_type_substitutions(owner_nominal, iface_args),
+                recv_subst,
+            ]);
+        }
+    }
+    None
+}
+
+type CallableSignatureKey = (Option<ParameterMode>, Vec<(ParameterMode, Option<String>)>);
+
+fn callable_signature_key(
+    callable: &UnitCallableSignature,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+) -> CallableSignatureKey {
+    let recv = callable.receiver().map(|r| r.mode());
+    let params = callable
+        .parameters()
+        .iter()
+        .map(|p| {
+            (
+                p.mode(),
+                format_unit_type_with_substitutions(p.ty(), typed, names, substitutions),
+            )
+        })
+        .collect();
+    (recv, params)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_type_method_signatures(
     ty_id: UnitTypeId,
@@ -504,18 +633,10 @@ fn push_type_method_signatures(
     cursor_offset: usize,
     entries: &mut Vec<SignatureEntry>,
 ) {
-    let inner = match typed.types().get(ty_id) {
-        Some(UnitTypeKind::Nullable(inner)) => *inner,
-        _ => ty_id,
-    };
-    let effective = match typed.types().get(inner) {
-        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
-        Some(UnitTypeKind::StaticSelf(target)) => *target,
-        _ => inner,
-    };
-    let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(effective) else {
+    let Some((declaration, arguments)) = unwrap_to_nominal_type(ty_id, typed) else {
         return;
     };
+    let declaration = &declaration;
     let Some(owner_decl) = names
         .index()
         .declarations()
@@ -532,17 +653,25 @@ fn push_type_method_signatures(
         return;
     };
     let inside_owner = is_inside_nominal_decl(parsed_files, owner_decl, caller_unit, cursor_offset);
+    let owner_subst = [nominal_type_substitutions(nominal, arguments)];
+    let mut seen_sigs: Vec<CallableSignatureKey> = Vec::new();
     for member in nominal.members() {
         if member.name() == callee_name
             && (inside_owner || member.visibility() != DeclarationVisibility::Private)
         {
-            entries.push(callable_signature_entry(member, typed, names));
+            seen_sigs.push(callable_signature_key(member, typed, names, &owner_subst));
+            entries.push(callable_signature_entry_with_substitutions(
+                member,
+                typed,
+                names,
+                &owner_subst,
+            ));
         }
     }
     for &iface_ty in nominal.interfaces() {
         if let Some(UnitTypeKind::Nominal {
             declaration: iface_decl_id,
-            ..
+            arguments: iface_args,
         }) = typed.types().get(iface_ty)
             && let Some(iface_decl) = names
                 .index()
@@ -554,13 +683,26 @@ fn push_type_method_signatures(
                 .declaration(*iface_decl_id)
                 .and_then(|s| s.nominal())
         {
+            let iface_subst = [
+                nominal_type_substitutions(iface_nominal, iface_args),
+                owner_subst[0].clone(),
+            ];
             let inside_iface =
                 is_inside_nominal_decl(parsed_files, iface_decl, caller_unit, cursor_offset);
             for member in iface_nominal.members() {
                 if member.name() == callee_name
                     && (inside_iface || member.visibility() != DeclarationVisibility::Private)
                 {
-                    entries.push(callable_signature_entry(member, typed, names));
+                    let key = callable_signature_key(member, typed, names, &iface_subst);
+                    if !seen_sigs.contains(&key) {
+                        seen_sigs.push(key);
+                        entries.push(callable_signature_entry_with_substitutions(
+                            member,
+                            typed,
+                            names,
+                            &iface_subst,
+                        ));
+                    }
                 }
             }
         }
@@ -647,12 +789,22 @@ fn callable_signature_entry(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> SignatureEntry {
+    callable_signature_entry_with_substitutions(callable, typed, names, &[])
+}
+
+fn callable_signature_entry_with_substitutions(
+    callable: &UnitCallableSignature,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+) -> SignatureEntry {
     let mut params = Vec::with_capacity(callable.parameters().len());
     let mut param_labels = Vec::with_capacity(callable.parameters().len());
     let mut param_names = Vec::with_capacity(callable.parameters().len());
     for param in callable.parameters() {
         let pname = param.name().unwrap_or("_");
-        let ty = format_unit_type(param.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
+        let ty = format_unit_type_with_substitutions(param.ty(), typed, names, substitutions)
+            .unwrap_or_else(|| "?".to_owned());
         let mode = match param.mode() {
             ParameterMode::Value => "own ",
             ParameterMode::Borrow => "",
@@ -667,11 +819,17 @@ fn callable_signature_entry(
         });
     }
     let ret =
-        format_unit_type(callable.return_type(), typed, names).unwrap_or_else(|| "Unit".to_owned());
+        format_unit_type_with_substitutions(callable.return_type(), typed, names, substitutions)
+            .unwrap_or_else(|| "Unit".to_owned());
+    let receiver_prefix = match callable.receiver().map(|r| r.mode()) {
+        Some(ParameterMode::Value) => "own ",
+        Some(ParameterMode::Inout) => "inout ",
+        Some(ParameterMode::Borrow) | None => "",
+    };
     SignatureEntry {
         info: SignatureInformation {
             label: format!(
-                "fun {}({}): {ret}",
+                "{receiver_prefix}fun {}({}): {ret}",
                 callable.name(),
                 param_labels.join(", ")
             ),

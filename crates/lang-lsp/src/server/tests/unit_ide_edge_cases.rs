@@ -656,3 +656,237 @@ fun run(cond: Boolean): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn generic_receiver_completion_and_signature_help_substitute_and_deduplicate() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///generic_recv_lsp/main.ko".parse().expect("uri");
+
+    let src = "\
+interface Reader<T> {
+    fun read(): T
+}
+
+class Boxed<U>(public val item: U) : Reader<U> {
+    public override fun read(): U = this.item
+    public inout fun replaceWith(next: U): Unit {}
+    public own fun take(): U = this.item
+}
+
+fun test(b: Boxed<Int>): Int {
+    val x = b.
+    return 0
+}
+";
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_literal_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. Member completion on `b: Boxed<Int>` should substitute `U -> Int` and `T -> Int`.
+    let dot = position_of(src, "b.", 0);
+    let cursor = Position::new(dot.line, dot.character + 2);
+    send_request(
+        &client,
+        RequestId::from(831_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion"),
+    );
+    let comp: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let items = match comp {
+        Some(lsp_types::CompletionResponse::Array(items)) => items,
+        Some(lsp_types::CompletionResponse::List(list)) => list.items,
+        None => Vec::new(),
+    };
+    let item_field = items.iter().find(|i| i.label == "item").expect("item");
+    assert_eq!(item_field.detail.as_deref(), Some("Int"));
+    let read_method = items.iter().find(|i| i.label == "read").expect("read");
+    assert_eq!(read_method.detail.as_deref(), Some("() -> Int"));
+    let replace_method = items
+        .iter()
+        .find(|i| i.label == "replaceWith")
+        .expect("replaceWith");
+    assert_eq!(
+        replace_method.detail.as_deref(),
+        Some("(next: Int) -> Unit")
+    );
+
+    // 2. SignatureHelp on `b.replaceWith(`, `b.take(`, and `b.read(`.
+    let sig_src = "\
+interface Reader<T> {
+    fun read(): T
+}
+
+class Boxed<U>(public val item: U) : Reader<U> {
+    public override fun read(): U = this.item
+    public inout fun replaceWith(next: U): Unit {}
+    public own fun take(): U = this.item
+}
+
+fun test(inout b: Boxed<Int>): Int {
+    b.replaceWith(
+    return 0
+}
+";
+    send_notification(
+        &client,
+        lsp_types::notification::DidOpenTextDocument::METHOD,
+        serde_json::to_value(lsp_types::DidOpenTextDocumentParams {
+            text_document: lsp_types::TextDocumentItem::new(
+                uri.clone(),
+                "koven".to_owned(),
+                1,
+                sig_src.to_owned(),
+            ),
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let anchor = position_of(sig_src, "b.replaceWith(", 0);
+    let pos = Position::new(
+        anchor.line,
+        anchor.character + "b.replaceWith(".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(832_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp"),
+    );
+    let sig: Option<lsp_types::SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sig = sig.expect("signatureHelp replaceWith");
+    assert_eq!(sig.signatures.len(), 1);
+    assert_eq!(
+        sig.signatures[0].label,
+        "inout fun replaceWith(next: Int): Unit"
+    );
+
+    // 3. SignatureHelp on overridden interface method `b.read(` must deduplicate and substitute `Int`.
+    let read_src = sig_src.replace("b.replaceWith(", "val r = b.read(");
+    send_notification(
+        &client,
+        lsp_types::notification::DidChangeTextDocument::METHOD,
+        serde_json::to_value(lsp_types::DidChangeTextDocumentParams {
+            text_document: lsp_types::VersionedTextDocumentIdentifier::new(uri.clone(), 3),
+            content_changes: vec![lsp_types::TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: read_src.to_owned(),
+            }],
+        })
+        .expect("didChange"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let read_anchor = position_of(&read_src, "b.read(", 0);
+    let read_pos = Position::new(
+        read_anchor.line,
+        read_anchor.character + "b.read(".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(833_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: read_pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp read"),
+    );
+    let read_sig: Option<lsp_types::SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let read_sig = read_sig.expect("signatureHelp read");
+    assert_eq!(
+        read_sig.signatures.len(),
+        1,
+        "expected deduplicated override signature for `b.read(`, got {:?}",
+        read_sig.signatures
+    );
+    assert_eq!(read_sig.signatures[0].label, "fun read(): Int");
+
+    // 4. SignatureHelp on `own fun take()` should show `own fun take(): Int`.
+    let take_src = sig_src.replace("b.replaceWith(", "val t = b.take(");
+    send_notification(
+        &client,
+        lsp_types::notification::DidChangeTextDocument::METHOD,
+        serde_json::to_value(lsp_types::DidChangeTextDocumentParams {
+            text_document: lsp_types::VersionedTextDocumentIdentifier::new(uri.clone(), 4),
+            content_changes: vec![lsp_types::TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: take_src.to_owned(),
+            }],
+        })
+        .expect("didChange"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let take_anchor = position_of(&take_src, "b.take(", 0);
+    let take_pos = Position::new(
+        take_anchor.line,
+        take_anchor.character + "b.take(".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(834_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: take_pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp take"),
+    );
+    let take_sig: Option<lsp_types::SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let take_sig = take_sig.expect("signatureHelp take");
+    assert_eq!(take_sig.signatures.len(), 1);
+    assert_eq!(take_sig.signatures[0].label, "own fun take(): Int");
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
