@@ -565,15 +565,33 @@ pub(in crate::ssa) use borrowed_proof_cases::owned_field_contract;
 
 #[test]
 fn owned_local_field_borrow_distinguishes_siblings_from_unclosed_projections() {
-    let sources = [
-        "class Inner(val text: String)\nclass Outer(val inner: Inner)\nfun entry(): Unit {\nval outer = Outer(Inner(\"text\"))\nprintln(outer.inner.text)\n}",
-        "class Holder<T>(val text: T)\nfun entry(): Unit {\nval holder = Holder(\"text\")\nprintln(holder.text)\n}",
-        "value class Holder(val text: String)\nfun entry(): Unit {\nval holder = Holder(\"text\")\nprintln(holder.text)\n}",
-        "class Holder(val text: String)\nfun inspect(own holder: Holder): Unit { println(holder.text) }\nfun entry(): Unit { inspect(Holder(\"text\")) }",
-        "class Holder(var first: String, val second: String)\nfun inspect(text: String): String { println(text)\nreturn \"next\" }\nfun entry(): Unit {\nval holder = Holder(\"first\", \"second\")\nval old = replace(&holder.first, inspect(holder.second))\n}",
-        "class Holder(val first: String, var second: String)\nfun inspect(text: String, own other: String): Unit { println(text)\nprintln(other) }\nfun entry(): Unit {\nval holder = Holder(\"first\", \"second\")\ninspect(holder.first, replace(&holder.second, \"next\"))\n}",
-
-    ].map(str::to_owned);
+    let cases = [
+        (
+            "nested local projection",
+            "class Inner(val text: String)\nclass Outer(val inner: Inner)\nfun entry(): Unit {\nval outer = Outer(Inner(\"text\"))\nprintln(outer.inner.text)\n}",
+        ),
+        (
+            "concrete generic local",
+            crate::ssa::unit_field_borrow_tests::GENERIC_LOCAL_FIELD_BORROW,
+        ),
+        (
+            "inline value-class local",
+            "value class Holder(val text: String)\nfun entry(): Unit {\nval holder = Holder(\"text\")\nprintln(holder.text)\n}",
+        ),
+        (
+            "owned parameter",
+            "class Holder(val text: String)\nfun inspect(own holder: Holder): Unit { println(holder.text) }\nfun entry(): Unit { inspect(Holder(\"text\")) }",
+        ),
+        (
+            "sibling loan before replace",
+            "class Holder(var first: String, val second: String)\nfun inspect(text: String): String { println(text)\nreturn \"next\" }\nfun entry(): Unit {\nval holder = Holder(\"first\", \"second\")\nval old = replace(&holder.first, inspect(holder.second))\n}",
+        ),
+        (
+            "sibling loan during replace",
+            "class Holder(val first: String, var second: String)\nfun inspect(text: String, own other: String): Unit { println(text)\nprintln(other) }\nfun entry(): Unit {\nval holder = Holder(\"first\", \"second\")\ninspect(holder.first, replace(&holder.second, \"next\"))\n}",
+        ),
+    ];
+    let sources = cases.map(|(_, source)| source.to_owned());
     let outcomes = collect_sources(&sources)
         .into_iter()
         .enumerate()
@@ -589,20 +607,22 @@ fn owned_local_field_borrow_distinguishes_siblings_from_unclosed_projections() {
         .collect::<Vec<_>>();
     assert_eq!(outcomes.len(), 12);
     for (index, result) in outcomes.into_iter().enumerate() {
-        if index / 2 >= 4 {
-            let program = expect(result, "direct sibling fields may coexist with replacement");
-            expect(verify_program(&program), "sibling field ownership verifies");
+        let case = index / 2;
+        let (shape, _) = cases[case];
+        if case == 1 || case >= 4 {
+            let program = expect(result, shape);
+            expect(verify_program(&program), "field ownership verifies");
             expect(
                 crate::llvm::render_verified_program(&program),
-                "sibling field LLVM verifies",
+                "field loan LLVM verifies",
             );
         } else {
-            let error = result
-                .err()
-                .expect("nested/generic/inline/parameter boundaries remain rejected");
+            let error = result.err().unwrap_or_else(|| {
+                panic!("{shape} unexpectedly lowered (unit={})", index % 2 == 1)
+            });
             assert_diagnostic!(
                 error.starts_with("lower: LoweringError { kind: UnsupportedNode,"),
-                "{error}"
+                "{shape}: {error}"
             );
         }
     }

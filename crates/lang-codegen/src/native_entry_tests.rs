@@ -239,7 +239,7 @@ fn frontend_diagnostics_and_unsupported_source_do_not_write_objects() {
 }
 
 #[test]
-fn standard_error_emits_object_while_interpolated_message_fails_before_writing() {
+fn standard_error_emits_object_and_formats_double_abort_message() {
     let directory = TestDirectory::create();
     let canonical = UnitSource::analyze(
         "error-entry.ko",
@@ -256,19 +256,20 @@ fn standard_error_emits_object_while_interpolated_message_fails_before_writing()
         .expect("canonical standard error must emit an object");
     assert!(object.is_file());
 
-    let unsupported = UnitSource::analyze(
-        "interpolated-error.ko",
-        "fun abortEntry(): Unit { error(\"${1.0}\") }",
-    )
-    .expect("original source must pass strict Unit admission");
-    unsupported.assert_frontend_clean();
-    let rejected = directory.join("interpolated.o");
-    let error = unsupported
-        .emit(
-            unsupported.declaration("abortEntry", SymbolKind::Function),
-            &rejected,
-        )
-        .expect_err("interpolated String remains unsupported");
-    assert_eq!(error.kind(), NativeObjectErrorKind::UnsupportedSource);
-    assert!(!rejected.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        let run = super::emit_link_and_run(
+            "interpolated-error.ko",
+            r#"fun abortEntry(): Unit { error("${1.0}") }"#,
+            "abortEntry",
+        );
+        assert_eq!(run.status.signal(), Some(6), "{run:?}");
+        assert!(run.stdout.is_empty(), "{run:?}");
+        assert!(
+            run.stderr
+                .starts_with(b"abort: 1.0\n  at interpolated-error.ko:"),
+            "{run:?}"
+        );
+    }
 }
