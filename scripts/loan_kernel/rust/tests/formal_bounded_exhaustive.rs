@@ -574,3 +574,108 @@ fn t6_replace_from_and_self_assign_flag_plan_matches_trace_all_returns() {
         "expected ReplaceFrom DAG & overwrite coverage, got {checked_dags} DAGs / {checked_overwrites} overwrites"
     );
 }
+
+/// T6 循环回边扩展：在带回边的 3 块 2 槽（含显式 `StorageLive` / `StorageDead` / `ReplaceFresh`）循环 CFG 上，
+/// 对 0 轮（`[0, 2]`）、1 轮（`[0, 1, 0, 2]`）与 2 轮（`[0, 1, 0, 1, 0, 2]`）展开轨迹，
+/// 核对 `cleanup::flow_flags` 模拟的 `Overwrite`、`StorageDead`、`Return` 三类动作
+/// 与 `cleanup::trace::replay` 逐事件完全一致。
+#[test]
+fn t6_cyclic_flow_flags_matches_trace_replay_for_zero_one_two_iterations() {
+    let header_ops: Vec<Vec<Op>> = vec![vec![], vec![Op::Init(0)], vec![Op::ReplaceFresh(0)]];
+    let body_ops: Vec<Vec<Op>> = vec![
+        vec![],
+        vec![Op::Move(0)],
+        vec![Op::ReplaceFresh(0)],
+        vec![Op::StorageLive(1), Op::Init(1), Op::StorageDead(1)],
+        vec![Op::StorageLive(1), Op::ReplaceFresh(1), Op::StorageDead(1)],
+        vec![Op::Move(0), Op::Init(0)],
+    ];
+    let exit_ops: Vec<Vec<Op>> = vec![vec![], vec![Op::Move(0)], vec![Op::ReplaceFresh(0)]];
+
+    let mut checked_cfgs = 0usize;
+    let mut checked_traces = 0usize;
+    let mut checked_overwrites = 0usize;
+    let mut checked_storage_ends = 0usize;
+
+    // Loop shape: 0 (header) -> Branch(1 body, 2 exit); 1 -> Goto(0 back-edge); 2 -> Return
+    for h_op in &header_ops {
+        for b_op in &body_ops {
+            for e_op in &exit_ops {
+                let input = Input {
+                    source_len: 1000,
+                    types: vec![TypeClass::LexicalResource],
+                    locals: vec![
+                        Local {
+                            ty: 0,
+                            mutable: true,
+                            scoped: false,
+                        },
+                        Local {
+                            ty: 0,
+                            mutable: true,
+                            scoped: true,
+                        },
+                    ],
+                    callees: vec![],
+                    entry: 0,
+                    blocks: vec![
+                        mk_block(h_op.clone(), Edge::Branch(1, 2), 10),
+                        mk_block(b_op.clone(), Edge::Goto(0), 100),
+                        mk_block(e_op.clone(), Edge::Return, 200),
+                    ],
+                };
+
+                let Ok(flag_plan) = cleanup::flow_flags(&input) else {
+                    continue;
+                };
+                let replay = trace::Replay::new(&input).expect("accepted cyclic CFG replays");
+                checked_cfgs += 1;
+
+                for path in [vec![0, 2], vec![0, 1, 0, 2], vec![0, 1, 0, 1, 0, 2]] {
+                    let events = replay.replay(&path).expect("valid loop unroll path");
+                    let expected_overwrites: Vec<DropSite> = events
+                        .iter()
+                        .filter(|ev| ev.disposition == trace::Disposition::Overwrite)
+                        .map(|ev| (ev.step, ev.statement, ev.owner))
+                        .collect();
+                    let expected_storage_ends: Vec<DropSite> = events
+                        .iter()
+                        .filter(|ev| ev.disposition == trace::Disposition::StorageDead)
+                        .map(|ev| (ev.step, ev.statement, ev.owner))
+                        .collect();
+                    let expected_returns: Vec<usize> = events
+                        .iter()
+                        .filter(|ev| ev.disposition == trace::Disposition::Return)
+                        .map(|ev| ev.owner)
+                        .collect();
+
+                    let (actual_overwrites, actual_storage_ends, actual_returns) =
+                        simulate_flow_flag_plan_full(&input, &flag_plan, &path);
+                    assert_eq!(
+                        actual_overwrites, expected_overwrites,
+                        "T6 cyclic overwrite mismatch on path {path:?}"
+                    );
+                    assert_eq!(
+                        actual_storage_ends, expected_storage_ends,
+                        "T6 cyclic storage_end mismatch on path {path:?}"
+                    );
+                    assert_eq!(
+                        actual_returns, expected_returns,
+                        "T6 cyclic return mismatch on path {path:?}"
+                    );
+                    checked_overwrites += expected_overwrites.len();
+                    checked_storage_ends += expected_storage_ends.len();
+                    checked_traces += 1;
+                }
+            }
+        }
+    }
+
+    assert!(
+        checked_cfgs >= 12
+            && checked_traces >= 36
+            && checked_overwrites >= 12
+            && checked_storage_ends >= 6,
+        "expected rich cyclic flow_flags coverage, got {checked_cfgs} CFGs / {checked_traces} traces / {checked_overwrites} overwrites / {checked_storage_ends} storage_ends"
+    );
+}
