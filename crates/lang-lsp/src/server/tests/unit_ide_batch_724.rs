@@ -1,12 +1,14 @@
 use super::*;
 use lsp_types::{
     CodeActionClientCapabilities, CodeActionContext, CodeActionKind, CodeActionLiteralSupport,
-    CodeActionParams, CodeActionResponse, CompletionParams, CompletionResponse,
-    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionResponse, Range, SignatureHelp,
-    SignatureHelpParams, TextDocumentClientCapabilities, TextDocumentPositionParams,
+    CodeActionParams, CodeActionResponse, CompletionParams, CompletionResponse, DocumentHighlight,
+    DocumentHighlightKind, DocumentHighlightParams, DocumentSymbolParams, DocumentSymbolResponse,
+    GotoDefinitionResponse, Hover, HoverContents, HoverParams, Range, SemanticTokensParams,
+    SemanticTokensResult, SignatureHelp, SignatureHelpParams, TextDocumentClientCapabilities,
+    TextDocumentPositionParams,
     request::{
-        CodeActionRequest, Completion, DocumentSymbolRequest, GotoImplementation,
-        SignatureHelpRequest,
+        CodeActionRequest, Completion, DocumentHighlightRequest, DocumentSymbolRequest,
+        GotoImplementation, HoverRequest, SemanticTokensFullRequest, SignatureHelpRequest,
     },
 };
 
@@ -445,6 +447,184 @@ fun test(implObj: Impl): Int = implObj.format(42)
     assert!(
         labels.iter().any(|l| l == "fun format(text: String): Int"),
         "expected non-overridden interface overload `format(text: String)` in {labels:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn hover_on_type_parameter_renders_declared_bound_without_redundant_self_type() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch729_tp_hover/main.ko".parse().expect("uri");
+
+    let src = "\
+class Box<T : Display, U : Copyable, V>(public val a: T, public val b: U, public val c: V)
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    for (req_id, needle, expected, forbidden) in [
+        (970_i32, "T :", "type param T : Display", "type param T: T"),
+        (971_i32, "U :", "type param U : Copyable", "type param U: U"),
+        (972_i32, "V>", "type param V\n", "type param V: V"),
+    ] {
+        let pos = position_of(src, needle, 0);
+        send_request(
+            &client,
+            RequestId::from(req_id),
+            HoverRequest::METHOD,
+            serde_json::to_value(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier::new(uri.clone()),
+                    position: pos,
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .expect("hover"),
+        );
+        let hover: Option<Hover> =
+            serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+                .expect("resp");
+        let text = match hover.expect("hover").contents {
+            HoverContents::Markup(m) => m.value,
+            other => panic!("unexpected hover: {other:?}"),
+        };
+        assert!(
+            text.contains(expected),
+            "expected `{expected}` in hover for `{needle}`, got {text:?}"
+        );
+        assert!(
+            !text.contains(forbidden),
+            "must not contain `{forbidden}` in hover for `{needle}`, got {text:?}"
+        );
+    }
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn inout_method_receiver_is_classified_as_write_in_document_highlight_and_semantic_tokens() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch730_inout_recv_write/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+class Counter(public var value: Int) {
+    public inout fun bump(delta: Int): Unit {
+        this.value = this.value + delta
+    }
+}
+
+fun run(): Int {
+    var c = Counter(1)
+    c.bump(2)
+    return c.value
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    let bump_recv = position_of(src, "c.bump(2)", 0);
+    let read_recv = position_of(src, "c.value", 0);
+    send_request(
+        &client,
+        RequestId::from(973_i32),
+        DocumentHighlightRequest::METHOD,
+        serde_json::to_value(DocumentHighlightParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: bump_recv,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("hl"),
+    );
+    let highlights: Option<Vec<DocumentHighlight>> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let highlights = highlights.expect("highlights");
+    assert!(
+        highlights
+            .iter()
+            .any(|h| h.range.start == bump_recv && h.kind == Some(DocumentHighlightKind::WRITE)),
+        "expected WRITE highlight on `c` in `c.bump(2)`, got {highlights:?}"
+    );
+    assert!(
+        highlights
+            .iter()
+            .any(|h| h.range.start == read_recv && h.kind == Some(DocumentHighlightKind::READ)),
+        "expected READ highlight on `c` in `c.value`, got {highlights:?}"
+    );
+
+    send_request(
+        &client,
+        RequestId::from(974_i32),
+        SemanticTokensFullRequest::METHOD,
+        serde_json::to_value(SemanticTokensParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("st"),
+    );
+    let resp: Option<SemanticTokensResult> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let SemanticTokensResult::Tokens(tokens) = resp.expect("tokens") else {
+        panic!("expected full semantic tokens");
+    };
+    let mut line = 0u32;
+    let mut col = 0u32;
+    let mut bump_mods = None;
+    for tok in tokens.data {
+        line += tok.delta_line;
+        col = if tok.delta_line == 0 {
+            col + tok.delta_start
+        } else {
+            tok.delta_start
+        };
+        if line == bump_recv.line && col == bump_recv.character {
+            bump_mods = Some(tok.token_modifiers_bitset);
+        }
+    }
+    const MOD_MODIFICATION: u32 = 1 << 2;
+    assert!(
+        bump_mods.is_some_and(|m| m & MOD_MODIFICATION != 0),
+        "expected MOD_MODIFICATION on `c` in `c.bump(2)`, got {bump_mods:?}"
     );
 
     shutdown(&client);

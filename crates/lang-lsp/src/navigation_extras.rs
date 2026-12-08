@@ -7,7 +7,10 @@ use lang_frontend::{
     name_resolution::{Namespace, SourceUnitId, UnitSymbolId},
     parser::{Expression, Item, ParameterModeMarker, ParsedFile, Statement},
     source::{SourceId, Span},
-    type_checking::{UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeParameterBound},
+    type_checking::{
+        CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitTypeParameterBound,
+    },
 };
 use lsp_types::{
     DocumentHighlight, DocumentHighlightKind, FoldingRange, FoldingRangeKind,
@@ -99,9 +102,11 @@ fn record_write_target(
     }
 }
 
-/// 收集当前文件内所有赋值左侧与 `inout` 实参写入位置的 `(start, end)` 字节范围。
+/// 收集当前文件内所有赋值左侧、`inout` 实参与 `inout fun` 接收者写入位置的 `(start, end)` 字节范围。
 pub(crate) fn collect_assignment_write_spans(
     parsed_file: Option<&ParsedFile>,
+    typed: Option<&CompilationUnitTypes>,
+    source_unit: SourceUnitId,
 ) -> BTreeSet<(usize, usize)> {
     let mut writes = BTreeSet::new();
     if let Some(parsed) = parsed_file {
@@ -120,6 +125,41 @@ pub(crate) fn collect_assignment_write_spans(
                 _ => {}
             }
         }
+        if let Some(typed) = typed {
+            for call in typed.calls() {
+                if call.expression().source_unit() != source_unit {
+                    continue;
+                }
+                let Some(callable) =
+                    crate::definition::callable_signature_for_target(typed, call.target())
+                else {
+                    continue;
+                };
+                if callable.receiver().map(|r| r.mode()) != Some(ParameterMode::Inout) {
+                    continue;
+                }
+                let Ok(call_node) = parsed
+                    .ast()
+                    .expressions()
+                    .get(call.expression().expression())
+                else {
+                    continue;
+                };
+                let Expression::Call { mut callee, .. } = *call_node.payload() else {
+                    continue;
+                };
+                while let Ok(callee_node) = parsed.ast().expressions().get(callee) {
+                    match callee_node.payload() {
+                        Expression::Group { expression } => callee = *expression,
+                        Expression::Member { receiver, .. } => {
+                            record_write_target(parsed, *receiver, &mut writes);
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+        }
     }
     writes
 }
@@ -130,7 +170,7 @@ fn collect_write_spans(
     source_unit: SourceUnitId,
     source_id: SourceId,
 ) -> BTreeSet<(usize, usize)> {
-    let mut writes = collect_assignment_write_spans(parsed_file);
+    let mut writes = collect_assignment_write_spans(parsed_file, snapshot.typed(), source_unit);
     let names = snapshot.name_snapshot().names();
     for decl in names.index().declarations() {
         if decl.source_unit() == source_unit && decl.name_span().source_id() == source_id {

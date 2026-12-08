@@ -9,7 +9,7 @@ use lang_frontend::{
     source::{SourceId, SourceMap, Span},
     type_checking::{
         BuiltinType, CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitNominalSignature,
-        UnitTypeId, UnitTypeKind,
+        UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::{
@@ -309,17 +309,31 @@ fn describe_target(
             }
         }
         let unit_symbol = UnitSymbolId::new(target_unit, symbol.id());
-        let ty_suffix = typed
-            .and_then(|t| {
-                let effective_ty = if symbol.kind() == SymbolKind::Field {
-                    ref_expr_type.or_else(|| t.symbol_type(unit_symbol))
-                } else {
-                    t.symbol_type(unit_symbol)
-                };
-                effective_ty.and_then(|ty| format_unit_type(ty, t, names))
-            })
-            .map(|ty| format!(": {ty}"))
-            .unwrap_or_default();
+        let ty_suffix = if symbol.kind() == SymbolKind::TypeParameter {
+            typed
+                .and_then(
+                    |t| match t.signatures().type_parameter(unit_symbol)?.bound() {
+                        UnitTypeParameterBound::Interface(iface_ty) => {
+                            format_unit_type(iface_ty, t, names).map(|b| format!(" : {b}"))
+                        }
+                        UnitTypeParameterBound::Capability(cap) => Some(format!(" : {cap:?}")),
+                        UnitTypeParameterBound::Any | UnitTypeParameterBound::Error => None,
+                    },
+                )
+                .unwrap_or_default()
+        } else {
+            typed
+                .and_then(|t| {
+                    let effective_ty = if symbol.kind() == SymbolKind::Field {
+                        ref_expr_type.or_else(|| t.symbol_type(unit_symbol))
+                    } else {
+                        t.symbol_type(unit_symbol)
+                    };
+                    effective_ty.and_then(|ty| format_unit_type(ty, t, names))
+                })
+                .map(|ty| format!(": {ty}"))
+                .unwrap_or_default()
+        };
         let prefix = match symbol.kind() {
             SymbolKind::Variable => {
                 if variable_declared_with_var(target_text, target_span.start()) {
