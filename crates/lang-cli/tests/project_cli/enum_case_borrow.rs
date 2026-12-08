@@ -47,3 +47,156 @@ fn project_direct_case_borrow_builds_and_runs() {
     }
     assert_successes(&cases);
 }
+
+#[test]
+fn move_only_enum_field_stays_borrowed_when_read_from_the_active_case() {
+    const TYPES: &str = "class Leaf(val marker: String, val number: Int)
+\
+                         enum class Message { Text(value: String), Number(value: Int), Nested(leaf: Leaf) }";
+    const VISITOR: &str = r#"
+fun inspect(message: Message): Unit = when (message) {
+    is Message.Text -> println(message.value)
+    is Message.Number -> println("number ${message.value}")
+    is Message.Nested -> println("nested ${message.leaf.number}")
+}
+"#;
+    const MAIN: &str = r#"
+fun main(): Unit {
+    val first: Message = Message.Text("payload")
+    val second: Message = Message.Number(17)
+    val third: Message = Message.Nested(Leaf("nested", 42))
+    inspect(first)
+    inspect(second)
+    inspect(third)
+    inspect(first)
+}
+"#;
+    let project = TestProject::create("borrowed-enum-fields");
+    let manifest = project.manifest(&["src"]);
+    project.write("single.ko", &format!("{TYPES}\n{VISITOR}\n{MAIN}"));
+    project.write("src/app/Types.ko", &format!("package app\n{TYPES}\n"));
+    project.write("src/app/Inspect.ko", &format!("package app\n{VISITOR}"));
+    project.write("src/app/Main.ko", &format!("package app\n{MAIN}"));
+    let source = project.join("single.ko");
+    for result in [
+        run([OsStr::new("run"), source.as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]),
+    ] {
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert_eq!(result.stdout, b"payload\nnumber 17\nnested 42\npayload\n");
+        assert!(result.stderr.is_empty(), "{result:?}");
+    }
+}
+
+#[test]
+fn move_only_enum_display_borrows_implicit_payload_on_both_sides_of_concat() {
+    const TYPES: &str = r#"
+enum class Message : Display {
+    Text(value: String), Prefix(value: String), Template(value: String), Number(value: Int);
+    override fun toString(): String = when (this) {
+        is Text -> "text: " + value
+        is Prefix -> value + "!"
+        is Template -> "template: ${value}"
+        is Number -> "number ${value}"
+    }
+}
+"#;
+    const MAIN: &str = r#"
+fun main(): Unit {
+    val first: Message = Message.Text("payload")
+    val second: Message = Message.Number(17)
+    val third: Message = Message.Prefix("prefix")
+    val template: Message = Message.Template("render")
+    println("${first}")
+    println("${second}")
+    println("${third}")
+    println("${template}")
+    println("${first}")
+}
+"#;
+    let project = TestProject::create("borrowed-enum-this-fields");
+    let manifest = project.manifest(&["src"]);
+    project.write("single.ko", &format!("{TYPES}\n{MAIN}"));
+    project.write("src/app/Types.ko", &format!("package app\n{TYPES}"));
+    project.write("src/app/Main.ko", &format!("package app\n{MAIN}"));
+    let source = project.join("single.ko");
+    for result in [
+        run([OsStr::new("run"), source.as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]),
+    ] {
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert_eq!(
+            result.stdout,
+            b"text: payload\nnumber 17\nprefix!\ntemplate: render\ntext: payload\n"
+        );
+        assert!(result.stderr.is_empty(), "{result:?}");
+    }
+}
+
+#[test]
+fn active_case_borrow_does_not_expose_inactive_or_owned_payloads() {
+    const WRONG_CASE: &str = r#"
+enum class Message { Text(text: String), Number(n: Int) }
+fun inspect(message: Message): Unit {
+    when (message) {
+        is Message.Number -> println(message.text)
+        is Message.Text -> {}
+    }
+}
+fun main(): Unit { val message: Message = Message.Text("text"); inspect(message) }
+"#;
+    const MOVE_OUT: &str = r#"
+enum class Message { Text(text: String), Number(n: Int) }
+fun consume(own text: String): Unit { println(text) }
+fun inspect(message: Message): Unit {
+    when (message) {
+        is Message.Text -> consume(message.text)
+        is Message.Number -> {}
+    }
+}
+fun main(): Unit { val message: Message = Message.Text("text"); inspect(message) }
+"#;
+    let project = TestProject::create("borrowed-enum-reject");
+    for (fixture, text, code, fragment) in [
+        ("wrong-case.ko", WRONG_CASE, "L0165", "message.text"),
+        ("move-out.ko", MOVE_OUT, "L0133", "text"),
+    ] {
+        project.write(fixture, text);
+        let source = project.join(fixture);
+        let executable = project.join(&format!("{fixture}.bin"));
+        let result = run([
+            OsStr::new("--message-format=json"),
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("-o"),
+            executable.as_os_str(),
+        ]);
+        assert!(
+            !result.status.success() && !executable.exists(),
+            "{result:?}"
+        );
+        assert!(result.stdout.is_empty(), "{result:?}");
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        let [line] = stderr.lines().collect::<Vec<_>>()[..] else {
+            panic!("one structured diagnostic: {stderr}");
+        };
+        let diagnostic: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(diagnostic["code"], code);
+        let primary = &diagnostic["primary"];
+        let start = primary["byte_start"].as_u64().unwrap() as usize;
+        let end = primary["byte_end"].as_u64().unwrap() as usize;
+        assert_eq!(&text[start..end], fragment);
+    }
+}

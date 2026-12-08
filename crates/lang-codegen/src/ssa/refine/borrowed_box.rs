@@ -1,6 +1,7 @@
 //! Source-qualified identities shared by borrowed enum admission and emission.
 use lang_frontend::{
     ast::ExpressionId,
+    name_resolution::DeclarationId,
     name_resolution::UnitSymbolId,
     parser::{Expression, WhenCondition},
     type_checking::{
@@ -40,6 +41,12 @@ impl RefineInputs<'_> {
             let node = nodes.get(expression).ok()?;
             match node.payload() {
                 Expression::Group { expression: inner } => expression = *inner,
+                Expression::This => {
+                    let receiver = self.receiver?;
+                    return self
+                        .borrowed_enum_this(self.box_canonical(receiver.ty))
+                        .map(|(_, symbol)| symbol);
+                }
                 Expression::Name => {
                     let span = node.span();
                     return self.references.get(&(span.start(), span.end())).copied();
@@ -49,13 +56,36 @@ impl RefineInputs<'_> {
         }
     }
 
-    /// A shared MoveOnly enum formal, not a Copyable value or an exclusive loan.
+    /// A nominal identity for an implicit or explicit shared receiver, never a local binding.
+    pub(super) fn borrowed_enum_this(
+        &self,
+        root: UnitTypeId,
+    ) -> Option<(DeclarationId, UnitSymbolId)> {
+        let receiver = self.receiver?;
+        if receiver.mode != ParameterMode::Borrow
+            || self.box_canonical(receiver.ty) != root
+            || self.typed.copyability(root) != Copyability::MoveOnly
+        {
+            return None;
+        }
+        let signature = self.typed.signatures().declaration(receiver.owner)?;
+        (signature.nominal()?.kind() == NominalKind::EnumClass)
+            .then_some((receiver.owner, signature.symbol()))
+    }
+
+    /// A shared MoveOnly enum receiver or formal, not a Copyable value or an exclusive loan.
     pub(super) fn borrowed_enum_subject(
         &self,
         subject: ExpressionId,
         root: UnitTypeId,
     ) -> Option<UnitSymbolId> {
         let symbol = self.borrowed_enum_name(UnitExpressionId::new(self.source_unit, subject))?;
+        if self
+            .borrowed_enum_this(root)
+            .is_some_and(|(_, receiver)| symbol == receiver)
+        {
+            return Some(symbol);
+        }
         (self.typed.copyability(root) == Copyability::MoveOnly
             && self
                 .parameters
@@ -101,23 +131,34 @@ impl RefineInputs<'_> {
             return None;
         }
         let projection = self.typed.aggregate_projection(id)?;
-        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
-            return None;
-        };
-        if projection.kind() != UnitAggregateProjectionKind::Field
-            || receiver.source_unit() != self.source_unit
-        {
+        if projection.kind() != UnitAggregateProjectionKind::Field {
             return None;
         }
-        let UnitTypeKind::EnumCase { root, case } = self
-            .typed
-            .types()
-            .get(self.typed.expression_type(receiver)?)?
-        else {
-            return None;
+        let (root, symbol, known_case) = match projection.receiver() {
+            UnitAggregateProjectionReceiver::Expression(receiver) => {
+                if receiver.source_unit() != self.source_unit {
+                    return None;
+                }
+                let UnitTypeKind::EnumCase { root, case } = self
+                    .typed
+                    .types()
+                    .get(self.typed.expression_type(receiver)?)?
+                else {
+                    return None;
+                };
+                let root = self.box_canonical(*root);
+                let symbol = self.borrowed_enum_subject(receiver.expression(), root)?;
+                (root, symbol, Some(*case))
+            }
+            UnitAggregateProjectionReceiver::This(owner) => {
+                let root = self.box_canonical(self.receiver?.ty);
+                let (actual, symbol) = self.borrowed_enum_this(root)?;
+                if actual != owner {
+                    return None;
+                }
+                (root, symbol, None)
+            }
         };
-        let root = self.box_canonical(*root);
-        let symbol = self.borrowed_enum_subject(receiver.expression(), root)?;
         let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(root)? else {
             return None;
         };
@@ -129,20 +170,23 @@ impl RefineInputs<'_> {
         if nominal.kind() != NominalKind::EnumClass {
             return None;
         }
-        let variant = nominal
-            .enum_cases()
-            .iter()
-            .find(|variant| variant.type_symbol() == *case)?;
-        let index = variant
-            .payloads()
-            .iter()
-            .position(|field| field.symbol() == projection.field())?;
+        let mut variants = nominal.enum_cases().iter().filter_map(|variant| {
+            let case = variant.type_symbol();
+            if known_case.is_some_and(|selected| selected != case) {
+                return None;
+            }
+            let index = variant
+                .payloads()
+                .iter()
+                .position(|field| field.symbol() == projection.field())?;
+            Some((case, index))
+        });
+        let (case, index) = variants.next()?;
+        if variants.next().is_some() {
+            return None;
+        }
         Some(CaseField {
-            case: Case {
-                symbol,
-                root,
-                case: *case,
-            },
+            case: Case { symbol, root, case },
             index,
         })
     }

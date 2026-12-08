@@ -591,6 +591,16 @@ impl Checker<'_, '_> {
             if let Some(ok) = self.string_proof_operand(expression) {
                 return ok;
             }
+            let root = self.id(self.ungrouped(expression));
+            if let Some(field) = self.inputs.borrowed_case_field(root) {
+                let admitted = self.borrowed_cases.contains(&field.case)
+                    && self
+                        .inputs
+                        .shared_field_operand_target(binary, expression)
+                        .is_some();
+                self.migrated |= admitted;
+                return admitted;
+            }
             if self
                 .inputs
                 .has_shared_field_operand_loan(binary, expression)
@@ -667,6 +677,11 @@ impl Checker<'_, '_> {
             || !self.unspecialized(root)
         {
             return None;
+        }
+        if let Some(field) = self.inputs.borrowed_case_field(id) {
+            let active = self.borrowed_cases.contains(&field.case);
+            self.migrated |= active;
+            return active.then_some(field_ty);
         }
         let parent_ty = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(declaration) => {
