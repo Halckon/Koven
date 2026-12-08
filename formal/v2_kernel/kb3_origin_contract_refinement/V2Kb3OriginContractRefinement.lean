@@ -1,0 +1,196 @@
+/-
+  V2 Kernel Design-Time Proof — KB3 Origin Path Coverage & Contract Refinement (K6/K12/K16/K20)
+  =============================================================================================
+  Models hierarchical origin selectors and contract refinement from:
+    - docs/proposals/loan-kernel-calculus.md (§9 K12, §12 K16, §18 K20, §82 into v.origins)
+    - docs/proposals/v2-kernel-formal-verification-plan.md (§2 KB2/KB3)
+
+  Zero Mathlib; pinned to Lean 4 v4.14.0.
+  Evidence level: proved (model, unbounded).
+-/
+
+namespace V2Kb3OriginContractRefinement
+
+/-- Origin selector in `from` / `flows` contracts and runtime origin tracking. -/
+inductive OriginSel where
+  | paramSelf (paramId : Nat)                   -- `x`: depends on holder `x` itself (top for `x`)
+  | allOrigins (paramId : Nat)                  -- `x.origins`: forwards all origins carried by `x`
+  | fieldPath (paramId : Nat) (path : List Nat) -- `x.f1.….fn`: specific borrow-field path
+  | localVar (localId : Nat)                    -- local storage: NEVER escapable via any contract
+  deriving DecidableEq, Repr
+
+/-- `isPrefix p q` holds iff `p` is a prefix of `q`. -/
+def isPrefix : List Nat → List Nat → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | x :: xs, y :: ys => (x == y) && isPrefix xs ys
+
+/-- K6 / K12 / K16 coverage relation: `covers decl actual` holds iff a signature declaration
+    `decl` covers an actual origin `actual`.
+    - `paramSelf p` covers `paramSelf p`, `allOrigins p`, and any `fieldPath p path`.
+    - `allOrigins p` covers `allOrigins p` and any `fieldPath p path`.
+    - `fieldPath p d` covers `fieldPath p a` iff `isPrefix d a`.
+    - No declaration can ever cover `localVar v` (K6: local storage never escapes). -/
+def covers : OriginSel → OriginSel → Bool
+  | .paramSelf p, .paramSelf q => p == q
+  | .paramSelf p, .allOrigins q => p == q
+  | .paramSelf p, .fieldPath q _ => p == q
+  | .allOrigins p, .allOrigins q => p == q
+  | .allOrigins p, .fieldPath q _ => p == q
+  | .fieldPath p d, .fieldPath q a => (p == q) && isPrefix d a
+  | _, _ => false
+
+/-- An origin `actual` is covered by a signature's declared list `decls`. -/
+def coveredByList (decls : List OriginSel) (actual : OriginSel) : Bool :=
+  decls.any (fun d => covers d actual)
+
+/-- K12 contract refinement: function `implDecls` refines signature `sigDecls`
+    iff every declaration in `implDecls` is covered by `sigDecls`. -/
+def contractRefines (implDecls sigDecls : List OriginSel) : Bool :=
+  implDecls.all (fun d => coveredByList sigDecls d)
+
+/-- §82 `flows` write-target validity: rejects `allOrigins` (`into v.origins`) and `localVar`
+    at signature check (`SIG`) to prevent silent omission. -/
+def validFlowTarget : OriginSel → Bool
+  | .paramSelf _ => true
+  | .fieldPath _ _ => true
+  | .allOrigins _ => false
+  | .localVar _ => false
+
+-- ============================================================================
+-- Helper lemmas for `isPrefix`
+-- ============================================================================
+
+theorem isPrefix_refl (xs : List Nat) : isPrefix xs xs = true := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [isPrefix, ih]
+
+theorem isPrefix_trans (a b c : List Nat)
+    (hab : isPrefix a b = true) (hbc : isPrefix b c = true) :
+    isPrefix a c = true := by
+  induction a generalizing b c with
+  | nil => rfl
+  | cons x xs ih =>
+    cases b with
+    | nil => cases hab
+    | cons y ys =>
+      cases c with
+      | nil => cases hbc
+      | cons z zs =>
+        simp only [isPrefix, Bool.and_eq_true, beq_iff_eq] at hab hbc ⊢
+        exact ⟨hab.1.trans hbc.1, ih ys zs hab.2 hbc.2⟩
+
+-- ============================================================================
+-- Theorem 1–4: K6 / K16 coverage algebra
+-- ============================================================================
+
+/-- K6: No signature declaration can ever cover a local variable's storage. -/
+theorem k6_local_never_covered (d : OriginSel) (v : Nat) :
+    covers d (.localVar v) = false := by
+  cases d <;> rfl
+
+theorem k6_local_never_covered_by_list (decls : List OriginSel) (v : Nat) :
+    coveredByList decls (.localVar v) = false := by
+  induction decls with
+  | nil => rfl
+  | cons d ds ih =>
+    simp [coveredByList, k6_local_never_covered, ih]
+
+/-- `paramSelf p` (`from x`) is top for parameter `p`: covers every path under `p`. -/
+theorem paramSelf_covers_all_paths (p : Nat) (path : List Nat) :
+    covers (.paramSelf p) (.fieldPath p path) = true := by
+  simp [covers]
+
+/-- `allOrigins p` (`from x.origins`) covers every borrow-field path under `p`,
+    but does NOT cover `paramSelf p` (which depends on the parameter's own storage). -/
+theorem allOrigins_covers_paths_not_self (p : Nat) (path : List Nat) :
+    covers (.allOrigins p) (.fieldPath p path) = true ∧
+    covers (.allOrigins p) (.paramSelf p) = false := by
+  simp [covers]
+
+-- ============================================================================
+-- Theorem 5–7: K12 / K16 transitivity & list-level contract refinement soundness
+-- ============================================================================
+
+theorem covers_trans (a b c : OriginSel)
+    (hab : covers a b = true) (hbc : covers b c = true) :
+    covers a c = true := by
+  cases a with
+  | localVar _ => cases b <;> cases hab
+  | paramSelf pa =>
+    cases b with
+    | localVar _ => cases hab
+    | paramSelf pb =>
+      simp only [covers, beq_iff_eq] at hab
+      subst hab
+      exact hbc
+    | allOrigins pb =>
+      simp only [covers, beq_iff_eq] at hab
+      subst hab
+      cases c with
+      | localVar _ => cases hbc
+      | paramSelf _ => cases hbc
+      | allOrigins pc =>
+        simp only [covers, beq_iff_eq] at hbc ⊢
+        exact hbc
+      | fieldPath pc _ =>
+        simp only [covers, beq_iff_eq] at hbc ⊢
+        exact hbc
+    | fieldPath pb _ =>
+      simp only [covers, beq_iff_eq] at hab
+      subst hab
+      cases c with
+      | fieldPath pc _ =>
+        simp only [covers, Bool.and_eq_true, beq_iff_eq] at hbc ⊢
+        exact hbc.1
+      | _ => cases hbc
+  | allOrigins pa =>
+    cases b with
+    | allOrigins pb =>
+      simp only [covers, beq_iff_eq] at hab
+      subst hab
+      exact hbc
+    | fieldPath pb _ =>
+      simp only [covers, beq_iff_eq] at hab
+      subst hab
+      cases c with
+      | fieldPath pc _ =>
+        simp only [covers, Bool.and_eq_true, beq_iff_eq] at hbc ⊢
+        exact hbc.1
+      | _ => cases hbc
+    | _ => cases hab
+  | fieldPath pa da =>
+    cases b with
+    | fieldPath pb db =>
+      cases c with
+      | fieldPath pc dc =>
+        simp only [covers, Bool.and_eq_true, beq_iff_eq] at hab hbc ⊢
+        exact ⟨hab.1.trans hbc.1, isPrefix_trans da db dc hab.2 hbc.2⟩
+      | _ => cases hbc
+    | _ => cases hab
+
+/-- K12 Main Theorem: If `implDecls` refines `sigDecls`, then EVERY actual origin
+    covered by `implDecls` is also covered by `sigDecls`. -/
+theorem k12_contract_refinement_sound
+    (implDecls sigDecls : List OriginSel) (actual : OriginSel)
+    (href : contractRefines implDecls sigDecls = true)
+    (hcov : coveredByList implDecls actual = true) :
+    coveredByList sigDecls actual = true := by
+  unfold contractRefines at href
+  unfold coveredByList at hcov ⊢
+  rw [List.any_eq_true] at hcov ⊢
+  rw [List.all_eq_true] at href
+  rcases hcov with ⟨d, hd_mem, hd_cov⟩
+  have hsig := href d hd_mem
+  unfold coveredByList at hsig
+  rw [List.any_eq_true] at hsig
+  rcases hsig with ⟨s, hs_mem, hs_cov⟩
+  exact ⟨s, hs_mem, covers_trans s d actual hs_cov hd_cov⟩
+
+/-- §82: `flows` target gate rejects `allOrigins` (`into v.origins`) and `localVar`. -/
+theorem k20_flow_target_rejects_allOrigins_and_local (p v : Nat) :
+    validFlowTarget (.allOrigins p) = false ∧ validFlowTarget (.localVar v) = false := by
+  exact ⟨rfl, rfl⟩
+
+end V2Kb3OriginContractRefinement

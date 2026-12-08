@@ -1,0 +1,169 @@
+/-
+  V2 Kernel Design-Time Proof — KB4: Structural Capability Derivation Engine
+  ==========================================================================
+  Models the core KB4 capability derivation calculus from:
+    - docs/proposals/v2-kernel-formal-verification-plan.md (§2, KB4)
+    - docs/proposals/capability-derivation-model.md (C0, C1, C3, C7)
+
+  Zero Mathlib; pinned to Lean 4 v4.14.0.
+  Evidence level: proved (model, unbounded).
+-/
+
+namespace V2Kb4CapabilityDerivation
+
+/-- Seven structural capabilities in Koven v2 (KB4). -/
+inductive Cap where
+  | copyable
+  | transferable
+  | shareable
+  | escapable
+  | earlyDrop
+  | forgettable
+  | implicitDrop
+  deriving DecidableEq, Repr
+
+/-- A capability derivation condition: either unsatisfiable (`unsat`) or a finite
+    list of `(typeParamId, Cap)` requirements (empty list = unconditionally satisfied). -/
+inductive Cond where
+  | unsat
+  | reqs (rs : List (Nat × Cap))
+  deriving DecidableEq, Repr
+
+def unconditional : Cond := .reqs []
+
+/-- Conjunction of two capability conditions (field-wise combination). -/
+def condAnd : Cond → Cond → Cond
+  | .unsat, _ => .unsat
+  | _, .unsat => .unsat
+  | .reqs a, .reqs b => .reqs (a ++ b)
+
+/-- Conjunction over an arbitrary list of field conditions. -/
+def condAll : List Cond → Cond
+  | [] => unconditional
+  | c :: cs => condAnd c (condAll cs)
+
+/-- Semantic satisfaction of a condition under an assignment `env : Nat → Cap → Bool`. -/
+def evalCond (env : Nat → Cap → Bool) : Cond → Bool
+  | .unsat => false
+  | .reqs rs => rs.all (fun p => env p.1 p.2)
+
+/-- Refinement / strength order `c1 ⊑ c2`: `c1` is at least as strict as `c2`
+    (every environment satisfying `c1` also satisfies `c2`). -/
+def stricterOrEq (c1 c2 : Cond) : Prop :=
+  ∀ env, evalCond env c1 = true → evalCond env c2 = true
+
+/-- Built-in leaf axioms for key v2 primitives (capability-derivation-model.md §2, §4, C7). -/
+inductive LeafKind where
+  | scalar
+  | rawCell
+  | rc
+  | weak
+  | borrowT (paramId : Nat)
+  | arcT (paramId : Nat)
+  deriving DecidableEq, Repr
+
+def leafCond : LeafKind → Cap → Cond
+  | .scalar, _ => unconditional
+  | .rawCell, .copyable => .unsat
+  | .rawCell, .shareable => .unsat
+  | .rawCell, _ => unconditional
+  | .rc, .copyable => .unsat
+  | .rc, .transferable => .unsat
+  | .rc, .shareable => .unsat
+  | .rc, .earlyDrop => .unsat
+  | .rc, _ => unconditional
+  | .weak, .copyable => .unsat
+  | .weak, .transferable => .unsat
+  | .weak, .shareable => .unsat
+  | .weak, _ => unconditional
+  | .borrowT _, .copyable => unconditional
+  | .borrowT tid, .transferable => .reqs [(tid, .shareable)]
+  | .borrowT tid, .shareable => .reqs [(tid, .shareable)]
+  | .borrowT _, .escapable => .unsat
+  | .borrowT _, .earlyDrop => unconditional
+  | .borrowT _, .forgettable => unconditional
+  | .borrowT _, .implicitDrop => unconditional
+  | .arcT _, .copyable => .unsat
+  | .arcT tid, .transferable => .reqs [(tid, .transferable), (tid, .shareable)]
+  | .arcT tid, .shareable => .reqs [(tid, .transferable), (tid, .shareable)]
+  | .arcT tid, .escapable => .reqs [(tid, .escapable)]
+  | .arcT _, .earlyDrop => .unsat
+  | .arcT _, .forgettable => unconditional
+  | .arcT _, .implicitDrop => unconditional
+
+/-- Declaring `deinit` unconditionally blocks `Copyable` and `EarlyDrop`. -/
+def applyDeinitGate (hasDeinit : Bool) (cap : Cap) (bodyCond : Cond) : Cond :=
+  if hasDeinit && (cap == .copyable || cap == .earlyDrop) then .unsat else bodyCond
+
+-- ============================================================================
+-- Theorem 1–4: Conjunction algebra & structural monotonicity
+-- ============================================================================
+
+theorem evalCond_condAnd (env : Nat → Cap → Bool) (a b : Cond) :
+    evalCond env (condAnd a b) = (evalCond env a && evalCond env b) := by
+  cases a with
+  | unsat => simp [condAnd, evalCond]
+  | reqs ra =>
+    cases b with
+    | unsat => simp [condAnd, evalCond]
+    | reqs rb => simp [condAnd, evalCond, List.all_append]
+
+theorem condAnd_unsat_absorbing (a : Cond) :
+    condAnd .unsat a = .unsat ∧ condAnd a .unsat = .unsat := by
+  cases a <;> exact ⟨rfl, rfl⟩
+
+/-- Tightening any single field condition can only tighten (never weaken) `condAnd`. -/
+theorem condAnd_monotone (a1 a2 b1 b2 : Cond)
+    (ha : stricterOrEq a1 a2) (hb : stricterOrEq b1 b2) :
+    stricterOrEq (condAnd a1 b1) (condAnd a2 b2) := by
+  intro env h
+  rw [evalCond_condAnd] at h ⊢
+  simp only [Bool.and_eq_true] at h ⊢
+  exact ⟨ha env h.1, hb env h.2⟩
+
+/-- Unforgeability: if ANY field in an arbitrary-length struct has `unsat`,
+    the entire derived struct condition is `unsat`. -/
+theorem condAll_unsat_of_mem (fs : List Cond) (h : .unsat ∈ fs) :
+    condAll fs = .unsat := by
+  induction fs with
+  | nil => cases h
+  | cons c cs ih =>
+    cases h with
+    | head => simp [condAll, condAnd]
+    | tail _ hmem =>
+      simp [condAll, ih hmem, condAnd_unsat_absorbing]
+
+-- ============================================================================
+-- Theorem 5–8: Cross-capability & leaf unforgeability laws (C0 / C1 / C3 / C7)
+-- ============================================================================
+
+/-- `deinit` can never be forged into `Copyable` or `EarlyDrop`. -/
+theorem deinit_forbids_copyable_and_earlyDrop (body : Cond) :
+    applyDeinitGate true .copyable body = .unsat ∧
+    applyDeinitGate true .earlyDrop body = .unsat := by
+  exact ⟨rfl, rfl⟩
+
+/-- `borrow T` is `Transferable` iff `T` is `Shareable` (and never `Escapable`). -/
+theorem borrowT_transferable_iff_shareable (env : Nat → Cap → Bool) (tid : Nat) :
+    evalCond env (leafCond (.borrowT tid) .transferable) = env tid .shareable ∧
+    evalCond env (leafCond (.borrowT tid) .escapable) = false := by
+  simp [leafCond, evalCond]
+
+/-- `Arc<T>` is `Shareable` iff `T` is both `Transferable` and `Shareable`. -/
+theorem arcT_shareable_iff_transferable_and_shareable (env : Nat → Cap → Bool) (tid : Nat) :
+    evalCond env (leafCond (.arcT tid) .shareable) =
+      (env tid .transferable && env tid .shareable) := by
+  simp [leafCond, evalCond]
+
+/-- `Weak<T>` always satisfies `EarlyDrop`, `Forgettable`, `ImplicitDrop`
+    and never satisfies `Copyable`, `Transferable`, or `Shareable` (C7). -/
+theorem weak_leaf_axioms (env : Nat → Cap → Bool) :
+    evalCond env (leafCond .weak .earlyDrop) = true ∧
+    evalCond env (leafCond .weak .forgettable) = true ∧
+    evalCond env (leafCond .weak .implicitDrop) = true ∧
+    evalCond env (leafCond .weak .copyable) = false ∧
+    evalCond env (leafCond .weak .transferable) = false ∧
+    evalCond env (leafCond .weak .shareable) = false := by
+  simp [leafCond, evalCond, unconditional]
+
+end V2Kb4CapabilityDerivation

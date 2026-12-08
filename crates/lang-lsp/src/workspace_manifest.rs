@@ -120,7 +120,8 @@ fn parse_minimal_manifest(text: &str) -> Result<Vec<String>, WorkspaceManifestEr
     let mut source_roots: Option<Vec<String>> = None;
     let mut section = String::new();
 
-    for raw in text.lines() {
+    let mut lines = text.lines();
+    while let Some(raw) = lines.next() {
         let line = strip_toml_comment(raw).trim();
         if line.is_empty() {
             continue;
@@ -141,7 +142,18 @@ fn parse_minimal_manifest(text: &str) -> Result<Vec<String>, WorkspaceManifestEr
                 version = val.parse::<u64>().ok();
             }
         } else if section == "project" && key == "source-roots" {
-            source_roots = Some(parse_toml_string_array(val)?);
+            let mut buf = val.to_owned();
+            while buf.starts_with('[') && !buf.ends_with(']') {
+                let Some(next_raw) = lines.next() else {
+                    break;
+                };
+                let next_line = strip_toml_comment(next_raw).trim();
+                if !next_line.is_empty() {
+                    buf.push(' ');
+                    buf.push_str(next_line);
+                }
+            }
+            source_roots = Some(parse_toml_string_array(&buf)?);
         }
     }
 
@@ -176,7 +188,19 @@ fn parse_toml_string(raw: &str) -> Result<String, WorkspaceManifestError> {
 }
 
 fn parse_toml_string_array(raw: &str) -> Result<Vec<String>, WorkspaceManifestError> {
-    serde_json::from_str::<Vec<String>>(raw)
+    let trimmed = raw.trim();
+    let normalized =
+        if let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let inner_trimmed = inner.trim();
+            if let Some(without_comma) = inner_trimmed.strip_suffix(',') {
+                format!("[{without_comma}]")
+            } else {
+                trimmed.to_owned()
+            }
+        } else {
+            trimmed.to_owned()
+        };
+    serde_json::from_str::<Vec<String>>(&normalized)
         .map_err(|e| WorkspaceManifestError(format!("invalid TOML string array {raw:?}: {e}")))
 }
 
@@ -233,7 +257,10 @@ fn percent_decode(input: &str) -> Option<String> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
             let hi = hex_val(bytes[i + 1])?;
             let lo = hex_val(bytes[i + 2])?;
             out.push((hi << 4) | lo);
@@ -326,5 +353,31 @@ mod tests {
             file_uri_to_path(&uri),
             Some(PathBuf::from("/tmp/demo 项目"))
         );
+    }
+
+    #[test]
+    fn parses_multiline_and_trailing_comma_source_roots_in_manifest() {
+        let dir = temp_dir("multiline");
+        fs::create_dir_all(dir.join("src")).expect("src dir");
+        fs::create_dir_all(dir.join("lib")).expect("lib dir");
+        fs::write(
+            dir.join("project.toml"),
+            "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\n  \"src\", # main root\n  \"lib\",\n]\n",
+        )
+        .expect("manifest");
+        fs::write(dir.join("src/main.ko"), "fun main(): Int = 1\n").expect("main");
+        fs::write(dir.join("lib/util.ko"), "fun util(): Int = 2\n").expect("util");
+
+        let config = load_from_workspace_root(&dir)
+            .expect("load multiline manifest")
+            .expect("some config");
+        assert_eq!(config.sources().len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_truncated_percent_escape_in_file_uri() {
+        assert_eq!(percent_decode("/tmp/bad%2"), None);
+        assert_eq!(percent_decode("/tmp/bad%"), None);
     }
 }

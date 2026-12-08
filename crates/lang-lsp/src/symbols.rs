@@ -3,17 +3,18 @@
 use std::collections::BTreeMap;
 
 use lang_frontend::{
-    name_resolution::{SourceUnitId, SymbolKind as FrontSymbolKind, UnitDeclaration},
+    name_resolution::{SourceUnitId, SymbolKind as FrontSymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{ClassifierKind, Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
     type_checking::{
-        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature, UnitFieldSignature,
+        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
+        UnitFieldSignature, UnitTypeId,
     },
 };
 use lsp_types::{DocumentSymbol, Location, SymbolInformation, SymbolKind, Uri};
 
 use crate::{
-    ide_features::format_unit_type,
+    ide_features::{format_unit_type, format_unit_type_with_substitutions},
     position_adapter::{PositionMappingError, span_range},
     unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
@@ -150,16 +151,28 @@ pub(crate) fn document_symbols(
                     }
                 }
                 if let Some(parsed) = parsed_file {
+                    let unit_names = names
+                        .source_units()
+                        .iter()
+                        .find(|u| u.source_unit() == source_unit);
                     for (name, kind, full, sel) in
                         ast_classifier_members(sources, parsed, decl.root())
                     {
                         if kind == SymbolKind::CONSTANT {
                             let r = span_range(sources, full)?;
                             let sr = span_range(sources, sel)?;
+                            let const_detail = unit_names
+                                .and_then(|u| {
+                                    u.resolution().symbols().iter().find(|s| s.span() == sel)
+                                })
+                                .and_then(|sym| {
+                                    typed.symbol_type(UnitSymbolId::new(source_unit, sym.id()))
+                                })
+                                .and_then(|ty| format_unit_type(ty, typed, names));
                             #[allow(deprecated)]
                             children.push(DocumentSymbol {
                                 name,
-                                detail: None,
+                                detail: const_detail,
                                 kind,
                                 tags: None,
                                 deprecated: None,
@@ -314,6 +327,22 @@ pub(crate) fn workspace_symbols(
                         location: Location::new(uri.clone(), range),
                         container_name: container.clone(),
                     });
+                }
+            }
+            if let Some(parsed) = parsed {
+                for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
+                    if kind == SymbolKind::CONSTANT && matches_query(&name, &needle) {
+                        let range = span_range(sources, sel)?;
+                        #[allow(deprecated)]
+                        out.push(SymbolInformation {
+                            name,
+                            kind,
+                            tags: None,
+                            deprecated: None,
+                            location: Location::new(uri.clone(), range),
+                            container_name: container.clone(),
+                        });
+                    }
                 }
             }
         } else if let Some(parsed) = parsed {
@@ -526,12 +555,22 @@ pub(crate) fn format_callable_detail(
     typed: &CompilationUnitTypes,
     names: &lang_frontend::name_resolution::CompilationUnitNames,
 ) -> String {
+    format_callable_detail_with_substitutions(callable, typed, names, &[])
+}
+
+pub(crate) fn format_callable_detail_with_substitutions(
+    callable: &UnitCallableSignature,
+    typed: &CompilationUnitTypes,
+    names: &lang_frontend::name_resolution::CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+) -> String {
     let params = callable
         .parameters()
         .iter()
         .map(|param| {
             let name = param.name().unwrap_or("_");
-            let ty = format_unit_type(param.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
+            let ty = format_unit_type_with_substitutions(param.ty(), typed, names, substitutions)
+                .unwrap_or_else(|| "?".to_owned());
             let mode = match param.mode() {
                 ParameterMode::Value => "own ",
                 ParameterMode::Borrow => "",
@@ -542,7 +581,8 @@ pub(crate) fn format_callable_detail(
         .collect::<Vec<_>>()
         .join(", ");
     let ret =
-        format_unit_type(callable.return_type(), typed, names).unwrap_or_else(|| "Unit".to_owned());
+        format_unit_type_with_substitutions(callable.return_type(), typed, names, substitutions)
+            .unwrap_or_else(|| "Unit".to_owned());
     format!("({params}) -> {ret}")
 }
 

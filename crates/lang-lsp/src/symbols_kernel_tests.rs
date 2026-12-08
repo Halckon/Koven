@@ -39,5 +39,6 @@ fn symbols_kind_mapping_and_fallback_filter_match_contract() {
 
     assert!(is_workspace_fallback_member_kind(SymbolKind::METHOD));
     assert!(is_workspace_fallback_member_kind(SymbolKind::ENUM_MEMBER));
+    assert!(is_workspace_fallback_member_kind(SymbolKind::CONSTANT));
     assert!(!is_workspace_fallback_member_kind(SymbolKind::FIELD));
 }

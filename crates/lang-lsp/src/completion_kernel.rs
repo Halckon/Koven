@@ -84,3 +84,42 @@ pub(crate) const fn map_completion_kind(kind: FrontSymbolKind) -> CompletionItem
         _ => CompletionItemKind::TEXT,
     }
 }
+
+/// 除 `BuiltinType::ALL` 外，由 `standard_environments()` 预声明的能力与内建泛型类型构造器。
+pub(crate) const BUILTIN_CAPABILITIES_AND_INTRINSICS: &[&str] = &[
+    "Array",
+    "Box",
+    "Copyable",
+    "Hashable",
+    "List",
+    "Map",
+    "MutableList",
+    "MutableMap",
+    "Rc",
+    "Transferable",
+    "View",
+];
+
+pub(crate) const BUILTIN_FUNCTIONS: &[(&str, &str)] = &[
+    ("println", "(value: String) -> Unit"),
+    ("error", "(message: String) -> Nothing"),
+    ("listOf", "(vararg elements: T) -> List<T>"),
+    ("mutableListOf", "(vararg elements: T) -> MutableList<T>"),
+    ("mapOf", "(vararg entries: Pair<K, V>) -> Map<K, V>"),
+    (
+        "mutableMapOf",
+        "(vararg entries: Pair<K, V>) -> MutableMap<K, V>",
+    ),
+    ("arrayOf", "(vararg elements: T) -> Array<T>"),
+    ("replace", "(inout place: T, own value: T) -> T"),
+    ("swap", "(inout a: T, inout b: T) -> Unit"),
+    ("rangeView", "(range: IntRange) -> View<Int>"),
+    ("textByteLength", "(text: String) -> Int"),
+    ("textByteAt", "(text: String, index: Int) -> UByte"),
+    ("textUtf8ErrorOffset", "(bytes: Array<UByte>) -> Int"),
+    ("textCopyBytes", "(bytes: Array<UByte>) -> String"),
+    (
+        "textCopySlice",
+        "(text: String, start: Int, end: Int) -> String",
+    ),
+];

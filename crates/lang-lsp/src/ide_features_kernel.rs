@@ -28,6 +28,7 @@ pub(crate) const fn is_inlay_hint_symbol_kind(kind: SymbolKind) -> bool {
     matches!(
         kind,
         SymbolKind::Variable
+            | SymbolKind::Constant
             | SymbolKind::ForBinding
             | SymbolKind::LambdaParameter
             | SymbolKind::DestructuringBinding
