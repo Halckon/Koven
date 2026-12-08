@@ -755,8 +755,9 @@ fn scope_completions(
         );
     }
 
-    // 2a. Prelude builtin interface `Display` (in-scope declarations from step 2 still take precedence,
-    //     while unimported cross-package `Display` declarations in step 2b must not shadow it).
+    // 2a. Prelude builtins (`Display`, builtin functions, scalar types, capabilities, and intrinsics):
+    //     in-scope declarations from step 2 still take precedence, while unimported cross-package
+    //     declarations in step 2b must not shadow prelude builtins.
     if names.builtin_display_source().is_some() && matches_prefix("Display", &prefix_lower) {
         insert_item(
             &mut items,
@@ -765,6 +766,32 @@ fn scope_completions(
             Some("builtin interface".to_owned()),
             "3",
         );
+    }
+    for &(name, sig) in crate::completion_kernel::BUILTIN_FUNCTIONS {
+        if matches_prefix(name, &prefix_lower) {
+            insert_item(
+                &mut items,
+                name,
+                CompletionItemKind::FUNCTION,
+                Some(sig.to_owned()),
+                "3",
+            );
+        }
+    }
+    for ty in BuiltinType::ALL.iter().map(|b| b.name()).chain(
+        crate::completion_kernel::BUILTIN_CAPABILITIES_AND_INTRINSICS
+            .iter()
+            .copied(),
+    ) {
+        if matches_prefix(ty, &prefix_lower) {
+            insert_item(
+                &mut items,
+                ty,
+                CompletionItemKind::STRUCT,
+                Some("builtin type".to_owned()),
+                "4",
+            );
+        }
     }
 
     // 2b. Cross-package unimported accessible declarations with `additionalTextEdits` auto-import.
@@ -818,34 +845,6 @@ fn scope_completions(
                     additional_text_edits: Some(vec![edit]),
                     ..CompletionItem::default()
                 },
-            );
-        }
-    }
-
-    // 3. Builtin functions and types from standard_environments().
-    for &(name, sig) in crate::completion_kernel::BUILTIN_FUNCTIONS {
-        if matches_prefix(name, &prefix_lower) {
-            insert_item(
-                &mut items,
-                name,
-                CompletionItemKind::FUNCTION,
-                Some(sig.to_owned()),
-                "3",
-            );
-        }
-    }
-    for ty in BuiltinType::ALL.iter().map(|b| b.name()).chain(
-        crate::completion_kernel::BUILTIN_CAPABILITIES_AND_INTRINSICS
-            .iter()
-            .copied(),
-    ) {
-        if matches_prefix(ty, &prefix_lower) {
-            insert_item(
-                &mut items,
-                ty,
-                CompletionItemKind::STRUCT,
-                Some("builtin type".to_owned()),
-                "4",
             );
         }
     }

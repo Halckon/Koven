@@ -18,7 +18,8 @@ use lsp_types::{ParameterInformation, ParameterLabel, SignatureHelp, SignatureIn
 
 use crate::{
     ide_features::{
-        format_unit_type, format_unit_type_with_substitutions, nominal_type_substitutions,
+        format_unit_type, format_unit_type_for_signature_key, format_unit_type_with_substitutions,
+        nominal_type_substitutions,
     },
     scope_query::{
         collect_qualifier_segments, expression_type_ending_at, find_local_symbol_in_scope,
@@ -746,13 +747,14 @@ pub(crate) fn callable_signature_key(
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
 ) -> CallableSignatureKey {
     let recv = callable.receiver().map(|r| r.mode());
+    let method_tps = callable.type_parameters();
     let params = callable
         .parameters()
         .iter()
         .map(|p| {
             (
                 p.mode(),
-                format_unit_type_with_substitutions(p.ty(), typed, names, substitutions),
+                format_unit_type_for_signature_key(p.ty(), typed, names, substitutions, method_tps),
             )
         })
         .collect();

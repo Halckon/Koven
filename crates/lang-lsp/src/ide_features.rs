@@ -606,7 +606,7 @@ pub(crate) fn format_unit_type(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, &[], 0)
+    format_unit_type_depth(ty, typed, names, &[], &[], 0)
 }
 
 /// 按由内向外的分层替换表并行格式化 `UnitTypeId`（每层替换只向更外层继续，避免自指 `T -> T` 递归溢出）。
@@ -616,7 +616,18 @@ pub(crate) fn format_unit_type_with_substitutions(
     names: &CompilationUnitNames,
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, substitutions, 0)
+    format_unit_type_depth(ty, typed, names, substitutions, &[], 0)
+}
+
+/// 供签名键比较使用的规范化格式化：将方法级泛型类型参数按位置规范化为 `#0`、`#1`…以保持 alpha 等价。
+pub(crate) fn format_unit_type_for_signature_key(
+    ty: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    method_type_params: &[UnitSymbolId],
+) -> Option<String> {
+    format_unit_type_depth(ty, typed, names, substitutions, method_type_params, 0)
 }
 
 fn format_unit_type_depth(
@@ -624,6 +635,7 @@ fn format_unit_type_depth(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    method_type_params: &[UnitSymbolId],
     depth: usize,
 ) -> Option<String> {
     if crate::ide_features_kernel::type_format_depth_exceeded(depth) {
@@ -632,8 +644,14 @@ fn format_unit_type_depth(
     match typed.types().get(ty)? {
         UnitTypeKind::Builtin(b) => Some(format!("{b:?}")),
         UnitTypeKind::Nullable(inner) => {
-            let inner_text =
-                format_unit_type_depth(*inner, typed, names, substitutions, depth + 1)?;
+            let inner_text = format_unit_type_depth(
+                *inner,
+                typed,
+                names,
+                substitutions,
+                method_type_params,
+                depth + 1,
+            )?;
             if matches!(
                 typed.types().get(*inner),
                 Some(UnitTypeKind::Function { .. })
@@ -650,7 +668,14 @@ fn format_unit_type_depth(
         } => {
             let mut params = Vec::with_capacity(parameters.len());
             for p in parameters {
-                let pt = format_unit_type_depth(p.ty(), typed, names, substitutions, depth + 1)?;
+                let pt = format_unit_type_depth(
+                    p.ty(),
+                    typed,
+                    names,
+                    substitutions,
+                    method_type_params,
+                    depth + 1,
+                )?;
                 let mode = match p.mode() {
                     ParameterMode::Value => "own ",
                     ParameterMode::Borrow => "",
@@ -658,7 +683,14 @@ fn format_unit_type_depth(
                 };
                 params.push(format!("{mode}{pt}"));
             }
-            let ret = format_unit_type_depth(*return_type, typed, names, substitutions, depth + 1)?;
+            let ret = format_unit_type_depth(
+                *return_type,
+                typed,
+                names,
+                substitutions,
+                method_type_params,
+                depth + 1,
+            )?;
             let prefix = if *move_only { "move " } else { "" };
             Some(format!("{prefix}({}) -> {ret}", params.join(", ")))
         }
@@ -682,6 +714,7 @@ fn format_unit_type_depth(
                         typed,
                         names,
                         substitutions,
+                        method_type_params,
                         depth + 1,
                     )?);
                 }
@@ -703,21 +736,37 @@ fn format_unit_type_depth(
                         typed,
                         names,
                         substitutions,
+                        method_type_params,
                         depth + 1,
                     )?);
                 }
                 Some(format!("{base}<{}>", args.join(", ")))
             }
         }
-        UnitTypeKind::EnumCase { root, .. } => {
-            format_unit_type_depth(*root, typed, names, substitutions, depth + 1)
-        }
+        UnitTypeKind::EnumCase { root, .. } => format_unit_type_depth(
+            *root,
+            typed,
+            names,
+            substitutions,
+            method_type_params,
+            depth + 1,
+        ),
         UnitTypeKind::TypeParameter(sym) => {
             if let Some((first, rest)) = substitutions.split_first() {
                 if let Some(&target) = first.get(sym) {
-                    return format_unit_type_depth(target, typed, names, rest, depth + 1);
+                    return format_unit_type_depth(
+                        target,
+                        typed,
+                        names,
+                        rest,
+                        method_type_params,
+                        depth + 1,
+                    );
                 }
-                return format_unit_type_depth(ty, typed, names, rest, depth);
+                return format_unit_type_depth(ty, typed, names, rest, method_type_params, depth);
+            }
+            if let Some(idx) = method_type_params.iter().position(|tp| tp == sym) {
+                return Some(format!("#{idx}"));
             }
             let name = names
                 .source_units()
