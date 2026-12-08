@@ -67,7 +67,7 @@ def checkConc (op : Op) (c : List ConcSlot) : Bool :=
   match op with
   | .read i => getConc c i == .present
   | .move i => getConc c i == .present
-  | .init _ => true
+  | .init i => getConc c i == .empty
   | .drop i => getConc c i == .present
   | .replaceFrom _ src => getConc c src == .present
 
@@ -75,7 +75,7 @@ def checkAbs (op : Op) (a : List AbsSlot) : Bool :=
   match op with
   | .read i => getAbs a i == .present
   | .move i => getAbs a i == .present
-  | .init _ => true
+  | .init i => getAbs a i == .empty
   | .drop i => getAbs a i == .present
   | .replaceFrom _ src => getAbs a src == .present
 
@@ -207,7 +207,13 @@ theorem checkAbs_sound (op : Op) (c : List ConcSlot) (a : List AbsSlot)
     (hcomp : compatState c a) (hchk : checkAbs op a = true) :
     checkConc op c = true := by
   cases op with
-  | init _ => rfl
+  | init i =>
+    simp only [checkAbs, beq_iff_eq] at hchk
+    have hc := hcomp.2 i
+    rw [hchk] at hc
+    cases hval : getConc c i
+    · simp [checkConc, hval]
+    · rw [hval] at hc; cases hc
   | read i | move i | drop i =>
     simp only [checkAbs, beq_iff_eq] at hchk
     have hc := hcomp.2 i

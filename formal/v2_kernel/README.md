@@ -4,7 +4,7 @@
 
 本目录落实 [v2 内核形式化验证提案](../../docs/proposals/v2-kernel-formal-verification-plan.md) §2 / §4 与 [离线所有权内核形式化验证](../../docs/proposals/offline-kernel-formal-verification.md)（T1–T5 / F-5）的设计期小演算机证。所有模块保持零第三方依赖，不修改现行 Guide 规则，也不改变生产编译器路径。
 
-## 模块清单（15 包 / 134 条无界模型级定理）
+## 模块清单（15 包 / 139 条无界模型级定理）
 
 | 目录 | 模块 | 对应基底 / 性质 | 定理数 | 核心证明内容 |
 |---|---|---|---:|---|
@@ -13,11 +13,11 @@
 | `kb4_capability_derivation` | `V2Kb4CapabilityDerivation` | KB4 | 8 | 能力条件合取代数与单调性、任意长度结构体 `unsat` 不可伪造、`deinit` 阻断 `Copyable`/`EarlyDrop`、`borrow T` / `Arc<T>` / `Weak<T>` 跨能力公理 |
 | `kb5_existential_abstraction` | `V2Kb5ExistentialAbstraction` | KB5 | 8 | `pack` 零隐式分配与能力位/析构表保持、X1 槽位与载荷覆盖判定、X2+X4 存在类型打开关闭 `swap`/`overwrite` 漏洞、`same` 模式保持与 K12 非对称细化 |
 | `cfg_worklist_termination` | `V2CfgWorklistTermination` | T1 / T2 | 14 | 任意块数 `B` 与槽数 `S` 下工作表转移次数严格上界 `B * (1 + 2 * S)`（不依赖转移函数单调性） |
-| `cfg_acyclic_soundness` | `V2CfgAcyclicSoundness` | T3 / T4 | 8 | 任意长度无环操作序列的抽象-具体相容保持与运行期检查可靠性（T3），以及 `ReplaceFrom` 逐槽合流不可分反例（T4） |
+| `cfg_acyclic_soundness` | `V2CfgAcyclicSoundness` | T3 / T4 | 9 | 任意长度无环操作序列的抽象-具体相容保持与运行期检查可靠性（含 `init` 空槽前置条件，T3），以及 `ReplaceFrom` 逐槽合流不可分反例（T4） |
 | `kb6_kb8_cell_suspend` | `V2Kb6Kb8CellSuspend` | KB6 / KB8 | 8 | `deinit`/同步函数禁挂起（S0）、K12 挂起细化、S6 挂起前必析构与 S2 帧保留三类判定、S5 并行全帧可转移、S7 帧销毁清单无漏、K19 内部可变流向门控 |
-| `kb4_fixed_point` | `V2Kb4FixedPoint` | KB4 GFP / T5 | 7 | `D` 声明 × 7 能力最大不动点 `7 * D` 步终止上界，以及来源分析 `(holders, sites, alwaysOwned)` 单调势能严格递减（T5） |
-| `u0_aliasing_failure_safety` | `V2U0AliasingFailureSafety` | U0 AL / FS | 8 | 异分配无别名、共享只读兼容、同分配非 `cell` 写冲突与不可变写禁止（AL1–AL5）；任意深度所有者栈 LIFO 失败清理零泄漏与 `deinit`/二次失败确定性中止（FS1–FS5） |
-| `cfg_loop_fixpoint_soundness` | `V2CfgLoopFixpointSoundness` | F-5（带回边） | 12 | 任意迭代次数 `k : Nat` 下的循环后不动点不变量保持、全迭代具体检查可靠性，以及循环出口后续路径可靠性 |
+| `kb4_fixed_point` | `V2Kb4FixedPoint` | KB4 GFP / T5 | 9 | `D` 声明 × 7 能力 × 至多 `P` 个类型参数的泛型条件最大不动点 `7 * D * (1 + 7 * P)` 步终止上界，以及来源分析 `(holders, sites, alwaysOwned)` 单调势能严格递减（T5） |
+| `u0_aliasing_failure_safety` | `V2U0AliasingFailureSafety` | U0 AL / FS | 10 | 异分配无别名、共享只读兼容、同分配非 `cell` 及 AL7.2 活动安全引用/守卫写冲突与不可变写禁止（AL1–AL7.2）；按 `failureCleanupOrder` 逐动作执行清理的零泄漏证明与 `deinit`/二次失败确定性中止（FS1–FS5） |
+| `cfg_loop_fixpoint_soundness` | `V2CfgLoopFixpointSoundness` | F-5（带回边） | 12 | 任意迭代次数 `k : Nat` 下的循环后不动点不变量保持、全迭代具体检查可靠性（含 `init` 空槽前置条件），以及循环出口后续路径可靠性 |
 | `kb3_origin_contract_refinement` | `V2Kb3OriginContractRefinement` | K6 / K12 / K16 / K20 | 9 | 局部存储不可逃逸（K6）、任意深度前缀覆盖传递性（K16）、签名列表级合同细化可靠性（K12），以及 `into v.origins` 签名拒绝（§82） |
 | `kb2_two_phase_and_reborrow` | `V2Kb2TwoPhaseAndReborrow` | K4 / K21 | 8 | 两阶段借用预留期只读许可/写移独占禁止与激活期任意重叠借用冲突（K21），以及 K4 父持有者子借用暂停、死亡恢复与不相交豁免 |
 | `kb1_partial_move_and_replace` | `V2Kb1PartialMoveAndReplace` | K23 / K24 / K26 | 8 | `deinit` 外禁部分移出、内可移出（K23/K24）；部分移出阻断整值使用并精确扣减剩余析构数（K8）；`replace` 要求 `empty` 且保持整值可用与析构数不变（K26） |

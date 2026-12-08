@@ -1,10 +1,13 @@
 /-
-  V2 Kernel Design-Time Proof — KB4 Fixed-Point Convergence & T5 Origin Monotonicity
-  ==================================================================================
+  V2 Kernel Design-Time Proof — KB4 Generic Fixed-Point Convergence & T5 Origin Monotonicity
+  ==========================================================================================
   Models:
-    1. KB4 greatest-fixed-point capability derivation over `N` declaration-capability
-       flags (`List Bool` starting from all `true`, tightening only `true → false`):
-       proves termination in at most `N` tightening steps (for `D` decls × 7 caps = `7 * D`).
+    1. KB4 greatest-fixed-point capability derivation over `D` declarations × `7` capabilities,
+       where each declaration has at most `P` type parameters. Each `(decl, cap)` condition is
+       either `unsat` (potential `0`) or a requirement set with `missingReqs ≤ 7 * P` remaining
+       `(typeParam, Cap)` requirements not yet added (potential `1 + missingReqs`).
+       Proves termination in at most `7 * D * (1 + 7 * P)` strict tightening steps
+       (specializing to `7 * D` when `P = 0` for non-generic declarations).
     2. T5 origin/cleanup analysis monotonicity from `offline-kernel-formal-verification.md`:
        `(holders, sites, alwaysOwned)` under bounded universe `(maxH, maxS)` only grows
        `holders`/`sites` and only flips `alwaysOwned` from `true → false`, strictly
@@ -16,24 +19,47 @@
 
 namespace V2Kb4FixedPoint
 
-/-- Count of `true` flags remaining in a capability table (greatest-fixed-point potential). -/
-def trueCount : List Bool → Nat
-  | [] => 0
-  | true :: bs => 1 + trueCount bs
-  | false :: bs => trueCount bs
+/-- Abstract state of one `(decl, cap)` entry in the generic KB4 fixed-point table:
+    - `unsat = true` means unsatisfiable (bottom; potential 0).
+    - `unsat = false` means satisfiable subject to a requirement set; `missingReqs` is the
+      number of `(typeParam, Cap)` requirements NOT yet added (at most `7 * P`). -/
+structure CondEntry where
+  unsat : Bool
+  missingReqs : Nat
+  deriving DecidableEq, Repr
 
-/-- Monotone tightening relation `a ≥ b` (each flag only moves `true → false`). -/
-def tightened : List Bool → List Bool → Prop
+/-- Remaining strict tightening steps for one `(decl, cap)` entry:
+    0 if `unsat`, else `1 + missingReqs` (1 step to reach `unsat` + `missingReqs` requirement additions). -/
+def entryPot (e : CondEntry) : Nat :=
+  if e.unsat then 0 else 1 + e.missingReqs
+
+/-- Total remaining strict tightening potential across a capability condition table. -/
+def tablePot : List CondEntry → Nat
+  | [] => 0
+  | e :: es => entryPot e + tablePot es
+
+/-- Monotone tightening order on a single `(decl, cap)` entry:
+    - `unsat` stays `unsat` (with canonical `missingReqs = 0`),
+    - satisfiable may transition to `unsat`, OR stay satisfiable with `missingReqs` non-increasing
+      (i.e. requirement set only grows). -/
+def entryTightened (a b : CondEntry) : Prop :=
+  match a.unsat, b.unsat with
+  | true, true => b.missingReqs = a.missingReqs
+  | true, false => False
+  | false, true => True
+  | false, false => b.missingReqs ≤ a.missingReqs
+
+/-- Pointwise monotone tightening across the full `(decl, cap)` table. -/
+def tableTightened : List CondEntry → List CondEntry → Prop
   | [], [] => True
-  | true :: as, _ :: bs => tightened as bs
-  | false :: as, false :: bs => tightened as bs
+  | a :: as, b :: bs => entryTightened a b ∧ tableTightened as bs
   | _, _ => False
 
 /-- Strict tightening trace of length `n`: each step tightens and strictly changes the table. -/
-inductive TightenTrace : Nat → List Bool → List Bool → Prop where
-  | nil (s : List Bool) : TightenTrace 0 s s
-  | step {n : Nat} {s0 s1 s2 : List Bool} :
-      tightened s0 s1 → s1 ≠ s0 → TightenTrace n s1 s2 → TightenTrace (n + 1) s0 s2
+inductive TightenTrace : Nat → List CondEntry → List CondEntry → Prop where
+  | nil (s : List CondEntry) : TightenTrace 0 s s
+  | step {n : Nat} {s0 s1 s2 : List CondEntry} :
+      tableTightened s0 s1 → s1 ≠ s0 → TightenTrace n s1 s2 → TightenTrace (n + 1) s0 s2
 
 /-- T5 origin/cleanup summary state under bounded `(maxH, maxS)`. -/
 structure OriginSummary where
@@ -57,19 +83,40 @@ def originBounded (maxH maxS : Nat) (s : OriginSummary) : Prop :=
   s.holders ≤ maxH ∧ s.sites ≤ maxS
 
 -- ============================================================================
--- Theorem 1–4: KB4 greatest-fixed-point termination in at most `N` steps
+-- Theorem 1–5: KB4 generic greatest-fixed-point termination bound `7 * D * (1 + 7 * P)`
 -- ============================================================================
 
-theorem trueCount_replicate_true (n : Nat) :
-    trueCount (List.replicate n true) = n := by
+theorem tablePot_replicate (n : Nat) (e : CondEntry) :
+    tablePot (List.replicate n e) = n * entryPot e := by
   induction n with
-  | zero => rfl
+  | zero => simp [tablePot]
   | succ k ih =>
-    simp only [List.replicate_succ, trueCount, ih]
+    simp only [List.replicate_succ, tablePot, ih, Nat.succ_mul]
     omega
 
-theorem trueCount_tightened_le (a b : List Bool) (h : tightened a b) :
-    trueCount b ≤ trueCount a := by
+theorem entryPot_tightened_le (a b : CondEntry) (h : entryTightened a b) :
+    entryPot b ≤ entryPot a := by
+  cases a with
+  | mk au am =>
+    cases b with
+    | mk bu bm =>
+      cases au <;> cases bu <;> simp [entryTightened, entryPot] at h ⊢ <;> omega
+
+theorem entryPot_tightened_lt_of_ne (a b : CondEntry) (h : entryTightened a b) (hne : b ≠ a) :
+    entryPot b < entryPot a := by
+  cases a with
+  | mk au am =>
+    cases b with
+    | mk bu bm =>
+      cases au <;> cases bu <;> simp [entryTightened, entryPot] at h ⊢
+      · by_cases hm : bm = am
+        · subst hm; exact absurd rfl hne
+        · omega
+      · omega
+      · subst h; exact absurd rfl hne
+
+theorem tablePot_tightened_le (a b : List CondEntry) (h : tableTightened a b) :
+    tablePot b ≤ tablePot a := by
   induction a generalizing b with
   | nil =>
     cases b with
@@ -77,20 +124,15 @@ theorem trueCount_tightened_le (a b : List Bool) (h : tightened a b) :
     | cons _ _ => cases h
   | cons x xs ih =>
     cases b with
-    | nil => cases x <;> cases h
+    | nil => cases h
     | cons y ys =>
-      cases x <;> cases y
-      · exact ih ys h
-      · cases h
-      · have hle := ih ys h
-        simp only [trueCount]
-        omega
-      · have hle := ih ys h
-        simp only [trueCount]
-        omega
+      have h1 := entryPot_tightened_le x y h.1
+      have h2 := ih ys h.2
+      simp only [tablePot]
+      omega
 
-theorem trueCount_tightened_lt_of_ne (a b : List Bool) (h : tightened a b) (hne : b ≠ a) :
-    trueCount b < trueCount a := by
+theorem tablePot_tightened_lt_of_ne (a b : List CondEntry) (h : tableTightened a b) (hne : b ≠ a) :
+    tablePot b < tablePot a := by
   induction a generalizing b with
   | nil =>
     cases b with
@@ -98,40 +140,41 @@ theorem trueCount_tightened_lt_of_ne (a b : List Bool) (h : tightened a b) (hne 
     | cons _ _ => cases h
   | cons x xs ih =>
     cases b with
-    | nil => cases x <;> cases h
+    | nil => cases h
     | cons y ys =>
-      cases x <;> cases y
-      · have hys : ys ≠ xs := fun heq => hne (by simp [heq])
-        exact ih ys h hys
-      · cases h
-      · have hle := trueCount_tightened_le xs ys h
-        simp only [trueCount]
+      simp only [tablePot]
+      by_cases hxy : y = x
+      · subst hxy
+        have hys : ys ≠ xs := fun heq => hne (by simp [heq])
+        have hlt := ih ys h.2 hys
         omega
-      · have hys : ys ≠ xs := fun heq => hne (by simp [heq])
-        have hlt := ih ys h hys
-        simp only [trueCount]
+      · have hlt := entryPot_tightened_lt_of_ne x y h.1 hxy
+        have hle := tablePot_tightened_le xs ys h.2
         omega
 
-/-- KB4 Fixed-Point Convergence Bound: Any strict tightening sequence starting from
-    `D` declarations × `7` capabilities terminates in at most `7 * D` iterations. -/
-theorem kb4_gfp_terminates_within_bound (n : Nat) (s0 sEnd : List Bool)
+/-- KB4 Generic Fixed-Point Convergence Bound: Any strict tightening trace terminates
+    in at most `tablePot s0` steps. -/
+theorem kb4_gfp_terminates_within_bound (n : Nat) (s0 sEnd : List CondEntry)
     (ht : TightenTrace n s0 sEnd) :
-    n ≤ trueCount s0 := by
+    n ≤ tablePot s0 := by
   induction ht with
   | nil s => exact Nat.zero_le _
   | step htight hne _ ih =>
-    have hlt := trueCount_tightened_lt_of_ne _ _ htight hne
+    have hlt := tablePot_tightened_lt_of_ne _ _ htight hne
     omega
 
-theorem kb4_gfp_decl_bound (D n : Nat) (sEnd : List Bool)
-    (ht : TightenTrace n (List.replicate (7 * D) true) sEnd) :
-    n ≤ 7 * D := by
-  have h := kb4_gfp_terminates_within_bound n (List.replicate (7 * D) true) sEnd ht
-  rw [trueCount_replicate_true] at h
-  exact h
+/-- For `D` declarations × `7` capabilities with at most `P` type parameters per declaration
+    (so each entry starts unconditional with `7 * P` unadded `(param, cap)` requirements),
+    any strict tightening trace terminates in at most `7 * D * (1 + 7 * P)` iterations. -/
+theorem kb4_gfp_generic_decl_bound (D P n : Nat) (sEnd : List CondEntry)
+    (ht : TightenTrace n (List.replicate (7 * D) { unsat := false, missingReqs := 7 * P }) sEnd) :
+    n ≤ 7 * D * (1 + 7 * P) := by
+  have h := kb4_gfp_terminates_within_bound n _ sEnd ht
+  rw [tablePot_replicate] at h
+  simpa [entryPot] using h
 
 -- ============================================================================
--- Theorem 5–6: T5 origin/cleanup monotone merge strictly decreases potential
+-- Theorem 6–7: T5 origin/cleanup monotone merge strictly decreases potential
 -- ============================================================================
 
 theorem t5_origin_pot_le (maxH maxS : Nat) (a b : OriginSummary)

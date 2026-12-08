@@ -70,22 +70,23 @@ def setList {α : Type} : List α → Nat → α → List α
 def compatState (c : List ConcSlot) (a : List AbsSlot) : Prop :=
   c.length = a.length ∧ ∀ i, compatSlot (getConc c i) (getAbs a i)
 
-/-- Concrete availability check: `read`/`move` require `present`; `init` always ok;
-    `drop` requires `present`; `replaceFrom dst src` requires `src = present`. -/
+/-- Concrete availability check: `read`/`move`/`drop` require `present`; `init` requires `empty`
+    (rejecting double initialization); `replaceFrom dst src` requires `src = present`. -/
 def checkConc (op : Op) (c : List ConcSlot) : Bool :=
   match op with
   | .read i => getConc c i == .present
   | .move i => getConc c i == .present
-  | .init _ => true
+  | .init i => getConc c i == .empty
   | .drop i => getConc c i == .present
   | .replaceFrom _ src => getConc c src == .present
 
-/-- Abstract availability check: strictly rejects `empty` and `maybe` wherever `present` is needed. -/
+/-- Abstract availability check: rejects `maybe` at every check (`present` for read/move/drop/replaceFrom,
+    `empty` for `init`). -/
 def checkAbs (op : Op) (a : List AbsSlot) : Bool :=
   match op with
   | .read i => getAbs a i == .present
   | .move i => getAbs a i == .present
-  | .init _ => true
+  | .init i => getAbs a i == .empty
   | .drop i => getAbs a i == .present
   | .replaceFrom _ src => getAbs a src == .present
 
@@ -164,11 +165,20 @@ theorem compat_present_forces_conc (c : ConcSlot) (h : compatSlot c .present) :
     c = .present := by
   cases c <;> simp [compatSlot] at h <;> rfl
 
+theorem compat_empty_forces_conc (c : ConcSlot) (h : compatSlot c .empty) :
+    c = .empty := by
+  cases c <;> simp [compatSlot] at h <;> rfl
+
 theorem checkAbs_sound (op : Op) (c : List ConcSlot) (a : List AbsSlot)
     (hcomp : compatState c a) (hchk : checkAbs op a = true) :
     checkConc op c = true := by
   cases op with
-  | init _ => rfl
+  | init i =>
+    simp only [checkAbs, beq_iff_eq] at hchk
+    have hc := hcomp.2 i
+    rw [hchk] at hc
+    have heeq := compat_empty_forces_conc (getConc c i) hc
+    simp [checkConc, heeq]
   | read i | move i | drop i =>
     simp only [checkAbs, beq_iff_eq] at hchk
     have hc := hcomp.2 i

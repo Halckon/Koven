@@ -86,6 +86,7 @@
       "V2CfgAcyclicSoundness.setList_length",
       "V2CfgAcyclicSoundness.getD_setList",
       "V2CfgAcyclicSoundness.compat_present_forces_conc",
+      "V2CfgAcyclicSoundness.compat_empty_forces_conc",
       "V2CfgAcyclicSoundness.checkAbs_sound",
       "V2CfgAcyclicSoundness.setList_preserves_compat",
       "V2CfgAcyclicSoundness.step_preserves_compat",
@@ -111,11 +112,13 @@
     "working_directory": "formal/v2_kernel/kb4_fixed_point",
     "module": "V2Kb4FixedPoint",
     "theorems": [
-      "V2Kb4FixedPoint.trueCount_replicate_true",
-      "V2Kb4FixedPoint.trueCount_tightened_le",
-      "V2Kb4FixedPoint.trueCount_tightened_lt_of_ne",
+      "V2Kb4FixedPoint.tablePot_replicate",
+      "V2Kb4FixedPoint.entryPot_tightened_le",
+      "V2Kb4FixedPoint.entryPot_tightened_lt_of_ne",
+      "V2Kb4FixedPoint.tablePot_tightened_le",
+      "V2Kb4FixedPoint.tablePot_tightened_lt_of_ne",
       "V2Kb4FixedPoint.kb4_gfp_terminates_within_bound",
-      "V2Kb4FixedPoint.kb4_gfp_decl_bound",
+      "V2Kb4FixedPoint.kb4_gfp_generic_decl_bound",
       "V2Kb4FixedPoint.t5_origin_pot_le",
       "V2Kb4FixedPoint.t5_origin_pot_strict_decrease"
     ]
@@ -127,9 +130,11 @@
       "V2U0AliasingFailureSafety.al_disjoint_allocs_always_safe",
       "V2U0AliasingFailureSafety.al_shared_read_read_safe",
       "V2U0AliasingFailureSafety.al_same_alloc_write_conflicts_noncell",
+      "V2U0AliasingFailureSafety.al7_2_active_safe_ref_blocks_cell_write",
+      "V2U0AliasingFailureSafety.al7_2_active_guard_blocks_cell_write",
       "V2U0AliasingFailureSafety.al_immutable_noncell_write_forbidden",
       "V2U0AliasingFailureSafety.fs_cleanup_length_eq_live_count",
-      "V2U0AliasingFailureSafety.fs_post_cleanup_zero_leaks",
+      "V2U0AliasingFailureSafety.fs_exec_cleanup_order_zero_leaks",
       "V2U0AliasingFailureSafety.fs_lifo_newest_first",
       "V2U0AliasingFailureSafety.fs_deinit_or_double_fault_aborts"
     ]
