@@ -74,7 +74,8 @@ pub(crate) struct UnitCallablePlan {
     /// expression. The callee receives a view, so the callable never specializes the callee.
     borrowed_arguments: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
     borrowed_callback_custody: BTreeMap<(SourceToken, UnitExpressionId), BorrowedCallbackCustody>,
-    borrowed_callback_formation: BTreeMap<(SourceToken, UnitExpressionId), Option<UnitExpressionId>>,
+    borrowed_callback_formation:
+        BTreeMap<(SourceToken, UnitExpressionId), Option<UnitExpressionId>>,
     addressed_functions: BTreeSet<SourceToken>,
     /// Views formed by completed operands even when a later operand prevents invocation.
     prefix_views: BTreeMap<UnitTypeId, Span>,

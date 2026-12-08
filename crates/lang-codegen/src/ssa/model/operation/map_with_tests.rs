@@ -92,18 +92,17 @@ fn map_with_memory_and_rooted_verify_real_slot_callback_and_temporary_cleanup() 
                     }
                     // A real temporary key/callback must be dropped after its loan has ended.
                     for (loan, ended) in [(key_loan, key_end), (action, action_end)] {
-                        let place =
-                            function
-                                .instructions
-                                .iter()
-                                .find_map(|j| match j.operation {
-                                    Operation::BorrowBegin { place, .. }
-                                        if j.results == [EntityId::Loan(loan)] =>
-                                    {
-                                        Some(place)
-                                    }
-                                    _ => None,
-                                });
+                        let place = function
+                            .instructions
+                            .iter()
+                            .find_map(|j| match j.operation {
+                                Operation::BorrowBegin { place, .. }
+                                    if j.results == [EntityId::Loan(loan)] =>
+                                {
+                                    Some(place)
+                                }
+                                _ => None,
+                            });
                         let owner = place.and_then(|place| {
                             function
                                 .instructions

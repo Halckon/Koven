@@ -158,7 +158,11 @@ pub(super) fn binding(
         .map(|(_, node)| node.span())
         .min_by_key(|span| span.end() - span.start())
         .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, marker))?;
-    let independent = |span| independent_callbacks.iter().any(|body| contains(*body, span));
+    let independent = |span| {
+        independent_callbacks
+            .iter()
+            .any(|body| contains(*body, span))
+    };
     for (expression, node) in parsed.ast().expressions().iter() {
         if allowed_controls.is_some_and(|controls| controls.contains(&expression.index())) {
             continue;

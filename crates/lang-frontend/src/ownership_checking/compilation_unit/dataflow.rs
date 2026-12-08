@@ -799,8 +799,8 @@ pub(super) fn analyze(
         checked_indexed_local: (diagnostics.is_empty()
             && deferred.is_empty()
             && typed.has_valid_type_facts())
-            .then_some(checked_indexed_local)
-            .flatten(),
+        .then_some(checked_indexed_local)
+        .flatten(),
         borrow_results,
         box_shared_arguments,
         nested_ranges,

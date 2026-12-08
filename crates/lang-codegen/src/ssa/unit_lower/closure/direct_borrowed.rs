@@ -43,8 +43,9 @@ impl Declaration {
         caller: FunctionId,
     ) -> Result<(), LoweringError> {
         let complete = |id| {
-            module.function(id).is_some_and(|f| !f.blocks.is_empty()
-                && f.blocks.iter().all(|block| block.terminator.is_some()))
+            module.function(id).is_some_and(|f| {
+                !f.blocks.is_empty() && f.blocks.iter().all(|block| block.terminator.is_some())
+            })
         };
         let calls_exact = |from, to| {
             module.function(from).is_some_and(|f| f.instructions.iter().any(|row| {
@@ -59,7 +60,10 @@ impl Declaration {
             || !calls_exact(caller, self.worker)
             || !calls_exact(self.worker, self.thunk)
         {
-            return Err(lowering_error(LoweringErrorKind::InvalidModel, self.layout.span));
+            return Err(lowering_error(
+                LoweringErrorKind::InvalidModel,
+                self.layout.span,
+            ));
         }
         Ok(())
     }
@@ -403,10 +407,20 @@ fn direct_borrowed_variants_are_per_site_and_leave_the_ordinary_worker_view() {
         assert_eq!(worker_parameters[0], *xs);
         assert_eq!(&worker_parameters[1..], &thunk_parameters[..2]);
         // Int parameters in this source signature use the ordinary shared-loan ABI.
-        let EntityType::Loan { kind: LoanKind::Shared, target: item } = thunk_parameters[2]
-        else { panic!("the original callback parameter retains its shared mode") };
-        assert!(matches!(module.type_kind(item),
-            Some(SsaTypeKind::Integer { bits: 32, signed: true })));
+        let EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: item,
+        } = thunk_parameters[2]
+        else {
+            panic!("the original callback parameter retains its shared mode")
+        };
+        assert!(matches!(
+            module.type_kind(item),
+            Some(SsaTypeKind::Integer {
+                bits: 32,
+                signed: true
+            })
+        ));
         for kind in [LoanKind::Exclusive, LoanKind::Shared] {
             assert!(thunk_parameters[..2].iter().any(
                 |slot| matches!(slot, EntityType::Loan { kind: actual, .. } if *actual == kind)

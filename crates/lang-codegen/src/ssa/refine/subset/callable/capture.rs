@@ -21,8 +21,10 @@ impl Checker<'_, '_> {
         };
         if !matches!(
             (capture.mode, capture.borrow_kind),
-            (ClosureCaptureMode::Shared, Some(lang_frontend::ownership_checking::LoanKind::Shared))
-                | (ClosureCaptureMode::Owned, None)
+            (
+                ClosureCaptureMode::Shared,
+                Some(lang_frontend::ownership_checking::LoanKind::Shared)
+            ) | (ClosureCaptureMode::Owned, None)
         ) || !self.known.contains(&symbol)
         {
             return false;

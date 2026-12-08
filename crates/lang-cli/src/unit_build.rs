@@ -4,9 +4,8 @@ use std::{error::Error, fmt, path::Path};
 
 use lang_codegen::{
     NativeObjectError, NativeUnitEntry, emit_native_const_owned_unit_object,
-    emit_native_owned_unit_object,
-    emit_native_prepared_loop_resource_unit_object, emit_native_prepared_mixed_loop_unit_object,
-    emit_native_prepared_resource_unit_object,
+    emit_native_owned_unit_object, emit_native_prepared_loop_resource_unit_object,
+    emit_native_prepared_mixed_loop_unit_object, emit_native_prepared_resource_unit_object,
 };
 use lang_frontend::{
     analysis::{
@@ -25,8 +24,8 @@ use lang_frontend::{
         CompilationUnitOwnership, ConstEnabledOwnedUnit, MixedLoopCleanupProof,
         OwnershipCheckingError, ValidatedCompilationUnitOwnership,
         check_compilation_unit_constant_ownership, const_owned_compilation_unit_view,
-        owned_compilation_unit_view,
-        prepared_loop_resource_refine_view, prepared_resource_refine_view,
+        owned_compilation_unit_view, prepared_loop_resource_refine_view,
+        prepared_resource_refine_view,
     },
     parser::{FunctionBody, FunctionForm, Item, ParserInternalError},
     source::{SourceError, SourceId, SourceMap},

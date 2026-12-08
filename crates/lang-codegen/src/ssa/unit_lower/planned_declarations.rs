@@ -469,7 +469,8 @@ pub(super) fn declare(
         &callable_returns,
     )?;
     let callable_plans = closure::declare(module, &plans, callable_layouts)?;
-    let direct_borrowed = closure::direct_borrowed::declare(module, &function_ids, direct_borrowed)?;
+    let direct_borrowed =
+        closure::direct_borrowed::declare(module, &function_ids, direct_borrowed)?;
     for plan in callable_plans.values() {
         type_plan::intern_lambda_formed_nullable_map_types(
             module,

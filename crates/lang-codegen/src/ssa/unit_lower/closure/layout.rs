@@ -29,12 +29,9 @@ pub(in crate::ssa) fn declare(
     let mut iteration_elements = None;
     let mut mutable_layout = None;
     for (ordinal, instance) in instances.iter().enumerate() {
-        let item = lang_frontend::type_checking::UnitItemId::new(
-            instance.source_unit(),
-            instance.item(),
-        );
-        if owned.requires_named_owned_body(item)
-            && owned.nullable_owned_loop(typed, item).is_none()
+        let item =
+            lang_frontend::type_checking::UnitItemId::new(instance.source_unit(), instance.item());
+        if owned.requires_named_owned_body(item) && owned.nullable_owned_loop(typed, item).is_none()
         {
             continue;
         }
@@ -51,9 +48,7 @@ pub(in crate::ssa) fn declare(
         let alternative_site = if alternative_owned::has_receipt(parsed, instance, owned) {
             let plan = alternative_owned::exact(parsed, instance, names, owned)
                 .filter(|plan| plan.matched(owned))
-                .ok_or_else(|| {
-                    lowering_error(LoweringErrorKind::MissingFact, instance.span())
-                })?;
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, instance.span()))?;
             Some(plan)
         } else {
             None
@@ -96,15 +91,9 @@ pub(in crate::ssa) fn declare(
                 let parent = UnitExpressionId::new(instance.source_unit(), lambda);
                 let list = nested::admit(owned, typed, id, parent);
                 if !list {
-                    thin_parent = nested::thin_child(
-                        owned,
-                        typed,
-                        parsed,
-                        id,
-                        parent,
-                        (names, &references),
-                    )
-                    .map(|shape| (parent_span, shape));
+                    thin_parent =
+                        nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
+                            .map(|shape| (parent_span, shape));
                 }
                 if parents.next().is_some() || (thin_parent.is_none() && !list) {
                     return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
@@ -427,15 +416,29 @@ pub(in crate::ssa) fn declare(
                 && enclosing.is_none()
                 && instance.substitutions().is_empty()
                 && !instance.key().is_specialized()
-                && typed.call(call).is_some_and(|descriptor|
-                    custody.argument_index.checked_add(1) == Some(descriptor.arguments().len()))
+                && typed.call(call).is_some_and(|descriptor| {
+                    custody.argument_index.checked_add(1) == Some(descriptor.arguments().len())
+                })
             {
                 let layout = direct_borrowed::prepare(
-                    module, types, typed, custody, call, &capture_facts,
-                    ordinal, *body, return_type, callable_parameter_types,
-                    parameter_symbols, parameter_modes, span,
+                    module,
+                    types,
+                    typed,
+                    custody,
+                    call,
+                    &capture_facts,
+                    ordinal,
+                    *body,
+                    return_type,
+                    callable_parameter_types,
+                    parameter_symbols,
+                    parameter_modes,
+                    span,
                 )?;
-                if plans.insert((instance.source_token(), call), layout).is_some() {
+                if plans
+                    .insert((instance.source_token(), call), layout)
+                    .is_some()
+                {
                     return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
                 }
                 continue;
@@ -485,8 +488,7 @@ pub(in crate::ssa) fn declare(
                     ));
                 }
                 let capture_span = capture.reference_span();
-                let selected =
-                    factory_fields.take(id, (symbol, concrete), capture, capture_count);
+                let selected = factory_fields.take(id, (symbol, concrete), capture, capture_count);
                 let checked = if selected.is_some() {
                     selected
                 } else if thin_parent.is_some()
@@ -557,12 +559,8 @@ pub(in crate::ssa) fn declare(
                                             return None;
                                         };
                                         let reset = match (*first, *second) {
-                                            (capture, reset) if capture == capture_span => {
-                                                reset
-                                            }
-                                            (reset, capture) if capture == capture_span => {
-                                                reset
-                                            }
+                                            (capture, reset) if capture == capture_span => reset,
+                                            (reset, capture) if capture == capture_span => reset,
                                             _ => return None,
                                         };
                                         if reset.start() <= capture_span.start() {
@@ -589,10 +587,8 @@ pub(in crate::ssa) fn declare(
                         })
                         .flatten()
                         .or_else(|| {
-                            if let Some((
-                                parent_span,
-                                nested::ThinChild::IdleProvider { single },
-                            )) = thin_parent
+                            if let Some((parent_span, nested::ThinChild::IdleProvider { single })) =
+                                thin_parent
                             {
                                 let direct = capture_layout::declared_immutable_thin(
                                     module,
@@ -682,14 +678,8 @@ pub(in crate::ssa) fn declare(
                     checked,
                     Some(capture_layout::CapturedLayout::FactoryPointer)
                 );
-                let (ty, callable_view) = capture_layout::lower(
-                    module,
-                    types,
-                    typed,
-                    concrete,
-                    capture_span,
-                    checked,
-                )?;
+                let (ty, callable_view) =
+                    capture_layout::lower(module, types, typed, concrete, capture_span, checked)?;
                 factory_fields.record(factory, enclosing, (symbol, concrete, ty), capture)?;
                 let (ty, callable_view, concrete_view_source) = if capture.mode()
                     == ClosureCaptureMode::Shared

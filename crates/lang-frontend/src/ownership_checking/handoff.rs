@@ -6,8 +6,8 @@ use crate::{
     name_resolution::{SourceUnitInput, ValidatedCompilationUnitNames, index_compilation_unit},
     source::SourceMap,
     type_checking::{
-        CompilationUnitSignatures, CompilationUnitTypes, TypeEnvironment,
-        UnitFinalTypeReceipt, ValidatedCompilationUnitTypes,
+        CompilationUnitSignatures, CompilationUnitTypes, TypeEnvironment, UnitFinalTypeReceipt,
+        ValidatedCompilationUnitTypes,
     },
 };
 
@@ -68,14 +68,23 @@ impl<'view, 'parsed: 'view> OwnedCompilationUnitView<'view, 'parsed> {
     pub fn indexed_local_lowering(
         &self,
     ) -> Result<
-        Option<(&'view ValidatedCompilationUnitOwnership, &'view UnitFinalTypeReceipt)>,
+        Option<(
+            &'view ValidatedCompilationUnitOwnership,
+            &'view UnitFinalTypeReceipt,
+        )>,
         OwnedCompilationUnitViewError,
     > {
         if !self.owned.has_checked_indexed_local_pair() {
             return Ok(None);
         }
-        let final_types = self.final_types.ok_or(OwnedCompilationUnitViewError::MismatchedAnalysis)?;
-        if self.owned.checked_indexed_local_pair(self.types(), final_types).is_none() {
+        let final_types = self
+            .final_types
+            .ok_or(OwnedCompilationUnitViewError::MismatchedAnalysis)?;
+        if self
+            .owned
+            .checked_indexed_local_pair(self.types(), final_types)
+            .is_none()
+        {
             return Err(OwnedCompilationUnitViewError::MismatchedAnalysis);
         }
         Ok(Some((self.owned, final_types)))
