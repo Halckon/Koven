@@ -180,5 +180,47 @@
       "V2Kb2TwoPhaseAndReborrow.k4_all_dead_children_restore_parent",
       "V2Kb2TwoPhaseAndReborrow.k4_disjoint_children_never_suspend"
     ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb1_partial_move_and_replace",
+    "module": "V2Kb1PartialMoveAndReplace",
+    "theorems": [
+      "V2Kb1PartialMoveAndReplace.k23_forbids_partial_move_outside_deinit",
+      "V2Kb1PartialMoveAndReplace.k24_allows_partial_move_inside_deinit_iff_present",
+      "V2Kb1PartialMoveAndReplace.k8_partial_move_blocks_wholeUse",
+      "V2Kb1PartialMoveAndReplace.partial_move_decreases_remainingDrops",
+      "V2Kb1PartialMoveAndReplace.k26_replace_requires_empty",
+      "V2Kb1PartialMoveAndReplace.k26_replace_preserves_mask",
+      "V2Kb1PartialMoveAndReplace.all_moved_implies_zero_remainingDrops",
+      "V2Kb1PartialMoveAndReplace.whole_reinit_restores_wholeUse"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb3_recursive_view_folding",
+    "module": "V2Kb3RecursiveViewFolding",
+    "theorems": [
+      "V2Kb3RecursiveViewFolding.isPrefix_refl",
+      "V2Kb3RecursiveViewFolding.isPrefix_append_left",
+      "V2Kb3RecursiveViewFolding.isPrefix_trans",
+      "V2Kb3RecursiveViewFolding.foldPath_idempotent",
+      "V2Kb3RecursiveViewFolding.foldPath_collapses_arbitrary_suffix",
+      "V2Kb3RecursiveViewFolding.foldPath_is_prefix_of_actual",
+      "V2Kb3RecursiveViewFolding.decl_foldPrefix_covers_all_deeper",
+      "V2Kb3RecursiveViewFolding.sibling_field_isolated_from_fold",
+      "V2Kb3RecursiveViewFolding.foldedCovers_monotone"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb2_closure_capture_and_escape",
+    "module": "V2Kb2ClosureCaptureAndEscape",
+    "theorems": [
+      "V2Kb2ClosureCaptureAndEscape.empty_closure_all_caps",
+      "V2Kb2ClosureCaptureAndEscape.exclusive_capture_forbids_copyable",
+      "V2Kb2ClosureCaptureAndEscape.borrow_capture_triggers_l0137",
+      "V2Kb2ClosureCaptureAndEscape.shared_only_closure_is_copyable",
+      "V2Kb2ClosureCaptureAndEscape.non_shareable_shared_capture_blocks_transferable",
+      "V2Kb2ClosureCaptureAndEscape.non_transferable_val_or_excl_blocks_transferable",
+      "V2Kb2ClosureCaptureAndEscape.shared_shareable_closure_is_transferable"
+    ]
   }
 ]

@@ -4,7 +4,7 @@
 
 本目录落实 [v2 内核形式化验证提案](../../docs/proposals/v2-kernel-formal-verification-plan.md) §2 / §4 与 [离线所有权内核形式化验证](../../docs/proposals/offline-kernel-formal-verification.md)（T1–T5 / F-5）的设计期小演算机证。所有模块保持零第三方依赖，不修改现行 Guide 规则，也不改变生产编译器路径。
 
-## 模块清单（12 包 / 110 条无界模型级定理）
+## 模块清单（15 包 / 134 条无界模型级定理）
 
 | 目录 | 模块 | 对应基底 / 性质 | 定理数 | 核心证明内容 |
 |---|---|---|---:|---|
@@ -20,6 +20,9 @@
 | `cfg_loop_fixpoint_soundness` | `V2CfgLoopFixpointSoundness` | F-5（带回边） | 12 | 任意迭代次数 `k : Nat` 下的循环后不动点不变量保持、全迭代具体检查可靠性，以及循环出口后续路径可靠性 |
 | `kb3_origin_contract_refinement` | `V2Kb3OriginContractRefinement` | K6 / K12 / K16 / K20 | 9 | 局部存储不可逃逸（K6）、任意深度前缀覆盖传递性（K16）、签名列表级合同细化可靠性（K12），以及 `into v.origins` 签名拒绝（§82） |
 | `kb2_two_phase_and_reborrow` | `V2Kb2TwoPhaseAndReborrow` | K4 / K21 | 8 | 两阶段借用预留期只读许可/写移独占禁止与激活期任意重叠借用冲突（K21），以及 K4 父持有者子借用暂停、死亡恢复与不相交豁免 |
+| `kb1_partial_move_and_replace` | `V2Kb1PartialMoveAndReplace` | K23 / K24 / K26 | 8 | `deinit` 外禁部分移出、内可移出（K23/K24）；部分移出阻断整值使用并精确扣减剩余析构数（K8）；`replace` 要求 `empty` 且保持整值可用与析构数不变（K26） |
+| `kb3_recursive_view_folding` | `V2Kb3RecursiveViewFolding` | K16（递归折叠） | 9 | 递归路径折叠幂等性、任意后缀有界深度折叠、保守前缀可靠性、递归边界覆盖任意深层访问，以及兄弟字段隔离与单调性 |
+| `kb2_closure_capture_and_escape` | `V2Kb2ClosureCaptureAndEscape` | 闭包 / L0137 / C3 | 7 | 零捕获全能力、独占捕获禁 `Copyable`（K8）、任意借用捕获触发 `L0137` 禁逃逸（无视 `from`）、只读 `Shareable` 捕获满足作用域并行 `Transferable` |
 
 ## 本地与 CI 校验
 
