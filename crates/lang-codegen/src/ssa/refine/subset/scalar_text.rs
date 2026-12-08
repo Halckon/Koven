@@ -460,12 +460,15 @@ impl Checker<'_, '_> {
         let result_ty = self.c(descriptor.result_type());
         let kind_ok = match descriptor.kind() {
             IntegerOperationKind::Invert => receiver_ty == result_ty,
-            IntegerOperationKind::CheckedConvert => true,
+            IntegerOperationKind::CheckedConvert => self.integer_type(result_ty),
+            IntegerOperationKind::ConvertOrNull => {
+                matches!(self.kind(result_ty), Some(UnitTypeKind::Nullable(inner))
+                    if self.integer_type(*inner))
+            }
         };
         let ok = descriptor.expression() == id
             && descriptor.receiver().source_unit() == self.inputs.source_unit
             && self.integer_type(receiver_ty)
-            && self.integer_type(result_ty)
             && kind_ok
             && self.expression_type_of(descriptor.receiver()) == Some(receiver_ty)
             && self.expression_type(expression) == Some(result_ty)

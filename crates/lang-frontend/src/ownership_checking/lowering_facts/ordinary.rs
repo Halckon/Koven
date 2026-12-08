@@ -2,6 +2,10 @@
 use super::*;
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn box_shared_argument(&self, call: UnitExpressionId) -> Option<&UnitBoxSharedArgumentFact> {
+        self.published_box_shared_argument(call)
+    }
+
     fn indexed_copy_field_owner(
         &self,
         member: UnitExpressionId,

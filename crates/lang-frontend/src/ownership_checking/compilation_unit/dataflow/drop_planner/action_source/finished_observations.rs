@@ -25,6 +25,7 @@ impl ActionSource {
             source,
             file,
         );
+        let indexed_local_drops = self.finish_indexed_local_drops(&binding_links, source, file);
         let consumer_links = consumer_links::validate(&self.records, &self.identity, source, file);
         let acquisitions =
             consumer_links::acquisitions(&self.records, &self.identity, &consumer_links);
@@ -53,7 +54,7 @@ impl ActionSource {
                 Record::ReceiverReserve(receiver) => UnitLoanAction::ReceiverReserve(receiver),
                 Record::ReceiverActivate(receiver) => UnitLoanAction::ReceiverActivate(receiver),
                 Record::ReceiverEnd(end) => UnitLoanAction::ReceiverEnd(end),
-                Record::BorrowHandoffCommitted(fact) => {
+                Record::BorrowHandoffCommitted(fact) | Record::IndexedLocalHandoff(fact, _) => {
                     UnitLoanAction::BorrowHandoffCommitted(fact)
                 }
                 Record::BorrowBindingEnd(fact) => UnitLoanAction::BorrowBindingEnd(fact),
@@ -236,6 +237,7 @@ impl ActionSource {
             bounded_multi_continuation_regions,
             nested_forward_regions,
             binding_dependency_drops,
+            indexed_local_drops,
             distinct_auxiliary_retirements,
             auxiliary_retirements,
             distinct_auxiliary_binding_regions,

@@ -24,7 +24,10 @@ pub(super) fn plan_with_named_observation(
             UnitOwnershipDeferredFact::new(expression, OwnershipDeferredReason::IndexPlace)
         })
         .collect();
-    let mut planner = DropPlanner::new(checker, liveness);
+    let mut planner = boxed_planner(checker, liveness);
+    if checker.mixed_loop.is_some() {
+        planner.partial_resource.mixed_loop_plans = Some(Vec::new());
+    }
     {
         planner.skipped_direct = direct.as_ref().and_then(|watch| {
             Some(Box::new(super::skipped_direct::Watch {
@@ -92,11 +95,20 @@ pub(super) fn plan_with_named_observation(
     {
         planner.nullable_recurrence = checker.nullable_recurrence.borrow_mut().take();
     }
-    let mut planner = planner.run()?;
+    planner.run_in_place()?;
     {
         *checker.nullable_recurrence.borrow_mut() = planner.nullable_recurrence.take();
     }
-    finish_analyzed_planner(planner, deferred)
+    finish_analyzed_planner(*planner, deferred)
+}
+
+// Keep construction's by-value temporaries out of the traversal frame.
+#[inline(never)]
+fn boxed_planner<'a, 'checker>(
+    checker: &'a Checker<'checker>,
+    liveness: liveness::Liveness,
+) -> Box<DropPlanner<'a, 'checker>> {
+    Box::new(DropPlanner::new(checker, liveness))
 }
 
 /// Finalize the actual completed Planner with its original ordered sinks.
@@ -106,6 +118,16 @@ pub(super) fn finish_analyzed_planner(
     mut deferred: Vec<UnitOwnershipDeferredFact>,
 ) -> Result<Analysis, OwnershipCheckingError> {
     let checker = planner.checker;
+    // Edge observations belong to this planner traversal. Only a scoped caller
+    // receives them; observing an edge does not grant ordinary Unit admission.
+    if let (Some(capture), Some(plans)) = (
+        checker.mixed_loop,
+        planner.partial_resource.mixed_loop_plans.take(),
+    ) {
+        for (marker, plan) in plans {
+            capture.observe(checker.typed, marker, plan);
+        }
+    }
     if let Some(assignment) = planner.common_backing.failure() {
         deferred.push(UnitOwnershipDeferredFact::new(
             assignment,
@@ -176,6 +198,19 @@ pub(super) fn finish_analyzed_planner(
 
     if !matched {
         deferred.extend(planner.resource_deferred.iter().copied());
+        if prepared_partial_resources.is_empty()
+            && prepared_loop_resources.is_empty()
+            && let Some(capture) = checker.mixed_loop
+        {
+            capture.record_rejected_drops(checker.typed, &deferred, || {
+                planner
+                    .facts
+                    .iter()
+                    .copied()
+                    .map(|fact| fact.into_unit(checker.source_unit))
+                    .collect()
+            });
+        }
         return Ok(Analysis {
             owner_observations: planner.owner_observations,
             deferred,

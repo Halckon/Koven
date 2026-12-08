@@ -467,6 +467,7 @@ fn declare_physical_variants(
                 callable_view: Some(view),
                 concrete_view_source: None,
                 mode: ClosureCaptureMode::Owned,
+                borrow_kind: None,
                 effect: ClosureCaptureEffect::Move,
                 span: source.capture_span,
             }],

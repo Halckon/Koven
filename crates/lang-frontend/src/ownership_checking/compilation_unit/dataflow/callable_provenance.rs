@@ -11,7 +11,6 @@ use crate::{
         OwnershipCheckingError, UnitCallableOrigin, UnitCallableOriginFact,
         UnitClosureCallableReturnSummary, UnitPointerCallableReturnOrigin,
         UnitPointerCallableReturnSummary,
-        borrow_result::ReturnSource,
         callable_provenance::{
             InterpolationEvaluations, UnitCallableFacts,
             graph::{Collector, NodeId, ReturnFrame},
@@ -41,8 +40,9 @@ struct ExpressionFrame {
     alias_covered: bool,
     alias_witnesses: BTreeSet<UnitExpressionId>,
     previous: Option<ReturnFrame<UnitCallableTarget, UnitTypeId, UnitExpressionId>>,
-    previous_borrow: Option<ReturnSource<UnitSymbolId>>,
+    previous_borrow: Option<super::borrow_result::BorrowReturnContext>,
     previous_borrow_delivery: bool,
+    previous_indexed_caller: Option<crate::type_checking::UnitItemId>,
     diagnostic_count: usize,
 }
 
@@ -73,7 +73,16 @@ impl Checker<'_> {
             })
     }
     fn named_callable(&self, expression: ExpressionId) -> Option<UnitCallableTarget> {
-        let span = self.parsed.ast().expressions().get(expression).ok()?.span();
+        let node = self.parsed.ast().expressions().get(expression).ok()?;
+        let (span, explicit) = match node.payload() {
+            Expression::Name => (node.span(), false),
+            Expression::CallableReference {
+                receiver: None,
+                name_span,
+                ..
+            } => (*name_span, true),
+            _ => return None,
+        };
         let reference = self.names.references().iter().find(|reference| {
             reference.source_unit() == self.source_unit && reference.span() == span
         })?;
@@ -82,6 +91,10 @@ impl Checker<'_> {
         };
         let signature = self.typed.signatures().declaration(*declaration)?;
         let callable = signature.callable()?;
+        if explicit {
+            let ty = self.callable_type(expression)?;
+            return (callable.unbound_reference_type() == Some(ty)).then_some(callable.target());
+        }
         (callable.has_body()
             && callable.receiver().is_none()
             && callable.type_parameters().is_empty()
@@ -292,6 +305,14 @@ impl Checker<'_> {
                     .get(&super::span_key(span))
                     .map(|symbol| state.origins.binding(*symbol))
             }
+        } else if matches!(
+            expression,
+            Expression::CallableReference { receiver: None, .. }
+        ) {
+            self.named_callable(id).map(|target| {
+                self.callable_sources
+                    .leaf(UnitCallableOrigin::KnownFunction(target))
+            })
         } else {
             None
         };
@@ -324,6 +345,11 @@ impl Checker<'_> {
         } else {
             None
         };
+        let previous_indexed_caller = if is_lambda {
+            self.indexed_caller_item.take()
+        } else {
+            None
+        };
         let previous_borrow_delivery = if is_lambda {
             std::mem::replace(&mut self.checking_borrow_return, false)
         } else {
@@ -340,6 +366,7 @@ impl Checker<'_> {
             previous,
             previous_borrow,
             previous_borrow_delivery,
+            previous_indexed_caller,
             diagnostic_count: self.diagnostics.len(),
         })
     }
@@ -360,11 +387,13 @@ impl Checker<'_> {
             previous,
             previous_borrow,
             previous_borrow_delivery,
+            previous_indexed_caller,
             diagnostic_count,
         } = frame;
         self.checking_borrow_return = previous_borrow_delivery;
         if matches!(expression, Expression::Lambda { .. }) {
             self.current_borrow_return = previous_borrow;
+            self.indexed_caller_item = previous_indexed_caller;
             self.callable_sources.active_return = previous;
         }
         let mut flows = checked?;
@@ -430,7 +459,9 @@ impl Checker<'_> {
             }
             let value = if callable {
                 match expression {
-                    Expression::Name => name.unwrap_or_default(),
+                    Expression::Name | Expression::CallableReference { receiver: None, .. } => {
+                        name.unwrap_or_default()
+                    }
                     Expression::Lambda { .. } => self
                         .callable_sources
                         .leaf(UnitCallableOrigin::Lambda(self.unit_expression(id))),

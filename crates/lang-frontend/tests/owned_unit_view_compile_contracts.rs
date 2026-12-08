@@ -194,7 +194,7 @@ fn external_struct_literals_updates_and_field_replacements_are_private() {
             "",
             r#"
 let view = OwnedCompilationUnitView {
-    sources, inputs, names, _environment: environment, typed, owned,
+    sources, inputs, names, _environment: environment, typed, owned, final_types: None,
 };
 consume(view);
 "#,
@@ -207,6 +207,7 @@ consume(view);
             "`_environment`",
             "`typed`",
             "`owned`",
+            "`final_types`",
             "are private",
         ],
     );
@@ -217,6 +218,7 @@ consume(view);
         ("_environment", "environment"),
         ("typed", "typed"),
         ("owned", "owned"),
+        ("final_types", "None"),
     ] {
         rejects(
             &format!("external struct update of {field}"),

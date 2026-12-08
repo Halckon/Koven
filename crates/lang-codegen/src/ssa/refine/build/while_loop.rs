@@ -128,7 +128,7 @@ impl Builder<'_, '_> {
             if reached {
                 self.fresh_loop_boundary(3, span)?;
             }
-            self.loops.pop();
+            let frame = self.loops.pop().expect("while frame pushed above");
             self.leave(mark, span)?;
             self.invariant_while_body_end(invariant.as_ref(), body_block, reached, span)?;
             if reached {
@@ -136,7 +136,7 @@ impl Builder<'_, '_> {
                 let cb = self.cb_backedge(statement, header, span)?;
                 let cr = self.cr_backedge(statement, header, span)?;
                 let backedge = self.current(span)?;
-                self.goto(header, span)?;
+                self.emit_loop_fallthrough_backedge(frame, span)?;
                 self.close_loop_resource_backedge(statement, backedge, header, span)?;
                 self.cb_backedge_emitted(cb, span)?;
                 self.cr_backedge_emitted(cr, span)?;

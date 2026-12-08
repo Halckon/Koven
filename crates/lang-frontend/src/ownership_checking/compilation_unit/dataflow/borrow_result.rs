@@ -1,28 +1,134 @@
-use super::{Checker, ExpressionUse, Flows, OwnershipCheckingError, State};
+use super::{AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State};
 use crate::ownership_checking::{
     UnitLoanTarget as LoanTarget,
     borrow_result::{
-        BorrowReturnOriginFact, ReturnSource, borrow_return_source, origin_expression,
+        BorrowReturnOriginFact, IndexedBorrowReturnTrace, ReturnSource, borrow_return_source,
+        origin_expression,
     },
 };
 use crate::{
-    ast::ExpressionId,
+    ast::{ExpressionId, ItemId},
     diagnostic::{Diagnostic, Severity, codes},
-    parser::{FunctionForm, ValueParameter},
+    name_resolution::{CompilationUnitNames, DeclarationId, SymbolKind, UnitSymbolId},
+    parser::{
+        BorrowReturnSource, FunctionForm, FunctionResultSource, Item, NameMarker, ParsedFile,
+        ValueParameter,
+    },
+    source::{SourceMap, Span},
     type_checking::{
-        BorrowReturnOrigin, CallableResultSource, UnitTypeId, UnitTypeKind, UnitTypeRefId,
+        BorrowReturnContract, BorrowReturnOrigin, BuiltinType, CallableResultSource,
+        CompilationUnitTypes, ParameterMode, UnitAggregateProjectionDescriptor,
+        UnitAggregateProjectionKind, UnitCallableTarget, UnitElementPlaceDescriptor, UnitItemId,
+        UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
 
-impl Checker<'_> {
+// Preserve the index and fields in evaluation order. The terminal element
+// region is only a conflict check; it is not the returned leaf.
+struct IndexedReturnPath {
+    address: UnitElementPlaceDescriptor,
+    middle: Option<UnitAggregateProjectionDescriptor>,
+    leaf: UnitAggregateProjectionDescriptor,
+}
+
+impl IndexedReturnPath {
+    fn consists_of_fields(&self) -> bool {
+        self.leaf.kind() == UnitAggregateProjectionKind::Field
+            && self
+                .middle
+                .is_none_or(|field| field.kind() == UnitAggregateProjectionKind::Field)
+    }
+}
+
+// This observation is branch-local: it is created only after the normal edge
+// has passed the access check. It is not a publication or lowering receipt.
+struct CheckedIndexedReturn<'a> {
+    path: IndexedReturnPath,
+    source: ReturnSource<UnitSymbolId>,
+    return_span: Span,
+    authority: Option<IndexedReturnAuthority<'a>>,
+}
+
+/// Ownership access was checked, but publication must still prove the ordered
+/// producer and actual ordinary caller retirement. Keeping the obstruction as
+/// a typed value permits future deferred evaluation without erasing errors.
+pub(super) struct IndexedBorrowPublicationObligation {
+    producer: IndexedBorrowReturnTrace,
+    source_span: Span,
+}
+
+impl IndexedBorrowPublicationObligation {
+    pub(super) fn producer_trace(&self) -> IndexedBorrowReturnTrace {
+        self.producer
+    }
+
+    pub(super) fn refusal(
+        &self,
+        sources: &SourceMap,
+    ) -> Result<Diagnostic, OwnershipCheckingError> {
+        indexed_publication_refusal(sources, self.producer.return_span, self.source_span)
+    }
+}
+
+fn indexed_publication_refusal(
+    sources: &SourceMap,
+    return_span: Span,
+    source_span: Span,
+) -> Result<Diagnostic, OwnershipCheckingError> {
+    let mut diagnostic = Diagnostic::new(
+        sources,
+        Severity::Error,
+        codes::catalog()?.resolve(codes::UNSUPPORTED_BORROW_FLOW)?,
+        crate::ownership_checking::borrow_result::INDEXED_RETURN_REFUSAL,
+        return_span,
+    )?;
+    diagnostic.add_label(sources, source_span, "required borrow source declared here")?;
+    Ok(diagnostic)
+}
+
+/// Both values follow the same stack when a nested callable replaces or
+/// suspends the outer borrow contract.
+#[derive(Clone, Copy)]
+pub(super) struct BorrowReturnContext {
+    item: UnitItemId,
+    source: ReturnSource<UnitSymbolId>,
+}
+
+impl BorrowReturnContext {
+    pub(super) const fn source(self) -> ReturnSource<UnitSymbolId> {
+        self.source
+    }
+}
+
+/// The exact typed body and canonical top-level producer, not a signature-only
+/// or source-text identity. This is not the Final gate or caller authorization.
+struct IndexedReturnAuthority<'a> {
+    typed: &'a CompilationUnitTypes,
+    item: UnitItemId,
+    declaration: DeclarationId,
+    declared_contract: BorrowReturnContract,
+}
+
+enum IndexedReturnCheck<'a> {
+    NotApplicable,
+    AccessRefused,
+    Observed(Box<CheckedIndexedReturn<'a>>),
+}
+
+impl<'a> Checker<'a> {
     pub(super) fn borrow_return_source(
         &self,
+        item: ItemId,
         form: FunctionForm,
         parameters: &[ValueParameter],
-        receiver: Option<crate::name_resolution::UnitSymbolId>,
-    ) -> Option<ReturnSource<crate::name_resolution::UnitSymbolId>> {
-        borrow_return_source(self.sources, form, parameters, receiver, |marker| {
+        receiver: Option<UnitSymbolId>,
+    ) -> Option<BorrowReturnContext> {
+        let source = borrow_return_source(self.sources, form, parameters, receiver, |marker| {
             self.marker_symbol(marker).copied()
+        })?;
+        Some(BorrowReturnContext {
+            item: UnitItemId::new(self.source_unit, item),
+            source,
         })
     }
 
@@ -168,7 +274,7 @@ impl Checker<'_> {
         expression: ExpressionId,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
-        let Some(source) = self.current_borrow_return else {
+        let Some(source) = self.current_borrow_return.map(BorrowReturnContext::source) else {
             return self.check_escaping_expression(
                 expression,
                 state,
@@ -247,10 +353,10 @@ impl Checker<'_> {
         self.allowed_borrow_call = allowed;
         let inline = previous_inline
             .and_then(|previous| std::mem::replace(&mut self.inline_range, previous));
-        let flows = checked?;
-        if flows.next.is_none() {
+        let mut flows = checked?;
+        let Some(next) = flows.next.as_mut() else {
             return Ok(flows);
-        }
+        };
         let Some(symbol) = source.symbol else {
             self.diagnostics.push(Diagnostic::new(
                 self.sources,
@@ -272,6 +378,12 @@ impl Checker<'_> {
             .typed
             .type_ref_type(UnitTypeRefId::new(self.source_unit, source.type_ref))
             .is_some_and(|expected| self.borrow_needs_nullable_conversion(expression, expected));
+        if place.is_none()
+            && self.diagnostics.len() == before
+            && self.reject_unlowered_indexed_return(expression, source, symbol, next)?
+        {
+            return Ok(flows);
+        }
         if let Some(place) = place.filter(|place| place.root() == symbol && !needs_conversion) {
             if self.diagnostics.len() == before {
                 let inline_source = {
@@ -345,6 +457,149 @@ impl Checker<'_> {
         Ok(flows)
     }
 
+    /// A staged obligation grants only ordinary traversal of its checked
+    /// address, never a copy-read fact or a public return contract.
+    pub(super) fn staged_indexed_return_address(
+        &self,
+        expression: crate::type_checking::UnitExpressionId,
+    ) -> Option<ExpressionId> {
+        let [pending] = self.indexed_publication_obligations.as_deref()? else {
+            return None;
+        };
+        (pending.producer.leaf.expression() == expression)
+            .then(|| pending.producer.address.expression().expression())
+    }
+
+    fn reject_unlowered_indexed_return(
+        &mut self,
+        expression: ExpressionId,
+        source: ReturnSource<UnitSymbolId>,
+        root: UnitSymbolId,
+        state: &mut State,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let observed = match self.observe_indexed_return(expression, source, root, state)? {
+            IndexedReturnCheck::NotApplicable => return Ok(false),
+            IndexedReturnCheck::AccessRefused => return Ok(true),
+            IndexedReturnCheck::Observed(observed) => observed,
+        };
+        // Never publish a place with the last fields erased. Acceptance
+        // requires an exact ordered return/caller consumer first.
+        debug_assert_eq!(
+            observed.path.leaf.expression(),
+            self.unit_expression(expression),
+        );
+        if let Some(authority) = observed.authority {
+            debug_assert!(authority.typed.is_same_analysis(self.typed));
+            debug_assert_eq!(
+                Some(authority.item),
+                self.current_borrow_return.map(|context| context.item),
+            );
+            let obligation = IndexedBorrowPublicationObligation {
+                producer: IndexedBorrowReturnTrace {
+                    return_span: observed.return_span,
+                    declaration: authority.declaration,
+                    item: authority.item,
+                    source: root,
+                    declared_contract: authority.declared_contract,
+                    address: observed.path.address,
+                    middle: observed.path.middle,
+                    leaf: observed.path.leaf,
+                },
+                source_span: observed.source.span,
+            };
+            self.borrow_results
+                .indexed_return_traces
+                .push(obligation.producer);
+            if let Some(pending) = &mut self.indexed_publication_obligations {
+                pending.push(obligation);
+                return Ok(true);
+            }
+            // Until the ordinary route has an exact consumer, every obligation
+            // still reports the existing diagnostic at its original location.
+            self.diagnostics.push(obligation.refusal(self.sources)?);
+        } else {
+            self.diagnostics.push(indexed_publication_refusal(
+                self.sources,
+                observed.return_span,
+                observed.source.span,
+            )?);
+        }
+        Ok(true)
+    }
+
+    // The receiver and index were evaluated by the expression walk. Observe
+    // the ordered path only on that existing normal edge; do not replay it.
+    fn observe_indexed_return(
+        &mut self,
+        expression: ExpressionId,
+        source: ReturnSource<UnitSymbolId>,
+        root: UnitSymbolId,
+        state: &mut State,
+    ) -> Result<IndexedReturnCheck<'a>, OwnershipCheckingError> {
+        use IndexedReturnCheck::{AccessRefused, NotApplicable, Observed};
+
+        if source.new_range
+            || source.symbol != Some(root)
+            || source.marker.source_id() != self.parsed.source_id()
+            || root.source_unit() != self.source_unit
+            || self.symbol_kind(root) != Some(SymbolKind::ValueParameter)
+            || !self
+                .bindings
+                .get(&root)
+                .is_some_and(|binding| binding.kind() == super::OwnershipBindingKind::Shared)
+            || state.borrow_bindings.contains_key(&root)
+        {
+            return Ok(NotApplicable);
+        }
+        let Some(string) = self.typed.types().builtin(BuiltinType::String) else {
+            return Ok(NotApplicable);
+        };
+        if self
+            .typed
+            .type_ref_type(UnitTypeRefId::new(self.source_unit, source.type_ref))
+            != Some(string)
+        {
+            return Ok(NotApplicable);
+        }
+        let Some((address, middle, leaf)) = self
+            .typed
+            .bounded_indexed_field_path(self.unit_expression(expression), string)
+        else {
+            return Ok(NotApplicable);
+        };
+        let path = IndexedReturnPath {
+            address,
+            middle,
+            leaf,
+        };
+        let indexed = path.address.expression().expression();
+        if !path.consists_of_fields()
+            || path.leaf.expression() != self.unit_expression(expression)
+            || self.qualified_element_address(indexed)? != Some(path.address)
+        {
+            return Ok(NotApplicable);
+        }
+        let Some(element) = self.place(indexed)? else {
+            return Ok(NotApplicable);
+        };
+        if element.root() != root || !matches!(element.as_terminal_element_path(), Some(([], [_])))
+        {
+            return Ok(NotApplicable);
+        }
+        let span = self.parsed.ast().expressions().get(expression)?.span();
+        if !self.access_place(&element, AccessKind::SharedLoan, span, None, state)? {
+            return Ok(AccessRefused);
+        }
+        Ok(Observed(Box::new(CheckedIndexedReturn {
+            path,
+            source,
+            return_span: span,
+            authority: self.current_borrow_return.and_then(|context| {
+                indexed_return_authority(self.names, self.parsed, self.typed, context, root)
+            }),
+        })))
+    }
+
     fn exact_range_return_acquisitions(
         &self,
         carrier: ExpressionId,
@@ -407,5 +662,180 @@ impl Checker<'_> {
             },
             upstream.source,
         ])
+    }
+}
+
+/// Match the actual function item through the canonical name and typed tables.
+/// Members/local functions still report the same fail-closed diagnostic, but
+/// never inherit an outer declaration or masquerade as a direct top-level one.
+fn indexed_return_authority<'a>(
+    names: &CompilationUnitNames,
+    parsed: &ParsedFile,
+    typed: &'a CompilationUnitTypes,
+    context: BorrowReturnContext,
+    root: UnitSymbolId,
+) -> Option<IndexedReturnAuthority<'a>> {
+    let BorrowReturnContext { item, source } = context;
+    let unit = item.source_unit();
+    let index = names.index();
+    if index.source_units().get(unit.index())?.source_id() != parsed.source_id()
+        || source.symbol != Some(root)
+        || root.source_unit() != unit
+    {
+        return None;
+    }
+    let Item::Function {
+        name: NameMarker::Present(name),
+        extension_receiver: None,
+        form:
+            FunctionForm::Explicit {
+                result_source: Some(FunctionResultSource::Borrow(syntax)),
+                type_ref,
+                ..
+            },
+        ..
+    } = parsed.ast().items().get(item.item()).ok()?.payload()
+    else {
+        return None;
+    };
+    let BorrowReturnSource::Parameter(NameMarker::Present(from)) = syntax.source else {
+        return None;
+    };
+    if syntax.borrow_span != source.marker || *type_ref != source.type_ref {
+        return None;
+    }
+
+    let declarations = index.declarations();
+    // The index publishes declarations in source-unit order. A nested item
+    // with the same spelling must not resolve to a different root.
+    let start = declarations.partition_point(|row| row.source_unit().index() < unit.index());
+    let mut exact = declarations[start..]
+        .iter()
+        .take_while(|row| row.source_unit() == unit)
+        .filter(|row| {
+            row.name_span() == *name
+                && row.kind() == SymbolKind::Function
+                && authored_item(parsed, row.root()) == Some(item.item())
+        });
+    let declaration = exact.next()?.id();
+    if exact.next().is_some() {
+        return None;
+    }
+    let signature = typed.signatures().declaration(declaration)?;
+    let callable = signature.callable()?;
+    let contract = callable.borrow_return()?;
+    let BorrowReturnOrigin::Parameter(parameter) = contract.origin() else {
+        return None;
+    };
+    let parameter = callable.parameters().get(parameter)?;
+    if signature.declaration() != declaration
+        || names.declaration_symbol(declaration) != Some(signature.symbol())
+        || signature.symbol().source_unit() != unit
+        || callable.target() != UnitCallableTarget::Declaration(declaration)
+        || callable.name_span() != *name
+        || callable.receiver().is_some()
+        || !callable.has_body()
+        || contract.marker_span() != source.marker
+        || contract.source_span() != from
+        || parameter.symbol() != Some(root)
+        || parameter.mode() != ParameterMode::Borrow
+        || Some(callable.return_type()) != typed.type_ref_type(UnitTypeRefId::new(unit, *type_ref))
+    {
+        return None;
+    }
+    Some(IndexedReturnAuthority {
+        typed,
+        item,
+        declaration,
+        declared_contract: contract,
+    })
+}
+
+// Declaration roots include visibility/annotation wrappers, whereas check_item
+// installs the actual function leaf beneath those wrappers.
+pub(super) fn authored_item(parsed: &ParsedFile, mut root: ItemId) -> Option<ItemId> {
+    loop {
+        match parsed.ast().items().get(root).ok()?.payload() {
+            Item::Modified { declaration, .. } => root = *declaration,
+            _ => return Some(root),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::formed_tests::Fixture;
+    use super::*;
+    use crate::type_checking::check_compilation_unit_types;
+
+    #[test]
+    fn indexed_authority_binds_exact_source_item_and_body_analysis() {
+        let body = "class Leaf(val label: String)\nclass Holder(val nested: Leaf)\nfun lens(borrow xs: List<Holder>, i: Int): borrow String from xs = xs[i].nested.label";
+        let app = format!("package a\n{body}");
+        let lib = format!(
+            "package b\n{}",
+            body.replacen("fun lens", "private fun lens", 1)
+        );
+        for sources in [
+            [("a/lens.ko", app.as_str()), ("b/lens.ko", lib.as_str())],
+            [("b/lens.ko", lib.as_str()), ("a/lens.ko", app.as_str())],
+        ] {
+            let fixture = Fixture::new(&sources);
+            let names = fixture.names.names();
+            let typed = fixture.typed.types();
+            let parsed = &fixture.parsed[0];
+            let item = authored_item(parsed, *parsed.roots().last().unwrap()).unwrap();
+            let unit = fixture.source(0);
+            let root = fixture.symbol(0, "xs");
+            let Item::Function {
+                parameters, form, ..
+            } = parsed.ast().items().get(item).unwrap().payload()
+            else {
+                panic!("expected authored lens root");
+            };
+            let source =
+                borrow_return_source(&fixture.sources, *form, parameters, None, |_| Some(root))
+                    .unwrap();
+            let context = BorrowReturnContext {
+                item: UnitItemId::new(unit, item),
+                source,
+            };
+            let authority = indexed_return_authority(names, parsed, typed, context, root)
+                .expect("active authored declaration and exact shared parameter");
+            assert_eq!(authority.item, context.item);
+            assert_eq!(
+                names.index().declarations()[authority.declaration.index()].source_unit(),
+                unit
+            );
+            assert!(
+                indexed_return_authority(names, &fixture.parsed[1], typed, context, root).is_none()
+            );
+            assert!(
+                indexed_return_authority(names, parsed, typed, context, fixture.symbol(1, "xs"))
+                    .is_none()
+            );
+            assert!(
+                indexed_return_authority(
+                    names,
+                    parsed,
+                    typed,
+                    BorrowReturnContext {
+                        item: UnitItemId::new(unit, parsed.roots()[0]),
+                        source
+                    },
+                    root,
+                )
+                .is_none()
+            );
+            let rechecked = check_compilation_unit_types(
+                &fixture.sources,
+                &fixture.inputs(),
+                &fixture.names,
+                &fixture.environment,
+            )
+            .unwrap();
+            assert!(authority.typed.is_same_analysis(typed));
+            assert!(!authority.typed.is_same_analysis(&rechecked));
+        }
     }
 }

@@ -61,6 +61,7 @@ fun run(): Unit { val owner = "kept"; borrow val parent = view(owner); borrow va
         unreachable!()
     };
     other.dependency_owner = Some(OwnedValue {
+        indexed_generation: None,
         owner: None,
         symbol: root,
         origin: drop.value_origin(),

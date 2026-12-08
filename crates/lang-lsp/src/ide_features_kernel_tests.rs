@@ -15,6 +15,7 @@ fn position_in_range_and_depth_guard_cover_boundaries() {
     assert!(!type_format_depth_exceeded(16));
     assert!(type_format_depth_exceeded(17));
     assert!(is_inlay_hint_symbol_kind(SymbolKind::Variable));
+    assert!(is_inlay_hint_symbol_kind(SymbolKind::Constant));
     assert!(is_inlay_hint_symbol_kind(SymbolKind::DestructuringBinding));
     assert!(!is_inlay_hint_symbol_kind(SymbolKind::Function));
 }

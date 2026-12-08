@@ -28,6 +28,25 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 let result = place_result(instruction)?;
                 self.places.insert(result, self.pointer_value(*owner)?);
             }
+            Operation::SharedHeapPayloadLoan { source } => {
+                let [EntityId::Loan(result)] = instruction.results.as_slice() else {
+                    return Err(invalid_result_count(
+                        "shared heap payload loan",
+                        1,
+                        instruction.results.len(),
+                    ));
+                };
+                // Box's handle slot stores the payload pointer, with no Rc header.
+                let payload = self
+                    .builder
+                    .build_load(
+                        self.context.ptr_type(inkwell::AddressSpace::default()),
+                        self.access(PlaceAccess::Loan(*source))?,
+                        &format!("l{}", result.index()),
+                    )?
+                    .into_pointer_value();
+                self.loans.insert(*result, payload);
+            }
             Operation::HeapFieldRead { receiver, field } => {
                 let [result] = results.as_slice() else {
                     return Err(invalid_result_count("heap field read", 1, results.len()));

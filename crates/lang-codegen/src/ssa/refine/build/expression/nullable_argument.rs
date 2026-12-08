@@ -29,6 +29,53 @@ pub(super) enum WhenArgument {
 }
 
 impl Builder<'_, '_> {
+    /// Reuse the handle slot of the exact checked root, without moving its owner.
+    pub(super) fn nullable_heap_place_argument(
+        &mut self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> Result<Option<(Slot, Slot)>, LoweringError> {
+        let root = self.ungrouped_expr(argument)?;
+        let (payload, root_span) = self.node(root)?;
+        if !matches!(payload, Expression::Name) {
+            return Ok(None);
+        }
+        let parameter = self.c(parameter);
+        let Ok(symbol) = self.reference(root_span) else {
+            return Ok(None);
+        };
+        let Some(inner) =
+            self.inputs
+                .nullable_heap_place_borrow(call, self.unit(argument), symbol, parameter)
+        else {
+            return Ok(None);
+        };
+        let span = self.span(argument);
+        let source_ty = self.ssa_type(inner, span)?;
+        let target = self.ssa_type(parameter, span)?;
+        let owner = self.owner_name(root, root_span)?;
+        if self.bindings.get(&symbol) != Some(&owner)
+            || self.borrowed.contains_key(&symbol)
+            || self.dead.contains(&symbol)
+            || self.body.slots.get(owner.0) != Some(&EntityType::Value(source_ty))
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        let source = self
+            .lend(owner, crate::ssa::model::LoanKind::Shared, span)?
+            .loan;
+        let view = self.value(
+            ROp::SharedReborrow { source },
+            EntityType::Loan {
+                kind: crate::ssa::model::LoanKind::Shared,
+                target,
+            },
+            span,
+        )?;
+        Ok(Some((view, source)))
+    }
+
     /// Lend the original String storage as a non-null String? without creating an owner.
     pub(in crate::ssa::refine::build) fn nullable_string_place_argument(
         &mut self,
@@ -377,9 +424,57 @@ impl Builder<'_, '_> {
             .map(|value| Some(WhenArgument::Taken(value)))
     }
 
+    /// Move from an owned local on the edge with a live non-null proof.
+    /// Unlike a call operand, a local initializer incurs no call custody.
+    pub(in crate::ssa::refine::build) fn take_nullable_local_initializer(
+        &mut self,
+        expression: ExpressionId,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+        inner: UnitTypeId,
+    ) -> Result<Slot, LoweringError> {
+        let span = self.span(expression);
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        self.sync_dead();
+        let owner = self
+            .bindings
+            .get(&symbol)
+            .copied()
+            .filter(|_| !self.dead.contains(&symbol) && !self.borrowed.contains_key(&symbol))
+            .ok_or_else(missing)?;
+        let proof = self.narrowed_view(expression)?.ok_or_else(missing)?;
+        let inner = self.ssa_type(inner, span)?;
+        let value = self.take_nullable_owner(symbol, owner, proof, inner, span)?;
+        // Reproduce normal Group/Name expression boundaries without reading the
+        // already moved wrapper again. Only the outer initializer is delivered.
+        let mut operands = vec![expression];
+        let mut operand = expression;
+        while let (Expression::Group { expression }, _) = self.node(operand)? {
+            operand = expression;
+            operands.push(operand);
+        }
+        for operand in operands.into_iter().rev() {
+            self.finish_expression(operand, super::Lowered::Value(value))?;
+        }
+        Ok(value)
+    }
+
     fn take_nullable_argument(
         &mut self,
         argument: ExpressionId,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+        owner: Slot,
+        proof: Slot,
+        inner: crate::ssa::model::SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let value = self.take_nullable_owner(symbol, owner, proof, inner, span)?;
+        self.register_temporary(argument, value)?;
+        self.taken_arguments.insert(self.unit(argument));
+        Ok(value)
+    }
+
+    fn take_nullable_owner(
+        &mut self,
         symbol: lang_frontend::name_resolution::UnitSymbolId,
         owner: Slot,
         proof: Slot,
@@ -406,8 +501,6 @@ impl Builder<'_, '_> {
         // The mapping still names the owner on the mutually exclusive null path.
         self.dead.insert(symbol);
         self.temporaries.retain(|_, actual| *actual != owner);
-        self.register_temporary(argument, value)?;
-        self.taken_arguments.insert(self.unit(argument));
         Ok(value)
     }
 

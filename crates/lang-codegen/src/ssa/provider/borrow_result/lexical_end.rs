@@ -26,8 +26,12 @@ impl LexicalEnds {
         index
     }
 
+    pub(super) fn point(&self, binding: UnitSymbolId) -> Option<UnitDropPoint> {
+        self.0.get(&binding).copied().flatten()
+    }
+
     pub(super) fn ends_at(&self, binding: UnitSymbolId, point: UnitDropPoint) -> bool {
-        self.0.get(&binding).copied().flatten() == Some(point)
+        self.point(binding) == Some(point)
     }
 }
 

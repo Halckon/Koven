@@ -1,0 +1,212 @@
+/-
+  V2 Kernel Design-Time Proof — KB4 Generic Fixed-Point Convergence & T5 Origin Monotonicity
+  ==========================================================================================
+  Models:
+    1. KB4 greatest-fixed-point capability derivation over `D` declarations × `7` capabilities,
+       where each declaration has at most `P` type parameters. Each `(decl, cap)` condition is
+       either `unsat` (potential `0`) or a requirement set with `missingReqs ≤ 7 * P` remaining
+       `(typeParam, Cap)` requirements not yet added (potential `1 + missingReqs`).
+       Proves termination in at most `7 * D * (1 + 7 * P)` strict tightening steps
+       (specializing to `7 * D` when `P = 0` for non-generic declarations).
+    2. T5 origin/cleanup analysis monotonicity from `offline-kernel-formal-verification.md`:
+       `(holders, sites, alwaysOwned)` under bounded universe `(maxH, maxS)` only grows
+       `holders`/`sites` and only flips `alwaysOwned` from `true → false`, strictly
+       decreasing potential on every change and guaranteeing termination.
+
+  Zero Mathlib; pinned to Lean 4 v4.14.0.
+  Evidence level: proved (model, unbounded).
+-/
+
+namespace V2Kb4FixedPoint
+
+/-- Abstract state of one `(decl, cap)` entry in the generic KB4 fixed-point table:
+    - `unsat = true` means unsatisfiable (bottom; potential 0).
+    - `unsat = false` means satisfiable subject to a requirement set; `missingReqs` is the
+      number of `(typeParam, Cap)` requirements NOT yet added (at most `7 * P`). -/
+structure CondEntry where
+  unsat : Bool
+  missingReqs : Nat
+  deriving DecidableEq, Repr
+
+/-- Remaining strict tightening steps for one `(decl, cap)` entry:
+    0 if `unsat`, else `1 + missingReqs` (1 step to reach `unsat` + `missingReqs` requirement additions). -/
+def entryPot (e : CondEntry) : Nat :=
+  if e.unsat then 0 else 1 + e.missingReqs
+
+/-- Total remaining strict tightening potential across a capability condition table. -/
+def tablePot : List CondEntry → Nat
+  | [] => 0
+  | e :: es => entryPot e + tablePot es
+
+/-- Monotone tightening order on a single `(decl, cap)` entry:
+    - `unsat` stays `unsat` (with canonical `missingReqs = 0`),
+    - satisfiable may transition to `unsat`, OR stay satisfiable with `missingReqs` non-increasing
+      (i.e. requirement set only grows). -/
+def entryTightened (a b : CondEntry) : Prop :=
+  match a.unsat, b.unsat with
+  | true, true => b.missingReqs = a.missingReqs
+  | true, false => False
+  | false, true => True
+  | false, false => b.missingReqs ≤ a.missingReqs
+
+/-- Pointwise monotone tightening across the full `(decl, cap)` table. -/
+def tableTightened : List CondEntry → List CondEntry → Prop
+  | [], [] => True
+  | a :: as, b :: bs => entryTightened a b ∧ tableTightened as bs
+  | _, _ => False
+
+/-- Strict tightening trace of length `n`: each step tightens and strictly changes the table. -/
+inductive TightenTrace : Nat → List CondEntry → List CondEntry → Prop where
+  | nil (s : List CondEntry) : TightenTrace 0 s s
+  | step {n : Nat} {s0 s1 s2 : List CondEntry} :
+      tableTightened s0 s1 → s1 ≠ s0 → TightenTrace n s1 s2 → TightenTrace (n + 1) s0 s2
+
+/-- T5 origin/cleanup summary state under bounded `(maxH, maxS)`. -/
+structure OriginSummary where
+  holders : Nat
+  sites : Nat
+  alwaysOwned : Bool
+  deriving DecidableEq, Repr
+
+/-- T5 monotone merge order: `holders` non-decreasing, `sites` non-decreasing,
+    `alwaysOwned` only flips `true → false`. -/
+def originStep (a b : OriginSummary) : Prop :=
+  a.holders ≤ b.holders ∧
+  a.sites ≤ b.sites ∧
+  (b.alwaysOwned = true → a.alwaysOwned = true)
+
+/-- Remaining upward steps for an `OriginSummary` within bounds `(maxH, maxS)`. -/
+def originPot (maxH maxS : Nat) (s : OriginSummary) : Nat :=
+  (maxH - s.holders) + (maxS - s.sites) + (if s.alwaysOwned then 1 else 0)
+
+def originBounded (maxH maxS : Nat) (s : OriginSummary) : Prop :=
+  s.holders ≤ maxH ∧ s.sites ≤ maxS
+
+-- ============================================================================
+-- Theorem 1–5: KB4 generic greatest-fixed-point termination bound `7 * D * (1 + 7 * P)`
+-- ============================================================================
+
+theorem tablePot_replicate (n : Nat) (e : CondEntry) :
+    tablePot (List.replicate n e) = n * entryPot e := by
+  induction n with
+  | zero => simp [tablePot]
+  | succ k ih =>
+    simp only [List.replicate_succ, tablePot, ih, Nat.succ_mul]
+    omega
+
+theorem entryPot_tightened_le (a b : CondEntry) (h : entryTightened a b) :
+    entryPot b ≤ entryPot a := by
+  cases a with
+  | mk au am =>
+    cases b with
+    | mk bu bm =>
+      cases au <;> cases bu <;> simp [entryTightened, entryPot] at h ⊢ <;> omega
+
+theorem entryPot_tightened_lt_of_ne (a b : CondEntry) (h : entryTightened a b) (hne : b ≠ a) :
+    entryPot b < entryPot a := by
+  cases a with
+  | mk au am =>
+    cases b with
+    | mk bu bm =>
+      cases au <;> cases bu <;> simp [entryTightened, entryPot] at h ⊢
+      · by_cases hm : bm = am
+        · subst hm; exact absurd rfl hne
+        · omega
+      · omega
+      · subst h; exact absurd rfl hne
+
+theorem tablePot_tightened_le (a b : List CondEntry) (h : tableTightened a b) :
+    tablePot b ≤ tablePot a := by
+  induction a generalizing b with
+  | nil =>
+    cases b with
+    | nil => exact Nat.le_refl 0
+    | cons _ _ => cases h
+  | cons x xs ih =>
+    cases b with
+    | nil => cases h
+    | cons y ys =>
+      have h1 := entryPot_tightened_le x y h.1
+      have h2 := ih ys h.2
+      simp only [tablePot]
+      omega
+
+theorem tablePot_tightened_lt_of_ne (a b : List CondEntry) (h : tableTightened a b) (hne : b ≠ a) :
+    tablePot b < tablePot a := by
+  induction a generalizing b with
+  | nil =>
+    cases b with
+    | nil => exact absurd rfl hne
+    | cons _ _ => cases h
+  | cons x xs ih =>
+    cases b with
+    | nil => cases h
+    | cons y ys =>
+      simp only [tablePot]
+      by_cases hxy : y = x
+      · subst hxy
+        have hys : ys ≠ xs := fun heq => hne (by simp [heq])
+        have hlt := ih ys h.2 hys
+        omega
+      · have hlt := entryPot_tightened_lt_of_ne x y h.1 hxy
+        have hle := tablePot_tightened_le xs ys h.2
+        omega
+
+/-- KB4 Generic Fixed-Point Convergence Bound: Any strict tightening trace terminates
+    in at most `tablePot s0` steps. -/
+theorem kb4_gfp_terminates_within_bound (n : Nat) (s0 sEnd : List CondEntry)
+    (ht : TightenTrace n s0 sEnd) :
+    n ≤ tablePot s0 := by
+  induction ht with
+  | nil s => exact Nat.zero_le _
+  | step htight hne _ ih =>
+    have hlt := tablePot_tightened_lt_of_ne _ _ htight hne
+    omega
+
+/-- For `D` declarations × `7` capabilities with at most `P` type parameters per declaration
+    (so each entry starts unconditional with `7 * P` unadded `(param, cap)` requirements),
+    any strict tightening trace terminates in at most `7 * D * (1 + 7 * P)` iterations. -/
+theorem kb4_gfp_generic_decl_bound (D P n : Nat) (sEnd : List CondEntry)
+    (ht : TightenTrace n (List.replicate (7 * D) { unsat := false, missingReqs := 7 * P }) sEnd) :
+    n ≤ 7 * D * (1 + 7 * P) := by
+  have h := kb4_gfp_terminates_within_bound n _ sEnd ht
+  rw [tablePot_replicate] at h
+  simpa [entryPot] using h
+
+-- ============================================================================
+-- Theorem 6–7: T5 origin/cleanup monotone merge strictly decreases potential
+-- ============================================================================
+
+theorem t5_origin_pot_le (maxH maxS : Nat) (a b : OriginSummary)
+    (hb : originBounded maxH maxS b) (hstep : originStep a b) :
+    originPot maxH maxS b ≤ originPot maxH maxS a := by
+  rcases hstep with ⟨hh, hs, ha⟩
+  rcases hb with ⟨hbh, hbs⟩
+  unfold originPot
+  cases ha1 : a.alwaysOwned <;> cases hb1 : b.alwaysOwned <;> simp_all <;> omega
+
+theorem t5_origin_pot_strict_decrease (maxH maxS : Nat) (a b : OriginSummary)
+    (hb : originBounded maxH maxS b) (hstep : originStep a b) (hne : b ≠ a) :
+    originPot maxH maxS b < originPot maxH maxS a := by
+  rcases hstep with ⟨hh, hs, ha⟩
+  rcases hb with ⟨hbh, hbs⟩
+  unfold originPot
+  cases a with
+  | mk ah as_ ao =>
+    cases b with
+    | mk bh bs_ bo =>
+      simp only at hh hs ha hbh hbs hne ⊢
+      cases ao <;> cases bo <;> simp_all
+      · by_cases h1 : ah = bh
+        · by_cases h2 : as_ = bs_
+          · subst h1; subst h2; exact absurd rfl (hne rfl)
+          · omega
+        · omega
+      · omega
+      · by_cases h1 : ah = bh
+        · by_cases h2 : as_ = bs_
+          · subst h1; subst h2; exact absurd rfl (hne rfl)
+          · omega
+        · omega
+
+end V2Kb4FixedPoint

@@ -148,6 +148,9 @@ pub(in crate::ssa) fn publish<'a>(
         (0..parsed.len()).map(|_| Default::default()).collect();
     let non_null_use_spans = super::planned_body::non_null_use_spans(typed, &parsed).ok()?;
     let context = super::planned_body::PlannedBodyContext {
+        indexed_route: None,
+        mixed_loop: None,
+        direct_capture_calls: &Default::default(),
         partial_resource: None,
         loop_resource: None,
         non_null_use_spans: &non_null_use_spans,

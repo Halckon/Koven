@@ -6,7 +6,7 @@ use crate::{
     name_resolution::{SourceUnitInput, ValidatedCompilationUnitNames, index_compilation_unit},
     source::SourceMap,
     type_checking::{
-        CompilationUnitSignatures, CompilationUnitTypes, TypeEnvironment,
+        CompilationUnitSignatures, CompilationUnitTypes, TypeEnvironment, UnitFinalTypeReceipt,
         ValidatedCompilationUnitTypes,
     },
 };
@@ -24,6 +24,7 @@ pub struct OwnedCompilationUnitView<'view, 'parsed: 'view> {
     _environment: &'view TypeEnvironment,
     typed: &'view ValidatedCompilationUnitTypes,
     owned: &'view ValidatedCompilationUnitOwnership,
+    final_types: Option<&'view UnitFinalTypeReceipt>,
 }
 
 impl<'view, 'parsed: 'view> OwnedCompilationUnitView<'view, 'parsed> {
@@ -49,6 +50,44 @@ impl<'view, 'parsed: 'view> OwnedCompilationUnitView<'view, 'parsed> {
     #[must_use]
     pub const fn types(&self) -> &'view CompilationUnitTypes {
         self.typed.types()
+    }
+
+    /// Carry an already completed type receipt into the ordinary native route.
+    pub fn with_final_types(
+        mut self,
+        final_types: &'view UnitFinalTypeReceipt,
+    ) -> Result<Self, OwnedCompilationUnitViewError> {
+        if !final_types.is_same_analysis(self.types()) {
+            return Err(OwnedCompilationUnitViewError::MismatchedAnalysis);
+        }
+        self.final_types = Some(final_types);
+        Ok(self)
+    }
+
+    /// Only a validated Unit can supply this bounded native lowering input.
+    pub fn indexed_local_lowering(
+        &self,
+    ) -> Result<
+        Option<(
+            &'view ValidatedCompilationUnitOwnership,
+            &'view UnitFinalTypeReceipt,
+        )>,
+        OwnedCompilationUnitViewError,
+    > {
+        if !self.owned.has_checked_indexed_local_pair() {
+            return Ok(None);
+        }
+        let final_types = self
+            .final_types
+            .ok_or(OwnedCompilationUnitViewError::MismatchedAnalysis)?;
+        if self
+            .owned
+            .checked_indexed_local_pair(self.types(), final_types)
+            .is_none()
+        {
+            return Err(OwnedCompilationUnitViewError::MismatchedAnalysis);
+        }
+        Ok(Some((self.owned, final_types)))
     }
 
     /// 返回已发布的所有权事实。
@@ -108,6 +147,7 @@ pub fn owned_compilation_unit_view<'view, 'parsed: 'view>(
         _environment: environment,
         typed,
         owned,
+        final_types: None,
     })
 }
 

@@ -162,6 +162,36 @@ pub(in crate::ssa) mod direct_fields {
             Self(paths)
         }
 
+        fn to_kernel_path(path: Path) -> lang_codegen_kernel::direct_field_disjoint::DirectPath {
+            let encode_entity = |entity: EntityId| match entity {
+                EntityId::Value(v) => v.index() * 3,
+                EntityId::Place(p) => p.index() * 3 + 1,
+                EntityId::Loan(l) => l.index() * 3 + 2,
+            };
+            match path {
+                Path::Unknown => lang_codegen_kernel::direct_field_disjoint::DirectPath::Unknown,
+                Path::Payload(root, ty) => {
+                    lang_codegen_kernel::direct_field_disjoint::DirectPath::Payload {
+                        root: encode_entity(root),
+                        ty: ty.index(),
+                    }
+                }
+                Path::Field(root, ty, field) => {
+                    lang_codegen_kernel::direct_field_disjoint::DirectPath::Field {
+                        root: encode_entity(root),
+                        ty: ty.index(),
+                        field,
+                    }
+                }
+                Path::Element(ty, index) => {
+                    lang_codegen_kernel::direct_field_disjoint::DirectPath::Element {
+                        ty: ty.index(),
+                        index,
+                    }
+                }
+            }
+        }
+
         pub(in crate::ssa::verify_ownership) fn disjoint_from_receiver_field(
             &self,
             loan: LoanId,
@@ -172,9 +202,23 @@ pub(in crate::ssa) mod direct_fields {
             let Some(paths) = self.0.get(&EntityId::Loan(loan)) else {
                 return false;
             };
-            paths.len() == 1
-                && matches!(paths.first(), Some(Path::Field(other_root, other_ty, other_field))
-                    if *other_root == root && *other_ty == ty && *other_field != field)
+            if paths.len() != 1 {
+                return false;
+            }
+            let Some(&path) = paths.first() else {
+                return false;
+            };
+            let root_ord = match root {
+                EntityId::Value(v) => v.index() * 3,
+                EntityId::Place(p) => p.index() * 3 + 1,
+                EntityId::Loan(l) => l.index() * 3 + 2,
+            };
+            lang_codegen_kernel::direct_field_disjoint::path_disjoint_from_receiver_field(
+                Self::to_kernel_path(path),
+                root_ord,
+                ty.index(),
+                field,
+            )
         }
 
         pub(in crate::ssa) fn disjoint(&self, left: EntityId, right: EntityId) -> bool {
@@ -185,10 +229,11 @@ pub(in crate::ssa) mod direct_fields {
                 return false;
             }
             match (left.first(), right.first()) {
-                (Some(Path::Field(a, ta, fa)), Some(Path::Field(b, tb, fb))) => {
-                    a == b && ta == tb && fa != fb
-                }
-                _ => self.disjoint_elements_only(left, right),
+                (Some(&a), Some(&b)) => lang_codegen_kernel::direct_field_disjoint::paths_disjoint(
+                    Self::to_kernel_path(a),
+                    Self::to_kernel_path(b),
+                ),
+                _ => false,
             }
         }
 
@@ -206,11 +251,18 @@ pub(in crate::ssa) mod direct_fields {
         fn disjoint_elements_only(&self, left: &BTreeSet<Path>, right: &BTreeSet<Path>) -> bool {
             // A sequential owner represents its whole buffer. If two such views
             // alias, their storage starts at the same element with the same stride.
-            left.len() == 1
-                && right.len() == 1
-                && matches!((left.first(), right.first()),
-                    (Some(Path::Element(ta, ia)), Some(Path::Element(tb, ib)))
-                        if ta == tb && ia != ib)
+            if left.len() != 1 || right.len() != 1 {
+                return false;
+            }
+            match (left.first(), right.first()) {
+                (Some(&a), Some(&b)) => {
+                    lang_codegen_kernel::direct_field_disjoint::paths_disjoint_elements(
+                        Self::to_kernel_path(a),
+                        Self::to_kernel_path(b),
+                    )
+                }
+                _ => false,
+            }
         }
     }
 
@@ -278,10 +330,11 @@ pub(in crate::ssa) mod direct_fields {
                 (Operation::Constant(ScalarConstant::Integer(value)), 0) => {
                     let value = i32::try_from(*value).ok()?;
                     // Any negation of the minimum Int would take the overflow edge.
-                    if has_negation && value == i32::MIN {
-                        return None;
-                    }
-                    return Some(if negate { -value } else { value });
+                    return lang_codegen_kernel::direct_field_disjoint::fold_negated_i32_index(
+                        value,
+                        has_negation,
+                        negate,
+                    );
                 }
                 (
                     Operation::CheckedArithmetic {
@@ -390,7 +443,8 @@ impl AliasRoots {
                         changed |=
                             union_from(&mut roots, instruction.results[0], EntityId::Place(*base));
                     }
-                    Operation::SharedFieldLoan { base, .. } => {
+                    Operation::SharedTaggedPayloadLoan { base, .. }
+                    | Operation::SharedFieldLoan { base, .. } => {
                         changed |=
                             union_from(&mut roots, instruction.results[0], EntityId::Loan(*base));
                     }
@@ -414,6 +468,7 @@ impl AliasRoots {
                     | Operation::ExclusiveRootReborrow { source }
                     | Operation::CallableViewOf { source }
                     | Operation::SharedReferenceFollow { source }
+                    | Operation::SharedHeapPayloadLoan { source }
                     | Operation::SharedPayloadLoan { source }
                     | Operation::BorrowCall { source, .. }
                     | Operation::MapIterationKeyLoan { source, .. }
@@ -483,19 +538,34 @@ pub(in crate::ssa) mod map {
             origin: &crate::ssa::model::Origin,
             errors: &mut Vec<VerifyError>,
         ) -> bool {
-            let kind = if let Some(owner) = range::live_descriptor(function, loan, state)
-                .or_else(|| closure_loans.live_owner_holding(loan, state))
-            {
-                VerifyErrorKind::OwnerLoanConflict { value: owner }
-            } else if let Some(dependent) = reborrows.active_descendant(loan, aliases, state) {
-                VerifyErrorKind::LoanDependencyActive {
-                    parent: loan,
-                    dependent,
-                }
-            } else if !state.loans.remove(&loan) {
-                VerifyErrorKind::LoanInactive { loan }
+            let holder = range::live_descriptor(function, loan, state)
+                .or_else(|| closure_loans.live_owner_holding(loan, state));
+            let dependent = if holder.is_none() {
+                reborrows.active_descendant(loan, aliases, state)
             } else {
-                return true;
+                None
+            };
+            let removed = holder.is_none() && dependent.is_none() && state.loans.remove(&loan);
+            let kind = match lang_codegen_kernel::reborrow_end_gate::check_loan_end(
+                holder.is_some(),
+                dependent.is_some(),
+                removed,
+            ) {
+                lang_codegen_kernel::reborrow_end_gate::LoanEndVerdict::OwnerLoanConflict => {
+                    VerifyErrorKind::OwnerLoanConflict {
+                        value: holder.expect("checked live holder"),
+                    }
+                }
+                lang_codegen_kernel::reborrow_end_gate::LoanEndVerdict::LoanDependencyActive => {
+                    VerifyErrorKind::LoanDependencyActive {
+                        parent: loan,
+                        dependent: dependent.expect("checked active descendant"),
+                    }
+                }
+                lang_codegen_kernel::reborrow_end_gate::LoanEndVerdict::LoanInactive => {
+                    VerifyErrorKind::LoanInactive { loan }
+                }
+                lang_codegen_kernel::reborrow_end_gate::LoanEndVerdict::Ended => return true,
             };
             errors.push(error(kind, location, origin));
             false
@@ -532,6 +602,8 @@ pub(in crate::ssa) mod map {
                         | Operation::CallableViewOf { source }
                         | Operation::SharedHeapFieldLoan { base: source, .. }
                         | Operation::ExclusiveHeapFieldLoan { base: source, .. }
+                        | Operation::SharedTaggedPayloadLoan { base: source, .. }
+                        | Operation::SharedHeapPayloadLoan { source }
                         | Operation::SharedPayloadLoan { source }
                         | Operation::BorrowCall { source, .. }
                         | Operation::MapIterationKeyLoan { source, .. }
@@ -621,10 +693,12 @@ pub(in crate::ssa) mod map {
                 left: LoanId,
                 right: LoanId,
             ) -> bool {
-                left == right
-                    || self
-                        .unique_origin(left)
-                        .is_some_and(|origin| self.unique_origin(right) == Some(origin))
+                lang_codegen_kernel::reborrow_end_gate::same_unique_origin(
+                    left.index(),
+                    right.index(),
+                    self.unique_origin(left).map(LoanId::index),
+                    self.unique_origin(right).map(LoanId::index),
+                )
             }
 
             /// A unique source on each hop authorizes access through a suspended owner loan.

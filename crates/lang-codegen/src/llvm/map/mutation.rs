@@ -77,6 +77,7 @@ pub(in crate::llvm) fn put<'ctx>(
     // 按旧插入链搬迁 owner，并返回新物理 bucket 的首尾索引。
     let grown_order = rehash_into(
         context,
+        llvm,
         builder,
         function,
         runtime,
@@ -129,7 +130,7 @@ pub(in crate::llvm) fn put<'ctx>(
 
     let mask = builder.build_int_sub(active_cap, one, "active_mask")?;
     let hash = build_key_hash(
-        context, builder, function, runtime, module, key_ty, key, "put_hash",
+        context, llvm, builder, function, runtime, module, key_ty, key, "put_hash",
     )?;
     let start_idx = builder.build_and(hash, mask, "put_start_idx")?;
     let insert_preheader_end = builder.get_insert_block().unwrap();
@@ -246,7 +247,7 @@ pub(in crate::llvm) fn put<'ctx>(
     };
     let slot_key = builder.build_load(types.basic_type(key_ty)?, key_ptr, "slot_key")?;
     let key_matches = build_key_equal(
-        context, builder, function, runtime, module, key_ty, key, slot_key, "put.cmp",
+        context, llvm, builder, function, runtime, module, key_ty, key, slot_key, "put.cmp",
     )?;
     let check_key_end_bb = builder.get_insert_block().unwrap();
     let overwrite = context.append_basic_block(function, "put.overwrite");
@@ -420,7 +421,7 @@ pub(in crate::llvm) fn put<'ctx>(
 #[allow(clippy::too_many_arguments)]
 pub(in crate::llvm) fn remove<'ctx>(
     context: &'ctx Context,
-    _llvm: &LlvmModule<'ctx>,
+    llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,
     function: FunctionValue<'ctx>,
     types: &TypeMap<'ctx>,
@@ -477,7 +478,7 @@ pub(in crate::llvm) fn remove<'ctx>(
     let one = runtime.size_type().const_int(1, false);
     let mask = builder.build_int_sub(capacity, one, "mask")?;
     let hash = build_key_hash(
-        context, builder, function, runtime, module, key_ty, key, "rem_hash",
+        context, llvm, builder, function, runtime, module, key_ty, key, "rem_hash",
     )?;
     let start_idx = builder.build_and(hash, mask, "rem_start_idx")?;
     let has_cap_end_bb = builder.get_insert_block().unwrap();
@@ -548,7 +549,7 @@ pub(in crate::llvm) fn remove<'ctx>(
     };
     let slot_key = builder.build_load(types.basic_type(key_ty)?, key_ptr, "slot_key")?;
     let key_matches = build_key_equal(
-        context, builder, function, runtime, module, key_ty, key, slot_key, "rem.cmp",
+        context, llvm, builder, function, runtime, module, key_ty, key, slot_key, "rem.cmp",
     )?;
     builder.build_conditional_branch(key_matches, do_remove, advance)?;
 

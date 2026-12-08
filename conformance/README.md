@@ -142,7 +142,7 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 
 ## v0.46 带来的 probe 变化（历史记录）
 
-以下记录 v0.46 启用时的语料调整；v0.47 完整继承 v0.46，不改变这些 probe 的期望。
+以下记录 v0.46 启用时的语料调整；v0.47 继承 v0.46 的语义；运行期望随实现更新。
 
 | Probe | 处理 | 原因 | 期望 |
 |---|---|---|---|
@@ -153,7 +153,7 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 | `p16_result_q` | 删除自声明的 `enum class Result<T, E>`，其余不变 | v0.46 起 `Result`/`Ok`/`Err` 属于内建环境（SPEC-0349）；用户任一 package 的同名顶层声明以 L0150 拒绝 | 不再因声明冲突失败；`?` 仍待 N08 |
 | `p16b_result_string` | 同上 | 同上 | 不再因声明冲突失败；String 载荷 `when` 匹配由 SPEC-0368 闭环，运行输出 `good\n` |
 | `p37_is_generic_case` | 同上 | 同上；无实参 `is Result.Ok` 从 subject 推断 root 实参（SPEC-0349） | 前端不再报 L0111，运行输出 `case-noargs\n` |
-| `p42_lambda_mutate` | 源码不变 | Guide 07 允许同步非逃逸闭包写入捕获的局部 `var`（SPEC-0392） | 目标输出 `mut-capture\n`；当前仅接受 `BE:UnsupportedNode`，待 S1 |
+| `p42_lambda_mutate` | 源码不变 | Guide 07 允许同步非逃逸闭包写入捕获的局部 `var`（SPEC-0392） | 两种公开入口均精确输出 `mut-capture\n` |
 
 `p02_interp` 验证 String 插值在两种原生入口输出 `hello k\n`。其他 Display
 格式化规则及实现进度见 [SPEC-0392](../docs/specs/active/0392-compiler-layered-review.md)。
@@ -162,21 +162,23 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 
 | 目录 | 题目 | 覆盖面 | 归属章节 | 当前状态 | 前置 Probe 就绪 | 路线图阻塞项 |
 |---|---|---|---|---|---:|---|
-| `word_count` | 词频 | `MutableMap` 插入序遍历、`String.clone()`、`in` 包含检查 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | `known_unimplemented` | 6 / 8 | `N02`, `N03`, `L1`, `L2` |
+| `word_count` | 词频 | `MutableMap` 插入序遍历、`String.clone()`、`in` 包含检查 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | `known_unimplemented` | 7 / 8 | `N02`, `N03`, `L1`, `L2` |
 | `config_parse` | 配置解析 | 逐字符解析 `key = value`、注释与空行、`Display` 实现、`Result` 与 `?` | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | `known_unimplemented` | 5 / 7 | `N02`, `N08`, `L1`, `L2` |
-| `expr_eval` | 表达式求值 | 递归下降解析、`Box` 递归 enum、`Result` 传播与除零报错 | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | `known_unimplemented` | 6 / 9 | `N02`, `N05`, `N07`, `N08`, `L1`, `L2`, `L7` |
+| `expr_eval` | 表达式求值 | 递归下降解析、`Box` 递归 enum、`Result` 传播与除零报错 | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | `known_unimplemented` | 7 / 9 | `N02`, `N05`, `N07`, `N08`, `L1`, `L2`, `L7` |
 | `raii_state_machine` | RAII 状态机 | `deinit` 资源、`replace`、词法作用域逆序析构、enum 状态迁移 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | `run_ok` | 6 / 8 | - |
 | `varint_codec` | 二进制编解码 | ZigZag + LEB128、具名位运算、`UByte` 转换、截断与超长报错 | [03-types-generics.md](../docs/guide/03-types-generics.md) | `run_ok` | 6 / 8 | - |
-| `linked_stack` | 链表/栈 | 拥有所有权的 class 节点、`replace` 接合、原地反转、`Box` cons 列表 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `known_unimplemented` | 5 / 8 | `N01`, `N03`, `N07`, `L1`, `L2`, `L7` |
+| `linked_stack` | 链表/栈 | 拥有所有权的 class 节点、`replace` 接合、原地反转、`Box` cons 列表 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `known_unimplemented` | 7 / 8 | `N01`, `N03`, `N07`, `L1`, `L2`, `L7` |
 | `text_log_summary` | 文本日志汇总 | `koven.text` 严格 UTF-8 与 `parseLong`、`const val`、`deinit` × `?` 早返回清理、`main(): Result` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | `known_unimplemented` | 4 / 7 | `L1`, `L2`, `L5`, `L21`, `N08` |
-| `query_pipeline` | 泛型查询管道 | 泛型 `interface` bound、`by` 接口委托、`value class` 自动哈希与按名解构、可变/`move` 闭包、`::f`、`borrow T from`、`Double`、`toIntOrNull` | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | `known_unimplemented` | 7 / 10 | `N04`, `N05`, `N06`, `L1`, `L2`, `L3b`, `L11`, `S1` |
-| `dag_refcount` | 共享 DAG 析构 | `Rc<T>` 共享所有权（`.share()`/`.value`）与 `Rc`/`Box<enum>`/`MutableList` 复合 `deinit` 析构 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `known_unimplemented` | 4 / 6 | `N02`, `N07`, `L1`, `L2`, `L7` |
+| `query_pipeline` | 泛型查询管道 | 泛型 `interface` bound、`by` 接口委托、`value class` 自动哈希与按名解构、可变/`move` 闭包、`::f`、`borrow T from`、`Double`、`toIntOrNull` | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | `known_unimplemented` | 8 / 10 | `N04`, `N05`, `N06`, `L1`, `L2`, `L3b`, `L11`, `S1` |
+| `dag_refcount` | 共享 DAG 析构 | `Rc<T>` 共享所有权（`.share()`/`.value`）与 `Rc`/`Box<enum>`/`MutableList` 复合 `deinit` 析构 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `known_unimplemented` | 5 / 6 | `N02`, `N07`, `L1`, `L2`, `L7` |
 | `worker_pipeline` | 受限并发管道 | `thread(move { })`、`channel<T>()` 按名解构、`Sender.clone()`、`Transferable` 转移、`join()` 与隐式 join | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | `known_unimplemented` | 4 / 5 | `T1`, `N04`, `L1`, `L2` |
 
 这些程序按 Guide v0.47 编写，每个程序不读输入且输出确定。`run_ok`
 要求两种入口均退出 0，stdout 与 `expected.txt` 逐字节匹配。
 `known_unimplemented` 只接受该程序登记的失败标记。V1/V3 还要求双宿主运行
 和 ASan/LSan 验收通过。需要逐字符处理的现行程序以 `Char` 字面量序列内嵌输入。
+
+冻结版 `query_pipeline` 在单文件和工程入口均停在 `::isHigh` 的重载解析（`FE:L0165`），仍不计为验收通过。
 
 ## Guide v0.47 章节覆盖矩阵与语义推导对账（V2）
 
@@ -190,13 +192,13 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 | [04-expressions-operators.md](../docs/guide/04-expressions-operators.md) | 5 | 3 | 1 | 1 | 0 | 5 / 5 |
 | [05-declarations-callables.md](../docs/guide/05-declarations-callables.md) | 4 | 2 | 2 | 0 | 0 | 4 / 4 |
 | [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | 19 | 16 | 2 | 0 | 1 | 18 / 19 |
-| [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 9 | 6 | 1 | 0 | 2 | 7 / 9 |
+| [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 9 | 7 | 1 | 0 | 1 | 8 / 9 |
 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | 18 | 16 | 1 | 0 | 1 | 17 / 18 |
-| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 16 | 12 | 1 | 1 | 2 | 14 / 16 |
-| [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 9 | 6 | 2 | 0 | 1 | 8 / 9 |
-| [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 5 | 3 | 1 | 0 | 1 | 4 / 5 |
+| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 16 | 13 | 1 | 1 | 1 | 15 / 16 |
+| [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 9 | 7 | 2 | 0 | 0 | 9 / 9 |
+| [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 5 | 4 | 1 | 0 | 0 | 5 / 5 |
 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 48 | 47 | 1 | 0 | 0 | 48 / 48 |
 | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 8 | 3 | 1 | 0 | 4 | 4 / 8 |
-| **合计** | **164** | **127** | **18** | **3** | **16** | **148 / 164** |
+| **合计** | **164** | **131** | **18** | **3** | **12** | **152 / 164** |
 
 

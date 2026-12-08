@@ -24,6 +24,7 @@ pub(in crate::ssa::unit_lower) fn refine_callables(
                             checked_callable_layout: capture.callable_view.is_some()
                                 || capture.concrete_view_source.is_some(),
                             mode: capture.mode,
+                            borrow_kind: capture.borrow_kind,
                             effect: capture.effect,
                         })
                         .collect(),

@@ -2,6 +2,7 @@
 
 mod bodies;
 mod error;
+mod hashability;
 mod iteration;
 mod model;
 mod shapes;

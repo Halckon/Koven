@@ -115,6 +115,8 @@ pub struct UnitLoanActionObservation {
     pub(super) nested_forward_lineages: Vec<super::UnitLoanNestedForwardLineage>,
     pub(super) branch_forward_regions: Vec<super::UnitBorrowBranchForwardRegion>,
     pub(super) binding_dependency_drops: Vec<super::UnitLoanBindingDependencyDrop>,
+    // Qualified to this observation; both keys and values are actual action indices.
+    pub(super) indexed_local_drops: std::collections::BTreeMap<usize, usize>,
     pub(super) distinct_auxiliary_retirements: Vec<super::UnitLoanDistinctAuxiliaryRetirement>,
     pub(super) auxiliary_retirements: Vec<super::UnitLoanAuxiliaryRetirement>,
     pub(super) binding_use_set_retirements: Vec<super::UnitLoanBindingUseSetRetirement>,
@@ -130,6 +132,16 @@ pub struct UnitLoanActionObservation {
 }
 
 impl UnitLoanActionObservation {
+    pub(super) fn indexed_local_drop_after(
+        &self,
+        retirement: &UnitLoanActionId,
+    ) -> Option<UnitLoanActionId> {
+        if !Arc::ptr_eq(&retirement.identity, &self.identity) {
+            return None;
+        }
+        self.action_id(*self.indexed_local_drops.get(&retirement.index)?)
+    }
+
     #[cfg(feature = "d10-catalog-experiment")]
     /// Independent actual bounded entry events, not Complete coverage or admission.
     pub fn entry_binding_evidence(&self) -> &[super::d10_catalog_experiment::EntryBindingEvidence] {

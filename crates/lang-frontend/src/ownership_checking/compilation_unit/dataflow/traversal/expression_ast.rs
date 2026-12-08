@@ -357,6 +357,28 @@ impl Checker<'_> {
         state: State,
         usage: ExpressionUse,
     ) -> Result<Flows, OwnershipCheckingError> {
+        // Visit the actual Box receiver, never fabricate an assignable
+        // payload place. Its direct call edge installs the shared loan.
+        if let Some((observed_receiver, payload)) =
+            self.typed.box_payload_projection(self.unit_expression(id))
+        {
+            if observed_receiver != self.unit_expression(receiver) {
+                return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
+                    source_unit: self.source_unit.index(),
+                    expression: id.index(),
+                });
+            }
+            let diagnostic_count = self.diagnostics.len();
+            let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
+            if flows.next.is_some()
+                && self.diagnostics.len() == diagnostic_count
+                && let ExpressionUse::Consume { parameter_span } = usage
+                && self.typed.copyability(payload) == crate::type_checking::Copyability::MoveOnly
+            {
+                self.report_box_payload_move(receiver, name_span, parameter_span)?;
+            }
+            return Ok(flows);
+        }
         if let ExpressionUse::Consume { parameter_span } = usage
             && self
                 .typed

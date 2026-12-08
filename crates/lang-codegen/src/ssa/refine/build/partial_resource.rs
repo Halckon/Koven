@@ -13,6 +13,9 @@ use crate::ssa::{
 
 use super::Builder;
 
+pub(super) mod mixed_loop_emission;
+pub(in crate::ssa) mod mixed_loop_input;
+
 /// One carrier slot, discharged on exactly one real normal exit per path.
 #[derive(Clone, Copy)]
 pub(super) struct PartialResourceCarrier {
@@ -196,7 +199,7 @@ impl Builder<'_, '_> {
 
     // Form one affine SSA slot on both proven edges. Selecting a cleanup
     // point and discharging that slot are obligations of the outer route.
-    fn form_checked_resource_join_slot(
+    pub(super) fn form_checked_resource_join_slot(
         &mut self,
         proof: ResourceMoveEdge,
         entries: [BlockRef; 2],

@@ -1,0 +1,148 @@
+/-
+  V2 Kernel Design-Time Proof — KB2 Two-Phase Borrows (K21) & Suspension Tree (K4)
+  ================================================================================
+  Models:
+    1. K21 Two-Phase Borrows (`loan-kernel-calculus.md` §22.2, §65, §81):
+       - Receiver-only `reserved` phase allows reads and shared sub-borrows while
+         forbidding writes, moves, and exclusive sub-borrows.
+       - Activation (`reserved → active`) conflicts with ANY surviving overlapping loan
+         (including shared loans passed as arguments to the callee).
+    2. K4 Parent Suspension (`loan-kernel-calculus.md` §4, §5 C1–C4, §67):
+       - Accessing via a parent holder `h` while a live child loan `c` overlaps `q`
+         conflicts according to `c.kind`.
+       - Once all overlapping child loans die, `h` regains its own access permission.
+
+  Zero Mathlib; pinned to Lean 4 v4.14.0.
+  Evidence level: proved (model, unbounded).
+-/
+
+namespace V2Kb2TwoPhaseAndReborrow
+
+inductive LoanKind where
+  | shared
+  | exclusive
+  deriving DecidableEq, Repr
+
+inductive Phase where
+  | reserved
+  | active
+  deriving DecidableEq, Repr
+
+inductive AccessKind where
+  | read
+  | write
+  | move
+  | exclusiveBorrow
+  | sharedBorrow
+  deriving DecidableEq, Repr
+
+/-- Effective loan kind of a two-phase borrow in phase `ph`:
+    - `reserved` acts as `shared` during remaining-argument evaluation (K21).
+    - `active` acts as `exclusive`. -/
+def effectiveKind : Phase → LoanKind
+  | .reserved => .shared
+  | .active => .exclusive
+
+/-- Conflict matrix between an access `a` and a loan of kind `k`. -/
+def accessConflicts : AccessKind → LoanKind → Bool
+  | .read, .shared => false
+  | .sharedBorrow, .shared => false
+  | _, _ => true
+
+/-- K21 activation check: activating a reserved exclusive loan succeeds iff NO overlapping
+    surviving loan (neither shared nor exclusive) remains active at activation time. -/
+def activationAllowed (overlappingActiveLoans : List LoanKind) : Bool :=
+  overlappingActiveLoans.isEmpty
+
+/-- A child loan record under parent holder `h`. -/
+structure ChildLoan where
+  live : Bool
+  overlapsTarget : Bool
+  kind : LoanKind
+  deriving DecidableEq, Repr
+
+/-- K4 suspension conflict: accessing via parent holder `h` conflicts if ANY child loan `c`
+    is live, overlaps the target place, and conflicts with access `a`. -/
+def parentSuspendedConflict (a : AccessKind) (children : List ChildLoan) : Bool :=
+  children.any (fun c => c.live && c.overlapsTarget && accessConflicts a c.kind)
+
+-- ============================================================================
+-- Theorem 1–4: K21 Two-Phase Borrow reservation & activation soundness
+-- ============================================================================
+
+/-- K21 Reserved phase allows reads and shared borrows (e.g. `v.push(v.len)` / `v.push(size(&v))`). -/
+theorem k21_reserved_allows_read_and_shared :
+    accessConflicts .read (effectiveKind .reserved) = false ∧
+    accessConflicts .sharedBorrow (effectiveKind .reserved) = false := by
+  exact ⟨rfl, rfl⟩
+
+/-- K21 Reserved phase forbids writes, moves, and exclusive borrows. -/
+theorem k21_reserved_forbids_write_move_excl :
+    accessConflicts .write (effectiveKind .reserved) = true ∧
+    accessConflicts .move (effectiveKind .reserved) = true ∧
+    accessConflicts .exclusiveBorrow (effectiveKind .reserved) = true := by
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- K21 Active phase conflicts with EVERY access kind. -/
+theorem k21_active_forbids_all_access (a : AccessKind) :
+    accessConflicts a (effectiveKind .active) = true := by
+  cases a <;> rfl
+
+/-- K21 Activation rejects ANY surviving overlapping loan (including a shared loan
+    passed into the callee, e.g. `update(&mut v, &v)`). -/
+theorem k21_activation_rejects_any_surviving_loan (k : LoanKind) (rest : List LoanKind) :
+    activationAllowed (k :: rest) = false := by
+  rfl
+
+-- ============================================================================
+-- Theorem 5–8: K4 Parent Suspension Tree soundness
+-- ============================================================================
+
+/-- K4: Any live overlapping exclusive child loan suspends ALL accesses through parent `h`. -/
+theorem k4_live_exclusive_child_blocks_all (a : AccessKind) (children : List ChildLoan)
+    (c : ChildLoan) (hmem : c ∈ children)
+    (hlive : c.live = true) (hov : c.overlapsTarget = true) (hexcl : c.kind = .exclusive) :
+    parentSuspendedConflict a children = true := by
+  unfold parentSuspendedConflict
+  rw [List.any_eq_true]
+  refine ⟨c, hmem, ?_⟩
+  cases a <;> simp [hlive, hov, hexcl, accessConflicts]
+
+/-- K4: Any live overlapping shared child loan blocks writes/moves/exclusive borrows via parent `h`. -/
+theorem k4_live_shared_child_blocks_write (children : List ChildLoan)
+    (c : ChildLoan) (hmem : c ∈ children)
+    (hlive : c.live = true) (hov : c.overlapsTarget = true) (hsh : c.kind = .shared) :
+    parentSuspendedConflict .write children = true := by
+  unfold parentSuspendedConflict
+  rw [List.any_eq_true]
+  refine ⟨c, hmem, ?_⟩
+  rw [hlive, hov, hsh]
+  rfl
+
+/-- K4 Recovery: Once every child loan is dead (`c.live = false`), parent `h` has zero
+    suspension conflicts for ANY access `a`. -/
+theorem k4_all_dead_children_restore_parent (a : AccessKind) (children : List ChildLoan)
+    (hdead : ∀ c ∈ children, c.live = false) :
+    parentSuspendedConflict a children = false := by
+  induction children with
+  | nil => rfl
+  | cons c cs ih =>
+    have hc : c.live = false := hdead c (List.mem_cons_self c cs)
+    have hcs : ∀ x ∈ cs, x.live = false := fun x hx => hdead x (List.mem_cons_of_mem c hx)
+    simp only [parentSuspendedConflict, List.any_cons, hc, Bool.false_and, Bool.false_or]
+    exact ih hcs
+
+/-- K4 Disjointness: Non-overlapping child loans (even live exclusive ones) never suspend
+    access to a disjoint field via parent `h`. -/
+theorem k4_disjoint_children_never_suspend (a : AccessKind) (children : List ChildLoan)
+    (hdisj : ∀ c ∈ children, c.overlapsTarget = false) :
+    parentSuspendedConflict a children = false := by
+  induction children with
+  | nil => rfl
+  | cons c cs ih =>
+    have hc : c.overlapsTarget = false := hdisj c (List.mem_cons_self c cs)
+    have hcs : ∀ x ∈ cs, x.overlapsTarget = false := fun x hx => hdisj x (List.mem_cons_of_mem c hx)
+    simp only [parentSuspendedConflict, List.any_cons, hc, Bool.and_false, Bool.false_and, Bool.false_or]
+    exact ih hcs
+
+end V2Kb2TwoPhaseAndReborrow

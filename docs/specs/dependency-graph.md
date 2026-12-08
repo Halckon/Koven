@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 595 份"))
+ARCH(("已完成<br/>archive 616 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -22,27 +22,30 @@ subgraph Gactive["现行 active"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
   S0567["S0567<br/>v1 双宿主验收证据首片"]
   S0570["S0570<br/>Result 丢弃诊断"]
-  S0634["S0634<br/>F6 lang-codegen-kernel/inline_nullable_niche 内联空指针优化与整数范围类型端点双轨证明"]
-  S0635["S0635<br/>F6 lang-codegen-kernel/ssa_type_ownership 聚合类型所有权格合并律双轨证明"]
-  S0636["S0636<br/>F6 lang-codegen-kernel/call_abi_arity 调用 ABI 结果位次与借用槽边界双轨证明"]
-  S0637["S0637<br/>F6 lang-codegen-kernel/target_layout_align 目标布局对齐、无符号位宽上限与字段累加双轨证明"]
-  S0638["S0638<br/>F6 lang-codegen-kernel/ssa_verify_type_rules SSA 类型校验位宽、签名返回与 Map 键门禁双轨证明"]
-  S0639["S0639<br/>F6 lang-codegen-kernel/llvm_int_width LLVM 后端整数位宽分类双射双轨证明"]
-  S0640["S0640<br/>F6 lang-codegen-kernel/tagged_union_storage Tagged Union 底层存储单元计数双轨证明"]
-  S0641["S0641<br/>F6 lang-codegen-kernel/e2_occurrence_bounds E2 双源出现基数与键映射双射双轨证明"]
-  S0642["S0642<br/>F6 lang-codegen-kernel/deinit_signature_gate deinit 析构签名与入口参数门禁双轨证明"]
-  S0643["S0643<br/>F6 lang-codegen-kernel/callable_view_admission CallableView 参数、返回与存储槽位准入双轨证明"]
-  S0644["S0644<br/>F6 lang-codegen-kernel/named_type_identity 命名 SSA 类型身份与索引一致性双轨证明"]
-  S0645["S0645<br/>F6 lang-codegen-kernel/closure_capture_slots 具体闭包捕获与环境聚合槽位匹配双轨证明"]
-  S0646["S0646<br/>F6 lang-codegen-kernel/decimal_buffer_bound LLVM 十进制格式化缓冲区上界与位数计数双轨证明"]
-  S0647["S0647<br/>F6 lang-codegen-kernel/map_container_admission Map 值存储、可空 Map 互斥与 NullableHandle 准入双轨证明"]
-  S0648["S0648<br/>F6 lang-codegen-kernel/inout_alias_disjointness inout 独占借用不相交性与写回激活门禁双轨证明"]
-  S0649["S0649<br/>F6 lang-codegen-kernel/scoped_effect_gate 作用域可调用包单退出门禁与无环遍历双轨证明"]
-  S0650["S0650<br/>F6 lang-codegen-kernel/dominance_order_gate SSA 定义先于使用与 CFG 支配关系裁决双轨证明"]
-  S0651["S0651<br/>F6 lang-codegen-kernel/carry_column_dedup Carry 列与单前沿槽位复用/追加双轨证明"]
-  S0652["S0652<br/>F6 lang-codegen-kernel/ssa_aggregate_union_gate SSA 聚合与标签联合所有权推导双轨证明"]
-  S0653["S0653<br/>F6 lang-codegen-kernel/range_view_admission RangeView 嵌入槽位禁用与源列表准入双轨证明"]
-  S0654["S0654<br/>F6 lang-codegen-kernel/string_ownership_operand String 视图操作数可用性与独占借用冲突双轨证明"]
+  S0655["S0655<br/>F6 lang-codegen-kernel/direct_field_disjoint 直接字段/元素不相交性与常量取反折叠双轨证明"]
+  S0656["S0656<br/>F6 lang-codegen-kernel/reborrow_end_gate 借用结束优先级裁决与唯一来源等价性双轨证明"]
+  S0657["S0657<br/>F6 lang-codegen-kernel/element_swap_gate 元素投影提供者、借用冲突与 ProjectedSwap 准入双轨证明"]
+  S0658["S0658<br/>F6 lang-codegen-kernel/receiver_field_gate 接收者字段读取、堆字段借用预检与交换来源双轨证明"]
+  S0659["S0659<br/>F6 lang-codegen-kernel/root_exchange_gate 根交换精确来源、字段交换冲突与操作数不相交双轨证明"]
+  S0660["S0660<br/>F6 lang-codegen-kernel/closure_root_take_gate 闭包 RootPlaceTake 就绪优先级与共享捕获准入双轨证明"]
+  S0661["S0661<br/>F6 lang-codegen-kernel/borrow_return_gate BorrowReturn 预检优先级与借用调用参数门禁双轨证明"]
+  S0662["S0662<br/>F6 lang-codegen-kernel/scoped_worker_gate 作用域可调用包打包形态与 Worker 签名头准入双轨证明"]
+  S0663["S0663<br/>F6 lang-codegen-kernel/runtime_drop_glue_gate LLVM 运行时析构胶水类型分类与 free 依赖双轨证明"]
+  S0664["S0664<br/>F6 lang-codegen-kernel/scalar_op_contract 浮点、比较、二元与检查算术操作契约双轨证明"]
+  S0665["S0665<br/>F6 lang-codegen-kernel/storage_op_contract 存储交换、元素交换与可空借用存在性契约双轨证明"]
+  S0666["S0666<br/>F6 lang-codegen-kernel/text_op_contract 字符串字面量、标量转串与字符串二元视图契约双轨证明"]
+  S0667["S0667<br/>F6 lang-codegen-kernel/abi_boundary_binding KovenNative 返回终结符与调用参数角色绑定双轨证明"]
+  S0668["S0668<br/>F6 lang-codegen-kernel/function_header_gate 函数头、非返回约束与非空边证明封闭性门禁双轨证明"]
+  S0669["S0669<br/>F6 lang-codegen-kernel/provider_lease_gate Map 游标租约校验、入口定义可用性与不动点预算双轨证明"]
+  S0670["S0670<br/>F6 lang-codegen-kernel/invariant_loop_phase 不变游标循环四块拓扑与退役阶段状态机双轨证明"]
+  S0671["S0671<br/>F6 lang-codegen-kernel/nested_carrier_gate 嵌套封闭载体签名、调用洁净度与三分支完备门禁双轨证明"]
+  S0672["S0672<br/>F6 lang-codegen-kernel/rhs_join_gate RHS 局部所有权汇合签名、菱形拓扑与终结序列双轨证明"]
+  S0673["S0673<br/>F6 lang-codegen-kernel/ownership_consume_gate 值消费错误优先级、线性跨块 live-in 支配与退出借用保留双轨证明"]
+  S0674["S0674<br/>F6 lang-codegen-kernel/exclusive_loan_conflict 独占 Place 借用冲突、可空借用分支优先级与回写守卫双轨证明"]
+  S0675["S0675<br/>F6 lang-codegen-kernel/closure_escape_gate 闭包逃逸写入覆写/单调性、结果类型上界与投影 Place 门禁双轨证明"]
+  S0676["S0676<br/>F6 lang-codegen-kernel/integer_fits_bound 整数位宽适配无溢出边界、位运算宽度与 Int 规范宽度双轨证明"]
+  S0677["S0677<br/>F6 lang-codegen-kernel/container_access_contract 顺序容器长度、元素投影独占限制与可变替换契约双轨证明"]
+  S0678["S0678<br/>F6 lang-codegen-kernel/loan_mutation_contract LoanMutate/LoanReplace 互斥、SharedReborrow 字符串 Niche 与 Consume/Drop 契约双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -56,26 +59,29 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
-S0634 --> S0635
-S0635 --> S0636
-S0636 --> S0637
-S0637 --> S0638
-S0638 --> S0639
-S0639 --> S0640
-S0640 --> S0641
-S0641 --> S0642
-S0642 --> S0643
-S0643 --> S0644
-S0644 --> S0645
-S0645 --> S0646
-S0646 --> S0647
-S0647 --> S0648
-S0648 --> S0649
-S0649 --> S0650
-S0650 --> S0651
-S0651 --> S0652
-S0652 --> S0653
-S0653 --> S0654
+S0655 --> S0656
+S0656 --> S0657
+S0657 --> S0658
+S0658 --> S0659
+S0659 --> S0660
+S0660 --> S0661
+S0661 --> S0662
+S0662 --> S0663
+S0663 --> S0664
+S0664 --> S0665
+S0665 --> S0666
+S0666 --> S0667
+S0667 --> S0668
+S0668 --> S0669
+S0669 --> S0670
+S0670 --> S0671
+S0671 --> S0672
+S0672 --> S0673
+S0673 --> S0674
+S0674 --> S0675
+S0675 --> S0676
+S0676 --> S0677
+S0677 --> S0678
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -87,7 +93,7 @@ ARCH --> S0339
 ARCH --> S0340
 ARCH --> S0341
 ARCH --> S0570
-ARCH --> S0634
+ARCH --> S0655
 ```
 
 ## 节点链接
@@ -106,27 +112,30 @@ ARCH --> S0634
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](active/0567-v1-release-evidence.md) |
 | SPEC-0570 | active | [0570-result-must-use.md](active/0570-result-must-use.md) |
-| SPEC-0634 | active | [0634-f6-codegen-inline-nullable-machine-proof.md](active/0634-f6-codegen-inline-nullable-machine-proof.md) |
-| SPEC-0635 | active | [0635-f6-codegen-type-ownership-machine-proof.md](active/0635-f6-codegen-type-ownership-machine-proof.md) |
-| SPEC-0636 | active | [0636-f6-codegen-call-abi-machine-proof.md](active/0636-f6-codegen-call-abi-machine-proof.md) |
-| SPEC-0637 | active | [0637-f6-codegen-layout-align-machine-proof.md](active/0637-f6-codegen-layout-align-machine-proof.md) |
-| SPEC-0638 | active | [0638-f6-codegen-verify-type-rules-machine-proof.md](active/0638-f6-codegen-verify-type-rules-machine-proof.md) |
-| SPEC-0639 | active | [0639-f6-codegen-llvm-int-width-machine-proof.md](active/0639-f6-codegen-llvm-int-width-machine-proof.md) |
-| SPEC-0640 | active | [0640-f6-codegen-tagged-union-storage-machine-proof.md](active/0640-f6-codegen-tagged-union-storage-machine-proof.md) |
-| SPEC-0641 | active | [0641-f6-codegen-e2-occurrence-bounds-machine-proof.md](active/0641-f6-codegen-e2-occurrence-bounds-machine-proof.md) |
-| SPEC-0642 | active | [0642-f6-codegen-deinit-signature-gate-machine-proof.md](active/0642-f6-codegen-deinit-signature-gate-machine-proof.md) |
-| SPEC-0643 | active | [0643-f6-codegen-callable-view-admission-machine-proof.md](active/0643-f6-codegen-callable-view-admission-machine-proof.md) |
-| SPEC-0644 | active | [0644-f6-codegen-named-type-identity-machine-proof.md](active/0644-f6-codegen-named-type-identity-machine-proof.md) |
-| SPEC-0645 | active | [0645-f6-codegen-closure-capture-slots-machine-proof.md](active/0645-f6-codegen-closure-capture-slots-machine-proof.md) |
-| SPEC-0646 | active | [0646-f6-codegen-decimal-buffer-bound-machine-proof.md](active/0646-f6-codegen-decimal-buffer-bound-machine-proof.md) |
-| SPEC-0647 | active | [0647-f6-codegen-map-container-admission-machine-proof.md](active/0647-f6-codegen-map-container-admission-machine-proof.md) |
-| SPEC-0648 | active | [0648-f6-codegen-inout-alias-disjointness-machine-proof.md](active/0648-f6-codegen-inout-alias-disjointness-machine-proof.md) |
-| SPEC-0649 | active | [0649-f6-codegen-scoped-effect-gate-machine-proof.md](active/0649-f6-codegen-scoped-effect-gate-machine-proof.md) |
-| SPEC-0650 | active | [0650-f6-codegen-dominance-order-gate-machine-proof.md](active/0650-f6-codegen-dominance-order-gate-machine-proof.md) |
-| SPEC-0651 | active | [0651-f6-codegen-carry-column-dedup-machine-proof.md](active/0651-f6-codegen-carry-column-dedup-machine-proof.md) |
-| SPEC-0652 | active | [0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md](active/0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md) |
-| SPEC-0653 | active | [0653-f6-codegen-range-view-admission-machine-proof.md](active/0653-f6-codegen-range-view-admission-machine-proof.md) |
-| SPEC-0654 | active | [0654-f6-codegen-string-ownership-operand-machine-proof.md](active/0654-f6-codegen-string-ownership-operand-machine-proof.md) |
+| SPEC-0655 | active | [0655-f6-codegen-direct-field-disjoint-machine-proof.md](active/0655-f6-codegen-direct-field-disjoint-machine-proof.md) |
+| SPEC-0656 | active | [0656-f6-codegen-reborrow-end-gate-machine-proof.md](active/0656-f6-codegen-reborrow-end-gate-machine-proof.md) |
+| SPEC-0657 | active | [0657-f6-codegen-element-swap-gate-machine-proof.md](active/0657-f6-codegen-element-swap-gate-machine-proof.md) |
+| SPEC-0658 | active | [0658-f6-codegen-receiver-field-gate-machine-proof.md](active/0658-f6-codegen-receiver-field-gate-machine-proof.md) |
+| SPEC-0659 | active | [0659-f6-codegen-root-exchange-gate-machine-proof.md](active/0659-f6-codegen-root-exchange-gate-machine-proof.md) |
+| SPEC-0660 | active | [0660-f6-codegen-closure-root-take-machine-proof.md](active/0660-f6-codegen-closure-root-take-machine-proof.md) |
+| SPEC-0661 | active | [0661-f6-codegen-borrow-return-gate-machine-proof.md](active/0661-f6-codegen-borrow-return-gate-machine-proof.md) |
+| SPEC-0662 | active | [0662-f6-codegen-scoped-worker-gate-machine-proof.md](active/0662-f6-codegen-scoped-worker-gate-machine-proof.md) |
+| SPEC-0663 | active | [0663-f6-codegen-runtime-drop-glue-machine-proof.md](active/0663-f6-codegen-runtime-drop-glue-machine-proof.md) |
+| SPEC-0664 | active | [0664-f6-codegen-scalar-op-contract-machine-proof.md](active/0664-f6-codegen-scalar-op-contract-machine-proof.md) |
+| SPEC-0665 | active | [0665-f6-codegen-storage-op-contract-machine-proof.md](active/0665-f6-codegen-storage-op-contract-machine-proof.md) |
+| SPEC-0666 | active | [0666-f6-codegen-text-op-contract-machine-proof.md](active/0666-f6-codegen-text-op-contract-machine-proof.md) |
+| SPEC-0667 | active | [0667-f6-codegen-abi-boundary-binding-machine-proof.md](active/0667-f6-codegen-abi-boundary-binding-machine-proof.md) |
+| SPEC-0668 | active | [0668-f6-codegen-function-header-gate-machine-proof.md](active/0668-f6-codegen-function-header-gate-machine-proof.md) |
+| SPEC-0669 | active | [0669-f6-codegen-provider-lease-gate-machine-proof.md](active/0669-f6-codegen-provider-lease-gate-machine-proof.md) |
+| SPEC-0670 | active | [0670-f6-codegen-invariant-loop-phase-machine-proof.md](active/0670-f6-codegen-invariant-loop-phase-machine-proof.md) |
+| SPEC-0671 | active | [0671-f6-codegen-nested-carrier-gate-machine-proof.md](active/0671-f6-codegen-nested-carrier-gate-machine-proof.md) |
+| SPEC-0672 | active | [0672-f6-codegen-rhs-join-gate-machine-proof.md](active/0672-f6-codegen-rhs-join-gate-machine-proof.md) |
+| SPEC-0673 | active | [0673-f6-codegen-ownership-consume-gate-machine-proof.md](active/0673-f6-codegen-ownership-consume-gate-machine-proof.md) |
+| SPEC-0674 | active | [0674-f6-codegen-exclusive-loan-conflict-machine-proof.md](active/0674-f6-codegen-exclusive-loan-conflict-machine-proof.md) |
+| SPEC-0675 | active | [0675-f6-codegen-closure-escape-gate-machine-proof.md](active/0675-f6-codegen-closure-escape-gate-machine-proof.md) |
+| SPEC-0676 | active | [0676-f6-codegen-integer-fits-bound-machine-proof.md](active/0676-f6-codegen-integer-fits-bound-machine-proof.md) |
+| SPEC-0677 | active | [0677-f6-codegen-container-access-contract-machine-proof.md](active/0677-f6-codegen-container-access-contract-machine-proof.md) |
+| SPEC-0678 | active | [0678-f6-codegen-loan-mutation-contract-machine-proof.md](active/0678-f6-codegen-loan-mutation-contract-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -135,4 +144,4 @@ ARCH --> S0634
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（595 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（616 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

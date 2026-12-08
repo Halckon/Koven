@@ -364,7 +364,7 @@ fn supported_nested_runtime_field_recipe_with(
     match kind {
         UnitTypeKind::TypeParameter(parameter) => owner.type_parameters().contains(parameter),
         UnitTypeKind::Intrinsic {
-            constructor: IntrinsicTypeConstructor::List,
+            constructor: IntrinsicTypeConstructor::List | IntrinsicTypeConstructor::MutableList,
             arguments,
         } => matches!(
             arguments.as_slice(),

@@ -46,6 +46,40 @@ impl Builder<'_, '_> {
                 .push(UnitDropPoint::ControlTransfer(return_id));
             return Ok(Lowered::Diverged);
         }
+        if let Some(prepared) = self.inputs.exact_indexed_borrow_producer(id) {
+            let root = prepared.root();
+            let (address, intermediate, leaf) = prepared.ordered_projection();
+            if self.named_container_symbol(address.receiver().expression(), span)? != root {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            let entry = *self
+                .borrowed
+                .get(&root)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let Some(parent) =
+                self.checked_indexed_field_parent(entry, address, intermediate, leaf, span)?
+            else {
+                return Ok(Lowered::Diverged);
+            };
+            let target = self.ssa_type(self.c(leaf.ty()), span)?;
+            let loan = self.value(
+                ROp::SharedHeapFieldLoan {
+                    base: parent.receiver(),
+                    field: parent.field,
+                },
+                EntityType::Loan {
+                    kind: crate::ssa::model::LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            // The verifier follows this descendant back to the actual entry
+            // loan. Ending either intermediate before return breaks that path.
+            self.end_enclosing_index_receiver_loans(span)?;
+            self.finish_return_drops(UnitDropPoint::ControlTransfer(return_id), span)?;
+            self.terminate(RTerm::BorrowReturn { loan }, span)?;
+            return Ok(Lowered::Diverged);
+        }
         let block = self.current(span)?;
         self.body
             .branch_plans

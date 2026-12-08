@@ -68,8 +68,16 @@ fn original_numeric_when_matches_one_and_returns_the_corresponding_arm() {
         (reads(function, *left, *input) && literal(function, *right, 1))
             || (reads(function, *right, *input) && literal(function, *left, 1))
     );
-    assert!(literal(function, returned_on_edge(function, when_true), 2));
-    assert!(literal(function, returned_on_edge(function, when_false), 3));
+    assert!(literal(
+        function,
+        returned_on_edge(function, when_true, None),
+        2
+    ));
+    assert!(literal(
+        function,
+        returned_on_edge(function, when_false, None),
+        3
+    ));
 }
 
 fn definition(function: &Function, value: ValueId) -> &Operation {
@@ -89,16 +97,26 @@ fn literal(function: &Function, value: ValueId, expected: i128) -> bool {
     matches!(definition(function, value), Operation::Constant(ScalarConstant::Integer(integer)) if *integer == expected)
 }
 
-fn returned_on_edge<'a>(function: &'a Function, mut edge: &'a Edge) -> ValueId {
+fn returned_on_edge<'a>(
+    function: &'a Function,
+    mut edge: &'a Edge,
+    mut implicit_view: Option<crate::ssa::model::LoanId>,
+) -> ValueId {
     let mut forwarded = std::collections::BTreeMap::<ValueId, ValueId>::new();
     let resolve = |forwarded: &std::collections::BTreeMap<ValueId, ValueId>, value| {
         forwarded.get(&value).copied().unwrap_or(value)
     };
     for _ in 0..function.blocks.len() {
         let block = function.block(edge.target).unwrap();
-        assert_eq!(block.parameters.len(), edge.arguments.len());
-        let next: Vec<_> = block
-            .parameters
+        let parameters = if let Some(view) = implicit_view.take() {
+            let (parameter, explicit) = block.parameters.split_last().unwrap();
+            assert_eq!(*parameter, EntityId::Loan(view));
+            explicit
+        } else {
+            &block.parameters
+        };
+        assert_eq!(parameters.len(), edge.arguments.len());
+        let next: Vec<_> = parameters
             .iter()
             .zip(&edge.arguments)
             .filter_map(|(parameter, argument)| match (parameter, argument) {
@@ -124,17 +142,50 @@ fn returned_on_edge<'a>(function: &'a Function, mut edge: &'a Edge) -> ValueId {
 }
 
 #[test]
-fn original_elvis_stops_at_the_exact_ordinary_unit_expression() {
+fn original_copyable_elvis_returns_the_payload_or_the_fallback_through_refine() {
     let text = "fun choose(input: Int?): Int = input ?: 0";
-    let (unit, entry) = analyze_single_root(text, "choose");
-    let error = unit
-        .lower_entry(entry)
-        .err()
-        .expect("Elvis exposes no partially lowered Unit program");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    let origin = error.span.expect("Unit boundary has a source span");
+    let (unit, declaration) = analyze_single_root(text, "choose");
+    let (lowered, routed) = crate::ssa::refine::observe_routing(|| unit.lower_entry(declaration));
+    let (program, entry) = lowered.expect("ordinary Copyable Elvis lowers");
+    verify_program(&program).unwrap();
+    render_verified_program(&program).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    assert!(routed.contains(&function.name), "{routed:?}");
+
+    let [branch] = function
+        .blocks
+        .iter()
+        .filter_map(|block| block.terminator.as_ref())
+        .filter(|term| matches!(term.kind, TerminatorKind::NullableBranch { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one nullable dispatch");
+    };
+    let origin = branch.origin.span();
     assert_eq!(origin.source_id(), unit.parsed().source_id());
     assert_eq!(unit.sources().slice(origin), Ok("input ?: 0"));
+    let TerminatorKind::NullableBranch {
+        when_null,
+        when_non_null,
+        view,
+        ..
+    } = &branch.kind
+    else {
+        unreachable!();
+    };
+    assert!(literal(
+        function,
+        returned_on_edge(function, when_null, None),
+        0
+    ));
+    assert!(matches!(
+        definition(function, returned_on_edge(function, when_non_null, Some(*view))),
+        Operation::NullableTake { proof, .. } if proof == view
+    ));
 }
 
 #[test]

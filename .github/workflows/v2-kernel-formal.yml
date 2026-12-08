@@ -1,0 +1,48 @@
+name: V2 Kernel Formal (Lean 4)
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'formal/v2_kernel/**'
+      - 'scripts/verify_v2_kernel_lean.py'
+      - '.github/workflows/v2-kernel-formal.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'formal/v2_kernel/**'
+      - 'scripts/verify_v2_kernel_lean.py'
+      - '.github/workflows/v2-kernel-formal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lean4-v2-kernel-proofs:
+    name: V2 Kernel Lean 4 Design-Time Proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache elan and Lean 4 toolchain
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.elan
+            formal/v2_kernel/*/.lake
+          key: v2-kernel-lean4-${{ hashFiles('formal/v2_kernel/*/lean-toolchain', 'formal/v2_kernel/v2_lean_manifest.json') }}
+      - name: Install elan if missing
+        run: |
+          if ! command -v elan >/dev/null 2>&1; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build and axiom-verify all v2 kernel Lean 4 slices
+        run: python3 scripts/verify_v2_kernel_lean.py

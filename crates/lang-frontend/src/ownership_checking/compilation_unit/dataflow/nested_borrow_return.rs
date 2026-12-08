@@ -144,7 +144,7 @@ impl Checker<'_> {
     // Do not rescan the tree or guess from the returned expression spelling.
     fn nested_borrow_return_scope(&self, expression: ExpressionId, state: &State) -> Option<Scope> {
         use crate::parser::{FunctionBody, FunctionForm, Item};
-        let source = self.current_borrow_return?;
+        let source = self.current_borrow_return?.source();
         let root = source.symbol?;
         if self.constant_control
             || source.new_range

@@ -24,21 +24,29 @@ impl UnitCallablePlan {
         span: Span,
     ) -> Result<crate::ssa::model::FunctionId, LoweringError> {
         let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
-        if self.source(caller) != Some(&UnitFunctionInstanceKey::for_entry(owner))
-            || owner == reader
-        {
-            return Err(missing());
-        }
-        let route = self.call_site(caller, call).ok_or_else(missing)?;
-        let key = route.dispatch_key().ok_or_else(missing)?;
-        if key != &UnitFunctionInstanceKey::for_entry(reader) || !route.delegation().is_empty() {
-            return Err(missing());
-        }
-        let token = self.arena.existing_source(key).ok_or_else(missing)?;
-        if self.source(token) != Some(key) {
-            return Err(missing());
-        }
+        let token = self
+            .checked_registered_direct_source(owner, caller, call, reader)
+            .ok_or_else(missing)?;
+        let key = self.source(token).ok_or_else(missing)?;
         functions.get(key).copied().ok_or_else(missing)
+    }
+
+    /// Bind an exact authored caller and callee to a frozen ordinary call
+    /// site. No dispatches, roots or source tokens are created here.
+    pub(in crate::ssa) fn checked_registered_direct_source(
+        &self,
+        owner: DeclarationId,
+        caller: SourceToken,
+        call: UnitExpressionId,
+        callee: DeclarationId,
+    ) -> Option<SourceToken> {
+        if owner == callee
+            || self.source(caller) != Some(&UnitFunctionInstanceKey::for_entry(owner))
+        {
+            return None;
+        }
+        let token = self.registered_direct_source(caller, call)?;
+        (self.source(token) == Some(&UnitFunctionInstanceKey::for_entry(callee))).then_some(token)
     }
 
     // Actual arena reservation and route publication after the caller's
@@ -99,6 +107,25 @@ impl UnitCallablePlan {
         self.routes.get(&caller)?.get(&expression)
     }
 
+    /// Resolve an already-registered ordinary direct dispatch source. This
+    /// lookup never adds a source token or treats a delegated route as direct.
+    pub(in crate::ssa) fn registered_direct_source(
+        &self,
+        caller: SourceToken,
+        expression: UnitExpressionId,
+    ) -> Option<SourceToken> {
+        let site = self.call_site(caller, expression)?;
+        let key = site.dispatch_key()?;
+        if !site.delegation().is_empty()
+            || key.is_specialized()
+            || !matches!(key.target(), UnitCallableTarget::Declaration(_))
+        {
+            return None;
+        }
+        let token = self.arena.existing_source(key)?;
+        (self.source(token) == Some(key)).then_some(token)
+    }
+
     pub(in crate::ssa) fn runtime_callback(
         &self,
         source: SourceToken,
@@ -131,7 +158,6 @@ impl UnitCallablePlan {
             .copied()
     }
 
-    #[cfg(test)]
     pub(in crate::ssa) fn borrowed_argument(
         &self,
         source: SourceToken,
@@ -141,6 +167,32 @@ impl UnitCallablePlan {
             .get(&source)?
             .get(&argument)
             .copied()
+    }
+
+    /// Consume custody only for the exact lambda of the same frozen named call.
+    /// A shared callable view never substitutes for this direct ABI authority.
+    pub(in crate::ssa) fn direct_capture_custody(
+        &self,
+        caller: SourceToken,
+        call: UnitExpressionId,
+        formation: UnitExpressionId,
+    ) -> Option<&BorrowedCallbackCustody> {
+        let receipt = self.borrowed_callback_custody.get(&(caller, call))?;
+        let dispatch = self.call_site(caller, call)?.dispatch_key()?;
+        (receipt.formation == formation
+            && &receipt.worker == dispatch
+            && !receipt.invokes.is_empty()
+            && self.borrowed_argument(caller, formation) == Some(receipt.callable))
+        .then_some(receipt)
+    }
+
+    pub(in crate::ssa) fn direct_capture_formation(
+        &self,
+        caller: SourceToken,
+        formation: UnitExpressionId,
+    ) -> Option<(UnitExpressionId, &BorrowedCallbackCustody)> {
+        let call = (*self.borrowed_callback_formation.get(&(caller, formation))?)?;
+        Some((call, self.direct_capture_custody(caller, call, formation)?))
     }
 
     /// Every concrete callable a source passes to a Borrow function parameter.
@@ -262,5 +314,43 @@ mod tests {
             .record_checked_route(caller, expression, &first, false, span)
             .unwrap();
         assert_eq!(plan, original);
+
+        let declaration_of = |resolved: &ResolvedUnitCallInstance| match resolved.key().target() {
+            UnitCallableTarget::Declaration(declaration) => declaration,
+            _ => panic!("expected a named declaration"),
+        };
+        let owner = declaration_of(&root);
+        let callee = declaration_of(&first);
+        assert_eq!(
+            plan.checked_registered_direct_source(owner, caller, expression, callee),
+            None,
+            "a resolved but nondispatching site cannot publish a source",
+        );
+
+        let mut dispatch_plan = UnitCallablePlan::default();
+        let caller = dispatch_plan.reserve_source(root.key(), span).unwrap();
+        let other = dispatch_plan.reserve_source(second.key(), span).unwrap();
+        dispatch_plan
+            .record_checked_route(caller, expression, &first, true, span)
+            .unwrap();
+        let callee_source = dispatch_plan.arena.existing_source(first.key()).unwrap();
+        assert_eq!(
+            dispatch_plan.checked_registered_direct_source(owner, caller, expression, callee),
+            Some(callee_source),
+        );
+        assert_eq!(
+            dispatch_plan.checked_registered_direct_source(owner, other, expression, callee),
+            None,
+        );
+        assert_eq!(
+            dispatch_plan.checked_registered_direct_source(
+                owner,
+                caller,
+                expression,
+                declaration_of(&second)
+            ),
+            None,
+            "another registered callee is not the target of this call",
+        );
     }
 }

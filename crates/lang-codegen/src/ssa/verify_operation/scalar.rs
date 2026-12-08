@@ -13,15 +13,20 @@ pub(super) fn float_contract(
     let Some(ty) = value_type(function, left) else {
         return false;
     };
-    matches!(
-        module.type_kind(ty),
-        Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
-    ) && single_value_result(results) == Some(ty)
-        && match (operator, right) {
-            (FloatOperator::Negate, None) => true,
-            (FloatOperator::Negate, Some(_)) | (_, None) => false,
-            (_, Some(right)) => value_type(function, right) == Some(ty),
-        }
+    let op = match operator {
+        FloatOperator::Negate => lang_codegen_kernel::scalar_op_contract::FloatOpKind::Negate,
+        _ => lang_codegen_kernel::scalar_op_contract::FloatOpKind::Binary,
+    };
+    lang_codegen_kernel::scalar_op_contract::float_contract_holds(
+        op,
+        matches!(
+            module.type_kind(ty),
+            Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
+        ),
+        single_value_result(results) == Some(ty),
+        right.is_some(),
+        right.is_some_and(|rhs| value_type(function, rhs) == Some(ty)),
+    )
 }
 
 pub(super) fn comparison_contract(
@@ -33,42 +38,48 @@ pub(super) fn comparison_contract(
     results: &[EntityType],
 ) -> bool {
     let left = value_type(function, left);
-    if left != value_type(function, right)
-        || !single_value_result(results).is_some_and(|ty| is_boolean(module, ty))
-    {
-        return false;
-    }
-    match operator {
+    let op = match operator {
         ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-            is_equality_type(module, left)
-                || matches!(
-                    left.and_then(|ty| module.type_kind(ty)),
-                    Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
-                )
-                || left.is_some_and(|ty| module.is_null_only(ty))
-                || left
-                    .and_then(|ty| module.inline_nullable(ty))
-                    .is_some_and(|(inner, niche)| {
-                        !niche
-                            && matches!(
-                                module.type_kind(inner),
-                                Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
-                            )
-                    })
+            lang_codegen_kernel::scalar_op_contract::ScalarComparisonKind::Equality
         }
         ComparisonOperator::LessThan
         | ComparisonOperator::LessThanOrEqual
         | ComparisonOperator::GreaterThan
-        | ComparisonOperator::GreaterThanOrEqual => matches!(
+        | ComparisonOperator::GreaterThanOrEqual => {
+            lang_codegen_kernel::scalar_op_contract::ScalarComparisonKind::Ordering
+        }
+    };
+    let is_equality_operand = is_equality_type(module, left)
+        || matches!(
             left.and_then(|ty| module.type_kind(ty)),
-            Some(
-                SsaTypeKind::Integer { .. }
-                    | SsaTypeKind::Char
-                    | SsaTypeKind::Float32
-                    | SsaTypeKind::Float64
-            )
-        ),
-    }
+            Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
+        )
+        || left.is_some_and(|ty| module.is_null_only(ty))
+        || left
+            .and_then(|ty| module.inline_nullable(ty))
+            .is_some_and(|(inner, niche)| {
+                !niche
+                    && matches!(
+                        module.type_kind(inner),
+                        Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
+                    )
+            });
+    let is_ordered_operand = matches!(
+        left.and_then(|ty| module.type_kind(ty)),
+        Some(
+            SsaTypeKind::Integer { .. }
+                | SsaTypeKind::Char
+                | SsaTypeKind::Float32
+                | SsaTypeKind::Float64
+        )
+    );
+    lang_codegen_kernel::scalar_op_contract::comparison_contract_holds(
+        op,
+        left == value_type(function, right),
+        single_value_result(results).is_some_and(|ty| is_boolean(module, ty)),
+        is_equality_operand,
+        is_ordered_operand,
+    )
 }
 
 pub(super) fn binary_contract(
@@ -84,17 +95,22 @@ pub(super) fn binary_contract(
     let Some(result) = single_value_result(results) else {
         return false;
     };
-    if left != right {
-        return false;
-    }
-    match operator {
+    let op = match operator {
         BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply => {
-            left == Some(result)
-                && matches!(module.type_kind(result), Some(SsaTypeKind::Integer { .. }))
+            lang_codegen_kernel::scalar_op_contract::BinaryOpKind::Arithmetic
         }
-        BinaryOperator::Equal => is_equality_type(module, left) && is_boolean(module, result),
-        BinaryOperator::LessThan => is_integer(module, left) && is_boolean(module, result),
-    }
+        BinaryOperator::Equal => lang_codegen_kernel::scalar_op_contract::BinaryOpKind::Equal,
+        BinaryOperator::LessThan => lang_codegen_kernel::scalar_op_contract::BinaryOpKind::LessThan,
+    };
+    lang_codegen_kernel::scalar_op_contract::binary_contract_holds(
+        op,
+        left == right,
+        left == Some(result),
+        matches!(module.type_kind(result), Some(SsaTypeKind::Integer { .. })),
+        is_boolean(module, result),
+        is_equality_type(module, left),
+        is_integer(module, left),
+    )
 }
 
 pub(super) fn checked_arithmetic_contract(
@@ -109,10 +125,12 @@ pub(super) fn checked_arithmetic_contract(
     let [EntityType::Value(result), EntityType::Value(failed)] = results else {
         return false;
     };
-    left == right
-        && left == Some(*result)
-        && is_integer(module, left)
-        && is_boolean(module, *failed)
+    lang_codegen_kernel::scalar_op_contract::checked_arithmetic_contract_holds(
+        left == right,
+        left == Some(*result),
+        is_integer(module, left),
+        is_boolean(module, *failed),
+    )
 }
 
 #[cfg(test)]

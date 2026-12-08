@@ -33,7 +33,7 @@ pub(super) struct Fixture {
     source_root: Option<&'static str>,
     pub(super) names: ValidatedCompilationUnitNames,
     pub(super) typed: ValidatedCompilationUnitTypes,
-    environment: TypeEnvironment,
+    pub(super) environment: TypeEnvironment,
 }
 
 impl Fixture {

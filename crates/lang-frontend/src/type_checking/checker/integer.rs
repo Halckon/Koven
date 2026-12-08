@@ -1,4 +1,4 @@
-use crate::type_checking::integer::integer_member;
+use crate::type_checking::integer::{IntegerOperationKind, integer_member};
 use crate::{
     ast::{ExpressionId, TypeRefId},
     parser::{CallArgument, Expression},
@@ -98,7 +98,12 @@ impl Checker<'_> {
                 falls_through: receiver_result.falls_through,
             }));
         }
-        let return_type = target_builtin.map_or(receiver_result.ty, |target| self.builtin(target));
+        let target_type = target_builtin.map_or(receiver_result.ty, |target| self.builtin(target));
+        let return_type = if operation_kind == IntegerOperationKind::ConvertOrNull {
+            self.types.intern(TypeKind::Nullable(target_type))
+        } else {
+            target_type
+        };
         let function = self.types.intern(TypeKind::Function {
             move_only: false,
             parameters: Vec::<FunctionParameterType>::new(),

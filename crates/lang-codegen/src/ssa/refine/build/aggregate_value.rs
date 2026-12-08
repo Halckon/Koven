@@ -342,7 +342,10 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Slot, LoweringError> {
         let op = if matches!(self.body.slots[owner.0], EntityType::Loan { .. }) {
-            ROp::SharedPayloadLoan { source: owner }
+            ROp::SharedPayloadLoan {
+                source: owner,
+                boxed: false,
+            }
         } else {
             let place = self.value(
                 ROp::SharedPayloadPlace { owner },

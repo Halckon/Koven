@@ -8,6 +8,8 @@ pub enum IntegerOperationKind {
     Invert,
     /// 按目标整数数学值域检查后转换；越界沿既有 Abort。
     CheckedConvert,
+    /// 按相同值域检查后转换；越界交付目标类型的 null。
+    ConvertOrNull,
 }
 
 /// Phase 2 已确认整数 receiver 的具名操作；下游不再解释成员拼写。
@@ -65,8 +67,14 @@ impl IntegerOperationDescriptor {
 
 /// compiler-bound 成员候选；仅在真实整数 receiver 上取得此身份。
 pub(crate) fn integer_member(name: &str) -> Option<(IntegerOperationKind, Option<BuiltinType>)> {
+    if name == "inv" {
+        return Some((IntegerOperationKind::Invert, None));
+    }
+    let (name, kind) = match name.strip_suffix("OrNull") {
+        Some(name) => (name, IntegerOperationKind::ConvertOrNull),
+        None => (name, IntegerOperationKind::CheckedConvert),
+    };
     let target = match name {
-        "inv" => return Some((IntegerOperationKind::Invert, None)),
         "toByte" => BuiltinType::Byte,
         "toShort" => BuiltinType::Short,
         "toInt" => BuiltinType::Int,
@@ -77,7 +85,7 @@ pub(crate) fn integer_member(name: &str) -> Option<(IntegerOperationKind, Option
         "toULong" => BuiltinType::ULong,
         _ => return None,
     };
-    Some((IntegerOperationKind::CheckedConvert, Some(target)))
+    Some((kind, Some(target)))
 }
 
 pub(crate) fn is_integer_builtin(builtin: BuiltinType) -> bool {

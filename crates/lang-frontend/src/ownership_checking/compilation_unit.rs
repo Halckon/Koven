@@ -8,6 +8,10 @@ pub use loan_bounded_forward_regions::{
     UnitBoundedBorrowMultiContinuationRegion, UnitBoundedBorrowMultiJoin,
     UnitBoundedBorrowSharedTail, UnitBoundedBorrowTailOrigin,
 };
+mod box_shared_argument;
+mod indexed_borrow_preparation;
+pub use box_shared_argument::UnitBoxSharedArgumentFact;
+pub use indexed_borrow_preparation::IndexedBorrowPreparation;
 mod drop_point;
 pub use drop_point::{
     UnitConditionalReceiverDropFact, UnitDropFact, UnitDropPoint, UnitDropTarget,
@@ -123,6 +127,7 @@ mod iteration;
 mod iteration_validation;
 mod map_iteration;
 mod map_iteration_validation;
+mod primitive_accessors;
 mod product;
 pub use guarded_capture_layout::UnitGuardedCaptureLayout;
 pub use map_iteration::*;
@@ -541,6 +546,8 @@ pub struct CompilationUnitOwnership {
     no_carry: loop_no_carry::CompletedNoCarry,
     pub(super) callable_provenance: super::callable_provenance::UnitCallableFacts,
     pub(super) borrow_results: super::borrow_result::UnitBorrowResults,
+    indexed_borrow_preparation: Option<IndexedBorrowPreparation>,
+    checked_indexed_local: Option<indexed_borrow_preparation::CheckedIndexedLocalPair>,
     pub(super) nested_ranges:
         std::collections::BTreeMap<crate::name_resolution::UnitSymbolId, NestedRangeBinding>,
     pub(super) borrow_return_origins:
@@ -597,6 +604,8 @@ pub struct CompilationUnitOwnership {
     borrow_forward_transports: Vec<UnitBorrowForwardTransportFact>,
     borrow_call_prefix_ends: Vec<UnitBorrowCallPrefixEndFact>,
     loans: Vec<UnitLoanFact>,
+    box_shared_arguments:
+        std::collections::BTreeMap<UnitExpressionId, Option<UnitBoxSharedArgumentFact>>,
     value_deliveries: Vec<UnitValueDeliveryFact>,
     rc_effects: Vec<UnitRcOwnershipEffect>,
     string_effects: Vec<UnitStringOwnershipEffect>,
@@ -638,6 +647,7 @@ impl ValidatedCompilationUnitOwnership {
 
 pub use analysis::check_compilation_unit_ownership;
 pub(crate) use analysis::check_compilation_unit_ownership_recovering;
+pub(super) use analysis::check_with_mixed_loop_capture;
 pub use dataflow::ConditionalRangeCustody;
 mod nested_range_binding;
 #[doc(hidden)]

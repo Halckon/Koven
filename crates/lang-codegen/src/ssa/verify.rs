@@ -1,3 +1,4 @@
+mod borrowed_tag;
 mod dominance;
 pub(crate) mod scoped_effects;
 pub(crate) mod scoped_owning_callable;
@@ -175,12 +176,14 @@ pub(in crate::ssa) fn verify_function_structure(
     }
 
     if let Some(receiver) = function.receiver {
-        let valid_receiver = !matches!(receiver, EntityType::Place(_))
-            && function.blocks[0]
+        let valid_receiver = lang_codegen_kernel::function_header_gate::is_valid_instance_receiver(
+            matches!(receiver, EntityType::Place(_)),
+            function.blocks[0]
                 .parameters
                 .first()
                 .and_then(|parameter| function.entity(*parameter))
-                .is_some_and(|parameter| parameter.ty == receiver);
+                .is_some_and(|parameter| parameter.ty == receiver),
+        );
         if !valid_receiver {
             errors.push(function_error(
                 function,
@@ -191,11 +194,12 @@ pub(in crate::ssa) fn verify_function_structure(
         }
     }
 
-    if function.never_returns
-        && (!function.return_types.is_empty()
-            || function.borrow_return.is_some()
-            || function.carrier_return.is_some())
-    {
+    if !lang_codegen_kernel::function_header_gate::is_valid_never_returns_header(
+        function.never_returns,
+        function.return_types.len(),
+        function.borrow_return.is_some(),
+        function.carrier_return.is_some(),
+    ) {
         errors.push(function_error(
             function,
             VerifyErrorKind::OperationContract {
@@ -603,23 +607,33 @@ pub(in crate::ssa) fn verify_cfg_types(
                 );
             }
             TerminatorKind::Return { values } => {
-                if function.borrow_return.is_some() || function.never_returns {
-                    errors.push(VerifyError {
-                        kind: VerifyErrorKind::ReturnType { index: 0 },
-                        location: VerifyLocation::Terminator(block.id),
-                        origin: Some(terminator.origin.clone()),
-                    });
+                let header_and_arity_valid =
+                    lang_codegen_kernel::function_header_gate::is_valid_normal_return_terminator(
+                        function.borrow_return.is_some(),
+                        function.never_returns,
+                        values.len(),
+                        function.return_types.len(),
+                    );
+                if !header_and_arity_valid {
+                    if function.borrow_return.is_some() || function.never_returns {
+                        errors.push(VerifyError {
+                            kind: VerifyErrorKind::ReturnType { index: 0 },
+                            location: VerifyLocation::Terminator(block.id),
+                            origin: Some(terminator.origin.clone()),
+                        });
+                    }
+                    if values.len() != function.return_types.len() {
+                        errors.push(VerifyError {
+                            kind: VerifyErrorKind::ReturnArity {
+                                expected: function.return_types.len(),
+                                actual: values.len(),
+                            },
+                            location: VerifyLocation::Terminator(block.id),
+                            origin: Some(terminator.origin.clone()),
+                        });
+                    }
                 }
-                if values.len() != function.return_types.len() {
-                    errors.push(VerifyError {
-                        kind: VerifyErrorKind::ReturnArity {
-                            expected: function.return_types.len(),
-                            actual: values.len(),
-                        },
-                        location: VerifyLocation::Terminator(block.id),
-                        origin: Some(terminator.origin.clone()),
-                    });
-                } else {
+                if values.len() == function.return_types.len() {
                     for (index, (value, expected)) in
                         values.iter().zip(&function.return_types).enumerate()
                     {
@@ -742,7 +756,10 @@ fn verify_non_null_edge(
         .block(edge.target)
         .expect("structure phase proved edge target existence");
     let location = VerifyLocation::Edge { source, successor };
-    if target.parameters.len() != edge.arguments.len() + 1 {
+    if !lang_codegen_kernel::function_header_gate::is_valid_non_null_edge_arity(
+        target.parameters.len(),
+        edge.arguments.len(),
+    ) {
         errors.push(VerifyError {
             kind: VerifyErrorKind::EdgeArity {
                 expected: target.parameters.len(),
@@ -775,13 +792,14 @@ fn verify_non_null_edge(
         .entity(nullable)
         .and_then(|entity| match entity.ty {
             EntityType::Value(owner) => module.nullable_inner(owner),
-            EntityType::Loan { target, .. } => {
+            EntityType::Loan { kind, target } => {
                 if let Some(SsaTypeKind::NullableHandle { inner }) = module.type_kind(target) {
-                    return matches!(
-                        module.type_kind(*inner),
-                        Some(SsaTypeKind::SharedOwner { .. })
-                    )
-                    .then_some(*inner);
+                    let handle = module.type_kind(*inner);
+                    let class_shape = kind == super::model::LoanKind::Shared
+                        && matches!(handle, Some(SsaTypeKind::HeapOwner { payload: Some(payload), boxed: false, .. })
+                            if matches!(module.type_kind(*payload), Some(SsaTypeKind::Aggregate { .. })));
+                    return (class_shape || matches!(handle, Some(SsaTypeKind::SharedOwner { .. })))
+                        .then_some(*inner);
                 }
                 module.nullable_string_payload(target)
             }
@@ -790,7 +808,7 @@ fn verify_non_null_edge(
     let Some(inner) = inner else {
         errors.push(VerifyError {
             kind: VerifyErrorKind::OperationContract {
-                reason: "nullable branch requires a nullable owner, a String? loan, or an Rc? loan",
+                reason: "nullable branch requires a nullable owner or a supported nullable loan",
             },
             location,
             origin: Some(origin.clone()),
@@ -855,8 +873,12 @@ fn non_null_target_is_proof_closed(
             } => {
                 when_null.target != target
                     && (when_non_null.target != target
-                        || (*view == expected_view
-                            && unique_source.is_none_or(|source| source == block.id)))
+                        || lang_codegen_kernel::function_header_gate::is_proof_closed_non_null_edge(
+                            unique_source.is_some(),
+                            target.index() == 0,
+                            *view == expected_view,
+                            unique_source.is_some_and(|source| source == block.id),
+                        ))
             }
             TerminatorKind::Return { .. }
             | TerminatorKind::RangeReturn { .. }

@@ -464,6 +464,11 @@ pub enum BuiltinType {
 }
 
 impl BuiltinType {
+    pub(in crate::type_checking) fn has_hashable_implementation(self) -> bool {
+        super::integer::is_integer_builtin(self)
+            || matches!(self, Self::Boolean | Self::Char | Self::String)
+    }
+
     /// 全部编译器内建类型的规范声明顺序。
     pub const ALL: [Self; 18] = [
         Self::Byte,

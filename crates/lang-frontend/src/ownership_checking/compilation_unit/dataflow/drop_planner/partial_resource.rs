@@ -149,6 +149,24 @@ fn partial_edges(
     root: UnitSymbolId,
     reinit: Option<PartialResourceReinitEdge>,
 ) -> Option<PartialResourceEdges> {
+    partial_edges_with_implicit(
+        checker,
+        control,
+        (arms.map(Some), incoming, continuations),
+        call,
+        root,
+        reinit,
+    )
+}
+
+fn partial_edges_with_implicit(
+    checker: &Checker<'_>,
+    control: UnitExpressionId,
+    (arms, incoming, continuations): ([Option<StatementId>; 2], &ValueState, &[ValueState]),
+    call: UnitExpressionId,
+    root: UnitSymbolId,
+    reinit: Option<PartialResourceReinitEdge>,
+) -> Option<PartialResourceEdges> {
     let [then, otherwise] = continuations else {
         return None;
     };
@@ -178,7 +196,7 @@ fn partial_edges(
         (false, true) => 1,
         _ => return None,
     };
-    if reinit.is_none() && arm_expression(checker, arms[absent_arm]) != Some(transferred.call) {
+    if reinit.is_none() && arm_expression(checker, arms[absent_arm]?) != Some(transferred.call) {
         return None;
     }
     let missing = &continuations[absent_arm].values;
@@ -332,6 +350,12 @@ fn two_arm_statements(
 pub(super) struct Preparation {
     sites: Option<BTreeMap<UnitExpressionId, Site>>,
     pub(super) fresh_loop: Option<Box<fresh_loop::Watch>>,
+    pub(super) mixed_loop_plans: Option<
+        Vec<(
+            UnitOwnershipDeferredFact,
+            crate::ownership_checking::MixedLoopPlan,
+        )>,
+    >,
     pub(super) loop_receipts:
         BTreeMap<UnitExpressionId, crate::ownership_checking::PreparedLoopResource>,
     pending: Option<ReturnCandidate>,
