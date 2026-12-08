@@ -180,9 +180,21 @@ fun work(count: Int, skip: Boolean): Unit {
             candidate.cleanup.explicit.point
         );
         assert_ne!(candidate.cleanup.split.transferred.call, id);
+        // Capturing a mixed-loop proof restores existing ordinary planner rows.
+        // Only the conditional carrier action stays out of those rows.
+        for edge in [&candidate.cleanup.natural, &candidate.cleanup.explicit] {
+            let at_point = owned
+                .drops()
+                .iter()
+                .filter(|fact| fact.point() == edge.point);
+            assert!(at_point.clone().eq(ordinary(edge).iter()));
+            assert!(at_point.into_iter().all(|fact| {
+                fact.target() != crate::ownership_checking::UnitDropTarget::Named(edge.root)
+            }));
+        }
         assert!(
-            owned.drops().is_empty(),
-            "no synthesized ordinary drop publication"
+            !owned.drops().is_empty(),
+            "ordinary drops must be preserved"
         );
 
         assert!(
