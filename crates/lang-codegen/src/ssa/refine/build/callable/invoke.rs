@@ -18,6 +18,15 @@ impl Builder<'_, '_> {
         if let (Expression::Name, callee_span) = self.node(root)?
             && let Ok(symbol) = self.reference(callee_span)
         {
+            if let Some(worker) = self.direct_capture_worker.as_ref() {
+                let exact = worker.invokes.contains(&self.unit(expression));
+                if symbol == worker.formal || exact {
+                    if symbol != worker.formal || !exact || root != callee {
+                        return Err(error(LoweringErrorKind::MissingFact, span));
+                    }
+                    return Ok(Some(PreparedCallee::DirectCaptureWorker));
+                }
+            }
             if let Some(&loan) = self.borrowed.get(&symbol) {
                 if let RefineBody::Lambda(thunk) = &self.inputs.body
                     && let Some(target) = thunk
@@ -66,6 +75,31 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<(Lowered, Option<ExpressionId>), LoweringError> {
         let (op, consumed_callee) = match prepared {
+            PreparedCallee::DirectCaptureWorker => {
+                let id = self.unit(expression);
+                if !self.is_unit(return_type) {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                let worker = self
+                    .direct_capture_worker
+                    .as_mut()
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                if !worker.invokes.contains(&id) {
+                    return Err(error(LoweringErrorKind::MissingFact, span));
+                }
+                worker.emitted.insert(id);
+                let mut transported = worker.capture_slots.clone();
+                transported.extend(arguments);
+                (
+                    ROp::DirectCall {
+                        callee: worker.thunk,
+                        receiver: None,
+                        arguments: transported,
+                    },
+                    None,
+                )
+            }
+
             PreparedCallee::OpenedCapture(view) => {
                 if !arguments.is_empty() || !self.is_unit(return_type) {
                     return Err(error(LoweringErrorKind::InvalidModel, span));

@@ -1,6 +1,7 @@
 //! SPEC-0197 compilation-unit source callable mapping、选择与 typed descriptor。
 mod candidate;
 mod descriptor;
+mod diagnostics;
 use crate::{
     ast::{ExpressionId, TypeRefId},
     diagnostic::{Diagnostic, Severity, codes},
@@ -727,6 +728,7 @@ impl BodyChecker<'_> {
             }
             _ => false,
         };
+        let direct_name = matches!(callee_payload, Expression::Name);
         let call_pending = deferred
             || pending_instance
             || pending_receiver
@@ -771,6 +773,71 @@ impl BodyChecker<'_> {
             }
         }
         if call_pending {
+            if deferred
+                && ordinary
+                && returns
+                && arguments_exit
+                && !pending_instance
+                && !pending_receiver
+                && candidate_types.is_none()
+                && !self.storage_value_is_pending(callee_id)
+                && let [argument] = arguments
+                && mapping == [0]
+                && direct_name
+                && argument.mode_marker.is_none()
+                && let UnitCallTarget::Declaration(declaration) = candidate.target
+                && candidate.receiver.is_none()
+                && candidate.type_parameters.is_empty()
+                && candidate.instance_arguments.is_empty()
+                && candidate.cross_thread_parameters.is_empty()
+                && candidate.result_source == crate::type_checking::CallableResultSource::Owned
+                && let [parameter] = candidate.parameters.as_slice()
+                && parameter.mode == ParameterMode::Borrow
+                && let Some(&(box_receiver, payload)) = self
+                    .parts
+                    .deferred_box_payload_reads
+                    .get(&UnitExpressionId::new(source, argument.value))
+                && parameter.ty == payload
+            {
+                let callee_span = self
+                    .file(source)
+                    .ast()
+                    .expressions()
+                    .get(callee)
+                    .map_err(TypeCheckingError::from)?
+                    .span();
+                // An overload trial is not a selected callable. Require the
+                // unique name-resolution declaration, independent of its trial.
+                if self.reference(source, callee_span, Namespace::Value)
+                    == Some(&UnitReferenceTarget::Declaration(declaration))
+                {
+                    let call = UnitExpressionId::new(source, expression);
+                    let operand = UnitExpressionId::new(source, argument.value);
+                    self.parts
+                        .deferred_box_shared_calls
+                        .insert(call, (declaration, operand));
+                    if self.is_borrowed_enum_box_field(box_receiver)? {
+                        // Resolve only this child and recheck the normal argument
+                        // gate. No unrelated deferred fact becomes ordinary.
+                        let placeholder = self.parts.expression_types.insert(operand, payload);
+                        if !self.has_unresolved_argument_facts_since(argument_start.deferred_facts)
+                        {
+                            self.record_call(
+                                source, expression, callee, arguments, &candidate, mapping,
+                            );
+                            return Ok(ExpressionCheck {
+                                ty: candidate.return_type,
+                                falls_through: true,
+                            });
+                        }
+                        if let Some(placeholder) = placeholder {
+                            self.parts.expression_types.insert(operand, placeholder);
+                        } else {
+                            self.parts.expression_types.remove(&operand);
+                        }
+                    }
+                }
+            }
             return Ok(self.unresolved_call());
         }
         if let Some(types) = candidate_types {
@@ -785,6 +852,9 @@ impl BodyChecker<'_> {
                     .chain(candidate.receiver.iter_mut().map(|(_, ty)| ty)),
             )?;
         }
+        self.note_typed_box_shared_call(
+            source, expression, callee, arguments, &candidate, mapping,
+        )?;
         self.record_call(source, expression, callee, arguments, &candidate, mapping);
         Ok(ExpressionCheck {
             ty: candidate.return_type,
@@ -793,131 +863,100 @@ impl BodyChecker<'_> {
         })
     }
 
-    fn has_argument_errors_since(&self, start: ArgumentCheckStart) -> bool {
-        self.diagnostics[start.diagnostics..]
-            .iter()
-            .any(|diagnostic| diagnostic.severity() == Severity::Error)
-    }
-
-    fn emit_call_argument_mismatch(
+    /// 刷新分支把 `Box.value` 定型为普通只读投影；对借用 enum 载荷中的 Box 字段，
+    /// 仍发布与 main 普通分支相同的 Box 共享调用事实，供所有权与 `borrowed_box` 降级使用。
+    fn note_typed_box_shared_call(
         &mut self,
         source: SourceUnitId,
-        argument: &CallArgument,
-        parameter_span: Option<Span>,
-        expected: UnitTypeId,
-        actual: UnitTypeId,
+        expression: ExpressionId,
+        callee: ExpressionId,
+        arguments: &[CallArgument],
+        candidate: &CallCandidate,
+        mapping: &[usize],
     ) -> Result<(), CompilationUnitTypeError> {
-        let primary = self
+        let [argument] = arguments else {
+            return Ok(());
+        };
+        let operand = UnitExpressionId::new(source, argument.value);
+        let (UnitCallTarget::Declaration(declaration), [parameter], Some(&box_receiver)) = (
+            candidate.target,
+            candidate.parameters.as_slice(),
+            self.parts.box_value_receivers.get(&operand),
+        ) else {
+            return Ok(());
+        };
+        let callee_node = self
             .file(source)
             .ast()
             .expressions()
-            .get(argument.value)
-            .map_err(TypeCheckingError::from)?
-            .span();
-        self.emit_maybe_label(
-            codes::TYPE_MISMATCH,
-            "expression type does not match the expected type",
-            primary,
-            parameter_span,
-            format!(
-                "expected {}, found {}",
-                self.type_name(expected),
-                self.type_name(actual)
-            ),
-        )
-    }
-
-    fn validate_inout_argument(
-        &mut self,
-        source: SourceUnitId,
-        argument: &CallArgument,
-        parameter: &MappedParameter<UnitTypeId>,
-    ) -> Result<bool, CompilationUnitTypeError> {
-        let Some(marker @ ParameterModeMarker::Inout(_)) = argument.mode_marker else {
-            return Ok(true);
-        };
-        if parameter.mode != crate::type_checking::ParameterMode::Inout
-            || self.is_mutable_inout_place(source, argument.value)?
+            .get(callee)
+            .map_err(TypeCheckingError::from)?;
+        if mapping != [0]
+            || argument.mode_marker.is_some()
+            || !matches!(callee_node.payload(), Expression::Name)
+            || candidate.receiver.is_some()
+            || !candidate.type_parameters.is_empty()
+            || !candidate.instance_arguments.is_empty()
+            || !candidate.cross_thread_parameters.is_empty()
+            || candidate.result_source != crate::type_checking::CallableResultSource::Owned
+            || parameter.mode != ParameterMode::Borrow
+            || self.parts.expression_types.get(&operand) != Some(&parameter.ty)
+            || self.reference(source, callee_node.span(), Namespace::Value)
+                != Some(&UnitReferenceTarget::Declaration(declaration))
+            || !self.is_borrowed_enum_box_field(box_receiver)?
         {
-            return Ok(true);
+            return Ok(());
         }
-        self.emit_mapping_error(MappingError::Mode {
-            primary: parameter_mode_span(marker),
-            parameter: parameter.span,
-        })?;
-        Ok(false)
+        self.parts
+            .deferred_box_payload_reads
+            .insert(operand, (box_receiver, parameter.ty));
+        self.parts.deferred_box_shared_calls.insert(
+            UnitExpressionId::new(source, expression),
+            (declaration, operand),
+        );
+        Ok(())
     }
 
-    fn overload_failure(
-        &mut self,
-        callee_span: crate::source::Span,
-        no_match: bool,
-    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
-        self.emit(
-            if no_match {
-                codes::NO_MATCHING_OVERLOAD
-            } else {
-                codes::AMBIGUOUS_CALL
-            },
-            if no_match {
-                "no overload matches the call arguments"
-            } else {
-                "call is ambiguous between multiple overloads"
-            },
-            callee_span,
-        )?;
-        Ok(ExpressionCheck {
-            ty: self.error_type(),
-            falls_through: true,
-        })
-    }
-
-    fn ambiguous_overload(
-        &mut self,
-        callee_span: crate::source::Span,
-        declarations: &[crate::source::Span],
-    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
-        let code = codes::catalog()?.resolve(codes::AMBIGUOUS_CALL)?;
-        let mut diagnostic = Diagnostic::new(
-            self.sources,
-            Severity::Error,
-            code,
-            "call remains ambiguous after argument type checking",
-            callee_span,
-        )?;
-        for &span in declarations {
-            diagnostic.add_label(self.sources, span, "matching callable declared here")?;
+    fn is_borrowed_enum_box_field(
+        &self,
+        receiver: UnitExpressionId,
+    ) -> Result<bool, CompilationUnitTypeError> {
+        use crate::type_checking::{
+            NullableWhenSubjectCategory, UnitAggregateProjectionKind,
+            UnitAggregateProjectionReceiver,
+        };
+        let Some(projection) = self.parts.aggregate_projections.iter().rev().find(|entry| {
+            entry.expression() == receiver && entry.kind() == UnitAggregateProjectionKind::Field
+        }) else {
+            return Ok(false);
+        };
+        let UnitAggregateProjectionReceiver::Expression(base) = projection.receiver() else {
+            return Ok(false);
+        };
+        if !matches!(
+            self.parts
+                .expression_types
+                .get(&base)
+                .and_then(|ty| self.signatures.types().get(*ty)),
+            Some(UnitTypeKind::EnumCase { .. })
+        ) {
+            return Ok(false);
         }
-        self.diagnostics.push(diagnostic);
-        Ok(ExpressionCheck {
-            ty: self.error_type(),
-            falls_through: true,
-        })
-    }
-
-    pub(super) fn emit_mapping_error(
-        &mut self,
-        error: MappingError,
-    ) -> Result<(), CompilationUnitTypeError> {
-        match error {
-            MappingError::Named(primary) => self.emit(
-                codes::INVALID_NAMED_ARGUMENT,
-                "named argument does not map uniquely to a callable parameter",
-                primary,
-            ),
-            MappingError::Arity(primary) => self.emit(
-                codes::CALL_ARGUMENT_ARITY,
-                "call must fill every parameter exactly once",
-                primary,
-            ),
-            MappingError::Mode { primary, parameter } => self.emit_maybe_label(
-                codes::CALL_ARGUMENT_MODE,
-                "argument marker does not match the parameter contract",
-                primary,
-                parameter,
-                "parameter contract declared here",
-            ),
-        }
+        let node = self
+            .file(base.source_unit())
+            .ast()
+            .expressions()
+            .get(base.expression())
+            .map_err(TypeCheckingError::from)?;
+        let Some(UnitReferenceTarget::Symbol(symbol)) =
+            self.reference(base.source_unit(), node.span(), Namespace::Value)
+        else {
+            return Ok(false);
+        };
+        Ok(matches!(node.payload(), Expression::Name)
+            && !self.lexical_borrow_bindings.contains(symbol)
+            && self.non_null_assertion_source_category(base.source_unit(), base.expression())?
+                == NullableWhenSubjectCategory::BorrowRoot)
     }
 }
 

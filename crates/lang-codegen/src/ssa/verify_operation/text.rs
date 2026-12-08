@@ -40,6 +40,12 @@ pub(super) fn string_from_scalar_contract(
         Some(SsaTypeKind::Integer { bits: 64, .. }) => {
             lang_codegen_kernel::text_op_contract::StringScalarSourceKind::IntWidth64
         }
+        Some(SsaTypeKind::Float32) => {
+            lang_codegen_kernel::text_op_contract::StringScalarSourceKind::Float32
+        }
+        Some(SsaTypeKind::Float64) => {
+            lang_codegen_kernel::text_op_contract::StringScalarSourceKind::Float64
+        }
         _ => lang_codegen_kernel::text_op_contract::StringScalarSourceKind::Other,
     };
     let result_is_string =

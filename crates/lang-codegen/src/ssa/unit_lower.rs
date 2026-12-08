@@ -4,7 +4,9 @@ pub(in crate::ssa) mod orchestrate;
 use orchestrate::lower_unit_from_facts;
 #[cfg(all(test, feature = "loan-observation-test-support"))]
 pub(in crate::ssa) use orchestrate::observe_final_verifier;
-pub(crate) use orchestrate::{lower_prepared_loop_resource_unit, lower_prepared_resource_unit};
+pub(crate) use orchestrate::{
+    lower_prepared_loop_resource_unit, lower_prepared_mixed_loop_unit, lower_prepared_resource_unit,
+};
 
 mod aggregate;
 mod borrow;

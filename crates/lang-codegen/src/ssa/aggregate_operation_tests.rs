@@ -1,4 +1,5 @@
 mod box_unbox;
+mod shared_tagged;
 mod tagged;
 mod value_enum_field;
 

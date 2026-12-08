@@ -367,6 +367,68 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// Check a deferred Box call on the actual normal operand edge without
+    /// exporting a Unit loan or treating the payload as an assignable place.
+    pub(super) fn hold_deferred_box_argument(
+        &mut self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        state: &mut State,
+    ) -> Result<Option<super::super::UnitBoxSharedArgumentFact>, OwnershipCheckingError> {
+        let ordinary = self.typed.typed_box_shared_call(call);
+        let Some((declaration, selected)) =
+            ordinary.or_else(|| self.typed.deferred_box_shared_call(call))
+        else {
+            return Ok(None);
+        };
+        if selected != argument {
+            return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
+                source_unit: call.source_unit().index(),
+                expression: argument.expression().index(),
+            });
+        }
+        let Some((receiver, payload)) = self.typed.box_payload_projection(argument) else {
+            return Ok(None);
+        };
+        let Some(place) = self.place(receiver.expression())? else {
+            // Unproven backing storage remains deferred; never synthesize a
+            // temporary owner or a payload place from the member spelling.
+            return Ok(None);
+        };
+        let canonical = self.canonical_borrow_place(&place, state);
+        if place.as_field_path().is_none()
+            || canonical.as_field_path().is_none()
+            || (ordinary.is_some()
+                && (place != canonical || place.as_field_path().is_none_or(|path| path.len() != 1)))
+        {
+            return Ok(None);
+        }
+        let span = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(argument.expression())?
+            .span();
+        if self.access_place(&place, AccessKind::SharedLoan, span, None, state)? {
+            state.loans.push(super::ActiveLoan {
+                owner: super::ActiveLoanOwner::Call(call),
+                target: super::ActiveLoanTarget::Place(canonical.clone()),
+                kind: super::LoanKind::Shared,
+                reserved: false,
+                origin: span,
+            });
+            return Ok(Some(super::super::UnitBoxSharedArgumentFact {
+                call,
+                argument,
+                receiver,
+                declaration,
+                payload,
+                backing: canonical,
+                ordinary: ordinary.is_some(),
+            }));
+        }
+        Ok(None)
+    }
     pub(super) fn report_rc_payload_move(
         &mut self,
         receiver: ExpressionId,

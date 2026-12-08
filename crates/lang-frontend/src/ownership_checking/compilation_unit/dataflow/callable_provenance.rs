@@ -11,7 +11,6 @@ use crate::{
         OwnershipCheckingError, UnitCallableOrigin, UnitCallableOriginFact,
         UnitClosureCallableReturnSummary, UnitPointerCallableReturnOrigin,
         UnitPointerCallableReturnSummary,
-        borrow_result::ReturnSource,
         callable_provenance::{
             InterpolationEvaluations, UnitCallableFacts,
             graph::{Collector, NodeId, ReturnFrame},
@@ -41,8 +40,9 @@ struct ExpressionFrame {
     alias_covered: bool,
     alias_witnesses: BTreeSet<UnitExpressionId>,
     previous: Option<ReturnFrame<UnitCallableTarget, UnitTypeId, UnitExpressionId>>,
-    previous_borrow: Option<ReturnSource<UnitSymbolId>>,
+    previous_borrow: Option<super::borrow_result::BorrowReturnContext>,
     previous_borrow_delivery: bool,
+    previous_indexed_caller: Option<crate::type_checking::UnitItemId>,
     diagnostic_count: usize,
 }
 
@@ -345,6 +345,11 @@ impl Checker<'_> {
         } else {
             None
         };
+        let previous_indexed_caller = if is_lambda {
+            self.indexed_caller_item.take()
+        } else {
+            None
+        };
         let previous_borrow_delivery = if is_lambda {
             std::mem::replace(&mut self.checking_borrow_return, false)
         } else {
@@ -361,6 +366,7 @@ impl Checker<'_> {
             previous,
             previous_borrow,
             previous_borrow_delivery,
+            previous_indexed_caller,
             diagnostic_count: self.diagnostics.len(),
         })
     }
@@ -381,11 +387,13 @@ impl Checker<'_> {
             previous,
             previous_borrow,
             previous_borrow_delivery,
+            previous_indexed_caller,
             diagnostic_count,
         } = frame;
         self.checking_borrow_return = previous_borrow_delivery;
         if matches!(expression, Expression::Lambda { .. }) {
             self.current_borrow_return = previous_borrow;
+            self.indexed_caller_item = previous_indexed_caller;
             self.callable_sources.active_return = previous;
         }
         let mut flows = checked?;

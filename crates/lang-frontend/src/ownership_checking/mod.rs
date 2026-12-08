@@ -26,9 +26,10 @@ mod cleanup_condition_kernel_kani;
 #[cfg(test)]
 mod cleanup_condition_kernel_tests;
 mod compilation_unit;
+
 pub use compilation_unit::{
-    PreparedLoopResource, PreparedPartialResource, PreparedResourceColumn,
-    UnitDirectSharedDeclaration,
+    IndexedBorrowPreparation, PreparedLoopResource, PreparedPartialResource,
+    PreparedResourceColumn, UnitBoxSharedArgumentFact, UnitDirectSharedDeclaration,
 };
 mod const_handoff;
 mod constant;
@@ -340,3 +341,13 @@ pub use compilation_unit::ScopedNestedCallableReceipt;
 pub use compilation_unit::SealedNullableLoop;
 
 pub use compilation_unit::UnitPendingOwnedCallable;
+
+mod mixed_loop_cleanup;
+pub(crate) use mixed_loop_cleanup::prepare_final_unit;
+#[cfg(any(test, feature = "loan-observation-test-support"))]
+#[doc(hidden)]
+pub use mixed_loop_cleanup::prepare_mixed_loop_cleanup as check_with_mixed_loop_cleanup;
+#[doc(hidden)]
+pub use mixed_loop_cleanup::{
+    MixedLoopCleanupProof, MixedLoopPlan, MixedLoopTransfer, prepare_mixed_loop_cleanup,
+};

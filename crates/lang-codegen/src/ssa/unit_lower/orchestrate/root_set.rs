@@ -45,6 +45,8 @@ pub(in crate::ssa::unit_lower) fn lower_process_display(
         ((&[entry], false), Some(display)),
         None,
         None,
+        None,
+        None,
         #[cfg(test)]
         None,
     )?;

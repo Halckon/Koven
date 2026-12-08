@@ -96,6 +96,122 @@ impl super::super::RefineInputs<'_> {
         })
     }
 
+    /// A single Shared call loan of this exact temporary ends before its
+    /// only cleanup at normal return. Both rows come from the same indexed
+    /// ownership product; a matching argument type alone is not sufficient.
+    pub(in crate::ssa::refine) fn closed_shared_temporary_argument(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+    ) -> bool {
+        use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
+        if call.source_unit() != self.source_unit || argument.source_unit() != self.source_unit {
+            return false;
+        }
+        let Some(index) = self.drop_index else {
+            return false;
+        };
+        let loans = self.owned.loans();
+        let Some(loan) = index.exact_call_loan(call, argument, loans) else {
+            return false;
+        };
+        if index.call_loan_count(call, loans) != 1
+            || loan.kind() != LoanKind::Shared
+            || loan.target() != &UnitLoanTarget::Temporary(argument)
+        {
+            return false;
+        }
+        let point = UnitDropPoint::CallReturn(call);
+        let ends = self.owned.direct_call_loan_ends();
+        let ([end], 1) = (
+            index.direct_call_end_rows(point, ends),
+            index.direct_call_end_count(call, ends),
+        ) else {
+            return false;
+        };
+        let Some(end) = ends.get(*end) else {
+            return false;
+        };
+        if end.point() != point
+            || end.loan() != loan
+            || end.preceding_drops() != 0
+            || end.preceding_call_loan_ends() != 0
+        {
+            return false;
+        }
+        let drops = self.owned.drops();
+        let [drop] = index.emission_rows(point, drops) else {
+            return false;
+        };
+        let Ok(node) = self.parsed.ast().expressions().get(argument.expression()) else {
+            return false;
+        };
+        drops.get(*drop).is_some_and(|row| {
+            row.point() == point
+                && row.target() == UnitDropTarget::Temporary(argument)
+                && row.value_origin() == node.span()
+                && !row.is_conditional_temporary()
+        })
+    }
+
+    /// The last inline operand has no later evaluation that could leave
+    /// the call while its independent capture loans are live.
+    pub(in crate::ssa::refine) fn direct_capture_argument(
+        &self,
+        call: UnitExpressionId,
+        operand: UnitExpressionId,
+        parameter: usize,
+    ) -> Option<super::super::DirectCaptureWorker> {
+        use lang_frontend::{parser::Expression, type_checking::ParameterMode};
+        let route = *self.direct_capture_calls?.get(&call)?;
+        let proof = self
+            .source_plan
+            .direct_capture_custody(self.source_token, call, operand)?;
+        let typed = self.typed.call(call)?;
+        let node = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(call.expression())
+            .ok()?;
+        let Expression::Call { arguments, .. } = node.payload() else {
+            return None;
+        };
+        let facts = self.owned.loans();
+        let loan = self
+            .drop_index
+            .and_then(|index| index.exact_call_loan(call, operand, facts))?;
+        if route.caller != self.source_token
+            || route.outer_call != call
+            || route.formation != operand
+            || proof.parameter_index != parameter
+            || proof.argument_index.checked_add(1) != Some(arguments.len())
+            || arguments.last()?.value != operand.expression()
+            || call.source_unit() != self.source_unit
+            || typed.receiver().is_some()
+            || typed.aborts()
+            || typed.prints_line()
+            || typed.text_primitive().is_some()
+            || typed.borrow_return().is_some()
+            || self.owned.callback_cleanup(call).is_some()
+            || self.owned.pending_owned_callable_at(call).is_some()
+            || self.owned.named_callable_cleanup(call).is_some()
+            || self.owned.computed_callee_cleanup(call).is_some()
+            || self
+                .source_plan
+                .scoped_site(self.source_token, call)
+                .is_some()
+            || typed
+                .arguments()
+                .iter()
+                .any(|arg| arg.mode() == ParameterMode::Inout)
+            || !is_temporary_shared(loan, operand)
+        {
+            return None;
+        }
+        Some(route)
+    }
+
     /// Copies into nullable storage borrow the exact computed argument, not an
     /// unrelated Place, receiver loan or another source unit's local ID.
     pub(in crate::ssa::refine) fn has_shared_argument_temporary(

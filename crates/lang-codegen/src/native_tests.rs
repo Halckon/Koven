@@ -200,20 +200,12 @@ fn standard_println_links_and_writes_exact_utf8_stdout() {
     assert_eq!(run.stdout, "Hello, World!\n你好\n".as_bytes());
     assert!(run.stderr.is_empty(), "{run:?}");
 
-    // SPEC-0877 起浮点插值可构建，原拒绝见证改为对象产出对照。
-    let interpolated = UnitSource::analyze(
+    let run = emit_link_and_run(
         "interpolated-println.ko",
-        "fun output(): Unit { println(\"${1.0}\") }",
-    )
-    .expect("original source must pass strict Unit admission");
-    let object = directory.join("interpolated-println.o");
-    interpolated
-        .emit(
-            interpolated.declaration("output", SymbolKind::Function),
-            &object,
-        )
-        .expect("Float interpolation in println emits an object");
-    assert!(object.is_file());
+        r#"fun output(): Unit { println("界 ${1.0}") }"#,
+        "output",
+    );
+    boxed_enum_tests::assert_success(&run, "界 1.0\n".as_bytes());
 }
 
 #[test]

@@ -14,53 +14,6 @@ use lang_frontend::{
 use super::RefineInputs;
 
 impl RefineInputs<'_> {
-    pub(super) fn string_borrow_adaptation(
-        &self,
-        argument: UnitExpressionId,
-        parameter: UnitTypeId,
-    ) -> bool {
-        let Some(UnitTypeKind::Nullable(inner)) = self.typed.types().get(parameter) else {
-            return false;
-        };
-        matches!(
-            self.typed.types().get(*inner),
-            Some(UnitTypeKind::Builtin(
-                lang_frontend::type_checking::BuiltinType::String
-            ))
-        ) && self
-            .typed
-            .expression_type(argument)
-            .and_then(|ty| self.concrete(ty))
-            == Some(*inner)
-    }
-
-    /// The selected call lends either the named root or a borrow binding's proven origin.
-    pub(super) fn string_nullable_place_borrow(
-        &self,
-        call: UnitExpressionId,
-        argument: UnitExpressionId,
-        symbol: UnitSymbolId,
-        parameter: UnitTypeId,
-    ) -> bool {
-        self.string_borrow_adaptation(argument, parameter)
-            && self.typed.expression_category(argument) == Some(ExpressionCategory::Place)
-            && self.owned.loans().iter().any(|loan| {
-                loan.call() == call
-                    && loan.argument() == argument
-                    && loan.kind() == LoanKind::Shared
-                    && (matches!(loan.target(), UnitLoanTarget::Place(place)
-                        if place.is_root() && place.root() == symbol)
-                        || self
-                            .owned
-                            .borrow_results()
-                            .bindings()
-                            .iter()
-                            .any(|binding| {
-                                binding.binding() == symbol && binding.origin() == loan.target()
-                            }))
-            })
-    }
-
     pub(super) fn nullable_class_argument_inner(
         &self,
         argument: UnitExpressionId,

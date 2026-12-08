@@ -139,7 +139,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let reject = || error(LoweringErrorKind::MissingFact, span);
-        let (source, payload) =
+        let (source, payload, retire_empty) =
             crate::ssa::refine::elvis::returning_call_operand(self.inputs, expression, left, right)
                 .ok_or_else(reject)?;
         let owner = self.required(left)?.ok_or_else(reject)?;
@@ -156,6 +156,18 @@ impl Builder<'_, '_> {
         }
 
         let inner = self.ssa_type(payload, span)?;
+        if retire_empty {
+            let EntityType::Value(wrapper) = self.body.slots[owner.0] else {
+                return Err(reject());
+            };
+            if !matches!(
+                self.types.ssa_types.get(wrapper.index()),
+                Some(crate::ssa::model::SsaTypeKind::NullableHandle { inner: actual })
+                    if *actual == inner
+            ) {
+                return Err(reject());
+            }
+        }
         let null = self.body.block();
         let present = self.body.block();
         let proof = self.body.slot(EntityType::Loan {
@@ -174,6 +186,11 @@ impl Builder<'_, '_> {
 
         let remaining = self.temporaries.clone();
         self.block = Some(null);
+        if retire_empty {
+            // The current edge proves there is no payload to destroy.
+            self.push(ROp::Drop { owner }, Vec::new(), span)?;
+            self.temporaries.remove(&id);
+        }
         if self.expression(right)? != Lowered::Diverged {
             return Err(reject());
         }

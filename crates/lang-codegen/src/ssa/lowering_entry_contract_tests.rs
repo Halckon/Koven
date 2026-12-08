@@ -739,28 +739,44 @@ fn string_relations(
     relations
 }
 
-// Preserve the interpolation test identity for the two ordinary Unit layouts.
-mod legacy_only {
+// The same original interpolation follows the ordinary Unit contract in both layouts.
+mod interpolation_layouts {
     use super::*;
     use crate::ssa::{
-        LoweringError, LoweringErrorKind,
+        model::Operation,
         unit_lower::lower_scalar_unit_with_entry,
         unit_lower_test_support::{analyze, declaration, parsed},
+        verify::verify_program,
     };
     use lang_frontend::{
         name_resolution::{SourceUnitInput, SymbolKind},
         type_checking::standard_environments,
     };
 
-    fn error_key(
-        sources: &SourceMap,
-        error: LoweringError,
-    ) -> (LoweringErrorKind, Option<SourceKey>) {
-        (error.kind, error.span.map(|span| source_key(sources, span)))
+    fn conversion_key(sources: &SourceMap, program: &Program, entry: FunctionId) -> SourceKey {
+        verify_program(program).unwrap();
+        let function = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let origins = function
+            .instructions
+            .iter()
+            .filter_map(|insn| {
+                matches!(insn.operation, Operation::StringFromScalar { .. })
+                    .then_some(insn.origin.span())
+            })
+            .collect::<Vec<_>>();
+        let [span] = origins.as_slice() else {
+            panic!("one source-qualified Float/Double conversion: {origins:?}");
+        };
+        assert_eq!(sources.slice(*span), Ok("17.0"));
+        source_key(sources, *span)
     }
 
     #[test]
-    fn paired_float_interpolation_lowers_on_both_entry_paths() {
+    fn paired_double_interpolation_keeps_exact_operand_span() {
         use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 
         // SPEC-0877 起浮点插值在 MemoryDocument 与 scalar unit 两条入口路径上都可降级；
@@ -768,17 +784,22 @@ mod legacy_only {
         for literal in [r#""${17.0}""#, r#"(("before${17.0}after"))"#] {
             let mut sources = SourceMap::new();
             let text = format!("package pair\nfun entry(): String = {literal}");
+            let start = text.find("17.0").unwrap();
+            let expected = SourceKey("pair/entry.ko".to_owned(), start, start + 4);
             let unit = UnitSource::analyze("pair/entry.ko", &text)
                 .expect("original interpolation source passes strict Unit frontend admission");
             unit.assert_frontend_clean();
-            let entry = unit.declaration("entry", SymbolKind::Function);
-            unit.lower_entry(entry)
-                .expect("MemoryDocument lowering accepts Float interpolation");
+            let source = unit.parsed().source_id();
+            assert_eq!(unit.sources().source_text(source), Ok(text.as_str()));
+            let (program, entry) = unit
+                .lower_entry(unit.declaration("entry", SymbolKind::Function))
+                .unwrap();
+            assert_eq!(conversion_key(unit.sources(), &program, entry), expected);
             let (source, file) = parsed(&mut sources, "pair/entry.ko", &text);
             let (name_environment, environment) = standard_environments();
             let inputs = [SourceUnitInput::new("root", "pair/entry.ko", source, &file)];
             let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &environment);
-            lower_scalar_unit_with_entry(
+            let (program, entry) = lower_scalar_unit_with_entry(
                 &sources,
                 &inputs,
                 &names,
@@ -787,7 +808,8 @@ mod legacy_only {
                 &owned,
                 declaration(&names, "pair", "entry"),
             )
-            .expect("scalar unit lowering accepts Float interpolation");
+            .unwrap();
+            assert_eq!(conversion_key(&sources, &program, entry), expected);
         }
     }
 }

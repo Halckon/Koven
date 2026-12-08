@@ -19,7 +19,14 @@ impl Checker<'_, '_> {
         let Some(ty) = self.symbol_type(symbol) else {
             return false;
         };
-        if !self.known.contains(&symbol) {
+        if !matches!(
+            (capture.mode, capture.borrow_kind),
+            (
+                ClosureCaptureMode::Shared,
+                Some(lang_frontend::ownership_checking::LoanKind::Shared)
+            ) | (ClosureCaptureMode::Owned, None)
+        ) || !self.known.contains(&symbol)
+        {
             return false;
         }
         if capture.checked_callable_layout {

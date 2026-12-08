@@ -521,22 +521,14 @@
       "expected_bytes": 4
     },
     "p21_box_enum": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "box\n",
+      "note": "Recursive enum matching and Box field projection run in both public native entry modes",
       "source_sha256": "35abad7024279d668f4f6f030262fc854e925dd88a408a019c078160a44e05d4",
       "guide_chapter": "11-copyability-layout-construction.md",
       "baseline_marker": "FE:L0165",
-      "allowed_markers": [
-        "FE:L0165",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
-      ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "N07",
-        "L7"
-      ],
-      "target_stdout": "box\n",
-      "oracle_derivation": "recursive Expr.Add(Box(Num(1)), Box(Num(2))) evaluates to 3 and prints 'box' (blocked by N07/L7)",
+      "oracle_origin": "v046_spec_contract",
+      "oracle_derivation": "recursive Expr.Add(Box(Num(1)), Box(Num(2))) evaluates to 3 and prints 'box'",
       "source_lines": 3,
       "source_bytes": 284,
       "expected_lines": 1,
@@ -636,21 +628,14 @@
       "source_bytes": 280
     },
     "p25b_linked_recursive": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "rec-list\n",
+      "note": "A non-null recursive class value can be borrowed by a nullable formal in both public native entry modes",
       "source_sha256": "3f634d4d7ad886274a65cb04a49a39304fcd55d7f6d9944d0b13e103f29728f0",
       "guide_chapter": "10-ownership-borrowing-drop.md",
       "baseline_marker": "BE:UnsupportedNode",
-      "allowed_markers": [
-        "BE:UnsupportedNode",
-        "BE:MissingFact",
-        "FE:L0165"
-      ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "N03"
-      ],
-      "target_stdout": "rec-list\n",
-      "oracle_derivation": "recursive sum(Node(1, Node(2, null))) returns 3 and prints 'rec-list' (blocked by N03)",
+      "oracle_origin": "v046_spec_contract",
+      "oracle_derivation": "recursive sum(Node(1, Node(2, null))) returns 3 and prints 'rec-list'",
       "source_lines": 3,
       "source_bytes": 215,
       "expected_lines": 1,
@@ -901,22 +886,16 @@
       "expected_bytes": 9
     },
     "p42_lambda_mutate": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "target_stdout": "mut-capture\n",
+      "kind": "run_ok",
+      "stdout": "mut-capture\n",
       "v046_baseline_exempt": true,
-      "note": "SPEC-0392: the frontend accepts Guide 07 mutating capture; S1 still lacks the exclusive-capture native ABI",
+      "note": "SPEC-0392: synchronous non-escaping mutating capture runs in both public native entry modes",
       "source_sha256": "6d99f070206795274701749b4a6cd475c0709882bb8dfb83a567e33fadf58137",
       "guide_chapter": "07-calls-lambdas-closures.md",
       "baseline_marker": "FE:L0135",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0392"
-      ],
-      "roadmap_blockers": [
-        "S1"
       ],
       "oracle_derivation": "Guide 07 permits a synchronous non-escaping closure to update a captured local var; the completed native call prints 'mut-capture'",
       "source_lines": 2,
@@ -2813,7 +2792,7 @@
       "oracle_derivation": "pushes and pops owned Node? linked stack with replace splicing and Box<Cons> snapshot, printing elements and depth"
     },
     "query_pipeline": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "fc533fb269521c8c20ee05f9112875d26e3e8af210f15df401f1c3a612f79847",
       "source_lines": 87,
       "source_bytes": 2625,
@@ -2823,19 +2802,6 @@
       "expected_lines": 8,
       "expected_bytes": 149,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "N04",
-        "N05",
-        "N06",
-        "L1",
-        "L2",
-        "L3b",
-        "L11",
-        "S1"
-      ],
       "oracle_derivation": "combines generic interface-bound sumScores, by delegation, value class Equatable/Hashable Map keys with named destructuring, mutating/move closures, ::fn ref, borrow return, Double, and toIntOrNull"
     },
     "raii_state_machine": {

@@ -168,22 +168,52 @@ __attribute__((destructor)) static void unexpected_return(void) { _Exit(42); }
     }
 }
 
+// A concrete generic class uses the same source-qualified loan and field
+// ordinal as an ordinary class. This is the route used by Bucket<Int> in
+// the query pipeline; generic inline values and owned formals are not it.
+pub(super) const GENERIC_LOCAL_FIELD_BORROW: &str = "class Holder<T>(val text: T)\nfun entry(): Unit {\nval holder = Holder(\"text\")\nprintln(holder.text)\n}";
+
 #[test]
-fn unit_field_borrow_keeps_nested_generic_inline_and_owned_parameter_boundaries() {
-    for source in [
-        "class Inner(val text: String)\nclass Outer(val inner: Inner)\nfun entry(): Unit {\nval outer = Outer(Inner(\"text\"))\nprintln(outer.inner.text)\n}",
-        "class Holder<T>(val text: T)\nfun entry(): Unit {\nval holder = Holder(\"text\")\nprintln(holder.text)\n}",
-        "value class Holder(val text: String)\nfun entry(): Unit {\nval holder = Holder(\"text\")\nprintln(holder.text)\n}",
-        "class Holder(val text: String)\nfun inspect(own holder: Holder): Unit { println(holder.text) }\nfun entry(): Unit { inspect(Holder(\"text\")) }",
+fn unit_field_borrow_concrete_generic_local_uses_verified_field_loan() {
+    for constants in [false, true] {
+        let (program, entry) = lower(GENERIC_LOCAL_FIELD_BORROW, constants)
+            .expect("concrete generic class field loans preserve the local owner");
+        crate::ssa::verify::verify_program(&program).expect("generic field loan verifies");
+        crate::ssa::while_flow_tests::proof_cases::owned_field_contract::assert_field_loan(
+            &program,
+        );
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry)
+            .expect("generic field loan LLVM");
+        link_and_run(&llvm, "", b"text\n");
+    }
+}
+
+#[test]
+fn unit_field_borrow_keeps_nested_inline_and_owned_parameter_boundaries() {
+    for (shape, source) in [
+        (
+            "nested local projection",
+            "class Inner(val text: String)\nclass Outer(val inner: Inner)\nfun entry(): Unit {\nval outer = Outer(Inner(\"text\"))\nprintln(outer.inner.text)\n}",
+        ),
+        (
+            "inline value-class local",
+            "value class Holder(val text: String)\nfun entry(): Unit {\nval holder = Holder(\"text\")\nprintln(holder.text)\n}",
+        ),
+        (
+            "owned parameter",
+            "class Holder(val text: String)\nfun inspect(own holder: Holder): Unit { println(holder.text) }\nfun entry(): Unit { inspect(Holder(\"text\")) }",
+        ),
     ] {
         for constants in [false, true] {
             assert_eq!(
                 lower(source, constants)
                     .err()
-                    .expect("outside owned local direct class field boundary")
+                    .unwrap_or_else(|| panic!(
+                        "{shape} unexpectedly lowered (constants={constants})"
+                    ))
                     .kind,
                 LoweringErrorKind::UnsupportedNode,
-                "{source}"
+                "{shape}, constants={constants}"
             );
         }
     }

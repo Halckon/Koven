@@ -197,7 +197,7 @@ pub(crate) enum SsaTypeKind {
     HeapOwner {
         name: String,
         payload: Option<SsaTypeId>,
-        intrinsic_box: bool,
+        boxed: bool,
     },
     SharedOwner {
         name: String,

@@ -238,6 +238,7 @@ pub(super) fn declare_shared_arm(
                 symbol: root,
                 ty,
                 mode: capture.mode(),
+                borrow_kind: capture.borrow_kind(),
                 effect: capture.effect(),
                 checked_callable_layout: false,
                 captured_view: None,
@@ -246,6 +247,7 @@ pub(super) fn declare_shared_arm(
         (
             thunk,
             RefineThunk {
+                direct_capture_call: None,
                 enclosing: None,
                 expression,
                 body: body.statement(),
@@ -259,6 +261,7 @@ pub(super) fn declare_shared_arm(
                     storage,
                     callable_view: None,
                     mode: capture.mode(),
+                    borrow_kind: capture.borrow_kind(),
                     span: at,
                 }],
             },

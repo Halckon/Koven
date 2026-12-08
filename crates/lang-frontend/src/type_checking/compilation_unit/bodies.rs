@@ -468,6 +468,10 @@ pub(crate) struct CompilationUnitTypeParts {
     pub(crate) box_value_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     pub(crate) box_unbox_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     pub(crate) rc_operations: Vec<UnitRcOperationDescriptor>,
+    pub(crate) deferred_box_payload_reads:
+        BTreeMap<UnitExpressionId, (UnitExpressionId, UnitTypeId)>,
+    pub(crate) deferred_box_shared_calls:
+        BTreeMap<UnitExpressionId, (DeclarationId, UnitExpressionId)>,
     pub(crate) string_operations: Vec<UnitStringOperationDescriptor>,
     interpolation_plans: BTreeMap<UnitExpressionId, Vec<UnitInterpolationPart>>,
     pub(crate) integer_operations: Vec<UnitIntegerOperationDescriptor>,
@@ -533,6 +537,8 @@ pub struct CompilationUnitTypes {
     box_value_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     box_unbox_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     rc_operations: Vec<UnitRcOperationDescriptor>,
+    deferred_box_payload_reads: BTreeMap<UnitExpressionId, (UnitExpressionId, UnitTypeId)>,
+    deferred_box_shared_calls: BTreeMap<UnitExpressionId, (DeclarationId, UnitExpressionId)>,
     string_operations: Vec<UnitStringOperationDescriptor>,
     interpolation_plans: BTreeMap<UnitExpressionId, Vec<UnitInterpolationPart>>,
     integer_operations: Vec<UnitIntegerOperationDescriptor>,

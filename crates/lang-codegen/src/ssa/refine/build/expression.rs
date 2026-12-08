@@ -1,6 +1,8 @@
 //! Expressions in the refined CFG.
 #[path = "expression/call.rs"]
 mod call;
+#[path = "expression/direct_capture_call.rs"]
+mod direct_capture_call;
 #[path = "expression/elvis.rs"]
 mod elvis;
 #[path = "expression/nullable_argument.rs"]

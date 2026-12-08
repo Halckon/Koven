@@ -866,4 +866,68 @@ mod tests {
             );
         }
     }
+
+    /// T2 有界穷举实测：在所有生成的带回边 4 块 2 槽（含显式存储寿命）CFG 上，
+    /// 直接计量 `graph::flow_entries` 实际触发的块转移次数 `transfers`，
+    /// 断言严格满足 `transfers <= reachable_blocks * (1 + 2 * S)`。
+    #[test]
+    fn t2_worklist_transfer_count_respects_b_times_1_plus_2s_bound() {
+        let body_ops: Vec<Vec<(Op, usize)>> = vec![
+            vec![],
+            vec![(Op::Init(0), 10)],
+            vec![(Op::Move(0), 10)],
+            vec![(Op::ReplaceFresh(0), 10)],
+            vec![(Op::StorageLive(1), 10)],
+            vec![(Op::StorageLive(1), 10), (Op::Init(1), 12)],
+            vec![(Op::StorageDead(1), 10)],
+            vec![
+                (Op::StorageLive(1), 10),
+                (Op::Init(1), 12),
+                (Op::StorageDead(1), 14),
+            ],
+        ];
+
+        let mut tested = 0usize;
+        let mut max_transfers = 0usize;
+        for h_op in &[vec![], vec![(Op::Init(0), 1)]] {
+            for b1 in &body_ops {
+                for b2 in &body_ops {
+                    let input = scoped_input(vec![
+                        block(h_op, Edge::Branch(1, 2)),
+                        block(b1, Edge::Branch(0, 3)),
+                        block(b2, Edge::Branch(1, 3)),
+                        block(&[], Edge::Return),
+                    ]);
+                    if validate_flow_input(&input).is_err() {
+                        continue;
+                    }
+                    let mut transfers = 0usize;
+                    let incoming = crate::graph::flow_entries(
+                        &input,
+                        FlowState::entry(&input),
+                        |id, state| {
+                            transfers += 1;
+                            transfer_block(&input, &input.blocks[id], state, None).map(|_| ())
+                        },
+                        merge,
+                    )
+                    .expect("flow_entries succeeds on structurally valid CFG");
+                    let reachable_blocks = incoming.iter().filter(|s| s.is_some()).count();
+                    let bound = reachable_blocks * (1 + 2 * input.locals.len());
+                    assert!(
+                        transfers <= bound,
+                        "T2 bound violated: transfers={transfers} > B*(1+2S)={bound} (B={reachable_blocks}, S={})",
+                        input.locals.len()
+                    );
+                    max_transfers = max_transfers.max(transfers);
+                    tested += 1;
+                }
+            }
+        }
+        assert_eq!(tested, 2 * body_ops.len() * body_ops.len());
+        assert!(
+            max_transfers > 4,
+            "expected multi-pass worklist convergence, got max_transfers={max_transfers}"
+        );
+    }
 }

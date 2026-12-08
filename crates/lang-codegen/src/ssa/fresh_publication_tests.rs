@@ -4,13 +4,9 @@ use crate::ssa::refine::fresh_loop_receipt::{PublicationStage, observe_publicati
 use lang_frontend::ownership_checking::{check_compilation_unit_ownership, with_loan_observation};
 
 fn check_unit(fails: bool) {
+    const REJECTED: &str = "when (holder.item) { null -> {}; else -> {} }";
     let tail = if fails {
-        // 前端合法、codegen 尚不支持：泛型实例的 Double 参数（SPEC-0900 记录的 lowering 缺口）。
-        // 原见证 `"${1.0}"` 已由 Double 插值接通而失效（SPEC-0901）。
-        concat!(
-            r#"fun later(source:String,other:String,flag:Boolean):Unit {consume("${same(1.0, 2.0)}")}"#,
-            "\nfun <T : Equatable> same(left:T,right:T):Boolean = left == right"
-        )
+        "class Node {}\nclass Holder(val item: Node?)\nfun later(source:String,holder:Holder,flag:Boolean):Unit { when (holder.item) { null -> {}; else -> {} } }"
     } else {
         "fun later(source:String,flag:Boolean):Unit {while(flag){borrow val x=view(source);consume(x);consume(x)}}"
     };
@@ -19,8 +15,9 @@ fn check_unit(fails: bool) {
     } else {
         "later(source,flag)"
     };
+    let other_type = if fails { "Holder" } else { "String" };
     let text = format!(
-        "fun view(source:String):borrow String from source=source\nfun consume(item:String):Unit {{}}\nfun first(source:String,flag:Boolean):Unit {{while(flag){{borrow val x=view(source);consume(x)}}}}\n{tail}\nfun run(source:String,other:String,flag:Boolean):Unit {{first(source,flag);{invoke}}}"
+        "fun view(source:String):borrow String from source=source\nfun consume(item:String):Unit {{}}\nfun first(source:String,flag:Boolean):Unit {{while(flag){{borrow val x=view(source);consume(x)}}}}\n{tail}\nfun run(source:String,other:{other_type},flag:Boolean):Unit {{first(source,flag);{invoke}}}"
     );
     let mut sources = SourceMap::new();
     let (source, parsed) = unit_lower_test_support::parsed(&mut sources, "publication.ko", &text);
@@ -67,13 +64,13 @@ fn check_unit(fails: bool) {
             if fails {
                 let error = result
                     .err()
-                    .expect("FE legal generic Double instance remains unsupported in CG");
+                    .expect("FE legal borrowed nullable field subject remains unsupported in CG");
                 assert_eq!(
                     error.kind,
                     crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode
                 );
                 let rejected = error.span.expect("actual later body error span");
-                assert_eq!(sources.slice(rejected).unwrap(), "left");
+                assert_eq!(sources.slice(rejected).unwrap(), REJECTED);
                 assert!(rejected.start() > text.find("fun later").unwrap());
                 assert!(verified.is_empty());
                 assert!(receipts.is_empty());

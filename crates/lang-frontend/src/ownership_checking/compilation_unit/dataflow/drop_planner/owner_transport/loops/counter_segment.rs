@@ -867,6 +867,7 @@ mod tests {
                     .bindings
                     .iter()
                     .map(|(symbol, _)| OwnedValue {
+                        indexed_generation: None,
                         symbol: *symbol,
                         owner: None,
                         origin: span,

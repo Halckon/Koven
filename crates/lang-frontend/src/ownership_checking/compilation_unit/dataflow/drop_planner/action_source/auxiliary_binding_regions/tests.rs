@@ -43,6 +43,7 @@ fn setup() -> (ActionSource, Scope, Expected, OwnedValue, ActionHandle) {
         consumer_statement: *statement,
     };
     let owner = OwnedValue {
+        indexed_generation: None,
         owner: Some(UnitOwnerId {
             identity: Arc::new(()),
             callable: UnitOwnerCallable::Function(scope.callable),

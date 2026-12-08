@@ -140,7 +140,7 @@ pub(in crate::ssa) fn write_type_kind(output: &mut String, kind: &SsaTypeKind) -
         SsaTypeKind::HeapOwner {
             name,
             payload,
-            intrinsic_box,
+            boxed,
         } => {
             write!(output, "heap_owner {name:?}")?;
             if let Some(payload) = payload {
@@ -149,7 +149,7 @@ pub(in crate::ssa) fn write_type_kind(output: &mut String, kind: &SsaTypeKind) -
             } else {
                 output.write_str(" <declared>")?;
             }
-            if *intrinsic_box {
+            if *boxed {
                 output.write_str(" intrinsic_box")?;
             }
             Ok(())

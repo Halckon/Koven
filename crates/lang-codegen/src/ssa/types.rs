@@ -64,20 +64,20 @@ impl Module {
         &mut self,
         name: impl Into<String>,
     ) -> Result<SsaTypeId, ModelError> {
-        self.declare_unique_owner(name.into(), false)
+        self.declare_unique_heap_owner(name.into(), false)
     }
 
     pub(crate) fn declare_box_owner(
         &mut self,
         name: impl Into<String>,
     ) -> Result<SsaTypeId, ModelError> {
-        self.declare_unique_owner(name.into(), true)
+        self.declare_unique_heap_owner(name.into(), true)
     }
 
-    fn declare_unique_owner(
+    fn declare_unique_heap_owner(
         &mut self,
         name: String,
-        intrinsic_box: bool,
+        boxed: bool,
     ) -> Result<SsaTypeId, ModelError> {
         self.check_new_type_name(&name)?;
         Ok(self.push_named_type(
@@ -85,7 +85,7 @@ impl Module {
             SsaTypeKind::HeapOwner {
                 name,
                 payload: None,
-                intrinsic_box,
+                boxed,
             },
         ))
     }
@@ -256,6 +256,17 @@ impl Module {
     pub(crate) fn heap_payload(&self, id: SsaTypeId) -> Option<SsaTypeId> {
         match self.type_kind(id)? {
             SsaTypeKind::HeapOwner { payload, .. } => *payload,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn box_payload(&self, id: SsaTypeId) -> Option<SsaTypeId> {
+        match self.type_kind(id)? {
+            SsaTypeKind::HeapOwner {
+                payload,
+                boxed: true,
+                ..
+            } => *payload,
             _ => None,
         }
     }
@@ -473,10 +484,7 @@ pub(super) fn valid_deinit_signature(
     // SPEC-0891：intrinsic Box 不承载用户 deinit；内核只接收“用户 HeapOwner”布尔。
     let is_heap_owner = matches!(
         module.type_kind(owner),
-        Some(SsaTypeKind::HeapOwner {
-            intrinsic_box: false,
-            ..
-        })
+        Some(SsaTypeKind::HeapOwner { boxed: false, .. })
     );
     let Some(function) = module.function(function) else {
         return false;

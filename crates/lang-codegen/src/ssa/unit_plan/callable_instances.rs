@@ -4,7 +4,9 @@ mod pending_owned;
 mod route_plan;
 use pending_owned::PendingOwnedArm;
 mod runtime_callback_scope;
+mod scoped_borrowed;
 mod scoped_calls;
+pub(in crate::ssa) use scoped_borrowed::BorrowedCallbackCustody;
 
 use runtime_callback_scope::RuntimeCallbackScope;
 
@@ -71,6 +73,9 @@ pub(crate) struct UnitCallablePlan {
     /// ADR-0034: concrete callables passed to Borrow function parameters, by caller and argument
     /// expression. The callee receives a view, so the callable never specializes the callee.
     borrowed_arguments: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
+    borrowed_callback_custody: BTreeMap<(SourceToken, UnitExpressionId), BorrowedCallbackCustody>,
+    borrowed_callback_formation:
+        BTreeMap<(SourceToken, UnitExpressionId), Option<UnitExpressionId>>,
     addressed_functions: BTreeSet<SourceToken>,
     /// Views formed by completed operands even when a later operand prevents invocation.
     prefix_views: BTreeMap<UnitTypeId, Span>,
@@ -126,6 +131,7 @@ pub(super) struct CallablePlanner<'a> {
     templates: &'a [UnitFunctionTemplate],
     by_target: &'a BTreeMap<UnitCallableTarget, usize>,
     scoped_evidence: super::scoped_owned::Evidence,
+    scoped_borrowed_evidence: scoped_borrowed::Evidence,
 }
 
 impl<'a> CallablePlanner<'a> {
@@ -147,6 +153,7 @@ impl<'a> CallablePlanner<'a> {
             templates,
             by_target,
             scoped_evidence: Default::default(),
+            scoped_borrowed_evidence: Default::default(),
         }
     }
 
@@ -580,6 +587,9 @@ impl<'a> CallablePlanner<'a> {
             dispatches,
             span,
         )?;
+        if dispatches {
+            self.freeze_borrowed_callback_custody(caller, call);
+        }
         Ok(dispatches)
     }
 

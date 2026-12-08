@@ -5,6 +5,7 @@ mod alternative_owned_caller;
 mod binding_consumer;
 mod borrow_binding;
 mod box_value;
+mod builder_input;
 mod callable;
 mod callback_prefix;
 mod checked_edge_receipt;
@@ -15,6 +16,8 @@ pub(in crate::ssa::refine) mod condition;
 mod conditional_alias;
 mod container;
 mod container_for;
+use builder_input::build_inner;
+mod direct_capture_worker;
 mod entry_scalar_argument;
 mod mixed_owned_wrapper;
 mod pending_owned_prefix;
@@ -121,6 +124,7 @@ pub(super) struct Builder<'i, 'a> {
     partial_resource_consumed: bool,
     partial_resource_early: Option<partial_resource::PartialResourceEarlyFlow>,
     loop_resource: partial_resource::LoopResourcePhase,
+    mixed_loop_cleanup: Option<partial_resource::mixed_loop_emission::State<'a>>,
     /// `None` after a terminator: the rest of the sequence is unreachable.
     block: Option<BlockRef>,
     bindings: BTreeMap<UnitSymbolId, Slot>,
@@ -129,8 +133,10 @@ pub(super) struct Builder<'i, 'a> {
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Borrow and Inout parameters: the shared or exclusive loan the caller passed.
     borrowed: BTreeMap<UnitSymbolId, Slot>,
+    borrowed_cases: Vec<(super::borrowed_box::Case, Slot)>,
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,
+    direct_capture_worker: Option<direct_capture_worker::Worker>,
     shared_wrapper_parent: Option<(Slot, usize)>,
     /// The current receiver's value, or the shared loan of a Borrow receiver.
     receiver: Option<Slot>,
@@ -189,199 +195,47 @@ pub(super) fn build(
     pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
     scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
 ) -> Result<RefinedBody, LoweringError> {
-    let mut builder = Builder {
+    build_inner(
         inputs,
-        owner_plan: owner_consumer::OwnerPlan::new(inputs)?,
-        open_return_plan: open_loop_return::Plan::new(inputs)?,
-        header_return_plan: normal_header_return::Plan::new(inputs)?,
-        control_bridge_plan: control_bridge::Plan::new(inputs)?,
-        control_chain_bodies: control_bridge::BodyGroup::new(inputs)?,
-        nested_owner_body: control_bridge::NestedBody::new(inputs)?,
-        counter_tail_plan: counter_tail_receipt::Plans::new(inputs)?,
-        multi_root_plan: multi_root_receipt::Plan::new(inputs)?,
-        checked_expression_edges: 0,
-        checked_edge_receipts: Vec::new(),
+        entities,
         types,
-        partial_resource_carrier: None,
-        partial_resource_reinit: None,
-        partial_resource_consumed: false,
-        partial_resource_early: None,
-        loop_resource: partial_resource::LoopResourcePhase::Idle,
-        body: RefinedBody {
-            #[cfg(feature = "d10-catalog-experiment")]
-            entry_borrows: Vec::new(),
-            loan_plans: super::loan_receipt::Plans::new(inputs)?,
-            receiver_plans: super::receiver_receipt::Plans::new(inputs)?,
-            named_plans: super::named_receipt::Plans::new(inputs)?,
-            temporary_plans: super::temporary_receipt::Plans::new(inputs)?,
-            binding_plans: super::binding_receipt::Plans::new(inputs)?,
-            aux_binding_plans: super::aux_binding_receipt::Plans::new(inputs)?,
-            distinct_aux_plans: super::distinct_aux_receipt::Plans::new(inputs)?,
-            later_aux_plans: super::later_aux_receipt::Plans::new(inputs)?,
-            auxiliary_sequence_plans: super::auxiliary_sequence_receipt::Plans::new(inputs)?,
-            interleaved_aux_plans: super::interleaved_aux_receipt::Plans::new(inputs)?,
-            multi_binding_plans: super::multi_binding_receipt::Plans::new(inputs)?,
-            forward_plans: super::forward_receipt::Plans::new(inputs)?,
-            branch_plans: super::branch_receipt::Plans::new(inputs)?,
-            nested_plans: super::nested_receipt::Plans::new(inputs)?,
-            bounded_plans: super::bounded_receipt::Plans::new(inputs)?,
-            loop_plans: super::loop_receipt::Plans::new(inputs)?,
-            fresh_loop_plans: super::fresh_loop_receipt::Plans::new(inputs, types)?,
-            arm_loop_plans: super::arm_loop_receipt::Plans::new(inputs)?,
-            arm_loop_required: super::arm_loop_receipt::Plans::required(inputs),
-            arm_composed_prefix_required:
-                super::arm_loop_receipt::Plans::required_composed_prefixes(inputs),
-            arm_prefix_required: super::arm_loop_receipt::Plans::required_prefixes(inputs),
-            arm_break_required: super::arm_loop_receipt::Plans::required_breaks(inputs),
-            arm_counter_break_required: super::arm_loop_receipt::Plans::required_counter_breaks(
-                inputs,
-            ),
-            arm_counter_required: super::arm_loop_receipt::Plans::required_counters(inputs),
-            single_plans: super::single_receipt::Plans::new(inputs)?,
-            multi_plans: super::multi_receipt::Plans::new(inputs)?,
-            child_plans: super::child_receipt::Plans::new(inputs)?,
-            ..RefinedBody::default()
-        },
-        block: None,
-        bindings: BTreeMap::new(),
-        initialized_int_vals: BTreeSet::new(),
-        storage_free_nulls: BTreeSet::new(),
-        borrowed: BTreeMap::new(),
-        capture_loans: Vec::new(),
-        shared_wrapper_parent: None,
-        receiver: None,
-        narrowed: BTreeMap::new(),
-        narrow_slots: BTreeMap::new(),
-        temporaries: BTreeMap::new(),
-        taken_arguments: BTreeSet::new(),
-        conditional_temporary_ids: inputs.conditional_temporary_ids(),
-        consumed_drops: BTreeSet::new(),
-        consumed_finite_provider: None,
-        if_entry_drops: condition::index_if_entry_drops(inputs),
-        unreachable_drop_scopes: Vec::new(),
-        unreachable_drop_points: Vec::new(),
-        pending_views: Vec::new(),
-        active_views: Vec::new(),
-        loops: Vec::new(),
-        dead: BTreeSet::new(),
-        this_dead: false,
-        dead_block: None,
-        entry_dead: BTreeMap::new(),
-        entry_this_dead: BTreeSet::new(),
-        pending_call_loans: Vec::new(),
-        interpolation_owners: Vec::new(),
-        index_receiver_loans: Vec::new(),
-        index_receivers: Vec::new(),
-        result_source_loans: BTreeMap::new(),
-        range_views: BTreeMap::new(),
-        short_ranges: ShortRanges::default(),
-        expected_nullable: None,
-        nested_borrowed_rebind: first_borrowed_rebind::State::new(inputs),
         selected_list,
+        pending_owned_formals,
         scoped_rhs,
-    };
-    builder.check_multi_root_plan_exclusivity()?;
-    let entry = builder.body.block();
-    builder.block = Some(entry);
-    let unit_return = builder.is_unit(inputs.return_type);
-    if let RefineBody::Lambda(thunk) = &inputs.body {
-        if inputs.partial_resource.is_some() || inputs.loop_resource.is_some() {
-            return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
-        }
-        builder.bind_thunk_entry(thunk, entities)?;
-        builder.lower_thunk_body(thunk, unit_return)?;
-        builder.check_all_drops_consumed()?;
-        builder.finish_owner_plan()?;
-        builder.finish_checked_edge_receipts()?;
-        builder.finish_counter_tail_receipt()?;
-        builder.finish_control_bridge()?;
-        return Ok(builder.body);
-    }
-    let receivers = usize::from(inputs.receiver.is_some());
-    if entities.len() != inputs.parameters.len() + receivers {
+        None,
+    )
+}
+
+/// Scoped lowering test entry. The carrier is installed only after checking
+/// the proof against the exact inputs that are about to be lowered.
+pub(super) fn build_with_mixed_loop_cleanup<'a>(
+    inputs: &mut RefineInputs<'a>,
+    entities: &[crate::ssa::model::EntityId],
+    types: &RefineTypes<'a>,
+    proof: &'a lang_frontend::ownership_checking::MixedLoopCleanupProof,
+    final_types: &lang_frontend::type_checking::UnitFinalTypeReceipt,
+    site: (
+        lang_frontend::name_resolution::DeclarationId,
+        UnitSymbolId,
+        UnitExpressionId,
+    ),
+) -> Result<RefinedBody, LoweringError> {
+    if inputs.partial_resource.is_some() {
         return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
     }
-    let (receiver_entities, entities) = entities.split_at(receivers);
-    if let (Some(receiver), [entity]) = (inputs.receiver, receiver_entities) {
-        let ty = builder.ssa_type(receiver.ty, inputs.span)?;
-        let slot = match (entity, loan_kind(receiver.mode)) {
-            (crate::ssa::model::EntityId::Value(_), None) => {
-                builder.body.slot(EntityType::Value(ty))
-            }
-            (crate::ssa::model::EntityId::Loan(_), Some(kind)) => {
-                builder.body.slot(EntityType::Loan { kind, target: ty })
-            }
-            _ => return Err(error(LoweringErrorKind::InvalidModel, inputs.span)),
-        };
-        builder.body.parameters.push(slot);
-        builder.receiver = Some(slot);
-    }
-    builder.bind_parameters(entities, pending_owned_formals)?;
-    builder.fresh_loop_parameters(inputs.span)?;
-    let function_item = inputs
-        .function_item
-        .ok_or_else(|| error(LoweringErrorKind::MissingFact, inputs.span))?;
-    builder.drops(UnitDropPoint::FunctionEntry(UnitItemId::new(
-        inputs.source_unit,
-        function_item,
-    )))?;
-    match &inputs.body {
-        RefineBody::Expression(expression) => {
-            if inputs.borrow_return.is_some() {
-                builder.lower_borrow_return(*expression, *expression, inputs.span)?;
-            } else if inputs.carrier_return.is_some() {
-                builder.lower_carrier_return(*expression, *expression, inputs.span)?;
-            } else {
-                let result =
-                    match builder.expression_for_storage(*expression, inputs.return_type)? {
-                        Lowered::Diverged => None,
-                        Lowered::Unit => Some(None),
-                        Lowered::Value(value) => Some(Some(builder.adapt(
-                            value,
-                            *expression,
-                            inputs.return_type,
-                        )?)),
-                    };
-                if let Some(result) = result {
-                    builder.deliver(*expression);
-                    builder.drops(UnitDropPoint::ControlTransfer(builder.unit(*expression)))?;
-                    builder.finish_return(result, unit_return, inputs.span)?;
-                }
-            }
-        }
-        RefineBody::Block(statement) => {
-            if builder.statement(*statement)? != Lowered::Diverged {
-                builder.finish_return(None, unit_return, inputs.span)?;
-            }
-        }
-        RefineBody::Lambda(_) => unreachable!(),
-    }
-    let valid_loop = match builder.loop_resource {
-        partial_resource::LoopResourcePhase::Idle => inputs.loop_resource.is_none(),
-        partial_resource::LoopResourcePhase::Closed => inputs.loop_resource.is_some(),
-        _ => false,
-    };
-    if !valid_loop
-        || builder.partial_resource_early.is_some()
-        || builder.partial_resource_carrier.is_some()
-        || builder.partial_resource_reinit.is_some()
-        || inputs.partial_resource.is_some() != builder.partial_resource_consumed
-    {
-        return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
-    }
-    builder.check_all_drops_consumed()?;
-    builder.finish_owner_plan()?;
-    builder.finish_loan_receipts()?;
-    builder.finish_checked_edge_receipts()?;
-    builder.finish_counter_tail_receipt()?;
-    builder.finish_control_bridge()?;
-    if builder.shared_wrapper_parent.is_some() || !builder.nested_borrowed_rebind.complete() {
-        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
-    }
-    if builder.selected_list.is_some() {
-        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
-    }
-    Ok(builder.body)
+    let (caller, root, jump) = site;
+    let plan = partial_resource::mixed_loop_input::MixedLoopInput::checked(
+        inputs,
+        proof,
+        final_types,
+        caller,
+        root,
+        jump,
+    )?;
+    inputs.loop_resource = Some(plan.carrier());
+    let built = build_inner(inputs, entities, types, None, &[], None, Some(plan));
+    inputs.loop_resource = None;
+    built
 }
 
 /// The loan a parameter of `mode` arrives as; `None` for a Value parameter.
@@ -531,6 +385,7 @@ impl Builder<'_, '_> {
         }
         self.sync_dead();
         let block = self.current(span)?;
+        self.emit_mixed_loop_transfer(&terminator, block, span)?;
         self.body.loop_plans.terminate(&terminator, block, span)?;
         self.body
             .fresh_loop_plans
@@ -573,17 +428,45 @@ impl Builder<'_, '_> {
         entities: &[crate::ssa::model::EntityId],
         pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
     ) -> Result<(), LoweringError> {
+        self.bind_parameters_with_hidden(entities, pending_owned_formals, None)
+            .map(|_| ())
+    }
+
+    fn bind_parameters_with_hidden(
+        &mut self,
+        entities: &[crate::ssa::model::EntityId],
+        pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
+        hidden: Option<(usize, &[EntityType])>,
+    ) -> Result<Vec<Slot>, LoweringError> {
+        use crate::ssa::model::EntityId;
+        let at = self.inputs.span;
+        let invalid = || error(LoweringErrorKind::InvalidModel, at);
         if self.inputs.modes.len() != self.inputs.parameters.len() {
-            return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
+            return Err(invalid());
         }
-        for (param_index, ((symbol, entity), mode)) in self
+        let mut entities = entities.iter();
+        let mut hidden_slots = Vec::new();
+        for (param_index, (symbol, mode)) in self
             .inputs
             .parameters
             .iter()
-            .zip(entities)
             .zip(&self.inputs.modes)
             .enumerate()
         {
+            if let Some((replace, types)) = hidden
+                && param_index == replace
+            {
+                for &ty in types {
+                    if !matches!(entities.next(), Some(EntityId::Loan(_))) {
+                        return Err(invalid());
+                    }
+                    let slot = self.body.slot(ty);
+                    self.body.parameters.push(slot);
+                    hidden_slots.push(slot);
+                }
+                continue;
+            }
+            let entity = entities.next().ok_or_else(invalid)?;
             let ty = if let Some((_, ty)) = pending_owned_formals
                 .iter()
                 .find(|(formal, _)| formal == symbol)
@@ -623,7 +506,10 @@ impl Builder<'_, '_> {
                 _ => return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span)),
             }
         }
-        Ok(())
+        if entities.next().is_some() {
+            return Err(invalid());
+        }
+        Ok(hidden_slots)
     }
 
     fn finish_return(
@@ -680,7 +566,11 @@ impl Builder<'_, '_> {
             return Ok(());
         }
         let facts = self.collect_drops(point);
+        let mixed_cleanup = self.begin_mixed_ordinary_cleanup(point, &facts)?;
         self.emit_drops(&facts)?;
+        if let Some(mixed_cleanup) = mixed_cleanup {
+            self.finish_mixed_ordinary_cleanup(point, mixed_cleanup)?;
+        }
         if let UnitDropPoint::ControlTransfer(_) = point {
             // A jump abandons the pending temporaries of the call it leaves; the normal
             // path still delivers them to that call.
@@ -692,9 +582,24 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
+    fn caller_drop_facts(&self) -> &[lang_frontend::ownership_checking::UnitDropFact] {
+        let facts = self.inputs.owned.drops();
+        #[cfg(test)]
+        if facts.is_empty()
+            && self.inputs.drop_index.is_none()
+            && let Some(drop) = self
+                .inputs
+                .exact_indexed_borrow_caller()
+                .and_then(|receipt| receipt.source_owner_drop())
+        {
+            return std::slice::from_ref(drop);
+        }
+        facts
+    }
+
     /// The not-yet-consumed facts at `point`.
     pub(super) fn collect_drops(&self, point: UnitDropPoint) -> Vec<(usize, UnitDropTarget, Span)> {
-        let drops = self.inputs.owned.drops();
+        let drops = self.caller_drop_facts();
         let conditional = self.inputs.owned.conditional_receiver_drops();
         let mut facts = Vec::new();
         let mut add = |index: usize| {
@@ -872,7 +777,7 @@ impl Builder<'_, '_> {
             .inputs
             .scope_span()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, self.inputs.span))?;
-        for (index, fact) in self.inputs.owned.drops().iter().enumerate() {
+        for (index, fact) in self.caller_drop_facts().iter().enumerate() {
             if self.consumed_drops.contains(&index)
                 || self.inputs.is_enclosing_capture_drop(fact.target())
                 || matches!(

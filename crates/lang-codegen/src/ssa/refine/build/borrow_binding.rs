@@ -275,10 +275,16 @@ impl Builder<'_, '_> {
         binding: Option<UnitSymbolId>,
     ) -> Option<&crate::ssa::refine::drop_index::BindingFact> {
         let facts = self.inputs.owned.borrow_results().bindings();
+        let initializer = self.unit(initializer);
         if facts.is_empty() {
+            if let Some(prepared) = self.inputs.exact_indexed_borrow_caller() {
+                let fact = prepared.caller_binding();
+                return (fact.initializer() == initializer
+                    && binding.is_none_or(|symbol| fact.binding() == symbol))
+                .then_some(fact);
+            }
             return None;
         }
-        let initializer = self.unit(initializer);
         #[cfg(test)]
         crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
             c.binding_initializer_queries += 1
@@ -476,6 +482,11 @@ impl Builder<'_, '_> {
         point: UnitDropPoint,
     ) -> Result<(), LoweringError> {
         let facts = self.inputs.owned.borrow_results().ends();
+        let prepared_end = self
+            .inputs
+            .exact_indexed_borrow_caller()
+            .map(|prepared| [prepared.caller_binding_end()]);
+        let facts = prepared_end.as_ref().map_or(facts, |end| end.as_slice());
         if facts.is_empty() {
             return Ok(());
         }

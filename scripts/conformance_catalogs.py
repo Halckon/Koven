@@ -331,10 +331,7 @@ PROGRAM_GUIDE_CHAPTERS: dict[str, str] = {
 
 # Explicit mapping from all known_unimplemented probes to blocking item IDs in docs/roadmap/v1.json.
 UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
-    "p21_box_enum": ["N07", "L7"],
-    "p25b_linked_recursive": ["N03"],
     "p27_thread": ["T1", "N04"],
-    "p42_lambda_mutate": ["S1"],
     "q08_enum_string_payload": ["N02", "L7"],
     **POST_BASELINE_ROADMAP_BLOCKERS,
 }
@@ -348,7 +345,7 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "varint_codec": [],
     "word_count": [],
     "text_log_summary": ["L1", "L2", "L5", "L21", "N08"],
-    "query_pipeline": ["N04", "N05", "N06", "L1", "L2", "L3b", "L11", "S1"],
+    "query_pipeline": [],
     "dag_refcount": ["N02", "N07", "L1", "L2", "L7"],
     "worker_pipeline": ["T1", "N04", "L1", "L2"],
 }
@@ -366,7 +363,7 @@ PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
     "varint_codec": [],
     "word_count": [],
     "text_log_summary": ["BE:UnsupportedNode"],
-    "query_pipeline": ["BE:UnsupportedNode"],
+    "query_pipeline": [],
     "dag_refcount": ["BE:UnsupportedNode"],
     "worker_pipeline": ["FE:L0080"],
 }
@@ -400,9 +397,9 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "p17_lambda": "capturing closure { n -> n * k } with k = 3 applied to 7 yields 21 and prints 'lambda'",
     "p17b_lambda_nocapture": "non-capturing lambda { n -> n * 3 } applied to 7 yields 21 and prints 'lambda0'",
     "p18_move_closure": "move closure captures owned String 'x', compares s == 'x' -> true, and prints 'move'",
-    "p21_box_enum": "recursive Expr.Add(Box(Num(1)), Box(Num(2))) evaluates to 3 and prints 'box' (blocked by N07/L7)",
+    "p21_box_enum": "recursive Expr.Add(Box(Num(1)), Box(Num(2))) evaluates to 3 and prints 'box'",
     "p22_rc": "Rc(Data(4)).share().value.n == 4 holds and prints 'rc'",
-    "p25b_linked_recursive": "recursive sum(Node(1, Node(2, null))) returns 3 and prints 'rec-list' (blocked by N03)",
+    "p25b_linked_recursive": "recursive sum(Node(1, Node(2, null))) returns 3 and prints 'rec-list'",
     "p27_thread": "thread(move { println('thread') }).join() runs worker closure and prints 'thread' (blocked by T1/N04)",
     "p28_companion": "P.origin() constructs a Point through its anonymous companion, then the program prints 'companion'",
     "p35_value_eq": "structural equality Point(1, 2) == Point(1, 2) holds and prints 'veq'",
@@ -653,12 +650,21 @@ V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
         "v046_baseline_exempt": True,
         "note": "SPEC-0392: the typed String Display conversion lowers through both public native entry modes",
     },
+    "p21_box_enum": {
+        "kind": "run_ok",
+        "stdout": "box\n",
+        "note": "Recursive enum matching and Box field projection run in both public native entry modes",
+    },
+    "p25b_linked_recursive": {
+        "kind": "run_ok",
+        "stdout": "rec-list\n",
+        "note": "A non-null recursive class value can be borrowed by a nullable formal in both public native entry modes",
+    },
     "p42_lambda_mutate": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["BE:UnsupportedNode"],
-        "target_stdout": "mut-capture\n",
+        "kind": "run_ok",
+        "stdout": "mut-capture\n",
         "v046_baseline_exempt": True,
-        "note": "SPEC-0392: the frontend accepts Guide 07 mutating capture; S1 still lacks the exclusive-capture native ABI",
+        "note": "SPEC-0392: synchronous non-escaping mutating capture runs in both public native entry modes",
     },
     "p28_companion": {
         "kind": "run_ok",

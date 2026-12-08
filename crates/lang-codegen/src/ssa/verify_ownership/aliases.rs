@@ -443,7 +443,8 @@ impl AliasRoots {
                         changed |=
                             union_from(&mut roots, instruction.results[0], EntityId::Place(*base));
                     }
-                    Operation::SharedFieldLoan { base, .. } => {
+                    Operation::SharedTaggedPayloadLoan { base, .. }
+                    | Operation::SharedFieldLoan { base, .. } => {
                         changed |=
                             union_from(&mut roots, instruction.results[0], EntityId::Loan(*base));
                     }
@@ -467,6 +468,7 @@ impl AliasRoots {
                     | Operation::ExclusiveRootReborrow { source }
                     | Operation::CallableViewOf { source }
                     | Operation::SharedReferenceFollow { source }
+                    | Operation::SharedHeapPayloadLoan { source }
                     | Operation::SharedPayloadLoan { source }
                     | Operation::BorrowCall { source, .. }
                     | Operation::MapIterationKeyLoan { source, .. }
@@ -600,6 +602,8 @@ pub(in crate::ssa) mod map {
                         | Operation::CallableViewOf { source }
                         | Operation::SharedHeapFieldLoan { base: source, .. }
                         | Operation::ExclusiveHeapFieldLoan { base: source, .. }
+                        | Operation::SharedTaggedPayloadLoan { base: source, .. }
+                        | Operation::SharedHeapPayloadLoan { source }
                         | Operation::SharedPayloadLoan { source }
                         | Operation::BorrowCall { source, .. }
                         | Operation::MapIterationKeyLoan { source, .. }

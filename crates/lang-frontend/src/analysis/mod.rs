@@ -24,5 +24,7 @@ pub use unit_names::{
     analyze_unit_names,
 };
 
-pub use unit_basic_ownership::{BasicOwnershipOutcome, analyze_basic_unit_ownership};
+pub use unit_basic_ownership::{
+    BasicOwnershipOutcome, analyze_basic_unit_ownership, analyze_final_basic_unit_ownership,
+};
 pub use unit_display_completion::{complete_process_display_types, complete_unit_display_types};

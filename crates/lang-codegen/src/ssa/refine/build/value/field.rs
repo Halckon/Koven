@@ -259,7 +259,18 @@ impl Builder<'_, '_> {
         }
         #[cfg(feature = "d10-catalog-experiment")]
         let entry_scalar_start = self.entry_position();
-        let lowered = self.expression_for_storage(initializer, declared);
+        let lowered = if kind == lang_frontend::parser::VariableKind::Val {
+            if let Some((origin, inner)) =
+                crate::ssa::refine::nullable_local_take::source(self.inputs, initializer, declared)
+            {
+                self.take_nullable_local_initializer(initializer, origin, inner)
+                    .map(Lowered::Value)
+            } else {
+                self.expression_for_storage(initializer, declared)
+            }
+        } else {
+            self.expression_for_storage(initializer, declared)
+        };
         self.expected_nullable = saved_expected;
         let Lowered::Value(value) = lowered? else {
             return Ok(Lowered::Diverged);

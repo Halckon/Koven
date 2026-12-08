@@ -295,6 +295,7 @@ fn declare_checked(
                     callable_view: None,
                     concrete_view_source: None,
                     mode: shared.mode(),
+                    borrow_kind: shared.borrow_kind(),
                     effect: shared.effect(),
                     span: shared.reference_span(),
                 }],

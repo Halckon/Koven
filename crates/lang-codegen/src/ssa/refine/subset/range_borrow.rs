@@ -527,7 +527,25 @@ impl Checker<'_, '_> {
             return false;
         }
         let key = descriptor.key().expression();
-        self.map_require_receiver(descriptor)
+        let receiver = descriptor.receiver().expression();
+        let field_receiver_ok = if let Some(UnitLoanTarget::Place(place)) = self
+            .inputs
+            .shared_field_operand_target(expression, receiver)
+        {
+            !place.is_root()
+                && self
+                    .stable_index_field_type(receiver)
+                    .is_some_and(|map_ty| {
+                        self.map_kv(map_ty)
+                            == Some((
+                                self.c(descriptor.key_type()),
+                                self.c(descriptor.value_type()),
+                            ))
+                    })
+        } else {
+            false
+        };
+        (self.map_require_receiver(descriptor) || field_receiver_ok)
             && self.expression_type(expression) == Some(self.c(descriptor.value_type()))
             && self.expression_type(key) == Some(self.c(descriptor.key_type()))
             && self.map_query_key(key, self.c(descriptor.key_type()))
@@ -927,6 +945,12 @@ impl Checker<'_, '_> {
         let id = self.id(actual);
         if self.inputs.abandoned_borrow_result_call(id) {
             return self.expression(value_expr);
+        }
+        if let Some(prepared) = self.inputs.exact_indexed_borrow_producer(id) {
+            let (address, _, _) = prepared.ordered_projection();
+            let ok = self.expression(address.index().expression());
+            self.migrated |= ok;
+            return ok;
         }
         let return_id = self.id(control_expr);
         let value_id = self.id(value_expr);

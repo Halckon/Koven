@@ -175,10 +175,12 @@ pub(in crate::ssa::unit_lower) fn lower(
             storage,
             callable_view,
             mode: desc.mode(),
+            borrow_kind: desc.borrow_kind(),
             span: desc.reference_span(),
         })
     };
     let g = RefineThunk {
+        direct_capture_call: None,
         enclosing: None,
         expression: child.lambda(),
         body: g_body,
@@ -187,6 +189,7 @@ pub(in crate::ssa::unit_lower) fn lower(
         captures: vec![capture(child, backing, child_storage, None)?],
     };
     let f = RefineThunk {
+        direct_capture_call: None,
         enclosing: None,
         expression: moved.lambda(),
         body: f_body,
@@ -227,6 +230,7 @@ pub(in crate::ssa::unit_lower) fn lower(
                 checked_callable_layout: false,
                 captured_view: None,
                 mode: desc.mode(),
+                borrow_kind: desc.borrow_kind(),
                 effect: desc.effect(),
             })
         };
@@ -261,6 +265,7 @@ pub(in crate::ssa::unit_lower) fn lower(
     ]);
 
     let thin_body = RefineThunk {
+        direct_capture_call: None,
         enclosing: None,
         expression: thin,
         body: thin_body,

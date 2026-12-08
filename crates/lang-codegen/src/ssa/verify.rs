@@ -1,3 +1,4 @@
+mod borrowed_tag;
 mod dominance;
 pub(crate) mod scoped_effects;
 pub(crate) mod scoped_owning_callable;
@@ -792,13 +793,14 @@ fn verify_non_null_edge(
         .entity(nullable)
         .and_then(|entity| match entity.ty {
             EntityType::Value(owner) => module.nullable_inner(owner),
-            EntityType::Loan { target, .. } => {
+            EntityType::Loan { kind, target } => {
                 if let Some(SsaTypeKind::NullableHandle { inner }) = module.type_kind(target) {
-                    return matches!(
-                        module.type_kind(*inner),
-                        Some(SsaTypeKind::SharedOwner { .. })
-                    )
-                    .then_some(*inner);
+                    let handle = module.type_kind(*inner);
+                    let class_shape = kind == super::model::LoanKind::Shared
+                        && matches!(handle, Some(SsaTypeKind::HeapOwner { payload: Some(payload), boxed: false, .. })
+                            if matches!(module.type_kind(*payload), Some(SsaTypeKind::Aggregate { .. })));
+                    return (class_shape || matches!(handle, Some(SsaTypeKind::SharedOwner { .. })))
+                        .then_some(*inner);
                 }
                 module.nullable_string_payload(target)
             }
@@ -807,7 +809,7 @@ fn verify_non_null_edge(
     let Some(inner) = inner else {
         errors.push(VerifyError {
             kind: VerifyErrorKind::OperationContract {
-                reason: "nullable branch requires a nullable owner, a String? loan, or an Rc? loan",
+                reason: "nullable branch requires a nullable owner or a supported nullable loan",
             },
             location,
             origin: Some(origin.clone()),

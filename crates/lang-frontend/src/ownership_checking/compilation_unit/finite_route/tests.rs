@@ -47,7 +47,10 @@ fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
                     constant_control: false,
                     finite_route: policy,
                     select_nested: false,
+                    stage_indexed_local: false,
+                    publish_indexed_local: false,
                 },
+                None,
             )
             .unwrap();
             #[cfg(not(feature = "d10-catalog-experiment"))]

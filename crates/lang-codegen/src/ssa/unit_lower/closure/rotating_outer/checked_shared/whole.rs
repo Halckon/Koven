@@ -110,6 +110,7 @@ pub(in crate::ssa::unit_lower) fn lower(
                 checked_callable_layout: row.callable_view.is_some(),
                 captured_view: None,
                 mode: row.mode,
+                borrow_kind: row.borrow_kind,
                 effect: row.effect,
             })
             .collect(),

@@ -59,7 +59,12 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
         let inputs = snapshot.inputs();
         assert_eq!(inputs.len(), PROJECT_SOURCE_COUNT);
         let checked = check_unit_frontend(&snapshot, &types).unwrap();
-        let CheckedProducts::Basic { typed, owned } = &checked.products else {
+        let CheckedProducts::Basic {
+            final_types,
+            typed,
+            owned,
+        } = &checked.products
+        else {
             panic!("record real admission mode; no const coercion")
         };
         let facts = owned.ownership();
@@ -268,6 +273,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
             owned,
         )
         .unwrap();
+        let unit = unit.with_final_types(final_types).unwrap();
         // Actual ordinary whole-project publication, keeping all inputs and owned facts.
         let (emission, audits) = lang_codegen::d10_project_audit::observe(|| {
             emit_native_owned_unit_object(&unit, entry, &object)

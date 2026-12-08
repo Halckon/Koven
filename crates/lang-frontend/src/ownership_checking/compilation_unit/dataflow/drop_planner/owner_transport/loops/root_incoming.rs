@@ -566,6 +566,7 @@ mod cleanup_fault_tests {
                 values: roots
                     .iter()
                     .map(|(root, _)| OwnedValue {
+                        indexed_generation: None,
                         symbol: *root,
                         owner: None,
                         origin: span,

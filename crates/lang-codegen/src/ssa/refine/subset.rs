@@ -54,6 +54,7 @@ use crate::ssa::{
 struct Checker<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
     /// Parameters and locals declared so far, with whether they are `var`.
+    indexed_member_list_owners: BTreeSet<UnitSymbolId>,
     known: BTreeSet<UnitSymbolId>,
     /// Ordinary local `val Int?` declarations with a supported, continuing initializer.
     initialized_int_vals: BTreeSet<UnitSymbolId>,
@@ -107,6 +108,7 @@ struct Checker<'i, 'a> {
     range_view_bindings: BTreeSet<UnitSymbolId>,
     /// MoveOnly nullable bindings whose non-null proof view is active in the current branch.
     view_symbols: BTreeSet<UnitSymbolId>,
+    borrowed_cases: Vec<super::borrowed_box::Case>,
     string_when_reads: BTreeSet<UnitExpressionId>,
 }
 
@@ -117,6 +119,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
     }
     let mut checker = Checker {
         inputs,
+        indexed_member_list_owners: BTreeSet::new(),
         known,
         initialized_int_vals: BTreeSet::new(),
         storage_free_nulls: BTreeSet::new(),
@@ -145,6 +148,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         sequential_elements: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
+        borrowed_cases: Vec::new(),
         string_when_reads: BTreeSet::new(),
     };
     if let RefineBody::Lambda(parent) = &inputs.body
@@ -419,6 +423,7 @@ pub(super) fn bounded_receiver_call(inputs: &RefineInputs<'_>) -> Option<UnitExp
 fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
     Checker {
         inputs,
+        indexed_member_list_owners: BTreeSet::new(),
         known: BTreeSet::new(),
         initialized_int_vals: BTreeSet::new(),
         storage_free_nulls: BTreeSet::new(),
@@ -447,6 +452,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         sequential_elements: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
+        borrowed_cases: Vec::new(),
         string_when_reads: BTreeSet::new(),
     }
 }

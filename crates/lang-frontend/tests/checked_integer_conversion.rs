@@ -317,6 +317,25 @@ fn or_null_uses_the_nullable_target_and_integer_receiver_identity() {
 }
 
 #[test]
+fn integer_convert_or_null_keeps_nullable_result_and_intrinsic_identity() {
+    for observation in observe(
+        "fun convert(value: Int): Long? = value.toLongOrNull()",
+        "value.toLongOrNull()",
+    ) {
+        assert!(observation.raw.is_empty(), "{observation:?}");
+        assert!(observation.complete.is_ok(), "{observation:?}");
+        assert_eq!(observation.result, None);
+        assert_eq!(observation.nullable_result, Some(BuiltinType::Long));
+        assert!(!observation.ordinary_call);
+        let operation = observation.operation.expect("exact conversion fact");
+        assert_eq!(operation.kind, IntegerOperationKind::ConvertOrNull);
+        assert_eq!(operation.source, Some(BuiltinType::Int));
+        assert_eq!(operation.target, Some(BuiltinType::Long));
+        assert!(operation.ast_identity_matches);
+    }
+}
+
+#[test]
 fn non_integer_receivers_do_not_gain_conversion_members() {
     // Float/Double 自 Guide 04 v0.59 起取得显式转换，见下方浮点用例。
     let cases = ["Char", "Boolean", "String", "Int?"].map(|ty| {

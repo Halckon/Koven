@@ -36,6 +36,15 @@ mod finite_owned_loop;
 #[path = "project_cli/conditional_resource.rs"]
 mod conditional_resource;
 
+#[path = "project_cli/indexed_borrow_return.rs"]
+mod indexed_borrow_return;
+
+#[path = "project_cli/mixed_loop_cleanup.rs"]
+mod mixed_loop_cleanup;
+
+#[path = "project_cli/v1_refine_acceptance.rs"]
+mod v1_refine_acceptance;
+
 use std::{
     ffi::OsStr,
     fs,
@@ -729,12 +738,21 @@ fn project_output_preflight_and_operational_errors_are_non_clobbering() {
     // 前端接受、原生后端仍拒绝的见证：闭包内对外层 var 的可变捕获（SPEC-0877 后浮点插值已可构建）。
     project.write(
         "src/app/Unsupported.ko",
-        "package app\nfun each(xs: List<Int>, visit: (Int) -> Unit): Unit { for (x in xs) { visit(x) } }\n\
-         fun unsupported(): Unit { var n = 0\n each(listOf(1, 2)) { v -> n = n + v }\n println(\"${n}\") }\n",
+        r#"package app
+class ProbeNode {}
+class ProbeHolder(val item: ProbeNode?)
+fun unsupportedBody(holder: ProbeHolder): Unit { when (holder.item) { null -> {}; else -> {} } }
+fun unsupported(): Unit { unsupportedBody(ProbeHolder(null)) }
+"#,
     );
     let unsupported_output = project.join("unsupported");
     let unsupported = project_build(&manifest, "app.unsupported", &unsupported_output, None);
     assert_eq!(unsupported.status.code(), Some(1), "{unsupported:?}");
+    assert!(
+        String::from_utf8_lossy(&unsupported.stderr)
+            .contains("frontend lowering failed with UnsupportedNode"),
+        "{unsupported:?}"
+    );
     assert!(!unsupported_output.exists());
     assert_no_build_temporaries(project.path());
 }

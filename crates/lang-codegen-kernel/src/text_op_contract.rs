@@ -30,6 +30,10 @@ pub enum StringScalarSourceKind {
     IntWidth32,
     /// Variant `IntWidth64`.
     IntWidth64,
+    /// Float with binary32 representation.
+    Float32,
+    /// Float with binary64 representation.
+    Float64,
     /// Variant `Other`.
     Other,
 }

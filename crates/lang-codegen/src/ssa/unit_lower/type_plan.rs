@@ -256,6 +256,9 @@ pub(in crate::ssa) fn intern_body_scalar_types(
         let integer_operation = typed
             .integer_operation(expression)
             .map(|operation| operation.kind());
+        if integer_operation.is_some_and(IntegerOperationKind::has_nullable_result) {
+            types.intern(module, typed, concrete, span)?;
+        }
         if integer_operation.is_some_and(|kind| {
             kind == IntegerOperationKind::CheckedConvert || kind.has_nullable_result()
         }) || checked_operand_type(parsed, instance, typed, expression, concrete)?

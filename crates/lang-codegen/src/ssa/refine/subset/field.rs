@@ -96,6 +96,11 @@ impl Checker<'_, '_> {
                 .iter()
                 .find(|fact| fact.initializer() == initializer_id)
         };
+        #[cfg(test)]
+        let fact = fact.or_else(|| {
+            let binding = self.inputs.exact_indexed_borrow_caller()?.caller_binding();
+            (binding.initializer() == initializer_id).then_some(binding)
+        });
         if let Some(fact) = fact.cloned() {
             return self.local_borrow_binding(fact, initializer);
         }
@@ -146,18 +151,40 @@ impl Checker<'_, '_> {
             return self.callable_local(symbol, initializer, kind == VariableKind::Val);
         }
         self.migrated |= self.class_has_deinit(declared) || self.range_type(declared);
+        let take = kind == VariableKind::Val
+            && super::super::nullable_local_take::source(self.inputs, initializer, declared)
+                .is_some_and(|(origin, _)| {
+                    self.known.contains(&origin) && self.view_symbols.remove(&origin)
+                });
+        self.migrated |= take;
         let supported = (self.unit(declared)
             || self.storage_type(declared)
             || self.nothing(declared)
             || self
                 .expression_type(initializer)
                 .is_some_and(|ty| self.nothing(ty)))
-            && self.expression(initializer);
+            && (take || self.expression(initializer));
         self.known.insert(symbol);
         if supported
             && super::super::elvis::initialized_int_val(self.inputs, kind, declared, initializer)
         {
             self.initialized_int_vals.insert(symbol);
+        }
+        if supported && kind == VariableKind::Val {
+            let initializer = self.id(self.ungrouped(initializer));
+            if self
+                .inputs
+                .typed
+                .container_construction(initializer)
+                .is_some_and(|construction| {
+                    construction.expression() == initializer
+                        && construction.container()
+                            == lang_frontend::type_checking::SequentialContainerKind::List
+                        && self.c(construction.container_type()) == declared
+                })
+            {
+                self.indexed_member_list_owners.insert(symbol);
+            }
         }
         supported
     }
@@ -829,40 +856,6 @@ impl Checker<'_, '_> {
                     && self.adaptable(value.expression(), parameter)
                     && self.expression(value.expression())
             })
-    }
-
-    pub(super) fn local_destructuring(
-        &mut self,
-        statement: lang_frontend::ast::StatementId,
-        initializer: ExpressionId,
-    ) -> bool {
-        let statement_id =
-            lang_frontend::type_checking::UnitStatementId::new(self.inputs.source_unit, statement);
-        let Some(descriptor) = self.inputs.typed.destructuring(statement_id).cloned() else {
-            return false;
-        };
-        let Some(init_ty) = self.expression_type(initializer) else {
-            return false;
-        };
-        let mode_ok = match descriptor.mode() {
-            lang_frontend::type_checking::DestructuringMode::Copy => self.value_class(init_ty),
-            lang_frontend::type_checking::DestructuringMode::Consume => {
-                self.move_value_class(init_ty)
-            }
-        };
-        if descriptor.statement() != statement_id || !mode_ok || !self.expression(initializer) {
-            return false;
-        }
-        let ok = descriptor.components().iter().all(|component| {
-            let ty = self.c(component.ty());
-            self.note_nullable(ty);
-            self.known.insert(component.symbol());
-            self.symbol_type(component.symbol()) == Some(ty) && self.storage_type(ty)
-        });
-        self.has_local_destructuring |=
-            ok && (self.loop_route == super::LoopRoute::Existing || descriptor.is_reachable());
-        self.migrated |= ok;
-        ok
     }
 
     /// The value-class owner of a projection, read by copy: a known name or the current

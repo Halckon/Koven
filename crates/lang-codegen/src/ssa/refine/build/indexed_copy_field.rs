@@ -1,13 +1,31 @@
-//! One ordered, source-qualified checked element-to-Copy-field read.
-use lang_frontend::{ast::ExpressionId, source::Span};
+//! Shared projection of a checked indexed element and its optional inner field.
+use lang_frontend::{
+    ast::ExpressionId,
+    source::Span,
+    type_checking::{UnitAggregateProjectionDescriptor, UnitElementPlaceDescriptor},
+};
 
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind},
-    refine::body::ROp,
+    refine::body::{ROp, Slot},
 };
 
 use super::{Builder, IndexReceiver, Lowered};
+
+/// The ordered loan chain remains live until the caller reads or transports
+/// its leaf. An index that diverges never creates any part of the chain.
+pub(super) struct IndexedFieldParent {
+    pub(super) element: Slot,
+    pub(super) intermediate: Option<Slot>,
+    pub(super) field: usize,
+}
+
+impl IndexedFieldParent {
+    pub(super) fn receiver(&self) -> Slot {
+        self.intermediate.unwrap_or(self.element)
+    }
+}
 
 impl Builder<'_, '_> {
     pub(super) fn lower_indexed_copy_field(
@@ -26,6 +44,43 @@ impl Builder<'_, '_> {
             .bindings
             .get(&root)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let Some(parent) =
+            self.checked_indexed_field_parent(owner, address, intermediate, field, span)?
+        else {
+            return Ok(Lowered::Diverged);
+        };
+        let result_type = self.ssa_type(self.c(field.ty()), span)?;
+        let result = self.value(
+            ROp::HeapFieldRead {
+                receiver: parent.receiver(),
+                field: parent.field,
+            },
+            EntityType::Value(result_type),
+            span,
+        )?;
+        if let Some(child) = parent.intermediate {
+            self.push(ROp::BorrowEnd { loan: child }, Vec::new(), span)?;
+        }
+        self.push(
+            ROp::BorrowEnd {
+                loan: parent.element,
+            },
+            Vec::new(),
+            span,
+        )?;
+        Ok(Lowered::Value(result))
+    }
+
+    /// Both a Copy read and a borrow return start from the same checked
+    /// address. The caller supplies the authenticated owner or entry loan.
+    pub(super) fn checked_indexed_field_parent(
+        &mut self,
+        owner: Slot,
+        address: UnitElementPlaceDescriptor,
+        intermediate: Option<UnitAggregateProjectionDescriptor>,
+        field: UnitAggregateProjectionDescriptor,
+        span: Span,
+    ) -> Result<Option<IndexedFieldParent>, LoweringError> {
         let owner_type = self.c(address.element_type());
         let field_parent = intermediate.map_or(owner_type, |field| self.c(field.ty()));
         let field_index = self
@@ -40,7 +95,7 @@ impl Builder<'_, '_> {
             IndexReceiver::Other,
         )?
         else {
-            return Ok(Lowered::Diverged);
+            return Ok(None);
         };
         let element = self.ssa_type(owner_type, span)?;
         let place = self.value(
@@ -82,19 +137,10 @@ impl Builder<'_, '_> {
         } else {
             None
         };
-        let result_type = self.ssa_type(self.c(field.ty()), span)?;
-        let result = self.value(
-            ROp::HeapFieldRead {
-                receiver: child.unwrap_or(loan),
-                field: field_index,
-            },
-            EntityType::Value(result_type),
-            span,
-        )?;
-        if let Some(child) = child {
-            self.push(ROp::BorrowEnd { loan: child }, Vec::new(), span)?;
-        }
-        self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-        Ok(Lowered::Value(result))
+        Ok(Some(IndexedFieldParent {
+            element: loan,
+            intermediate: child,
+            field: field_index,
+        }))
     }
 }

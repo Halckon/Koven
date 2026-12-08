@@ -667,26 +667,24 @@ sys.exit(0)
             "BE:MissingFact",
         )
 
-    def test_mutating_capture_oracle_accepts_only_the_tracked_native_gap(self) -> None:
+    def test_mutating_capture_oracle_requires_exact_success(self) -> None:
         corpus = Path(__file__).resolve().parents[2] / "conformance"
         expectation = gate.load_expectations(corpus / "expectations.json", corpus_root=corpus)[
             "probes"
         ]["p42_lambda_mutate"]
         baseline = ("FE:L0135", "FE:L0135")
         self.assertEqual(expectation["baseline_marker"], baseline[0])
-        self.assertEqual(expectation.get("roadmap_blockers"), ["S1"])
+        self.assertEqual(expectation["kind"], "run_ok")
+        self.assertEqual(expectation["stdout"], "mut-capture\n")
+        self.assertNotIn("roadmap_blockers", expectation)
 
         cases = [
-            (
-                2,
-                b"",
-                b"error: frontend lowering failed with UnsupportedNode\n",
-                "known_unimplemented",
-            ),
+            (2, b"", b"error: frontend lowering failed with UnsupportedNode\n", "regression"),
             (1, b"", b"error[L0135] main.ko:1:1: conflicting loan\n", "regression"),
             (2, b"", b"error: frontend lowering failed with MissingFact\n", "regression"),
-            (0, b"mut-capture\n", b"", "unexpected_pass"),
-            (0, b"wrong\n", b"", "wrong_output"),
+            (0, b"mut-capture\n", b"", "pass_run"),
+            (0, b"mut-capture", b"", "wrong_output"),
+            (0, b"mut-capture\n", b"unexpected stderr\n", "wrong_output"),
         ]
         for exit_code, stdout, stderr, expected in cases:
             marker = gate.classify_raw(exit_code, False, stdout, stderr)
@@ -696,15 +694,15 @@ sys.exit(0)
                 "stdout_bytes": stdout,
                 "stderr_bytes": stderr,
             }
-            with self.subTest(marker=marker, stdout=stdout):
+            with self.subTest(marker=marker, stdout=stdout, stderr=stderr):
                 comparison = gate.compare_item(
                     {"name": "p42_lambda_mutate", "single": mode, "project": mode},
                     expectation,
                     baseline,
                 )
                 self.assertEqual(comparison["status"], expected)
-                self.assertFalse(comparison["capability_passed"])
-                self.assertEqual(comparison["gate_ok"], expected == "known_unimplemented")
+                self.assertEqual(comparison["capability_passed"], expected == "pass_run")
+                self.assertEqual(comparison["gate_ok"], expected == "pass_run")
 
     def test_10_repo_expectations_match_static_derivation_and_matrix_sh_recognizes_object_markers(
         self,
@@ -991,9 +989,9 @@ sys.exit(1)
         parsed_audit = json.loads(audit_out.getvalue())
         self.assertEqual(parsed_audit["schema"], "koven.conformance-audit-summary.v1")
         self.assertEqual(parsed_audit["total_probes"], 173)
-        self.assertEqual(parsed_audit["probe_capability_passed"], 168)
-        self.assertEqual(parsed_audit["program_run_ok"], 3)
-        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 69)
+        self.assertEqual(parsed_audit["probe_capability_passed"], 171)
+        self.assertEqual(parsed_audit["program_run_ok"], 4)
+        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 71)
         self.assertEqual(parsed_audit["project_transform"]["explicit_import_probes"], 9)
 
         # Verify parse_tsv_matrix accepts both frozen 154-row baseline and expanded 173-row baseline

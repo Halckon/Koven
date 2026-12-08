@@ -12,7 +12,7 @@ use crate::{
     parser::{ClassifierBody, ClassifierDeclaration, ClassifierKind, Item, NameMarker},
     source::Span,
     type_checking::{
-        BuiltinType, DeferredReason, ParameterMode, TypeCheckingError,
+        BuiltinType, DeferredReason, IntrinsicTypeConstructor, ParameterMode, TypeCheckingError,
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
         UnitAggregateProjectionReceiver, UnitCallableSignature, UnitCallableTarget,
         UnitExpressionId, UnitFieldSignature, UnitNominalSignature, UnitTypeId, UnitTypeKind,
@@ -260,6 +260,8 @@ impl BodyChecker<'_> {
         safe: bool,
         return_type: UnitTypeId,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let member = UnitExpressionId::new(source, expression);
+        self.parts.deferred_box_payload_reads.remove(&member);
         if !safe && let Some(ty) = self.check_selected_constant(source, expression, name_span)? {
             return Ok(ExpressionCheck {
                 ty,
@@ -427,6 +429,27 @@ impl BodyChecker<'_> {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,
             });
+        }
+        // Identify the bounded projection without pretending ordinary lowering
+        // can yet discharge its payload loan or clean up a temporary Box.
+        if !safe
+            && !receiver_pending
+            && receiver_result.falls_through
+            && let Some(UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::Box,
+                arguments,
+            }) = self.signatures.types().get(receiver_result.ty)
+            && let [payload] = arguments.as_slice()
+            && !self.construction_type_contains_poison(*payload)
+            && self
+                .sources
+                .slice(name_span)
+                .map_err(TypeCheckingError::from)?
+                == "value"
+        {
+            self.parts
+                .deferred_box_payload_reads
+                .insert(member, (receiver_id, *payload));
         }
         Ok(ExpressionCheck {
             ty: self.deferred_type(DeferredReason::MemberAccess),

@@ -162,6 +162,7 @@ pub(super) fn owned_unit_variant(
 /// A lambda thunk body description for the refinement layer (SPEC-0370, ADR-0034).
 pub(in crate::ssa) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::RefineThunk {
     crate::ssa::refine::RefineThunk {
+        direct_capture_call: None,
         expression: plan.expression,
         enclosing: plan.enclosing,
         body: plan.body,
@@ -178,6 +179,7 @@ pub(in crate::ssa) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::R
                 storage: capture.storage,
                 callable_view: capture.callable_view,
                 mode: capture.mode,
+                borrow_kind: capture.borrow_kind,
                 span: capture.span,
             })
             .collect(),

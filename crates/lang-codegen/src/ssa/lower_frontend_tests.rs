@@ -333,21 +333,61 @@ fn analyze_single_root(text: &str, name: &str) -> (UnitSource, DeclarationId) {
 }
 
 #[test]
-fn lowers_float_interpolation_in_error_since_spec_0877() {
-    // SPEC-0877 起浮点插值进入原生切片；原先以此为拒绝见证。
-    let text = "fun abortInterpolated(): Unit { error(\"${1.0}\") }";
+fn nested_double_interpolation_in_error_preserves_abort_and_conversion_origin() {
+    use super::model::{AbortReason, TerminatorKind};
+
+    let text = r#"fun abortInterpolated(): Unit { error("${1.0}") }"#;
     let (unit, declaration) = analyze_single_root(text, "abortInterpolated");
-    unit.lower_entry(declaration)
-        .expect("Float/Double interpolation lowers through StringFromScalar");
+    let (program, entry) = unit.lower_entry(declaration).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    assert_double_interpolation_origin(&unit, function);
+    assert!(function.blocks.iter().any(|block| {
+        block.terminator.as_ref().is_some_and(|end| {
+            end.kind == TerminatorKind::Abort
+                && matches!(end.abort, Some(AbortReason::Error { .. }))
+        })
+    }));
+    render_verified_program(&program).unwrap();
 }
 
 #[test]
-fn lowers_float_interpolation_in_println_since_spec_0877() {
-    // SPEC-0877 起浮点插值进入原生切片；原先以此为拒绝见证。
-    let text = "fun output(): Unit { println(\"${1.0}\") }";
+fn nested_double_interpolation_in_println_preserves_print_and_conversion_origin() {
+    let text = r#"fun output(): Unit { println("${1.0}") }"#;
     let (unit, declaration) = analyze_single_root(text, "output");
-    unit.lower_entry(declaration)
-        .expect("Float/Double interpolation lowers through StringFromScalar");
+    let (program, entry) = unit.lower_entry(declaration).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    assert_double_interpolation_origin(&unit, function);
+    assert!(
+        function
+            .instructions
+            .iter()
+            .any(|insn| { matches!(insn.operation, Operation::PrintString { .. }) })
+    );
+    render_verified_program(&program).unwrap();
+}
+
+fn assert_double_interpolation_origin(unit: &UnitSource, function: &super::model::Function) {
+    let origins: Vec<_> = function
+        .instructions
+        .iter()
+        .filter_map(|insn| {
+            matches!(insn.operation, Operation::StringFromScalar { .. })
+                .then_some(insn.origin.span())
+        })
+        .collect();
+    let [span] = origins.as_slice() else {
+        panic!("expected one scalar-to-String instruction: {origins:?}");
+    };
+    assert_eq!(span.source_id(), unit.parsed().source_id());
+    assert_eq!(unit.sources().slice(*span), Ok("1.0"));
 }
 
 #[path = "inline_nullable_unit_contract.rs"]

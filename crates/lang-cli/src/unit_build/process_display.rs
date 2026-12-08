@@ -10,10 +10,11 @@ pub(super) fn complete_selected<'a>(
     checked: CheckedUnit<'a>,
 ) -> Result<(CheckedUnit<'a>, NativeUnitEntry), UnitBuildError> {
     let (typed, owned) = match &checked.products {
-        CheckedProducts::Basic { typed, owned } => (typed.types(), Some(owned.ownership())),
+        CheckedProducts::Basic { typed, owned, .. } => (typed.types(), Some(owned.ownership())),
         CheckedProducts::Constant { typed, owned } => (typed.types(), Some(owned.ownership())),
         CheckedProducts::PreparedResource { typed, .. }
-        | CheckedProducts::PreparedLoopResource { typed, .. } => (typed.types(), None),
+        | CheckedProducts::PreparedLoopResource { typed, .. }
+        | CheckedProducts::PreparedMixedLoop { typed, .. } => (typed.types(), None),
     };
     let names = checked.names;
     let inputs = snapshot.inputs();

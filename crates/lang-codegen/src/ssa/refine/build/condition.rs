@@ -208,17 +208,20 @@ impl Builder<'_, '_> {
             if self.move_only(nullable_ty)
                 && let Some(&source) = self.borrowed.get(&fact.symbol())
             {
+                let class = self.inputs.borrowed_nullable_class_inner(fact.symbol()) == Some(inner);
                 if views.borrowed.allows(fact.non_null_when_true())
                     && matches!(
                         self.body.slots[source.0],
-                        EntityType::Loan { target, .. } if match self.types.ssa_types.get(target.index()) {
+                        EntityType::Loan { kind, target } if match self.types.ssa_types.get(target.index()) {
                             Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner, niche: true }) =>
                                 *inner == inner_ssa,
                             Some(crate::ssa::model::SsaTypeKind::NullableHandle { inner }) =>
                                 *inner == inner_ssa && matches!(
                                     self.types.ssa_types.get(inner.index()),
                                     Some(crate::ssa::model::SsaTypeKind::SharedOwner { .. })
-                                ),
+                                ) || *inner == inner_ssa && class && kind == LoanKind::Shared
+                                    && matches!(self.types.ssa_types.get(inner.index()),
+                                        Some(crate::ssa::model::SsaTypeKind::HeapOwner { payload: Some(_), boxed: false, .. })),
                             _ => self.types.map_results.get(&target) == Some(&inner_ssa),
                         }
                     )
@@ -228,7 +231,8 @@ impl Builder<'_, '_> {
                         .non_null_uses()
                         .iter()
                         .any(|usage| usage.symbol() == fact.symbol())
-                    && matches!(
+                    && (class
+                        || matches!(
                         self.inputs.typed.types().get(inner),
                         Some(
                             UnitTypeKind::Builtin(BuiltinType::String)
@@ -238,7 +242,7 @@ impl Builder<'_, '_> {
                                     ..
                                 }
                         )
-                    )
+                    ))
                 {
                     let view = self.body.slot(EntityType::Loan {
                         kind: LoanKind::Shared,
@@ -582,6 +586,14 @@ impl Builder<'_, '_> {
         // A nested if cannot enter a sibling arm still pending in its enclosing control.
         let outer_pending_views = std::mem::take(&mut self.pending_views);
         self.condition_for_control(condition, when_true, when_false, span)?;
+        self.bind_mixed_loop_guard(
+            control,
+            branch_condition,
+            (then_branch, else_branch),
+            entry,
+            [when_true, when_false],
+            span,
+        )?;
         self.invariant_while_boundary(invariant.as_ref(), span)?;
         self.cb_split_emitted(cb, span)?;
         self.cr_split_emitted(cr, span)?;

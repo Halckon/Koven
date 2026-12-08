@@ -622,6 +622,15 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str("tagged.discriminant ")?;
             write_entity_id(output, EntityId::Value(*owner))
         }
+        Operation::SharedTaggedPayloadLoan { base, variant } => {
+            output.write_str("tagged.shared_payload_loan ")?;
+            write_entity_id(output, EntityId::Loan(*base))?;
+            write!(output, ", {variant}")
+        }
+        Operation::BorrowedTaggedDiscriminant { source } => {
+            output.write_str("tagged.borrowed_discriminant ")?;
+            write_entity_id(output, EntityId::Loan(*source))
+        }
         Operation::HeapAllocate { owner, payload } => {
             output.write_str("heap.allocate ")?;
             write_type_id(output, *owner)?;
@@ -665,6 +674,10 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
         Operation::SharedPayloadPlace { owner } => {
             output.write_str("shared.payload_place ")?;
             write_entity_id(output, *owner)
+        }
+        Operation::SharedHeapPayloadLoan { source } => {
+            output.write_str("heap.payload_loan ")?;
+            write_entity_id(output, EntityId::Loan(*source))
         }
         Operation::SharedPayloadLoan { source } => {
             output.write_str("shared.payload_loan ")?;

@@ -272,8 +272,10 @@ pub(super) enum ROp {
     SharedPayloadPlace {
         owner: Slot,
     },
+    /// Derive a shared payload loan through a live handle-slot loan.
     SharedPayloadLoan {
         source: Slot,
+        boxed: bool,
     },
     /// Narrows an active exclusive loan to a call-scoped shared loan.
     /// Temporary exclusive access to the entire storage of a declared Inout parameter.

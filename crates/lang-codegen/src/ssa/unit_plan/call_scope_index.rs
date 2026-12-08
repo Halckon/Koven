@@ -58,6 +58,7 @@ pub(super) fn index_calls(
     owned: &dyn UnitLoweringFacts,
     parsed_by_source: &[&ParsedFile],
     templates: &[UnitFunctionTemplate],
+    indexed_preparation: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
 ) -> Result<Vec<Vec<(usize, Span)>>, LoweringError> {
     let mut calls = vec![Vec::new(); templates.len()];
     let scopes = CallScopes::new(
@@ -81,6 +82,48 @@ pub(super) fn index_calls(
                 span: None,
             })?
             .span();
+        if let Some(prepared) =
+            indexed_preparation.filter(|prepared| prepared.checked_call() == expression)
+        {
+            let owner = scopes
+                .owner(expression.source_unit(), span)?
+                .filter(|&row| {
+                    templates[row].target
+                        == UnitCallableTarget::Declaration(prepared.caller_declaration())
+                        && templates[row].item == prepared.caller().item()
+                        && templates[row].source_unit == prepared.caller().source_unit()
+                })
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+            if call.target() != UnitCallTarget::Declaration(prepared.callee())
+                || owned.call_may_dispatch(expression) == Some(false)
+            {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            }
+            calls[owner].push((call_index, span));
+            continue;
+        }
+        if let Some(prepared) =
+            indexed_preparation.filter(|proof| proof.checked_direct_predecessor(expression))
+        {
+            if call.target() != UnitCallTarget::Declaration(prepared.caller_declaration())
+                || call.receiver().is_some()
+                || !call.arguments().is_empty()
+                || !call.instance().type_arguments().is_empty()
+                || owned.call_may_dispatch(expression) == Some(false)
+            {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            }
+            let owner = scopes
+                .owner(expression.source_unit(), span)?
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+            if templates[owner].target
+                == UnitCallableTarget::Declaration(prepared.caller_declaration())
+            {
+                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+            }
+            calls[owner].push((call_index, span));
+            continue;
+        }
         if !owned.call_site_was_entered(expression) {
             continue;
         }

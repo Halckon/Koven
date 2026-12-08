@@ -136,7 +136,9 @@ impl Checker<'_, '_> {
             let nullable = self.c(fact.nullable_type());
             self.note_nullable(nullable);
             if let Some(supported) = self.borrowed_nullable_presence(fact.symbol(), nullable) {
-                if matches!(self.kind(nullable), Some(UnitTypeKind::Nullable(inner)) if self.string(*inner) || self.rc_payload(*inner).is_some())
+                if matches!(self.kind(nullable), Some(UnitTypeKind::Nullable(inner))
+                    if self.string(*inner) || self.rc_payload(*inner).is_some()
+                        || self.inputs.borrowed_nullable_class_inner(fact.symbol()) == Some(*inner))
                 {
                     result[usize::from(fact.non_null_when_true())].insert(fact.symbol());
                 }
@@ -239,7 +241,8 @@ impl Checker<'_, '_> {
             && let Some(UnitTypeKind::Nullable(inner)) = self.kind(self.c(fact.nullable_type()))
             && (self.parameter_mode(fact.symbol()) != Some(ParameterMode::Borrow)
                 || self.string(*inner)
-                || self.rc_payload(*inner).is_some())
+                || self.rc_payload(*inner).is_some()
+                || self.inputs.borrowed_nullable_class_inner(fact.symbol()) == Some(*inner))
             && self.view_inner(*inner)
             && (self.scope_requires_refine()
                 || self.map_kv(*inner).is_some()

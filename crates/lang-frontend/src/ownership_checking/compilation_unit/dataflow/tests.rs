@@ -23,6 +23,160 @@ fn parsed(sources: &mut SourceMap, name: &str, text: &str) -> (SourceId, ParsedF
     (source, parsed)
 }
 
+/// 刷新分支 Guide：`Box.value` 是有类型的只读投影；借用参数调用走普通调用事实，
+/// 不再产生 main 侧的延后 Box 读取或延后共享调用候选。
+#[test]
+fn box_value_argument_is_a_typed_projection_not_a_deferred_call() {
+    use super::UnitExpressionId;
+
+    let mut sources = SourceMap::new();
+    let (source, parsed) = parsed(
+        &mut sources,
+        "p/box.ko",
+        "package p\nenum class Resource { End, Link(tail: Box<Resource>) }\nfun inspect(value: Resource): Int = 1\nfun inspectBox(box: Box<Resource>): Int = inspect(box.value)",
+    );
+    let inputs = [SourceUnitInput::new("root", "p/box.ko", source, &parsed)];
+    let (name_environment, type_environment) = standard_environments();
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment).unwrap();
+    let source_unit = names.names().index().source_units()[0].id();
+    let expression = |text| {
+        let (id, _) = parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find(|(_, node)| sources.slice(node.span()) == Ok(text))
+            .unwrap();
+        UnitExpressionId::new(source_unit, id)
+    };
+    let call = expression("inspect(box.value)");
+    let argument = expression("box.value");
+    assert_eq!(typed.box_value_receiver(argument), Some(expression("box")));
+    assert!(typed.deferred_box_payload_read(argument).is_none());
+    assert!(typed.deferred_box_shared_call(call).is_none());
+    assert!(typed.call(call).is_some());
+
+    let checked = super::super::analysis::analyze(
+        &sources,
+        &inputs,
+        names.names(),
+        &type_environment,
+        &typed,
+        false,
+    )
+    .unwrap();
+    assert!(
+        checked.diagnostics().is_empty(),
+        "{:?}",
+        checked.diagnostics()
+    );
+}
+
+#[test]
+fn ordinary_box_shared_argument_proves_selected_enum_field() {
+    use crate::{
+        ownership_checking::{UnitLoweringFacts, check_compilation_unit_ownership},
+        type_checking::{UnitExpressionId, complete_compilation_unit_types},
+    };
+
+    let mut sources = SourceMap::new();
+    let (source, parsed) = parsed(
+        &mut sources,
+        "p/box.ko",
+        r#"package p
+enum class Chain { End, Link(tail: Box<Chain>) }
+fun length(chain: Chain): Int = when (chain) {
+    is Chain.End -> 0
+    is Chain.Link -> length(chain.tail.value)
+}"#,
+    );
+    let inputs = [SourceUnitInput::new("root", "p/box.ko", source, &parsed)];
+    let (name_environment, type_environment) = standard_environments();
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let raw = check_compilation_unit_types(&sources, &inputs, &names, &type_environment).unwrap();
+    complete_compilation_unit_types(&sources, &inputs, &names, &type_environment, &raw)
+        .expect("narrow selected Box argument types are complete");
+    let typed = raw.validate().unwrap();
+    let checked =
+        check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
+            .expect("ordinary ownership analysis");
+    assert!(
+        checked.diagnostics().is_empty(),
+        "{:?}",
+        checked.diagnostics()
+    );
+    let source_unit = names.names().index().source_units()[0].id();
+    let expression = |text| {
+        let (id, _) = parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find(|(_, node)| sources.slice(node.span()) == Ok(text))
+            .unwrap();
+        UnitExpressionId::new(source_unit, id)
+    };
+    let call = expression("length(chain.tail.value)");
+    assert_eq!(
+        typed
+            .types()
+            .box_value_receiver(expression("chain.tail.value")),
+        Some(expression("chain.tail"))
+    );
+    let fact = UnitLoweringFacts::box_shared_argument(&checked, call)
+        .expect("ordinary exact shared completion");
+    assert_eq!(fact.argument(), expression("chain.tail.value"));
+    assert_eq!(fact.receiver(), expression("chain.tail"));
+    assert!(
+        fact.backing()
+            .as_field_path()
+            .is_some_and(|fields| fields.len() == 1)
+    );
+    assert!(UnitLoweringFacts::box_shared_argument(&checked, fact.argument()).is_none());
+}
+
+#[test]
+fn box_value_payload_cannot_be_moved_out_of_its_owner() {
+    let mut sources = SourceMap::new();
+    let (source, parsed) = parsed(
+        &mut sources,
+        "p/box.ko",
+        "package p\nenum class Resource { End, Link(tail: Box<Resource>) }\nfun extract(box: Box<Resource>): Resource { return box.value }",
+    );
+    let inputs = [SourceUnitInput::new("root", "p/box.ko", source, &parsed)];
+    let (name_environment, type_environment) = standard_environments();
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment).unwrap();
+    let checked = super::super::analysis::analyze(
+        &sources,
+        &inputs,
+        names.names(),
+        &type_environment,
+        &typed,
+        false,
+    )
+    .unwrap();
+    assert!(
+        checked.diagnostics().iter().any(|diagnostic| {
+            diagnostic.message() == "cannot move a non-Copyable payload out of Box.value"
+                && sources.slice(diagnostic.primary_span()) == Ok("value")
+        }),
+        "{:?}",
+        checked.diagnostics()
+    );
+}
+
 #[test]
 fn duplicate_construction_descriptor_is_rejected_before_dataflow() {
     let mut sources = SourceMap::new();

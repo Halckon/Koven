@@ -230,6 +230,15 @@ pub(crate) enum Operation {
     TaggedDiscriminant {
         owner: ValueId,
     },
+    /// Shared payload loan from the exact true discriminant edge.
+    SharedTaggedPayloadLoan {
+        base: LoanId,
+        variant: usize,
+    },
+    /// Observe the discriminant in existing shared tagged storage without copying its payload.
+    BorrowedTaggedDiscriminant {
+        source: LoanId,
+    },
     HeapAllocate {
         owner: SsaTypeId,
         payload: ValueId,
@@ -289,6 +298,10 @@ pub(crate) enum Operation {
     },
     SharedPayloadPlace {
         owner: EntityId,
+    },
+    /// Borrow a Box payload through a live shared loan to its handle slot.
+    SharedHeapPayloadLoan {
+        source: LoanId,
     },
     /// Borrow a shared owner's payload through the live handle-slot loan.
     SharedPayloadLoan {
@@ -680,6 +693,7 @@ impl Operation {
             Self::TaggedPayloadPlace { owner, .. }
             | Self::TaggedTake { owner, .. }
             | Self::TaggedDiscriminant { owner } => vec![EntityId::Value(*owner)],
+            Self::BorrowedTaggedDiscriminant { source } => vec![EntityId::Loan(*source)],
             Self::HeapAllocate { payload, .. } => vec![EntityId::Value(*payload)],
             Self::SharedAllocate { payload, .. } => vec![EntityId::Value(*payload)],
             Self::ContainerConstruct { elements, .. } => {
@@ -759,7 +773,8 @@ impl Operation {
                 vec![EntityId::Value(*owner), *key]
             }
             Self::FieldPlace { base, .. } => vec![EntityId::Place(*base)],
-            Self::SharedFieldLoan { base, .. }
+            Self::SharedTaggedPayloadLoan { base, .. }
+            | Self::SharedFieldLoan { base, .. }
             | Self::SharedHeapFieldLoan { base, .. }
             | Self::ExclusiveHeapFieldLoan { base, .. } => {
                 vec![EntityId::Loan(*base)]
@@ -767,6 +782,7 @@ impl Operation {
             Self::SharedReborrow { source }
             | Self::ExclusiveRootReborrow { source }
             | Self::SharedReferenceFollow { source }
+            | Self::SharedHeapPayloadLoan { source }
             | Self::SharedPayloadLoan { source } => {
                 vec![EntityId::Loan(*source)]
             }
@@ -828,4 +844,5 @@ pub(crate) enum ScalarConstant {
 }
 
 #[cfg(test)]
+#[path = "operation/map_with_tests.rs"]
 mod map_with_tests;

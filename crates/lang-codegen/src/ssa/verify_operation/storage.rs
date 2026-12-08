@@ -329,7 +329,7 @@ pub(super) fn box_unbox_contract(
 ) -> bool {
     let Some(SsaTypeKind::HeapOwner {
         payload: Some(payload),
-        intrinsic_box: true,
+        boxed: true,
         ..
     }) = value_type(function, owner).and_then(|ty| module.type_kind(ty))
     else {

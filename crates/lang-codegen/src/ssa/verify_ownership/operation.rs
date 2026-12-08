@@ -290,7 +290,8 @@ pub(super) fn apply_operation(
         Operation::NullableIsNull { owner } => {
             require_value(module, function, *owner, state, location, origin, errors);
         }
-        Operation::NullableLoanIsNull { source } => {
+        Operation::NullableLoanIsNull { source }
+        | Operation::BorrowedTaggedDiscriminant { source } => {
             if !state.loans.contains(source) {
                 errors.push(error(
                     VerifyErrorKind::LoanInactive { loan: *source },
@@ -726,7 +727,8 @@ pub(super) fn apply_operation(
         Operation::FieldPlace { base, .. } => {
             require_place(*base, state, location, origin, errors);
         }
-        Operation::SharedFieldLoan { base, .. } => {
+        Operation::SharedTaggedPayloadLoan { base, .. }
+        | Operation::SharedFieldLoan { base, .. } => {
             if !state.loans.contains(base) {
                 errors.push(error(
                     VerifyErrorKind::LoanInactive { loan: *base },
@@ -743,6 +745,7 @@ pub(super) fn apply_operation(
             errors,
         ),
         Operation::SharedReferenceFollow { source }
+        | Operation::SharedHeapPayloadLoan { source }
         | Operation::SharedPayloadLoan { source }
         | Operation::CallableViewOf { source } => {
             if !state.loans.contains(source) {

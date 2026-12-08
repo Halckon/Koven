@@ -40,3 +40,14 @@ fn text_op_contracts_enforce_utf8_bounds_and_view_roles() {
     assert!(string_binary_result_allowed(true, true, true, false));
     assert!(string_binary_result_allowed(true, false, false, true));
 }
+
+#[test]
+fn float_display_requires_string_owner_result() {
+    for kind in [
+        StringScalarSourceKind::Float32,
+        StringScalarSourceKind::Float64,
+    ] {
+        assert!(string_from_scalar_allowed(kind, true));
+        assert!(!string_from_scalar_allowed(kind, false));
+    }
+}

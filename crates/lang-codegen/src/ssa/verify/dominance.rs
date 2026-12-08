@@ -9,11 +9,35 @@ pub(in crate::ssa) fn verify_dominance(function: &Function, errors: &mut Vec<Ver
     super::tagged_take::verify_tagged_takes(function, errors);
     let dominators = compute_dominators(function);
     let instruction_positions = instruction_positions(function);
+    let borrowed_tags = function
+        .instructions
+        .iter()
+        .any(|instruction| {
+            matches!(
+                instruction.operation,
+                crate::ssa::model::Operation::SharedTaggedPayloadLoan { .. }
+            )
+        })
+        .then(|| super::borrowed_tag::Proofs::new(function));
     for block in &function.blocks {
         for (position, instruction_id) in block.instructions.iter().enumerate() {
             let instruction = function
                 .instruction(*instruction_id)
                 .expect("structure phase proved instruction existence");
+            if let crate::ssa::model::Operation::SharedTaggedPayloadLoan { base, variant } =
+                instruction.operation
+                && !borrowed_tags
+                    .as_ref()
+                    .is_some_and(|proofs| proofs.proves(function, block.id, base, variant))
+            {
+                errors.push(VerifyError {
+                    kind: VerifyErrorKind::OperationContract {
+                        reason: "shared tagged payload requires the exact true discriminant edge",
+                    },
+                    location: VerifyLocation::Instruction(instruction.id),
+                    origin: Some(instruction.origin.clone()),
+                });
+            }
             for entity in instruction.operation.entities() {
                 verify_entity_dominates(
                     function,
