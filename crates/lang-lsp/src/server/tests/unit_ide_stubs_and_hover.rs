@@ -506,3 +506,136 @@ fun run(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn hover_on_unannotated_top_level_const_and_val_includes_inferred_type() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///hover_top_level_inferred/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+const val LIMIT = 42
+public const val LABEL = \"hi\"
+fun main(): Int = LIMIT
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    for (req_id, needle, expected) in [
+        (930_i32, "LIMIT", "const val LIMIT: Int = 42"),
+        (931_i32, "LABEL", "public const val LABEL: String = \"hi\""),
+    ] {
+        let pos = position_of(src, needle, 0);
+        send_request(
+            &client,
+            RequestId::from(req_id),
+            HoverRequest::METHOD,
+            serde_json::to_value(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier::new(uri.clone()),
+                    position: pos,
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .expect("hover"),
+        );
+        let hover: Option<Hover> =
+            serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+                .expect("resp");
+        let text = match hover.expect("hover").contents {
+            HoverContents::Markup(m) => m.value,
+            other => panic!("unexpected hover: {other:?}"),
+        };
+        assert!(
+            text.contains(expected),
+            "expected `{expected}` in hover for `{needle}`, got {text:?}"
+        );
+    }
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn hover_on_lambda_parameter_renders_adopted_own_and_inout_modes() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///hover_lambda_modes/main.ko".parse().expect("uri");
+
+    let src = "\
+fun run(): Int {
+    val bump: (inout Int) -> Unit = { count -> count += 1 }
+    val consume: (own String) -> Unit = { item -> val _ = item }
+    var x = 1
+    bump(&x)
+    consume(\"ok\")
+    return x
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    for (req_id, needle, expected) in [
+        (932_i32, "count", "lambda param inout count: Int"),
+        (933_i32, "item", "lambda param own item: String"),
+    ] {
+        let pos = position_of(src, needle, 1);
+        send_request(
+            &client,
+            RequestId::from(req_id),
+            HoverRequest::METHOD,
+            serde_json::to_value(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier::new(uri.clone()),
+                    position: pos,
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .expect("hover"),
+        );
+        let hover: Option<Hover> =
+            serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+                .expect("resp");
+        let text = match hover.expect("hover").contents {
+            HoverContents::Markup(m) => m.value,
+            other => panic!("unexpected hover: {other:?}"),
+        };
+        assert!(
+            text.contains(expected),
+            "expected `{expected}` in hover for `{needle}`, got {text:?}"
+        );
+    }
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

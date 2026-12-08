@@ -244,12 +244,33 @@ fn describe_target(
         .iter()
         .find(|d| d.source_unit() == target_unit && d.name_span() == target_span)
     {
-        let ast_span = parsed_files
+        let parsed_for_decl = parsed_files
             .iter()
-            .find(|p| p.source_id() == target_span.source_id())
+            .find(|p| p.source_id() == target_span.source_id());
+        let ast_span = parsed_for_decl
             .and_then(|p| p.ast().items().get(decl.root()).ok())
             .map(|item| item.span());
-        let header = extract_declaration_header(target_text, ast_span, target_span.start());
+        let mut header = extract_declaration_header(target_text, ast_span, target_span.start());
+        if matches!(decl.kind(), SymbolKind::Variable | SymbolKind::Constant)
+            && let Some(parsed) = parsed_for_decl
+            && let Some(span) = ast_span
+            && is_unannotated_value_item(parsed, decl.root())
+            && let Some(ty_text) = typed.and_then(|t| {
+                let sig = t.signatures().declaration(decl.id())?;
+                t.symbol_type(sig.symbol())
+                    .and_then(|ty| format_unit_type(ty, t, names))
+                    .or_else(|| format_unit_type(sig.ty(), t, names))
+            })
+            && span.start() <= target_span.end()
+            && span.end() <= target_text.len()
+        {
+            let slice = &target_text[span.start()..span.end()];
+            let lead_ws = slice.len() - slice.trim_start().len();
+            let rel = target_span.end().saturating_sub(span.start() + lead_ws);
+            if rel <= header.len() && header.is_char_boundary(rel) {
+                header.insert_str(rel, &format!(": {ty_text}"));
+            }
+        }
         let docs = extract_leading_doc_comment(
             target_text,
             ast_span.map_or(target_span.start(), Span::start),
@@ -317,7 +338,13 @@ fn describe_target(
                     _ => "param",
                 }
             }
-            SymbolKind::LambdaParameter => "lambda param",
+            SymbolKind::LambdaParameter => {
+                match typed.and_then(|t| t.body_parameter_mode(unit_symbol)) {
+                    Some(ParameterMode::Value) => "lambda param own",
+                    Some(ParameterMode::Inout) => "lambda param inout",
+                    Some(ParameterMode::Borrow) | None => "lambda param",
+                }
+            }
             SymbolKind::ForBinding => "for",
             SymbolKind::DestructuringBinding => "val",
             SymbolKind::TypeParameter => "type param",
@@ -330,6 +357,25 @@ fn describe_target(
     }
 
     (None, None)
+}
+
+fn is_unannotated_value_item(parsed: &ParsedFile, root: lang_frontend::ast::ItemId) -> bool {
+    let Ok(node) = parsed.ast().items().get(root) else {
+        return false;
+    };
+    let payload = match node.payload() {
+        Item::Modified { declaration, .. } => parsed
+            .ast()
+            .items()
+            .get(*declaration)
+            .ok()
+            .map(|n| n.payload()),
+        other => Some(other),
+    };
+    matches!(
+        payload,
+        Some(Item::Variable { type_ref: None, .. } | Item::Constant { type_ref: None, .. })
+    )
 }
 
 fn has_explicit_type_annotation(non_trivia_tokens: &[Lexeme], after_name_offset: usize) -> bool {
