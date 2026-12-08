@@ -1,8 +1,8 @@
-# Koven v0.67：程序入口、Runtime 与标准库
+# Koven v0.68：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.67） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.68） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.67 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.68 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -365,6 +365,7 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 | `text.contains(other: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
 | `text.indexOfBytes(other: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
 | `text.trim(): String`、`text.trimStart(): String`、`text.trimEnd(): String`（v0.67） | 去掉两端／开头／结尾连续的空白 scalar，空白集合同 Kotlin `Char.isWhitespace`：U+0009–000D、U+001C–0020、U+00A0、U+1680、U+2000–200A、U+2028、U+2029、U+202F、U+205F、U+3000；返回复制的新 String，源仍有效；全为空白时得空串 |
+| `text.toCharArray(): Array<Char>`（v0.68） | 按 UTF-8 逐个解码为 Unicode scalar，每个 scalar 恰好一个 `Char`（不同于 Kotlin 的 UTF-16 单元）；返回独立复制的数组，改写元素不影响源；空串得空数组 |
 
 `TextError` 分类为 InvalidUtf8(offset)、InvalidRange、NotScalarBoundary、EmptySeparator；
 `ParseError` 为 InvalidDigit(offset)、MissingDigits、OutOfRange。偏移均从 0 开始计字节。

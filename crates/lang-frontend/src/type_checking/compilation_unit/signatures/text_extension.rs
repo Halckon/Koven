@@ -48,6 +48,8 @@ impl SignatureCollector<'_> {
     fn text_extension_return(&self, ty: UnitTypeId) -> TextExtensionReturn {
         if self.is_string_array(ty) {
             TextExtensionReturn::StringArray
+        } else if self.is_builtin_array(ty, BuiltinType::Char) {
+            TextExtensionReturn::CharArray
         } else if self
             .text_result_success(ty)
             .is_some_and(|success| self.is_string_array(success))
@@ -61,11 +63,16 @@ impl SignatureCollector<'_> {
     }
 
     fn is_string_array(&self, ty: UnitTypeId) -> bool {
+        self.is_builtin_array(ty, BuiltinType::String)
+    }
+
+    /// 判断是否为元素为指定内建类型的 `Array<T>`。
+    fn is_builtin_array(&self, ty: UnitTypeId, element: BuiltinType) -> bool {
         matches!(self.types.get(ty), Some(UnitTypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Array,
             arguments,
-        }) if matches!(arguments.as_slice(), [element] if self.types.get(*element)
-            == Some(&UnitTypeKind::Builtin(BuiltinType::String))))
+        }) if matches!(arguments.as_slice(), [item] if self.types.get(*item)
+            == Some(&UnitTypeKind::Builtin(element))))
     }
 
     fn text_result_success(&self, ty: UnitTypeId) -> Option<UnitTypeId> {

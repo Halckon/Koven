@@ -52,5 +52,6 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.65 v0.65：受限线程 API 归入 koven.concurrent启用账本](migrations/v0.65-enablement.md)
 - [v0.66 v0.66：Equatable 泛型上界与 L0161启用账本](migrations/v0.66-enablement.md)
 - [v0.67 v0.67：koven.text trim 系列启用账本](migrations/v0.67-enablement.md)
+- [v0.68 v0.68：koven.text toCharArray 启用账本](migrations/v0.68-enablement.md)
 - [v0.49 Result 异载体传播启用账本](migrations/v0.49-enablement.md)
 - [v0.48 Map 中缀求值顺序启用账本](migrations/v0.48-enablement.md)

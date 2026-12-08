@@ -1,8 +1,8 @@
-# Koven v0.67：一致性、Phase 与实施边界
+# Koven v0.68：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.67） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.68） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.67 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.68 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -578,3 +578,8 @@ v0.66 继承 v0.65，统一 Guide 03 的泛型 bound 规则并登记 L0161；`Eq
 
 v0.67 继承 v0.66，[`koven.text`](13-program-runtime-standard-library.md) 启用 `trim`/`trimStart`/`trimEnd`。
 Phase 4 双入口覆盖 ASCII 与多字节空白、集合边界外的 U+0085/U+200B/U+2010/U+2030、全空白与空串，以及源 String 保持有效。
+
+## v0.68 启用边界
+
+v0.68 继承 v0.67，[`koven.text`](13-program-runtime-standard-library.md) 启用 `toCharArray`。
+Phase 4 双入口覆盖一至四字节 scalar、空串，以及改写结果元素后源 String 不变。
