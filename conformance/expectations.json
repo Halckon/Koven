@@ -1149,22 +1149,14 @@
       "expected_bytes": 8
     },
     "q08_enum_string_payload": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "hi\nquit\n",
+      "note": "Refine borrows the exact active MoveOnly enum field in both public native entry modes",
       "source_sha256": "4a9c35ed04b945fd9dc0b144ca8c8e90aa5c0174b194a0d22827fa5fb984f12e",
       "guide_chapter": "06-blocks-control-flow.md",
       "baseline_marker": "BE:UnsupportedNode",
-      "allowed_markers": [
-        "BE:UnsupportedNode",
-        "BE:MissingFact",
-        "FE:L0165"
-      ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "N02",
-        "L7"
-      ],
-      "target_stdout": "hi\nquit\n",
-      "oracle_derivation": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit' (blocked by N02/L7)",
+      "oracle_origin": "v046_spec_contract",
+      "oracle_derivation": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit'",
       "source_lines": 3,
       "source_bytes": 199,
       "expected_lines": 2,
@@ -2698,7 +2690,7 @@
   },
   "programs": {
     "config_parse": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "dc1410aa94f4bb8b76682710241a74a70a34f950dd9b6f4b1016b32b11252816",
       "source_lines": 116,
       "source_bytes": 3797,
@@ -2708,15 +2700,6 @@
       "expected_lines": 10,
       "expected_bytes": 190,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "N02",
-        "N08",
-        "L1",
-        "L2"
-      ],
       "oracle_derivation": "parses key=value config lines via Result<Int, String> and ? propagation, printing host/port/retries/missing/bad-int outcomes"
     },
     "dag_refcount": {
@@ -2818,7 +2801,7 @@
       "oracle_derivation": "runs deterministic deinit state transitions across normal, early-return, and nested scopes, printing ordered lifecycle trace"
     },
     "text_log_summary": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "875aacbb16e75339af9e72e885aca9b2f45507e632dba01ee94301c8f5bc7ef6",
       "source_lines": 116,
       "source_bytes": 3699,
@@ -2828,16 +2811,6 @@
       "expected_lines": 11,
       "expected_bytes": 179,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "L1",
-        "L2",
-        "L5",
-        "L21",
-        "N08"
-      ],
       "oracle_derivation": "parses UTF-8 log lines via koven.text lines/split/sliceBytes/parseLong/decodeUtf8 with const val, deinit guard on ? early return, and main(): Result"
     },
     "varint_codec": {

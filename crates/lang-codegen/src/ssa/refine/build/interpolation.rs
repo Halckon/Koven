@@ -127,7 +127,9 @@ impl Builder<'_, '_> {
         {
             // Use the ordinary value path for scalar reads and Copyable enum payloads.
             None
-        } else if !string_receiver
+        } else if (!string_receiver
+            || (self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
+                && self.inputs.borrowed_case_field(self.unit(root)).is_some()))
             && self
                 .inputs
                 .typed
@@ -186,14 +188,20 @@ impl Builder<'_, '_> {
             _ => return Err(error(LoweringErrorKind::UnsupportedNode, operand_span)),
         };
         // Both the read and any synchronous receiver borrow end before source cleanup.
-        for loan in field_loans.into_iter().rev() {
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), operand_span)?;
+        if !string_receiver {
+            for loan in field_loans.drain(..).rev() {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), operand_span)?;
+            }
         }
         if self.interpolation_owners.len() == depth {
             let empty = self.interpolation_text(string, Vec::new(), span)?;
             self.interpolation_owners.push((empty, self.loops.len()));
         }
         self.append_interpolation(depth, formatted.unwrap_or(value), string, operand_span)?;
+        // A built-in String fragment reads the projected field through append.
+        for loan in field_loans.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), operand_span)?;
+        }
         if let Some(owner) = formatted {
             self.push(ROp::Drop { owner }, Vec::new(), operand_span)?;
         }

@@ -332,19 +332,18 @@ PROGRAM_GUIDE_CHAPTERS: dict[str, str] = {
 # Explicit mapping from all known_unimplemented probes to blocking item IDs in docs/roadmap/v1.json.
 UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "p27_thread": ["T1", "N04"],
-    "q08_enum_string_payload": ["N02", "L7"],
     **POST_BASELINE_ROADMAP_BLOCKERS,
 }
 
 # Explicit mapping from all 10 V1 acceptance programs to blocking item IDs in docs/roadmap/v1.json.
 PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
-    "config_parse": ["N02", "N08", "L1", "L2"],
+    "config_parse": [],
     "expr_eval": ["N02", "N05", "N07", "N08", "L1", "L2", "L7"],
     "linked_stack": ["N01", "N03", "N07", "L1", "L2", "L7"],
     "raii_state_machine": [],
     "varint_codec": [],
     "word_count": [],
-    "text_log_summary": ["L1", "L2", "L5", "L21", "N08"],
+    "text_log_summary": [],
     "query_pipeline": [],
     "dag_refcount": ["N02", "N07", "L1", "L2", "L7"],
     "worker_pipeline": ["T1", "N04", "L1", "L2"],
@@ -356,13 +355,13 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
 # promise that the program is expected to fail this way forever. An empty list
 # publishes the program as runnable with its existing exact stdout oracle.
 PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
-    "config_parse": ["BE:UnsupportedNode"],
+    "config_parse": [],
     "expr_eval": ["BE:UnsupportedNode"],
     "linked_stack": ["FE:L0085"],
     "raii_state_machine": [],
     "varint_codec": [],
     "word_count": [],
-    "text_log_summary": ["BE:UnsupportedNode"],
+    "text_log_summary": [],
     "query_pipeline": [],
     "dag_refcount": ["BE:UnsupportedNode"],
     "worker_pipeline": ["FE:L0080"],
@@ -406,7 +405,7 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "p40_nested_generic_class": "Stack<Int>.push(1) mutates generic field items; size == 1 prints 'stack'",
     "q02_lambda_arg_inline": "twice({ n -> n + 1 }) applies +1 twice to 1 -> 3 and prints 'lambda-arg'",
     "q03_fn_ref": "explicit reference ::inc produces a function value; calling that value with 1 yields 2 and prints 'fnref'",
-    "q08_enum_string_payload": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit' (blocked by N02/L7)",
+    "q08_enum_string_payload": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit'",
     "s02_pair_builtin": "builtin Pair(1, 2).first == 1 holds and prints 'pair'",
     "s03_to_pair": "infix 1 to 2 constructs the standard Pair(1, 2); p.first == 1 prints 'to'",
     "t03_vmethod_generic": "generic value class W<Int>(4).get() returns 4 and prints 'vmethod-generic'",
@@ -659,6 +658,11 @@ V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
         "kind": "run_ok",
         "stdout": "rec-list\n",
         "note": "A non-null recursive class value can be borrowed by a nullable formal in both public native entry modes",
+    },
+    "q08_enum_string_payload": {
+        "kind": "run_ok",
+        "stdout": CONFIRMED_STDOUT_ORACLES["q08_enum_string_payload"],
+        "note": "Refine borrows the exact active MoveOnly enum field in both public native entry modes",
     },
     "p42_lambda_mutate": {
         "kind": "run_ok",

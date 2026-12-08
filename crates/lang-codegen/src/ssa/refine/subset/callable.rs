@@ -372,8 +372,11 @@ impl Checker<'_, '_> {
             self.migrated = true;
             return true;
         }
-        let (field_ok, is_migrated_field) = if let Some(ok) = self.borrowed_enum_payload(projection)
+        let (field_ok, is_migrated_field) = if let Some(field) = self.inputs.borrowed_case_field(id)
         {
+            let active = self.borrowed_cases.contains(&field.case);
+            (active, active)
+        } else if let Some(ok) = self.borrowed_enum_payload(projection) {
             (ok, ok)
         } else {
             let multi_hop = matches!(
@@ -559,6 +562,11 @@ impl Checker<'_, '_> {
             || !self.unspecialized(root)
         {
             return None;
+        }
+        if let Some(field) = self.inputs.borrowed_case_field(id) {
+            let active = self.borrowed_cases.contains(&field.case);
+            self.migrated |= active;
+            return active.then_some(field_ty);
         }
         let parent_ty = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(declaration) => {

@@ -192,6 +192,9 @@ impl Builder<'_, '_> {
         {
             return Ok(None);
         }
+        if self.inputs.borrowed_case_field(id).is_some() {
+            return self.field_projection_loan(root, span).map(Some);
+        }
         if let lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
             projection.receiver()
             && let Some(lang_frontend::type_checking::UnitTypeKind::EnumCase { case, root }) = self
@@ -270,6 +273,30 @@ impl Builder<'_, '_> {
             .typed
             .aggregate_projection(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        if let Some(field) = self.inputs.borrowed_case_field(id) {
+            let base = self.borrowed_case_loan(field.case, span)?;
+            let target = self.ssa_type(self.c(projection.ty()), span)?;
+            let loan = self.value(
+                ROp::SharedFieldLoan {
+                    base,
+                    field: field.index,
+                },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            let reads = match projection.receiver() {
+                lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(
+                    receiver,
+                ) => vec![receiver.expression()],
+                lang_frontend::type_checking::UnitAggregateProjectionReceiver::This(_) => {
+                    Vec::new()
+                }
+            };
+            return Ok((loan, vec![loan], reads));
+        }
         if let Some(result) = self.shared_current_heap_field(projection, span)? {
             return Ok(result);
         }
