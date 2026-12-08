@@ -35,6 +35,18 @@ fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<Event>) {
     (value, events)
 }
 
+pub(super) fn capture_retired_call_loans<T>(run: impl FnOnce() -> T) -> (T, Vec<ActiveLoan>) {
+    let (result, events) = capture(run);
+    let retired = events
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Call(loan, false) => Some(loan),
+            _ => None,
+        })
+        .collect();
+    (result, retired)
+}
+
 pub(in super::super) fn before(loans: &[ActiveLoan], owner: ActiveLoanOwner) -> Vec<ActiveLoan> {
     EVENTS.with_borrow(|events| {
         if events.is_some() {

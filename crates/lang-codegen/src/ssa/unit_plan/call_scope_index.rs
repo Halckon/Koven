@@ -58,6 +58,7 @@ pub(super) fn index_calls(
     owned: &dyn UnitLoweringFacts,
     parsed_by_source: &[&ParsedFile],
     templates: &[UnitFunctionTemplate],
+    indexed_preparation: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
 ) -> Result<Vec<Vec<(usize, Span)>>, LoweringError> {
     let mut calls = vec![Vec::new(); templates.len()];
     let scopes = CallScopes::new(
@@ -81,6 +82,48 @@ pub(super) fn index_calls(
                 span: None,
             })?
             .span();
+        if let Some(prepared) =
+            indexed_preparation.filter(|prepared| prepared.checked_call() == expression)
+        {
+            let owner = scopes
+                .owner(expression.source_unit(), span)?
+                .filter(|&row| {
+                    templates[row].target
+                        == UnitCallableTarget::Declaration(prepared.caller_declaration())
+                        && templates[row].item == prepared.caller().item()
+                        && templates[row].source_unit == prepared.caller().source_unit()
+                })
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+            if call.target() != UnitCallTarget::Declaration(prepared.callee())
+                || owned.call_may_dispatch(expression) == Some(false)
+            {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            }
+            calls[owner].push((call_index, span));
+            continue;
+        }
+        if let Some(prepared) =
+            indexed_preparation.filter(|proof| proof.checked_direct_predecessor(expression))
+        {
+            if call.target() != UnitCallTarget::Declaration(prepared.caller_declaration())
+                || call.receiver().is_some()
+                || !call.arguments().is_empty()
+                || !call.instance().type_arguments().is_empty()
+                || owned.call_may_dispatch(expression) == Some(false)
+            {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            }
+            let owner = scopes
+                .owner(expression.source_unit(), span)?
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+            if templates[owner].target
+                == UnitCallableTarget::Declaration(prepared.caller_declaration())
+            {
+                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+            }
+            calls[owner].push((call_index, span));
+            continue;
+        }
         if !owned.call_site_was_entered(expression) {
             continue;
         }
@@ -89,6 +132,43 @@ pub(super) fn index_calls(
         }
     }
     Ok(calls)
+}
+
+/// An explicit reference can demand a function body without a direct call edge.
+pub(super) fn index_explicit_function_addresses(
+    owned: &dyn UnitLoweringFacts,
+    parsed_by_source: &[&ParsedFile],
+    templates: &[UnitFunctionTemplate],
+) -> Result<Vec<Vec<(UnitCallableTarget, Span)>>, LoweringError> {
+    use lang_frontend::{ownership_checking::UnitCallableOrigin, parser::Expression};
+
+    let mut addresses = vec![Vec::new(); templates.len()];
+    let scopes = CallScopes::new(
+        templates
+            .iter()
+            .map(|template| (template.source_unit, template.span)),
+    );
+    for source in scopes.0.keys().copied() {
+        let file = parsed_by_source[source.index()];
+        for (expression, node) in file.ast().expressions().iter() {
+            if !matches!(
+                node.payload(),
+                Expression::CallableReference { receiver: None, .. }
+            ) {
+                continue;
+            }
+            let id = UnitExpressionId::new(source, expression);
+            let Some(UnitCallableOrigin::KnownFunction(target)) =
+                owned.callable_origin(id).map(|fact| fact.origin())
+            else {
+                continue;
+            };
+            if let Some(owner) = scopes.owner(source, node.span())? {
+                addresses[owner].push((target, node.span()));
+            }
+        }
+    }
+    Ok(addresses)
 }
 
 #[cfg(test)]

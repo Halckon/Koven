@@ -1,10 +1,13 @@
 use crate::{
     name_resolution::{SourceUnitInput, ValidatedCompilationUnitNames},
     ownership_checking::{
-        CompilationUnitOwnership, OwnershipCheckingError, check_compilation_unit_ownership,
+        CompilationUnitOwnership, MixedLoopCleanupProof, OwnershipCheckingError,
+        check_compilation_unit_ownership, prepare_final_unit,
     },
     source::SourceMap,
-    type_checking::{CompilationUnitTypes, TypeEnvironment, ValidatedCompilationUnitTypes},
+    type_checking::{
+        CompilationUnitTypes, TypeEnvironment, UnitFinalTypeReceipt, ValidatedCompilationUnitTypes,
+    },
 };
 
 /// 基础类型能力验证后的分流结果；按值拥有事实，不借用输入或证明额外身份。
@@ -45,4 +48,39 @@ pub fn analyze_basic_unit_ownership(
             check_compilation_unit_ownership(sources, inputs, names, environment, typed)
         })?;
     Ok(BasicOwnershipOutcome { result })
+}
+
+/// Final-typed native preparation performs one ownership pass. Only an exact
+/// deferred mixed loop may produce the optional scoped proof. This is not a
+/// substitute for ordinary ownership admission or root reachability checks.
+#[doc(hidden)]
+pub fn analyze_final_basic_unit_ownership(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: CompilationUnitTypes,
+    final_types: &UnitFinalTypeReceipt,
+) -> Result<(BasicOwnershipOutcome, Option<MixedLoopCleanupProof>), OwnershipCheckingError> {
+    let staged =
+        super::unit_recovery_kernel::dispatch_basic_ownership_by(typed.validate(), |typed| {
+            prepare_final_unit(
+                sources,
+                inputs,
+                names,
+                environment,
+                typed,
+                final_types,
+                true,
+            )
+        })?;
+    Ok(match staged {
+        Ok((typed, (owned, proof))) => (
+            BasicOwnershipOutcome {
+                result: Ok((typed, owned)),
+            },
+            proof,
+        ),
+        Err(typed) => (BasicOwnershipOutcome { result: Err(typed) }, None),
+    })
 }

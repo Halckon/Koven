@@ -690,6 +690,7 @@ mod result_tests {
                 &mut Default::default(),
                 &mut Default::default(),
                 &mut Default::default(),
+                None,
             )
             .unwrap();
             let callable_abi = callable_abi::CallableAbi::declare(

@@ -1,7 +1,9 @@
 //! Borrow binding 的来源保护及显式子到父终止顺序。
 use super::borrow_binding_transport::dependency_drop::Batch;
 use super::*;
-use crate::ownership_checking::{BorrowBindingEndFact, RangeUseFact, UnitLoanTarget};
+use crate::ownership_checking::{
+    BorrowBindingEndFact, RangeUseFact, UnitDropPoint, UnitLoanTarget,
+};
 
 type UnitRangeUse = RangeUseFact<UnitExpressionId, UnitLoanTarget>;
 pub(super) type RangeUseIndex<'a> = BTreeMap<UnitExpressionId, &'a UnitRangeUse>;
@@ -197,18 +199,50 @@ impl DropPlanner<'_, '_> {
         self.end_selected_borrow_bindings(point, state, &bindings);
     }
 
+    fn is_local_indexed_retirement(
+        &self,
+        tx: &crate::ownership_checking::UnitBorrowBindingTransportFact,
+        state: &ValueState,
+    ) -> bool {
+        let [trace] = self
+            .checker
+            .borrow_results
+            .indexed_binding_traces
+            .as_slice()
+        else {
+            return false;
+        };
+        let loan = tx.source_loan();
+        let UnitLoanTarget::Place(place) = loan.target() else {
+            return false;
+        };
+        trace.binding == tx.binding()
+            && trace.source.call() == loan.call()
+            && trace.source.argument() == loan.argument()
+            && trace.origin == *loan.target()
+            && trace.begin == loan.begin_span()
+            && loan.kind() == crate::ownership_checking::LoanKind::Shared
+            && place.is_root()
+            && self.loop_boundaries.is_empty()
+            && state.lambda.is_none()
+            && state.iterations.is_empty()
+            && matches!(tx.point(), UnitDropPoint::AfterStatement(_))
+            && state.values.iter().any(|owner| {
+                owner.symbol == place.root()
+                    && owner.scope_depth > 0
+                    && owner.origin == owner.declaration
+            })
+    }
+
     fn end_selected_borrow_bindings(
         &mut self,
         point: PlannerDropPoint,
         state: &mut ValueState,
         selected: &std::collections::BTreeSet<UnitSymbolId>,
     ) {
-        let mut roots: Vec<(
-            UnitSymbolId,
-            Option<super::action_source::BindingDropCause>,
-            Batch,
-            Option<super::action_source::BindingDropCause>,
-        )> = Vec::new();
+        type DropCause = Option<super::action_source::BindingDropCause>;
+        type BindingRetirement = (UnitSymbolId, DropCause, Batch, DropCause, DropCause);
+        let mut roots: Vec<BindingRetirement> = Vec::new();
         for index in (0..state.borrow_bindings.len()).rev() {
             let binding = state.borrow_bindings[index];
             if !selected.contains(&binding) {
@@ -238,10 +272,12 @@ impl DropPlanner<'_, '_> {
                         &transaction,
                         &binding_end,
                     );
+                    let indexed_local = self.is_local_indexed_retirement(&transaction, state);
                     let (parent, auxiliary) = pending.publish_retirement(
                         &mut self.iteration_actions,
                         transaction,
                         binding_end,
+                        indexed_local,
                     );
                     (parent, auxiliary, use_set_cause)
                 })
@@ -266,13 +302,14 @@ impl DropPlanner<'_, '_> {
             if let Some(fact) = self.borrow_binding_by_symbol(binding)
                 && let crate::ownership_checking::UnitLoanTarget::Place(place) = &fact.origin
             {
-                if let Some((_, existing, batch, auxiliary)) = roots
+                if let Some((_, existing, batch, auxiliary, indexed)) = roots
                     .iter_mut()
-                    .find(|(root, _, _, _)| *root == place.root())
+                    .find(|(root, _, _, _, _)| *root == place.root())
                 {
                     // Preserve the old single cleanup attempt, but no binding wins ambiguity.
                     *existing = None;
                     *auxiliary = None;
+                    *indexed = None;
                     self.iteration_actions
                         .invalidate_auxiliary_root(place.root());
                     self.iteration_actions
@@ -281,16 +318,41 @@ impl DropPlanner<'_, '_> {
                         .invalidate_later_auxiliary_root(place.root());
                     batch.observe(child_retirement, parent_retirement, &self.iteration_actions);
                 } else {
+                    let indexed = parent_retirement.as_ref().and_then(|retirement| {
+                        // This staged producer/consumer contract is still singleton.
+                        let [trace] = self
+                            .checker
+                            .borrow_results
+                            .indexed_binding_traces
+                            .as_slice()
+                        else {
+                            return None;
+                        };
+                        if trace.binding != binding {
+                            return None;
+                        }
+                        let owner = state
+                            .values
+                            .iter()
+                            .find(|value| value.symbol == place.root())?;
+                        self.iteration_actions.indexed_local_drop_cause(
+                            binding,
+                            trace.source.call(),
+                            retirement.clone(),
+                            owner,
+                        )
+                    });
                     roots.push((
                         place.root(),
                         cause,
                         Batch::first(child_retirement, parent_retirement),
                         aux_cause,
+                        indexed,
                     ));
                 }
             }
         }
-        for (root, cause, batch, auxiliary) in roots {
+        for (root, cause, batch, auxiliary, indexed) in roots {
             let live = match point {
                 PlannerDropPoint::AfterStatement(id) => {
                     self.liveness.statement_after[id.index()].contains(&root)
@@ -302,7 +364,7 @@ impl DropPlanner<'_, '_> {
                 .iteration_actions
                 .preserve_existing_drop_cause(root, cause, auxiliary);
             if !live {
-                self.drop_named_asap_with_binding_drop(point, root, state, cause);
+                self.drop_named_asap_with_binding_drop(point, root, state, cause.or(indexed));
             }
         }
     }

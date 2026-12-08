@@ -277,8 +277,13 @@ impl Checker<'_, '_> {
         let Some(entries) = entries.get(..closed_after.unwrap_or(entries.len())) else {
             return false;
         };
+        let borrowed_subject = move_enum
+            .then(|| self.inputs.borrowed_enum_subject(subject, subject_type))
+            .flatten();
         let subject_ok = if string {
             self.string_when_subject(subject)
+        } else if borrowed_subject.is_some() {
+            true
         } else if move_enum {
             self.move_enum_when_subject(control, subject, subject_type, entries)
         } else {
@@ -354,7 +359,18 @@ impl Checker<'_, '_> {
                         }
                         ok
                     });
+            let mark = self.borrowed_cases.len();
+            if selector_count == 1
+                && let Some(symbol) = borrowed_subject
+                && let Some(condition) = entry.conditions.first()
+                && let Some(case) = self
+                    .inputs
+                    .positive_enum_case(condition, subject_type, symbol)
+            {
+                self.borrowed_cases.push(case);
+            }
             let ok = conditions_ok && (!can_match || self.statement(entry.body));
+            self.borrowed_cases.truncate(mark);
             self.view_symbols = saved;
             ok
         })

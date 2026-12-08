@@ -100,6 +100,7 @@ pub(super) struct ActionSource {
         Vec<crate::ownership_checking::compilation_unit::loan_child_region_validation::Candidate>,
     active_child_region: Option<usize>,
     dependency_drops: Vec<binding_dependency_drops::AppendedDrop>,
+    indexed_local_drops: Vec<binding_dependency_drops::AppendedIndexedLocalDrop>,
     auxiliary_retirements: Vec<auxiliary_retirements::Candidate>,
     distinct_auxiliary_retirements: Vec<distinct_auxiliary_retirements::Candidate>,
     forward_regions: Vec<forward_regions::Candidate>,
@@ -127,6 +128,7 @@ enum Record {
     ReceiverActivate(crate::ownership_checking::UnitReceiverOwnershipFact),
     ReceiverEnd(crate::ownership_checking::UnitReceiverCallReturnEndFact),
     BorrowHandoffCommitted(UnitBorrowCallHandoffFact),
+    IndexedLocalHandoff(UnitBorrowCallHandoffFact, Arc<()>),
     BorrowBindingEnd(BindingEnd),
     BorrowBindingUseReturned(binding_links::UseReturn),
     BorrowBindingSourceRetired(binding_links::SourceRetirement),
@@ -176,6 +178,7 @@ impl Default for ActionSource {
             child_regions: Vec::new(),
             active_child_region: None,
             dependency_drops: Vec::new(),
+            indexed_local_drops: Vec::new(),
             auxiliary_retirements: Vec::new(),
             distinct_auxiliary_retirements: Vec::new(),
             forward_regions: Vec::new(),
@@ -371,6 +374,31 @@ impl ActionSource {
         let handle = self.next_handle();
         self.records.push(Record::BorrowHandoffCommitted(fact));
         handle
+    }
+
+    pub(super) fn commit_indexed_local_handoff(
+        &mut self,
+        binding: UnitSymbolId,
+        source_loan: UnitLoanFact,
+        begin: &ActionHandle,
+        generation: Arc<()>,
+    ) -> Option<ActionHandle> {
+        if !self.enabled
+            || !Arc::ptr_eq(&begin.identity, &self.identity)
+            || !matches!(self.records.get(begin.index), Some(Record::Begin(loan)) if *loan == source_loan)
+        {
+            return None;
+        }
+        let handle = self.next_handle();
+        self.records.push(Record::IndexedLocalHandoff(
+            UnitBorrowCallHandoffFact {
+                binding,
+                source_loan,
+                auxiliary_loan_ends: Vec::new(),
+            },
+            generation,
+        ));
+        Some(handle)
     }
 
     pub(super) fn end_borrow_binding(&mut self, fact: BindingEnd) -> ActionHandle {
@@ -800,6 +828,7 @@ impl ActionSource {
             | Record::ReceiverBegin(_)
             | Record::ReceiverEnd(_)
             | Record::BorrowHandoffCommitted(_)
+            | Record::IndexedLocalHandoff(..)
             | Record::BorrowBindingEnd(_)
             | Record::BorrowBindingUseReturned(_)
             | Record::BorrowBindingSourceRetired(_)

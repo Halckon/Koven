@@ -82,6 +82,7 @@ fn recorded(fixture: &Fixture) -> (ActionSource, ActionHandle, ActionHandle, Own
         unreachable!()
     };
     let owner = OwnedValue {
+        indexed_generation: None,
         owner: Some(UnitOwnerId {
             identity: Arc::new(()),
             callable: UnitOwnerCallable::Function(UnitItemId::new(

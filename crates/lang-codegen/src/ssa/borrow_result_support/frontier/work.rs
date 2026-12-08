@@ -213,6 +213,7 @@ class Fixture {
                 marker,
                 false,
                 &[],
+                &[],
                 allowed,
                 None,
                 |_| None,

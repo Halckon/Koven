@@ -301,6 +301,10 @@ impl Checker<'_, '_> {
         {
             return false;
         }
+        if let Some(field) = self.inputs.borrowed_case_field(id) {
+            self.migrated = true;
+            return self.borrowed_cases.contains(&field.case);
+        }
         let root = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(owner) => {
                 let Some(receiver) = self.inputs.receiver else {
@@ -644,6 +648,31 @@ pub(in crate::ssa::refine::subset) mod receiver {
             };
             if !kind_ok {
                 return false;
+            }
+            if receiver.mode() == ParameterMode::Borrow
+                && self.copyability_of(receiver_ty) == Copyability::MoveOnly
+                && let UnitCallReceiverOrigin::Expression(operand) = receiver.origin()
+                && self
+                    .inputs
+                    .typed
+                    .element_place(self.id(self.ungrouped(operand.expression())))
+                    .is_some()
+            {
+                let Some((checked, owner, _)) = typed
+                    .call(id)
+                    .and_then(|descriptor| self.inputs.indexed_member_receiver(descriptor, fact))
+                else {
+                    return false;
+                };
+                let element = typed
+                    .element_place(self.id(self.ungrouped(checked.expression())))
+                    .expect("authenticated typed element epoch");
+                let index = element.index().expression();
+                let ok = self.indexed_member_list_owners.contains(&owner)
+                    && self.known.contains(&owner)
+                    && self.expression(index);
+                self.migrated |= ok;
+                return ok;
             }
             if receiver.mode() == ParameterMode::Inout && !self.class(receiver_ty) {
                 if self.span_has_control_transfer(call_node.span())

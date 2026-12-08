@@ -18,6 +18,8 @@ inductive StringScalarSourceKind where
   | intWidth16
   | intWidth32
   | intWidth64
+  | float32
+  | float64
   | other
   deriving DecidableEq
 
@@ -52,6 +54,12 @@ theorem stringLiteral_rejects_oversize (isOwner : Bool) (byteLen maxByteLen : Na
 theorem stringLiteral_requires_utf8_and_owner (isOwner : Bool) (bl ml : Nat) (u r : Bool) :
     stringLiteralContractHolds isOwner bl ml u r = true → isOwner = true ∧ u = true := by
   cases isOwner <;> cases u <;> simp [stringLiteralContractHolds]
+
+theorem stringFromScalar_float32_requires_owner (r : Bool) :
+    stringFromScalarAllowed .float32 r = r := rfl
+
+theorem stringFromScalar_float64_requires_owner (r : Bool) :
+    stringFromScalarAllowed .float64 r = r := rfl
 
 theorem stringFromScalar_other_false (r : Bool) :
     stringFromScalarAllowed .other r = false := rfl

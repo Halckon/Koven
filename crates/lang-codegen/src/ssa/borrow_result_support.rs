@@ -141,6 +141,7 @@ pub(super) fn binding(
     marker: Span,
     range: bool,
     range_prefixes: &[Span],
+    independent_callbacks: &[Span],
     allowed_controls: Option<&BTreeSet<usize>>,
     scope: Option<StatementId>,
     builtin: impl Fn(ExpressionId) -> Option<BuiltinType>,
@@ -157,6 +158,7 @@ pub(super) fn binding(
         .map(|(_, node)| node.span())
         .min_by_key(|span| span.end() - span.start())
         .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, marker))?;
+    let independent = |span| independent_callbacks.iter().any(|body| contains(*body, span));
     for (expression, node) in parsed.ast().expressions().iter() {
         if allowed_controls.is_some_and(|controls| controls.contains(&expression.index())) {
             continue;
@@ -226,12 +228,14 @@ pub(super) fn binding(
                     | Expression::Return { .. }
                     | Expression::Binary { .. }
             )
+            && !independent(node.span())
         {
             return Err(error(LoweringErrorKind::UnsupportedNode, node.span()));
         }
     }
     for (statement, node) in parsed.ast().statements().iter() {
         if contains(function, node.span())
+            && !independent(node.span())
             && (matches!(node.payload(), Statement::Loop { .. })
                 || (matches!(node.payload(), Statement::While { .. })
                     && !iteration_allowed(statement))

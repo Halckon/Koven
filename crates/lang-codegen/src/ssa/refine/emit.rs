@@ -282,12 +282,21 @@ impl Emitter<'_> {
                 variant: *variant,
                 payload: self.value(*payload, span)?,
             },
-            ROp::TaggedDiscriminant { owner } => Operation::TaggedDiscriminant {
-                owner: self.value(*owner, span)?,
+            ROp::TaggedDiscriminant { owner } => match self.get(*owner, span)? {
+                EntityId::Value(owner) => Operation::TaggedDiscriminant { owner },
+                EntityId::Loan(source) => Operation::BorrowedTaggedDiscriminant { source },
+                _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
             },
-            ROp::TaggedPayloadPlace { owner, variant } => Operation::TaggedPayloadPlace {
-                owner: self.value(*owner, span)?,
-                variant: *variant,
+            ROp::TaggedPayloadPlace { owner, variant } => match self.get(*owner, span)? {
+                EntityId::Value(owner) => Operation::TaggedPayloadPlace {
+                    owner,
+                    variant: *variant,
+                },
+                EntityId::Loan(base) => Operation::SharedTaggedPayloadLoan {
+                    base,
+                    variant: *variant,
+                },
+                _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
             },
             ROp::FieldPlace { base, field } => Operation::FieldPlace {
                 base: place(self.get(*base, span)?, span)?,
@@ -323,9 +332,14 @@ impl Emitter<'_> {
             ROp::SharedPayloadPlace { owner } => Operation::SharedPayloadPlace {
                 owner: self.get(*owner, span)?,
             },
-            ROp::SharedPayloadLoan { source } => Operation::SharedPayloadLoan {
-                source: loan(self.get(*source, span)?, span)?,
-            },
+            ROp::SharedPayloadLoan { source, boxed } => {
+                let source = loan(self.get(*source, span)?, span)?;
+                if *boxed {
+                    Operation::SharedHeapPayloadLoan { source }
+                } else {
+                    Operation::SharedPayloadLoan { source }
+                }
+            }
             ROp::SharedReborrow { source } => Operation::SharedReborrow {
                 source: loan(self.get(*source, span)?, span)?,
             },

@@ -1,0 +1,351 @@
+//! Bounded intake of a refused Unit's actual mixed-loop observation.
+//! No syntax-derived ownership facts, Refine selection, or cleanup emission.
+
+use lang_frontend::{
+    name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
+    ownership_checking::{
+        MixedLoopCleanupProof, MixedLoopTransfer, UnitDropFact, UnitDropPoint, UnitDropTarget,
+    },
+    parser::{Expression, FunctionBody, FunctionForm, Item, NameMarker, Statement},
+    source::Span,
+    type_checking::{
+        BuiltinType, ExpressionCategory, ParameterMode, UnitCallTarget, UnitExpressionId,
+        UnitFinalTypeReceipt, UnitItemId, UnitStatementId,
+    },
+};
+
+use super::{LoopResourceInput, ResourceMoveEdge};
+use crate::ssa::{
+    lowering_support::{LoweringError, LoweringErrorKind, error},
+    refine::{RefineBody, RefineInputs},
+};
+
+/// Checked inputs for the existing single-carrier Refine path and one explicit
+/// physical transfer. Cleanup rows remain in their original planner order.
+pub(in crate::ssa) struct MixedLoopInput<'proof> {
+    carrier: LoopResourceInput,
+    guard: (
+        UnitExpressionId,
+        UnitExpressionId,
+        UnitStatementId,
+        UnitExpressionId,
+    ),
+    transfer: MixedLoopTransfer,
+    points: [UnitDropPoint; 2],
+    ordinary: [&'proof [UnitDropFact]; 2],
+}
+
+impl<'proof> MixedLoopInput<'proof> {
+    pub(in crate::ssa) fn checked(
+        input: &RefineInputs<'_>,
+        proof: &'proof MixedLoopCleanupProof,
+        final_types: &UnitFinalTypeReceipt,
+        caller: DeclarationId,
+        root: UnitSymbolId,
+        jump: UnitExpressionId,
+    ) -> Result<Self, LoweringError> {
+        Self::for_site(input, proof, final_types, caller, root, jump)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, input.span))
+    }
+
+    fn for_site(
+        input: &RefineInputs<'_>,
+        proof: &'proof MixedLoopCleanupProof,
+        final_types: &UnitFinalTypeReceipt,
+        caller: DeclarationId,
+        root: UnitSymbolId,
+        jump: UnitExpressionId,
+    ) -> Option<Self> {
+        let source = input.source_unit;
+        let item = input.function_item?;
+        let caller_site = UnitItemId::new(source, item);
+        let plan = proof.for_site(input.typed, final_types, caller_site, root, jump)?;
+        let (statement, condition, body) = plan.loop_scope;
+        let (control, retained_arm) = plan.split;
+        let (symbol, formed, original, resource) = plan.generation;
+        let (move_call, argument, declaration) = plan.move_call;
+        let (guard, guard_condition, arm, transfer) = plan.guard;
+        if input.receiver.is_some()
+            || input.loop_resource.is_some()
+            || !input.substitutions.is_empty()
+            || input.static_self.is_some()
+            || symbol != root
+            || root.source_unit() != source
+            || plan.caller != caller_site
+            || transfer != jump
+            || [statement, body, arm]
+                .into_iter()
+                .any(|id| id.source_unit() != source)
+            || [
+                condition,
+                control,
+                formed,
+                move_call,
+                argument,
+                guard,
+                guard_condition,
+                transfer,
+            ]
+            .into_iter()
+            .any(|id| id.source_unit() != source)
+            || plan.points
+                != [
+                    UnitDropPoint::AfterStatement(body),
+                    UnitDropPoint::ControlTransfer(transfer),
+                ]
+            || control == guard
+        {
+            return None;
+        }
+
+        let ast = input.parsed.ast();
+        let callable = ast.items().get(item).ok()?;
+        let Item::Function {
+            name: NameMarker::Present(function_name),
+            form:
+                FunctionForm::Explicit {
+                    body: FunctionBody::Block(function_body),
+                    ..
+                },
+            ..
+        } = callable.payload()
+        else {
+            return None;
+        };
+        let declaration_row = input
+            .names
+            .names()
+            .index()
+            .declarations()
+            .get(caller.index())?;
+        if declaration_row.id() != caller
+            || declaration_row.source_unit() != source
+            || declaration_row.kind() != SymbolKind::Function
+            || declaration_row.name_span() != *function_name
+        {
+            return None;
+        }
+        let scoped_source = input
+            .names
+            .names()
+            .index()
+            .source_units()
+            .get(source.index())?;
+        if !matches!(&input.body, RefineBody::Block(block) if block == function_body)
+            || scoped_source.source_id() != input.parsed.source_id()
+        {
+            return None;
+        }
+
+        let function_span = callable.span();
+        let statement_row = ast.statements().get(statement.statement()).ok()?;
+        let Statement::While {
+            condition: actual_condition,
+            body: actual_body,
+            ..
+        } = statement_row.payload()
+        else {
+            return None;
+        };
+        let body_row = ast.statements().get(body.statement()).ok()?;
+        let span = |id: UnitExpressionId| Some(ast.expressions().get(id.expression()).ok()?.span());
+        if *actual_condition != condition.expression()
+            || *actual_body != body.statement()
+            || !contains(function_span, statement_row.span())
+            || !contains(statement_row.span(), body_row.span())
+            || !contains(body_row.span(), original)
+            || ![
+                control,
+                formed,
+                move_call,
+                argument,
+                guard,
+                guard_condition,
+                transfer,
+            ]
+            .into_iter()
+            .all(|id| span(id).is_some_and(|child| contains(body_row.span(), child)))
+        {
+            return None;
+        }
+
+        let guard_row = ast.expressions().get(guard.expression()).ok()?;
+        let Expression::If {
+            condition: actual_guard_condition,
+            then_branch,
+            else_branch: None,
+            ..
+        } = guard_row.payload()
+        else {
+            return None;
+        };
+        let arm_row = ast.statements().get(arm.statement()).ok()?;
+        let actual_transfer = ast.expressions().get(transfer.expression()).ok()?;
+        let boolean = input.typed.types().builtin(BuiltinType::Boolean)?;
+        let unit = input.typed.types().builtin(BuiltinType::Unit)?;
+        if *actual_guard_condition != guard_condition.expression()
+            || *then_branch != arm.statement()
+            || !contains(guard_row.span(), arm_row.span())
+            || !contains(arm_row.span(), actual_transfer.span())
+            || input.typed.expression_type(guard_condition) != Some(boolean)
+            || input.typed.expression_falls_through(transfer) != Some(false)
+            || !matches!(
+                (plan.transfer, actual_transfer.payload()),
+                (MixedLoopTransfer::Continue, Expression::Continue { .. })
+                    | (MixedLoopTransfer::Break, Expression::Break { .. })
+                    | (
+                        MixedLoopTransfer::Return,
+                        Expression::Return { value: None, .. }
+                    )
+            )
+            || (plan.transfer == MixedLoopTransfer::Return && input.return_type != unit)
+        {
+            return None;
+        }
+
+        let split_row = ast.expressions().get(control.expression()).ok()?;
+        let Expression::If {
+            then_branch,
+            else_branch: Some(else_branch),
+            ..
+        } = split_row.payload()
+        else {
+            return None;
+        };
+        let arms = [*then_branch, *else_branch];
+        let absent_arm = match retained_arm {
+            0 => 1,
+            1 => 0,
+            _ => return None,
+        };
+        let moved_arm = ast.statements().get(arms[absent_arm]).ok()?.span();
+        let retained = ast.statements().get(arms[retained_arm]).ok()?.span();
+        let call_row = ast.expressions().get(move_call.expression()).ok()?;
+        let Expression::Call { arguments, .. } = call_row.payload() else {
+            return None;
+        };
+        let [actual_argument] = arguments.as_slice() else {
+            return None;
+        };
+        let descriptor = input.typed.call(move_call)?;
+        let [mapping] = descriptor.arguments() else {
+            return None;
+        };
+        let operand = span(argument)?;
+        if !contains(moved_arm, call_row.span())
+            || contains(retained, call_row.span())
+            || actual_argument.value != argument.expression()
+            || input.references.get(&(operand.start(), operand.end())) != Some(&root)
+            || input.typed.symbol_type(root) != Some(resource)
+            || input.typed.expression_type(formed) != Some(resource)
+            || descriptor.expression() != move_call
+            || descriptor.target() != UnitCallTarget::Declaration(declaration)
+            || descriptor.receiver().is_some()
+            || descriptor.return_type() != unit
+            || mapping.parameter_index() != 0
+            || mapping.argument_index() != 0
+            || mapping.mode() != ParameterMode::Value
+            || mapping.category() != ExpressionCategory::Place
+            || mapping.parameter_type() != resource
+            || mapping.crosses_thread()
+        {
+            return None;
+        }
+
+        let token = input.source_plan.checked_registered_direct_source(
+            caller,
+            input.source_token,
+            move_call,
+            declaration,
+        )?;
+        let callee = *input.function_ids.get(input.source_plan.source(token)?)?;
+
+        let ordinary = plan.actions.each_ref().map(Vec::as_slice);
+        for (point, actions) in plan.points.into_iter().zip(ordinary) {
+            for action in actions {
+                let valid_target = match action.target() {
+                    UnitDropTarget::Named(other) => other != root && other.source_unit() == source,
+                    UnitDropTarget::Temporary(expr) => {
+                        expr.source_unit() == source
+                            && span(expr).is_some_and(|at| contains(function_span, at))
+                    }
+                    _ => false,
+                };
+                if action.point() != point
+                    || !contains(function_span, action.value_origin())
+                    || !valid_target
+                {
+                    return None;
+                }
+            }
+        }
+
+        Some(Self {
+            carrier: LoopResourceInput {
+                statement,
+                body,
+                cleanup: plan.points[0],
+                condition,
+                control,
+                formed,
+                original,
+                formation_span: span(formed)?,
+                resource,
+                edge: ResourceMoveEdge {
+                    root,
+                    absent_arm,
+                    callee,
+                    call_span: call_row.span(),
+                },
+            },
+            guard: plan.guard,
+            transfer: plan.transfer,
+            points: plan.points,
+            ordinary,
+        })
+    }
+
+    pub(in crate::ssa) fn carrier(&self) -> LoopResourceInput {
+        self.carrier
+    }
+
+    pub(in crate::ssa) fn transfer(
+        &self,
+    ) -> (
+        (
+            UnitExpressionId,
+            UnitExpressionId,
+            UnitStatementId,
+            UnitExpressionId,
+        ),
+        MixedLoopTransfer,
+    ) {
+        (self.guard, self.transfer)
+    }
+
+    /// Return the planner's ordered actions only at the authenticated point.
+    pub(in crate::ssa) fn ordinary_at(
+        &self,
+        point: UnitDropPoint,
+    ) -> Option<&'proof [UnitDropFact]> {
+        self.points
+            .into_iter()
+            .zip(self.ordinary)
+            .find_map(|(actual, actions)| (actual == point).then_some(actions))
+    }
+
+    /// Compare actual Refine cleanup rows in the emitted order.
+    pub(in crate::ssa) fn matches_ordinary(
+        &self,
+        point: UnitDropPoint,
+        emitted: &[UnitDropFact],
+    ) -> bool {
+        self.ordinary_at(point) == Some(emitted)
+    }
+}
+
+fn contains(parent: Span, child: Span) -> bool {
+    parent.source_id() == child.source_id()
+        && parent.start() <= child.start()
+        && child.end() <= parent.end()
+}

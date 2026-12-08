@@ -74,7 +74,7 @@ mod short_circuit_cost_tests;
 mod single_flow_parity_tests;
 pub use final_admission::{
     FinalCompilationUnitTypes, FinalTypeAdmissionError, FinalTypeAdmissionInternalError,
-    complete_compilation_unit_types,
+    UnitBodyAnalysisIdentity, UnitFinalTypeReceipt, complete_compilation_unit_types,
 };
 mod extension_binding_kernel;
 #[cfg(kani)]

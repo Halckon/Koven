@@ -1,6 +1,8 @@
 //! unit 实例规划、函数入口与完整 SSA module 组装。
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 
+pub(super) mod mixed_loop;
+
 #[cfg(test)]
 mod pr120_range_source_contract_tests;
 #[cfg(test)]
@@ -59,6 +61,8 @@ pub(crate) fn lower_prepared_resource_unit(
         (&[entry], false),
         Some(view),
         None,
+        None,
+        None,
         #[cfg(test)]
         None,
     )?;
@@ -82,6 +86,8 @@ pub(crate) fn lower_prepared_loop_resource_unit(
         (&[entry], false),
         None,
         Some(view),
+        None,
+        None,
         #[cfg(test)]
         None,
     )?;
@@ -90,6 +96,38 @@ pub(crate) fn lower_prepared_loop_resource_unit(
         span: None,
     })?;
     Ok((program, id))
+}
+
+pub(crate) fn lower_prepared_mixed_loop_unit(
+    source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
+    names: &ValidatedCompilationUnitNames,
+    typed: &lang_frontend::type_checking::ValidatedCompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    final_types: &lang_frontend::type_checking::UnitFinalTypeReceipt,
+    proof: &lang_frontend::ownership_checking::MixedLoopCleanupProof,
+    entry: DeclarationId,
+) -> Result<(Program, FunctionId), LoweringError> {
+    let invalid = || LoweringError {
+        kind: LoweringErrorKind::InvalidModel,
+        span: None,
+    };
+    let selected = mixed_loop::Selection::checked(names, typed, owned, final_types, proof)
+        .ok_or_else(invalid)?;
+    let (program, roots) = lower_unit_roots_with_partial(
+        source_inputs,
+        names,
+        typed.types(),
+        owned,
+        None,
+        (&[entry], false),
+        None,
+        None,
+        Some(selected),
+        None,
+        #[cfg(test)]
+        None,
+    )?;
+    Ok((program, *roots.get(&entry).ok_or_else(invalid)?))
 }
 
 enum EitherCallerSet<'a, 'v, 'p: 'v> {
@@ -124,6 +162,8 @@ fn lower_unit_roots_impl(
         roots,
         None,
         None,
+        None,
+        None,
         #[cfg(test)]
         capture,
     )
@@ -143,14 +183,23 @@ fn lower_unit_roots_with_partial(
     loop_resource: Option<
         &lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'_, '_>,
     >,
+    mixed_loop: Option<mixed_loop::Selection<'_>>,
+    indexed: Option<(
+        &lang_frontend::type_checking::UnitFinalTypeReceipt,
+        &lang_frontend::ownership_checking::ValidatedCompilationUnitOwnership,
+    )>,
     #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
 ) -> Result<(Program, BTreeMap<DeclarationId, FunctionId>), LoweringError> {
     // The shared driver accepts a sealed query trait, which is implemented by
     // the raw ownership product as well as read-only adapters. Never route a
     // deferred resource to either normal Refine or Compatibility through it.
-    if partial_resource.is_some() && loop_resource.is_some()
+    let mixed_experiment = mixed_loop.is_some();
+    if mixed_experiment
+        && (partial_resource.is_some() || loop_resource.is_some() || constant_owned.is_some())
+        || partial_resource.is_some() && loop_resource.is_some()
         || partial_resource.is_none()
             && loop_resource.is_none()
+            && !mixed_experiment
             && owned.deferred().iter().any(|fact| {
                 fact.reason()
                     == lang_frontend::ownership_checking::OwnershipDeferredReason::ResourceLifetime
@@ -162,6 +211,37 @@ fn lower_unit_roots_with_partial(
         });
     }
     let (entries, top_level_only) = roots;
+    let indexed_preparation = indexed
+        .map(|(final_types, owned)| {
+            if top_level_only
+                || mixed_experiment
+                || partial_resource.is_some()
+                || loop_resource.is_some()
+                || constant_owned.is_some()
+            {
+                return Err(LoweringError {
+                    kind: LoweringErrorKind::InvalidModel,
+                    span: None,
+                });
+            }
+            owned
+                .checked_indexed_local_pair(typed, final_types)
+                .ok_or(LoweringError {
+                    kind: LoweringErrorKind::MissingFact,
+                    span: None,
+                })
+        })
+        .transpose()?;
+    if let Some(selection) = mixed_loop {
+        if top_level_only {
+            return Err(LoweringError {
+                kind: LoweringErrorKind::InvalidModel,
+                span: None,
+            });
+        }
+        selection.validate_site(owned, typed)?;
+    }
+
     #[cfg(test)]
     let branch_publication = crate::ssa::refine::branch_receipt::UnitPublication::begin();
     #[cfg(test)]
@@ -206,42 +286,79 @@ fn lower_unit_roots_with_partial(
             typed,
             owned,
         );
-    let derived_returns = super::preflight::validate_ordinary(
-        &parsed_by_source,
-        names,
-        typed,
-        owned,
-        nullable_entry_returns.as_ref(),
-        true,
-    )?;
-    let instance_plan = if top_level_only {
-        super::super::unit_plan::plan_unit_root_set_from_facts(
-            &parsed_by_source,
-            names,
-            typed,
-            owned,
-            entries,
-            MAX_UNIT_GENERIC_INSTANCES,
-            true,
-        )?
+    // Only this combination can need the private direct-callback proof.
+    // Otherwise preserve the original preflight position and diagnostics.
+    let preflight_needs_callback_plan = !owned.borrow_results().bindings().is_empty()
+        && owned.captures().iter().any(|capture| {
+            capture.borrow_kind() == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
+        });
+    let early_preflight = if preflight_needs_callback_plan {
+        None
     } else {
-        let [entry] = entries else {
-            return Err(LoweringError {
-                kind: LoweringErrorKind::InvalidModel,
-                span: None,
-            });
-        };
-        plan_unit_instances_from_facts(
+        Some(super::preflight::validate_ordinary(
             &parsed_by_source,
             names,
             typed,
             owned,
-            *entry,
-            MAX_UNIT_GENERIC_INSTANCES,
-        )?
+            (nullable_entry_returns.as_ref(), indexed_preparation),
+            true,
+            &super::borrow_result::IndependentCallbackBodies::default(),
+        )?)
     };
+    let plan_ordinary = || {
+        if let Some(prepared) = indexed_preparation {
+            return super::super::unit_plan::plan_unit_root_set_inner(
+                &parsed_by_source,
+                names,
+                typed,
+                owned,
+                entries,
+                MAX_UNIT_GENERIC_INSTANCES,
+                top_level_only,
+                Some(prepared),
+            );
+        }
+        let normal = if top_level_only {
+            super::super::unit_plan::plan_unit_root_set_from_facts(
+                &parsed_by_source,
+                names,
+                typed,
+                owned,
+                entries,
+                MAX_UNIT_GENERIC_INSTANCES,
+                true,
+            )?
+        } else {
+            let [entry] = entries else {
+                return Err(LoweringError {
+                    kind: LoweringErrorKind::InvalidModel,
+                    span: None,
+                });
+            };
+            plan_unit_instances_from_facts(
+                &parsed_by_source,
+                names,
+                typed,
+                owned,
+                *entry,
+                MAX_UNIT_GENERIC_INSTANCES,
+            )?
+        };
+        Ok::<_, LoweringError>(normal)
+    };
+    let instance_plan = plan_ordinary()?;
     #[cfg(feature = "d10-catalog-experiment")]
     let project_audit = crate::d10_project_audit::Pending::capture(&instance_plan, names, entries);
+    let indexed_route = indexed
+        .map(|(final_types, owned)| {
+            instance_plan
+                .ordinary_local_indexed_borrow_route(typed, final_types, owned)
+                .ok_or(LoweringError {
+                    kind: LoweringErrorKind::MissingFact,
+                    span: None,
+                })
+        })
+        .transpose()?;
     let mut program = Program::default();
     let module_id = program.add_module("main");
     let module = program
@@ -260,6 +377,7 @@ fn lower_unit_roots_with_partial(
         mixed_owned_wrappers,
         alternative_owned,
         rotating,
+        direct_borrowed,
         callable_plans,
     } = super::planned_declarations::declare(
         module,
@@ -269,6 +387,39 @@ fn lower_unit_roots_with_partial(
         owned,
         instance_plan,
     )?;
+
+    let derived_returns = match early_preflight {
+        Some(derived) => derived,
+        None => {
+            // Private declarations authorize only their own nested body, not
+            // the call/argument syntax or an enclosing borrow transition.
+            let mut callbacks = super::borrow_result::IndependentCallbackBodies::default();
+            for (&(caller, call), declaration) in &direct_borrowed {
+                let route = declaration
+                    .worker_route((caller, call))
+                    .ok_or(LoweringError {
+                        kind: LoweringErrorKind::MissingFact,
+                        span: None,
+                    })?;
+                let proof = source_plan
+                    .direct_capture_custody(caller, call, route.formation)
+                    .ok_or(LoweringError {
+                        kind: LoweringErrorKind::MissingFact,
+                        span: None,
+                    })?;
+                callbacks.add(&parsed_by_source, route.formation, proof, owned)?;
+            }
+            super::preflight::validate_ordinary(
+                &parsed_by_source,
+                names,
+                typed,
+                owned,
+                (nullable_entry_returns.as_ref(), indexed_preparation),
+                true,
+                &callbacks,
+            )?
+        }
+    };
 
     let entry_ids = entries
         .iter()
@@ -310,7 +461,25 @@ fn lower_unit_roots_with_partial(
             });
         }
     }
+    let mut direct_capture_calls = crate::ssa::refine::DirectCaptureCalls::new();
+    for (&(caller, call), declaration) in &direct_borrowed {
+        let variant = declaration
+            .worker_route((caller, call))
+            .ok_or(LoweringError {
+                kind: LoweringErrorKind::MissingFact,
+                span: None,
+            })?;
+        direct_capture_calls
+            .entry(caller)
+            .or_default()
+            .insert(call, variant);
+    }
+    if let Some(selection) = mixed_loop {
+        selection.validate_instances(&plans)?;
+    }
     let body_context = super::planned_body::PlannedBodyContext {
+        indexed_route: indexed_route.as_ref(),
+        mixed_loop,
         partial_resource: partial_resource.map(|view| view.callers()),
         loop_resource: loop_resource.map(|view| view.callers()),
         sources,
@@ -332,6 +501,7 @@ fn lower_unit_roots_with_partial(
         callable_returns: &callable_returns,
         known_functions: &known_functions,
         source_plan: &source_plan,
+        direct_capture_calls: &direct_capture_calls,
         callable_abi: &callable_abi,
         callable_plans: &callable_plans,
         guarded_captures: &guarded_captures,
@@ -341,6 +511,26 @@ fn lower_unit_roots_with_partial(
         alternative_owned: &alternative_owned,
         rotating: &rotating,
     };
+    if !direct_borrowed.is_empty() {
+        let plans_by_key = plans
+            .iter()
+            .map(|plan| (plan.instance.key(), plan))
+            .collect::<BTreeMap<_, _>>();
+        for (&(caller, call), declaration) in &direct_borrowed {
+            let key = source_plan
+                .call_site(caller, call)
+                .and_then(|route| route.dispatch_key())
+                .ok_or(LoweringError {
+                    kind: LoweringErrorKind::MissingFact,
+                    span: None,
+                })?;
+            let plan = plans_by_key.get(key).ok_or(LoweringError {
+                kind: LoweringErrorKind::MissingFact,
+                span: None,
+            })?;
+            declaration.emit_pair((caller, call), plan, &body_context, module, &mut types)?;
+        }
+    }
     for plan in plans {
         body_context.emit(module, &mut types, plan)?;
     }
@@ -384,6 +574,17 @@ fn lower_unit_roots_with_partial(
 
     for arm in guarded_plans.values() {
         arm.verify_body(module)?;
+    }
+    for (&(caller, call), declaration) in &direct_borrowed {
+        let caller_id = source_plan
+            .source(caller)
+            .and_then(|key| function_ids.get(key))
+            .copied()
+            .ok_or(LoweringError {
+                kind: LoweringErrorKind::MissingFact,
+                span: None,
+            })?;
+        declaration.verify_emitted(module, (caller, call), caller_id)?;
     }
 
     #[cfg(test)]
@@ -473,6 +674,9 @@ pub(super) fn emit_thunk(
         .parameters
         .clone();
     let inputs = crate::ssa::refine::RefineInputs {
+        indexed_borrow_preparation: None,
+        direct_capture_worker: None,
+        direct_capture_calls: None,
         partial_resource: None,
         loop_resource: None,
         sources: context.sources,
@@ -539,4 +743,37 @@ pub(super) fn emit_thunk(
         return Err(lowering_error(LoweringErrorKind::InvalidModel, plan.span));
     }
     result
+}
+
+// The production driver must supply a successful ordinary Unit validation.
+// A raw ownership result (including a staged diagnostic) is not admissible.
+pub(crate) fn lower_prepared_local_indexed_unit(
+    source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::ValidatedCompilationUnitOwnership,
+    final_types: &lang_frontend::type_checking::UnitFinalTypeReceipt,
+    entry: DeclarationId,
+) -> Result<(Program, FunctionId), LoweringError> {
+    let (program, roots) = lower_unit_roots_with_partial(
+        source_inputs,
+        names,
+        typed,
+        owned.ownership(),
+        None,
+        (&[entry], false),
+        None,
+        None,
+        None,
+        Some((final_types, owned)),
+        #[cfg(test)]
+        None,
+    )?;
+    Ok((
+        program,
+        *roots.get(&entry).ok_or(LoweringError {
+            kind: LoweringErrorKind::MissingFact,
+            span: None,
+        })?,
+    ))
 }

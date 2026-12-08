@@ -5,12 +5,17 @@ use crate::ownership_checking::borrow_result::origin_expression;
 use crate::{
     ast::{ExpressionId, StatementId},
     diagnostic::{Diagnostic, Severity, codes},
+    name_resolution::UnitSymbolId,
     ownership_checking::{
         BorrowBindingFact, BorrowSourceLoan, LoanKind, UnitLoanTarget as LoanTarget,
         UnitOwnershipPlace as OwnershipPlace,
     },
     parser::{Expression, NameMarker},
     source::Span,
+    type_checking::{
+        BorrowReturnOrigin, BuiltinType, ExpressionCategory, IntrinsicTypeConstructor,
+        ParameterMode, UnitCallTarget, UnitExpressionId, UnitTypeKind,
+    },
 };
 
 /// Scope-local positions into the checker's append-only publication. The
@@ -140,6 +145,7 @@ impl Checker<'_> {
             )
         });
         let previous = std::mem::replace(&mut self.allowed_borrow_call, call);
+        let loan_start = self.loans.len();
         let checked = self.check_expression(initializer, state, ExpressionUse::Read);
         self.allowed_borrow_call = previous;
         let pair_inline = nested_range_binding
@@ -379,10 +385,144 @@ impl Checker<'_> {
             .iter()
             .any(|prior| prior.binding == binding)
         {
+            if let Some(trace) = self.indexed_binding_trace(&fact, loan_start, next) {
+                self.borrow_results.indexed_binding_traces.push(trace);
+            }
             self.borrow_results.bindings.push(fact);
         }
         self.no_carry_acquired(binding, next);
         Ok(flows)
+    }
+
+    // No speculative/replayed call evaluation: the input window contains only
+    // loans acquired while evaluating this initializer on its checked edge.
+    fn indexed_binding_trace(
+        &self,
+        fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, LoanTarget>,
+        loan_start: usize,
+        next: &State,
+    ) -> Option<
+        crate::ownership_checking::borrow_result::IndexedBorrowBindingTrace<
+            UnitExpressionId,
+            UnitSymbolId,
+            LoanTarget,
+        >,
+    > {
+        use crate::ownership_checking::BorrowBindingStorage;
+        use crate::ownership_checking::borrow_result::IndexedBorrowBindingTrace;
+
+        let source = fact.source_loan?;
+        let LoanTarget::Place(origin) = &fact.origin else {
+            return None;
+        };
+        if fact.storage != BorrowBindingStorage::BorrowedStorage
+            || fact.parent.is_some()
+            || fact.upstream_range_source.is_some()
+            || !origin.is_root()
+            || fact.binding.source_unit() != self.source_unit
+            || fact.initializer.source_unit() != self.source_unit
+            || source.call.source_unit() != self.source_unit
+            || source.argument.source_unit() != self.source_unit
+            || origin.root().source_unit() != self.source_unit
+            || !self.entered_calls.contains(&source.call)
+            || self.call_dispatch.get(&source.call) != Some(&true)
+            || self.typed.expression_falls_through(source.call) != Some(true)
+        {
+            return None;
+        }
+        let call = self.typed.call(source.call)?;
+        let UnitCallTarget::Declaration(callee) = call.target() else {
+            return None;
+        };
+        let callable = self.typed.signatures().declaration(callee)?.callable()?;
+        let return_contract = call.borrow_return()?;
+        let BorrowReturnOrigin::Parameter(parameter) = return_contract.origin() else {
+            return None;
+        };
+        let formal = callable.parameters().get(parameter)?;
+        let parameter_type = formal.ty();
+        let Some(UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::List,
+            ..
+        }) = self.typed.types().get(parameter_type)
+        else {
+            return None;
+        };
+        if !call.instance().type_arguments().is_empty()
+            || call.receiver().is_some()
+            || callable.receiver().is_some()
+            || !callable.has_body()
+            || callable.borrow_return() != Some(return_contract)
+            || callable.return_type() != call.return_type()
+            || formal.mode() != ParameterMode::Borrow
+            || Some(call.return_type()) != self.typed.types().builtin(BuiltinType::String)
+            || self.typed.symbol_type(fact.binding) != Some(call.return_type())
+        {
+            return None;
+        }
+        let Expression::Call { arguments, .. } = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(source.call.expression())
+            .ok()?
+            .payload()
+        else {
+            return None;
+        };
+        let mut mapped = call
+            .arguments()
+            .iter()
+            .filter(|arg| arg.parameter_index() == parameter);
+        let mapping = mapped.next()?;
+        if mapped.next().is_some()
+            || mapping.mode() != ParameterMode::Borrow
+            || mapping.category() != ExpressionCategory::Place
+            || mapping.crosses_thread()
+            || mapping.parameter_type() != parameter_type
+            || self.typed.expression_type(source.argument) != Some(parameter_type)
+            || self.unit_expression(arguments.get(mapping.argument_index())?.value)
+                != source.argument
+        {
+            return None;
+        }
+        let mut acquired = self
+            .loans
+            .get(loan_start..)?
+            .iter()
+            .filter(|loan| loan.call() == source.call && loan.argument() == source.argument);
+        let loan = acquired.next()?;
+        if acquired.next().is_some()
+            || loan.kind() != LoanKind::Shared
+            || loan.target() != &fact.origin
+            || loan.parameter_span() != Some(formal.span())
+        {
+            return None;
+        }
+        let mut transferred = next
+            .loans
+            .iter()
+            .filter(|loan| loan.owner == ActiveLoanOwner::BorrowBinding(fact.binding));
+        let active = transferred.next()?;
+        if transferred.next().is_some()
+            || active.kind != LoanKind::Shared
+            || active.reserved
+            || active.origin != loan.begin_span()
+            || !matches!(&active.target, ActiveLoanTarget::Place(place) if place == origin)
+        {
+            return None;
+        }
+        let caller = self.indexed_caller_item?;
+        Some(IndexedBorrowBindingTrace {
+            caller,
+            caller_declaration: self.indexed_caller_declaration(caller)?,
+            binding: fact.binding,
+            initializer: fact.initializer,
+            callee,
+            source,
+            origin: fact.origin.clone(),
+            begin: loan.begin_span(),
+        })
     }
 
     #[inline]

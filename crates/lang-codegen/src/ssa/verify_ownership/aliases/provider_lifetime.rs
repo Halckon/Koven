@@ -213,6 +213,8 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
                     | Operation::ExclusiveHeapFieldLoan { .. }
                     | Operation::ExclusiveRootReborrow { .. }
                     | Operation::SharedHeapFieldLoan { .. }
+                    | Operation::SharedHeapPayloadLoan { .. }
+                    | Operation::BorrowedTaggedDiscriminant { .. }
                     | Operation::NullableLoanIsNull { .. }
                     | Operation::RangeElementPlace { .. }
                     | Operation::MapIterationFirst { .. }
@@ -327,14 +329,17 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
                     ..
                 }
                 | Operation::RangeElementPlace { view: loan, .. }
+                | Operation::BorrowedTaggedDiscriminant { source: loan }
                 | Operation::NullableLoanIsNull { source: loan }
                 | Operation::SharedReborrow { source: loan }
                 | Operation::ExclusiveRootReborrow { source: loan }
                 | Operation::BorrowCall { source: loan, .. }
                 | Operation::MapRequireValue { source: loan, .. }
                 | Operation::SharedReferenceFollow { source: loan }
+                | Operation::SharedTaggedPayloadLoan { base: loan, .. }
                 | Operation::SharedFieldLoan { base: loan, .. }
                 | Operation::SharedHeapFieldLoan { base: loan, .. }
+                | Operation::SharedHeapPayloadLoan { source: loan }
                 | Operation::ExclusiveHeapFieldLoan { base: loan, .. } => {
                     let reference = state.loans.get(&loan).cloned();
                     if reference.as_ref().is_some_and(|reference| !reference.live) {

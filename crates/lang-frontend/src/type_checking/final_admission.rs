@@ -2,6 +2,8 @@
 
 mod adapters;
 mod message;
+#[cfg(test)]
+mod receipt_tests;
 mod walk;
 
 use super::{CompilationUnitTypeError, CompilationUnitTypes, TypeCheckingError, TypeEnvironment};
@@ -10,12 +12,11 @@ use crate::{
     name_resolution::{SourceUnitInput, ValidatedCompilationUnitNames, ordered_unit_diagnostics},
     source::{SourceMap, Span},
 };
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, sync::Arc};
 #[cfg(test)]
 use {
     super::TypedFile,
     crate::{diagnostic::ordered_diagnostics, name_resolution::NameResolution, parser::ParsedFile},
-    std::sync::Arc,
 };
 
 /// 最终准入失败；用户诊断与内部事实/身份缺失保持不同类别。
@@ -119,6 +120,47 @@ impl FinalCompilationUnitTypes<'_> {
     #[must_use]
     pub fn is_same_analysis(&self, other: &CompilationUnitTypes) -> bool {
         self.typed.is_same_analysis(other)
+    }
+}
+
+/// 保留已完成最终类型检查的同一份 Unit body 分析身份，不复制类型或语义事实。
+#[derive(Clone, Debug)]
+pub struct UnitFinalTypeReceipt {
+    analysis_owner: Arc<()>,
+}
+
+impl FinalCompilationUnitTypes<'_> {
+    /// 将已完成的检查身份带到后续选入口和发射阶段。
+    #[must_use]
+    pub fn to_owned_receipt(&self) -> UnitFinalTypeReceipt {
+        UnitFinalTypeReceipt {
+            analysis_owner: Arc::clone(self.typed.analysis_owner()),
+        }
+    }
+}
+
+/// Identifies the body analysis used by an instance plan without conferring
+/// final type admission or keeping the original analysis alive.
+#[derive(Clone, Debug)]
+pub struct UnitBodyAnalysisIdentity(std::sync::Weak<()>);
+
+impl UnitBodyAnalysisIdentity {
+    /// Freeze the body-analysis identity without keeping the analysis alive.
+    pub fn new(typed: &CompilationUnitTypes) -> Self {
+        Self(Arc::downgrade(typed.analysis_owner()))
+    }
+
+    /// Confirm this final-type receipt belongs to the same body analysis.
+    pub fn matches_final_types(&self, receipt: &UnitFinalTypeReceipt) -> bool {
+        std::sync::Weak::ptr_eq(&self.0, &Arc::downgrade(&receipt.analysis_owner))
+    }
+}
+
+impl UnitFinalTypeReceipt {
+    /// 克隆保留身份；重新检查相同源码不会取得旧检查的资格。
+    #[must_use]
+    pub fn is_same_analysis(&self, typed: &CompilationUnitTypes) -> bool {
+        Arc::ptr_eq(&self.analysis_owner, typed.analysis_owner())
     }
 }
 

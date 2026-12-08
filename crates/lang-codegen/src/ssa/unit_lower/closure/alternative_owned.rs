@@ -422,6 +422,7 @@ pub(super) fn declare_enclosing(
                 callable_view: Some(view),
                 concrete_view_source: None,
                 mode: ClosureCaptureMode::Owned,
+                borrow_kind: declared_capture.borrow_kind(),
                 effect: ClosureCaptureEffect::Move,
                 span: declared_capture.reference_span(),
             });

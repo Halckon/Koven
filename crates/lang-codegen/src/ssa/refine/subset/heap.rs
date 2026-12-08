@@ -45,9 +45,17 @@ impl Checker<'_, '_> {
         if !active.insert(ty) {
             return false;
         }
-        let ok = fields
-            .iter()
-            .all(|field| self.storage_type_seen(*field, active));
+        let nongeneric = matches!(
+            self.kind(ty),
+            Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
+        );
+        let ok = fields.iter().all(|field| {
+            // A direct nullable self field stores the class handle, not an inline payload.
+            // The class signature has already resolved the field's concrete type.
+            (nongeneric
+                && matches!(self.kind(*field), Some(UnitTypeKind::Nullable(inner)) if *inner == ty))
+                || self.storage_type_seen(*field, active)
+        });
         active.remove(&ty);
         ok
     }
@@ -491,12 +499,21 @@ impl Checker<'_, '_> {
             return Some(ParameterMode::Borrow);
         }
         if let crate::ssa::refine::RefineBody::Lambda(thunk) = &self.inputs.body
-            && thunk
+            && let Some(capture) = thunk
                 .captures
                 .iter()
-                .any(|capture| capture.symbol == symbol)
+                .find(|capture| capture.symbol == symbol)
         {
-            return Some(ParameterMode::Borrow);
+            return Some(
+                if thunk.direct_capture_call.is_some()
+                    && capture.borrow_kind
+                        == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
+                {
+                    ParameterMode::Inout
+                } else {
+                    ParameterMode::Borrow
+                },
+            );
         }
         let index = self
             .inputs

@@ -57,6 +57,8 @@ impl super::CompilationUnitTypes {
         use crate::type_checking::{ExpressionCategory, UnitTypeKind, integer::is_integer_builtin};
         let mut previous = None;
         self.integer_operations.iter().all(|fact| {
+            let integer = |ty| matches!(self.types().get(ty), Some(UnitTypeKind::Builtin(builtin))
+                if is_integer_builtin(*builtin));
             let ordered = previous.is_none_or(|expression| expression < fact.expression);
             previous = Some(fact.expression);
             ordered
@@ -65,15 +67,14 @@ impl super::CompilationUnitTypes {
                 && self.expression_type(fact.expression) == Some(fact.result_type)
                 && self.expression_type(fact.receiver) == Some(fact.receiver_type)
                 && self.expression_category(fact.expression) == Some(ExpressionCategory::Temporary)
-                && [fact.receiver_type, fact.result_type]
-                    .into_iter()
-                    .all(|ty| {
-                        matches!(self.types().get(ty), Some(UnitTypeKind::Builtin(builtin))
-                        if is_integer_builtin(*builtin))
-                    })
+                && integer(fact.receiver_type)
                 && match fact.kind {
                     IntegerOperationKind::Invert => fact.receiver_type == fact.result_type,
-                    IntegerOperationKind::CheckedConvert => true,
+                    IntegerOperationKind::CheckedConvert => integer(fact.result_type),
+                    IntegerOperationKind::ConvertOrNull => {
+                        matches!(self.types().get(fact.result_type), Some(UnitTypeKind::Nullable(inner))
+                            if integer(*inner))
+                    }
                 }
         })
     }

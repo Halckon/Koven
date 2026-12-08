@@ -1,0 +1,107 @@
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GuardedTransfer {
+    pub(super) control: UnitExpressionId,
+    pub(super) condition: UnitExpressionId,
+    pub(super) arm: UnitStatementId,
+    pub(super) jump: UnitExpressionId,
+    pub(super) role: TransferExit,
+}
+
+/// Pin the authored guard and its taken arm, never synthesize a comparison
+/// or guess the trip on which the jump occurs.
+pub(super) fn expected(
+    checker: &Checker<'_>,
+    tail: &[ExpressionId],
+    root: UnitSymbolId,
+) -> Option<GuardedTransfer> {
+    let ast = checker.parsed.ast();
+    let plain = |id| static_output(checker, id).is_some() || scalar_write(checker, id, root);
+    let mut guarded = None;
+    let unit = |id| checker.unit_expression(id);
+    for &id in tail {
+        if plain(id) {
+            continue;
+        }
+        if guarded.is_some() {
+            return None;
+        }
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch: None,
+            ..
+        } = ast.expressions().get(id).ok()?.payload()
+        else {
+            return None;
+        };
+        if checker.typed.expression_type(unit(*condition))
+            != checker.typed.types().builtin(BuiltinType::Boolean)
+            || checker.typed.expression_falls_through(unit(*condition)) != Some(true)
+            || checker.ordinary_condition_outcomes(*condition) != (true, true)
+            || !guard_condition(checker, *condition, root)
+        {
+            return None;
+        }
+        let (Statement::ControlBody { elements } | Statement::Block { elements }) =
+            ast.statements().get(*then_branch).ok()?.payload()
+        else {
+            return None;
+        };
+        let (last, prefix) = elements.split_last()?;
+        let expression = |id| {
+            let Statement::Expression { expression } = ast.statements().get(id).ok()?.payload()
+            else {
+                return None;
+            };
+            Some(*expression)
+        };
+        if !prefix
+            .iter()
+            .copied()
+            .all(|stmt| expression(stmt).is_some_and(plain))
+        {
+            return None;
+        }
+        let jump = expression(*last)?;
+        let role = match ast.expressions().get(jump).ok()?.payload() {
+            Expression::Continue { .. } => TransferExit::Continue,
+            Expression::Break { .. } => TransferExit::Break,
+            Expression::Return { value: None, .. } => TransferExit::Return,
+            _ => return None,
+        };
+        guarded = Some(GuardedTransfer {
+            control: unit(id),
+            condition: unit(*condition),
+            arm: UnitStatementId::new(checker.source_unit, *then_branch),
+            jump: unit(jump),
+            role,
+        });
+    }
+    guarded
+}
+
+fn guard_condition(checker: &Checker<'_>, expression: ExpressionId, root: UnitSymbolId) -> bool {
+    if scalar(checker, expression, root) {
+        return true;
+    }
+    let Ok(node) = checker.parsed.ast().expressions().get(expression) else {
+        return false;
+    };
+    match node.payload() {
+        Expression::Group { expression } => guard_condition(checker, *expression, root),
+        Expression::Prefix {
+            operator: PrefixOperator::Not,
+            operand,
+            ..
+        } => guard_condition(checker, *operand, root),
+        Expression::Binary {
+            operator: BinaryOperator::Equal,
+            left,
+            right,
+            ..
+        } => scalar(checker, *left, root) && scalar(checker, *right, root),
+        _ => false,
+    }
+}

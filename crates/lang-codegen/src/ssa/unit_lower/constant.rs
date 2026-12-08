@@ -57,6 +57,16 @@ pub(crate) fn lower_owned_unit_with_entry(
     unit: &OwnedCompilationUnitView<'_, '_>,
     entry: DeclarationId,
 ) -> Result<(Program, FunctionId), LoweringError> {
+    if let Some((owned, final_types)) = unit.indexed_local_lowering()? {
+        return super::orchestrate::lower_prepared_local_indexed_unit(
+            (unit.sources(), unit.inputs()),
+            unit.names(),
+            unit.types(),
+            owned,
+            final_types,
+            entry,
+        );
+    }
     lower_unit_from_facts(
         unit.sources(),
         unit.inputs(),

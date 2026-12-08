@@ -205,6 +205,9 @@ pub(in crate::ssa) mod local_storage {
                     return Err(error(LoweringErrorKind::MissingFact, span));
                 }
                 IntegerOperationKind::Invert | IntegerOperationKind::CheckedConvert => {}
+                IntegerOperationKind::ConvertOrNull => {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                }
             }
             let operand = match host.lower_operand(descriptor.receiver)? {
                 LoweredValue::Value(value) => value,

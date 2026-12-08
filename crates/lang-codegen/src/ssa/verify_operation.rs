@@ -44,6 +44,62 @@ use super::{
     verify::{VerifyError, VerifyErrorKind, VerifyLocation},
 };
 
+/// Plain heap owner and its exact nullable handle use the same pointer slot.
+fn shared_nullable_heap_widening(
+    module: &Module,
+    source_kind: LoanKind,
+    actual: SsaTypeId,
+    expected: SsaTypeId,
+) -> bool {
+    source_kind == LoanKind::Shared
+        && matches!(
+            module.type_kind(actual),
+            Some(SsaTypeKind::HeapOwner { boxed: false, .. })
+        )
+        && matches!(
+            module.type_kind(expected),
+            Some(SsaTypeKind::NullableHandle { inner }) if *inner == actual
+        )
+}
+
+#[cfg(test)]
+#[test]
+fn nullable_heap_shared_widening_rejects_wrong_inner_and_exclusive_source() {
+    let mut program = super::model::Program::default();
+    let module = program.add_module("nullable-heap-borrow-contract");
+    let module = program.module_mut(module).unwrap();
+    let original = module.declare_heap_owner("Original").unwrap();
+    let other = module.declare_heap_owner("Other").unwrap();
+    let boxed = module.declare_box_owner("Boxed").unwrap();
+    let nullable = module.add_nullable_handle_type(original).unwrap();
+    let wrong = module.add_nullable_handle_type(other).unwrap();
+    let boxed_nullable = module.add_nullable_handle_type(boxed).unwrap();
+    assert!(shared_nullable_heap_widening(
+        module,
+        LoanKind::Shared,
+        original,
+        nullable
+    ));
+    assert!(!shared_nullable_heap_widening(
+        module,
+        LoanKind::Shared,
+        original,
+        wrong
+    ));
+    assert!(!shared_nullable_heap_widening(
+        module,
+        LoanKind::Exclusive,
+        original,
+        nullable
+    ));
+    assert!(!shared_nullable_heap_widening(
+        module,
+        LoanKind::Shared,
+        boxed,
+        boxed_nullable
+    ));
+}
+
 pub(super) fn verify_operation(
     module: &Module,
     function: &Function,
@@ -254,6 +310,31 @@ pub(super) fn verify_operation(
                 )
             })
         }
+        Operation::SharedTaggedPayloadLoan { base, variant } => {
+            match entity_type(function, EntityId::Loan(*base)) {
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                } => module
+                    .tagged_variants(target)
+                    .and_then(|variants| variants.get(*variant))
+                    .is_some_and(|payload| {
+                        results
+                            == [EntityType::Loan {
+                                kind: LoanKind::Shared,
+                                target: *payload,
+                            }]
+                    }),
+                _ => false,
+            }
+        }
+        Operation::BorrowedTaggedDiscriminant { source } => {
+            matches!(
+                entity_type(function, EntityId::Loan(*source)),
+                EntityType::Loan { kind: LoanKind::Shared, target }
+                    if matches!(module.type_kind(target), Some(SsaTypeKind::TaggedUnion { .. }))
+            ) && single_value_result(&results).is_some_and(|ty| is_koven_int(module, ty))
+        }
         Operation::HeapAllocate { owner, payload } => {
             heap_allocate_contract(module, function, *owner, *payload, &results)
         }
@@ -343,6 +424,13 @@ pub(super) fn verify_operation(
         Operation::SharedPayloadPlace { owner } => {
             shared_payload_place_contract(module, function, *owner, &results)
         }
+        Operation::SharedHeapPayloadLoan { source } => matches!(
+            entity_type(function, EntityId::Loan(*source)),
+            EntityType::Loan { kind: LoanKind::Shared, target }
+                if module.box_payload(target).is_some_and(|payload| {
+                    results == [EntityType::Loan { kind: LoanKind::Shared, target: payload }]
+                })
+        ),
         Operation::SharedPayloadLoan { source } => {
             matches!(
                 entity_type(function, EntityId::Loan(*source)),
@@ -525,21 +613,26 @@ pub(super) fn verify_operation(
                 results.as_slice(),
             ) {
                 (
-                    Some(EntityType::Loan { target: actual, .. }),
+                    Some(EntityType::Loan {
+                        kind: source_kind,
+                        target: actual,
+                    }),
                     [
                         EntityType::Loan {
                             kind: LoanKind::Shared,
                             target: expected,
                         },
                     ],
-                ) => lang_codegen_kernel::loan_mutation_contract::shared_reborrow_target_allowed(
-                    actual == *expected,
-                    matches!(module.type_kind(actual), Some(SsaTypeKind::StringOwner)),
-                    matches!(
-                        module.type_kind(*expected),
-                        Some(SsaTypeKind::InlineNullable { inner, niche: true }) if *inner == actual
-                    ),
-                ),
+                ) => {
+                    lang_codegen_kernel::loan_mutation_contract::shared_reborrow_target_allowed(
+                        actual == *expected,
+                        matches!(module.type_kind(actual), Some(SsaTypeKind::StringOwner)),
+                        matches!(
+                            module.type_kind(*expected),
+                            Some(SsaTypeKind::InlineNullable { inner, niche: true }) if *inner == actual
+                        ),
+                    ) || shared_nullable_heap_widening(module, source_kind, actual, *expected)
+                }
                 _ => false,
             }
         }

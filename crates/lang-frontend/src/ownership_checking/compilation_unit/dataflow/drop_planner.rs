@@ -212,29 +212,13 @@ impl TemporaryArgumentUnwinds {
     }
 }
 
-pub(super) fn plan(checker: &Checker<'_>) -> Result<Analysis, OwnershipCheckingError> {
-    plan_with_owner_observation(checker, true)
-}
+mod entry;
+use entry::IndexedCallerTrace;
+#[cfg(test)]
+use entry::plan_with_owner_observation;
+pub(super) use entry::{capture_indexed_caller, plan, plan_direct};
 
-fn plan_with_owner_observation(
-    checker: &Checker<'_>,
-    enabled: bool,
-) -> Result<Analysis, OwnershipCheckingError> {
-    #[cfg(feature = "loan-observation-test-support")]
-    let loan_enabled = super::super::loan_observation_test_support::enabled();
-
-    #[cfg(not(feature = "loan-observation-test-support"))]
-    let loan_enabled = true;
-    plan_with_observations(checker, enabled, loan_enabled)
-}
-
-pub(super) fn plan_direct(
-    checker: &Checker<'_>,
-    watch: direct_replacement::Watch,
-) -> Result<Analysis, OwnershipCheckingError> {
-    plan_with_named_observation(checker, true, true, Some(watch))
-}
-
+mod indexed_formal;
 mod inherited_shared_site;
 mod shared_index;
 use shared_index::PlannerIndex;
@@ -242,6 +226,7 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    indexed_formal: Option<indexed_formal::Site>,
     lexical_replacement: action_source::lexical_owned_sibling::Tracker,
     pending_owned_abort: pending_owned_abort::Tracker,
     nested_return_seals: BTreeMap<UnitExpressionId, bool>,
@@ -442,6 +427,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             iteration_scope_depths: BTreeMap::new(),
             iteration_actions: action_source::ActionSource::default(),
             borrow_binding_transports: Vec::new(),
+            indexed_formal: None,
             conditional_ranges: conditional_custody::Capture::new(
                 checker.expected_conditional_sites(),
             ),
@@ -688,6 +674,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                             self.binding_depths.insert(symbol, self.scope_depth);
                             state.insert(OwnedValue {
                                 owner: None,
+                                indexed_generation: None,
                                 symbol,
                                 origin,
                                 declaration: origin,

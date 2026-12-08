@@ -231,14 +231,26 @@ impl PlannerDropFact {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(super) struct OwnedValue {
+    pub(super) indexed_generation: Option<std::sync::Arc<()>>,
     pub(super) owner: Option<crate::ownership_checking::UnitOwnerId>,
     pub(super) symbol: UnitSymbolId,
     pub(super) origin: Span,
     pub(super) declaration: Span,
     pub(super) scope_depth: usize,
 }
+
+impl PartialEq for OwnedValue {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner == other.owner
+            && self.symbol == other.symbol
+            && self.origin == other.origin
+            && self.declaration == other.declaration
+            && self.scope_depth == other.scope_depth
+    }
+}
+impl Eq for OwnedValue {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OwnedThis {
@@ -502,6 +514,10 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
             .all(|state| state.position(value.symbol).is_some())
     });
     for value in &mut merged.values {
+        if !states.is_empty() {
+            // This bounded generation does not authorize a control-flow join.
+            value.indexed_generation = None;
+        }
         for state in &states {
             if let Some(index) = state.position(value.symbol) {
                 let candidate = state.values[index].origin;
@@ -574,6 +590,7 @@ mod shared_retirement_tests {
             .span();
         let mut rebound = retired;
         rebound.insert(OwnedValue {
+            indexed_generation: None,
             owner: None,
             symbol,
             origin: span,

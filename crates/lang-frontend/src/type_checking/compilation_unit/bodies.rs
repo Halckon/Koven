@@ -460,6 +460,10 @@ pub(crate) struct CompilationUnitTypeParts {
     pub(crate) runtime_field_layouts: Vec<UnitRuntimeFieldLayoutDescriptor>,
     pub(crate) ownership_primitives: Vec<UnitOwnershipPrimitiveDescriptor>,
     pub(crate) rc_operations: Vec<UnitRcOperationDescriptor>,
+    pub(crate) deferred_box_payload_reads:
+        BTreeMap<UnitExpressionId, (UnitExpressionId, UnitTypeId)>,
+    pub(crate) deferred_box_shared_calls:
+        BTreeMap<UnitExpressionId, (DeclarationId, UnitExpressionId)>,
     pub(crate) string_operations: Vec<UnitStringOperationDescriptor>,
     interpolation_plans: BTreeMap<UnitExpressionId, Vec<UnitInterpolationPart>>,
     pub(crate) integer_operations: Vec<UnitIntegerOperationDescriptor>,
@@ -521,6 +525,8 @@ pub struct CompilationUnitTypes {
     runtime_field_layouts: Vec<UnitRuntimeFieldLayoutDescriptor>,
     ownership_primitives: Vec<UnitOwnershipPrimitiveDescriptor>,
     rc_operations: Vec<UnitRcOperationDescriptor>,
+    deferred_box_payload_reads: BTreeMap<UnitExpressionId, (UnitExpressionId, UnitTypeId)>,
+    deferred_box_shared_calls: BTreeMap<UnitExpressionId, (DeclarationId, UnitExpressionId)>,
     string_operations: Vec<UnitStringOperationDescriptor>,
     interpolation_plans: BTreeMap<UnitExpressionId, Vec<UnitInterpolationPart>>,
     integer_operations: Vec<UnitIntegerOperationDescriptor>,

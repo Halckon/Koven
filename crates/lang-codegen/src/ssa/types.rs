@@ -64,13 +64,28 @@ impl Module {
         &mut self,
         name: impl Into<String>,
     ) -> Result<SsaTypeId, ModelError> {
-        let name = name.into();
+        self.declare_unique_heap_owner(name.into(), false)
+    }
+
+    pub(crate) fn declare_box_owner(
+        &mut self,
+        name: impl Into<String>,
+    ) -> Result<SsaTypeId, ModelError> {
+        self.declare_unique_heap_owner(name.into(), true)
+    }
+
+    fn declare_unique_heap_owner(
+        &mut self,
+        name: String,
+        boxed: bool,
+    ) -> Result<SsaTypeId, ModelError> {
         self.check_new_type_name(&name)?;
         Ok(self.push_named_type(
             name.clone(),
             SsaTypeKind::HeapOwner {
                 name,
                 payload: None,
+                boxed,
             },
         ))
     }
@@ -241,6 +256,17 @@ impl Module {
     pub(crate) fn heap_payload(&self, id: SsaTypeId) -> Option<SsaTypeId> {
         match self.type_kind(id)? {
             SsaTypeKind::HeapOwner { payload, .. } => *payload,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn box_payload(&self, id: SsaTypeId) -> Option<SsaTypeId> {
+        match self.type_kind(id)? {
+            SsaTypeKind::HeapOwner {
+                payload,
+                boxed: true,
+                ..
+            } => *payload,
             _ => None,
         }
     }

@@ -1,7 +1,52 @@
 //! Check each actual block statement and end independently proved last uses.
 use super::*;
+use crate::{
+    ownership_checking::UnitClosureCaptureSource,
+    parser::VariableKind,
+    type_checking::{Copyability, UnitTypeKind},
+};
 
 impl Checker<'_> {
+    // Exact declarations in this block whose storage cannot relay a borrow.
+    // Use completed type facts, not the traversal's partial variable ledger.
+    fn straight_line_scalar_capture_slots(
+        &self,
+        elements: &[StatementId],
+    ) -> std::collections::BTreeMap<
+        crate::name_resolution::UnitSymbolId,
+        crate::type_checking::UnitTypeId,
+    > {
+        let ast = self.parsed.ast();
+        elements
+            .iter()
+            .filter_map(|&statement| {
+                let Statement::LocalVariable { declaration } =
+                    ast.statements().get(statement).ok()?.payload()
+                else {
+                    return None;
+                };
+                let Item::Variable {
+                    name,
+                    kind: VariableKind::Var,
+                    initializer,
+                    ..
+                } = ast.items().get(*declaration).ok()?.payload()
+                else {
+                    return None;
+                };
+                let &symbol = self.marker_symbol(*name)?;
+                let ty = self.typed.symbol_type(symbol)?;
+                (matches!(self.typed.types().get(ty), Some(UnitTypeKind::Builtin(_)))
+                    && self.typed.copyability(ty) == Copyability::Copyable
+                    && self
+                        .typed
+                        .expression_falls_through(self.unit_expression(*initializer))
+                        == Some(true))
+                .then_some((symbol, ty))
+            })
+            .collect()
+    }
+
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn check_element_prefix(
         &mut self,
         elements: &[StatementId],
@@ -56,11 +101,51 @@ impl Checker<'_> {
                 )
             })
         });
+        let scalar_slots = std::cell::OnceCell::new();
         let uses = crate::ownership_checking::borrow_last_use::StraightLineBorrowUses::build_with_closed_control(
             self.parsed,
             elements,
             |id| self.place(id).map(|place| place.map(|p| p.root())),
             closed_scope,
+            |statement, initializer| {
+                let statement = crate::type_checking::UnitStatementId::new(self.source_unit, statement);
+                let initializer = self.unit_expression(initializer);
+                self.typed.destructuring(statement).is_some_and(|split| {
+                    split.is_reachable()
+                        && self.typed.expression_type(initializer) == Some(split.source_type())
+                        && self.typed.expression_falls_through(initializer) == Some(true)
+                })
+            },
+            |elvis, left, right| {
+                [elvis, left, right].into_iter().all(|expression| {
+                    let expression = self.unit_expression(expression);
+                    self.typed.expression_falls_through(expression) == Some(true)
+                        && self.typed.expression_type(expression).is_some_and(|ty| {
+                            self.typed.copyability(ty) == crate::type_checking::Copyability::Copyable
+                        })
+                })
+            },
+            |lambda| {
+                let id = self.unit_expression(lambda);
+                if self.typed.expression_falls_through(id) != Some(true) {
+                    return false;
+                }
+                let mut captures = self.captures_of(lambda).peekable();
+                if captures.peek().is_none() {
+                    return false;
+                }
+                let local_scalar_slots = scalar_slots
+                    .get_or_init(|| self.straight_line_scalar_capture_slots(elements));
+                captures.all(|capture| {
+                        capture.lambda() == id
+                            && match capture.source() {
+                                UnitClosureCaptureSource::Symbol(symbol) => {
+                                    local_scalar_slots.get(&symbol) == Some(&capture.ty())
+                                }
+                                UnitClosureCaptureSource::This => false,
+                            }
+                })
+            },
         )?;
         let first_binding = self.borrow_results.bindings.len();
         let (first_cut, diagnostics_before_pair) =

@@ -263,6 +263,7 @@ impl DropPlanner<'_, '_> {
             let old_closure = state.take_closure(symbol);
             if self.checker.is_move_only_variable(symbol) {
                 state.insert(OwnedValue {
+                    indexed_generation: None,
                     owner: None,
                     symbol,
                     origin: self.checker.parsed.ast().expressions().get(id)?.span(),

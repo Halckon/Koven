@@ -4,13 +4,14 @@ use std::{error::Error, fmt, path::Path};
 
 use lang_codegen::{
     NativeObjectError, NativeUnitEntry, emit_native_const_owned_unit_object,
-    emit_native_owned_unit_object, emit_native_prepared_loop_resource_unit_object,
+    emit_native_owned_unit_object,
+    emit_native_prepared_loop_resource_unit_object, emit_native_prepared_mixed_loop_unit_object,
     emit_native_prepared_resource_unit_object,
 };
 use lang_frontend::{
     analysis::{
         BasicOwnershipOutcome, UnitNameAnalysisError, UnitNameSnapshot,
-        analyze_basic_unit_ownership, complete_unit_display_types,
+        analyze_final_basic_unit_ownership, complete_unit_display_types,
     },
     ast::AstError,
     diagnostic::Diagnostic,
@@ -21,9 +22,10 @@ use lang_frontend::{
         ValidatedCompilationUnitNames, ordered_unit_diagnostics,
     },
     ownership_checking::{
-        CompilationUnitOwnership, ConstEnabledOwnedUnit, OwnershipCheckingError,
-        ValidatedCompilationUnitOwnership, check_compilation_unit_constant_ownership,
-        const_owned_compilation_unit_view, owned_compilation_unit_view,
+        CompilationUnitOwnership, ConstEnabledOwnedUnit, MixedLoopCleanupProof,
+        OwnershipCheckingError, ValidatedCompilationUnitOwnership,
+        check_compilation_unit_constant_ownership, const_owned_compilation_unit_view,
+        owned_compilation_unit_view,
         prepared_loop_resource_refine_view, prepared_resource_refine_view,
     },
     parser::{FunctionBody, FunctionForm, Item, ParserInternalError},
@@ -31,7 +33,7 @@ use lang_frontend::{
     type_checking::{
         BuiltinType, CompilationUnitTypeError, CompilationUnitTypes, ConstEnabledTypedUnit,
         FinalTypeAdmissionError, FinalTypeAdmissionInternalError, IntrinsicTypeConstructor,
-        ParameterMode, TypeEnvironment, UnitCallableTarget, UnitTypeKind,
+        ParameterMode, TypeEnvironment, UnitCallableTarget, UnitFinalTypeReceipt, UnitTypeKind,
         ValidatedCompilationUnitTypes, check_compilation_unit_types,
         complete_compilation_unit_types,
     },
@@ -204,6 +206,8 @@ pub(crate) struct CheckedUnit<'a> {
 
 enum CheckedProducts {
     Basic {
+        // Exact final-admission witness for this body, not just its signatures.
+        final_types: UnitFinalTypeReceipt,
         typed: ValidatedCompilationUnitTypes,
         owned: ValidatedCompilationUnitOwnership,
     },
@@ -215,6 +219,12 @@ enum CheckedProducts {
     PreparedLoopResource {
         typed: ValidatedCompilationUnitTypes,
         owned: Box<CompilationUnitOwnership>,
+    },
+    PreparedMixedLoop {
+        final_types: UnitFinalTypeReceipt,
+        typed: ValidatedCompilationUnitTypes,
+        owned: Box<CompilationUnitOwnership>,
+        proof: Box<MixedLoopCleanupProof>,
     },
     Constant {
         typed: ConstEnabledTypedUnit,
@@ -296,14 +306,19 @@ fn check_unit_frontend_for<'a>(
         CheckedProducts::PreparedLoopResource { .. } => {
             lang_cli_kernel::unit_intake_gate::CheckedProductKind::PreparedLoopResource
         }
+        CheckedProducts::PreparedMixedLoop { .. } => {
+            lang_cli_kernel::unit_intake_gate::CheckedProductKind::PreparedMixedLoop
+        }
     };
     if !lang_cli_kernel::unit_intake_gate::should_run_display_completion(product_kind) {
         return Ok(checked);
     }
     let (typed, owned) = match &checked.products {
-        CheckedProducts::Basic { typed, owned } => (typed.types(), owned.ownership()),
+        CheckedProducts::Basic { typed, owned, .. } => (typed.types(), owned.ownership()),
         CheckedProducts::Constant { typed, owned } => (typed.types(), owned.ownership()),
-        CheckedProducts::PreparedResource { .. } | CheckedProducts::PreparedLoopResource { .. } => {
+        CheckedProducts::PreparedResource { .. }
+        | CheckedProducts::PreparedLoopResource { .. }
+        | CheckedProducts::PreparedMixedLoop { .. } => {
             unreachable!("sealed intakes filtered by unit_intake_gate");
         }
     };
@@ -332,22 +347,38 @@ fn check_typed_unit<'a>(
             typed.diagnostics(),
         )?);
     }
-    match complete_compilation_unit_types(sources, &inputs, names, type_environment, &typed) {
-        Ok(_) => {}
-        Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) => {
-            return Err(frontend_diagnostics(
-                sources,
-                names.names().index().source_units(),
-                &diagnostics,
-            )?);
-        }
-        Err(FinalTypeAdmissionError::Internal(error)) => {
-            return Err(UnitBuildError::TypeAdmission(error));
-        }
-    }
-    let outcome = analyze_basic_unit_ownership(sources, &inputs, names, type_environment, typed)
-        .map_err(UnitBuildError::Ownership)?;
-    finish_checked_unit(sources, &inputs, names, type_environment, outcome, intake)
+    let final_types =
+        match complete_compilation_unit_types(sources, &inputs, names, type_environment, &typed) {
+            Ok(final_types) => final_types.to_owned_receipt(),
+            Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) => {
+                return Err(frontend_diagnostics(
+                    sources,
+                    names.names().index().source_units(),
+                    &diagnostics,
+                )?);
+            }
+            Err(FinalTypeAdmissionError::Internal(error)) => {
+                return Err(UnitBuildError::TypeAdmission(error));
+            }
+        };
+    let outcome = analyze_final_basic_unit_ownership(
+        sources,
+        &inputs,
+        names,
+        type_environment,
+        typed,
+        &final_types,
+    )
+    .map_err(UnitBuildError::Ownership)?;
+    finish_checked_unit(
+        sources,
+        &inputs,
+        names,
+        type_environment,
+        final_types,
+        outcome,
+        intake,
+    )
 }
 
 // Keep the mutually exclusive validation and product construction out of
@@ -358,9 +389,11 @@ fn finish_checked_unit<'a>(
     inputs: &[SourceUnitInput<'_>],
     names: &'a ValidatedCompilationUnitNames,
     type_environment: &TypeEnvironment,
-    outcome: BasicOwnershipOutcome,
+    final_types: UnitFinalTypeReceipt,
+    outcome: (BasicOwnershipOutcome, Option<MixedLoopCleanupProof>),
     intake: ResourceIntake,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    let (outcome, mixed_loop) = outcome;
     let (typed, owned) = match outcome.into_result() {
         Ok(products) => products,
         Err(typed) => {
@@ -409,12 +442,29 @@ fn finish_checked_unit<'a>(
                     products: CheckedProducts::PreparedLoopResource { typed, owned },
                 });
             }
+            if let Some(proof) = mixed_loop
+                && proof.validated_plan(&typed, &final_types, &owned).is_some()
+            {
+                return Ok(CheckedUnit {
+                    names,
+                    products: CheckedProducts::PreparedMixedLoop {
+                        final_types,
+                        typed,
+                        owned,
+                        proof: Box::new(proof),
+                    },
+                });
+            }
             return Err(UnitBuildError::IncompleteOwnership);
         }
     };
     Ok(CheckedUnit {
         names,
-        products: CheckedProducts::Basic { typed, owned },
+        products: CheckedProducts::Basic {
+            final_types,
+            typed,
+            owned,
+        },
     })
 }
 
@@ -517,7 +567,37 @@ pub(crate) fn emit_unit_object(
             )
             .map_err(|error| codegen_error(sources, source_units, error))
         }
-        CheckedProducts::Basic { typed, owned } => {
+        CheckedProducts::PreparedMixedLoop {
+            final_types,
+            typed,
+            owned,
+            proof,
+        } => {
+            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
+            emit_native_prepared_mixed_loop_unit_object(
+                sources,
+                &inputs,
+                names,
+                type_environment,
+                typed,
+                owned,
+                final_types,
+                proof,
+                entry,
+                object,
+            )
+            .map_err(|error| codegen_error(sources, source_units, error))
+        }
+        CheckedProducts::Basic {
+            final_types,
+            typed,
+            owned,
+        } => {
+            if !final_types.is_same_analysis(typed.types()) {
+                return Err(UnitBuildError::TypeAdmission(
+                    FinalTypeAdmissionInternalError::MismatchedAnalysisIdentity,
+                ));
+            }
             let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
             let unit = owned_compilation_unit_view(
                 sources,
@@ -528,6 +608,9 @@ pub(crate) fn emit_unit_object(
                 owned,
             )
             .map_err(|error| codegen_error(sources, source_units, error.into()))?;
+            let unit = unit
+                .with_final_types(final_types)
+                .map_err(|error| codegen_error(sources, source_units, error.into()))?;
             emit_native_owned_unit_object(&unit, entry, object)
                 .map_err(|error| codegen_error(sources, source_units, error))
         }

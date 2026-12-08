@@ -34,6 +34,7 @@ impl UnitExpressionLowerer<'_> {
                     self.owned,
                     fact,
                     BindingControls {
+                        independent_callbacks: &[],
                         allowed: None,
                         observer_loops: &Default::default(),
                         scope_indexes: None,

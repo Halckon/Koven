@@ -133,9 +133,7 @@ impl Checker<'_, '_> {
                 receiver,
             )
         {
-            if operand.source_unit() != self.inputs.source_unit
-                || crate::ssa::lowering_support::is_float_builtin(builtin)
-            {
+            if operand.source_unit() != self.inputs.source_unit {
                 return false;
             }
             let operand = operand.expression();
@@ -319,6 +317,7 @@ impl Checker<'_, '_> {
                     .is_some()
             }
             Expression::Name => self.name(expression),
+            Expression::CallableReference { receiver: None, .. } => self.known_function(expression),
             Expression::Member { .. } if self.object_name(expression) => {
                 self.migrated = true;
                 true
@@ -548,8 +547,13 @@ impl Checker<'_, '_> {
                         .unwrap_or_else(|| self.expression(expression))
             }
             Some(builtin)
-                if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
-                    || super::integer(builtin) =>
+                if matches!(
+                    builtin,
+                    BuiltinType::Boolean
+                        | BuiltinType::Char
+                        | BuiltinType::Float
+                        | BuiltinType::Double
+                ) || super::integer(builtin) =>
             {
                 self.expression(expression)
             }
@@ -680,6 +684,12 @@ impl Checker<'_, '_> {
         right: ExpressionId,
     ) -> bool {
         if operator == BinaryOperator::Elvis {
+            if super::super::elvis::copyable_value_join(self.inputs, expression, left, right)
+                .is_some()
+            {
+                self.migrated = true;
+                return self.expression(left) && self.expression(right);
+            }
             if super::super::elvis::returning_scalar_parameter(self.inputs, expression, left, right)
                 .is_some()
             {

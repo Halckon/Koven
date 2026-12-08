@@ -25,6 +25,9 @@ pub(super) fn plan_with_named_observation(
         })
         .collect();
     let mut planner = DropPlanner::new(checker, liveness);
+    if checker.mixed_loop.is_some() {
+        planner.partial_resource.mixed_loop_plans = Some(Vec::new());
+    }
     {
         planner.skipped_direct = direct.as_ref().and_then(|watch| {
             Some(Box::new(super::skipped_direct::Watch {
@@ -106,6 +109,16 @@ pub(super) fn finish_analyzed_planner(
     mut deferred: Vec<UnitOwnershipDeferredFact>,
 ) -> Result<Analysis, OwnershipCheckingError> {
     let checker = planner.checker;
+    // Edge observations belong to this planner traversal. Only a scoped caller
+    // receives them; observing an edge does not grant ordinary Unit admission.
+    if let (Some(capture), Some(plans)) = (
+        checker.mixed_loop,
+        planner.partial_resource.mixed_loop_plans.take(),
+    ) {
+        for (marker, plan) in plans {
+            capture.observe(checker.typed, marker, plan);
+        }
+    }
     if let Some(assignment) = planner.common_backing.failure() {
         deferred.push(UnitOwnershipDeferredFact::new(
             assignment,
@@ -176,6 +189,19 @@ pub(super) fn finish_analyzed_planner(
 
     if !matched {
         deferred.extend(planner.resource_deferred.iter().copied());
+        if prepared_partial_resources.is_empty()
+            && prepared_loop_resources.is_empty()
+            && let Some(capture) = checker.mixed_loop
+        {
+            capture.record_rejected_drops(checker.typed, &deferred, || {
+                planner
+                    .facts
+                    .iter()
+                    .copied()
+                    .map(|fact| fact.into_unit(checker.source_unit))
+                    .collect()
+            });
+        }
         return Ok(Analysis {
             owner_observations: planner.owner_observations,
             deferred,

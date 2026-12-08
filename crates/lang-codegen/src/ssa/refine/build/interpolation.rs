@@ -107,8 +107,10 @@ impl Builder<'_, '_> {
         let builtin = self.inputs.builtin_display(target, ty);
         let string_receiver = builtin == Some(BuiltinType::String);
         let copyable_scalar = builtin.is_some_and(|builtin| {
-            matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
-                || crate::ssa::refine::subset::integer(builtin)
+            matches!(
+                builtin,
+                BuiltinType::Boolean | BuiltinType::Char | BuiltinType::Float | BuiltinType::Double
+            ) || crate::ssa::refine::subset::integer(builtin)
         });
         let mut expressions = vec![expression];
         let mut root = expression;

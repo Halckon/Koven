@@ -591,6 +591,7 @@ fn dependent_inherited_runtime_demand_materializes_exact_wrapper_layout() {
             SsaTypeKind::HeapOwner {
                 name,
                 payload: Some(payload),
+                ..
             } if name == &wrapper_ssa_name => Some(*payload),
             _ => None,
         })

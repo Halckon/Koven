@@ -36,6 +36,15 @@ mod finite_owned_loop;
 #[path = "project_cli/conditional_resource.rs"]
 mod conditional_resource;
 
+#[path = "project_cli/indexed_borrow_return.rs"]
+mod indexed_borrow_return;
+
+#[path = "project_cli/mixed_loop_cleanup.rs"]
+mod mixed_loop_cleanup;
+
+#[path = "project_cli/v1_refine_acceptance.rs"]
+mod v1_refine_acceptance;
+
 use std::{
     ffi::OsStr,
     fs,

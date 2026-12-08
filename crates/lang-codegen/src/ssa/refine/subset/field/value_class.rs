@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use lang_frontend::ast::ExpressionId;
 use lang_frontend::type_checking::{
     Copyability, NominalKind, UnitNominalSignature, UnitTypeId, UnitTypeKind,
 };
@@ -90,6 +91,40 @@ impl Checker<'_, '_> {
             .iter()
             .all(|field| self.storage_type_seen(*field, active));
         active.remove(&ty);
+        ok
+    }
+
+    pub(in crate::ssa::refine::subset) fn local_destructuring(
+        &mut self,
+        statement: lang_frontend::ast::StatementId,
+        initializer: ExpressionId,
+    ) -> bool {
+        let statement_id =
+            lang_frontend::type_checking::UnitStatementId::new(self.inputs.source_unit, statement);
+        let Some(descriptor) = self.inputs.typed.destructuring(statement_id).cloned() else {
+            return false;
+        };
+        let Some(init_ty) = self.expression_type(initializer) else {
+            return false;
+        };
+        let mode_ok = match descriptor.mode() {
+            lang_frontend::type_checking::DestructuringMode::Copy => self.value_class(init_ty),
+            lang_frontend::type_checking::DestructuringMode::Consume => {
+                self.move_value_class(init_ty)
+            }
+        };
+        if descriptor.statement() != statement_id || !mode_ok || !self.expression(initializer) {
+            return false;
+        }
+        let ok = descriptor.components().iter().all(|component| {
+            let ty = self.c(component.ty());
+            self.note_nullable(ty);
+            self.known.insert(component.symbol());
+            self.symbol_type(component.symbol()) == Some(ty) && self.storage_type(ty)
+        });
+        self.has_local_destructuring |=
+            ok && (self.loop_route == super::super::LoopRoute::Existing || descriptor.is_reachable());
+        self.migrated |= ok;
         ok
     }
 }

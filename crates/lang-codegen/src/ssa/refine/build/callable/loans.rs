@@ -2,6 +2,54 @@
 use super::*;
 
 impl Builder<'_, '_> {
+    pub(in crate::ssa::refine::build) fn borrowed_box_call_loan(
+        &mut self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        parameter: UnitTypeId,
+        span: Span,
+    ) -> Result<Option<ProjectionLoan>, LoweringError> {
+        let Some((field, box_type, receiver)) =
+            self.inputs
+                .borrowed_box_operand(call, self.unit(argument), parameter)
+        else {
+            return Ok(None);
+        };
+        let parent = self.borrowed_case_loan(field.case, span)?;
+        let owner = self.ssa_type(box_type, span)?;
+        let target = self.ssa_type(parameter, span)?;
+        if self.types.heap_payloads.get(&owner) != Some(&target) {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        let shared = |target| EntityType::Loan {
+            kind: LoanKind::Shared,
+            target,
+        };
+        let handle = self.value(
+            ROp::SharedFieldLoan {
+                base: parent,
+                field: field.index,
+            },
+            shared(owner),
+            span,
+        )?;
+        let payload = self.value(
+            ROp::SharedPayloadLoan {
+                source: handle,
+                boxed: true,
+            },
+            shared(target),
+            span,
+        )?;
+        // Close these two child loans in reverse creation order; the arm loan
+        // remains live until its lexical scope exits.
+        Ok(Some((
+            payload,
+            vec![handle, payload],
+            vec![receiver.expression()],
+        )))
+    }
+
     /// A Borrow String parameter or capture read through its shared loan in `==`, `!=`, `+`.
     pub(in crate::ssa::refine::build) fn borrowed_string_loan(
         &self,

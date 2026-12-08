@@ -5,6 +5,9 @@ use crate::ssa::refine::CallableRoute;
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 
 pub(super) struct PlannedBodyContext<'a> {
+    pub(super) indexed_route:
+        Option<&'a crate::ssa::unit_plan::indexed_borrow_route::IndexedBorrowRoute<'a>>,
+    pub(super) mixed_loop: Option<super::orchestrate::mixed_loop::Selection<'a>>,
     pub(super) sources: &'a SourceMap,
     pub(super) partial_resource: Option<
         &'a BTreeMap<UnitItemId, &'a lang_frontend::ownership_checking::PreparedPartialResource>,
@@ -27,6 +30,7 @@ pub(super) struct PlannedBodyContext<'a> {
     pub(super) callable_returns: &'a BTreeMap<FunctionId, SsaTypeId>,
     pub(super) known_functions: &'a BTreeMap<UnitCallableTarget, (FunctionId, SsaTypeId)>,
     pub(super) source_plan: &'a super::super::unit_plan::UnitCallablePlan,
+    pub(super) direct_capture_calls: &'a crate::ssa::refine::DirectCaptureCalls,
     pub(super) callable_abi: &'a callable_abi::CallableAbi,
     pub(super) rotating: &'a closure::rotating_outer::Plans,
     pub(super) mixed_owned_breaks: &'a closure::mixed_owned_wrapper::BreakPairs,
@@ -46,11 +50,25 @@ impl PlannedBodyContext<'_> {
         let scoped = self.source_plan.scoped_worker(plan.instance.key());
         let scoped_owner_type = module.scoped_owning_callable_type();
         let item = UnitItemId::new(plan.instance.source_unit(), plan.function_item);
+        let indexed = self.indexed_route.filter(|route| {
+            (route.caller == plan.instance.source_token() && route.prepared.caller() == item)
+                || (route.callee == plan.instance.source_token()
+                    && route.prepared.producer() == item)
+        });
+        if indexed.is_some() && scoped.is_some() {
+            return Err(lowering_error(
+                LoweringErrorKind::InvalidModel,
+                plan.instance.span(),
+            ));
+        }
         let partial_resource = self
             .partial_resource
             .and_then(|rows| rows.get(&item).copied());
         let loop_resource = self.loop_resource.and_then(|rows| rows.get(&item).copied());
-        let prepared_resource = partial_resource.is_some() || loop_resource.is_some();
+        let mixed_loop = self.mixed_loop.filter(|selection| selection.caller == item);
+        let prepared_mixed = mixed_loop.is_some();
+        let prepared_resource =
+            partial_resource.is_some() || loop_resource.is_some() || prepared_mixed;
         if prepared_resource
             && (scoped.is_some()
                 || self.owned.nullable_owned_loop(self.typed, item).is_some()
@@ -201,7 +219,9 @@ impl PlannedBodyContext<'_> {
                 plan.instance.span(),
             ));
         }
-        let scoped_caller = source_plan.has_scoped_calls(plan.instance.source_token());
+        let direct_calls = self.direct_capture_calls.get(&plan.instance.source_token());
+        let scoped_caller =
+            source_plan.has_scoped_calls(plan.instance.source_token()) || direct_calls.is_some();
         let pending_owned_callee = source_plan.is_pending_owned_instance(plan.instance.key());
         let pending_owned_body = pending_owned_callee
             || source_plan.has_pending_owned_calls(plan.instance.source_token());
@@ -233,6 +253,18 @@ impl PlannedBodyContext<'_> {
                 return Err(missing());
             }
         }
+        if indexed.is_some() && refine_entry.is_none() {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
+        }
+        let drop_index =
+            if indexed.is_some_and(|route| route.caller == plan.instance.source_token()) {
+                None
+            } else {
+                self.drop_index.as_ref()
+            };
         let mut compatibility = false;
         if let Some((entry, entities, modes, borrow_return, carrier_return)) = refine_entry {
             let refine_body = match &plan.body {
@@ -244,6 +276,9 @@ impl PlannedBodyContext<'_> {
                 }
             };
             let inputs = crate::ssa::refine::RefineInputs {
+                indexed_borrow_preparation: indexed.map(|route| route.prepared),
+                direct_capture_worker: None,
+                direct_capture_calls: direct_calls,
                 partial_resource: partial_resource.map(|proof| {
                     let fail = || lowering_error(LoweringErrorKind::InvalidModel, plan.instance.span());
                     let key = source_plan.call_site(plan.instance.source_token(), proof.call())
@@ -341,7 +376,7 @@ impl PlannedBodyContext<'_> {
                 owned_receiver_sequence_facts: Some(&self.owned_receiver_sequence_facts),
                 single_receiver_receipts: Some(&self.single_receiver_receipts),
                 single_receiver_facts: Some(&self.single_receiver_facts),
-                drop_index: self.drop_index.as_ref(),
+                drop_index,
                 constant_owned,
                 function_ids,
                 callable_returns,
@@ -404,7 +439,25 @@ impl PlannedBodyContext<'_> {
                 }
                 return result;
             }
+            if let Some(mixed) = mixed_loop {
+                return super::orchestrate::mixed_loop::emit(
+                    mixed,
+                    inputs,
+                    types,
+                    module,
+                    plan.id,
+                    entry,
+                    &entities,
+                    scoped_owner_type,
+                );
+            }
             let route = crate::ssa::refine::route(&inputs);
+            if indexed.is_some() && !matches!(route, CallableRoute::Refine) {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
             if (pending_owned_body || scoped_caller || prepared_resource)
                 && !matches!(route, CallableRoute::Refine)
             {

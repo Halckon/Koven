@@ -19,6 +19,11 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Shared Box argument proved on the ordinary direct call edge.
+    fn box_shared_argument(&self, _call: UnitExpressionId) -> Option<&UnitBoxSharedArgumentFact> {
+        None
+    }
+
     /// Exact ordinary indexed Copy field receiver; other providers cannot mint it.
     fn indexed_copy_field_owner(
         &self,

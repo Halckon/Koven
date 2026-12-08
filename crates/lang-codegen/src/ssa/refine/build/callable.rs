@@ -45,6 +45,7 @@ pub(super) type LentArgument = (Slot, Vec<Slot>, Option<ExpressionId>);
 pub(super) type ProjectionLoan = (Slot, Vec<Slot>, Vec<ExpressionId>);
 
 pub(super) enum PreparedCallee {
+    DirectCaptureWorker,
     View(Slot),
     OpenedCapture(Slot),
     Value {
@@ -251,6 +252,9 @@ impl Builder<'_, '_> {
         thunk: &RefineThunk,
         entities: &[EntityId],
     ) -> Result<(), LoweringError> {
+        if let Some(call) = thunk.direct_capture_call {
+            return self.bind_direct_capture_entry(thunk, call, entities);
+        }
         let env_count = usize::from(thunk.environment.is_some());
         if entities.len() != env_count + self.inputs.parameters.len() {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
@@ -263,6 +267,17 @@ impl Builder<'_, '_> {
             });
             self.body.parameters.push(env_slot);
             for (field, capture) in thunk.captures.iter().enumerate() {
+                // This entry ABI follows only shared reference storage. Do not
+                // turn a writable capture into a read-only loan by accident.
+                if !matches!(
+                    (capture.mode, capture.borrow_kind),
+                    (
+                        ClosureCaptureMode::Shared,
+                        Some(lang_frontend::ownership_checking::LoanKind::Shared)
+                    ) | (ClosureCaptureMode::Owned, None)
+                ) {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, capture.span));
+                }
                 let parent = self.value(
                     ROp::SharedFieldLoan {
                         base: env_slot,
@@ -293,6 +308,83 @@ impl Builder<'_, '_> {
             }
         } else if thunk.environment.is_some() {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
+        }
+        self.bind_parameters(parameter_entities, &[])?;
+        self.drops(UnitDropPoint::LambdaEntry(thunk.expression))
+    }
+
+    /// Bind caller-owned loans directly. These are entry loans and must not
+    /// be ended here, unlike projections created inside a conventional thunk.
+    fn bind_direct_capture_entry(
+        &mut self,
+        thunk: &RefineThunk,
+        call: UnitExpressionId,
+        entities: &[EntityId],
+    ) -> Result<(), LoweringError> {
+        use crate::ssa::model::SsaTypeKind;
+        use lang_frontend::ownership_checking::LoanKind as CheckedLoanKind;
+
+        let missing = || error(LoweringErrorKind::MissingFact, self.inputs.span);
+        let invalid = || error(LoweringErrorKind::InvalidModel, self.inputs.span);
+        let receipt = self
+            .inputs
+            .source_plan
+            .direct_capture_custody(self.inputs.source_token, call, thunk.expression)
+            .ok_or_else(missing)?;
+        if thunk.environment.is_some()
+            || thunk.enclosing.is_some()
+            || self.inputs.function_item.is_some()
+            || self.inputs.receiver.is_some()
+            || !self.is_unit(self.inputs.return_type)
+            || thunk.expression.source_unit() != self.inputs.source_unit
+            || thunk.captures.len() != receipt.capture_order.len()
+            || entities.len() != thunk.captures.len() + self.inputs.parameters.len()
+        {
+            return Err(invalid());
+        }
+        let (entry_loans, parameter_entities) = entities.split_at(thunk.captures.len());
+        for ((capture, &expected), &entity) in thunk
+            .captures
+            .iter()
+            .zip(&receipt.capture_order)
+            .zip(entry_loans)
+        {
+            if capture.symbol != expected
+                || self.inputs.parameters.contains(&expected)
+                || !matches!(entity, EntityId::Loan(_))
+                || capture.mode != ClosureCaptureMode::Shared
+                || capture.borrow_kind != receipt.captures.get(&expected).copied()
+                || capture.captured_view
+                || capture.callable_view.is_some()
+                || capture.storage != capture.target
+                || self.symbol_type(expected) != Some(capture.ty)
+                || self.ssa_type(capture.ty, capture.span)? != capture.target
+                || !matches!(
+                    self.types.ssa_types.get(capture.target.index()),
+                    Some(
+                        SsaTypeKind::Boolean
+                            | SsaTypeKind::Char
+                            | SsaTypeKind::Integer { .. }
+                            | SsaTypeKind::Float32
+                            | SsaTypeKind::Float64
+                    )
+                )
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, capture.span));
+            }
+            let kind = match capture.borrow_kind {
+                Some(CheckedLoanKind::Shared) => LoanKind::Shared,
+                Some(CheckedLoanKind::Exclusive) => LoanKind::Exclusive,
+                None => return Err(error(LoweringErrorKind::InvalidModel, capture.span)),
+            };
+            let slot = self.body.slot(EntityType::Loan {
+                kind,
+                target: capture.target,
+            });
+            self.body.parameters.push(slot);
+            if self.borrowed.insert(expected, slot).is_some() {
+                return Err(error(LoweringErrorKind::InvalidModel, capture.span));
+            }
         }
         self.bind_parameters(parameter_entities, &[])?;
         self.drops(UnitDropPoint::LambdaEntry(thunk.expression))
@@ -351,8 +443,9 @@ impl Builder<'_, '_> {
                 .callables
                 .get(&self.unit(root))
                 .map(|callable| callable.callable),
-            Expression::Name => {
-                if let Ok(symbol) = self.reference(span)
+            Expression::Name | Expression::CallableReference { receiver: None, .. } => {
+                if matches!(payload, Expression::Name)
+                    && let Ok(symbol) = self.reference(span)
                     && let Some(&slot) = self.bindings.get(&symbol)
                     && let EntityType::Value(ssa_ty) = self.body.slots[slot.0]
                 {
@@ -591,9 +684,13 @@ impl Builder<'_, '_> {
         while let (Expression::Group { expression: inner }, _) = self.node(root)? {
             root = inner;
         }
-        let (Expression::Name, root_span) = self.node(root)? else {
+        let (payload, root_span) = self.node(root)?;
+        if !matches!(
+            payload,
+            Expression::Name | Expression::CallableReference { receiver: None, .. }
+        ) {
             return Ok(None);
-        };
+        }
         let id = self.unit(root);
         let Some(fact) = self.inputs.owned.callable_origin(id) else {
             return Ok(None);
@@ -603,7 +700,8 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
-        if let Ok(symbol) = self.reference(root_span)
+        if matches!(payload, Expression::Name)
+            && let Ok(symbol) = self.reference(root_span)
             && (self.borrowed.contains_key(&symbol) || self.bindings.contains_key(&symbol))
         {
             return Ok(None);
@@ -692,6 +790,10 @@ impl Builder<'_, '_> {
         };
         match (capture.mode, capture.effect) {
             (ClosureCaptureMode::Shared, _) => {
+                if capture.borrow_kind != Some(lang_frontend::ownership_checking::LoanKind::Shared)
+                {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                }
                 if let Some(source) = self.borrowed.get(&symbol).copied() {
                     return self.value(ROp::SharedReborrow { source }, shared, span);
                 }
