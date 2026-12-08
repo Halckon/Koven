@@ -93,6 +93,8 @@ mod literal_operand;
 mod math;
 #[path = "native_cli/text_queries.rs"]
 mod text_queries;
+#[path = "native_cli/text_trim.rs"]
+mod text_trim;
 
 #[path = "native_cli/display_interpolation.rs"]
 mod display_interpolation;

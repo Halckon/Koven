@@ -1724,17 +1724,18 @@
         4,
         5
       ],
-      "title": "文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong与checkedPlus；Char迭代、trim、StringBuilder等仍待后继合同",
+      "title": "文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询与trim系列；Char迭代、StringBuilder等仍待后继合同",
       "links": [
         "guide/13-program-runtime-standard-library.md",
         "proposals/text-input-and-io.md"
       ],
-      "note": "SPEC-0366仅启用已批准表面，不证明实现；SPEC-0367已验收String创建长度前置；SPEC-0368实施可信文本扩展与字节基础，SPEC-0731 接通公开 split/lines 与 parseLong；未列出索引/indexOf/startsWith/toInt等旧规划目标保留，签名由后继合同冻结。SPEC-0746 接通活动 String 字段的显式复制。SPEC-0903 对齐 String 和整数 checkedPlus 的同名分派。 SPEC-0886 启用字节级 startsWith/endsWith/contains、indexOfBytes 与 parseInt（Guide v0.62）。",
+      "note": "SPEC-0366仅启用已批准表面，不证明实现；SPEC-0367已验收String创建长度前置；SPEC-0368实施可信文本扩展与字节基础，SPEC-0731 接通公开 split/lines 与 parseLong；未列出索引/indexOf/startsWith/toInt等旧规划目标保留，签名由后继合同冻结。SPEC-0746 接通活动 String 字段的显式复制。SPEC-0903 对齐 String 和整数 checkedPlus 的同名分派。 SPEC-0886 启用字节级 startsWith/endsWith/contains、indexOfBytes 与 parseInt（Guide v0.62）。SPEC-0906 启用 trim/trimStart/trimEnd，空白集合同 Kotlin Char.isWhitespace，返回复制的新 String（Guide v0.67）。",
       "specs": [
         "0903",
         "0731",
         "0746",
-        "0886"
+        "0886",
+        "0906"
       ]
     },
     {

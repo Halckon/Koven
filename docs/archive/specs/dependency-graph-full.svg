@@ -1398,6 +1398,7 @@
   <path d="M 50156 5598 C 50156 5630, 50156 5648, 50156 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 56756 138 C 56756 170, 50156 5648, 50156 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 58076 120 C 58076 152, 50156 5648, 50156 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 58604 138 C 58604 170, 55436 188, 55436 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 59396 138 C 59396 170, 55172 188, 55172 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 59924 138 C 59924 170, 50948 344, 50948 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 59924 138 C 59924 170, 51212 344, 51212 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -4903,4 +4904,8 @@
   <text x="51740" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-0905</text>
   <text x="51740" y="885" text-anchor="middle" font-size="13">Result 可空标量成功值</text>
   <text x="51740" y="903" text-anchor="middle" font-size="13">的传播</text>
+  <rect x="55316" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="55436" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0906</text>
+  <text x="55436" y="261" text-anchor="middle" font-size="13">koven.text tri</text>
+  <text x="55436" y="279" text-anchor="middle" font-size="13">m 系列</text>
 </svg>
