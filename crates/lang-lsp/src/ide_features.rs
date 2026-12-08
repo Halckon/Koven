@@ -308,6 +308,37 @@ fn describe_target(
                 return (Some(header), docs);
             }
         }
+        if let Some(t) = typed {
+            for owner_decl in names.index().declarations() {
+                if let Some(nominal) = t
+                    .signatures()
+                    .declaration(owner_decl.id())
+                    .and_then(|s| s.nominal())
+                    && let Some(case) = nominal
+                        .enum_cases()
+                        .iter()
+                        .find(|c| c.name_span() == target_span)
+                {
+                    let sig = if case.payloads().is_empty() {
+                        format!("enum case {}: {}", case.name(), owner_decl.name())
+                    } else {
+                        let params = case
+                            .payloads()
+                            .iter()
+                            .map(|f| {
+                                let ty = format_unit_type(f.ty(), t, names)
+                                    .unwrap_or_else(|| "?".to_owned());
+                                format!("{}: {ty}", f.name())
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("enum case {}({params}): {}", case.name(), owner_decl.name())
+                    };
+                    let docs = extract_leading_doc_comment(target_text, target_span.start());
+                    return (Some(sig), docs);
+                }
+            }
+        }
         let unit_symbol = UnitSymbolId::new(target_unit, symbol.id());
         let ty_suffix = if symbol.kind() == SymbolKind::TypeParameter {
             typed

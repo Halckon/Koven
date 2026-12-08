@@ -183,25 +183,75 @@ fn strip_toml_comment(line: &str) -> &str {
 }
 
 fn parse_toml_string(raw: &str) -> Result<String, WorkspaceManifestError> {
-    serde_json::from_str::<String>(raw)
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+    {
+        if inner.contains(['\'', '\n', '\r']) {
+            return Err(WorkspaceManifestError(format!(
+                "invalid TOML literal string {raw:?}"
+            )));
+        }
+        return Ok(inner.to_owned());
+    }
+    serde_json::from_str::<String>(trimmed)
         .map_err(|e| WorkspaceManifestError(format!("invalid TOML string {raw:?}: {e}")))
 }
 
 fn parse_toml_string_array(raw: &str) -> Result<Vec<String>, WorkspaceManifestError> {
     let trimmed = raw.trim();
-    let normalized =
-        if let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let inner_trimmed = inner.trim();
-            if let Some(without_comma) = inner_trimmed.strip_suffix(',') {
-                format!("[{without_comma}]")
-            } else {
-                trimmed.to_owned()
+    let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+        return Err(WorkspaceManifestError(format!(
+            "invalid TOML string array {raw:?}"
+        )));
+    };
+    let mut out = Vec::new();
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    let mut start = 0usize;
+    for (idx, ch) in inner.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
             }
         } else {
-            trimmed.to_owned()
-        };
-    serde_json::from_str::<Vec<String>>(&normalized)
-        .map_err(|e| WorkspaceManifestError(format!("invalid TOML string array {raw:?}: {e}")))
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                ',' => {
+                    let elem = inner[start..idx].trim();
+                    if elem.is_empty() {
+                        return Err(WorkspaceManifestError(format!(
+                            "invalid TOML string array {raw:?}"
+                        )));
+                    }
+                    out.push(parse_toml_string(elem)?);
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if in_double || in_single {
+        return Err(WorkspaceManifestError(format!(
+            "unterminated string in TOML array {raw:?}"
+        )));
+    }
+    let tail = inner[start..].trim();
+    if !tail.is_empty() {
+        out.push(parse_toml_string(tail)?);
+    }
+    Ok(out)
 }
 
 fn collect_ko_files(
@@ -379,5 +429,25 @@ mod tests {
     fn rejects_truncated_percent_escape_in_file_uri() {
         assert_eq!(percent_decode("/tmp/bad%2"), None);
         assert_eq!(percent_decode("/tmp/bad%"), None);
+    }
+
+    #[test]
+    fn parses_single_quoted_toml_literal_strings_in_manifest() {
+        let dir = temp_dir("single_quoted");
+        fs::create_dir_all(dir.join("src")).expect("src dir");
+        fs::create_dir_all(dir.join("lib")).expect("lib dir");
+        fs::write(
+            dir.join("project.toml"),
+            "schema = 'koven.project'\nversion = 1\n\n[project]\nname = 'demo'\nsource-roots = ['src', 'lib',]\n",
+        )
+        .expect("manifest");
+        fs::write(dir.join("src/main.ko"), "fun main(): Int = 1\n").expect("main");
+        fs::write(dir.join("lib/util.ko"), "fun util(): Int = 2\n").expect("util");
+
+        let config = load_from_workspace_root(&dir)
+            .expect("load single-quoted manifest")
+            .expect("some config");
+        assert_eq!(config.sources().len(), 2);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

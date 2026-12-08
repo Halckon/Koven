@@ -116,7 +116,7 @@ pub(crate) fn document_symbols(
                         #[allow(deprecated)]
                         children.push(DocumentSymbol {
                             name: case.name().to_owned(),
-                            detail: None,
+                            detail: Some(format_enum_case_detail(case, decl.name(), typed, names)),
                             kind: SymbolKind::ENUM_MEMBER,
                             tags: None,
                             deprecated: None,
