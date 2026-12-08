@@ -683,7 +683,14 @@ impl Builder<'_, '_> {
                         lang_frontend::ownership_checking::UnitLoanTarget::Place(_)
                             | lang_frontend::ownership_checking::UnitLoanTarget::Temporary(_)
                     )
-                ) {
+                ) || (matches!(
+                    self.inputs.shared_field_operand_target(expression, operand),
+                    Some(lang_frontend::ownership_checking::UnitLoanTarget::This(_))
+                ) && self
+                    .inputs
+                    .borrowed_case_field(self.unit(self.ungrouped_expr(operand)?))
+                    .is_some())
+                {
                     let operand_span = self.span(operand);
                     let (loan, created, receivers) = self
                         .borrowed_string_field_loan(

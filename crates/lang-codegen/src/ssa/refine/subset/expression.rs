@@ -542,6 +542,11 @@ impl Checker<'_, '_> {
         let admitted = match self.inputs.builtin_display(target, ty) {
             Some(BuiltinType::String) => {
                 self.borrowed_string_name(expression)
+                    || (self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
+                        && self
+                            .inputs
+                            .borrowed_case_field(self.id(self.ungrouped(expression)))
+                            .is_some_and(|field| self.borrowed_cases.contains(&field.case)))
                     || self
                         .string_proof_operand(expression)
                         .unwrap_or_else(|| self.expression(expression))

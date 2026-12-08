@@ -336,7 +336,6 @@ UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "p35_value_eq": ["L1"],
     "p40_nested_generic_class": ["N01"],
     "q03_fn_ref": ["N04"],
-    "q08_enum_string_payload": ["N02", "L7"],
     "s02_pair_builtin": ["S6"],
     "s03_to_pair": ["S6"],
     **POST_BASELINE_ROADMAP_BLOCKERS,
@@ -413,7 +412,7 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "p40_nested_generic_class": "Stack<Int>.push(1) mutates generic field items; size == 1 prints 'stack' (blocked by N01)",
     "q02_lambda_arg_inline": "twice({ n -> n + 1 }) applies +1 twice to 1 -> 3 and prints 'lambda-arg'",
     "q03_fn_ref": "callable reference ::inc applied to 1 yields 2 and prints 'fnref' (blocked by N04)",
-    "q08_enum_string_payload": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit' (blocked by N02/L7)",
+    "q08_enum_string_payload": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit'",
     "s02_pair_builtin": "builtin Pair(1, 2).first == 1 holds and prints 'pair' (blocked by S6)",
     "s03_to_pair": "infix 1 to 2 constructs Pair(1, 2); p.first == 1 prints 'to' (blocked by S6)",
     "t03_vmethod_generic": "generic value class W<Int>(4).get() returns 4 and prints 'vmethod-generic'",
@@ -629,6 +628,11 @@ V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
         "kind": "run_ok",
         "stdout": "rec-list\n",
         "note": "A non-null recursive class value can be borrowed by a nullable formal in both public native entry modes",
+    },
+    "q08_enum_string_payload": {
+        "kind": "run_ok",
+        "stdout": CONFIRMED_STDOUT_ORACLES["q08_enum_string_payload"],
+        "note": "Refine borrows the exact active MoveOnly enum field in both public native entry modes",
     },
     "p42_lambda_mutate": {
         "kind": "run_ok",

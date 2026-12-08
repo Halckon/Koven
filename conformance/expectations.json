@@ -1121,22 +1121,14 @@
       "expected_bytes": 8
     },
     "q08_enum_string_payload": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
+      "stdout": "hi\nquit\n",
+      "note": "Refine borrows the exact active MoveOnly enum field in both public native entry modes",
       "source_sha256": "4a9c35ed04b945fd9dc0b144ca8c8e90aa5c0174b194a0d22827fa5fb984f12e",
       "guide_chapter": "06-blocks-control-flow.md",
       "baseline_marker": "BE:UnsupportedNode",
-      "allowed_markers": [
-        "BE:UnsupportedNode",
-        "BE:MissingFact",
-        "FE:L0165"
-      ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "N02",
-        "L7"
-      ],
-      "target_stdout": "hi\nquit\n",
-      "oracle_derivation": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit' (blocked by N02/L7)",
+      "oracle_origin": "v046_spec_contract",
+      "oracle_derivation": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit'",
       "source_lines": 3,
       "source_bytes": 199,
       "expected_lines": 2,

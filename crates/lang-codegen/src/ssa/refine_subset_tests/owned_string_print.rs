@@ -753,3 +753,108 @@ fn conformance_p10_observes_the_delivered_string_then_retires_it_before_scalar_s
 
 #[path = "owned_string_print_caller_loans.rs"]
 mod caller_loans;
+
+#[test]
+fn move_only_enum_payload_call_uses_loan_from_exact_active_variant() {
+    const SOURCE: &str = r#"
+enum class Message { Text(value: String), Number(value: Int) }
+fun inspect(message: Message): Unit = when (message) {
+    is Message.Text -> println(message.value)
+    is Message.Number -> println("number ${message.value}")
+}
+fun main(): Unit {
+    val message: Message = Message.Text("payload")
+    inspect(message)
+    inspect(message)
+}
+"#;
+    let unit = UnitSource::analyze_rooted("borrowed-enum-payload.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let main = unit.declaration("main", SymbolKind::Function);
+    let (lowered, routes) = observe_routing(|| unit.lower_entry(main));
+    let (program, entry) = lowered.expect("ordinary Unit lowers active payload borrowing");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let inspect = program
+        .module(entry.module())
+        .unwrap()
+        .functions
+        .iter()
+        .find(|function| function.name.contains(".inspect.d"))
+        .unwrap();
+    assert!(routes.contains(&inspect.name), "{routes:?}");
+    let parameters = &inspect
+        .block(inspect.entry_block().unwrap())
+        .unwrap()
+        .parameters;
+    let [EntityId::Loan(imported)] = parameters.as_slice() else {
+        panic!("original shared enum receiver");
+    };
+    let same_source =
+        |actual, expected| super::routing::from_same_producer(inspect, actual, expected);
+    let (payload, child, field, printed) = inspect
+        .instructions
+        .iter()
+        .find_map(|printed| {
+            let Operation::PrintString {
+                value: printed_loan,
+            } = printed.operation
+            else {
+                return None;
+            };
+            inspect.instructions.iter().find_map(|field| {
+                let Operation::SharedFieldLoan { base, field: 0 } = field.operation else {
+                    return None;
+                };
+                let [EntityId::Loan(child)] = field.results.as_slice() else {
+                    return None;
+                };
+                if !same_source(EntityId::Loan(printed_loan), EntityId::Loan(*child)) {
+                    return None;
+                }
+                Some((base, *child, field, printed))
+            })
+        })
+        .expect("ordinary String call reads the actual field loan");
+    let exact_payload = inspect
+        .instructions
+        .iter()
+        .find(|i| {
+            matches!(i.operation, Operation::SharedTaggedPayloadLoan { base, .. }
+            if same_source(EntityId::Loan(base), EntityId::Loan(*imported)))
+                && i.results
+                    .iter()
+                    .any(|&result| same_source(EntityId::Loan(payload), result))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "payload must come from the exact narrowed variant: {:?}",
+                inspect.instructions
+            )
+        });
+    let Operation::SharedTaggedPayloadLoan { variant, .. } = exact_payload.operation else {
+        unreachable!()
+    };
+    assert_eq!(variant, 0, "Text is the first variant");
+    let ended = inspect.instructions.iter().find(|i|
+        matches!(i.operation, Operation::BorrowEnd { loan } if same_source(EntityId::Loan(loan), EntityId::Loan(child)))
+    ).expect("end for the field loan");
+    let block = inspect
+        .blocks
+        .iter()
+        .find(|b| b.instructions.contains(&printed.id))
+        .unwrap();
+    let at = |id| {
+        block
+            .instructions
+            .iter()
+            .position(|&actual| actual == id)
+            .unwrap()
+    };
+    assert!(at(field.id) < at(printed.id) && at(printed.id) < at(ended.id));
+    assert!(
+        !inspect
+            .instructions
+            .iter()
+            .any(|i| i.operation == Operation::BorrowEnd { loan: *imported })
+    );
+}
