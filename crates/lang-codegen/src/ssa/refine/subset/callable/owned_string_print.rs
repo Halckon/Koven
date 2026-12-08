@@ -13,9 +13,6 @@ impl Checker<'_, '_> {
     ) -> bool {
         let inputs = self.inputs;
         let typed = inputs.typed;
-        let Some(index) = inputs.drop_index else {
-            return false;
-        };
         let (Some(consumer), Some(producer), Some(string), Some(unit)) = (
             typed.call(call),
             typed.call(argument),
@@ -59,47 +56,7 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let loans = inputs.owned.loans();
-        let Some(loan) = index.exact_call_loan(call, argument, loans) else {
-            return false;
-        };
-        if index.call_loan_count(call, loans) != 1
-            || loan.kind() != LoanKind::Shared
-            || loan.target() != &UnitLoanTarget::Temporary(argument)
-        {
-            return false;
-        }
-        let point = UnitDropPoint::CallReturn(call);
-        let ends = inputs.owned.direct_call_loan_ends();
-        let ([end], 1) = (
-            index.direct_call_end_rows(point, ends),
-            index.direct_call_end_count(call, ends),
-        ) else {
-            return false;
-        };
-        let Some(end) = ends.get(*end) else {
-            return false;
-        };
-        if end.point() != point
-            || end.loan() != loan
-            || end.preceding_drops() != 0
-            || end.preceding_call_loan_ends() != 0
-        {
-            return false;
-        }
-        let drops = inputs.owned.drops();
-        let [drop] = index.emission_rows(point, drops) else {
-            return false;
-        };
-        let Ok(node) = inputs.parsed.ast().expressions().get(argument.expression()) else {
-            return false;
-        };
-        drops.get(*drop).is_some_and(|row| {
-            row.point() == point
-                && row.target() == UnitDropTarget::Temporary(argument)
-                && row.value_origin() == node.span()
-                && !row.is_conditional_temporary()
-        })
+        inputs.closed_shared_temporary_argument(call, argument)
     }
 
     /// The generic source still names an interface requirement. Only its existing

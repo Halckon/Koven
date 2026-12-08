@@ -41,6 +41,14 @@ fn verify_string_view_role_and_nullable() {
 #[kani::proof]
 fn verify_string_from_scalar_and_binary() {
     let res_str: bool = kani::any();
+    assert_eq!(
+        string_from_scalar_allowed(StringScalarSourceKind::Float32, res_str),
+        res_str
+    );
+    assert_eq!(
+        string_from_scalar_allowed(StringScalarSourceKind::Float64, res_str),
+        res_str
+    );
     assert!(!string_from_scalar_allowed(
         StringScalarSourceKind::Other,
         res_str

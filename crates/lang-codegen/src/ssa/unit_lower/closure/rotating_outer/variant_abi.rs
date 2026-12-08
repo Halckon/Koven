@@ -134,6 +134,7 @@ impl<'a> VariantLayouts<'a> {
                         callable_view: Some(view),
                         concrete_view_source: None,
                         mode: ClosureCaptureMode::Owned,
+                        borrow_kind: fact.borrow_kind(),
                         effect: ClosureCaptureEffect::Move,
                         span: fact.reference_span(),
                     })

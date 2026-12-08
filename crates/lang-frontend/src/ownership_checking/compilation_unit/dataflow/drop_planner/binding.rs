@@ -2,6 +2,45 @@
 use super::*;
 
 impl DropPlanner<'_, '_> {
+    fn indexed_local_generation(
+        &self,
+        kind: crate::parser::VariableKind,
+        symbol: UnitSymbolId,
+        initializer: ExpressionId,
+    ) -> Option<std::sync::Arc<()>> {
+        let [trace] = self
+            .checker
+            .borrow_results
+            .indexed_binding_traces
+            .as_slice()
+        else {
+            return None;
+        };
+        use crate::type_checking::{ContainerConstructionKind, SequentialContainerKind};
+        let typed = self.checker.typed;
+        let initializer = self.checker.unit_expression(initializer);
+        if self.checker.indexed_publication_obligations.is_none()
+            || kind != crate::parser::VariableKind::Val
+            || !self.loop_boundaries.is_empty()
+            || self.scope_depth == 0
+            || !matches!(&trace.origin, crate::ownership_checking::UnitLoanTarget::Place(place) if place.is_root() && place.root() == symbol)
+            || !self.loan_provenance().formed_owned.contains(&symbol)
+            || !typed
+                .container_construction(initializer)
+                .is_some_and(|descriptor| {
+                    descriptor.kind() == ContainerConstructionKind::ListForm
+                        && descriptor.container() == SequentialContainerKind::List
+                        && Some(descriptor.container_type()) == typed.symbol_type(symbol)
+                })
+            || typed.expression_falls_through(initializer) != Some(true)
+        {
+            return None;
+        }
+        // Called only after successful evaluation at the actual immutable binding.
+        // The separate final construction check still owns the initializer contract.
+        Some(std::sync::Arc::new(()))
+    }
+
     pub(super) fn local_variable(
         &mut self,
         id: StatementId,
@@ -80,6 +119,7 @@ impl DropPlanner<'_, '_> {
         {
             self.binding_depths.insert(symbol, self.scope_depth);
             state.insert(OwnedValue {
+                indexed_generation: self.indexed_local_generation(kind, symbol, initializer),
                 owner: self.bound_owner(symbol, initializer, result.owner),
                 symbol,
                 origin: marker_span(name),

@@ -446,6 +446,54 @@ impl DropPlanner<'_, '_> {
             }
         }
         self.pending_borrow_handoffs = remaining;
+
+        // Record the transferred source loan itself at the successful bind.
+        // A scalar index argument may never have a resource owner and is not
+        // an auxiliary teardown witness. Do not manufacture one or add this
+        // observation to the existing public auxiliary-handoff projection.
+        let [trace] = self
+            .checker
+            .borrow_results
+            .indexed_binding_traces
+            .as_slice()
+        else {
+            return;
+        };
+        if !continues
+            || trace.binding != binding
+            || !self.loop_boundaries.is_empty()
+            || state.lambda.is_some()
+            || !state.iterations.is_empty()
+        {
+            return;
+        }
+        let UnitLoanTarget::Place(place) = &trace.origin else {
+            return;
+        };
+        if !place.is_root() || !self.loan_provenance().formed_owned.contains(&place.root()) {
+            return;
+        }
+        let Some(generation) = state
+            .values
+            .iter()
+            .find(|owner| {
+                owner.symbol == place.root()
+                    && owner.scope_depth > 0
+                    && owner.origin == owner.declaration
+            })
+            .and_then(|owner| owner.indexed_generation.clone())
+        else {
+            return;
+        };
+        let mut pending = state
+            .borrow_binding_transports
+            .iter_mut()
+            .filter(|pending| pending.binding() == binding);
+        if let Some(first) = pending.next()
+            && pending.next().is_none()
+        {
+            first.commit_indexed_local_handoff(&mut self.iteration_actions, trace, generation);
+        }
     }
 }
 

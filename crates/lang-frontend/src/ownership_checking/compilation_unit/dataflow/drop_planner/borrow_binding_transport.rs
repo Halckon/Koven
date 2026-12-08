@@ -51,6 +51,10 @@ impl PartialEq for PendingBindingTransport {
 }
 impl Eq for PendingBindingTransport {}
 impl PendingBindingTransport {
+    pub(super) fn binding(&self) -> UnitSymbolId {
+        self.binding
+    }
+
     pub(super) fn loop_obligation(
         &self,
         binding: UnitSymbolId,
@@ -62,6 +66,32 @@ impl PendingBindingTransport {
             self.handoff.as_ref()?,
         ))
     }
+    pub(super) fn commit_indexed_local_handoff(
+        &mut self,
+        actions: &mut super::action_source::ActionSource,
+        trace: &super::IndexedCallerTrace,
+        generation: std::sync::Arc<()>,
+    ) {
+        if self.handoff.is_some()
+            || self.binding != trace.binding
+            || self.source.call() != trace.source.call()
+            || self.source.argument() != trace.source.argument()
+            || self.source.target() != &trace.origin
+            || self.source.begin_span() != trace.begin
+        {
+            return;
+        }
+        let Some(begin) = &self.source_begin else {
+            return;
+        };
+        self.handoff = actions.commit_indexed_local_handoff(
+            self.binding,
+            self.source.clone(),
+            begin,
+            generation,
+        );
+    }
+
     pub(super) fn activate_use_set(&mut self, actions: &mut super::action_source::ActionSource) {
         self.use_set = actions.activate_binding_use_set(
             self.binding,
@@ -219,7 +249,8 @@ impl DropPlanner<'_, '_> {
                 if loan.call() == source.call()
                 && loan.argument() == source.argument()
                 && loan.target() == binding.origin()
-                && self.observes_borrow_auxiliary(loan, state))
+                && (self.observes_borrow_auxiliary(loan, state)
+                    || self.observes_indexed_formal(binding.binding(), loan, state)))
                 })
         else {
             return;
@@ -295,9 +326,30 @@ impl PendingBindingTransport {
         actions: &mut super::action_source::ActionSource,
         transaction: UnitBorrowBindingTransportFact,
         binding_end: ActionHandle,
+        indexed_local: bool,
     ) -> (Option<ActionHandle>, Option<ActionHandle>) {
         #[cfg(feature = "d10-catalog-experiment")]
         self.publish_entry_retirement(actions, &transaction, &binding_end);
+        if indexed_local
+            && !self.observable
+            && self.auxiliary.is_none()
+            && self.distinct.is_none()
+            && self.source_begin.is_some()
+            && self.handoff.is_some()
+        {
+            // The indexed call already moved its real token into this transaction.
+            // Do not route it through the older single-parameter region predicate.
+            return (
+                actions.retire_binding_source(
+                    transaction,
+                    self.source_begin,
+                    self.handoff,
+                    None,
+                    binding_end,
+                ),
+                None,
+            );
+        }
         if self.observable {
             let use_return = match &self.use_return {
                 UseReturn::Unique(handle) => Some(handle.clone()),

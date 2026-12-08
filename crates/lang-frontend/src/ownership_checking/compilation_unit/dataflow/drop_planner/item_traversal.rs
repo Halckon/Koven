@@ -47,6 +47,7 @@ impl DropPlanner<'_, '_> {
                     {
                         self.binding_depths.insert(symbol, 0);
                         state.insert(OwnedValue {
+                            indexed_generation: None,
                             owner: self.parameter_owner(id, symbol),
                             symbol,
                             origin: marker_span(parameter.name),

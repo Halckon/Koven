@@ -333,39 +333,61 @@ fn analyze_single_root(text: &str, name: &str) -> (UnitSource, DeclarationId) {
 }
 
 #[test]
-fn rejects_nested_interpolation_in_error_at_whole_file_boundary() {
-    let text = "fun abortInterpolated(): Unit { error(\"${1.0}\") }";
+fn nested_double_interpolation_in_error_preserves_abort_and_conversion_origin() {
+    use super::model::{AbortReason, TerminatorKind};
+
+    let text = r#"fun abortInterpolated(): Unit { error("${1.0}") }"#;
     let (unit, declaration) = analyze_single_root(text, "abortInterpolated");
-    let error = unit
-        .lower_entry(declaration)
-        .err()
-        .expect("String interpolation remains outside this native slice");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    let span = error
-        .span
-        .expect("nested interpolation retains source span");
-    assert_eq!(span.source_id(), unit.parsed().source_id());
-    assert_eq!(unit.sources().slice(span), Ok("\"${1.0}\""));
-    assert_eq!(span.start(), text.find('"').unwrap());
-    assert_eq!(span.end(), text.rfind('"').unwrap() + 1);
+    let (program, entry) = unit.lower_entry(declaration).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    assert_double_interpolation_origin(&unit, function);
+    assert!(function.blocks.iter().any(|block| {
+        block.terminator.as_ref().is_some_and(|end| {
+            end.kind == TerminatorKind::Abort
+                && matches!(end.abort, Some(AbortReason::Error { .. }))
+        })
+    }));
+    render_verified_program(&program).unwrap();
 }
 
 #[test]
-fn rejects_nested_interpolation_in_println_at_whole_file_boundary() {
-    let text = "fun output(): Unit { println(\"${1.0}\") }";
+fn nested_double_interpolation_in_println_preserves_print_and_conversion_origin() {
+    let text = r#"fun output(): Unit { println("${1.0}") }"#;
     let (unit, declaration) = analyze_single_root(text, "output");
-    let error = unit
-        .lower_entry(declaration)
-        .err()
-        .expect("interpolated println remains outside this native slice");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    let span = error
-        .span
-        .expect("nested interpolation retains source span");
+    let (program, entry) = unit.lower_entry(declaration).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    assert_double_interpolation_origin(&unit, function);
+    assert!(
+        function
+            .instructions
+            .iter()
+            .any(|insn| { matches!(insn.operation, Operation::PrintString { .. }) })
+    );
+    render_verified_program(&program).unwrap();
+}
+
+fn assert_double_interpolation_origin(unit: &UnitSource, function: &super::model::Function) {
+    let origins: Vec<_> = function
+        .instructions
+        .iter()
+        .filter_map(|insn| {
+            matches!(insn.operation, Operation::StringFromScalar { .. })
+                .then_some(insn.origin.span())
+        })
+        .collect();
+    let [span] = origins.as_slice() else {
+        panic!("expected one scalar-to-String instruction: {origins:?}");
+    };
     assert_eq!(span.source_id(), unit.parsed().source_id());
-    assert_eq!(unit.sources().slice(span), Ok("\"${1.0}\""));
-    assert_eq!(span.start(), text.find('"').unwrap());
-    assert_eq!(span.end(), text.rfind('"').unwrap() + 1);
+    assert_eq!(unit.sources().slice(*span), Ok("1.0"));
 }
 
 #[path = "inline_nullable_unit_contract.rs"]

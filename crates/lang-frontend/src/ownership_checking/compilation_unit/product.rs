@@ -1,4 +1,5 @@
 //! Unit ownership fact publication, provenance, queries and validation.
+mod mixed_loop_drop_rows;
 mod validation;
 use super::*;
 
@@ -13,38 +14,6 @@ impl CompilationUnitOwnership {
     #[must_use]
     pub fn owner_observations(&self) -> &[UnitOwnerObservation] {
         &self.owner_observations
-    }
-
-    /// 已检查的 source-qualified 一级字段原子置换。
-    #[must_use]
-    pub fn field_replacements(&self) -> &[super::super::UnitFieldReplaceOwnershipPlan] {
-        &self.field_replacements
-    }
-    /// 按调用 identity 查询独立字段提交能力。
-    #[must_use]
-    pub fn field_replacement(
-        &self,
-        expression: UnitExpressionId,
-    ) -> Option<&super::super::UnitFieldReplaceOwnershipPlan> {
-        self.field_replacements
-            .iter()
-            .find(|plan| plan.descriptor().expression() == expression)
-    }
-
-    /// 正常执行前缀后已获准的 source-qualified root 原子 commit。
-    #[must_use]
-    pub fn ownership_primitives(&self) -> &[super::super::UnitOwnershipPrimitiveOwnershipPlan] {
-        &self.ownership_primitives
-    }
-    /// 按调用 identity 查询正常 root commit。
-    #[must_use]
-    pub fn ownership_primitive(
-        &self,
-        expression: UnitExpressionId,
-    ) -> Option<&super::super::UnitOwnershipPrimitiveOwnershipPlan> {
-        self.ownership_primitives
-            .iter()
-            .find(|plan| plan.descriptor().expression() == expression)
     }
 
     /// 返回按 source-qualified assertion identity 排序的合法提取计划。
@@ -374,6 +343,15 @@ impl CompilationUnitOwnership {
             } else {
                 Default::default()
             },
+            box_shared_arguments: if successful && dataflow.deferred.is_empty() {
+                dataflow.box_shared_arguments
+            } else {
+                Default::default()
+            },
+            indexed_borrow_preparation: dataflow.indexed_borrow_preparation,
+            checked_indexed_local: (successful && dataflow.deferred.is_empty())
+                .then_some(dataflow.checked_indexed_local)
+                .flatten(),
             borrow_results: if successful && dataflow.deferred.is_empty() {
                 dataflow.borrow_results
             } else {
@@ -651,6 +629,10 @@ impl CompilationUnitOwnership {
 
     pub(crate) fn has_constant_control_facts(&self) -> bool {
         self.short_circuits.is_some()
+    }
+
+    pub(in crate::ownership_checking) fn mixed_loop_analysis_owner(&self) -> &Arc<()> {
+        &self.provenance.analysis_owner
     }
 
     /// 判断两个 ownership product 是否来自同一次分析。

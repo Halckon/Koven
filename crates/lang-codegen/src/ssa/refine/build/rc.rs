@@ -39,6 +39,7 @@ pub(in crate::ssa::refine::build) mod receiver {
             &mut self,
             call: UnitExpressionId,
             descriptor: &UnitCallDescriptor,
+            receiver_reads: &mut Vec<ExpressionId>,
             span: Span,
         ) -> Result<Option<Receiver>, LoweringError> {
             let Some(receiver) = descriptor.receiver() else {
@@ -119,13 +120,42 @@ pub(in crate::ssa::refine::build) mod receiver {
                         .receiver_plans
                         .enter(call, fact, &self.bindings, span)?;
                     let begin_span = fact.map(|fact| fact.begin_span()).unwrap_or(span);
-                    let loan = self.owner_loan(owner, LoanKind::Shared, begin_span)?;
-                    let loan = self.shared_operand(loan, begin_span)?;
                     let mut loans = Vec::new();
-                    if loan.scoped {
-                        loans.push(loan.loan);
-                    }
-                    let mut operand = loan.loan;
+                    let mut operand = if let Some((indexed, root, container)) =
+                        fact.and_then(|fact| self.inputs.indexed_member_receiver(descriptor, fact))
+                    {
+                        // This receiver must use the SSA owner of the exact checked local List.
+                        let target = self.ssa_type(container, begin_span)?;
+                        if self.borrowed.contains_key(&root)
+                            || self.bindings.get(&root).is_none_or(|slot| {
+                                self.body.slots[slot.0] != EntityType::Value(target)
+                            })
+                        {
+                            return Err(error(LoweringErrorKind::MissingFact, begin_span));
+                        }
+                        let (loan, created, reads) = self
+                            .borrowed_container_element_loan(
+                                indexed.expression(),
+                                self.c(receiver.ty()),
+                                begin_span,
+                            )?
+                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, begin_span))?;
+                        loans = created;
+                        // The normal member path already retires the receiver expression once.
+                        receiver_reads.extend(
+                            reads
+                                .into_iter()
+                                .filter(|read| *read != indexed.expression()),
+                        );
+                        loan
+                    } else {
+                        let loan = self.owner_loan(owner, LoanKind::Shared, begin_span)?;
+                        let loan = self.shared_operand(loan, begin_span)?;
+                        if loan.scoped {
+                            loans.push(loan.loan);
+                        }
+                        loan.loan
+                    };
                     if let Some(site) = self
                         .inputs
                         .source_plan

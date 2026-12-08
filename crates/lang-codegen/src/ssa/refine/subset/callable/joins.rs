@@ -15,8 +15,9 @@ impl Checker<'_, '_> {
                 .callables
                 .get(&self.id(root))
                 .map(|callable| callable.callable),
-            Expression::Name => {
-                if let Some(symbol) = self.reference(root)
+            Expression::Name | Expression::CallableReference { receiver: None, .. } => {
+                if matches!(node.payload(), Expression::Name)
+                    && let Some(symbol) = self.reference(root)
                     && self.callables.contains(&symbol)
                 {
                     return self.callable_ssa_types.get(&symbol).copied();
@@ -189,9 +190,9 @@ impl Checker<'_, '_> {
             Expression::Lambda { .. } => {
                 self.lambda_formation(root) && self.callable_ssa_type(root).is_some()
             }
-            Expression::Name | Expression::Call { .. } => {
-                self.callable_value(root) && self.expression(root)
-            }
+            Expression::Name
+            | Expression::CallableReference { receiver: None, .. }
+            | Expression::Call { .. } => self.callable_value(root) && self.expression(root),
             Expression::Binary {
                 left,
                 operator: lang_frontend::parser::BinaryOperator::Elvis,
@@ -283,6 +284,7 @@ impl Checker<'_, '_> {
                     .is_some_and(|symbol| self.callables.contains(&symbol))
                     || self.known_function(root)
             }
+            Expression::CallableReference { receiver: None, .. } => self.known_function(root),
             Expression::Call { .. } => self
                 .inputs
                 .source_plan

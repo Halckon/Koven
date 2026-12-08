@@ -480,7 +480,7 @@ impl UnitTypeLowering {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         };
         let owner = module
-            .declare_heap_owner(format!("Box#u{}", ty.index()))
+            .declare_box_owner(format!("Box#u{}", ty.index()))
             .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
         self.type_ids.insert(ty, owner);
         self.pending_owners.insert(

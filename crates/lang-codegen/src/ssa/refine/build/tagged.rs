@@ -15,11 +15,26 @@ use lang_frontend::{
 use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{ComparisonOperator, EntityType, ScalarConstant, SsaTypeId},
+    model::{ComparisonOperator, EntityType, LoanKind, ScalarConstant, SsaTypeId},
     refine::body::{ROp, Slot},
 };
 
 impl Builder<'_, '_> {
+    pub(super) fn borrowed_case_loan(
+        &self,
+        case: crate::ssa::refine::borrowed_box::Case,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        self.borrowed_cases
+            .iter()
+            .rev()
+            .find_map(|(active, loan)| {
+                (*active == case && self.active_views.iter().any(|view| view.slot == *loan))
+                    .then_some(*loan)
+            })
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
+    }
+
     fn enum_signature(
         &self,
         root: UnitTypeId,
@@ -348,6 +363,30 @@ impl Builder<'_, '_> {
             .typed
             .aggregate_projection(self.unit(expression))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        if let Some(field) = self.inputs.borrowed_case_field(self.unit(expression)) {
+            if self.move_only(self.c(projection.ty())) {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            }
+            let base = self.borrowed_case_loan(field.case, span)?;
+            let target = self.ssa_type(self.c(projection.ty()), span)?;
+            let loan = self.value(
+                ROp::SharedFieldLoan {
+                    base,
+                    field: field.index,
+                },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            let value = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            if let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() {
+                self.drops(UnitDropPoint::AfterExpression(receiver))?;
+            }
+            return Ok(Lowered::Value(value));
+        }
         let (root, owner) = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(owner) => {
                 let receiver = self

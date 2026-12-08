@@ -130,6 +130,63 @@ impl Checker<'_> {
         })
     }
 
+    /// This is a structural admission check only. Evaluating the call must
+    /// still produce its usual checked loan, delivery and replacement plan.
+    pub(super) fn is_explicit_receiver_field_replace(
+        &self,
+        call: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let crate::parser::Expression::Call { arguments, .. } =
+            self.parsed.ast().expressions().get(call)?.payload()
+        else {
+            return Ok(false);
+        };
+        let [place, _] = arguments.as_slice() else {
+            return Ok(false);
+        };
+        let Some(descriptor) = self.typed.ownership_primitive(self.unit_expression(call)) else {
+            return Ok(false);
+        };
+        if descriptor.kind() != OwnershipPrimitiveKind::Replace
+            || self
+                .typed
+                .expression_falls_through(self.unit_expression(call))
+                != Some(true)
+            || descriptor.operands()
+                != [
+                    self.unit_expression(arguments[0].value),
+                    self.unit_expression(arguments[1].value),
+                ]
+        {
+            return Ok(false);
+        }
+        // A later liveness/cleanup pass uses the same classification after
+        // the transient checker receiver has been restored. Use only the
+        // checked AST/type projection here; ordinary call checking separately
+        // verifies exclusive access and produces the replacement plan.
+        use crate::type_checking::{UnitAggregateProjectionKind, UnitAggregateProjectionReceiver};
+        let mut expression = place.value;
+        while let crate::parser::Expression::Group { expression: inner } =
+            self.parsed.ast().expressions().get(expression)?.payload()
+        {
+            expression = *inner;
+        }
+        let Some(projection) = self
+            .typed
+            .aggregate_projection(self.unit_expression(expression))
+        else {
+            return Ok(false);
+        };
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return Ok(false);
+        };
+        Ok(projection.kind() == UnitAggregateProjectionKind::Field
+            && projection.ty() == descriptor.value_type()
+            && receiver.source_unit() == self.source_unit
+            && self.field_kinds.get(&projection.field()) == Some(&VariableKind::Var)
+            && self.expression_is_this(receiver.expression())?)
+    }
+
     fn direct_field_replace_target(
         &self,
         mut argument: ExpressionId,

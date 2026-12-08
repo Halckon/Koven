@@ -210,6 +210,8 @@ pub(in crate::ssa) mod proof {
                 | Operation::RangeElementPlace { view: source, .. }
                 | Operation::SharedFieldLoan { base: source, .. }
                 | Operation::SharedHeapFieldLoan { base: source, .. }
+                | Operation::SharedTaggedPayloadLoan { base: source, .. }
+                | Operation::SharedHeapPayloadLoan { source }
                 | Operation::SharedPayloadLoan { source } => {
                     Some(state[content_index(self.function, EntityId::Loan(*source))])
                 }

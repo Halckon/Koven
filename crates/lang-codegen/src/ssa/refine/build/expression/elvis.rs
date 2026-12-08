@@ -3,6 +3,64 @@ use super::*;
 use lang_frontend::name_resolution::UnitSymbolId;
 
 impl Builder<'_, '_> {
+    pub(super) fn copyable_elvis_join(
+        &mut self,
+        expression: ExpressionId,
+        left: ExpressionId,
+        right: ExpressionId,
+        payload: UnitTypeId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let owner = self.required(left)?.ok_or_else(invalid)?;
+        let inner = self.ssa_type(payload, span)?;
+        let EntityType::Value(wrapper) = self.body.slots[owner.0] else {
+            return Err(invalid());
+        };
+        let inline = matches!(
+            self.types.ssa_types.get(wrapper.index()),
+            Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner: actual, .. }) if *actual == inner
+        );
+        if !inline && self.types.map_results.get(&wrapper) != Some(&inner) {
+            return Err(invalid());
+        }
+
+        let absent = self.body.block();
+        let present = self.body.block();
+        let join = self.body.block();
+        let ty = EntityType::Value(inner);
+        let result = self.body.slot(ty);
+        let proof = self.body.slot(EntityType::Loan {
+            kind: crate::ssa::model::LoanKind::Shared,
+            target: inner,
+        });
+        self.body.blocks[present.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null: absent,
+                when_non_null: present,
+            },
+            span,
+        )?;
+
+        let control = self.unit(expression);
+        self.enter(present);
+        let payload = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
+        self.push(ROp::Alias { source: payload }, vec![result], span)?;
+        self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
+        self.goto(join, span)?;
+
+        self.enter(absent);
+        let fallback = self.required(right)?.ok_or_else(invalid)?;
+        self.push(ROp::Alias { source: fallback }, vec![result], span)?;
+        self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
+        self.goto(join, span)?;
+
+        self.enter(join);
+        Ok(Lowered::Value(result))
+    }
+
     pub(super) fn returning_scalar_elvis(
         &mut self,
         expression: ExpressionId,
@@ -79,7 +137,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let reject = || error(LoweringErrorKind::MissingFact, span);
-        let (source, payload) =
+        let (source, payload, retire_empty) =
             crate::ssa::refine::elvis::returning_call_operand(self.inputs, expression, left, right)
                 .ok_or_else(reject)?;
         let owner = self.required(left)?.ok_or_else(reject)?;
@@ -96,6 +154,18 @@ impl Builder<'_, '_> {
         }
 
         let inner = self.ssa_type(payload, span)?;
+        if retire_empty {
+            let EntityType::Value(wrapper) = self.body.slots[owner.0] else {
+                return Err(reject());
+            };
+            if !matches!(
+                self.types.ssa_types.get(wrapper.index()),
+                Some(crate::ssa::model::SsaTypeKind::NullableHandle { inner: actual })
+                    if *actual == inner
+            ) {
+                return Err(reject());
+            }
+        }
         let null = self.body.block();
         let present = self.body.block();
         let proof = self.body.slot(EntityType::Loan {
@@ -114,6 +184,11 @@ impl Builder<'_, '_> {
 
         let remaining = self.temporaries.clone();
         self.block = Some(null);
+        if retire_empty {
+            // The current edge proves there is no payload to destroy.
+            self.push(ROp::Drop { owner }, Vec::new(), span)?;
+            self.temporaries.remove(&id);
+        }
         if self.expression(right)? != Lowered::Diverged {
             return Err(reject());
         }

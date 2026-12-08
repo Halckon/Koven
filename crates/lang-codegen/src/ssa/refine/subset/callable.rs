@@ -2,6 +2,7 @@
 //! Borrow function parameters are callable views, local callable bindings hold concrete
 //! function pointers or closures, and lambda bodies lower as thunks.
 mod argument_storage;
+mod arguments;
 mod capture;
 mod conditional_target;
 mod direct_unwind;
@@ -143,9 +144,15 @@ impl Checker<'_, '_> {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
             return false;
         };
-        if !matches!(node.payload(), Expression::Name) {
-            return false;
-        }
+        let span = match node.payload() {
+            Expression::Name => node.span(),
+            Expression::CallableReference {
+                receiver: None,
+                name_span,
+                ..
+            } => *name_span,
+            _ => return false,
+        };
         let id = self.id(root);
         let Some(fact) = self.inputs.owned.callable_origin(id) else {
             return false;
@@ -157,7 +164,7 @@ impl Checker<'_, '_> {
             && self
                 .expression_type(root)
                 .is_some_and(|ty| matches!(self.kind(ty), Some(UnitTypeKind::Function { .. })))
-            && self.references_at(node.span()).iter().any(|reference| {
+            && self.references_at(span).iter().any(|reference| {
                 reference.source_unit() == self.inputs.source_unit
                     && reference.namespace() == Some(Namespace::Value)
                     && match (target, reference.target()) {
@@ -570,9 +577,7 @@ impl Checker<'_, '_> {
                             ) || typed.non_null_use(self.id(ungrouped)).is_some()
                                 || (allow_local_root
                                     && self.parameter_mode(symbol).is_none()
-                                    && self
-                                        .class_signature(owner_ty)
-                                        .is_some_and(|(_, args)| args.is_empty()))
+                                    && self.class_signature(owner_ty).is_some())
                         }),
                         _ => false,
                     };
@@ -583,8 +588,18 @@ impl Checker<'_, '_> {
                 }
             }
         };
-        self.class_field(parent_ty, projection.field())
-            .then_some(field_ty)
+        // The local owner may be specialized; only the exact published
+        // field layout at this concrete parent can authorize the projection.
+        if !self.class(parent_ty) {
+            return None;
+        }
+        let (owner, _) = self.class_signature(parent_ty)?;
+        let index = owner
+            .fields()
+            .iter()
+            .position(|field| field.symbol() == projection.field())?;
+        let fields = self.class_fields(parent_ty)?;
+        (fields.get(index) == Some(&field_ty)).then_some(field_ty)
     }
 
     /// Returns true if the call expression tree contains a field replacement (`replace(&h.field, ...)`).
@@ -734,6 +749,10 @@ impl Checker<'_, '_> {
         let ok = simple && target;
         self.migrated |= ok
             && (scoped.is_some()
+                || self
+                    .inputs
+                    .direct_capture_calls
+                    .is_some_and(|calls| calls.contains_key(&id))
                 || borrow_prefix
                 || unit_prefix
                 || is_extension
@@ -750,222 +769,5 @@ impl Checker<'_, '_> {
     ) -> bool {
         self.inputs
             .string_borrow_adaptation(self.id(value), parameter)
-    }
-
-    /// Arguments are plain expressions, except that a Borrow argument may be a MoveOnly
-    /// non-null name read through its proof view.
-    pub(super) fn arguments(&mut self, call: ExpressionId, values: &[ExpressionId]) -> bool {
-        self.arguments_at(call, values, None)
-    }
-
-    pub(super) fn arguments_at(
-        &mut self,
-        call: ExpressionId,
-        values: &[ExpressionId],
-        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
-    ) -> bool {
-        self.arguments_with_nested_range(call, values, iteration, &[])
-    }
-
-    pub(super) fn arguments_with_nested_range(
-        &mut self,
-        call: ExpressionId,
-        values: &[ExpressionId],
-        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
-        nested: &[lang_frontend::ownership_checking::BorrowSourceLoan<
-            lang_frontend::type_checking::UnitExpressionId,
-        >],
-    ) -> bool {
-        let Some(descriptor) = self.inputs.typed.call(self.id(call)) else {
-            return false;
-        };
-        let is_extension = self.is_extension_call(descriptor);
-        let prefix_only = self.inputs.owned.call_may_dispatch(self.id(call)) == Some(false);
-        let mut modes: Vec<_> = descriptor
-            .arguments()
-            .iter()
-            .map(|argument| {
-                (
-                    Some(argument.argument_index()),
-                    argument.mode(),
-                    self.c(argument.parameter_type()),
-                )
-            })
-            .collect();
-        let mut extension_rec = None;
-        if is_extension
-            && let Some(receiver) = descriptor.receiver()
-            && let lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(expression) =
-                receiver.origin()
-            && expression.source_unit() == self.inputs.source_unit
-        {
-            extension_rec = Some(expression.expression());
-            modes.insert(0, (None, receiver.mode(), self.c(receiver.ty())));
-        }
-        let mut reaches_operand = true;
-        modes.into_iter().all(|(index, mode, parameter)| {
-            if !reaches_operand {
-                return true;
-            }
-            let Some(value) = index.map_or(extension_rec, |i| values.get(i).copied()) else {
-                return false;
-            };
-            if let Some((source, rest)) = nested.split_first()
-                && index == Some(0)
-            {
-                return mode == ParameterMode::Borrow
-                    && self.id(value) == source.call()
-                    && self.expression_type(value) == Some(parameter)
-                    && self.result_call_with_sources(value, *source, rest);
-            }
-            if descriptor.prints_line()
-                && mode == ParameterMode::Borrow
-                && self.string(parameter)
-                && let Some(admitted) = self.string_proof_operand(value)
-            {
-                return admitted;
-            }
-            if descriptor.prints_line()
-                && mode == ParameterMode::Borrow
-                && self.string(parameter)
-                && self.checked_owned_string_print(self.id(call), self.id(value))
-            {
-                let admitted = self.expression(value);
-                self.migrated |= admitted;
-                return admitted;
-            }
-            if let Some(admitted) = self.nullable_when_argument(call, value, mode, parameter) {
-                return admitted;
-            }
-            if mode == ParameterMode::Inout {
-                return self.inout_argument(call, value, parameter);
-            }
-            if self.inputs.typed.expression_falls_through(self.id(value)) == Some(false) {
-                reaches_operand = false;
-                return self.expression(value);
-            }
-            if prefix_only && self.inputs.owned.call_argument_completed(self.id(value)) {
-                self.note_nullable(parameter);
-            }
-            if mode == ParameterMode::Borrow && self.view_function(parameter) {
-                return self.callable_argument(value);
-            }
-            if mode == ParameterMode::Borrow
-                && let Some((parent, _)) =
-                    self.inputs
-                        .temporary_field_argument(self.id(call), value, parameter)
-            {
-                let ok = self
-                    .expression_type(parent)
-                    .is_some_and(|ty| self.class(ty))
-                    && self.expression(parent);
-                if ok {
-                    self.temporary_field_parents.insert(self.id(parent));
-                }
-                self.migrated |= ok;
-                return ok;
-            }
-            if mode == ParameterMode::Borrow
-                && iteration.is_none()
-                && let Some(carrier) = self
-                    .inputs
-                    .selected_continuing_range(self.id(call), self.id(value))
-            {
-                return self.check_scoped_conditional_carrier(call, value, carrier, parameter);
-            }
-            if mode == ParameterMode::Borrow
-                && index == Some(1)
-                && iteration.is_none()
-                && let Some((_, _, list, source)) = self
-                    .inputs
-                    .selected_continuing_list(self.id(call), self.id(value))
-            {
-                return self.check_conditional_list_argument(value, list, source, parameter);
-            }
-            if let Some(admitted) =
-                self.inline_range_operand(call, value, mode, parameter, iteration)
-            {
-                return admitted;
-            }
-            if mode == ParameterMode::Borrow
-                && (self.nested_borrow_argument(call, value, parameter)
-                    || self.short_range_argument(value, parameter)
-                    || self.borrowed_move_only_name(value, parameter)
-                    || self.borrowed_string_field(call, value, parameter)
-                    || self.borrowed_rc_payload(call, value, parameter)
-                    || self.borrowed_container_element(call, value, parameter))
-            {
-                return true;
-            }
-            if mode == ParameterMode::Borrow
-                && let Some(symbol) = self.direct_place_symbol(value)
-                && self.known.contains(&symbol)
-                && self.symbol_type(symbol).is_some_and(|ty| {
-                    self.string(ty)
-                        || (ty == parameter
-                            && self.view_symbols.contains(&symbol)
-                            && self
-                                .inputs
-                                .typed
-                                .non_null_use(self.id(self.ungrouped(value)))
-                                .is_some_and(|fact| fact.symbol() == symbol))
-                })
-                && self.inputs.string_nullable_place_borrow(
-                    self.id(call),
-                    self.id(value),
-                    symbol,
-                    parameter,
-                )
-            {
-                self.note_nullable(parameter);
-                return true;
-            }
-            // A borrowed MoveOnly value is wrapped for a nullable parameter only when it is
-            // a temporary whose drop obligation can move to the wrapper.
-            if mode == ParameterMode::Borrow
-                && self.expression_type(value).is_some_and(|actual| {
-                    actual != parameter && self.copyability_of(actual) != Copyability::Copyable
-                })
-                && self.inputs.typed.expression_category(self.id(value))
-                    != Some(lang_frontend::type_checking::ExpressionCategory::Temporary)
-                && self
-                    .inputs
-                    .constant_owned
-                    .is_none_or(|owned| owned.materialization_at(self.id(value)).is_none())
-            {
-                return false;
-            }
-            if mode == ParameterMode::Borrow
-                && let Some(fact) = self
-                    .inputs
-                    .typed
-                    .non_null_use(self.id(self.ungrouped(value)))
-                && self.copyability_of(self.c(fact.narrowed_type())) == Copyability::MoveOnly
-            {
-                let root = self.ungrouped(value);
-                return self.c(fact.narrowed_type()) == parameter
-                    && self.reference(root) == Some(fact.symbol())
-                    && self.known.contains(&fact.symbol())
-                    && self.view_symbols.contains(&fact.symbol())
-                    && (!self.is_map_remove_symbol(fact.symbol())
-                        || self.is_direct_statement_call(call));
-            }
-            if mode == ParameterMode::Value
-                && let Some(symbol) =
-                    self.inputs
-                        .narrowed_string_delivery(self.id(call), self.id(value), parameter)
-            {
-                return self.known.contains(&symbol) && self.view_symbols.remove(&symbol);
-            }
-            let admitted = self.expression(value);
-            if admitted
-                && mode == ParameterMode::Borrow
-                && self.wraps_string_borrow_argument(value, parameter)
-            {
-                // The caller creates the nullable wrapper for this temporary String.
-                self.note_nullable(parameter);
-            }
-            admitted
-        })
     }
 }

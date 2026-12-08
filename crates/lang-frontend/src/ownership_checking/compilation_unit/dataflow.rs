@@ -24,6 +24,8 @@ pub(super) mod conditional_alias;
 mod container;
 mod control;
 pub(super) mod drop_planner;
+mod indexed_borrow_correlation;
+mod indexed_caller_identity;
 mod indexed_copy_field;
 pub use drop_planner::alternative_terminal_lane::Plan as AlternativeOwnedTerminalPlan;
 mod elvis;
@@ -164,6 +166,10 @@ pub(super) fn analyze(
     let mut paired_range_retirements = Vec::new();
     let mut return_borrow_retirements = Vec::new();
     let mut borrow_binding_transports = Vec::new();
+    let mut isolated_indexed_retirements = Vec::new();
+    let mut indexed_publication_obligations = Vec::new();
+    let probe_indexed_local = closure_inputs.indexed_local_probe && !constant_control;
+    let use_indexed_replay = !probe_indexed_local;
     let mut borrow_forward_transports = Vec::new();
     let mut loan_action_observations = Vec::new();
     let mut direct_call_loan_ends = Vec::new();
@@ -177,6 +183,7 @@ pub(super) fn analyze(
     let mut receiver_facts = Vec::new();
     let mut conditional_receiver_deliveries = Vec::new();
     let mut rc_effects = Vec::new();
+    let mut box_shared_arguments = BTreeMap::new();
     let mut construction_plans = Vec::new();
     let mut non_null_assertions = Vec::new();
     let mut nullable_whens = Vec::new();
@@ -313,6 +320,9 @@ pub(super) fn analyze(
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
         checker.constant_control = constant_control;
+        {
+            checker.mixed_loop = closure_inputs.mixed_loop;
+        }
         checker.range_producers = range_producers.clone();
         checker.test_state.named_direct_requested =
             closure_inputs.named_direct && !constant_control;
@@ -328,7 +338,34 @@ pub(super) fn analyze(
         if let Some(request) = closure_inputs.nullable_recurrence {
             request.arm(&mut checker);
         }
+        if probe_indexed_local {
+            checker.indexed_publication_obligations = Some(Vec::new());
+        }
         let mut drop_analysis = checker.run()?;
+        if let Some(pending) = checker.indexed_publication_obligations.take() {
+            indexed_publication_obligations.extend(pending);
+        }
+        // The exact producer refusal prevents the ordinary planner,
+        // including when the producer and caller share a source. Collect
+        // only the independently checked caller's retirement in a private
+        // lane; the Unit diagnostic is neither removed nor reordered.
+        let mut indexed_producers = borrow_results
+            .indexed_return_traces
+            .iter()
+            .chain(&checker.borrow_results.indexed_return_traces);
+        if use_indexed_replay
+            && let (Some(producer), None) = (indexed_producers.next(), indexed_producers.next())
+            && let [caller] = checker.borrow_results.indexed_binding_traces.as_slice()
+            && caller.callee == producer.declaration
+            && caller.caller != producer.item
+            && super::indexed_borrow_preparation::matches_only_producer_refusal(
+                checker.diagnostics,
+                *producer,
+            )
+            && let Some(retirement) = drop_planner::capture_indexed_caller(&checker, caller)
+        {
+            isolated_indexed_retirements.push(retirement);
+        }
         if let Some(request) = closure_inputs.nullable_recurrence {
             request.collect(&mut checker);
         }
@@ -466,6 +503,7 @@ pub(super) fn analyze(
         ownership_primitives.extend(checker.ownership_primitives);
         field_replacements.extend(checker.field_replacements);
         borrow_return_origins.extend(checker.borrow_return_origins);
+        box_shared_arguments.extend(checker.box_shared_arguments);
         borrow_results.append_checked_source(checker.borrow_results);
         borrow_results.ends.extend(drop_analysis.no_carry.ends);
         if let Some((binding, receipt)) = drop_analysis.nested_range {
@@ -491,6 +529,67 @@ pub(super) fn analyze(
             iteration_collection,
             loan_producers,
         ));
+    }
+    // Correlate ordinary facts first. A diagnostic replay may supply ends
+    // only to the recovery lane; never use those ends for a staged obligation.
+    let has_replay_ends =
+        use_indexed_replay && !constant_control && !isolated_indexed_retirements.is_empty();
+    borrow_results.indexed_continuities = if constant_control || has_replay_ends {
+        Vec::new()
+    } else {
+        indexed_borrow_correlation::collect(&borrow_results)
+    };
+    let indexed_local_stage = match indexed_publication_obligations.as_slice() {
+        [obligation] if probe_indexed_local && diagnostics.is_empty() && deferred.is_empty() => {
+            super::indexed_borrow_preparation::prepare_ordinary_local(
+                typed,
+                obligation.producer_trace(),
+                &borrow_results,
+                (&drops, &loan_action_observations),
+                |call| entered_calls.contains(&call) && call_dispatch.get(&call) == Some(&true),
+                borrow_binding_transports.iter(),
+                super::indexed_borrow_preparation::IndexedLocalSource {
+                    names,
+                    parsed_caller: |caller: crate::type_checking::UnitItemId| {
+                        names
+                            .index()
+                            .source_units()
+                            .get(caller.source_unit().index())
+                            .and_then(|source| parsed_sources.get(&source.source_id()))
+                            .copied()
+                    },
+                    constructions: &construction_plans,
+                    formed_owned_locals: &formed_owned_locals,
+                },
+            )
+        }
+        _ => None,
+    };
+    if has_replay_ends {
+        borrow_results.indexed_continuities = indexed_borrow_correlation::collect_with_ends(
+            &borrow_results,
+            isolated_indexed_retirements
+                .iter()
+                .map(|retirement| &retirement.end),
+        );
+    }
+    // Resolve a completed, exact typed obligation before diagnostics are emitted.
+    // The normal Final and the read-only probe run in distinct modes; neither
+    // can turn an existing rejected product into success.
+    let (indexed_local_stage, indexed_publication_obligations, checked_indexed_local) =
+        if closure_inputs.publish_checked_indexed_local
+            && let Some(proof) = indexed_local_stage.as_ref()
+            && let [obligation] = indexed_publication_obligations.as_slice()
+            && proof.proves(obligation.producer_trace())
+            && diagnostics.is_empty()
+            && deferred.is_empty()
+        {
+            (None, Vec::new(), indexed_local_stage)
+        } else {
+            (indexed_local_stage, indexed_publication_obligations, None)
+        };
+    for obligation in indexed_publication_obligations {
+        diagnostics.push(obligation.refusal(sources)?);
     }
     let finite = finite.and_then(|row| row.publish(&mut diagnostics, deferred.is_empty()));
     let rotation = rotation.finish(typed, &mut diagnostics, &deferred);
@@ -523,6 +622,56 @@ pub(super) fn analyze(
     non_null_assertions.dedup_by_key(|plan| plan.descriptor().expression());
     constant_materializations.sort_by_key(|plan| plan.descriptor.expression());
     short_circuits.sort_by_key(|plan| plan.expression);
+    let prepare_rejected_indexed = || {
+        (!constant_control && deferred.is_empty())
+            .then(|| {
+                super::indexed_borrow_preparation::prepare(
+                    typed,
+                    &diagnostics,
+                    &borrow_results,
+                    &drops,
+                    |call| entered_calls.contains(&call) && call_dispatch.get(&call) == Some(&true),
+                    borrow_binding_transports
+                        .iter()
+                        .map(super::indexed_borrow_preparation::Retirement::Ordinary)
+                        .chain(isolated_indexed_retirements.iter().map(|retirement| {
+                            super::indexed_borrow_preparation::Retirement::Isolated(
+                                &retirement.transport,
+                                retirement.source_owner_drop,
+                            )
+                        })),
+                )
+            })
+            .flatten()
+    };
+    let indexed_borrow_preparation = if probe_indexed_local {
+        indexed_local_stage.map(|pair| pair.into_diagnostic_observation())
+    } else {
+        prepare_rejected_indexed()
+    };
+    let indexed_borrow_preparation = indexed_borrow_preparation.map(|mut preparation| {
+        if probe_indexed_local {
+            return preparation;
+        }
+        if let Some(parsed) = names
+            .index()
+            .source_units()
+            .get(preparation.caller().source_unit().index())
+            .and_then(|source| parsed_sources.get(&source.source_id()))
+        {
+            preparation.retain_local_constructions(names, parsed, typed, &construction_plans);
+        }
+        preparation
+    });
+    let indexed_borrow_preparation = indexed_borrow_preparation.filter(|preparation| {
+        !probe_indexed_local
+            || (deferred.is_empty()
+                && preparation.has_ordinary_local_contract()
+                && preparation.source_owner_drop().is_some_and(|drop| {
+                    matches!(drop.target(), crate::ownership_checking::UnitDropTarget::Named(root)
+                        if formed_owned_locals.contains(&root))
+                }))
+    });
     let callable_provenance = if diagnostics.is_empty() && typed.has_valid_type_facts() {
         callable_provenance::finish(
             &callable_sources,
@@ -562,6 +711,7 @@ pub(super) fn analyze(
         return_borrow_retirements.clear();
         borrow_binding_transports.clear();
         borrow_results = Default::default();
+        box_shared_arguments.clear();
         named_callable_prefixes.clear();
         computed_callee_retirements.clear();
         guarded_capture_inputs.clear();
@@ -645,7 +795,14 @@ pub(super) fn analyze(
         #[cfg(feature = "d10-catalog-experiment")]
         wrapped_after_child_catalogs,
         no_carry,
+        indexed_borrow_preparation,
+        checked_indexed_local: (diagnostics.is_empty()
+            && deferred.is_empty()
+            && typed.has_valid_type_facts())
+        .then_some(checked_indexed_local)
+        .flatten(),
         borrow_results,
+        box_shared_arguments,
         nested_ranges,
         borrow_return_origins,
         callable_provenance,
@@ -695,6 +852,7 @@ pub(super) fn analyze(
 }
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
+    mixed_loop: Option<&'a crate::ownership_checking::mixed_loop_cleanup::Capture>,
     conditional_alias: conditional_alias::Observations,
     conditional_for_escape: Option<Box<escape_witness::ConditionalForExit>>,
     conditional_while_zero: Option<(crate::type_checking::UnitStatementId, UnitSymbolId)>,
@@ -709,7 +867,9 @@ struct Checker<'a> {
     nested_shared: Option<drop_planner::nested_shared::Request>,
     nullable_recurrence: std::cell::RefCell<Option<Box<drop_planner::nullable_recurrence::Watch>>>,
     active_indexed_copy_use: Option<ExpressionId>,
+    indexed_caller_item: Option<crate::type_checking::UnitItemId>,
     indexed_copy_reads: BTreeMap<UnitExpressionId, UnitSymbolId>,
+    indexed_publication_obligations: Option<Vec<borrow_result::IndexedBorrowPublicationObligation>>,
     test_state: flow::CheckerTestState,
     same_backing_ranges: BTreeMap<crate::type_checking::UnitItemId, drop_planner::SameBackingScope>,
     paired_guard_receipts: BTreeMap<UnitExpressionId, UnitExpressionId>,
@@ -782,6 +942,7 @@ struct Checker<'a> {
     no_carry_prefix: no_carry_prefix::Evidence,
     no_carry_proofs: Vec<crate::ownership_checking::loop_no_carry::Proof<UnitSymbolId>>,
     borrow_results: crate::ownership_checking::borrow_result::UnitBorrowResults,
+    box_shared_arguments: BTreeMap<UnitExpressionId, Option<super::UnitBoxSharedArgumentFact>>,
     range_use_slots: BTreeMap<UnitExpressionId, usize>,
     range_producers: crate::ownership_checking::range_producer::UnitRangeProducers,
     normal_member_receivers: borrow_call_use::normal_member::Receivers,
@@ -789,8 +950,7 @@ struct Checker<'a> {
     range_join_arm: Option<traversal::RangeJoinArm>,
     alias_range_replacement: Option<traversal::alias_range_replacement::Site>,
     independent_range_arm: Option<traversal::IndependentRangeArm>,
-    current_borrow_return:
-        Option<crate::ownership_checking::borrow_result::ReturnSource<UnitSymbolId>>,
+    current_borrow_return: Option<borrow_result::BorrowReturnContext>,
     borrow_return_origins:
         Vec<crate::ownership_checking::BorrowReturnOriginFact<UnitExpressionId, UnitLoanTarget>>,
     expression_live_after: Vec<std::collections::BTreeSet<UnitSymbolId>>,

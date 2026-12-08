@@ -7,7 +7,7 @@ use lang_frontend::{
     source::Span,
     type_checking::{
         BuiltinType, IntegerOperationKind, IntegerRangeOperationKind, ParameterMode,
-        StringOperationKind, TextPrimitiveKind,
+        StringOperationKind, TextPrimitiveKind, UnitTypeKind,
     },
 };
 
@@ -144,14 +144,25 @@ impl Builder<'_, '_> {
         let Some(operand) = self.required(descriptor.receiver().expression())? else {
             return Ok(Lowered::Diverged);
         };
-        let ty = self.ssa_type(self.expression_type(expression)?, span)?;
+        let result_type = self.expression_type(expression)?;
+        let ty = self.ssa_type(result_type, span)?;
         match descriptor.kind() {
             IntegerOperationKind::Invert => Ok(Lowered::Value(self.value(
                 ROp::IntegerNot { operand },
                 EntityType::Value(ty),
                 span,
             )?)),
-            IntegerOperationKind::CheckedConvert => {
+            IntegerOperationKind::CheckedConvert | IntegerOperationKind::ConvertOrNull => {
+                let target = if descriptor.kind() == IntegerOperationKind::ConvertOrNull {
+                    let Some(UnitTypeKind::Nullable(inner)) =
+                        self.inputs.typed.types().get(result_type)
+                    else {
+                        return Err(error(LoweringErrorKind::MissingFact, span));
+                    };
+                    self.ssa_type(*inner, span)?
+                } else {
+                    ty
+                };
                 let boolean = self
                     .inputs
                     .typed
@@ -159,27 +170,47 @@ impl Builder<'_, '_> {
                     .builtin(BuiltinType::Boolean)
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                 let boolean = self.ssa_type(boolean, span)?;
-                let result = self.body.slot(EntityType::Value(ty));
+                let result = self.body.slot(EntityType::Value(target));
                 let failed = self.body.slot(EntityType::Value(boolean));
                 self.push(
                     ROp::CheckedIntegerConvert { operand },
                     vec![result, failed],
                     span,
                 )?;
-                let abort = self.body.block();
+                let failure = self.body.block();
                 let success = self.body.block();
                 self.terminate(
                     RTerm::Branch {
                         condition: failed,
-                        when_true: abort,
+                        when_true: failure,
                         when_false: success,
                     },
                     span,
                 )?;
-                self.block = Some(abort);
-                self.terminate(RTerm::Abort(RAbort::CheckedConversion { target: ty }), span)?;
+                self.block = Some(failure);
+                if descriptor.kind() == IntegerOperationKind::CheckedConvert {
+                    self.terminate(RTerm::Abort(RAbort::CheckedConversion { target }), span)?;
+                    self.block = Some(success);
+                    return Ok(Lowered::Value(result));
+                }
+
+                let join = self.body.block();
+                let nullable = self.body.slot(EntityType::Value(ty));
+                self.push(ROp::NullableNull { nullable: ty }, vec![nullable], span)?;
+                self.goto(join, span)?;
                 self.block = Some(success);
-                Ok(Lowered::Value(result))
+                // The checked payload is delivered only on the in-range edge.
+                self.push(
+                    ROp::NullableWrap {
+                        nullable: ty,
+                        owner: result,
+                    },
+                    vec![nullable],
+                    span,
+                )?;
+                self.goto(join, span)?;
+                self.block = Some(join);
+                Ok(Lowered::Value(nullable))
             }
         }
     }

@@ -1,0 +1,204 @@
+//! Source-qualified identities shared by borrowed enum admission and emission.
+use lang_frontend::{
+    ast::ExpressionId,
+    name_resolution::UnitSymbolId,
+    parser::{Expression, WhenCondition},
+    type_checking::{
+        Copyability, IntrinsicTypeConstructor, NominalKind, ParameterMode,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeRefId,
+    },
+};
+
+use super::RefineInputs;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Case {
+    pub(super) symbol: UnitSymbolId,
+    pub(super) root: UnitTypeId,
+    pub(super) case: UnitSymbolId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CaseField {
+    pub(super) case: Case,
+    pub(super) index: usize,
+}
+
+impl RefineInputs<'_> {
+    fn box_canonical(&self, ty: UnitTypeId) -> UnitTypeId {
+        self.concrete(ty).unwrap_or(ty)
+    }
+
+    fn borrowed_enum_name(&self, id: UnitExpressionId) -> Option<UnitSymbolId> {
+        if id.source_unit() != self.source_unit {
+            return None;
+        }
+        let mut expression = id.expression();
+        let nodes = self.parsed.ast().expressions();
+        loop {
+            let node = nodes.get(expression).ok()?;
+            match node.payload() {
+                Expression::Group { expression: inner } => expression = *inner,
+                Expression::Name => {
+                    let span = node.span();
+                    return self.references.get(&(span.start(), span.end())).copied();
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// A shared MoveOnly enum formal, not a Copyable value or an exclusive loan.
+    pub(super) fn borrowed_enum_subject(
+        &self,
+        subject: ExpressionId,
+        root: UnitTypeId,
+    ) -> Option<UnitSymbolId> {
+        let symbol = self.borrowed_enum_name(UnitExpressionId::new(self.source_unit, subject))?;
+        (self.typed.copyability(root) == Copyability::MoveOnly
+            && self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+            && self
+                .typed
+                .symbol_type(symbol)
+                .is_some_and(|ty| self.box_canonical(ty) == root))
+        .then_some(symbol)
+    }
+
+    pub(super) fn positive_enum_case(
+        &self,
+        condition: &WhenCondition,
+        root: UnitTypeId,
+        symbol: UnitSymbolId,
+    ) -> Option<Case> {
+        let WhenCondition::TypeTest {
+            negated: false,
+            type_ref,
+            ..
+        } = condition
+        else {
+            return None;
+        };
+        let ty = self
+            .typed
+            .type_ref_type(UnitTypeRefId::new(self.source_unit, *type_ref))?;
+        let UnitTypeKind::EnumCase { case, root: owner } = self.typed.types().get(ty)? else {
+            return None;
+        };
+        (self.box_canonical(*owner) == root).then_some(Case {
+            symbol,
+            root,
+            case: *case,
+        })
+    }
+
+    pub(super) fn borrowed_case_field(&self, id: UnitExpressionId) -> Option<CaseField> {
+        if id.source_unit() != self.source_unit {
+            return None;
+        }
+        let projection = self.typed.aggregate_projection(id)?;
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return None;
+        };
+        if projection.kind() != UnitAggregateProjectionKind::Field
+            || receiver.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        let UnitTypeKind::EnumCase { root, case } = self
+            .typed
+            .types()
+            .get(self.typed.expression_type(receiver)?)?
+        else {
+            return None;
+        };
+        let root = self.box_canonical(*root);
+        let symbol = self.borrowed_enum_subject(receiver.expression(), root)?;
+        let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(root)? else {
+            return None;
+        };
+        let nominal = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?;
+        if nominal.kind() != NominalKind::EnumClass {
+            return None;
+        }
+        let variant = nominal
+            .enum_cases()
+            .iter()
+            .find(|variant| variant.type_symbol() == *case)?;
+        let index = variant
+            .payloads()
+            .iter()
+            .position(|field| field.symbol() == projection.field())?;
+        Some(CaseField {
+            case: Case {
+                symbol,
+                root,
+                case: *case,
+            },
+            index,
+        })
+    }
+
+    /// Only a published call-owned Box loan may select this backend route.
+    pub(super) fn borrowed_box_operand(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        parameter: UnitTypeId,
+    ) -> Option<(CaseField, UnitTypeId, UnitExpressionId)> {
+        let fact = self.owned.box_shared_argument(call)?;
+        let receiver = fact.receiver();
+        if call.source_unit() != self.source_unit
+            || argument.source_unit() != self.source_unit
+            || fact.call() != call
+            || fact.argument() != argument
+            || self.box_canonical(fact.payload()) != parameter
+        {
+            return None;
+        }
+        let field = self.borrowed_case_field(receiver)?;
+        let projection = self.typed.aggregate_projection(receiver)?;
+        if fact.backing().root() != field.case.symbol
+            || fact.backing().as_field_path() != Some(&[projection.field()])
+        {
+            return None;
+        }
+        let descriptor = self.typed.call(call)?;
+        if descriptor.target() != UnitCallTarget::Declaration(fact.declaration())
+            || descriptor.receiver().is_some()
+            || descriptor.aborts()
+        {
+            return None;
+        }
+        let [slot] = descriptor.arguments() else {
+            return None;
+        };
+        if slot.argument_index() != 0
+            || slot.parameter_index() != 0
+            || slot.mode() != ParameterMode::Borrow
+            || self.box_canonical(slot.parameter_type()) != parameter
+        {
+            return None;
+        }
+        let box_type = self.box_canonical(projection.ty());
+        let UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::Box,
+            arguments,
+        } = self.typed.types().get(box_type)?
+        else {
+            return None;
+        };
+        let [payload] = arguments.as_slice() else {
+            return None;
+        };
+        (self.box_canonical(*payload) == parameter).then_some((field, box_type, receiver))
+    }
+}

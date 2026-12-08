@@ -331,6 +331,7 @@ fn ci_only_active_b_carrier_rejects_flat_consumer_region_gate() {
         .replace_break_observation_v1()
         .unwrap();
     let restore = |snapshot: &crate::ownership_checking::UnitOwnerReplaceBreakStateV1| OwnedValue {
+        indexed_generation: None,
         owner: Some(snapshot.owner()),
         symbol: snapshot.symbol(),
         origin: snapshot.origin(),

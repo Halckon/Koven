@@ -487,6 +487,7 @@ impl DropPlanner<'_, '_> {
         self.observe_branch_return(state, false);
         self.observe_nested_return(id, state, false);
         self.observe_bounded_return(id, state, false);
+        let frontier = self.facts.len();
         self.finish_return_iterations(id, state);
         let partial = self
             .partial_resource
@@ -516,6 +517,18 @@ impl DropPlanner<'_, '_> {
         self.observe_branch_return(state, true);
         self.observe_nested_return(id, state, true);
         self.observe_bounded_return(id, state, true);
+        if let Some(watch) = &mut self.partial_resource.fresh_loop {
+            use super::super::partial_resource::fresh_loop::TransferExit;
+
+            watch.observe_transfer(
+                self.checker,
+                (TransferExit::Return, id),
+                self.owner_controls.current(),
+                &self.loop_boundaries,
+                &self.facts[frontier..],
+                state,
+            );
+        }
         Ok(false)
     }
 

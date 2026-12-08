@@ -266,6 +266,50 @@ pub fn emit_native_prepared_loop_resource_unit_object(
     temporary.commit(output)
 }
 
+/// Emit the exact mixed-loop proof only for a reachable checked callable in
+/// this same Unit. The ordinary owned-Unit entry remains unchanged.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn emit_native_prepared_mixed_loop_unit_object(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    final_types: &lang_frontend::type_checking::UnitFinalTypeReceipt,
+    proof: &lang_frontend::ownership_checking::MixedLoopCleanupProof,
+    entry: impl Into<NativeUnitEntry>,
+    output: &Path,
+) -> Result<(), NativeObjectError> {
+    if !typed
+        .types()
+        .is_compatible_with(sources, inputs, names, environment)
+    {
+        return Err(map_lowering_error(LoweringError {
+            kind: LoweringErrorKind::InvalidModel,
+            span: None,
+        }));
+    }
+    let entry = entry.into();
+    validate_unit_entry(names, typed.types(), entry)?;
+    let (program, function) = crate::ssa::unit_lower::lower_prepared_mixed_loop_unit(
+        (sources, inputs),
+        names,
+        typed,
+        owned,
+        final_types,
+        proof,
+        entry.declaration(),
+    )
+    .map_err(map_lowering_error)?;
+    let plan = native_unit_entry_plan(&program, entry, function)?;
+    let temporary = SiblingObject::reserve(output)?;
+    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+        .map_err(|error| map_backend_error(sources, &program, error))?;
+    temporary.commit(output)
+}
+
 /// 从已封闭的普通 owned-unit 借用生成原子发布的 native object。
 ///
 /// 本入口不重建来源 index；entry shape、verified SSA 和 native entry plan 在 reserve 前检查。

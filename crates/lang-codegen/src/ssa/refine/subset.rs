@@ -54,6 +54,7 @@ use crate::ssa::{
 struct Checker<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
     /// Parameters and locals declared so far, with whether they are `var`.
+    indexed_member_list_owners: BTreeSet<UnitSymbolId>,
     known: BTreeSet<UnitSymbolId>,
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Local bindings holding a concrete callable owner (function pointer or closure).
@@ -103,6 +104,7 @@ struct Checker<'i, 'a> {
     range_view_bindings: BTreeSet<UnitSymbolId>,
     /// MoveOnly nullable bindings whose non-null proof view is active in the current branch.
     view_symbols: BTreeSet<UnitSymbolId>,
+    borrowed_cases: Vec<super::borrowed_box::Case>,
     string_when_reads: BTreeSet<UnitExpressionId>,
 }
 
@@ -113,6 +115,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
     }
     let mut checker = Checker {
         inputs,
+        indexed_member_list_owners: BTreeSet::new(),
         known,
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
@@ -139,6 +142,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         for_borrowed: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
+        borrowed_cases: Vec::new(),
         string_when_reads: BTreeSet::new(),
     };
     if let RefineBody::Lambda(parent) = &inputs.body
@@ -413,6 +417,7 @@ pub(super) fn bounded_receiver_call(inputs: &RefineInputs<'_>) -> Option<UnitExp
 fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
     Checker {
         inputs,
+        indexed_member_list_owners: BTreeSet::new(),
         known: BTreeSet::new(),
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
@@ -439,6 +444,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         for_borrowed: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
+        borrowed_cases: Vec::new(),
         string_when_reads: BTreeSet::new(),
     }
 }
@@ -561,7 +567,7 @@ impl Checker<'_, '_> {
         matches!(self.kind(ty), Some(UnitTypeKind::Builtin(b)) if integer(*b))
     }
 
-    /// A concrete non-recursive `class` whose fields are supported storage types.
+    /// A concrete `class` with supported storage, including a bounded nullable self handle.
     fn class(&self, ty: UnitTypeId) -> bool {
         self.class_seen(ty, &mut BTreeSet::new())
     }

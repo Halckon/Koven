@@ -1,0 +1,198 @@
+//! Emit both predeclared call-local bodies through the normal Refine driver.
+use super::*;
+use crate::ssa::refine::{
+    self, CallableRoute, DirectCaptureWorker, RefineBody, RefineInputs, RefineTypes,
+};
+use crate::ssa::unit_lower::{
+    FunctionPlanBody, planned_body::PlannedBodyContext, symbol_references,
+};
+use lang_frontend::ast::ItemId;
+
+struct Body {
+    id: FunctionId,
+    source: SourceUnitId,
+    token: SourceToken,
+    function_item: Option<ItemId>,
+    body: RefineBody,
+    parameters: Vec<UnitSymbolId>,
+    modes: Vec<ParameterMode>,
+    return_type: UnitTypeId,
+    span: Span,
+    worker: Option<DirectCaptureWorker>,
+}
+
+impl Declaration {
+    pub(in crate::ssa::unit_lower) fn emit_pair(
+        &self,
+        site: Site,
+        plan: &FunctionPlan,
+        context: &PlannedBodyContext<'_>,
+        module: &mut Module,
+        types: &mut UnitTypeLowering,
+    ) -> Result<(), LoweringError> {
+        let missing = || lowering_error(LoweringErrorKind::MissingFact, self.layout.span);
+        let worker = self.worker_route(site).ok_or_else(missing)?;
+        let (caller, call) = site;
+        let proof = context
+            .source_plan
+            .direct_capture_custody(caller, call, self.layout.thunk.expression)
+            .ok_or_else(missing)?;
+        let signature = crate::ssa::unit_plan::unit_callable_signature(
+            context.typed,
+            plan.instance.key().target(),
+        )
+        .ok_or_else(missing)?;
+        if plan.instance.key() != &proof.worker
+            || self.layout.worker != proof.worker
+            || plan.id == worker.worker
+            || plan.receiver.is_some()
+            || !plan.instance.substitutions().is_empty()
+            || plan.instance.key().is_specialized()
+            || signature.return_type() != plan.return_type
+            || signature.parameters().iter().map(|p| p.symbol()).ne(plan
+                .parameter_symbols
+                .iter()
+                .copied()
+                .map(Some))
+            || context.partial_resource.is_some()
+            || context.loop_resource.is_some()
+            || context
+                .source_plan
+                .scoped_worker(plan.instance.key())
+                .is_some()
+            || context
+                .source_plan
+                .has_pending_owned_calls(plan.instance.source_token())
+            || context
+                .source_plan
+                .has_scoped_calls(plan.instance.source_token())
+        {
+            return Err(missing());
+        }
+        let worker_body = match &plan.body {
+            FunctionPlanBody::Expression(body) => RefineBody::Expression(*body),
+            FunctionPlanBody::Block(body) => RefineBody::Block(*body),
+        };
+        Body {
+            id: self.worker,
+            source: plan.instance.source_unit(),
+            token: plan.instance.source_token(),
+            function_item: Some(plan.function_item),
+            body: worker_body,
+            parameters: plan.parameter_symbols.clone(),
+            modes: signature.parameters().iter().map(|p| p.mode()).collect(),
+            return_type: plan.return_type,
+            span: plan.instance.span(),
+            worker: Some(worker),
+        }
+        .emit(context, module, types)?;
+
+        Body {
+            id: self.thunk,
+            source: self.layout.thunk.expression.source_unit(),
+            token: caller,
+            function_item: None,
+            body: RefineBody::Lambda(self.layout.thunk.clone()),
+            parameters: self.layout.param_symbols.clone(),
+            modes: self.layout.param_modes.clone(),
+            return_type: self.layout.return_type,
+            span: self.layout.span,
+            worker: None,
+        }
+        .emit(context, module, types)
+    }
+}
+
+impl Body {
+    fn emit(
+        self,
+        context: &PlannedBodyContext<'_>,
+        module: &mut Module,
+        types: &mut UnitTypeLowering,
+    ) -> Result<(), LoweringError> {
+        let missing = || lowering_error(LoweringErrorKind::MissingFact, self.span);
+        let parsed = context
+            .parsed_by_source
+            .get(self.source.index())
+            .ok_or_else(missing)?;
+        let while_scopes = context
+            .while_scopes
+            .get(self.source.index())
+            .ok_or_else(missing)?;
+        let references = symbol_references(context.names, self.source, Namespace::Value);
+        let function = module.function(self.id).ok_or_else(missing)?;
+        let entry = function.entry_block().ok_or_else(missing)?;
+        let entities = function
+            .block(entry)
+            .ok_or_else(missing)?
+            .parameters
+            .clone();
+        let inputs = RefineInputs {
+            indexed_borrow_preparation: None,
+            direct_capture_worker: self.worker,
+            direct_capture_calls: None,
+            partial_resource: None,
+            loop_resource: None,
+            sources: context.sources,
+            parsed,
+            while_scopes,
+            source_unit: self.source,
+            names: context.names,
+            typed: context.typed,
+            owned: context.owned,
+            owned_receiver_sequence_facts: None,
+            single_receiver_receipts: None,
+            single_receiver_facts: None,
+            drop_index: context.drop_index.as_ref(),
+            constant_owned: context.constant_owned,
+            function_ids: context.function_ids,
+            callable_returns: context.callable_returns,
+            known_functions: context.known_functions,
+            source_plan: context.source_plan,
+            source_token: self.token,
+            references: &references,
+            function_item: self.function_item,
+            body: self.body,
+            return_type: self.return_type,
+            receiver: None,
+            parameters: self.parameters,
+            modes: self.modes,
+            span: self.span,
+            substitutions: &BTreeMap::new(),
+            static_self: None,
+            callables: &BTreeMap::new(),
+            guarded_captures: None,
+            previous_choices: None,
+            mixed_owned_break: None,
+            mixed_owned_wrapper: None,
+            alternative_owned: None,
+            rotating: None,
+            views: context.callable_abi.views(),
+            borrow_return: None,
+            carrier_return: None,
+        };
+        if !matches!(refine::route(&inputs), CallableRoute::Refine) {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                self.span,
+            ));
+        }
+        refine::prepare_types(&inputs, types, module)?;
+        let refine_types = RefineTypes {
+            type_ids: types.type_ids(),
+            heap_payloads: types.heap_payloads(),
+            field_indices: types.field_indices(),
+            enum_payloads: types.enum_payloads(),
+            map_results: &module.map_results,
+            nullable_maps: &module.nullable_maps,
+            ssa_types: &module.types,
+            scoped_owner_type: None,
+        };
+        let function = module
+            .functions
+            .get_mut(self.id.index())
+            .filter(|f| f.id() == self.id)
+            .ok_or_else(missing)?;
+        refine::lower(&inputs, function, entry, &entities, &refine_types)
+    }
+}

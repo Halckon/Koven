@@ -135,10 +135,10 @@ impl Checker<'_> {
                 .declaration(*declaration)
                 .and_then(|signature| signature.nominal())
                 .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
-            && self.typed.call(call).is_some_and(|descriptor| {
+            && (self.typed.call(call).is_some_and(|descriptor| {
                 matches!(descriptor.target(), UnitCallTarget::Declaration(_))
                     && descriptor.result_source() == CallableResultSource::Owned
-            }))
+            }) || self.is_explicit_receiver_field_replace(call.expression())?))
     }
 
     /// Classify only operands whose selection and owner cleanup are known.

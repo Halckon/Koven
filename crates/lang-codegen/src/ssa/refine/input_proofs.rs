@@ -1,0 +1,656 @@
+//! Source-qualified ownership and type proofs consumed by Refine lowering.
+use super::*;
+
+impl RefineInputs<'_> {
+    pub(super) fn exact_indexed_borrow_producer(
+        &self,
+        value: lang_frontend::type_checking::UnitExpressionId,
+    ) -> Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation> {
+        use lang_frontend::type_checking::{ParameterMode, UnitCallableTarget};
+        let prepared = self.indexed_borrow_preparation?;
+        let formal = self.borrow_return?;
+        let (_, _, leaf) = prepared.ordered_projection();
+        (prepared.matches_analysis(self.typed)
+            && prepared.producer().source_unit() == self.source_unit
+            && self.function_item == Some(prepared.producer().item())
+            && self.source_plan.source(self.source_token)?.target()
+                == UnitCallableTarget::Declaration(prepared.callee())
+            && self.parameters.get(formal) == Some(&prepared.root())
+            && self.modes.get(formal) == Some(&ParameterMode::Borrow)
+            && leaf.expression() == value
+            && leaf.ty() == self.return_type
+            && self.receiver.is_none()
+            && self.substitutions.is_empty())
+        .then_some(prepared)
+    }
+
+    // The refused Unit publishes no ordinary binding or cleanup facts. Use
+    // only the isolated transaction verified for this exact registered body.
+    pub(in crate::ssa) fn exact_indexed_borrow_caller(
+        &self,
+    ) -> Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation> {
+        let prepared = self.indexed_borrow_preparation?;
+        let caller = prepared.caller();
+        if !prepared.matches_analysis(self.typed)
+            || caller.source_unit() != self.source_unit
+            || self.function_item != Some(caller.item())
+            || self.receiver.is_some()
+            || !self.substitutions.is_empty()
+            || !self.owned.borrow_results().bindings().is_empty()
+            || !self.owned.borrow_results().ends().is_empty()
+        {
+            return None;
+        }
+        self.source_plan.checked_registered_direct_source(
+            prepared.caller_declaration(),
+            self.source_token,
+            prepared.checked_call(),
+            prepared.callee(),
+        )?;
+        Some(prepared)
+    }
+
+    pub(super) fn indexed_copy_field(
+        &self,
+        member: lang_frontend::type_checking::UnitExpressionId,
+    ) -> Option<(
+        UnitSymbolId,
+        lang_frontend::type_checking::UnitAggregateProjectionDescriptor,
+        lang_frontend::type_checking::UnitElementPlaceDescriptor,
+        Option<lang_frontend::type_checking::UnitAggregateProjectionDescriptor>,
+    )> {
+        use lang_frontend::type_checking::ParameterMode;
+        let owner = self.owned.indexed_copy_field_owner(member)?;
+        if member.source_unit() != self.source_unit
+            || owner.source_unit() != self.source_unit
+            || self.receiver.is_some()
+            || !self.substitutions.is_empty()
+            || !self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(&formal, mode)| formal == owner && *mode == ParameterMode::Value)
+        {
+            return None;
+        }
+        let (address, intermediate, field) = self.typed.bounded_indexed_copy_field_path(member)?;
+        Some((owner, field, address, intermediate))
+    }
+
+    pub(super) fn synchronous_borrow_use(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+    ) -> Option<&drop_index::SynchronousBorrowUse> {
+        let facts = self.owned.borrow_results().call_uses();
+        if let Some(index) = self.drop_index {
+            index.synchronous_borrow_use(facts, (call, argument))
+        } else {
+            facts
+                .iter()
+                .find(|fact| fact.call() == call && fact.argument() == argument)
+        }
+    }
+
+    /// A capture's origin span may be the nested reference that caused it
+    /// to be captured. The owning closure, not the nested thunk, drops it.
+    pub(super) fn is_enclosing_capture_drop(&self, target: UnitDropTarget) -> bool {
+        matches!(
+            (&self.body, target),
+            (RefineBody::Lambda(thunk), UnitDropTarget::Captured { closure, .. })
+                if thunk.enclosing == Some(closure)
+        )
+    }
+
+    pub(super) fn is_nullable_string(&self, ty: UnitTypeId) -> bool {
+        crate::ssa::lowering_support::is_nullable_string(self.typed, ty)
+    }
+
+    /// A bottom right operand can exit after the nullable left operand has completed.
+    pub(super) fn is_nullable_string_equality(&self, left: UnitTypeId, right: UnitTypeId) -> bool {
+        if crate::ssa::lowering_support::nullable_string_presence_on_left(self.typed, left, right)
+            .is_some()
+        {
+            return true;
+        }
+        let types = self.typed.types();
+        let left_nullable = self.is_nullable_string(left);
+        let right_nullable = self.is_nullable_string(right);
+        if left_nullable {
+            right_nullable
+                || matches!(
+                    types.get(right),
+                    Some(UnitTypeKind::Builtin(
+                        BuiltinType::String | BuiltinType::Nothing
+                    ))
+                )
+        } else {
+            right_nullable
+                && matches!(
+                    types.get(left),
+                    Some(UnitTypeKind::Builtin(BuiltinType::String))
+                )
+        }
+    }
+
+    /// A negated, direct Rc null comparison; logical combinations keep their own edge rules.
+    pub(super) fn negated_rc_null_test(
+        &self,
+        mut expression: ExpressionId,
+    ) -> Option<(UnitSymbolId, bool)> {
+        use lang_frontend::{parser::PrefixOperator, type_checking::IntrinsicTypeConstructor};
+
+        let mut negated = false;
+        let mut saw_not = false;
+        loop {
+            match self
+                .parsed
+                .ast()
+                .expressions()
+                .get(expression)
+                .ok()?
+                .payload()
+            {
+                Expression::Group { expression: inner } => expression = *inner,
+                Expression::Prefix {
+                    operator: PrefixOperator::Not,
+                    operand,
+                    ..
+                } => {
+                    expression = *operand;
+                    saw_not = true;
+                    negated = !negated;
+                }
+                _ => break,
+            }
+        }
+        if !saw_not {
+            return None;
+        }
+        let fact = self
+            .typed
+            .null_comparison(UnitExpressionId::new(self.source_unit, expression))?;
+        let UnitTypeKind::Nullable(inner) = self
+            .typed
+            .types()
+            .get(self.concrete(fact.nullable_type())?)?
+        else {
+            return None;
+        };
+        matches!(
+            self.typed.types().get(*inner),
+            Some(UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::Rc,
+                ..
+            })
+        )
+        .then_some((fact.symbol(), fact.non_null_when_true() ^ negated))
+    }
+
+    pub(super) fn string_entry_source(&self) -> Option<UnitSymbolId> {
+        let index = self.borrow_return?;
+        let source = *self.parameters.get(index)?;
+        (self.modes.get(index) == Some(&ParameterMode::Borrow)
+            && self.carrier_return.is_none()
+            && matches!(
+                self.typed.types().get(self.return_type),
+                Some(UnitTypeKind::Builtin(BuiltinType::String))
+            )
+            && self
+                .typed
+                .symbol_type(source)
+                .and_then(|ty| self.concrete(ty))
+                == Some(self.return_type))
+        .then_some(source)
+    }
+
+    pub(super) fn abandoned_borrow_result_call(&self, id: UnitExpressionId) -> bool {
+        // Only lower the call prefix when both frontend phases and dispatch planning
+        // agree that execution never reaches the callee.
+        id.source_unit() == self.source_unit
+            && self.carrier_return.is_none()
+            && (self.borrow_return.is_none() || self.string_entry_source().is_some())
+            && self.typed.expression_falls_through(id) == Some(false)
+            && self.owned.call_may_dispatch(id) == Some(false)
+            && self.typed.call(id).is_some_and(|descriptor| {
+                descriptor.borrow_return().is_some()
+                    && descriptor.receiver().is_none()
+                    && matches!(
+                        descriptor.target(),
+                        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                    )
+            })
+            && self
+                .source_plan
+                .call_site(self.source_token, id)
+                .is_some_and(|site| site.dispatch_key().is_none())
+    }
+
+    /// The lexical span of this function or lambda thunk.
+    pub(in crate::ssa) fn scope_span(&self) -> Option<Span> {
+        match self.function_item {
+            Some(item) => self
+                .parsed
+                .ast()
+                .items()
+                .get(item)
+                .ok()
+                .map(|node| node.span()),
+            None => Some(self.span),
+        }
+    }
+
+    /// The concrete identity of a type read from the (template) typed facts; the identity
+    /// itself for a non-generic function.
+    pub(in crate::ssa) fn concrete(&self, ty: UnitTypeId) -> Option<UnitTypeId> {
+        crate::ssa::unit_plan::resolve_concrete_type(
+            self.typed,
+            ty,
+            self.substitutions,
+            self.static_self,
+            self.span,
+        )
+        .ok()
+    }
+
+    // Only a checked shared formal's existing nullable class slot can
+    // contribute this view. Owned, Inout and lexical-loan roots stay separate.
+    pub(super) fn borrowed_nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {
+        use lang_frontend::{ownership_checking::OwnershipBindingKind, type_checking::NominalKind};
+        if !self
+            .parameters
+            .iter()
+            .zip(&self.modes)
+            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+            || self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
+        {
+            return None;
+        }
+        let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
+        let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
+            return None;
+        };
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = self.typed.types().get(inner)?
+        else {
+            return None;
+        };
+        let nominal = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?;
+        (arguments.is_empty() && nominal.kind() == NominalKind::Class).then_some(inner)
+    }
+
+    /// A source-qualified use already narrowed by frontend flow after this control.
+    pub(super) fn borrowed_narrowing_used_after(
+        &self,
+        symbol: UnitSymbolId,
+        control: Span,
+    ) -> bool {
+        let class = self
+            .borrowed_nullable_class_inner(symbol)
+            .and_then(|inner| self.typed.types().get(inner));
+        self.narrowing_used_after(symbol, control, |kind| {
+            class == Some(kind)
+                || matches!(
+                    kind,
+                    UnitTypeKind::Builtin(BuiltinType::String)
+                        | UnitTypeKind::Intrinsic {
+                            constructor: lang_frontend::type_checking::IntrinsicTypeConstructor::Rc,
+                            ..
+                        }
+                )
+        })
+    }
+
+    pub(super) fn rc_narrowing_used_after(&self, symbol: UnitSymbolId, control: Span) -> bool {
+        self.narrowing_used_after(symbol, control, |kind| {
+            matches!(
+                kind,
+                UnitTypeKind::Intrinsic {
+                    constructor: lang_frontend::type_checking::IntrinsicTypeConstructor::Rc,
+                    ..
+                }
+            )
+        })
+    }
+
+    pub(super) fn narrowing_used_after(
+        &self,
+        symbol: UnitSymbolId,
+        control: Span,
+        accepts: impl Fn(&UnitTypeKind) -> bool,
+    ) -> bool {
+        self.typed.non_null_uses().iter().any(|fact| {
+            let use_id = fact.expression();
+            fact.symbol() == symbol
+                && use_id.source_unit() == self.source_unit
+                && self
+                    .concrete(fact.narrowed_type())
+                    .and_then(|inner| self.typed.types().get(inner))
+                    .is_some_and(&accepts)
+                && self
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(use_id.expression())
+                    .is_ok_and(|use_node| use_node.span().start() >= control.end())
+        })
+    }
+
+    /// The active proof may be consumed only for the frontend's exact whole-root move.
+    pub(super) fn narrowed_string_delivery(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        parameter: UnitTypeId,
+    ) -> Option<UnitSymbolId> {
+        use lang_frontend::ownership_checking::{
+            UnitCallArgumentOwnershipKind, UnitValueDeliveryKind,
+        };
+
+        if call.source_unit() != self.source_unit
+            || argument.source_unit() != self.source_unit
+            || self.typed.types().get(parameter)
+                != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+            || self.typed.nullable_when_use(argument).is_some()
+        {
+            return None;
+        }
+        let expressions = self.parsed.ast().expressions();
+        let span = expressions.get(argument.expression()).ok()?.span();
+        let root =
+            crate::ssa::borrow_result_support::ungroup(self.parsed, argument.expression(), span)
+                .ok()?;
+        let node = expressions.get(root).ok()?;
+        if !matches!(node.payload(), Expression::Name) {
+            return None;
+        }
+        let symbol = *self
+            .references
+            .get(&(node.span().start(), node.span().end()))?;
+        let proof = self
+            .typed
+            .non_null_use(UnitExpressionId::new(self.source_unit, root))?;
+        if proof.symbol() != symbol
+            || self.concrete(proof.narrowed_type()) != Some(parameter)
+            || self.typed.symbol_type(symbol) != Some(proof.declared_type())
+            || self
+                .concrete(proof.declared_type())
+                .is_none_or(|ty| !self.is_nullable_string(ty))
+        {
+            return None;
+        }
+        let mut contracts = self
+            .owned
+            .call_argument_contracts_for(call)
+            .filter(|contract| contract.argument() == argument);
+        let contract = contracts.next()?;
+        if contracts.next().is_some()
+            || contract.kind() != UnitCallArgumentOwnershipKind::Value
+            || contract.category() != ExpressionCategory::Place
+            || self.concrete(contract.parameter_type()) != Some(parameter)
+            || contract.crosses_thread()
+        {
+            return None;
+        }
+        let mut deliveries = self
+            .owned
+            .value_deliveries()
+            .iter()
+            .filter(|delivery| delivery.call() == call && delivery.argument() == argument);
+        let delivery = deliveries.next()?;
+        (deliveries.next().is_none()
+            && delivery.kind() == UnitValueDeliveryKind::Move
+            && delivery.span() == span
+            && delivery.parameter_span() == contract.parameter_span()
+            && delivery
+                .place()
+                .is_some_and(|place| place.is_root() && place.root() == symbol))
+        .then_some(symbol)
+    }
+
+    /// Whether one live owned class root may lend its unchanged handle slot to a
+    /// directly called nullable shared formal. Shape alone does not grant a loan.
+    pub(super) fn nullable_heap_place_borrow(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        symbol: UnitSymbolId,
+        parameter: UnitTypeId,
+    ) -> Option<UnitTypeId> {
+        use lang_frontend::type_checking::{CallableResultSource, ExpressionCategory, NominalKind};
+
+        if call.source_unit() != self.source_unit
+            || argument.source_unit() != self.source_unit
+            || symbol.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        let UnitTypeKind::Nullable(inner) = *self.typed.types().get(parameter)? else {
+            return None;
+        };
+        let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(inner)? else {
+            return None;
+        };
+        if self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?
+            .kind()
+            != NominalKind::Class
+            || self.concrete(self.typed.expression_type(argument)?) != Some(inner)
+            || self.concrete(self.typed.symbol_type(symbol)?) != Some(inner)
+        {
+            return None;
+        }
+        // Support only the one observed, normally retired direct loan. This both
+        // rejects unhandled prefix exits and bounds the per-call mapping scan to
+        // the one exact operand even when the call has many candidate arguments.
+        let facts = self.owned.direct_call_loan_ends();
+        let index = self.drop_index?;
+        let rows = index.direct_call_end_rows(UnitDropPoint::CallReturn(call), facts);
+        let [row] = rows else {
+            return None;
+        };
+        let end = &facts[*row];
+        let loan = end.loan();
+        if loan.argument() != argument
+            || loan.call() != call
+            || loan.kind() != LoanKind::Shared
+            || !matches!(loan.target(), UnitLoanTarget::Place(place)
+                if place.is_root() && place.root() == symbol)
+            || end.preceding_drops() != 0
+            || end.preceding_call_loan_ends() != 0
+            || rows.len() != index.direct_call_end_count(call, facts)
+        {
+            return None;
+        }
+        let descriptor = self.typed.call(call)?;
+        let call_node = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(call.expression())
+            .ok()?;
+        let Expression::Call { arguments, .. } = call_node.payload() else {
+            return None;
+        };
+        if loan.end_span() != call_node.span()
+            || descriptor.receiver().is_some()
+            || !matches!(descriptor.target(), UnitCallTarget::Declaration(_))
+            || descriptor.result_source() != CallableResultSource::Owned
+            || self.owned.call_may_dispatch(call) != Some(true)
+            || !self.owned.call_argument_completed(argument)
+        {
+            return None;
+        }
+        let mut mappings = descriptor.arguments().iter().filter(|mapping| {
+            arguments
+                .get(mapping.argument_index())
+                .is_some_and(|actual| actual.value == argument.expression())
+        });
+        let mapping = mappings.next()?;
+        (mappings.next().is_none()
+            && mapping.mode() == ParameterMode::Borrow
+            && !mapping.crosses_thread()
+            && mapping.category() == ExpressionCategory::Place
+            && self.concrete(mapping.parameter_type()) == Some(parameter))
+        .then_some(inner)
+    }
+
+    pub(super) fn string_borrow_adaptation(
+        &self,
+        argument: UnitExpressionId,
+        parameter: UnitTypeId,
+    ) -> bool {
+        let Some(UnitTypeKind::Nullable(inner)) = self.typed.types().get(parameter) else {
+            return false;
+        };
+        matches!(
+            self.typed.types().get(*inner),
+            Some(UnitTypeKind::Builtin(
+                lang_frontend::type_checking::BuiltinType::String
+            ))
+        ) && self
+            .typed
+            .expression_type(argument)
+            .and_then(|ty| self.concrete(ty))
+            == Some(*inner)
+    }
+
+    /// The selected call lends either the named root or a borrow binding's proven origin.
+    pub(super) fn string_nullable_place_borrow(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        symbol: UnitSymbolId,
+        parameter: UnitTypeId,
+    ) -> bool {
+        self.string_borrow_adaptation(argument, parameter)
+            && self.typed.expression_category(argument) == Some(ExpressionCategory::Place)
+            && self.owned.loans().iter().any(|loan| {
+                loan.call() == call
+                    && loan.argument() == argument
+                    && loan.kind() == LoanKind::Shared
+                    && (matches!(loan.target(), UnitLoanTarget::Place(place)
+                        if place.is_root() && place.root() == symbol)
+                        || self
+                            .owned
+                            .borrow_results()
+                            .bindings()
+                            .iter()
+                            .any(|binding| {
+                                binding.binding() == symbol && binding.origin() == loan.target()
+                            }))
+            })
+    }
+
+    /// Qualifies the shared field loan and the complete temporary that the call must clean up.
+    pub(super) fn temporary_field_argument(
+        &self,
+        call: UnitExpressionId,
+        operand: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> Option<(ExpressionId, bool)> {
+        if call.source_unit() != self.source_unit {
+            return None;
+        }
+        let nodes = self.parsed.ast().expressions();
+        let argument = UnitExpressionId::new(self.source_unit, operand);
+        let mut field = operand;
+        let parent = 'projection: loop {
+            while let Expression::Group { expression } = nodes.get(field).ok()?.payload() {
+                field = *expression;
+            }
+            let id = UnitExpressionId::new(self.source_unit, field);
+            let projection = self.typed.aggregate_projection(id)?;
+            let UnitAggregateProjectionReceiver::Expression(mut receiver) = projection.receiver()
+            else {
+                return None;
+            };
+            if projection.expression() != id
+                || projection.kind() != UnitAggregateProjectionKind::Field
+                || receiver.source_unit() != self.source_unit
+            {
+                return None;
+            }
+            let receiver_ty = self.concrete(self.typed.expression_type(receiver)?)?;
+            let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(receiver_ty)?
+            else {
+                return None;
+            };
+            let kind = self
+                .typed
+                .signatures()
+                .declaration(*declaration)?
+                .nominal()?
+                .kind();
+            if !matches!(kind, NominalKind::Class | NominalKind::ValueClass) {
+                return None;
+            }
+            loop {
+                if self.typed.expression_category(receiver) == Some(ExpressionCategory::Temporary) {
+                    break 'projection receiver;
+                }
+                let Expression::Group { expression } =
+                    nodes.get(receiver.expression()).ok()?.payload()
+                else {
+                    break;
+                };
+                receiver = UnitExpressionId::new(self.source_unit, *expression);
+            }
+            field = receiver.expression();
+        };
+        let loan = self.owned.loans().iter().find(|loan| {
+            loan.call() == call && loan.argument() == argument && loan.kind() == LoanKind::Shared
+        })?;
+        let UnitLoanTarget::Temporary(target) = loan.target() else {
+            return None;
+        };
+        let actual = self.concrete(self.typed.expression_type(argument)?)?;
+        let copied = actual != parameter;
+        if copied
+            && (*target != argument
+                || self.typed.copyability(actual) != Copyability::Copyable
+                || !matches!(self.typed.types().get(parameter), Some(UnitTypeKind::Nullable(inner)) if *inner == actual))
+        {
+            return None;
+        }
+        if !copied && *target != parent {
+            return None;
+        }
+        // A completed prefix still evaluates the parent. An Abort path has no drop fact.
+        if self.owned.call_may_dispatch(call) == Some(false)
+            && self.owned.call_argument_completed(argument)
+        {
+            return Some((parent.expression(), copied));
+        }
+        let call_span = nodes.get(call.expression()).ok()?.span();
+        let operand_span = nodes.get(operand).ok()?.span();
+        self.owned
+            .drops()
+            .iter()
+            .any(|drop| {
+                drop.target() == UnitDropTarget::Temporary(parent)
+                    && match drop.point() {
+                        UnitDropPoint::CallReturn(id) => id == call,
+                        UnitDropPoint::ControlTransfer(id) => {
+                            id.source_unit() == self.source_unit
+                                && nodes.get(id.expression()).is_ok_and(|node| {
+                                    let span = node.span();
+                                    operand_span.end() <= span.start()
+                                        && span.end() <= call_span.end()
+                                })
+                        }
+                        _ => false,
+                    }
+            })
+            .then_some((parent.expression(), copied))
+    }
+}

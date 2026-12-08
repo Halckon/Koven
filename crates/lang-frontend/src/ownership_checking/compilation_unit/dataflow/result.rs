@@ -153,8 +153,14 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
     pub(in crate::ownership_checking::compilation_unit) loans: Vec<UnitLoanFact>,
     pub(in crate::ownership_checking::compilation_unit) nested_ranges:
         BTreeMap<UnitSymbolId, crate::ownership_checking::NestedRangeBinding>,
+    pub(in crate::ownership_checking::compilation_unit) checked_indexed_local:
+        Option<super::super::indexed_borrow_preparation::CheckedIndexedLocalPair>,
+    pub(in crate::ownership_checking::compilation_unit) indexed_borrow_preparation:
+        Option<super::super::IndexedBorrowPreparation>,
     pub(in crate::ownership_checking::compilation_unit) borrow_results:
         crate::ownership_checking::borrow_result::UnitBorrowResults,
+    pub(in crate::ownership_checking::compilation_unit) box_shared_arguments:
+        BTreeMap<UnitExpressionId, Option<super::super::UnitBoxSharedArgumentFact>>,
     pub(in crate::ownership_checking::compilation_unit) value_deliveries:
         Vec<UnitValueDeliveryFact>,
     pub(in crate::ownership_checking::compilation_unit) receiver_facts:
@@ -263,7 +269,10 @@ impl Analysis {
             temporary_argument_unwinds: Default::default(),
             string_clone_loan_ends: Default::default(),
             loans: Default::default(),
+            indexed_borrow_preparation: None,
+            checked_indexed_local: None,
             borrow_results: Default::default(),
+            box_shared_arguments: Default::default(),
             nested_ranges: Default::default(),
             value_deliveries: Default::default(),
             receiver_facts: Default::default(),

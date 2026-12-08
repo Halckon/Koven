@@ -33,6 +33,8 @@ pub enum CheckedProductKind {
     PreparedResource,
     /// 密封循环资源细化产物。
     PreparedLoopResource,
+    /// 精确控制流边经证明的混合循环细化产物。
+    PreparedMixedLoop,
 }
 
 /// 判定所有权未决事实时的重试路由（`PreparedResource > PreparedLoopResource > IncompleteOwnership`）。

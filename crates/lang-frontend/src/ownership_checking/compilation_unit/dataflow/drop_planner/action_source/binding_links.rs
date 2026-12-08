@@ -65,7 +65,9 @@ impl Catalog<'_> {
     ) -> Option<(usize, usize, &UnitLoanFact)> {
         let handoff = self.earlier(handoff?, before)?;
         let source_begin = self.earlier(source_begin?, handoff)?;
-        let Record::BorrowHandoffCommitted(commit) = self.records.get(handoff)? else {
+        let (Record::BorrowHandoffCommitted(commit) | Record::IndexedLocalHandoff(commit, _)) =
+            self.records.get(handoff)?
+        else {
             return None;
         };
         let Record::Begin(source) = self.records.get(source_begin)? else {
