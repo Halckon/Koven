@@ -21,7 +21,7 @@ impl ROp {
             } => vec![*payload],
             Self::CallableViewOf { source }
             | Self::SharedReferenceFollow { source }
-            | Self::SharedPayloadLoan { source } => {
+            | Self::SharedPayloadLoan { source, .. } => {
                 vec![*source]
             }
             Self::ClosureConstruct { captures, .. } => captures.clone(),

@@ -33,7 +33,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         }
         let results = if matches!(
             instruction.operation,
-            Operation::TaggedPayloadPlace { .. }
+            Operation::SharedTaggedPayloadLoan { .. }
+                | Operation::TaggedPayloadPlace { .. }
+                | Operation::SharedHeapPayloadLoan { .. }
                 | Operation::HeapPayloadPlace { .. }
                 | Operation::SharedPayloadPlace { .. }
                 | Operation::SharedPayloadLoan { .. }
@@ -133,10 +135,13 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::AggregateCopyExplode { .. }
             | Operation::TaggedConstruct { .. }
             | Operation::TaggedPayloadPlace { .. }
-            | Operation::TaggedDiscriminant { .. } => {
+            | Operation::TaggedDiscriminant { .. }
+            | Operation::SharedTaggedPayloadLoan { .. }
+            | Operation::BorrowedTaggedDiscriminant { .. } => {
                 self.lower_instruction_aggregate(instruction, results)?
             }
             Operation::HeapAllocate { .. }
+            | Operation::SharedHeapPayloadLoan { .. }
             | Operation::HeapPayloadPlace { .. }
             | Operation::HeapFieldRead { .. }
             | Operation::HeapFieldReplace { .. }

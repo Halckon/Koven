@@ -15,6 +15,7 @@ pub(super) struct DeclaredUnit {
     pub(super) alternative_owned: closure::alternative_owned::Choices,
     pub(super) previous_choices: closure::previous_choice_preflight::Choices,
     pub(super) guarded_plans: closure::guarded_layout::GuardedPlans,
+    pub(super) direct_borrowed: closure::direct_borrowed::Declarations,
     pub(super) callable_plans: BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
 }
 // A module ABI prepared by the declaration/type phase, not body authority.
@@ -77,6 +78,7 @@ pub(super) fn declare(
     let mut mixed = closure::mixed_owned_wrapper::Pending::default();
     let mut rotating = closure::rotating_outer::Plans::new();
     let mut guarded_plans = closure::guarded_layout::GuardedPlans::new();
+    let mut direct_borrowed = closure::direct_borrowed::Layouts::new();
     let callable_layouts = closure::layout::declare(
         module,
         parsed_by_source,
@@ -91,6 +93,7 @@ pub(super) fn declare(
         &mut alternative_owned,
         &mut rotating,
         &mut mixed,
+        Some(&mut direct_borrowed),
     )?;
     let mut callable_abi = callable_abi::CallableAbi::declare(
         module,
@@ -466,6 +469,8 @@ pub(super) fn declare(
         &callable_returns,
     )?;
     let callable_plans = closure::declare(module, &plans, callable_layouts)?;
+    let direct_borrowed =
+        closure::direct_borrowed::declare(module, &function_ids, direct_borrowed)?;
     for plan in callable_plans.values() {
         type_plan::intern_lambda_formed_nullable_map_types(
             module,
@@ -510,6 +515,7 @@ pub(super) fn declare(
         mixed_owned_wrappers,
         alternative_owned,
         rotating,
+        direct_borrowed,
         callable_plans,
     })
 }

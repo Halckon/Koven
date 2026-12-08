@@ -20,7 +20,7 @@ use lang_frontend::{
 use super::{Builder, Lowered, View};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{ComparisonOperator, EntityType, SsaTypeId},
+    model::{ComparisonOperator, EntityType, LoanKind, SsaTypeId},
     refine::body::{BlockRef, RAbort, ROp, RTerm, Slot},
 };
 
@@ -36,6 +36,10 @@ pub(super) struct PredecessorBranch {
 enum WhenSubject {
     Value(Slot),
     Tag(Slot),
+    BorrowedTag {
+        loan: Slot,
+        symbol: UnitSymbolId,
+    },
     CopyableNullable {
         owner: Slot,
         inner: SsaTypeId,
@@ -173,6 +177,7 @@ impl Builder<'_, '_> {
                 .typed
                 .when_final_selector_count(control, index)
                 .unwrap_or(entry.conditions.len());
+            let mut selected_case = None;
             for (alternative, condition) in entry.conditions.iter().enumerate() {
                 if alternative >= selector_count || self.block.is_none() {
                     if let WhenCondition::Expression(expression)
@@ -215,6 +220,25 @@ impl Builder<'_, '_> {
                     self.leave_unclaimed(mark, entry.span)?;
                     self.drops(match_point)?;
                     intersect_temporaries(&mut matched_temporaries, &self.temporaries);
+                    if selector_count == 1
+                        && let Some(WhenSubject::BorrowedTag { loan, symbol }) = subject
+                        && let Some(root) = root
+                        && let Some(case) = self.inputs.positive_enum_case(condition, root, symbol)
+                    {
+                        let (_, variant, payload) = self.variant(root, case.case, entry.span)?;
+                        let selected = self.value(
+                            ROp::TaggedPayloadPlace {
+                                owner: loan,
+                                variant,
+                            },
+                            EntityType::Loan {
+                                kind: LoanKind::Shared,
+                                target: payload,
+                            },
+                            entry.span,
+                        )?;
+                        selected_case = Some((case, selected));
+                    }
                     if subjectless {
                         self.sync_dead();
                         matched_paths.push(PredecessorBranch {
@@ -276,6 +300,16 @@ impl Builder<'_, '_> {
                 matched_temporaries.unwrap_or_default(),
             );
             let mark = self.enter(body);
+            let case_mark = self.borrowed_cases.len();
+            if let Some((case, slot)) = selected_case {
+                self.borrowed_cases.push((case, slot));
+                self.active_views.push(View {
+                    symbol: case.symbol,
+                    slot,
+                    target: body,
+                    when_scope: None,
+                });
+            }
             if matches!(subject, Some(WhenSubject::Nullable { .. })) {
                 self.enter_nullable_when_arm(subject, index, body, span)?;
                 self.emit_drops(&nullable_drops)?;
@@ -298,6 +332,7 @@ impl Builder<'_, '_> {
                 self.expected_nullable = Some(ssa_ty);
             }
             let value = self.branch_value(entry.body)?;
+            self.borrowed_cases.truncate(case_mark);
             self.expected_nullable = saved_expected;
             if subjectless && value.is_some() {
                 self.leave_continuing_branch(&outer_views, span, false)?;
@@ -528,6 +563,23 @@ impl Builder<'_, '_> {
                         let variant = self.type_test_variant(root, *type_ref, span)?;
                         self.variant_tag_test(tag, variant, *negated, span)?
                     }
+                    WhenSubject::BorrowedTag { loan, .. } => {
+                        let variant = self.type_test_variant(root, *type_ref, span)?;
+                        let integer = self
+                            .inputs
+                            .typed
+                            .types()
+                            .builtin(BuiltinType::Int)
+                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                        // The verifier authenticates this comparison in the predecessor of the
+                        // exact selected edge; do not reuse a tag from an earlier selector.
+                        let tag = self.value(
+                            ROp::TaggedDiscriminant { owner: loan },
+                            EntityType::Value(self.ssa_type(integer, span)?),
+                            span,
+                        )?;
+                        self.variant_tag_test(tag, variant, *negated, span)?
+                    }
                 };
                 return self.terminate(
                     RTerm::Branch {
@@ -629,6 +681,33 @@ impl Builder<'_, '_> {
         if let Some(root_ty) = root
             && self.move_only(root_ty)
         {
+            if let Some(symbol) = self.inputs.borrowed_enum_subject(expression, root_ty) {
+                let loan =
+                    self.borrowed.get(&symbol).copied().ok_or_else(|| {
+                        error(LoweringErrorKind::MissingFact, self.span(expression))
+                    })?;
+                if self.body.slots[loan.0]
+                    != (EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: self.ssa_type(root_ty, self.span(expression))?,
+                    })
+                {
+                    return Err(error(
+                        LoweringErrorKind::InvalidModel,
+                        self.span(expression),
+                    ));
+                }
+                let mut current = expression;
+                let mut operands = vec![current];
+                while let (Expression::Group { expression: inner }, _) = self.node(current)? {
+                    current = inner;
+                    operands.push(current);
+                }
+                for op in operands.into_iter().rev() {
+                    self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
+                }
+                return Ok(Some(WhenSubject::BorrowedTag { loan, symbol }));
+            }
             let mut operands = Vec::new();
             let mut current = expression;
             while let (Expression::Group { expression: inner }, _) = self.node(current)? {

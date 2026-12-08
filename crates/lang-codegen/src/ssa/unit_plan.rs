@@ -5,6 +5,7 @@ mod call_routes;
 mod call_scope_index;
 mod callable_instances;
 mod concrete_types;
+pub(super) mod indexed_borrow_route;
 mod interpolation;
 use concrete_types::deinit;
 mod recipe_validation;
@@ -46,7 +47,8 @@ pub(crate) use call_routes::{callable_static_self_receiver, resolve_unit_call_in
 pub(super) use call_routes::{
     resolve_delegated_dispatch_owner_argument, resolve_inherited_dispatch_owner_argument,
 };
-use call_scope_index::index_calls;
+use call_scope_index::{index_calls, index_explicit_function_addresses};
+pub(in crate::ssa) use callable_instances::BorrowedCallbackCustody;
 use callable_instances::CallablePlanner;
 pub(crate) use callable_instances::UnitCallablePlan;
 use concrete_types::contains_type_parameter;
@@ -119,12 +121,23 @@ pub(crate) enum UnitRuntimeTypeDemand {
 }
 
 /// 可达 callable 实例与 dependent owner 的确定性 strongest-demand 计划。
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct UnitInstancePlan {
     instances: Vec<UnitPlannedInstance>,
     runtime_type_demands: BTreeMap<UnitTypeId, UnitRuntimeTypeDemand>,
     callables: UnitCallablePlan,
+    body_analysis_identity: lang_frontend::type_checking::UnitBodyAnalysisIdentity,
 }
+
+// Route equality is structural; same-producer authority is checked separately.
+impl PartialEq for UnitInstancePlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.instances == other.instances
+            && self.runtime_type_demands == other.runtime_type_demands
+            && self.callables == other.callables
+    }
+}
+impl Eq for UnitInstancePlan {}
 
 #[derive(Clone, Copy, Debug)]
 struct UnitRecipeFailure {
@@ -395,11 +408,12 @@ pub(super) fn plan_unit_root_set_from_facts(
         entries,
         max_generic_instances,
         top_level_only,
+        None,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plan_unit_root_set_inner(
+pub(super) fn plan_unit_root_set_inner(
     parsed_by_source: &[&ParsedFile],
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
@@ -407,6 +421,7 @@ fn plan_unit_root_set_inner(
     entries: &[DeclarationId],
     max_generic_instances: usize,
     top_level_only: bool,
+    indexed_preparation: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
 ) -> Result<UnitInstancePlan, LoweringError> {
     let templates = collect_templates(names, typed, parsed_by_source)?;
     let template_by_target = templates
@@ -452,7 +467,15 @@ fn plan_unit_root_set_inner(
         }
     }
 
-    let calls_by_template = index_calls(typed, owned, parsed_by_source, &templates)?;
+    let calls_by_template = index_calls(
+        typed,
+        owned,
+        parsed_by_source,
+        &templates,
+        indexed_preparation,
+    )?;
+    let function_addresses =
+        index_explicit_function_addresses(owned, parsed_by_source, &templates)?;
     let display_reads = interpolation::index_display_reads(owned, parsed_by_source, &templates)?;
     let mut pending = roots
         .iter()
@@ -534,6 +557,9 @@ fn plan_unit_root_set_inner(
             callables.validate_arguments(&key, &substitutions, template.span)?;
         }
         callables.freeze_pointer_return(source_token, &mut pending, template.span)?;
+        for &(target, span) in &function_addresses[template_index] {
+            callables.freeze_function_address(target, &mut pending, span)?;
+        }
         let instance_recipe_facts =
             recipe_root_facts_for_instance(typed, &template.type_parameters, key.type_arguments())?;
 
@@ -603,12 +629,7 @@ fn plan_unit_root_set_inner(
                     )
                 })
                 .transpose()?;
-            if let Some((_, builtin)) =
-                super::lowering_support::builtin_display_call(typed, call, receiver)
-            {
-                if super::lowering_support::is_float_builtin(builtin) {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, *span));
-                }
+            if super::lowering_support::builtin_display_call(typed, call, receiver).is_some() {
                 continue;
             }
             let mut target_key = call_routes::resolve_unit_call_instance_with_recipe_failures(
@@ -742,6 +763,7 @@ fn plan_unit_root_set_inner(
         instances,
         runtime_type_demands,
         callables,
+        body_analysis_identity: lang_frontend::type_checking::UnitBodyAnalysisIdentity::new(typed),
     })
 }
 

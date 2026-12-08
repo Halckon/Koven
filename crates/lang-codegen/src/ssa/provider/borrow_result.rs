@@ -1,4 +1,7 @@
 //! 普通 Borrow/Value 参数 shared 结果的准入，以及非 refine 路径的 Map 借用 root 绑定。
+mod exact_preflight;
+pub(in crate::ssa) use exact_preflight::IndependentCallbackBodies;
+use exact_preflight::{checked_indexed_declaration, disjoint_scalar_elvis};
 mod branch_child;
 mod branch_child_named;
 mod closed_range_join;
@@ -50,6 +53,7 @@ pub(in crate::ssa) fn validate_declarations(
     typed: &CompilationUnitTypes,
     owned: &dyn UnitPreflightFacts,
     nullable_entry_returns: Option<&nullable_entry_return::Plans>,
+    indexed: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
 ) -> Result<(), LoweringError> {
     for callable in typed
         .signatures()
@@ -72,7 +76,11 @@ pub(in crate::ssa) fn validate_declarations(
                 })?;
             let indexed_entry = matches!(callable.target(), UnitCallableTarget::Declaration(id)
                 if nullable_entry_returns.is_some_and(|plans| plans.admits(id)));
+            let checked_indexed = indexed.is_some_and(|prepared| {
+                checked_indexed_declaration(file, names, typed, callable, prepared)
+            });
             if !indexed_entry
+                && !checked_indexed
                 && string_entry_block_return(file, names, typed, owned, callable).is_none()
                 && !branch_declaration::allows(file, names, typed, owned, callable)
                 && !nested_declaration::allows(file, names, typed, owned, callable)
@@ -85,7 +93,7 @@ pub(in crate::ssa) fn validate_declarations(
             if !matches!(contract.origin(), BorrowReturnOrigin::Parameter(index) if callable.parameters().get(index).is_some_and(|parameter| parameter.mode() == ParameterMode::Borrow))
                     || callable.receiver().is_some()
                     || callable.parameters().iter().any(|parameter| parameter.mode() == ParameterMode::Inout)
-                    || !indexed_entry && !owned.borrow_return_origins().iter().any(|fact| {
+                    || !indexed_entry && !checked_indexed && !owned.borrow_return_origins().iter().any(|fact| {
                         fact.declaration_span() == contract.marker_span()
                             && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some())
                     })
@@ -282,6 +290,7 @@ struct BindingControls<'check, 'facts> {
     allowed: Option<std::collections::BTreeSet<usize>>,
     observer_loops: &'check std::collections::BTreeSet<usize>,
     scope_indexes: Option<&'check ScopeIndexes<'facts>>,
+    independent_callbacks: &'check [Span],
 }
 
 fn validate_binding<'facts>(
@@ -296,6 +305,7 @@ fn validate_binding<'facts>(
         allowed: mut allowed_controls,
         observer_loops,
         scope_indexes,
+        independent_callbacks,
     } = controls;
     if file.source_id() != fact.marker_span().source_id() {
         return Err(lowering_error(
@@ -682,12 +692,42 @@ fn validate_binding<'facts>(
             .get_or_insert_with(Default::default)
             .insert(jump.expression().index());
     }
+    if fact.storage() == BorrowBindingStorage::BorrowedStorage
+        && fact.parent().is_none()
+        && fact.source_loan().is_some()
+    {
+        let ends = owned.borrow_results().ends();
+        let end = match scope_indexes {
+            Some(indexes) => indexes
+                .ends
+                .get_or_init(|| lexical_end::LexicalEnds::build(ends))
+                .point(fact.binding()),
+            None => {
+                let mut matching = ends.iter().filter(|end| end.binding() == fact.binding());
+                matching
+                    .next()
+                    .filter(|_| matching.next().is_none())
+                    .map(|end| end.point())
+            }
+        };
+        if let Some(UnitDropPoint::AfterStatement(end)) = end
+            && end.source_unit() == fact.binding().source_unit()
+        {
+            let admitted = disjoint_scalar_elvis(file, typed, fact.marker_span(), end);
+            if !admitted.is_empty() {
+                allowed_controls
+                    .get_or_insert_with(Default::default)
+                    .extend(admitted);
+            }
+        }
+    }
     crate::ssa::borrow_result_support::binding(
         file,
         fact.marker_span(),
         fact.storage()
             == lang_frontend::ownership_checking::BorrowBindingStorage::NewRangeDescriptor,
         &prefixes,
+        independent_callbacks,
         allowed_controls.as_ref(),
         scope,
         builtin,
@@ -750,7 +790,16 @@ pub(crate) fn validate_bindings(
     owned: &dyn UnitPreflightFacts,
     legacy_gate: bool,
 ) -> Result<(), LoweringError> {
-    validate_bindings_for_ordinary(parsed, names, typed, owned, legacy_gate, false).map(drop)
+    validate_bindings_for_ordinary(
+        parsed,
+        names,
+        typed,
+        owned,
+        legacy_gate,
+        false,
+        &IndependentCallbackBodies::default(),
+    )
+    .map(drop)
 }
 
 pub(in crate::ssa) fn validate_bindings_for_ordinary(
@@ -760,6 +809,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
     owned: &dyn UnitPreflightFacts,
     legacy_gate: bool,
     allow_derived_returns: bool,
+    independent_callbacks: &IndependentCallbackBodies,
 ) -> Result<DerivedReturns, LoweringError> {
     let mut files_by_source = None;
     let bindings: Vec<_> = owned
@@ -826,6 +876,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
                 if let Some(tail) = named_range_tail::admitted(file, names, typed, owned, fact) {
                     allowed.insert(tail.index());
                 }
+                let excluded: Vec<_> = independent_callbacks.disjoint(fact).collect();
                 validate_binding(
                     file,
                     names,
@@ -833,6 +884,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
                     owned,
                     fact,
                     BindingControls {
+                        independent_callbacks: &excluded,
                         allowed: Some(allowed),
                         observer_loops: &loops,
                         scope_indexes: Some(&scope_indexes),
@@ -905,6 +957,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
                     owned,
                     fact,
                     BindingControls {
+                        independent_callbacks: &[],
                         allowed,
                         observer_loops: &Default::default(),
                         scope_indexes: Some(&scope_indexes),

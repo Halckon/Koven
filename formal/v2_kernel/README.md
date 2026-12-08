@@ -1,0 +1,33 @@
+# `formal/v2_kernel/` — v2 内核设计期小演算机证
+
+> **性质**：非规范设计期形式化模型 · **工具链**：`leanprover/lean4:v4.14.0`（零 Mathlib） · **证据等级**：`proved (model, unbounded)`
+
+本目录落实 [v2 内核形式化验证提案](../../docs/proposals/v2-kernel-formal-verification-plan.md) §2 / §4 与 [离线所有权内核形式化验证](../../docs/proposals/offline-kernel-formal-verification.md)（T1–T5 / F-5）的设计期小演算机证。所有模块保持零第三方依赖，不修改现行 Guide 规则，也不改变生产编译器路径。
+
+## 模块清单（15 包 / 139 条无界模型级定理）
+
+| 目录 | 模块 | 对应基底 / 性质 | 定理数 | 核心证明内容 |
+|---|---|---|---:|---|
+| `kb1_drop_obligation` | `V2Kb1DropObligation` | KB1 | 10 | 三值可用性半格、D10 裸指针屏障与存活借用屏障、单轨出口清理恰好一次/零双重释放、`open` 解除外层 `deinit` 并移交字段义务 |
+| `kb2_kb3_loan_origin` | `V2Kb2Kb3LoanOrigin` | KB2 / KB3 | 10 | 任意深度 `Place` 路径重叠代数、K1 冲突矩阵单调性、Origin 并集上界与膨胀步、K3 可观察持有者保活 |
+| `kb4_capability_derivation` | `V2Kb4CapabilityDerivation` | KB4 | 8 | 能力条件合取代数与单调性、任意长度结构体 `unsat` 不可伪造、`deinit` 阻断 `Copyable`/`EarlyDrop`、`borrow T` / `Arc<T>` / `Weak<T>` 跨能力公理 |
+| `kb5_existential_abstraction` | `V2Kb5ExistentialAbstraction` | KB5 | 8 | `pack` 零隐式分配与能力位/析构表保持、X1 槽位与载荷覆盖判定、X2+X4 存在类型打开关闭 `swap`/`overwrite` 漏洞、`same` 模式保持与 K12 非对称细化 |
+| `cfg_worklist_termination` | `V2CfgWorklistTermination` | T1 / T2 | 14 | 任意块数 `B` 与槽数 `S` 下工作表转移次数严格上界 `B * (1 + 2 * S)`（不依赖转移函数单调性） |
+| `cfg_acyclic_soundness` | `V2CfgAcyclicSoundness` | T3 / T4 | 9 | 任意长度无环操作序列的抽象-具体相容保持与运行期检查可靠性（含 `init` 空槽前置条件，T3），以及 `ReplaceFrom` 逐槽合流不可分反例（T4） |
+| `kb6_kb8_cell_suspend` | `V2Kb6Kb8CellSuspend` | KB6 / KB8 | 8 | `deinit`/同步函数禁挂起（S0）、K12 挂起细化、S6 挂起前必析构与 S2 帧保留三类判定、S5 并行全帧可转移、S7 帧销毁清单无漏、K19 内部可变流向门控 |
+| `kb4_fixed_point` | `V2Kb4FixedPoint` | KB4 GFP / T5 | 9 | `D` 声明 × 7 能力 × 至多 `P` 个类型参数的泛型条件最大不动点 `7 * D * (1 + 7 * P)` 步终止上界，以及来源分析 `(holders, sites, alwaysOwned)` 单调势能严格递减（T5） |
+| `u0_aliasing_failure_safety` | `V2U0AliasingFailureSafety` | U0 AL / FS | 10 | 异分配无别名、共享只读兼容、同分配非 `cell` 及 AL7.2 活动安全引用/守卫写冲突与不可变写禁止（AL1–AL7.2）；按 `failureCleanupOrder` 逐动作执行清理的零泄漏证明与 `deinit`/二次失败确定性中止（FS1–FS5） |
+| `cfg_loop_fixpoint_soundness` | `V2CfgLoopFixpointSoundness` | F-5（带回边） | 12 | 任意迭代次数 `k : Nat` 下的循环后不动点不变量保持、全迭代具体检查可靠性（含 `init` 空槽前置条件），以及循环出口后续路径可靠性 |
+| `kb3_origin_contract_refinement` | `V2Kb3OriginContractRefinement` | K6 / K12 / K16 / K20 | 9 | 局部存储不可逃逸（K6）、任意深度前缀覆盖传递性（K16）、签名列表级合同细化可靠性（K12），以及 `into v.origins` 签名拒绝（§82） |
+| `kb2_two_phase_and_reborrow` | `V2Kb2TwoPhaseAndReborrow` | K4 / K21 | 8 | 两阶段借用预留期只读许可/写移独占禁止与激活期任意重叠借用冲突（K21），以及 K4 父持有者子借用暂停、死亡恢复与不相交豁免 |
+| `kb1_partial_move_and_replace` | `V2Kb1PartialMoveAndReplace` | K23 / K24 / K26 | 8 | `deinit` 外禁部分移出、内可移出（K23/K24）；部分移出阻断整值使用并精确扣减剩余析构数（K8）；`replace` 要求 `empty` 且保持整值可用与析构数不变（K26） |
+| `kb3_recursive_view_folding` | `V2Kb3RecursiveViewFolding` | K16（递归折叠） | 9 | 递归路径折叠幂等性、任意后缀有界深度折叠、保守前缀可靠性、递归边界覆盖任意深层访问，以及兄弟字段隔离与单调性 |
+| `kb2_closure_capture_and_escape` | `V2Kb2ClosureCaptureAndEscape` | 闭包 / L0137 / C3 | 7 | 零捕获全能力、独占捕获禁 `Copyable`（K8）、任意借用捕获触发 `L0137` 禁逃逸（无视 `from`）、只读 `Shareable` 捕获满足作用域并行 `Transferable` |
+
+## 本地与 CI 校验
+
+```bash
+python3 scripts/verify_v2_kernel_lean.py
+```
+
+脚本按 `formal/v2_kernel/v2_lean_manifest.json` 逐包执行 `lake build`、`lean -DwarningAsError=true` 与 `#print axioms` 校验，拒绝空列表、重复定理、未登记目录与非核心公理（仅允许 `propext`、`Quot.sound`、`Classical.choice`）。远端 CI 由 `.github/workflows/v2-kernel-formal.yml` 按路径触发执行。

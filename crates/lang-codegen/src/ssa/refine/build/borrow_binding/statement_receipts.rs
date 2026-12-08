@@ -146,8 +146,14 @@ impl Builder<'_, '_> {
         let result = self.statement_inner(statement)?;
         let point = UnitDropPoint::AfterStatement(id);
         if result != Lowered::Diverged {
-            self.finish_loop_resource_body(point)?;
+            let mixed = self.is_mixed_natural_cleanup(point);
+            if !mixed {
+                self.finish_loop_resource_body(point)?;
+            }
             self.drops(point)?;
+            if mixed {
+                self.finish_mixed_loop_body(point)?;
+            }
         } else {
             self.unreachable_drop_points.push(point);
         }

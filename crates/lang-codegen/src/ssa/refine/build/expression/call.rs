@@ -59,9 +59,6 @@ impl Builder<'_, '_> {
             if operand.source_unit() != self.inputs.source_unit {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
-            if crate::ssa::lowering_support::is_float_builtin(builtin) {
-                return Err(error(LoweringErrorKind::UnsupportedNode, span));
-            }
             let operand = operand.expression();
             if builtin == BuiltinType::String {
                 let receiver =
@@ -103,10 +100,11 @@ impl Builder<'_, '_> {
         } else {
             None
         };
+        let mut receiver_reads = Vec::new();
         let receiver = if is_extension {
             None
         } else {
-            self.receiver_before_arguments(call, &descriptor, span)?
+            self.receiver_before_arguments(call, &descriptor, &mut receiver_reads, span)?
         };
         if let Some(super::super::receiver::Receiver::Ready { ref loans, .. }) = receiver {
             self.pending_call_loans.extend(loans.iter().copied());
@@ -145,6 +143,7 @@ impl Builder<'_, '_> {
             .inputs
             .source_plan
             .scoped_site(self.inputs.source_token, call);
+        let mut direct_capture = None;
         let mut scoped_payloads = [None; 2];
         let mut lowered_slots: Vec<Option<Slot>> = vec![None; call_args.len()];
         let mut loans = Vec::new();
@@ -175,6 +174,26 @@ impl Builder<'_, '_> {
                     self.unreachable_drop_scopes.push(self.span(skipped));
                 }
                 return Ok(Lowered::Diverged);
+            }
+            if let Some(route) =
+                self.inputs
+                    .direct_capture_argument(call, self.unit(value_expression), param_slot)
+            {
+                if direct_capture.is_some()
+                    || call_args.len() != 0
+                    || !reserved_inout.is_empty()
+                    || !deferred_null_values.is_empty()
+                    || mode != ParameterMode::Borrow
+                    || scoped_site.is_some()
+                {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, call_arg_span));
+                }
+                direct_capture = Some(self.open_direct_capture_call(
+                    route,
+                    param_slot,
+                    self.span(value_expression),
+                )?);
+                continue;
             }
             if !descriptor.prints_line()
                 && let Some(argument) = self.nullable_when_argument(
@@ -329,6 +348,21 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Borrow
+                && let Some((loan, created, reads)) = self.borrowed_box_call_loan(
+                    call,
+                    value_expression,
+                    self.c(parameter_type),
+                    call_arg_span,
+                )?
+            {
+                loans.extend(created.iter().copied());
+                self.pending_call_loans.extend(created);
+                lowered_slots[param_slot] = Some(loan);
+                view_reads.extend(reads);
+                view_reads.push(value_expression);
+                continue;
+            }
+            if mode == ParameterMode::Borrow
                 && let Some((loan, created, field_receiver)) =
                     self.borrowed_string_field_loan(value_expression, self.c(parameter_type), span)?
             {
@@ -361,6 +395,16 @@ impl Builder<'_, '_> {
                 self.pending_call_loans.extend(created);
                 lowered_slots[param_slot] = Some(loan);
                 view_reads.extend(elem_arg);
+                continue;
+            }
+            if mode == ParameterMode::Borrow
+                && let Some((view, owner_loan)) =
+                    self.nullable_heap_place_argument(call, value_expression, parameter_type)?
+            {
+                loans.extend([owner_loan, view]);
+                self.pending_call_loans.extend([owner_loan, view]);
+                lowered_slots[param_slot] = Some(view);
+                view_reads.push(value_expression);
                 continue;
             }
             if mode == ParameterMode::Borrow
@@ -557,10 +601,22 @@ impl Builder<'_, '_> {
                 span,
             )?);
         }
-        let lowered = lowered_slots
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let lowered = if let Some(capture) = &direct_capture {
+            let mut lowered = Vec::new();
+            for (index, slot) in lowered_slots.into_iter().enumerate() {
+                if index == capture.parameter && slot.is_none() {
+                    lowered.extend_from_slice(&capture.slots);
+                } else {
+                    lowered.push(slot.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?);
+                }
+            }
+            lowered
+        } else {
+            lowered_slots
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+        };
         for value_expression in delivered {
             self.deliver(value_expression);
         }
@@ -612,6 +668,9 @@ impl Builder<'_, '_> {
                 .get(key)
                 .copied()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let callee = direct_capture
+                .as_ref()
+                .map_or(callee, |capture| capture.route.worker);
             let (receiver, r_loans) = match receiver {
                 Some(receiver) => {
                     let (operand, r_loans, r_wb) = self.receiver_at_call(receiver, span)?;
@@ -706,7 +765,14 @@ impl Builder<'_, '_> {
         if let Some(callee) = invoked_callee {
             self.drops(UnitDropPoint::AfterExpression(self.unit(callee)))?;
         }
-        self.drops(UnitDropPoint::CallReturn(call))?;
+        if let Some(capture) = direct_capture {
+            self.finish_direct_capture_call(capture, span)?;
+        } else {
+            self.drops(UnitDropPoint::CallReturn(call))?;
+        }
+        for read in receiver_reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
         if let Some(receiver_desc) = descriptor.receiver()
             && receiver_desc.mode() != ParameterMode::Value
             && let lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(receiver_expr) =

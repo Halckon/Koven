@@ -297,76 +297,57 @@ impl RuntimeRequirements {
         if module.type_ownership(ty) != Some(Ownership::MoveOnly) || !self.drop_types.insert(ty) {
             return Ok(());
         }
-        match module.type_kind(ty) {
-            Some(SsaTypeKind::Aggregate { fields, .. }) => {
-                for field in fields {
-                    self.collect_drop_type(module, *field)?;
-                }
+        let kernel_kind = match module.type_kind(ty) {
+            Some(SsaTypeKind::Aggregate { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::Aggregate
             }
-            Some(SsaTypeKind::TaggedUnion { variants, .. }) => {
-                for payload in variants {
-                    self.collect_drop_type(module, *payload)?;
-                }
+            Some(SsaTypeKind::TaggedUnion { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::TaggedUnion
             }
-            Some(SsaTypeKind::HeapOwner { payload, .. }) => {
-                self.needs_free = true;
-                let payload = payload.ok_or_else(|| {
-                    LlvmAdapterError::InvalidSsa(
-                        "drop operand 使用尚未定义 payload 的 heap owner".to_owned(),
-                    )
-                })?;
-                self.collect_drop_type(module, payload)?;
+            Some(SsaTypeKind::HeapOwner { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::HeapOwner
             }
-            Some(SsaTypeKind::SharedOwner { payload, .. }) => {
-                self.needs_free = true;
-                let payload = payload.ok_or_else(|| {
-                    LlvmAdapterError::InvalidSsa(
-                        "drop operand 使用尚未定义 payload 的 shared owner".to_owned(),
-                    )
-                })?;
-                self.collect_drop_type(module, payload)?;
+            Some(SsaTypeKind::SharedOwner { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::SharedOwner
             }
-            Some(
-                SsaTypeKind::NullableHandle { inner } | SsaTypeKind::InlineNullable { inner, .. },
-            ) => {
-                self.collect_drop_type(module, *inner)?;
+            Some(SsaTypeKind::NullableHandle { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::NullableHandle
             }
-            Some(SsaTypeKind::SequentialContainer { element, .. }) => {
-                self.needs_free = true;
-                self.collect_drop_type(module, *element)?;
+            Some(SsaTypeKind::InlineNullable { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::InlineNullable
             }
-            Some(SsaTypeKind::MapContainer { key, value, .. }) => {
-                self.needs_free = true;
-                self.collect_drop_type(module, *key)?;
-                self.collect_drop_type(module, *value)?;
+            Some(SsaTypeKind::SequentialContainer { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::SequentialContainer
             }
-            Some(SsaTypeKind::StringOwner) => self.needs_free = true,
+            Some(SsaTypeKind::MapContainer { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::MapContainer
+            }
+            Some(SsaTypeKind::StringOwner) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::StringOwner
+            }
             Some(SsaTypeKind::ScopedOwningCallable) => {
-                return Err(LlvmAdapterError::Unsupported(
-                    "scoped owning callable has no LLVM drop glue".to_owned(),
-                ));
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::ScopedOwningCallable
             }
             Some(SsaTypeKind::Opaque { .. }) => {
-                return Err(LlvmAdapterError::Unsupported(
-                    "opaque MoveOnly 类型没有可生成的 drop glue".to_owned(),
-                ));
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::Opaque
             }
-            Some(
-                SsaTypeKind::ZeroSized { .. }
-                | SsaTypeKind::FunctionPointer { .. }
-                | SsaTypeKind::CallableView { .. },
-            ) => {}
-            Some(SsaTypeKind::ConcreteClosure { captures, .. }) => {
-                for capture in captures {
-                    if capture.mode == ClosureCaptureMode::Owned {
-                        self.collect_drop_type(module, capture.ty)?;
-                    }
-                }
+            Some(SsaTypeKind::ZeroSized { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::ZeroSized
             }
-            Some(SsaTypeKind::RangeView { .. } | SsaTypeKind::SharedReference { .. }) => {
-                return Err(LlvmAdapterError::InvalidSsa(
-                    "shared reference cannot enter owned drop glue collection".to_owned(),
-                ));
+            Some(SsaTypeKind::FunctionPointer { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::FunctionPointer
+            }
+            Some(SsaTypeKind::CallableView { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::CallableView
+            }
+            Some(SsaTypeKind::ConcreteClosure { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::ConcreteClosure
+            }
+            Some(SsaTypeKind::RangeView { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::RangeView
+            }
+            Some(SsaTypeKind::SharedReference { .. }) => {
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::SharedReference
             }
             Some(
                 SsaTypeKind::Unit
@@ -378,9 +359,85 @@ impl RuntimeRequirements {
                 | SsaTypeKind::Integer { .. },
             )
             | None => {
-                return Err(LlvmAdapterError::InvalidSsa(
-                    "Copyable 或未知类型进入 drop glue 收集".to_owned(),
-                ));
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::PrimitiveOrUnknown
+            }
+        };
+        use lang_codegen_kernel::runtime_drop_glue_gate::{
+            DropGlueAction, classify_drop_glue_action, drop_glue_needs_free,
+        };
+        if drop_glue_needs_free(kernel_kind) {
+            self.needs_free = true;
+        }
+        match classify_drop_glue_action(kernel_kind) {
+            DropGlueAction::FreeLeaf | DropGlueAction::NoOp => {}
+            DropGlueAction::RecurseNoFree | DropGlueAction::FreeAndRecurse => {
+                match module.type_kind(ty) {
+                    Some(SsaTypeKind::Aggregate { fields, .. }) => {
+                        for field in fields {
+                            self.collect_drop_type(module, *field)?;
+                        }
+                    }
+                    Some(SsaTypeKind::TaggedUnion { variants, .. }) => {
+                        for payload in variants {
+                            self.collect_drop_type(module, *payload)?;
+                        }
+                    }
+                    Some(SsaTypeKind::HeapOwner { payload, .. }) => {
+                        let payload = payload.ok_or_else(|| {
+                            LlvmAdapterError::InvalidSsa(
+                                "drop operand 使用尚未定义 payload 的 heap owner".to_owned(),
+                            )
+                        })?;
+                        self.collect_drop_type(module, payload)?;
+                    }
+                    Some(SsaTypeKind::SharedOwner { payload, .. }) => {
+                        let payload = payload.ok_or_else(|| {
+                            LlvmAdapterError::InvalidSsa(
+                                "drop operand 使用尚未定义 payload 的 shared owner".to_owned(),
+                            )
+                        })?;
+                        self.collect_drop_type(module, payload)?;
+                    }
+                    Some(
+                        SsaTypeKind::NullableHandle { inner }
+                        | SsaTypeKind::InlineNullable { inner, .. },
+                    ) => {
+                        self.collect_drop_type(module, *inner)?;
+                    }
+                    Some(SsaTypeKind::SequentialContainer { element, .. }) => {
+                        self.collect_drop_type(module, *element)?;
+                    }
+                    Some(SsaTypeKind::MapContainer { key, value, .. }) => {
+                        self.collect_drop_type(module, *key)?;
+                        self.collect_drop_type(module, *value)?;
+                    }
+                    Some(SsaTypeKind::ConcreteClosure { captures, .. }) => {
+                        for capture in captures {
+                            if capture.mode == ClosureCaptureMode::Owned {
+                                self.collect_drop_type(module, capture.ty)?;
+                            }
+                        }
+                    }
+                    _ => unreachable!("kernel DropGlueAction matches classified SsaTypeKind"),
+                }
+            }
+            DropGlueAction::Unsupported => {
+                let reason = match module.type_kind(ty) {
+                    Some(SsaTypeKind::ScopedOwningCallable) => {
+                        "scoped owning callable has no LLVM drop glue"
+                    }
+                    _ => "opaque MoveOnly 类型没有可生成的 drop glue",
+                };
+                return Err(LlvmAdapterError::Unsupported(reason.to_owned()));
+            }
+            DropGlueAction::InvalidSsa => {
+                let reason = match module.type_kind(ty) {
+                    Some(SsaTypeKind::RangeView { .. } | SsaTypeKind::SharedReference { .. }) => {
+                        "shared reference cannot enter owned drop glue collection"
+                    }
+                    _ => "Copyable 或未知类型进入 drop glue 收集",
+                };
+                return Err(LlvmAdapterError::InvalidSsa(reason.to_owned()));
             }
         }
         Ok(())

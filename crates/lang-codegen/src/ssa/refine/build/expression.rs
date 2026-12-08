@@ -1,6 +1,8 @@
 //! Expressions in the refined CFG.
 #[path = "expression/call.rs"]
 mod call;
+#[path = "expression/direct_capture_call.rs"]
+mod direct_capture_call;
 #[path = "expression/elvis.rs"]
 mod elvis;
 #[path = "expression/nullable_argument.rs"]
@@ -241,6 +243,10 @@ impl Builder<'_, '_> {
                 }
                 self.owner_name(expression, span).map(Lowered::Value)
             }
+            Expression::CallableReference { receiver: None, .. } => self
+                .form_known_function(expression, span)?
+                .map(|(slot, _)| Lowered::Value(slot))
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span)),
             Expression::Member { .. } if self.is_object_type(self.expression_type(expression)?) => {
                 let ty = self.expression_type(expression)?;
                 let aggregate = self.ssa_type(ty, span)?;
@@ -599,6 +605,11 @@ impl Builder<'_, '_> {
                 // The selected RHS becomes the Elvis result without a second owner.
                 self.deliver(right);
                 return Ok(Lowered::Value(value));
+            }
+            if let Some(payload) =
+                crate::ssa::refine::elvis::copyable_value_join(self.inputs, expression, left, right)
+            {
+                return self.copyable_elvis_join(expression, left, right, payload, span);
             }
             if let Some(payload) = crate::ssa::refine::elvis::returning_scalar_parameter(
                 self.inputs,

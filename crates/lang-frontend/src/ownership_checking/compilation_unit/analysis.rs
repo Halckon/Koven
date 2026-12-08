@@ -69,7 +69,10 @@ pub(super) fn analyze_inner(
             #[cfg(test)]
             finite_route: super::finite_route::TestPolicy::Normal,
             select_nested: !constant_control,
+            stage_indexed_local: false,
+            publish_indexed_local: false,
         },
+        None,
     )
 }
 
@@ -78,6 +81,8 @@ pub(super) struct AnalysisPolicy {
     #[cfg(test)]
     pub(super) finite_route: super::finite_route::TestPolicy,
     pub(super) select_nested: bool,
+    pub(super) stage_indexed_local: bool,
+    pub(super) publish_indexed_local: bool,
 }
 
 pub(super) fn analyze_inner_with_policy(
@@ -87,12 +92,15 @@ pub(super) fn analyze_inner_with_policy(
     environment: &TypeEnvironment,
     typed: &CompilationUnitTypes,
     policy: AnalysisPolicy,
+    mixed_loop: Option<&super::super::mixed_loop_cleanup::Capture>,
 ) -> Result<AnalysisOutput, OwnershipCheckingError> {
     let AnalysisPolicy {
         constant_control,
         #[cfg(test)]
             finite_route: finite_policy,
         select_nested,
+        stage_indexed_local,
+        publish_indexed_local,
     } = policy;
     if !typed.is_compatible_with_raw(sources, inputs, names, environment) {
         return Err(OwnershipCheckingError::MismatchedCompilationUnitTypes);
@@ -119,6 +127,10 @@ pub(super) fn analyze_inner_with_policy(
 
     let closure_inputs = closure_inputs.with_marker_reader(marker_reader.clone());
     let closure_inputs = closure_inputs.with_nullable_recurrence(nullable_recurrence.as_ref());
+    let closure_inputs = closure_inputs
+        .with_mixed_loop(mixed_loop)
+        .with_indexed_local_probe(stage_indexed_local)
+        .with_indexed_local_publication(publish_indexed_local);
     let mut dataflow = dataflow::analyze(
         sources,
         inputs,
@@ -432,6 +444,36 @@ pub fn check_compilation_unit_ownership(
         typed.types(),
         false,
     )
+}
+
+pub(in crate::ownership_checking) fn check_with_mixed_loop_capture(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    capture: &super::super::mixed_loop_cleanup::Capture,
+    publish_indexed_local: bool,
+) -> Result<CompilationUnitOwnership, OwnershipCheckingError> {
+    let output = analyze_inner_with_policy(
+        sources,
+        inputs,
+        names.names(),
+        environment,
+        typed.types(),
+        AnalysisPolicy {
+            constant_control: false,
+            #[cfg(test)]
+            finite_route: super::finite_route::TestPolicy::Normal,
+            select_nested: true,
+            stage_indexed_local: publish_indexed_local,
+            publish_indexed_local,
+        },
+        Some(capture),
+    )?;
+    #[cfg(feature = "d10-catalog-experiment")]
+    let output = output.0;
+    Ok(output)
 }
 
 /// 同一 producer 的诊断入口；上游资格在产物中继承，constant control 仍为普通保守遍历。

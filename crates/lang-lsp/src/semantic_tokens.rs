@@ -83,6 +83,7 @@ pub(crate) fn semantic_tokens_full(
     let parsed_file = parsed_files.iter().find(|p| p.source_id() == source_id);
 
     let mutable_spans = collect_mutable_spans(parsed_files);
+    let companion_const_spans = collect_companion_constant_spans(parsed_files);
     let assignment_writes = collect_assignment_write_spans(parsed_file);
 
     // Pre-index all target classifications once in O(D + M + L) so reference lookup is O(log N).
@@ -100,8 +101,14 @@ pub(crate) fn semantic_tokens_full(
         })
         .map(|su| su.id())
         .collect();
-    let target_index =
-        build_target_index(names, typed, parsed_files, &mutable_spans, &embedded_units);
+    let target_index = build_target_index(
+        names,
+        typed,
+        parsed_files,
+        &mutable_spans,
+        &companion_const_spans,
+        &embedded_units,
+    );
 
     // Map `(line, start_col_utf16) -> (length_utf16, token_type, token_modifiers)`.
     let mut raw: BTreeMap<(u32, u32), (u32, u32, u32)> = BTreeMap::new();
@@ -202,8 +209,12 @@ pub(crate) fn semantic_tokens_full(
             if sym.is_synthetic() || sym.span().source_id() != source_id {
                 continue;
             }
-            if let Some((tt, mods)) = classify_local_symbol(sym.kind(), sym.span(), &mutable_spans)
+            if let Some((tt, mut mods)) =
+                classify_local_symbol(sym.kind(), sym.span(), &mutable_spans)
             {
+                if companion_const_spans.contains(&sym.span()) {
+                    mods |= MOD_STATIC;
+                }
                 record_span(sources, sym.span(), tt, mods | MOD_DECLARATION, &mut raw)?;
             }
         }
@@ -376,6 +387,7 @@ fn build_target_index(
     typed: Option<&CompilationUnitTypes>,
     parsed_files: &[ParsedFile],
     mutable_spans: &[Span],
+    companion_const_spans: &[Span],
     embedded_units: &[SourceUnitId],
 ) -> BTreeMap<TargetKey, (u32, u32)> {
     let mut index: BTreeMap<TargetKey, (u32, u32)> = BTreeMap::new();
@@ -385,9 +397,13 @@ fn build_target_index(
         let su = unit_names.source_unit();
         for sym in unit_names.resolution().symbols() {
             if !sym.is_synthetic()
-                && let Some(entry) = classify_local_symbol(sym.kind(), sym.span(), mutable_spans)
+                && let Some((tt, mut mods)) =
+                    classify_local_symbol(sym.kind(), sym.span(), mutable_spans)
             {
-                index.insert(target_key(su, sym.span()), entry);
+                if companion_const_spans.contains(&sym.span()) {
+                    mods |= MOD_STATIC;
+                }
+                index.insert(target_key(su, sym.span()), (tt, mods));
             }
         }
     }
@@ -573,4 +589,36 @@ fn classify_local_symbol(
     let is_mutable = matches!(kind, FrontSymbolKind::Variable | FrontSymbolKind::Field)
         && mutable_spans.contains(&span);
     crate::semantic_tokens_kernel::local_symbol_token_class(kind, is_mutable)
+}
+
+fn collect_companion_constant_spans(parsed_files: &[ParsedFile]) -> Vec<Span> {
+    let mut out = Vec::new();
+    for parsed in parsed_files {
+        for (_, node) in parsed.ast().items().iter() {
+            if let Item::Companion(comp) = node.payload() {
+                for &member_id in &comp.body.members {
+                    let Ok(member_node) = parsed.ast().items().get(member_id) else {
+                        continue;
+                    };
+                    let payload = match member_node.payload() {
+                        Item::Modified { declaration, .. } => parsed
+                            .ast()
+                            .items()
+                            .get(*declaration)
+                            .ok()
+                            .map(|n| n.payload()),
+                        other => Some(other),
+                    };
+                    if let Some(Item::Constant {
+                        name: NameMarker::Present(s),
+                        ..
+                    }) = payload
+                    {
+                        out.push(*s);
+                    }
+                }
+            }
+        }
+    }
+    out
 }

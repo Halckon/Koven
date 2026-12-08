@@ -637,6 +637,7 @@ impl Builder<'_, '_> {
         self.end_enclosing_index_receiver_loans(span)?;
         self.finish_return_drops(UnitDropPoint::ControlTransfer(self.unit(expression)), span)?;
         let unit_return = self.is_unit(self.inputs.return_type);
+        self.arm_mixed_loop_return(self.unit(expression), unit_return && value.is_none(), span)?;
         self.owner_return(expression, result, unit_return, span)?;
         self.invariant_return_emitted(invariant.as_ref(), span)?;
         Ok(Lowered::Diverged)

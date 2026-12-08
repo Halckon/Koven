@@ -104,6 +104,43 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )?;
                 self.values.insert(*result, tag.into());
             }
+            Operation::SharedTaggedPayloadLoan { base, variant } => {
+                let [EntityId::Loan(result)] = instruction.results.as_slice() else {
+                    return Err(invalid_result_count(
+                        "shared tagged payload loan",
+                        1,
+                        instruction.results.len(),
+                    ));
+                };
+                let source = PlaceAccess::Loan(*base);
+                let pointer = tagged::payload_from_place(
+                    &self.builder,
+                    self.dependencies.type_map,
+                    access_type(self.function, source)?,
+                    *variant,
+                    self.access(source)?,
+                    &format!("l{}", result.index()),
+                )?;
+                self.loans.insert(*result, pointer);
+            }
+            Operation::BorrowedTaggedDiscriminant { source } => {
+                let [result] = results.as_slice() else {
+                    return Err(invalid_result_count(
+                        "borrowed tagged discriminant",
+                        1,
+                        results.len(),
+                    ));
+                };
+                let source = PlaceAccess::Loan(*source);
+                let tag = tagged::discriminant_from_place(
+                    &self.builder,
+                    self.dependencies.type_map,
+                    access_type(self.function, source)?,
+                    self.access(source)?,
+                    &value_name(*result),
+                )?;
+                self.values.insert(*result, tag.into());
+            }
             _ => {
                 return Err(unsupported(
                     "internal dispatch invariant violated: operation belongs to another lowering family",

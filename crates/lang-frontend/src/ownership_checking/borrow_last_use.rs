@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     ast::{ExpressionId, StatementId},
-    parser::{Expression, Item, ParsedFile, Statement, StringPart, VariableKind},
+    parser::{BinaryOperator, Expression, Item, ParsedFile, Statement, StringPart, VariableKind},
 };
 
 use super::{
@@ -26,7 +26,15 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
         elements: &[StatementId],
         root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
     ) -> Result<Option<Self>, OwnershipCheckingError> {
-        Self::build_with_closed_control(parsed, elements, root, None)
+        Self::build_with_closed_control(
+            parsed,
+            elements,
+            root,
+            None,
+            |_, _| false,
+            |_, _, _| false,
+            |_| false,
+        )
     }
 
     pub(crate) fn build_with_closed_control(
@@ -34,6 +42,9 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
         elements: &[StatementId],
         mut root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
         closed_control: Option<(StatementId, ExpressionId, &[StatementId])>,
+        ordinary_destructuring: impl Fn(StatementId, ExpressionId) -> bool,
+        copyable_elvis: impl Fn(ExpressionId, ExpressionId, ExpressionId) -> bool,
+        independent_lambda: impl Fn(ExpressionId) -> bool,
     ) -> Result<Option<Self>, OwnershipCheckingError> {
         let mut declares_borrow = false;
         for &statement in elements {
@@ -67,6 +78,11 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
                     };
                     *initializer
                 }
+                Statement::LocalDestructuring { initializer, .. }
+                    if ordinary_destructuring(statement, *initializer) =>
+                {
+                    *initializer
+                }
                 Statement::For { source, .. }
                     if closed_control.is_some_and(|(control, source_operand, _)| {
                         control == statement && source_operand == *source
@@ -87,7 +103,14 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
                 Some((choice, condition, _)) if choice == statement => condition,
                 _ => expression,
             };
-            let Some(uses) = expression_uses(parsed, expression, &mut root)? else {
+            let Some(uses) = expression_uses(
+                parsed,
+                expression,
+                &mut root,
+                &copyable_elvis,
+                &independent_lambda,
+            )?
+            else {
                 return Ok(None);
             };
             future.extend(uses);
@@ -114,6 +137,8 @@ fn expression_uses<S: Copy + Ord>(
     parsed: &ParsedFile,
     expression: ExpressionId,
     root: &mut impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
+    copyable_elvis: &impl Fn(ExpressionId, ExpressionId, ExpressionId) -> bool,
+    independent_lambda: &impl Fn(ExpressionId) -> bool,
 ) -> Result<Option<BTreeSet<S>>, OwnershipCheckingError> {
     let mut uses = BTreeSet::new();
     let mut pending = vec![expression];
@@ -148,6 +173,20 @@ fn expression_uses<S: Copy + Ord>(
             } if is_supported_straight_line_binary_op(*operator) => {
                 pending.extend([*left, *right]);
             }
+            Expression::Binary {
+                left,
+                operator: BinaryOperator::Elvis,
+                right,
+                ..
+            } if copyable_elvis(expression, *left, *right) => {
+                // Conservatively union uses of both arms. The same walker
+                // still rejects captures, opaque blocks and control transfers.
+                pending.extend([*left, *right]);
+            }
+            // Typed receiver-free references carry no local capture. A lambda is
+            // opaque unless the caller proves its complete capture set independent.
+            Expression::CallableReference { receiver: None, .. } => {}
+            Expression::Lambda { .. } if independent_lambda(expression) => {}
             Expression::Assignment { target, value, .. } => pending.extend([*target, *value]),
             Expression::Member {
                 receiver,

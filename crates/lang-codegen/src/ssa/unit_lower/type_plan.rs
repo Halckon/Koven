@@ -14,8 +14,9 @@ use lang_frontend::{
     },
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypes, IntrinsicTypeConstructor, UnitCallTarget,
-        UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeRefId,
+        BuiltinType, CompilationUnitTypes, IntegerOperationKind, IntrinsicTypeConstructor,
+        UnitCallTarget, UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitTypeRefId,
     },
 };
 
@@ -207,15 +208,18 @@ pub(in crate::ssa) fn intern_body_scalar_types(
                 types.intern(module, typed, ty, span)?;
             }
         }
-        if typed
+        let integer_operation = typed
             .integer_operation(expression)
-            .is_some_and(|descriptor| {
-                descriptor.kind()
-                    == lang_frontend::type_checking::IntegerOperationKind::CheckedConvert
-            })
-            || checked_operand_type(parsed, instance, typed, expression, concrete)?
-                .and_then(|ty| builtin_type(typed, ty))
-                .is_some_and(is_integer_builtin)
+            .map(|operation| operation.kind());
+        if integer_operation == Some(IntegerOperationKind::ConvertOrNull) {
+            types.intern(module, typed, concrete, span)?;
+        }
+        if matches!(
+            integer_operation,
+            Some(IntegerOperationKind::CheckedConvert | IntegerOperationKind::ConvertOrNull)
+        ) || checked_operand_type(parsed, instance, typed, expression, concrete)?
+            .and_then(|ty| builtin_type(typed, ty))
+            .is_some_and(is_integer_builtin)
         {
             let boolean = typed
                 .types()

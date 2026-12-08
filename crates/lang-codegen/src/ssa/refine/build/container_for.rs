@@ -105,7 +105,7 @@ impl Builder<'_, '_> {
         let frame = self.loops.pop().expect("loop frame pushed above");
         self.leave(mark, span)?;
         if reached {
-            self.goto(header, span)?;
+            self.emit_loop_fallthrough_backedge(frame, span)?;
         }
         // Every `break` already dropped at `LoopExit` on its own path.
         self.temporaries = exit_temporaries;
@@ -118,6 +118,45 @@ impl Builder<'_, '_> {
         let mark = self.enter(exit);
         self.leave_unclaimed(mark, span)?;
         Ok(Lowered::Unit)
+    }
+
+    /// Advance the active iteration provider on a normal backedge. Plain and
+    /// condition loops have no cursor; their headers resume without a step.
+    fn prepare_loop_backedge(&mut self, frame: LoopFrame, span: Span) -> Result<(), LoweringError> {
+        match (frame.seq_for, frame.map_for) {
+            (None, None) => Ok(()),
+            (Some(seq), None) => self.advance_sequential_cursor(seq, span),
+            (None, Some(map)) => {
+                let next = self.value(
+                    ROp::MapIterationNext {
+                        source: map.source_loan,
+                        cursor: map.cursor,
+                    },
+                    EntityType::Value(map.cursor_ty),
+                    span,
+                )?;
+                self.push(ROp::Alias { source: next }, vec![map.cursor], span)
+            }
+            (Some(_), Some(_)) => Err(error(LoweringErrorKind::InvalidModel, span)),
+        }
+    }
+
+    pub(super) fn emit_loop_fallthrough_backedge(
+        &mut self,
+        frame: LoopFrame,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        self.prepare_loop_backedge(frame, span)?;
+        self.goto(frame.continue_target, span)
+    }
+
+    fn emit_active_loop_fallthrough_backedge(&mut self, span: Span) -> Result<(), LoweringError> {
+        let frame = self
+            .loops
+            .last()
+            .copied()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        self.emit_loop_fallthrough_backedge(frame, span)
     }
 
     /// `break` / `continue`: pending call loans and views end before drops and branch.
@@ -156,19 +195,8 @@ impl Builder<'_, '_> {
         }
         self.drop_interpolation_prefixes(self.loops.len(), span)?;
         self.drops(UnitDropPoint::ControlTransfer(self.unit(expression)))?;
-        if !is_break && let Some(seq) = frame.seq_for {
-            self.advance_sequential_cursor(seq, span)?;
-        }
-        if !is_break && let Some(map_for) = frame.map_for {
-            let next = self.value(
-                ROp::MapIterationNext {
-                    source: map_for.source_loan,
-                    cursor: map_for.cursor,
-                },
-                EntityType::Value(map_for.cursor_ty),
-                span,
-            )?;
-            self.push(ROp::Alias { source: next }, vec![map_for.cursor], span)?;
+        if !is_break {
+            self.prepare_loop_backedge(frame, span)?;
         }
         if is_break && frame.seq_for.is_none() && frame.map_for.is_none() {
             // This path leaves the loop: owners dying at `LoopExit` drop here, ending any
@@ -244,6 +272,7 @@ impl Builder<'_, '_> {
             jump_span,
         )?;
         self.invariant_jump_exit(invariant.as_ref(), is_break, target, jump_span)?;
+        self.arm_mixed_loop_goto(self.unit(expression), frame, is_break, target, jump_span)?;
         self.terminate(RTerm::Goto(target), jump_span)?;
         self.arm_break_emitted(arm_break, target, jump_span)?;
         self.cb_break_emitted(cb, jump_span)?;
@@ -540,17 +569,7 @@ impl Builder<'_, '_> {
         };
         self.leave(mark, span)?;
         if reached {
-            let next = self.value(
-                ROp::Binary {
-                    operator: BinaryOperator::Add,
-                    left: cursor,
-                    right: step,
-                },
-                EntityType::Value(int_ty),
-                span,
-            )?;
-            self.push(ROp::Alias { source: next }, vec![cursor], span)?;
-            self.goto(header, span)?;
+            self.emit_active_loop_fallthrough_backedge(span)?;
         }
 
         self.temporaries = exhausted_temporaries;
@@ -768,16 +787,7 @@ impl Builder<'_, '_> {
         let reached = self.statement(loop_body)? != Lowered::Diverged;
         self.leave(mark, span)?;
         if reached {
-            let next = self.value(
-                ROp::MapIterationNext {
-                    source: source_loan,
-                    cursor,
-                },
-                EntityType::Value(cursor_ty),
-                span,
-            )?;
-            self.push(ROp::Alias { source: next }, vec![cursor], span)?;
-            self.goto(header, span)?;
+            self.emit_active_loop_fallthrough_backedge(span)?;
         }
 
         self.temporaries = exhausted_temporaries;

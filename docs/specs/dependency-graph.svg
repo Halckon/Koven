@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="5112" height="3520" viewBox="0 0 5112 3520" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="5112" height="3988" viewBox="0 0 5112 3988" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="5112" height="3520" fill="#ffffff"/>
+  <rect width="5112" height="3988" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，595 份）</text>
-  <rect x="384" y="30" width="2392" height="3418" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，616 份）</text>
+  <rect x="384" y="30" width="2392" height="3886" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="1580" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="2840" y="186" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="2980" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -33,6 +33,9 @@
   <path d="M 524 2964 C 524 2996, 524 2996, 524 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 3120 C 524 3152, 524 3152, 524 3184" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 3276 C 524 3308, 524 3308, 524 3340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 3432 C 524 3464, 524 3464, 524 3496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 3588 C 524 3620, 524 3620, 524 3652" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 3744 C 524 3776, 524 3776, 524 3808" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1580 92, 1580 257, 2860 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1752 92, 1752 266, 3204 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -130,111 +133,126 @@
   <text x="1052" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0570</text>
   <text x="1052" y="261" text-anchor="middle" font-size="13">Result 丢弃诊断</text>
   <rect x="1196" y="220" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="1316" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0634</text>
+  <text x="1316" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0655</text>
   <text x="1316" y="261" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="1316" y="279" text-anchor="middle" font-size="13">n-kernel/inlin</text>
-  <text x="1316" y="297" text-anchor="middle" font-size="13">e_nullable_ni…</text>
+  <text x="1316" y="279" text-anchor="middle" font-size="13">n-kernel/direc</text>
+  <text x="1316" y="297" text-anchor="middle" font-size="13">t_field_disjo…</text>
   <rect x="404" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0635</text>
+  <text x="524" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0656</text>
   <text x="524" y="417" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="435" text-anchor="middle" font-size="13">n-kernel/ssa_t</text>
-  <text x="524" y="453" text-anchor="middle" font-size="13">ype_ownership…</text>
+  <text x="524" y="435" text-anchor="middle" font-size="13">n-kernel/rebor</text>
+  <text x="524" y="453" text-anchor="middle" font-size="13">row_end_gate …</text>
   <rect x="404" y="532" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0636</text>
+  <text x="524" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0657</text>
   <text x="524" y="573" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="591" text-anchor="middle" font-size="13">n-kernel/call_</text>
-  <text x="524" y="609" text-anchor="middle" font-size="13">abi_arity 调用 …</text>
+  <text x="524" y="591" text-anchor="middle" font-size="13">n-kernel/eleme</text>
+  <text x="524" y="609" text-anchor="middle" font-size="13">nt_swap_gate …</text>
   <rect x="404" y="688" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0637</text>
+  <text x="524" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0658</text>
   <text x="524" y="729" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="747" text-anchor="middle" font-size="13">n-kernel/targe</text>
-  <text x="524" y="765" text-anchor="middle" font-size="13">t_layout_alig…</text>
+  <text x="524" y="747" text-anchor="middle" font-size="13">n-kernel/recei</text>
+  <text x="524" y="765" text-anchor="middle" font-size="13">ver_field_gat…</text>
   <rect x="404" y="844" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-0638</text>
+  <text x="524" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-0659</text>
   <text x="524" y="885" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="903" text-anchor="middle" font-size="13">n-kernel/ssa_v</text>
-  <text x="524" y="921" text-anchor="middle" font-size="13">erify_type_ru…</text>
+  <text x="524" y="903" text-anchor="middle" font-size="13">n-kernel/root_</text>
+  <text x="524" y="921" text-anchor="middle" font-size="13">exchange_gate…</text>
   <rect x="404" y="1000" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1023" text-anchor="middle" font-size="13" font-weight="600">SPEC-0639</text>
+  <text x="524" y="1023" text-anchor="middle" font-size="13" font-weight="600">SPEC-0660</text>
   <text x="524" y="1041" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="1059" text-anchor="middle" font-size="13">n-kernel/llvm_</text>
-  <text x="524" y="1077" text-anchor="middle" font-size="13">int_width LLV…</text>
+  <text x="524" y="1059" text-anchor="middle" font-size="13">n-kernel/closu</text>
+  <text x="524" y="1077" text-anchor="middle" font-size="13">re_root_take_…</text>
   <rect x="404" y="1156" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-0640</text>
+  <text x="524" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-0661</text>
   <text x="524" y="1197" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="1215" text-anchor="middle" font-size="13">n-kernel/tagge</text>
-  <text x="524" y="1233" text-anchor="middle" font-size="13">d_union_stora…</text>
+  <text x="524" y="1215" text-anchor="middle" font-size="13">n-kernel/borro</text>
+  <text x="524" y="1233" text-anchor="middle" font-size="13">w_return_gate…</text>
   <rect x="404" y="1312" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1335" text-anchor="middle" font-size="13" font-weight="600">SPEC-0641</text>
+  <text x="524" y="1335" text-anchor="middle" font-size="13" font-weight="600">SPEC-0662</text>
   <text x="524" y="1353" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="1371" text-anchor="middle" font-size="13">n-kernel/e2_oc</text>
-  <text x="524" y="1389" text-anchor="middle" font-size="13">currence_boun…</text>
+  <text x="524" y="1371" text-anchor="middle" font-size="13">n-kernel/scope</text>
+  <text x="524" y="1389" text-anchor="middle" font-size="13">d_worker_gate…</text>
   <rect x="404" y="1468" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1491" text-anchor="middle" font-size="13" font-weight="600">SPEC-0642</text>
+  <text x="524" y="1491" text-anchor="middle" font-size="13" font-weight="600">SPEC-0663</text>
   <text x="524" y="1509" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="1527" text-anchor="middle" font-size="13">n-kernel/deini</text>
-  <text x="524" y="1545" text-anchor="middle" font-size="13">t_signature_g…</text>
+  <text x="524" y="1527" text-anchor="middle" font-size="13">n-kernel/runti</text>
+  <text x="524" y="1545" text-anchor="middle" font-size="13">me_drop_glue_…</text>
   <rect x="404" y="1624" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1647" text-anchor="middle" font-size="13" font-weight="600">SPEC-0643</text>
+  <text x="524" y="1647" text-anchor="middle" font-size="13" font-weight="600">SPEC-0664</text>
   <text x="524" y="1665" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="1683" text-anchor="middle" font-size="13">n-kernel/calla</text>
-  <text x="524" y="1701" text-anchor="middle" font-size="13">ble_view_admi…</text>
+  <text x="524" y="1683" text-anchor="middle" font-size="13">n-kernel/scala</text>
+  <text x="524" y="1701" text-anchor="middle" font-size="13">r_op_contract…</text>
   <rect x="404" y="1780" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1803" text-anchor="middle" font-size="13" font-weight="600">SPEC-0644</text>
+  <text x="524" y="1803" text-anchor="middle" font-size="13" font-weight="600">SPEC-0665</text>
   <text x="524" y="1821" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="1839" text-anchor="middle" font-size="13">n-kernel/named</text>
-  <text x="524" y="1857" text-anchor="middle" font-size="13">_type_identit…</text>
+  <text x="524" y="1839" text-anchor="middle" font-size="13">n-kernel/stora</text>
+  <text x="524" y="1857" text-anchor="middle" font-size="13">ge_op_contrac…</text>
   <rect x="404" y="1936" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1959" text-anchor="middle" font-size="13" font-weight="600">SPEC-0645</text>
+  <text x="524" y="1959" text-anchor="middle" font-size="13" font-weight="600">SPEC-0666</text>
   <text x="524" y="1977" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="1995" text-anchor="middle" font-size="13">n-kernel/closu</text>
-  <text x="524" y="2013" text-anchor="middle" font-size="13">re_capture_sl…</text>
+  <text x="524" y="1995" text-anchor="middle" font-size="13">n-kernel/text_</text>
+  <text x="524" y="2013" text-anchor="middle" font-size="13">op_contract 字…</text>
   <rect x="404" y="2092" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="2115" text-anchor="middle" font-size="13" font-weight="600">SPEC-0646</text>
+  <text x="524" y="2115" text-anchor="middle" font-size="13" font-weight="600">SPEC-0667</text>
   <text x="524" y="2133" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="2151" text-anchor="middle" font-size="13">n-kernel/decim</text>
-  <text x="524" y="2169" text-anchor="middle" font-size="13">al_buffer_bou…</text>
+  <text x="524" y="2151" text-anchor="middle" font-size="13">n-kernel/abi_b</text>
+  <text x="524" y="2169" text-anchor="middle" font-size="13">oundary_bindi…</text>
   <rect x="404" y="2248" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="2271" text-anchor="middle" font-size="13" font-weight="600">SPEC-0647</text>
+  <text x="524" y="2271" text-anchor="middle" font-size="13" font-weight="600">SPEC-0668</text>
   <text x="524" y="2289" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="2307" text-anchor="middle" font-size="13">n-kernel/map_c</text>
-  <text x="524" y="2325" text-anchor="middle" font-size="13">ontainer_admi…</text>
+  <text x="524" y="2307" text-anchor="middle" font-size="13">n-kernel/funct</text>
+  <text x="524" y="2325" text-anchor="middle" font-size="13">ion_header_ga…</text>
   <rect x="404" y="2404" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="2427" text-anchor="middle" font-size="13" font-weight="600">SPEC-0648</text>
+  <text x="524" y="2427" text-anchor="middle" font-size="13" font-weight="600">SPEC-0669</text>
   <text x="524" y="2445" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="2463" text-anchor="middle" font-size="13">n-kernel/inout</text>
-  <text x="524" y="2481" text-anchor="middle" font-size="13">_alias_disjoi…</text>
+  <text x="524" y="2463" text-anchor="middle" font-size="13">n-kernel/provi</text>
+  <text x="524" y="2481" text-anchor="middle" font-size="13">der_lease_gat…</text>
   <rect x="404" y="2560" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="2583" text-anchor="middle" font-size="13" font-weight="600">SPEC-0649</text>
+  <text x="524" y="2583" text-anchor="middle" font-size="13" font-weight="600">SPEC-0670</text>
   <text x="524" y="2601" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="2619" text-anchor="middle" font-size="13">n-kernel/scope</text>
-  <text x="524" y="2637" text-anchor="middle" font-size="13">d_effect_gate…</text>
+  <text x="524" y="2619" text-anchor="middle" font-size="13">n-kernel/invar</text>
+  <text x="524" y="2637" text-anchor="middle" font-size="13">iant_loop_pha…</text>
   <rect x="404" y="2716" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="2739" text-anchor="middle" font-size="13" font-weight="600">SPEC-0650</text>
+  <text x="524" y="2739" text-anchor="middle" font-size="13" font-weight="600">SPEC-0671</text>
   <text x="524" y="2757" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="2775" text-anchor="middle" font-size="13">n-kernel/domin</text>
-  <text x="524" y="2793" text-anchor="middle" font-size="13">ance_order_ga…</text>
+  <text x="524" y="2775" text-anchor="middle" font-size="13">n-kernel/neste</text>
+  <text x="524" y="2793" text-anchor="middle" font-size="13">d_carrier_gat…</text>
   <rect x="404" y="2872" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="2895" text-anchor="middle" font-size="13" font-weight="600">SPEC-0651</text>
+  <text x="524" y="2895" text-anchor="middle" font-size="13" font-weight="600">SPEC-0672</text>
   <text x="524" y="2913" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="2931" text-anchor="middle" font-size="13">n-kernel/carry</text>
-  <text x="524" y="2949" text-anchor="middle" font-size="13">_column_dedup…</text>
+  <text x="524" y="2931" text-anchor="middle" font-size="13">n-kernel/rhs_j</text>
+  <text x="524" y="2949" text-anchor="middle" font-size="13">oin_gate RHS …</text>
   <rect x="404" y="3028" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="3051" text-anchor="middle" font-size="13" font-weight="600">SPEC-0652</text>
+  <text x="524" y="3051" text-anchor="middle" font-size="13" font-weight="600">SPEC-0673</text>
   <text x="524" y="3069" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="3087" text-anchor="middle" font-size="13">n-kernel/ssa_a</text>
-  <text x="524" y="3105" text-anchor="middle" font-size="13">ggregate_unio…</text>
+  <text x="524" y="3087" text-anchor="middle" font-size="13">n-kernel/owner</text>
+  <text x="524" y="3105" text-anchor="middle" font-size="13">ship_consume_…</text>
   <rect x="404" y="3184" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="3207" text-anchor="middle" font-size="13" font-weight="600">SPEC-0653</text>
+  <text x="524" y="3207" text-anchor="middle" font-size="13" font-weight="600">SPEC-0674</text>
   <text x="524" y="3225" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="3243" text-anchor="middle" font-size="13">n-kernel/range</text>
-  <text x="524" y="3261" text-anchor="middle" font-size="13">_view_admissi…</text>
+  <text x="524" y="3243" text-anchor="middle" font-size="13">n-kernel/exclu</text>
+  <text x="524" y="3261" text-anchor="middle" font-size="13">sive_loan_con…</text>
   <rect x="404" y="3340" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="3363" text-anchor="middle" font-size="13" font-weight="600">SPEC-0654</text>
+  <text x="524" y="3363" text-anchor="middle" font-size="13" font-weight="600">SPEC-0675</text>
   <text x="524" y="3381" text-anchor="middle" font-size="13">F6 lang-codege</text>
-  <text x="524" y="3399" text-anchor="middle" font-size="13">n-kernel/strin</text>
-  <text x="524" y="3417" text-anchor="middle" font-size="13">g_ownership_o…</text>
+  <text x="524" y="3399" text-anchor="middle" font-size="13">n-kernel/closu</text>
+  <text x="524" y="3417" text-anchor="middle" font-size="13">re_escape_gat…</text>
+  <rect x="404" y="3496" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="3519" text-anchor="middle" font-size="13" font-weight="600">SPEC-0676</text>
+  <text x="524" y="3537" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="3555" text-anchor="middle" font-size="13">n-kernel/integ</text>
+  <text x="524" y="3573" text-anchor="middle" font-size="13">er_fits_bound…</text>
+  <rect x="404" y="3652" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="3675" text-anchor="middle" font-size="13" font-weight="600">SPEC-0677</text>
+  <text x="524" y="3693" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="3711" text-anchor="middle" font-size="13">n-kernel/conta</text>
+  <text x="524" y="3729" text-anchor="middle" font-size="13">iner_access_c…</text>
+  <rect x="404" y="3808" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="3831" text-anchor="middle" font-size="13" font-weight="600">SPEC-0678</text>
+  <text x="524" y="3849" text-anchor="middle" font-size="13">F6 lang-codege</text>
+  <text x="524" y="3867" text-anchor="middle" font-size="13">n-kernel/loan_</text>
+  <text x="524" y="3885" text-anchor="middle" font-size="13">mutation_cont…</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
-  <text x="180" y="105" text-anchor="middle" font-size="13">archive，595 份</text>
+  <text x="180" y="105" text-anchor="middle" font-size="13">archive，616 份</text>
 </svg>

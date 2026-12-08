@@ -1,4 +1,6 @@
 //! Compilation-unit typed body construction, identity, queries and admission gates.
+use crate::type_checking::{DeferredReason, IntrinsicTypeConstructor, UnitTypeKind};
+
 use super::*;
 
 impl CompilationUnitTypes {
@@ -78,6 +80,8 @@ impl CompilationUnitTypes {
             runtime_field_layouts: parts.runtime_field_layouts,
             ownership_primitives: parts.ownership_primitives,
             rc_operations: parts.rc_operations,
+            deferred_box_payload_reads: parts.deferred_box_payload_reads,
+            deferred_box_shared_calls: parts.deferred_box_shared_calls,
             string_operations: parts.string_operations,
             interpolation_plans: parts.interpolation_plans,
             integer_operations: parts.integer_operations,
@@ -236,6 +240,22 @@ impl CompilationUnitTypes {
         Option<UnitAggregateProjectionDescriptor>,
         UnitAggregateProjectionDescriptor,
     )> {
+        let int = self
+            .types()
+            .builtin(crate::type_checking::BuiltinType::Int)?;
+        self.bounded_indexed_field_path(member, int)
+    }
+
+    // Type identity only. This must never stand in for a checked loan.
+    pub(crate) fn bounded_indexed_field_path(
+        &self,
+        member: UnitExpressionId,
+        result: UnitTypeId,
+    ) -> Option<(
+        UnitElementPlaceDescriptor,
+        Option<UnitAggregateProjectionDescriptor>,
+        UnitAggregateProjectionDescriptor,
+    )> {
         use crate::type_checking::{
             BuiltinType, NominalKind, SequentialContainerKind,
             UnitAggregateProjectionReceiver::Expression, UnitTypeKind,
@@ -279,8 +299,8 @@ impl CompilationUnitTypes {
             && address.container() == SequentialContainerKind::List
             && self.expression_type(element) == Some(address.element_type())
             && class(address.element_type())
-            && leaf.ty() == int
-            && self.expression_type(member) == Some(int)
+            && leaf.ty() == result
+            && self.expression_type(member) == Some(result)
             && self.expression_type(address.index()) == Some(int))
         .then_some((address, intermediate, leaf))
     }
@@ -351,6 +371,92 @@ impl CompilationUnitTypes {
             .iter()
             .copied()
             .find(|fact| fact.expression() == expression)
+    }
+
+    /// Recognizes a deferred intrinsic `Box<T>.value` and its exact receiver.
+    ///
+    /// This is a recovery fact, not a completed expression or permission to
+    /// read, move, or borrow a payload. Final admission continues to refuse it.
+    #[must_use]
+    pub fn deferred_box_payload_read(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<(UnitExpressionId, UnitTypeId)> {
+        if !matches!(
+            self.expression_type(expression)
+                .and_then(|ty| self.types().get(ty)),
+            Some(UnitTypeKind::Deferred(DeferredReason::MemberAccess))
+        ) {
+            return None;
+        }
+        self.box_payload_projection(expression)
+    }
+
+    pub(crate) fn box_payload_projection(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<(UnitExpressionId, UnitTypeId)> {
+        let (receiver, payload) = *self.deferred_box_payload_reads.get(&expression)?;
+        matches!(
+            self.expression_type(receiver).and_then(|ty| self.types().get(ty)),
+            Some(UnitTypeKind::Intrinsic { constructor: IntrinsicTypeConstructor::Box, arguments })
+                if arguments.as_slice() == [payload]
+        )
+        .then_some((receiver, payload))
+    }
+
+    /// A recovery-only direct call candidate, not a published Unit call.
+    pub(crate) fn deferred_box_shared_call(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<(DeclarationId, UnitExpressionId)> {
+        if self.call(expression).is_some()
+            || !matches!(
+                self.expression_type(expression)
+                    .and_then(|ty| self.types().get(ty)),
+                Some(UnitTypeKind::Deferred(DeferredReason::Call))
+            )
+        {
+            return None;
+        }
+        let (declaration, argument) = *self.deferred_box_shared_calls.get(&expression)?;
+        let (_, payload) = self.deferred_box_payload_read(argument)?;
+        let callable = self.signatures().declaration(declaration)?.callable()?;
+        let [parameter] = callable.parameters() else {
+            return None;
+        };
+        (callable.receiver().is_none()
+            && callable.type_parameters().is_empty()
+            && callable.result_source() == crate::type_checking::CallableResultSource::Owned
+            && parameter.mode() == ParameterMode::Borrow
+            && parameter.ty() == payload
+            && expression.source_unit() == argument.source_unit())
+        .then_some((declaration, argument))
+    }
+
+    pub(crate) fn typed_box_shared_call(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<(DeclarationId, UnitExpressionId)> {
+        let (declaration, argument) = *self.deferred_box_shared_calls.get(&expression)?;
+        let (_, payload) = self.box_payload_projection(argument)?;
+        let call = self.call(expression)?;
+        let [formal] = call.arguments() else {
+            return None;
+        };
+        (self.expression_type(argument) == Some(payload)
+            && call.instance().target() == UnitCallTarget::Declaration(declaration)
+            && call.instance().type_arguments().is_empty()
+            && call.receiver().is_none()
+            && call.result_source() == crate::type_checking::CallableResultSource::Owned
+            && !call.aborts()
+            && !formal.crosses_thread()
+            && formal.argument_index() == 0
+            && formal.parameter_index() == 0
+            && formal.mode() == ParameterMode::Borrow
+            && formal.parameter_type() == payload
+            && expression.source_unit() == argument.source_unit())
+        .then_some((declaration, argument))
     }
 
     /// 返回源码稳定顺序的 intrinsic `Rc<T>` operation facts。

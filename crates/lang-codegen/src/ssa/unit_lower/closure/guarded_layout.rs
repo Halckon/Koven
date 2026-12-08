@@ -118,6 +118,7 @@ pub(super) fn declare(
                 callable_view: Some(view),
                 concrete_view_source: None,
                 mode: ClosureCaptureMode::Owned,
+                borrow_kind: None,
                 effect: ClosureCaptureEffect::Move,
                 span,
             },

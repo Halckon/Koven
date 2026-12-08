@@ -116,6 +116,47 @@ fn verify_named_identity(
     }
 }
 
+fn is_supported_map_key(module: &Module, key: SsaTypeId) -> bool {
+    let mut members = vec![key];
+    let mut seen = BTreeSet::new();
+    while let Some(ty) = members.pop() {
+        if !seen.insert(ty) {
+            continue;
+        }
+        use lang_codegen_kernel::ssa_verify_type_rules::{MapKeyKind, is_supported_map_key_kind};
+        let kind = module.type_kind(ty);
+        let kernel_kind = match kind {
+            Some(SsaTypeKind::StringOwner) => MapKeyKind::StringOwner,
+            Some(SsaTypeKind::Boolean) => MapKeyKind::Boolean,
+            Some(SsaTypeKind::Char) => MapKeyKind::Char,
+            Some(SsaTypeKind::Integer {
+                bits: 32,
+                signed: true,
+            }) => MapKeyKind::SignedInt32,
+            _ => MapKeyKind::Other,
+        };
+        if is_supported_map_key_kind(kernel_kind) {
+            continue;
+        }
+        match kind {
+            // Preserve the candidate's additional integer widths separately
+            // from the kernel's existing proved primitive predicate.
+            Some(SsaTypeKind::Integer {
+                bits: 8 | 16 | 32 | 64,
+                ..
+            }) => {}
+            Some(SsaTypeKind::Aggregate { fields, .. })
+                if !module.integer_ranges.contains_key(&ty)
+                    && !module.map_results.contains_key(&ty) =>
+            {
+                members.extend(fields);
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 fn verify_type_definition(
     module: &Module,
     id: SsaTypeId,
@@ -397,23 +438,7 @@ fn verify_type_definition(
                     "map container key type must be defined in the same module",
                 );
             }
-            let key_kind = match module.type_kind(*key) {
-                Some(SsaTypeKind::StringOwner) => {
-                    lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::StringOwner
-                }
-                Some(SsaTypeKind::Boolean) => {
-                    lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::Boolean
-                }
-                Some(SsaTypeKind::Char) => {
-                    lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::Char
-                }
-                Some(SsaTypeKind::Integer {
-                    bits: 32,
-                    signed: true,
-                }) => lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::SignedInt32,
-                _ => lang_codegen_kernel::ssa_verify_type_rules::MapKeyKind::Other,
-            };
-            if !lang_codegen_kernel::ssa_verify_type_rules::is_supported_map_key_kind(key_kind) {
+            if !is_supported_map_key(module, *key) {
                 push_type_error(
                     errors,
                     id,

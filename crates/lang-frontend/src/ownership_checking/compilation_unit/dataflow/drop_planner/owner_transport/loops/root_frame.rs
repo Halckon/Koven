@@ -104,6 +104,7 @@ mod tests {
                         .unwrap()
                         .span();
                     Some(OwnedValue {
+                        indexed_generation: None,
                         symbol: *symbol,
                         owner: Some(owner.clone()),
                         origin: span,

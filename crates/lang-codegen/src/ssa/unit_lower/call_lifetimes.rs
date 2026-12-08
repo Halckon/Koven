@@ -408,7 +408,9 @@ pub(in crate::ssa) mod callable_abi {
                 .iter()
                 .map(|instance| (instance.key().clone(), instance.source_token()))
                 .collect();
-            let mut named_sources = std::collections::BTreeSet::new();
+            let mut named_sources = plan
+                .addressed_functions()
+                .collect::<std::collections::BTreeSet<_>>();
             for instance in instances {
                 let runtime_tokens = typed
                     .container_constructions()

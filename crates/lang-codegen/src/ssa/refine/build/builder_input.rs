@@ -1,0 +1,231 @@
+//! Initialize a Refine builder and enforce complete receipt consumption.
+use super::*;
+
+pub(super) fn build_inner<'a>(
+    inputs: &RefineInputs<'a>,
+    entities: &[crate::ssa::model::EntityId],
+    types: &RefineTypes<'a>,
+    selected_list: Option<super::super::OwnedNestedSite>,
+    pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
+    scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
+    mixed_loop_cleanup: Option<partial_resource::mixed_loop_input::MixedLoopInput<'a>>,
+) -> Result<RefinedBody, LoweringError> {
+    let mut builder = Builder {
+        inputs,
+        owner_plan: owner_consumer::OwnerPlan::new(inputs)?,
+        open_return_plan: open_loop_return::Plan::new(inputs)?,
+        header_return_plan: normal_header_return::Plan::new(inputs)?,
+        control_bridge_plan: control_bridge::Plan::new(inputs)?,
+        control_chain_bodies: control_bridge::BodyGroup::new(inputs)?,
+        nested_owner_body: control_bridge::NestedBody::new(inputs)?,
+        counter_tail_plan: counter_tail_receipt::Plans::new(inputs)?,
+        multi_root_plan: multi_root_receipt::Plan::new(inputs)?,
+        checked_expression_edges: 0,
+        checked_edge_receipts: Vec::new(),
+        types,
+        partial_resource_carrier: None,
+        partial_resource_reinit: None,
+        partial_resource_consumed: false,
+        partial_resource_early: None,
+        loop_resource: partial_resource::LoopResourcePhase::Idle,
+        mixed_loop_cleanup: mixed_loop_cleanup
+            .map(partial_resource::mixed_loop_emission::State::new),
+        body: RefinedBody {
+            #[cfg(feature = "d10-catalog-experiment")]
+            entry_borrows: Vec::new(),
+            loan_plans: super::super::loan_receipt::Plans::new(inputs)?,
+            receiver_plans: super::super::receiver_receipt::Plans::new(inputs)?,
+            named_plans: super::super::named_receipt::Plans::new(inputs)?,
+            temporary_plans: super::super::temporary_receipt::Plans::new(inputs)?,
+            binding_plans: super::super::binding_receipt::Plans::new(inputs)?,
+            aux_binding_plans: super::super::aux_binding_receipt::Plans::new(inputs)?,
+            distinct_aux_plans: super::super::distinct_aux_receipt::Plans::new(inputs)?,
+            later_aux_plans: super::super::later_aux_receipt::Plans::new(inputs)?,
+            auxiliary_sequence_plans: super::super::auxiliary_sequence_receipt::Plans::new(inputs)?,
+            interleaved_aux_plans: super::super::interleaved_aux_receipt::Plans::new(inputs)?,
+            multi_binding_plans: super::super::multi_binding_receipt::Plans::new(inputs)?,
+            forward_plans: super::super::forward_receipt::Plans::new(inputs)?,
+            branch_plans: super::super::branch_receipt::Plans::new(inputs)?,
+            nested_plans: super::super::nested_receipt::Plans::new(inputs)?,
+            bounded_plans: super::super::bounded_receipt::Plans::new(inputs)?,
+            loop_plans: super::super::loop_receipt::Plans::new(inputs)?,
+            fresh_loop_plans: super::super::fresh_loop_receipt::Plans::new(inputs, types)?,
+            arm_loop_plans: super::super::arm_loop_receipt::Plans::new(inputs)?,
+            arm_loop_required: super::super::arm_loop_receipt::Plans::required(inputs),
+            arm_composed_prefix_required:
+                super::super::arm_loop_receipt::Plans::required_composed_prefixes(inputs),
+            arm_prefix_required: super::super::arm_loop_receipt::Plans::required_prefixes(inputs),
+            arm_break_required: super::super::arm_loop_receipt::Plans::required_breaks(inputs),
+            arm_counter_break_required:
+                super::super::arm_loop_receipt::Plans::required_counter_breaks(inputs),
+            arm_counter_required: super::super::arm_loop_receipt::Plans::required_counters(inputs),
+            single_plans: super::super::single_receipt::Plans::new(inputs)?,
+            multi_plans: super::super::multi_receipt::Plans::new(inputs)?,
+            child_plans: super::super::child_receipt::Plans::new(inputs)?,
+            ..RefinedBody::default()
+        },
+        block: None,
+        bindings: BTreeMap::new(),
+        storage_free_nulls: BTreeSet::new(),
+        borrowed: BTreeMap::new(),
+        borrowed_cases: Vec::new(),
+        capture_loans: Vec::new(),
+        direct_capture_worker: None,
+        shared_wrapper_parent: None,
+        receiver: None,
+        narrowed: BTreeMap::new(),
+        narrow_slots: BTreeMap::new(),
+        temporaries: BTreeMap::new(),
+        taken_arguments: BTreeSet::new(),
+        conditional_temporary_ids: inputs.conditional_temporary_ids(),
+        consumed_drops: BTreeSet::new(),
+        consumed_finite_provider: None,
+        if_entry_drops: condition::index_if_entry_drops(inputs),
+        unreachable_drop_scopes: Vec::new(),
+        unreachable_drop_points: Vec::new(),
+        pending_views: Vec::new(),
+        active_views: Vec::new(),
+        loops: Vec::new(),
+        dead: BTreeSet::new(),
+        this_dead: false,
+        dead_block: None,
+        entry_dead: BTreeMap::new(),
+        entry_this_dead: BTreeSet::new(),
+        pending_call_loans: Vec::new(),
+        interpolation_owners: Vec::new(),
+        index_receiver_loans: Vec::new(),
+        result_source_loans: BTreeMap::new(),
+        range_views: BTreeMap::new(),
+        short_ranges: ShortRanges::default(),
+        expected_nullable: None,
+        nested_borrowed_rebind: first_borrowed_rebind::State::new(inputs),
+        selected_list,
+        scoped_rhs,
+    };
+    builder.check_multi_root_plan_exclusivity()?;
+    let entry = builder.body.block();
+    builder.block = Some(entry);
+    let unit_return = builder.is_unit(inputs.return_type);
+    if let RefineBody::Lambda(thunk) = &inputs.body {
+        if inputs.partial_resource.is_some()
+            || inputs.loop_resource.is_some()
+            || inputs.direct_capture_worker.is_some()
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+        }
+        builder.bind_thunk_entry(thunk, entities)?;
+        builder.lower_thunk_body(thunk, unit_return)?;
+        builder.check_all_drops_consumed()?;
+        builder.finish_owner_plan()?;
+        builder.finish_checked_edge_receipts()?;
+        builder.finish_counter_tail_receipt()?;
+        builder.finish_control_bridge()?;
+        return Ok(builder.body);
+    }
+    let receivers = usize::from(inputs.receiver.is_some());
+    if inputs.direct_capture_worker.is_some() && receivers != 0 {
+        return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+    }
+    if inputs.direct_capture_worker.is_none()
+        && entities.len() != inputs.parameters.len() + receivers
+    {
+        return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+    }
+    let (receiver_entities, entities) = entities.split_at(receivers);
+    if let (Some(receiver), [entity]) = (inputs.receiver, receiver_entities) {
+        let ty = builder.ssa_type(receiver.ty, inputs.span)?;
+        let slot = match (entity, loan_kind(receiver.mode)) {
+            (crate::ssa::model::EntityId::Value(_), None) => {
+                builder.body.slot(EntityType::Value(ty))
+            }
+            (crate::ssa::model::EntityId::Loan(_), Some(kind)) => {
+                builder.body.slot(EntityType::Loan { kind, target: ty })
+            }
+            _ => return Err(error(LoweringErrorKind::InvalidModel, inputs.span)),
+        };
+        builder.body.parameters.push(slot);
+        builder.receiver = Some(slot);
+    }
+    if inputs.direct_capture_worker.is_some() {
+        if !pending_owned_formals.is_empty() {
+            return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+        }
+        builder.bind_direct_worker_parameters(entities)?;
+    } else {
+        builder.bind_parameters(entities, pending_owned_formals)?;
+    }
+    builder.fresh_loop_parameters(inputs.span)?;
+    let function_item = inputs
+        .function_item
+        .ok_or_else(|| error(LoweringErrorKind::MissingFact, inputs.span))?;
+    builder.drops(UnitDropPoint::FunctionEntry(UnitItemId::new(
+        inputs.source_unit,
+        function_item,
+    )))?;
+    match &inputs.body {
+        RefineBody::Expression(expression) => {
+            if inputs.borrow_return.is_some() {
+                builder.lower_borrow_return(*expression, *expression, inputs.span)?;
+            } else if inputs.carrier_return.is_some() {
+                builder.lower_carrier_return(*expression, *expression, inputs.span)?;
+            } else {
+                let result = match builder.expression(*expression)? {
+                    Lowered::Diverged => None,
+                    Lowered::Unit => Some(None),
+                    Lowered::Value(value) => Some(Some(builder.adapt(
+                        value,
+                        *expression,
+                        inputs.return_type,
+                    )?)),
+                };
+                if let Some(result) = result {
+                    builder.deliver(*expression);
+                    builder.drops(UnitDropPoint::ControlTransfer(builder.unit(*expression)))?;
+                    builder.finish_return(result, unit_return, inputs.span)?;
+                }
+            }
+        }
+        RefineBody::Block(statement) => {
+            if builder.statement(*statement)? != Lowered::Diverged {
+                builder.finish_return(None, unit_return, inputs.span)?;
+            }
+        }
+        RefineBody::Lambda(_) => unreachable!(),
+    }
+    let valid_loop = match builder.loop_resource {
+        partial_resource::LoopResourcePhase::Idle => inputs.loop_resource.is_none(),
+        partial_resource::LoopResourcePhase::Closed => inputs.loop_resource.is_some(),
+        _ => false,
+    };
+    if !valid_loop
+        || builder.partial_resource_early.is_some()
+        || builder.partial_resource_carrier.is_some()
+        || builder.partial_resource_reinit.is_some()
+        || inputs.partial_resource.is_some() != builder.partial_resource_consumed
+    {
+        return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+    }
+    if builder
+        .direct_capture_worker
+        .as_ref()
+        .is_some_and(|worker| worker.invokes != worker.emitted)
+    {
+        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
+    }
+    if let Some(mixed) = &builder.mixed_loop_cleanup {
+        mixed.finish(inputs.span)?;
+    }
+    builder.check_all_drops_consumed()?;
+    builder.finish_owner_plan()?;
+    builder.finish_loan_receipts()?;
+    builder.finish_checked_edge_receipts()?;
+    builder.finish_counter_tail_receipt()?;
+    builder.finish_control_bridge()?;
+    if builder.shared_wrapper_parent.is_some() || !builder.nested_borrowed_rebind.complete() {
+        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
+    }
+    if builder.selected_list.is_some() {
+        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
+    }
+    Ok(builder.body)
+}

@@ -10,20 +10,42 @@ pub(in crate::ssa) fn validate(
     typed: &CompilationUnitTypes,
     owned: &dyn UnitPreflightFacts,
 ) -> Result<(), LoweringError> {
-    validate_ordinary(parsed_by_source, names, typed, owned, None, false).map(drop)
+    validate_ordinary(
+        parsed_by_source,
+        names,
+        typed,
+        owned,
+        (None, None),
+        false,
+        &super::borrow_result::IndependentCallbackBodies::default(),
+    )
+    .map(drop)
 }
+
+type EntryReturns<'a> = (
+    Option<&'a crate::ssa::provider::borrow_result::nullable_entry_return::Plans>,
+    Option<&'a lang_frontend::ownership_checking::IndexedBorrowPreparation>,
+);
 
 pub(super) fn validate_ordinary(
     parsed_by_source: &[&ParsedFile],
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
     owned: &dyn UnitPreflightFacts,
-    plans: Option<&crate::ssa::provider::borrow_result::nullable_entry_return::Plans>,
+    (plans, indexed): EntryReturns<'_>,
     allow_derived_returns: bool,
+    independent_callbacks: &super::borrow_result::IndependentCallbackBodies,
 ) -> Result<super::borrow_result::DerivedReturns, LoweringError> {
     // Callers must have checked the complete frontend identity chain before this query-only gate.
     // Declarations are validated unconditionally for every unit.
-    super::borrow_result::validate_declarations(parsed_by_source, names, typed, owned, plans)?;
+    super::borrow_result::validate_declarations(
+        parsed_by_source,
+        names,
+        typed,
+        owned,
+        plans,
+        indexed,
+    )?;
     // Map providers are validated at their reached lowering route. Keep the older
     // borrow-binding CFG frontier for bindings without dedicated lowering checks.
     let unit_has_refine_constructs =
@@ -35,6 +57,7 @@ pub(super) fn validate_ordinary(
         owned,
         !unit_has_refine_constructs,
         allow_derived_returns,
+        independent_callbacks,
     )?;
     // Runtime global initialization is not lowered yet. Check every source root,
     // including unused declarations, before reachability can discard its initializer.

@@ -364,13 +364,12 @@ fn keeps_undefined_compound_assignment_types_outside_this_slice() {
 
 pub(in crate::ssa) mod lower_frontend_string_io_unit_comparison_tests {
     //! Original String I/O sources through strict MemoryDocument Unit admission.
-    //! Original single-root interpolation rejections retain independent Unit boundary tests.
+    //! Original single-root interpolation retains independent Unit boundary tests.
     //! Every original root is selected separately; this is not whole-file/native equivalence.
     use crate::test_support::diagnostics::{assert_diagnostic, assert_eq_diagnostic};
     use lang_frontend::name_resolution::{SourceUnitKey, SymbolKind};
 
     use super::super::{
-        LoweringErrorKind,
         model::{
             AbortReason, EntityId, Function, FunctionId, Instruction, LoanKind, Operation, Origin,
             Program, ScalarConstant, TerminatorKind,
@@ -681,32 +680,39 @@ pub(in crate::ssa) mod lower_frontend_string_io_unit_comparison_tests {
     }
 
     #[test]
-    fn string_io_nested_interpolation_rejections_unit_comparison() {
+    fn string_io_nested_double_interpolation_keeps_exact_source_unit_comparison() {
         for (name, text) in [
             (
                 "abortInterpolated",
-                "fun abortInterpolated(): Unit { error(\"${1.0}\") }",
+                r#"fun abortInterpolated(): Unit { error("${1.0}") }"#,
             ),
-            ("output", "fun output(): Unit { println(\"${1.0}\") }"),
+            ("output", r#"fun output(): Unit { println("${1.0}") }"#),
         ] {
             let unit = analyze(text);
             let declaration = unit.declaration(name, SymbolKind::Function);
+            let declaration_span = unit.declaration_span(declaration);
+            assert_eq!(unit.sources().slice(declaration_span), Ok(text));
+            let (program, entry) = unit.lower_entry(declaration).unwrap();
+            verify_program(&program).unwrap();
+            let function = program
+                .module(entry.module())
+                .unwrap()
+                .function(entry)
+                .unwrap();
+            assert_eq!(function.origin.span(), declaration_span);
+            let operand = text.find("1.0").unwrap();
             assert_eq!(
-                unit.sources().slice(unit.declaration_span(declaration)),
-                Ok(text)
+                function
+                    .instructions
+                    .iter()
+                    .filter_map(|insn| {
+                        matches!(insn.operation, Operation::StringFromScalar { .. })
+                            .then_some(insn.origin.span())
+                    })
+                    .map(|span| (span.source_id(), span.start(), span.end()))
+                    .collect::<Vec<_>>(),
+                [(unit.parsed().source_id(), operand, operand + 3)]
             );
-            let error = unit
-                .lower_entry(declaration)
-                .err()
-                .expect("original nested interpolation remains unsupported");
-            assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-            let span = error
-                .span
-                .expect("nested interpolation retains source span");
-            assert_eq!(span.source_id(), unit.parsed().source_id());
-            assert_eq!(unit.sources().slice(span), Ok("\"${1.0}\""));
-            assert_eq!(span.start(), text.find('"').unwrap());
-            assert_eq!(span.end(), text.rfind('"').unwrap() + 1);
         }
     }
     const SOURCE_ERROR: &str = "fun normal(): Unit {}\n\

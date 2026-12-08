@@ -151,6 +151,7 @@ pub(super) fn declare(
                 callable_view: None,
                 concrete_view_source: Some(prior.callable),
                 mode: ClosureCaptureMode::Shared,
+                borrow_kind: capture.borrow_kind(),
                 effect: ClosureCaptureEffect::Borrow,
                 span: capture.reference_span(),
             },

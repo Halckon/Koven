@@ -6,6 +6,45 @@ use crate::{
 };
 
 use crate::ownership_checking::PreparedLoopResource;
+mod guard;
+use guard::GuardedTransfer;
+
+/// Physical control edges are deliberately independent of visitor order.
+/// Different exits can share a loop target but never share an authored point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ownership_checking::compilation_unit::dataflow) enum TransferExit {
+    Continue,
+    Break,
+    Return,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SplitIdentity {
+    control: UnitExpressionId,
+    transferred: NormalResourceMove,
+    absent_arm: usize,
+    retained: OwnedValue,
+}
+
+impl From<&PartialResourceEdges> for SplitIdentity {
+    fn from(edge: &PartialResourceEdges) -> Self {
+        Self {
+            control: edge.control,
+            transferred: edge.transferred,
+            absent_arm: edge.absent_arm,
+            retained: edge.retained.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TransferObservation {
+    guard: GuardedTransfer,
+    split: SplitIdentity,
+    settled_without_owner: bool,
+    ordinary_root_drops: usize,
+    ordinary_at_point: Option<Vec<PlannerDropFact>>,
+}
 
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
     callable: UnitItemId,
@@ -19,6 +58,10 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
     frame: usize,
     tail: Vec<ExpressionId>,
     edge: Option<PartialResourceEdges>,
+    expected: Option<GuardedTransfer>,
+    observed: Option<TransferObservation>,
+    saw_transfer: bool,
+    ambiguous_transfer: bool,
 }
 
 impl Watch {
@@ -110,6 +153,12 @@ impl Watch {
         if enclosing.next().is_some() {
             return None;
         }
+        let tail = tail
+            .iter()
+            .copied()
+            .map(expression)
+            .collect::<Option<Vec<_>>>()?;
+        let expected = guard::expected(checker, &tail, root);
         Some(Self {
             callable,
             statement,
@@ -120,12 +169,12 @@ impl Watch {
             root,
             resource,
             frame: enclosing_depth + 1,
-            tail: tail
-                .iter()
-                .copied()
-                .map(expression)
-                .collect::<Option<_>>()?,
+            tail,
             edge: None,
+            expected,
+            observed: None,
+            saw_transfer: false,
+            ambiguous_transfer: false,
         })
     }
 
@@ -169,16 +218,94 @@ impl Watch {
         );
     }
 
-    pub(in crate::ownership_checking::compilation_unit::dataflow) fn seal(
+    // Observe after existing loan cleanup and lexical drops. This record only
+    // describes the physical edge; it never discharges the deferred marker.
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn observe_transfer(
+        &mut self,
+        checker: &Checker<'_>,
+        (role, expression): (TransferExit, ExpressionId),
+        scope: Option<UnitStatementId>,
+        boundaries: &[usize],
+        facts: &[PlannerDropFact],
+        state: &ValueState,
+    ) {
+        if boundaries != [self.frame - 1]
+            || scope != Some(UnitStatementId::new(checker.source_unit, self.statement))
+        {
+            return;
+        }
+        self.ambiguous_transfer |= self.saw_transfer;
+        self.saw_transfer = true;
+        let Some(guard) = self.expected.filter(|expected| {
+            expected.jump == checker.unit_expression(expression) && expected.role == role
+        }) else {
+            self.ambiguous_transfer = true;
+            return;
+        };
+        let Some(split) = self.edge.as_ref().map(SplitIdentity::from) else {
+            self.ambiguous_transfer = true;
+            return;
+        };
+        if self.ambiguous_transfer {
+            return;
+        }
+        let point = PlannerDropPoint::ControlTransfer(expression);
+        self.observed = Some(TransferObservation {
+            guard,
+            split,
+            settled_without_owner: settled(state) && state.position(self.root).is_none(),
+            ordinary_root_drops: facts
+                .iter()
+                .filter(|fact| {
+                    fact.point() == point && fact.target() == PlannerDropTarget::Named(self.root)
+                })
+                .count(),
+            ordinary_at_point: (checker.mixed_loop.is_some() || cfg!(test)).then(|| {
+                facts
+                    .iter()
+                    .copied()
+                    .filter(|fact| fact.point() == point)
+                    .collect()
+            }),
+        });
+    }
+
+    fn mixed_plan(
+        &self,
+        checker: &Checker<'_>,
+        backedge: &ValueState,
+        body_facts: &[PlannerDropFact],
+        deferred: &[UnitOwnershipDeferredFact],
+    ) -> Option<(
+        UnitOwnershipDeferredFact,
+        crate::ownership_checking::MixedLoopPlan,
+    )> {
+        mixed_cleanup::PendingCleanupPair::seal(
+            self,
+            checker,
+            self.edge.as_ref()?,
+            backedge,
+            body_facts,
+            deferred,
+        )?
+        .into_plan(self, checker)
+    }
+
+    fn seal(
         self,
         checker: &Checker<'_>,
         backedge: &ValueState,
         body_facts: &[PlannerDropFact],
         deferred: &[UnitOwnershipDeferredFact],
     ) -> Option<PreparedLoopResource> {
-        let edge = self.edge?;
+        let edge = self.edge.as_ref()?;
         let cleanup = PlannerDropPoint::AfterStatement(self.body);
-        if !settled(backedge)
+        #[cfg(test)]
+        tests::observe(&self, checker, edge, backedge, body_facts, deferred);
+        // Do not let a zero-drop explicit transfer masquerade as the only
+        // natural backedge. A mixed receipt must validate all observed points.
+        if self.saw_transfer
+            || !settled(backedge)
             || backedge.values != edge.unaffected
             || !backedge.values.is_empty()
             || body_facts.iter().any(|drop| {
@@ -293,4 +420,26 @@ fn scalar_write(checker: &Checker<'_>, expression: ExpressionId, root: UnitSymbo
                     == Some(crate::name_resolution::SymbolKind::Variable)
         })
         && scalar(checker, *value, root)
+}
+
+mod mixed_cleanup;
+#[cfg(test)]
+mod tests;
+
+impl super::Preparation {
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn seal_loop(
+        &mut self,
+        watch: Watch,
+        checker: &Checker<'_>,
+        backedge: &ValueState,
+        drops: &[PlannerDropFact],
+        deferred: &[UnitOwnershipDeferredFact],
+    ) -> Option<crate::ownership_checking::PreparedLoopResource> {
+        if let Some(plans) = self.mixed_loop_plans.as_mut()
+            && let Some(plan) = watch.mixed_plan(checker, backedge, drops, deferred)
+        {
+            plans.push(plan);
+        }
+        watch.seal(checker, backedge, drops, deferred)
+    }
 }

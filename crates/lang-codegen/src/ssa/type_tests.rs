@@ -328,6 +328,8 @@ fn named_types_can_be_used_in_function_signatures_after_definition() {
         .expect("payload definition must succeed");
 }
 
+#[path = "type_tests/box_payload_loans.rs"]
+mod box_payload_loans;
 #[path = "type_tests/rc_payload_loans.rs"]
 mod rc_payload_loans;
 

@@ -414,10 +414,90 @@ pub(crate) struct NamedRangeLoopReuse<E, S, P> {
     pub(crate) consumed_operand: E,
 }
 
+/// Internal, post-handoff trace for a direct List-backed borrowed result.
+/// This identifies the checked evaluation and actual function body. It does not
+/// authorize the producer's returned projection or a planner-confirmed lifetime end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedBorrowBindingTrace<E, S, T> {
+    pub(crate) caller: crate::type_checking::UnitItemId,
+    pub(crate) caller_declaration: crate::name_resolution::DeclarationId,
+    pub(crate) binding: S,
+    pub(crate) initializer: E,
+    pub(crate) callee: crate::name_resolution::DeclarationId,
+    pub(crate) source: BorrowSourceLoan<E>,
+    pub(crate) origin: T,
+    pub(crate) begin: Span,
+}
+
+pub(crate) const INDEXED_RETURN_REFUSAL: &str =
+    "borrowed indexed field return requires ordered projection lowering";
+
+/// Internal producer observation, not a place, accepted return, or lowering
+/// receipt. The element address and subsequent fields retain evaluation order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedBorrowReturnTrace {
+    pub(crate) return_span: Span,
+    pub(crate) declaration: crate::name_resolution::DeclarationId,
+    pub(crate) item: crate::type_checking::UnitItemId,
+    pub(crate) source: crate::name_resolution::UnitSymbolId,
+    pub(crate) declared_contract: crate::type_checking::BorrowReturnContract,
+    pub(crate) address: crate::type_checking::UnitElementPlaceDescriptor,
+    pub(crate) middle: Option<crate::type_checking::UnitAggregateProjectionDescriptor>,
+    pub(crate) leaf: crate::type_checking::UnitAggregateProjectionDescriptor,
+}
+
+impl IndexedBorrowReturnTrace {
+    /// Confirm the producer still names the original signed Borrow formal.
+    /// Callers must separately authenticate the body item and final receipt.
+    pub(crate) fn matches_declared_contract(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+    ) -> bool {
+        use crate::type_checking::{
+            BorrowReturnOrigin, BuiltinType, ParameterMode, UnitCallableTarget,
+        };
+        let source_unit = self.item.source_unit();
+        let Some(signature) = typed.signatures().declaration(self.declaration) else {
+            return false;
+        };
+        let Some(callable) = signature.callable() else {
+            return false;
+        };
+        let BorrowReturnOrigin::Parameter(parameter) = self.declared_contract.origin() else {
+            return false;
+        };
+        self.source.source_unit() == source_unit
+            && signature.symbol().source_unit() == source_unit
+            && self.address.expression().source_unit() == source_unit
+            && self.leaf.expression().source_unit() == source_unit
+            && callable.target() == UnitCallableTarget::Declaration(self.declaration)
+            && callable.receiver().is_none()
+            && callable.has_body()
+            && typed.types().builtin(BuiltinType::String) == Some(callable.return_type())
+            && callable.borrow_return() == Some(self.declared_contract)
+            && callable.parameters().get(parameter).is_some_and(|formal| {
+                formal.symbol() == Some(self.source) && formal.mode() == ParameterMode::Borrow
+            })
+    }
+}
+
+/// Joined checked facts only. The eventual lowering contract still needs planner
+/// transport and instance identity; this row never discharges diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedBorrowContinuity<E, S, P> {
+    pub(crate) caller: crate::type_checking::UnitItemId,
+    pub(crate) call: E,
+    pub(crate) producer: IndexedBorrowReturnTrace,
+    pub(crate) end: BorrowBindingEndFact<S, P>,
+}
+
 /// 只读、原子发布的 caller continuation 与转发合同。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) bindings: Vec<BorrowBindingFact<E, S, T>>,
+    pub(crate) indexed_return_traces: Vec<IndexedBorrowReturnTrace>,
+    pub(crate) indexed_binding_traces: Vec<IndexedBorrowBindingTrace<E, S, T>>,
+    pub(crate) indexed_continuities: Vec<IndexedBorrowContinuity<E, S, P>>,
     pub(crate) ends: Vec<BorrowBindingEndFact<S, P>>,
     pub(crate) alias_range_replacements: Vec<AliasRangeReplacement<E, S, P>>,
     pub(crate) lexical_alias_replacements: Vec<LexicalAliasReplacement<E, S>>,
@@ -433,6 +513,9 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
     fn default() -> Self {
         Self {
             bindings: Vec::new(),
+            indexed_return_traces: Vec::new(),
+            indexed_binding_traces: Vec::new(),
+            indexed_continuities: Vec::new(),
             ends: Vec::new(),
             alias_range_replacements: Vec::new(),
             lexical_alias_replacements: Vec::new(),
@@ -454,6 +537,10 @@ impl<E, S, T, P> BorrowResultFacts<E, S, T, P> {
         self.range_uses.extend(source.range_uses);
         self.call_uses.extend(source.call_uses);
         self.bindings.extend(source.bindings);
+        self.indexed_return_traces
+            .extend(source.indexed_return_traces);
+        self.indexed_binding_traces
+            .extend(source.indexed_binding_traces);
         self.forwarded.extend(source.forwarded);
         self.alias_range_replacements
             .extend(source.alias_range_replacements);

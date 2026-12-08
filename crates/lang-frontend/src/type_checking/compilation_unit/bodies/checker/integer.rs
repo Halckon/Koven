@@ -1,6 +1,6 @@
 //! Compilation-unit compiler-bound 整数操作。
 
-use crate::type_checking::integer::integer_member;
+use crate::type_checking::integer::{IntegerOperationKind, integer_member};
 use crate::{
     ast::{ExpressionId, TypeRefId},
     diagnostic::codes,
@@ -131,7 +131,14 @@ impl BodyChecker<'_> {
                 }));
             }
         }
-        let result_type = target_builtin.map_or(receiver_result.ty, |target| self.builtin(target));
+        let target_type = target_builtin.map_or(receiver_result.ty, |target| self.builtin(target));
+        let result_type = if operation_kind == IntegerOperationKind::ConvertOrNull {
+            self.signatures
+                .types_mut()
+                .intern(UnitTypeKind::Nullable(target_type))
+        } else {
+            target_type
+        };
         let expression = UnitExpressionId::new(source, expression);
         if self.has_pending_storage_value_since(deferred)
             || self.storage_value_is_pending(UnitExpressionId::new(source, receiver))

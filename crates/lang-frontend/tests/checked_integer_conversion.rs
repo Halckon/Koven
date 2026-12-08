@@ -36,6 +36,7 @@ struct Observation {
     root: Span,
     root_shape: String,
     result: Option<BuiltinType>,
+    nullable_result: Option<BuiltinType>,
     raw: Vec<Diagnostic>,
     operation: Option<Operation>,
     ordinary_call: bool,
@@ -98,10 +99,15 @@ fn observe(text: &str, root_text: &str) -> Vec<Observation> {
         let kind = typed
             .expression_type(id)
             .and_then(|ty| typed.types().get(ty));
+        let nullable_builtin = |kind: Option<&UnitTypeKind>| match kind {
+            Some(UnitTypeKind::Nullable(inner)) => unit_builtin(typed.types().get(*inner)),
+            _ => None,
+        };
         let operation = typed.integer_operation(id).map(|op| Operation {
             kind: op.kind(),
             source: unit_builtin(typed.types().get(op.receiver_type())),
-            target: unit_builtin(typed.types().get(op.result_type())),
+            target: unit_builtin(typed.types().get(op.result_type()))
+                .or_else(|| nullable_builtin(typed.types().get(op.result_type()))),
             ast_identity_matches: op.expression() == id
                 && op.receiver() == UnitExpressionId::new(unit, receiver),
         });
@@ -113,6 +119,7 @@ fn observe(text: &str, root_text: &str) -> Vec<Observation> {
             root: root_node.span(),
             root_shape: format!("{kind:?}"),
             result: unit_builtin(kind),
+            nullable_result: nullable_builtin(kind),
             raw,
             operation,
             ordinary_call: typed.call(id).is_some(),
@@ -250,7 +257,8 @@ fn conversion_call_shape_rejects_arguments_and_type_arguments() {
     let cases = [
         "value.toLong(1)",
         "value.toLong<Int>()",
-        "value.toLongOrNull()",
+        "value.toLongOrNull(1)",
+        "value.toLongOrNull<Int>()",
         "value.toUnknown()",
     ]
     .map(|root| observe(&format!("fun reject(value: Int): Unit {{ {root} }}"), root));
@@ -262,10 +270,34 @@ fn conversion_call_shape_rejects_arguments_and_type_arguments() {
                 &[("L0080", 37, 43), ("L0121", 44, 45)],
             ),
             1 => assert_source_rejection(&observations, &[("L0091", 37, 43)], &[("L0091", 37, 43)]),
-            2 => assert_source_rejection(&observations, &[], &[("L0080", 37, 49)]),
-            3 => assert_source_rejection(&observations, &[], &[("L0080", 37, 46)]),
+            2 => assert_source_rejection(
+                &observations,
+                &[("L0121", 50, 51)],
+                &[("L0080", 37, 49), ("L0121", 50, 51)],
+            ),
+            3 => assert_source_rejection(&observations, &[("L0091", 37, 49)], &[("L0091", 37, 49)]),
+            4 => assert_source_rejection(&observations, &[], &[("L0080", 37, 46)]),
             _ => unreachable!(),
         }
+    }
+}
+
+#[test]
+fn integer_convert_or_null_keeps_nullable_result_and_intrinsic_identity() {
+    for observation in observe(
+        "fun convert(value: Int): Long? = value.toLongOrNull()",
+        "value.toLongOrNull()",
+    ) {
+        assert!(observation.raw.is_empty(), "{observation:?}");
+        assert!(observation.complete.is_ok(), "{observation:?}");
+        assert_eq!(observation.result, None);
+        assert_eq!(observation.nullable_result, Some(BuiltinType::Long));
+        assert!(!observation.ordinary_call);
+        let operation = observation.operation.expect("exact conversion fact");
+        assert_eq!(operation.kind, IntegerOperationKind::ConvertOrNull);
+        assert_eq!(operation.source, Some(BuiltinType::Int));
+        assert_eq!(operation.target, Some(BuiltinType::Long));
+        assert!(operation.ast_identity_matches);
     }
 }
 

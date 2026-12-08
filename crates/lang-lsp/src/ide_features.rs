@@ -1,11 +1,16 @@
 //! LSP IDE 语义查询：Hover、Inlay Hints 与 Rename 校验/准备。
 
+use std::collections::BTreeMap;
+
 use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitSymbolId},
-    parser::{Item, NameMarker, ParsedFile},
+    parser::{Expression, Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
-    type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitNominalSignature,
+        UnitTypeId, UnitTypeKind,
+    },
 };
 use lsp_types::{
     Hover, HoverContents, InlayHint, InlayHintKind, InlayHintLabel, MarkupContent, MarkupKind,
@@ -47,13 +52,36 @@ pub(crate) fn hover_at(
         return Ok(None);
     };
 
+    let parsed_files = snapshot.name_snapshot().parsed_files();
+    let ref_expr_type = if source_unit != target.source_unit || ref_span != target.span {
+        typed.and_then(|t| {
+            let parsed = parsed_files
+                .iter()
+                .find(|p| p.source_id() == ref_span.source_id())?;
+            parsed
+                .ast()
+                .expressions()
+                .iter()
+                .find_map(|(expr_id, node)| {
+                    matches!(
+                        node.payload(),
+                        Expression::Member { name_span, .. } if *name_span == ref_span
+                    )
+                    .then(|| t.expression_type(UnitExpressionId::new(source_unit, expr_id)))
+                    .flatten()
+                })
+        })
+    } else {
+        None
+    };
     let (signature, doc_comment) = describe_target(
         names,
         typed,
-        snapshot.name_snapshot().parsed_files(),
+        parsed_files,
         target.source_unit,
         target.span,
         target_text,
+        ref_expr_type,
     );
     let Some(signature) = signature else {
         return Ok(None);
@@ -207,6 +235,7 @@ fn describe_target(
     target_unit: SourceUnitId,
     target_span: Span,
     target_text: &str,
+    ref_expr_type: Option<UnitTypeId>,
 ) -> (Option<String>, Option<String>) {
     // 1. Top-level or member declaration
     if let Some(decl) = names
@@ -215,12 +244,33 @@ fn describe_target(
         .iter()
         .find(|d| d.source_unit() == target_unit && d.name_span() == target_span)
     {
-        let ast_span = parsed_files
+        let parsed_for_decl = parsed_files
             .iter()
-            .find(|p| p.source_id() == target_span.source_id())
+            .find(|p| p.source_id() == target_span.source_id());
+        let ast_span = parsed_for_decl
             .and_then(|p| p.ast().items().get(decl.root()).ok())
             .map(|item| item.span());
-        let header = extract_declaration_header(target_text, ast_span, target_span.start());
+        let mut header = extract_declaration_header(target_text, ast_span, target_span.start());
+        if matches!(decl.kind(), SymbolKind::Variable | SymbolKind::Constant)
+            && let Some(parsed) = parsed_for_decl
+            && let Some(span) = ast_span
+            && is_unannotated_value_item(parsed, decl.root())
+            && let Some(ty_text) = typed.and_then(|t| {
+                let sig = t.signatures().declaration(decl.id())?;
+                t.symbol_type(sig.symbol())
+                    .and_then(|ty| format_unit_type(ty, t, names))
+                    .or_else(|| format_unit_type(sig.ty(), t, names))
+            })
+            && span.start() <= target_span.end()
+            && span.end() <= target_text.len()
+        {
+            let slice = &target_text[span.start()..span.end()];
+            let lead_ws = slice.len() - slice.trim_start().len();
+            let rel = target_span.end().saturating_sub(span.start() + lead_ws);
+            if rel <= header.len() && header.is_char_boundary(rel) {
+                header.insert_str(rel, &format!(": {ty_text}"));
+            }
+        }
         let docs = extract_leading_doc_comment(
             target_text,
             ast_span.map_or(target_span.start(), Span::start),
@@ -261,8 +311,12 @@ fn describe_target(
         let unit_symbol = UnitSymbolId::new(target_unit, symbol.id());
         let ty_suffix = typed
             .and_then(|t| {
-                t.symbol_type(unit_symbol)
-                    .and_then(|ty| format_unit_type(ty, t, names))
+                let effective_ty = if symbol.kind() == SymbolKind::Field {
+                    ref_expr_type.or_else(|| t.symbol_type(unit_symbol))
+                } else {
+                    t.symbol_type(unit_symbol)
+                };
+                effective_ty.and_then(|ty| format_unit_type(ty, t, names))
             })
             .map(|ty| format!(": {ty}"))
             .unwrap_or_default();
@@ -277,8 +331,20 @@ fn describe_target(
             SymbolKind::Constant => "const val",
             SymbolKind::Function => "fun",
             SymbolKind::Field => "field",
-            SymbolKind::ValueParameter => "param",
-            SymbolKind::LambdaParameter => "lambda param",
+            SymbolKind::ValueParameter => {
+                match parameter_declared_mode(target_text, target_span.start()) {
+                    "own " => "param own",
+                    "inout " => "param inout",
+                    _ => "param",
+                }
+            }
+            SymbolKind::LambdaParameter => {
+                match typed.and_then(|t| t.body_parameter_mode(unit_symbol)) {
+                    Some(ParameterMode::Value) => "lambda param own",
+                    Some(ParameterMode::Inout) => "lambda param inout",
+                    Some(ParameterMode::Borrow) | None => "lambda param",
+                }
+            }
             SymbolKind::ForBinding => "for",
             SymbolKind::DestructuringBinding => "val",
             SymbolKind::TypeParameter => "type param",
@@ -291,6 +357,25 @@ fn describe_target(
     }
 
     (None, None)
+}
+
+fn is_unannotated_value_item(parsed: &ParsedFile, root: lang_frontend::ast::ItemId) -> bool {
+    let Ok(node) = parsed.ast().items().get(root) else {
+        return false;
+    };
+    let payload = match node.payload() {
+        Item::Modified { declaration, .. } => parsed
+            .ast()
+            .items()
+            .get(*declaration)
+            .ok()
+            .map(|n| n.payload()),
+        other => Some(other),
+    };
+    matches!(
+        payload,
+        Some(Item::Variable { type_ref: None, .. } | Item::Constant { type_ref: None, .. })
+    )
 }
 
 fn has_explicit_type_annotation(non_trivia_tokens: &[Lexeme], after_name_offset: usize) -> bool {
@@ -310,23 +395,32 @@ fn position_in_range(pos: Position, range: Range) -> bool {
 }
 
 fn variable_declared_with_var(text: &str, name_start: usize) -> bool {
-    let prefix = &text[..name_start];
+    matches!(
+        preceding_non_trivia_token(text, name_start).map(|(kind, _)| kind),
+        Some(LexemeKind::Token(TokenKind::Keyword(Keyword::Var)))
+    )
+}
+
+fn parameter_declared_mode(text: &str, name_start: usize) -> &'static str {
+    match preceding_non_trivia_token(text, name_start) {
+        Some((LexemeKind::Token(TokenKind::Identifier), "own")) => "own ",
+        Some((LexemeKind::Token(TokenKind::Identifier), "inout")) => "inout ",
+        _ => "",
+    }
+}
+
+fn preceding_non_trivia_token(text: &str, offset: usize) -> Option<(LexemeKind, &str)> {
+    let prefix = &text[..offset];
     let mut map = SourceMap::new();
-    let Ok(sid) = map.add_source("<var-kind>", prefix) else {
-        return false;
-    };
-    let Ok(lexed) = lex(&map, sid) else {
-        return false;
-    };
+    let sid = map.add_source("<decl-kw>", prefix).ok()?;
+    let lexed = lex(&map, sid).ok()?;
     let prev = lexed
         .lexemes()
         .iter()
         .rev()
-        .find(|l| !matches!(l.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof));
-    matches!(
-        prev.map(|l| l.kind()),
-        Some(LexemeKind::Token(TokenKind::Keyword(Keyword::Var)))
-    )
+        .find(|l| !matches!(l.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof))?;
+    let span = prev.span();
+    Some((prev.kind(), prefix.get(span.start()..span.end())?))
 }
 
 fn find_function_item_span(parsed: &ParsedFile, name_span: Span) -> Option<Span> {
@@ -448,19 +542,43 @@ fn extract_leading_doc_comment(text: &str, name_offset: usize) -> Option<String>
     }
 }
 
+/// 为单个泛型 nominal 实例构造单层类型参数替换表（调用方按作用域边界分层传递以实现并行替换）。
+pub(crate) fn nominal_type_substitutions(
+    nominal: &UnitNominalSignature,
+    arguments: &[UnitTypeId],
+) -> BTreeMap<UnitSymbolId, UnitTypeId> {
+    nominal
+        .type_parameters()
+        .iter()
+        .copied()
+        .zip(arguments.iter().copied())
+        .collect()
+}
+
 /// 将 `UnitTypeId` 格式化为可读的 Koven 类型文本；错误/未决类型返回 `None`。
 pub(crate) fn format_unit_type(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, 0)
+    format_unit_type_depth(ty, typed, names, &[], 0)
+}
+
+/// 按由内向外的分层替换表并行格式化 `UnitTypeId`（每层替换只向更外层继续，避免自指 `T -> T` 递归溢出）。
+pub(crate) fn format_unit_type_with_substitutions(
+    ty: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+) -> Option<String> {
+    format_unit_type_depth(ty, typed, names, substitutions, 0)
 }
 
 fn format_unit_type_depth(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
     depth: usize,
 ) -> Option<String> {
     if crate::ide_features_kernel::type_format_depth_exceeded(depth) {
@@ -469,7 +587,8 @@ fn format_unit_type_depth(
     match typed.types().get(ty)? {
         UnitTypeKind::Builtin(b) => Some(format!("{b:?}")),
         UnitTypeKind::Nullable(inner) => {
-            let inner_text = format_unit_type_depth(*inner, typed, names, depth + 1)?;
+            let inner_text =
+                format_unit_type_depth(*inner, typed, names, substitutions, depth + 1)?;
             if matches!(
                 typed.types().get(*inner),
                 Some(UnitTypeKind::Function { .. })
@@ -486,7 +605,7 @@ fn format_unit_type_depth(
         } => {
             let mut params = Vec::with_capacity(parameters.len());
             for p in parameters {
-                let pt = format_unit_type_depth(p.ty(), typed, names, depth + 1)?;
+                let pt = format_unit_type_depth(p.ty(), typed, names, substitutions, depth + 1)?;
                 let mode = match p.mode() {
                     ParameterMode::Value => "own ",
                     ParameterMode::Borrow => "",
@@ -494,7 +613,7 @@ fn format_unit_type_depth(
                 };
                 params.push(format!("{mode}{pt}"));
             }
-            let ret = format_unit_type_depth(*return_type, typed, names, depth + 1)?;
+            let ret = format_unit_type_depth(*return_type, typed, names, substitutions, depth + 1)?;
             let prefix = if *move_only { "move " } else { "" };
             Some(format!("{prefix}({}) -> {ret}", params.join(", ")))
         }
@@ -513,7 +632,13 @@ fn format_unit_type_depth(
             } else {
                 let mut args = Vec::with_capacity(arguments.len());
                 for arg in arguments {
-                    args.push(format_unit_type_depth(*arg, typed, names, depth + 1)?);
+                    args.push(format_unit_type_depth(
+                        *arg,
+                        typed,
+                        names,
+                        substitutions,
+                        depth + 1,
+                    )?);
                 }
                 Some(format!("{base}<{}>", args.join(", ")))
             }
@@ -528,15 +653,27 @@ fn format_unit_type_depth(
             } else {
                 let mut args = Vec::with_capacity(arguments.len());
                 for arg in arguments {
-                    args.push(format_unit_type_depth(*arg, typed, names, depth + 1)?);
+                    args.push(format_unit_type_depth(
+                        *arg,
+                        typed,
+                        names,
+                        substitutions,
+                        depth + 1,
+                    )?);
                 }
                 Some(format!("{base}<{}>", args.join(", ")))
             }
         }
         UnitTypeKind::EnumCase { root, .. } => {
-            format_unit_type_depth(*root, typed, names, depth + 1)
+            format_unit_type_depth(*root, typed, names, substitutions, depth + 1)
         }
         UnitTypeKind::TypeParameter(sym) => {
+            if let Some((first, rest)) = substitutions.split_first() {
+                if let Some(&target) = first.get(sym) {
+                    return format_unit_type_depth(target, typed, names, rest, depth + 1);
+                }
+                return format_unit_type_depth(ty, typed, names, rest, depth);
+            }
             let name = names
                 .source_units()
                 .iter()

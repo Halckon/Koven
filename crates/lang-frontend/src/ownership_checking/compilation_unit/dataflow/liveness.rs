@@ -50,6 +50,24 @@ pub(super) fn build(
     checker: &Checker<'_>,
     reachable_only: bool,
 ) -> Result<Liveness, OwnershipCheckingError> {
+    build_roots(checker, checker.parsed.roots(), Some(reachable_only))
+}
+
+/// The private indexed caller replay visits exactly one checked function.
+/// Its caller must reject lambdas before requesting this view.
+pub(super) fn build_indexed_caller(
+    checker: &Checker<'_>,
+    item: ItemId,
+) -> Result<Liveness, OwnershipCheckingError> {
+    debug_assert!(checker.visited_lambdas.is_empty());
+    build_roots(checker, &[item], None)
+}
+
+fn build_roots(
+    checker: &Checker<'_>,
+    roots: &[ItemId],
+    include_lambdas: Option<bool>,
+) -> Result<Liveness, OwnershipCheckingError> {
     let mut builder = Builder {
         checker,
         expression_after: vec![LiveSet::new(); checker.parsed.ast().expressions().len()],
@@ -63,18 +81,20 @@ pub(super) fn build(
         lambda_live_in: BTreeMap::new(),
         deferred: Vec::new(),
     };
-    for &root in checker.parsed.roots() {
+    for &root in roots {
         builder.item(root)?;
     }
-    for (expression, node) in checker.parsed.ast().expressions().iter() {
-        if let Expression::Lambda { body, .. } = node.payload()
-            && (!reachable_only
-                || checker
-                    .visited_lambdas
-                    .contains(&checker.unit_expression(expression)))
-        {
-            let live_in = builder.statement(*body, LiveSet::new())?;
-            builder.lambda_live_in.insert(expression.index(), live_in);
+    if let Some(reachable_only) = include_lambdas {
+        for (expression, node) in checker.parsed.ast().expressions().iter() {
+            if let Expression::Lambda { body, .. } = node.payload()
+                && (!reachable_only
+                    || checker
+                        .visited_lambdas
+                        .contains(&checker.unit_expression(expression)))
+            {
+                let live_in = builder.statement(*body, LiveSet::new())?;
+                builder.lambda_live_in.insert(expression.index(), live_in);
+            }
         }
     }
     Ok(Liveness {
@@ -828,6 +848,9 @@ impl Builder<'_, '_> {
             }
             Expression::Member { receiver, .. } => {
                 let member = self.checker.unit_expression(id);
+                if let Some(address) = self.checker.staged_indexed_return_address(member) {
+                    return self.expression(address, ExpressionUse::Read, live_after);
+                }
                 if self.checker.indexed_copy_reads.contains_key(&member)
                     && let Some((address, _, _)) =
                         self.checker.typed.bounded_indexed_copy_field_path(member)

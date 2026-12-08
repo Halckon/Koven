@@ -1,8 +1,15 @@
 //! Typed SSA operation 的局部类型契约。
 
+mod container;
 mod scalar;
 mod storage;
 mod text;
+use container::{
+    container_append_contract, container_clear_contract, container_construct_contract,
+    container_element_place_contract, container_generate_contract, container_insert_at_contract,
+    container_length_contract, container_remove_at_contract, container_remove_endpoint_contract,
+    container_replace_contract,
+};
 pub(in crate::ssa) use storage::aggregate_explode_contract;
 use storage::{
     aggregate_construct_contract, aggregate_copy_explode_contract, aggregate_project_contract,
@@ -36,6 +43,62 @@ use super::{
     },
     verify::{VerifyError, VerifyErrorKind, VerifyLocation},
 };
+
+/// Plain heap owner and its exact nullable handle use the same pointer slot.
+fn shared_nullable_heap_widening(
+    module: &Module,
+    source_kind: LoanKind,
+    actual: SsaTypeId,
+    expected: SsaTypeId,
+) -> bool {
+    source_kind == LoanKind::Shared
+        && matches!(
+            module.type_kind(actual),
+            Some(SsaTypeKind::HeapOwner { boxed: false, .. })
+        )
+        && matches!(
+            module.type_kind(expected),
+            Some(SsaTypeKind::NullableHandle { inner }) if *inner == actual
+        )
+}
+
+#[cfg(test)]
+#[test]
+fn nullable_heap_shared_widening_rejects_wrong_inner_and_exclusive_source() {
+    let mut program = super::model::Program::default();
+    let module = program.add_module("nullable-heap-borrow-contract");
+    let module = program.module_mut(module).unwrap();
+    let original = module.declare_heap_owner("Original").unwrap();
+    let other = module.declare_heap_owner("Other").unwrap();
+    let boxed = module.declare_box_owner("Boxed").unwrap();
+    let nullable = module.add_nullable_handle_type(original).unwrap();
+    let wrong = module.add_nullable_handle_type(other).unwrap();
+    let boxed_nullable = module.add_nullable_handle_type(boxed).unwrap();
+    assert!(shared_nullable_heap_widening(
+        module,
+        LoanKind::Shared,
+        original,
+        nullable
+    ));
+    assert!(!shared_nullable_heap_widening(
+        module,
+        LoanKind::Shared,
+        original,
+        wrong
+    ));
+    assert!(!shared_nullable_heap_widening(
+        module,
+        LoanKind::Exclusive,
+        original,
+        nullable
+    ));
+    assert!(!shared_nullable_heap_widening(
+        module,
+        LoanKind::Shared,
+        boxed,
+        boxed_nullable
+    ));
+}
 
 pub(super) fn verify_operation(
     module: &Module,
@@ -247,6 +310,31 @@ pub(super) fn verify_operation(
                 )
             })
         }
+        Operation::SharedTaggedPayloadLoan { base, variant } => {
+            match entity_type(function, EntityId::Loan(*base)) {
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                } => module
+                    .tagged_variants(target)
+                    .and_then(|variants| variants.get(*variant))
+                    .is_some_and(|payload| {
+                        results
+                            == [EntityType::Loan {
+                                kind: LoanKind::Shared,
+                                target: *payload,
+                            }]
+                    }),
+                _ => false,
+            }
+        }
+        Operation::BorrowedTaggedDiscriminant { source } => {
+            matches!(
+                entity_type(function, EntityId::Loan(*source)),
+                EntityType::Loan { kind: LoanKind::Shared, target }
+                    if matches!(module.type_kind(target), Some(SsaTypeKind::TaggedUnion { .. }))
+            ) && single_value_result(&results).is_some_and(|ty| is_koven_int(module, ty))
+        }
         Operation::HeapAllocate { owner, payload } => {
             heap_allocate_contract(module, function, *owner, *payload, &results)
         }
@@ -336,6 +424,13 @@ pub(super) fn verify_operation(
         Operation::SharedPayloadPlace { owner } => {
             shared_payload_place_contract(module, function, *owner, &results)
         }
+        Operation::SharedHeapPayloadLoan { source } => matches!(
+            entity_type(function, EntityId::Loan(*source)),
+            EntityType::Loan { kind: LoanKind::Shared, target }
+                if module.box_payload(target).is_some_and(|payload| {
+                    results == [EntityType::Loan { kind: LoanKind::Shared, target: payload }]
+                })
+        ),
         Operation::SharedPayloadLoan { source } => {
             matches!(
                 entity_type(function, EntityId::Loan(*source)),
@@ -518,7 +613,10 @@ pub(super) fn verify_operation(
                 results.as_slice(),
             ) {
                 (
-                    Some(EntityType::Loan { target: actual, .. }),
+                    Some(EntityType::Loan {
+                        kind: source_kind,
+                        target: actual,
+                    }),
                     [
                         EntityType::Loan {
                             kind: LoanKind::Shared,
@@ -526,12 +624,14 @@ pub(super) fn verify_operation(
                         },
                     ],
                 ) => {
-                    actual == *expected
-                        || (matches!(module.type_kind(actual), Some(SsaTypeKind::StringOwner))
-                            && matches!(
-                                module.type_kind(*expected),
-                                Some(SsaTypeKind::InlineNullable { inner, niche: true }) if *inner == actual
-                            ))
+                    lang_codegen_kernel::loan_mutation_contract::shared_reborrow_target_allowed(
+                        actual == *expected,
+                        matches!(module.type_kind(actual), Some(SsaTypeKind::StringOwner)),
+                        matches!(
+                            module.type_kind(*expected),
+                            Some(SsaTypeKind::InlineNullable { inner, niche: true }) if *inner == actual
+                        ),
+                    ) || shared_nullable_heap_widening(module, source_kind, actual, *expected)
                 }
                 _ => false,
             }
@@ -552,11 +652,13 @@ pub(super) fn verify_operation(
             single_value_result(&results) == value_type(function, *source)
         }
         Operation::Consume { owner } | Operation::Drop { owner } => {
-            results.is_empty()
-                && !matches!(
+            lang_codegen_kernel::loan_mutation_contract::consume_or_drop_contract_holds(
+                results.is_empty(),
+                matches!(
                     value_type(function, *owner).and_then(|ty| module.type_kind(ty)),
                     Some(SsaTypeKind::RangeView { .. })
-                )
+                ),
+            )
         }
         Operation::BorrowEnd { .. } => results.is_empty(),
         Operation::RootPlace { owner } => {
@@ -603,24 +705,50 @@ pub(super) fn verify_operation(
                     == value_type(function, *value).expect("valid value")
         }
         Operation::LoanMutate { loan, value } => {
-            results.is_empty()
-                && matches!(
-                    entity_type(function, EntityId::Loan(*loan)),
-                    EntityType::Loan { kind: LoanKind::Exclusive, target }
-                        if value_type(function, *value) == Some(target)
-                            && is_first_class(module, target)
-                            && module.type_ownership(target) == Some(super::model::Ownership::Copyable)
-                )
+            match entity_type(function, EntityId::Loan(*loan)) {
+                EntityType::Loan { kind, target } => {
+                    let ownership = match module.type_ownership(target) {
+                        Some(super::model::Ownership::Copyable) => {
+                            lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::Copyable
+                        }
+                        Some(super::model::Ownership::MoveOnly) => {
+                            lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::MoveOnly
+                        }
+                        None => lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::Other,
+                    };
+                    lang_codegen_kernel::loan_mutation_contract::loan_mutate_contract_holds(
+                        results.is_empty(),
+                        kind == LoanKind::Exclusive,
+                        value_type(function, *value) == Some(target),
+                        is_first_class(module, target),
+                        ownership,
+                    )
+                }
+                _ => false,
+            }
         }
         Operation::LoanReplace { loan, value } => {
-            results.is_empty()
-                && matches!(
-                    entity_type(function, EntityId::Loan(*loan)),
-                    EntityType::Loan { kind: LoanKind::Exclusive, target }
-                        if value_type(function, *value) == Some(target)
-                            && is_first_class(module, target)
-                            && module.type_ownership(target) == Some(super::model::Ownership::MoveOnly)
-                )
+            match entity_type(function, EntityId::Loan(*loan)) {
+                EntityType::Loan { kind, target } => {
+                    let ownership = match module.type_ownership(target) {
+                        Some(super::model::Ownership::Copyable) => {
+                            lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::Copyable
+                        }
+                        Some(super::model::Ownership::MoveOnly) => {
+                            lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::MoveOnly
+                        }
+                        None => lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::Other,
+                    };
+                    lang_codegen_kernel::loan_mutation_contract::loan_replace_contract_holds(
+                        results.is_empty(),
+                        kind == LoanKind::Exclusive,
+                        value_type(function, *value) == Some(target),
+                        is_first_class(module, target),
+                        ownership,
+                    )
+                }
+                _ => false,
+            }
         }
     };
     if !valid || !callable::call_termination_contract(module, function, instruction) {
@@ -649,215 +777,8 @@ fn shared_string_loan_type(
     is_string_owner(module, target).then_some(target)
 }
 
-fn container_construct_contract(
-    module: &Module,
-    function: &Function,
-    container: SsaTypeId,
-    elements: &[ValueId],
-    results: &[EntityType],
-) -> bool {
-    module
-        .sequential_container(container)
-        .is_some_and(|(_, element)| {
-            single_value_result(results) == Some(container)
-                && elements
-                    .iter()
-                    .all(|value| value_type(function, *value) == Some(element))
-        })
-}
-
-fn container_generate_contract(
-    module: &Module,
-    function: &Function,
-    container: SsaTypeId,
-    length: ValueId,
-    initializer: super::model::FunctionId,
-    results: &[EntityType],
-) -> bool {
-    let Some((_, element)) = module.sequential_container(container) else {
-        return false;
-    };
-    let Some(initializer) = module.function(initializer) else {
-        return false;
-    };
-    let Some(entry) = initializer.blocks.first() else {
-        return false;
-    };
-    value_type(function, length).is_some_and(|ty| is_koven_int(module, ty))
-        && single_value_result(results) == Some(container)
-        && initializer.return_types == [element]
-        && entry.parameters.len() == 1
-        && entry.parameters.first().is_some_and(|parameter| {
-            matches!(initializer.entity(*parameter).map(|data| data.ty), Some(EntityType::Value(ty)) if is_koven_int(module, ty))
-        })
-}
-
-fn container_length_contract(
-    module: &Module,
-    function: &Function,
-    owner: EntityId,
-    results: &[EntityType],
-) -> bool {
-    let owner_type = match function.entity(owner).map(|entity| entity.ty) {
-        Some(EntityType::Value(ty))
-        | Some(EntityType::Loan {
-            kind: LoanKind::Shared,
-            target: ty,
-        }) => Some(ty),
-        _ => None,
-    };
-    owner_type
-        .and_then(|ty| module.sequential_container(ty))
-        .is_some()
-        && single_value_result(results).is_some_and(|ty| is_koven_int(module, ty))
-}
-
-fn container_element_place_contract(
-    module: &Module,
-    function: &Function,
-    owner: EntityId,
-    index: ValueId,
-    results: &[EntityType],
-) -> bool {
-    let owner_type = match function.entity(owner).map(|entity| entity.ty) {
-        Some(EntityType::Value(ty)) | Some(EntityType::Loan { target: ty, .. }) => Some(ty),
-        _ => None,
-    };
-    let Some((container, element)) =
-        owner_type.and_then(|container| module.sequential_container(container))
-    else {
-        return false;
-    };
-    if matches!(
-        function.entity(owner).map(|entity| entity.ty),
-        Some(EntityType::Loan {
-            kind: LoanKind::Exclusive,
-            ..
-        })
-    ) && container == super::model::SequentialContainerKind::List
-    {
-        return false;
-    }
-    value_type(function, index).is_some_and(|ty| is_koven_int(module, ty))
-        && results == [EntityType::Place(element)]
-}
-
-fn mutable_list_element_type(
-    module: &Module,
-    function: &Function,
-    owner: ValueId,
-) -> Option<SsaTypeId> {
-    let (kind, elem_ty) =
-        value_type(function, owner).and_then(|container| module.sequential_container(container))?;
-    (kind == super::model::SequentialContainerKind::MutableList).then_some(elem_ty)
-}
-
-fn container_append_contract(
-    module: &Module,
-    function: &Function,
-    owner: ValueId,
-    element: ValueId,
-    results: &[EntityType],
-) -> bool {
-    mutable_list_element_type(module, function, owner) == value_type(function, element)
-        && single_value_result(results) == value_type(function, owner)
-}
-
-fn container_clear_contract(
-    module: &Module,
-    function: &Function,
-    owner: ValueId,
-    results: &[EntityType],
-) -> bool {
-    mutable_list_element_type(module, function, owner).is_some()
-        && single_value_result(results) == value_type(function, owner)
-}
-
-fn container_remove_at_contract(
-    module: &Module,
-    function: &Function,
-    owner: ValueId,
-    index: ValueId,
-    results: &[EntityType],
-) -> bool {
-    let Some(elem_ty) = mutable_list_element_type(module, function, owner) else {
-        return false;
-    };
-    let Some(owner_type) = value_type(function, owner) else {
-        return false;
-    };
-    value_type(function, index).is_some_and(|ty| is_koven_int(module, ty))
-        && results == [EntityType::Value(elem_ty), EntityType::Value(owner_type)]
-}
-
-fn container_insert_at_contract(
-    module: &Module,
-    function: &Function,
-    owner: ValueId,
-    index: ValueId,
-    element: ValueId,
-    results: &[EntityType],
-) -> bool {
-    mutable_list_element_type(module, function, owner) == value_type(function, element)
-        && value_type(function, index).is_some_and(|ty| is_koven_int(module, ty))
-        && single_value_result(results) == value_type(function, owner)
-}
-
-fn container_remove_endpoint_contract(
-    module: &Module,
-    function: &Function,
-    owner: ValueId,
-    results: &[EntityType],
-) -> bool {
-    let Some((kind, elem_ty)) =
-        value_type(function, owner).and_then(|container| module.sequential_container(container))
-    else {
-        return false;
-    };
-    let Some(owner_type) = value_type(function, owner) else {
-        return false;
-    };
-    kind == super::model::SequentialContainerKind::MutableList
-        && results == [EntityType::Value(elem_ty), EntityType::Value(owner_type)]
-}
-
-fn container_replace_contract(
-    module: &Module,
-    function: &Function,
-    owner: ValueId,
-    index: ValueId,
-    value: ValueId,
-    results: &[EntityType],
-) -> bool {
-    let Some((kind, element)) =
-        value_type(function, owner).and_then(|container| module.sequential_container(container))
-    else {
-        return false;
-    };
-    results.is_empty()
-        && kind.elements_are_mutable()
-        && value_type(function, index).is_some_and(|ty| is_koven_int(module, ty))
-        && value_type(function, value) == Some(element)
-}
-
 pub(in crate::ssa) fn integer_fits(value: i128, bits: u16, signed: bool) -> bool {
-    if !(1..=128).contains(&bits) {
-        return false;
-    }
-    if signed {
-        if bits == 128 {
-            true
-        } else {
-            let limit = 1_i128 << (bits - 1);
-            (-limit..limit).contains(&value)
-        }
-    } else if value < 0 {
-        false
-    } else if bits == 128 {
-        true
-    } else {
-        value < (1_i128 << bits)
-    }
+    lang_codegen_kernel::integer_fits_bound::integer_fits_width(value, bits, signed)
 }
 
 pub(super) fn is_first_class(module: &Module, ty: SsaTypeId) -> bool {
@@ -892,10 +813,8 @@ pub(super) fn is_first_class(module: &Module, ty: SsaTypeId) -> bool {
 pub(in crate::ssa) fn is_koven_int(module: &Module, ty: SsaTypeId) -> bool {
     matches!(
         module.type_kind(ty),
-        Some(SsaTypeKind::Integer {
-            bits: 32,
-            signed: true
-        })
+        Some(SsaTypeKind::Integer { bits, signed })
+            if lang_codegen_kernel::integer_fits_bound::is_koven_int_width(*bits, *signed)
     )
 }
 
@@ -910,10 +829,8 @@ pub(in crate::ssa) fn is_bitwise_integer(module: &Module, ty: Option<SsaTypeId>)
     ty.is_some_and(|ty| {
         matches!(
             module.type_kind(ty),
-            Some(SsaTypeKind::Integer {
-                bits: 8 | 16 | 32 | 64,
-                ..
-            })
+            Some(SsaTypeKind::Integer { bits, .. })
+                if lang_codegen_kernel::integer_fits_bound::is_bitwise_integer_width(*bits)
         )
     })
 }

@@ -316,6 +316,15 @@ impl super::RefineInputs<'_> {
         if let Some(index) = self.drop_index {
             return index.unique_construction_plan(plans, expression);
         }
+        #[cfg(test)]
+        let plans = if plans.is_empty()
+            && expression.source_unit() == self.source_unit
+            && let Some(prepared) = self.exact_indexed_borrow_caller()
+        {
+            prepared.caller_constructions()?
+        } else {
+            plans
+        };
         let mut rows = plans.iter().filter(|row| row.construction() == expression);
         match (rows.next(), rows.next()) {
             (Some(row), None) => Some(row),
