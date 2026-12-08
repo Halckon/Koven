@@ -1,8 +1,13 @@
 use super::*;
 use lsp_types::{
-    CompletionParams, CompletionResponse, DocumentSymbolParams, DocumentSymbolResponse,
-    GotoDefinitionResponse, TextDocumentPositionParams,
-    request::{Completion, DocumentSymbolRequest, GotoImplementation},
+    CodeActionClientCapabilities, CodeActionContext, CodeActionKind, CodeActionLiteralSupport,
+    CodeActionParams, CodeActionResponse, CompletionParams, CompletionResponse,
+    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionResponse, Range, SignatureHelp,
+    SignatureHelpParams, TextDocumentClientCapabilities, TextDocumentPositionParams,
+    request::{
+        CodeActionRequest, Completion, DocumentSymbolRequest, GotoImplementation,
+        SignatureHelpRequest,
+    },
 };
 
 #[test]
@@ -249,6 +254,198 @@ fun main(): Int {
     };
     let answer = items.iter().find(|i| i.label == "ANSWER").expect("ANSWER");
     assert_eq!(answer.detail.as_deref(), Some("Int"));
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn code_actions_interface_stub_generates_missing_overloaded_methods() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch727_overload_stub/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+interface Formatter {
+    fun format(text: String): Int
+    fun format(number: Int): Int
+}
+
+class Partial : Formatter {
+    public override fun format(number: Int): Int = number
+}
+
+class Empty : Formatter {
+}
+";
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            code_action: Some(CodeActionClientCapabilities {
+                code_action_literal_support: Some(CodeActionLiteralSupport {
+                    code_action_kind: Default::default(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. `Partial` already overrides `format(number: Int)` and only needs `format(text: String)`.
+    let partial_pos = position_of(src, "Partial", 0);
+    send_request(
+        &client,
+        RequestId::from(960_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: Range::new(partial_pos, partial_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("ca"),
+    );
+    let actions: CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let json = serde_json::to_string(&actions).expect("json");
+    assert!(
+        json.contains("public override fun format(text: String): Int"),
+        "expected missing overload stub `format(text: String)`, got {json}"
+    );
+    assert!(
+        !json.contains("format(number: Int)"),
+        "must not regenerate already implemented `format(number: Int)`, got {json}"
+    );
+
+    // 2. `Empty` needs BOTH overloads.
+    let empty_pos = position_of(src, "Empty", 0);
+    send_request(
+        &client,
+        RequestId::from(961_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: Range::new(empty_pos, empty_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("ca"),
+    );
+    let actions: CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let json = serde_json::to_string(&actions).expect("json");
+    assert!(
+        json.contains("public override fun format(text: String): Int")
+            && json.contains("public override fun format(number: Int): Int"),
+        "expected both overload stubs for `Empty`, got {json}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn signature_help_complete_call_keeps_non_overridden_interface_default_overloads() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch729_complete_sig_overload/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+interface Formatter {
+    fun format(text: String): Int = 1
+}
+
+class Impl : Formatter {
+    public fun format(number: Int): Int = number
+}
+
+fun test(implObj: Impl): Int = implObj.format(42)
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    let anchor = position_of(src, "implObj.format(", 0);
+    let pos = Position::new(
+        anchor.line,
+        anchor.character + "implObj.format(".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(964_i32),
+        SignatureHelpRequest::METHOD,
+        serde_json::to_value(SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp"),
+    );
+    let sig: Option<SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let labels: Vec<String> = sig
+        .expect("signatureHelp")
+        .signatures
+        .into_iter()
+        .map(|s| s.label)
+        .collect();
+    assert!(
+        labels.iter().any(|l| l == "fun format(number: Int): Int"),
+        "expected class overload `format(number: Int)` in {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|l| l == "fun format(text: String): Int"),
+        "expected non-overridden interface overload `format(text: String)` in {labels:?}"
+    );
 
     shutdown(&client);
     server_thread

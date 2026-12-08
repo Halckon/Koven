@@ -735,7 +735,16 @@ fn add_missing_interface_member_actions(
         else {
             continue;
         };
-        let existing_methods: BTreeSet<&str> = nominal.members().iter().map(|m| m.name()).collect();
+        let existing_methods: Vec<(String, crate::signature_help::CallableSignatureKey)> = nominal
+            .members()
+            .iter()
+            .map(|m| {
+                (
+                    m.name().to_owned(),
+                    crate::signature_help::callable_signature_key(m, typed, names, &[]),
+                )
+            })
+            .collect();
         let owner_tp_names: BTreeSet<String> = nominal
             .type_parameters()
             .iter()
@@ -743,7 +752,7 @@ fn add_missing_interface_member_actions(
             .collect();
 
         let mut stubs = Vec::new();
-        let mut seen_names: BTreeSet<String> = BTreeSet::new();
+        let mut seen_sigs: Vec<(String, crate::signature_help::CallableSignatureKey)> = Vec::new();
         for &iface_ty in nominal.interfaces() {
             let Some(UnitTypeKind::Nominal {
                 declaration: iface_id,
@@ -765,12 +774,21 @@ fn add_missing_interface_member_actions(
                 .copied()
                 .zip(iface_args.iter().copied())
                 .collect();
+            let subst_slice = [substitutions.clone()];
             for member in iface_nominal.members() {
-                if existing_methods.contains(member.name())
-                    || !seen_names.insert(member.name().to_owned())
-                {
+                let sig_key = (
+                    member.name().to_owned(),
+                    crate::signature_help::callable_signature_key(
+                        member,
+                        typed,
+                        names,
+                        &subst_slice,
+                    ),
+                );
+                if existing_methods.contains(&sig_key) || seen_sigs.contains(&sig_key) {
                     continue;
                 }
+                seen_sigs.push(sig_key);
                 if !is_abstract_interface_method(parsed_files, member.name_span()) {
                     continue;
                 }

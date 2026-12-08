@@ -207,8 +207,11 @@ pub(crate) fn signature_help_at(
                                 })
                                 .flatten()
                                 .unwrap_or_default();
+                            let mut seen_sigs = Vec::new();
                             if !seen_member_spans.contains(&member.name_span()) {
                                 seen_member_spans.push(member.name_span());
+                                seen_sigs
+                                    .push(callable_signature_key(member, typed, names, &subst));
                                 entries.push(callable_signature_entry_with_substitutions(
                                     member, typed, names, &subst,
                                 ));
@@ -220,9 +223,66 @@ pub(crate) fn signature_help_at(
                                         || sibling.visibility() != DeclarationVisibility::Private)
                                 {
                                     seen_member_spans.push(sibling.name_span());
+                                    seen_sigs.push(callable_signature_key(
+                                        sibling, typed, names, &subst,
+                                    ));
                                     entries.push(callable_signature_entry_with_substitutions(
                                         sibling, typed, names, &subst,
                                     ));
+                                }
+                            }
+                            for &iface_ty in nominal.interfaces() {
+                                if let Some(UnitTypeKind::Nominal {
+                                    declaration: iface_decl_id,
+                                    arguments: iface_args,
+                                }) = typed.types().get(iface_ty)
+                                    && let Some(iface_decl) = names
+                                        .index()
+                                        .declarations()
+                                        .iter()
+                                        .find(|d| d.id() == *iface_decl_id)
+                                    && let Some(iface_nominal) = typed
+                                        .signatures()
+                                        .declaration(*iface_decl_id)
+                                        .and_then(|s| s.nominal())
+                                {
+                                    let mut iface_subst =
+                                        vec![nominal_type_substitutions(iface_nominal, iface_args)];
+                                    iface_subst.extend(subst.iter().cloned());
+                                    let inside_iface = is_inside_nominal_decl(
+                                        parsed_files,
+                                        iface_decl,
+                                        active_su,
+                                        clamped,
+                                    );
+                                    for iface_member in iface_nominal.members() {
+                                        if iface_member.name() == member.name()
+                                            && !seen_member_spans
+                                                .contains(&iface_member.name_span())
+                                            && (inside_iface
+                                                || iface_member.visibility()
+                                                    != DeclarationVisibility::Private)
+                                        {
+                                            let key = callable_signature_key(
+                                                iface_member,
+                                                typed,
+                                                names,
+                                                &iface_subst,
+                                            );
+                                            if !seen_sigs.contains(&key) {
+                                                seen_member_spans.push(iface_member.name_span());
+                                                seen_sigs.push(key);
+                                                entries.push(
+                                                    callable_signature_entry_with_substitutions(
+                                                        iface_member,
+                                                        typed,
+                                                        names,
+                                                        &iface_subst,
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         } else if let Some(member) = matched_companion {
