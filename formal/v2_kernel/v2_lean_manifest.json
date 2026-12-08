@@ -133,5 +133,52 @@
       "V2U0AliasingFailureSafety.fs_lifo_newest_first",
       "V2U0AliasingFailureSafety.fs_deinit_or_double_fault_aborts"
     ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/cfg_loop_fixpoint_soundness",
+    "module": "V2CfgLoopFixpointSoundness",
+    "theorems": [
+      "V2CfgLoopFixpointSoundness.setList_length",
+      "V2CfgLoopFixpointSoundness.getD_setList",
+      "V2CfgLoopFixpointSoundness.compatSlot_le_trans",
+      "V2CfgLoopFixpointSoundness.compatState_le_trans",
+      "V2CfgLoopFixpointSoundness.setList_preserves_compat",
+      "V2CfgLoopFixpointSoundness.step_preserves_compat",
+      "V2CfgLoopFixpointSoundness.run_preserves_compat",
+      "V2CfgLoopFixpointSoundness.checkAbs_sound",
+      "V2CfgLoopFixpointSoundness.trace_sound",
+      "V2CfgLoopFixpointSoundness.loop_fixpoint_preserves_compat",
+      "V2CfgLoopFixpointSoundness.f5_loop_fixpoint_soundness",
+      "V2CfgLoopFixpointSoundness.f5_loop_exit_continuation_sound"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb3_origin_contract_refinement",
+    "module": "V2Kb3OriginContractRefinement",
+    "theorems": [
+      "V2Kb3OriginContractRefinement.isPrefix_refl",
+      "V2Kb3OriginContractRefinement.isPrefix_trans",
+      "V2Kb3OriginContractRefinement.k6_local_never_covered",
+      "V2Kb3OriginContractRefinement.k6_local_never_covered_by_list",
+      "V2Kb3OriginContractRefinement.paramSelf_covers_all_paths",
+      "V2Kb3OriginContractRefinement.allOrigins_covers_paths_not_self",
+      "V2Kb3OriginContractRefinement.covers_trans",
+      "V2Kb3OriginContractRefinement.k12_contract_refinement_sound",
+      "V2Kb3OriginContractRefinement.k20_flow_target_rejects_allOrigins_and_local"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb2_two_phase_and_reborrow",
+    "module": "V2Kb2TwoPhaseAndReborrow",
+    "theorems": [
+      "V2Kb2TwoPhaseAndReborrow.k21_reserved_allows_read_and_shared",
+      "V2Kb2TwoPhaseAndReborrow.k21_reserved_forbids_write_move_excl",
+      "V2Kb2TwoPhaseAndReborrow.k21_active_forbids_all_access",
+      "V2Kb2TwoPhaseAndReborrow.k21_activation_rejects_any_surviving_loan",
+      "V2Kb2TwoPhaseAndReborrow.k4_live_exclusive_child_blocks_all",
+      "V2Kb2TwoPhaseAndReborrow.k4_live_shared_child_blocks_write",
+      "V2Kb2TwoPhaseAndReborrow.k4_all_dead_children_restore_parent",
+      "V2Kb2TwoPhaseAndReborrow.k4_disjoint_children_never_suspend"
+    ]
   }
 ]

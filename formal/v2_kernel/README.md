@@ -2,9 +2,9 @@
 
 > **性质**：非规范设计期形式化模型 · **工具链**：`leanprover/lean4:v4.14.0`（零 Mathlib） · **证据等级**：`proved (model, unbounded)`
 
-本目录落实 [v2 内核形式化验证提案](../../docs/proposals/v2-kernel-formal-verification-plan.md) §2 / §4 与 [离线所有权内核形式化验证](../../docs/proposals/offline-kernel-formal-verification.md)（T1–T5）的设计期小演算机证。所有模块保持零第三方依赖，不修改现行 Guide 规则，也不改变生产编译器路径。
+本目录落实 [v2 内核形式化验证提案](../../docs/proposals/v2-kernel-formal-verification-plan.md) §2 / §4 与 [离线所有权内核形式化验证](../../docs/proposals/offline-kernel-formal-verification.md)（T1–T5 / F-5）的设计期小演算机证。所有模块保持零第三方依赖，不修改现行 Guide 规则，也不改变生产编译器路径。
 
-## 模块清单（9 包 / 81 条无界模型级定理）
+## 模块清单（12 包 / 110 条无界模型级定理）
 
 | 目录 | 模块 | 对应基底 / 性质 | 定理数 | 核心证明内容 |
 |---|---|---|---:|---|
@@ -17,11 +17,14 @@
 | `kb6_kb8_cell_suspend` | `V2Kb6Kb8CellSuspend` | KB6 / KB8 | 8 | `deinit`/同步函数禁挂起（S0）、K12 挂起细化、S6 挂起前必析构与 S2 帧保留三类判定、S5 并行全帧可转移、S7 帧销毁清单无漏、K19 内部可变流向门控 |
 | `kb4_fixed_point` | `V2Kb4FixedPoint` | KB4 GFP / T5 | 7 | `D` 声明 × 7 能力最大不动点 `7 * D` 步终止上界，以及来源分析 `(holders, sites, alwaysOwned)` 单调势能严格递减（T5） |
 | `u0_aliasing_failure_safety` | `V2U0AliasingFailureSafety` | U0 AL / FS | 8 | 异分配无别名、共享只读兼容、同分配非 `cell` 写冲突与不可变写禁止（AL1–AL5）；任意深度所有者栈 LIFO 失败清理零泄漏与 `deinit`/二次失败确定性中止（FS1–FS5） |
+| `cfg_loop_fixpoint_soundness` | `V2CfgLoopFixpointSoundness` | F-5（带回边） | 12 | 任意迭代次数 `k : Nat` 下的循环后不动点不变量保持、全迭代具体检查可靠性，以及循环出口后续路径可靠性 |
+| `kb3_origin_contract_refinement` | `V2Kb3OriginContractRefinement` | K6 / K12 / K16 / K20 | 9 | 局部存储不可逃逸（K6）、任意深度前缀覆盖传递性（K16）、签名列表级合同细化可靠性（K12），以及 `into v.origins` 签名拒绝（§82） |
+| `kb2_two_phase_and_reborrow` | `V2Kb2TwoPhaseAndReborrow` | K4 / K21 | 8 | 两阶段借用预留期只读许可/写移独占禁止与激活期任意重叠借用冲突（K21），以及 K4 父持有者子借用暂停、死亡恢复与不相交豁免 |
 
-## 本地校验命令
+## 本地与 CI 校验
 
 ```bash
 python3 scripts/verify_v2_kernel_lean.py
 ```
 
-脚本按 `formal/v2_kernel/v2_lean_manifest.json` 逐包执行 `lake build`、`lean -DwarningAsError=true` 与 `#print axioms` 校验，拒绝空列表、重复定理、未登记目录与非核心公理（仅允许 `propext`、`Quot.sound`、`Classical.choice`）。
+脚本按 `formal/v2_kernel/v2_lean_manifest.json` 逐包执行 `lake build`、`lean -DwarningAsError=true` 与 `#print axioms` 校验，拒绝空列表、重复定理、未登记目录与非核心公理（仅允许 `propext`、`Quot.sound`、`Classical.choice`）。远端 CI 由 `.github/workflows/v2-kernel-formal.yml` 按路径触发执行。
