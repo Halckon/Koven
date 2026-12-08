@@ -555,14 +555,14 @@ pub(crate) fn format_callable_detail(
     typed: &CompilationUnitTypes,
     names: &lang_frontend::name_resolution::CompilationUnitNames,
 ) -> String {
-    format_callable_detail_with_substitutions(callable, typed, names, None)
+    format_callable_detail_with_substitutions(callable, typed, names, &[])
 }
 
 pub(crate) fn format_callable_detail_with_substitutions(
     callable: &UnitCallableSignature,
     typed: &CompilationUnitTypes,
     names: &lang_frontend::name_resolution::CompilationUnitNames,
-    substitutions: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
 ) -> String {
     let params = callable
         .parameters()

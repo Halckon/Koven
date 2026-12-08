@@ -542,17 +542,17 @@ fn extract_leading_doc_comment(text: &str, name_offset: usize) -> Option<String>
     }
 }
 
-/// 为泛型 nominal 实例构造类型参数替换表（可叠加父级替换表以支持泛型接口继承）。
+/// 为单个泛型 nominal 实例构造单层类型参数替换表（调用方按作用域边界分层传递以实现并行替换）。
 pub(crate) fn nominal_type_substitutions(
     nominal: &UnitNominalSignature,
     arguments: &[UnitTypeId],
-    parent: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
 ) -> BTreeMap<UnitSymbolId, UnitTypeId> {
-    let mut map = parent.cloned().unwrap_or_default();
-    for (&param, &arg) in nominal.type_parameters().iter().zip(arguments.iter()) {
-        map.insert(param, arg);
-    }
-    map
+    nominal
+        .type_parameters()
+        .iter()
+        .copied()
+        .zip(arguments.iter().copied())
+        .collect()
 }
 
 /// 将 `UnitTypeId` 格式化为可读的 Koven 类型文本；错误/未决类型返回 `None`。
@@ -561,15 +561,15 @@ pub(crate) fn format_unit_type(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, None, 0)
+    format_unit_type_depth(ty, typed, names, &[], 0)
 }
 
-/// 带泛型类型参数替换表格式化 `UnitTypeId`。
+/// 按由内向外的分层替换表并行格式化 `UnitTypeId`（每层替换只向更外层继续，避免自指 `T -> T` 递归溢出）。
 pub(crate) fn format_unit_type_with_substitutions(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
-    substitutions: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
 ) -> Option<String> {
     format_unit_type_depth(ty, typed, names, substitutions, 0)
 }
@@ -578,7 +578,7 @@ fn format_unit_type_depth(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
-    substitutions: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
     depth: usize,
 ) -> Option<String> {
     if crate::ide_features_kernel::type_format_depth_exceeded(depth) {
@@ -668,8 +668,11 @@ fn format_unit_type_depth(
             format_unit_type_depth(*root, typed, names, substitutions, depth + 1)
         }
         UnitTypeKind::TypeParameter(sym) => {
-            if let Some(target) = substitutions.and_then(|map| map.get(sym).copied()) {
-                return format_unit_type_depth(target, typed, names, substitutions, depth + 1);
+            if let Some((first, rest)) = substitutions.split_first() {
+                if let Some(&target) = first.get(sym) {
+                    return format_unit_type_depth(target, typed, names, rest, depth + 1);
+                }
+                return format_unit_type_depth(ty, typed, names, rest, depth);
             }
             let name = names
                 .source_units()

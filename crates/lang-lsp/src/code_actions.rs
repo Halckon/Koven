@@ -285,7 +285,7 @@ pub(crate) fn code_actions(
                 continue;
             };
             let Some(ty_text) =
-                format_type_in_scope(ty_id, typed, names, &visible_types, None, false, 0)
+                format_type_in_scope(ty_id, typed, names, &visible_types, None, None, false, 0)
             else {
                 continue;
             };
@@ -346,13 +346,29 @@ fn is_constructible_classifier(
     )
 }
 
+fn symbol_name_in_unit(names: &CompilationUnitNames, sym: UnitSymbolId) -> Option<String> {
+    names
+        .source_units()
+        .iter()
+        .find(|u| u.source_unit() == sym.source_unit())
+        .and_then(|u| {
+            u.resolution()
+                .symbols()
+                .iter()
+                .find(|s| s.id() == sym.symbol())
+        })
+        .map(|s| s.name().to_owned())
+}
+
 /// 按当前文件的作用域/导入别名格式化类型文本，确保插入后可准确解析回原声明。
+#[allow(clippy::too_many_arguments)]
 fn format_type_in_scope(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
     visible_types: &[(String, DeclarationId)],
     substitutions: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
+    renamed_type_params: Option<&BTreeMap<UnitSymbolId, String>>,
     allow_nothing: bool,
     depth: usize,
 ) -> Option<String> {
@@ -377,6 +393,7 @@ fn format_type_in_scope(
                     names,
                     visible_types,
                     substitutions,
+                    renamed_type_params,
                     allow_nothing,
                     depth + 1
                 )?
@@ -395,6 +412,7 @@ fn format_type_in_scope(
                     names,
                     visible_types,
                     substitutions,
+                    renamed_type_params,
                     allow_nothing,
                     depth + 1,
                 )?;
@@ -411,6 +429,7 @@ fn format_type_in_scope(
                 names,
                 visible_types,
                 substitutions,
+                renamed_type_params,
                 allow_nothing,
                 depth + 1,
             )?;
@@ -433,6 +452,7 @@ fn format_type_in_scope(
                         names,
                         visible_types,
                         substitutions,
+                        renamed_type_params,
                         allow_nothing,
                         depth + 1,
                     )?);
@@ -456,6 +476,7 @@ fn format_type_in_scope(
                         names,
                         visible_types,
                         substitutions,
+                        renamed_type_params,
                         allow_nothing,
                         depth + 1,
                     )?);
@@ -471,21 +492,15 @@ fn format_type_in_scope(
                     names,
                     visible_types,
                     None,
+                    renamed_type_params,
                     allow_nothing,
                     depth + 1,
                 );
             }
-            names
-                .source_units()
-                .iter()
-                .find(|u| u.source_unit() == sym.source_unit())
-                .and_then(|u| {
-                    u.resolution()
-                        .symbols()
-                        .iter()
-                        .find(|s| s.id() == sym.symbol())
-                })
-                .map(|s| s.name().to_owned())
+            if let Some(renamed) = renamed_type_params.and_then(|map| map.get(sym)) {
+                return Some(renamed.clone());
+            }
+            symbol_name_in_unit(names, *sym)
         }
         UnitTypeKind::StaticSelf(_) => Some("Self".to_owned()),
         UnitTypeKind::Capability(cap) => Some(format!("{cap:?}")),
@@ -495,6 +510,7 @@ fn format_type_in_scope(
             names,
             visible_types,
             substitutions,
+            renamed_type_params,
             allow_nothing,
             depth + 1,
         ),
@@ -720,6 +736,11 @@ fn add_missing_interface_member_actions(
             continue;
         };
         let existing_methods: BTreeSet<&str> = nominal.members().iter().map(|m| m.name()).collect();
+        let owner_tp_names: BTreeSet<String> = nominal
+            .type_parameters()
+            .iter()
+            .filter_map(|&tp| symbol_name_in_unit(names, tp))
+            .collect();
 
         let mut stubs = Vec::new();
         let mut seen_names: BTreeSet<String> = BTreeSet::new();
@@ -753,6 +774,26 @@ fn add_missing_interface_member_actions(
                 if !is_abstract_interface_method(parsed_files, member.name_span()) {
                     continue;
                 }
+                let mut occupied = owner_tp_names.clone();
+                let mut renamed_tps: BTreeMap<UnitSymbolId, String> = BTreeMap::new();
+                for &tp_sym in member.type_parameters() {
+                    let orig = symbol_name_in_unit(names, tp_sym).unwrap_or_else(|| "T".to_owned());
+                    if occupied.contains(&orig) {
+                        let mut n = 1usize;
+                        let fresh = loop {
+                            let cand = format!("{orig}{n}");
+                            if !occupied.contains(&cand) {
+                                break cand;
+                            }
+                            n += 1;
+                        };
+                        occupied.insert(fresh.clone());
+                        renamed_tps.insert(tp_sym, fresh);
+                    } else {
+                        occupied.insert(orig);
+                    }
+                }
+                let renamed_opt = (!renamed_tps.is_empty()).then_some(&renamed_tps);
                 let mut params = Vec::with_capacity(member.parameters().len());
                 for p in member.parameters() {
                     let pname = p.name().unwrap_or("_");
@@ -762,6 +803,7 @@ fn add_missing_interface_member_actions(
                         names,
                         visible_types,
                         Some(&substitutions),
+                        renamed_opt,
                         true,
                         0,
                     )
@@ -779,6 +821,7 @@ fn add_missing_interface_member_actions(
                     names,
                     visible_types,
                     Some(&substitutions),
+                    renamed_opt,
                     true,
                     0,
                 )
@@ -795,17 +838,11 @@ fn add_missing_interface_member_actions(
                         .type_parameters()
                         .iter()
                         .map(|&tp_sym| {
-                            let tp_name = names
-                                .source_units()
-                                .iter()
-                                .find(|u| u.source_unit() == tp_sym.source_unit())
-                                .and_then(|u| {
-                                    u.resolution()
-                                        .symbols()
-                                        .iter()
-                                        .find(|s| s.id() == tp_sym.symbol())
-                                })
-                                .map_or("T", |s| s.name());
+                            let tp_name = renamed_tps
+                                .get(&tp_sym)
+                                .cloned()
+                                .or_else(|| symbol_name_in_unit(names, tp_sym))
+                                .unwrap_or_else(|| "T".to_owned());
                             match typed.signatures().type_parameter(tp_sym).map(|d| d.bound()) {
                                 Some(UnitTypeParameterBound::Interface(b)) => format_type_in_scope(
                                     b,
@@ -813,14 +850,15 @@ fn add_missing_interface_member_actions(
                                     names,
                                     visible_types,
                                     Some(&substitutions),
+                                    renamed_opt,
                                     true,
                                     0,
                                 )
-                                .map_or_else(|| tp_name.to_owned(), |s| format!("{tp_name} : {s}")),
+                                .map_or_else(|| tp_name.clone(), |s| format!("{tp_name} : {s}")),
                                 Some(UnitTypeParameterBound::Capability(c)) => {
                                     format!("{tp_name} : {c:?}")
                                 }
-                                _ => tp_name.to_owned(),
+                                _ => tp_name,
                             }
                         })
                         .collect();

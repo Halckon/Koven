@@ -259,4 +259,5 @@ mod code_actions_enum_and_nothing;
 mod legacy_single_file;
 mod unit_ide_edge_cases;
 mod unit_ide_navigation_and_symbols;
+mod unit_ide_pr736_review;
 mod unit_ide_stubs_and_hover;

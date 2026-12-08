@@ -612,7 +612,7 @@ fn add_nominal_instance_members(
     items: &mut BTreeMap<String, CompletionItem>,
 ) {
     let inside_owner = is_inside_nominal_decl(parsed_files, owner_decl, caller_unit, cursor_offset);
-    let owner_subst = nominal_type_substitutions(nominal, type_args, None);
+    let owner_subst = [nominal_type_substitutions(nominal, type_args)];
     for field in nominal.fields() {
         if crate::completion_kernel::member_accessible(inside_owner, field.visibility())
             && matches_prefix(field.name(), prefix_lower)
@@ -621,7 +621,7 @@ fn add_nominal_instance_members(
                 items,
                 field.name(),
                 CompletionItemKind::FIELD,
-                format_subst_type(field.ty(), typed, names, Some(&owner_subst)),
+                format_subst_type(field.ty(), typed, names, &owner_subst),
                 "0",
             );
         }
@@ -634,12 +634,7 @@ fn add_nominal_instance_members(
                 items,
                 member.name(),
                 CompletionItemKind::METHOD,
-                Some(format_subst_callable(
-                    member,
-                    typed,
-                    names,
-                    Some(&owner_subst),
-                )),
+                Some(format_subst_callable(member, typed, names, &owner_subst)),
                 "1",
             );
         }
@@ -668,7 +663,10 @@ fn add_nominal_instance_members(
         else {
             continue;
         };
-        let iface_subst = nominal_type_substitutions(iface_nominal, iface_args, Some(&owner_subst));
+        let iface_subst = [
+            nominal_type_substitutions(iface_nominal, iface_args),
+            owner_subst[0].clone(),
+        ];
         let inside_iface =
             is_inside_nominal_decl(parsed_files, iface_decl, caller_unit, cursor_offset);
         for member in iface_nominal.members() {
@@ -679,12 +677,7 @@ fn add_nominal_instance_members(
                     items,
                     member.name(),
                     CompletionItemKind::METHOD,
-                    Some(format_subst_callable(
-                        member,
-                        typed,
-                        names,
-                        Some(&iface_subst),
-                    )),
+                    Some(format_subst_callable(member, typed, names, &iface_subst)),
                     "2",
                 );
             }
@@ -752,6 +745,18 @@ fn scope_completions(
         );
     }
 
+    // 2a. Prelude builtin interface `Display` (in-scope declarations from step 2 still take precedence,
+    //     while unimported cross-package `Display` declarations in step 2b must not shadow it).
+    if names.builtin_display_source().is_some() && matches_prefix("Display", &prefix_lower) {
+        insert_item(
+            &mut items,
+            "Display",
+            CompletionItemKind::INTERFACE,
+            Some("builtin interface".to_owned()),
+            "3",
+        );
+    }
+
     // 2b. Cross-package unimported accessible declarations with `additionalTextEdits` auto-import.
     if !prefix_lower.is_empty()
         && let Ok(text) = sources.source_text(source_id)
@@ -807,16 +812,7 @@ fn scope_completions(
         }
     }
 
-    // 3. Builtin functions, prelude interfaces, and types from standard_environments().
-    if names.builtin_display_source().is_some() && matches_prefix("Display", &prefix_lower) {
-        insert_item(
-            &mut items,
-            "Display",
-            CompletionItemKind::INTERFACE,
-            Some("builtin interface".to_owned()),
-            "3",
-        );
-    }
+    // 3. Builtin functions and types from standard_environments().
     for &(name, sig) in crate::completion_kernel::BUILTIN_FUNCTIONS {
         if matches_prefix(name, &prefix_lower) {
             insert_item(
