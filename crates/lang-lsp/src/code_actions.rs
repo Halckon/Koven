@@ -253,11 +253,16 @@ pub(crate) fn code_actions(
                 .collect();
         let mut seen_offsets: BTreeSet<usize> = BTreeSet::new();
         for (_, node) in parsed.ast().items().iter() {
-            let Item::Variable {
+            let (Item::Variable {
                 name: NameMarker::Present(name_span),
                 type_ref: None,
                 ..
-            } = node.payload()
+            }
+            | Item::Constant {
+                name: NameMarker::Present(name_span),
+                type_ref: None,
+                ..
+            }) = node.payload()
             else {
                 continue;
             };

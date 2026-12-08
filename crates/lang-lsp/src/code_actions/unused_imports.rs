@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::{
+    lexer::{LexemeKind, Symbol, TokenKind},
     name_resolution::{CompilationUnitNames, DeclarationId, SourceUnitId, UnitReferenceTarget},
     parser::ParsedFile,
     source::{SourceId, SourceMap},
@@ -10,7 +11,10 @@ use lang_frontend::{
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
 use super::{build_single_file_edit, ranges_overlap};
-use crate::position_adapter::{PositionMappingError, span_range, utf16_position};
+use crate::{
+    position_adapter::{PositionMappingError, span_range, utf16_position},
+    scope_query::non_trivia_tokens_through,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_unused_import_actions(
@@ -34,23 +38,37 @@ pub(super) fn add_unused_import_actions(
         .iter()
         .map(|i| (i.span.start(), i.span.end()))
         .collect();
-    let mut used_decls: BTreeSet<DeclarationId> = BTreeSet::new();
+    let tokens = non_trivia_tokens_through(sources, source_id, text.len());
+    let mut used_bare_bindings: BTreeSet<(DeclarationId, &str)> = BTreeSet::new();
     for r in names.references() {
         if r.source_unit() != source_unit || r.span().source_id() != source_id {
             continue;
         }
+        let span = r.span();
         let in_import = import_spans
             .iter()
-            .any(|&(s, e)| s <= r.span().start() && r.span().end() <= e);
-        if in_import {
+            .any(|&(s, e)| s <= span.start() && span.end() <= e);
+        if in_import || span.end() > text.len() {
             continue;
         }
+        let idx = tokens.partition_point(|t| t.span().start() < span.start());
+        let preceded_by_dot = idx > 0
+            && matches!(
+                tokens[idx - 1].kind(),
+                LexemeKind::Token(TokenKind::Symbol(Symbol::Dot | Symbol::QuestionDot))
+            );
+        if preceded_by_dot {
+            continue;
+        }
+        let spelling = &text[span.start()..span.end()];
         match r.target() {
             UnitReferenceTarget::Declaration(id) => {
-                used_decls.insert(*id);
+                used_bare_bindings.insert((*id, spelling));
             }
             UnitReferenceTarget::OverloadSet(ids) => {
-                used_decls.extend(ids.iter().copied());
+                for id in ids {
+                    used_bare_bindings.insert((*id, spelling));
+                }
             }
             _ => {}
         }
@@ -64,6 +82,21 @@ pub(super) fn add_unused_import_actions(
         if !ranges_overlap(imp_range, requested_range) {
             continue;
         }
+        let bound_name = import
+            .alias
+            .and_then(|a| {
+                (!a.name_span.is_empty() && a.name_span.end() <= text.len())
+                    .then_some(&text[a.name_span.start()..a.name_span.end()])
+            })
+            .or_else(|| {
+                import.segments.last().and_then(|s| {
+                    (s.span.start() <= s.span.end() && s.span.end() <= text.len())
+                        .then_some(&text[s.span.start()..s.span.end()])
+                })
+            });
+        let Some(bound_name) = bound_name else {
+            continue;
+        };
         let mut target_decls: Vec<DeclarationId> = Vec::new();
         for r in names.references() {
             if r.source_unit() == source_unit
@@ -80,7 +113,11 @@ pub(super) fn add_unused_import_actions(
                 }
             }
         }
-        if target_decls.is_empty() || target_decls.iter().any(|id| used_decls.contains(id)) {
+        if target_decls.is_empty()
+            || target_decls
+                .iter()
+                .any(|id| used_bare_bindings.contains(&(*id, bound_name)))
+        {
             continue;
         }
         // Delete the full import line (including trailing newline when on its own line).

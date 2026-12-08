@@ -145,3 +145,247 @@ fun transfer(own item: String, inout count: Int, tag: Int): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn unused_import_quickfix_flags_import_shadowed_by_alias_or_qualified_usage() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let lib_uri: lsp_types::Uri = "file:///unused_alias/lib.ko".parse().expect("uri");
+    let app_uri: lsp_types::Uri = "file:///unused_alias/app.ko".parse().expect("uri");
+
+    let lib_src = "package lib\npublic fun helper(): Int = 1\n";
+    let app_src = "\
+package app
+import lib.helper as h
+import lib.helper
+
+fun main(): Int = h()
+";
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            code_action: Some(CodeActionClientCapabilities {
+                code_action_literal_support: Some(CodeActionLiteralSupport {
+                    code_action_kind: Default::default(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "lib/lib.ko", "uri": lib_uri.as_str(), "text": lib_src},
+                {"root": "src", "logicalPath": "app/app.ko", "uri": app_uri.as_str(), "text": app_src}
+            ]
+        }}})),
+    );
+    let _ = receive_publications(&client, 2);
+
+    // 1. `import lib.helper` (line 2) is unused because only alias `h()` is called.
+    let unused_pos = position_of(app_src, "import lib.helper\n", 0);
+    send_request(
+        &client,
+        RequestId::from(924_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(app_uri.clone()),
+            range: Range::new(unused_pos, unused_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("ca"),
+    );
+    let actions: CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let json = serde_json::to_string(&actions).expect("json");
+    assert!(
+        json.contains("Remove unused import"),
+        "expected `Remove unused import` for unreferenced `import lib.helper`, got {json}"
+    );
+
+    // 2. `import lib.helper as h` (line 1) IS used via `h()` and must NOT be flagged unused.
+    let used_pos = position_of(app_src, "import lib.helper as h", 0);
+    send_request(
+        &client,
+        RequestId::from(925_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(app_uri.clone()),
+            range: Range::new(used_pos, used_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("ca"),
+    );
+    let used_actions: CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    assert!(
+        used_actions.is_empty(),
+        "must not flag used alias import `import lib.helper as h`, got {used_actions:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn completion_for_builtin_display_omits_redundant_auto_import_edit() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///display_comp/main.ko".parse().expect("uri");
+
+    let src = "\
+package app
+
+fun main(): Int {
+    val x = Disp
+    return 0
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "app/main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let anchor = position_of(src, "Disp", 0);
+    let cursor = Position::new(anchor.line, anchor.character + 4);
+    send_request(
+        &client,
+        RequestId::from(926_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion"),
+    );
+    let comp: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let items = match comp {
+        Some(lsp_types::CompletionResponse::Array(items)) => items,
+        Some(lsp_types::CompletionResponse::List(list)) => list.items,
+        None => Vec::new(),
+    };
+    let display = items
+        .iter()
+        .find(|i| i.label == "Display")
+        .expect("expected `Display` completion item");
+    assert!(
+        display.additional_text_edits.is_none(),
+        "builtin prelude `Display` must not attach auto-import edit, got {display:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn code_actions_refactor_adds_explicit_type_to_unannotated_const_val() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///const_type_refactor/main.ko".parse().expect("uri");
+
+    let src = "\
+const val LIMIT = 42
+
+fun main(): Int = LIMIT
+";
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            code_action: Some(CodeActionClientCapabilities {
+                code_action_literal_support: Some(CodeActionLiteralSupport {
+                    code_action_kind: Default::default(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    let pos = position_of(src, "LIMIT", 0);
+    send_request(
+        &client,
+        RequestId::from(927_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: Range::new(pos, pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("ca"),
+    );
+    let actions: CodeActionResponse =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let json = serde_json::to_string(&actions).expect("json");
+    assert!(
+        json.contains("Add explicit type ': Int'"),
+        "expected refactor action `Add explicit type ': Int'` on `const val LIMIT = 42`, got {json}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
