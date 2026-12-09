@@ -98,10 +98,10 @@ run_in() {
   status_file=$4
   shift 4
   if command -v timeout >/dev/null 2>&1; then
-    (cd "$dir" && timeout "$TIMEOUT" "$@") >"$out_file" 2>"$err_file"
+    (cd "$dir" && timeout -k 5 "$TIMEOUT" "$@") >"$out_file" 2>"$err_file"
     RC=$?
   elif command -v gtimeout >/dev/null 2>&1; then
-    (cd "$dir" && gtimeout "$TIMEOUT" "$@") >"$out_file" 2>"$err_file"
+    (cd "$dir" && gtimeout -k 5 "$TIMEOUT" "$@") >"$out_file" 2>"$err_file"
     RC=$?
   else
     python3 - "$dir" "$TIMEOUT" "$out_file" "$err_file" "$@" <<'PY'
@@ -157,8 +157,12 @@ for path in "$PROBES"/*.ko; do
     p_st="$WORK/project.status.json"
   fi
 
-  run_in "$PROBES" "$s_out" "$s_err" "$s_st" "$KOVENC" run "$file"
+  single_dir="$WORK/single-$name"
+  mkdir -p "$single_dir"
+  cp "$path" "$single_dir/$file"
+  run_in "$single_dir" "$s_out" "$s_err" "$s_st" "$KOVENC" run "$file"
   single=$(classify_files "$RC" "$s_out" "$s_err")
+  rm -rf "$single_dir"
 
   project="$WORK/$name"
   mkdir -p "$project/src/app"

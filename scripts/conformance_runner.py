@@ -417,7 +417,10 @@ def compare_item(
 
     mode_consistent = single_res["marker"] == project_res["marker"]
     if single_res["exit"] == 0 and project_res["exit"] == 0:
-        if single_res["stdout_bytes"] != project_res["stdout_bytes"]:
+        if (
+            single_res["stdout_bytes"] != project_res["stdout_bytes"]
+            or single_res["stderr_bytes"] != project_res["stderr_bytes"]
+        ):
             mode_consistent = False
 
     reasons: list[str] = []
@@ -427,8 +430,8 @@ def compare_item(
         reasons.append(f"project: {project_reason}")
     if not mode_consistent:
         reasons.append(
-            f"mode_mismatch: single={single_res['marker']} (stdout_sha256={single_res['stdout_sha256'][:12]}) "
-            f"vs project={project_res['marker']} (stdout_sha256={project_res['stdout_sha256'][:12]})"
+            f"mode_mismatch: single={single_res['marker']} (stdout_sha256={single_res['stdout_sha256'][:12]}, stderr_sha256={single_res['stderr_sha256'][:12]}) "
+            f"vs project={project_res['marker']} (stdout_sha256={project_res['stdout_sha256'][:12]}, stderr_sha256={project_res['stderr_sha256'][:12]})"
         )
 
     baseline_regression = False
@@ -779,7 +782,11 @@ def render_evidence_summary_markdown(ledger: dict[str, Any]) -> str:
             ]
         )
         for up_name in summary["unexpected_passes"]:
-            catalog = "PROGRAM_ALLOWED_MARKERS" if up_name in PROGRAM_ALLOWED_MARKERS else "V046_PROBE_OVERRIDES"
+            catalog = (
+                "PROGRAM_ALLOWED_MARKERS"
+                if up_name in PROGRAM_ALLOWED_MARKERS
+                else ("V047_POST_BASELINE_PROBES" if up_name.startswith("z") else "V046_PROBE_OVERRIDES")
+            )
             lines.append(
                 f"- `{up_name}`：已在单文件与工程双模式下退出码 0 且精确匹配 `target_stdout`，请更新 `{catalog}` 并运行 `--init-expectations`。"
             )

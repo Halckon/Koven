@@ -1,0 +1,10 @@
+fun pick(b: Boolean): Int {
+    val x = if (b) 1 else return 2
+    return x + 1
+}
+
+fun main(): Unit {
+    if (pick(true) == 2 && pick(false) == 2) {
+        println("val-diverge")
+    }
+}

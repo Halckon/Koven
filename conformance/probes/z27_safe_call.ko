@@ -1,0 +1,11 @@
+class N(val v: Int)
+
+fun readOrNull(n: N?): Int? = n?.v
+
+fun main(): Unit {
+    val a = readOrNull(N(5))
+    val b = readOrNull(null)
+    if (a != null && a == 5 && b == null) {
+        println("safe-call")
+    }
+}

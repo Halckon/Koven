@@ -1,0 +1,6 @@
+fun makeResult(): Result<Int, String> = Result.Ok(1)
+
+fun main(): Unit {
+    makeResult()
+    println("unreachable")
+}
