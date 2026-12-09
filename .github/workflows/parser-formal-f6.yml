@@ -563,7 +563,7 @@ jobs:
             --harness verify_codegen_call_loan_arg_valid_iff \
             --harness verify_codegen_scoped_pack_shape_valid_iff \
             --harness verify_codegen_scoped_worker_two_owners_require_distinct \
-            --harness verify_codegen_scoped_worker_one_owner_ignores_distinct \
+            --harness verify_codegen_scoped_worker_one_owner_ignores_distinct_flag \
             --harness verify_codegen_drop_glue_needs_free_iff \
             --harness verify_codegen_drop_glue_borrowed_and_primitive_invalid \
             --harness verify_codegen_drop_glue_unsupported_exact \
