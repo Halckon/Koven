@@ -339,7 +339,7 @@ UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
 PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "config_parse": [],
     "expr_eval": [],
-    "linked_stack": ["N01", "N03", "N07", "L1", "L2", "L7"],
+    "linked_stack": [],
     "raii_state_machine": [],
     "varint_codec": [],
     "word_count": [],
@@ -357,14 +357,14 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
 PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
     "config_parse": [],
     "expr_eval": [],
-    "linked_stack": ["FE:L0085"],
+    "linked_stack": [],
     "raii_state_machine": [],
     "varint_codec": [],
     "word_count": [],
     "text_log_summary": [],
     "query_pipeline": [],
     "dag_refcount": [],
-    "worker_pipeline": ["FE:L0080"],
+    "worker_pipeline": ["FE:L0148"],
 }
 
 PROGRAM_ORACLE_DERIVATIONS: dict[str, str] = {

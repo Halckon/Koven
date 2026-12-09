@@ -11,6 +11,7 @@ pub(crate) fn query_source() -> String {
     substitute(QUERY, "::isHigh", "isHigh")
 }
 
+/// SPEC-0910 起冻结源本身使用 while 守卫智能转换，不再需要替换。
 pub(crate) fn stack_source() -> String {
-    substitute(STACK, "val node = rest!!", "val node = rest")
+    STACK.to_owned()
 }

@@ -58,8 +58,7 @@ fn query_pipeline_with_named_function_value_runs_on_both_default_entries() {
 
 #[test]
 fn narrowed_linked_stack_runs_on_both_default_entries() {
-    // Keep the frozen source and its diagnostic intact. Only the legal
-    // acceptance variant uses the while-guard smart cast.
+    // SPEC-0910: the frozen source itself now uses the while-guard smart cast.
     let accepted = v1_refine_sources::stack_source();
     verify_both("linked-stack-narrowed", &accepted, STACK_STDOUT);
 }

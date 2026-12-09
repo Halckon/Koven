@@ -1,6 +1,8 @@
 // 受限并发管道：覆盖 Guide 13 的 thread(move { })、channel<T>() 按名解构、
 // Sender.clone() 多生产者、Transferable String 所有权跨线程移交、join() 与作用域隐式 join。
 
+import koven.concurrent.*
+
 fun spawnAndDropThread(own tx: Sender<String>): Unit {
     val bg: Thread<Unit> = thread(move {
         tx.send("bg-done")
