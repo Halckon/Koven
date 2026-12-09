@@ -450,4 +450,24 @@ mod tests {
         assert_eq!(config.sources().len(), 2);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn parses_single_quoted_source_root_with_hash_and_trailing_comment() {
+        let dir = temp_dir("single_quoted_hash");
+        fs::create_dir_all(dir.join("src#generated")).expect("src#generated dir");
+        fs::write(
+            dir.join("project.toml"),
+            "schema = 'koven.project' # schema comment\nversion = 1\n\n[project]\nname = 'demo'\nsource-roots = ['src#generated'] # trailing comment\n",
+        )
+        .expect("manifest");
+        fs::write(dir.join("src#generated/main.ko"), "fun main(): Int = 1\n").expect("main");
+
+        let config = load_from_workspace_root(&dir)
+            .expect("load single-quoted manifest with # in path")
+            .expect("some config");
+        assert_eq!(config.sources().len(), 1);
+        assert_eq!(config.sources()[0].root(), "src#generated");
+        assert_eq!(config.sources()[0].logical_path(), "main.ko");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

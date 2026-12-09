@@ -2,7 +2,7 @@
 F6 Slice 70 (`SPEC-0572`): `lang-lsp/workspace_manifest` hex decoding,
 TOML comment-stripping state machine, and URI unreserved byte classification.
 
-Evidence level: `proved (model, unbounded)` for all 6 theorems (zero Mathlib, zero `sorry`).
+Evidence level: `proved (model, unbounded)` for all 7 theorems (zero Mathlib, zero `sorry`).
 -/
 
 namespace F6LspWorkspaceManifest
@@ -21,33 +21,42 @@ def hexVal (b : Nat) : Option Nat :=
 /-- Byte categories relevant to TOML comment stripping. -/
 inductive TomlByte where
   | backslash
-  | quote
+  | doubleQuote
+  | singleQuote
   | hash
   | other
   deriving DecidableEq, Repr
 
+/-- Active string quote mode during TOML comment stripping. -/
+inductive QuoteMode where
+  | none
+  | double
+  | single
+  deriving DecidableEq, Repr
+
 /-- Pure structural-recursion model of `strip_toml_comment_len`. -/
-def stripTomlCommentLen : List TomlByte → Bool → Bool → Nat
+def stripTomlCommentLen : List TomlByte → QuoteMode → Bool → Nat
   | [], _, _ => 0
-  | b :: rest, inQuotes, escape =>
+  | b :: rest, mode, escape =>
       if escape then
-        1 + stripTomlCommentLen rest inQuotes false
+        1 + stripTomlCommentLen rest mode false
       else
-        match b with
-        | .backslash =>
-            if inQuotes then
-              1 + stripTomlCommentLen rest true true
-            else
-              1 + stripTomlCommentLen rest false false
-        | .quote =>
-            1 + stripTomlCommentLen rest (!inQuotes) false
-        | .hash =>
-            if !inQuotes then
-              0
-            else
-              1 + stripTomlCommentLen rest true false
-        | .other =>
-            1 + stripTomlCommentLen rest inQuotes false
+        match mode with
+        | .double =>
+            match b with
+            | .backslash => 1 + stripTomlCommentLen rest .double true
+            | .doubleQuote => 1 + stripTomlCommentLen rest .none false
+            | _ => 1 + stripTomlCommentLen rest .double false
+        | .single =>
+            match b with
+            | .singleQuote => 1 + stripTomlCommentLen rest .none false
+            | _ => 1 + stripTomlCommentLen rest .single false
+        | .none =>
+            match b with
+            | .doubleQuote => 1 + stripTomlCommentLen rest .double false
+            | .singleQuote => 1 + stripTomlCommentLen rest .single false
+            | .hash => 0
+            | _ => 1 + stripTomlCommentLen rest .none false
 
 /-- Pure model of `is_uri_unreserved_byte(b)` on ASCII code points. -/
 def isUriUnreservedByte (b : Nat) : Bool :=
@@ -83,29 +92,34 @@ theorem hexVal_case_insensitive_ascii (b : Nat) (hlo : 97 ≤ b) (hhi : b ≤ 10
 
 /-- Theorem 3 (unbounded): `stripTomlCommentLen` never exceeds the input slice length. -/
 theorem stripTomlCommentLen_le_length :
-    ∀ (bytes : List TomlByte) (inQuotes escape : Bool),
-      stripTomlCommentLen bytes inQuotes escape ≤ bytes.length
+    ∀ (bytes : List TomlByte) (mode : QuoteMode) (escape : Bool),
+      stripTomlCommentLen bytes mode escape ≤ bytes.length
   | [], _, _ => Nat.le_refl 0
-  | b :: rest, inQuotes, escape => by
+  | b :: rest, mode, escape => by
       simp only [stripTomlCommentLen, List.length_cons]
       cases escape
-      · cases b <;> cases inQuotes <;> simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false, Bool.not_true]
+      · cases mode <;> cases b <;> simp only [Bool.false_eq_true, ↓reduceIte]
         all_goals
           first
           | exact Nat.zero_le _
           | (rw [Nat.add_comm 1]; exact Nat.add_le_add_right (stripTomlCommentLen_le_length rest _ _) 1)
       · simp only [↓reduceIte]
-        have ih := stripTomlCommentLen_le_length rest inQuotes false
+        have ih := stripTomlCommentLen_le_length rest mode false
         omega
 
 /-- Theorem 4 (unbounded): an unquoted, unescaped leading `#` cuts immediately at offset 0. -/
 theorem stripTomlCommentLen_hash_unquoted_stops_zero (rest : List TomlByte) :
-    stripTomlCommentLen (.hash :: rest) false false = 0 := by
+    stripTomlCommentLen (.hash :: rest) .none false = 0 := by
   rfl
 
-/-- Theorem 5 (unbounded): a `#` inside quotes (unescaped) is never treated as a comment start. -/
-theorem stripTomlCommentLen_hash_in_quotes_continues (rest : List TomlByte) :
-    stripTomlCommentLen (.hash :: rest) true false = 1 + stripTomlCommentLen rest true false := by
+/-- Theorem 5a (unbounded): a `#` inside double quotes (unescaped) is never treated as a comment start. -/
+theorem stripTomlCommentLen_hash_in_double_quotes_continues (rest : List TomlByte) :
+    stripTomlCommentLen (.hash :: rest) .double false = 1 + stripTomlCommentLen rest .double false := by
+  rfl
+
+/-- Theorem 5b (unbounded): a `#` inside single quotes (unescaped) is never treated as a comment start. -/
+theorem stripTomlCommentLen_hash_in_single_quotes_continues (rest : List TomlByte) :
+    stripTomlCommentLen (.hash :: rest) .single false = 1 + stripTomlCommentLen rest .single false := by
   rfl
 
 /-- Theorem 6 (unbounded): every unreserved URI byte is strict 7-bit ASCII (`< 128`) and excludes `%` (37) and space (32). -/
