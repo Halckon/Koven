@@ -1,11 +1,12 @@
 use super::*;
 use lsp_types::{
     CompletionParams, CompletionResponse, DocumentHighlight, DocumentHighlightKind,
-    DocumentHighlightParams, GotoDefinitionResponse, SemanticTokensParams, SemanticTokensResult,
-    SignatureHelp, SignatureHelpParams, TextDocumentPositionParams,
+    DocumentHighlightParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
+    SemanticTokensParams, SemanticTokensResult, SignatureHelp, SignatureHelpParams,
+    TextDocumentPositionParams,
     request::{
-        Completion, DocumentHighlightRequest, GotoImplementation, SemanticTokensFullRequest,
-        SignatureHelpRequest,
+        Completion, DocumentHighlightRequest, GotoImplementation, HoverRequest,
+        SemanticTokensFullRequest, SignatureHelpRequest,
     },
 };
 
@@ -671,6 +672,71 @@ fun update(inout items: MutableList<Int>, inout counters: MutableList<Counter>):
         counter_mods & mod_modification,
         0,
         "expected MOD_MODIFICATION on `counters` in `counters[0].bump()`, got {counter_mods:#b}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn hover_renders_borrow_val_prefix_for_borrow_local_bindings() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch743_borrow_val_hover/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+fun view(source: String): borrow String from source = source
+
+fun run(): Unit {
+    val owner = \"kept\"
+    borrow val alias = view(owner)
+    println(alias)
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    let alias_use = position_of(src, "println(alias)", 0);
+    let alias_pos = Position::new(alias_use.line, alias_use.character + 8);
+    send_request(
+        &client,
+        RequestId::from(1015_i32),
+        HoverRequest::METHOD,
+        serde_json::to_value(HoverParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: alias_pos,
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .expect("hover"),
+    );
+    let hover: Option<Hover> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let HoverContents::Markup(markup) = hover.expect("expected hover for `alias`").contents else {
+        panic!("expected markdown hover");
+    };
+    assert!(
+        markup.value.contains("borrow val alias: String"),
+        "expected `borrow val alias: String` in hover, got: {}",
+        markup.value
     );
 
     shutdown(&client);

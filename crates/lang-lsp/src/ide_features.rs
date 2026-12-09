@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitSymbolId},
-    parser::{Expression, Item, NameMarker, ParsedFile},
+    parser::{Expression, Item, NameMarker, ParsedFile, VariableKind},
     source::{SourceId, SourceMap, Span},
     type_checking::{
         BuiltinType, CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitNominalSignature,
@@ -367,11 +367,7 @@ fn describe_target(
         };
         let prefix = match symbol.kind() {
             SymbolKind::Variable => {
-                if variable_declared_with_var(target_text, target_span.start()) {
-                    "var"
-                } else {
-                    "val"
-                }
+                variable_declared_prefix(parsed_files, target_span, target_text)
             }
             SymbolKind::Constant => "const val",
             SymbolKind::Function => "fun",
@@ -439,11 +435,39 @@ fn position_in_range(pos: Position, range: Range) -> bool {
     )
 }
 
-fn variable_declared_with_var(text: &str, name_start: usize) -> bool {
-    matches!(
-        preceding_non_trivia_token(text, name_start).map(|(kind, _)| kind),
+fn variable_declared_prefix(
+    parsed_files: &[ParsedFile],
+    name_span: Span,
+    text: &str,
+) -> &'static str {
+    if let Some(parsed) = parsed_files
+        .iter()
+        .find(|p| p.source_id() == name_span.source_id())
+    {
+        for (_, node) in parsed.ast().items().iter() {
+            if let Item::Variable {
+                kind,
+                name: NameMarker::Present(span),
+                ..
+            } = node.payload()
+                && *span == name_span
+            {
+                return match kind {
+                    VariableKind::Var => "var",
+                    VariableKind::BorrowVal(_) => "borrow val",
+                    VariableKind::Val => "val",
+                };
+            }
+        }
+    }
+    if matches!(
+        preceding_non_trivia_token(text, name_span.start()).map(|(kind, _)| kind),
         Some(LexemeKind::Token(TokenKind::Keyword(Keyword::Var)))
-    )
+    ) {
+        "var"
+    } else {
+        "val"
+    }
 }
 
 fn parameter_declared_mode(text: &str, name_start: usize) -> &'static str {
