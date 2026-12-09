@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 基点 | `ccee705cd4487a16032a23cc0b15f27ca74f362c` 上的联合树 `32464cfbe84cb86f7d94c2c81052068a7aa88aa0` |
+| 基点 | `ccee705cd4487a16032a23cc0b15f27ca74f362c` 上的联合树 `32464cfbe84cb86f7d94c2c81052068a7aa88aa0`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 所属 Phase | 4 |
 | 路线图 | [N07、L8](../../roadmap/by-area.md) |
 | 前置 Spec | [SPEC-0685](0685-box-native-payload.md)、[SPEC-0689](0689-box-unbox-ownership.md) |

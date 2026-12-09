@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 所属 Phase | 6 |
 | 原实现基点 | `38fe8c6777b50ef1fd0dc6169819e17f5f546e5b` 的 v1 合流候选 |
-| 当前验收 | 联合候选 tree `9c124027283f89b0d5bc1a3dd6e274f7e8b892ab` |
+| 当前验收 | 联合候选 tree `9c124027283f89b0d5bc1a3dd6e274f7e8b892ab`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
 | 前置 Spec | [SPEC-0345](../../archive/specs/0345-preview-version-manager.md) |
 

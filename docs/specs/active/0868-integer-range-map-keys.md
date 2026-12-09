@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | Phase 2、4 |
-| 基点 | 冻结合流树 `6200db81a1aeb6af9f8046fc241e5701294833d6` |
+| 基点 | 冻结合流树 `6200db81a1aeb6af9f8046fc241e5701294833d6`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`45168d116c`](https://github.com/Halckon/Koven/commit/45168d116c946173f0298fb7a85c1c28bec4a5f2) 入库） |
 | 路线图 | [L1](../../roadmap/by-stage.md#p3-语言增量) |
 | 前置 Spec | [SPEC-0863](0863-integer-map-keys.md)、[SPEC-0865](0865-structural-map-keys.md) |
 | 语言规范 | [Guide 03 值语义能力](../../guide/03-types-generics.md#值语义能力)、[Guide 04 整数 Range](../../guide/04-expressions-operators.md#整数-range-与显式整数转换) |

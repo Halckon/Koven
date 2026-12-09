@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 基点 | `7f7739a7e13898bdbf1e2105f2344402bd047713`，父候选树 `571249a5b449ce3dccec72b2489426a3a48d6f59` |
+| 基点 | `7f7739a7e13898bdbf1e2105f2344402bd047713`，父候选树 `571249a5b449ce3dccec72b2489426a3a48d6f59`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 所属 Phase | 2，贯通既有 Phase 3 与 Phase 4 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
 | 前置 Spec | [SPEC-0862](0862-result-propagation-native.md)、[SPEC-0867](0867-result-propagation-payloads.md) |

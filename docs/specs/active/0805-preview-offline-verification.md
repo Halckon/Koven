@@ -53,7 +53,7 @@ Linux 安装与离线复核共享同一个 `ldd` 解析器，每个依赖名称�
 
 - 用 #512 attempt 1 的原始 macOS ZIP `15344994061` 和 Linux ZIP `15344734762` 复放两端。
   截断原 gzip，或在可解码的 tar 前缀后接无效 DEFLATE，均以配套 SHA-256 进入读取路径。
-  父候选 tree `2543eaf9eb93b78a61710312980f6c7326643570` 分别输出 `EOFError` 和 `zlib.error` 的 Python traceback。
+  父候选 tree `2543eaf9eb93b78a61710312980f6c7326643570`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） 分别输出 `EOFError` 和 `zlib.error` 的 Python traceback。
   修订后退出 1，stdout 为空，离线入口及其联合门禁子进程均得到单行宿主诊断。
 - 两端原包及独立安装回执生成逐字节一致的 3425 字节联合回执。macOS 的 151 项 Preview 回归和 18 项 Actions 来源回归通过，
   固定 Linux 镜像的定向测试覆盖两个宿主输入的三类坏归档。未运行实际安装或新的 CI。
@@ -62,7 +62,7 @@ Linux 安装与离线复核共享同一个 `ldd` 解析器，每个依赖名称�
 
 - 用 #512 attempt 1 的两个原包分别改写 `manifest.json`，将实际记录的 `cargo build` 换成 `cargo check`。
   反例重算归档 SHA-256 并更新安装回执引用，保留原始 `provenance/build.json`。父候选 tree
-  `7b64c4074ba9718aa4089781689e7e1c05768147` 误发回执，修订后两端分别退出 1，stdout 为空，诊断指出 `build_argv` 矛盾。
+  `7b64c4074ba9718aa4089781689e7e1c05768147`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） 误发回执，修订后两端分别退出 1，stdout 为空，诊断指出 `build_argv` 矛盾。
 - 未修改的 run 46340044170 与 run 46348861809 两端原包生成各自原 3425 字节回执。
   macOS 通过 152 项 Preview 回归和 18 项 Actions 来源回归，固定 Linux 镜像通过定向测试。
   定向测试验证源码提交或构建命令矛盾时不执行依赖准备。
@@ -70,7 +70,7 @@ Linux 安装与离线复核共享同一个 `ldd` 解析器，每个依赖名称�
 ### 清理哨兵的路径核验
 
 - 从 #512 attempt 1 读取原始两宿主归档和回执。仅在 macOS 或 Linux 的清理哨兵路径中加入 NUL
-  时，父候选 tree `4904a4bba979ffdee91c9dd516d36efa929a5083` 仍退出 0 并生成发布回执。
+  时，父候选 tree `4904a4bba979ffdee91c9dd516d36efa929a5083`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） 仍退出 0 并生成发布回执。
   修订后，两端各自退出 1，stdout 为空，诊断包含对应宿主与无效路径原因。
 - 原始两宿主包与回执仍生成逐字节相同的 3425 字节回执。定向 Python 测试覆盖双宿主回执中的 NUL、
   其他不完整回执和 Linux 实际加载路径。验收沿用已留存的归档与命令回执。

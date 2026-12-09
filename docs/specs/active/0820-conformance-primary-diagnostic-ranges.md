@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 基点 | 已验收候选树 `6200db81a1aeb6af9f8046fc241e5701294833d6` |
+| 基点 | 已验收候选树 `6200db81a1aeb6af9f8046fc241e5701294833d6`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 所属 Phase | Phase 6 门禁，观察 Phase 0–3 的诊断 |
 | V2 决策 | [D16 Z9](../../proposals/v1-freeze-decisions.md#z9-一致性矩阵的形态v2) |
 | 前置 Spec | [SPEC-0567](0567-v1-release-evidence.md) |

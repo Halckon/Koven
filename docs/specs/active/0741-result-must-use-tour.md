@@ -18,7 +18,7 @@
 ## 验收
 
 - 原教程示例源码 SHA-256 为 `ba79631fa3a18ee2edf207d526222f4c502db93d9f5b31323afc0b1a67cf5eb5`。
-- 复用联合候选 tree `0f52a94398a6399cf455166ad5b6441948d51da7` 对应的 macOS arm64 和
+- 复用联合候选 tree `0f52a94398a6399cf455166ad5b6441948d51da7`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） 对应的 macOS arm64 和
   Linux x86_64 编译器。两个宿主、两种入口共四次失败构建均返回 1，stdout 为空，stderr 的规范 JSON
   与合同一致，无多余编译产物。覆盖 35 组教程执行合同中的新增一组。
 - 正式双宿主 CI 待验。

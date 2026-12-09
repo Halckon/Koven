@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 基点 | `7af9d2a828535a4f8a2a589b580b6a7d88ea18a1`，首轮候选 tree `21fa144d238127075dfcd5c505afff6da6e9b96f` |
+| 基点 | `7af9d2a828535a4f8a2a589b580b6a7d88ea18a1`，首轮候选 tree `21fa144d238127075dfcd5c505afff6da6e9b96f`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`45168d116c`](https://github.com/Halckon/Koven/commit/45168d116c946173f0298fb7a85c1c28bec4a5f2) 入库） |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
 | 所属 Phase | Phase 2、3、4 |
 | 前置 Spec | [0858 Unit 结果载荷](0858-unit-result-carrier.md)、[0862 Result 原生传播](0862-result-propagation-native.md) |

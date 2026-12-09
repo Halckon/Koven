@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 4 |
-| 移植基点 | 候选树 `ea6ae697257d89b9aaa2e03a592c1ece47a8442c` |
+| 移植基点 | 候选树 `ea6ae697257d89b9aaa2e03a592c1ece47a8442c`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`45168d116c`](https://github.com/Halckon/Koven/commit/45168d116c946173f0298fb7a85c1c28bec4a5f2) 入库） |
 | 路线图 | N08、L20 |
 | 前置 Spec | [SPEC-0867](0867-result-propagation-payloads.md)、[SPEC-0873](0873-copyable-container-get-or-null.md) |
 | 语言规范 | [Guide 09](../../guide/09-nullability-errors.md#resultt-e-与-postfix-)及[Guide 12](../../guide/12-collections-destructuring.md) |

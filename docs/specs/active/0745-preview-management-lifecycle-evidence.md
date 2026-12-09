@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 6 |
-| 当前验收 | 联合候选 tree `5cb2db629e392bb2886f794bbc9abf2a135da45d` |
+| 当前验收 | 联合候选 tree `5cb2db629e392bb2886f794bbc9abf2a135da45d`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
 | 前置 Spec | [SPEC-0805](0805-preview-offline-verification.md)、[SPEC-0813](0813-actions-release-provenance.md) |
 

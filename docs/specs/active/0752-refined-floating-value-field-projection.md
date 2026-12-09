@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 4 |
-| 移植基点 | 候选树 `6200db81a1aeb6af9f8046fc241e5701294833d6`，主干 `447d6439da62600cf7390fe32ea5dbc234145596` |
+| 移植基点 | 候选树 `6200db81a1aeb6af9f8046fc241e5701294833d6`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库），主干 `447d6439da62600cf7390fe32ea5dbc234145596` |
 | 路线图 | [N05](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
 | 语言规范 | [Guide 08 值类成员](../../guide/08-class-family-members.md)与[Guide 11 条件 Copyable](../../guide/11-copyability-layout-construction.md#条件-copyable布局与结构化解构) |
 

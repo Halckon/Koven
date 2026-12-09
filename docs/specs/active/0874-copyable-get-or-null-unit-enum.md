@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | Phase 4 |
-| 基点 | `7f7739a7e13898bdbf1e2105f2344402bd047713`，父候选树 `571249a5b449ce3dccec72b2489426a3a48d6f59` |
+| 基点 | `7f7739a7e13898bdbf1e2105f2344402bd047713`，父候选树 `571249a5b449ce3dccec72b2489426a3a48d6f59`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`45168d116c`](https://github.com/Halckon/Koven/commit/45168d116c946173f0298fb7a85c1c28bec4a5f2) 入库） |
 | 路线图 | L20 |
 | 前置 Spec | [SPEC-0873](0873-copyable-container-get-or-null.md) |
 | 表示合同 | [ADR-0033](../../adr/accepted/0033-inline-nullable-representation.md) |

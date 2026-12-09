@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | Phase 4 |
-| 移植基点 | 候选树 `ee57c638e213601194c3a175dc07d013aba92789` |
+| 移植基点 | 候选树 `ee57c638e213601194c3a175dc07d013aba92789`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`45168d116c`](https://github.com/Halckon/Koven/commit/45168d116c946173f0298fb7a85c1c28bec4a5f2) 入库） |
 | 路线图 | [N05](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
 | 语言规范 | [Guide 12 顺序容器与 Map](../../guide/12-collections-destructuring.md)、[Guide 03 值语义能力](../../guide/03-types-generics.md#值语义能力) |
 

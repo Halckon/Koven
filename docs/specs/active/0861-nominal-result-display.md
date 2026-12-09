@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5`，联合候选 tree `8fc0c7215d7f1b0a074c99f99e737d54b92bb68a` |
+| 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5`，联合候选 tree `8fc0c7215d7f1b0a074c99f99e737d54b92bb68a`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`45168d116c`](https://github.com/Halckon/Koven/commit/45168d116c946173f0298fb7a85c1c28bec4a5f2) 入库） |
 | 所属 Phase | 2 的类型补全、4 的 formatter 实例规划、5 的原生包装 |
 | 路线图 | [L21](../../roadmap/by-stage.md#p4-文本与-io) |
 | 前置 Spec | [SPEC-0859](0859-result-process-entry.md) |

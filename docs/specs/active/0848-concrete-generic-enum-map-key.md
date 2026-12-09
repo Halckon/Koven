@@ -19,7 +19,7 @@ Copyable 的具体枚举可作 Map 根键。所有变体的实际载荷须属于
 
 ## 验收
 
-- 封存父树 `023c8c98c721bc3b1bc334a21ef33ea3b68da7aa` 的 macOS 编译器对原
+- 封存父树 `023c8c98c721bc3b1bc334a21ef33ea3b68da7aa`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`1112cd3eed`](https://github.com/Halckon/Koven/commit/1112cd3eed4a285b32e6af397f662c3032fb33a1) 入库） 的 macOS 编译器对原
   `Key<Long>` Map 用例的单文件与项目入口均报 `L0161`。同一闭合枚举的构造及普通
   等值、等载荷的非泛型枚举 Map 对照在两入口分别通过。
 - 回归复用原源码，校验相等键覆盖、同值异标签、空变体及 Long 高位。在同一程序中
