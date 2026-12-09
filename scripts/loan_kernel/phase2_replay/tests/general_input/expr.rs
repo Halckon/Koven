@@ -169,7 +169,7 @@ impl Builder<'_> {
         }
     }
 
-    /// 被消费的表达式若是跟踪值的成员或元素且自身移动专属，即部分移出，属于范围外。
+    /// 被消费的表达式若是成员或元素且自身移动专属，即部分移出，属于范围外。
     pub(super) fn reject_component_move(&self, expr: ExpressionId) -> Result<(), String> {
         let mut current = expr;
         while let Expression::Group { expression } = self.src.expression(current)?.payload() {
@@ -187,11 +187,12 @@ impl Builder<'_> {
         {
             return Err("general: non-null or elvis operand moves a tracked value".into());
         }
+        // 不论根是跟踪值还是临时值（调用、构造、控制表达式的结果），前端对移出移动专属字段报
+        // L0132、元素报 L0136。
         if !matches!(
             self.src.expression(current)?.payload(),
             Expression::Member { .. } | Expression::Index { .. }
-        ) || !self.touches(current)?
-        {
+        ) {
             return Ok(());
         }
         let ty = self
@@ -202,7 +203,7 @@ impl Builder<'_> {
         if crate::host::type_class(self.src.typed, ty)?
             != koven_offline_kernel::input::TypeClass::Copyable
         {
-            return Err("general: moves a component of a tracked value".into());
+            return Err("general: moves a component of a value".into());
         }
         Ok(())
     }

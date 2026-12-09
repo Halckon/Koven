@@ -26,6 +26,7 @@ fun lookn(r: R?): Boolean = true\n\
 fun two(own a: R, b: Boolean) {}\n\
 fun mk(n: Int): R = R(n)\n\
 fun view(h: H): borrow R from h = h.r\n\
+fun mkh(): H = H(R(1), listOf<R>())\n\
 fun pair2(a: R, b: Boolean) {}\n";
 
 /// 首个拒绝的码与相对 `fun f` 的偏移；范围外时 panic。
@@ -296,6 +297,26 @@ fn shapes_the_projection_does_not_cover_stay_out_of_scope() {
         "fun f(own h: R, d: Boolean) { two(h, if (d) { take(h); return } else { true }) }",
         "fun f(own h: R, d: Boolean) { two(h, if (d) look(h) else false) }",
         "fun f(own l: List<R>, d: Boolean) { for (r in l) { val y = if (d) r else R(1) } }",
+    ] {
+        assert!(
+            project(&format!("{PRE}{function}\n"), "f").is_err(),
+            "{function}"
+        );
+    }
+}
+
+#[test]
+fn moving_a_component_out_of_a_temporary_stays_out_of_scope() {
+    // 前端对任何来源的移动专属字段报 L0132、元素报 L0136；此前只在根是跟踪值时报告范围外，
+    // 临时值（调用、构造、控制表达式的结果）的字段被当作新值，内核静默接受（第五切片复审发现，
+    // 第四、五行是主干已有的写法）。
+    for function in [
+        "fun f(own h: R, d: Boolean) { if (d) mkh().r else R(1); take(h) }",
+        "fun f(own h: R, d: Boolean) { val r = if (d) mkh().r else R(1); take(h) }",
+        "fun f(own h: R, d: Boolean) { take((if (d) mkh() else mkh()).r); take(h) }",
+        "fun f(own h: R) { take(mkh().r); take(h) }",
+        "fun f(own h: R, d: Boolean) { val r = H(R(1), listOf<R>()).r; take(h) }",
+        "fun f(own h: R, d: Boolean) { val r = mkh().l[0]; take(h) }",
     ] {
         assert!(
             project(&format!("{PRE}{function}\n"), "f").is_err(),
