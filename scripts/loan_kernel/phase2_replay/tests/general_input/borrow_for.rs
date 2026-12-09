@@ -21,6 +21,10 @@ impl Builder<'_> {
             let NameMarker::Present(span) = marker else {
                 continue;
             };
+            // `_` 不引入名称，本轮无法使用它，也就没有需要检查的借用值。
+            if self.text.get(span.start()..span.end()) == Some("_") {
+                continue;
+            }
             let Some(symbol) = resolution.symbols().iter().find(|s| s.span() == *span) else {
                 return Err("general: unresolved binding".into());
             };

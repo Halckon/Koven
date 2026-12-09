@@ -15,6 +15,8 @@ use koven_offline_kernel::ownership::check_flow;
 
 const PRE: &str = "class R(val id: Int)\n\
 class H(val r: R, val l: List<R>)\n\
+value class P(val a: R, val b: R)\n\
+fun takep(own l: List<P>) {}\n\
 fun takeh(own h: H) {}\n\
 fun take(own r: R) {}\n\
 fun look(r: R) {}\n\
@@ -242,6 +244,23 @@ fn the_source_loan_spans_the_whole_loop_until_it_is_left() {
             "fun f(own l: List<R>, c: Boolean) { while (c) { for (r in l) { break } }; takel(l) }",
             None,
         ),
+        // u1: L0135 "l" @45。`_` 不引入名称，source 借用照常覆盖循环体。
+        (
+            "fun f(own l: List<R>) { for (_ in l) { takel(l); break } }",
+            Some(("LOAN_CONFLICT", 45)),
+        ),
+        // u2
+        ("fun f(own l: List<R>) { for (_ in l) { }; takel(l) }", None),
+        // u3
+        (
+            "fun f(own l: List<P>) { for ((_, b) in l) { look(b) }; takep(l) }",
+            None,
+        ),
+        // u4: L0135 "l" @50
+        (
+            "fun f(own l: List<P>) { for ((_, b) in l) { takep(l); break } }",
+            Some(("LOAN_CONFLICT", 50)),
+        ),
         // tm
         (
             "fun f(own l: List<R>) { for (r in (l)) { look(r) }; takel(l) }",
@@ -259,6 +278,8 @@ fn element_uses_the_kernel_cannot_check_stay_out_of_scope() {
         "fun f(own l: List<R>) { for (r in l) { take(r) } }",
         "fun f(own l: List<R>) { for (r in l) { val x = r } }",
         "fun f(own m: Map<Int, R>) { for ((k, v) in m) { take(v) } }",
+        // u5: L0133 "b"，`_` 旁的分量仍是借用值。
+        "fun f(own l: List<P>) { for ((_, b) in l) { take(b) } }",
         // L0134：借用元素不是可变 place。
         "fun f(own l: MutableList<R>) { for (r in l) { poke(&r) } }",
         // 下标、`?:` 与 `if` 表达式的 source 是已有 place，不是 temporary（前端 L0135、L0131）。

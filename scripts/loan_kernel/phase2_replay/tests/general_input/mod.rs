@@ -55,6 +55,8 @@ struct Loop {
 
 struct Builder<'a> {
     src: Source<'a>,
+    /// 整份源码文本；只用来识别不引入名称的 `_` binding。
+    text: &'a str,
     span: Span,
     /// 按 Phase 2 类型身份去重的类型表；同一类型的槽共用下标，转移要求两侧相同。
     types: Vec<TypeClass>,
@@ -129,6 +131,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         }
         let mut builder = Builder {
             src,
+            text: source,
             span: bytes(node.span()),
             types: Vec::new(),
             type_ids: Vec::new(),
