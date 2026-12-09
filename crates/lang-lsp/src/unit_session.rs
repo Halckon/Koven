@@ -275,13 +275,43 @@ impl UnitSession {
         self.snapshot.inlay_hints(&self.config, uri, range)
     }
 
-    /// 校验当前光标位置是否支持跨文件重命名。
+    /// 校验当前光标位置是否支持跨文件重命名（并确认受影响的已关闭磁盘文件未过期）。
     pub(crate) fn prepare_rename(
         &self,
         uri: &Uri,
         position: Position,
     ) -> Result<Option<PrepareRenameResponse>, RenameError> {
-        self.snapshot.prepare_rename(&self.config, uri, position)
+        let Some(response) = self.snapshot.prepare_rename(&self.config, uri, position)? else {
+            return Ok(None);
+        };
+        let Some((_, source_unit, offset)) = self
+            .snapshot
+            .resolve_source_and_offset(&self.config, uri, position)
+            .map_err(|e| match e {
+                UnitDefinitionQueryError::Position(p) => RenameError::Position(p),
+                other => RenameError::Internal(other.to_string()),
+            })?
+        else {
+            return Ok(None);
+        };
+        let sources = self.snapshot.analysis.name_snapshot().sources();
+        if let Some(plan) =
+            self.snapshot
+                .analysis
+                .definitions()
+                .plan_rename_at(source_unit, offset, sources)?
+        {
+            let mut checked = std::collections::BTreeSet::new();
+            for occ in plan.occurrences {
+                if let Some(occ_uri) = self.uri_for_source_unit(occ.source_unit)
+                    && checked.insert(occ_uri.as_str().to_owned())
+                    && !self.is_closed_document_fresh(&occ_uri)
+                {
+                    return Err(RenameError::StaleClosedFile(occ_uri.as_str().to_owned()));
+                }
+            }
+        }
+        Ok(Some(response))
     }
 
     /// 计算当前 last-good snapshot 中的跨文件安全重命名 `WorkspaceEdit`。

@@ -244,3 +244,113 @@ fn watched_files_batches_multiple_closed_changes_atomically() {
         .expect("clean exit");
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn prepare_rename_rejects_when_affected_closed_file_is_stale_on_disk() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "koven_lsp_batch764_stale_prepare_rename_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("src/lib")).expect("mkdir lib");
+    std::fs::create_dir_all(tmp_dir.join("src/app")).expect("mkdir app");
+    let tmp_dir = std::fs::canonicalize(&tmp_dir).expect("canonical tmp");
+    std::fs::write(
+        tmp_dir.join("project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("manifest");
+    let lib_path = tmp_dir.join("src/lib/api.ko");
+    let app_path = tmp_dir.join("src/app/main.ko");
+    let lib_src = "package lib\npublic fun target(x: Int): Int = x\n";
+    let app_src = "package app\nimport lib.target\nfun main(): Int = target(1)\n";
+    std::fs::write(&lib_path, lib_src).expect("write lib");
+    std::fs::write(&app_path, app_src).expect("write app");
+
+    let root_uri: lsp_types::Uri = format!("file://{}", tmp_dir.display())
+        .parse()
+        .expect("root uri");
+    let lib_uri: lsp_types::Uri = format!("file://{}", lib_path.display())
+        .parse()
+        .expect("lib uri");
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| {
+        run_with_options(
+            server,
+            ServerOptions {
+                workspace_manifest: true,
+                diagnostic_context: false,
+            },
+        )
+    });
+
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(1_i32),
+            method: Initialize::METHOD.to_owned(),
+            params: serde_json::to_value(InitializeParams {
+                workspace_folders: Some(vec![WorkspaceFolder {
+                    uri: root_uri,
+                    name: "demo".to_owned(),
+                }]),
+                ..InitializeParams::default()
+            })
+            .expect("params"),
+        }))
+        .expect("init");
+    let _ = receive_response(&client);
+    send_notification(
+        &client,
+        Initialized::METHOD,
+        serde_json::to_value(InitializedParams {}).expect("initialized"),
+    );
+    let _ = receive_publications(&client, 2);
+
+    // Open lib/api.ko, while app/main.ko remains closed and is silently modified on disk.
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                lib_uri.clone(),
+                "koven".to_owned(),
+                1,
+                lib_src.to_owned(),
+            ),
+        })
+        .expect("open"),
+    );
+    let _ = receive_publications(&client, 2);
+    std::fs::write(&app_path, "// externally modified\n").expect("mutate closed file");
+
+    // prepareRename on `target` in lib/api.ko must reject because closed app/main.ko is stale on disk.
+    let target_pos = position_of(lib_src, "target", 0);
+    send_request(
+        &client,
+        RequestId::from(1230_i32),
+        lsp_types::request::PrepareRenameRequest::METHOD,
+        serde_json::to_value(lsp_types::TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier::new(lib_uri),
+            position: target_pos,
+        })
+        .expect("prepareRename"),
+    );
+    let resp = receive_response(&client);
+    let err = resp.response_result.expect_err(
+        "expected prepareRename to reject when an affected closed file is stale on disk",
+    );
+    assert!(
+        err.message.contains("on-disk content changed"),
+        "expected StaleClosedFile message, got: {}",
+        err.message
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
