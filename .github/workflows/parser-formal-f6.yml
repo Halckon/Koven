@@ -69,8 +69,44 @@ jobs:
       - name: Build and verify all 170 F6 Lean 4 slices (1026 theorems)
         run: python3 scripts/verify_f6_lean.py
 
-  kani-bounded-rust:
-    name: F6 Kani Bounded Rust Proofs (all 170 F6 slices, 503 harnesses)
+  kani-frontend-heavy:
+    name: "F6 Kani (lang-frontend heavy: 7 harnesses)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.96.0'
+      - name: Cache Kani 0.68.0 installation
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+          key: f6-kani-0.68.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Install pinned Kani 0.68.0 and matching nightly toolchain if missing
+        run: |
+          if ! command -v cargo-kani >/dev/null 2>&1; then
+            cargo install --locked kani-verifier --version 0.68.0
+          fi
+          if [ ! -x "$HOME/.kani/kani-0.68.0/toolchain/bin/rustc" ]; then
+            cargo kani setup
+          fi
+      - name: "Run F6 Kani (lang-frontend heavy: 7 harnesses)"
+        run: |
+          cargo kani -p lang-frontend --lib \
+            --harness verify_angle_group_closers_equivalence_len_0 \
+            --harness verify_angle_group_closers_equivalence_len_1 \
+            --harness verify_angle_group_closers_equivalence_len_2 \
+            --harness verify_angle_group_closers_equivalence_len_3_dense \
+            --harness verify_angle_group_closers_equivalence_len_3_sparse \
+            --harness verify_angle_group_closer_strictly_after_opener_and_nonzero_len_4 \
+            --harness verify_lambda_trial_single_pass_eq_spec_len_5
+
+  kani-frontend-rest:
+    name: "F6 Kani (lang-frontend rest: 178 harnesses)"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -94,15 +130,9 @@ jobs:
           if [ ! -x "$HOME/.kani/kani-0.68.0/toolchain/bin/rustc" ]; then
             cargo kani setup
           fi
-      - name: Run bounded F6 Kani harnesses
+      - name: "Run F6 Kani (lang-frontend rest: 178 harnesses)"
         run: |
           cargo kani -p lang-frontend --lib \
-            --harness verify_angle_group_closers_equivalence_len_0 \
-            --harness verify_angle_group_closers_equivalence_len_1 \
-            --harness verify_angle_group_closers_equivalence_len_2 \
-            --harness verify_angle_group_closers_equivalence_len_3_dense \
-            --harness verify_angle_group_closers_equivalence_len_3_sparse \
-            --harness verify_angle_group_closer_strictly_after_opener_and_nonzero_len_4 \
             --harness verify_recovery_boundaries_monoid_and_non_shielding \
             --harness verify_ordinary_groups_active_invariant_len_1 \
             --harness verify_ordinary_groups_active_invariant_len_2 \
@@ -114,7 +144,6 @@ jobs:
             --harness verify_stops_hard_delimiter_non_shielding \
             --harness verify_type_stops_recovery_projections \
             --harness verify_lambda_trial_left_brace_always_fails_active \
-            --harness verify_lambda_trial_single_pass_eq_spec_len_5 \
             --harness verify_validate_lexeme_stream_rejects_empty_and_missing_eof \
             --harness verify_validate_lexeme_stream_partition_len_4 \
             --harness verify_diagnostic_anchor_prefix_empty_and_oob \
@@ -283,7 +312,32 @@ jobs:
             --harness verify_signature_end_source_all_function_forms \
             --harness verify_should_export_ordinary_function_exhaustive
 
-      - name: Run bounded F6 Kani harnesses (lang-lsp)
+  kani-lsp:
+    name: "F6 Kani (lang-lsp: 48 harnesses)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.96.0'
+      - name: Cache Kani 0.68.0 installation
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+          key: f6-kani-0.68.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Install pinned Kani 0.68.0 and matching nightly toolchain if missing
+        run: |
+          if ! command -v cargo-kani >/dev/null 2>&1; then
+            cargo install --locked kani-verifier --version 0.68.0
+          fi
+          if [ ! -x "$HOME/.kani/kani-0.68.0/toolchain/bin/rustc" ]; then
+            cargo kani setup
+          fi
+      - name: "Run F6 Kani (lang-lsp: 48 harnesses)"
         run: |
           cargo kani -p lang-lsp --bin lang-lsp \
             --harness verify_lsp_next_line_bounds_len_6 \
@@ -335,7 +389,32 @@ jobs:
             --harness verify_lsp_server_unit_notification_route_exhaustive \
             --harness verify_lsp_server_definition_response_shape_full_usize
 
-      - name: Run bounded F6 Kani harnesses (lang-cli-kernel, zero LLVM)
+  kani-cli-kernel:
+    name: "F6 Kani (lang-cli-kernel, zero LLVM: 135 harnesses)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.96.0'
+      - name: Cache Kani 0.68.0 installation
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+          key: f6-kani-0.68.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Install pinned Kani 0.68.0 and matching nightly toolchain if missing
+        run: |
+          if ! command -v cargo-kani >/dev/null 2>&1; then
+            cargo install --locked kani-verifier --version 0.68.0
+          fi
+          if [ ! -x "$HOME/.kani/kani-0.68.0/toolchain/bin/rustc" ]; then
+            cargo kani setup
+          fi
+      - name: "Run F6 Kani (lang-cli-kernel, zero LLVM: 135 harnesses)"
         run: |
           cargo kani -p lang-cli-kernel --lib \
             --harness verify_cli_parse_global_message_format_cases \
@@ -474,7 +553,32 @@ jobs:
             --harness verify_cli_d10_admission_nonempty_is_diagnostics_exhaustive \
             --harness verify_cli_d10_admission_partition_exhaustive
 
-      - name: Run bounded F6 Kani harnesses (lang-codegen-kernel, zero LLVM)
+  kani-codegen-kernel:
+    name: "F6 Kani (lang-codegen-kernel, zero LLVM: 135 harnesses)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.96.0'
+      - name: Cache Kani 0.68.0 installation
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+          key: f6-kani-0.68.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Install pinned Kani 0.68.0 and matching nightly toolchain if missing
+        run: |
+          if ! command -v cargo-kani >/dev/null 2>&1; then
+            cargo install --locked kani-verifier --version 0.68.0
+          fi
+          if [ ! -x "$HOME/.kani/kani-0.68.0/toolchain/bin/rustc" ]; then
+            cargo kani setup
+          fi
+      - name: "Run F6 Kani (lang-codegen-kernel, zero LLVM: 135 harnesses)"
         run: |
           cargo kani -p lang-codegen-kernel --lib \
             --harness verify_codegen_niche_true_iff_niche_pointer_owner_exhaustive \
@@ -612,3 +716,17 @@ jobs:
             --harness verify_loan_mutate_and_replace_disjoint \
             --harness verify_shared_reborrow_target_admission \
             --harness verify_consume_or_drop_rejects_range_view
+
+  kani-bounded-rust:
+    name: F6 Kani Bounded Rust Proofs (all 170 F6 slices, 503 harnesses)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+      - kani-frontend-heavy
+      - kani-frontend-rest
+      - kani-lsp
+      - kani-cli-kernel
+      - kani-codegen-kernel
+    steps:
+      - name: All 5 parallel Kani shards succeeded (503 harnesses)
+        run: echo "All 503 F6 Kani harnesses verified across 5 parallel shards."
