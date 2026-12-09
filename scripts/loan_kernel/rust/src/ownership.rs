@@ -154,7 +154,13 @@ fn visit_block(
             state.check_storage(&stmt.op)?;
             borrows::check_sequence(&stmt.op, &state.held)?;
         }
-        borrows::conflicts(input, state, stmt, &mut emit);
+        // 与持有中借用冲突的访问被拒绝且视为未发生，不派生后续的不可用诊断；
+        // 作用域结束是结构事实，存储照常关闭。
+        if borrows::conflicts(input, state, stmt, &mut emit)
+            && !matches!(stmt.op, Op::StorageDead(_))
+        {
+            continue;
+        }
         let slots = &mut state.values;
         if checking
             && let Op::Init(to) | Op::Transfer { to, .. } | Op::BindOwn { to, .. } = stmt.op

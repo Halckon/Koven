@@ -73,18 +73,20 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<(LocalId, Span)>, Failure> {
         .collect()
 }
 
-/// 报告语句对持有中借用局部的根所做的排他访问。无借用局部的输入不做额外工作。
+/// 报告语句对持有中借用局部的根所做的排他访问，返回是否有冲突。无借用局部的输入不做额外工作。
 pub(super) fn conflicts(
     input: &Input,
     state: &FlowState,
     stmt: &Statement,
     emit: &mut impl FnMut(FlowEvent),
-) {
+) -> bool {
     if state.roots.is_empty() {
-        return;
+        return false;
     }
+    let mut conflicted = false;
     for (local, span) in exclusive_accesses(input, &stmt.op, stmt.span) {
         if let Some(open) = holder(&state.roots, &state.held, local) {
+            conflicted = true;
             emit(FlowEvent::Rejected((
                 span,
                 local,
@@ -93,6 +95,7 @@ pub(super) fn conflicts(
             )));
         }
     }
+    conflicted
 }
 
 /// 开启要求来源可用（否则沿用 `LOAN_UNAVAILABLE`）并置为持有；读取不改变状态；关闭解除持有。
