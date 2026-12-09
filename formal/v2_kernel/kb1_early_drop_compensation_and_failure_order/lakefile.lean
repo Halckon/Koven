@@ -1,0 +1,7 @@
+import Lake
+open Lake DSL
+
+package v2_kb1_early_drop_compensation_and_failure_order
+
+@[default_target]
+lean_lib V2Kb1EarlyDropCompensationAndFailureOrder

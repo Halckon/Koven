@@ -199,3 +199,161 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
         }
     }
 }
+
+#[test]
+fn intrinsic_operations_follow_the_guide_parameter_contracts() {
+    // Guide 12：put 与 add 取得实参所有权，remove/get/contains 只借用 key，下标赋值是 put；
+    // Guide 13：String.clone 只共享借用 receiver。期望值已与前端诊断逐例对照。
+    let head = "fun use(borrow s: String): Unit {}\nfun run(own k: String, own v: String) {\n    ";
+    let map = "var m = mutableMapOf<String, String>()\n    ";
+    for (body, expected) in [
+        (
+            format!("{map}m.put(k, v)\n    use(k)"),
+            Some("LOAN_UNAVAILABLE k"),
+        ),
+        (
+            format!("{map}m.put(k, v)\n    use(v)"),
+            Some("LOAN_UNAVAILABLE v"),
+        ),
+        (
+            format!("{map}m[k] = v\n    use(v)"),
+            Some("LOAN_UNAVAILABLE v"),
+        ),
+        (
+            format!("{map}m.put(k.clone(), v)\n    val r = m.remove(k)\n    use(k)"),
+            None,
+        ),
+        (
+            "var l = mutableListOf<String>()\n    l.add(k)\n    use(k)".to_string(),
+            Some("LOAN_UNAVAILABLE k"),
+        ),
+        (
+            "val l = listOf(k, k)".to_string(),
+            Some("MOVE_UNAVAILABLE k"),
+        ),
+        (
+            "val c = k.clone()\n    use(k)\n    use(c)\n    use(v)".to_string(),
+            None,
+        ),
+    ] {
+        let source = format!("{head}{body}\n}}\n");
+        assert_eq!(verdict(&source, "run").as_deref(), expected, "{body}");
+    }
+}
+
+#[test]
+fn inout_receivers_on_immutable_bindings_stay_out_of_scope() {
+    // Guide 08：普通 class 的 val handle 可调用 Inout method，内核的 Inout 却要求可变根。
+    let source = "class Counter(var n: Int) {\n    inout fun bump(): Unit { this.n = this.n + 1 }\n}\n\
+fun run() {\n    val c = Counter(0)\n    c.bump()\n}\n";
+    let error = project(source, "run")
+        .err()
+        .expect("不可变根上的 Inout receiver 应在范围外");
+    assert!(
+        error.contains("inout receiver on an immutable binding"),
+        "{error}"
+    );
+}
+
+#[test]
+fn intrinsic_receivers_and_element_borrows_keep_their_modes() {
+    // 期望值已与前端诊断逐例对照：内建容器的 Inout receiver 要求可变 place（L0134），
+    // get/contains 只借用 key，insertAt 取得元素，元素下标借用整个容器根（L0135）。
+    let head = "fun use(borrow s: String): Unit {}\n\
+fun both(borrow s: String, inout l: MutableList<String>): Unit {}\n\
+fun run(own k: String, own v: String) {\n    ";
+    for (body, expected) in [
+        (
+            "val m = mutableMapOf<String, String>()\n    m.put(k, v)",
+            Some("LOAN_IMMUTABLE m"),
+        ),
+        (
+            "val l = mutableListOf<String>()\n    l.add(k)",
+            Some("LOAN_IMMUTABLE l"),
+        ),
+        (
+            "var m = mutableMapOf<String, Int>()\n    val x = m.get(k)\n    use(k)\n    use(v)",
+            None,
+        ),
+        (
+            "var m = mutableMapOf<String, Int>()\n    val c = m.contains(k)\n    use(k)\n    use(v)",
+            None,
+        ),
+        (
+            "var l = mutableListOf(k)\n    l.insertAt(0, v)\n    use(v)",
+            Some("LOAN_UNAVAILABLE v"),
+        ),
+        (
+            "var l = mutableListOf(k, v)\n    both(l[0], &l)",
+            Some("LOAN_CONFLICT &l"),
+        ),
+    ] {
+        let source = format!("{head}{body}\n}}\n");
+        assert_eq!(verdict(&source, "run").as_deref(), expected, "{body}");
+    }
+    // 元素借用之后的实参再修改同一容器，两阶段求值未建模，报告范围外。
+    let source = format!(
+        "{head}var l = mutableListOf(k, v)\n    f(l[0], l.removeAt(0))\n}}\n\
+fun f(borrow s: String, own t: String): Unit {{}}\n"
+    );
+    let error = project(&source, "run").err().expect("应在范围外");
+    assert!(error.contains("reserved by the same call"), "{error}");
+}
+
+#[test]
+fn expression_bodies_and_whole_container_handoffs_follow_the_frontend() {
+    // 表达式体等价于 `return expression`；`consume()` 整体移交 Map（Guide 12），之后读取
+    // `size` 时前端把诊断标在 receiver 上。期望值已与前端诊断逐例对照。
+    let pre = "fun count(borrow m: Map<String, Int>): Unit {}\n";
+    let map = "fun run(own k: String) {\n    var m = mutableMapOf<String, Int>()\n    m.put(k, 1)\n    val r = m.consume()\n    ";
+    for (source, expected) in [
+        (format!("{pre}{map}count(r)\n}}\n"), None),
+        (format!("{pre}{map}val n = m.size\n}}\n"), Some("LOAN_UNAVAILABLE m")),
+        (
+            "fun run(own k: String) {\n    var l = mutableListOf(k)\n    val o = l\n    val n = l.size\n}\n".to_string(),
+            Some("LOAN_UNAVAILABLE l"),
+        ),
+        ("fun run(own k: String): String = k\n".to_string(), None),
+        (
+            "fun run(own k: String): Int = two(k, k)\nfun two(own a: String, own b: String): Int = 1\n".to_string(),
+            Some("MOVE_UNAVAILABLE k"),
+        ),
+    ] {
+        assert_eq!(verdict(&source, "run").as_deref(), expected, "{source}");
+    }
+}
+
+#[test]
+fn moves_the_projection_cannot_express_stay_out_of_scope() {
+    // 前端对这些写法报 L0130 / L0131；投影若把 `!!`、`?:` 当作读取或把形参交给 consume，
+    // 内核就会接受。表达式体返回借用形参同样不能当作读取。
+    let pre = "class R(val id: Int)\nfun take(own r: R): Unit {}\nclass P(val a: R, val b: R)\n";
+    for (function, reason) in [
+        (
+            "fun run(own r: R?) { val p = P(r!!, r!!) }",
+            "non-null or elvis",
+        ),
+        (
+            "fun run(own r: R?) { take(r ?: R(1)) }",
+            "non-null or elvis",
+        ),
+        (
+            "fun run(own m: MutableMap<String, Int>) { val r = m.consume() }",
+            "consume of a receiver other than an owned local",
+        ),
+        ("fun run(borrow r: R): R = r", "borrowed parameter"),
+    ] {
+        let source = format!("{pre}{function}\n");
+        match project(&source, "run") {
+            Ok(projection) => panic!("{function} 应在范围外，tracked={}", projection.tracked),
+            Err(error) => assert!(error.contains(reason), "{function}: {error}"),
+        }
+    }
+    // 整数转换按值复制 receiver：读取已移出根的字段时，诊断与前端一样标在字段名上。
+    let source =
+        format!("{pre}fun run(own r: R): Long {{\n    take(r)\n    return r.id.toLong()\n}}\n");
+    assert_eq!(
+        verdict(&source, "run").as_deref(),
+        Some("LOAN_UNAVAILABLE id")
+    );
+}

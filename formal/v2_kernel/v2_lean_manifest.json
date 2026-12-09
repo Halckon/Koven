@@ -227,5 +227,142 @@
       "V2Kb2ClosureCaptureAndEscape.non_transferable_val_or_excl_blocks_transferable",
       "V2Kb2ClosureCaptureAndEscape.shared_shareable_closure_is_transferable"
     ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/cfg_scoped_storage_soundness",
+    "module": "V2CfgScopedStorageSoundness",
+    "theorems": [
+      "V2CfgScopedStorageSoundness.setList_length",
+      "V2CfgScopedStorageSoundness.getD_setList",
+      "V2CfgScopedStorageSoundness.compat_empty_forces_conc",
+      "V2CfgScopedStorageSoundness.compat_present_forces_conc",
+      "V2CfgScopedStorageSoundness.setList_preserves_compatVec",
+      "V2CfgScopedStorageSoundness.checkAbs_dual_sound",
+      "V2CfgScopedStorageSoundness.step_preserves_compatDual",
+      "V2CfgScopedStorageSoundness.trace_dual_soundness",
+      "V2CfgScopedStorageSoundness.return_closed_sound",
+      "V2CfgScopedStorageSoundness.compatDual_join_left",
+      "V2CfgScopedStorageSoundness.compatDual_join_right"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb1_break_and_temporary_cleanup",
+    "module": "V2Kb1BreakAndTemporaryCleanup",
+    "theorems": [
+      "V2Kb1BreakAndTemporaryCleanup.execCleanup_zero_leaks",
+      "V2Kb1BreakAndTemporaryCleanup.break_cleans_loop_locals_and_preserves_outer",
+      "V2Kb1BreakAndTemporaryCleanup.move_then_break_joins_exit_to_maybeMoved",
+      "V2Kb1BreakAndTemporaryCleanup.mid_expr_fail_zero_leaks_and_lifo",
+      "V2Kb1BreakAndTemporaryCleanup.cleanupOrder_length_eq_liveCount",
+      "V2Kb1BreakAndTemporaryCleanup.applyDrop_decrements_liveCount_by_one"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb2_od1_binding_slot_and_substmt",
+    "module": "V2Kb2Od1BindingSlotAndSubstmt",
+    "theorems": [
+      "V2Kb2Od1BindingSlotAndSubstmt.od1_forbids_all_bare_borrow_slots",
+      "V2Kb2Od1BindingSlotAndSubstmt.od1_allows_owned_projection_and_slot",
+      "V2Kb2Od1BindingSlotAndSubstmt.substmt_refines_coarse",
+      "V2Kb2Od1BindingSlotAndSubstmt.earlier_last_use_non_pending_is_dead",
+      "V2Kb2Od1BindingSlotAndSubstmt.pending_loan_always_live",
+      "V2Kb2Od1BindingSlotAndSubstmt.observable_deinit_always_live",
+      "V2Kb2Od1BindingSlotAndSubstmt.later_or_exit_use_stays_live"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb1_rc_weak_refcell_guard",
+    "module": "V2Kb1RcWeakRefcellGuard",
+    "theorems": [
+      "V2Kb1RcWeakRefcellGuard.rc_vs_weak_drop_barrier",
+      "V2Kb1RcWeakRefcellGuard.rc_and_weak_never_copyable_or_parallel_safe",
+      "V2Kb1RcWeakRefcellGuard.tryBorrowShared_preserves_wf",
+      "V2Kb1RcWeakRefcellGuard.tryBorrowMut_preserves_wf",
+      "V2Kb1RcWeakRefcellGuard.releaseShared_preserves_wf",
+      "V2Kb1RcWeakRefcellGuard.releaseMut_preserves_wf",
+      "V2Kb1RcWeakRefcellGuard.exclusive_guard_blocks_all_borrows",
+      "V2Kb1RcWeakRefcellGuard.guard_acquire_and_deinit_roundtrip",
+      "V2Kb1RcWeakRefcellGuard.releaseShared_rejects_underflow",
+      "V2Kb1RcWeakRefcellGuard.releaseMut_rejects_double_release",
+      "V2Kb1RcWeakRefcellGuard.refcell_drop_blocked_while_borrowed"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb8_structured_scope_and_generator",
+    "module": "V2Kb8StructuredScopeAndGenerator",
+    "theorems": [
+      "V2Kb8StructuredScopeAndGenerator.scope_safe_iff_drops_before_source",
+      "V2Kb8StructuredScopeAndGenerator.scope_declared_before_source_unsafe",
+      "V2Kb8StructuredScopeAndGenerator.scope_after_two_sources_safe",
+      "V2Kb8StructuredScopeAndGenerator.yield_forbidden_in_sync_and_deinit",
+      "V2Kb8StructuredScopeAndGenerator.yield_forbids_frame_local",
+      "V2Kb8StructuredScopeAndGenerator.lending_gen_blocks_advance_and_drop_when_live",
+      "V2Kb8StructuredScopeAndGenerator.lending_gen_restores_advance_and_drop_when_dead"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb1_open_and_deinit_composition",
+    "module": "V2Kb1OpenAndDeinitComposition",
+    "theorems": [
+      "V2Kb1OpenAndDeinitComposition.k24_forbids_open_inside_deinit",
+      "V2Kb1OpenAndDeinitComposition.k25_forbids_open_on_cell_or_carrier",
+      "V2Kb1OpenAndDeinitComposition.k25_allows_open_on_local_member_owned_deinit",
+      "V2Kb1OpenAndDeinitComposition.open_live_obligations_eq_owned_fields",
+      "V2Kb1OpenAndDeinitComposition.open_field_cleanup_zero_leaks",
+      "V2Kb1OpenAndDeinitComposition.applyFieldDrop_decrements_liveFieldCount_by_one"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb3_alias_path_live_lookup",
+    "module": "V2Kb3AliasPathLiveLookup",
+    "theorems": [
+      "V2Kb3AliasPathLiveLookup.mem_foldl_append_acc",
+      "V2Kb3AliasPathLiveLookup.mem_liveLookup_iff",
+      "V2Kb3AliasPathLiveLookup.unique_direct_overwrite_releases_old",
+      "V2Kb3AliasPathLiveLookup.flow_or_multi_target_preserves_old",
+      "V2Kb3AliasPathLiveLookup.flow_never_pollutes_untargeted_owner",
+      "V2Kb3AliasPathLiveLookup.liveLookup_observes_new_flow",
+      "V2Kb3AliasPathLiveLookup.caller_flow_keeps_origin_live"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb1_early_drop_compensation_and_failure_order",
+    "module": "V2Kb1EarlyDropCompensationAndFailureOrder",
+    "theorems": [
+      "V2Kb1EarlyDropCompensationAndFailureOrder.singleBranchMove_drop_count_invariant",
+      "V2Kb1EarlyDropCompensationAndFailureOrder.runtime_flag_iff_observable",
+      "V2Kb1EarlyDropCompensationAndFailureOrder.non_observable_zero_exit_flag",
+      "V2Kb1EarlyDropCompensationAndFailureOrder.k22_rejects_holder_before_source",
+      "V2Kb1EarlyDropCompensationAndFailureOrder.k22_accepts_source_before_holder",
+      "V2Kb1EarlyDropCompensationAndFailureOrder.k22_non_observable_always_safe"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/kb4_kb5_generic_bounds_and_opening",
+    "module": "V2Kb4Kb5GenericBoundsAndOpening",
+    "theorems": [
+      "V2Kb4Kb5GenericBoundsAndOpening.view_rejected_by_default_bound",
+      "V2Kb4Kb5GenericBoundsAndOpening.rc_rejects_ticket_and_unforgettable_while_box_accepts",
+      "V2Kb4Kb5GenericBoundsAndOpening.view_bound_accepts_non_escapable_view",
+      "V2Kb4Kb5GenericBoundsAndOpening.slot_dispatch_monomorphizes",
+      "V2Kb4Kb5GenericBoundsAndOpening.payload_dispatch_opens",
+      "V2Kb4Kb5GenericBoundsAndOpening.opened_rejects_unrelated_iface"
+    ]
+  },
+  {
+    "working_directory": "formal/v2_kernel/u0_ub_counterexamples_witness",
+    "module": "V2U0UbCounterexamplesWitness",
+    "theorems": [
+      "V2U0UbCounterexamplesWitness.ubFree_implies_alive_and_inbounds_and_aligned",
+      "V2U0UbCounterexamplesWitness.ubFree_implies_thread_safety",
+      "V2U0UbCounterexamplesWitness.safeBaseline_passes",
+      "V2U0UbCounterexamplesWitness.ub_dangling_witness_rejected",
+      "V2U0UbCounterexamplesWitness.ub_oob_witness_rejected",
+      "V2U0UbCounterexamplesWitness.ub_unaligned_witness_rejected",
+      "V2U0UbCounterexamplesWitness.ub_aliasing_write_witness_rejected",
+      "V2U0UbCounterexamplesWitness.ub_non_transferable_witness_rejected",
+      "V2U0UbCounterexamplesWitness.ub_non_shareable_witness_rejected",
+      "V2U0UbCounterexamplesWitness.ub_offset_unaligned_witness_rejected"
+    ]
   }
 ]

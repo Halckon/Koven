@@ -9,15 +9,28 @@ use lang_frontend::{
         AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart,
         WhenCondition, WhenEntry,
     },
-    type_checking::{ParameterMode, UnitCallReceiverOrigin},
+    type_checking::{ParameterMode, RcOperationKind, UnitCallReceiverOrigin, UnitExpressionId},
 };
 
 /// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
+/// 由 Phase 2 表达式与模式构造无调用点标记的操作数。
+fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
+    Operand {
+        value: value.expression(),
+        mode,
+        marker: None,
+        receiver: false,
+    }
+}
+
 struct Operand {
     value: ExpressionId,
     mode: ParameterMode,
     /// 调用点显式 `&` 的起点；前端的独占借用诊断从这里开始。
     marker: Option<usize>,
+    /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
+    /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
+    receiver: bool,
 }
 
 impl Builder<'_> {
@@ -102,7 +115,7 @@ impl Builder<'_> {
         }))
     }
 
-    /// 成员链 `a.b.c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
+    /// 成员与下标链 `a.b[i].c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
     fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
         let span = bytes(self.src.expression(expr)?.span());
         let mut current = expr;
@@ -110,6 +123,13 @@ impl Builder<'_> {
             match self.src.expression(current)?.payload() {
                 Expression::Group { expression } => current = *expression,
                 Expression::Member { receiver, .. } => current = *receiver,
+                // 元素下标同样借用整个容器根；下标表达式若触及跟踪值，求值顺序未建模。
+                Expression::Index { receiver, index } => {
+                    if self.touches(*index)? {
+                        return Err("general: index touches a tracked value".into());
+                    }
+                    current = *receiver;
+                }
                 Expression::Name if current != expr => {
                     return Ok(match self.name(current)? {
                         Some(Val::Place(local, _)) => Some((local, span)),
@@ -126,6 +146,18 @@ impl Builder<'_> {
         let mut current = expr;
         while let Expression::Group { expression } = self.src.expression(current)?.payload() {
             current = *expression;
+        }
+        // `!!` 与 `?:` 在值位置移出其左操作数；投影只把它们当作读取，触及跟踪值时报告范围外。
+        if matches!(
+            self.src.expression(current)?.payload(),
+            Expression::NonNullAssert { .. }
+                | Expression::Binary {
+                    operator: BinaryOperator::Elvis,
+                    ..
+                }
+        ) && self.touches(current)?
+        {
+            return Err("general: non-null or elvis operand moves a tracked value".into());
         }
         if !matches!(
             self.src.expression(current)?.payload(),
@@ -170,7 +202,7 @@ impl Builder<'_> {
     }
 
     /// 消费表达式的值：跟踪槽整值移出，借用形参属于范围外。
-    fn consume(&mut self, expr: ExpressionId) -> Result<(), String> {
+    pub(super) fn consume(&mut self, expr: ExpressionId) -> Result<(), String> {
         self.reject_component_move(expr)?;
         match self.value(expr)? {
             Val::Place(local, span) => self.push(Op::Move(local), span),
@@ -244,10 +276,16 @@ impl Builder<'_> {
                 name_span,
                 ..
             } => {
-                // 直接读取跟踪槽的字段时，前端把诊断标在字段名上。
+                // 直接读取跟踪槽的字段时，前端把诊断标在字段名上；容器与 Map 的内建 `size`
+                // 不是字段，诊断标在 receiver 上。
                 let (receiver, name_span) = (*receiver, *name_span);
+                let id = self.src.id(expr);
+                let builtin_size = self.src.typed.map_size(id).is_some()
+                    || self.src.typed.container_size(id).is_some();
                 match self.name(receiver)? {
-                    Some(Val::Place(local, _)) => self.read(local, bytes(name_span)),
+                    Some(Val::Place(local, _)) if !builtin_size => {
+                        self.read(local, bytes(name_span))
+                    }
                     _ => self.read_expr(receiver)?,
                 }
             }
@@ -261,7 +299,29 @@ impl Builder<'_> {
                 operator,
                 value,
                 ..
-            } => self.assign(*target, *operator, *value, span)?,
+            } => {
+                let (target, operator, value) = (*target, *operator, *value);
+                if let Some(put) = self.src.typed.map_put(self.src.id(target)) {
+                    // `map[key] = value` 是 `put(key, value)` 的下标语法糖；事实挂在下标 target 上。
+                    if operator != AssignmentOperator::Assign
+                        || !matches!(self.src.expression(target)?.payload(),
+                            Expression::Index { receiver, index }
+                                if *receiver == put.receiver().expression()
+                                    && *index == put.key().expression())
+                        || value != put.value().expression()
+                    {
+                        return Err("general: map assignment differs from its put fact".into());
+                    }
+                    let operands = vec![
+                        operand(put.receiver(), ParameterMode::Inout),
+                        operand(put.key(), ParameterMode::Value),
+                        operand(put.value(), ParameterMode::Value),
+                    ];
+                    self.call_operands(operands, span)?;
+                } else {
+                    self.assign(target, operator, value, span)?;
+                }
+            }
             Expression::Call { .. } => self.call(expr, span)?,
             Expression::Return { .. } | Expression::Break { .. } | Expression::Continue { .. } => {
                 return Err("general: jump inside an expression".into());
@@ -348,6 +408,7 @@ impl Builder<'_> {
                         value: receiver_expr.expression(),
                         mode: receiver.mode(),
                         marker: None,
+                        receiver: true,
                     });
                 }
             } else if !matches!(self.src.expression(callee)?.payload(), Expression::Name) {
@@ -366,6 +427,7 @@ impl Builder<'_> {
                         Some(ParameterModeMarker::Inout(marker)) => Some(marker.start()),
                         _ => None,
                     },
+                    receiver: false,
                 });
             }
         } else if let Some(construction) = self.src.typed.construction(id) {
@@ -376,15 +438,132 @@ impl Builder<'_> {
                     value: argument.argument().expression(),
                     mode: argument.mode(),
                     marker: None,
+                    receiver: false,
                 });
             }
+        } else if let Some(found) = self.intrinsic_operands(id, &arguments)? {
+            operands = found;
         } else {
             return Err(format!(
                 "general: call without a selected target {}",
                 self.callee_kind(callee)?
             ));
         }
+        self.call_operands(operands, span)
+    }
 
+    /// 内建容器、Map、整数、String 与 Rc 操作没有一般调用事实；按 Guide 第 04、12、13 章的参数契约
+    /// 给出 receiver 与实参的模式。未覆盖的内建操作返回 None。
+    fn intrinsic_operands(
+        &self,
+        id: UnitExpressionId,
+        arguments: &[lang_frontend::parser::CallArgument],
+    ) -> Result<Option<Vec<Operand>>, String> {
+        use ParameterMode::{Borrow, Inout, Value};
+        let typed = self.src.typed;
+        let (receiver, rest): (Option<Operand>, Vec<Operand>) =
+            if let Some(found) = typed.container_construction(id) {
+                if found.parameter_modes().len() != arguments.len() {
+                    return Err("general: construction arguments differ from its fact".into());
+                }
+                let rest = arguments
+                    .iter()
+                    .zip(found.parameter_modes())
+                    .map(|(argument, mode)| Operand {
+                        value: argument.value,
+                        mode: *mode,
+                        marker: None,
+                        receiver: false,
+                    })
+                    .collect();
+                (None, rest)
+            } else if typed.map_construction(id).is_some() {
+                (None, Vec::new())
+            } else if let Some(found) = typed.map_put(id) {
+                let rest = vec![operand(found.key(), Value), operand(found.value(), Value)];
+                (Some(operand(found.receiver(), Inout)), rest)
+            } else if let Some(found) = typed.map_get(id) {
+                (
+                    Some(operand(found.receiver(), Borrow)),
+                    vec![operand(found.key(), Borrow)],
+                )
+            } else if let Some(found) = typed.map_contains(id) {
+                (
+                    Some(operand(found.receiver(), Borrow)),
+                    vec![operand(found.key(), Borrow)],
+                )
+            } else if let Some(found) = typed.map_remove(id) {
+                (
+                    Some(operand(found.receiver(), Inout)),
+                    vec![operand(found.key(), Borrow)],
+                )
+            } else if let Some(found) = typed.container_append(id) {
+                (
+                    Some(operand(found.receiver(), Inout)),
+                    vec![operand(found.element(), Value)],
+                )
+            } else if let Some(found) = typed.container_clear(id) {
+                (Some(operand(found.receiver(), Inout)), Vec::new())
+            } else if let Some(found) = typed.container_remove_at(id) {
+                (
+                    Some(operand(found.receiver(), Inout)),
+                    vec![operand(found.index(), Borrow)],
+                )
+            } else if let Some(found) = typed.container_remove_last(id) {
+                (Some(operand(found.receiver(), Inout)), Vec::new())
+            } else if let Some(found) = typed.container_remove_first(id) {
+                (Some(operand(found.receiver(), Inout)), Vec::new())
+            } else if let Some(found) = typed.container_insert_at(id) {
+                let rest = vec![
+                    operand(found.index(), Borrow),
+                    operand(found.element(), Value),
+                ];
+                (Some(operand(found.receiver(), Inout)), rest)
+            } else if let Some(found) = typed.string_operation(id) {
+                if found.result_mode() != Value {
+                    return Err("general: string operation without an owned result".into());
+                }
+                (
+                    Some(operand(found.receiver(), found.receiver_mode())),
+                    Vec::new(),
+                )
+            } else if let Some(found) = typed.map_consume(id) {
+                // Guide 12：`consume()` 整体移交 owned 本地根，源 binding 之后不可用；形参、
+                // 字段、临时值等其他 receiver 由前端拒绝（L0130、L0132），报告范围外。
+                let receiver = found.receiver().expression();
+                if !matches!(self.name(receiver)?,
+                    Some(Val::Place(local, _)) if local >= self.parameters)
+                {
+                    return Err("general: consume of a receiver other than an owned local".into());
+                }
+                (Some(operand(found.receiver(), Value)), Vec::new())
+            } else if let Some(found) = typed.integer_operation(id) {
+                // Guide 04：整数转换与按位取反对 Copyable 整数 receiver 求值一次，按值复制；
+                // 字段 receiver 的读取沿用字段名上的诊断位置。
+                (Some(operand(found.receiver(), Value)), Vec::new())
+            } else if let Some(found) = typed.rc_operation(id) {
+                if found.kind() != RcOperationKind::Share {
+                    return Err("general: rc operation other than share".into());
+                }
+                (Some(operand(found.receiver(), Borrow)), Vec::new())
+            } else {
+                return Ok(None);
+            };
+        // 实参必须与语法实参逐一按源码顺序对应，不能有被事实遗漏而静默丢弃的实参。
+        let syntax: Vec<ExpressionId> = arguments.iter().map(|argument| argument.value).collect();
+        let covered: Vec<ExpressionId> = rest.iter().map(|operand| operand.value).collect();
+        if syntax != covered
+            || arguments
+                .iter()
+                .any(|argument| argument.mode_marker.is_some())
+        {
+            return Err("general: intrinsic arguments differ from its fact".into());
+        }
+        Ok(Some(receiver.into_iter().chain(rest).collect()))
+    }
+
+    /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
+    fn call_operands(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
         let mut parameters = Vec::new();
         let mut taken = Vec::new();
         for operand in operands {
@@ -422,6 +601,14 @@ impl Builder<'_> {
             }
             match self.value(operand.value)? {
                 Val::Place(local, mut at) => {
+                    // Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，
+                    // 而内核的 Inout 同时要求可变；不可变根上的 Inout receiver 报告范围外。
+                    if operand.receiver
+                        && operand.mode == ParameterMode::Inout
+                        && !self.locals[local].mutable
+                    {
+                        return Err("general: inout receiver on an immutable binding".into());
+                    }
                     if let Some(start) = operand.marker {
                         at.start = start;
                     }
