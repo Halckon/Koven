@@ -530,6 +530,7 @@ fn resolve_dot_callee_signatures(
         for m in iface_nominal.members() {
             if m.name() == callee_name
                 && (inside || m.visibility() != DeclarationVisibility::Private)
+                && !crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
             {
                 entries.push(callable_signature_entry_with_substitutions(
                     m, typed, names, &subst,
@@ -823,8 +824,11 @@ fn receiver_substitutions_for_owner(
     None
 }
 
-pub(crate) type CallableSignatureKey =
-    (Option<ParameterMode>, Vec<(ParameterMode, Option<String>)>);
+pub(crate) type CallableSignatureKey = (
+    Option<ParameterMode>,
+    usize,
+    Vec<(ParameterMode, Option<String>)>,
+);
 
 pub(crate) fn callable_signature_key(
     callable: &UnitCallableSignature,
@@ -844,7 +848,7 @@ pub(crate) fn callable_signature_key(
             )
         })
         .collect();
-    (recv, params)
+    (recv, method_tps.len(), params)
 }
 
 #[allow(clippy::too_many_arguments)]

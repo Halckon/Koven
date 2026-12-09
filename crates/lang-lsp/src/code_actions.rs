@@ -799,7 +799,10 @@ fn add_missing_interface_member_actions(
                     continue;
                 }
                 seen_sigs.push(sig_key);
-                if !is_abstract_interface_method(parsed_files, member.name_span()) {
+                if !crate::scope_query::is_abstract_interface_method(
+                    parsed_files,
+                    member.name_span(),
+                ) {
                     continue;
                 }
                 let mut occupied = owner_tp_names.clone();
@@ -948,44 +951,4 @@ fn add_missing_interface_member_actions(
         }));
     }
     Ok(())
-}
-
-fn is_abstract_interface_method(
-    parsed_files: &[ParsedFile],
-    method_name_span: lang_frontend::source::Span,
-) -> bool {
-    let Some(parsed) = parsed_files
-        .iter()
-        .find(|p| p.source_id() == method_name_span.source_id())
-    else {
-        return true;
-    };
-    for (_, node) in parsed.ast().items().iter() {
-        let payload = match node.payload() {
-            Item::Modified { declaration, .. } => parsed
-                .ast()
-                .items()
-                .get(*declaration)
-                .ok()
-                .map(|n| n.payload()),
-            other => Some(other),
-        };
-        if let Some(Item::Function {
-            name: NameMarker::Present(s),
-            form,
-            ..
-        }) = payload
-            && *s == method_name_span
-        {
-            return matches!(
-                form,
-                lang_frontend::parser::FunctionForm::ImplicitUnitAbsent
-                    | lang_frontend::parser::FunctionForm::Explicit {
-                        body: lang_frontend::parser::FunctionBody::Absent,
-                        ..
-                    }
-            );
-        }
-    }
-    true
 }

@@ -158,7 +158,7 @@ pub(crate) fn document_symbols(
                     for (name, kind, full, sel) in
                         ast_classifier_members(sources, parsed, decl.root())
                     {
-                        if kind == SymbolKind::CONSTANT {
+                        if kind == AstMemberKind::Constant {
                             let r = span_range(sources, full)?;
                             let sr = span_range(sources, sel)?;
                             let const_detail = unit_names
@@ -173,21 +173,21 @@ pub(crate) fn document_symbols(
                             children.push(DocumentSymbol {
                                 name,
                                 detail: const_detail,
-                                kind,
+                                kind: kind.symbol_kind(),
                                 tags: None,
                                 deprecated: None,
                                 range: r,
                                 selection_range: sr,
                                 children: None,
                             });
-                        } else if kind == SymbolKind::METHOD && name == "deinit" {
+                        } else if kind == AstMemberKind::Deinit {
                             let r = span_range(sources, full)?;
                             let sr = span_range(sources, sel)?;
                             #[allow(deprecated)]
                             children.push(DocumentSymbol {
                                 name,
                                 detail: Some("() -> Unit".to_owned()),
-                                kind,
+                                kind: kind.symbol_kind(),
                                 tags: None,
                                 deprecated: None,
                                 range: r,
@@ -213,7 +213,7 @@ pub(crate) fn document_symbols(
                 children.push(DocumentSymbol {
                     name,
                     detail: None,
-                    kind,
+                    kind: kind.symbol_kind(),
                     tags: None,
                     deprecated: None,
                     range: r,
@@ -349,15 +349,14 @@ pub(crate) fn workspace_symbols(
             }
             if let Some(parsed) = parsed {
                 for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
-                    if (kind == SymbolKind::CONSTANT
-                        || (kind == SymbolKind::METHOD && name == "deinit"))
+                    if matches!(kind, AstMemberKind::Constant | AstMemberKind::Deinit)
                         && matches_query(&name, &needle)
                     {
                         let range = span_range(sources, sel)?;
                         #[allow(deprecated)]
                         out.push(SymbolInformation {
                             name,
-                            kind,
+                            kind: kind.symbol_kind(),
                             tags: None,
                             deprecated: None,
                             location: Location::new(uri.clone(), range),
@@ -368,14 +367,15 @@ pub(crate) fn workspace_symbols(
             }
         } else if let Some(parsed) = parsed {
             for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
-                if crate::symbols_kernel::is_workspace_fallback_member_kind(kind)
+                let symbol_kind = kind.symbol_kind();
+                if crate::symbols_kernel::is_workspace_fallback_member_kind(symbol_kind)
                     && matches_query(&name, &needle)
                 {
                     let range = span_range(sources, sel)?;
                     #[allow(deprecated)]
                     out.push(SymbolInformation {
                         name,
-                        kind,
+                        kind: symbol_kind,
                         tags: None,
                         deprecated: None,
                         location: Location::new(uri.clone(), range),
@@ -437,11 +437,31 @@ fn find_member_item_span(parsed: &ParsedFile, name_span: Span) -> Option<Span> {
     best
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AstMemberKind {
+    Field,
+    EnumMember,
+    Method,
+    Constant,
+    Deinit,
+}
+
+impl AstMemberKind {
+    const fn symbol_kind(self) -> SymbolKind {
+        match self {
+            Self::Field => SymbolKind::FIELD,
+            Self::EnumMember => SymbolKind::ENUM_MEMBER,
+            Self::Method | Self::Deinit => SymbolKind::METHOD,
+            Self::Constant => SymbolKind::CONSTANT,
+        }
+    }
+}
+
 fn ast_classifier_members(
     sources: &SourceMap,
     parsed: &ParsedFile,
     root: lang_frontend::ast::ItemId,
-) -> Vec<(String, SymbolKind, Span, Span)> {
+) -> Vec<(String, AstMemberKind, Span, Span)> {
     let Ok(text) = sources.source_text(parsed.source_id()) else {
         return Vec::new();
     };
@@ -468,7 +488,7 @@ fn ast_classifier_members(
             {
                 out.push((
                     text[s.start()..s.end()].to_owned(),
-                    SymbolKind::FIELD,
+                    AstMemberKind::Field,
                     field.span,
                     s,
                 ));
@@ -482,7 +502,7 @@ fn ast_classifier_members(
             {
                 out.push((
                     text[s.start()..s.end()].to_owned(),
-                    SymbolKind::ENUM_MEMBER,
+                    AstMemberKind::EnumMember,
                     variant.span,
                     s,
                 ));
@@ -499,7 +519,7 @@ fn collect_ast_member_item(
     parsed: &ParsedFile,
     text: &str,
     item_id: lang_frontend::ast::ItemId,
-    out: &mut Vec<(String, SymbolKind, Span, Span)>,
+    out: &mut Vec<(String, AstMemberKind, Span, Span)>,
 ) {
     let Ok(node) = parsed.ast().items().get(item_id) else {
         return;
@@ -521,7 +541,7 @@ fn collect_ast_member_item(
         }) if s.end() <= text.len() => {
             out.push((
                 text[s.start()..s.end()].to_owned(),
-                SymbolKind::METHOD,
+                AstMemberKind::Method,
                 full,
                 *s,
             ));
@@ -532,13 +552,18 @@ fn collect_ast_member_item(
         }) if s.end() <= text.len() => {
             out.push((
                 text[s.start()..s.end()].to_owned(),
-                SymbolKind::CONSTANT,
+                AstMemberKind::Constant,
                 full,
                 *s,
             ));
         }
         Some(Item::Deinit { deinit_span, .. }) if deinit_span.end() <= text.len() => {
-            out.push(("deinit".to_owned(), SymbolKind::METHOD, full, *deinit_span));
+            out.push((
+                "deinit".to_owned(),
+                AstMemberKind::Deinit,
+                full,
+                *deinit_span,
+            ));
         }
         Some(Item::Companion(comp)) => {
             for &comp_item in &comp.body.members {

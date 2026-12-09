@@ -237,12 +237,119 @@ fn skip_super_angle_brackets_backwards(tokens: &[Lexeme], gt_idx: usize) -> Opti
     .then_some((i - 1, i))
 }
 
-/// 解析限定 `super<Interface>` 接收者（支持单段可见接口与多段包限定接口，并从外层类提取替换后的接口类型实参）。
+fn unwrap_modified_item<'a>(parsed: &'a ParsedFile, payload: &'a Item) -> Option<&'a Item> {
+    match payload {
+        Item::Modified { declaration, .. } => parsed
+            .ast()
+            .items()
+            .get(*declaration)
+            .ok()
+            .map(|n| n.payload()),
+        other => Some(other),
+    }
+}
+
+fn decl_matches_package(
+    names: &CompilationUnitNames,
+    decl: &UnitDeclaration,
+    pkg_segs: &[&str],
+) -> bool {
+    names
+        .index()
+        .packages()
+        .get(decl.package().index())
+        .and_then(|p| p.name())
+        .is_some_and(|p| {
+            if pkg_segs.is_empty() {
+                p.is_default()
+            } else {
+                p.segments().len() == pkg_segs.len()
+                    && p.segments()
+                        .iter()
+                        .zip(pkg_segs.iter())
+                        .all(|(a, b)| a == b)
+            }
+        })
+}
+
+/// 判断接口方法声明在 AST 中是否无默认方法体（即抽象方法）。
+pub(crate) fn is_abstract_interface_method(
+    parsed_files: &[ParsedFile],
+    method_name_span: lang_frontend::source::Span,
+) -> bool {
+    let Some(parsed) = parsed_files
+        .iter()
+        .find(|p| p.source_id() == method_name_span.source_id())
+    else {
+        return true;
+    };
+    for (_, node) in parsed.ast().items().iter() {
+        if let Some(Item::Function {
+            name: NameMarker::Present(s),
+            form,
+            ..
+        }) = unwrap_modified_item(parsed, node.payload())
+            && *s == method_name_span
+        {
+            return matches!(
+                form,
+                lang_frontend::parser::FunctionForm::ImplicitUnitAbsent
+                    | lang_frontend::parser::FunctionForm::Explicit {
+                        body: lang_frontend::parser::FunctionBody::Absent,
+                        ..
+                    }
+            );
+        }
+    }
+    true
+}
+
+/// 返回在 `offset` 处拥有有效实例接收者（排除顶层与 `companion` 块）的最内层名义类型声明。
+fn enclosing_instance_nominal_decl<'a>(
+    names: &'a CompilationUnitNames,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    offset: usize,
+) -> Option<&'a UnitDeclaration> {
+    let decl = names
+        .index()
+        .declarations()
+        .iter()
+        .filter(|decl| decl.namespace() == Namespace::Type && decl.source_unit() == source_unit)
+        .filter_map(|decl| {
+            let item = parsed.ast().items().get(decl.root()).ok()?;
+            let span = item.span();
+            (span.start() <= offset && offset <= span.end()).then_some((span.len(), decl))
+        })
+        .min_by_key(|(len, _)| *len)
+        .map(|(_, decl)| decl)?;
+    let root_node = parsed.ast().items().get(decl.root()).ok()?;
+    if let Some(Item::Classifier(classifier)) = unwrap_modified_item(parsed, root_node.payload())
+        && let Some(body) = &classifier.body
+    {
+        for &member_id in &body.members {
+            let Ok(member_node) = parsed.ast().items().get(member_id) else {
+                continue;
+            };
+            if matches!(
+                unwrap_modified_item(parsed, member_node.payload()),
+                Some(Item::Companion(_))
+            ) && member_node.span().start() <= offset
+                && offset <= member_node.span().end()
+            {
+                return None;
+            }
+        }
+    }
+    Some(decl)
+}
+
+/// 解析限定 `super<Interface>` 接收者（验证当前位置拥有实例接收者且外层类型实现了目标接口，并提取替换后的接口类型实参）。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_super_interface<'a>(
     names: &'a CompilationUnitNames,
     typed: &'a CompilationUnitTypes,
-    parsed_files: &[ParsedFile],
+    _parsed_files: &[ParsedFile],
     parsed_file: Option<&ParsedFile>,
     sources: &SourceMap,
     source_unit: SourceUnitId,
@@ -278,6 +385,13 @@ pub(crate) fn resolve_super_interface<'a>(
     if segs.is_empty() {
         return None;
     }
+    let parsed = parsed_file?;
+    let enclosing_decl =
+        enclosing_instance_nominal_decl(names, parsed, source_unit, cursor_offset)?;
+    let enclosing = typed
+        .signatures()
+        .declaration(enclosing_decl.id())?
+        .nominal()?;
     let iface_decl = if segs.len() == 1 {
         visible_declarations(names, parsed_file, sources, source_unit)
             .into_iter()
@@ -294,47 +408,23 @@ pub(crate) fn resolve_super_interface<'a>(
                         decl.visibility(),
                         DeclarationVisibility::Public | DeclarationVisibility::Internal
                     ))
-                && names
-                    .index()
-                    .packages()
-                    .get(decl.package().index())
-                    .and_then(|p| p.name())
-                    .is_some_and(|p| {
-                        p.segments().len() == pkg_segs.len()
-                            && p.segments()
-                                .iter()
-                                .zip(pkg_segs.iter())
-                                .all(|(a, b)| a.as_str() == *b)
-                    })
+                && decl_matches_package(names, decl, pkg_segs)
         })?
     };
     let iface_nominal = typed.signatures().declaration(iface_decl.id())?.nominal()?;
     if iface_nominal.kind() != NominalKind::Interface {
         return None;
     }
-    let iface_args = names
-        .index()
-        .declarations()
+    let iface_args = enclosing
+        .interfaces()
         .iter()
-        .find_map(|decl| {
-            if decl.namespace() != Namespace::Type
-                || !is_inside_nominal_decl(parsed_files, decl, source_unit, cursor_offset)
-            {
-                return None;
-            }
-            let enclosing = typed.signatures().declaration(decl.id())?.nominal()?;
-            enclosing.interfaces().iter().find_map(|&ty| {
-                matches!(
-                    typed.types().get(ty),
-                    Some(UnitTypeKind::Nominal { declaration, .. }) if *declaration == iface_decl.id()
-                )
-                .then(|| match typed.types().get(ty) {
-                    Some(UnitTypeKind::Nominal { arguments, .. }) => arguments.clone(),
-                    _ => Vec::new(),
-                })
-            })
-        })
-        .unwrap_or_default();
+        .find_map(|&ty| match typed.types().get(ty) {
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) if *declaration == iface_decl.id() => Some(arguments.clone()),
+            _ => None,
+        })?;
     Some((iface_decl, iface_nominal, iface_args))
 }
 
@@ -478,19 +568,15 @@ fn recover_expression_type_ignoring_error(
             *operand,
             depth + 1,
         ),
-        Expression::This => names
-            .index()
-            .declarations()
-            .iter()
-            .filter(|decl| decl.namespace() == Namespace::Type && decl.source_unit() == source_unit)
-            .filter_map(|decl| {
-                let item = parsed.ast().items().get(decl.root()).ok()?;
-                let span = item.span();
-                (span.start() <= node.span().start() && node.span().end() <= span.end())
-                    .then_some((span.len(), decl.id()))
-            })
-            .min_by_key(|(len, _)| *len)
-            .and_then(|(_, decl_id)| typed.signatures().declaration(decl_id).map(|sig| sig.ty())),
+        Expression::This => {
+            enclosing_instance_nominal_decl(names, parsed, source_unit, node.span().start())
+                .and_then(|decl| {
+                    typed
+                        .signatures()
+                        .declaration(decl.id())
+                        .map(|sig| sig.ty())
+                })
+        }
         Expression::Name => names
             .references()
             .iter()
@@ -818,23 +904,7 @@ pub(crate) fn visible_declarations<'a>(
             let exposed_name = alias_name.unwrap_or(target_name);
             let mut matched_any = false;
             for decl in names.index().declarations() {
-                let pkg_matches = names
-                    .index()
-                    .packages()
-                    .get(decl.package().index())
-                    .and_then(|p| p.name())
-                    .is_some_and(|p| {
-                        if pkg_segs.is_empty() {
-                            p.is_default()
-                        } else {
-                            p.segments().len() == pkg_segs.len()
-                                && p.segments()
-                                    .iter()
-                                    .zip(pkg_segs.iter())
-                                    .all(|(a, b)| a == b)
-                        }
-                    });
-                if pkg_matches
+                if decl_matches_package(names, decl, pkg_segs)
                     && decl.name() == target_name
                     && matches!(
                         decl.visibility(),
@@ -856,16 +926,7 @@ pub(crate) fn visible_declarations<'a>(
                 if shadowed_by_explicit.contains(decl.name()) {
                     continue;
                 }
-                let pkg_matches = names
-                    .index()
-                    .packages()
-                    .get(decl.package().index())
-                    .and_then(|p| p.name())
-                    .is_some_and(|p| {
-                        p.segments().len() == segs.len()
-                            && p.segments().iter().zip(segs.iter()).all(|(a, b)| a == b)
-                    });
-                if pkg_matches
+                if decl_matches_package(names, decl, &segs)
                     && matches!(
                         decl.visibility(),
                         DeclarationVisibility::Public | DeclarationVisibility::Internal

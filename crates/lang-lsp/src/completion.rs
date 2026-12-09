@@ -277,7 +277,7 @@ fn dot_completions(
     let parsed_files = snapshot.name_snapshot().parsed_files();
     let parsed_file = parsed_files.iter().find(|p| p.source_id() == source_id);
 
-    // 1b. Qualified `super<Interface>.` completion -> interface members with enclosing substitutions.
+    // 1b. Qualified `super<Interface>.` completion -> default-implemented interface methods only.
     if let Some((iface_decl, iface_nominal, iface_args)) = resolve_super_interface(
         names,
         typed,
@@ -289,18 +289,26 @@ fn dot_completions(
         text,
         receiver_tokens,
     ) {
-        add_nominal_instance_members(
-            iface_decl,
-            iface_nominal,
-            &iface_args,
-            typed,
-            names,
-            parsed_files,
-            source_unit,
-            cursor_offset,
-            &prefix_lower,
-            &mut items,
-        );
+        let inside_iface =
+            is_inside_nominal_decl(parsed_files, iface_decl, source_unit, cursor_offset);
+        let subst = [nominal_type_substitutions(iface_nominal, &iface_args)];
+        for member in iface_nominal.members() {
+            if crate::completion_kernel::member_accessible(inside_iface, member.visibility())
+                && !crate::scope_query::is_abstract_interface_method(
+                    parsed_files,
+                    member.name_span(),
+                )
+                && matches_prefix(member.name(), &prefix_lower)
+            {
+                insert_item(
+                    &mut items,
+                    member.name(),
+                    CompletionItemKind::METHOD,
+                    Some(format_subst_callable(member, typed, names, &subst)),
+                    "1",
+                );
+            }
+        }
         return items.into_values().collect();
     }
 

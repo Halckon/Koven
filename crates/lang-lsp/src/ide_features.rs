@@ -630,7 +630,7 @@ pub(crate) fn format_unit_type(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, &[], &[], 0)
+    format_unit_type_depth(ty, typed, names, &[], &[], false, 0)
 }
 
 /// 按由内向外的分层替换表并行格式化 `UnitTypeId`（每层替换只向更外层继续，避免自指 `T -> T` 递归溢出）。
@@ -640,10 +640,10 @@ pub(crate) fn format_unit_type_with_substitutions(
     names: &CompilationUnitNames,
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, substitutions, &[], 0)
+    format_unit_type_depth(ty, typed, names, substitutions, &[], false, 0)
 }
 
-/// 供签名键比较使用的规范化格式化：将方法级泛型类型参数按位置规范化为 `#0`、`#1`…以保持 alpha 等价。
+/// 供签名键比较使用的规范化格式化：将方法级泛型类型参数按位置规范化为 `#0`、`#1`…，并保留名义类型声明身份以区分跨包同名类型。
 pub(crate) fn format_unit_type_for_signature_key(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
@@ -651,7 +651,7 @@ pub(crate) fn format_unit_type_for_signature_key(
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
     method_type_params: &[UnitSymbolId],
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, substitutions, method_type_params, 0)
+    format_unit_type_depth(ty, typed, names, substitutions, method_type_params, true, 0)
 }
 
 fn format_unit_type_depth(
@@ -660,6 +660,7 @@ fn format_unit_type_depth(
     names: &CompilationUnitNames,
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
     method_type_params: &[UnitSymbolId],
+    canonical_identity: bool,
     depth: usize,
 ) -> Option<String> {
     if crate::ide_features_kernel::type_format_depth_exceeded(depth) {
@@ -674,6 +675,7 @@ fn format_unit_type_depth(
                 names,
                 substitutions,
                 method_type_params,
+                canonical_identity,
                 depth + 1,
             )?;
             if matches!(
@@ -698,6 +700,7 @@ fn format_unit_type_depth(
                     names,
                     substitutions,
                     method_type_params,
+                    canonical_identity,
                     depth + 1,
                 )?;
                 let mode = match p.mode() {
@@ -713,6 +716,7 @@ fn format_unit_type_depth(
                 names,
                 substitutions,
                 method_type_params,
+                canonical_identity,
                 depth + 1,
             )?;
             let prefix = if *move_only { "move " } else { "" };
@@ -722,14 +726,19 @@ fn format_unit_type_depth(
             declaration,
             arguments,
         } => {
-            let base = names
-                .index()
-                .declarations()
-                .iter()
-                .find(|d| d.id() == *declaration)
-                .map_or("?", |d| d.name());
+            let base = if canonical_identity {
+                format!("decl#{declaration:?}")
+            } else {
+                names
+                    .index()
+                    .declarations()
+                    .iter()
+                    .find(|d| d.id() == *declaration)
+                    .map_or("?", |d| d.name())
+                    .to_owned()
+            };
             if arguments.is_empty() {
-                Some(base.to_owned())
+                Some(base)
             } else {
                 let mut args = Vec::with_capacity(arguments.len());
                 for arg in arguments {
@@ -739,6 +748,7 @@ fn format_unit_type_depth(
                         names,
                         substitutions,
                         method_type_params,
+                        canonical_identity,
                         depth + 1,
                     )?);
                 }
@@ -761,6 +771,7 @@ fn format_unit_type_depth(
                         names,
                         substitutions,
                         method_type_params,
+                        canonical_identity,
                         depth + 1,
                     )?);
                 }
@@ -773,6 +784,7 @@ fn format_unit_type_depth(
             names,
             substitutions,
             method_type_params,
+            canonical_identity,
             depth + 1,
         ),
         UnitTypeKind::TypeParameter(sym) => {
@@ -784,13 +796,25 @@ fn format_unit_type_depth(
                         names,
                         rest,
                         method_type_params,
+                        canonical_identity,
                         depth + 1,
                     );
                 }
-                return format_unit_type_depth(ty, typed, names, rest, method_type_params, depth);
+                return format_unit_type_depth(
+                    ty,
+                    typed,
+                    names,
+                    rest,
+                    method_type_params,
+                    canonical_identity,
+                    depth,
+                );
             }
             if let Some(idx) = method_type_params.iter().position(|tp| tp == sym) {
                 return Some(format!("#{idx}"));
+            }
+            if canonical_identity {
+                return Some(format!("tp#{sym:?}"));
             }
             let name = names
                 .source_units()
