@@ -805,6 +805,7 @@ subgraph Gactive["现行 active"]
   S0909["S0909<br/>? 失败边结束待定调用借用与活动视图"]
   S0910["S0910<br/>V1 验收程序源对齐现行 Guide"]
   S0911["S0911<br/>编译管线运行在固定大栈线程"]
+  S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3019,6 +3020,7 @@ S0909 --> S0910
 | SPEC-0909 | active | [0909-propagation-pending-call-loans-and-views.md](../../specs/active/0909-propagation-pending-call-loans-and-views.md) |
 | SPEC-0910 | active | [0910-v1-program-source-alignment.md](../../specs/active/0910-v1-program-source-alignment.md) |
 | SPEC-0911 | active | [0911-compiler-thread-stack.md](../../specs/active/0911-compiler-thread-stack.md) |
+| SPEC-0912 | active | [0912-inout-lambda-parameters.md](../../specs/active/0912-inout-lambda-parameters.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

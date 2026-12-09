@@ -21,6 +21,8 @@ mod checked_integer_arithmetic;
 mod checked_integer_composition;
 #[path = "native_cli/checked_integer_conversion.rs"]
 mod checked_integer_conversion;
+#[path = "native_cli/inout_lambda_parameters.rs"]
+mod inout_lambda_parameters;
 #[path = "native_cli/integer_map_keys.rs"]
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
