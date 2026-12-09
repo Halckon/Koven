@@ -386,6 +386,23 @@ fn malformed_open_close_sequences_are_host_errors() {
     for ops in invalid {
         assert!(matches!(straight(ops), Err(Failure::Invalid(_))), "{ops:?}");
     }
+    // 编号超过语句总数（含溢出边界）是结构错误，不得越界或按编号分配。
+    for borrow in [usize::MAX, 1 << 40, 3] {
+        for op in [
+            Op::BorrowUse(borrow),
+            Op::BorrowClose(borrow),
+            Op::BorrowOpen {
+                borrow,
+                source: arg(H, 10),
+            },
+        ] {
+            let ops = [(Op::Init(H), 1), (op, 10)];
+            assert!(
+                matches!(straight(&ops), Err(Failure::Invalid(_))),
+                "{ops:?}"
+            );
+        }
+    }
 }
 
 #[test]

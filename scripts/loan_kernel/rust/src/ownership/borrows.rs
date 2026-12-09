@@ -26,7 +26,19 @@ pub(crate) fn has_borrow_ops(input: &Input) -> bool {
 pub(crate) fn roots(input: &Input) -> Result<Vec<(LocalId, Span)>, Failure> {
     let mut opened: Vec<Option<(LocalId, Span)>> = Vec::new();
     let mut referenced = 0;
+    // 稠密编号各有一处开启，合法编号必小于语句总数；先界定，再做加法与分配。
+    let statements = input
+        .blocks
+        .iter()
+        .map(|b| b.statements.len())
+        .sum::<usize>();
     for statement in input.blocks.iter().flat_map(|b| &b.statements) {
+        if let Op::BorrowOpen { borrow, .. } | Op::BorrowUse(borrow) | Op::BorrowClose(borrow) =
+            statement.op
+            && borrow >= statements
+        {
+            return Err(Failure::Invalid("借用局部编号越界"));
+        }
         match statement.op {
             Op::BorrowOpen {
                 borrow,
