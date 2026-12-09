@@ -664,9 +664,10 @@ pub(in crate::ssa) mod callable_abi {
                     kind: LoanKind::Shared,
                     target: ty,
                 },
-                ParameterMode::Inout => {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-                }
+                ParameterMode::Inout => EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    target: ty,
+                },
             });
         }
         let result_builtin = builtin_type(typed, return_type);

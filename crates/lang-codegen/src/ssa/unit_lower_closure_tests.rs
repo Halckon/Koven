@@ -780,10 +780,6 @@ fn unsupported_closure_surfaces_remain_atomic_boundaries() {
              }",
         ),
         (
-            "test/inout-parameter.ko",
-            "package test\nfun entry(): Unit { val action: (inout Int) -> Unit = { item -> } }",
-        ),
-        (
             "test/unit-borrow-parameter.ko",
             "package test\nfun entry(): Unit { val action: move (borrow Unit) -> Unit = move { item -> } }",
         ),
