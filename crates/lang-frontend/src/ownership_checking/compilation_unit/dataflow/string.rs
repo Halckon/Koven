@@ -7,7 +7,8 @@ use crate::{
     ownership_checking::{LoanKind, UnitLoanFact, UnitLoanTarget},
     parser::{BinaryOperator, Expression, LiteralKind},
     type_checking::{
-        BuiltinType, UnitAggregateProjectionKind, UnitStringOperationDescriptor, UnitTypeKind,
+        BuiltinType, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitStringOperationDescriptor, UnitTypeKind,
     },
 };
 impl Checker<'_> {
@@ -95,6 +96,26 @@ impl Checker<'_> {
         {
             let (field, target) = match self.string_binary_field_target(left)? {
                 Some(UnitLoanTarget::Place(place)) => (true, Some(place)),
+                Some(UnitLoanTarget::This(receiver)) => {
+                    let span = self.parsed.ast().expressions().get(left)?.span();
+                    if self.ensure_this_available_at(span, None, next)?
+                        && self.access_this_at(AccessKind::SharedLoan, span, None, next)?
+                    {
+                        self.publish_string_binary_field_loan(
+                            binary,
+                            left,
+                            UnitLoanTarget::This(receiver),
+                        )?;
+                        next.loans.push(ActiveLoan {
+                            owner,
+                            target: ActiveLoanTarget::This,
+                            kind: LoanKind::Shared,
+                            reserved: false,
+                            origin: span,
+                        });
+                    }
+                    (false, None)
+                }
                 Some(field) => {
                     self.publish_string_binary_field_loan(binary, left, field)?;
                     (false, None)
@@ -131,7 +152,16 @@ impl Checker<'_> {
                 }
                 other => other,
             };
-            self.publish_string_binary_field_loan(binary, right, target)?;
+            let available = if matches!(target, UnitLoanTarget::This(_)) {
+                let span = self.parsed.ast().expressions().get(right)?.span();
+                self.ensure_this_available_at(span, None, next)?
+                    && self.access_this_at(AccessKind::SharedLoan, span, None, next)?
+            } else {
+                true
+            };
+            if available {
+                self.publish_string_binary_field_loan(binary, right, target)?;
+            }
         }
         for edge in flows.states_mut() {
             edge.loans.retain(|loan| loan.owner != owner);
@@ -158,6 +188,22 @@ impl Checker<'_> {
             || !(nullable || kind == Some(&UnitTypeKind::Builtin(BuiltinType::String)))
         {
             return Ok(None);
+        }
+        // A bare case payload has an implicit shared receiver, not a local
+        // place. Use the actual receiver declaration for the read contract.
+        if let UnitAggregateProjectionReceiver::This(owner) = projection.receiver()
+            && let Some(receiver) = self.current_receiver
+            && receiver.owner == owner
+            && receiver.mode == ParameterMode::Borrow
+            && self.typed.copyability(receiver.ty) == Copyability::MoveOnly
+            && self
+                .typed
+                .signatures()
+                .declaration(owner)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|signature| signature.kind() == NominalKind::EnumClass)
+        {
+            return Ok(Some(UnitLoanTarget::This(owner)));
         }
         if let Some(place) = self
             .place(operand)?
