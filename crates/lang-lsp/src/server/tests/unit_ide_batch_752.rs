@@ -406,3 +406,79 @@ fun <T: Greeter> callIface(g: T): Int = g.greet(2)
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn prepare_rename_rejects_builtin_display_override_and_call_site() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch756_builtin_override/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+public class Tag(val id: Int) : Display {
+    public override fun toString(): String = \"tag\"
+}
+
+fun show(tag: Tag): String = tag.toString()
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. `prepareRename` on `override fun toString` must return Ok(None) (implements builtin Display).
+    let decl_pos = position_of(src, "toString", 0);
+    send_request(
+        &client,
+        RequestId::from(1111_i32),
+        PrepareRenameRequest::METHOD,
+        serde_json::to_value(TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            position: decl_pos,
+        })
+        .expect("prep decl"),
+    );
+    let prep_decl: Option<PrepareRenameResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("prep resp");
+    assert!(
+        prep_decl.is_none(),
+        "expected prepareRename on builtin Display override declaration to return None, got {prep_decl:?}"
+    );
+
+    // 2. `prepareRename` on `tag.toString()` must also return Ok(None).
+    let call_pos = position_of(src, "toString", 1);
+    send_request(
+        &client,
+        RequestId::from(1112_i32),
+        PrepareRenameRequest::METHOD,
+        serde_json::to_value(TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            position: call_pos,
+        })
+        .expect("prep call"),
+    );
+    let prep_call: Option<PrepareRenameResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("prep resp");
+    assert!(
+        prep_call.is_none(),
+        "expected prepareRename on builtin Display override call site to return None, got {prep_call:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

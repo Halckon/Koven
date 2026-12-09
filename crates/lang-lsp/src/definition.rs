@@ -30,6 +30,7 @@ type TargetKey = (SourceUnitId, usize, usize);
 pub(crate) struct UnitDefinitionIndex {
     entries: Vec<UnitDefinitionEntry>,
     override_links: Vec<(TargetKey, TargetKey)>,
+    non_renamable_targets: Vec<TargetKey>,
 }
 
 struct UnitDefinitionEntry {
@@ -53,6 +54,7 @@ impl UnitDefinitionIndex {
     ) -> Result<Self, DefinitionIndexError> {
         let mut entries = BTreeMap::<TargetKey, (Span, Vec<UnitDefinitionTarget>)>::new();
         let mut override_links: Vec<(TargetKey, TargetKey)> = Vec::new();
+        let mut non_renamable_targets: Vec<TargetKey> = Vec::new();
 
         for declaration in names.index().declarations() {
             merge_unit_targets(
@@ -179,6 +181,7 @@ impl UnitDefinitionIndex {
                     for over in nominal.static_dispatch_overrides() {
                         push_override_link(
                             &mut override_links,
+                            &mut non_renamable_targets,
                             names,
                             embedded,
                             over.requirement(),
@@ -192,6 +195,7 @@ impl UnitDefinitionIndex {
                     if let Some(imp) = forwarder.implementation() {
                         push_override_link(
                             &mut override_links,
+                            &mut non_renamable_targets,
                             names,
                             embedded,
                             forwarder.requirement(),
@@ -205,6 +209,8 @@ impl UnitDefinitionIndex {
         let embedded = names.builtin_display_source();
         override_links.sort_unstable();
         override_links.dedup();
+        non_renamable_targets.sort_unstable();
+        non_renamable_targets.dedup();
         let entries = entries
             .into_iter()
             .filter_map(|((source_unit, _, _), (reference, mut targets))| {
@@ -225,6 +231,7 @@ impl UnitDefinitionIndex {
         Ok(Self {
             entries,
             override_links,
+            non_renamable_targets,
         })
     }
 
@@ -394,6 +401,12 @@ impl UnitDefinitionIndex {
             .map(|t| (t.source_unit, t.span.start(), t.span.end()))
             .collect();
         self.expand_override_targets(&mut target_keys);
+        if target_keys
+            .iter()
+            .any(|key| self.non_renamable_targets.binary_search(key).is_ok())
+        {
+            return Ok(None);
+        }
         let mut occurrences = Vec::new();
         for entry in &self.entries {
             let intersects = entry.targets.iter().any(|t| {
@@ -462,6 +475,7 @@ fn index_callable_result_source(
 
 fn push_override_link(
     links: &mut Vec<(TargetKey, TargetKey)>,
+    non_renamable_targets: &mut Vec<TargetKey>,
     names: &CompilationUnitNames,
     embedded: Option<lang_frontend::source::SourceId>,
     requirement: UnitCallableTarget,
@@ -469,11 +483,19 @@ fn push_override_link(
 ) -> Result<(), DefinitionIndexError> {
     let req = unit_callable_target(names, requirement)?;
     let imp = unit_callable_target(names, implementation)?;
-    if Some(req.span.source_id()) == embedded || Some(imp.span.source_id()) == embedded {
-        return Ok(());
-    }
+    let req_embedded = Some(req.span.source_id()) == embedded;
+    let imp_embedded = Some(imp.span.source_id()) == embedded;
     let req_key = (req.source_unit, req.span.start(), req.span.end());
     let imp_key = (imp.source_unit, imp.span.start(), imp.span.end());
+    if req_embedded || imp_embedded {
+        if !imp_embedded {
+            non_renamable_targets.push(imp_key);
+        }
+        if !req_embedded {
+            non_renamable_targets.push(req_key);
+        }
+        return Ok(());
+    }
     if req_key != imp_key {
         links.push((req_key, imp_key));
     }
