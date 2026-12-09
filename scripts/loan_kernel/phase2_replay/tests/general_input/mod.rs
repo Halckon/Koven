@@ -4,6 +4,7 @@
 //! 调用实参按 Phase 2 选中的形参模式投影成 `CallUnit` 操作数。语句级 `if`、`when`、
 //! 循环和跳转建立控制流，嵌套作用域内的跟踪局部带显式存储寿命。凡是触及跟踪槽、
 //! 但本切片尚不能投影的构造，一律以 `Err` 报告为范围外，不静默丢弃所有权效果。
+mod borrow_return;
 mod expr;
 
 use crate::host::{bytes, function, type_class, with_source};
@@ -17,7 +18,8 @@ use lang_frontend::{
     ast::StatementId,
     name_resolution::{SymbolKind, UnitSymbolId},
     parser::{
-        ForBinding, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
+        ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
+        ParameterModeMarker, Statement,
     },
 };
 
@@ -64,6 +66,12 @@ struct Builder<'a> {
     /// 每层词法作用域内按声明顺序开放的显式寿命槽；第 0 层是函数根。
     scopes: Vec<Vec<LocalId>>,
     loops: Vec<Loop>,
+    /// 借用返回函数的来源合同；为 None 时返回值整值交付。
+    borrow_return: Option<borrow_return::BorrowReturn>,
+    /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
+    allowed_borrow_call: Option<lang_frontend::ast::ExpressionId>,
+    /// 正在求值的运算符或条件操作数层数；非 0 时借用调用不作 Borrow 实参放行。
+    operator_depth: usize,
 }
 
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
@@ -87,23 +95,24 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             return Err("general: expected a top-level function without receiver".into());
         };
         // 表达式体 `= expression` 等价于只含 `return expression` 的块。
-        let body = match form {
-            FunctionForm::ImplicitUnitBlock(block)
-            | FunctionForm::Explicit {
-                result_source: None,
-                body: FunctionBody::Block(block),
-                ..
-            } => Ok(*block),
+        let (body, result): (_, Option<(FunctionResultSource, _)>) = match form {
+            FunctionForm::ImplicitUnitBlock(block) => (Ok(*block), None),
             FunctionForm::Explicit {
-                result_source: None,
-                body: FunctionBody::Expression { expression, .. },
+                result_source,
+                type_ref,
+                body,
                 ..
-            } => Err(*expression),
-            FunctionForm::Explicit {
-                result_source: Some(_),
-                ..
-            } => return Err("general: function with a borrowed result".into()),
-            _ => return Err("general: function without a body".into()),
+            } => {
+                let body = match body {
+                    FunctionBody::Block(block) => Ok(*block),
+                    FunctionBody::Expression { expression, .. } => Err(*expression),
+                    FunctionBody::Absent => return Err("general: function without a body".into()),
+                };
+                (body, result_source.map(|result| (result, *type_ref)))
+            }
+            FunctionForm::ImplicitUnitAbsent => {
+                return Err("general: function without a body".into());
+            }
         };
         if !type_parameters.is_empty() {
             return Err("general: generic function".into());
@@ -123,7 +132,14 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             current: 0,
             scopes: vec![Vec::new()],
             loops: Vec::new(),
+            borrow_return: None,
+            allowed_borrow_call: None,
+            operator_depth: 0,
         };
+        if let Some((result, type_ref)) = result {
+            let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
+            builder.borrow_return = Some(contract);
+        }
         builder.current = builder.block();
         for parameter in parameters {
             let NameMarker::Present(name) = parameter.name else {
@@ -145,7 +161,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         match body {
             Ok(block) => builder.statements(builder.src.block(block)?)?,
             Err(expression) => {
-                builder.consume(expression)?;
+                builder.returned(expression)?;
                 builder.close_to(0);
             }
         }
@@ -307,7 +323,7 @@ impl Builder<'_> {
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
-                self.read_expr(*condition)?;
+                self.condition(*condition)?;
                 self.looped(header, *body)
             }
             Statement::For {
