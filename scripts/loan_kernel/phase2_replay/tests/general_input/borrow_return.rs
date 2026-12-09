@@ -10,11 +10,11 @@ use lang_frontend::{
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     parser::{
         BorrowReturnSource, Expression, FunctionResultSource, NameMarker, ParameterModeMarker,
-        ValueParameter,
+        PrefixOperator, Statement, ValueParameter,
     },
     type_checking::{
-        BorrowReturnOrigin, CallableResultSource, UnitAggregateProjectionKind, UnitTypeId,
-        UnitTypeRefId,
+        BorrowReturnOrigin, BuiltinType, CallableResultSource, ParameterMode,
+        UnitAggregateProjectionKind, UnitCallTarget, UnitTypeId, UnitTypeRefId,
     },
 };
 
@@ -144,27 +144,106 @@ impl Builder<'_> {
         }
     }
 
-    /// 普通函数中作为 Borrow 实参的借用调用：被调函数 `from` 位置的实参为字段链时，返回该调用
-    /// 与链的根名称。前端规定来源在外层调用期间保持借用（n1、n2），调用方据此把根作为外层调用的
-    /// 共享借用保留。借用返回函数体内前端拒绝这种用法（L0164），不予承认。
+    /// 普通函数中作为一般调用 `outer` 的 Borrow 实参（形参类型 `parameter`）的借用调用：满足前端
+    /// 准入条件的保守子集时，返回该调用与其 `from` 实参字段链的根名称。调用方把根作为外层调用的
+    /// 共享借用保留到调用结束（前端 n1、n2）。条件取自前端 `borrow_call_argument` 与
+    /// `AdmissionIndex::allows`：函数体为直线（见 `straight_function`）；外层调用内没有 `!!`、
+    /// 一元负号或 Nothing 类型的表达式；实参无需类型转换；内层调用指向源码声明，没有 receiver
+    /// 与 Inout 实参。借用返回函数体内前端拒绝这种用法（L0164），不予承认。
     pub(super) fn borrow_argument(
         &self,
         expr: ExpressionId,
+        outer: ExpressionId,
+        parameter: UnitTypeId,
     ) -> Result<Option<(ExpressionId, ExpressionId)>, String> {
-        if self.borrow_return.is_some() {
+        if self.borrow_return.is_some() || !self.straight {
             return Ok(None);
         }
         let call = self.ungroup(expr)?;
-        if !matches!(
-            self.src.expression(call)?.payload(),
-            Expression::Call { .. }
-        ) {
+        let Some(inner) = self.src.typed.call(self.src.id(call)) else {
+            return Ok(None);
+        };
+        if self.src.typed.expression_type(self.src.id(expr)) != Some(parameter)
+            || inner.receiver().is_some()
+            || !matches!(
+                inner.target(),
+                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+            )
+            || inner
+                .arguments()
+                .iter()
+                .any(|argument| argument.mode() == ParameterMode::Inout)
+            || self.blocks_borrow_argument(outer)?
+        {
             return Ok(None);
         }
         let Some(argument) = self.borrow_call_source(call)? else {
             return Ok(None);
         };
         Ok(self.chain_root(argument)?.map(|root| (call, root)))
+    }
+
+    /// 外层调用内是否有 `!!`、一元负号或 Nothing 类型的表达式（前端 `AdmissionIndex` 的阻断）。
+    fn blocks_borrow_argument(&self, outer: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(outer)?.span();
+        let nothing = self.src.builtin(BuiltinType::Nothing)?;
+        Ok(self.src.ast.expressions().iter().any(|(id, node)| {
+            let inner = node.span();
+            span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && (matches!(
+                    node.payload(),
+                    Expression::NonNullAssert { .. }
+                        | Expression::Prefix {
+                            operator: PrefixOperator::Minus,
+                            ..
+                        }
+                ) || self.src.typed.expression_type(self.src.id(id)) == Some(nothing))
+        }))
+    }
+
+    /// 函数体是否为前端意义上的直线：函数区间内没有 `if`、`when`、`return`、二元运算与循环。
+    /// 前端以包含调用的最内层函数为准；投影只处理顶层函数，按整个函数区间判断只会更严。
+    pub(super) fn straight_function(&self) -> Result<bool, String> {
+        let within = |inner: lang_frontend::source::Span| {
+            self.span.start <= inner.start() && inner.end() <= self.span.end
+        };
+        let branching = self.src.ast.expressions().iter().any(|(_, node)| {
+            within(node.span())
+                && matches!(
+                    node.payload(),
+                    Expression::If { .. }
+                        | Expression::When { .. }
+                        | Expression::Return { .. }
+                        | Expression::Binary { .. }
+                )
+        });
+        let looping = self.src.ast.statements().iter().any(|(_, node)| {
+            within(node.span())
+                && matches!(
+                    node.payload(),
+                    Statement::While { .. } | Statement::For { .. } | Statement::Loop { .. }
+                )
+        });
+        Ok(!branching && !looping)
+    }
+
+    /// 被整体跳过、不逐项投影的子树（不触及跟踪值的表达式 `if`/`when` 与 lambda）中若有借用
+    /// 结果调用，前端会按其用途报 L0163/L0164，投影无法核对，报告范围外。
+    pub(super) fn reject_hidden_borrow_calls(&self, expr: ExpressionId) -> Result<(), String> {
+        let span = self.src.expression(expr)?.span();
+        let hidden = self.src.ast.expressions().iter().any(|(id, node)| {
+            let inner = node.span();
+            span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && self.src.typed.call(self.src.id(id)).is_some_and(|call| {
+                    !matches!(call.result_source(), CallableResultSource::Owned)
+                })
+        });
+        if hidden {
+            return Err("general: borrowed call result outside a proven return".into());
+        }
+        Ok(())
     }
 
     /// 借用调用 `from` 位置的实参。被调函数以 receiver 为来源、带 `&` 标记或需要可空转换的

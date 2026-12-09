@@ -11,7 +11,7 @@ use lang_frontend::{
     },
     type_checking::{
         CallableResultSource, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
-        UnitExpressionId,
+        UnitCallTarget, UnitExpressionId, UnitTypeId,
     },
 };
 
@@ -23,7 +23,7 @@ fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
         mode,
         marker: None,
         receiver: false,
-        borrow_argument: false,
+        borrow_argument: None,
     }
 }
 
@@ -35,9 +35,9 @@ struct Operand {
     /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
     /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
     receiver: bool,
-    /// 是否为无 receiver 的一般调用的实参；只有这里的借用调用结果可作 Borrow 实参投影。
-    /// 内建操作与方法调用中的同类写法前端报 L0163/L0164。
-    borrow_argument: bool,
+    /// 无 receiver、指向源码声明的一般调用的实参：外层调用与形参类型。只有这里的借用调用
+    /// 结果可作 Borrow 实参投影；内建操作与方法调用中的同类写法前端报 L0163/L0164。
+    borrow_argument: Option<(ExpressionId, UnitTypeId)>,
 }
 
 impl Builder<'_> {
@@ -221,32 +221,6 @@ impl Builder<'_> {
 
     /// 按求值次序投影表达式的效果。直接名称不产生效果，由调用方决定读取或移出。
     pub(super) fn value(&mut self, expr: ExpressionId) -> Result<Val, String> {
-        // 运算符、成员与下标的操作数中，借用调用作实参由前端以 L0164 拒绝；在其内部不放行。
-        let operator = matches!(
-            self.src.expression(expr)?.payload(),
-            Expression::Prefix { .. }
-                | Expression::NonNullAssert { .. }
-                | Expression::Cast { .. }
-                | Expression::TypeTest { .. }
-                | Expression::Binary { .. }
-                | Expression::Member { .. }
-                | Expression::Index { .. }
-        );
-        self.operator_depth += usize::from(operator);
-        let value = self.evaluate(expr);
-        self.operator_depth -= usize::from(operator);
-        value
-    }
-
-    /// 条件表达式按读取求值；与运算符操作数相同，借用调用作实参不放行。
-    pub(super) fn condition(&mut self, expr: ExpressionId) -> Result<(), String> {
-        self.operator_depth += 1;
-        let read = self.read_expr(expr);
-        self.operator_depth -= 1;
-        read
-    }
-
-    fn evaluate(&mut self, expr: ExpressionId) -> Result<Val, String> {
         if let Some(val) = self.name(expr)? {
             return Ok(val);
         }
@@ -270,6 +244,7 @@ impl Builder<'_> {
                 if self.touches(expr)? {
                     return Err("general: lambda captures a tracked value".into());
                 }
+                self.reject_hidden_borrow_calls(expr)?;
                 // 可变捕获与同一调用中其他实参的别名冲突未建模；体内有写入的 lambda 一律范围外。
                 let span = self.src.expression(expr)?.span();
                 if self.src.ast.expressions().iter().any(|(_, node)| {
@@ -363,6 +338,7 @@ impl Builder<'_> {
                 if self.touches(expr)? || self.jumps(expr)? {
                     return Err("general: control flow inside an expression".into());
                 }
+                self.reject_hidden_borrow_calls(expr)?;
             }
             Expression::Propagate { .. } => {
                 return Err("general: propagation exit".into());
@@ -449,13 +425,17 @@ impl Builder<'_> {
                         mode: receiver.mode(),
                         marker: None,
                         receiver: true,
-                        borrow_argument: false,
+                        borrow_argument: None,
                     });
                 }
             } else if !matches!(self.src.expression(callee)?.payload(), Expression::Name) {
                 self.read_expr(callee)?;
             }
-            let free = call.receiver().is_none();
+            let free = call.receiver().is_none()
+                && matches!(
+                    call.target(),
+                    UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                );
             let mut by_argument: Vec<_> = call.arguments().to_vec();
             by_argument.sort_by_key(|binding| binding.argument_index());
             if by_argument.len() != arguments.len() {
@@ -470,7 +450,7 @@ impl Builder<'_> {
                         _ => None,
                     },
                     receiver: false,
-                    borrow_argument: free,
+                    borrow_argument: free.then_some((expr, binding.parameter_type())),
                 });
             }
         } else if let Some(construction) = self.src.typed.construction(id) {
@@ -482,7 +462,7 @@ impl Builder<'_> {
                     mode: argument.mode(),
                     marker: None,
                     receiver: false,
-                    borrow_argument: false,
+                    borrow_argument: None,
                 });
             }
         } else if let Some(found) = self.intrinsic_operands(id, &arguments)? {
@@ -518,7 +498,7 @@ impl Builder<'_> {
                         mode: *mode,
                         marker: None,
                         receiver: false,
-                        borrow_argument: false,
+                        borrow_argument: None,
                     })
                     .collect();
                 (None, rest)
@@ -645,9 +625,8 @@ impl Builder<'_> {
                 return Err("general: operand touches a root reserved by the same call".into());
             }
             if operand.mode == ParameterMode::Borrow
-                && operand.borrow_argument
-                && self.operator_depth == 0
-                && let Some((call, root)) = self.borrow_argument(operand.value)?
+                && let Some((outer, parameter)) = operand.borrow_argument
+                && let Some((call, root)) = self.borrow_argument(operand.value, outer, parameter)?
             {
                 // 借用调用的结果作为 Borrow 实参：先求值该调用，再把来源根作为本次调用的共享借用
                 // 保留到调用结束，与字段实参相同。
@@ -713,7 +692,7 @@ impl Builder<'_> {
                 else_branch,
                 ..
             } => {
-                self.condition(condition)?;
+                self.read_expr(condition)?;
                 let (then_block, join) = (self.block(), self.block());
                 let else_block = if else_branch.is_some() {
                     self.block()
@@ -736,7 +715,7 @@ impl Builder<'_> {
                 subject, entries, ..
             } => {
                 if let Some(subject) = subject {
-                    self.condition(subject)?;
+                    self.read_expr(subject)?;
                 }
                 self.when(&entries)
             }
@@ -776,7 +755,7 @@ impl Builder<'_> {
             for condition in &entry.conditions {
                 match condition {
                     WhenCondition::Expression(expression)
-                    | WhenCondition::Contains { expression, .. } => self.condition(*expression)?,
+                    | WhenCondition::Contains { expression, .. } => self.read_expr(*expression)?,
                     WhenCondition::TypeTest { .. } => {}
                 }
             }

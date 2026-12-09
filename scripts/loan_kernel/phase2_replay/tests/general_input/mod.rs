@@ -70,8 +70,8 @@ struct Builder<'a> {
     borrow_return: Option<borrow_return::BorrowReturn>,
     /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
     allowed_borrow_call: Option<lang_frontend::ast::ExpressionId>,
-    /// 正在求值的运算符或条件操作数层数；非 0 时借用调用不作 Borrow 实参放行。
-    operator_depth: usize,
+    /// 函数体是否满足前端借用调用实参的直线条件（无 if、when、return、二元运算与循环）。
+    straight: bool,
 }
 
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
@@ -134,8 +134,9 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             loops: Vec::new(),
             borrow_return: None,
             allowed_borrow_call: None,
-            operator_depth: 0,
+            straight: false,
         };
+        builder.straight = builder.straight_function()?;
         if let Some((result, type_ref)) = result {
             let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
             builder.borrow_return = Some(contract);
@@ -323,7 +324,7 @@ impl Builder<'_> {
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
-                self.condition(*condition)?;
+                self.read_expr(*condition)?;
                 self.looped(header, *body)
             }
             Statement::For {
