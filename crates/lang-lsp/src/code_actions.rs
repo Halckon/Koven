@@ -735,7 +735,23 @@ fn add_missing_interface_member_actions(
         else {
             continue;
         };
-        let existing_methods: BTreeSet<&str> = nominal.members().iter().map(|m| m.name()).collect();
+        let existing_methods: Vec<(String, crate::signature_help::CallableSignatureKey)> = nominal
+            .members()
+            .iter()
+            .map(|m| {
+                (
+                    m.name().to_owned(),
+                    crate::signature_help::callable_signature_key(m, typed, names, &[]),
+                )
+            })
+            .collect();
+        let delegated_targets: Vec<_> = typed
+            .signatures()
+            .delegations()
+            .iter()
+            .filter(|plan| plan.owner() == decl.id())
+            .flat_map(|plan| plan.forwarders().iter().map(|f| f.requirement()))
+            .collect();
         let owner_tp_names: BTreeSet<String> = nominal
             .type_parameters()
             .iter()
@@ -743,7 +759,7 @@ fn add_missing_interface_member_actions(
             .collect();
 
         let mut stubs = Vec::new();
-        let mut seen_names: BTreeSet<String> = BTreeSet::new();
+        let mut seen_sigs: Vec<(String, crate::signature_help::CallableSignatureKey)> = Vec::new();
         for &iface_ty in nominal.interfaces() {
             let Some(UnitTypeKind::Nominal {
                 declaration: iface_id,
@@ -765,13 +781,28 @@ fn add_missing_interface_member_actions(
                 .copied()
                 .zip(iface_args.iter().copied())
                 .collect();
+            let subst_slice = [substitutions.clone()];
             for member in iface_nominal.members() {
-                if existing_methods.contains(member.name())
-                    || !seen_names.insert(member.name().to_owned())
-                {
+                if delegated_targets.contains(&member.target()) {
                     continue;
                 }
-                if !is_abstract_interface_method(parsed_files, member.name_span()) {
+                let sig_key = (
+                    member.name().to_owned(),
+                    crate::signature_help::callable_signature_key(
+                        member,
+                        typed,
+                        names,
+                        &subst_slice,
+                    ),
+                );
+                if existing_methods.contains(&sig_key) || seen_sigs.contains(&sig_key) {
+                    continue;
+                }
+                seen_sigs.push(sig_key);
+                if !crate::scope_query::is_abstract_interface_method(
+                    parsed_files,
+                    member.name_span(),
+                ) {
                     continue;
                 }
                 let mut occupied = owner_tp_names.clone();
@@ -920,44 +951,4 @@ fn add_missing_interface_member_actions(
         }));
     }
     Ok(())
-}
-
-fn is_abstract_interface_method(
-    parsed_files: &[ParsedFile],
-    method_name_span: lang_frontend::source::Span,
-) -> bool {
-    let Some(parsed) = parsed_files
-        .iter()
-        .find(|p| p.source_id() == method_name_span.source_id())
-    else {
-        return true;
-    };
-    for (_, node) in parsed.ast().items().iter() {
-        let payload = match node.payload() {
-            Item::Modified { declaration, .. } => parsed
-                .ast()
-                .items()
-                .get(*declaration)
-                .ok()
-                .map(|n| n.payload()),
-            other => Some(other),
-        };
-        if let Some(Item::Function {
-            name: NameMarker::Present(s),
-            form,
-            ..
-        }) = payload
-            && *s == method_name_span
-        {
-            return matches!(
-                form,
-                lang_frontend::parser::FunctionForm::ImplicitUnitAbsent
-                    | lang_frontend::parser::FunctionForm::Explicit {
-                        body: lang_frontend::parser::FunctionBody::Absent,
-                        ..
-                    }
-            );
-        }
-    }
-    true
 }

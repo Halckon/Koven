@@ -4,15 +4,19 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     analysis::{DISPLAY_PATH, UnitSourceDescriptor, analyze_unit_names, append_builtin_display},
-    lexer::{Lexeme, LexemeKind, Symbol, TokenKind, lex},
+    lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{
-        CompilationUnitNames, DeclarationVisibility, SourceUnitId, SourceUnitKey,
-        SymbolKind as FrontSymbolKind, UnitDeclaration,
+        CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId, SourceUnitKey,
+        SymbolKind as FrontSymbolKind, UnitDeclaration, UnitReferenceTarget,
     },
-    parser::{Item, NameMarker, ParsedFile, Statement},
+    parser::{
+        BinaryOperator, Expression, ForBinding, Item, LiteralKind, NameMarker, ParsedFile,
+        Statement,
+    },
     source::{SourceId, SourceMap},
     type_checking::{
-        CompilationUnitTypes, UnitExpressionId, UnitTypeId, check_compilation_unit_types,
+        CompilationUnitTypes, IntrinsicTypeConstructor, NominalKind, UnitExpressionId,
+        UnitNominalSignature, UnitTypeId, UnitTypeKind, check_compilation_unit_types,
         standard_environments,
     },
 };
@@ -175,7 +179,9 @@ pub(crate) fn find_receiver_expression_start(receiver_tokens: &[Lexeme]) -> Opti
                 start = receiver_tokens[open].span().start();
                 idx = open;
             }
-            LexemeKind::Token(TokenKind::Identifier | TokenKind::Keyword(_)) => {
+            LexemeKind::Token(
+                TokenKind::Identifier | TokenKind::Keyword(Keyword::This | Keyword::Super),
+            ) => {
                 start = tok.span().start();
                 idx -= 1;
                 if idx > 0
@@ -189,10 +195,237 @@ pub(crate) fn find_receiver_expression_start(receiver_tokens: &[Lexeme]) -> Opti
                     break;
                 }
             }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::BangBang | Symbol::Question)) => {
+                start = tok.span().start();
+                idx -= 1;
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => {
+                if let Some((super_idx, _)) =
+                    skip_super_angle_brackets_backwards(receiver_tokens, idx - 1)
+                {
+                    start = receiver_tokens[super_idx].span().start();
+                }
+                break;
+            }
             _ => break,
         }
     }
     Some(start)
+}
+
+fn skip_super_angle_brackets_backwards(tokens: &[Lexeme], gt_idx: usize) -> Option<(usize, usize)> {
+    if !matches!(
+        tokens.get(gt_idx).map(|t| t.kind()),
+        Some(LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)))
+    ) {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut i = gt_idx;
+    while i > 0 && depth > 0 {
+        i -= 1;
+        let step_tok = crate::scope_query_kernel::classify_angle_scan_token(tokens[i].kind());
+        depth = crate::scope_query_kernel::step_angle_brackets_backwards(depth, step_tok)?;
+    }
+    if depth != 0 || i == 0 {
+        return None;
+    }
+    matches!(
+        tokens[i - 1].kind(),
+        LexemeKind::Token(TokenKind::Keyword(Keyword::Super))
+    )
+    .then_some((i - 1, i))
+}
+
+fn unwrap_modified_item<'a>(parsed: &'a ParsedFile, payload: &'a Item) -> Option<&'a Item> {
+    match payload {
+        Item::Modified { declaration, .. } => parsed
+            .ast()
+            .items()
+            .get(*declaration)
+            .ok()
+            .map(|n| n.payload()),
+        other => Some(other),
+    }
+}
+
+fn decl_matches_package(
+    names: &CompilationUnitNames,
+    decl: &UnitDeclaration,
+    pkg_segs: &[&str],
+) -> bool {
+    names
+        .index()
+        .packages()
+        .get(decl.package().index())
+        .and_then(|p| p.name())
+        .is_some_and(|p| {
+            if pkg_segs.is_empty() {
+                p.is_default()
+            } else {
+                p.segments().len() == pkg_segs.len()
+                    && p.segments()
+                        .iter()
+                        .zip(pkg_segs.iter())
+                        .all(|(a, b)| a == b)
+            }
+        })
+}
+
+/// 判断接口方法声明在 AST 中是否无默认方法体（即抽象方法）。
+pub(crate) fn is_abstract_interface_method(
+    parsed_files: &[ParsedFile],
+    method_name_span: lang_frontend::source::Span,
+) -> bool {
+    let Some(parsed) = parsed_files
+        .iter()
+        .find(|p| p.source_id() == method_name_span.source_id())
+    else {
+        return true;
+    };
+    for (_, node) in parsed.ast().items().iter() {
+        if let Some(Item::Function {
+            name: NameMarker::Present(s),
+            form,
+            ..
+        }) = unwrap_modified_item(parsed, node.payload())
+            && *s == method_name_span
+        {
+            return matches!(
+                form,
+                lang_frontend::parser::FunctionForm::ImplicitUnitAbsent
+                    | lang_frontend::parser::FunctionForm::Explicit {
+                        body: lang_frontend::parser::FunctionBody::Absent,
+                        ..
+                    }
+            );
+        }
+    }
+    true
+}
+
+/// 返回在 `offset` 处拥有有效实例接收者（排除顶层与 `companion` 块）的最内层名义类型声明。
+fn enclosing_instance_nominal_decl<'a>(
+    names: &'a CompilationUnitNames,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    offset: usize,
+) -> Option<&'a UnitDeclaration> {
+    let decl = names
+        .index()
+        .declarations()
+        .iter()
+        .filter(|decl| decl.namespace() == Namespace::Type && decl.source_unit() == source_unit)
+        .filter_map(|decl| {
+            let item = parsed.ast().items().get(decl.root()).ok()?;
+            let span = item.span();
+            (span.start() <= offset && offset <= span.end()).then_some((span.len(), decl))
+        })
+        .min_by_key(|(len, _)| *len)
+        .map(|(_, decl)| decl)?;
+    let root_node = parsed.ast().items().get(decl.root()).ok()?;
+    if let Some(Item::Classifier(classifier)) = unwrap_modified_item(parsed, root_node.payload())
+        && let Some(body) = &classifier.body
+    {
+        for &member_id in &body.members {
+            let Ok(member_node) = parsed.ast().items().get(member_id) else {
+                continue;
+            };
+            if matches!(
+                unwrap_modified_item(parsed, member_node.payload()),
+                Some(Item::Companion(_))
+            ) && member_node.span().start() <= offset
+                && offset <= member_node.span().end()
+            {
+                return None;
+            }
+        }
+    }
+    Some(decl)
+}
+
+/// 解析限定 `super<Interface>` 接收者（验证当前位置拥有实例接收者且外层类型实现了目标接口，并提取替换后的接口类型实参）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_super_interface<'a>(
+    names: &'a CompilationUnitNames,
+    typed: &'a CompilationUnitTypes,
+    _parsed_files: &[ParsedFile],
+    parsed_file: Option<&ParsedFile>,
+    sources: &SourceMap,
+    source_unit: SourceUnitId,
+    cursor_offset: usize,
+    text: &str,
+    receiver_tokens: &[Lexeme],
+) -> Option<(
+    &'a UnitDeclaration,
+    &'a UnitNominalSignature,
+    Vec<UnitTypeId>,
+)> {
+    let gt_idx = receiver_tokens.len().checked_sub(1)?;
+    let (_, lt_idx) = skip_super_angle_brackets_backwards(receiver_tokens, gt_idx)?;
+    let mut segs = Vec::new();
+    let mut expect_ident = true;
+    for tok in &receiver_tokens[lt_idx + 1..gt_idx] {
+        if expect_ident {
+            if matches!(tok.kind(), LexemeKind::Token(TokenKind::Identifier)) {
+                segs.push(&text[tok.span().start()..tok.span().end()]);
+                expect_ident = false;
+            } else {
+                break;
+            }
+        } else if matches!(
+            tok.kind(),
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Dot))
+        ) {
+            expect_ident = true;
+        } else {
+            break;
+        }
+    }
+    if segs.is_empty() {
+        return None;
+    }
+    let parsed = parsed_file?;
+    let enclosing_decl =
+        enclosing_instance_nominal_decl(names, parsed, source_unit, cursor_offset)?;
+    let enclosing = typed
+        .signatures()
+        .declaration(enclosing_decl.id())?
+        .nominal()?;
+    let iface_decl = if segs.len() == 1 {
+        visible_declarations(names, parsed_file, sources, source_unit)
+            .into_iter()
+            .find_map(|(visible_name, decl)| {
+                (visible_name == segs[0] && decl.namespace() == Namespace::Type).then_some(decl)
+            })?
+    } else {
+        let (pkg_segs, type_name) = (&segs[..segs.len() - 1], segs[segs.len() - 1]);
+        names.index().declarations().iter().find(|decl| {
+            decl.namespace() == Namespace::Type
+                && decl.name() == type_name
+                && (decl.source_unit() == source_unit
+                    || matches!(
+                        decl.visibility(),
+                        DeclarationVisibility::Public | DeclarationVisibility::Internal
+                    ))
+                && decl_matches_package(names, decl, pkg_segs)
+        })?
+    };
+    let iface_nominal = typed.signatures().declaration(iface_decl.id())?.nominal()?;
+    if iface_nominal.kind() != NominalKind::Interface {
+        return None;
+    }
+    let iface_args = enclosing
+        .interfaces()
+        .iter()
+        .find_map(|&ty| match typed.types().get(ty) {
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) if *declaration == iface_decl.id() => Some(arguments.clone()),
+            _ => None,
+        })?;
+    Some((iface_decl, iface_nominal, iface_args))
 }
 
 fn match_open_delim_backwards(
@@ -268,6 +501,7 @@ pub(crate) fn is_inside_nominal_decl(
 /// 查找在 `recv_end` 结束（且优先匹配 `expr_start`）的 AST 表达式并读取其推导类型。
 pub(crate) fn expression_type_ending_at(
     typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
     parsed_file: Option<&ParsedFile>,
     source_unit: SourceUnitId,
     expr_start: Option<usize>,
@@ -280,7 +514,9 @@ pub(crate) fn expression_type_ending_at(
         if span.end() != recv_end {
             continue;
         }
-        let Some(ty) = typed.expression_type(UnitExpressionId::new(source_unit, expr_id)) else {
+        let Some(ty) =
+            recover_expression_type_ignoring_error(typed, names, parsed, source_unit, expr_id, 0)
+        else {
             continue;
         };
         let exact_start = expr_start == Some(span.start());
@@ -295,6 +531,183 @@ pub(crate) fn expression_type_ending_at(
         }
     }
     best.map(|(_, _, ty)| ty)
+}
+
+fn recover_expression_type_ignoring_error(
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    expr_id: lang_frontend::ast::ExpressionId,
+    depth: usize,
+) -> Option<UnitTypeId> {
+    if depth > 8 {
+        return None;
+    }
+    let key = UnitExpressionId::new(source_unit, expr_id);
+    if let Some(ty) = typed.expression_type(key)
+        && !matches!(typed.types().get(ty), Some(UnitTypeKind::Error))
+    {
+        return Some(ty);
+    }
+    let node = parsed.ast().expressions().get(expr_id).ok()?;
+    match node.payload() {
+        Expression::Group { expression } => recover_expression_type_ignoring_error(
+            typed,
+            names,
+            parsed,
+            source_unit,
+            *expression,
+            depth + 1,
+        ),
+        Expression::NonNullAssert { operand, .. } => recover_expression_type_ignoring_error(
+            typed,
+            names,
+            parsed,
+            source_unit,
+            *operand,
+            depth + 1,
+        ),
+        Expression::This => {
+            enclosing_instance_nominal_decl(names, parsed, source_unit, node.span().start())
+                .and_then(|decl| {
+                    typed
+                        .signatures()
+                        .declaration(decl.id())
+                        .map(|sig| sig.ty())
+                })
+        }
+        Expression::Name => names
+            .references()
+            .iter()
+            .find(|r| r.source_unit() == source_unit && r.span() == node.span())
+            .and_then(|r| match r.target() {
+                UnitReferenceTarget::Symbol(sym) => typed.symbol_type(*sym),
+                UnitReferenceTarget::Declaration(decl) => typed
+                    .signatures()
+                    .declaration(*decl)
+                    .and_then(|sig| typed.symbol_type(sig.symbol()).or(Some(sig.ty()))),
+                _ => None,
+            }),
+        Expression::Call { callee, .. } => {
+            if let Some(call) = typed.calls().iter().find(|c| c.expression() == key)
+                && let Some(callable) =
+                    crate::definition::callable_signature_for_target(typed, call.target())
+            {
+                return Some(callable.return_type());
+            }
+            if let Some(ctor) = typed.constructions().iter().find(|c| c.expression() == key) {
+                return Some(ctor.result_type());
+            }
+            let callee_node = parsed.ast().expressions().get(*callee).ok()?;
+            let callee_span = match callee_node.payload() {
+                Expression::Name => callee_node.span(),
+                Expression::Member { name_span, .. } => *name_span,
+                _ => return None,
+            };
+            names
+                .references()
+                .iter()
+                .filter(|r| r.source_unit() == source_unit && r.span() == callee_span)
+                .find_map(|r| match r.target() {
+                    UnitReferenceTarget::Declaration(decl) => {
+                        let sig = typed.signatures().declaration(*decl)?;
+                        if let Some(callable) = sig.callable() {
+                            Some(callable.return_type())
+                        } else if sig.nominal().is_some() {
+                            Some(sig.ty())
+                        } else {
+                            None
+                        }
+                    }
+                    UnitReferenceTarget::Symbol(sym) => {
+                        match typed.types().get(typed.symbol_type(*sym)?) {
+                            Some(UnitTypeKind::Function { return_type, .. }) => Some(*return_type),
+                            Some(UnitTypeKind::EnumCase { root, .. }) => Some(*root),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+        }
+        Expression::Member { .. } => typed
+            .aggregate_projections()
+            .iter()
+            .find(|p| p.expression() == key)
+            .and_then(|p| typed.symbol_type(p.field())),
+        Expression::Index { receiver, .. } => {
+            let mut cur = recover_expression_type_ignoring_error(
+                typed,
+                names,
+                parsed,
+                source_unit,
+                *receiver,
+                depth + 1,
+            )?;
+            for _ in 0..8 {
+                match typed.types().get(cur) {
+                    Some(UnitTypeKind::Nullable(inner) | UnitTypeKind::StaticSelf(inner)) => {
+                        cur = *inner;
+                    }
+                    _ => break,
+                }
+            }
+            match typed.types().get(cur) {
+                Some(UnitTypeKind::Intrinsic {
+                    constructor:
+                        IntrinsicTypeConstructor::Array
+                        | IntrinsicTypeConstructor::List
+                        | IntrinsicTypeConstructor::MutableList
+                        | IntrinsicTypeConstructor::View,
+                    arguments,
+                }) => arguments.first().copied(),
+                Some(UnitTypeKind::Intrinsic {
+                    constructor:
+                        IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap,
+                    arguments,
+                }) => arguments.get(1).copied(),
+                _ => None,
+            }
+        }
+        Expression::Binary {
+            operator: BinaryOperator::Elvis,
+            left,
+            right,
+            ..
+        } => {
+            let left_is_null = parsed
+                .ast()
+                .expressions()
+                .get(*left)
+                .ok()
+                .is_some_and(|n| matches!(n.payload(), Expression::Literal(LiteralKind::Null)));
+            if !left_is_null
+                && let Some(left_ty) = recover_expression_type_ignoring_error(
+                    typed,
+                    names,
+                    parsed,
+                    source_unit,
+                    *left,
+                    depth + 1,
+                )
+            {
+                match typed.types().get(left_ty) {
+                    Some(UnitTypeKind::Nullable(inner)) => Some(*inner),
+                    _ => Some(left_ty),
+                }
+            } else {
+                recover_expression_type_ignoring_error(
+                    typed,
+                    names,
+                    parsed,
+                    source_unit,
+                    *right,
+                    depth + 1,
+                )
+            }
+        }
+        _ => None,
+    }
 }
 
 /// 返回在 `offset` 处可见的局部符号列表（由内向外排列，排除已退出块、兄弟函数以及当前正在初始化的自身声明）。
@@ -354,6 +767,7 @@ pub(crate) fn local_symbols_in_scope<'a>(
                 FrontSymbolKind::Variable
                     | FrontSymbolKind::Constant
                     | FrontSymbolKind::DestructuringBinding
+                    | FrontSymbolKind::ForBinding
             ) && is_offset_inside_own_initializer(parsed_file, sym.span(), offset)
             {
                 continue;
@@ -382,12 +796,31 @@ fn is_offset_inside_own_initializer(
         }
     }
     for (_, stmt) in parsed.ast().statements().iter() {
-        if let Statement::LocalDestructuring { bindings, .. } = stmt.payload()
-            && bindings
-                .iter()
-                .any(|b| matches!(b, NameMarker::Present(s) if *s == name_span))
-        {
-            return offset <= stmt.span().end();
+        match stmt.payload() {
+            Statement::LocalDestructuring { bindings, .. }
+                if bindings
+                    .iter()
+                    .any(|b| matches!(b, NameMarker::Present(s) if *s == name_span)) =>
+            {
+                return offset <= stmt.span().end();
+            }
+            Statement::For { binding, body, .. } => {
+                let matches_binding = match binding {
+                    ForBinding::Name(m) => matches!(m, NameMarker::Present(s) if *s == name_span),
+                    ForBinding::Destructuring { names, .. } => names
+                        .iter()
+                        .any(|m| matches!(m, NameMarker::Present(s) if *s == name_span)),
+                };
+                if matches_binding {
+                    return parsed
+                        .ast()
+                        .statements()
+                        .get(*body)
+                        .ok()
+                        .is_none_or(|b| offset < b.span().start());
+                }
+            }
+            _ => {}
         }
     }
     false
@@ -471,23 +904,7 @@ pub(crate) fn visible_declarations<'a>(
             let exposed_name = alias_name.unwrap_or(target_name);
             let mut matched_any = false;
             for decl in names.index().declarations() {
-                let pkg_matches = names
-                    .index()
-                    .packages()
-                    .get(decl.package().index())
-                    .and_then(|p| p.name())
-                    .is_some_and(|p| {
-                        if pkg_segs.is_empty() {
-                            p.is_default()
-                        } else {
-                            p.segments().len() == pkg_segs.len()
-                                && p.segments()
-                                    .iter()
-                                    .zip(pkg_segs.iter())
-                                    .all(|(a, b)| a == b)
-                        }
-                    });
-                if pkg_matches
+                if decl_matches_package(names, decl, pkg_segs)
                     && decl.name() == target_name
                     && matches!(
                         decl.visibility(),
@@ -509,16 +926,7 @@ pub(crate) fn visible_declarations<'a>(
                 if shadowed_by_explicit.contains(decl.name()) {
                     continue;
                 }
-                let pkg_matches = names
-                    .index()
-                    .packages()
-                    .get(decl.package().index())
-                    .and_then(|p| p.name())
-                    .is_some_and(|p| {
-                        p.segments().len() == segs.len()
-                            && p.segments().iter().zip(segs.iter()).all(|(a, b)| a == b)
-                    });
-                if pkg_matches
+                if decl_matches_package(names, decl, &segs)
                     && matches!(
                         decl.visibility(),
                         DeclarationVisibility::Public | DeclarationVisibility::Internal
