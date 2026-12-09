@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2 |
-| 移植基点 | 候选树 `ea6ae697257d89b9aaa2e03a592c1ece47a8442c` |
+| 移植基点 | 候选树 `ea6ae697257d89b9aaa2e03a592c1ece47a8442c`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`489d7119ce`](https://github.com/Halckon/Koven/commit/489d7119ce9ddd0a0494d309e51f6e86ddfd92b2) 入库） |
 | 路线图 | [L5](../../roadmap/by-stage.md#p4-文本与-io) |
 | 前置 Spec | [SPEC-0731](0731-public-text-segmentation.md)、[SPEC-0819](0819-checked-integer-arithmetic.md) |
 | 语言规范 | [Guide 13 文本字节与严格解析](../../guide/13-program-runtime-standard-library.md#文本字节与严格解析) |

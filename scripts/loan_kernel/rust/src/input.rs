@@ -3,8 +3,10 @@
 
 pub type LocalId = usize;
 pub type BlockId = usize;
+/// 借用局部的编号。借用局部不拥有值，不进入可用性表与析构计划；每个编号恰有一处 BorrowOpen。
+pub type BorrowId = usize;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
@@ -137,6 +139,16 @@ pub enum Op {
         callee: usize,
         arguments: Vec<Argument>,
     },
+    /// 建立借用局部：对 `source` 根的 shared 借用持续到 BorrowClose。派生借用由宿主折算到同一根。
+    /// 持有期间，对根的移动、替换、Own 或 Inout 实参与关闭存储都与之冲突。
+    BorrowOpen {
+        borrow: BorrowId,
+        source: Argument,
+    },
+    /// 读取借用局部，要求其仍被持有；用于发现宿主过早放置的关闭。
+    BorrowUse(BorrowId),
+    /// 结束借用局部的持有。终止点由宿主按前端规则放置，内核只校验开闭序列。
+    BorrowClose(BorrowId),
 }
 
 #[derive(Clone, Debug)]

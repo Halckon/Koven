@@ -63,7 +63,7 @@ python3 scripts/check_release_evidence.py --source-commit "$candidate_commit" \
 
 ### Checkout 命令绑定
 
-- 在候选树 `27c0664eaf7e436ac965486c290bc7df9542a870` 上复放 #512 原件。两程序四布局的八次运行
+- 在候选树 `27c0664eaf7e436ac965486c290bc7df9542a870`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） 上复放 #512 原件。两程序四布局的八次运行
   仍匹配 oracle。联合 Actions 能力和程序模式报告 `148/164` 探针、`2/10` 程序、`4/20` 布局，退出 3。
 - 原 ZIP 与解包副本的对照中，父候选对缺失 checkout 命令、近似工作目录、错误 Git 参数或命令字节变化仍报告覆盖不足。
   修订后均退出 1，stdout 为空。参数及目录先于 ZIP 成员核对检查；格式变化或 ZIP 缺失命令文件由成员核对拒绝。

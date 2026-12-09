@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | Phase 4 |
-| 移植基点 | 候选树 `ee57c638e213601194c3a175dc07d013aba92789`，先应用 SPEC-0869 |
+| 移植基点 | 候选树 `ee57c638e213601194c3a175dc07d013aba92789`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`45168d116c`](https://github.com/Halckon/Koven/commit/45168d116c946173f0298fb7a85c1c28bec4a5f2) 入库），先应用 SPEC-0869 |
 | 路线图 | [L20](../../roadmap/by-stage.md#p3-语言增量) |
 | 前置 Spec | [SPEC-0869](0869-floating-container-storage.md) |
 | 语言规范 | [Guide 12 Map / MutableMap](../../guide/12-collections-destructuring.md#map--mutablemap-键值容器所有权规范) |

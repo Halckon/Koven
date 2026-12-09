@@ -351,7 +351,7 @@ impl UnitDefinitionIndex {
     }
 }
 
-fn callable_signature_for_target(
+pub(crate) fn callable_signature_for_target(
     typed: &CompilationUnitTypes,
     target: UnitCallTarget,
 ) -> Option<&lang_frontend::type_checking::UnitCallableSignature> {

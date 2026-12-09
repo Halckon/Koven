@@ -4,6 +4,8 @@
 //! 调用实参按 Phase 2 选中的形参模式投影成 `CallUnit` 操作数。语句级 `if`、`when`、
 //! 循环和跳转建立控制流，嵌套作用域内的跟踪局部带显式存储寿命。凡是触及跟踪槽、
 //! 但本切片尚不能投影的构造，一律以 `Err` 报告为范围外，不静默丢弃所有权效果。
+mod borrow_local;
+mod borrow_return;
 mod expr;
 
 use crate::host::{bytes, function, type_class, with_source};
@@ -17,7 +19,8 @@ use lang_frontend::{
     ast::StatementId,
     name_resolution::{SymbolKind, UnitSymbolId},
     parser::{
-        ForBinding, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
+        ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
+        ParameterModeMarker, Statement,
     },
 };
 
@@ -34,6 +37,8 @@ enum Val {
     Place(LocalId, Span),
     /// 移动专属但未跟踪的借用形参；消费它属于范围外。
     Borrowed,
+    /// 以跟踪槽为根的借用局部及该次出现的区间；读取它是一次 BorrowUse。
+    Loan(koven_offline_kernel::input::BorrowId, Span),
     /// 不涉及跟踪槽的值。
     Other,
 }
@@ -64,6 +69,16 @@ struct Builder<'a> {
     /// 每层词法作用域内按声明顺序开放的显式寿命槽；第 0 层是函数根。
     scopes: Vec<Vec<LocalId>>,
     loops: Vec<Loop>,
+    /// 借用返回函数的来源合同；为 None 时返回值整值交付。
+    borrow_return: Option<borrow_return::BorrowReturn>,
+    /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
+    allowed_borrow_call: Option<lang_frontend::ast::ExpressionId>,
+    /// 函数体是否满足前端借用调用实参的直线条件（无 if、when、return、二元运算与循环）。
+    straight: bool,
+    /// Inout 形参；前端不把它们作为借用调用实参的来源根（独占绑定）。
+    inout_parameters: Vec<UnitSymbolId>,
+    /// 以跟踪槽为根的借用局部，按创建顺序编号。
+    loans: Vec<borrow_local::Loan>,
 }
 
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
@@ -87,23 +102,24 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             return Err("general: expected a top-level function without receiver".into());
         };
         // 表达式体 `= expression` 等价于只含 `return expression` 的块。
-        let body = match form {
-            FunctionForm::ImplicitUnitBlock(block)
-            | FunctionForm::Explicit {
-                result_source: None,
-                body: FunctionBody::Block(block),
-                ..
-            } => Ok(*block),
+        let (body, result): (_, Option<(FunctionResultSource, _)>) = match form {
+            FunctionForm::ImplicitUnitBlock(block) => (Ok(*block), None),
             FunctionForm::Explicit {
-                result_source: None,
-                body: FunctionBody::Expression { expression, .. },
+                result_source,
+                type_ref,
+                body,
                 ..
-            } => Err(*expression),
-            FunctionForm::Explicit {
-                result_source: Some(_),
-                ..
-            } => return Err("general: function with a borrowed result".into()),
-            _ => return Err("general: function without a body".into()),
+            } => {
+                let body = match body {
+                    FunctionBody::Block(block) => Ok(*block),
+                    FunctionBody::Expression { expression, .. } => Err(*expression),
+                    FunctionBody::Absent => return Err("general: function without a body".into()),
+                };
+                (body, result_source.map(|result| (result, *type_ref)))
+            }
+            FunctionForm::ImplicitUnitAbsent => {
+                return Err("general: function without a body".into());
+            }
         };
         if !type_parameters.is_empty() {
             return Err("general: generic function".into());
@@ -123,13 +139,26 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             current: 0,
             scopes: vec![Vec::new()],
             loops: Vec::new(),
+            borrow_return: None,
+            allowed_borrow_call: None,
+            straight: false,
+            inout_parameters: Vec::new(),
+            loans: Vec::new(),
         };
+        builder.straight = builder.straight_function()?;
+        if let Some((result, type_ref)) = result {
+            let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
+            builder.borrow_return = Some(contract);
+        }
         builder.current = builder.block();
         for parameter in parameters {
             let NameMarker::Present(name) = parameter.name else {
                 return Err("general: unnamed parameter".into());
             };
             let symbol = builder.src.symbol_at(name, SymbolKind::ValueParameter)?;
+            if matches!(parameter.mode_marker, Some(ParameterModeMarker::Inout(_))) {
+                builder.inout_parameters.push(symbol);
+            }
             let Some(class) = builder.move_only(symbol)? else {
                 continue;
             };
@@ -143,9 +172,12 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         }
         builder.parameters = builder.locals.len();
         match body {
-            Ok(block) => builder.statements(builder.src.block(block)?)?,
+            Ok(block) => {
+                builder.statements(builder.src.block(block)?)?;
+                builder.close_loans(0);
+            }
             Err(expression) => {
-                builder.consume(expression)?;
+                builder.returned(expression)?;
                 builder.close_to(0);
             }
         }
@@ -244,7 +276,13 @@ impl Builder<'_> {
     }
 
     /// 关闭深度大于 `depth` 的各层作用域中仍开放的槽，由内向外、按声明逆序。
+    /// 先关闭这些作用域中仍持有的借用局部，借用可能以其中的槽为根。
     fn close_to(&mut self, depth: usize) {
+        self.close_loans(depth + 1);
+        self.close_storage_to(depth);
+    }
+
+    pub(super) fn close_storage_to(&mut self, depth: usize) {
         let closing: Vec<LocalId> = self.scopes[depth + 1..]
             .iter()
             .rev()
@@ -255,19 +293,13 @@ impl Builder<'_> {
         }
     }
 
-    fn statements(&mut self, elements: &[StatementId]) -> Result<(), String> {
-        for &id in elements {
-            self.statement(id)?;
-        }
-        Ok(())
-    }
-
     /// 在新的词法作用域中投影一组语句，正常离开时按声明逆序关闭本层槽。
     fn scoped(&mut self, elements: &[StatementId]) -> Result<(), String> {
         self.scopes.push(Vec::new());
         self.statements(elements)?;
         let depth = self.scopes.len() - 2;
         self.close_to(depth);
+        self.forget_loans(depth + 1);
         self.scopes.pop();
         Ok(())
     }
@@ -404,10 +436,7 @@ impl Builder<'_> {
         };
         let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
         if matches!(kind, lang_frontend::parser::VariableKind::BorrowVal(_)) {
-            if self.touches(*initializer)? {
-                return Err("general: borrow local of a tracked value".into());
-            }
-            return self.effects(*initializer);
+            return self.declare_borrow(symbol, *initializer, span);
         }
         let Some(class) = self.move_only(symbol)? else {
             if matches!(kind, lang_frontend::parser::VariableKind::Var) {
@@ -429,6 +458,7 @@ impl Builder<'_> {
             Val::Borrowed => {
                 return Err("general: local initialized from a borrowed parameter".into());
             }
+            Val::Loan(..) => return Err("general: local initialized from a borrow local".into()),
             Val::Other => self.push(Op::Init(local), span),
         }
         Ok(())

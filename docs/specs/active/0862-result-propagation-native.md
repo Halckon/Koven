@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5` 上的联合候选树 `0f52a94398a6399cf455166ad5b6441948d51da7` |
+| 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5` 上的联合候选树 `0f52a94398a6399cf455166ad5b6441948d51da7`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`45168d116c`](https://github.com/Halckon/Koven/commit/45168d116c946173f0298fb7a85c1c28bec4a5f2) 入库） |
 | 路线图 | [N08](../../roadmap/by-stage.md) |
 | 所属 Phase | 2 类型描述符、3 消费及退出清理、4 原生 lowering |
 | 前置 Spec | [SPEC-0349](../../archive/specs/0349-builtin-result-and-check.md) |

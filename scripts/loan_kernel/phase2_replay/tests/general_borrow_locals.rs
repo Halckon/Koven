@@ -1,0 +1,362 @@
+//! 跨语句借用 P2：`borrow val` 借用局部的投影。期望值与固定前端（`analyze_basic_unit_ownership`）
+//! 逐例对照，注释为前端诊断（码、主区间文本）；偏移从 `fun f` 起算，None 为双方接受。
+//! L0135 对应内核 `LOAN_CONFLICT`，L0131 对应 `LOAN_UNAVAILABLE`。
+mod general_input;
+// 共享宿主的其余辅助函数供其他投影使用。
+#[allow(dead_code)]
+mod host;
+#[allow(dead_code)]
+#[path = "host/output.rs"]
+mod output_host;
+
+use general_input::project;
+use koven_offline_kernel::Failure;
+use koven_offline_kernel::ownership::check_flow;
+
+const PRE: &str = "class R(val id: Int)\nclass H(val r: R)\nfun takeh(own h: H) {}\n\
+fun look(r: R) {}\nfun lookh(h: H) {}\nfun view(h: H): borrow R from h = h.r\n\
+fun both(r: R, own h: H) {}\nfun take(own r: R) {}\n\
+fun vw2(h: H, own g: H): borrow R from h = h.r\n";
+
+/// 首个拒绝的码与相对 `fun f` 的偏移；范围外时 panic。
+fn judged(function: &str) -> Option<(&'static str, usize)> {
+    let source = format!("{PRE}{function}\n");
+    let base = source.rfind("fun f").expect("测试函数");
+    let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
+    // 每例都有被跟踪的 owned 根，判定来自内核而非“无槽即接受”。
+    assert!(projection.tracked > 0, "{function}");
+    match check_flow(projection.input) {
+        Ok(()) => None,
+        Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
+        Err(other) => panic!("{function}: {other:?}"),
+    }
+}
+
+#[test]
+fn borrow_locals_end_where_the_frontend_ends_them() {
+    // 直线块在最后使用之后结束（b1、n1、i1、w2）；块中有任何非直线语句时持有到作用域退出，
+    // 包括借用声明之前的语句（pre、l4）与块尾的 `return`（r2、ib）。
+    for (function, expected) in [
+        // b0
+        (
+            "fun f(own h: H) { borrow val x = h; lookh(x); takeh(h) }",
+            None,
+        ),
+        // b0b
+        (
+            "fun f(own h: H) { borrow val x = h.r; look(x); takeh(h) }",
+            None,
+        ),
+        // b1
+        (
+            "fun f(own h: H) { borrow val x = view(h); look(x); takeh(h) }",
+            None,
+        ),
+        // b2: L0135 "h" @48
+        (
+            "fun f(own h: H) { borrow val x = view(h); takeh(h); look(x) }",
+            Some(("LOAN_CONFLICT", 48)),
+        ),
+        // m1
+        ("fun f(own h: H) { borrow val x = view(h); takeh(h) }", None),
+        // ow
+        (
+            "fun f(own h: H) { borrow val x = view(h); takeh(h) ; val g = 1 }",
+            None,
+        ),
+        // lv
+        (
+            "fun f(own h: H) { borrow val x = view(h); val n = x.id; takeh(h); val m = n }",
+            None,
+        ),
+        // n1
+        (
+            "fun f(own h: H) { borrow val x = view(h); borrow val y = x; look(y); takeh(h) }",
+            None,
+        ),
+        // n2: L0135 "h" @66
+        (
+            "fun f(own h: H) { borrow val x = view(h); borrow val y = x; takeh(h); look(y) }",
+            Some(("LOAN_CONFLICT", 66)),
+        ),
+        // n3
+        (
+            "fun f(own h: H) { borrow val x = view(h); borrow val y = view(h); look(x); look(y); takeh(h) }",
+            None,
+        ),
+        // pre: L0135 "h" @82
+        (
+            "fun f(own h: H, c: Boolean) { if (c) { } ; borrow val x = view(h); look(x); takeh(h) }",
+            Some(("LOAN_CONFLICT", 82)),
+        ),
+        // i1
+        (
+            "fun f(own h: H, c: Boolean) { if (c) { borrow val x = view(h); look(x); takeh(h) } }",
+            None,
+        ),
+        // i2
+        (
+            "fun f(own h: H, c: Boolean) { if (c) { borrow val x = view(h); look(x) } else { takeh(h) ; return }; takeh(h) }",
+            None,
+        ),
+        // i3
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); look(x); if (c) { look(x) } }",
+            None,
+        ),
+        // i4: L0135 "h" @91
+        (
+            "fun f(own h: H, c: Boolean) { if (c) { borrow val x = view(h); look(x); if (c) { } ; takeh(h) } }",
+            Some(("LOAN_CONFLICT", 91)),
+        ),
+        // i5: L0135 "h" @97
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); if (c) { look(x) } else { look(x) }; takeh(h) }",
+            Some(("LOAN_CONFLICT", 97)),
+        ),
+        // i6
+        (
+            "fun f(own h: H, c: Boolean) { if (c) { borrow val x = view(h); look(x) }; if (c) { takeh(h) } }",
+            None,
+        ),
+        // i7: L0135 "h" @89
+        (
+            "fun f(own h: H, c: Boolean) { if (c) { borrow val x = view(h); if (c) { look(x) }; takeh(h) } }",
+            Some(("LOAN_CONFLICT", 89)),
+        ),
+        // i8
+        (
+            "fun f(own h: H, c: Boolean) { if (c) { borrow val x = view(h); look(x) } ; takeh(h) }",
+            None,
+        ),
+        // i9: L0135 "h" @78
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); if (c) { look(x); takeh(h) } }",
+            Some(("LOAN_CONFLICT", 78)),
+        ),
+        // ia
+        (
+            "fun f(own h: H, c: Boolean) { if (c) { borrow val x = view(h); look(x); return }; takeh(h) }",
+            None,
+        ),
+        // ib: L0135 "h" @78
+        (
+            "fun f(own h: H, c: Boolean) { if (c) { borrow val x = view(h); look(x); takeh(h); return }; takeh(h) }",
+            Some(("LOAN_CONFLICT", 78)),
+        ),
+        // w1: L0135 "h" @95
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); when { c -> look(x); else -> {} }; takeh(h) }",
+            Some(("LOAN_CONFLICT", 95)),
+        ),
+        // w2
+        (
+            "fun f(own h: H, c: Boolean) { when { c -> { borrow val x = view(h); look(x) }; else -> {} }; takeh(h) }",
+            None,
+        ),
+        // w3
+        (
+            "fun f(own h: H, c: Boolean) { when { c -> { borrow val x = view(h); look(x); takeh(h) }; else -> {} } }",
+            None,
+        ),
+        // w4: L0135 "h" @94
+        (
+            "fun f(own h: H, c: Boolean) { when { c -> { borrow val x = view(h); if (c) { look(x) }; takeh(h) }; else -> {} } }",
+            Some(("LOAN_CONFLICT", 94)),
+        ),
+        // w5
+        (
+            "fun f(own h: H, c: Boolean) { when { c -> { borrow val x = view(h); look(x) }; else -> { takeh(h); return } }; takeh(h) }",
+            None,
+        ),
+        // w6: L0135 "h" @81
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); look(x); when { c -> takeh(h); else -> {} } }",
+            Some(("LOAN_CONFLICT", 81)),
+        ),
+        // l1: L0135 "h" @83
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); while (c) { look(x) }; takeh(h) }",
+            Some(("LOAN_CONFLICT", 83)),
+        ),
+        // l3: L0135 "h" @88 (List<Int>)
+        (
+            "fun f(own h: H, l: List<Int>) { borrow val x = view(h); for (n in l) { look(x) }; takeh(h) }",
+            Some(("LOAN_CONFLICT", 88)),
+        ),
+        // l4: L0135 "h" @89 (List<Int>)
+        (
+            "fun f(own h: H, l: List<Int>) { for (n in l) { }; borrow val x = view(h); look(x); takeh(h) }",
+            Some(("LOAN_CONFLICT", 89)),
+        ),
+        // lp2: L0135 "h" @85
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); loop { look(x); break }; takeh(h) }",
+            Some(("LOAN_CONFLICT", 85)),
+        ),
+        // lp3: L0135 "h" @81
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); while (c) { look(x); takeh(h) } }",
+            Some(("LOAN_CONFLICT", 81)),
+        ),
+        // ex: L0135 "h" @85
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); look(x); val b = c && c; takeh(h) }",
+            Some(("LOAN_CONFLICT", 85)),
+        ),
+        // r2: L0135 "h" @69
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); look(x); takeh(h); return }",
+            Some(("LOAN_CONFLICT", 69)),
+        ),
+        // qc: L0135 "h" @62
+        (
+            "fun f(own h: H) { borrow val x = view(h); val n = x.id; takeh(h); look(x) }",
+            Some(("LOAN_CONFLICT", 62)),
+        ),
+        // qd: L0135 "h" @75
+        (
+            "fun f(own h: H) { borrow val x = view(h); borrow val y = x; look(x); takeh(h); look(y) }",
+            Some(("LOAN_CONFLICT", 75)),
+        ),
+        // qe: L0135 "h" @69
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); if (c) { takeh(h); return }; look(x) }",
+            Some(("LOAN_CONFLICT", 69)),
+        ),
+        // q1: L0135 "h" @47
+        (
+            "fun f(own h: H) { borrow val n = h.r.id; takeh(h); val m = n }",
+            Some(("LOAN_CONFLICT", 47)),
+        ),
+        // q2
+        (
+            "fun f(own h: H) { val k = h; borrow val x = k; lookh(x); takeh(k) }",
+            None,
+        ),
+        // q4
+        (
+            "fun f(own h: H) { borrow val x = view(h); lookh(h); look(x); takeh(h) }",
+            None,
+        ),
+        // q5: L0135 "h" @50
+        (
+            "fun f(own h: H) { borrow val x = view(h); both(x, h) }",
+            Some(("LOAN_CONFLICT", 50)),
+        ),
+        // q6
+        (
+            "fun f(own h: H) { borrow val x = view(h); val s = \"${x.id}\"; takeh(h) }",
+            None,
+        ),
+        // q9: L0131 "h" @48
+        (
+            "fun f(own h: H) { takeh(h); borrow val x = view(h) }",
+            Some(("LOAN_UNAVAILABLE", 48)),
+        ),
+        // qa: L0131 "r" @45
+        (
+            "fun f(own h: H) { takeh(h); borrow val x = h.r }",
+            Some(("LOAN_UNAVAILABLE", 45)),
+        ),
+        // qf
+        (
+            "fun f(own h: H) { var k = H(R(1)); borrow val x = view(k); look(x); k = h }",
+            None,
+        ),
+        // qh
+        (
+            "fun f(own h: H) { borrow val x = view(h); takeh(h); val z = 1 }",
+            None,
+        ),
+        // ps
+        (
+            "fun f(h: H, own g: H) { borrow val x = view(h); takeh(g); look(x) }",
+            None,
+        ),
+        // as1
+        (
+            "fun f(own h: H) { var k = H(R(1)); borrow val x = view(k); look(x); k = H(R(2)); takeh(k) }",
+            None,
+        ),
+        // 白名单的排除项：`?.`、`as`、`||`、`if` 表达式使整块非直线（前端 L0135）；
+        // 一元负号与字符串插值仍是直线（前端接受）。
+        (
+            "fun f(own h: H, n: String?) { borrow val x = view(h); look(x); n?.length; takeh(h) }",
+            Some(("LOAN_CONFLICT", 80)),
+        ),
+        (
+            "fun f(own h: H) { borrow val x = view(h); look(x); (x as R).id; takeh(h) }",
+            Some(("LOAN_CONFLICT", 70)),
+        ),
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); look(x); val k = c || c; takeh(h) }",
+            Some(("LOAN_CONFLICT", 85)),
+        ),
+        (
+            "fun f(own h: H, c: Boolean) { borrow val x = view(h); look(x); val k = if (c) 1 else 2; takeh(h) }",
+            Some(("LOAN_CONFLICT", 94)),
+        ),
+        (
+            "fun f(own h: H) { borrow val x = view(h); look(x); val k = -x.id; val s = \"${k}\"; takeh(h) }",
+            None,
+        ),
+        // 语料 overlap_owned_after_borrow：同一调用先借出来源再交付它；前端只报冲突（L0135，
+        // 第二个 `h`），不报借用结果的来源不可用。
+        (
+            "fun f(own h: H) { borrow val x = vw2(h, h); look(x) }",
+            Some(("LOAN_CONFLICT", 40)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn borrow_locals_the_kernel_cannot_check_stay_out_of_scope() {
+    for function in [
+        // L0164：循环体内声明借用局部，包括嵌套在 `if` 中。
+        "fun f(own h: H, c: Boolean) { while (c) { borrow val x = view(h); look(x) }; takeh(h) }",
+        "fun f(own h: H, c: Boolean) { while (c) { if (c) { borrow val x = view(h); look(x) } }; takeh(h) }",
+        // L0133：移出借用局部。
+        "fun f(own h: H) { borrow val x = h; takeh(x) }",
+        "fun f(own h: H) { borrow val x = view(h); take(x) }",
+        "fun f(own h: H) { borrow val x = h.r; val y = x }",
+        // L0162：需要可空转换。
+        "fun f(own h: H) { borrow val x: R? = view(h); takeh(h) }",
+        // L0164：lambda 捕获借用局部（前端不支持的捕获，否则会被内核静默接受）。
+        "fun run(g: () -> Int): Int = g()\nfun f(own h: H) { borrow val x = view(h); val k = run { x.id } }",
+        // lambda 体内的局部所有权（前端 L0135、L0131）：lambda 不逐项投影，体内出现移动专属值
+        // 即报告范围外，否则体内错误被整体跳过（复审发现，主干已有的缺口）。
+        "fun run(g: () -> Int): Int = g()\nfun mk(): H = H(R(1))\n\
+fun f(own h: H) { val k = run { val g = mk(); borrow val x = g.r; takeh(g); look(x); 1 }; takeh(h) }",
+        "fun run(g: () -> Int): Int = g()\nfun mk(): H = H(R(1))\n\
+fun f(own h: H) { val k = run { val g = mk(); takeh(g); takeh(g); 1 }; takeh(h) }",
+    ] {
+        assert!(
+            project(&format!("{PRE}{function}\n"), "f").is_err(),
+            "{function}"
+        );
+    }
+}
+
+#[test]
+fn copyable_elvis_keeps_the_block_conservative() {
+    // 已知差异：前端在三个表达式都可复制且正常结束时把 `?:` 算作直线并接受此例；宿主白名单
+    // 不含 `?:`，借用持有到作用域退出，内核更严（对照中表现为 kernel_only_reject，可见）。
+    assert_eq!(
+        judged(
+            "fun f(own h: H, n: Int?) { borrow val x = view(h); look(x); val k = n ?: 1; takeh(h) }"
+        ),
+        Some(("LOAN_CONFLICT", 82))
+    );
+}
+
+#[test]
+fn borrow_locals_of_borrowed_parameters_need_no_kernel_operations() {
+    // 前端接受：Borrow 形参不可移动，以它为根的借用局部不限制任何跟踪槽。
+    let source = format!("{PRE}fun f(h: H) {{ borrow val x = view(h); look(x) }}\n");
+    let projection = project(&source, "f").expect("在范围内");
+    assert_eq!(projection.tracked, 0);
+    assert_eq!(check_flow(projection.input), Ok(()));
+}

@@ -357,3 +357,368 @@ fn moves_the_projection_cannot_express_stay_out_of_scope() {
         Some("LOAN_UNAVAILABLE id")
     );
 }
+
+/// 借用返回探针的公共前缀；`view`、`pick`、`inner`、`v2` 的来源合同由前端核对。
+const BORROW_RESULT: &str = "class R(val id: Int)\nclass H(val r: R, val n: R?, val l: List<R>)\n\
+class W(val h: H)\nfun take(own r: R) {}\nfun view(h: H): borrow R from h = h.r\n\
+fun pick(h: H, own t: R): borrow R from h = h.r\nfun inner(w: W): borrow H from w = w.h\n\
+fun v2(a: H, b: H): borrow R from b = b.r\nfun viewn(h: H?): borrow H? from h = h\nfun cntH(h: H): Int = 1\nfun pickc(h: H, n: Int): borrow R from h = h.r\nfun useh(h: H) {}\nfun pickb(h: H, b: H): borrow R from h = h.r\n";
+
+#[test]
+fn borrowed_result_bodies_read_their_declared_source() {
+    // 前端接受：返回值的根恰为 `from` 所指 Borrow 形参，或把该形参的稳定 place 交给被调函数
+    // `from` 位置的借用调用。返回值只是对来源的共享读取，函数体其余部分照常投影。
+    for function in [
+        "fun f(h: H): borrow R from h { val t = R(2); take(t); return h.r }",
+        "fun f(h: H, own t: R): borrow R from h = pick(h, t)",
+        "fun f(h: H, c: Boolean): borrow R from h {\n    if (c) { return h.r }\n    val t = R(1)\n    take(t)\n    return view(h)\n}",
+    ] {
+        let source = format!("{BORROW_RESULT}{function}\n");
+        assert_eq!(verdict(&source, "f"), None, "{function}");
+    }
+    for function in [
+        "fun f(h: H): borrow R from h = view(h)",
+        "fun f(h: H): borrow R from h = (view((h)))",
+        "fun f(w: W): borrow R from w = view(w.h)",
+        "fun f(r: R): borrow R from r = r",
+        "fun f(h: H): borrow R? from h = h.n",
+        "fun f(borrow h: H): borrow R from h = h.r",
+        "fun f(r: R): borrow Int from r = r.id",
+        "fun f(h: H?): borrow H? from h = viewn(h)",
+        // 直线的表达式体中，借用调用作 owned 普通调用的实参，前端同样接受。
+        "fun f(w: W, h: H): borrow R from h = pickc(h, cntH(inner(w)))",
+    ] {
+        let source = format!("{BORROW_RESULT}{function}\n");
+        if let Err(error) = project(&source, "f") {
+            panic!("{function} 应在范围内：{error}");
+        }
+    }
+    // 前端在 `t` 上报 L0131：返回借用不改变函数体内的移动检查。
+    for function in [
+        "fun f(h: H, own t: R): borrow R from h { take(t); take(t); return h.r }",
+        "fun f(h: H, own t: R): borrow R from h { take(t); return pick(h, t) }",
+    ] {
+        let source = format!("{BORROW_RESULT}{function}\n");
+        let rejected = verdict(&source, "f").expect("内核应拒绝");
+        assert!(rejected.ends_with(" t"), "{function}: {rejected}");
+    }
+}
+
+#[test]
+fn borrowed_results_without_a_proven_source_stay_out_of_scope() {
+    // 前端以 L0162 或 L0164 拒绝这些返回：来源是局部、另一形参、遮蔽同名形参的局部、借用局部、
+    // 需要可空转换、元素下标、内建 `size`、借用调用结果的成员、表达式内控制流、嵌套借用调用，
+    // 或 Inout 形参（前端尚不支持其延续）。根级内核不表达来源合同，投影若把它们当作读取就会
+    // 接受，必须报告范围外。
+    for function in [
+        "fun f(h: H): borrow R from h { val local = R(2); return local }",
+        "fun f(a: H, b: H): borrow R from a = b.r",
+        "fun f(a: H, b: H): borrow R from a = v2(a, b)",
+        "fun f(h: H): borrow R from h { borrow val x = view(h); return x }",
+        "fun f(inout h: H): borrow R from h { h = H(R(2), null, listOf()); return h.r }",
+        "fun f(h: H): borrow R from h { val h = H(R(1), null, listOf()); return h.r }",
+        "fun f(h: H): borrow R? from h = h.r",
+        "fun f(h: H): borrow R from h = h.l[0]",
+        "fun f(h: H): borrow R from h = view(h).r",
+        "fun f(h: H, c: Boolean): borrow R from h = if (c) h.r else h.r",
+        "fun f(w: W): borrow R from w = view(inner(w))",
+        "fun f(h: H): borrow R from h { val g = H(R(1), null, listOf()); return view(g) }",
+        "fun f(inout h: H): borrow R from h = h.r",
+        "fun f(h: H): borrow Int from h = h.l.size",
+        "fun f(h: H): borrow H? from h = viewn(h)",
+    ] {
+        let source = format!("{BORROW_RESULT}{function}\n");
+        match project(&source, "f") {
+            Ok(projection) => panic!("{function} 应在范围外，tracked={}", projection.tracked),
+            Err(error) => assert!(error.starts_with("general: "), "{function}: {error}"),
+        }
+    }
+}
+
+#[test]
+fn borrowed_call_results_outside_a_proven_return_stay_out_of_scope() {
+    // 投影曾把借用调用的结果当作新值：前端对其绑定、交付、成员读取或作为其他借用调用的实参
+    // 报 L0163/L0164，内核却接受。只有返回位置、来源已证明的那一个调用可以投影。
+    for function in [
+        "fun f(h: H, k: H): borrow R from h = pick(h, view(k))",
+        "fun f(w: W, h: H): borrow R from h { val t = R(1); take(t); return pickb(h, inner(w)) }",
+        "fun f(w: W, h: H): borrow R from h = pickb(h, inner(w))",
+        "fun f(h: H, w: W): borrow R from h { val t = R(1); take(t); useh(inner(w)); return h.r }",
+        "fun f(h: H): borrow R from h { val t = R(1); val s = pick(h, t).id; return h.r }",
+        "fun f(h: H) { val t = R(1); val x = view(h); take(t) }",
+        "fun f(h: H) { take(view(h)) }",
+    ] {
+        let source = format!("{BORROW_RESULT}{function}\n");
+        match project(&source, "f") {
+            Ok(projection) => panic!("{function} 应在范围外，tracked={}", projection.tracked),
+            Err(error) => assert!(
+                error.contains("borrowed call result"),
+                "{function}: {error}"
+            ),
+        }
+    }
+}
+
+#[test]
+fn borrowed_call_arguments_hold_their_source_for_the_outer_call() {
+    // 普通函数中借用调用的结果作 Borrow 实参时，前端让来源保持借用到外层调用结束。期望值与
+    // 前端诊断逐例对照：`(码, 主区间在 `fun f` 之后的字节偏移)`，None 为双方接受。
+    let pre = "class R(val id: Int)\nclass H(val r: R)\nfun take(own r: R) {}\n\
+fun takeh(own h: H) {}\nfun look(r: R) {}\nfun both(r: R, own h: H) {}\n\
+fun two(a: R, b: R) {}\nfun count(r: R): Int = 1\nfun view(h: H): borrow R from h = h.r\n\
+fun pick(h: H, own t: R): borrow R from h = h.r\n";
+    for (function, expected) in [
+        ("fun f(own h: H) { look(view(h)); takeh(h) }", None),
+        ("fun f(own h: H) { val n = count(view(h)); takeh(h) }", None),
+        ("fun f(own h: H) { look((view((h)))); takeh(h) }", None),
+        (
+            "fun f(own h: H) { var g = h; look(view(g)); g = H(R(1)); takeh(g) }",
+            None,
+        ),
+        // L0135：同一调用中借出来源后又交付整根，冲突标在后一个 `h`。
+        (
+            "fun f(own h: H) { both(view(h), h) }",
+            Some(("LOAN_CONFLICT", 32)),
+        ),
+        // L0131：内层借用调用读取已移出的来源。
+        (
+            "fun f(own h: H) { takeh(h); look(view(h)) }",
+            Some(("LOAN_UNAVAILABLE", 38)),
+        ),
+        // L0131：内层借用调用交付了 `t`，外层再借用 `t`。
+        (
+            "fun f(own h: H, own t: R) { two(pick(h, t), t) }",
+            Some(("LOAN_UNAVAILABLE", 44)),
+        ),
+    ] {
+        let source = format!("{pre}{function}\n");
+        let base = source.rfind("fun f").expect("测试函数");
+        let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
+        let actual = match check_flow(projection.input) {
+            Ok(()) => None,
+            Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
+            Err(other) => panic!("{function}: {other:?}"),
+        };
+        assert_eq!(actual, expected, "{function}");
+    }
+    // L0131（`t` 在内层被交付后又被 take）由内核在 `t` 上拒绝；外层操作数再触及已保留的根仍在范围外。
+    let moved = format!("{pre}fun f(own h: H, own t: R) {{ look(pick(h, t)); take(t) }}\n");
+    assert!(verdict(&moved, "f").is_some_and(|v| v.ends_with(" t")));
+    // 前端对前者报 L0131；对 `two(view(h), view(h))` 接受，投影同样报告范围外，只是偏严。
+    for function in [
+        "fun both2(own h: H, r: R) {}\nfun f(own h: H) { both2(h, view(h)) }",
+        "fun f(own h: H) { two(view(h), view(h)); takeh(h) }",
+    ] {
+        let source = format!("{pre}{function}\n");
+        let error = project(&source, "f").err().expect("应在范围外");
+        assert!(error.contains("reserved by the same call"), "{error}");
+    }
+    // 借用调用结果作为方法 receiver 时前端报 L0164，不按 Borrow 实参投影。
+    let receiver = format!(
+        "{}fun f(own h: H) {{ val n = view(h).describe(); takeh(h) }}\n",
+        pre.replace(
+            "class R(val id: Int)",
+            "class R(val id: Int) {\n    fun describe(): Int = 1\n}"
+        )
+    );
+    let error = project(&receiver, "f").err().expect("应在范围外");
+    assert!(error.contains("borrowed call result"), "{error}");
+}
+
+#[test]
+fn borrowed_call_arguments_only_hold_in_plain_call_argument_positions() {
+    // 前端只在无 receiver 的一般调用实参处接受借用调用结果，且外层调用不能是运算符、条件或
+    // 方法调用的操作数；内建操作的 receiver 与 key 同样报 L0163/L0164。这些写法投影报告范围外。
+    let pre = "class R(val id: Int)\n\
+class H(val r: R, val s: String, val m: Map<String, Int>, val rc: Rc<R>, val l: List<R>)\n\
+class K(val id: Int) {\n\
+    fun m(r: R) {}\n\
+}\n\
+fun takeh(own h: H) {}\n\
+fun look(r: R) {}\n\
+fun lookI(x: Int) {}\n\
+fun two(a: R, b: R) {}\n\
+fun mix(a: R, inout b: H) {}\n\
+fun count(r: R): Int = 1\n\
+fun vs(h: H): borrow String from h = h.s\n\
+fun vr(h: H): borrow R from h = h.r\n\
+fun vi(r: R): borrow Int from r = r.id\n\
+fun vl(h: H): borrow List<R> from h = h.l\n\
+fun vm(h: H): borrow Map<String, Int> from h = h.m\n\
+fun vrc(h: H): borrow Rc<R> from h = h.rc\n\
+fun pred(r: R): Boolean = true\n\
+";
+    for function in [
+        "fun f(own h: H) { val c = vs(h).clone(); takeh(h) }",
+        "fun f(own h: H) { val c = vm(h).get(\"k\") }",
+        "fun f(own h: H) { val c = vm(h).contains(\"k\") }",
+        "fun f(own h: H) { val c = vrc(h).share() }",
+        "fun f(own h: H, m: Map<String, Int>) { val c = m.contains(vs(h)) }",
+        "fun f(own h: H, m: Map<String, Int>) { val c = m.get(vs(h)) }",
+        "fun f(own h: H) { var m = mutableMapOf<String, Int>(); m.remove(vs(h)); takeh(h) }",
+        "fun f(own h: H) { var xs = mutableListOf<Int>(); xs.insertAt(vi(h.r), 3) }",
+        "fun f(own h: H) { val b = count(vr(h)) == 1; takeh(h) }",
+        "fun f(own h: H) { val b = count(vr(h)) + 1 }",
+        "fun f(own h: H) { val b = 1 + count(vr(h)) }",
+        "fun f(own h: H) { val b = !(count(vr(h)) > 0) }",
+        "fun f(own h: H, k: K) { k.m(vr(h)); takeh(h) }",
+        "fun f(own h: H) { if (pred(vr(h))) { takeh(h) } }",
+        "fun f(own h: H) { while (pred(vr(h))) { } ; takeh(h) }",
+        "fun f(own h: H) { if (count(vr(h)) > 0) { takeh(h) } }",
+    ] {
+        let source = format!("{pre}{function}\n");
+        match project(&source, "f") {
+            Ok(projection) => panic!("{function} 应在范围外，tracked={}", projection.tracked),
+            Err(error) => assert!(error.starts_with("general: "), "{function}: {error}"),
+        }
+    }
+    // 前端接受：插值、整数转换的 receiver、赋值右侧、另一调用的实参与具名实参换序。
+    for function in [
+        "fun f(own h: H) { val s = \"${count(vr(h))}\"; takeh(h) }",
+        "fun f(own h: H) { val b = count(vr(h)).toLong(); takeh(h) }",
+        "fun f(own h: H) { var n = 0; n = count(vr(h)); takeh(h) }",
+        "fun f(own h: H) { lookI(count(vr(h))); takeh(h) }",
+        "fun f(own h: H, own g: H) { two(b = vr(h), a = vr(g)); takeh(h); takeh(g) }",
+    ] {
+        let source = format!("{pre}{function}\n");
+        assert_eq!(verdict(&source, "f"), None, "{function}");
+    }
+    // L0135：借出 `g` 的同一调用中再独占借用 `g`，双方都标在 `&`。
+    let source = format!("{pre}fun f(own h: H) {{ var g = h; mix(vr(g), &g) }}\n");
+    assert_eq!(verdict(&source, "f").as_deref(), Some("LOAN_CONFLICT &g"));
+}
+
+#[test]
+fn borrowed_call_arguments_require_a_straight_line_function() {
+    // 前端只在整个函数没有 if、when、return、二元运算与循环时接受借用调用结果作实参（L0164）；
+    // 被整体跳过的表达式 if 与 lambda 中的借用调用同样会被前端按用途拒绝（L0163/L0164）。
+    let pre = "class R(val id: Int)\n\
+class H(val r: R, val s: String, val m: Map<String, Int>, val rc: Rc<R>, val l: List<R>)\n\
+class K(val id: Int) {\n\
+    fun m(r: R) {}\n\
+}\n\
+fun takeh(own h: H) {}\n\
+fun look(r: R) {}\n\
+fun lookI(x: Int) {}\n\
+fun two(a: R, b: R) {}\n\
+fun mix(a: R, inout b: H) {}\n\
+fun count(r: R): Int = 1\n\
+fun vs(h: H): borrow String from h = h.s\n\
+fun vr(h: H): borrow R from h = h.r\n\
+fun vi(r: R): borrow Int from r = r.id\n\
+fun vl(h: H): borrow List<R> from h = h.l\n\
+fun vm(h: H): borrow Map<String, Int> from h = h.m\n\
+fun vrc(h: H): borrow Rc<R> from h = h.rc\n\
+fun cnt(s: String): Int = 1\n\
+fun vsi(s: String): borrow String from s = s\n\
+";
+    for function in [
+        "fun f(own h: H) { look(vr(h)); val b = 1 + 2; takeh(h) }",
+        "fun f(own h: H) { look(vr(h)); return }",
+        "fun f(own h: H, c: Boolean) { look(vr(h)); while (c) { }; takeh(h) }",
+        "fun f(own h: H) { look(vr(h)); loop { break }; takeh(h) }",
+        "fun f(own h: H): Int { val n = count(vr(h)); takeh(h); return n }",
+        "fun f(own h: H, c: Boolean) { if (c) { look(vr(h)) }; takeh(h) }",
+        "fun f(own h: H) { for (x in listOf(count(vr(h)))) { }; takeh(h) }",
+        "fun f(own h: H, c: Boolean) { val n = if (c) vsi(\"a\") else \"b\"; takeh(h) }",
+        "fun f(own h: H, c: Boolean) { val n = if (c) 1 else cnt(vsi(\"a\")); takeh(h) }",
+        "fun f(own h: H) { val g = { val x = vsi(\"a\"); 1 }; takeh(h) }",
+    ] {
+        let source = format!("{pre}{function}\n");
+        match project(&source, "f") {
+            Ok(projection) => panic!("{function} 应在范围外，tracked={}", projection.tracked),
+            Err(error) => assert!(
+                error.contains("borrowed call result"),
+                "{function}: {error}"
+            ),
+        }
+    }
+    // 前端接受：直线函数体、表达式体，以及不属于阻断项的前缀 `!`。
+    for function in [
+        "fun f(own h: H) { look(vr(h)); takeh(h) }",
+        "fun f(own h: H): Int = count(vr(h))",
+        "fun f(own h: H, c: Boolean) { look(vr(h)); val b = !c; takeh(h) }",
+    ] {
+        let source = format!("{pre}{function}\n");
+        assert_eq!(verdict(&source, "f"), None, "{function}");
+    }
+}
+
+#[test]
+fn borrowed_call_arguments_follow_the_frontend_admission_details() {
+    // 前端 `borrow_call_argument` 的其余条件（L0164）：外层调用内的一元负号、内层调用的 Inout
+    // 实参、需要可空转换的形参，以及函数值调用。只差这些条件之一的写法必须报告范围外。
+    let pre = "class R(val id: Int)\n\
+class H(val r: R, val s: String, val m: Map<String, Int>, val rc: Rc<R>, val l: List<R>)\n\
+class K(val id: Int) {\n\
+    fun m(r: R) {}\n\
+}\n\
+fun takeh(own h: H) {}\n\
+fun look(r: R) {}\n\
+fun lookI(x: Int) {}\n\
+fun two(a: R, b: R) {}\n\
+fun mix(a: R, inout b: H) {}\n\
+fun count(r: R): Int = 1\n\
+fun vs(h: H): borrow String from h = h.s\n\
+fun vr(h: H): borrow R from h = h.r\n\
+fun vi(r: R): borrow Int from r = r.id\n\
+fun vl(h: H): borrow List<R> from h = h.l\n\
+fun vm(h: H): borrow Map<String, Int> from h = h.m\n\
+fun vrc(h: H): borrow Rc<R> from h = h.rc\n\
+fun cnt(s: String): Int = 1\n\
+fun vsi(s: String): borrow String from s = s\n\
+fun count2(r: R, n: Int): Int = 1\n\
+fun vio(h: H, inout n: Int): borrow R from h = h.r\n\
+fun lookn(r: R?) {}\n\
+fun vio2(h: H, inout g: H): borrow R from h = h.r\n\
+";
+    for function in [
+        "fun f(own h: H) { val n = count2(vr(h), -1); takeh(h) }",
+        "fun f(own h: H) { var k = 1; look(vio(h, &k)); takeh(h) }",
+        "fun f(own h: H) { lookn(vr(h)); takeh(h) }",
+        "fun f(own h: H, g: (R) -> Unit) { g(vr(h)); takeh(h) }",
+        "fun f(own h: H, own k: H) { var g = k; look(vio2(h, &g)); takeh(h); takeh(g) }",
+    ] {
+        let source = format!("{pre}{function}\n");
+        if let Ok(projection) = project(&source, "f") {
+            panic!("{function} 应在范围外，tracked={}", projection.tracked);
+        }
+    }
+    let source = format!("{pre}fun f(own h: H) {{ val n = count2(vr(h), 1); takeh(h) }}\n");
+    assert_eq!(verdict(&source, "f"), None);
+}
+
+#[test]
+fn borrowed_call_arguments_need_an_owned_outer_call_and_a_shared_root() {
+    // 前端 L0164：外层调用自身返回借用（其实参中的借用调用不放行）、来源根为 Inout 形参
+    // （独占绑定），以及下标中的借用调用。这些写法必须报告范围外。
+    let pre = "class R(val id: Int)\n\
+class H(val r: R, val s: String, val n: Int, val l: List<Int>, val rs: List<R>)\n\
+fun takeh(own h: H) {}\n\
+fun look(r: R) {}\n\
+fun lookI(x: Int) {}\n\
+fun lookL(l: List<Int>) {}\n\
+fun count(r: R): Int = 1\n\
+fun vr(h: H): borrow R from h = h.r\n\
+fun vi(r: R): borrow Int from r = r.id\n\
+fun pk(h: H, r: R): borrow R from h = h.r\n\
+fun pkI(h: H, n: Int): borrow R from h = h.r\n\
+fun cnt2(a: R, b: R): Int = 1\n\
+fun vn(x: Int): borrow Int from x = x\n\
+";
+    for function in [
+        "fun f(own h: H, own k: H) { look(pk(h, vr(k))); takeh(h); takeh(k) }",
+        "fun f(own h: H, own k: H) { val n = count(pk(h, vr(k))); takeh(h); takeh(k) }",
+        "fun f(own h: H, own k: H) { look(pkI(h, vi(k.r))); takeh(k); takeh(h) }",
+        "fun f(inout h: H, own k: H) { look(vr(h)); takeh(k) }",
+        "fun f(inout h: H) { lookI(vi(h.r)) }",
+        "fun f(own h: H, n: Int) { lookI(h.l[vn(n)]); takeh(h) }",
+    ] {
+        let source = format!("{pre}{function}\n");
+        if let Ok(projection) = project(&source, "f") {
+            panic!("{function} 应在范围外，tracked={}", projection.tracked);
+        }
+    }
+    let source = format!("{pre}fun f(own h: H, n: Int) {{ lookI(vn(n)); takeh(h) }}\n");
+    assert_eq!(verdict(&source, "f"), None);
+}

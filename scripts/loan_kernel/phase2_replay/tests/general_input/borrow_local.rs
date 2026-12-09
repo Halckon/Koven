@@ -1,0 +1,323 @@
+//! 借用局部（跨语句借用 P2）：`borrow val x = 初值` 投影成内核的 BorrowOpen/BorrowUse/BorrowClose。
+//!
+//! 终止点按前端 `StraightLineBorrowUses` 放置：本块每条语句都在直线白名单内时，在最后一次提到
+//! 借用局部（或其仍被提到的派生借用）的语句之后关闭；否则在作用域的每个出口关闭，`return`
+//! 在返回值交付之后关闭。白名单是前端直线清单的真子集，判定过窄只会推迟关闭，使内核更严。
+//! 初值只承认字段链与满足来源条件的借用调用；循环体内的声明、类型转换与其余初值报告范围外。
+use super::{Builder, Val};
+use crate::host::bytes;
+use koven_offline_kernel::input::{Argument, BorrowId, LocalId, Op, Span};
+use lang_frontend::{
+    ast::{ExpressionId, StatementId},
+    name_resolution::{UnitReferenceTarget, UnitSymbolId},
+    parser::{BinaryOperator, Expression, Item, Statement, StringPart, VariableKind},
+    type_checking::{ParameterMode, UnitCallTarget},
+};
+
+/// 一个以跟踪槽为根的借用局部。
+pub(super) struct Loan {
+    symbol: UnitSymbolId,
+    root: LocalId,
+    parent: Option<BorrowId>,
+    /// 声明所在的作用域深度。
+    scope: usize,
+    /// 在当前投影位置是否仍持有（直线关闭或正常离开作用域后为 false）。
+    open: bool,
+}
+
+impl Builder<'_> {
+    /// 名称解析到的借用局部。
+    pub(super) fn loan_of(&self, symbol: &UnitSymbolId) -> Option<BorrowId> {
+        self.loans.iter().position(|loan| loan.symbol == *symbol)
+    }
+
+    /// 投影 `borrow val` 声明。
+    pub(super) fn declare_borrow(
+        &mut self,
+        symbol: UnitSymbolId,
+        initializer: ExpressionId,
+        span: Span,
+    ) -> Result<(), String> {
+        // 前端对循环体内的借用局部报告 L0164。
+        if !self.loops.is_empty() {
+            return Err("general: borrow local inside a loop".into());
+        }
+        let typed = self.src.typed;
+        if typed.expression_type(self.src.id(initializer)) != typed.symbol_type(symbol) {
+            return Err("general: borrow local needs a conversion".into());
+        }
+        let inner = self.ungroup(initializer)?;
+        let is_call = matches!(
+            self.src.expression(inner)?.payload(),
+            Expression::Call { .. }
+        );
+        let chain = if is_call {
+            let source = self.borrow_local_call(inner)?;
+            self.allowed_borrow_call = Some(inner);
+            let read = self.read_expr(initializer);
+            self.allowed_borrow_call = None;
+            read?;
+            source
+        } else {
+            initializer
+        };
+        let Some(root) = self.chain_root(chain)? else {
+            return Err("general: borrow local initializer".into());
+        };
+        // 借用调用在全部实参之后才交出结果：来源区间取调用末尾，使同一调用内的冲突
+        // （前端只报告它）先于派生的“来源不可用”。调用前已不可用时，调用内的读取先报告。
+        let at = if is_call {
+            let end = bytes(self.src.expression(inner)?.span()).end;
+            Span {
+                start: end - 1,
+                end,
+            }
+        } else {
+            self.chain_span(chain)?
+        };
+        let (local, parent) = match self.name(root)? {
+            Some(Val::Place(local, _)) => (local, None),
+            Some(Val::Loan(parent, use_at)) => {
+                self.push(Op::BorrowUse(parent), use_at);
+                (self.loans[parent].root, Some(parent))
+            }
+            Some(Val::Borrowed) => {
+                // 以 Borrow 形参为根：根不可移动，借用局部与形参同样处理。
+                self.borrowed.push(symbol);
+                return Ok(());
+            }
+            _ => return Err("general: borrow local of an untracked value".into()),
+        };
+        let borrow = self.loans.len();
+        self.loans.push(Loan {
+            symbol,
+            root: local,
+            parent,
+            scope: self.scopes.len() - 1,
+            open: true,
+        });
+        let source = Argument { local, span: at };
+        self.push(Op::BorrowOpen { borrow, source }, span);
+        Ok(())
+    }
+
+    /// 借用调用初值 `from` 位置的实参。条件取前端借用调用来源的保守子集：被调方是源码声明，
+    /// 无 receiver，无 Inout 实参。
+    fn borrow_local_call(&self, call: ExpressionId) -> Result<ExpressionId, String> {
+        let facts = self
+            .src
+            .typed
+            .call(self.src.id(call))
+            .ok_or("general: borrow local initializer")?;
+        if facts.receiver().is_some()
+            || !matches!(
+                facts.target(),
+                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+            )
+            || facts
+                .arguments()
+                .iter()
+                .any(|argument| argument.mode() == ParameterMode::Inout)
+        {
+            return Err("general: borrow local initializer".into());
+        }
+        self.borrow_call_source(call)?
+            .ok_or_else(|| "general: borrow local initializer".into())
+    }
+
+    /// 字段链上与根相邻的位置：链为名称时是名称本身，否则是根的直接字段名（前端的读取诊断位置）。
+    fn chain_span(&self, chain: ExpressionId) -> Result<Span, String> {
+        let mut current = self.ungroup(chain)?;
+        loop {
+            let node = self.src.expression(current)?;
+            match node.payload() {
+                Expression::Member {
+                    receiver,
+                    name_span,
+                    ..
+                } => {
+                    let receiver = self.ungroup(*receiver)?;
+                    if matches!(self.src.expression(receiver)?.payload(), Expression::Name) {
+                        return Ok(bytes(*name_span));
+                    }
+                    current = receiver;
+                }
+                _ => return Ok(bytes(node.span())),
+            }
+        }
+    }
+
+    /// 关闭深度不小于 `depth` 的作用域中仍持有的借用局部，按创建逆序（子先于父）。
+    /// 只发出关闭，不改变持有标记：跳转只结束当前路径。
+    pub(super) fn close_loans(&mut self, depth: usize) {
+        let closing: Vec<BorrowId> = (0..self.loans.len())
+            .rev()
+            .filter(|&id| self.loans[id].open && self.loans[id].scope >= depth)
+            .collect();
+        for id in closing {
+            self.push(Op::BorrowClose(id), self.span);
+        }
+    }
+
+    /// 正常离开深度为 `depth` 的作用域后，其借用局部不再持有。
+    pub(super) fn forget_loans(&mut self, depth: usize) {
+        for loan in &mut self.loans {
+            if loan.scope >= depth {
+                loan.open = false;
+            }
+        }
+    }
+
+    /// 投影一组语句；本块声明借用局部且全部语句为直线时，在最后使用之后关闭。
+    pub(super) fn statements(&mut self, elements: &[StatementId]) -> Result<(), String> {
+        let straight = self.declares_loan(elements)? && self.straight_block(elements)?;
+        let depth = self.scopes.len() - 1;
+        for (index, &id) in elements.iter().enumerate() {
+            self.statement(id)?;
+            if straight {
+                self.end_last_uses(depth, &elements[index + 1..])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 关闭本层中后续语句不再提到、且没有仍被提到的派生借用的借用局部。
+    fn end_last_uses(&mut self, depth: usize, rest: &[StatementId]) -> Result<(), String> {
+        let mut live = vec![false; self.loans.len()];
+        // 子借用晚于父借用创建；逆序遍历时子的结论先于父得出。
+        for id in (0..self.loans.len()).rev() {
+            let loan = &self.loans[id];
+            if !loan.open || loan.scope != depth {
+                continue;
+            }
+            live[id] = live[id] || self.mentioned(loan.symbol, rest)?;
+            if live[id]
+                && let Some(parent) = loan.parent
+            {
+                live[parent] = true;
+            }
+        }
+        for id in (0..self.loans.len()).rev() {
+            let loan = &self.loans[id];
+            if loan.open && loan.scope == depth && !live[id] {
+                self.push(Op::BorrowClose(id), self.span);
+                self.loans[id].open = false;
+            }
+        }
+        Ok(())
+    }
+
+    /// 语句中是否有名称引用 `symbol`。
+    fn mentioned(&self, symbol: UnitSymbolId, rest: &[StatementId]) -> Result<bool, String> {
+        for &statement in rest {
+            let span = self.src.statement(statement)?.span();
+            for (_, node) in self.src.ast.expressions().iter() {
+                let inner = node.span();
+                if span.start() <= inner.start()
+                    && inner.end() <= span.end()
+                    && matches!(node.payload(), Expression::Name)
+                    && self
+                        .src
+                        .names
+                        .references_at(self.src.unit, inner)
+                        .iter()
+                        .any(|r| r.target() == &UnitReferenceTarget::Symbol(symbol))
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn declares_loan(&self, elements: &[StatementId]) -> Result<bool, String> {
+        for &id in elements {
+            if let Statement::LocalVariable { declaration } = self.src.statement(id)?.payload()
+                && matches!(
+                    self.src.item(*declaration)?,
+                    Item::Variable {
+                        kind: VariableKind::BorrowVal(_),
+                        ..
+                    }
+                )
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 前端直线清单的真子集：语句只有表达式语句与局部声明；表达式只有名称、字面量、`this`、
+    /// 括号、类型测试、前缀运算、`!!`、字符串插值、非短路二元运算、赋值、非 `?.` 成员、调用与下标。
+    fn straight_block(&self, elements: &[StatementId]) -> Result<bool, String> {
+        for &id in elements {
+            let expression = match self.src.statement(id)?.payload() {
+                Statement::Expression { expression } => *expression,
+                Statement::LocalVariable { declaration } => {
+                    let Item::Variable { initializer, .. } = self.src.item(*declaration)? else {
+                        return Ok(false);
+                    };
+                    *initializer
+                }
+                _ => return Ok(false),
+            };
+            if !self.straight_expression(expression)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn straight_expression(&self, expression: ExpressionId) -> Result<bool, String> {
+        let mut pending = vec![expression];
+        while let Some(expression) = pending.pop() {
+            match self.src.expression(expression)?.payload() {
+                Expression::Name | Expression::Literal(_) | Expression::This => {}
+                Expression::Group { expression } | Expression::TypeTest { expression, .. } => {
+                    pending.push(*expression)
+                }
+                Expression::Prefix { operand, .. } | Expression::NonNullAssert { operand, .. } => {
+                    pending.push(*operand)
+                }
+                Expression::String { parts } => {
+                    for part in parts {
+                        match part {
+                            StringPart::Interpolation { expression, .. } => {
+                                pending.push(*expression)
+                            }
+                            StringPart::Text(_) => {}
+                            StringPart::Error(_) => return Ok(false),
+                        }
+                    }
+                }
+                Expression::Binary {
+                    left,
+                    operator,
+                    right,
+                    ..
+                } if !matches!(
+                    operator,
+                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr | BinaryOperator::Elvis
+                ) =>
+                {
+                    pending.extend([*left, *right])
+                }
+                Expression::Assignment { target, value, .. } => pending.extend([*target, *value]),
+                Expression::Member {
+                    receiver,
+                    safe: false,
+                    ..
+                } => pending.push(*receiver),
+                Expression::Call {
+                    callee, arguments, ..
+                } => {
+                    pending.push(*callee);
+                    pending.extend(arguments.iter().map(|argument| argument.value));
+                }
+                Expression::Index { receiver, index } => pending.extend([*receiver, *index]),
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+}

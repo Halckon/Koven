@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 当前基点 | v1 候选树 `5f880038ac0b04860d9d921d95f7b40519657763` |
+| 当前基点 | v1 候选树 `5f880038ac0b04860d9d921d95f7b40519657763`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 所属 Phase | 4，消费既有传播与字段事实 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
 | 前置 Spec | [SPEC-0740](0740-copyable-value-class-result-success.md)、[SPEC-0742](0742-inline-nullable-value-class-result-field.md) |

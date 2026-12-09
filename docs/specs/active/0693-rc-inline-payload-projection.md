@@ -50,7 +50,7 @@ macOS arm64 的 `lang-cli` 原生 `readonly_methods::` 测试 14/14 通过，
 
 ## 重放验收
 
-以合流源码树 `47568ec8eee876a339c296f255e7ad7588fddaef` 为父，仅重放两处阶段 4 准入及定向测试。
+以合流源码树 `47568ec8eee876a339c296f255e7ad7588fddaef`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） 为父，仅重放两处阶段 4 准入及定向测试。
 本地合流候选的两宿主原生回归各通过 12 项。Rc 投影覆盖具名 owner、Borrow receiver、
 16 层嵌套读取、确定性析构、禁止移出和独占借用。macOS 复跑原始 `dag_refcount`，两入口
 均通过 `check`，原生降级仍报 `UnsupportedNode`。整程序登记及原始输出 oracle 保留。 macOS 定向 SSA/LLVM 验收核对具名 owner 与父 loan 的确切来源。

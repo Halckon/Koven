@@ -38,8 +38,12 @@ fn verify_lsp_manifest_strip_toml_comment_len_6() {
     if len > 0 && bytes[0] == b'#' {
         assert_eq!(cut, 0);
     }
-    // Quoted `#` at index 1 (`"#...`) never cuts at index 1.
+    // Double-quoted `#` at index 1 (`"#...`) never cuts at index 1.
     if len >= 2 && bytes[0] == b'"' && bytes[1] == b'#' {
+        assert!(cut >= 2);
+    }
+    // Single-quoted `#` at index 1 (`'#...`) never cuts at index 1.
+    if len >= 2 && bytes[0] == b'\'' && bytes[1] == b'#' {
         assert!(cut >= 2);
     }
 }

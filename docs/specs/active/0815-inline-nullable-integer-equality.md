@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 基点 | `7f7739a7e13898bdbf1e2105f2344402bd047713` 上的联合树 `571249a5b449ce3dccec72b2489426a3a48d6f59` |
+| 基点 | `7f7739a7e13898bdbf1e2105f2344402bd047713` 上的联合树 `571249a5b449ce3dccec72b2489426a3a48d6f59`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 所属 Phase | 4 |
 | 路线图 | [L1](../../roadmap/by-stage.md#p3-语言增量) |
 | 语言规范 | [Guide 03 值语义能力](../../guide/03-types-generics.md#值语义能力) |

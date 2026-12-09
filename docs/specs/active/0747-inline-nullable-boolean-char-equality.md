@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 4 |
-| 本轮基点 | 联合树 `bbd3bb3cbff00421a218077e0cb6f480628d896b` |
+| 本轮基点 | 联合树 `bbd3bb3cbff00421a218077e0cb6f480628d896b`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 路线图 | [L1](../../roadmap/by-stage.md#p3-语言增量) |
 | 前置 Spec | [SPEC-0815](0815-inline-nullable-integer-equality.md) |
 | 语言规范 | [Guide 03 值语义能力](../../guide/03-types-generics.md#值语义能力) |
@@ -43,7 +43,7 @@
 
 ## 本轮验收
 
-- 固定 Linux x86_64 编译器（测试树 `2c7d55c32febe728e66ae5404062e907e671cb24`）复现缺口。
+- 固定 Linux x86_64 编译器（测试树 `2c7d55c32febe728e66ae5404062e907e671cb24`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库））复现缺口。
   七份输入在单文件和项目入口均通过类型检查，十四次原生运行均报告
   `UnsupportedNode` 或 `InvalidModel`。本轮红证回执 SHA-256 为
   `088c26707ca57553c6e1c67f49354862013c3653fdf8633c8d1879ca16eb7581`。

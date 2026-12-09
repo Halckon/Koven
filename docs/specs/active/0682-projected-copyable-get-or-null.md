@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 4 |
-| 基点 | 联合树 `ea6ae697257d89b9aaa2e03a592c1ece47a8442c` |
+| 基点 | 联合树 `ea6ae697257d89b9aaa2e03a592c1ece47a8442c`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 路线图 | [L20](../../roadmap/by-stage.md#p3-语言增量) |
 | 前置 Spec | [SPEC-0873](0873-copyable-container-get-or-null.md) |
 | 语言规范 | [Guide 12](../../guide/12-collections-destructuring.md#索引是-place不是隐式-owned-返回) |

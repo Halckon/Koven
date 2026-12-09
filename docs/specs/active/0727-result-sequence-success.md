@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 当前基点 | v1 候选树 `2543eaf9eb93b78a61710312980f6c7326643570` |
+| 当前基点 | v1 候选树 `2543eaf9eb93b78a61710312980f6c7326643570`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 历史基点 | `7e4a3d45bd68c550a1a814d34cdf0e6517342849` 的 v1 合流候选 |
 | 所属 Phase | 2，沿用 Phase 3 和 Phase 4 的传播路径 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |

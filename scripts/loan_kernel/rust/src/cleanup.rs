@@ -193,6 +193,8 @@ fn replay_events<T>(
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
             } => call(*callee, arguments)?,
+            // 入口已按范围外拒绝借用局部。
+            Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
         }
     }
     Ok(())

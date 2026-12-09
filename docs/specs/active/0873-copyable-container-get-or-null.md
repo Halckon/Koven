@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2、3、4 |
-| 基点 | `7af9d2a828535a4f8a2a589b580b6a7d88ea18a1` 上的联合树 `21fa144d238127075dfcd5c505afff6da6e9b96f` |
+| 基点 | `7af9d2a828535a4f8a2a589b580b6a7d88ea18a1` 上的联合树 `21fa144d238127075dfcd5c505afff6da6e9b96f`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`45168d116c`](https://github.com/Halckon/Koven/commit/45168d116c946173f0298fb7a85c1c28bec4a5f2) 入库） |
 | 路线图 | [L20](../../roadmap/by-stage.md) |
 | 语言规范 | [Guide 12](../../guide/12-collections-destructuring.md#索引是-place不是隐式-owned-返回) |
 

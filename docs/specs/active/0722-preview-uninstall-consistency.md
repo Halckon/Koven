@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 原实现基点 | `939ffc7dd63328e7cc5319fd5533d7e65c8adbcd` |
-| 当前验收 | GitHub `main` `469cb08c32a7c583be77379c77d26d6ad58f2492` 的 Preview 源码，联合候选 tree `36d1731881e3f8394aec183bfab3f8760141a248` |
+| 当前验收 | GitHub `main` `469cb08c32a7c583be77379c77d26d6ad58f2492` 的 Preview 源码，联合候选 tree `36d1731881e3f8394aec183bfab3f8760141a248`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 所属 Phase | 6 |
 | 路线图 | V6 |
 | 前置 | [SPEC-0345](../../archive/specs/0345-preview-version-manager.md) |

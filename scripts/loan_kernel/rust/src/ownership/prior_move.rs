@@ -170,6 +170,8 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                     callee, arguments, ..
                 } => call(*callee, arguments),
                 Op::CallUnit { callee, arguments } => call(*callee, arguments),
+                // 入口已按范围外拒绝借用局部。
+                Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => continue,
             };
             if let ControlFlow::Break(prior) = result {
                 let site = prior?;

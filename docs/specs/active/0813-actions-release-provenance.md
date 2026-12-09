@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 6 |
-| 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5`，联合候选 tree `0f52a94398a6399cf455166ad5b6441948d51da7` |
+| 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5`，联合候选 tree `0f52a94398a6399cf455166ad5b6441948d51da7`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 前置 Spec | [0805 Preview 离线验收](0805-preview-offline-verification.md)、[0811 候选离线证据](0811-offline-release-evidence.md)、[0812 Linux 程序归档](0812-linux-program-sanitizer-evidence.md) |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
 
@@ -84,7 +84,7 @@ API 将继承的 Linux Targeted 作业标成 attempt 2，日志仍含 attempt 1 
 
 ### 交接脚本预检
 
-- 在上一候选 tree `2a251c1e86dc39c47c7be940ba6547763cb00eb0` 上，新增回归观察到缺少脚本的交接仍成功。
+- 在上一候选 tree `2a251c1e86dc39c47c7be940ba6547763cb00eb0`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） 上，新增回归观察到缺少脚本的交接仍成功。
   修订后 macOS 的 `PYTHONPATH=scripts python3 -B -m unittest discover -s scripts/tests -p 'test*release*py'` 通过 40 项，
   以 `test_preview_*py` 为模式的 Preview 回归通过 150 项。固定 Linux 镜像也通过 8 项定向交接测试。
   交接回归覆盖从原 ZIP 复制、两端各脚本缺失或摘要有误时退出 1、stdout 为空及目标目录未创建。

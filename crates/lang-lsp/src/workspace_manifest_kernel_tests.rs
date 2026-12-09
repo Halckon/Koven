@@ -20,6 +20,22 @@ fn strip_toml_comment_len_respects_quotes_and_escapes() {
     assert_eq!(strip_toml_comment_len(b"key = 1 # comment"), 8);
     assert_eq!(strip_toml_comment_len(br##"key = "#not" # real"##), 13);
     assert_eq!(strip_toml_comment_len(br##"key = "\"#still" # end"##), 17);
+    assert_eq!(
+        strip_toml_comment_len(b"source-roots = ['src#generated'] # trailing"),
+        33
+    );
+    assert_eq!(
+        strip_toml_comment_len(br##"key = 'a\' # comment after literal backslash"##),
+        11
+    );
+    assert_eq!(
+        strip_toml_comment_len(br##"key = "don't # cut" # real"##),
+        20
+    );
+    assert_eq!(
+        strip_toml_comment_len(br##"key = 'say "hi" # ok' # real"##),
+        22
+    );
     assert_eq!(strip_toml_comment_len(b"plain = true"), 12);
 
     assert_eq!(file_uri_path_part("file:///tmp/a.ko"), Some("/tmp/a.ko"));

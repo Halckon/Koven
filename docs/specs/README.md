@@ -116,9 +116,9 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 ### 本轮 M2B 实用化收尾
 
 2026-10-14 从 actual-main `16b4464f4d012eb4813e264b480de4198520aeee`
-（tree `45ab7de3c9dee1996a108ff9d3d1b748e7c84621`）冻结的三片现已完成有界交付。
+（tree `45ab7de3c9dee1996a108ff9d3d1b748e7c84621`（对应提交 [`16b4464f4d`](https://github.com/Halckon/Koven/commit/16b4464f4d012eb4813e264b480de4198520aeee)））冻结的三片现已完成有界交付。
 最终整合输入为 actual-main `b43a475b46c677295254f77d640051dd8edae828`
-（tree `57a237d13b1deeab0d5d82ff7bf84800828e2a29`）。以下只关闭本轮有限清单，
+（tree `57a237d13b1deeab0d5d82ff7bf84800828e2a29`（对应提交 [`b43a475b46`](https://github.com/Halckon/Koven/commit/b43a475b46c677295254f77d640051dd8edae828)））。以下只关闭本轮有限清单，
 不表示广义 M2B、v1 标准库或全部 Guide 能力完成，也不自动批准后继语义或 Spec。
 
 - [x] single 普通 Borrow 非泛型 value-class 只读方法：[0316](../archive/specs/0316-single-readonly-value-methods.md)已完成真实红测、有界修复、归档及 main 交付。首片限 owned Int/Boolean 结果；unit 直接字段由0309既有支持，不算新增能力。

@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 基点 | `e6a3434229eec67324360694acf44fbd56906c6a` 上的联合树 `4d25a478081b9ad38536978c86a6f5343a6be38b` |
+| 基点 | `e6a3434229eec67324360694acf44fbd56906c6a` 上的联合树 `4d25a478081b9ad38536978c86a6f5343a6be38b`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 所属 Phase | 2、4 |
 | 路线图 | [L3b 与 L20](../../roadmap/by-stage.md#p3-语言增量) |
 | 前置 Spec | [SPEC-0327](../../archive/specs/0327-checked-integer-conversions.md)、[SPEC-0815](0815-inline-nullable-integer-equality.md) |

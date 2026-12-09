@@ -40,6 +40,8 @@ Refine 将正常完成的 Map Copyable 标量查询直接交给现有同型 Elvi
 ## 当前候选验收
 
 - 固定 Linux x86_64 的 `native_cli nullable_elvis` 三项通过。原始 Map 尾段与内建 Int 键对照各走单文件和项目入口，四次运行均退出 0，stdout 精确匹配。
-- 原始整程序在两入口均先报 `::isHigh` 的 `FE:L0165`，保留未实现登记。
+- 冻结原稿（保留 `::isHigh`）已由 [SPEC-0837](0837-unbound-top-level-function-reference.md) 接通，现为 conformance
+  通过程序：`conformance_gate.py` 的 `query_pipeline` 两入口 `pass_run`，`project_cli v1_refine_acceptance`
+  直接运行原稿，不再替换为 `isHigh`。此前“两入口先报 `FE:L0165`”的记录已过时。
 - 固定 Linux 的定向 SSA 回归通过，存在性分支使用唯一 MapGet，命中取该查询的载荷，缺项才调用 fallback。
 - 正式双宿主 CI 待验。
