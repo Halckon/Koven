@@ -5,6 +5,7 @@ use crate::graph::Validated;
 use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Op, Span};
 use std::collections::{HashSet, VecDeque};
 
+pub(crate) mod borrows;
 mod loan;
 mod slots;
 
@@ -29,6 +30,9 @@ struct FlowState {
     // 两种入口事实分别共享，写入其中一种时保留另一种的快照。
     values: Slots,
     storage: Slots,
+    /// 借用局部的持有表，按编号排列；根表在整次分析中不变。
+    held: Slots,
+    roots: borrows::Roots,
 }
 
 impl FlowState {
@@ -47,7 +51,18 @@ impl FlowState {
                 })
                 .collect::<Vec<_>>()
                 .into(),
+            held: Vec::new().into(),
+            roots: Vec::new().into(),
         }
+        .with_borrows(input)
+    }
+
+    // 结构校验已确认根表有效；无借用操作的输入得到空表。
+    fn with_borrows(mut self, input: &Input) -> Self {
+        let roots = borrows::roots(input).unwrap_or_default();
+        self.held = vec![Availability::Empty; roots.len()].into();
+        self.roots = roots.into();
+        self
     }
 
     fn check_storage(&self, op: &Op) -> Result<(), Failure> {
@@ -59,6 +74,8 @@ impl FlowState {
             Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
+            Op::BorrowOpen { source, .. } => open(source.local),
+            Op::BorrowUse(_) | Op::BorrowClose(_) => true,
         };
         if !valid {
             return Err(Failure::Invalid("局部的存储开闭状态不允许此操作"));
@@ -135,7 +152,9 @@ fn visit_block(
         let mut emit = |event| observe(index, event);
         if checking {
             state.check_storage(&stmt.op)?;
+            borrows::check_sequence(&stmt.op, &state.held)?;
         }
+        borrows::conflicts(input, state, stmt, &mut emit);
         let slots = &mut state.values;
         if checking
             && let Op::Init(to) | Op::Transfer { to, .. } | Op::BindOwn { to, .. } = stmt.op
@@ -218,7 +237,16 @@ fn visit_block(
                 set_slot(slots, *to, value);
                 set_slot(slots, *from, Availability::Empty);
             }
+            Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {
+                borrows::transfer(&stmt.op, slots, &mut state.held, &mut emit);
+            }
         }
+    }
+    if checking
+        && matches!(block.edge, Edge::Return)
+        && state.held.iter().any(|held| *held != Availability::Empty)
+    {
+        return Err(Failure::Invalid("Return 可能遗留未关闭的借用局部"));
     }
     if checking
         && matches!(block.edge, Edge::Return)
@@ -241,7 +269,8 @@ fn merge(incoming: &mut Option<FlowState>, outgoing: &FlowState) -> bool {
     };
     let values_changed = merge_slots(&mut previous.values, &outgoing.values);
     let storage_changed = merge_slots(&mut previous.storage, &outgoing.storage);
-    values_changed || storage_changed
+    let held_changed = merge_slots(&mut previous.held, &outgoing.held);
+    values_changed || storage_changed || held_changed
 }
 
 // 占用的存在性对赋值保持精确：目标在某条路径持有等价于源或旧目标在某条路径持有。
@@ -318,12 +347,22 @@ pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure>
 }
 
 /// 检查 PureMoveOnly 和词法资源的存储与整值可用性，支持回边。
+/// 借用局部（BorrowOpen/Use/Close）只由此入口检查。
 pub fn check_flow(input: Input) -> Result<(), Failure> {
-    validate_flow_input(&input)?;
+    validate_flow_locals(&input)?;
     check_validated_flow(&input)
 }
 
+/// 其余基于流的分析（逐条诊断、移动来源、清理计划）不表达借用局部。
 pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
+    validate_flow_locals(input)?;
+    if borrows::has_borrow_ops(input) {
+        return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
+    }
+    Ok(())
+}
+
+fn validate_flow_locals(input: &Input) -> Result<(), Failure> {
     crate::graph::validate_structure(input)?;
     if input.locals.iter().any(|local| {
         !matches!(

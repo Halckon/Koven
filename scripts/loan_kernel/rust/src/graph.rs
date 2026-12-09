@@ -232,12 +232,15 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 } => {
                     validate_call(input, callee, arguments, statement.span, None)?;
                 }
+                // 由下方的借用局部根表统一校验。
+                Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
             }
         }
         if let Some(reason) = unsupported {
             outside_profile.push((id, reason));
         }
     }
+    crate::ownership::borrows::roots(input)?;
     // 所有块的引用和区间均已查过。仅在有范围外的操作时才检查它们是否可达。
     if !outside_profile.is_empty() {
         let mut reached = vec![false; input.blocks.len()];
@@ -258,6 +261,9 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
 /// 返回清理计划只接受需要词法析构的资源槽。
 pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     validate_structure(input)?;
+    if crate::ownership::borrows::has_borrow_ops(input) {
+        return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
+    }
     if input
         .locals
         .iter()
