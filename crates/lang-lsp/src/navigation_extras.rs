@@ -88,6 +88,8 @@ fn record_write_target(
     while let Ok(target_node) = parsed.ast().expressions().get(target) {
         match target_node.payload() {
             Expression::Group { expression } => target = *expression,
+            Expression::Index { receiver, .. } => target = *receiver,
+            Expression::NonNullAssert { operand, .. } => target = *operand,
             Expression::Name => {
                 let s = target_node.span();
                 writes.insert((s.start(), s.end()));

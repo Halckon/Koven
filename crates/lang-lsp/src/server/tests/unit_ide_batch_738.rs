@@ -1,8 +1,12 @@
 use super::*;
 use lsp_types::{
-    CompletionParams, CompletionResponse, GotoDefinitionResponse, SignatureHelp,
-    SignatureHelpParams, TextDocumentPositionParams,
-    request::{Completion, GotoImplementation, SignatureHelpRequest},
+    CompletionParams, CompletionResponse, DocumentHighlight, DocumentHighlightKind,
+    DocumentHighlightParams, GotoDefinitionResponse, SemanticTokensParams, SemanticTokensResult,
+    SignatureHelp, SignatureHelpParams, TextDocumentPositionParams,
+    request::{
+        Completion, DocumentHighlightRequest, GotoImplementation, SemanticTokensFullRequest,
+        SignatureHelpRequest,
+    },
 };
 
 #[test]
@@ -506,6 +510,167 @@ fun run(): Int {
             .contains("fun add(delta: Int, scale: Int): Int"),
         "unexpected signature: {:?}",
         sig.signatures
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn document_highlight_and_semantic_tokens_mark_indexed_and_nonnull_writes() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch742_indexed_write/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+class Counter(public var value: Int) {
+    public inout fun bump(): Unit {
+        this.value = this.value + 1
+    }
+}
+
+fun update(inout items: MutableList<Int>, inout counters: MutableList<Counter>): Int {
+    items[0] = 42
+    counters[0].bump()
+    return items[0]
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. `items[0] = 42` must classify `items` as WRITE in documentHighlight, while `return items[0]` stays READ.
+    let items_write_pos = position_of(src, "items[0] = 42", 0);
+    let items_read_pos = position_of(src, "return items[0]", 0);
+    let items_read_pos = Position::new(items_read_pos.line, items_read_pos.character + 7);
+    send_request(
+        &client,
+        RequestId::from(1012_i32),
+        DocumentHighlightRequest::METHOD,
+        serde_json::to_value(DocumentHighlightParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: items_write_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("hl"),
+    );
+    let highlights: Option<Vec<DocumentHighlight>> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let highlights = highlights.expect("expected highlights for `items`");
+    let write_hl = highlights
+        .iter()
+        .find(|h| h.range.start == items_write_pos)
+        .expect("highlight for `items` in `items[0] = 42`");
+    assert_eq!(
+        write_hl.kind,
+        Some(DocumentHighlightKind::WRITE),
+        "expected WRITE for `items` in `items[0] = 42`, got {highlights:?}"
+    );
+    let read_hl = highlights
+        .iter()
+        .find(|h| h.range.start == items_read_pos)
+        .expect("highlight for `items` in `return items[0]`");
+    assert_eq!(read_hl.kind, Some(DocumentHighlightKind::READ));
+
+    // 2. `counters[0].bump()` must classify `counters` as WRITE in documentHighlight.
+    let counter_write_pos = position_of(src, "counters[0].bump()", 0);
+    send_request(
+        &client,
+        RequestId::from(1013_i32),
+        DocumentHighlightRequest::METHOD,
+        serde_json::to_value(DocumentHighlightParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: counter_write_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("hl"),
+    );
+    let highlights: Option<Vec<DocumentHighlight>> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let highlights = highlights.expect("expected highlights for `counters`");
+    let counter_hl = highlights
+        .iter()
+        .find(|h| h.range.start == counter_write_pos)
+        .expect("highlight for `counters` in `counters[0].bump()`");
+    assert_eq!(
+        counter_hl.kind,
+        Some(DocumentHighlightKind::WRITE),
+        "expected WRITE for `counters` in `counters[0].bump()`, got {highlights:?}"
+    );
+
+    // 3. Semantic tokens must also carry MOD_MODIFICATION (1 << 2) on both write sites.
+    send_request(
+        &client,
+        RequestId::from(1014_i32),
+        SemanticTokensFullRequest::METHOD,
+        serde_json::to_value(SemanticTokensParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("sem"),
+    );
+    let sem: Option<SemanticTokensResult> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let SemanticTokensResult::Tokens(tokens) = sem.expect("semantic tokens") else {
+        panic!("expected full semantic tokens");
+    };
+    let mut line = 0u32;
+    let mut col = 0u32;
+    let mut decoded = Vec::new();
+    for tok in tokens.data {
+        if tok.delta_line > 0 {
+            line += tok.delta_line;
+            col = tok.delta_start;
+        } else {
+            col += tok.delta_start;
+        }
+        decoded.push((Position::new(line, col), tok.token_modifiers_bitset));
+    }
+    let mod_modification = 1u32 << 2;
+    let items_mods = decoded
+        .iter()
+        .find(|(p, _)| *p == items_write_pos)
+        .map(|(_, m)| *m)
+        .expect("semantic token for `items` in `items[0] = 42`");
+    assert_ne!(
+        items_mods & mod_modification,
+        0,
+        "expected MOD_MODIFICATION on `items` in `items[0] = 42`, got {items_mods:#b}"
+    );
+    let counter_mods = decoded
+        .iter()
+        .find(|(p, _)| *p == counter_write_pos)
+        .map(|(_, m)| *m)
+        .expect("semantic token for `counters` in `counters[0].bump()`");
+    assert_ne!(
+        counter_mods & mod_modification,
+        0,
+        "expected MOD_MODIFICATION on `counters` in `counters[0].bump()`, got {counter_mods:#b}"
     );
 
     shutdown(&client);
