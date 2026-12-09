@@ -91,43 +91,37 @@ classify_files() {
 }
 
 # run_in <dir> <out-file> <err-file> <status-file> <command...>
+# 统一复用 Python 超时处理：超时时强杀整个进程组并精确标记 timed_out=true / exit=124，
+# 避免 GNU timeout -k 强杀忽略 SIGTERM 的进程时返回 137 导致漏判，同时不把外部 SIGKILL (137) 误判为超时。
 run_in() {
   dir=$1
   out_file=$2
   err_file=$3
   status_file=$4
   shift 4
-  if command -v timeout >/dev/null 2>&1; then
-    (cd "$dir" && timeout "$TIMEOUT" "$@") >"$out_file" 2>"$err_file"
-    RC=$?
-  elif command -v gtimeout >/dev/null 2>&1; then
-    (cd "$dir" && gtimeout "$TIMEOUT" "$@") >"$out_file" 2>"$err_file"
-    RC=$?
-  else
-    python3 - "$dir" "$TIMEOUT" "$out_file" "$err_file" "$@" <<'PY'
-import os, signal, subprocess, sys
-cwd, timeout_s, out_p, err_p = sys.argv[1], float(sys.argv[2]), sys.argv[3], sys.argv[4]
-argv = sys.argv[5:]
+  python3 - "$dir" "$TIMEOUT" "$out_file" "$err_file" "$status_file" "$@" <<'PY'
+import json, os, signal, subprocess, sys
+cwd, timeout_s, out_p, err_p, status_p = sys.argv[1], float(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+argv = sys.argv[6:]
+timed_out = False
 with open(out_p, "wb") as out_f, open(err_p, "wb") as err_f:
     proc = subprocess.Popen(argv, cwd=cwd, stdout=out_f, stderr=err_f, start_new_session=True)
     try:
         rc = proc.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:
+        timed_out = True
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         proc.wait()
         rc = 124
-sys.exit(128 + abs(rc) if rc < 0 else rc)
+exit_code = 128 + abs(rc) if rc < 0 else rc
+with open(status_p, "w", encoding="utf-8") as st_f:
+    st_f.write(json.dumps({"exit": exit_code, "timed_out": timed_out}, separators=(",", ":")) + "\n")
+sys.exit(exit_code)
 PY
-    RC=$?
-  fi
-  timed_out=false
-  if [ "$RC" -eq 124 ]; then
-    timed_out=true
-  fi
-  printf '{"exit":%d,"timed_out":%s}\n' "$RC" "$timed_out" >"$status_file"
+  RC=$?
 }
 
 if [ -n "$EVIDENCE" ]; then
@@ -157,8 +151,12 @@ for path in "$PROBES"/*.ko; do
     p_st="$WORK/project.status.json"
   fi
 
-  run_in "$PROBES" "$s_out" "$s_err" "$s_st" "$KOVENC" run "$file"
+  single_dir="$WORK/single-$name"
+  mkdir -p "$single_dir"
+  cp "$path" "$single_dir/$file"
+  run_in "$single_dir" "$s_out" "$s_err" "$s_st" "$KOVENC" run "$file"
   single=$(classify_files "$RC" "$s_out" "$s_err")
+  rm -rf "$single_dir"
 
   project="$WORK/$name"
   mkdir -p "$project/src/app"

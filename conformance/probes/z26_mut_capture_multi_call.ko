@@ -1,0 +1,12 @@
+fun runTwice(f: () -> Unit): Unit {
+    f()
+    f()
+}
+
+fun main(): Unit {
+    var x = 0
+    runTwice({ x = x + 1 })
+    if (x == 2) {
+        println("mut-loop")
+    }
+}
