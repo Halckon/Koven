@@ -13,8 +13,8 @@ use lang_frontend::{
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
 use super::{
-    MISSING_INTERFACE_MEMBER_CODE, build_single_file_edit, format_type_in_scope, ranges_overlap,
-    symbol_name_in_unit,
+    CONFLICTING_INTERFACE_DEFAULT_CODE, MISSING_INTERFACE_MEMBER_CODE, build_single_file_edit,
+    format_type_in_scope, ranges_overlap, symbol_name_in_unit,
 };
 use crate::{
     position_adapter::{PositionMappingError, span_range, utf16_position},
@@ -42,7 +42,9 @@ pub(super) fn add_missing_interface_member_actions(
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut handled_decls: BTreeSet<DeclarationId> = BTreeSet::new();
     for diag in snapshot.diagnostics() {
-        if diag.code().to_string() != MISSING_INTERFACE_MEMBER_CODE
+        let diag_code = diag.code().to_string();
+        if (diag_code != MISSING_INTERFACE_MEMBER_CODE
+            && diag_code != CONFLICTING_INTERFACE_DEFAULT_CODE)
             || diag.primary_span().source_id() != source_id
         {
             continue;
@@ -184,22 +186,22 @@ pub(super) fn add_missing_interface_member_actions(
                         &subst_slice,
                     ),
                 );
-                let uniquely_defaulted = default_method_counts
+                let default_count = default_method_counts
                     .iter()
-                    .any(|(k, count)| *k == sig_key && *count == 1);
+                    .find_map(|(k, count)| (*k == sig_key).then_some(*count))
+                    .unwrap_or(0);
+                let needs_override = crate::scope_query::is_abstract_interface_method(
+                    parsed_files,
+                    member.name_span(),
+                ) || default_count > 1;
                 if existing_methods.contains(&sig_key)
-                    || uniquely_defaulted
+                    || default_count == 1
+                    || !needs_override
                     || seen_sigs.contains(&sig_key)
                 {
                     continue;
                 }
                 seen_sigs.push(sig_key);
-                if !crate::scope_query::is_abstract_interface_method(
-                    parsed_files,
-                    member.name_span(),
-                ) {
-                    continue;
-                }
                 let mut occupied = owner_tp_names.clone();
                 let mut renamed_tps: BTreeMap<UnitSymbolId, String> = BTreeMap::new();
                 for &tp_sym in member.type_parameters() {

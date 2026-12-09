@@ -30,6 +30,7 @@ use crate::{
 
 const UNRESOLVED_NAME_CODE: &str = "L0080";
 const MISSING_INTERFACE_MEMBER_CODE: &str = "L0101";
+const CONFLICTING_INTERFACE_DEFAULT_CODE: &str = "L0102";
 
 /// 为当前文档的选定范围生成快速修复与重构 CodeAction（自动导入、添加显式类型标注）。
 #[allow(clippy::too_many_arguments)]
