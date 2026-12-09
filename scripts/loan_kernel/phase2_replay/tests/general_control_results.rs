@@ -27,6 +27,9 @@ fun two(own a: R, b: Boolean) {}\n\
 fun mk(n: Int): R = R(n)\n\
 fun view(h: H): borrow R from h = h.r\n\
 fun mkh(): H = H(R(1), listOf<R>())\n\
+class N(val r: R?, val n: Int)\n\
+fun mkn(): N = N(R(1), 1)\n\
+fun mkl(): List<R?> = listOf()\n\
 fun pair2(a: R, b: Boolean) {}\n";
 
 /// 首个拒绝的码与相对 `fun f` 的偏移；范围外时 panic。
@@ -317,6 +320,13 @@ fn moving_a_component_out_of_a_temporary_stays_out_of_scope() {
         "fun f(own h: R) { take(mkh().r); take(h) }",
         "fun f(own h: R, d: Boolean) { val r = H(R(1), listOf<R>()).r; take(h) }",
         "fun f(own h: R, d: Boolean) { val r = mkh().l[0]; take(h) }",
+        // L0132、L0136：`!!` 同样移出被包住的字段或元素，读取位置也一样（第六切片复审发现）。
+        "fun f(own g: R) { take(mkn().r!!); take(g) }",
+        "fun f(own g: R) { look(mkn().r!!); take(g) }",
+        "fun f(own g: R) { val i = mkn().r!!.id; take(g) }",
+        "fun f(own g: R) { take((mkn().r)!!); take(g) }",
+        "fun f(own g: R, d: Boolean) { take(if (d) mkn().r!! else R(3)); take(g) }",
+        "fun f(own g: R) { look(mkl()[0]!!); take(g) }",
     ] {
         assert!(
             project(&format!("{PRE}{function}\n"), "f").is_err(),

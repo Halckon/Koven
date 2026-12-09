@@ -156,6 +156,10 @@ impl Builder<'_> {
                     if self.touches(*index)? {
                         return Err("general: index touches a tracked value".into());
                     }
+                    // 下标不逐项投影，其中的跳转会被忽略。
+                    if self.has_jump(*index)? {
+                        return Err("general: jump inside an index".into());
+                    }
                     current = *receiver;
                 }
                 Expression::Name if current != expr => {
@@ -189,23 +193,45 @@ impl Builder<'_> {
         }
         // 不论根是跟踪值还是临时值（调用、构造、控制表达式的结果），前端对移出移动专属字段报
         // L0132、元素报 L0136。
+        if self.component(current)? {
+            return Err("general: moves a component of a value".into());
+        }
+        Ok(())
+    }
+
+    /// 表达式（括号透明）是否为移动专属的成员或元素。
+    fn component(&self, expr: ExpressionId) -> Result<bool, String> {
+        let expr = self.ungroup(expr)?;
         if !matches!(
-            self.src.expression(current)?.payload(),
+            self.src.expression(expr)?.payload(),
             Expression::Member { .. } | Expression::Index { .. }
         ) {
-            return Ok(());
+            return Ok(false);
         }
         let ty = self
             .src
             .typed
-            .expression_type(self.src.id(current))
+            .expression_type(self.src.id(expr))
             .ok_or("general: unresolved component type")?;
-        if crate::host::type_class(self.src.typed, ty)?
-            != koven_offline_kernel::input::TypeClass::Copyable
-        {
-            return Err("general: moves a component of a value".into());
-        }
-        Ok(())
+        Ok(crate::host::type_class(self.src.typed, ty)?
+            != koven_offline_kernel::input::TypeClass::Copyable)
+    }
+
+    /// 子树中是否出现 `return`、`break`、`continue` 或 `?` 传播。
+    fn has_jump(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        Ok(self.src.ast.expressions().iter().any(|(_, node)| {
+            let inner = node.span();
+            span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(
+                    node.payload(),
+                    Expression::Return { .. }
+                        | Expression::Break { .. }
+                        | Expression::Continue { .. }
+                        | Expression::Propagate { .. }
+                )
+        }))
     }
 
     /// 未解析调用的被调形状，仅用于归类范围外原因。
@@ -290,6 +316,10 @@ impl Builder<'_> {
                 // 前端在读取位置（成员 receiver、Borrow 实参、条件）同样把 `!!` 的操作数移出。
                 if self.touches(*operand)? {
                     return Err("general: non-null or elvis operand moves a tracked value".into());
+                }
+                // 被包住的若是移动专属字段或元素（根可以是临时值），即部分移出（L0132、L0136）。
+                if self.component(*operand)? {
+                    return Err("general: moves a component of a value".into());
                 }
                 self.read_expr(*operand)?
             }

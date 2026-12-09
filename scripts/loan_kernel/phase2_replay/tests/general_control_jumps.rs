@@ -231,3 +231,18 @@ fn a_returned_value_that_touches_a_reserved_root_stays_out_of_scope() {
         "{function}"
     );
 }
+
+#[test]
+fn a_jump_inside_an_unprojected_index_stays_out_of_scope() {
+    // Borrow 实参的字段或下标链不逐项投影，下标中的跳转会被忽略：前端对之后使用 `k` 报 L0131
+    // （第六切片复审发现，改动之前已存在）。
+    for function in [
+        "fun f(own h: H, own g: R, c: Boolean, d: Boolean) { var k = g; while (c) { take(k); look(h.l[if (d) { break } else { 0 }]); k = R(1) }; take(k) }",
+        "fun f(own h: H, own g: R, c: Boolean, d: Boolean) { var k = g; while (c) { two(k, look(h.l[if (d) { continue } else { 0 }])); k = R(1) } }",
+    ] {
+        assert!(
+            project(&format!("{PRE}{function}\n"), "f").is_err(),
+            "{function}"
+        );
+    }
+}
