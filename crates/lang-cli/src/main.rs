@@ -55,11 +55,30 @@ enum MessageFormat {
     Json,
 }
 
+/// 编译管线工作线程的栈预留（SPEC-0911）。所有权数据流与 drop planner 的递归深度随源码嵌套
+/// 线性增长；parser 预算（1024 单位）内最深的合法嵌套在 release 下也超过 8 MiB 主线程栈，
+/// debug 下超过 32 MiB。这里只预留虚拟地址，页面按实际触及提交。
+const COMPILER_STACK_SIZE: usize = 256 * 1024 * 1024;
+
 fn main() -> ExitCode {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let mut stdout = std::io::stdout().lock();
-    let mut stderr = std::io::stderr().lock();
-    run(&arguments, &mut stdout, &mut stderr)
+    let worker = std::thread::Builder::new()
+        .name("kovenc".to_owned())
+        .stack_size(COMPILER_STACK_SIZE)
+        .spawn(move || {
+            let mut stdout = std::io::stdout().lock();
+            let mut stderr = std::io::stderr().lock();
+            run(&arguments, &mut stdout, &mut stderr)
+        });
+    match worker {
+        Ok(worker) => worker
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(error) => {
+            eprintln!("error: kovenc could not start its compiler thread: {error}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -> ExitCode {
