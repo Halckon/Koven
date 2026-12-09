@@ -165,3 +165,44 @@ pub(super) fn function_type_signature_entry(
     }
     None
 }
+
+/// 根据已输入实参数量与当前具名实参前缀，选择最匹配的重载索引与参数索引。
+pub(super) fn select_active_signature_and_parameter(
+    entries: &[SignatureEntry],
+    comma_count: u32,
+    active_named_arg: Option<&str>,
+) -> (u32, u32) {
+    let min_arity = comma_count as usize + 1;
+    if let Some(label) = active_named_arg {
+        if let Some((sig_idx, param_idx)) = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.param_names.len() >= min_arity)
+            .find_map(|(i, e)| {
+                e.param_names
+                    .iter()
+                    .position(|p| p == label)
+                    .map(|p| (i, p))
+            })
+        {
+            return (sig_idx as u32, param_idx as u32);
+        }
+        if let Some((sig_idx, param_idx)) = entries.iter().enumerate().find_map(|(i, e)| {
+            e.param_names
+                .iter()
+                .position(|p| p == label)
+                .map(|p| (i, p))
+        }) {
+            return (sig_idx as u32, param_idx as u32);
+        }
+    }
+    let active_signature = if comma_count > 0 {
+        entries
+            .iter()
+            .position(|e| e.param_names.len() >= min_arity)
+            .unwrap_or(0) as u32
+    } else {
+        0
+    };
+    (active_signature, comma_count)
+}

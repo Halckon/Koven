@@ -455,3 +455,105 @@ fn l0101_quickfix_skips_super_interface_method_implemented_by_sub_interface_defa
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn signature_help_selects_matching_overload_for_positional_and_named_arguments() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///workspace/overload_sig.ko".parse().expect("uri");
+    let src = "fun render(a: Int): Int = a\n\
+               fun render(a: Int, label: String): Int = a\n\
+               fun demo(): Int {\n\
+                   val x = render(1, \n\
+                   val y = render(label = \n\
+                   0\n\
+               }\n";
+
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                uri.clone(),
+                "koven".to_owned(),
+                1,
+                src.to_owned(),
+            ),
+        })
+        .expect("open"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. Positional second argument `render(1, |`: must select the 2-param overload (index 1).
+    let pos_marker = "render(1, ";
+    let pos_idx = src.find(pos_marker).expect("pos_marker") + pos_marker.len();
+    let pos_line = src[..pos_idx].bytes().filter(|&b| b == b'\n').count() as u32;
+    let pos_col = (pos_idx - src[..pos_idx].rfind('\n').map_or(0, |i| i + 1)) as u32;
+    send_request(
+        &client,
+        RequestId::from(1250_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: lsp_types::Position::new(pos_line, pos_col),
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sig help positional"),
+    );
+    let resp = receive_response(&client);
+    let sig: lsp_types::SignatureHelp =
+        serde_json::from_value(resp.response_result.expect("ok")).expect("sig");
+    assert_eq!(sig.signatures.len(), 2, "expected 2 overloads: {sig:?}");
+    assert_eq!(
+        sig.active_signature,
+        Some(1),
+        "expected 2-param overload to be active for `render(1, `: {sig:?}"
+    );
+    assert_eq!(sig.active_parameter, Some(1), "active param: {sig:?}");
+
+    // 2. Named argument `render(label = |`: must select the overload containing `label` (index 1)
+    // and highlight `label` (parameter index 1).
+    let named_marker = "render(label = ";
+    let named_idx = src.find(named_marker).expect("named_marker") + named_marker.len();
+    let named_line = src[..named_idx].bytes().filter(|&b| b == b'\n').count() as u32;
+    let named_col = (named_idx - src[..named_idx].rfind('\n').map_or(0, |i| i + 1)) as u32;
+    send_request(
+        &client,
+        RequestId::from(1251_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri),
+                position: lsp_types::Position::new(named_line, named_col),
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sig help named"),
+    );
+    let resp2 = receive_response(&client);
+    let sig2: lsp_types::SignatureHelp =
+        serde_json::from_value(resp2.response_result.expect("ok")).expect("sig2");
+    assert_eq!(sig2.signatures.len(), 2, "expected 2 overloads: {sig2:?}");
+    assert_eq!(
+        sig2.active_signature,
+        Some(1),
+        "expected overload with `label` to be active for `render(label = `: {sig2:?}"
+    );
+    assert_eq!(
+        sig2.active_parameter,
+        Some(1),
+        "expected `label` parameter index 1: {sig2:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

@@ -21,6 +21,7 @@ use lsp_types::SignatureHelp;
 use self::format::{
     SignatureEntry, callable_signature_entry, callable_signature_entry_with_substitutions,
     fields_constructor_signature_entry, function_type_signature_entry,
+    select_active_signature_and_parameter,
 };
 use crate::{
     ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
@@ -419,19 +420,12 @@ pub(crate) fn signature_help_at(
         return None;
     }
 
-    let active_parameter = active_named_arg
-        .and_then(|label| {
-            entries[0]
-                .param_names
-                .iter()
-                .position(|p| p == label)
-                .map(|i| i as u32)
-        })
-        .unwrap_or(comma_count);
+    let (active_signature, active_parameter) =
+        select_active_signature_and_parameter(&entries, comma_count, active_named_arg);
 
     Some(SignatureHelp {
         signatures: entries.into_iter().map(|e| e.info).collect(),
-        active_signature: Some(0),
+        active_signature: Some(active_signature),
         active_parameter: Some(active_parameter),
     })
 }
