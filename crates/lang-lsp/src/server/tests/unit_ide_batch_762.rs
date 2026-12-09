@@ -688,3 +688,81 @@ fn auto_import_completion_includes_same_name_declarations_from_multiple_packages
         .expect("clean exit");
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn implementation_of_interface_method_includes_sub_interface_default_and_skips_abstract() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///workspace/sub_iface_impl.ko".parse().expect("uri");
+    let src = "interface Base {\n    fun ping(): Int\n}\n\
+               interface AbstractSub : Base {\n    fun ping(): Int\n}\n\
+               interface DefaultSub : Base {\n    fun ping(): Int = 1\n}\n\
+               class Impl : Base {\n    override fun ping(): Int = 2\n}\n";
+
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                uri.clone(),
+                "koven".to_owned(),
+                1,
+                src.to_owned(),
+            ),
+        })
+        .expect("open"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let base_ping_pos = position_of(src, "ping", 0);
+    let default_sub_ping_line = position_of(src, "ping", 2).line;
+    let impl_ping_line = position_of(src, "ping", 3).line;
+    let abstract_sub_ping_line = position_of(src, "ping", 1).line;
+
+    send_request(
+        &client,
+        RequestId::from(1270_i32),
+        lsp_types::request::GotoImplementation::METHOD,
+        serde_json::to_value(lsp_types::GotoDefinitionParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri),
+                position: base_ping_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("implementation"),
+    );
+    let resp = receive_response(&client);
+    let goto: lsp_types::GotoDefinitionResponse =
+        serde_json::from_value(resp.response_result.expect("ok")).expect("goto");
+    let locs = match goto {
+        lsp_types::GotoDefinitionResponse::Scalar(l) => vec![l],
+        lsp_types::GotoDefinitionResponse::Array(ls) => ls,
+        lsp_types::GotoDefinitionResponse::Link(ls) => ls
+            .into_iter()
+            .map(|l| lsp_types::Location::new(l.target_uri, l.target_selection_range))
+            .collect(),
+    };
+    let lines: Vec<u32> = locs.iter().map(|l| l.range.start.line).collect();
+    assert!(
+        lines.contains(&default_sub_ping_line),
+        "expected DefaultSub.ping (line {default_sub_ping_line}) in implementations, got lines: {lines:?}"
+    );
+    assert!(
+        lines.contains(&impl_ping_line),
+        "expected Impl.ping (line {impl_ping_line}) in implementations, got lines: {lines:?}"
+    );
+    assert!(
+        !lines.contains(&abstract_sub_ping_line),
+        "must not include abstract AbstractSub.ping (line {abstract_sub_ping_line}), got lines: {lines:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
