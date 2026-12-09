@@ -7,6 +7,7 @@
 mod borrow_for;
 mod borrow_local;
 mod borrow_return;
+mod control;
 mod expr;
 
 use crate::host::{bytes, function, type_class, with_source};

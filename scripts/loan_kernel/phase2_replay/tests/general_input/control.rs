@@ -1,0 +1,154 @@
+//! 控制流投影：`if`/`when` 的建块与臂尾结果（前端 `control_result_usage`），以及跳转离开时取走
+//! 外层调用中已求值的 own 实参。
+use super::Builder;
+use koven_offline_kernel::input::{Argument, Edge, Op};
+use lang_frontend::{
+    ast::ExpressionId,
+    parser::{Expression, WhenCondition, WhenEntry},
+    type_checking::Copyability,
+};
+
+impl Builder<'_> {
+    /// 语句级表达式：控制流在此建立块，其余表达式按读取处理。
+    pub(super) fn expression_statement(&mut self, expr: ExpressionId) -> Result<(), String> {
+        let node = self.src.expression(expr)?;
+        match node.payload().clone() {
+            Expression::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let result = self.moves_result(expr)?;
+                self.read_expr(condition)?;
+                let (then_block, join) = (self.block(), self.block());
+                let else_block = if else_branch.is_some() {
+                    self.block()
+                } else {
+                    join
+                };
+                self.finish(Edge::Branch(then_block, else_block));
+                self.current = then_block;
+                self.result_arm(then_branch, result)?;
+                self.finish(Edge::Goto(join));
+                if let Some(otherwise) = else_branch {
+                    self.current = else_block;
+                    self.result_arm(otherwise, result)?;
+                    self.finish(Edge::Goto(join));
+                }
+                self.current = join;
+                Ok(())
+            }
+            Expression::When {
+                subject, entries, ..
+            } => {
+                let result = self.moves_result(expr)?;
+                if let Some(subject) = subject {
+                    self.read_expr(subject)?;
+                }
+                self.when(&entries, result)
+            }
+            Expression::Return { value, .. } => {
+                self.abandon_pending(0);
+                if let Some(value) = value {
+                    self.returned(value)?;
+                }
+                // 借用局部（含函数根作用域的）在返回值交付之后结束。
+                self.close_loans(0);
+                self.close_storage_to(0);
+                self.jump(Edge::Return);
+                Ok(())
+            }
+            Expression::Break { .. } | Expression::Continue { .. } => {
+                let is_break = matches!(node.payload(), Expression::Break { .. });
+                let inside = self.loops.len();
+                if inside == 0 {
+                    return Err("general: jump outside a loop".into());
+                }
+                self.abandon_pending(inside);
+                let target = self.loops.last().ok_or("general: jump outside a loop")?;
+                let (to, depth, provider) = (
+                    if is_break { target.exit } else { target.header },
+                    target.depth,
+                    target.provider.filter(|_| is_break),
+                );
+                self.close_to(depth);
+                // Guide 37.3：本轮作用域清理之后才结束 source 借用；continue 保留它。
+                if let Some(provider) = provider {
+                    self.push(Op::BorrowClose(provider), self.span);
+                }
+                self.jump(Edge::Goto(to));
+                Ok(())
+            }
+            _ => self.read_expr(expr),
+        }
+    }
+
+    /// 跳转离开时，循环层数不少于 `loops` 的调用中已求值的 own 实参被取走（`return` 传 0，取走全部）。
+    fn abandon_pending(&mut self, loops: usize) {
+        let taken: Vec<Argument> = self
+            .pending
+            .iter()
+            .filter(|(depth, _)| *depth >= loops)
+            .flat_map(|(_, owned)| owned.iter().copied())
+            .collect();
+        for argument in taken {
+            self.push(Op::Move(argument.local), argument.span);
+        }
+    }
+
+    /// 控制表达式的类型是否移动专属；是则各臂尾值被移出（前端 `control_result_usage`）。
+    fn moves_result(&self, expr: ExpressionId) -> Result<bool, String> {
+        let ty = self
+            .src
+            .typed
+            .expression_type(self.src.id(expr))
+            .ok_or("general: unresolved control result type")?;
+        match self.src.typed.copyability(ty) {
+            Copyability::MoveOnly => Ok(true),
+            Copyability::Copyable => Ok(false),
+            _ => Err("general: unresolved control result type".into()),
+        }
+    }
+
+    /// `if`/`when` 臂交出的移动专属尾值。跳转仍是跳转；嵌套的控制表达式按自身类型处理臂尾。
+    pub(super) fn result_value(&mut self, expr: ExpressionId) -> Result<(), String> {
+        match self.src.expression(expr)?.payload() {
+            Expression::Return { .. }
+            | Expression::Break { .. }
+            | Expression::Continue { .. }
+            | Expression::If { .. }
+            | Expression::When { .. } => self.expression_statement(expr),
+            _ => self.consume(expr),
+        }
+    }
+
+    /// 逐个条件测试 `when` 的各臂；没有 else 臂时，最后一次测试失败直接汇合。
+    fn when(&mut self, entries: &[WhenEntry], result: bool) -> Result<(), String> {
+        let join = self.block();
+        for entry in entries {
+            if entry.else_span.is_some() {
+                self.result_arm(entry.body, result)?;
+                self.finish(Edge::Goto(join));
+                self.current = join;
+                return Ok(());
+            }
+            for condition in &entry.conditions {
+                match condition {
+                    WhenCondition::Expression(expression)
+                    | WhenCondition::Contains { expression, .. } => self.read_expr(*expression)?,
+                    WhenCondition::TypeTest { .. } => {}
+                }
+            }
+            let (body, next) = (self.block(), self.block());
+            self.finish(Edge::Branch(body, next));
+            self.current = body;
+            self.result_arm(entry.body, result)?;
+            self.finish(Edge::Goto(join));
+            self.current = next;
+        }
+        self.finish(Edge::Goto(join));
+        self.current = join;
+        Ok(())
+    }
+}
