@@ -1,0 +1,85 @@
+//! 借用式 `for`（跨语句借用 P3，Guide 12 §37）：source 借用覆盖整个循环体与回边。
+//!
+//! 具名 owned source（跟踪槽或以它为根的字段链）在 source 求值后开启隐藏借用，在正常耗尽、
+//! `break`（本轮作用域清理之后）与 `return`（返回值交付之后）结束；`continue` 保留它。
+//! temporary source 由隐藏 owner 承接，没有别名，只需求值。元素与解构分量 binding 是本轮的
+//! Borrow：移动专属的按借用形参处理，可读取、可作 Borrow 实参，交付或独占使用报告范围外；
+//! source 借用已在整个循环体保护根，元素不需要单独的内核借用。
+use super::{Builder, Val, borrow_local::Loan};
+use koven_offline_kernel::input::{Argument, BorrowId, Op, Span};
+use lang_frontend::{
+    ast::ExpressionId,
+    name_resolution::UnitSymbolId,
+    parser::{BinaryOperator, Expression, NameMarker},
+};
+
+impl Builder<'_> {
+    /// 把移动专属的循环 binding 登记为借用值。
+    pub(super) fn borrow_elements(&mut self, names: &[NameMarker]) -> Result<(), String> {
+        let resolution = self.src.names.source_units()[self.src.unit.index()].resolution();
+        for marker in names {
+            let NameMarker::Present(span) = marker else {
+                continue;
+            };
+            let Some(symbol) = resolution.symbols().iter().find(|s| s.span() == *span) else {
+                return Err("general: unresolved binding".into());
+            };
+            let symbol = UnitSymbolId::new(self.src.unit, symbol.id());
+            if self.move_only(symbol)?.is_some() {
+                self.borrowed.push(symbol);
+            }
+        }
+        Ok(())
+    }
+
+    /// 求值 source，并在需要时开启覆盖整个循环的隐藏借用。`at` 是 `for` 语句区间。
+    pub(super) fn provider(
+        &mut self,
+        source: ExpressionId,
+        at: Span,
+    ) -> Result<Option<BorrowId>, String> {
+        let inner = self.ungroup(source)?;
+        let root = match self.src.expression(inner)?.payload() {
+            Expression::Name | Expression::Member { .. } => self.chain_root(inner)?,
+            // 调用与（非 `?:`）二元运算交出新值，由隐藏 owner 承接，不与任何具名值别名。
+            Expression::Call { .. } => None,
+            Expression::Binary { operator, .. } if *operator != BinaryOperator::Elvis => None,
+            _ => return Err("general: loop source shape".into()),
+        };
+        let Some(root) = root else {
+            if matches!(
+                self.src.expression(inner)?.payload(),
+                Expression::Member { .. }
+            ) {
+                // 非字段成员（内建 size、Map 视图等）的来源关系未建模。
+                return Err("general: loop source shape".into());
+            }
+            self.read_expr(source)?;
+            return Ok(None);
+        };
+        match self.name(root)? {
+            Some(Val::Place(local, _)) => {
+                let span = self.chain_span(inner)?;
+                let borrow = self.loans.len();
+                self.loans.push(Loan {
+                    symbol: None,
+                    root: local,
+                    parent: None,
+                    scope: self.scopes.len() - 1,
+                    open: true,
+                });
+                let source = Argument { local, span };
+                self.push(Op::BorrowOpen { borrow, source }, at);
+                Ok(Some(borrow))
+            }
+            // 借用局部所在块含 `for`，不是直线块，它持有到作用域退出，覆盖整个循环。
+            Some(Val::Loan(loan, use_at)) => {
+                self.push(Op::BorrowUse(loan), use_at);
+                Ok(None)
+            }
+            // Borrow/Inout 形参不可移动；其余名称不涉及跟踪槽。
+            Some(Val::Borrowed | Val::Other) => Ok(None),
+            None => Err("general: loop source shape".into()),
+        }
+    }
+}
