@@ -1,8 +1,8 @@
-# Koven v0.68：程序入口、Runtime 与标准库
+# Koven v0.69：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.68） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.69） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.68 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.69 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -367,7 +367,18 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 | `text.trim(): String`、`text.trimStart(): String`、`text.trimEnd(): String`（v0.67） | 去掉两端／开头／结尾连续的空白 scalar，空白集合同 Kotlin `Char.isWhitespace`：U+0009–000D、U+001C–0020、U+00A0、U+1680、U+2000–200A、U+2028、U+2029、U+202F、U+205F、U+3000；返回复制的新 String，源仍有效；全为空白时得空串 |
 | `text.toCharArray(): Array<Char>`（v0.68） | 按 UTF-8 逐个解码为 Unicode scalar，每个 scalar 恰好一个 `Char`（不同于 Kotlin 的 UTF-16 单元）；返回独立复制的数组，改写元素不影响源；空串得空数组 |
 
-`TextError` 分类为 InvalidUtf8(offset)、InvalidRange、NotScalarBoundary、EmptySeparator；
+`buildString(body: (inout StringBuilder) -> Unit): String`（v0.69）以空的 `StringBuilder` 调用 `body`，
+结束后返回其内容的独立 String。`StringBuilder` 是 `koven.text` 声明的 move-only class：用户代码可在签名中
+写出该类型并以 `inout` 转交，但不能构造它（L0143）、不能读取其存储；因此其内容始终是合法 UTF-8。
+
+| `StringBuilder` 成员（v0.69） | 合同 |
+|---|---|
+| `append(text: String): Unit` | 追加 `text` 的全部 UTF-8 字节 |
+| `append(value: Char): Unit`、`append(value: Byte/Short/Int/Long/UByte/UShort/UInt/ULong/Float/Double): Unit` | 追加 `"${value}"` 的文本 |
+| `byteLength(): Int` | 当前内容的 UTF-8 字节数 |
+| `clear(): Unit` | 清空内容，之后可继续追加 |
+| `toString(): String` | 返回当前内容的独立复制，之后的追加不影响已返回的 String |
+
 `ParseError` 为 InvalidDigit(offset)、MissingDigits、OutOfRange。偏移均从 0 开始计字节。
 `InvalidUtf8(offset)` 指向第一个无法完整解码的 UTF-8 序列的起始字节：
 `41 E2 28 A1` 与截断的 `41 E2 82` 均返回 1；孤立 continuation byte 指向自身。

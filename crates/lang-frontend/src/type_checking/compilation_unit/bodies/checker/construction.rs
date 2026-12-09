@@ -9,10 +9,10 @@ use crate::{
     parser::{CallArgument, Expression},
     source::Span,
     type_checking::{
-        CompilationUnitTypeError, ExternalTypeBinding, IntrinsicTypeConstructor, NominalKind,
-        ParameterMode, TypeCheckingError, UnitConstructionArgumentDescriptor,
-        UnitConstructionDescriptor, UnitConstructionInstanceKey, UnitConstructionTarget,
-        UnitExpressionId, UnitFieldSignature, UnitTypeId, UnitTypeKind,
+        CompilationUnitTypeError, ExternalTypeBinding, IntrinsicTypeConstructor, ParameterMode,
+        TypeCheckingError, UnitConstructionArgumentDescriptor, UnitConstructionDescriptor,
+        UnitConstructionInstanceKey, UnitConstructionTarget, UnitExpressionId, UnitFieldSignature,
+        UnitTypeId, UnitTypeKind,
         argument_mapping::{MappedParameter, map_arguments},
     },
 };
@@ -317,7 +317,7 @@ impl BodyChecker<'_> {
                 .declaration(*declaration)
                 .and_then(|signature| signature.nominal())
                 .map(|nominal| {
-                    if matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass) {
+                    if self.is_constructible_nominal(source, *declaration, nominal.kind()) {
                         Target::Nominal(*declaration)
                     } else {
                         Target::Invalid

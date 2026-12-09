@@ -1414,6 +1414,7 @@
   <path d="M 55436 294 C 55436 326, 53324 344, 53324 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 62300 138 C 62300 170, 55700 188, 55700 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 55700 294 C 55700 326, 53588 344, 53588 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 62828 156 C 62828 188, 55964 188, 55964 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -4935,4 +4936,9 @@
   <text x="62828" y="105" text-anchor="middle" font-size="13">lambda 与 calla</text>
   <text x="62828" y="123" text-anchor="middle" font-size="13">ble view 的 ino</text>
   <text x="62828" y="141" text-anchor="middle" font-size="13">ut 参数</text>
+  <rect x="55844" y="220" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="55964" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0913</text>
+  <text x="55964" y="261" text-anchor="middle" font-size="13">koven.text Str</text>
+  <text x="55964" y="279" text-anchor="middle" font-size="13">ingBuilder 与 b</text>
+  <text x="55964" y="297" text-anchor="middle" font-size="13">uildString</text>
 </svg>

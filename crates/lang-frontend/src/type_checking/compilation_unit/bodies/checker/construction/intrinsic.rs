@@ -1,9 +1,9 @@
-//! compilation-unit compiler-bound `Box` / `Rc` construction。
+//! compilation-unit compiler-bound `Box` / `Rc` construction，以及受信 text 源 `StringBuilder` 的构造闸门。
 
 use crate::{
     ast::{ExpressionId, TypeRefId},
     diagnostic::codes,
-    name_resolution::SourceUnitId,
+    name_resolution::{DeclarationId, SourceUnitId},
     parser::CallArgument,
     source::Span,
     type_checking::{
@@ -361,5 +361,28 @@ impl BodyChecker<'_> {
                     NominalKind::ValueClass | NominalKind::EnumClass
                 )
             })
+    }
+
+    /// class / value class 可构造；SPEC-0913：受信 text 标准源声明的 `StringBuilder`
+    /// 只允许在受信 text 源内构造。其存储为原始 UTF-8 字节，用户若可直接构造就能放入
+    /// 非法字节并经 `toString` 交付非法 String；用户只能经 `buildString` 取得 inout 视图。
+    pub(super) fn is_constructible_nominal(
+        &self,
+        source: SourceUnitId,
+        declaration: DeclarationId,
+        kind: NominalKind,
+    ) -> bool {
+        if !matches!(kind, NominalKind::Class | NominalKind::ValueClass) {
+            return false;
+        }
+        let name_span = self.names.index().declarations()[declaration.index()].name_span();
+        let trusted_builder = self
+            .environment
+            .is_authorized_text_source(name_span.source_id())
+            && self.sources.slice(name_span) == Ok("StringBuilder");
+        !trusted_builder
+            || self
+                .environment
+                .is_authorized_text_source(self.file(source).source_id())
     }
 }

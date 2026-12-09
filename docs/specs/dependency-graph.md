@@ -188,6 +188,7 @@ subgraph Gactive["现行 active"]
   S0910["S0910<br/>V1 验收程序源对齐现行 Guide"]
   S0911["S0911<br/>编译管线运行在固定大栈线程"]
   S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
+  S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -375,6 +376,7 @@ S0905 --> S0797
 S0906 --> S0907
 S0908 --> S0909
 S0909 --> S0910
+S0912 --> S0913
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -589,6 +591,7 @@ ARCH --> S0872
 | SPEC-0910 | active | [0910-v1-program-source-alignment.md](active/0910-v1-program-source-alignment.md) |
 | SPEC-0911 | active | [0911-compiler-thread-stack.md](active/0911-compiler-thread-stack.md) |
 | SPEC-0912 | active | [0912-inout-lambda-parameters.md](active/0912-inout-lambda-parameters.md) |
+| SPEC-0913 | active | [0913-string-builder.md](active/0913-string-builder.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

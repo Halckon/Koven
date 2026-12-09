@@ -348,3 +348,52 @@ borrow fun String.lines(): Array<String> = textLines(this)
 
 borrow fun String.split(separator: String): Result<Array<String>, TextError> =
     textSplit(this, separator)
+
+// SPEC-0913：可增长的 UTF-8 文本缓冲。构造只允许在受信 text 标准源内发生（前端闸门），
+// 用户经 buildString 取得 inout 视图；所有追加都来自合法 String，存储始终是合法 UTF-8。
+class StringBuilder(private var bytes: MutableList<UByte>) {
+    inout fun append(text: String): Unit {
+        val length = textByteLength(text)
+        var offset = 0
+        while (offset < length) {
+            this.bytes.add(textByteAt(text, offset))
+            offset = offset + 1
+        }
+    }
+
+    // Char 与数值按插值（Display.toString）的文本追加。
+    inout fun append(value: Char): Unit { this.append("${value}") }
+    inout fun append(value: Byte): Unit { this.append("${value}") }
+    inout fun append(value: Short): Unit { this.append("${value}") }
+    inout fun append(value: Int): Unit { this.append("${value}") }
+    inout fun append(value: Long): Unit { this.append("${value}") }
+    inout fun append(value: UByte): Unit { this.append("${value}") }
+    inout fun append(value: UShort): Unit { this.append("${value}") }
+    inout fun append(value: UInt): Unit { this.append("${value}") }
+    inout fun append(value: ULong): Unit { this.append("${value}") }
+    inout fun append(value: Float): Unit { this.append("${value}") }
+    inout fun append(value: Double): Unit { this.append("${value}") }
+
+    borrow fun byteLength(): Int = this.bytes.size
+
+    // 字段上的 MutableList.clear 尚未进入后端准入；整体替换为空缓冲，旧缓冲随即析构。
+    inout fun clear(): Unit { this.bytes = MutableList<UByte>() }
+
+    // 逐字节复制到独立数组再交给 textCopyBytes；生成器 lambda 不捕获 this。
+    borrow fun toString(): String {
+        val size = this.bytes.size
+        var copy = Array<UByte>(size, { _index -> 0u })
+        var index = 0
+        while (index < size) {
+            copy[index] = this.bytes[index]
+            index = index + 1
+        }
+        return textCopyBytes(copy)
+    }
+}
+
+fun buildString(body: (inout StringBuilder) -> Unit): String {
+    var builder = StringBuilder(MutableList<UByte>())
+    body(&builder)
+    return builder.toString()
+}
