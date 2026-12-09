@@ -1,8 +1,8 @@
-# Koven v0.69：一致性、Phase 与实施边界
+# Koven v0.70：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.69） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.69 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -589,3 +589,9 @@ Phase 4 双入口覆盖一至四字节 scalar、空串，以及改写结果元�
 v0.69 继承 v0.68，[`koven.text`](13-program-runtime-standard-library.md) 启用 `StringBuilder` 与 `buildString`。
 构造只在受信 text 标准源内发生；Phase 4 双入口覆盖多字节追加、`byteLength`、`clear` 后重用、`toString`
 快照、Char 与全部数值重载、`inout` 转交，以及用户构造、复制和存储访问的拒绝。
+
+## v0.70 启用边界
+
+v0.70 继承 v0.69，[Guide 07 泛型推导](07-calls-lambdas-closures.md#泛型-callable-实例化与-overload-lambda-隔离)允许唯一
+候选的无参 lambda 以尾值参与推导。Phase 2 覆盖普通与 `move` literal、与其他实参共同推导、Transferable 上界，
+以及带参 lambda、jump 结尾和 overload 候选保持不推导。

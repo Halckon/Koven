@@ -27,6 +27,8 @@ mod inout_lambda_parameters;
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/lambda_tail_inference.rs"]
+mod lambda_tail_inference;
 #[path = "native_cli/map_membership.rs"]
 mod map_membership;
 #[path = "native_cli/numeric_iteration.rs"]
