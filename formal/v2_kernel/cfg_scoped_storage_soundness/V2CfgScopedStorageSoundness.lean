@@ -8,6 +8,11 @@
     - `init i` requires `storage[i] = present` AND `values[i] = empty`, sets `values[i] := present`.
     - `move i` requires `storage[i] = present` AND `values[i] = present`, sets `values[i] := empty`.
     - `replaceFresh i` requires `storage[i] = present`, sets `values[i] := present`.
+    - `replaceFrom dst src` requires `storage[dst] = present`, `storage[src] = present`, and
+      `values[src] = present`; clears `values[src] := empty` then sets `values[dst] := present`
+      (preserving `values[dst] := present` on self-assign `dst == src`).
+    - `joinDual` merges two abstract dual states pointwise on both `storage` and `values`,
+      preserving concrete compatibility (`compatDual`).
     - `returnCheck` requires every scoped local (`scoped[i] = true`) to have `storage[i] = empty`.
 
   Zero Mathlib; pinned to Lean 4 v4.14.0.
@@ -34,12 +39,23 @@ def compatSlot : ConcSlot → AbsSlot → Prop
   | .present, .maybe => True
   | _, _ => False
 
+def joinSlot : AbsSlot → AbsSlot → AbsSlot
+  | .empty, .empty => .empty
+  | .present, .present => .present
+  | _, _ => .maybe
+
+def joinVec : List AbsSlot → List AbsSlot → List AbsSlot
+  | [], _ => []
+  | _, [] => []
+  | x :: xs, y :: ys => joinSlot x y :: joinVec xs ys
+
 inductive ScopedOp where
   | storageLive (i : Nat)
   | storageDead (i : Nat)
   | init (i : Nat)
   | move (i : Nat)
   | replaceFresh (i : Nat)
+  | replaceFrom (dst src : Nat)
   deriving DecidableEq, Repr
 
 structure ConcDual where
@@ -51,6 +67,9 @@ structure AbsDual where
   storage : List AbsSlot
   values : List AbsSlot
   deriving DecidableEq, Repr
+
+def joinDual (a b : AbsDual) : AbsDual :=
+  { storage := joinVec a.storage b.storage, values := joinVec a.values b.values }
 
 def getC (xs : List ConcSlot) (i : Nat) : ConcSlot := xs.getD i .empty
 def getA (xs : List AbsSlot) (i : Nat) : AbsSlot := xs.getD i .empty
@@ -73,6 +92,10 @@ def checkConc (op : ScopedOp) (c : ConcDual) : Bool :=
   | .init i => (getC c.storage i == .present) && (getC c.values i == .empty)
   | .move i => (getC c.storage i == .present) && (getC c.values i == .present)
   | .replaceFresh i => getC c.storage i == .present
+  | .replaceFrom dst src =>
+    (getC c.storage dst == .present) &&
+    (getC c.storage src == .present) &&
+    (getC c.values src == .present)
 
 def checkAbs (op : ScopedOp) (a : AbsDual) : Bool :=
   match op with
@@ -81,6 +104,10 @@ def checkAbs (op : ScopedOp) (a : AbsDual) : Bool :=
   | .init i => (getA a.storage i == .present) && (getA a.values i == .empty)
   | .move i => (getA a.storage i == .present) && (getA a.values i == .present)
   | .replaceFresh i => getA a.storage i == .present
+  | .replaceFrom dst src =>
+    (getA a.storage dst == .present) &&
+    (getA a.storage src == .present) &&
+    (getA a.values src == .present)
 
 def stepConc (op : ScopedOp) (c : ConcDual) : ConcDual :=
   match op with
@@ -89,6 +116,8 @@ def stepConc (op : ScopedOp) (c : ConcDual) : ConcDual :=
   | .init i => { c with values := setList c.values i .present }
   | .move i => { c with values := setList c.values i .empty }
   | .replaceFresh i => { c with values := setList c.values i .present }
+  | .replaceFrom dst src =>
+    { c with values := setList (setList c.values src .empty) dst .present }
 
 def stepAbs (op : ScopedOp) (a : AbsDual) : AbsDual :=
   match op with
@@ -97,6 +126,8 @@ def stepAbs (op : ScopedOp) (a : AbsDual) : AbsDual :=
   | .init i => { a with values := setList a.values i .present }
   | .move i => { a with values := setList a.values i .empty }
   | .replaceFresh i => { a with values := setList a.values i .present }
+  | .replaceFrom dst src =>
+    { a with values := setList (setList a.values src .empty) dst .present }
 
 def acceptAbs : List ScopedOp → AbsDual → Bool
   | [], _ => true
@@ -174,8 +205,63 @@ theorem setList_preserves_compatVec (c : List ConcSlot) (a : List AbsSlot)
     · exact hv
     · exact hcomp.2 j
 
+private theorem compatSlot_join_left (c : ConcSlot) (a b : AbsSlot)
+    (h : compatSlot c a) : compatSlot c (joinSlot a b) := by
+  cases c <;> cases a <;> cases b <;> simp_all [compatSlot, joinSlot]
+
+private theorem compatSlot_join_right (c : ConcSlot) (a b : AbsSlot)
+    (h : compatSlot c b) : compatSlot c (joinSlot a b) := by
+  cases c <;> cases a <;> cases b <;> simp_all [compatSlot, joinSlot]
+
+private theorem joinVec_length (a b : List AbsSlot) (hlen : a.length = b.length) :
+    (joinVec a b).length = a.length := by
+  induction a generalizing b with
+  | nil => cases b <;> simp [joinVec] at hlen ⊢
+  | cons x xs ih =>
+    cases b with
+    | nil => simp at hlen
+    | cons y ys =>
+      simp only [List.length_cons] at hlen
+      simp [joinVec, ih ys (Nat.succ.inj hlen)]
+
+private theorem getA_joinVec (a b : List AbsSlot) (hlen : a.length = b.length) (i : Nat) :
+    getA (joinVec a b) i = joinSlot (getA a i) (getA b i) := by
+  induction a generalizing b i with
+  | nil =>
+    cases b with
+    | nil => simp [joinVec, getA, List.getD, joinSlot]
+    | cons _ _ => simp at hlen
+  | cons x xs ih =>
+    cases b with
+    | nil => simp at hlen
+    | cons y ys =>
+      simp only [List.length_cons] at hlen
+      cases i with
+      | zero => simp [joinVec, getA, List.getD]
+      | succ k =>
+        simp only [joinVec, getA, List.getD, List.get?_cons_succ]
+        exact ih ys (Nat.succ.inj hlen) k
+
+private theorem compatVec_join_left (c : List ConcSlot) (a b : List AbsSlot)
+    (hcomp : compatVec c a) (hlen : a.length = b.length) :
+    compatVec c (joinVec a b) := by
+  constructor
+  · rw [joinVec_length a b hlen]; exact hcomp.1
+  · intro i
+    rw [getA_joinVec a b hlen i]
+    exact compatSlot_join_left _ _ _ (hcomp.2 i)
+
+private theorem compatVec_join_right (c : List ConcSlot) (a b : List AbsSlot)
+    (hcomp : compatVec c b) (hlen : a.length = b.length) :
+    compatVec c (joinVec a b) := by
+  constructor
+  · rw [joinVec_length a b hlen, hlen]; exact hcomp.1
+  · intro i
+    rw [getA_joinVec a b hlen i]
+    exact compatSlot_join_right _ _ _ (hcomp.2 i)
+
 -- ============================================================================
--- Main Theorems: Dual-Table Check Soundness, Preservation, Trace & Return Closure
+-- Main Theorems: Dual-Table Check Soundness, Preservation, Join, Trace & Return Closure
 -- ============================================================================
 
 theorem checkAbs_dual_sound (op : ScopedOp) (c : ConcDual) (a : AbsDual)
@@ -206,6 +292,18 @@ theorem checkAbs_dual_sound (op : ScopedOp) (c : ConcDual) (a : AbsDual)
     rw [hchk.1] at hs
     rw [hchk.2] at hv
     simp [checkConc, compat_present_forces_conc _ hs, compat_present_forces_conc _ hv]
+  | replaceFrom dst src =>
+    simp only [checkAbs, Bool.and_eq_true, beq_iff_eq] at hchk
+    have hsd := hcomp.1.2 dst
+    have hss := hcomp.1.2 src
+    have hvs := hcomp.2.2 src
+    rw [hchk.1.1] at hsd
+    rw [hchk.1.2] at hss
+    rw [hchk.2] at hvs
+    simp [checkConc,
+      compat_present_forces_conc _ hsd,
+      compat_present_forces_conc _ hss,
+      compat_present_forces_conc _ hvs]
 
 theorem step_preserves_compatDual (op : ScopedOp) (c : ConcDual) (a : AbsDual)
     (hcomp : compatDual c a) :
@@ -221,6 +319,27 @@ theorem step_preserves_compatDual (op : ScopedOp) (c : ConcDual) (a : AbsDual)
     exact ⟨hcomp.1, setList_preserves_compatVec _ _ i .present .present hcomp.2 trivial⟩
   | move i =>
     exact ⟨hcomp.1, setList_preserves_compatVec _ _ i .empty .empty hcomp.2 trivial⟩
+  | replaceFrom dst src =>
+    have h1 := setList_preserves_compatVec _ _ src .empty .empty hcomp.2 trivial
+    exact ⟨hcomp.1, setList_preserves_compatVec _ _ dst .present .present h1 trivial⟩
+
+/-- CFG branch join preserves concrete compatibility for the left predecessor on BOTH tables. -/
+theorem compatDual_join_left (c : ConcDual) (a b : AbsDual)
+    (hcomp : compatDual c a)
+    (hs : a.storage.length = b.storage.length)
+    (hv : a.values.length = b.values.length) :
+    compatDual c (joinDual a b) :=
+  ⟨compatVec_join_left c.storage a.storage b.storage hcomp.1 hs,
+   compatVec_join_left c.values a.values b.values hcomp.2 hv⟩
+
+/-- CFG branch join preserves concrete compatibility for the right predecessor on BOTH tables. -/
+theorem compatDual_join_right (c : ConcDual) (a b : AbsDual)
+    (hcomp : compatDual c b)
+    (hs : a.storage.length = b.storage.length)
+    (hv : a.values.length = b.values.length) :
+    compatDual c (joinDual a b) :=
+  ⟨compatVec_join_right c.storage a.storage b.storage hcomp.1 hs,
+   compatVec_join_right c.values a.values b.values hcomp.2 hv⟩
 
 theorem trace_dual_soundness (ops : List ScopedOp) (c : ConcDual) (a : AbsDual)
     (hcomp : compatDual c a) (hacc : acceptAbs ops a = true) :

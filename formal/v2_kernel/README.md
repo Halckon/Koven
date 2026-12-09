@@ -4,7 +4,7 @@
 
 本目录落实 [v2 内核形式化验证提案](../../docs/proposals/v2-kernel-formal-verification-plan.md) §2 / §4 与 [离线所有权内核形式化验证](../../docs/proposals/offline-kernel-formal-verification.md)（T1–T5 / F-5）的设计期小演算机证。所有模块保持零第三方依赖，不修改现行 Guide 规则，也不改变生产编译器路径。
 
-## 模块清单（25 包 / 208 条无界模型级定理）
+## 模块清单（25 包 / 216 条无界模型级定理）
 
 | 目录 | 模块 | 对应基底 / 性质 | 定理数 | 核心证明内容 |
 |---|---|---|---:|---|
@@ -23,16 +23,16 @@
 | `kb1_partial_move_and_replace` | `V2Kb1PartialMoveAndReplace` | K23 / K24 / K26 | 8 | `deinit` 外禁部分移出、内可移出（K23/K24）；部分移出阻断整值使用并精确扣减剩余析构数（K8）；`replace` 要求 `empty` 且保持整值可用与析构数不变（K26） |
 | `kb3_recursive_view_folding` | `V2Kb3RecursiveViewFolding` | K16（递归折叠） | 9 | 递归路径折叠幂等性、任意后缀有界深度折叠、保守前缀可靠性、递归边界覆盖任意深层访问，以及兄弟字段隔离与单调性 |
 | `kb2_closure_capture_and_escape` | `V2Kb2ClosureCaptureAndEscape` | 闭包 / L0137 / C3 | 7 | 零捕获全能力、独占捕获禁 `Copyable`（K8）、任意借用捕获触发 `L0137` 禁逃逸（无视 `from`）、只读 `Shareable` 捕获满足作用域并行 `Transferable` |
-| `cfg_scoped_storage_soundness` | `V2CfgScopedStorageSoundness` | 显式存储寿命双表 T3 | 9 | `storage` 与 `values` 双表相容保持、`StorageLive`/`StorageDead`/`Init`/`Move`/`ReplaceFresh` 全操作可靠性，以及 `Return` 边界无未关闭显式寿命槽 |
-| `kb1_break_and_temporary_cleanup` | `V2Kb1BreakAndTemporaryCleanup` | §66 `break` / §68 临时值 | 5 | 动作驱动的循环 `break` 局部零泄漏且外层不变、移走后 `break` 出口合流为 `maybeMoved`，以及多实参表达式中途失败逆序零泄漏 |
+| `cfg_scoped_storage_soundness` | `V2CfgScopedStorageSoundness` | 显式存储寿命双表 T3 | 11 | `storage` 与 `values` 双表相容保持、含 `ReplaceFrom` 全操作与 `joinDual` 分支合流可靠性，以及 `Return` 边界无未关闭显式寿命槽 |
+| `kb1_break_and_temporary_cleanup` | `V2Kb1BreakAndTemporaryCleanup` | §66 `break` / §68 临时值 | 6 | 单项消费式动作驱动清理（零泄漏、零重复析构、不掩盖重复 ID）、`break` 局部清零且外层不变，以及多实参表达式中途失败逆序零泄漏 |
 | `kb2_od1_binding_slot_and_substmt` | `V2Kb2Od1BindingSlotAndSubstmt` | OD1 A1 / §81 语句内活性 | 7 | 禁止裸借用参数与局部借用变量显式取址（保留字段投影与 `Slot`）；语句内细粒度活性严格精化整句近似，同时保证 `pending`（含两阶段父借用）与 `deinit` 持有者恒存活 |
-| `kb1_rc_weak_refcell_guard` | `V2Kb1RcWeakRefcellGuard` | §70 `Rc`/`Weak` / §71 `RefCell` | 8 | `Rc` 析构屏障与 `Weak` 零标志提前析构差异、两者均禁跨并行挂起；`RefCell` 共享/独占运行期守卫互斥不变量保持及守卫 `deinit` 精确还原 |
+| `kb1_rc_weak_refcell_guard` | `V2Kb1RcWeakRefcellGuard` | §70 `Rc`/`Weak` / §71 `RefCell` | 11 | `Rc` 析构屏障与 `Weak` 零标志提前析构差异、两者均禁跨并行挂起；`RefCell` 守卫互斥、拒绝释放下溢/重复释放、借用期禁析构及守卫 `deinit` 精确还原 |
 | `kb8_structured_scope_and_generator` | `V2Kb8StructuredScopeAndGenerator` | §25/§75 `Scope` / §79 生成器 | 7 | `Scope` 声明晚于来源即保证 LIFO 先析构（K9/K22）；`yield` 禁用于同步/`deinit` 且禁逃逸帧局部（S0/K6）；出借型生成器活跃期阻断推进与销毁 |
-| `kb1_open_and_deinit_composition` | `V2Kb1OpenAndDeinitComposition` | §39–§59/§74 `open` 组合 | 5 | K24 禁 `deinit` 内 `open`、K25 禁 `cell`/容器而放行 `local` 具体接收者；混合拥有/直接借用字段仅对拥有字段建义务且动作驱动清理零泄漏 |
+| `kb1_open_and_deinit_composition` | `V2Kb1OpenAndDeinitComposition` | §39–§59/§74 `open` 组合 | 6 | K24 禁 `deinit` 内 `open`、K25 禁 `cell`/容器而放行 `local` 具体接收者；混合拥有/直接借用字段单项消费清理零泄漏、零重复析构 |
 | `kb3_alias_path_live_lookup` | `V2Kb3AliasPathLiveLookup` | K20 单一账本与现查 | 7 | 唯一目标直接覆盖释放旧来源、多目标或 `flows` 保守并入、无关拥有者不污染、现查必见最新流入来源及调用方持有者保活 |
 | `kb1_early_drop_compensation_and_failure_order` | `V2Kb1EarlyDropCompensationAndFailureOrder` | K18 补偿 / K22 顺序 | 6 | 不可观察值分支末零标志补偿析构与作用域末带标志析构的析构次数等价；`holder < source` 声明序在可失败 `flows` 调用点必拒 K22 |
 | `kb4_kb5_generic_bounds_and_opening` | `V2Kb4Kb5GenericBoundsAndOpening` | CAP / C7 / §78 分流 | 6 | 默认类型参数上界与 `Rc<T>` 拒绝 `Ticket`/`Unforgettable` 而 `Box<T>` 放行；存在类型入 `inout T` 按 `slot` 单态化 vs `payload` 隐式打开分流 |
-| `u0_ub_counterexamples_witness` | `V2U0UbCounterexamplesWitness` | U0 UB1–UB6 反例见证 | 9 | 悬垂读、越界、未对齐、可变别名写冲突、非 `Transferable` 跨线程与非 `Shareable` 跨线程共享读的最小反例见证与正例可靠性 |
+| `u0_ub_counterexamples_witness` | `V2U0UbCounterexamplesWitness` | U0 UB1–UB6 反例见证 | 10 | 悬垂读、越界、基址及带偏移未对齐、可变别名写冲突、非 `Transferable` 跨线程与非 `Shareable` 跨线程共享读的最小反例见证与正例可靠性 |
 
 ## 本地与 CI 校验
 

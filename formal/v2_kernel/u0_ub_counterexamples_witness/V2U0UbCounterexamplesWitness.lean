@@ -1,19 +1,20 @@
 /-
-  V2 Kernel Design-Time Proof — U0 UB1–UB11 Minimal Counterexample Witnesses
-  ==========================================================================
+  V2 Kernel Design-Time Proof — U0 UB1–UB6 Minimal Counterexample Witnesses
+  =========================================================================
   Models the executable safety predicate `checkUbFree` covering the core U0 unsafe
-  boundary classes from `docs/proposals/v2-kernel-formal-verification-plan.md` (§4 UB1–UB11):
-    - UB_Dangling / UseAfterFree: accessing a freed/expired allocation (`alive = false`).
-    - UB_AliasingWrite: two active accesses on the same allocation with at least one write
+  boundary classes UB1–UB6 from `docs/proposals/v2-kernel-formal-verification-plan.md` (§4):
+    - UB1 (Dangling / UseAfterFree): accessing a freed/expired allocation (`alive = false`).
+    - UB2 (OutOfBounds): `offset + accessBytes > allocSize`.
+    - UB3 (Unaligned): `(addr + offset) % align ≠ 0` (for `align > 0`).
+    - UB4 (AliasingWrite): two active accesses on the same allocation with at least one write
       when not an unguarded interior-mutability cell.
-    - UB_OutOfBounds: `offset + accessBytes > allocSize`.
-    - UB_Unaligned: `addr % align ≠ 0` (for `align > 0`).
-    - UB_NonTransferableCrossThread: sending a non-`Transferable` value across threads.
-    - UB_NonShareableCrossThreadRead: sharing a non-`Shareable` target across threads.
+    - UB5 (NonTransferableCrossThread): sending a non-`Transferable` value across threads.
+    - UB6 (NonShareableCrossThreadRead): sharing a non-`Shareable` target across threads.
 
   Proves:
     1. Every safety invariant holds whenever `checkUbFree = true`.
-    2. Concrete minimal counterexample witnesses for each UB class deterministically fail `checkUbFree`.
+    2. Concrete minimal counterexample witnesses for each modeled UB class (including
+       base-aligned + unaligned-offset accesses) deterministically fail `checkUbFree`.
 
   Zero Mathlib; pinned to Lean 4 v4.14.0.
   Evidence level: proved (model, unbounded).
@@ -35,11 +36,11 @@ structure AccessRequest where
   isShareable : Bool
   deriving DecidableEq, Repr
 
-/-- Executable U0 UB-freedom check over an `AccessRequest`. -/
+/-- Executable U0 UB-freedom check over an `AccessRequest` (checks effective address `addr + offset`). -/
 def checkUbFree (r : AccessRequest) : Bool :=
   r.alive &&
   (r.offset + r.accessBytes <= r.allocSize) &&
-  (r.align > 0 && r.addr % r.align == 0) &&
+  (r.align > 0 && (r.addr + r.offset) % r.align == 0) &&
   !r.hasAliasedWriteConflict &&
   (!r.crossThreadMove || r.isTransferable) &&
   (!r.crossThreadSharedRead || r.isShareable)
@@ -53,7 +54,7 @@ theorem ubFree_implies_alive_and_inbounds_and_aligned (r : AccessRequest)
     r.alive = true ∧
     r.offset + r.accessBytes ≤ r.allocSize ∧
     r.align > 0 ∧
-    r.addr % r.align = 0 ∧
+    (r.addr + r.offset) % r.align = 0 ∧
     r.hasAliasedWriteConflict = false := by
   unfold checkUbFree at h
   simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
@@ -71,7 +72,7 @@ theorem ubFree_implies_thread_safety (r : AccessRequest) (h : checkUbFree r = tr
   · intro hs; simp [hs] at hsh; exact hsh
 
 -- ============================================================================
--- Theorem 3–8: Minimal concrete UB counterexample witnesses (UB1..UB6)
+-- Theorem 3–10: Minimal concrete UB counterexample witnesses (UB1..UB6)
 -- ============================================================================
 
 def safeBaseline : AccessRequest :=
@@ -98,9 +99,13 @@ theorem ub_dangling_witness_rejected :
 theorem ub_oob_witness_rejected :
     checkUbFree { safeBaseline with offset := 12, accessBytes := 8, allocSize := 16 } = false := rfl
 
-/-- UB3 Witness: Unaligned pointer dereference (`addr % align ≠ 0`). -/
+/-- UB3 Witness (base): Unaligned base pointer dereference (`(addr + offset) % align ≠ 0`). -/
 theorem ub_unaligned_witness_rejected :
     checkUbFree { safeBaseline with addr := 12, align := 8 } = false := rfl
+
+/-- UB3 Witness (offset): Base-aligned pointer with unaligned byte offset (`(16 + 3) % 8 ≠ 0`). -/
+theorem ub_offset_unaligned_witness_rejected :
+    checkUbFree { safeBaseline with addr := 16, offset := 3, accessBytes := 4, align := 8 } = false := rfl
 
 /-- UB4 Witness: Mutable aliasing write conflict (`hasAliasedWriteConflict = true`). -/
 theorem ub_aliasing_write_witness_rejected :

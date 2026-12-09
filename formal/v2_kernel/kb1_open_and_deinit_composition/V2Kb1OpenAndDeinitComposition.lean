@@ -9,7 +9,9 @@
     2. Mixed owned vs direct-borrow (`&`) field obligation transfer (§59 Z21.lk):
        - `open` disarms outer `deinit` (0 outer runs) and creates drop obligations ONLY for
          owned fields (direct-borrow fields carry 0 drop obligations, preventing spurious V1 leaks).
-       - Action-driven execution of the transferred field cleanup order leaves zero live obligations.
+       - Checked action-driven execution of the transferred field cleanup order consumes exactly
+         ONE live matching field per drop action (rejecting double-drop via `Option` and never
+         masking duplicate IDs), leaving zero live obligations.
 
   Zero Mathlib; pinned to Lean 4 v4.14.0.
   Evidence level: proved (model, unbounded).
@@ -63,15 +65,22 @@ def fieldCleanupOrder : List FieldObligation → List Nat
   | [] => []
   | f :: rest => if f.live then f.id :: fieldCleanupOrder rest else fieldCleanupOrder rest
 
-def applyFieldDrop (dropId : Nat) : List FieldObligation → List FieldObligation
-  | [] => []
+/-- Checked single-field drop: consumes ONLY the first currently live matching field,
+    returning `none` on double-drop or unknown ID (never masks duplicate field IDs). -/
+def applyFieldDrop (dropId : Nat) : List FieldObligation → Option (List FieldObligation)
+  | [] => none
   | f :: rest =>
-    if f.id == dropId then { f with live := false } :: applyFieldDrop dropId rest
-    else f :: applyFieldDrop dropId rest
+    if f.id == dropId && f.live then some ({ f with live := false } :: rest)
+    else match applyFieldDrop dropId rest with
+      | some rest' => some (f :: rest')
+      | none => none
 
-def execFieldCleanup : List Nat → List FieldObligation → List FieldObligation
-  | [], fs => fs
-  | d :: ds, fs => execFieldCleanup ds (applyFieldDrop d fs)
+def execFieldCleanup : List Nat → List FieldObligation → Option (List FieldObligation)
+  | [], fs => some fs
+  | d :: ds, fs =>
+    match applyFieldDrop d fs with
+    | some fs' => execFieldCleanup ds fs'
+    | none => none
 
 -- ============================================================================
 -- Theorem 1–3: K24 / K25 receiver admission & §74 `local` permission
@@ -93,7 +102,33 @@ theorem k25_allows_open_on_local_member_owned_deinit (isLocal : Bool) :
   rfl
 
 -- ============================================================================
--- Theorem 4–6: Mixed owned/direct-borrow obligation count & action-driven zero leaks
+-- Private helper lemmas for checked field cleanup
+-- ============================================================================
+
+private theorem applyFieldDrop_cons_dead (d : Nat) (f : FieldObligation) (rest : List FieldObligation)
+    (hdead : f.live = false) :
+    applyFieldDrop d (f :: rest) =
+      match applyFieldDrop d rest with
+      | some rest' => some (f :: rest')
+      | none => none := by
+  simp [applyFieldDrop, hdead]
+
+private theorem execFieldCleanup_cons_dead (acts : List Nat) (f : FieldObligation)
+    (rest : List FieldObligation) (hdead : f.live = false) :
+    execFieldCleanup acts (f :: rest) =
+      match execFieldCleanup acts rest with
+      | some rest' => some (f :: rest')
+      | none => none := by
+  induction acts generalizing rest with
+  | nil => rfl
+  | cons a as ih =>
+    simp only [execFieldCleanup, applyFieldDrop_cons_dead a f rest hdead]
+    cases h : applyFieldDrop a rest with
+    | none => rfl
+    | some rest' => exact ih rest'
+
+-- ============================================================================
+-- Theorem 4–6: Mixed owned/direct-borrow obligation count & checked action-driven cleanup
 -- ============================================================================
 
 /-- `open` creates live obligations ONLY for owned fields (direct-borrow fields contribute 0). -/
@@ -104,81 +139,58 @@ theorem open_live_obligations_eq_owned_fields (fs : List FieldKind) :
   | cons f rest ih =>
     cases f <;> simp [openFieldObligations, liveFieldCount, ownedFieldCount, ih]
 
-theorem execFieldCleanup_cons_dead (acts : List Nat) (f : FieldObligation) (rest : List FieldObligation)
-    (hdead : f.live = false) :
-    liveFieldCount (execFieldCleanup acts (f :: rest)) = liveFieldCount (execFieldCleanup acts rest) := by
-  induction acts generalizing f rest with
-  | nil => simp [execFieldCleanup, liveFieldCount, hdead]
-  | cons a as ih =>
-    simp only [execFieldCleanup]
-    by_cases hid : (f.id == a) = true
-    · have hs : applyFieldDrop a (f :: rest) = { f with live := false } :: applyFieldDrop a rest := by
-        change (if f.id == a then { f with live := false } :: applyFieldDrop a rest else f :: applyFieldDrop a rest) = _
-        simp [hid]
-      rw [hs]
-      exact ih { f with live := false } (applyFieldDrop a rest) rfl
-    · have hs : applyFieldDrop a (f :: rest) = f :: applyFieldDrop a rest := by
-        change (if f.id == a then { f with live := false } :: applyFieldDrop a rest else f :: applyFieldDrop a rest) = _
-        simp [hid]
-      rw [hs]
-      exact ih f (applyFieldDrop a rest) hdead
-
-theorem applyFieldDrop_comm (a b : Nat) (fs : List FieldObligation) :
-    applyFieldDrop a (applyFieldDrop b fs) = applyFieldDrop b (applyFieldDrop a fs) := by
-  induction fs with
-  | nil => rfl
-  | cons x xs ih =>
-    by_cases h1 : (x.id == b) = true <;> by_cases h2 : (x.id == a) = true <;>
-      simp [applyFieldDrop, h1, h2, ih]
-
-theorem liveFieldCount_applyFieldDrop_le (d : Nat) (fs : List FieldObligation) :
-    liveFieldCount (applyFieldDrop d fs) ≤ liveFieldCount fs := by
-  induction fs with
-  | nil => exact Nat.le_refl 0
-  | cons x xs ih =>
-    by_cases hx : (x.id == d) = true
-    · have hs : applyFieldDrop d (x :: xs) = { x with live := false } :: applyFieldDrop d xs := by
-        change (if x.id == d then { x with live := false } :: applyFieldDrop d xs else x :: applyFieldDrop d xs) = _
-        simp [hx]
-      rw [hs]
-      simp only [liveFieldCount]
-      cases x.live <;> simp <;> omega
-    · have hs : applyFieldDrop d (x :: xs) = x :: applyFieldDrop d xs := by
-        change (if x.id == d then { x with live := false } :: applyFieldDrop d xs else x :: applyFieldDrop d xs) = _
-        simp [hx]
-      rw [hs]
-      simp only [liveFieldCount]
+/-- Every successful `applyFieldDrop` decreases `liveFieldCount` by EXACTLY 1
+    (rejecting double-drops and duplicate-ID masking). -/
+theorem applyFieldDrop_decrements_liveFieldCount_by_one (d : Nat) (fs fs' : List FieldObligation)
+    (h : applyFieldDrop d fs = some fs') :
+    liveFieldCount fs' + 1 = liveFieldCount fs := by
+  induction fs generalizing fs' with
+  | nil => simp [applyFieldDrop] at h
+  | cons f rest ih =>
+    unfold applyFieldDrop at h
+    by_cases hm : (f.id == d && f.live) = true
+    · simp only [hm, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      have hlive : f.live = true := (Bool.and_eq_true _ _ ▸ hm).2
+      simp [liveFieldCount, hlive]
       omega
+    · simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
+      cases hr : applyFieldDrop d rest with
+      | none => simp [hr] at h
+      | some rest' =>
+        simp only [hr, Option.some.injEq] at h
+        subst h
+        have hrec := ih rest' hr
+        simp only [liveFieldCount]
+        omega
 
-theorem liveFieldCount_execFieldCleanup_applyFieldDrop_le (d : Nat) (acts : List Nat) (fs : List FieldObligation) :
-    liveFieldCount (execFieldCleanup acts (applyFieldDrop d fs)) ≤ liveFieldCount (execFieldCleanup acts fs) := by
-  induction acts generalizing fs with
-  | nil => exact liveFieldCount_applyFieldDrop_le d fs
-  | cons a as ih =>
-    simp only [execFieldCleanup]
-    rw [applyFieldDrop_comm a d fs]
-    exact ih (applyFieldDrop a fs)
-
-/-- Action-driven cleanup of all fields produced by `open` leaves zero live obligations. -/
+/-- Checked action-driven cleanup of all fields produced by `open` succeeds (0 double-drops)
+    and leaves zero live obligations. -/
 theorem open_field_cleanup_zero_leaks (fs : List FieldKind) :
     let obls := openFieldObligations fs
-    liveFieldCount (execFieldCleanup (fieldCleanupOrder obls) obls) = 0 := by
-  suffices ∀ obls : List FieldObligation, liveFieldCount (execFieldCleanup (fieldCleanupOrder obls) obls) = 0 from
+    ∃ after, execFieldCleanup (fieldCleanupOrder obls) obls = some after ∧
+      liveFieldCount after = 0 := by
+  suffices ∀ obls : List FieldObligation,
+      ∃ after, execFieldCleanup (fieldCleanupOrder obls) obls = some after ∧
+        liveFieldCount after = 0 from
     this (openFieldObligations fs)
   intro obls
   induction obls with
-  | nil => rfl
+  | nil => exact ⟨[], rfl, rfl⟩
   | cons f rest ih =>
+    rcases ih with ⟨rest', hexec, hzero⟩
     cases hl : f.live
-    · simp only [fieldCleanupOrder, hl, Bool.false_eq_true, ↓reduceIte]
-      rw [execFieldCleanup_cons_dead (fieldCleanupOrder rest) f rest hl]
-      exact ih
-    · simp only [fieldCleanupOrder, hl, ↓reduceIte, execFieldCleanup]
-      have hhead : applyFieldDrop f.id (f :: rest) = { f with live := false } :: applyFieldDrop f.id rest := by
-        change (if f.id == f.id then { f with live := false } :: applyFieldDrop f.id rest else f :: applyFieldDrop f.id rest) = _
-        simp
-      rw [hhead, execFieldCleanup_cons_dead (fieldCleanupOrder rest) _ _ rfl]
-      have hle := liveFieldCount_execFieldCleanup_applyFieldDrop_le f.id (fieldCleanupOrder rest) rest
-      omega
+    · refine ⟨f :: rest', ?_, ?_⟩
+      · simp only [fieldCleanupOrder, hl, Bool.false_eq_true, ↓reduceIte]
+        rw [execFieldCleanup_cons_dead (fieldCleanupOrder rest) f rest hl, hexec]
+      · simp [liveFieldCount, hl, hzero]
+    · refine ⟨{ f with live := false } :: rest', ?_, ?_⟩
+      · simp only [fieldCleanupOrder, hl, ↓reduceIte, execFieldCleanup]
+        have hhead : applyFieldDrop f.id (f :: rest) = some ({ f with live := false } :: rest) := by
+          simp [applyFieldDrop, hl]
+        rw [hhead]
+        dsimp only
+        rw [execFieldCleanup_cons_dead (fieldCleanupOrder rest) { f with live := false } rest rfl, hexec]
+      · simp [liveFieldCount, hzero]
 
 end V2Kb1OpenAndDeinitComposition

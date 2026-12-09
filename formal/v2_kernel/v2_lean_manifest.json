@@ -240,7 +240,9 @@
       "V2CfgScopedStorageSoundness.checkAbs_dual_sound",
       "V2CfgScopedStorageSoundness.step_preserves_compatDual",
       "V2CfgScopedStorageSoundness.trace_dual_soundness",
-      "V2CfgScopedStorageSoundness.return_closed_sound"
+      "V2CfgScopedStorageSoundness.return_closed_sound",
+      "V2CfgScopedStorageSoundness.compatDual_join_left",
+      "V2CfgScopedStorageSoundness.compatDual_join_right"
     ]
   },
   {
@@ -251,7 +253,8 @@
       "V2Kb1BreakAndTemporaryCleanup.break_cleans_loop_locals_and_preserves_outer",
       "V2Kb1BreakAndTemporaryCleanup.move_then_break_joins_exit_to_maybeMoved",
       "V2Kb1BreakAndTemporaryCleanup.mid_expr_fail_zero_leaks_and_lifo",
-      "V2Kb1BreakAndTemporaryCleanup.cleanupOrder_length_eq_liveCount"
+      "V2Kb1BreakAndTemporaryCleanup.cleanupOrder_length_eq_liveCount",
+      "V2Kb1BreakAndTemporaryCleanup.applyDrop_decrements_liveCount_by_one"
     ]
   },
   {
@@ -278,7 +281,10 @@
       "V2Kb1RcWeakRefcellGuard.releaseShared_preserves_wf",
       "V2Kb1RcWeakRefcellGuard.releaseMut_preserves_wf",
       "V2Kb1RcWeakRefcellGuard.exclusive_guard_blocks_all_borrows",
-      "V2Kb1RcWeakRefcellGuard.guard_acquire_and_deinit_roundtrip"
+      "V2Kb1RcWeakRefcellGuard.guard_acquire_and_deinit_roundtrip",
+      "V2Kb1RcWeakRefcellGuard.releaseShared_rejects_underflow",
+      "V2Kb1RcWeakRefcellGuard.releaseMut_rejects_double_release",
+      "V2Kb1RcWeakRefcellGuard.refcell_drop_blocked_while_borrowed"
     ]
   },
   {
@@ -302,7 +308,8 @@
       "V2Kb1OpenAndDeinitComposition.k25_forbids_open_on_cell_or_carrier",
       "V2Kb1OpenAndDeinitComposition.k25_allows_open_on_local_member_owned_deinit",
       "V2Kb1OpenAndDeinitComposition.open_live_obligations_eq_owned_fields",
-      "V2Kb1OpenAndDeinitComposition.open_field_cleanup_zero_leaks"
+      "V2Kb1OpenAndDeinitComposition.open_field_cleanup_zero_leaks",
+      "V2Kb1OpenAndDeinitComposition.applyFieldDrop_decrements_liveFieldCount_by_one"
     ]
   },
   {
@@ -354,7 +361,8 @@
       "V2U0UbCounterexamplesWitness.ub_unaligned_witness_rejected",
       "V2U0UbCounterexamplesWitness.ub_aliasing_write_witness_rejected",
       "V2U0UbCounterexamplesWitness.ub_non_transferable_witness_rejected",
-      "V2U0UbCounterexamplesWitness.ub_non_shareable_witness_rejected"
+      "V2U0UbCounterexamplesWitness.ub_non_shareable_witness_rejected",
+      "V2U0UbCounterexamplesWitness.ub_offset_unaligned_witness_rejected"
     ]
   }
 ]
