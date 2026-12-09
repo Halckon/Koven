@@ -9,7 +9,7 @@ use lang_frontend::{
         CompilationUnitNames, DeclarationVisibility, SourceUnitId, SourceUnitKey,
         SymbolKind as FrontSymbolKind, UnitDeclaration,
     },
-    parser::{Item, NameMarker, ParsedFile, Statement},
+    parser::{ForBinding, Item, NameMarker, ParsedFile, Statement},
     source::{SourceId, SourceMap},
     type_checking::{
         CompilationUnitTypes, UnitExpressionId, UnitTypeId, check_compilation_unit_types,
@@ -354,6 +354,7 @@ pub(crate) fn local_symbols_in_scope<'a>(
                 FrontSymbolKind::Variable
                     | FrontSymbolKind::Constant
                     | FrontSymbolKind::DestructuringBinding
+                    | FrontSymbolKind::ForBinding
             ) && is_offset_inside_own_initializer(parsed_file, sym.span(), offset)
             {
                 continue;
@@ -382,12 +383,31 @@ fn is_offset_inside_own_initializer(
         }
     }
     for (_, stmt) in parsed.ast().statements().iter() {
-        if let Statement::LocalDestructuring { bindings, .. } = stmt.payload()
-            && bindings
-                .iter()
-                .any(|b| matches!(b, NameMarker::Present(s) if *s == name_span))
-        {
-            return offset <= stmt.span().end();
+        match stmt.payload() {
+            Statement::LocalDestructuring { bindings, .. }
+                if bindings
+                    .iter()
+                    .any(|b| matches!(b, NameMarker::Present(s) if *s == name_span)) =>
+            {
+                return offset <= stmt.span().end();
+            }
+            Statement::For { binding, body, .. } => {
+                let matches_binding = match binding {
+                    ForBinding::Name(m) => matches!(m, NameMarker::Present(s) if *s == name_span),
+                    ForBinding::Destructuring { names, .. } => names
+                        .iter()
+                        .any(|m| matches!(m, NameMarker::Present(s) if *s == name_span)),
+                };
+                if matches_binding {
+                    return parsed
+                        .ast()
+                        .statements()
+                        .get(*body)
+                        .ok()
+                        .is_none_or(|b| offset < b.span().start());
+                }
+            }
+            _ => {}
         }
     }
     false

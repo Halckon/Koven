@@ -260,6 +260,7 @@ mod legacy_single_file;
 mod unit_ide_batch_724;
 mod unit_ide_batch_731;
 mod unit_ide_batch_735;
+mod unit_ide_batch_738;
 mod unit_ide_edge_cases;
 mod unit_ide_navigation_and_symbols;
 mod unit_ide_pr736_review;

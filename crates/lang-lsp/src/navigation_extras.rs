@@ -658,6 +658,18 @@ where
                     locations.push(Location::new(uri, range));
                 }
             }
+            for plan in typed.signatures().delegations() {
+                if plan.owner() == decl.id()
+                    && plan
+                        .forwarders()
+                        .iter()
+                        .any(|f| f.requirement() == iface_member.target())
+                    && let Some(uri) = uri_for_unit(decl.source_unit())
+                {
+                    let range = span_range(sources, plan.delegation_span())?;
+                    locations.push(Location::new(uri, range));
+                }
+            }
         }
         return finish_implementation_locations(locations);
     }
@@ -687,5 +699,6 @@ fn finish_implementation_locations(
                 b.range.end.character,
             ))
     });
+    locations.dedup();
     Ok(Some(GotoDefinitionResponse::Array(locations)))
 }
