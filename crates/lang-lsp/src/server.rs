@@ -536,9 +536,8 @@ fn handle_single_document_notification_with_options(
                     .name_snapshot()
                     .sources()
                     .source_text(existing.source_id)
-                    .map_err(|_| NotificationError::ExpectedSingleFullChange)?;
-                apply_content_changes(current_text, &params.content_changes)
-                    .map_err(|_| NotificationError::ExpectedSingleFullChange)?
+                    .map_err(PositionMappingError::from)?;
+                apply_content_changes(current_text, &params.content_changes)?
             } else {
                 let first = params.content_changes.first();
                 if !crate::server_kernel::is_valid_single_full_change(
@@ -609,8 +608,7 @@ fn handle_unit_notification_with_options(
                         ),
                     )));
                 };
-                apply_content_changes(current_text, &params.content_changes)
-                    .map_err(|_| NotificationError::ExpectedSingleFullChange)?
+                apply_content_changes(current_text, &params.content_changes)?
             } else {
                 let first = params.content_changes.first();
                 if !crate::server_kernel::is_valid_single_full_change(
@@ -956,6 +954,7 @@ enum NotificationError {
     Json(serde_json::Error),
     Analysis(AnalysisError),
     Mapping(DiagnosticMappingError),
+    Position(PositionMappingError),
     Unit(UnitSessionError),
     Server(ServerError),
     ExpectedSingleFullChange,
@@ -967,6 +966,7 @@ impl fmt::Display for NotificationError {
             Self::Json(error) => write!(formatter, "invalid notification params: {error}"),
             Self::Analysis(error) => write!(formatter, "document analysis failed: {error}"),
             Self::Mapping(error) => write!(formatter, "diagnostic mapping failed: {error}"),
+            Self::Position(error) => error.fmt(formatter),
             Self::Unit(error) => write!(formatter, "source-set update failed: {error}"),
             Self::Server(error) => write!(formatter, "diagnostic publication failed: {error}"),
             Self::ExpectedSingleFullChange => {
@@ -989,6 +989,7 @@ macro_rules! notification_error_from {
 notification_error_from!(serde_json::Error, Json);
 notification_error_from!(AnalysisError, Analysis);
 notification_error_from!(DiagnosticMappingError, Mapping);
+notification_error_from!(PositionMappingError, Position);
 notification_error_from!(UnitSessionError, Unit);
 notification_error_from!(ServerError, Server);
 
