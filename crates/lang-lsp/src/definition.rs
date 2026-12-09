@@ -10,7 +10,10 @@ use lang_frontend::{
     },
     parser::{Expression, ParsedFile, SyntaxAst},
     source::{SourceMap, Span},
-    type_checking::{CompilationUnitTypes, UnitCallTarget, UnitCallableTarget},
+    type_checking::{
+        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, UnitCallTarget,
+        UnitCallableSignature, UnitCallableTarget,
+    },
 };
 
 use crate::rename::{RenameError, span_slice};
@@ -155,6 +158,20 @@ impl UnitDefinitionIndex {
                         reference,
                         [unit_symbol_target(names, projection.field())?],
                     );
+                }
+            }
+            for decl in typed.signatures().declarations() {
+                if let Some(callable) = decl.callable() {
+                    index_callable_result_source(&mut entries, names, callable)?;
+                }
+                if let Some(nominal) = decl.nominal() {
+                    for member in nominal
+                        .members()
+                        .iter()
+                        .chain(nominal.companion_members().iter())
+                    {
+                        index_callable_result_source(&mut entries, names, member)?;
+                    }
                 }
             }
         }
@@ -358,6 +375,36 @@ impl UnitDefinitionIndex {
             occurrences,
         }))
     }
+}
+
+fn index_callable_result_source(
+    entries: &mut BTreeMap<(SourceUnitId, usize, usize), (Span, Vec<UnitDefinitionTarget>)>,
+    names: &CompilationUnitNames,
+    callable: &UnitCallableSignature,
+) -> Result<(), DefinitionIndexError> {
+    let (origin, source_span) = match callable.result_source() {
+        CallableResultSource::Borrow(contract) => (contract.origin(), contract.source_span()),
+        CallableResultSource::Carrier(contract) if contract.from_span().is_some() => {
+            (contract.origin(), contract.source_span())
+        }
+        _ => return Ok(()),
+    };
+    let BorrowReturnOrigin::Parameter(param_index) = origin else {
+        return Ok(());
+    };
+    if let Some(param_sym) = callable
+        .parameters()
+        .get(param_index)
+        .and_then(|param| param.symbol())
+    {
+        replace_unit_targets(
+            entries,
+            param_sym.source_unit(),
+            source_span,
+            [unit_symbol_target(names, param_sym)?],
+        );
+    }
+    Ok(())
 }
 
 pub(crate) fn callable_signature_for_target(
