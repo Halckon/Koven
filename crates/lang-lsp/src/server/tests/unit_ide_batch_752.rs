@@ -1,0 +1,122 @@
+use super::*;
+use lsp_types::{
+    Location, PrepareRenameResponse, ReferenceContext, ReferenceParams, TextDocumentPositionParams,
+    request::{PrepareRenameRequest, References},
+};
+
+#[test]
+fn synthetic_lambda_it_does_not_pollute_definition_references_or_prepare_rename() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch752_synthetic_it/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+fun apply(f: (Int) -> Int): Int = f(1)
+
+fun run(): Int = apply({ it + it })
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. Definition on `{` must NOT jump to `{`.
+    let brace_pos = position_of(src, "{", 0);
+    let brace_def = request_definition(&client, RequestId::from(1101_i32), &uri, brace_pos);
+    assert!(
+        brace_def.is_none(),
+        "expected no definition on lambda opening brace `{{`, got {brace_def:?}"
+    );
+
+    // 2. References on `it` (with `include_declaration: true`) must NOT include `{`.
+    let it_pos = position_of(src, "it", 0);
+    send_request(
+        &client,
+        RequestId::from(1102_i32),
+        References::METHOD,
+        serde_json::to_value(ReferenceParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: it_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: ReferenceContext {
+                include_declaration: true,
+            },
+        })
+        .expect("refs"),
+    );
+    let refs: Option<Vec<Location>> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("refs resp");
+    let refs = refs.unwrap_or_default();
+    assert!(
+        refs.iter().all(|loc| loc.range.start != brace_pos),
+        "references on `it` must not include lambda `{{` brace, got {refs:?}"
+    );
+    assert_eq!(
+        refs.len(),
+        2,
+        "expected exactly 2 `it` occurrences, got {refs:?}"
+    );
+
+    // 3. `prepareRename` on `{` must return `Ok(None)`, not `placeholder: "{"`.
+    send_request(
+        &client,
+        RequestId::from(1103_i32),
+        PrepareRenameRequest::METHOD,
+        serde_json::to_value(TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            position: brace_pos,
+        })
+        .expect("prep brace"),
+    );
+    let prep_brace_resp = receive_response(&client);
+    let prep_brace: Option<PrepareRenameResponse> =
+        serde_json::from_value(prep_brace_resp.response_result.expect("ok")).expect("prep resp");
+    assert!(
+        prep_brace.is_none(),
+        "expected prepareRename on `{{` to return None, got {prep_brace:?}"
+    );
+
+    // 4. `prepareRename` on `it` must return `Ok(None)` (not an `AliasReference` error).
+    send_request(
+        &client,
+        RequestId::from(1104_i32),
+        PrepareRenameRequest::METHOD,
+        serde_json::to_value(TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            position: it_pos,
+        })
+        .expect("prep it"),
+    );
+    let prep_it_resp = receive_response(&client);
+    let prep_it: Option<PrepareRenameResponse> = serde_json::from_value(
+        prep_it_resp
+            .response_result
+            .expect("expected prepareRename on synthetic `it` to return Ok(None)"),
+    )
+    .expect("prep resp");
+    assert!(
+        prep_it.is_none(),
+        "expected prepareRename on synthetic `it` to return None, got {prep_it:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

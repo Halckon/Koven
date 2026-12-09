@@ -61,6 +61,9 @@ impl UnitDefinitionIndex {
         }
         for source in names.source_units() {
             for symbol in source.resolution().symbols() {
+                if symbol.is_synthetic() {
+                    continue;
+                }
                 merge_unit_targets(
                     &mut entries,
                     source.source_unit(),
@@ -304,6 +307,12 @@ impl UnitDefinitionIndex {
         let Some(cursor_text) = span_slice(sources, cursor_span) else {
             return Ok(None);
         };
+        if targets.iter().any(|t| {
+            span_slice(sources, t.span)
+                .is_none_or(|text| !crate::rename::is_valid_rename_identifier(text))
+        }) {
+            return Ok(None);
+        }
         if !targets
             .iter()
             .all(|t| span_slice(sources, t.span) == Some(cursor_text))
