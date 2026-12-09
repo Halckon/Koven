@@ -9,7 +9,10 @@ use lang_frontend::{
         CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId, SourceUnitKey,
         SymbolKind as FrontSymbolKind, UnitDeclaration, UnitReferenceTarget,
     },
-    parser::{Expression, ForBinding, Item, NameMarker, ParsedFile, Statement},
+    parser::{
+        BinaryOperator, Expression, ForBinding, Item, LiteralKind, NameMarker, ParsedFile,
+        Statement,
+    },
     source::{SourceId, SourceMap},
     type_checking::{
         CompilationUnitTypes, IntrinsicTypeConstructor, NominalKind, UnitExpressionId,
@@ -578,6 +581,43 @@ fn recover_expression_type_ignoring_error(
                     arguments,
                 }) => arguments.get(1).copied(),
                 _ => None,
+            }
+        }
+        Expression::Binary {
+            operator: BinaryOperator::Elvis,
+            left,
+            right,
+            ..
+        } => {
+            let left_is_null = parsed
+                .ast()
+                .expressions()
+                .get(*left)
+                .ok()
+                .is_some_and(|n| matches!(n.payload(), Expression::Literal(LiteralKind::Null)));
+            if !left_is_null
+                && let Some(left_ty) = recover_expression_type_ignoring_error(
+                    typed,
+                    names,
+                    parsed,
+                    source_unit,
+                    *left,
+                    depth + 1,
+                )
+            {
+                match typed.types().get(left_ty) {
+                    Some(UnitTypeKind::Nullable(inner)) => Some(*inner),
+                    _ => Some(left_ty),
+                }
+            } else {
+                recover_expression_type_ignoring_error(
+                    typed,
+                    names,
+                    parsed,
+                    source_unit,
+                    *right,
+                    depth + 1,
+                )
             }
         }
         _ => None,
