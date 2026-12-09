@@ -831,6 +831,9 @@ fn scope_completions(
     }
 
     // 2b. Cross-package unimported accessible declarations with `additionalTextEdits` auto-import.
+    // Keyed by FQN so distinct packages exporting the same short name are all offered while
+    // same-FQN overloads are deduplicated and already-in-scope names remain shadowed.
+    let mut auto_imports: BTreeMap<String, CompletionItem> = BTreeMap::new();
     if !prefix_lower.is_empty()
         && let Ok(text) = sources.source_text(source_id)
         && let Ok((insert_pos, insert_prefix, insert_suffix)) =
@@ -862,6 +865,9 @@ fn scope_completions(
             } else {
                 format!("{}.{}", pkg_name.segments().join("."), decl.name())
             };
+            if auto_imports.contains_key(&fqn) {
+                continue;
+            }
             let base_detail = typed.and_then(|t| decl_detail(decl.id(), t, names));
             let detail = match base_detail {
                 Some(d) => Some(format!("{d} (import {fqn})")),
@@ -871,13 +877,13 @@ fn scope_completions(
                 Range::new(insert_pos, insert_pos),
                 format!("{insert_prefix}import {fqn}{insert_suffix}"),
             );
-            items.insert(
-                decl.name().to_owned(),
+            auto_imports.insert(
+                fqn.clone(),
                 CompletionItem {
                     label: decl.name().to_owned(),
                     kind: Some(decl_completion_kind(decl, typed)),
                     detail,
-                    sort_text: Some(format!("2z_{}", decl.name())),
+                    sort_text: Some(format!("2z_{}_{fqn}", decl.name())),
                     additional_text_edits: Some(vec![edit]),
                     ..CompletionItem::default()
                 },
@@ -885,7 +891,10 @@ fn scope_completions(
         }
     }
 
-    items.into_values().collect()
+    items
+        .into_values()
+        .chain(auto_imports.into_values())
+        .collect()
 }
 
 fn decl_detail(

@@ -557,3 +557,134 @@ fn signature_help_selects_matching_overload_for_positional_and_named_arguments()
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn auto_import_completion_includes_same_name_declarations_from_multiple_packages() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "koven_lsp_batch767_multi_pkg_auto_import_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("src/alpha")).expect("mkdir alpha");
+    std::fs::create_dir_all(tmp_dir.join("src/beta")).expect("mkdir beta");
+    std::fs::create_dir_all(tmp_dir.join("src/app")).expect("mkdir app");
+    let tmp_dir = std::fs::canonicalize(&tmp_dir).expect("canonical tmp");
+    std::fs::write(
+        tmp_dir.join("project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("manifest");
+    let alpha_path = tmp_dir.join("src/alpha/tool.ko");
+    let beta_path = tmp_dir.join("src/beta/tool.ko");
+    let app_path = tmp_dir.join("src/app/main.ko");
+    std::fs::write(
+        &alpha_path,
+        "package alpha\npublic fun sharedTool(): Int = 1\npublic fun sharedTool(x: Int): Int = x\n",
+    )
+    .expect("write alpha");
+    std::fs::write(
+        &beta_path,
+        "package beta\npublic fun sharedTool(): Int = 2\n",
+    )
+    .expect("write beta");
+    let app_src = "package app\nfun main(): Int {\n    sharedT\n}\n";
+    std::fs::write(&app_path, app_src).expect("write app");
+
+    let root_uri: lsp_types::Uri = format!("file://{}", tmp_dir.display())
+        .parse()
+        .expect("root uri");
+    let app_uri: lsp_types::Uri = format!("file://{}", app_path.display())
+        .parse()
+        .expect("app uri");
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| {
+        run_with_options(
+            server,
+            ServerOptions {
+                workspace_manifest: true,
+                diagnostic_context: false,
+            },
+        )
+    });
+
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(1_i32),
+            method: Initialize::METHOD.to_owned(),
+            params: serde_json::to_value(InitializeParams {
+                workspace_folders: Some(vec![WorkspaceFolder {
+                    uri: root_uri,
+                    name: "demo".to_owned(),
+                }]),
+                ..InitializeParams::default()
+            })
+            .expect("params"),
+        }))
+        .expect("init");
+    let _ = receive_response(&client);
+    send_notification(
+        &client,
+        Initialized::METHOD,
+        serde_json::to_value(InitializedParams {}).expect("initialized"),
+    );
+    let _ = receive_publications(&client, 3);
+
+    let marker = "sharedT";
+    let offset = app_src.find(marker).expect("marker") + marker.len();
+    let line = app_src[..offset].bytes().filter(|&b| b == b'\n').count() as u32;
+    let col = (offset - app_src[..offset].rfind('\n').map_or(0, |i| i + 1)) as u32;
+    send_request(
+        &client,
+        RequestId::from(1260_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(app_uri),
+                position: lsp_types::Position::new(line, col),
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion"),
+    );
+    let resp = receive_response(&client);
+    let list: lsp_types::CompletionResponse =
+        serde_json::from_value(resp.response_result.expect("ok")).expect("completion resp");
+    let items = match list {
+        lsp_types::CompletionResponse::Array(items) => items,
+        lsp_types::CompletionResponse::List(l) => l.items,
+    };
+    let shared_items: Vec<&lsp_types::CompletionItem> =
+        items.iter().filter(|i| i.label == "sharedTool").collect();
+    assert_eq!(
+        shared_items.len(),
+        2,
+        "expected distinct auto-import items for alpha.sharedTool and beta.sharedTool (with alpha overloads deduped), got: {shared_items:?}"
+    );
+    let edits_joined: Vec<String> = shared_items
+        .iter()
+        .map(|i| serde_json::to_string(&i.additional_text_edits).expect("edits json"))
+        .collect();
+    assert!(
+        edits_joined
+            .iter()
+            .any(|e| e.contains("import alpha.sharedTool")),
+        "missing alpha.sharedTool auto-import: {edits_joined:?}"
+    );
+    assert!(
+        edits_joined
+            .iter()
+            .any(|e| e.contains("import beta.sharedTool")),
+        "missing beta.sharedTool auto-import: {edits_joined:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
