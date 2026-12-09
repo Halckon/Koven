@@ -291,6 +291,26 @@ impl UnitDefinitionIndex {
         Some((entry.reference, entry.targets.as_slice()))
     }
 
+    fn expand_override_targets(&self, target_keys: &mut Vec<TargetKey>) {
+        let mut expanded = true;
+        while expanded {
+            expanded = false;
+            for &(lhs, rhs) in &self.override_links {
+                let has_lhs = target_keys.contains(&lhs);
+                let has_rhs = target_keys.contains(&rhs);
+                if has_lhs && !has_rhs {
+                    target_keys.push(rhs);
+                    expanded = true;
+                } else if has_rhs && !has_lhs {
+                    target_keys.push(lhs);
+                    expanded = true;
+                }
+            }
+        }
+        target_keys.sort_unstable();
+        target_keys.dedup();
+    }
+
     pub(crate) fn references_at(
         &self,
         source_unit: SourceUnitId,
@@ -300,10 +320,11 @@ impl UnitDefinitionIndex {
         let Some((_, targets)) = self.entry_at(source_unit, offset) else {
             return Vec::new();
         };
-        let target_keys: Vec<(SourceUnitId, usize, usize)> = targets
+        let mut target_keys: Vec<TargetKey> = targets
             .iter()
             .map(|t| (t.source_unit, t.span.start(), t.span.end()))
             .collect();
+        self.expand_override_targets(&mut target_keys);
         let mut refs = Vec::new();
         for entry in &self.entries {
             let matches_target = entry.targets.iter().any(|t| {
@@ -372,23 +393,7 @@ impl UnitDefinitionIndex {
             .iter()
             .map(|t| (t.source_unit, t.span.start(), t.span.end()))
             .collect();
-        let mut expanded = true;
-        while expanded {
-            expanded = false;
-            for &(lhs, rhs) in &self.override_links {
-                let has_lhs = target_keys.contains(&lhs);
-                let has_rhs = target_keys.contains(&rhs);
-                if has_lhs && !has_rhs {
-                    target_keys.push(rhs);
-                    expanded = true;
-                } else if has_rhs && !has_lhs {
-                    target_keys.push(lhs);
-                    expanded = true;
-                }
-            }
-        }
-        target_keys.sort_unstable();
-        target_keys.dedup();
+        self.expand_override_targets(&mut target_keys);
         let mut occurrences = Vec::new();
         for entry in &self.entries {
             let intersects = entry.targets.iter().any(|t| {

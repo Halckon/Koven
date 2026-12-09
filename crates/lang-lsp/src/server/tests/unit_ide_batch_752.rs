@@ -309,3 +309,100 @@ fun <T: Greeter> callIface(g: T): Int = g.greet(2)
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn references_on_interface_method_and_override_include_coordinated_implementations() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch755_iface_refs/main.ko".parse().expect("uri");
+
+    let src = "\
+interface Greeter {
+    fun greet(x: Int): Int
+}
+
+class Bot : Greeter {
+    override fun greet(x: Int): Int = x
+}
+
+fun callBot(bot: Bot): Int = bot.greet(1)
+fun <T: Greeter> callIface(g: T): Int = g.greet(2)
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. References on `Greeter.greet` with `include_declaration: true` must return all 4 sites.
+    let iface_pos = position_of(src, "greet", 0);
+    send_request(
+        &client,
+        RequestId::from(1109_i32),
+        References::METHOD,
+        serde_json::to_value(ReferenceParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: iface_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: ReferenceContext {
+                include_declaration: true,
+            },
+        })
+        .expect("refs"),
+    );
+    let all_refs: Option<Vec<Location>> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("refs resp");
+    let all_refs = all_refs.unwrap_or_default();
+    assert_eq!(
+        all_refs.len(),
+        4,
+        "expected 4 coordinated references (interface + override + 2 calls), got {all_refs:?}"
+    );
+
+    // 2. References on `Bot.override fun greet` with `include_declaration: false` must return both call sites.
+    let override_pos = position_of(src, "greet", 1);
+    send_request(
+        &client,
+        RequestId::from(1110_i32),
+        References::METHOD,
+        serde_json::to_value(ReferenceParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: override_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: ReferenceContext {
+                include_declaration: false,
+            },
+        })
+        .expect("refs no decl"),
+    );
+    let call_refs: Option<Vec<Location>> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("refs resp");
+    let call_refs = call_refs.unwrap_or_default();
+    assert_eq!(
+        call_refs.len(),
+        2,
+        "expected 2 call-site references (bot.greet + g.greet), got {call_refs:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
