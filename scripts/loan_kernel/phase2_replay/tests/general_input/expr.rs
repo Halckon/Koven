@@ -147,6 +147,18 @@ impl Builder<'_> {
         while let Expression::Group { expression } = self.src.expression(current)?.payload() {
             current = *expression;
         }
+        // `!!` 与 `?:` 在值位置移出其左操作数；投影只把它们当作读取，触及跟踪值时报告范围外。
+        if matches!(
+            self.src.expression(current)?.payload(),
+            Expression::NonNullAssert { .. }
+                | Expression::Binary {
+                    operator: BinaryOperator::Elvis,
+                    ..
+                }
+        ) && self.touches(current)?
+        {
+            return Err("general: non-null or elvis operand moves a tracked value".into());
+        }
         if !matches!(
             self.src.expression(current)?.payload(),
             Expression::Member { .. } | Expression::Index { .. }
@@ -190,7 +202,7 @@ impl Builder<'_> {
     }
 
     /// 消费表达式的值：跟踪槽整值移出，借用形参属于范围外。
-    fn consume(&mut self, expr: ExpressionId) -> Result<(), String> {
+    pub(super) fn consume(&mut self, expr: ExpressionId) -> Result<(), String> {
         self.reject_component_move(expr)?;
         match self.value(expr)? {
             Val::Place(local, span) => self.push(Op::Move(local), span),
@@ -264,10 +276,16 @@ impl Builder<'_> {
                 name_span,
                 ..
             } => {
-                // 直接读取跟踪槽的字段时，前端把诊断标在字段名上。
+                // 直接读取跟踪槽的字段时，前端把诊断标在字段名上；容器与 Map 的内建 `size`
+                // 不是字段，诊断标在 receiver 上。
                 let (receiver, name_span) = (*receiver, *name_span);
+                let id = self.src.id(expr);
+                let builtin_size = self.src.typed.map_size(id).is_some()
+                    || self.src.typed.container_size(id).is_some();
                 match self.name(receiver)? {
-                    Some(Val::Place(local, _)) => self.read(local, bytes(name_span)),
+                    Some(Val::Place(local, _)) if !builtin_size => {
+                        self.read(local, bytes(name_span))
+                    }
                     _ => self.read_expr(receiver)?,
                 }
             }
@@ -434,7 +452,7 @@ impl Builder<'_> {
         self.call_operands(operands, span)
     }
 
-    /// 内建容器、Map、String 与 Rc 操作没有一般调用事实；按 Guide 第 12、13 章的参数契约
+    /// 内建容器、Map、整数、String 与 Rc 操作没有一般调用事实；按 Guide 第 04、12、13 章的参数契约
     /// 给出 receiver 与实参的模式。未覆盖的内建操作返回 None。
     fn intrinsic_operands(
         &self,
@@ -509,6 +527,20 @@ impl Builder<'_> {
                     Some(operand(found.receiver(), found.receiver_mode())),
                     Vec::new(),
                 )
+            } else if let Some(found) = typed.map_consume(id) {
+                // Guide 12：`consume()` 整体移交 owned 本地根，源 binding 之后不可用；形参、
+                // 字段、临时值等其他 receiver 由前端拒绝（L0130、L0132），报告范围外。
+                let receiver = found.receiver().expression();
+                if !matches!(self.name(receiver)?,
+                    Some(Val::Place(local, _)) if local >= self.parameters)
+                {
+                    return Err("general: consume of a receiver other than an owned local".into());
+                }
+                (Some(operand(found.receiver(), Value)), Vec::new())
+            } else if let Some(found) = typed.integer_operation(id) {
+                // Guide 04：整数转换与按位取反对 Copyable 整数 receiver 求值一次，按值复制；
+                // 字段 receiver 的读取沿用字段名上的诊断位置。
+                (Some(operand(found.receiver(), Value)), Vec::new())
             } else if let Some(found) = typed.rc_operation(id) {
                 if found.kind() != RcOperationKind::Share {
                     return Err("general: rc operation other than share".into());

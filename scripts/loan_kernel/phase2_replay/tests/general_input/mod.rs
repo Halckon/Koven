@@ -53,6 +53,8 @@ struct Builder<'a> {
     type_ids: Vec<UnitTypeId>,
     locals: Vec<Local>,
     symbols: Vec<(UnitSymbolId, LocalId)>,
+    /// 形参占据跟踪槽表的前缀；此后的槽都是函数体内声明的局部。
+    parameters: usize,
     /// 以 `var` 声明的 Copyable 局部；只有它们可以作为写入目标。
     copyable_vars: Vec<UnitSymbolId>,
     borrowed: Vec<UnitSymbolId>,
@@ -84,14 +86,24 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         else {
             return Err("general: expected a top-level function without receiver".into());
         };
+        // 表达式体 `= expression` 等价于只含 `return expression` 的块。
         let body = match form {
             FunctionForm::ImplicitUnitBlock(block)
             | FunctionForm::Explicit {
                 result_source: None,
                 body: FunctionBody::Block(block),
                 ..
-            } => *block,
-            _ => return Err("general: expected a block body without borrowed result".into()),
+            } => Ok(*block),
+            FunctionForm::Explicit {
+                result_source: None,
+                body: FunctionBody::Expression { expression, .. },
+                ..
+            } => Err(*expression),
+            FunctionForm::Explicit {
+                result_source: Some(_),
+                ..
+            } => return Err("general: function with a borrowed result".into()),
+            _ => return Err("general: function without a body".into()),
         };
         if !type_parameters.is_empty() {
             return Err("general: generic function".into());
@@ -103,6 +115,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             type_ids: Vec::new(),
             locals: Vec::new(),
             symbols: Vec::new(),
+            parameters: 0,
             copyable_vars: Vec::new(),
             borrowed: Vec::new(),
             callees: Vec::new(),
@@ -128,7 +141,14 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
                 _ => builder.borrowed.push(symbol),
             }
         }
-        builder.statements(builder.src.block(body)?)?;
+        builder.parameters = builder.locals.len();
+        match body {
+            Ok(block) => builder.statements(builder.src.block(block)?)?,
+            Err(expression) => {
+                builder.consume(expression)?;
+                builder.close_to(0);
+            }
+        }
         builder.finish(Edge::Return);
         let tracked = builder.locals.len();
         Ok(Projection {
