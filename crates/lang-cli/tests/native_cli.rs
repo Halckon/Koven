@@ -31,6 +31,8 @@ mod integer_range;
 mod map_membership;
 #[path = "native_cli/numeric_iteration.rs"]
 mod numeric_iteration;
+#[path = "native_cli/string_builder.rs"]
+mod string_builder;
 #[path = "native_cli/structural_map_keys.rs"]
 mod structural_map_keys;
 #[path = "native_cli/while_flow.rs"]

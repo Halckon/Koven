@@ -1724,7 +1724,7 @@
         4,
         5
       ],
-      "title": "文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询、trim系列与toCharArray；StringBuilder等仍待后继合同",
+      "title": "文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询、trim系列、toCharArray与StringBuilder；其余文本API仍待后继合同",
       "links": [
         "guide/13-program-runtime-standard-library.md",
         "proposals/text-input-and-io.md"
@@ -1736,7 +1736,8 @@
         "0746",
         "0886",
         "0906",
-        "0907"
+        "0907",
+        "0913"
       ]
     },
     {
