@@ -782,7 +782,13 @@ impl UnitSnapshot {
         else {
             return Ok(None);
         };
-        if plan.occurrences.is_empty() {
+        if plan.occurrences.is_empty()
+            || plan
+                .occurrences
+                .first()
+                .and_then(|occ| crate::rename::span_slice(sources, occ.span))
+                == Some(new_name)
+        {
             return Ok(None);
         }
 

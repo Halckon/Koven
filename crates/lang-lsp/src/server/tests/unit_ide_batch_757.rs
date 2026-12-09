@@ -169,3 +169,58 @@ fun wip(): Int = missingHelper()
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn noop_same_name_rename_returns_none_without_emitting_redundant_edits() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch759_noop_rename/main.ko".parse().expect("uri");
+
+    let src = "\
+fun helper(value: Int): Int = value + 1
+fun main(): Int = helper(2)
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // Renaming `helper` to `"helper"` (same name) must return `Ok(None)` instead of redundant edits.
+    let helper_pos = position_of(src, "helper", 0);
+    send_request(
+        &client,
+        RequestId::from(1204_i32),
+        Rename::METHOD,
+        serde_json::to_value(RenameParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: helper_pos,
+            },
+            new_name: "helper".to_owned(),
+            work_done_progress_params: Default::default(),
+        })
+        .expect("noop rename"),
+    );
+    let resp = receive_response(&client);
+    let edit: Option<WorkspaceEdit> =
+        serde_json::from_value(resp.response_result.expect("expected Ok(None)")).expect("edit");
+    assert!(
+        edit.is_none(),
+        "expected same-name rename to return None instead of redundant edits, got {edit:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
