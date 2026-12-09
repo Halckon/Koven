@@ -93,12 +93,12 @@ pub(super) fn add_missing_interface_member_actions(
             .filter_map(|&tp| symbol_name_in_unit(names, tp))
             .collect();
 
-        // Pre-collect default implementations across all implemented interfaces so supertype
-        // declaration order (e.g. `class Impl : Base, Sub` where `Sub` defaults `Base.ping`)
-        // never causes redundant stubs for uniquely defaulted requirements.
-        let mut default_method_counts: Vec<(
+        // Pre-collect default providers across all implemented interfaces so supertype
+        // declaration order and sub-interface overrides (`Sub : Base` overriding `Base.ping`)
+        // resolve to their most-specific providers rather than false diamond conflicts.
+        let mut default_providers: Vec<(
             (String, crate::signature_help::CallableSignatureKey),
-            usize,
+            Vec<DeclarationId>,
         )> = Vec::new();
         for &iface_ty in nominal.interfaces() {
             let Some(UnitTypeKind::Nominal {
@@ -138,16 +138,47 @@ pub(super) fn add_missing_interface_member_actions(
                         &subst_slice,
                     ),
                 );
-                if let Some((_, count)) = default_method_counts
-                    .iter_mut()
-                    .find(|(k, _)| *k == sig_key)
+                if let Some((_, providers)) =
+                    default_providers.iter_mut().find(|(k, _)| *k == sig_key)
                 {
-                    *count += 1;
+                    if !providers.contains(iface_id) {
+                        providers.push(*iface_id);
+                    }
                 } else {
-                    default_method_counts.push((sig_key, 1));
+                    default_providers.push((sig_key, vec![*iface_id]));
                 }
             }
         }
+        let default_method_counts: Vec<(
+            (String, crate::signature_help::CallableSignatureKey),
+            usize,
+        )> = default_providers
+            .into_iter()
+            .map(|(sig_key, providers)| {
+                let effective = providers
+                    .iter()
+                    .filter(|&&prov| {
+                        !providers.iter().any(|&other| {
+                            other != prov
+                                && typed
+                                    .signatures()
+                                    .declaration(other)
+                                    .and_then(|s| s.nominal())
+                                    .is_some_and(|other_nom| {
+                                        other_nom.interfaces().iter().any(|&ty| {
+                                            matches!(
+                                                typed.types().get(ty),
+                                                Some(UnitTypeKind::Nominal { declaration, .. })
+                                                    if *declaration == prov
+                                            )
+                                        })
+                                    })
+                        })
+                    })
+                    .count();
+                (sig_key, effective)
+            })
+            .collect();
 
         let mut stubs = Vec::new();
         let mut seen_sigs: Vec<(String, crate::signature_help::CallableSignatureKey)> = Vec::new();
