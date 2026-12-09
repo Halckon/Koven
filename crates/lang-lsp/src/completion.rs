@@ -29,7 +29,7 @@ use crate::{
         collect_qualifier_segments, expression_type_ending_at, find_local_symbol_in_scope,
         find_receiver_expression_start, is_inside_nominal_decl, local_symbols_in_scope,
         non_trivia_tokens_through, recover_unit_snapshot, replace_span_with_spaces,
-        replace_span_with_zero, visible_declarations,
+        replace_span_with_zero, resolve_super_interface, visible_declarations,
     },
     symbols::{
         format_callable_detail, format_callable_detail_with_substitutions as format_subst_callable,
@@ -276,6 +276,33 @@ fn dot_completions(
     };
     let parsed_files = snapshot.name_snapshot().parsed_files();
     let parsed_file = parsed_files.iter().find(|p| p.source_id() == source_id);
+
+    // 1b. Qualified `super<Interface>.` completion -> interface members with enclosing substitutions.
+    if let Some((iface_decl, iface_nominal, iface_args)) = resolve_super_interface(
+        names,
+        typed,
+        parsed_files,
+        parsed_file,
+        snapshot.name_snapshot().sources(),
+        source_unit,
+        cursor_offset,
+        text,
+        receiver_tokens,
+    ) {
+        add_nominal_instance_members(
+            iface_decl,
+            iface_nominal,
+            &iface_args,
+            typed,
+            names,
+            parsed_files,
+            source_unit,
+            cursor_offset,
+            &prefix_lower,
+            &mut items,
+        );
+        return items.into_values().collect();
+    }
 
     // 2. If `recv_tok` resolves via definition index to a nominal type, emit static/companion/enum/object members.
     if let Some((_, targets)) = snapshot

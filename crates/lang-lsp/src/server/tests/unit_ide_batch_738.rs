@@ -1,7 +1,8 @@
 use super::*;
 use lsp_types::{
-    CompletionParams, CompletionResponse, GotoDefinitionResponse, TextDocumentPositionParams,
-    request::{Completion, GotoImplementation},
+    CompletionParams, CompletionResponse, GotoDefinitionResponse, SignatureHelp,
+    SignatureHelpParams, TextDocumentPositionParams,
+    request::{Completion, GotoImplementation, SignatureHelpRequest},
 };
 
 #[test]
@@ -225,6 +226,151 @@ class Wrapper(val inner: Base) : Greeter by inner
     assert!(
         starts.contains(&wrapper_by),
         "expected `Wrapper` `by inner` delegation in implementations, got {starts:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn signature_help_after_qualified_super_interface_resolves_default_method() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch740_super_sig/main.ko".parse().expect("uri");
+
+    let src = "\
+interface Greeter {
+    fun greet(name: String, count: Int): String = name
+}
+
+class Custom : Greeter {
+    public override fun greet(name: String, count: Int): String {
+        return super<Greeter>.greet(name, 
+    }
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let anchor = position_of(src, "super<Greeter>.greet(name, ", 0);
+    let cursor = Position::new(
+        anchor.line,
+        anchor.character + "super<Greeter>.greet(name, ".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(1005_i32),
+        SignatureHelpRequest::METHOD,
+        serde_json::to_value(SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp"),
+    );
+    let sig: Option<SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sig = sig.expect("expected signatureHelp for `super<Greeter>.greet(`");
+    assert_eq!(sig.active_parameter, Some(1));
+    assert!(
+        sig.signatures[0]
+            .label
+            .contains("fun greet(name: String, count: Int): String"),
+        "unexpected signature: {:?}",
+        sig.signatures
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn completion_after_qualified_super_interface_suggests_interface_default_methods() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch741_super_dot/main.ko".parse().expect("uri");
+
+    let src = "\
+interface Greeter {
+    fun greet(name: String): String = name
+    fun ping(): Int = 1
+}
+
+class Custom : Greeter {
+    public override fun greet(name: String): String {
+        return super<Greeter>.
+    }
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let super_anchor = position_of(src, "super<Greeter>.", 0);
+    let cursor = Position::new(
+        super_anchor.line,
+        super_anchor.character + "super<Greeter>.".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(1009_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("comp"),
+    );
+    let comp: Option<CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let items = match comp {
+        Some(CompletionResponse::Array(items)) => items,
+        Some(CompletionResponse::List(list)) => list.items,
+        None => Vec::new(),
+    };
+    let greet = items
+        .iter()
+        .find(|i| i.label == "greet")
+        .unwrap_or_else(|| panic!("expected `greet` after `super<Greeter>.`, got {items:?}"));
+    assert_eq!(greet.detail.as_deref(), Some("(name: String) -> String"));
+    assert!(
+        items.iter().any(|i| i.label == "ping"),
+        "expected `ping` after `super<Greeter>.`, got {items:?}"
     );
 
     shutdown(&client);

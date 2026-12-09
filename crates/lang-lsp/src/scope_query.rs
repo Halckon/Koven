@@ -4,16 +4,16 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     analysis::{DISPLAY_PATH, UnitSourceDescriptor, analyze_unit_names, append_builtin_display},
-    lexer::{Lexeme, LexemeKind, Symbol, TokenKind, lex},
+    lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{
-        CompilationUnitNames, DeclarationVisibility, SourceUnitId, SourceUnitKey,
+        CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId, SourceUnitKey,
         SymbolKind as FrontSymbolKind, UnitDeclaration,
     },
     parser::{ForBinding, Item, NameMarker, ParsedFile, Statement},
     source::{SourceId, SourceMap},
     type_checking::{
-        CompilationUnitTypes, UnitExpressionId, UnitTypeId, check_compilation_unit_types,
-        standard_environments,
+        CompilationUnitTypes, NominalKind, UnitExpressionId, UnitNominalSignature, UnitTypeId,
+        UnitTypeKind, check_compilation_unit_types, standard_environments,
     },
 };
 
@@ -189,10 +189,143 @@ pub(crate) fn find_receiver_expression_start(receiver_tokens: &[Lexeme]) -> Opti
                     break;
                 }
             }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => {
+                if let Some((super_idx, _)) =
+                    skip_super_angle_brackets_backwards(receiver_tokens, idx - 1)
+                {
+                    start = receiver_tokens[super_idx].span().start();
+                }
+                break;
+            }
             _ => break,
         }
     }
     Some(start)
+}
+
+fn skip_super_angle_brackets_backwards(tokens: &[Lexeme], gt_idx: usize) -> Option<(usize, usize)> {
+    if !matches!(
+        tokens.get(gt_idx).map(|t| t.kind()),
+        Some(LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)))
+    ) {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut i = gt_idx;
+    while i > 0 && depth > 0 {
+        i -= 1;
+        let step_tok = crate::scope_query_kernel::classify_angle_scan_token(tokens[i].kind());
+        depth = crate::scope_query_kernel::step_angle_brackets_backwards(depth, step_tok)?;
+    }
+    if depth != 0 || i == 0 {
+        return None;
+    }
+    matches!(
+        tokens[i - 1].kind(),
+        LexemeKind::Token(TokenKind::Keyword(Keyword::Super))
+    )
+    .then_some((i - 1, i))
+}
+
+/// 解析限定 `super<Interface>` 接收者（支持单段可见接口与多段包限定接口，并从外层类提取替换后的接口类型实参）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_super_interface<'a>(
+    names: &'a CompilationUnitNames,
+    typed: &'a CompilationUnitTypes,
+    parsed_files: &[ParsedFile],
+    parsed_file: Option<&ParsedFile>,
+    sources: &SourceMap,
+    source_unit: SourceUnitId,
+    cursor_offset: usize,
+    text: &str,
+    receiver_tokens: &[Lexeme],
+) -> Option<(
+    &'a UnitDeclaration,
+    &'a UnitNominalSignature,
+    Vec<UnitTypeId>,
+)> {
+    let gt_idx = receiver_tokens.len().checked_sub(1)?;
+    let (_, lt_idx) = skip_super_angle_brackets_backwards(receiver_tokens, gt_idx)?;
+    let mut segs = Vec::new();
+    let mut expect_ident = true;
+    for tok in &receiver_tokens[lt_idx + 1..gt_idx] {
+        if expect_ident {
+            if matches!(tok.kind(), LexemeKind::Token(TokenKind::Identifier)) {
+                segs.push(&text[tok.span().start()..tok.span().end()]);
+                expect_ident = false;
+            } else {
+                break;
+            }
+        } else if matches!(
+            tok.kind(),
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Dot))
+        ) {
+            expect_ident = true;
+        } else {
+            break;
+        }
+    }
+    if segs.is_empty() {
+        return None;
+    }
+    let iface_decl = if segs.len() == 1 {
+        visible_declarations(names, parsed_file, sources, source_unit)
+            .into_iter()
+            .find_map(|(visible_name, decl)| {
+                (visible_name == segs[0] && decl.namespace() == Namespace::Type).then_some(decl)
+            })?
+    } else {
+        let (pkg_segs, type_name) = (&segs[..segs.len() - 1], segs[segs.len() - 1]);
+        names.index().declarations().iter().find(|decl| {
+            decl.namespace() == Namespace::Type
+                && decl.name() == type_name
+                && (decl.source_unit() == source_unit
+                    || matches!(
+                        decl.visibility(),
+                        DeclarationVisibility::Public | DeclarationVisibility::Internal
+                    ))
+                && names
+                    .index()
+                    .packages()
+                    .get(decl.package().index())
+                    .and_then(|p| p.name())
+                    .is_some_and(|p| {
+                        p.segments().len() == pkg_segs.len()
+                            && p.segments()
+                                .iter()
+                                .zip(pkg_segs.iter())
+                                .all(|(a, b)| a.as_str() == *b)
+                    })
+        })?
+    };
+    let iface_nominal = typed.signatures().declaration(iface_decl.id())?.nominal()?;
+    if iface_nominal.kind() != NominalKind::Interface {
+        return None;
+    }
+    let iface_args = names
+        .index()
+        .declarations()
+        .iter()
+        .find_map(|decl| {
+            if decl.namespace() != Namespace::Type
+                || !is_inside_nominal_decl(parsed_files, decl, source_unit, cursor_offset)
+            {
+                return None;
+            }
+            let enclosing = typed.signatures().declaration(decl.id())?.nominal()?;
+            enclosing.interfaces().iter().find_map(|&ty| {
+                matches!(
+                    typed.types().get(ty),
+                    Some(UnitTypeKind::Nominal { declaration, .. }) if *declaration == iface_decl.id()
+                )
+                .then(|| match typed.types().get(ty) {
+                    Some(UnitTypeKind::Nominal { arguments, .. }) => arguments.clone(),
+                    _ => Vec::new(),
+                })
+            })
+        })
+        .unwrap_or_default();
+    Some((iface_decl, iface_nominal, iface_args))
 }
 
 fn match_open_delim_backwards(

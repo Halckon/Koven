@@ -1,5 +1,7 @@
 //! `textDocument/signatureHelp` 实现：支持未闭合调用恢复、显式泛型调用、零字段构造器、可见性约束与具名实参高亮。
 
+mod format;
+
 use std::collections::BTreeMap;
 
 use lang_frontend::{
@@ -14,26 +16,22 @@ use lang_frontend::{
         UnitDeclarationSignature, UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
     },
 };
-use lsp_types::{ParameterInformation, ParameterLabel, SignatureHelp, SignatureInformation};
+use lsp_types::SignatureHelp;
 
+use self::format::{
+    SignatureEntry, callable_signature_entry, callable_signature_entry_with_substitutions,
+    fields_constructor_signature_entry,
+};
 use crate::{
-    ide_features::{
-        format_unit_type, format_unit_type_for_signature_key, format_unit_type_with_substitutions,
-        nominal_type_substitutions,
-    },
+    ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
     scope_query::{
         collect_qualifier_segments, expression_type_ending_at, find_local_symbol_in_scope,
         find_receiver_expression_start, is_inside_nominal_decl, non_trivia_tokens_through,
         recover_unit_snapshot, replace_span_with_spaces, replace_span_with_zero,
-        skip_angle_brackets_backwards, visible_declarations,
+        resolve_super_interface, skip_angle_brackets_backwards, visible_declarations,
     },
     unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
-
-struct SignatureEntry {
-    info: SignatureInformation,
-    param_names: Vec<String>,
-}
 
 /// 在给定位置计算 `textDocument/signatureHelp`。
 pub(crate) fn signature_help_at(
@@ -454,6 +452,30 @@ fn resolve_dot_callee_signatures(
     let Some(recv_tok) = receiver_tokens.last() else {
         return;
     };
+    if let Some((iface_decl, iface_nominal, iface_args)) = resolve_super_interface(
+        names,
+        typed,
+        parsed_files,
+        parsed_file,
+        sources,
+        source_unit,
+        cursor_offset,
+        text,
+        receiver_tokens,
+    ) {
+        let subst = [nominal_type_substitutions(iface_nominal, &iface_args)];
+        let inside = is_inside_nominal_decl(parsed_files, iface_decl, source_unit, cursor_offset);
+        for m in iface_nominal.members() {
+            if m.name() == callee_name
+                && (inside || m.visibility() != DeclarationVisibility::Private)
+            {
+                entries.push(callable_signature_entry_with_substitutions(
+                    m, typed, names, &subst,
+                ));
+            }
+        }
+        return;
+    }
     let qualifier = collect_qualifier_segments(text, receiver_tokens);
     // A. Package-qualified call (`lib.combine(`).
     if !qualifier.is_empty() {
@@ -890,92 +912,5 @@ fn push_decl_signature(
             typed,
             names,
         ));
-    }
-}
-
-fn fields_constructor_signature_entry(
-    name: &str,
-    fields: &[lang_frontend::type_checking::UnitFieldSignature],
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-) -> SignatureEntry {
-    let mut params = Vec::with_capacity(fields.len());
-    let mut param_labels = Vec::with_capacity(fields.len());
-    let mut param_names = Vec::with_capacity(fields.len());
-    for field in fields {
-        let ty = format_unit_type(field.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
-        let label = format!("{}: {ty}", field.name());
-        param_names.push(field.name().to_owned());
-        param_labels.push(label.clone());
-        params.push(ParameterInformation {
-            label: ParameterLabel::Simple(label),
-            documentation: None,
-        });
-    }
-    SignatureEntry {
-        info: SignatureInformation {
-            label: format!("{name}({})", param_labels.join(", ")),
-            documentation: None,
-            parameters: Some(params),
-            active_parameter: None,
-        },
-        param_names,
-    }
-}
-
-fn callable_signature_entry(
-    callable: &UnitCallableSignature,
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-) -> SignatureEntry {
-    callable_signature_entry_with_substitutions(callable, typed, names, &[])
-}
-
-fn callable_signature_entry_with_substitutions(
-    callable: &UnitCallableSignature,
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
-) -> SignatureEntry {
-    let mut params = Vec::with_capacity(callable.parameters().len());
-    let mut param_labels = Vec::with_capacity(callable.parameters().len());
-    let mut param_names = Vec::with_capacity(callable.parameters().len());
-    for param in callable.parameters() {
-        let pname = param.name().unwrap_or("_");
-        let ty = format_unit_type_with_substitutions(param.ty(), typed, names, substitutions)
-            .unwrap_or_else(|| "?".to_owned());
-        let mode = match param.mode() {
-            ParameterMode::Value => "own ",
-            ParameterMode::Borrow => "",
-            ParameterMode::Inout => "inout ",
-        };
-        let label = format!("{mode}{pname}: {ty}");
-        param_names.push(pname.to_owned());
-        param_labels.push(label.clone());
-        params.push(ParameterInformation {
-            label: ParameterLabel::Simple(label),
-            documentation: None,
-        });
-    }
-    let ret =
-        format_unit_type_with_substitutions(callable.return_type(), typed, names, substitutions)
-            .unwrap_or_else(|| "Unit".to_owned());
-    let receiver_prefix = match callable.receiver().map(|r| r.mode()) {
-        Some(ParameterMode::Value) => "own ",
-        Some(ParameterMode::Inout) => "inout ",
-        Some(ParameterMode::Borrow) | None => "",
-    };
-    SignatureEntry {
-        info: SignatureInformation {
-            label: format!(
-                "{receiver_prefix}fun {}({}): {ret}",
-                callable.name(),
-                param_labels.join(", ")
-            ),
-            documentation: None,
-            parameters: Some(params),
-            active_parameter: None,
-        },
-        param_names,
     }
 }
