@@ -4,6 +4,7 @@
 //! 调用实参按 Phase 2 选中的形参模式投影成 `CallUnit` 操作数。语句级 `if`、`when`、
 //! 循环和跳转建立控制流，嵌套作用域内的跟踪局部带显式存储寿命。凡是触及跟踪槽、
 //! 但本切片尚不能投影的构造，一律以 `Err` 报告为范围外，不静默丢弃所有权效果。
+mod borrow_local;
 mod borrow_return;
 mod expr;
 
@@ -36,6 +37,8 @@ enum Val {
     Place(LocalId, Span),
     /// 移动专属但未跟踪的借用形参；消费它属于范围外。
     Borrowed,
+    /// 以跟踪槽为根的借用局部及该次出现的区间；读取它是一次 BorrowUse。
+    Loan(koven_offline_kernel::input::BorrowId, Span),
     /// 不涉及跟踪槽的值。
     Other,
 }
@@ -74,6 +77,8 @@ struct Builder<'a> {
     straight: bool,
     /// Inout 形参；前端不把它们作为借用调用实参的来源根（独占绑定）。
     inout_parameters: Vec<UnitSymbolId>,
+    /// 以跟踪槽为根的借用局部，按创建顺序编号。
+    loans: Vec<borrow_local::Loan>,
 }
 
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
@@ -138,6 +143,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             allowed_borrow_call: None,
             straight: false,
             inout_parameters: Vec::new(),
+            loans: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
         if let Some((result, type_ref)) = result {
@@ -166,7 +172,10 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         }
         builder.parameters = builder.locals.len();
         match body {
-            Ok(block) => builder.statements(builder.src.block(block)?)?,
+            Ok(block) => {
+                builder.statements(builder.src.block(block)?)?;
+                builder.close_loans(0);
+            }
             Err(expression) => {
                 builder.returned(expression)?;
                 builder.close_to(0);
@@ -267,7 +276,13 @@ impl Builder<'_> {
     }
 
     /// 关闭深度大于 `depth` 的各层作用域中仍开放的槽，由内向外、按声明逆序。
+    /// 先关闭这些作用域中仍持有的借用局部，借用可能以其中的槽为根。
     fn close_to(&mut self, depth: usize) {
+        self.close_loans(depth + 1);
+        self.close_storage_to(depth);
+    }
+
+    pub(super) fn close_storage_to(&mut self, depth: usize) {
         let closing: Vec<LocalId> = self.scopes[depth + 1..]
             .iter()
             .rev()
@@ -278,19 +293,13 @@ impl Builder<'_> {
         }
     }
 
-    fn statements(&mut self, elements: &[StatementId]) -> Result<(), String> {
-        for &id in elements {
-            self.statement(id)?;
-        }
-        Ok(())
-    }
-
     /// 在新的词法作用域中投影一组语句，正常离开时按声明逆序关闭本层槽。
     fn scoped(&mut self, elements: &[StatementId]) -> Result<(), String> {
         self.scopes.push(Vec::new());
         self.statements(elements)?;
         let depth = self.scopes.len() - 2;
         self.close_to(depth);
+        self.forget_loans(depth + 1);
         self.scopes.pop();
         Ok(())
     }
@@ -427,10 +436,7 @@ impl Builder<'_> {
         };
         let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
         if matches!(kind, lang_frontend::parser::VariableKind::BorrowVal(_)) {
-            if self.touches(*initializer)? {
-                return Err("general: borrow local of a tracked value".into());
-            }
-            return self.effects(*initializer);
+            return self.declare_borrow(symbol, *initializer, span);
         }
         let Some(class) = self.move_only(symbol)? else {
             if matches!(kind, lang_frontend::parser::VariableKind::Var) {
@@ -452,6 +458,7 @@ impl Builder<'_> {
             Val::Borrowed => {
                 return Err("general: local initialized from a borrowed parameter".into());
             }
+            Val::Loan(..) => return Err("general: local initialized from a borrow local".into()),
             Val::Other => self.push(Op::Init(local), span),
         }
         Ok(())
