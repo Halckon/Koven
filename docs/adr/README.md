@@ -65,5 +65,8 @@ native ABI 提议；SPEC-0211 的 Phase 3 事实运输不以其被接受为前�
 已有决定与在途复用见[决策盘点](d10-e2-decision-map.md)。0037 编号保留给已有本地
 accepted 候选，未纳入本基线，不在此复制或重新接受。
 
+[0045 受限线程的单态化入口契约](proposed/0045-thread-entry-contract.md)提议 T1 按具体闭包单态化入口，
+C ABI/POSIX 线程只是平台层的一种策略，不引入运行时类型擦除。
+
 新决策使用 [TEMPLATE.md](TEMPLATE.md) 并先放入 `proposed/`。改变 accepted 决定时新增 ADR；完整被取代的旧记录
 进入 archive 并建立双向取代关系；局部扩展保留旧 ADR 的其他决定，只追加双向关系。
