@@ -46,6 +46,7 @@
 [SPEC-0901：更新 fresh publication 回滚测试的不支持见证](0901-fresh-publication-witness.md)。
 [SPEC-0906：koven.text trim 系列](0906-text-trim.md)。
 [SPEC-0907：koven.text toCharArray](0907-text-to-char-array.md)。
+[SPEC-0911：编译管线运行在固定大栈线程](0911-compiler-thread-stack.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。
