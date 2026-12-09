@@ -2,7 +2,7 @@ use super::borrow_result_kernel::{
     ParameterBorrowDecision, ParameterBorrowStep, receiver_allows_borrow_return,
     run_parameter_borrow_return, step_parameter_borrow_return,
 };
-use super::text_primitive::{PrimitiveOperandType, StandardPrimitiveKind};
+use super::text_primitive::{MathOperation, PrimitiveOperandType, StandardPrimitiveKind};
 use super::{BuiltinType, ParameterMode};
 
 fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
@@ -14,6 +14,7 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
+/// 覆盖全部 21 个原语：7 个文本/流原语，加 `MathOperation::ALL` 的 Double/Float 各 7 个。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -21,7 +22,15 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         2 => StandardPrimitiveKind::Utf8ErrorOffset,
         3 => StandardPrimitiveKind::CopyBytes,
         4 => StandardPrimitiveKind::CopySlice,
-        _ => StandardPrimitiveKind::StdoutWrite,
+        5 => StandardPrimitiveKind::StdoutWrite,
+        6 => StandardPrimitiveKind::StderrWrite,
+        _ => {
+            let math = tag - 7;
+            StandardPrimitiveKind::Math {
+                operation: MathOperation::ALL[(math % 7) as usize],
+                double: math < 7,
+            }
+        }
     }
 }
 
@@ -95,9 +104,11 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 }
 
 #[kani::proof]
+// 参数切片至多 3 项，Math 臂的 `iter().all` 需要显式展开界，否则 CBMC 无界展开。
+#[kani::unwind(4)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 6);
+    kani::assume(tag < 21);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
