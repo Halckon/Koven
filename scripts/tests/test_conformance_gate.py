@@ -1072,6 +1072,68 @@ sys.exit(1)
                 optional_names=opt_names,
             )
 
+    def test_16_matrix_sh_timeout_kills_sigterm_ignoring_process_without_misclassifying_137(
+        self,
+    ) -> None:
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        matrix_sh = repo_root / "scripts" / "conformance_matrix.sh"
+        probe_dir = self.root / "matrix_timeout_probes"
+        probe_dir.mkdir(parents=True, exist_ok=True)
+        (probe_dir / "p01_sigterm.ko").write_text('fun main(): Unit { println("ok") }\n', encoding="utf-8")
+
+        # 1. Process ignoring SIGTERM must still be force-killed on timeout and classified as timeout (exit 124, timed_out=true).
+        kovenc_ignore_term = self.root / "kovenc_ignore_term"
+        kovenc_ignore_term.write_text(
+            "#!/bin/sh\ntrap '' TERM\nsleep 10\n",
+            encoding="utf-8",
+        )
+        kovenc_ignore_term.chmod(kovenc_ignore_term.stat().st_mode | stat.S_IEXEC)
+        ev_timeout = self.root / "matrix_ev_timeout"
+        env_timeout = dict(os.environ)
+        env_timeout["KOVENC"] = str(kovenc_ignore_term)
+        env_timeout["PROBE_TIMEOUT"] = "0.5"
+        env_timeout["KOVEN_CONFORMANCE_EVIDENCE"] = str(ev_timeout)
+        res_timeout = subprocess.run(
+            ["bash", str(matrix_sh), str(probe_dir)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env_timeout,
+            timeout=15.0,
+        )
+        self.assertEqual(res_timeout.stdout.strip(), "p01_sigterm\ttimeout\ttimeout")
+        for mode in ("single", "project"):
+            st = json.loads((ev_timeout / "raw" / f"p01_sigterm.{mode}.status.json").read_text(encoding="utf-8"))
+            self.assertEqual(st, {"exit": 124, "timed_out": True})
+
+        # 2. External SIGKILL (exit 137) without timeout must NOT be misclassified as timeout.
+        kovenc_killed = self.root / "kovenc_killed"
+        kovenc_killed.write_text(
+            "#!/bin/sh\nkill -9 $$\n",
+            encoding="utf-8",
+        )
+        kovenc_killed.chmod(kovenc_killed.stat().st_mode | stat.S_IEXEC)
+        ev_kill = self.root / "matrix_ev_kill"
+        env_kill = dict(os.environ)
+        env_kill["KOVENC"] = str(kovenc_killed)
+        env_kill["PROBE_TIMEOUT"] = "5"
+        env_kill["KOVEN_CONFORMANCE_EVIDENCE"] = str(ev_kill)
+        res_kill = subprocess.run(
+            ["bash", str(matrix_sh), str(probe_dir)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env_kill,
+            timeout=15.0,
+        )
+        self.assertEqual(
+            res_kill.stdout.strip(),
+            "p01_sigterm\tabort(exit 137,no msg)\tabort(exit 137,no msg)",
+        )
+        for mode in ("single", "project"):
+            st = json.loads((ev_kill / "raw" / f"p01_sigterm.{mode}.status.json").read_text(encoding="utf-8"))
+            self.assertEqual(st, {"exit": 137, "timed_out": False})
+
 
 if __name__ == "__main__":
     unittest.main()
