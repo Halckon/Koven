@@ -199,3 +199,103 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
         }
     }
 }
+
+#[test]
+fn intrinsic_operations_follow_the_guide_parameter_contracts() {
+    // Guide 12：put 与 add 取得实参所有权，remove/get/contains 只借用 key，下标赋值是 put；
+    // Guide 13：String.clone 只共享借用 receiver。期望值已与前端诊断逐例对照。
+    let head = "fun use(borrow s: String): Unit {}\nfun run(own k: String, own v: String) {\n    ";
+    let map = "var m = mutableMapOf<String, String>()\n    ";
+    for (body, expected) in [
+        (
+            format!("{map}m.put(k, v)\n    use(k)"),
+            Some("LOAN_UNAVAILABLE k"),
+        ),
+        (
+            format!("{map}m.put(k, v)\n    use(v)"),
+            Some("LOAN_UNAVAILABLE v"),
+        ),
+        (
+            format!("{map}m[k] = v\n    use(v)"),
+            Some("LOAN_UNAVAILABLE v"),
+        ),
+        (
+            format!("{map}m.put(k.clone(), v)\n    val r = m.remove(k)\n    use(k)"),
+            None,
+        ),
+        (
+            "var l = mutableListOf<String>()\n    l.add(k)\n    use(k)".to_string(),
+            Some("LOAN_UNAVAILABLE k"),
+        ),
+        (
+            "val l = listOf(k, k)".to_string(),
+            Some("MOVE_UNAVAILABLE k"),
+        ),
+        (
+            "val c = k.clone()\n    use(k)\n    use(c)\n    use(v)".to_string(),
+            None,
+        ),
+    ] {
+        let source = format!("{head}{body}\n}}\n");
+        assert_eq!(verdict(&source, "run").as_deref(), expected, "{body}");
+    }
+}
+
+#[test]
+fn inout_receivers_on_immutable_bindings_stay_out_of_scope() {
+    // Guide 08：普通 class 的 val handle 可调用 Inout method，内核的 Inout 却要求可变根。
+    let source = "class Counter(var n: Int) {\n    inout fun bump(): Unit { this.n = this.n + 1 }\n}\n\
+fun run() {\n    val c = Counter(0)\n    c.bump()\n}\n";
+    let error = project(source, "run")
+        .err()
+        .expect("不可变根上的 Inout receiver 应在范围外");
+    assert!(
+        error.contains("inout receiver on an immutable binding"),
+        "{error}"
+    );
+}
+
+#[test]
+fn intrinsic_receivers_and_element_borrows_keep_their_modes() {
+    // 期望值已与前端诊断逐例对照：内建容器的 Inout receiver 要求可变 place（L0134），
+    // get/contains 只借用 key，insertAt 取得元素，元素下标借用整个容器根（L0135）。
+    let head = "fun use(borrow s: String): Unit {}\n\
+fun both(borrow s: String, inout l: MutableList<String>): Unit {}\n\
+fun run(own k: String, own v: String) {\n    ";
+    for (body, expected) in [
+        (
+            "val m = mutableMapOf<String, String>()\n    m.put(k, v)",
+            Some("LOAN_IMMUTABLE m"),
+        ),
+        (
+            "val l = mutableListOf<String>()\n    l.add(k)",
+            Some("LOAN_IMMUTABLE l"),
+        ),
+        (
+            "var m = mutableMapOf<String, Int>()\n    val x = m.get(k)\n    use(k)\n    use(v)",
+            None,
+        ),
+        (
+            "var m = mutableMapOf<String, Int>()\n    val c = m.contains(k)\n    use(k)\n    use(v)",
+            None,
+        ),
+        (
+            "var l = mutableListOf(k)\n    l.insertAt(0, v)\n    use(v)",
+            Some("LOAN_UNAVAILABLE v"),
+        ),
+        (
+            "var l = mutableListOf(k, v)\n    both(l[0], &l)",
+            Some("LOAN_CONFLICT &l"),
+        ),
+    ] {
+        let source = format!("{head}{body}\n}}\n");
+        assert_eq!(verdict(&source, "run").as_deref(), expected, "{body}");
+    }
+    // 元素借用之后的实参再修改同一容器，两阶段求值未建模，报告范围外。
+    let source = format!(
+        "{head}var l = mutableListOf(k, v)\n    f(l[0], l.removeAt(0))\n}}\n\
+fun f(borrow s: String, own t: String): Unit {{}}\n"
+    );
+    let error = project(&source, "run").err().expect("应在范围外");
+    assert!(error.contains("reserved by the same call"), "{error}");
+}
