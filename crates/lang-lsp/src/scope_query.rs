@@ -7,7 +7,7 @@ use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{
         CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId, SourceUnitKey,
-        SymbolKind as FrontSymbolKind, UnitDeclaration,
+        SymbolKind as FrontSymbolKind, UnitDeclaration, UnitReferenceTarget,
     },
     parser::{Expression, ForBinding, Item, NameMarker, ParsedFile, Statement},
     source::{SourceId, SourceMap},
@@ -175,7 +175,9 @@ pub(crate) fn find_receiver_expression_start(receiver_tokens: &[Lexeme]) -> Opti
                 start = receiver_tokens[open].span().start();
                 idx = open;
             }
-            LexemeKind::Token(TokenKind::Identifier | TokenKind::Keyword(_)) => {
+            LexemeKind::Token(
+                TokenKind::Identifier | TokenKind::Keyword(Keyword::This | Keyword::Super),
+            ) => {
                 start = tok.span().start();
                 idx -= 1;
                 if idx > 0
@@ -405,6 +407,7 @@ pub(crate) fn is_inside_nominal_decl(
 /// 查找在 `recv_end` 结束（且优先匹配 `expr_start`）的 AST 表达式并读取其推导类型。
 pub(crate) fn expression_type_ending_at(
     typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
     parsed_file: Option<&ParsedFile>,
     source_unit: SourceUnitId,
     expr_start: Option<usize>,
@@ -418,7 +421,7 @@ pub(crate) fn expression_type_ending_at(
             continue;
         }
         let Some(ty) =
-            recover_expression_type_ignoring_error(typed, parsed, source_unit, expr_id, 0)
+            recover_expression_type_ignoring_error(typed, names, parsed, source_unit, expr_id, 0)
         else {
             continue;
         };
@@ -438,6 +441,7 @@ pub(crate) fn expression_type_ending_at(
 
 fn recover_expression_type_ignoring_error(
     typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
     parsed: &ParsedFile,
     source_unit: SourceUnitId,
     expr_id: lang_frontend::ast::ExpressionId,
@@ -456,14 +460,32 @@ fn recover_expression_type_ignoring_error(
     match node.payload() {
         Expression::Group { expression } => recover_expression_type_ignoring_error(
             typed,
+            names,
             parsed,
             source_unit,
             *expression,
             depth + 1,
         ),
-        Expression::NonNullAssert { operand, .. } => {
-            recover_expression_type_ignoring_error(typed, parsed, source_unit, *operand, depth + 1)
-        }
+        Expression::NonNullAssert { operand, .. } => recover_expression_type_ignoring_error(
+            typed,
+            names,
+            parsed,
+            source_unit,
+            *operand,
+            depth + 1,
+        ),
+        Expression::Name => names
+            .references()
+            .iter()
+            .find(|r| r.source_unit() == source_unit && r.span() == node.span())
+            .and_then(|r| match r.target() {
+                UnitReferenceTarget::Symbol(sym) => typed.symbol_type(*sym),
+                UnitReferenceTarget::Declaration(decl) => typed
+                    .signatures()
+                    .declaration(*decl)
+                    .and_then(|sig| typed.symbol_type(sig.symbol()).or(Some(sig.ty()))),
+                _ => None,
+            }),
         Expression::Call { .. } => {
             if let Some(call) = typed.calls().iter().find(|c| c.expression() == key)
                 && let Some(callable) =

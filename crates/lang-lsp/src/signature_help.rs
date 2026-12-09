@@ -516,6 +516,7 @@ fn resolve_dot_callee_signatures(
     let expr_start = find_receiver_expression_start(receiver_tokens);
     if let Some(ty_id) = expression_type_ending_at(
         typed,
+        names,
         parsed_file,
         source_unit,
         expr_start,
@@ -720,6 +721,7 @@ fn receiver_substitutions_for_owner(
     let expr_start = find_receiver_expression_start(receiver_tokens);
     let ty_id = expression_type_ending_at(
         typed,
+        names,
         parsed_file,
         source_unit,
         expr_start,

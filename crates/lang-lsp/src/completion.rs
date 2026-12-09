@@ -333,6 +333,7 @@ fn dot_completions(
     let expr_start = find_receiver_expression_start(receiver_tokens);
     if let Some(ty_id) = expression_type_ending_at(
         typed,
+        names,
         parsed_file,
         source_unit,
         expr_start,
