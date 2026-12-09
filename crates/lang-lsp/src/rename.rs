@@ -329,7 +329,11 @@ pub(crate) fn verify_rename_preserves_bindings(
                 .iter()
                 .map(|t| (t.source_unit, t.span.start(), t.span.end()))
                 .collect();
-            if actual_targets != expected_targets {
+            if actual_targets.is_empty()
+                || !actual_targets
+                    .iter()
+                    .all(|target| expected_targets.contains(target))
+            {
                 return Err(RenameError::BindingConflict);
             }
         }
@@ -337,16 +341,22 @@ pub(crate) fn verify_rename_preserves_bindings(
     expected_edited_keys.sort_unstable();
     expected_edited_keys.dedup();
 
-    // Also verify no unrelated same-name occurrence was newly captured by the renamed declaration.
-    if let Some(&(first_unit, first_start, _)) = expected_targets.first() {
-        let post_refs = post_index.references_at(first_unit, first_start, true);
+    // Also verify no unrelated same-name occurrence was newly captured by any renamed declaration.
+    if !expected_targets.is_empty() {
         let mut actual_same_name_refs: Vec<(SourceUnitId, usize, usize)> = Vec::new();
-        for item in post_refs {
-            if let Ok(text) = name_snapshot.sources().source_text(item.span.source_id())
-                && item.span.end() <= text.len()
-                && &text[item.span.start()..item.span.end()] == new_name
-            {
-                actual_same_name_refs.push((item.source_unit, item.span.start(), item.span.end()));
+        for &(target_unit, target_start, _) in &expected_targets {
+            let post_refs = post_index.references_at(target_unit, target_start, true);
+            for item in post_refs {
+                if let Ok(text) = name_snapshot.sources().source_text(item.span.source_id())
+                    && item.span.end() <= text.len()
+                    && &text[item.span.start()..item.span.end()] == new_name
+                {
+                    actual_same_name_refs.push((
+                        item.source_unit,
+                        item.span.start(),
+                        item.span.end(),
+                    ));
+                }
             }
         }
         actual_same_name_refs.sort_unstable();

@@ -24,9 +24,12 @@ pub(crate) struct RenamePlan {
     pub(crate) occurrences: Vec<UnitDefinitionTarget>,
 }
 
+type TargetKey = (SourceUnitId, usize, usize);
+
 /// compilation-unit reference facts 到跨 source definition target 的确定性索引。
 pub(crate) struct UnitDefinitionIndex {
     entries: Vec<UnitDefinitionEntry>,
+    override_links: Vec<(TargetKey, TargetKey)>,
 }
 
 struct UnitDefinitionEntry {
@@ -48,8 +51,8 @@ impl UnitDefinitionIndex {
         names: &CompilationUnitNames,
         typed: Option<&CompilationUnitTypes>,
     ) -> Result<Self, DefinitionIndexError> {
-        let mut entries =
-            BTreeMap::<(SourceUnitId, usize, usize), (Span, Vec<UnitDefinitionTarget>)>::new();
+        let mut entries = BTreeMap::<TargetKey, (Span, Vec<UnitDefinitionTarget>)>::new();
+        let mut override_links: Vec<(TargetKey, TargetKey)> = Vec::new();
 
         for declaration in names.index().declarations() {
             merge_unit_targets(
@@ -160,6 +163,7 @@ impl UnitDefinitionIndex {
                     );
                 }
             }
+            let embedded = names.builtin_display_source();
             for decl in typed.signatures().declarations() {
                 if let Some(callable) = decl.callable() {
                     index_callable_result_source(&mut entries, names, callable)?;
@@ -172,11 +176,35 @@ impl UnitDefinitionIndex {
                     {
                         index_callable_result_source(&mut entries, names, member)?;
                     }
+                    for over in nominal.static_dispatch_overrides() {
+                        push_override_link(
+                            &mut override_links,
+                            names,
+                            embedded,
+                            over.requirement(),
+                            over.implementation(),
+                        )?;
+                    }
+                }
+            }
+            for plan in typed.signatures().delegations() {
+                for forwarder in plan.forwarders() {
+                    if let Some(imp) = forwarder.implementation() {
+                        push_override_link(
+                            &mut override_links,
+                            names,
+                            embedded,
+                            forwarder.requirement(),
+                            imp.target(),
+                        )?;
+                    }
                 }
             }
         }
 
         let embedded = names.builtin_display_source();
+        override_links.sort_unstable();
+        override_links.dedup();
         let entries = entries
             .into_iter()
             .filter_map(|((source_unit, _, _), (reference, mut targets))| {
@@ -194,7 +222,10 @@ impl UnitDefinitionIndex {
                 })
             })
             .collect();
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            override_links,
+        })
     }
 
     pub(crate) fn targets_at(
@@ -337,10 +368,27 @@ impl UnitDefinitionIndex {
             return Err(RenameError::AliasReference);
         }
 
-        let target_keys: Vec<(SourceUnitId, usize, usize)> = targets
+        let mut target_keys: Vec<TargetKey> = targets
             .iter()
             .map(|t| (t.source_unit, t.span.start(), t.span.end()))
             .collect();
+        let mut expanded = true;
+        while expanded {
+            expanded = false;
+            for &(lhs, rhs) in &self.override_links {
+                let has_lhs = target_keys.contains(&lhs);
+                let has_rhs = target_keys.contains(&rhs);
+                if has_lhs && !has_rhs {
+                    target_keys.push(rhs);
+                    expanded = true;
+                } else if has_rhs && !has_lhs {
+                    target_keys.push(lhs);
+                    expanded = true;
+                }
+            }
+        }
+        target_keys.sort_unstable();
+        target_keys.dedup();
         let mut occurrences = Vec::new();
         for entry in &self.entries {
             let intersects = entry.targets.iter().any(|t| {
@@ -405,6 +453,36 @@ fn index_callable_result_source(
         );
     }
     Ok(())
+}
+
+fn push_override_link(
+    links: &mut Vec<(TargetKey, TargetKey)>,
+    names: &CompilationUnitNames,
+    embedded: Option<lang_frontend::source::SourceId>,
+    requirement: UnitCallableTarget,
+    implementation: UnitCallableTarget,
+) -> Result<(), DefinitionIndexError> {
+    let req = unit_callable_target(names, requirement)?;
+    let imp = unit_callable_target(names, implementation)?;
+    if Some(req.span.source_id()) == embedded || Some(imp.span.source_id()) == embedded {
+        return Ok(());
+    }
+    let req_key = (req.source_unit, req.span.start(), req.span.end());
+    let imp_key = (imp.source_unit, imp.span.start(), imp.span.end());
+    if req_key != imp_key {
+        links.push((req_key, imp_key));
+    }
+    Ok(())
+}
+
+fn unit_callable_target(
+    names: &CompilationUnitNames,
+    target: UnitCallableTarget,
+) -> Result<UnitDefinitionTarget, DefinitionIndexError> {
+    match target {
+        UnitCallableTarget::Declaration(declaration) => unit_declaration_target(names, declaration),
+        UnitCallableTarget::Symbol(symbol) => unit_symbol_target(names, symbol),
+    }
 }
 
 pub(crate) fn callable_signature_for_target(

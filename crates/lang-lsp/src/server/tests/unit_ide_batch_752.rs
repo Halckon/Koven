@@ -201,3 +201,111 @@ fun peek(holder: Boxed): borrow Int from holder {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn rename_interface_method_and_override_coordinate_across_implementations() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch754_iface_rename/main.ko"
+        .parse()
+        .expect("uri");
+
+    let src = "\
+interface Greeter {
+    fun greet(x: Int): Int
+}
+
+class Bot : Greeter {
+    override fun greet(x: Int): Int = x
+}
+
+fun callBot(bot: Bot): Int = bot.greet(1)
+fun <T: Greeter> callIface(g: T): Int = g.greet(2)
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. Rename `Greeter.greet` -> `welcome` must update interface method, `Bot.override fun greet`, and both call sites.
+    let iface_method_pos = position_of(src, "greet", 0);
+    send_request(
+        &client,
+        RequestId::from(1107_i32),
+        Rename::METHOD,
+        serde_json::to_value(RenameParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: iface_method_pos,
+            },
+            new_name: "welcome".to_owned(),
+            work_done_progress_params: Default::default(),
+        })
+        .expect("rename"),
+    );
+    let rename_resp = receive_response(&client);
+    let edit: Option<WorkspaceEdit> = serde_json::from_value(
+        rename_resp
+            .response_result
+            .expect("expected rename of interface method to succeed"),
+    )
+    .expect("edit");
+    #[allow(clippy::mutable_key_type)]
+    let changes = edit.expect("workspace edit").changes.expect("changes");
+    let doc_edits = changes.get(&uri).expect("doc edits");
+    assert_eq!(
+        doc_edits.len(),
+        4,
+        "expected 4 rename edits (interface + override + 2 calls), got {doc_edits:?}"
+    );
+
+    // 2. Rename initiated from `Bot.override fun greet` must produce the exact same 4 coordinated edits.
+    let override_method_pos = position_of(src, "greet", 1);
+    send_request(
+        &client,
+        RequestId::from(1108_i32),
+        Rename::METHOD,
+        serde_json::to_value(RenameParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: override_method_pos,
+            },
+            new_name: "salute".to_owned(),
+            work_done_progress_params: Default::default(),
+        })
+        .expect("rename override"),
+    );
+    let override_resp = receive_response(&client);
+    let override_edit: Option<WorkspaceEdit> = serde_json::from_value(
+        override_resp
+            .response_result
+            .expect("expected rename from override method to succeed"),
+    )
+    .expect("override edit");
+    #[allow(clippy::mutable_key_type)]
+    let override_changes = override_edit
+        .expect("override workspace edit")
+        .changes
+        .expect("changes");
+    let override_doc_edits = override_changes.get(&uri).expect("doc edits");
+    assert_eq!(
+        override_doc_edits.len(),
+        4,
+        "expected 4 rename edits from override method, got {override_doc_edits:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
