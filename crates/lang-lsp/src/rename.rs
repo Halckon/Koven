@@ -108,6 +108,20 @@ pub(crate) struct RenameSourceInput<'a> {
 
 type DiagnosticLocationKey = (String, SourceUnitId, usize, usize);
 
+fn shift_span_start(offset: usize, edits: &[ByteRange], new_len: usize) -> usize {
+    let mut delta: isize = 0;
+    for &(start, end) in edits {
+        if end <= offset {
+            delta += new_len as isize - (end - start) as isize;
+        } else if start <= offset {
+            return (start as isize + delta).max(0) as usize;
+        } else {
+            break;
+        }
+    }
+    (offset as isize + delta).max(0) as usize
+}
+
 fn shift_offset(offset: usize, edits: &[ByteRange], new_len: usize) -> usize {
     crate::rename_kernel::shift_offset(offset, edits, new_len)
 }
@@ -135,8 +149,12 @@ fn shifted_error_locations(
             continue;
         };
         let edits = edits_by_unit.get(&old_unit).map_or(&[][..], Vec::as_slice);
-        let shifted_start = shift_offset(span.start(), edits, new_len);
-        let shifted_end = shift_offset(span.end(), edits, new_len);
+        let shifted_start = shift_span_start(span.start(), edits, new_len);
+        let shifted_end = if span.start() == span.end() {
+            shifted_start
+        } else {
+            shift_offset(span.end(), edits, new_len)
+        };
         set.insert((
             diag.code().to_string(),
             new_unit,
