@@ -499,14 +499,46 @@ fn recover_expression_type_ignoring_error(
                     .and_then(|sig| typed.symbol_type(sig.symbol()).or(Some(sig.ty()))),
                 _ => None,
             }),
-        Expression::Call { .. } => {
+        Expression::Call { callee, .. } => {
             if let Some(call) = typed.calls().iter().find(|c| c.expression() == key)
                 && let Some(callable) =
                     crate::definition::callable_signature_for_target(typed, call.target())
             {
                 return Some(callable.return_type());
             }
-            None
+            if let Some(ctor) = typed.constructions().iter().find(|c| c.expression() == key) {
+                return Some(ctor.result_type());
+            }
+            let callee_node = parsed.ast().expressions().get(*callee).ok()?;
+            let callee_span = match callee_node.payload() {
+                Expression::Name => callee_node.span(),
+                Expression::Member { name_span, .. } => *name_span,
+                _ => return None,
+            };
+            names
+                .references()
+                .iter()
+                .filter(|r| r.source_unit() == source_unit && r.span() == callee_span)
+                .find_map(|r| match r.target() {
+                    UnitReferenceTarget::Declaration(decl) => {
+                        let sig = typed.signatures().declaration(*decl)?;
+                        if let Some(callable) = sig.callable() {
+                            Some(callable.return_type())
+                        } else if sig.nominal().is_some() {
+                            Some(sig.ty())
+                        } else {
+                            None
+                        }
+                    }
+                    UnitReferenceTarget::Symbol(sym) => {
+                        match typed.types().get(typed.symbol_type(*sym)?) {
+                            Some(UnitTypeKind::Function { return_type, .. }) => Some(*return_type),
+                            Some(UnitTypeKind::EnumCase { root, .. }) => Some(*root),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
         }
         Expression::Member { .. } => typed
             .aggregate_projections()
