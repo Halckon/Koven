@@ -132,13 +132,15 @@ pub(super) fn handle_watched_files(
     if let SessionState::Unit { session, .. } = state {
         for ev in params.changes {
             if session.contains_uri(&ev.uri)
-                && session.open_document_version(&ev.uri).is_none()
                 && let Some(path) = workspace_manifest::file_uri_to_path(&ev.uri)
                 && let Ok(disk_text) = std::fs::read_to_string(&path)
-                && let Some(update) = session.prepare_base_refresh(&ev.uri, disk_text)?
             {
-                publish_unit(connection, update.publications())?;
-                session.commit(update);
+                if session.open_document_version(&ev.uri).is_some() {
+                    session.refresh_open_base_text(&ev.uri, disk_text);
+                } else if let Some(update) = session.prepare_base_refresh(&ev.uri, disk_text)? {
+                    publish_unit(connection, update.publications())?;
+                    session.commit(update);
+                }
             }
         }
     }

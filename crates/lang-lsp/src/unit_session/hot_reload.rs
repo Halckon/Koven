@@ -59,6 +59,11 @@ impl UnitSession {
         })
     }
 
+    /// 仅更新已打开文档的磁盘 base 文本（不覆盖当前 overlay，供 `didClose` 时回落到最新磁盘内容）。
+    pub(crate) fn refresh_open_base_text(&mut self, uri: &Uri, new_base_text: String) -> bool {
+        self.config.update_base_text(uri, new_base_text)
+    }
+
     /// 刷新指定 URI 的 base 文本（用于 `didSave` 或已关闭磁盘文件外部变更）。
     pub(crate) fn prepare_base_refresh(
         &self,
