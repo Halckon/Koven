@@ -76,11 +76,11 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
         assert!(ledger.matches(owned));
         assert_eq!(ledger.argument_contracts(), facts.call_argument_contracts());
         assert_eq!(ledger.receiver_contracts(), facts.call_receiver_contracts());
-        assert_eq!(ledger.argument_contracts().len(), 253);
+        assert_eq!(ledger.argument_contracts().len(), 272);
         let (captures, closures) = ledger.closure_facts().unwrap();
         assert_eq!(captures, facts.captures());
         assert_eq!(closures, facts.closures());
-        assert_eq!(closures.len(), 6);
+        assert_eq!(closures.len(), 7);
 
         assert!(ledger.matches(&owned.clone()));
         assert_eq!(
@@ -231,7 +231,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
             let expected = match source.key().logical_path().unwrap().as_str() {
                 "koven/algorithms/ranges.ko" => (12, 42, 36, 0, 24),
                 "koven/core/result.ko" | "koven/core/display.ko" => (1, 0, 0, 0, 0),
-                "koven/text/text.ko" => (32, 162, 162, 8, 62),
+                "koven/text/text.ko" => (34, 182, 181, 23, 76),
                 "koven/core/pair.ko" => (1, 0, 0, 0, 0),
                 "koven/io/path.ko" => (8, 30, 27, 2, 15),
                 "koven/io/stdout.ko" | "koven/io/stderr.ko" => (2, 1, 1, 0, 1),
@@ -252,7 +252,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
                 facts.construction_plans().len(),
                 facts.ownership_primitives().len()
             ),
-            (14, 260, 253, 0, 6, 50, 2)
+            (29, 280, 272, 13, 7, 51, 2)
         );
         let entry = select_unit_entry(
             UnitEntrySelection::Project {
