@@ -15,10 +15,12 @@ pub(crate) const fn hex_val(b: u8) -> Option<u8> {
 
 /// 计算单行 TOML 文本中首个引号外 `#` 注释起始字节偏移；若无注释则返回 `bytes.len()`。
 ///
-/// 由于 `\`、`"`、`#` 均为单字节 ASCII（`< 0x80`），在合法 UTF-8 字节切片上扫描
+/// 同时识别双引号基本字符串（支持 `\` 转义）与单引号字面量字符串（TOML 语义下不处理 `\` 转义）。
+/// 由于 `\`、`"`、`'`、`#` 均为单字节 ASCII（`< 0x80`），在合法 UTF-8 字节切片上扫描
 /// 返回的偏移必然落在 UTF-8 字符边界上。
 pub(crate) fn strip_toml_comment_len(bytes: &[u8]) -> usize {
-    let mut in_quotes = false;
+    let mut in_double = false;
+    let mut in_single = false;
     let mut escape = false;
     let mut idx = 0usize;
     while idx < bytes.len() {
@@ -28,11 +30,23 @@ pub(crate) fn strip_toml_comment_len(bytes: &[u8]) -> usize {
             idx += 1;
             continue;
         }
-        match b {
-            b'\\' if in_quotes => escape = true,
-            b'"' => in_quotes = !in_quotes,
-            b'#' if !in_quotes => return idx,
-            _ => {}
+        if in_double {
+            match b {
+                b'\\' => escape = true,
+                b'"' => in_double = false,
+                _ => {}
+            }
+        } else if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+        } else {
+            match b {
+                b'"' => in_double = true,
+                b'\'' => in_single = true,
+                b'#' => return idx,
+                _ => {}
+            }
         }
         idx += 1;
     }

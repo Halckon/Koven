@@ -29,7 +29,7 @@ use crate::{
         collect_qualifier_segments, expression_type_ending_at, find_local_symbol_in_scope,
         find_receiver_expression_start, is_inside_nominal_decl, local_symbols_in_scope,
         non_trivia_tokens_through, recover_unit_snapshot, replace_span_with_spaces,
-        replace_span_with_zero, visible_declarations,
+        replace_span_with_zero, resolve_super_interface, visible_declarations,
     },
     symbols::{
         format_callable_detail, format_callable_detail_with_substitutions as format_subst_callable,
@@ -183,6 +183,16 @@ fn compute_completions(
         );
     }
 
+    if snapshot.typed().is_none()
+        && !prefix.is_empty()
+        && let Some(last) = tokens.last()
+        && let Some(repaired_text) = replace_span_with_zero(text, last.span().start(), erase_end)
+        && let Some((repaired, repaired_su, repaired_sid)) =
+            recover_unit_snapshot(snapshot, source_unit, source_id, repaired_text)
+    {
+        return scope_completions(&repaired, repaired_su, repaired_sid, clamped, prefix);
+    }
+
     scope_completions(snapshot, source_unit, source_id, clamped, prefix)
 }
 
@@ -267,6 +277,41 @@ fn dot_completions(
     let parsed_files = snapshot.name_snapshot().parsed_files();
     let parsed_file = parsed_files.iter().find(|p| p.source_id() == source_id);
 
+    // 1b. Qualified `super<Interface>.` completion -> default-implemented interface methods only.
+    if let Some((iface_decl, iface_nominal, iface_args)) = resolve_super_interface(
+        names,
+        typed,
+        parsed_files,
+        parsed_file,
+        snapshot.name_snapshot().sources(),
+        source_unit,
+        cursor_offset,
+        text,
+        receiver_tokens,
+    ) {
+        let inside_iface =
+            is_inside_nominal_decl(parsed_files, iface_decl, source_unit, cursor_offset);
+        let subst = [nominal_type_substitutions(iface_nominal, &iface_args)];
+        for member in iface_nominal.members() {
+            if crate::completion_kernel::member_accessible(inside_iface, member.visibility())
+                && !crate::scope_query::is_abstract_interface_method(
+                    parsed_files,
+                    member.name_span(),
+                )
+                && matches_prefix(member.name(), &prefix_lower)
+            {
+                insert_item(
+                    &mut items,
+                    member.name(),
+                    CompletionItemKind::METHOD,
+                    Some(format_subst_callable(member, typed, names, &subst)),
+                    "1",
+                );
+            }
+        }
+        return items.into_values().collect();
+    }
+
     // 2. If `recv_tok` resolves via definition index to a nominal type, emit static/companion/enum/object members.
     if let Some((_, targets)) = snapshot
         .definitions()
@@ -296,6 +341,7 @@ fn dot_completions(
     let expr_start = find_receiver_expression_start(receiver_tokens);
     if let Some(ty_id) = expression_type_ending_at(
         typed,
+        names,
         parsed_file,
         source_unit,
         expr_start,
@@ -745,8 +791,9 @@ fn scope_completions(
         );
     }
 
-    // 2a. Prelude builtin interface `Display` (in-scope declarations from step 2 still take precedence,
-    //     while unimported cross-package `Display` declarations in step 2b must not shadow it).
+    // 2a. Prelude builtins (`Display`, builtin functions, scalar types, capabilities, and intrinsics):
+    //     in-scope declarations from step 2 still take precedence, while unimported cross-package
+    //     declarations in step 2b must not shadow prelude builtins.
     if names.builtin_display_source().is_some() && matches_prefix("Display", &prefix_lower) {
         insert_item(
             &mut items,
@@ -755,6 +802,32 @@ fn scope_completions(
             Some("builtin interface".to_owned()),
             "3",
         );
+    }
+    for &(name, sig) in crate::completion_kernel::BUILTIN_FUNCTIONS {
+        if matches_prefix(name, &prefix_lower) {
+            insert_item(
+                &mut items,
+                name,
+                CompletionItemKind::FUNCTION,
+                Some(sig.to_owned()),
+                "3",
+            );
+        }
+    }
+    for ty in BuiltinType::ALL.iter().map(|b| b.name()).chain(
+        crate::completion_kernel::BUILTIN_CAPABILITIES_AND_INTRINSICS
+            .iter()
+            .copied(),
+    ) {
+        if matches_prefix(ty, &prefix_lower) {
+            insert_item(
+                &mut items,
+                ty,
+                CompletionItemKind::STRUCT,
+                Some("builtin type".to_owned()),
+                "4",
+            );
+        }
     }
 
     // 2b. Cross-package unimported accessible declarations with `additionalTextEdits` auto-import.
@@ -812,34 +885,6 @@ fn scope_completions(
         }
     }
 
-    // 3. Builtin functions and types from standard_environments().
-    for &(name, sig) in crate::completion_kernel::BUILTIN_FUNCTIONS {
-        if matches_prefix(name, &prefix_lower) {
-            insert_item(
-                &mut items,
-                name,
-                CompletionItemKind::FUNCTION,
-                Some(sig.to_owned()),
-                "3",
-            );
-        }
-    }
-    for ty in BuiltinType::ALL.iter().map(|b| b.name()).chain(
-        crate::completion_kernel::BUILTIN_CAPABILITIES_AND_INTRINSICS
-            .iter()
-            .copied(),
-    ) {
-        if matches_prefix(ty, &prefix_lower) {
-            insert_item(
-                &mut items,
-                ty,
-                CompletionItemKind::STRUCT,
-                Some("builtin type".to_owned()),
-                "4",
-            );
-        }
-    }
-
     items.into_values().collect()
 }
 
@@ -852,7 +897,10 @@ fn decl_detail(
     if let Some(callable) = sig.callable() {
         Some(format_callable_detail(callable, typed, names))
     } else {
-        format_unit_type(sig.ty(), typed, names)
+        typed
+            .symbol_type(sig.symbol())
+            .and_then(|ty| format_unit_type(ty, typed, names))
+            .or_else(|| format_unit_type(sig.ty(), typed, names))
     }
 }
 

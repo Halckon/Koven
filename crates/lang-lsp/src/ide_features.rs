@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitSymbolId},
-    parser::{Expression, Item, NameMarker, ParsedFile},
+    parser::{Expression, Item, NameMarker, ParsedFile, VariableKind},
     source::{SourceId, SourceMap, Span},
     type_checking::{
         BuiltinType, CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitNominalSignature,
-        UnitTypeId, UnitTypeKind,
+        UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::{
@@ -308,25 +308,66 @@ fn describe_target(
                 return (Some(header), docs);
             }
         }
+        if let Some(t) = typed {
+            for owner_decl in names.index().declarations() {
+                if let Some(nominal) = t
+                    .signatures()
+                    .declaration(owner_decl.id())
+                    .and_then(|s| s.nominal())
+                    && let Some(case) = nominal
+                        .enum_cases()
+                        .iter()
+                        .find(|c| c.name_span() == target_span)
+                {
+                    let sig = if case.payloads().is_empty() {
+                        format!("enum case {}: {}", case.name(), owner_decl.name())
+                    } else {
+                        let params = case
+                            .payloads()
+                            .iter()
+                            .map(|f| {
+                                let ty = format_unit_type(f.ty(), t, names)
+                                    .unwrap_or_else(|| "?".to_owned());
+                                format!("{}: {ty}", f.name())
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("enum case {}({params}): {}", case.name(), owner_decl.name())
+                    };
+                    let docs = extract_leading_doc_comment(target_text, target_span.start());
+                    return (Some(sig), docs);
+                }
+            }
+        }
         let unit_symbol = UnitSymbolId::new(target_unit, symbol.id());
-        let ty_suffix = typed
-            .and_then(|t| {
-                let effective_ty = if symbol.kind() == SymbolKind::Field {
-                    ref_expr_type.or_else(|| t.symbol_type(unit_symbol))
-                } else {
-                    t.symbol_type(unit_symbol)
-                };
-                effective_ty.and_then(|ty| format_unit_type(ty, t, names))
-            })
-            .map(|ty| format!(": {ty}"))
-            .unwrap_or_default();
+        let ty_suffix = if symbol.kind() == SymbolKind::TypeParameter {
+            typed
+                .and_then(
+                    |t| match t.signatures().type_parameter(unit_symbol)?.bound() {
+                        UnitTypeParameterBound::Interface(iface_ty) => {
+                            format_unit_type(iface_ty, t, names).map(|b| format!(" : {b}"))
+                        }
+                        UnitTypeParameterBound::Capability(cap) => Some(format!(" : {cap:?}")),
+                        UnitTypeParameterBound::Any | UnitTypeParameterBound::Error => None,
+                    },
+                )
+                .unwrap_or_default()
+        } else {
+            typed
+                .and_then(|t| {
+                    let effective_ty = if symbol.kind() == SymbolKind::Field {
+                        ref_expr_type.or_else(|| t.symbol_type(unit_symbol))
+                    } else {
+                        t.symbol_type(unit_symbol)
+                    };
+                    effective_ty.and_then(|ty| format_unit_type(ty, t, names))
+                })
+                .map(|ty| format!(": {ty}"))
+                .unwrap_or_default()
+        };
         let prefix = match symbol.kind() {
             SymbolKind::Variable => {
-                if variable_declared_with_var(target_text, target_span.start()) {
-                    "var"
-                } else {
-                    "val"
-                }
+                variable_declared_prefix(parsed_files, target_span, target_text)
             }
             SymbolKind::Constant => "const val",
             SymbolKind::Function => "fun",
@@ -394,11 +435,39 @@ fn position_in_range(pos: Position, range: Range) -> bool {
     )
 }
 
-fn variable_declared_with_var(text: &str, name_start: usize) -> bool {
-    matches!(
-        preceding_non_trivia_token(text, name_start).map(|(kind, _)| kind),
+fn variable_declared_prefix(
+    parsed_files: &[ParsedFile],
+    name_span: Span,
+    text: &str,
+) -> &'static str {
+    if let Some(parsed) = parsed_files
+        .iter()
+        .find(|p| p.source_id() == name_span.source_id())
+    {
+        for (_, node) in parsed.ast().items().iter() {
+            if let Item::Variable {
+                kind,
+                name: NameMarker::Present(span),
+                ..
+            } = node.payload()
+                && *span == name_span
+            {
+                return match kind {
+                    VariableKind::Var => "var",
+                    VariableKind::BorrowVal(_) => "borrow val",
+                    VariableKind::Val => "val",
+                };
+            }
+        }
+    }
+    if matches!(
+        preceding_non_trivia_token(text, name_span.start()).map(|(kind, _)| kind),
         Some(LexemeKind::Token(TokenKind::Keyword(Keyword::Var)))
-    )
+    ) {
+        "var"
+    } else {
+        "val"
+    }
 }
 
 fn parameter_declared_mode(text: &str, name_start: usize) -> &'static str {
@@ -561,7 +630,7 @@ pub(crate) fn format_unit_type(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, &[], 0)
+    format_unit_type_depth(ty, typed, names, &[], &[], false, 0)
 }
 
 /// 按由内向外的分层替换表并行格式化 `UnitTypeId`（每层替换只向更外层继续，避免自指 `T -> T` 递归溢出）。
@@ -571,7 +640,18 @@ pub(crate) fn format_unit_type_with_substitutions(
     names: &CompilationUnitNames,
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, substitutions, 0)
+    format_unit_type_depth(ty, typed, names, substitutions, &[], false, 0)
+}
+
+/// 供签名键比较使用的规范化格式化：将方法级泛型类型参数按位置规范化为 `#0`、`#1`…，并保留名义类型声明身份以区分跨包同名类型。
+pub(crate) fn format_unit_type_for_signature_key(
+    ty: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    method_type_params: &[UnitSymbolId],
+) -> Option<String> {
+    format_unit_type_depth(ty, typed, names, substitutions, method_type_params, true, 0)
 }
 
 fn format_unit_type_depth(
@@ -579,6 +659,8 @@ fn format_unit_type_depth(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    method_type_params: &[UnitSymbolId],
+    canonical_identity: bool,
     depth: usize,
 ) -> Option<String> {
     if crate::ide_features_kernel::type_format_depth_exceeded(depth) {
@@ -587,8 +669,15 @@ fn format_unit_type_depth(
     match typed.types().get(ty)? {
         UnitTypeKind::Builtin(b) => Some(format!("{b:?}")),
         UnitTypeKind::Nullable(inner) => {
-            let inner_text =
-                format_unit_type_depth(*inner, typed, names, substitutions, depth + 1)?;
+            let inner_text = format_unit_type_depth(
+                *inner,
+                typed,
+                names,
+                substitutions,
+                method_type_params,
+                canonical_identity,
+                depth + 1,
+            )?;
             if matches!(
                 typed.types().get(*inner),
                 Some(UnitTypeKind::Function { .. })
@@ -605,7 +694,15 @@ fn format_unit_type_depth(
         } => {
             let mut params = Vec::with_capacity(parameters.len());
             for p in parameters {
-                let pt = format_unit_type_depth(p.ty(), typed, names, substitutions, depth + 1)?;
+                let pt = format_unit_type_depth(
+                    p.ty(),
+                    typed,
+                    names,
+                    substitutions,
+                    method_type_params,
+                    canonical_identity,
+                    depth + 1,
+                )?;
                 let mode = match p.mode() {
                     ParameterMode::Value => "own ",
                     ParameterMode::Borrow => "",
@@ -613,7 +710,15 @@ fn format_unit_type_depth(
                 };
                 params.push(format!("{mode}{pt}"));
             }
-            let ret = format_unit_type_depth(*return_type, typed, names, substitutions, depth + 1)?;
+            let ret = format_unit_type_depth(
+                *return_type,
+                typed,
+                names,
+                substitutions,
+                method_type_params,
+                canonical_identity,
+                depth + 1,
+            )?;
             let prefix = if *move_only { "move " } else { "" };
             Some(format!("{prefix}({}) -> {ret}", params.join(", ")))
         }
@@ -621,14 +726,19 @@ fn format_unit_type_depth(
             declaration,
             arguments,
         } => {
-            let base = names
-                .index()
-                .declarations()
-                .iter()
-                .find(|d| d.id() == *declaration)
-                .map_or("?", |d| d.name());
+            let base = if canonical_identity {
+                format!("decl#{declaration:?}")
+            } else {
+                names
+                    .index()
+                    .declarations()
+                    .iter()
+                    .find(|d| d.id() == *declaration)
+                    .map_or("?", |d| d.name())
+                    .to_owned()
+            };
             if arguments.is_empty() {
-                Some(base.to_owned())
+                Some(base)
             } else {
                 let mut args = Vec::with_capacity(arguments.len());
                 for arg in arguments {
@@ -637,6 +747,8 @@ fn format_unit_type_depth(
                         typed,
                         names,
                         substitutions,
+                        method_type_params,
+                        canonical_identity,
                         depth + 1,
                     )?);
                 }
@@ -658,21 +770,51 @@ fn format_unit_type_depth(
                         typed,
                         names,
                         substitutions,
+                        method_type_params,
+                        canonical_identity,
                         depth + 1,
                     )?);
                 }
                 Some(format!("{base}<{}>", args.join(", ")))
             }
         }
-        UnitTypeKind::EnumCase { root, .. } => {
-            format_unit_type_depth(*root, typed, names, substitutions, depth + 1)
-        }
+        UnitTypeKind::EnumCase { root, .. } => format_unit_type_depth(
+            *root,
+            typed,
+            names,
+            substitutions,
+            method_type_params,
+            canonical_identity,
+            depth + 1,
+        ),
         UnitTypeKind::TypeParameter(sym) => {
             if let Some((first, rest)) = substitutions.split_first() {
                 if let Some(&target) = first.get(sym) {
-                    return format_unit_type_depth(target, typed, names, rest, depth + 1);
+                    return format_unit_type_depth(
+                        target,
+                        typed,
+                        names,
+                        rest,
+                        method_type_params,
+                        canonical_identity,
+                        depth + 1,
+                    );
                 }
-                return format_unit_type_depth(ty, typed, names, rest, depth);
+                return format_unit_type_depth(
+                    ty,
+                    typed,
+                    names,
+                    rest,
+                    method_type_params,
+                    canonical_identity,
+                    depth,
+                );
+            }
+            if let Some(idx) = method_type_params.iter().position(|tp| tp == sym) {
+                return Some(format!("#{idx}"));
+            }
+            if canonical_identity {
+                return Some(format!("tp#{sym:?}"));
             }
             let name = names
                 .source_units()

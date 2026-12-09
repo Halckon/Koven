@@ -84,7 +84,7 @@ pub(crate) fn semantic_tokens_full(
 
     let mutable_spans = collect_mutable_spans(parsed_files);
     let companion_const_spans = collect_companion_constant_spans(parsed_files);
-    let assignment_writes = collect_assignment_write_spans(parsed_file);
+    let assignment_writes = collect_assignment_write_spans(parsed_file, typed, source_unit);
 
     // Pre-index all target classifications once in O(D + M + L) so reference lookup is O(log N).
     let embedded_units: Vec<SourceUnitId> = names
