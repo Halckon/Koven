@@ -326,6 +326,12 @@ fn borrow_locals_the_kernel_cannot_check_stay_out_of_scope() {
         "fun f(own h: H) { borrow val x: R? = view(h); takeh(h) }",
         // L0164：lambda 捕获借用局部（前端不支持的捕获，否则会被内核静默接受）。
         "fun run(g: () -> Int): Int = g()\nfun f(own h: H) { borrow val x = view(h); val k = run { x.id } }",
+        // lambda 体内的局部所有权（前端 L0135、L0131）：lambda 不逐项投影，体内出现移动专属值
+        // 即报告范围外，否则体内错误被整体跳过（复审发现，主干已有的缺口）。
+        "fun run(g: () -> Int): Int = g()\nfun mk(): H = H(R(1))\n\
+fun f(own h: H) { val k = run { val g = mk(); borrow val x = g.r; takeh(g); look(x); 1 }; takeh(h) }",
+        "fun run(g: () -> Int): Int = g()\nfun mk(): H = H(R(1))\n\
+fun f(own h: H) { val k = run { val g = mk(); takeh(g); takeh(g); 1 }; takeh(h) }",
     ] {
         assert!(
             project(&format!("{PRE}{function}\n"), "f").is_err(),
