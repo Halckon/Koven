@@ -1,13 +1,41 @@
 """Shared setup must refresh the runtime closure, not inherit runner image drift."""
+import os
 from pathlib import Path
 import re
 import shlex
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class PreviewDependencySetup(unittest.TestCase):
+    def test_candidate_bootstrap_rejects_ubuntu_26_before_dispatch(self):
+        scripts = ROOT / 'scripts'
+        with tempfile.TemporaryDirectory() as temp:
+            tools = Path(temp)
+            for name in ('install_preview_dependencies.sh', 'install_ci_llvm.sh'):
+                shutil.copyfile(scripts / name, tools / name)
+            bash_env = tools / 'host.bash'
+            bash_env.write_text(
+                'uname() { case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac; }\n'
+                'source() { ID=ubuntu; VERSION_ID=26.04; }\n'
+                'sudo() { echo "unexpected sudo" >&2; return 99; }\n'
+            )
+            result = subprocess.run(
+                ['bash', str(tools / 'install_preview_dependencies.sh')],
+                env={**os.environ, 'BASH_ENV': str(bash_env)},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, '')
+            self.assertEqual(
+                result.stderr,
+                'This candidate supports measured macOS arm64 and Ubuntu 24.04 x86_64 hosts only.\n',
+            )
+
     def test_llvm_install_explicitly_refreshes_existing_lzma_runtime(self):
         source = (ROOT / 'scripts/install_ci_llvm.sh').read_text().replace('\\\n', ' ')
         commands = [shlex.split(line) for line in source.splitlines()

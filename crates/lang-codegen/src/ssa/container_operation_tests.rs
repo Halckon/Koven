@@ -178,7 +178,7 @@ fn container_append_inout_requires_exclusive_access_without_a_live_reborrow() {
                 matches!(
                     error.kind,
                     VerifyErrorKind::OperationContract {
-                        reason: "ContainerAppendInout requires an Inout parameter loan",
+                        reason: "ContainerAppendInout requires an Inout parameter loan or a direct current receiver field loan",
                     }
                 )
             })),

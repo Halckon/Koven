@@ -7,7 +7,10 @@ use lang_frontend::{
     name_resolution::{Namespace, SourceUnitId, UnitSymbolId},
     parser::{Expression, Item, ParameterModeMarker, ParsedFile, Statement},
     source::{SourceId, Span},
-    type_checking::{UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeParameterBound},
+    type_checking::{
+        CompilationUnitTypes, IntrinsicTypeConstructor, ParameterMode, UnitExpressionId,
+        UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
+    },
 };
 use lsp_types::{
     DocumentHighlight, DocumentHighlightKind, FoldingRange, FoldingRangeKind,
@@ -85,6 +88,8 @@ fn record_write_target(
     while let Ok(target_node) = parsed.ast().expressions().get(target) {
         match target_node.payload() {
             Expression::Group { expression } => target = *expression,
+            Expression::Index { receiver, .. } => target = *receiver,
+            Expression::NonNullAssert { operand, .. } => target = *operand,
             Expression::Name => {
                 let s = target_node.span();
                 writes.insert((s.start(), s.end()));
@@ -99,9 +104,11 @@ fn record_write_target(
     }
 }
 
-/// 收集当前文件内所有赋值左侧与 `inout` 实参写入位置的 `(start, end)` 字节范围。
+/// 收集当前文件内所有赋值左侧、`inout` 实参与 `inout fun` 接收者写入位置的 `(start, end)` 字节范围。
 pub(crate) fn collect_assignment_write_spans(
     parsed_file: Option<&ParsedFile>,
+    typed: Option<&CompilationUnitTypes>,
+    source_unit: SourceUnitId,
 ) -> BTreeSet<(usize, usize)> {
     let mut writes = BTreeSet::new();
     if let Some(parsed) = parsed_file {
@@ -120,6 +127,41 @@ pub(crate) fn collect_assignment_write_spans(
                 _ => {}
             }
         }
+        if let Some(typed) = typed {
+            for call in typed.calls() {
+                if call.expression().source_unit() != source_unit {
+                    continue;
+                }
+                let Some(callable) =
+                    crate::definition::callable_signature_for_target(typed, call.target())
+                else {
+                    continue;
+                };
+                if callable.receiver().map(|r| r.mode()) != Some(ParameterMode::Inout) {
+                    continue;
+                }
+                let Ok(call_node) = parsed
+                    .ast()
+                    .expressions()
+                    .get(call.expression().expression())
+                else {
+                    continue;
+                };
+                let Expression::Call { mut callee, .. } = *call_node.payload() else {
+                    continue;
+                };
+                while let Ok(callee_node) = parsed.ast().expressions().get(callee) {
+                    match callee_node.payload() {
+                        Expression::Group { expression } => callee = *expression,
+                        Expression::Member { receiver, .. } => {
+                            record_write_target(parsed, *receiver, &mut writes);
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+        }
     }
     writes
 }
@@ -130,7 +172,7 @@ fn collect_write_spans(
     source_unit: SourceUnitId,
     source_id: SourceId,
 ) -> BTreeSet<(usize, usize)> {
-    let mut writes = collect_assignment_write_spans(parsed_file);
+    let mut writes = collect_assignment_write_spans(parsed_file, snapshot.typed(), source_unit);
     let names = snapshot.name_snapshot().names();
     for decl in names.index().declarations() {
         if decl.source_unit() == source_unit && decl.name_span().source_id() == source_id {
@@ -431,10 +473,18 @@ where
 }
 
 fn unwrap_nominal_declaration(
-    mut ty_id: UnitTypeId,
+    ty_id: UnitTypeId,
     typed: &lang_frontend::type_checking::CompilationUnitTypes,
 ) -> Option<lang_frontend::name_resolution::DeclarationId> {
-    for _ in 0..16 {
+    unwrap_nominal_declaration_depth(ty_id, typed, 0)
+}
+
+fn unwrap_nominal_declaration_depth(
+    mut ty_id: UnitTypeId,
+    typed: &lang_frontend::type_checking::CompilationUnitTypes,
+    depth: usize,
+) -> Option<lang_frontend::name_resolution::DeclarationId> {
+    for step in depth..16 {
         match typed.types().get(ty_id)? {
             UnitTypeKind::Nullable(inner)
             | UnitTypeKind::EnumCase { root: inner, .. }
@@ -444,6 +494,13 @@ fn unwrap_nominal_declaration(
             } => ty_id = *inner,
             UnitTypeKind::Intrinsic { arguments, .. } if arguments.len() == 1 => {
                 ty_id = arguments[0];
+            }
+            UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap,
+                arguments,
+            } if arguments.len() == 2 => {
+                return unwrap_nominal_declaration_depth(arguments[1], typed, step + 1)
+                    .or_else(|| unwrap_nominal_declaration_depth(arguments[0], typed, step + 1));
             }
             UnitTypeKind::TypeParameter(sym) => {
                 let UnitTypeParameterBound::Interface(iface_ty) =
@@ -542,7 +599,8 @@ where
     // Case 2: Cursor is on an `interface` method -> find overriding methods in concrete implementors.
     let mut iface_owner_and_method: Option<(
         lang_frontend::name_resolution::DeclarationId,
-        String,
+        &lang_frontend::type_checking::UnitNominalSignature,
+        &lang_frontend::type_checking::UnitCallableSignature,
     )> = None;
     for decl in names.index().declarations() {
         if decl.namespace() != Namespace::Type {
@@ -563,11 +621,11 @@ where
             .iter()
             .find(|m| m.name_span() == target.span)
         {
-            iface_owner_and_method = Some((decl.id(), member.name().to_owned()));
+            iface_owner_and_method = Some((decl.id(), nominal, member));
             break;
         }
     }
-    if let Some((iface_id, method_name)) = iface_owner_and_method {
+    if let Some((iface_id, iface_nominal, iface_member)) = iface_owner_and_method {
         let mut locations = Vec::new();
         for decl in names.index().declarations() {
             if decl.namespace() != Namespace::Type || decl.id() == iface_id {
@@ -583,20 +641,49 @@ where
             if nominal.kind() == lang_frontend::type_checking::NominalKind::Interface {
                 continue;
             }
-            let implements = nominal.interfaces().iter().any(|&ty| {
-                matches!(
-                    typed.types().get(ty),
-                    Some(UnitTypeKind::Nominal { declaration, .. }) if *declaration == iface_id
-                )
-            });
-            if !implements {
+            let iface_args =
+                nominal
+                    .interfaces()
+                    .iter()
+                    .find_map(|&ty| match typed.types().get(ty) {
+                        Some(UnitTypeKind::Nominal {
+                            declaration,
+                            arguments,
+                        }) if *declaration == iface_id => Some(arguments.as_slice()),
+                        _ => None,
+                    });
+            let Some(iface_args) = iface_args else {
                 continue;
-            }
+            };
+            let iface_subst = [crate::ide_features::nominal_type_substitutions(
+                iface_nominal,
+                iface_args,
+            )];
+            let expected_key = crate::signature_help::callable_signature_key(
+                iface_member,
+                typed,
+                names,
+                &iface_subst,
+            );
             for member in nominal.members() {
-                if member.name() == method_name
+                if member.name() == iface_member.name()
+                    && crate::signature_help::callable_signature_key(member, typed, names, &[])
+                        == expected_key
                     && let Some(uri) = uri_for_unit(decl.source_unit())
                 {
                     let range = span_range(sources, member.name_span())?;
+                    locations.push(Location::new(uri, range));
+                }
+            }
+            for plan in typed.signatures().delegations() {
+                if plan.owner() == decl.id()
+                    && plan
+                        .forwarders()
+                        .iter()
+                        .any(|f| f.requirement() == iface_member.target())
+                    && let Some(uri) = uri_for_unit(decl.source_unit())
+                {
+                    let range = span_range(sources, plan.delegation_span())?;
                     locations.push(Location::new(uri, range));
                 }
             }
@@ -629,5 +716,6 @@ fn finish_implementation_locations(
                 b.range.end.character,
             ))
     });
+    locations.dedup();
     Ok(Some(GotoDefinitionResponse::Array(locations)))
 }

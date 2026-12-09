@@ -1,7 +1,7 @@
 use super::ssa_verify_type_rules::{
     CallableSignatureShapeError, CallableSignatureShapeFlags, MapKeyKind,
     check_callable_signature_shape, check_callable_signature_shape_flags,
-    is_supported_map_key_kind, is_valid_integer_bits,
+    is_supported_map_key_kind, is_valid_integer_bits, map_key_requires_member_check,
 };
 
 #[test]
@@ -38,5 +38,14 @@ fn integer_bits_and_signature_shape_examples() {
         }
     );
     assert!(is_supported_map_key_kind(MapKeyKind::SignedInt32));
+    assert!(is_supported_map_key_kind(MapKeyKind::OtherMachineInteger));
+    assert!(is_supported_map_key_kind(MapKeyKind::StructuralComposite));
     assert!(!is_supported_map_key_kind(MapKeyKind::Other));
+    assert!(map_key_requires_member_check(
+        MapKeyKind::StructuralComposite
+    ));
+    assert!(!map_key_requires_member_check(
+        MapKeyKind::OtherMachineInteger
+    ));
+    assert!(!map_key_requires_member_check(MapKeyKind::Other));
 }

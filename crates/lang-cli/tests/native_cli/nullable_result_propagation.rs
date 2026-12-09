@@ -1,0 +1,421 @@
+//! Inline nullable payloads remain intact across an active Result Ok branch.
+
+use super::assert_both_native_entries;
+
+#[test]
+fn nullable_result_propagation_keeps_presence_and_runs_each_cleanup_once() {
+    assert_both_native_entries(
+        r#"class Guard(val dropped: String, val continued: String) { deinit() { println(this.dropped) } }
+
+fun input(index: Int, fail: Boolean): Result<Int?, String> {
+    println("input")
+    if (fail) { return Result.Err<Int?, String>("source-${index}") }
+    val values = listOf(0)
+    return Result.Ok<Int?, String>(values.getOrNull(index))
+}
+
+fun same(index: Int, fail: Boolean): Result<Int?, String> {
+    val guard = Guard("drop same", "same continued")
+    val success = input(index, fail)?
+    println(guard.continued)
+    return Result.Ok<Int?, String>(success)
+}
+
+fun cross(index: Int, fail: Boolean): Result<Long, String> {
+    val guard = Guard("drop cross", "cross continued")
+    val success = input(index, fail)?
+    println(guard.continued)
+    if (success == null) { return Ok(42L) }
+    error("unexpected present payload")
+}
+
+fun showSame(own result: Result<Int?, String>): Unit {
+    when (result) {
+        is Ok -> {
+            val success = result.success
+            if (success == null) { println("absent") }
+            else if (success == 0) { println("zero") }
+            else { error("changed success") }
+        }
+        is Err -> println(result.error)
+    }
+}
+
+fun showCross(own result: Result<Long, String>): Unit {
+    when (result) {
+        is Ok -> if (result.success == 42L) { println("cross ok") } else { error("changed success") }
+        is Err -> println(result.error)
+    }
+}
+
+fun main(): Unit {
+    showSame(same(0, false))
+    showSame(same(1, false))
+    showSame(same(2, true))
+    showCross(cross(3, false))
+    showCross(cross(4, true))
+}
+"#,
+        b"input\nsame continued\ndrop same\nzero\ninput\nsame continued\ndrop same\nabsent\ninput\ndrop same\nsource-2\ninput\ncross continued\ndrop cross\ncross ok\ninput\ndrop cross\nsource-4\n",
+    );
+}
+
+#[test]
+fn nullable_result_propagation_copies_scalar_bits_from_a_copyable_carrier() {
+    assert_both_native_entries(
+        r#"fun checked(input: Int): Result<Int?, Int> {
+    return Result.Ok<Int?, Int>(input.checkedPlus(1))
+}
+
+fun copyChecked(input: Int): Result<Int?, Int> {
+    val got = checked(input)?
+    return Result.Ok<Int?, Int>(got)
+}
+
+fun copyBoolean(input: Boolean?): Result<Boolean?, Int> {
+    val got = Result.Ok<Boolean?, Int>(input)?
+    return Result.Ok<Boolean?, Int>(got)
+}
+
+fun copyChar(input: Char?): Result<Char?, Int> {
+    val got = Result.Ok<Char?, Int>(input)?
+    return Result.Ok<Char?, Int>(got)
+}
+
+fun copyDouble(input: Double?): Result<Double?, Int> {
+    val got = Result.Ok<Double?, Int>(input)?
+    return Result.Ok<Double?, Int>(got)
+}
+
+fun main(): Unit {
+    val overflow = copyChecked(2147483647)
+    when (overflow) {
+        is Ok -> if (overflow.success != null) { error("overflow was present") }
+        is Err -> error("overflow became an Err")
+    }
+    val zero = copyChecked(-1)
+    when (zero) {
+        is Ok -> if (zero.success != 0) { error("zero was lost") }
+        is Err -> error("zero became an Err")
+    }
+    val falseValue = copyBoolean(false)
+    when (falseValue) {
+        is Ok -> {
+            val payload = falseValue.success
+            if (payload != null) {
+                if (payload != false) { error("false was lost") }
+            } else { error("unexpected null") }
+        }
+        is Err -> error("false became an Err")
+    }
+    val character = copyChar('文')
+    when (character) {
+        is Ok -> {
+            val payload = character.success
+            if (payload != null) {
+                if (payload != '文') { error("character changed") }
+            } else { error("unexpected null") }
+        }
+        is Err -> error("character became an Err")
+    }
+    val floating = copyDouble(0.5)
+    when (floating) {
+        is Ok -> if (floating.success != 0.5) { error("floating value changed") }
+        is Err -> error("floating value became an Err")
+    }
+    println("payloads preserved")
+}
+"#,
+        b"payloads preserved\n",
+    );
+}
+
+#[test]
+fn nullable_unit_result_propagation_preserves_three_states_and_cleans_up() {
+    assert_both_native_entries(
+        r#"class Guard(val dropped: String, val continued: String) { deinit() { println(this.dropped) } }
+
+fun effect(): Unit { println("present source") }
+
+fun produce(mode: Int): Result<Unit?, String> {
+    println("produce")
+    if (mode == 2) { return Err("original error") }
+    if (mode == 0) { return Ok(null) }
+    val unit: Unit? = effect()
+    return Ok(unit)
+}
+
+fun same(mode: Int): Result<Unit?, String> {
+    val guard = Guard("drop same", "same continued")
+    val payload = produce(mode)?
+    println(guard.continued)
+    return Ok(payload)
+}
+
+fun cross(mode: Int): Result<Int, String> {
+    val guard = Guard("drop cross", "cross continued")
+    val payload: Unit? = produce(mode)?
+    println(guard.continued)
+    if (payload == null) { return Ok(10) }
+    return Ok(20)
+}
+
+fun showSame(own outcome: Result<Unit?, String>): Unit {
+    when (outcome) {
+        is Ok -> if (outcome.success == null) { println("same absent") } else { println("same present") }
+        is Err -> println(outcome.error)
+    }
+}
+
+fun showCross(own outcome: Result<Int, String>): Unit {
+    when (outcome) {
+        is Ok -> println("cross ${outcome.success}")
+        is Err -> println(outcome.error)
+    }
+}
+
+fun main(): Unit {
+    showSame(same(0))
+    showSame(same(1))
+    showSame(same(2))
+    showCross(cross(0))
+    showCross(cross(1))
+    showCross(cross(2))
+}
+"#,
+        b"produce\nsame continued\ndrop same\nsame absent\nproduce\npresent source\nsame continued\ndrop same\nsame present\nproduce\ndrop same\noriginal error\nproduce\ncross continued\ndrop cross\ncross 10\nproduce\npresent source\ncross continued\ndrop cross\ncross 20\nproduce\ndrop cross\noriginal error\n",
+    );
+}
+
+#[test]
+fn nullable_string_result_propagation_transfers_each_owned_payload_once() {
+    assert_both_native_entries(
+        r#"class Guard(val label: String) { deinit() { println(this.label) } }
+
+fun produce(mode: Int, seed: String): Result<String?, String> {
+    println("produce")
+    if (mode == 2) { return Err(seed + " error") }
+    if (mode == 0) { return Ok(null) }
+    val text: String? = seed + " present"
+    return Ok(text)
+}
+
+fun same(mode: Int, seed: String): Result<String?, String> {
+    val guard = Guard("drop same")
+    val payload: String? = produce(mode, seed)?
+    println("same continued")
+    return Ok(payload)
+}
+
+fun cross(mode: Int, seed: String): Result<Int, String> {
+    val guard = Guard("drop cross")
+    val payload: String? = produce(mode, seed)?
+    if (payload != null) {
+        println(payload)
+        return Ok(1)
+    }
+    return Ok(0)
+}
+
+fun inspectSame(own outcome: Result<String?, String>): Result<Int, String> {
+    val payload: String? = outcome?
+    if (payload != null) {
+        println(payload)
+        return Ok(1)
+    }
+    return Ok(0)
+}
+
+fun showCross(own outcome: Result<Int, String>) {
+    when (outcome) {
+        is Ok -> println("cross ${outcome.success}")
+        is Err -> println(outcome.error)
+    }
+}
+
+fun main() {
+    showCross(inspectSame(same(0, "same")))
+    showCross(inspectSame(same(1, "same")))
+    showCross(inspectSame(same(2, "same")))
+    showCross(cross(0, "cross"))
+    showCross(cross(1, "cross"))
+    showCross(cross(2, "cross"))
+}
+"#,
+        b"produce\nsame continued\ndrop same\ncross 0\nproduce\nsame continued\ndrop same\nsame present\ncross 1\nproduce\ndrop same\nsame error\nproduce\ndrop cross\ncross 0\nproduce\ncross present\ndrop cross\ncross 1\nproduce\ndrop cross\ncross error\n",
+    );
+}
+
+#[test]
+fn nullable_string_result_propagation_preserves_nominal_owned_errors() {
+    assert_both_native_entries(
+        r#"class Issue(val message: String) {
+    deinit() {
+        println("drop issue")
+        println(this.message)
+    }
+}
+
+class Guard(val label: String) { deinit() { println(this.label) } }
+
+fun produce(mode: Int, seed: String): Result<String?, Issue> {
+    println("produce")
+    if (mode == 2) { return Err(Issue(seed + " failure")) }
+    if (mode == 0) { return Ok(null) }
+    val text: String? = seed + " value"
+    return Ok(text)
+}
+
+fun same(mode: Int, seed: String): Result<String?, Issue> {
+    val guard = Guard("drop same")
+    val payload = produce(mode, seed)?
+    println("same continued")
+    return Ok(payload)
+}
+
+fun cross(own incoming: Result<String?, Issue>): Result<Int, Issue> {
+    val guard = Guard("drop cross")
+    val payload: String? = incoming?
+    if (payload != null) {
+        println(payload)
+        return Ok(1)
+    }
+    return Ok(0)
+}
+
+fun report(own result: Result<Int, Issue>) {
+    when (result) {
+        is Ok -> if (result.success == 0) { println("absent") } else { println("present") }
+        is Err -> println("failure")
+    }
+}
+
+fun main() {
+    report(cross(same(0, "seed")))
+    report(cross(same(1, "seed")))
+    report(cross(same(2, "seed")))
+}
+"#,
+        b"produce\nsame continued\ndrop same\ndrop cross\nabsent\nproduce\nsame continued\ndrop same\nseed value\ndrop cross\npresent\nproduce\ndrop same\ndrop cross\nfailure\ndrop issue\nseed failure\n",
+    );
+}
+
+#[test]
+fn nullable_string_result_propagation_rebuilds_copyable_error_carrier() {
+    assert_both_native_entries(
+        r#"fun produce(mode: Int, seed: String): Result<String?, Int> {
+    if (mode == 2) { return Err(23) }
+    if (mode == 0) { return Ok(null) }
+    val text: String? = seed + " value"
+    return Ok(text)
+}
+
+fun cross(mode: Int): Result<Int, Int> {
+    val payload: String? = produce(mode, "seed")?
+    if (payload != null) {
+        println(payload)
+        return Ok(1)
+    }
+    return Ok(0)
+}
+
+fun main() {
+    for (mode in 0..2) {
+        val result = cross(mode)
+        when (result) {
+            is Ok -> println("ok ${result.success}")
+            is Err -> println("err ${result.error}")
+        }
+    }
+}
+"#,
+        b"ok 0\nseed value\nok 1\nerr 23\n",
+    );
+}
+
+#[test]
+fn copyable_nullable_unit_result_propagation_keeps_presence_error_and_source() {
+    assert_both_native_entries(
+        r#"class Guard(val message: String) { deinit() { println(this.message) } }
+
+fun effect(): Unit { println("source") }
+
+fun produce(mode: Int): Result<Unit?, Int> {
+    println("produce")
+    if (mode == 2) { return Err(mode * 17 + 39) }
+    if (mode == 0) { return Ok(null) }
+    val payload: Unit? = effect()
+    return Ok(payload)
+}
+
+fun same(mode: Int): Result<Unit?, Int> {
+    val guard = Guard("drop same")
+    val input = produce(mode)
+    val payload = input?
+    when (input) {
+        is Ok -> if (input.success == null) { println("original absent") } else { println("original present") }
+        is Err -> error("must return before reading Err")
+    }
+    return Ok(payload)
+}
+
+fun cross(mode: Int): Result<Int, Int> {
+    val guard = Guard("drop cross")
+    val payload: Unit? = produce(mode)?
+    if (payload == null) { return Ok(10) }
+    return Ok(20)
+}
+
+fun showSame(result: Result<Unit?, Int>) {
+    when (result) {
+        is Ok -> if (result.success == null) { println("same absent") } else { println("same present") }
+        is Err -> println("same error ${result.error}")
+    }
+}
+
+fun showCross(result: Result<Int, Int>) {
+    when (result) {
+        is Ok -> println("cross ${result.success}")
+        is Err -> println("cross error ${result.error}")
+    }
+}
+
+fun main() {
+    showSame(same(0))
+    showSame(same(1))
+    showSame(same(2))
+    showCross(cross(0))
+    showCross(cross(1))
+    showCross(cross(2))
+}
+"#,
+        b"produce\noriginal absent\ndrop same\nsame absent\nproduce\nsource\noriginal present\ndrop same\nsame present\nproduce\ndrop same\nsame error 73\nproduce\ndrop cross\ncross 10\nproduce\nsource\ndrop cross\ncross 20\nproduce\ndrop cross\ncross error 73\n",
+    );
+}
+
+#[test]
+fn nullable_unit_result_constructor_materializes_the_bare_unit_before_propagation() {
+    assert_both_native_entries(
+        r#"fun effect(): Unit { println("source") }
+fun produce(ok: Boolean): Result<Unit?, String> {
+    if (!ok) { return Err("left failed") }
+    val unit = effect()
+    return Ok(unit)
+}
+fun forward(ok: Boolean): Result<Unit?, String> = Ok(produce(ok)?)
+fun main() {
+    val present = forward(true)
+    when (present) {
+        is Ok -> if (present.success != null) { println("present") }
+        is Err -> error("expected present")
+    }
+    val absent = forward(false)
+    when (absent) {
+        is Ok -> error("expected error")
+        is Err -> println(absent.error)
+    }
+}
+"#,
+        b"source\npresent\nleft failed\n",
+    );
+}

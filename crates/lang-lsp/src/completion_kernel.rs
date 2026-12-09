@@ -90,6 +90,8 @@ pub(crate) const BUILTIN_CAPABILITIES_AND_INTRINSICS: &[&str] = &[
     "Array",
     "Box",
     "Copyable",
+    "Equatable",
+    "Comparable",
     "Hashable",
     "List",
     "Map",

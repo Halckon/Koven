@@ -1,0 +1,50 @@
+fun <T : Display> explicitFormat(borrow value: T): String = value.toString()
+
+fun showDouble(x: Double): Unit {
+    println("${x}|${x.toString()}|${explicitFormat(x)}")
+}
+
+fun showFloat(x: Float): Unit {
+    println("${x}|${x.toString()}|${explicitFormat(x)}")
+}
+
+fun halvings(times: Int): Double {
+    var value = 1.0
+    var left = times
+    while (left > 0) {
+        value = value / 2.0
+        left = left - 1
+    }
+    return value
+}
+
+fun main(): Unit {
+    showDouble(4.0)
+    showDouble(-0.0)
+    showDouble(0.001)
+    showDouble(0.0009)
+    showDouble(9999999.0)
+    showDouble(10000000.0)
+    showDouble(0.1 + 0.2)
+    showDouble(1.0 / 0.0)
+    showDouble(-1.0 / 0.0)
+    showDouble(0.0 / 0.0)
+    showDouble(1234.5678)
+    showDouble(1.0 / 3.0)
+    showDouble(-2.5)
+    showDouble(123456789012345680.0)
+    showDouble(halvings(20))
+    showDouble(halvings(1074))
+    showDouble(halvings(1022))
+
+    showFloat(0.1f)
+    showFloat(16777216.0f)
+    showFloat(16777217.0f)
+    showFloat(-0.0f)
+    showFloat(1.0f / 0.0f)
+    showFloat(0.0f / 0.0f)
+    showFloat(1234.5678f)
+    showFloat(1.0f / 3.0f)
+    showFloat(0.001f)
+    showFloat(9999999.0f)
+}

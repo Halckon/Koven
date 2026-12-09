@@ -1,8 +1,8 @@
-# Koven v0.47：一致性、Phase 与实施边界
+# Koven v0.69：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.69） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.69 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -463,3 +463,129 @@ String 字节长度上限、checkedPlus、UTF-8 序列起点和解析错误优�
 这些后继目标不因本版便利函数完成而取消。三个示范程序的产品上限与格式不属于语言容量规则。
 规范启用不表示 API 已实现；公共逻辑仍归 Koven 标准源，最小 runtime 处理必要边界。
 各实现 Spec 必须分别验证单文件/project 的正常与错误路径、owner/loan/资源清理及目标宿主行为。
+
+## v0.48 启用边界
+
+v0.48 继承 v0.47。Map 的二元 `in` 和 `!in` 按 [Guide 12](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)
+先求值键，随后求值右侧 Map，以同一共享借用查询返回存在性。实现验收覆盖正常和提前退出时的
+两入口行为、求值次数与临时值清理。其他形式沿各自已经启用的规则。
+
+## v0.49 启用边界
+
+v0.49 继承 v0.48。[Guide 09](09-nullability-errors.md#resultt-e-与-postfix-)规定不同成功类型的
+`Result` 使用同一个精确错误类型。Phase 2 核对 operand、最近 callable 和错误类型。活动 `Err`
+的交付沿用普通 return 的所有权清理，向调用者返回目标类型的 `Err`。语法与求值次数沿用原规则。
+
+## v0.50 启用边界
+
+v0.50 继承 v0.49。[Guide 12](12-collections-destructuring.md)启用 `Array`、`List` 和 `MutableList`
+对 Copyable 元素的 `getOrNull`。Phase 2 检查参数和元素能力，后续阶段沿用现有 Borrow 和复制义务。
+
+## v0.51 启用边界
+
+[标准 Pair](02-names-files-packages.md#标准-pair)的可信身份和
+[中缀 `to`](04-expressions-operators.md#标准-pair-构造运算符)的构造目标由 Phase 2
+确定。Phase 3 沿普通构造契约交付操作数与清理事实，Phase 4 消费这些事实。
+[Path.join](13-program-runtime-standard-library.md#pathjoin-词法拼接)的公开签名与可信源码
+接入 Phase 2/5，原生构造与调用按 Phase 4 验收。两条线均用单文件与项目验证现有原始探针。
+
+## v0.52 启用边界
+
+[顶层函数引用](07-calls-lambdas-closures.md#顶层函数引用)在 Phase 2 确定唯一
+目标和普通函数类型，Phase 3/4 复用既有具名函数来源与裸函数值交付。
+原样 `q03_fn_ref` 使用单文件与项目共同验收。
+
+
+## v0.53 启用边界
+
+[无库缓冲的 stdout](13-program-runtime-standard-library.md#无库缓冲的-stdout)沿现有标准源导入、
+`Result<Unit, IoError>` 与共享 String 读取合同。Phase 4/5 的定向验收覆盖正常字节、写入顺序、
+空写、flush 和宿主写入失败的分类。
+
+## v0.54 启用边界
+
+v0.54 继承 v0.53。[`Float` 与 `Double` 的 Display 文本](03-types-generics.md#float-与-double-的-display-文本)
+同时约束 `toString()`、字符串插值和以 `Display` 上界实例化的泛型调用。实现验收覆盖两种位宽、
+定点与科学形式的分界、最短往返数字、零与非有限值，以及单文件与项目两个入口。
+
+## v0.55 启用边界
+
+v0.55 继承 v0.54。[无库缓冲的 stderr](13-program-runtime-standard-library.md#无库缓冲的-stderr)沿 stdout 的
+标准源导入、`Result<Unit, IoError>` 与共享 String 读取合同。Phase 4/5 的定向验收覆盖正常字节、与 stdout
+各自的写入顺序、空写、flush 和宿主写入失败的分类。
+
+## v0.56 启用边界
+
+v0.56 继承 v0.55。[基础数学 `koven.math`](13-program-runtime-standard-library.md#基础数学-kovenmath)经显式导入的
+标准源提供；Phase 4/5 的定向验收覆盖每个重载的普通值、整数 `MIN_VALUE` 的 abort 与 `checkedAbs`、
+浮点 NaN、`±0.0`、无穷与半数取偶，单文件与项目入口逐字节一致。
+
+## v0.57 启用边界
+
+v0.57 继承 v0.56，[constructor 类型实参推导](11-copyability-layout-construction.md#类型实参与受控-expected-result-推导)
+先采用独立、完整的同 root expected type，再由 operand 推导。Phase 2 的定向验收覆盖 expected type 定型字面量
+operand、可空 expected type、expected 与 operand 冲突时 operand 上的 L0084，以及无 expected 时冲突 operand 的 L0144。
+
+## v0.58 启用边界
+
+v0.58 继承 v0.57，[const 类型](05-declarations-callables.md#362-const-类型值与重新物化)增加 `Float`/`Double`。
+Phase 2 的定向验收覆盖
+浮点常量值域与 L0155/L0156 边界，Phase 3/4 覆盖 `-0.0` 等位模式的双入口物化。
+
+## v0.59 启用边界
+
+v0.59 继承 v0.58，[浮点与整数之间的显式转换](04-expressions-operators.md#整数-range-与显式整数转换)
+启用。Phase 2 验收覆盖 28 组转换身份与浮点 OrNull，以及 `toByte`/`toShort`/`inv`/`toFloatOrNull` 的 L0080；
+Phase 4 双入口覆盖向零截断、NaN/无穷/越界的 null 与 Abort，以及就近偶数舍入。
+
+## v0.60 启用边界
+
+v0.60 继承 v0.59，[Char 码点](04-expressions-operators.md#整数-range-与显式整数转换)启用。Phase 2 验收覆盖
+`c.code`、`Char(code)`、`toCharOrNull()` 的转换身份，以及 `toInt`/`toChar`/非 Int OrNull 的 L0080 与
+非 Int 实参的 L0084；Phase 4 双入口覆盖码点往返、代理区与越界的 null 和 Abort。
+
+## v0.61 启用边界
+
+v0.61 继承 v0.60，[整数字面量随对侧定型](03-types-generics.md#相容字面量与运算符)启用。Phase 2 验收覆盖左右对称、
+负号字面量、范围诊断与跨族/浮点仍为 L0085；Phase 4 双入口覆盖 Long/Short/UByte 的运算与比较结果。
+
+## v0.62 启用边界
+
+v0.62 继承 v0.61，[`koven.text` 字节级查询与 `parseInt`](13-program-runtime-standard-library.md) 启用。
+Phase 4 双入口覆盖多字节文本的前后缀、字节偏移、空模式与 `parseInt` 的边界和三类错误。
+
+## v0.63 启用边界
+
+v0.63 继承 v0.62，仅同步 [Box 访问面](11-copyability-layout-construction.md)与 [case 类型测试实参](06-blocks-control-flow.md)措辞。
+Phase 4 双入口覆盖只读投影、消费拆箱、无实参 case 推断，`check` 覆盖 L0134、L0131 与 L0106。
+
+## v0.64 启用边界
+
+v0.64 继承 v0.63，仅统一 [Guide 07 参数模式表](07-calls-lambdas-closures.md)与 Guide 13 的 `thread` 结果类型为 `T`；
+线程未实现，无新增 Phase 4 验收。
+
+## v0.65 启用边界
+
+v0.65 继承 v0.64，仅把受限线程 API 的名称来源从“预声明”改为标准 package `koven.concurrent` 的显式 import；
+线程未实现，无新增 Phase 4 验收。
+
+## v0.66 启用边界
+
+v0.66 继承 v0.65，统一 Guide 03 的泛型 bound 规则并登记 L0161；`Equatable` bound 由 SPEC-0896 的 project 回归验收，
+无新增 conformance 探针。
+
+## v0.67 启用边界
+
+v0.67 继承 v0.66，[`koven.text`](13-program-runtime-standard-library.md) 启用 `trim`/`trimStart`/`trimEnd`。
+Phase 4 双入口覆盖 ASCII 与多字节空白、集合边界外的 U+0085/U+200B/U+2010/U+2030、全空白与空串，以及源 String 保持有效。
+
+## v0.68 启用边界
+
+v0.68 继承 v0.67，[`koven.text`](13-program-runtime-standard-library.md) 启用 `toCharArray`。
+Phase 4 双入口覆盖一至四字节 scalar、空串，以及改写结果元素后源 String 不变。
+
+## v0.69 启用边界
+
+v0.69 继承 v0.68，[`koven.text`](13-program-runtime-standard-library.md) 启用 `StringBuilder` 与 `buildString`。
+构造只在受信 text 标准源内发生；Phase 4 双入口覆盖多字节追加、`byteLength`、`clear` 后重用、`toString`
+快照、Char 与全部数值重载、`inout` 转交，以及用户构造、复制和存储访问的拒绝。

@@ -349,6 +349,20 @@ impl Builder<'_, '_> {
                 return Ok(Lowered::Diverged);
             };
             loan
+        } else if self
+            .inputs
+            .result_success_iteration_field(&plan, source)
+            .is_some()
+        {
+            let Some((loan, created, _)) =
+                self.borrowed_string_field_loan(source, container_ty, span)?
+            else {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            };
+            if created != [loan] {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            loan
         } else {
             match plan.source_access() {
                 UnitIterationSourceAccess::Shared => {

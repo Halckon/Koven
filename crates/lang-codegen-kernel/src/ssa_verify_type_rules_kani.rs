@@ -1,6 +1,7 @@
 use super::ssa_verify_type_rules::{
     CallableSignatureShapeError, MapKeyKind, check_callable_signature_shape,
     check_callable_signature_shape_flags, is_supported_map_key_kind, is_valid_integer_bits,
+    map_key_requires_member_check,
 };
 
 #[kani::proof]
@@ -35,13 +36,16 @@ fn verify_codegen_callable_sig_shape_full_usize() {
 #[kani::proof]
 fn verify_codegen_map_key_kind_exhaustive() {
     let kind: u8 = kani::any();
-    kani::assume(kind < 5);
+    kani::assume(kind < 7);
     let k = match kind {
         0 => MapKeyKind::StringOwner,
         1 => MapKeyKind::Boolean,
         2 => MapKeyKind::Char,
         3 => MapKeyKind::SignedInt32,
+        4 => MapKeyKind::OtherMachineInteger,
+        5 => MapKeyKind::StructuralComposite,
         _ => MapKeyKind::Other,
     };
-    assert_eq!(is_supported_map_key_kind(k), kind < 4);
+    assert_eq!(is_supported_map_key_kind(k), kind < 6);
+    assert_eq!(map_key_requires_member_check(k), kind == 5);
 }

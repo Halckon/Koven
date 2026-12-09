@@ -323,6 +323,15 @@ impl TypedFile {
             .find(|operation| operation.expression() == expression)
     }
 
+    /// SPEC-0890：与 compilation unit 同名的最终准入查询；单文件模型不拆分恢复事实。
+    #[cfg(test)]
+    pub(crate) fn diagnostic_integer_operation(
+        &self,
+        expression: ExpressionId,
+    ) -> Option<IntegerOperationDescriptor> {
+        self.integer_operation(expression)
+    }
+
     /// 返回源码稳定顺序的原子所有权原语静态事实；错误产物不发布此表。
     #[must_use]
     pub fn ownership_primitives(&self) -> &[OwnershipPrimitiveDescriptor] {

@@ -24,6 +24,29 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 allocation.set_name(&value_name(*result));
                 self.values.insert(*result, allocation.into());
             }
+            Operation::BoxUnbox { owner } => {
+                let [result] = results.as_slice() else {
+                    return Err(invalid_result_count("box unbox", 1, results.len()));
+                };
+                let shell = self.pointer_value(*owner)?;
+                let owner_type = value_type(self.function, *owner)?;
+                let payload_type = value_type(self.function, *result)?;
+                let llvm_payload_type = self.dependencies.type_map.basic_type(payload_type)?;
+                let payload = if self.dependencies.runtime.heap_payload_size(owner_type)? == 0 {
+                    // ASan would check shell - 1 for a zero-byte load.
+                    llvm_payload_type.const_zero()
+                } else {
+                    self.builder
+                        .build_load(llvm_payload_type, shell, &value_name(*result))?
+                };
+                let free = self
+                    .dependencies
+                    .runtime
+                    .free()
+                    .ok_or_else(|| LlvmAdapterError::Build("free 未声明".to_owned()))?;
+                self.builder.build_call(free, &[shell.into()], "")?;
+                self.values.insert(*result, payload);
+            }
             Operation::HeapPayloadPlace { owner } => {
                 let result = place_result(instruction)?;
                 self.places.insert(result, self.pointer_value(*owner)?);

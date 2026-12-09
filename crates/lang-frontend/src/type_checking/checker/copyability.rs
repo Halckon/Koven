@@ -88,7 +88,10 @@ impl Checker<'_> {
                         TypeParameterBound::Any
                         | TypeParameterBound::Interface(_)
                         | TypeParameterBound::Capability(
-                            Capability::Transferable | Capability::Hashable,
+                            Capability::Transferable
+                            | Capability::Hashable
+                            | Capability::Equatable
+                            | Capability::Comparable,
                         ),
                     )
                     | None => Copyability::MoveOnly,

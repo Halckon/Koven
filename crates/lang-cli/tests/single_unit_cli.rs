@@ -315,7 +315,7 @@ fn enum_discriminant_support_runs_in_both_cli_modes() {
             let source = format!("src/{name}");
             directory.write(&source, text);
             let arguments = if project {
-                directory.write("project.toml", "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"enumprobes\"\nsource-roots = [\"src\"]\n");
+                directory.write("project.toml", "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"enumprobes\"\nsource-roots = [\"src\"]\n");
                 vec![
                     "build",
                     "--project",

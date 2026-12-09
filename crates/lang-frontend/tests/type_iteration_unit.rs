@@ -710,10 +710,11 @@ fn source_modes_and_nested_loops_preserve_unique_source_identities() {
 fn deferred_source_suppresses_provider_and_pattern_cascades() {
     for entry in ENTRIES {
         for binding in ["n", "(n, flag)"] {
+            // 重载集合的引用按 Guide 07 无法选择，保持延迟来源；尾部重载不移动诊断 span。
             let (_, typed) = checked(
                 entry,
                 &format!(
-                    "fun identity(n: Int): Int = n\nfun run() {{ val reference = ::identity\n for ({binding} in listOf(reference(1))) {{}} }}"
+                    "fun identity(n: Int): Int = n\nfun run() {{ val reference = ::identity\n for ({binding} in listOf(reference(1))) {{}} }}\nfun identity(n: Long): Long = n"
                 ),
                 DiagnosticOracle::DeferredSource,
             );

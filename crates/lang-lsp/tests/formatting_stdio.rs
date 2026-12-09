@@ -166,3 +166,27 @@ fn real_stdio_formatting_matches_frontend_and_tracks_open_change_close() {
         server.finish();
     }
 }
+
+#[test]
+fn deepest_parser_accepted_nesting_does_not_overflow_the_analysis_thread() {
+    // SPEC-0911：parser 预算内最深的 if 嵌套（255 层）经完整分析后服务仍存活并正常退出。
+    let mut expression = "1".to_owned();
+    for level in 0..255 {
+        expression = format!("(if (x > {level}) {expression} else 0)");
+    }
+    let text = format!(
+        "fun main(): Unit {{\n  val x = 3\n  val y: Int = {expression}\n  println(\"${{y}}\")\n}}\n"
+    );
+    let mut server = Server::start();
+    let uri = "file:///not-read/deep.ko";
+    server.request(1, "initialize", json!({"capabilities": {}}));
+    server.notify("initialized", json!({}));
+    server.notify(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "koven", "version": 1, "text": text}}),
+    );
+    let formatting =
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}});
+    server.request(2, "textDocument/formatting", formatting);
+    server.finish();
+}

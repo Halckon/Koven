@@ -779,6 +779,8 @@ mod interpolation_layouts {
     fn paired_double_interpolation_keeps_exact_operand_span() {
         use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 
+        // SPEC-0877 起浮点插值在 MemoryDocument 与 scalar unit 两条入口路径上都可降级；
+        // 原先两路以相同 span 拒绝，现改为两路同样接受。
         for literal in [r#""${17.0}""#, r#"(("before${17.0}after"))"#] {
             let mut sources = SourceMap::new();
             let text = format!("package pair\nfun entry(): String = {literal}");

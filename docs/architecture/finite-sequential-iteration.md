@@ -95,7 +95,10 @@ replacement/alias、Resource source及三种跨循环组合，均保留同轮真
 声明，完整 kind/source/span固定，旧见证净退休0。此 test-only能力差分不扩大生产准入，
 也不证明两个入口完整等价、任意动态owner/phi或native资源释放。
 
-field source（包括 Field symbol root）与 Inout source 的 native 表示仍明确 Unsupported。
+活动标准 Result.Ok 的直接 Array、List 和 MutableList 成功字段，复用活动载荷的共享 loan 和顺序 provider。
+一般字段根与 Inout 来源继续沿原交付边界。见 [SPEC-0838](../specs/active/0838-result-success-sequential-iteration.md)。
+具名借用元素的直接 String 字段，可凭精确调用 loan 事实进入同步共享实参。
+[SPEC-0840](../specs/active/0840-sequential-element-string-field-borrow.md) 覆盖非泛型 MoveOnly 值类。
 自然循环内 captured Borrow closure 的0/1/3元素在普通/常量两视图已通过正常object/link/run；
 显式 EndCaptureLoan 退出不因此取得一般支持，不以stdout证明分配/析构数量。
 其余两视图边界负例核 LLVM 调用为零并逐字节保全旧产物；ordinary/constant

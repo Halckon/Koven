@@ -168,6 +168,20 @@ impl BodyChecker<'_> {
                 seeds.entry(instance).or_insert(span);
             }
         }
+        if let Some((receiver, requirement, span)) =
+            completed.and_then(|calls| calls.process_display)
+        {
+            dispatch.record(self.signatures.types(), receiver, requirement);
+            if let Some(instance) = display_body_instance(
+                &mut self.signatures,
+                &dispatch,
+                &templates,
+                requirement,
+                receiver,
+            )? {
+                seeds.entry(instance).or_insert(span);
+            }
+        }
         for (seed, call_span) in seeds {
             let mut pending = BTreeSet::from([seed]);
             let mut planned = BTreeSet::new();

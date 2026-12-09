@@ -15,6 +15,10 @@
 | Runtime / ABI | [0008 value/allocation](accepted/0008-internal-value-and-allocation-abi.md)、[0009 closure](accepted/0009-concrete-closure-internal-abi.md)、[0015 Rc](accepted/0015-shared-owner-runtime-abi.md)、[0016 Borrow](accepted/0016-interprocedural-borrow-abi.md)、[0017 nullable](accepted/0017-nullable-handle-ssa-abi.md)、[0018 String](accepted/0018-string-owner-runtime-abi.md)、[0027 String clone](accepted/0027-explicit-string-clone-abi.md)、[0019 argv](accepted/0019-parameterized-process-entry-bridge.md)、[0023 iteration provider](accepted/0023-borrowed-sequential-iteration-provider.md)、[0024 growing recipe](accepted/0024-reject-parameter-growing-runtime-recipes.md) |
 | 标准库 | [0012 bootstrap](accepted/0012-standard-library-bootstrap.md) |
 
+[0044 project 语言版本字段](accepted/0044-project-language-version.md)按 2026-12-07 用户明确裁定接受，局部扩展 0022；实施/验收由 0898 维护。
+
+[0045 受限线程的单态化入口契约](accepted/0045-thread-entry-contract.md)按 2026-12-09 用户明确确认接受，局部扩展 0034：T1 按具体闭包单态化入口，C ABI/POSIX 只是平台层策略，不做运行时类型擦除。
+
 [0028 前端泛型body类型归一化](accepted/0028-frontend-generic-body-type-normalization.md)已按站立授权及独立准备审阅接受；实施/验收由0276维护。
 
 [0029 普通借用结果延续](accepted/0029-ordinary-borrow-result-continuation.md)按 2026-10-07 用户明确批准接受，局部扩展 0016；实施/验收由 0288 维护。
@@ -62,6 +66,7 @@ native ABI 提议；SPEC-0211 的 Phase 3 事实运输不以其被接受为前�
 先解决 owner/loan 依赖和阶段映射；0025/0036 未随本次方向批准而接受。
 已有决定与在途复用见[决策盘点](d10-e2-decision-map.md)。0037 编号保留给已有本地
 accepted 候选，未纳入本基线，不在此复制或重新接受。
+
 
 新决策使用 [TEMPLATE.md](TEMPLATE.md) 并先放入 `proposed/`。改变 accepted 决定时新增 ADR；完整被取代的旧记录
 进入 archive 并建立双向取代关系；局部扩展保留旧 ADR 的其他决定，只追加双向关系。

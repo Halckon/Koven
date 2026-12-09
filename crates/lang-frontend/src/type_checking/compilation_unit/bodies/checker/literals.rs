@@ -73,6 +73,30 @@ impl BodyChecker<'_> {
             .collect())
     }
 
+    /// SPEC-0885（Guide 03 v0.61）：二元运算中整数字面量随对侧已定型整数定型。
+    /// `literal` 可适配某个整数宽度、`other` 是同族（无后缀↔有符号、`u`↔无符号）整数时返回
+    /// `other` 作为字面量的 expected type；值域不足交由既有字面量范围诊断。
+    pub(super) fn literal_operand_expected(
+        &self,
+        source: SourceUnitId,
+        literal: ExpressionId,
+        other: UnitTypeId,
+    ) -> Result<Option<UnitTypeId>, CompilationUnitTypeError> {
+        let candidates = self.contextual_integer_types(source, literal)?;
+        let signed = |ty: UnitTypeId| {
+            matches!(
+                self.signatures.types().get(ty),
+                Some(UnitTypeKind::Builtin(
+                    BuiltinType::Byte | BuiltinType::Short | BuiltinType::Int | BuiltinType::Long
+                ))
+            )
+        };
+        let Some(&first) = candidates.first() else {
+            return Ok(None);
+        };
+        Ok((self.is_integer(other) && signed(first) == signed(other)).then_some(other))
+    }
+
     pub(super) fn null_literal_type(
         &mut self,
         span: Span,

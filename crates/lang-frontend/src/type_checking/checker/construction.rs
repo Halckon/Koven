@@ -424,6 +424,14 @@ impl Checker<'_> {
                         self.hashable_type_argument_bound_code,
                         "constructor type argument does not satisfy its Hashable bound",
                     ),
+                    TypeParameterBound::Capability(Capability::Equatable) => (
+                        self.hashable_type_argument_bound_code,
+                        "constructor type argument does not satisfy its Equatable bound",
+                    ),
+                    TypeParameterBound::Capability(Capability::Comparable) => (
+                        self.hashable_type_argument_bound_code,
+                        "constructor type argument does not satisfy its Comparable bound",
+                    ),
                     TypeParameterBound::Any
                     | TypeParameterBound::Interface(_)
                     | TypeParameterBound::Error => (

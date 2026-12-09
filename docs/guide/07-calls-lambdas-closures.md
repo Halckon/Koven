@@ -1,8 +1,8 @@
-# Koven v0.47：调用、Lambda 与 Closure
+# Koven v0.69：调用、Lambda 与 Closure
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.69） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.69 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Closure Capture 与跨线程转移
 
@@ -121,8 +121,8 @@ class、有限 enum、普通 class、`Box<T>` 与三种顺序容器按实际字�
 v1 跨线程入口只接受编译器可查询 capture facts 的 move lambda 或已知无捕获函数值。
 
 跨线程转移不是从函数名或 `move` 函数类型推测的效果。typed callable target 必须携带由
-`TypeEnvironment` 绑定的封闭 cross-thread effect；预声明 `thread(task)` 的 task 位置和
-`Sender.send(value)` 的 value 位置具有该 effect，源码同名函数不获得；线程 API 本身见
+`TypeEnvironment` 绑定的封闭 cross-thread effect；受信任标准源 `koven.concurrent` 中 `thread(task)` 的 task
+位置和 `Sender.send(value)` 的 value 位置具有该 effect（v0.65），用户源码同名函数不获得；线程 API 本身见
 [受限线程](13-program-runtime-standard-library.md#线程channel-与-move-closure)。对应 operand 或 move
 closure capture 不满足 `Transferable` 时产生 L0139。`Shareable`、跨线程借用和完整多线程
 数据流继续属于 v2。
@@ -142,6 +142,17 @@ MoveOnly 字段。存在 capture/transfer 诊断时不发布可执行 capture/dr
 
 ---
 
+## 顶层函数引用
+
+`::name` 使用当前位置的普通 Value 名称查找、词法遮蔽和可见性规则。查找结果须为
+唯一可见、具有函数体的非泛型顶层普通函数，且其返回契约可由普通函数类型表示。
+查找若得到重载集合，期望类型不参与选择。绑定成员、泛型目标和带 `borrow ... from`
+等来源契约的返回保留现行实现边界。
+
+引用继承声明的参数顺序、参数模式和返回类型。求值产生无捕获的普通函数值，
+通过该值调用沿普通函数类型的实参契约。原函数的声明参数名不成为间接调用的命名入口。
+Phase 2 发布唯一目标和完整函数类型后，后续阶段沿用具名无捕获函数值的既有事实与 ABI。
+
 ## 泛型 Callable 实例化与 Overload-Lambda 隔离
 
 ### 范围与边界
@@ -150,7 +161,7 @@ v1 只为源码具名顶层函数和实例 member 函数实例化 callable 类�
 类型实参 `f<A, B>(...)`，也可以完全省略并从实参推导；不接受部分类型实参、`_` 占位、默认
 类型实参、`where` 约束或把未填项留给返回上下文。普通函数值没有 callable 泛型参数，class
 constructor 遵守[构造规则](11-copyability-layout-construction.md#名义值与-intrinsic-box-构造)，
-跨文件 overload 遵守 compilation-unit 类型规则；callable reference 与 safe call 未进入现行范围。
+跨文件 overload 遵守 compilation-unit 类型规则。顶层函数引用遵守本章的独立选择规则，safe call 仍留待后继。
 
 泛型推导保持单向和局部：只读取本次调用中已经具有确定类型的非 lambda 实参，包括具名
 函数值；不从调用结果的 expected type、赋值后的使用、lambda body、未定型 lambda 参数或
@@ -478,13 +489,13 @@ Phase 2 先按源码顺序解析每个 argument 的类型和表达式类别，�
 | `arrayOf(...)` / `listOf(...)` / `mutableListOf(...)` | 每个元素位置都是内部重复的 `Value T`，等价于重复 `own` |
 | `Array<T>(size, initializer)` / `List<T>(size, initializer)` | 两个参数均为 `Borrow`；类型依次为 `Int`、`(Int) -> T`，后者的无标记 `Int` 参数同样是 `Borrow` |
 | `MutableList<T>.add(value)` | `Value T`，声明端 `own` |
-| `thread(task)` | `Value (move () -> Unit)`，声明端 `own` |
+| `thread(task)` | `Value (move () -> T)`，声明端 `own`；`T` 须 `Transferable`，结果由 `join(): T` 交付（v0.64） |
 | `channel<T>()`、`join()`、`receive()` | 无参数 |
 | `Sender<T>.send(value)` | `Value T`，声明端 `own` |
 
 其中 `(Int) -> T` 的 `Int` 参数无 marker，因此是 `Borrow`；表格中的“声明端 `own`”只解释
 规范签名，不是调用点语法。上表所有 `Value` 与 `Borrow` 参数在调用点都不写 marker。
-`println` 的可打印类型集合、channel / thread 的具体返回类型及普通集合算法由对应 Phase 2 / 5
+`println` 的可打印类型集合、channel 的具体返回类型及普通集合算法由对应 Phase 2 / 5
 规范确定；这些留白不允许改变上表的模式或让 parser 按名称特判。
 
 具名函数 `ValueParameter`、函数类型参数和 `CallArgument` 共用现行 AST / parser。声明 marker

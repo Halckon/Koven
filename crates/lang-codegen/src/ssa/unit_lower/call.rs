@@ -478,9 +478,6 @@ impl UnitExpressionLowerer<'_> {
         builtin: BuiltinType,
         span: Span,
     ) -> Result<LoweredValue, LoweringError> {
-        if crate::ssa::lowering_support::is_float_builtin(builtin) {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        }
         let ty = self.expression_ssa_type(expression, span)?;
         if builtin != BuiltinType::String {
             let scalar = match self.lower(operand.expression())? {

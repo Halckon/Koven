@@ -116,16 +116,18 @@ fn verify_named_identity(
     }
 }
 
+/// SPEC-0891：逐节点由 F6 内核分类；结构组合节点再检查其成员。
 fn is_supported_map_key(module: &Module, key: SsaTypeId) -> bool {
+    use lang_codegen_kernel::ssa_verify_type_rules::{
+        MapKeyKind, is_supported_map_key_kind, map_key_requires_member_check,
+    };
     let mut members = vec![key];
     let mut seen = BTreeSet::new();
     while let Some(ty) = members.pop() {
         if !seen.insert(ty) {
             continue;
         }
-        use lang_codegen_kernel::ssa_verify_type_rules::{MapKeyKind, is_supported_map_key_kind};
-        let kind = module.type_kind(ty);
-        let kernel_kind = match kind {
+        let kind = match module.type_kind(ty) {
             Some(SsaTypeKind::StringOwner) => MapKeyKind::StringOwner,
             Some(SsaTypeKind::Boolean) => MapKeyKind::Boolean,
             Some(SsaTypeKind::Char) => MapKeyKind::Char,
@@ -133,25 +135,25 @@ fn is_supported_map_key(module: &Module, key: SsaTypeId) -> bool {
                 bits: 32,
                 signed: true,
             }) => MapKeyKind::SignedInt32,
-            _ => MapKeyKind::Other,
-        };
-        if is_supported_map_key_kind(kernel_kind) {
-            continue;
-        }
-        match kind {
-            // Preserve the candidate's additional integer widths separately
-            // from the kernel's existing proved primitive predicate.
             Some(SsaTypeKind::Integer {
                 bits: 8 | 16 | 32 | 64,
                 ..
-            }) => {}
-            Some(SsaTypeKind::Aggregate { fields, .. })
-                if !module.integer_ranges.contains_key(&ty)
-                    && !module.map_results.contains_key(&ty) =>
-            {
-                members.extend(fields);
+            }) => MapKeyKind::OtherMachineInteger,
+            Some(SsaTypeKind::Aggregate { .. }) if !module.map_results.contains_key(&ty) => {
+                MapKeyKind::StructuralComposite
             }
-            _ => return false,
+            Some(SsaTypeKind::TaggedUnion { .. }) => MapKeyKind::StructuralComposite,
+            _ => MapKeyKind::Other,
+        };
+        if !is_supported_map_key_kind(kind) {
+            return false;
+        }
+        if map_key_requires_member_check(kind) {
+            match module.type_kind(ty) {
+                Some(SsaTypeKind::Aggregate { fields, .. }) => members.extend(fields),
+                Some(SsaTypeKind::TaggedUnion { variants, .. }) => members.extend(variants),
+                _ => return false,
+            }
         }
     }
     true

@@ -16,9 +16,9 @@ use lang_frontend::{
     diagnostic::Diagnostic,
     lexer::LexerInternalError,
     name_resolution::{
-        CompilationUnitInputError, CompilationUnitNameError, DeclarationId, DeclarationVisibility,
-        SourceUnit, SourceUnitInput, SymbolKind, UnitDiagnosticOrderError,
-        ValidatedCompilationUnitNames, ordered_unit_diagnostics,
+        CompilationUnitInputError, CompilationUnitNameError, DeclarationVisibility, SourceUnit,
+        SourceUnitInput, SymbolKind, UnitDiagnosticOrderError, ValidatedCompilationUnitNames,
+        ordered_unit_diagnostics,
     },
     ownership_checking::{
         CompilationUnitOwnership, ConstEnabledOwnedUnit, MixedLoopCleanupProof,
@@ -30,11 +30,10 @@ use lang_frontend::{
     parser::{FunctionBody, FunctionForm, Item, ParserInternalError},
     source::{SourceError, SourceId, SourceMap},
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, CompilationUnitTypes, ConstEnabledTypedUnit,
-        FinalTypeAdmissionError, FinalTypeAdmissionInternalError, IntrinsicTypeConstructor,
-        ParameterMode, TypeEnvironment, UnitCallableTarget, UnitFinalTypeReceipt, UnitTypeKind,
-        ValidatedCompilationUnitTypes, check_compilation_unit_types,
-        complete_compilation_unit_types,
+        CompilationUnitTypeError, CompilationUnitTypes, ConstEnabledTypedUnit,
+        FinalTypeAdmissionError, FinalTypeAdmissionInternalError, TypeEnvironment,
+        UnitFinalTypeReceipt, UnitTypeKind, ValidatedCompilationUnitTypes,
+        check_compilation_unit_types, complete_compilation_unit_types,
     },
 };
 
@@ -261,6 +260,7 @@ pub(crate) fn check_project_unit_frontend<'a>(
     }
 }
 
+mod process_display;
 mod resource_intake;
 use resource_intake::ResourceIntake;
 
@@ -340,10 +340,27 @@ fn check_typed_unit<'a>(
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     if !typed.diagnostics().is_empty() {
+        // SPEC-0890：调用实参内未知成员等 deferred 根因只在 final admission 报出（如 L0080）。
+        // 已有主体诊断时仍运行该门，报告主体诊断与门新增的独立根因；门本身无法在 poisoned
+        // 主体上完成时，回退为原主体诊断，不把内部错误暴露给用户。
+        let diagnostics = match complete_compilation_unit_types(
+            sources,
+            &inputs,
+            names,
+            type_environment,
+            &typed,
+        ) {
+            // 主体已有根因时，L0165“未完成”只是这些根因的级联，不追加。
+            Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) => diagnostics
+                .into_iter()
+                .filter(|d| d.code().to_string() != "L0165" || typed.diagnostics().contains(d))
+                .collect(),
+            Ok(_) | Err(FinalTypeAdmissionError::Internal(_)) => typed.diagnostics().to_vec(),
+        };
         return Err(frontend_diagnostics(
             sources,
             names.names().index().source_units(),
-            typed.diagnostics(),
+            &diagnostics,
         )?);
     }
     let final_types =
@@ -519,13 +536,14 @@ pub(crate) fn emit_unit_object(
             check_project_unit_frontend(snapshot, type_environment, user_pair)
         }
     }?;
+    let (checked, entry) =
+        process_display::complete_selected(snapshot, type_environment, selection, checked)?;
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     let names = checked.names;
     let source_units = names.names().index().source_units();
     match &checked.products {
         CheckedProducts::Constant { typed, owned } => {
-            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
             let unit = const_owned_compilation_unit_view(
                 sources,
                 &inputs,
@@ -539,7 +557,6 @@ pub(crate) fn emit_unit_object(
                 .map_err(|error| codegen_error(sources, source_units, error))
         }
         CheckedProducts::PreparedResource { typed, owned } => {
-            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
             emit_native_prepared_resource_unit_object(
                 sources,
                 &inputs,
@@ -553,7 +570,6 @@ pub(crate) fn emit_unit_object(
             .map_err(|error| codegen_error(sources, source_units, error))
         }
         CheckedProducts::PreparedLoopResource { typed, owned } => {
-            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
             emit_native_prepared_loop_resource_unit_object(
                 sources,
                 &inputs,
@@ -571,22 +587,19 @@ pub(crate) fn emit_unit_object(
             typed,
             owned,
             proof,
-        } => {
-            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
-            emit_native_prepared_mixed_loop_unit_object(
-                sources,
-                &inputs,
-                names,
-                type_environment,
-                typed,
-                owned,
-                final_types,
-                proof,
-                entry,
-                object,
-            )
-            .map_err(|error| codegen_error(sources, source_units, error))
-        }
+        } => emit_native_prepared_mixed_loop_unit_object(
+            sources,
+            &inputs,
+            names,
+            type_environment,
+            typed,
+            owned,
+            final_types,
+            proof,
+            entry,
+            object,
+        )
+        .map_err(|error| codegen_error(sources, source_units, error)),
         CheckedProducts::Basic {
             final_types,
             typed,
@@ -597,7 +610,6 @@ pub(crate) fn emit_unit_object(
                     FinalTypeAdmissionInternalError::MismatchedAnalysisIdentity,
                 ));
             }
-            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
             let unit = owned_compilation_unit_view(
                 sources,
                 &inputs,
@@ -664,7 +676,7 @@ fn select_single_entry(
     } else {
         candidates
             .iter()
-            .filter_map(|declaration| process_entry_shape(declaration.id(), typed))
+            .filter_map(|declaration| NativeUnitEntry::for_process(names, typed, declaration.id()))
             .collect::<Vec<_>>()
     };
     match lang_cli_kernel::unit_entry_selection::decide_single_entry(
@@ -693,40 +705,6 @@ fn select_single_entry(
                 Ok(valid[0])
             }
         }
-    }
-}
-
-fn process_entry_shape(
-    declaration: DeclarationId,
-    typed: &CompilationUnitTypes,
-) -> Option<NativeUnitEntry> {
-    let callable = typed.signatures().declaration(declaration)?.callable()?;
-    if callable.target() != UnitCallableTarget::Declaration(declaration)
-        || !callable.type_parameters().is_empty()
-        || typed.types().get(callable.return_type())
-            != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-    {
-        return None;
-    }
-    if callable.parameters().is_empty() {
-        Some(NativeUnitEntry::NoArguments(declaration))
-    } else if matches!(
-        callable.parameters(),
-        [parameter]
-            if parameter.mode() == ParameterMode::Borrow
-                && matches!(
-                    typed.types().get(parameter.ty()),
-                    Some(UnitTypeKind::Intrinsic {
-                        constructor: IntrinsicTypeConstructor::Array,
-                        arguments,
-                    }) if matches!(arguments.as_slice(), [string]
-                        if typed.types().get(*string)
-                            == Some(&UnitTypeKind::Builtin(BuiltinType::String)))
-                )
-    ) {
-        Some(NativeUnitEntry::BorrowedArguments(declaration))
-    } else {
-        None
     }
 }
 
@@ -790,7 +768,7 @@ fn select_project_entry(
         {
             continue;
         }
-        if let Some(entry) = process_entry_shape(declaration.id(), typed) {
+        if let Some(entry) = NativeUnitEntry::for_process(names, typed, declaration.id()) {
             valid.push(entry);
         }
     }

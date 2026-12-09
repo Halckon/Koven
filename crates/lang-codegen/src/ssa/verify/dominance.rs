@@ -6,6 +6,7 @@ use super::{
 use std::collections::BTreeSet;
 
 pub(in crate::ssa) fn verify_dominance(function: &Function, errors: &mut Vec<VerifyError>) {
+    super::tagged_take::verify_tagged_takes(function, errors);
     let dominators = compute_dominators(function);
     let instruction_positions = instruction_positions(function);
     let borrowed_tags = function

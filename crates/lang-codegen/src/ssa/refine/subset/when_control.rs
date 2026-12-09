@@ -92,7 +92,9 @@ impl Checker<'_, '_> {
                     || (matches!(
                         self.parameter_mode(*symbol),
                         Some(ParameterMode::Borrow | ParameterMode::Inout)
-                    ) && self.inputs.borrowed_narrowing_used_after(*symbol, span))
+                    ) && self
+                        .inputs
+                        .nullable_handle_narrowing_used_after(*symbol, span))
             })
             .collect();
         true

@@ -25,13 +25,16 @@ from conformance_catalogs import (
     FOUNDATIONAL_GROUP_C_PROBES,
     OWNERSHIP_ICE_RE,
     P2_GROUP_A_TARGET_MIN,
+    PROGRAM_ALLOWED_MARKERS,
     PROBE_BATCH_CATALOG,
     PROJECT_PACKAGE_HEADER,
+    PROJECT_SOURCE_PATH,
     PROJECT_TOML_BYTES,
     SCHEMA_RESULTS,
     VALID_GUIDE_CHAPTERS,
     classify_probe_batch,
 )
+from conformance_diagnostics import primary_diagnostic_ranges
 from conformance_expectations import (
     load_expectations,
     parse_tsv_matrix,
@@ -120,7 +123,7 @@ def build_project_source(raw_source: bytes) -> tuple[bytes, dict[str, Any]]:
         "kind": "prepend_package_header",
         "header_utf8": PROJECT_PACKAGE_HEADER.decode("utf-8"),
         "header_sha256": sha256_bytes(PROJECT_PACKAGE_HEADER),
-        "target_relpath": "src/app/main.ko",
+        "target_relpath": PROJECT_SOURCE_PATH,
         "entry": "app.main",
         "project_toml_sha256": sha256_bytes(PROJECT_TOML_BYTES),
         "original_source_sha256": sha256_bytes(raw_source),
@@ -195,16 +198,26 @@ def run_command_raw(
     }
 
 
+def conformance_run_argv(compiler: str, source_basename: str) -> dict[str, list[str]]:
+    return {
+        "single": [compiler, "run", source_basename],
+        "project": [compiler, "run", "--project", "project.toml", "--entry", "app.main"],
+    }
+
+
 def execute_item(
     kovenc: Path,
     name: str,
     source_path: Path,
     timeout_sec: float,
     evidence_dir: Path | None = None,
+    *,
+    source_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     """Run a probe or acceptance program in both single-file and project modes."""
-    raw_source = source_path.read_bytes()
+    raw_source = source_path.read_bytes() if source_bytes is None else source_bytes
     source_sha256 = sha256_bytes(raw_source)
+    commands = conformance_run_argv(str(kovenc), source_path.name)
 
     single_prefix = (evidence_dir / "raw" / f"{name}.single") if evidence_dir else None
     project_prefix = (evidence_dir / "raw" / f"{name}.project") if evidence_dir else None
@@ -217,20 +230,20 @@ def execute_item(
         single_file = single_dir / source_path.name
         single_file.write_bytes(raw_source)
         single_res = run_command_raw(
-            [str(kovenc), "run", source_path.name],
+            commands["single"],
             cwd=single_dir,
             timeout_sec=timeout_sec,
             raw_artifact_prefix=single_prefix,
         )
 
         project_dir = tmp_root / "project"
-        app_dir = project_dir / "src" / "app"
-        app_dir.mkdir(parents=True, exist_ok=True)
+        project_source = project_dir / PROJECT_SOURCE_PATH
+        project_source.parent.mkdir(parents=True, exist_ok=True)
         (project_dir / "project.toml").write_bytes(PROJECT_TOML_BYTES)
         transformed_bytes, transform_meta = build_project_source(raw_source)
-        (app_dir / "main.ko").write_bytes(transformed_bytes)
+        project_source.write_bytes(transformed_bytes)
         project_res = run_command_raw(
-            [str(kovenc), "run", "--project", "project.toml", "--entry", "app.main"],
+            commands["project"],
             cwd=project_dir,
             timeout_sec=timeout_sec,
             raw_artifact_prefix=project_prefix,
@@ -255,6 +268,10 @@ def is_internal_error_marker(marker: str) -> bool:
 def evaluate_mode_against_oracle(
     mode_res: dict[str, Any],
     expectation: dict[str, Any],
+    *,
+    source_path: str | None = None,
+    source_line_offset: int = 0,
+    source_bytes: bytes | None = None,
 ) -> tuple[str, str | None]:
     """Evaluate one mode (single or project) against the machine-readable expectation."""
     kind = expectation["kind"]
@@ -304,6 +321,16 @@ def evaluate_mode_against_oracle(
                 "regression",
                 f"expected error diagnostics {expected_codes}, got {emitted_codes}",
             )
+        if "diagnostic_ranges" in expectation:
+            if exit_code != 1:
+                return "regression", f"expected compile_fail exit 1, got exit {exit_code}"
+            actual_ranges = primary_diagnostic_ranges(stderr, source_path, source_line_offset)
+            expected_ranges = expectation["diagnostic_ranges"]
+            if actual_ranges != expected_ranges:
+                return (
+                    "regression",
+                    f"expected primary diagnostic ranges {expected_ranges}, got {actual_ranges}",
+                )
         return "pass_diagnostic", None
 
     if kind == "runtime_abort":
@@ -315,11 +342,27 @@ def evaluate_mode_against_oracle(
             return "wrong_output", f"runtime_abort produced unexpected stdout: {stdout!r}"
         if marker != expected_marker:
             return "regression", f"expected {expected_marker}, got {marker}"
-        if not ABORT_FRAME_RE.search(stderr):
+        header = f"abort: {expected_msg}\n".encode("utf-8")
+        if not stderr.startswith(header):
+            return "wrong_output", "runtime_abort stderr does not start with the exact abort message"
+        frame = ABORT_FRAME_RE.fullmatch(stderr[len(header):])
+        if frame is None or (source_path is not None and frame[1] != source_path.encode("utf-8")):
             return (
                 "wrong_output",
-                "runtime_abort stderr missing '  at <location>' stack frame per Guide 09 D12",
+                "runtime_abort stderr must contain exactly one stack frame at the layout source path per Guide 09 D12",
             )
+        outside_source = "runtime_abort stack frame is outside the original source"
+        try:
+            line = int(frame[2]) - source_line_offset
+            column = int(frame[3])
+        except ValueError:
+            return "wrong_output", outside_source
+        if line <= 0:
+            return "wrong_output", outside_source
+        if source_bytes is not None:
+            lines = source_bytes.decode("utf-8").split("\n")
+            if line > len(lines) or column > len(lines[line - 1]):
+                return "wrong_output", outside_source
         return "pass_abort", None
 
     if kind == "known_unimplemented":
@@ -356,17 +399,28 @@ def compare_item(
     execution: dict[str, Any],
     expectation: dict[str, Any],
     baseline_row: tuple[str, str] | None = None,
+    *,
+    source_basename: str | None = None,
+    source_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     """Compare single and project execution results against expectation and optional baseline."""
     single_res = execution["single"]
     project_res = execution["project"]
 
-    single_verdict, single_reason = evaluate_mode_against_oracle(single_res, expectation)
-    project_verdict, project_reason = evaluate_mode_against_oracle(project_res, expectation)
+    single_verdict, single_reason = evaluate_mode_against_oracle(
+        single_res, expectation, source_path=source_basename or f"{execution['name']}.ko", source_bytes=source_bytes,
+    )
+    project_verdict, project_reason = evaluate_mode_against_oracle(
+        project_res, expectation, source_path=PROJECT_SOURCE_PATH,
+        source_line_offset=PROJECT_PACKAGE_HEADER.count(b"\n"), source_bytes=source_bytes,
+    )
 
     mode_consistent = single_res["marker"] == project_res["marker"]
     if single_res["exit"] == 0 and project_res["exit"] == 0:
-        if single_res["stdout_bytes"] != project_res["stdout_bytes"]:
+        if (
+            single_res["stdout_bytes"] != project_res["stdout_bytes"]
+            or single_res["stderr_bytes"] != project_res["stderr_bytes"]
+        ):
             mode_consistent = False
 
     reasons: list[str] = []
@@ -376,8 +430,8 @@ def compare_item(
         reasons.append(f"project: {project_reason}")
     if not mode_consistent:
         reasons.append(
-            f"mode_mismatch: single={single_res['marker']} (stdout_sha256={single_res['stdout_sha256'][:12]}) "
-            f"vs project={project_res['marker']} (stdout_sha256={project_res['stdout_sha256'][:12]})"
+            f"mode_mismatch: single={single_res['marker']} (stdout_sha256={single_res['stdout_sha256'][:12]}, stderr_sha256={single_res['stderr_sha256'][:12]}) "
+            f"vs project={project_res['marker']} (stdout_sha256={project_res['stdout_sha256'][:12]}, stderr_sha256={project_res['stderr_sha256'][:12]})"
         )
 
     baseline_regression = False
@@ -550,32 +604,37 @@ def evaluate_suite(
 
     def _run_probe(name: str) -> dict[str, Any]:
         src_path = corpus_root / "probes" / f"{name}.ko"
+        source_bytes = src_path.read_bytes()
         exec_record = execute_item(
             kovenc,
             name,
             src_path,
             timeout_sec=timeout_sec,
             evidence_dir=evidence_dir,
+            source_bytes=source_bytes,
         )
         comp = compare_item(
             exec_record,
             expectations["probes"][name],
             baseline_row=baseline.get(name),
+            source_bytes=source_bytes,
         )
         return {"execution": _strip_raw_bytes(exec_record), "comparison": comp}
 
     def _run_program(name: str) -> dict[str, Any]:
         src_path = corpus_root / "programs" / name / "main.ko"
+        source_bytes = src_path.read_bytes()
         exec_record = execute_item(
             kovenc,
             f"program_{name}",
             src_path,
             timeout_sec=timeout_sec,
             evidence_dir=evidence_dir,
+            source_bytes=source_bytes,
         )
         exec_record["name"] = name
         comp = compare_item(
-            exec_record, expectations["programs"][name], baseline_row=None
+            exec_record, expectations["programs"][name], source_basename=src_path.name, source_bytes=source_bytes,
         )
         return {"execution": _strip_raw_bytes(exec_record), "comparison": comp}
 
@@ -634,8 +693,6 @@ def evaluate_suite(
             "\n".join(tsv_lines) + ("\n" if tsv_lines else ""),
             encoding="utf-8",
         )
-        from conformance_evidence import render_evidence_summary_markdown
-
         (evidence_dir / "SUMMARY.md").write_text(
             render_evidence_summary_markdown(ledger),
             encoding="utf-8",
@@ -652,6 +709,101 @@ def _strip_raw_bytes(exec_record: dict[str, Any]) -> dict[str, Any]:
         m.pop("stderr_bytes", None)
         out[mode] = m
     return out
+
+
+def render_evidence_summary_markdown(ledger: dict[str, Any]) -> str:
+    """Render deterministic Markdown execution summary (SUMMARY.md) for a conformance evidence bundle."""
+    comp = ledger["compiler"]
+    host = ledger["host"]
+    summary = ledger["summary"]
+    verdict_str = "PASS" if summary["gate_passed"] else "FAIL"
+    fp2 = summary.get("foundational_p2", {})
+    lines = [
+        "# Conformance 回归验收门禁执行摘要（SUMMARY.md）",
+        "",
+        "| 维度 | 值 |",
+        "|---|---|",
+        f"| **门禁结论 (`gate_passed`)** | **{verdict_str}** |",
+        f"| **编译器 Git 提交 (`commit`)** | `{comp['commit']}` |",
+        f"| **编译器二进制 SHA-256** | `{comp['sha256']}` |",
+        f"| **宿主平台 (`system` / `machine`)** | `{host['system']} / {host['machine']}` |",
+        f"| **Probe 能力通过 (`probe_capability_passed`)** | **{summary['probe_capability_passed']} / {summary['total_probes']}** |",
+        f"| **V1 验收程序通过 (`program_run_passed`)** | **{summary['program_run_passed']} / {summary['total_programs']}** |",
+        f"| **P2 基础 A 组可运行 (`foundational_p2`)** | `{fp2.get('group_a_runnable_passed', 0)} / {fp2.get('group_a_evaluated', 0)}` (目标 `≥ {fp2.get('p2_target_min', 70)}`) |",
+        "",
+        "## 1. 比较器状态分布 (`counts`)",
+        "",
+        "| 状态 (`status`) | 数量 |",
+        "|---|---:|",
+    ]
+    for k, v in sorted(summary["counts"].items()):
+        lines.append(f"| `{k}` | {v} |")
+
+    by_batch = summary.get("by_batch", {})
+    if by_batch:
+        lines.extend(
+            [
+                "",
+                "## 2. 按 Probe 批次执行汇总 (`by_batch`)",
+                "",
+                "| 批次 (`probe_batch`) | 总数 | `pass_run` | `pass_diagnostic` | `pass_abort` | `known_unimplemented` | `capability_passed` |",
+                "|---|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for b_key, b_row in by_batch.items():
+            lines.append(
+                f"| `{b_key}` | {b_row['total']} | {b_row['pass_run']} | {b_row['pass_diagnostic']} | "
+                f"{b_row['pass_abort']} | {b_row['known_unimplemented']} | {b_row['capability_passed']} / {b_row['total']} |"
+            )
+
+    by_chapter = summary.get("by_chapter", {})
+    if by_chapter:
+        lines.extend(
+            [
+                "",
+                "## 3. 按 Guide 章节执行汇总 (`by_chapter`)",
+                "",
+                "| Guide 章节 | 总数 | `pass_run` | `pass_diagnostic` | `pass_abort` | `known_unimplemented` | `capability_passed` |",
+                "|---|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for ch_key, ch_row in by_chapter.items():
+            lines.append(
+                f"| `{ch_key}` | {ch_row['total']} | {ch_row['pass_run']} | {ch_row['pass_diagnostic']} | "
+                f"{ch_row['pass_abort']} | {ch_row['known_unimplemented']} | {ch_row['capability_passed']} / {ch_row['total']} |"
+            )
+
+    if summary.get("unexpected_passes"):
+        lines.extend(
+            [
+                "",
+                "## 4. 新晋通过待晋升条目 (`unexpected_passes`)",
+                "",
+            ]
+        )
+        for up_name in summary["unexpected_passes"]:
+            catalog = (
+                "PROGRAM_ALLOWED_MARKERS"
+                if up_name in PROGRAM_ALLOWED_MARKERS
+                else ("V047_POST_BASELINE_PROBES" if up_name.startswith("z") else "V046_PROBE_OVERRIDES")
+            )
+            lines.append(
+                f"- `{up_name}`：已在单文件与工程双模式下退出码 0 且精确匹配 `target_stdout`，请更新 `{catalog}` 并运行 `--init-expectations`。"
+            )
+
+    if summary.get("failures"):
+        lines.extend(
+            [
+                "",
+                "## 5. 阻断项明细 (`failures`)",
+                "",
+            ]
+        )
+        for fail_msg in summary["failures"]:
+            lines.append(f"- `{fail_msg}`")
+
+    lines.append("")
+    return "\n".join(lines)
 
 
 def summarize_comparisons(

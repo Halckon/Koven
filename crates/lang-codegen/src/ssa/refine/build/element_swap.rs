@@ -1,4 +1,4 @@
-use super::{Builder, Lowered};
+use super::{Builder, IndexReceiver, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind, SsaTypeId},
@@ -82,7 +82,7 @@ impl Builder<'_, '_> {
                 .inout_loan(operand.owner)
                 .or_else(|| self.bindings.get(&operand.owner).copied())
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            let index = self.required(operand.index)?;
+            let index = self.lower_index_with_receiver(operand.index, &[], IndexReceiver::Other)?;
             let (Some(index), Some(begin)) = (index, operand.begin) else {
                 return if index.is_none() && operand.begin.is_none() {
                     Ok(Lowered::Diverged)

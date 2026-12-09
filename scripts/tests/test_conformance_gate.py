@@ -144,6 +144,40 @@ class ConformanceGateSelfTests(unittest.TestCase):
                 self.assertIn("missing programs:", stderr.getvalue())
                 self.assertIn("word_count", stderr.getvalue())
 
+    def test_offline_evidence_rejects_duplicate_execution_fields(self) -> None:
+        kovenc = _make_mock_compiler(self.root / "kovenc", 'print("hello")\n')
+        evidence = self.root / "evidence"
+        gate.evaluate_suite(
+            kovenc=kovenc,
+            corpus_root=self.corpus,
+            expectations_path=self.expectations_path,
+            compiler_commit="05b1f3b6",
+            selected_probes=["p01_ok"],
+            include_programs=False,
+            evidence_dir=evidence,
+        )
+        command = ["--verify-evidence", str(evidence), "--corpus", str(self.corpus),
+                   "--expectations", str(self.expectations_path)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.main(command), 0)
+
+        for relative, field, value, context in (
+            ("results.json", "schema", "unexpected schema", "results.json"),
+            ("raw/p01_ok.single.status.json", "exit", 1, "status.json for probes.p01_ok.single"),
+        ):
+            with self.subTest(relative=relative):
+                path = evidence / relative
+                original = path.read_text(encoding="utf-8")
+                path.write_text(f'{{{json.dumps(field)}: {json.dumps(value)},' + original[1:], encoding="utf-8")
+                try:
+                    with (contextlib.redirect_stdout(io.StringIO()) as stdout,
+                          contextlib.redirect_stderr(io.StringIO()) as stderr):
+                        self.assertEqual(gate.main(command), 1)
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertEqual(stderr.getvalue(), f"conformance: error: duplicate JSON key {field!r} in {context}\n")
+                finally:
+                    path.write_text(original, encoding="utf-8")
+
     def test_1_all_expected_cases_pass_and_raw_evidence_files_written(self) -> None:
         kovenc = _make_mock_compiler(
             self.root / "kovenc",
@@ -160,7 +194,8 @@ if b"val x = 1" in src:
     sys.stderr.buffer.write(b"error[L0084]: type mismatch\\n")
     sys.exit(1)
 if b'error("boom")' in src:
-    sys.stderr.buffer.write(b"abort: boom\\n  at main.ko:1:19\\n")
+    path = "src/app/main.ko" if is_project else args[-1]
+    sys.stderr.write(f"abort: boom\\n  at {path}:{2 if is_project else 1}:19\\n")
     sys.exit(134)
 sys.stderr.buffer.write(b"lowering failed with UnsupportedNode\\n")
 sys.exit(1)
@@ -242,6 +277,34 @@ sys.exit(1)
             ),
             0,
         )
+        results_path = evidence_dir / "results.json"
+        original_results = results_path.read_bytes()
+        with self.subTest(case="probe uses the other layout command"):
+            changed = json.loads(original_results)
+            execution = next(row["execution"] for row in changed["probes"] if row["execution"]["name"] == "p01_ok")
+            execution["single"]["argv"] = execution["project"]["argv"]
+            results_path.write_text(json.dumps(changed), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "command argv mismatch for probes.p01_ok.single"):
+                gate.verify_evidence_bundle(evidence_dir, self.expectations_path, self.corpus, self.baseline_path)
+        with self.subTest(case="program uses another compiler"):
+            changed = json.loads(original_results)
+            program, = changed["programs"]
+            program["execution"]["project"]["argv"][0] = "/another/kovenc"
+            results_path.write_text(json.dumps(changed), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "command argv mismatch for programs.word_count.project"):
+                gate.verify_evidence_bundle(evidence_dir, self.expectations_path, self.corpus, self.baseline_path)
+        for invalid_path in ("target/debug/kovenc", "/bad/kovenc\0"):
+            with self.subTest(case="invalid compiler path", path=invalid_path):
+                changed = json.loads(original_results)
+                changed["compiler"]["path"] = invalid_path
+                for row in changed["probes"] + changed["programs"]:
+                    for mode in ("single", "project"):
+                        row["execution"][mode]["argv"][0] = invalid_path
+                results_path.write_text(json.dumps(changed), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "invalid compiler metadata"):
+                    gate.verify_evidence_bundle(evidence_dir, self.expectations_path, self.corpus, self.baseline_path)
+        results_path.write_bytes(original_results)
+
         # Tamper with raw stdout file and verify offline bundle verification catches it
         (evidence_dir / "raw" / "p01_ok.single.stdout").write_bytes(b"tampered\n")
         try:
@@ -255,7 +318,7 @@ sys.exit(1)
         finally:
             (evidence_dir / "raw" / "p01_ok.single.stdout").write_bytes(b"hello\n")
 
-        # Tamper with SUMMARY.md and verify offline bundle verification catches it
+        # Tamper with or delete SUMMARY.md and verify offline bundle verification catches it
         orig_summary_md = (evidence_dir / "SUMMARY.md").read_text(encoding="utf-8")
         (evidence_dir / "SUMMARY.md").write_text("# Tampered\n", encoding="utf-8")
         try:
@@ -266,8 +329,43 @@ sys.exit(1)
                     corpus_root=self.corpus,
                     baseline_path=self.baseline_path,
                 )
+            (evidence_dir / "SUMMARY.md").unlink()
+            with self.assertRaisesRegex(ValueError, "missing SUMMARY.md in evidence bundle"):
+                gate.verify_evidence_bundle(
+                    evidence_dir=evidence_dir,
+                    expectations_path=self.expectations_path,
+                    corpus_root=self.corpus,
+                    baseline_path=self.baseline_path,
+                )
         finally:
             (evidence_dir / "SUMMARY.md").write_text(orig_summary_md, encoding="utf-8")
+
+        # Tamper with transformed_source_sha256 in results.json and verify it is caught (with and without corpus_root)
+        orig_results_txt = (evidence_dir / "results.json").read_text(encoding="utf-8")
+        tampered_res = json.loads(orig_results_txt)
+        tampered_res["probes"][0]["execution"]["project_transform"]["transformed_source_sha256"] = (
+            "0" * 64
+        )
+        (evidence_dir / "results.json").write_text(json.dumps(tampered_res), encoding="utf-8")
+        try:
+            with self.assertRaisesRegex(ValueError, "invalid project_transform metadata"):
+                gate.verify_evidence_bundle(
+                    evidence_dir=evidence_dir,
+                    expectations_path=self.expectations_path,
+                    corpus_root=self.corpus,
+                    baseline_path=self.baseline_path,
+                )
+            tampered_res["probes"][0]["execution"]["project_transform"]["transformed_source_sha256"] = "not-a-sha"
+            (evidence_dir / "results.json").write_text(json.dumps(tampered_res), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid project_transform metadata"):
+                gate.verify_evidence_bundle(
+                    evidence_dir=evidence_dir,
+                    expectations_path=self.expectations_path,
+                    corpus_root=None,
+                    baseline_path=self.baseline_path,
+                )
+        finally:
+            (evidence_dir / "results.json").write_text(orig_results_txt, encoding="utf-8")
 
     def test_2_wrong_output_or_missing_trailing_newline_with_exit_0_is_rejected(self) -> None:
         for name, snippet in [
@@ -452,14 +550,13 @@ sys.exit(1)
                 self._write_default_expectations()
 
     def test_4_timeout_is_caught_and_preserves_partial_bytes(self) -> None:
-        kovenc_slow = _make_mock_compiler(
-            self.root / "kovenc_slow",
-            """
-os.write(1, b"partial-out")
-os.write(2, b"partial-err")
-time.sleep(5)
-""",
+        kovenc_slow = self.root / "kovenc_slow"
+        kovenc_slow.write_text(
+            "#!/bin/sh\nif [ \"$1\" = \"--fast\" ]; then exit 0; fi\nprintf 'partial-out'\nprintf 'partial-err' >&2\nsleep 10\n",
+            encoding="utf-8",
         )
+        kovenc_slow.chmod(kovenc_slow.stat().st_mode | stat.S_IEXEC)
+        subprocess.run([str(kovenc_slow), "--fast"], check=True, timeout=10.0)
         evidence_dir = self.root / "evidence_timeout"
         ledger = gate.evaluate_suite(
             kovenc=kovenc_slow,
@@ -467,7 +564,7 @@ time.sleep(5)
             expectations_path=self.expectations_path,
             selected_probes=["p01_ok"],
             include_programs=False,
-            timeout_sec=3.0,
+            timeout_sec=1.5,
             evidence_dir=evidence_dir,
         )
         self.assertFalse(ledger["summary"]["gate_passed"])
@@ -531,6 +628,26 @@ sys.exit(0)
         )
         self.assertFalse(ledger["summary"]["gate_passed"])
         self.assertEqual(ledger["probes"][0]["comparison"]["status"], "mode_mismatch")
+        unrev_s = {
+            "marker": "OK",
+            "exit": 0,
+            "stdout_bytes": b"a\n",
+            "stderr_bytes": b"",
+            "stdout_sha256": "a" * 12,
+            "stderr_sha256": "b" * 12,
+        }
+        unrev_p = {
+            "marker": "OK",
+            "exit": 0,
+            "stdout_bytes": b"a\n",
+            "stderr_bytes": b"warn\n",
+            "stdout_sha256": "a" * 12,
+            "stderr_sha256": "c" * 12,
+        }
+        self.assertEqual(
+            gate.compare_item({"name": "u", "single": unrev_s, "project": unrev_p}, {"kind": "unreviewed"})["status"],
+            "mode_mismatch",
+        )
 
     def test_7_unreviewed_item_blocks_strict_gate_and_derive_static_marks_complex_probes_unreviewed(
         self,
@@ -650,7 +767,7 @@ sys.exit(0)
         repo_base_path = repo_corpus / "baseline-aef3f4f8.tsv"
 
         loaded = gate.load_expectations(repo_exp_path, corpus_root=repo_corpus)
-        self.assertEqual(len(loaded["probes"]), 164)
+        self.assertEqual(len(loaded["probes"]), 182)
         self.assertEqual(len(loaded["programs"]), 10)
 
         raw_checked_in = json.loads(repo_exp_path.read_text(encoding="utf-8"))
@@ -706,7 +823,8 @@ if b"val x = 1" in src:
     sys.stderr.buffer.write(b"error[L0084]: type mismatch\\n")
     sys.exit(1)
 if b'error("boom")' in src:
-    sys.stderr.buffer.write(b"abort: boom\\n  at main.ko:1:19\\n")
+    path = "src/app/main.ko" if is_project else args[-1]
+    sys.stderr.write(f"abort: boom\\n  at {path}:{2 if is_project else 1}:19\\n")
     sys.exit(134)
 sys.stderr.buffer.write(b"lowering failed with UnsupportedNode\\n")
 sys.exit(1)
@@ -924,13 +1042,13 @@ sys.exit(1)
         self.assertEqual(rc_audit, 0)
         parsed_audit = json.loads(audit_out.getvalue())
         self.assertEqual(parsed_audit["schema"], "koven.conformance-audit-summary.v1")
-        self.assertEqual(parsed_audit["total_probes"], 164)
-        self.assertEqual(parsed_audit["probe_capability_passed"], 153)
-        self.assertEqual(parsed_audit["program_run_ok"], 2)
-        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 66)
-        self.assertEqual(parsed_audit["project_transform"]["explicit_import_probes"], 7)
+        self.assertEqual(parsed_audit["total_probes"], 182)
+        self.assertEqual(parsed_audit["probe_capability_passed"], 180)
+        self.assertEqual(parsed_audit["program_run_ok"], 9)
+        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 72)
+        self.assertEqual(parsed_audit["project_transform"]["explicit_import_probes"], 9)
 
-        # Verify parse_tsv_matrix accepts both frozen 154-row baseline and expanded 164-row baseline
+        # Verify parse_tsv_matrix accepts both frozen 154-row baseline and expanded 182-row baseline
         loaded = gate.load_expectations(
             repo_root / "conformance" / "expectations.json",
             corpus_root=repo_root / "conformance",
@@ -946,13 +1064,75 @@ sys.exit(1)
         self.assertEqual(len(legacy_parsed), 154)
         expanded_tsv = legacy_tsv + "".join(f"{name}\tOK\tOK\n" for name in sorted(opt_names))
         expanded_parsed = gate.parse_tsv_matrix(expanded_tsv, expected_names=req_names, optional_names=opt_names)
-        self.assertEqual(len(expanded_parsed), 164)
+        self.assertEqual(len(expanded_parsed), 182)
         with self.assertRaisesRegex(ValueError, "unexpected probe rows"):
             gate.parse_tsv_matrix(
                 expanded_tsv + "z99_unknown\tOK\tOK\n",
                 expected_names=req_names,
                 optional_names=opt_names,
             )
+
+    def test_16_matrix_sh_timeout_kills_sigterm_ignoring_process_without_misclassifying_137(
+        self,
+    ) -> None:
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        matrix_sh = repo_root / "scripts" / "conformance_matrix.sh"
+        probe_dir = self.root / "matrix_timeout_probes"
+        probe_dir.mkdir(parents=True, exist_ok=True)
+        (probe_dir / "p01_sigterm.ko").write_text('fun main(): Unit { println("ok") }\n', encoding="utf-8")
+
+        # 1. Process ignoring SIGTERM must still be force-killed on timeout and classified as timeout (exit 124, timed_out=true).
+        kovenc_ignore_term = self.root / "kovenc_ignore_term"
+        kovenc_ignore_term.write_text(
+            "#!/bin/sh\ntrap '' TERM\nsleep 10\n",
+            encoding="utf-8",
+        )
+        kovenc_ignore_term.chmod(kovenc_ignore_term.stat().st_mode | stat.S_IEXEC)
+        ev_timeout = self.root / "matrix_ev_timeout"
+        env_timeout = dict(os.environ)
+        env_timeout["KOVENC"] = str(kovenc_ignore_term)
+        env_timeout["PROBE_TIMEOUT"] = "0.5"
+        env_timeout["KOVEN_CONFORMANCE_EVIDENCE"] = str(ev_timeout)
+        res_timeout = subprocess.run(
+            ["bash", str(matrix_sh), str(probe_dir)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env_timeout,
+            timeout=15.0,
+        )
+        self.assertEqual(res_timeout.stdout.strip(), "p01_sigterm\ttimeout\ttimeout")
+        for mode in ("single", "project"):
+            st = json.loads((ev_timeout / "raw" / f"p01_sigterm.{mode}.status.json").read_text(encoding="utf-8"))
+            self.assertEqual(st, {"exit": 124, "timed_out": True})
+
+        # 2. External SIGKILL (exit 137) without timeout must NOT be misclassified as timeout.
+        kovenc_killed = self.root / "kovenc_killed"
+        kovenc_killed.write_text(
+            "#!/bin/sh\nkill -9 $$\n",
+            encoding="utf-8",
+        )
+        kovenc_killed.chmod(kovenc_killed.stat().st_mode | stat.S_IEXEC)
+        ev_kill = self.root / "matrix_ev_kill"
+        env_kill = dict(os.environ)
+        env_kill["KOVENC"] = str(kovenc_killed)
+        env_kill["PROBE_TIMEOUT"] = "5"
+        env_kill["KOVEN_CONFORMANCE_EVIDENCE"] = str(ev_kill)
+        res_kill = subprocess.run(
+            ["bash", str(matrix_sh), str(probe_dir)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env_kill,
+            timeout=15.0,
+        )
+        self.assertEqual(
+            res_kill.stdout.strip(),
+            "p01_sigterm\tabort(exit 137,no msg)\tabort(exit 137,no msg)",
+        )
+        for mode in ("single", "project"):
+            st = json.loads((ev_kill / "raw" / f"p01_sigterm.{mode}.status.json").read_text(encoding="utf-8"))
+            self.assertEqual(st, {"exit": 137, "timed_out": False})
 
 
 if __name__ == "__main__":

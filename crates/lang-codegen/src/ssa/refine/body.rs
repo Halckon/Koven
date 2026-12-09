@@ -143,6 +143,12 @@ pub(super) enum ROp {
     StringByteLength {
         source: Slot,
     },
+    StdoutWrite {
+        source: Slot,
+    },
+    StderrWrite {
+        source: Slot,
+    },
     StringByteAt {
         source: Slot,
         index: Slot,
@@ -195,6 +201,10 @@ pub(super) enum ROp {
         tagged: SsaTypeId,
         variant: usize,
         payload: Slot,
+    },
+    TaggedTake {
+        owner: Slot,
+        variant: usize,
     },
     /// The `Int` discriminant of a tagged value.
     TaggedDiscriminant {
@@ -332,6 +342,9 @@ pub(super) enum ROp {
         receiver: Slot,
         field: usize,
         value: Slot,
+    },
+    BoxUnbox {
+        owner: Slot,
     },
     /// The heap payload place of a class owner.
     HeapPayloadPlace {

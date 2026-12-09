@@ -141,11 +141,14 @@ int main(void) {
 fn standard_checked_plus_returns_null_only_for_length_overflow_and_aborts_on_oom() {
     // Keep the exact production algorithm: this fixture selects its source, never rewrites it.
     let standard = include_str!("../../lang-std/koven/text/text.ko");
-    let (_, body) = standard
+    let (_, remainder) = standard
         .split_once("borrow fun String.checkedPlus")
         .expect("production checkedPlus declaration");
+    let (body, _) = remainder
+        .split_once("\n}\n")
+        .expect("end of production checkedPlus declaration");
     let source = format!(
-        "package koven.text\nborrow fun String.checkedPlus{body}\nfun probe(left: String, right: String): Unit {{ val joined = left.checkedPlus(right); if (joined == null) {{ println(\"overflow\") }} else {{ println(\"within\") }} }}"
+        "package koven.text\nborrow fun String.checkedPlus{body}\n}}\nfun probe(left: String, right: String): Unit {{ val joined = left.checkedPlus(right); if (joined == null) {{ println(\"overflow\") }} else {{ println(\"within\") }} }}"
     );
     let analysis = UnitSource::analyze_with_type_environment(
         "checked-plus.ko",

@@ -654,3 +654,74 @@ fun main(): Unit {
         b"owned\nabsent\nwrapped\nab\nmissing\nbranch\nbranch\nempty\nempty\n",
     );
 }
+
+#[test]
+fn tagged_result_error_clone_keeps_the_source_and_independent_bytes() {
+    check_build_run_both_modes(
+        r#"fun parse(ok: Boolean, line: Int): Result<Int, String> {
+    if (ok) { return Ok(line) }
+    if (line == 0) { return Err("") }
+    return Err("é\0invalid line ${line}")
+}
+
+fun copyAndReport(ok: Boolean, line: Int): String {
+    val parsed = parse(ok, line)
+    return when (parsed) {
+        is Ok -> "ok"
+        is Err -> {
+            val saved = (parsed.error).clone()
+            println("original: " + parsed.error)
+            saved
+        }
+    }
+}
+
+fun main(): Unit {
+    println(copyAndReport(true, 5))
+    println(copyAndReport(false, 17))
+    println(copyAndReport(false, 0))
+}
+"#,
+        "ok\noriginal: é\0invalid line 17\né\0invalid line 17\noriginal: \n\n".as_bytes(),
+    );
+}
+
+#[test]
+fn public_text_nullable_owner_remains_readable_after_null_guard_returns() {
+    let program = r#"
+class Trace(val name: String) { deinit() { println(name) } }
+fun direct(input: String, present: Boolean): Unit {
+    val guard = Trace("drop direct")
+    val joined = if (present) { input.checkedPlus(":ok") } else { null }
+    if (joined == null) { println("null joined"); return }
+    println("direct " + joined)
+}
+fun sliced(input: String): Unit {
+    val guard = Trace("drop slice")
+    val slice = input.sliceBytes(0, 3)
+    val joined = when (slice) {
+        is Ok -> slice.success.checkedPlus(":ok")
+        is Err -> { println("invalid slice"); return }
+    }
+    if (joined == null) { println("size limit"); return }
+    println("slice " + joined + " -> 12ms")
+}
+fun keep(input: String): String {
+    val joined = input.checkedPlus("!")
+    if (joined == null) { return "first" }
+    if (joined == null) { return "second" }
+    return joined
+}
+fun main(): Unit {
+    direct("raw", true)
+    direct("raw", false)
+    sliced("api")
+    sliced("a")
+    println(keep("kept"))
+}
+"#;
+    check_build_run_both_modes(
+        program,
+        b"direct raw:ok\ndrop direct\nnull joined\ndrop direct\nslice api:ok -> 12ms\ndrop slice\ninvalid slice\ndrop slice\nkept!\n",
+    );
+}

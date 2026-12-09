@@ -33,7 +33,7 @@ impl Fixture {
         )
         .unwrap();
         fs::write(root.join("project.toml"),
-            "schema=\"koven.project\"\nversion=1\n[project]\nname=\"cancel\"\nsource-roots=[\"src\"]\n").unwrap();
+            "schema=\"koven.project\"\nversion=1\n[project]\nlanguage-version = \"1\"\nname=\"cancel\"\nsource-roots=[\"src\"]\n").unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_kovenc"));
         command.arg("run");
         if project {

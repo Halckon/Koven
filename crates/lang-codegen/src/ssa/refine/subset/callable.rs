@@ -7,7 +7,9 @@ mod capture;
 mod conditional_target;
 mod direct_unwind;
 mod joins;
+mod nullable_place;
 mod owned_string_print;
+mod shared_field_argument;
 
 use lang_frontend::{
     ast::ExpressionId,
@@ -78,7 +80,9 @@ impl Checker<'_, '_> {
                             if thunk.captures.iter().any(|capture| capture.symbol == symbol
                                 && (capture.captured_view || capture.callable_view.is_some()))))
             }),
-            Ok(Expression::Lambda { .. }) => self.callable_value_expr(callee),
+            Ok(
+                Expression::Lambda { .. } | Expression::CallableReference { receiver: None, .. },
+            ) => self.callable_value_expr(callee),
             Ok(Expression::If {
                 condition,
                 else_branch: Some(_),
@@ -336,7 +340,9 @@ impl Checker<'_, '_> {
             )
         });
         // A terminal abort uses its message after operand evaluation, with no normal cleanup.
-        if (self.span_has_control_transfer_except(call_node.span(), Some(call))
+        let has_control_transfer =
+            self.span_has_control_transfer_except(call_node.span(), Some(call));
+        if (has_control_transfer
             && !self.call_has_field_replace(call)
             && !is_extension
             && !is_deinit
@@ -359,6 +365,13 @@ impl Checker<'_, '_> {
         {
             return false;
         }
+        if !has_control_transfer
+            && self.has_owned_generic_list_field_argument(call, value, parameter, projection)
+            && !self.span_has_result_propagation(call_node.span())
+        {
+            self.migrated = true;
+            return true;
+        }
         let (field_ok, is_migrated_field) = if let Some(field) = self.inputs.borrowed_case_field(id)
         {
             let active = self.borrowed_cases.contains(&field.case);
@@ -376,11 +389,10 @@ impl Checker<'_, '_> {
                             )
                             .is_some()
             );
-            let value_param =
-                !multi_hop && self.borrowed_value_parameter_field(call, root, parameter);
+            let value_field = !multi_hop && self.borrowed_value_class_field(call, value, parameter);
             (
-                self.field_loan_receiver(root, !multi_hop) == Some(parameter) || value_param,
-                value_param,
+                self.field_loan_receiver(root, !multi_hop) == Some(parameter) || value_field,
+                value_field,
             )
         };
         let owned = self.inputs.owned;
@@ -411,12 +423,13 @@ impl Checker<'_, '_> {
         ok
     }
 
-    fn borrowed_value_parameter_field(
+    fn borrowed_value_class_field(
         &self,
         call: ExpressionId,
-        field_expr: ExpressionId,
+        value: ExpressionId,
         parameter: UnitTypeId,
     ) -> bool {
+        let field_expr = self.ungrouped(value);
         if matches!(self.inputs.body, RefineBody::Lambda(_))
             || self.field_is_result_source(call, field_expr)
         {
@@ -444,17 +457,26 @@ impl Checker<'_, '_> {
         let Some(symbol) = self.reference(ungrouped) else {
             return false;
         };
-        if !self.known.contains(&symbol)
-            || self.for_borrowed.contains(&symbol)
-            || self.parameter_mode(symbol) != Some(ParameterMode::Borrow)
+        if !self.known.contains(&symbol) {
+            return false;
+        }
+        let sequential_element = self.sequential_elements.contains(&symbol);
+        if !sequential_element
+            && (self.for_borrowed.contains(&symbol)
+                || self.parameter_mode(symbol) != Some(ParameterMode::Borrow))
         {
             return false;
         }
         let Some(owner_ty) = self.symbol_type(symbol) else {
             return false;
         };
-        (self.value_class(owner_ty) || self.move_value_class(owner_ty))
-            && self
+        let supported_layout = if sequential_element {
+            self.string(parameter) && self.move_value_class(owner_ty)
+        } else {
+            self.value_class(owner_ty) || self.move_value_class(owner_ty)
+        };
+        if !supported_layout
+            || !self
                 .value_signature(owner_ty)
                 .is_some_and(|(nominal, args)| {
                     args.is_empty()
@@ -463,6 +485,16 @@ impl Checker<'_, '_> {
                             f.symbol() == projection.field() && self.c(f.ty()) == parameter
                         })
                 })
+        {
+            return false;
+        }
+        !sequential_element
+            || self.inputs.has_shared_field_argument(
+                self.id(call),
+                self.id(value),
+                symbol,
+                projection.field(),
+            )
     }
 
     fn field_is_result_source(&self, call: ExpressionId, field_expression: ExpressionId) -> bool {
@@ -558,8 +590,9 @@ impl Checker<'_, '_> {
                     && rc.kind() == lang_frontend::type_checking::RcOperationKind::Value
                 {
                     let parent = self.c(rc.payload_type());
-                    if !self.class(parent) {
-                        return None;
+                    if self.rc_inline_payload_field(parent, projection.field()) {
+                        self.migrated = true;
+                        return Some(field_ty);
                     }
                     parent
                 } else {

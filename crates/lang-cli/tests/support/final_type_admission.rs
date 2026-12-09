@@ -61,44 +61,25 @@ pub(super) const NUMERIC_RANGE_SOURCE: &str = include_str!(
     "../../../lang-frontend/tests/fixtures/final-type-admission-0319/p34_for_range.ko"
 );
 
-// Keep the L0165 Call presentation control after numeric Range values become resolved.
-pub(super) fn deferred_call_probe() -> Probe {
+// L0165 的延后用户消息对照。CLI 总会加载标准库：数值 Range 和标准 `Pair`/`to`
+// 先后让旧的调用延后探针变成可解析。`Any` 的值表示属于 v2 动态分发，v1 内保持延后。
+pub(super) fn deferred_user_message_probe() -> Probe {
     Probe {
-        name: "call_to_deferred.ko",
-        text: include_str!(
-            "../../../lang-frontend/tests/fixtures/final-type-admission-0319/call_to_deferred.ko"
-        ),
+        name: "any_value_representation.ko",
+        text: include_str!("../fixtures/final-type-admission-deferred/any_value_representation.ko"),
         code: "L0165",
-        primary: 30..36,
-        token: "1 to 2",
+        primary: 30..33,
+        token: "Any",
     }
 }
 
-// SPEC-0323: original ordinary-source probes, shared by build-only checks.
-pub(super) fn static_recovery_probes() -> [Probe; 2] {
-    [
-        Probe {
-            name: "p28_companion.ko",
-            text: include_str!(
-                "../../../lang-frontend/tests/fixtures/final-admission-static-recovery-0323/p28_companion.ko"
-            ),
-            code: "L0165",
-            primary: 95..103,
-            token: "P.origin",
-        },
-        Probe {
-            // SPEC-0349: the CLI loads the built-in Result, so this variant omits the
-            // user declaration that would now conflict with it (L0150).
-            name: "p16_result_q.ko",
-            text: include_str!(
-                "../../../lang-frontend/tests/fixtures/final-admission-static-recovery-0323/p16_result_q_builtin.ko"
-            ),
-            code: "L0165",
-            primary: 127..136,
-            token: "parse(n)?",
-        },
-    ]
-}
+// SPEC-0323: original ordinary-source probes shared by both CLI modes.
+pub(super) const COMPANION_SOURCE: &str = include_str!(
+    "../../../lang-frontend/tests/fixtures/final-admission-static-recovery-0323/p28_companion.ko"
+);
+pub(super) const PROPAGATION_SOURCE: &str = include_str!(
+    "../../../lang-frontend/tests/fixtures/final-admission-static-recovery-0323/p16_result_q_builtin.ko"
+);
 
 pub(super) fn assignment_capture_probe() -> Probe {
     Probe {
@@ -330,16 +311,8 @@ pub(super) fn control_join_probes() -> [Probe; 2] {
     ]
 }
 
-// Unit typing is complete for companion calls; this is a backend capability boundary,
-// not a language diagnostic. Both renderer options retain the operational-error protocol.
-pub(super) fn assert_companion_capability_rejection(output: &Output, exit_code: i32, host: &str) {
-    assert_eq!(output.status.code(), Some(exit_code), "{output:?}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    assert_eq!(
-        output.stderr,
-        format!(
-            "error: {host} build failed: native object UnsupportedSource: companion function calls are not supported by native code generation\n"
-        ).as_bytes(),
-        "{output:?}"
-    );
+pub(super) fn assert_static_run(output: &Output, stdout: &[u8]) {
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, stdout, "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
 }

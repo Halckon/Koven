@@ -1,0 +1,66 @@
+{
+  "state": "planned",
+  "cases": {
+    "explicit_join": {
+      "kind": "run_ok",
+      "stdout": "worker owns input\ndrop input\ncaller owns result\ndrop result\noutside\n",
+      "witness": [
+        "worker_completion_held",
+        "explicit_join_entered",
+        "explicit_join_waiting",
+        "worker_completion_released",
+        "explicit_join_completed",
+        "owner_scope_exited"
+      ]
+    },
+    "implicit_join": {
+      "kind": "run_ok",
+      "stdout": "worker returning\ndrop implicit result\noutside\n",
+      "witness": [
+        "worker_completion_held",
+        "implicit_join_entered",
+        "implicit_join_waiting",
+        "worker_completion_released",
+        "implicit_join_completed",
+        "owner_scope_exited"
+      ]
+    },
+    "drain_cloned_senders": {
+      "kind": "run_ok",
+      "stdout": "received a+b\nclosed and empty\n"
+    },
+    "last_sender": {
+      "kind": "run_ok",
+      "stdout": "receiver observed null\n",
+      "witness": [
+        "last_sender_release_held",
+        "receiver_waiting_with_live_sender",
+        "last_sender_release_released",
+        "receive_returned_null"
+      ]
+    },
+    "closed_receiver": {
+      "kind": "run_ok",
+      "stdout": "before send\ndrop rejected\nafter send\n"
+    },
+    "worker_abort": {
+      "kind": "runtime_abort",
+      "abort_message": "T1 worker abort"
+    },
+    "join_twice": {
+      "kind": "compile_fail",
+      "diagnostic": "L0131",
+      "diagnostic_anchor": "println(worker.join())"
+    },
+    "borrowed_capture": {
+      "kind": "compile_fail",
+      "diagnostic": "L0138",
+      "diagnostic_anchor": "println(message)"
+    },
+    "rc_capture": {
+      "kind": "compile_fail",
+      "diagnostic": "L0139",
+      "diagnostic_anchor": "println(shared.value)"
+    }
+  }
+}

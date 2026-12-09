@@ -84,10 +84,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let (connection, io_threads) = lsp_server::Connection::stdio();
-    server::run_with_options(connection, options)?;
+    std::thread::Builder::new()
+        .name("koven-lsp".to_owned())
+        .stack_size(ANALYSIS_STACK_SIZE)
+        .spawn(move || server::run_with_options(connection, options))?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
     io_threads.join()?;
     Ok(())
 }
+
+/// 与 kovenc 相同的分析线程栈预留（SPEC-0911）：所有权数据流递归随源码嵌套线性增长，
+/// parser 预算内最深的合法嵌套超过默认主线程栈。只预留虚拟地址，页面按实际触及提交。
+const ANALYSIS_STACK_SIZE: usize = 256 * 1024 * 1024;
 
 mod completion_kernel;
 #[cfg(kani)]

@@ -510,6 +510,7 @@ impl BodyChecker<'_> {
                 super::super::super::UnitExpressionId::new(source, receiver),
                 super::super::super::UnitExpressionId::new(source, arg.value),
                 key_type,
+                super::super::map::UnitMapContainsForm::Method,
             ),
         );
         Ok(ExpressionCheck {

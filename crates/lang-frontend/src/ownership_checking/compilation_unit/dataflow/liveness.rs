@@ -368,6 +368,12 @@ impl Builder<'_, '_> {
             .typed
             .diagnostic_integer_operation(self.checker.unit_expression(id))
         {
+            let live_after = match operation.argument() {
+                Some(argument) => {
+                    self.expression(argument.expression(), ExpressionUse::Read, live_after)?
+                }
+                None => live_after,
+            };
             return self.expression(
                 operation.receiver().expression(),
                 ExpressionUse::Read,

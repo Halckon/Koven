@@ -272,7 +272,7 @@ impl Checker<'_> {
                 if crate::type_checking::constant_value::accepts_constant_type(*ty) => {}
             _ => self.emit(
                 self.invalid_constant_type_code,
-                "constant type must be Boolean, an integer, Char, or String",
+                "constant type must be Boolean, an integer, Float, Double, Char, or String",
                 span,
             )?,
         }

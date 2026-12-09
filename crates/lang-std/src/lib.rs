@@ -15,6 +15,16 @@ mod tests {
         assert!(ranges.is_file(), "通用 take 必须由标准库 Koven 源码实现");
         let text = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/text/text.ko");
         assert!(text.is_file(), "文本公共算法必须由标准库 Koven 源码实现");
+        let io_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/io/path.ko");
+        assert!(io_path.is_file(), "Path.join 必须由标准库 Koven 源码实现");
+        let stdout = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/io/stdout.ko");
+        assert!(stdout.is_file(), "标准 stdout 必须由 Koven 源码声明");
+        let stderr = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/io/stderr.ko");
+        assert!(stderr.is_file(), "标准 stderr 必须由 Koven 源码声明");
+        let math = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/math/math.ko");
+        assert!(math.is_file(), "koven.math 必须由 Koven 源码声明");
+        let pair = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/pair.ko");
+        assert!(pair.is_file(), "内建环境 Pair 必须由标准库 Koven 源码声明");
         let result = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/result.ko");
         assert!(
             result.is_file(),

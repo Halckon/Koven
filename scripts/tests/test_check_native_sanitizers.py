@@ -437,7 +437,11 @@ class ConformanceSanitizerTests(unittest.TestCase):
     def test_requires_all_original_program_and_mode_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             export = Path(temporary)
-            for program, method in (("raii_state_machine", "Session.apply"), ("varint_codec", "Reader.next")):
+            for program, method in (
+                ("raii_state_machine", "Session.apply"),
+                ("varint_codec", "Reader.next"),
+                ("word_count", "countWords"),
+            ):
                 fixture = ROOT / "conformance/programs" / program
                 original = (fixture / "main.ko").read_bytes()
                 for mode, source in (("single", original), ("project", b"package app\n" + original)):
@@ -447,21 +451,26 @@ class ConformanceSanitizerTests(unittest.TestCase):
                     (case / "expected.txt").write_bytes((fixture / "expected.txt").read_bytes())
                     for name in ("raw.ll", "asan.ll"):
                         (case / name).write_text(name + "\n")
-                    (case / "functions.txt").write_text(f"f7.sample.{method}.s16\n")
+                    package = ".app" if mode == "project" else ""
+                    (case / "functions.txt").write_text(f"f7.koven{package}.{method}.s16\n")
 
             actual = GATE.conformance_identities(export)
             self.assertEqual({row["case"] for row in actual}, {
                 "raii_state_machine-single", "raii_state_machine-project",
                 "varint_codec-single", "varint_codec-project",
+                "word_count-single", "word_count-project",
             })
             project = next(row for row in actual if row["case"] == "varint_codec-project")
             self.assertEqual(project["project_transform"]["target_relpath"], "src/app/main.ko")
             self.assertNotIn("project_toml_sha256", project["project_transform"])
             self.assertEqual(project["project_transform"]["transformed_source_sha256"],
                              project["files"]["main.ko"])
-            self.assertEqual(project["asan_witness"], "f7.sample.Reader.next.s16")
+            self.assertEqual(project["asan_witness"], "f7.koven.app.Reader.next.s16")
+            words = next(row for row in actual if row["case"] == "word_count-project")
+            self.assertEqual(words["fixture"], "conformance/programs/word_count")
+            self.assertEqual(words["asan_witness"], "f7.koven.app.countWords.s16")
 
-            case = export / "varint_codec-project"
+            case = export / "word_count-project"
             for name in ("main.ko", "expected.txt"):
                 path = case / name
                 original = path.read_bytes()
@@ -470,6 +479,15 @@ class ConformanceSanitizerTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, name):
                         GATE.conformance_identities(export)
                     path.write_bytes(original)
+
+            definitions = case / "functions.txt"
+            project_witness = definitions.read_text()
+            for wrong in ("f7.koven.countWords.s16\n", "f7.koven.tool.app.countWords.s16\n"):
+                with self.subTest(wrong=wrong):
+                    definitions.write_text(wrong)
+                    with self.assertRaisesRegex(AssertionError, "word_count-project:.*countWords"):
+                        GATE.conformance_identities(export)
+            definitions.write_text(project_witness)
 
             case.rename(export / "duplicate-single")
             with self.assertRaisesRegex(AssertionError, "exactly"):

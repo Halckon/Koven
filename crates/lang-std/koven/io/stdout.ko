@@ -1,0 +1,20 @@
+package koven.io
+
+private fun completeOutput(): Unit {}
+
+public object stdout {
+    public fun write(text: String): Result<Unit, IoError> {
+        val status = stdOutputWrite(text)
+        if (status == 0) {
+            return Ok(completeOutput())
+        }
+        val kind = when (status) {
+            1 -> IoErrorKind.PermissionDenied
+            2 -> IoErrorKind.LimitExceeded
+            else -> IoErrorKind.Other
+        }
+        return Err(IoError(kind, "stdout.write", null, "could not write standard output"))
+    }
+
+    public fun flush(): Result<Unit, IoError> = Ok(completeOutput())
+}

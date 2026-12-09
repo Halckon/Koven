@@ -8,7 +8,7 @@ mod pr120_range_source_contract_tests;
 #[cfg(test)]
 mod pr120_verifier_diagnostics;
 use super::*;
-use crate::ssa::refine::CallableRoute;
+use crate::ssa::{refine::CallableRoute, unit_plan::ResolvedUnitCallInstance};
 #[cfg(all(test, feature = "loan-observation-test-support"))]
 pub(in crate::ssa) use pr120_verifier_diagnostics::observe_final_verifier;
 
@@ -44,6 +44,7 @@ mod local_nullable_intake;
 #[cfg(test)]
 mod pending_owned_intake;
 mod root_set;
+pub(super) use root_set::lower_process_display;
 #[cfg(test)]
 pub(in crate::ssa) use root_set::lower_roots;
 use root_set::lower_unit_impl;
@@ -190,6 +191,50 @@ fn lower_unit_roots_with_partial(
     )>,
     #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
 ) -> Result<(Program, BTreeMap<DeclarationId, FunctionId>), LoweringError> {
+    let (program, entries, _) = lower_unit_roots_with_display(
+        source_inputs,
+        names,
+        typed,
+        owned,
+        constant_owned,
+        (roots, None),
+        partial_resource,
+        loop_resource,
+        mixed_loop,
+        indexed,
+        #[cfg(test)]
+        capture,
+    )?;
+    Ok((program, entries))
+}
+
+type LoweredRoots = (
+    Program,
+    BTreeMap<DeclarationId, FunctionId>,
+    Option<FunctionId>,
+);
+
+#[allow(clippy::too_many_arguments)]
+fn lower_unit_roots_with_display(
+    source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitLoweringFacts,
+    constant_owned: Option<&ConstEnabledOwnedUnit>,
+    (roots, display): ((&[DeclarationId], bool), Option<&ResolvedUnitCallInstance>),
+    partial_resource: Option<
+        &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
+    >,
+    loop_resource: Option<
+        &lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'_, '_>,
+    >,
+    mixed_loop: Option<mixed_loop::Selection<'_>>,
+    indexed: Option<(
+        &lang_frontend::type_checking::UnitFinalTypeReceipt,
+        &lang_frontend::ownership_checking::ValidatedCompilationUnitOwnership,
+    )>,
+    #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
+) -> Result<LoweredRoots, LoweringError> {
     // The shared driver accepts a sealed query trait, which is implemented by
     // the raw ownership product as well as read-only adapters. Never route a
     // deferred resource to either normal Refine or Compatibility through it.
@@ -315,6 +360,7 @@ fn lower_unit_roots_with_partial(
                 entries,
                 MAX_UNIT_GENERIC_INSTANCES,
                 top_level_only,
+                None,
                 Some(prepared),
             );
         }
@@ -335,14 +381,26 @@ fn lower_unit_roots_with_partial(
                     span: None,
                 });
             };
-            plan_unit_instances_from_facts(
-                &parsed_by_source,
-                names,
-                typed,
-                owned,
-                *entry,
-                MAX_UNIT_GENERIC_INSTANCES,
-            )?
+            if let Some(display) = display {
+                super::super::unit_plan::plan_process_display_from_facts(
+                    &parsed_by_source,
+                    names,
+                    typed,
+                    owned,
+                    *entry,
+                    MAX_UNIT_GENERIC_INSTANCES,
+                    display,
+                )?
+            } else {
+                plan_unit_instances_from_facts(
+                    &parsed_by_source,
+                    names,
+                    typed,
+                    owned,
+                    *entry,
+                    MAX_UNIT_GENERIC_INSTANCES,
+                )?
+            }
         };
         Ok::<_, LoweringError>(normal)
     };
@@ -651,7 +709,15 @@ fn lower_unit_roots_with_partial(
     interleaved_aux_publication.commit();
     #[cfg(test)]
     multi_binding_publication.commit();
-    Ok((program, entry_ids))
+    let formatter = display
+        .map(|route| {
+            function_ids.get(route.key()).copied().ok_or(LoweringError {
+                kind: LoweringErrorKind::MissingFact,
+                span: None,
+            })
+        })
+        .transpose()?;
+    Ok((program, entry_ids, formatter))
 }
 
 // A selected concrete plan keeps its source token, wrapper expression and thunk ID.

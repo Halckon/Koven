@@ -257,8 +257,7 @@ fn conversion_call_shape_rejects_arguments_and_type_arguments() {
     let cases = [
         "value.toLong(1)",
         "value.toLong<Int>()",
-        "value.toLongOrNull(1)",
-        "value.toLongOrNull<Int>()",
+        "value.invOrNull()",
         "value.toUnknown()",
     ]
     .map(|root| observe(&format!("fun reject(value: Int): Unit {{ {root} }}"), root));
@@ -267,19 +266,54 @@ fn conversion_call_shape_rejects_arguments_and_type_arguments() {
             0 => assert_source_rejection(
                 &observations,
                 &[("L0121", 44, 45)],
-                &[("L0080", 37, 43), ("L0121", 44, 45)],
+                // SPEC-0890：失败调用的 callee 壳不再追加成员级联 L0080。
+                &[("L0121", 44, 45)],
             ),
             1 => assert_source_rejection(&observations, &[("L0091", 37, 43)], &[("L0091", 37, 43)]),
-            2 => assert_source_rejection(
-                &observations,
-                &[("L0121", 50, 51)],
-                &[("L0080", 37, 49), ("L0121", 50, 51)],
-            ),
-            3 => assert_source_rejection(&observations, &[("L0091", 37, 49)], &[("L0091", 37, 49)]),
-            4 => assert_source_rejection(&observations, &[], &[("L0080", 37, 46)]),
+            2 => assert_source_rejection(&observations, &[], &[("L0080", 37, 46)]),
+            3 => assert_source_rejection(&observations, &[], &[("L0080", 37, 46)]),
             _ => unreachable!(),
         }
     }
+}
+
+#[test]
+fn or_null_uses_the_nullable_target_and_integer_receiver_identity() {
+    for observation in observe(
+        "fun convert(value: Long): UInt? = value.toUIntOrNull()",
+        "value.toUIntOrNull()",
+    ) {
+        assert!(observation.raw.is_empty(), "{observation:?}");
+        assert!(observation.complete.is_ok(), "{observation:?}");
+        assert_eq!(observation.nullable_result, Some(BuiltinType::UInt));
+        let operation = observation.operation.unwrap();
+        assert_eq!(operation.kind, IntegerOperationKind::ConvertOrNull);
+        assert_eq!(operation.source, Some(BuiltinType::Long));
+        assert_eq!(operation.target, Some(BuiltinType::UInt));
+        assert!(operation.ast_identity_matches);
+    }
+
+    let ordinary = observe(
+        "class Sample { fun toUIntOrNull(): Int = 7 }\nfun convert(value: Sample): Int = value.toUIntOrNull()",
+        "value.toUIntOrNull()",
+    );
+    for observation in ordinary {
+        assert!(
+            observation.raw.is_empty() && observation.complete.is_ok(),
+            "{observation:?}"
+        );
+        assert_eq!(observation.result, Some(BuiltinType::Int));
+        assert!(observation.ordinary_call && observation.operation.is_none());
+    }
+
+    assert_source_rejection(
+        &observe(
+            "fun reject(value: Char): Unit { value.toUIntOrNull() }",
+            "value.toUIntOrNull()",
+        ),
+        &[("L0080", 38, 50)],
+        &[("L0080", 38, 50)],
+    );
 }
 
 #[test]
@@ -303,7 +337,8 @@ fn integer_convert_or_null_keeps_nullable_result_and_intrinsic_identity() {
 
 #[test]
 fn non_integer_receivers_do_not_gain_conversion_members() {
-    let cases = ["Float", "Double", "Char", "Boolean", "String", "Int?"].map(|ty| {
+    // Float/Double 自 Guide 04 v0.59 起取得显式转换，见下方浮点用例。
+    let cases = ["Char", "Boolean", "String", "Int?"].map(|ty| {
         observe(
             &format!("fun reject(value: {ty}): Unit {{ value.toInt() }}"),
             "value.toInt()",
@@ -312,7 +347,7 @@ fn non_integer_receivers_do_not_gain_conversion_members() {
     for (observations, (start, end)) in
         cases
             .into_iter()
-            .zip([(39, 44), (40, 45), (38, 43), (41, 46), (40, 45), (38, 43)])
+            .zip([(38, 43), (41, 46), (40, 45), (38, 43)])
     {
         let expected = [("L0080", start, end)];
         assert_source_rejection(&observations, &expected, &expected);
@@ -349,6 +384,71 @@ fn checked_conversion_calls_remain_outside_const_evaluation() {
     assert_source_rejection(
         &constant,
         &[("L0156", 24, 34)],
-        &[("L0156", 24, 34), ("L0080", 26, 32)],
+        // SPEC-0890：常量位置拒绝后的 callee 壳不再追加成员级联 L0080。
+        &[("L0156", 24, 34)],
     );
+}
+
+const FLOATS: [(&str, BuiltinType); 2] = [
+    ("Float", BuiltinType::Float),
+    ("Double", BuiltinType::Double),
+];
+
+/// SPEC-0882（Guide 04 v0.59）：浮点向零截断到 Int/Long/UInt/ULong，浮点位宽之间与整数到浮点
+/// 均为舍入转换；这些组合都发布同一 CheckedConvert 身份，下游据类型选择指令。
+#[test]
+fn float_conversions_publish_truncating_and_rounding_identities() {
+    let truncating = [
+        ("Int", BuiltinType::Int),
+        ("Long", BuiltinType::Long),
+        ("UInt", BuiltinType::UInt),
+        ("ULong", BuiltinType::ULong),
+    ];
+    let mut pairs = Vec::new();
+    for (source_name, source) in FLOATS {
+        for (target_name, target) in truncating.into_iter().chain(FLOATS) {
+            pairs.push((source_name, source, target_name, target));
+        }
+    }
+    for (source_name, source) in INTEGERS {
+        for (target_name, target) in FLOATS {
+            pairs.push((source_name, source, target_name, target));
+        }
+    }
+    assert_eq!(pairs.len(), 28);
+    for (source_name, source, target_name, target) in pairs {
+        let root = format!("value.to{target_name}()");
+        let text = format!("fun convert(value: {source_name}): {target_name} = {root}");
+        assert_conversion(&observe(&text, &root), source, target);
+    }
+    for (source_name, _) in FLOATS {
+        for (target_name, target) in truncating {
+            let root = format!("value.to{target_name}OrNull()");
+            let text = format!("fun convert(value: {source_name}): {target_name}? = {root}");
+            for observation in observe(&text, &root) {
+                assert!(observation.raw.is_empty(), "{observation:?}");
+                assert_eq!(observation.nullable_result, Some(target), "{observation:?}");
+                let operation = observation.operation.as_ref().expect("conversion identity");
+                assert_eq!(operation.kind, IntegerOperationKind::ConvertOrNull);
+            }
+        }
+    }
+}
+
+/// 浮点 receiver 没有 Byte/Short 目标、位运算或 checked 算术；浮点目标从不失败，因此没有 OrNull。
+#[test]
+fn float_conversion_surface_rejects_members_outside_the_guide_table() {
+    for (ty, member) in [
+        ("Double", "toByte"),
+        ("Float", "toShort"),
+        ("Double", "toFloatOrNull"),
+        ("Int", "toDoubleOrNull"),
+        ("Double", "inv"),
+    ] {
+        let root = format!("value.{member}()");
+        let text = format!("fun reject(value: {ty}): Unit {{ {root} }}");
+        let start = text.find(member).unwrap();
+        let expected = [("L0080", start, start + member.len())];
+        assert_source_rejection(&observe(&text, &root), &expected, &expected);
+    }
 }

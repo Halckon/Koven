@@ -1,7 +1,7 @@
 use super::*;
 use crate::type_checking::{
     CallableResultSource, IntrinsicTypeConstructor, TextExtensionBinding, TextExtensionKind,
-    text_extension::TextSignatureType,
+    text_extension::{TextExtensionReturn, TextSignatureType},
 };
 
 impl SignatureCollector<'_> {
@@ -31,7 +31,7 @@ impl SignatureCollector<'_> {
             .iter()
             .map(|p| self.text_signature_type(p.ty()))
             .collect::<Vec<_>>();
-        if !kind.matches_signature(&parameters, self.text_signature_type(result)) {
+        if !kind.matches_signature(&parameters, self.text_extension_return(result)) {
             return None;
         }
         let source = self.inputs[source.index()].source_id();
@@ -45,16 +45,58 @@ impl SignatureCollector<'_> {
         )
     }
 
+    fn text_extension_return(&self, ty: UnitTypeId) -> TextExtensionReturn {
+        if self.is_string_array(ty) {
+            TextExtensionReturn::StringArray
+        } else if self.is_builtin_array(ty, BuiltinType::Char) {
+            TextExtensionReturn::CharArray
+        } else if self
+            .text_result_success(ty)
+            .is_some_and(|success| self.is_string_array(success))
+        {
+            TextExtensionReturn::StringArrayResult
+        } else if self.types.get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean)) {
+            TextExtensionReturn::Boolean
+        } else {
+            TextExtensionReturn::Standard(self.text_signature_type(ty))
+        }
+    }
+
+    fn is_string_array(&self, ty: UnitTypeId) -> bool {
+        self.is_builtin_array(ty, BuiltinType::String)
+    }
+
+    /// 判断是否为元素为指定内建类型的 `Array<T>`。
+    fn is_builtin_array(&self, ty: UnitTypeId, element: BuiltinType) -> bool {
+        matches!(self.types.get(ty), Some(UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::Array,
+            arguments,
+        }) if matches!(arguments.as_slice(), [item] if self.types.get(*item)
+            == Some(&UnitTypeKind::Builtin(element))))
+    }
+
+    fn text_result_success(&self, ty: UnitTypeId) -> Option<UnitTypeId> {
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = self.types.get(ty)
+        else {
+            return None;
+        };
+        let [success, error] = arguments.as_slice() else {
+            return None;
+        };
+        (Some(*declaration) == self.names.builtin_result_declaration()
+            && self.is_standard_text_error(*error))
+        .then_some(*success)
+    }
+
     fn text_signature_type(&self, ty: UnitTypeId) -> TextSignatureType {
         match self.types.get(ty) {
-            Some(UnitTypeKind::Nominal {
-                declaration,
-                arguments,
-            }) if Some(*declaration) == self.names.builtin_result_declaration()
-                && arguments.len() == 2
-                && self.types.get(arguments[0])
-                    == Some(&UnitTypeKind::Builtin(BuiltinType::String))
-                && self.is_standard_text_error(arguments[1]) =>
+            Some(UnitTypeKind::Nominal { .. })
+                if self.text_result_success(ty).is_some_and(|success| {
+                    self.types.get(success) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+                }) =>
             {
                 TextSignatureType::TextResult
             }
@@ -68,9 +110,8 @@ impl SignatureCollector<'_> {
             Some(UnitTypeKind::Intrinsic {
                 constructor: IntrinsicTypeConstructor::Array,
                 arguments,
-            }) if arguments.len() == 1
-                && self.types.get(arguments[0])
-                    == Some(&UnitTypeKind::Builtin(BuiltinType::UByte)) =>
+            }) if matches!(arguments.as_slice(), [element] if self.types.get(*element)
+                == Some(&UnitTypeKind::Builtin(BuiltinType::UByte))) =>
             {
                 TextSignatureType::Bytes
             }

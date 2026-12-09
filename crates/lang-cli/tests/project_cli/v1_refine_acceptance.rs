@@ -48,18 +48,15 @@ fn verify_both(name: &str, source: &str, stdout: &[u8]) {
 }
 
 #[test]
-fn query_pipeline_with_named_function_value_runs_on_both_default_entries() {
-    // The frozen original retains the reference syntax for the v1 integration
-    // branch. Main exercises the same program and oracle with its existing
-    // named function value contract, not a second function-reference route.
+fn frozen_query_pipeline_with_function_reference_runs_on_both_default_entries() {
+    // The frozen original, including `::isHigh`, is the accepted program; no substitution.
     let accepted = v1_refine_sources::query_source();
-    verify_both("query-pipeline-named-function", &accepted, QUERY_STDOUT);
+    verify_both("query-pipeline-frozen", &accepted, QUERY_STDOUT);
 }
 
 #[test]
 fn narrowed_linked_stack_runs_on_both_default_entries() {
-    // Keep the frozen source and its diagnostic intact. Only the legal
-    // acceptance variant uses the while-guard smart cast.
+    // SPEC-0910: the frozen source itself now uses the while-guard smart cast.
     let accepted = v1_refine_sources::stack_source();
     verify_both("linked-stack-narrowed", &accepted, STACK_STDOUT);
 }

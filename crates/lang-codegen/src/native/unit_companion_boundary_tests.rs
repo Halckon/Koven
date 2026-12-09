@@ -1,4 +1,4 @@
-//! Ordinary source controls for the explicitly unsupported companion callable backend.
+//! Ordinary source controls for static companion callable lowering.
 
 use lang_frontend::type_checking::{UnitCallTarget, complete_compilation_unit_types};
 
@@ -70,27 +70,26 @@ impl Fixture {
 }
 
 #[test]
-fn selected_companion_calls_report_precise_native_capability() {
-    let mut observations = Vec::new();
-    const INDEPENDENT: &str = "class Factory { companion { fun identity(value: Int): Int = value } }\nfun main(): Unit { val result = Factory.identity(7); if (result == 7) { println(\"factory\") } }";
-    for (text, expected_start, expected_end, expected_call) in [
+fn selected_companion_calls_emit_native_object() {
+    const SCALAR: &str = r#"class Factory { companion { fun identity(value: Int): Int = value } }
+fun main(): Unit {
+    val result = Factory.identity(7)
+    if (result == 7) { println("factory") }
+}"#;
+    for (text, expected_call) in [
         (
             include_str!(
                 "../../../lang-frontend/tests/fixtures/final-admission-static-recovery-0323/p28_companion.ko"
             ),
-            88,
-            98,
             "P.origin()",
         ),
         (
             include_str!(
                 "../../../lang-frontend/tests/fixtures/final-admission-static-recovery-0323/companion_minimal.ko"
             ),
-            88,
-            98,
             "P.origin()",
         ),
-        (INDEPENDENT, 102, 121, "Factory.identity(7)"),
+        (SCALAR, "Factory.identity(7)"),
     ] {
         let fixture = Fixture::new(text);
         let inputs = fixture.inputs();
@@ -139,7 +138,7 @@ fn selected_companion_calls_report_precise_native_capability() {
             }
             fs::write(directory.join("neighbor.txt"), b"ordinary neighbor").unwrap();
             let before = directory_bytes(&directory.0);
-            let error = emit_native_unit_object(
+            emit_native_unit_object(
                 &fixture.sources,
                 &inputs,
                 &fixture.names,
@@ -149,51 +148,23 @@ fn selected_companion_calls_report_precise_native_capability() {
                 fixture.entry(),
                 &object,
             )
-            .expect_err("selected companion callable remains an explicit capability boundary");
-            eprintln!("companion native boundary: {error:?}");
-            let slice = error
-                .span()
-                .and_then(|span| fixture.sources.slice(span).ok())
-                .map(str::to_owned);
-            observations.push((
-                error,
-                fixture.source,
-                slice,
-                expected_start,
-                expected_end,
-                expected_call,
-            ));
-            assert_eq!(
-                directory_bytes(&directory.0),
-                before,
-                "complete output directory bytes"
+            .expect("selected static companion callable lowers");
+            crate::test_support::assert_native_object(
+                &fs::read(&object).expect("real native object"),
             );
-            match previous {
-                Some(bytes) => assert_eq!(fs::read(&object).unwrap(), bytes),
-                None => assert!(!object.exists()),
-            }
+            let neighbor_bytes = |entries: Vec<(std::ffi::OsString, Vec<u8>)>| {
+                entries
+                    .into_iter()
+                    .filter(|(name, _)| name != "program.o")
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                neighbor_bytes(directory_bytes(&directory.0)),
+                neighbor_bytes(before),
+                "neighbor output bytes and directory contents"
+            );
             assert_no_sibling_temporary(&directory.0);
         }
-    }
-    assert_eq!(
-        observations.len(),
-        6,
-        "two unchanged sources plus an independent source, each with two output states"
-    );
-    for (error, source, slice, expected_start, expected_end, expected_call) in observations {
-        assert_eq!(error.kind(), NativeObjectErrorKind::UnsupportedSource);
-        assert_eq!(
-            error.to_string(),
-            "native object UnsupportedSource: companion function calls are not supported by native code generation"
-        );
-        assert!(
-            error.diagnostic().is_none(),
-            "not a fabricated language diagnostic"
-        );
-        let span = error.span().expect("original call source span");
-        assert_eq!(span.source_id(), source);
-        assert_eq!((span.start(), span.end()), (expected_start, expected_end));
-        assert_eq!(slice.as_deref(), Some(expected_call));
     }
 }
 

@@ -2,6 +2,7 @@ mod borrowed_tag;
 mod dominance;
 pub(crate) mod scoped_effects;
 pub(crate) mod scoped_owning_callable;
+mod tagged_take;
 
 pub(super) use dominance::compute_dominators;
 pub(in crate::ssa) use dominance::verify_dominance;

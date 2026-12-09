@@ -16,7 +16,7 @@ fn p4_watched_files_detaching_open_doc_from_manifest_preserves_unsaved_text_and_
     let manifest_path = tmp_dir.join("project.toml");
     std::fs::write(
         &manifest_path,
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"detach\"\nsource-roots = [\"src\", \"extra\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"detach\"\nsource-roots = [\"src\", \"extra\"]\n",
     )
     .expect("manifest");
     let main_path = tmp_dir.join("src/main.ko");
@@ -111,7 +111,7 @@ fn p4_watched_files_detaching_open_doc_from_manifest_preserves_unsaved_text_and_
     // 2. Remove `"extra"` from `project.toml` source-roots and notify watched files.
     std::fs::write(
         &manifest_path,
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"detach\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"detach\"\nsource-roots = [\"src\"]\n",
     )
     .expect("update manifest");
     send_notification(
@@ -180,7 +180,7 @@ fn p4_watched_files_does_not_override_explicit_source_set() {
     let manifest_path = tmp_dir.join("project.toml");
     std::fs::write(
         &manifest_path,
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"disk\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"disk\"\nsource-roots = [\"src\"]\n",
     )
     .expect("manifest");
     std::fs::write(

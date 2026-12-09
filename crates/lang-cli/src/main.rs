@@ -55,11 +55,30 @@ enum MessageFormat {
     Json,
 }
 
+/// 编译管线工作线程的栈预留（SPEC-0911）。所有权数据流与 drop planner 的递归深度随源码嵌套
+/// 线性增长；parser 预算（1024 单位）内最深的合法嵌套在 release 下也超过 8 MiB 主线程栈，
+/// debug 下超过 32 MiB。这里只预留虚拟地址，页面按实际触及提交。
+const COMPILER_STACK_SIZE: usize = 256 * 1024 * 1024;
+
 fn main() -> ExitCode {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let mut stdout = std::io::stdout().lock();
-    let mut stderr = std::io::stderr().lock();
-    run(&arguments, &mut stdout, &mut stderr)
+    let worker = std::thread::Builder::new()
+        .name("kovenc".to_owned())
+        .stack_size(COMPILER_STACK_SIZE)
+        .spawn(move || {
+            let mut stdout = std::io::stdout().lock();
+            let mut stderr = std::io::stderr().lock();
+            run(&arguments, &mut stdout, &mut stderr)
+        });
+    match worker {
+        Ok(worker) => worker
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(error) => {
+            eprintln!("error: kovenc could not start its compiler thread: {error}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -> ExitCode {
@@ -72,6 +91,7 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         arguments.first().and_then(|command| command.to_str()),
         cfg!(feature = "d10-catalog-experiment"),
     );
+    warn_missing_language_version(route, message_format, rest, stderr);
     let output = match route {
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Help => {
             let help = HELP.as_bytes().to_vec();
@@ -113,7 +133,14 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             native_command::execute_build(rest, message_format)
         }
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Run => {
-            native_command::execute_run(rest, message_format)
+            let native_command::RunOutput {
+                response,
+                child_completed,
+            } = native_command::execute_run(rest, message_format);
+            if child_completed {
+                return forward_child_output(response, stdout, stderr);
+            }
+            response
         }
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Unknown => global_usage(format!(
             "unknown command {}; expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help`",
@@ -168,6 +195,34 @@ fn parse_global_options(
     }
 }
 
+/// ADR-0044：`check`/`build`/`run --project` 在人类可读格式下，manifest 缺少语言版本时先提示一行。
+fn warn_missing_language_version(
+    route: lang_cli_kernel::subcommand_dispatch::SubcommandRoute,
+    message_format: MessageFormat,
+    rest: &[OsString],
+    stderr: &mut dyn Write,
+) {
+    use lang_cli_kernel::subcommand_dispatch::SubcommandRoute;
+    if !matches!(message_format, MessageFormat::Human) {
+        return;
+    }
+    // 与各命令的正式参数解析共用判定：只有确实加载项目时才读取 manifest，
+    // `run` 中 `--` 之后的程序实参永不参与。
+    let manifest = match route {
+        SubcommandRoute::Check => check_command::project_manifest(rest),
+        SubcommandRoute::Build => project_command::build_manifest(rest),
+        SubcommandRoute::Run => project_command::run_manifest(rest),
+        _ => None,
+    };
+    let Some(manifest) = manifest else {
+        return;
+    };
+    if let Some(warning) = project::missing_language_version_warning(std::path::Path::new(manifest))
+    {
+        let _ = stderr.write_all(warning.as_bytes());
+    }
+}
+
 fn global_usage(message: impl AsRef<str>) -> CommandOutput {
     CommandOutput::error(format!("error: {}\n{GLOBAL_USAGE}", message.as_ref()))
 }
@@ -181,6 +236,19 @@ fn write_output(output: CommandOutput, stdout: &mut dyn Write, stderr: &mut dyn 
         flush_ok,
         output.status,
     ))
+}
+
+fn forward_child_output(
+    output: CommandOutput,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    // 独立尝试转发两个流。外层写入或刷新失败时保留已确定的退出码。
+    let _ = stdout.write_all(&output.stdout);
+    let _ = stderr.write_all(&output.stderr);
+    let _ = stdout.flush();
+    let _ = stderr.flush();
+    ExitCode::from(output.status)
 }
 
 #[cfg(test)]

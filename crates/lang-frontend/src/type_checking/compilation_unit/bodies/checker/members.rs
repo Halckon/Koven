@@ -308,6 +308,19 @@ impl BodyChecker<'_> {
         let receiver_pending = self.has_pending_storage_value_since(deferred)
             || self.storage_value_is_pending(receiver_id)
             || self.replacement_value_pending(receiver_id, receiver_result.ty, deferred);
+        if let Some(ty) = self.box_value_type(
+            UnitExpressionId::new(source, expression),
+            receiver_id,
+            receiver_result.ty,
+            name_span,
+            safe,
+            receiver_pending,
+        )? {
+            return Ok(ExpressionCheck {
+                ty,
+                falls_through: receiver_result.falls_through,
+            });
+        }
         if let Some(ty) = self.rc_member_type(
             UnitExpressionId::new(source, expression),
             receiver_id,
@@ -327,6 +340,19 @@ impl BodyChecker<'_> {
             receiver,
             receiver_result.ty,
             name_span,
+            receiver_pending,
+        )? {
+            return Ok(ExpressionCheck {
+                ty,
+                falls_through: receiver_result.falls_through,
+            });
+        }
+        if let Some(ty) = self.char_code_member(
+            UnitExpressionId::new(source, expression),
+            receiver_id,
+            receiver_result.ty,
+            name_span,
+            safe,
             receiver_pending,
         )? {
             return Ok(ExpressionCheck {

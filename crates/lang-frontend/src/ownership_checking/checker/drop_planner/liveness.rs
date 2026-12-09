@@ -224,6 +224,10 @@ impl<'a, 'checker> Liveness<'a, 'checker> {
             return Ok(live_after);
         }
         if let Some(operation) = self.checker.typed.integer_operation(id) {
+            let live_after = match operation.argument() {
+                Some(argument) => self.expression(argument, ExpressionUse::Read, live_after)?,
+                None => live_after,
+            };
             return self.expression(operation.receiver(), ExpressionUse::Read, live_after);
         }
         if let Some(receiver) = self

@@ -3,12 +3,14 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
+    name_resolution::UnitSymbolId,
     ownership_checking::{ConstructionRootKind, LoanKind, RcOwnershipEffectKind},
     parser::{Expression, WhenCondition, WhenEntry},
     type_checking::{
-        Copyability, ExpressionCategory, IntegerRangeOperationKind, IntrinsicTypeConstructor,
-        ParameterMode, RcOperationKind, UnitConstructionTarget, UnitExpressionId,
-        UnitRcOperationDescriptor, UnitTypeId, UnitTypeKind,
+        BuiltinType, Copyability, ExpressionCategory, IntegerRangeOperationKind,
+        IntrinsicTypeConstructor, ParameterMode, RcOperationKind, UnitConstructionTarget,
+        UnitExpressionId, UnitNominalSignature, UnitRcOperationDescriptor, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -219,9 +221,29 @@ impl Checker<'_, '_> {
     ) -> Option<UnitTypeId> {
         self.migrated = true;
         let descriptor = self.rc_operation_on_owner(self.ungrouped(receiver))?;
+        let payload = self.c(descriptor.payload_type());
         (descriptor.kind() == RcOperationKind::Value
-            && self.class(self.c(descriptor.payload_type())))
-        .then(|| self.c(descriptor.payload_type()))
+            && (self.class(payload) || self.rc_inline_payload_signature(payload).is_some()))
+        .then_some(payload)
+    }
+
+    fn rc_inline_payload_signature(&self, payload: UnitTypeId) -> Option<&UnitNominalSignature> {
+        let (nominal, arguments) = self.value_signature(payload)?;
+        (arguments.is_empty() && self.move_value_class(payload)).then_some(nominal)
+    }
+
+    pub(in crate::ssa::refine::subset) fn rc_inline_payload_field(
+        &self,
+        payload: UnitTypeId,
+        field: UnitSymbolId,
+    ) -> bool {
+        self.rc_inline_payload_signature(payload)
+            .is_some_and(|nominal| {
+                nominal
+                    .fields()
+                    .iter()
+                    .any(|candidate| candidate.symbol() == field)
+            })
     }
 
     pub(in crate::ssa::refine::subset) fn borrowed_rc_payload(
@@ -271,6 +293,7 @@ impl Checker<'_, '_> {
         let move_enum = self.box_enum_type(subject_type);
         let tagged = copy_enum || move_enum;
         let string = self.string(subject_type);
+        let character = self.kind(subject_type) == Some(&UnitTypeKind::Builtin(BuiltinType::Char));
         let nullable_boolean = self.inputs.nullable_boolean_inner(subject).is_some();
         let control = self.id(control);
         let closed_after = self.inputs.typed.when_closed_after(control);
@@ -287,7 +310,8 @@ impl Checker<'_, '_> {
         } else if move_enum {
             self.move_enum_when_subject(control, subject, subject_type, entries)
         } else {
-            (self.scalar(subject_type) || copy_enum || nullable_boolean) && self.expression(subject)
+            (self.scalar(subject_type) || character || copy_enum || nullable_boolean)
+                && self.expression(subject)
         };
         let has_else = entries.iter().any(|entry| entry.else_span.is_some());
         let boolean_exhaustive = (nullable_boolean && closed_after.is_some())

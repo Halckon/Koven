@@ -390,6 +390,25 @@ impl Module {
         }
     }
 
+    /// Tagged scalar equality compares the payload only when both values are present.
+    pub(crate) fn inline_nullable_scalar_equality_inner(
+        &self,
+        ty: SsaTypeId,
+    ) -> Option<&SsaTypeKind> {
+        let (inner, niche) = self.inline_nullable(ty)?;
+        let kind = self.type_kind(inner)?;
+        (!niche
+            && matches!(
+                kind,
+                SsaTypeKind::Boolean
+                    | SsaTypeKind::Char
+                    | SsaTypeKind::Integer { .. }
+                    | SsaTypeKind::Float32
+                    | SsaTypeKind::Float64
+            ))
+        .then_some(kind)
+    }
+
     pub(crate) fn add_integer_range_type(
         &mut self,
         endpoint: SsaTypeId,
@@ -462,7 +481,11 @@ pub(super) fn valid_deinit_signature(
     owner: SsaTypeId,
     function: FunctionId,
 ) -> bool {
-    let is_heap_owner = matches!(module.type_kind(owner), Some(SsaTypeKind::HeapOwner { .. }));
+    // SPEC-0891：intrinsic Box 不承载用户 deinit；内核只接收“用户 HeapOwner”布尔。
+    let is_heap_owner = matches!(
+        module.type_kind(owner),
+        Some(SsaTypeKind::HeapOwner { boxed: false, .. })
+    );
     let Some(function) = module.function(function) else {
         return false;
     };
@@ -480,10 +503,11 @@ pub(super) fn valid_deinit_signature(
 
 /// `Some(niche)` when `inner` may carry an inline nullable wrapper, `None` otherwise.
 pub(super) fn inline_nullable_niche(module: &Module, inner: SsaTypeId) -> Option<bool> {
-    use SsaTypeKind::{Boolean, Char, Float32, Float64, Integer, Uninhabited};
+    use SsaTypeKind::{Boolean, Char, Float32, Float64, Integer, Uninhabited, Unit};
 
     let (kind, has_presence) = match module.type_kind(inner)? {
-        Boolean | Char | Float32 | Float64 | Integer { .. } | Uninhabited => (
+        // SPEC-0891：Unit? 与其他标量同用独立存在位（SPEC-0778）。
+        Boolean | Char | Float32 | Float64 | Integer { .. } | Uninhabited | Unit => (
             lang_codegen_kernel::inline_nullable_niche::InlineNullableInnerKind::ScalarOrUninhabited,
             false,
         ),

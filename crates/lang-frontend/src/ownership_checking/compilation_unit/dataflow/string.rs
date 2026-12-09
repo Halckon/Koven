@@ -211,6 +211,13 @@ impl Checker<'_> {
         {
             return Ok(Some(UnitLoanTarget::Place(place)));
         }
+        // `rc.value.field`：Rc 载荷是共享托管而非 owned place；与 Borrow 实参一致，
+        // 借用落在命名 Rc 句柄本身，读取期间句柄不可被移动或替换。
+        if let Some(receiver) = self.rc_value_receiver(operand)?
+            && let Some(place) = self.place(receiver)?.filter(|place| place.is_root())
+        {
+            return Ok(Some(UnitLoanTarget::Place(place)));
+        }
         if nullable && let Some(parent) = self.temporary_field_owner(operand)? {
             let mut parent = parent.expression();
             while let Expression::Group { expression } =

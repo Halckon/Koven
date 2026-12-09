@@ -363,7 +363,9 @@ fn source_names_cannot_impersonate_intrinsic_containers_or_constructors() {
 
 #[test]
 fn deferred_callable_reference_element_does_not_become_a_false_storable_error() {
+    // `identity` 是重载集合，引用按 Guide 07 保持延迟。
     let text = "fun identity(input: Int): Int = input\n\
+                fun identity(input: Long): Long = input\n\
                 fun use(): Unit {\n\
                     val reference = ::identity\n\
                     val pending = listOf(reference(1))\n\

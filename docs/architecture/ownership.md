@@ -40,7 +40,7 @@ return/break/continue 清理已求值前缀，Abort 不展开。Unit constructio
 0=求值 RHS 后正常完成、1=旁路。专用常量入口显式启用独立短路计划，空常量 unit 也启用。
 `short_circuit_plan` 供遍历、活性和析构共用。常量模式以 Boolean literal、typed 常量值或
 Group 决定 RHS，无需再次求值 initializer。动态计划保留可达旁路，编号为 0=true、1=false。
-所有权流检查和析构规划用显式栈遍历短路两侧与 Group，逐节点恢复出口合并和清理。活跃性反向处理 RHS 后迭代推进左链。
+所有权流检查和析构规划用显式栈遍历短路两侧与 Group，逐节点恢复出口合并和清理。活跃性反向处理 RHS 后迭代推进左链。其余表达式与控制结构仍按嵌套递归，且所有权阶段不自开线程（产物含线程局部 `Rc<()>` 身份见证）；`kovenc` 与 lang-lsp 在 256 MiB 栈线程运行整条管线，使 parser 预算内的最深嵌套不溢出（[SPEC-0911](../specs/active/0911-compiler-thread-stack.md)）。
 仅常量入口发布实际访问的 source-qualified `UnitShortCircuitPlan`，与物化计划一起通过
 错误/deferred 原子门禁。专用 owned 支持按 expression 查询，refine 与兼容 lowering 按计划编号消费清理。
 

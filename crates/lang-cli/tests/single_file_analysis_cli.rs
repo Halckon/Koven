@@ -164,7 +164,7 @@ fn bodyless_build_preserves_complete_single_and_project_failures() {
     fs::write(directory.path().join("src/Entry.ko"), source).expect("same bodyless source");
     fs::write(
         directory.path().join("project.toml"),
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"bodyless-observation\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"bodyless-observation\"\nsource-roots = [\"src\"]\n",
     )
     .expect("observed project manifest");
     for format in ["human", "json"] {

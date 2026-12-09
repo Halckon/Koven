@@ -12,6 +12,8 @@ accepted
 v0.32 留给 driver 的 manifest→source-set 架构空白，不改变语言语义、五 crate 边界或公开
 project build 契约。SPEC-0025 尚未完成，因此本次接受不批准 SPEC-0052，也不授权项目构建。
 
+局部扩展：[ADR-0044](0044-project-language-version.md) 为 `[project]` 增加可选字段 `language-version`。
+
 ## 背景
 
 ADR-0005/0020 已定义 frontend 所需的稳定 root identity、logical path 与显式 compilation-unit

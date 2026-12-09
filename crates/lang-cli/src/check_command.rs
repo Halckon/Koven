@@ -20,22 +20,27 @@ enum CheckFailure {
     Operational(String),
 }
 
-pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
-    let first_is_option = arguments.first().is_some_and(is_option);
-    let first_is_project = arguments.first().is_some_and(|arg| arg == "--project");
-    let first_is_source_root = arguments.first().is_some_and(|arg| arg == "--source-root");
-    let second_is_option = arguments.get(1).is_some_and(is_option);
-    let second_is_source_root = arguments.get(1).is_some_and(|arg| arg == "--source-root");
-    let third_is_option = arguments.get(2).is_some_and(is_option);
-    let result = match lang_cli_kernel::check_args::classify_check_args(
+/// `kovenc check` 的正式参数分类；执行与 manifest 提示共用同一判定。
+fn classify(arguments: &[OsString]) -> lang_cli_kernel::check_args::CheckArgsDecision {
+    lang_cli_kernel::check_args::classify_check_args(
         arguments.len(),
-        first_is_option,
-        first_is_project,
-        first_is_source_root,
-        second_is_option,
-        second_is_source_root,
-        third_is_option,
-    ) {
+        arguments.first().is_some_and(is_option),
+        arguments.first().is_some_and(|arg| arg == "--project"),
+        arguments.first().is_some_and(|arg| arg == "--source-root"),
+        arguments.get(1).is_some_and(is_option),
+        arguments.get(1).is_some_and(|arg| arg == "--source-root"),
+        arguments.get(2).is_some_and(is_option),
+    )
+}
+
+/// 参数确实选择项目形态时返回将要加载的 manifest。
+pub(super) fn project_manifest(arguments: &[OsString]) -> Option<&OsString> {
+    (classify(arguments) == lang_cli_kernel::check_args::CheckArgsDecision::ProjectManifest)
+        .then(|| &arguments[1])
+}
+
+pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
+    let result = match classify(arguments) {
         lang_cli_kernel::check_args::CheckArgsDecision::ProjectManifest => {
             check_project(Path::new(&arguments[1]))
         }

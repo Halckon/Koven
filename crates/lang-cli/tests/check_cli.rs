@@ -70,7 +70,7 @@ fn interpolation_checks_the_canonical_display_interface() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"display\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"display\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
     for (text, errors) in [
@@ -194,7 +194,7 @@ fn assert_short_circuit_condition_in_both_source_modes(condition: &str) {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"short-circuit\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"short-circuit\"\nsource-roots = [\"src\"]\n",
     )
     .expect("project manifest write");
     let outputs = [
@@ -328,7 +328,7 @@ fn project_mode_checks_the_whole_unit() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"check-project\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"check-project\"\nsource-roots = [\"src\"]\n",
     )
     .expect("project manifest write");
     let clean = kovenc([
@@ -479,7 +479,7 @@ fun conflict(inout slot: String?): Boolean {
         fs::write(
             &manifest,
             "schema = \"koven.project\"\nversion = 1\n\
-             [project]\nname = \"review\"\nsource-roots = [\"src\"]\n",
+             [project]\nlanguage-version = \"1\"\nname = \"review\"\nsource-roots = [\"src\"]\n",
         )
         .unwrap();
         let before = directory.entries();
@@ -564,7 +564,7 @@ fn project_standard_source_key_collision_reports_user_diagnostic() {
     fs::write(
         &manifest,
         concat!(
-            "schema = \"koven.project\"\nversion = 1\n[project]\n",
+            "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\n",
             "name = \"standard-collision\"\nsource-roots = [\"koven-std\"]\n",
         ),
     )
@@ -601,7 +601,7 @@ fn missing_pattern_closer_stops_single_and_project_before_recovery_and_output() 
     let source = root.join("broken.ko");
     fs::write(&source, text).unwrap();
     let manifest = directory.join("project.toml");
-    let manifest_text = "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"missing-closer\"\nsource-roots = [\"src\"]\n";
+    let manifest_text = "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"missing-closer\"\nsource-roots = [\"src\"]\n";
     fs::write(&manifest, manifest_text).unwrap();
     let before = directory.entries();
     let mut common = None;
@@ -696,7 +696,7 @@ fn discarded_result_reports_the_same_error_in_single_and_project_check() {
     let manifest = directory.join("project.toml");
     fs::write(
         &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"must-use\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"must-use\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
     for (statement, rejected) in [("make()", true), ("val ignored = make()", false)] {
@@ -736,4 +736,50 @@ fn discarded_result_reports_the_same_error_in_single_and_project_check() {
             }
         }
     }
+}
+
+#[test]
+fn result_propagation_keeps_the_generic_sequence_layout_boundary() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    fs::write(
+        &source,
+        r#"fun <T: Copyable> count(own result: Result<List<T>, String>): Result<Int, String> {
+    val values = result?
+    return Ok(values.size)
+}"#,
+    )
+    .unwrap();
+    let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("error[L0165]") && stderr.contains("error propagation"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn float_compound_assignment_does_not_admit_a_captured_binding() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    fs::write(
+        &source,
+        r#"fun main(): Unit {
+    var outer = 2.0
+    val retained = { outer += 1.0; println("capture") }
+    val local = { var inner = 4.0; inner += 2.0; println("local") }
+}
+"#,
+    )
+    .unwrap();
+    let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("error[L0165]") && stderr.contains("main.ko:3:"),
+        "{stderr}"
+    );
 }

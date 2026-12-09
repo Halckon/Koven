@@ -321,6 +321,23 @@ pub(super) fn heap_payload_place_contract(
         .is_some_and(|payload| results == [EntityType::Place(payload)])
 }
 
+pub(super) fn box_unbox_contract(
+    module: &Module,
+    function: &Function,
+    owner: ValueId,
+    results: &[EntityType],
+) -> bool {
+    let Some(SsaTypeKind::HeapOwner {
+        payload: Some(payload),
+        boxed: true,
+        ..
+    }) = value_type(function, owner).and_then(|ty| module.type_kind(ty))
+    else {
+        return false;
+    };
+    results == [EntityType::Value(*payload)]
+}
+
 pub(super) fn field_exchange_contract(
     module: &Module,
     function: &Function,

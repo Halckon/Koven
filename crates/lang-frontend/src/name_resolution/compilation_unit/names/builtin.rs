@@ -8,16 +8,43 @@ const RESULT: &str = "Result";
 const OK: &str = "Ok";
 const ERR: &str = "Err";
 const DISPLAY: &str = "Display";
+const PAIR: &str = "Pair";
 
 pub(super) fn locate_display(
     environment: &NameEnvironment,
     index: &CompilationUnitIndex,
     files: &[&ParsedFile],
 ) -> Result<Option<DeclarationId>, CompilationUnitNameError> {
-    let Some(source) = environment.display_source() else {
+    locate_builtin_classifier(
+        environment.display_source(),
+        index,
+        files,
+        DISPLAY,
+        |kind| matches!(kind, crate::parser::ClassifierKind::Interface { .. }),
+    )
+}
+
+pub(super) fn locate_pair(
+    environment: &NameEnvironment,
+    index: &CompilationUnitIndex,
+    files: &[&ParsedFile],
+) -> Result<Option<DeclarationId>, CompilationUnitNameError> {
+    locate_builtin_classifier(environment.pair_source(), index, files, PAIR, |kind| {
+        matches!(kind, crate::parser::ClassifierKind::ValueClass { .. })
+    })
+}
+
+fn locate_builtin_classifier(
+    source: Option<crate::source::SourceId>,
+    index: &CompilationUnitIndex,
+    files: &[&ParsedFile],
+    name: &'static str,
+    matches_kind: impl Fn(&crate::parser::ClassifierKind) -> bool,
+) -> Result<Option<DeclarationId>, CompilationUnitNameError> {
+    let Some(source) = source else {
         return Ok(None);
     };
-    let missing = || CompilationUnitNameError::MissingBuiltinExport(DISPLAY);
+    let missing = || CompilationUnitNameError::MissingBuiltinExport(name);
     let unit = index
         .source_units()
         .iter()
@@ -30,7 +57,7 @@ pub(super) fn locate_display(
         .find(|declaration| {
             declaration.source_unit() == unit
                 && declaration.namespace() == Namespace::Type
-                && declaration.name() == DISPLAY
+                && declaration.name() == name
         })
         .ok_or_else(missing)?;
     let file = files.get(unit.index()).ok_or_else(missing)?;
@@ -39,8 +66,7 @@ pub(super) fn locate_display(
         .items()
         .get(declaration.root())
         .map_err(|_| missing())?;
-    if !matches!(root.payload(), crate::parser::Item::Classifier(item)
-        if matches!(item.kind, crate::parser::ClassifierKind::Interface { .. }))
+    if !matches!(root.payload(), crate::parser::Item::Classifier(item) if matches_kind(&item.kind))
     {
         return Err(missing());
     }
@@ -149,8 +175,12 @@ impl UnitResolver<'_> {
         namespace: Namespace,
         name: &str,
     ) -> Option<UnitReferenceTarget> {
-        if namespace == Namespace::Type && name == DISPLAY {
-            return self.builtin_display.map(UnitReferenceTarget::Declaration);
+        if namespace == Namespace::Type {
+            match name {
+                DISPLAY => return self.builtin_display.map(UnitReferenceTarget::Declaration),
+                PAIR => return self.builtin_pair.map(UnitReferenceTarget::Declaration),
+                _ => {}
+            }
         }
         self.builtin?.target(namespace, name)
     }

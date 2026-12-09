@@ -1,10 +1,10 @@
-# Koven v0.47 语言规范
+# Koven v0.69 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.47） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.69） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.47 -->
+<!-- current-guide: v0.69 -->
 
-本规范定义 Koven v0.47。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.69。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -36,6 +36,72 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 | 权威边界、Phase、门禁和明确非目标 | [一致性与实施边界](15-conformance-and-staging.md) |
 
 ## 版本与边界
+
+- v0.69 继承 v0.68，`koven.text` 启用只经 `buildString` 取得的 `StringBuilder`；参见[启用账本](../archive/migrations/v0.69-enablement.md)。
+
+- v0.68 继承 v0.67，`koven.text` 启用 `toCharArray(): Array<Char>`（元素为 Unicode scalar，返回独立复制的数组）。
+  参见[启用账本](../archive/migrations/v0.68-enablement.md)。
+
+- v0.67 继承 v0.66，`koven.text` 启用 `trim`/`trimStart`/`trimEnd`（空白集合同 Kotlin `Char.isWhitespace`，返回复制的新 String）。
+  参见[启用账本](../archive/migrations/v0.67-enablement.md)。
+
+- v0.66 继承 v0.65，Guide 03 泛型 bound 规则与值语义能力统一（可写 `Equatable`/`Hashable`/`Comparable`），登记 L0161。
+
+- v0.65 继承 v0.64，受限线程 API 由标准 package `koven.concurrent` 显式 import 提供，不再称预声明。
+
+- v0.64 继承 v0.63，Guide 07 的 `thread(task)` 参数类型统一为 `move () -> T`，与 Guide 13 一致。
+  参见[启用账本](../archive/migrations/v0.64-enablement.md)。
+
+- v0.63 继承 v0.62，同步 Box 访问面与 `is E.Case` 类型实参推断措辞，不新增能力。
+  参见[启用账本](../archive/migrations/v0.63-enablement.md)。
+
+- v0.62 继承 v0.61，`koven.text` 启用 `startsWith`/`endsWith`/`contains`、`indexOfBytes`（字节偏移）与 `parseInt`。
+  参见[启用账本](../archive/migrations/v0.62-enablement.md)。
+
+- v0.61 继承 v0.60，[整数字面量随对侧定型](03-types-generics.md#相容字面量与运算符)启用：算术、比较与相等运算中单侧整数字面量采用对侧已定型整数的类型。
+  参见[启用账本](../archive/migrations/v0.61-enablement.md)。
+
+- v0.60 继承 v0.59，[Char 码点](04-expressions-operators.md#整数-range-与显式整数转换)启用：`c.code` 总成功，`Char(code)` 对代理区与越界码点 Abort，`code.toCharOrNull()` 交付 null。
+  参见[启用账本](../archive/migrations/v0.60-enablement.md)。
+
+- v0.59 继承 v0.58，[Float/Double 与整数之间的显式转换](04-expressions-operators.md#整数-range-与显式整数转换)启用：浮点向零截断到 `Int`/`Long`/`UInt`/`ULong`（越界 Abort 或 OrNull），数值类型 `toFloat`/`toDouble` 就近偶数舍入。
+  参见[启用账本](../archive/migrations/v0.59-enablement.md)。
+
+- v0.58 继承 v0.57，[const val](05-declarations-callables.md#362-const-类型值与重新物化)接受 `Float`/`Double`。
+  参见[启用账本](../archive/migrations/v0.58-enablement.md)。
+
+- v0.57 继承 v0.56，[constructor 类型实参推导](11-copyability-layout-construction.md#类型实参与受控-expected-result-推导)先采用独立、完整的同 root expected type，再由 operand 推导。
+  参见[启用账本](../archive/migrations/v0.57-enablement.md)。
+
+- v0.56 继承 v0.55，启用[基础数学 `koven.math`](13-program-runtime-standard-library.md#基础数学-kovenmath)的取整、开方、绝对值与最值。
+  参见[启用账本](../archive/migrations/v0.56-enablement.md)。
+
+- v0.55 继承 v0.54，明确[无库缓冲的 stderr](13-program-runtime-standard-library.md#无库缓冲的-stderr)写入、刷新与错误合同。
+  参见[启用账本](../archive/migrations/v0.55-enablement.md)。
+
+- v0.54 继承 v0.53，明确 [`Float` 与 `Double` 的 Display 文本](03-types-generics.md#float-与-double-的-display-文本)，
+  与 Kotlin/JVM 一致。参见[启用账本](../archive/migrations/v0.54-enablement.md)。
+
+- v0.53 继承 v0.52，明确[无库缓冲的 stdout](13-program-runtime-standard-library.md#无库缓冲的-stdout)写入、刷新与错误合同。
+  参见[启用账本](../archive/migrations/v0.53-enablement.md)。
+
+- v0.52 继承 v0.51，启用指向唯一可见顶层普通函数的 [`::name`](07-calls-lambdas-closures.md#顶层函数引用)。
+  参见[启用账本](../archive/migrations/v0.52-enablement.md)。
+
+- v0.51 继承 v0.50，启用标准 [Pair](02-names-files-packages.md#标准-pair) 与中缀
+  [`to`](04-expressions-operators.md#标准-pair-构造运算符)，并明确 [Path.join](13-program-runtime-standard-library.md#pathjoin-词法拼接)
+  的公开错误形状与词法合同，见[启用账本](../archive/migrations/v0.51-enablement.md)。
+
+- v0.50 继承 v0.49，明确顺序容器的 `getOrNull` 适用于 Copyable 元素。
+  见 [顺序容器](12-collections-destructuring.md)和[启用账本](../archive/migrations/v0.50-enablement.md)。
+
+- v0.49 继承 v0.48，明确成功类型不同的 `Result` 传播先转移原错误值，再构成目标 `Err`。
+  规范入口见 [Result 传播](09-nullability-errors.md#resultt-e-与-postfix-)，
+  [启用账本](../archive/migrations/v0.49-enablement.md)记录用户决议与前版保全。
+
+- v0.48 完整继承 v0.47，明确 Map 中缀包含关系先求值左侧键，再求值右侧 Map。
+  规范入口见 [Map 查询规则](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)，
+  [启用账本](../archive/migrations/v0.48-enablement.md)记录用户决议与前版保全。
 
 - v0.47 完整继承 v0.46，启用已批准的 UTF-8 字节文本、严格解析、同步文件／目录／标准流及
   String 长度上限与 checkedPlus；见 [本版边界](15-conformance-and-staging.md#v047-启用边界)。

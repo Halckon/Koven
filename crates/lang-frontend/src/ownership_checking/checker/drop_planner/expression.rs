@@ -12,7 +12,13 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             return Ok(true);
         }
         if let Some(operation) = self.checker.typed.integer_operation(id) {
-            return self.expression(operation.receiver(), ExpressionUse::Read, state);
+            if !self.expression(operation.receiver(), ExpressionUse::Read, state)? {
+                return Ok(false);
+            }
+            return match operation.argument() {
+                Some(argument) => self.expression(argument, ExpressionUse::Read, state),
+                None => Ok(true),
+            };
         }
         if let Some(receiver) = self
             .checker

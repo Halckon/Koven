@@ -1,18 +1,18 @@
 # SPEC-0570：Result 丢弃诊断
 
-> **性质**：实现合同 · **状态**：in-progress · **读取时机**：实现或验收 Phase 2 Result 丢弃诊断时 · **唯一真源**：本片交付边界，语义以 Guide 为准
+> **性质**：实现合同 · **状态**：done · **读取时机**：实现或验收 Phase 2 Result 丢弃诊断时 · **唯一真源**：本片交付边界，语义以 Guide 为准
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | Phase 2 |
 | 路线图 | L17 |
 | 语言规范 | [Guide 09 · Result 必须被使用](../../guide/09-nullability-errors.md#result-必须被使用) |
-| 前置 Spec | [SPEC-0349 内建 Result](../../archive/specs/0349-builtin-result-and-check.md) |
+| 前置 Spec | [SPEC-0349 内建 Result](0349-builtin-result-and-check.md) |
 
 ## 交付边界
 
-在现行 Guide v0.47 下，Unit 类型检查以宿主授权的内建 Result 声明身份识别丢弃的值。
+在交付所依据的 Guide v0.47 下，Unit 类型检查以宿主授权的内建 Result 声明身份识别丢弃的值。
 L0171 标出丢弃位置，提示用 `?` 传播、用 `when` 处理，或绑定到局部 `val`。
 普通语句及控制分支的丢弃沿既有 statement use；Unit lambda 的尾表达式沿 callable
 返回期望判断。显式 return、参数、初始化和 when subject 等继续是值用途。
@@ -42,3 +42,10 @@ macOS arm64、Rust 1.96.0、LLVM 21.1.8，使用独立工作树 target。
 `b52b30dc96a94961ee2809a69d8dbd28982652ae`。同次 artifact `15345856217`（macOS）和
 `15345206598`（Linux）以 SPEC-0567 的 `--require-complete --compare-evidence`
 离线逐项复验通过。两种模式、两宿主判定一致，探针能力通过 148/164，验收程序运行通过 2/10。
+
+## 合并验收
+
+[PR #513](https://github.com/Halckon/Koven/pull/513) 于 2026-12-02 合入 `main`，
+合并提交为 `ad7d7be74da478a0a7892f622e961d6cc4141e4b`。PR 最终头
+`0211d49c3e730edbd92777c725f17d1dd47d18e0` 的 [CI 46703040589](https://github.com/Halckon/Koven/actions/runs/46703040589)
+成功，Linux x86_64 与 macOS arm64 的 Targeted Tests 均通过。

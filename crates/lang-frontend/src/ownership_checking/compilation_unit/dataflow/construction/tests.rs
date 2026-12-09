@@ -80,7 +80,7 @@ fn missing_construction_argument_preserves_exact_internal_identity() {
             UnitExpressionId::new(source_unit, expression)
         );
         assert_eq!(descriptor.arguments().len(), 1);
-        validate_construction(&parsed, source_unit, typed.types(), descriptor).unwrap();
+        validate_construction(&parsed, source_unit, typed.types(), None, descriptor).unwrap();
 
         // Remove only the real argument mapping; all other descriptor fields and the
         // original validated product remain intact. This is not a malformed source.
@@ -90,7 +90,7 @@ fn missing_construction_argument_preserves_exact_internal_identity() {
         assert_eq!(malformed.instance(), descriptor.instance());
         assert_eq!(malformed.result_type(), descriptor.result_type());
         assert!(malformed.arguments().is_empty());
-        let error = validate_construction(&parsed, source_unit, typed.types(), &malformed)
+        let error = validate_construction(&parsed, source_unit, typed.types(), None, &malformed)
             .expect_err("missing argument mapping must be an internal identity error");
         assert!(matches!(
             error,
@@ -102,6 +102,6 @@ fn missing_construction_argument_preserves_exact_internal_identity() {
         ));
 
         assert_eq!(descriptor.arguments().len(), 1);
-        validate_construction(&parsed, source_unit, typed.types(), descriptor).unwrap();
+        validate_construction(&parsed, source_unit, typed.types(), None, descriptor).unwrap();
     }
 }

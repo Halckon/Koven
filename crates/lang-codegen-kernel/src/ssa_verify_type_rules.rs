@@ -21,6 +21,11 @@ pub enum MapKeyKind {
     Char,
     /// Signed 32-bit `Int`.
     SignedInt32,
+    /// Any other 8/16/32/64-bit machine integer (SPEC-0863).
+    OtherMachineInteger,
+    /// Structural composite (non-map-result aggregate or tagged union) whose members must also
+    /// be supported keys (SPEC-0865/0868/0821); the caller walks the members.
+    StructuralComposite,
     /// Any other type kind.
     Other,
 }
@@ -66,11 +71,15 @@ pub const fn check_callable_signature_shape(
     }
 }
 
-/// Returns `true` iff `kind` has a supported Hashable map key representation.
+/// Returns `true` iff a map key node of `kind` is admitted; composites additionally require
+/// every member to be admitted (see [`map_key_requires_member_check`]).
 #[must_use]
 pub const fn is_supported_map_key_kind(kind: MapKeyKind) -> bool {
-    matches!(
-        kind,
-        MapKeyKind::StringOwner | MapKeyKind::Boolean | MapKeyKind::Char | MapKeyKind::SignedInt32
-    )
+    !matches!(kind, MapKeyKind::Other)
+}
+
+/// Returns `true` iff an admitted map key node must have its members checked recursively.
+#[must_use]
+pub const fn map_key_requires_member_check(kind: MapKeyKind) -> bool {
+    matches!(kind, MapKeyKind::StructuralComposite)
 }

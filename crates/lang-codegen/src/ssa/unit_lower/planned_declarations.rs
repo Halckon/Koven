@@ -73,6 +73,13 @@ pub(super) fn declare(
     let mut callable_returns = BTreeMap::new();
     let mut plans = Vec::new();
     type_plan::intern_map_result_types(module, parsed_by_source, &instances, typed, &mut types)?;
+    type_plan::intern_range_get_or_null_results(
+        module,
+        parsed_by_source,
+        &instances,
+        typed,
+        &mut types,
+    )?;
     let mut previous_choices = closure::previous_choice_preflight::Choices::new();
     let mut alternative_owned = closure::alternative_owned::Choices::new();
     let mut mixed = closure::mixed_owned_wrapper::Pending::default();
@@ -200,6 +207,20 @@ pub(super) fn declare(
                     LoweringErrorKind::MissingFact,
                     receiver.declaration_span(),
                 ));
+            }
+            (None, Some(owner))
+                if typed
+                    .signatures()
+                    .declaration(owner)
+                    .and_then(|declaration| declaration.nominal())
+                    .is_some_and(|nominal| {
+                        nominal
+                            .companion_members()
+                            .iter()
+                            .any(|member| member.target() == callable.target())
+                    }) =>
+            {
+                None
             }
             (None, Some(_)) => {
                 return Err(lowering_error(

@@ -89,6 +89,148 @@ fn public_text_byte_apis_check_build_and_run_in_single_and_project_modes() {
 }
 
 #[test]
+fn public_checked_plus_distinguishes_text_and_integer_receivers() {
+    check_build_run_program_both_modes(
+        r#"import koven.text.checkedPlus
+import koven.text.sliceBytes
+
+fun main(): Unit {
+    val slice = "api".sliceBytes(0, 3)
+    val labeled = when (slice) {
+        is Ok -> slice.success.checkedPlus(":ok")
+        is Err -> error("slice failed")
+    }
+    if (labeled != null) { println(labeled) } else { error("join failed") }
+
+    val incremented = 41.checkedPlus(1)
+    if (incremented != null) { println(incremented.toString()) } else { error("addition failed") }
+    if (2147483647.checkedPlus(1) != null) { error("addition overflow") }
+}
+"#,
+        b"api:ok\n42\n",
+    );
+}
+
+#[test]
+fn public_lines_and_split_preserve_bytes_and_owned_fields() {
+    check_build_run_program_both_modes(
+        include_str!("../../../../conformance/probes/z06_text_lines_split.ko"),
+        b"text-ok\n",
+    );
+    check_build_run_program_both_modes(
+        r#"import koven.text.TextError
+import koven.text.lines
+import koven.text.split
+
+fun show(lines: Array<String>): Unit {
+    for (line in lines) { println(line) }
+}
+
+fun main(): Unit {
+    val empty = "".lines()
+    if (empty.size != 0) { error("empty text has no lines") }
+    val raw = "\nA\r\nB\rC\nlast\r"
+    val rows = raw.lines()
+    if (rows.size != 4) { error("line count") }
+    show(rows)
+    println(raw)
+    val ending = "\n".lines()
+    if (ending.size != 1) { error("terminal LF added a line") }
+    show(ending)
+
+    val text = "é🌱🌱\0tail🌱"
+    val result = text.split("🌱")
+    when (result) {
+        is Ok -> {
+            if (result.success.size != 4) { error("field count") }
+            show(result.success)
+        }
+        is Err -> error("split failed")
+    }
+    println(text)
+    val whole = "a".split("ab")
+    when (whole) {
+        is Ok -> show(whole.success)
+        is Err -> error("long separator failed")
+    }
+    val invalid = "".split("")
+    when (invalid) {
+        is Ok -> error("empty separator accepted")
+        is Err -> {
+            val problem = invalid.error
+            when (problem) {
+                is TextError.EmptySeparator -> println("empty-separator")
+                else -> error("wrong error")
+            }
+        }
+    }
+}
+"#,
+        b"\nA\nB\rC\nlast\r\n\nA\r\nB\rC\nlast\r\n\n\xc3\xa9\n\n\0tail\n\n\xc3\xa9\xf0\x9f\x8c\xb1\xf0\x9f\x8c\xb1\0tail\xf0\x9f\x8c\xb1\na\nempty-separator\n",
+    );
+}
+
+#[test]
+fn public_parse_long_checks_builds_and_runs_in_single_and_project_modes() {
+    check_build_run_program_both_modes(
+        r#"import koven.text.ParseError
+import koven.text.parseLong
+
+fun expectLong(text: String, expected: Long): Unit {
+    val result = parseLong(text)
+    when (result) {
+        is Ok -> if (result.success != expected) { error("wrong value") }
+        is Err -> error("expected value")
+    }
+}
+
+fun expectError(text: String, expected: Int): Unit {
+    val result = parseLong(text)
+    when (result) {
+        is Ok -> error("expected error")
+        is Err -> {
+            val problem = result.error
+            when (problem) {
+                is ParseError.InvalidDigit -> if (problem.offset != expected) { error("wrong offset") }
+                ParseError.MissingDigits -> if (expected != -1) { error("wrong missing code") }
+                ParseError.OutOfRange -> if (expected != -2) { error("wrong range code") }
+            }
+        }
+    }
+}
+
+fun main(): Unit {
+    val source = "+0" + "042"
+    expectLong(source, 42L)
+    println(source)
+    expectLong("-0", 0L)
+    expectLong("9223372036854775807", 9223372036854775807L)
+    expectLong("-9223372036854775808", -9223372036854775808L)
+    expectError("", -1)
+    expectError("+", -1)
+    expectError("-", -1)
+    expectError("x", 0)
+    expectError(" 1", 0)
+    expectError("1 ", 1)
+    expectError("+-1", 1)
+    expectError("1_2", 1)
+    expectError("-12９", 3)
+    expectError("12\0", 2)
+    val invalid = "9223372036854775808" + "x"
+    expectError(invalid, 19)
+    println(invalid)
+    expectError("-9223372036854775809x", 20)
+    expectError("9223372036854775808", -2)
+    expectError("-9223372036854775809", -2)
+    expectError("12345678901234567890123456789", -2)
+    println("parseLong passed")
+}
+"#,
+        b"+0042\n9223372036854775808x\nparseLong passed\n",
+    );
+}
+
+#[test]
 fn concatenation_outside_a_lexical_string_loan_preserves_the_owner() {
     assert_both_native_entries(
         r#"fun view(borrow source: String): borrow String from source = source
@@ -568,10 +710,13 @@ construct-second\nsecond-arm\nsecond-drop\nloan\nouter-drop\n[loan]\n",
 }
 
 fn check_build_run_both_modes(body: &str, expected: &[u8]) {
-    let program = format!("{PREFIX}{body}");
+    check_build_run_program_both_modes(&format!("{PREFIX}{body}"), expected);
+}
+
+fn check_build_run_program_both_modes(program: &str, expected: &[u8]) {
     let directory = TestDirectory::create();
     let source = directory.join("text.ko");
-    fs::write(&source, &program).unwrap();
+    fs::write(&source, program).unwrap();
     let checked = run([OsStr::new("check"), source.as_os_str()]);
     assert!(checked.status.success(), "{checked:?}");
     let executable = directory.join("text");
@@ -599,7 +744,7 @@ fn check_build_run_both_modes(body: &str, expected: &[u8]) {
     )
     .unwrap();
     let manifest = root.join("project.toml");
-    fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"text-bytes\"\nsource-roots = [\"src\"]\n").unwrap();
+    fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"text-bytes\"\nsource-roots = [\"src\"]\n").unwrap();
     let checked = run([
         OsStr::new("check"),
         OsStr::new("--project"),
@@ -639,6 +784,11 @@ fn public_text_extension_requires_import_and_storage_intrinsics_require_host_aut
         (
             "unimported",
             "fun main(): Unit { val length = \"x\".byteLength() }",
+            "L0080",
+        ),
+        (
+            "unimported-checked-plus",
+            r#"fun main(): Unit { val joined = "x".checkedPlus("y") }"#,
             "L0080",
         ),
         (

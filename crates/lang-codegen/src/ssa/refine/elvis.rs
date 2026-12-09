@@ -153,12 +153,14 @@ pub(super) fn returning_scalar_parameter(
         .then_some(payload)
 }
 
-/// A Copyable scalar join from a parameter, local slot, or completed Map lookup.
+/// A Copyable join using an existing nullable representation and a checked fallback:
+/// a parameter, a local slot, a completed Map lookup, or a checked `getOrNull`.
 pub(super) fn copyable_value_join(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
     left: ExpressionId,
     right: ExpressionId,
+    has_initialized_local: impl FnOnce(UnitSymbolId) -> bool,
 ) -> Option<UnitTypeId> {
     let ast = inputs.parsed.ast();
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
@@ -168,74 +170,143 @@ pub(super) fn copyable_value_join(
         }
         Some(expr)
     };
+    let signed_integer_literal = |expr| {
+        let Some(expr) = ungroup(expr) else {
+            return false;
+        };
+        let Ok(node) = ast.expressions().get(expr) else {
+            return false;
+        };
+        let Expression::Prefix {
+            operator: PrefixOperator::Plus | PrefixOperator::Minus,
+            operand,
+            ..
+        } = node.payload()
+        else {
+            return false;
+        };
+        ungroup(*operand).is_some_and(|operand| {
+            ast.expressions().get(operand).is_ok_and(|node| {
+                matches!(node.payload(), Expression::Literal(LiteralKind::Integer(_)))
+            })
+        })
+    };
+    let is_scalar = |kind: &UnitTypeKind| {
+        matches!(kind, UnitTypeKind::Builtin(builtin)
+            if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
+                || crate::ssa::lowering_support::is_integer_builtin(*builtin)
+                || crate::ssa::lowering_support::is_float_builtin(*builtin))
+    };
     let payload = inputs.typed.expression_type(at(expression))?;
     let wrapper = inputs.typed.expression_type(at(left))?;
     let types = inputs.typed.types();
-    let Some(UnitTypeKind::Builtin(kind)) = types.get(payload) else {
-        return None;
-    };
+    let kind = types.get(payload)?;
+    let scalar = is_scalar(kind);
+    let integer = matches!(kind, UnitTypeKind::Builtin(builtin)
+        if crate::ssa::lowering_support::is_integer_builtin(*builtin));
     if inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
         || types.get(wrapper) != Some(&UnitTypeKind::Nullable(payload))
         || inputs.typed.copyability(wrapper) != Copyability::Copyable
-        || !(*kind == BuiltinType::Boolean
-            || *kind == BuiltinType::Char
-            || crate::ssa::lowering_support::is_integer_builtin(*kind)
-            || crate::ssa::lowering_support::is_float_builtin(*kind))
-        || inputs.typed.expression_type(at(right)) != Some(payload)
-        || inputs.typed.expression_falls_through(at(right)) != Some(true)
     {
         return None;
     }
+    let lookup_payload_supported = || {
+        scalar
+            || match kind {
+                UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange) => true,
+                UnitTypeKind::Nominal { declaration, .. } => inputs
+                    .typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|signature| signature.nominal())
+                    .is_some_and(|nominal| {
+                        matches!(
+                            nominal.kind(),
+                            NominalKind::ValueClass | NominalKind::EnumClass
+                        )
+                    }),
+                _ => false,
+            }
+    };
     let source = ungroup(left)?;
     let map_lookup = inputs.typed.map_get(at(source));
-    let local_slot =
-        map_lookup.is_none() && copyable_local_nullable_slot(inputs, source, left, wrapper);
-    if let Some(lookup) = map_lookup {
-        if lookup.expression() != at(source)
+    let mut local_slot = false;
+    if let Some(lookup) = inputs.typed.container_get_or_null(at(source)) {
+        if !lookup_payload_supported()
+            || lookup.expression() != at(source)
+            || lookup.result_type() != wrapper
+        {
+            return None;
+        }
+        if !inputs.typed.expression_falls_through(at(left))? {
+            // A returning index exits before a lookup result can reach the fallback.
+            return Some(payload);
+        }
+    } else if let Some(lookup) = map_lookup {
+        if !lookup_payload_supported()
+            || lookup.expression() != at(source)
             || lookup.value_type() != payload
             || lookup.result_type() != wrapper
             || inputs.typed.expression_falls_through(at(left)) != Some(true)
         {
             return None;
         }
-    } else if !local_slot {
-        let RefineBody::Expression(body) = inputs.body else {
-            return None;
-        };
-        let node = ast.expressions().get(source).ok()?;
-        let span = node.span();
-        let symbol = inputs.references.get(&(span.start(), span.end()))?;
-        if ungroup(body)? != expression
-            || inputs.return_type != payload
-            || !matches!(node.payload(), Expression::Name)
-            || inputs.typed.non_null_use(at(source)).is_some()
-            || !inputs
-                .parameters
-                .iter()
-                .zip(&inputs.modes)
-                .any(|(parameter, mode)| {
-                    parameter == symbol
-                        && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-                })
-        {
+    } else {
+        if !scalar {
             return None;
         }
+        local_slot = copyable_local_nullable_slot(inputs, source, left, wrapper);
+        if !local_slot {
+            let node = ast.expressions().get(source).ok()?;
+            if !matches!(node.payload(), Expression::Name)
+                || inputs.typed.non_null_use(at(source)).is_some()
+            {
+                return None;
+            }
+            let span = node.span();
+            let symbol = inputs.references.get(&(span.start(), span.end()))?;
+            if matches!(kind, UnitTypeKind::Builtin(BuiltinType::Int))
+                && inputs.typed.symbol_type(*symbol) == Some(wrapper)
+                && has_initialized_local(*symbol)
+            {
+                return (inputs.typed.expression_falls_through(at(left)) == Some(true)
+                    && inputs.typed.expression_type(at(right)) == Some(payload)
+                    && inputs.typed.expression_falls_through(at(right)) == Some(true)
+                    && signed_integer_literal(right))
+                .then_some(payload);
+            }
+            let RefineBody::Expression(body) = inputs.body else {
+                return None;
+            };
+            if ungroup(body)? != expression
+                || inputs.return_type != payload
+                || !inputs
+                    .parameters
+                    .iter()
+                    .zip(&inputs.modes)
+                    .any(|(parameter, mode)| {
+                        parameter == symbol
+                            && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
+                    })
+            {
+                return None;
+            }
+        }
+    }
+    if inputs.typed.expression_type(at(right)) != Some(payload)
+        || inputs.typed.expression_falls_through(at(right)) != Some(true)
+    {
+        return None;
     }
     // The fallback cannot move or rebind any of the caller's locals.
     let source = ungroup(right)?;
     match ast.expressions().get(source).ok()?.payload() {
         Expression::Literal(_) | Expression::Name => Some(payload),
-        Expression::Prefix {
-            operator: PrefixOperator::Plus | PrefixOperator::Minus,
-            operand,
-            ..
-        } if (map_lookup.is_some() || local_slot)
-            && crate::ssa::lowering_support::is_integer_builtin(*kind)
-            && matches!(
-                ast.expressions().get(ungroup(*operand)?).ok()?.payload(),
-                Expression::Literal(LiteralKind::Integer(_))
-            ) =>
+        Expression::Prefix { .. }
+            if (map_lookup.is_some() || local_slot)
+                && integer
+                && signed_integer_literal(source) =>
         {
             Some(payload)
         }
@@ -264,11 +335,7 @@ pub(super) fn copyable_value_join(
                                 ParameterMode::Value | ParameterMode::Borrow
                             )
                             && !argument.crosses_thread()
-                            && matches!(types.get(ty), Some(UnitTypeKind::Builtin(kind))
-                            if *kind == BuiltinType::Boolean
-                                || *kind == BuiltinType::Char
-                                || crate::ssa::lowering_support::is_integer_builtin(*kind)
-                                || crate::ssa::lowering_support::is_float_builtin(*kind))
+                            && types.get(ty).is_some_and(is_scalar)
                             && inputs.typed.copyability(ty) == Copyability::Copyable
                             && inputs.typed.expression_type(expression) == Some(ty)
                             && inputs.typed.expression_falls_through(expression) == Some(true)
@@ -309,6 +376,22 @@ pub(super) fn copyable_value_join(
         }
         _ => None,
     }
+}
+
+pub(super) fn initialized_int_val(
+    inputs: &RefineInputs<'_>,
+    kind: VariableKind,
+    declared: UnitTypeId,
+    initializer: ExpressionId,
+) -> bool {
+    let types = inputs.typed.types();
+    kind == VariableKind::Val
+        && matches!(types.get(declared), Some(UnitTypeKind::Nullable(payload))
+            if types.get(*payload) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+        && inputs
+            .typed
+            .expression_falls_through(UnitExpressionId::new(inputs.source_unit, initializer))
+            == Some(true)
 }
 
 /// The ordinary name path must read an existing local value, not synthesize

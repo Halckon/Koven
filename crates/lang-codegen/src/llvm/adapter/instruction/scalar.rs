@@ -1,5 +1,6 @@
 //! Scalar, integer and comparison instruction lowering.
 use super::super::*;
+use inkwell::values::FloatValue;
 
 impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
     FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources>
@@ -42,7 +43,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.lower_integer_range_equal(*left, *right, &results)?
             }
             Operation::CheckedIntegerConvert { operand } => {
-                self.lower_checked_integer_conversion(*operand, &results)?;
+                if !self.lower_float_conversion(*operand, &results)? {
+                    self.lower_checked_integer_conversion(*operand, &results)?;
+                }
             }
             Operation::IntegerBitwise {
                 operator,
@@ -98,14 +101,66 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 FloatOperator::Multiply => self.builder.build_float_mul(left, right, &name)?,
                 FloatOperator::Divide => self.builder.build_float_div(left, right, &name)?,
                 FloatOperator::Remainder => self.builder.build_float_rem(left, right, &name)?,
-                FloatOperator::Negate => {
-                    return Err(unsupported("floating negation has extra operand"));
+                FloatOperator::Minimum => {
+                    self.float_intrinsic("llvm.minimum", &[left, right], &name)?
+                }
+                FloatOperator::Maximum => {
+                    self.float_intrinsic("llvm.maximum", &[left, right], &name)?
+                }
+                unary => {
+                    return Err(unsupported(&format!(
+                        "floating {unary:?} has extra operand"
+                    )));
                 }
             }
         } else {
-            self.builder.build_float_neg(left, &name)?
+            let intrinsic = match operator {
+                FloatOperator::Negate => {
+                    let value = self.builder.build_float_neg(left, &name)?;
+                    self.values.insert(*result, value.into());
+                    return Ok(());
+                }
+                FloatOperator::Abs => "llvm.fabs",
+                FloatOperator::Sqrt => "llvm.sqrt",
+                FloatOperator::Floor => "llvm.floor",
+                FloatOperator::Ceil => "llvm.ceil",
+                FloatOperator::RoundHalfEven => "llvm.roundeven",
+                binary => {
+                    return Err(unsupported(&format!(
+                        "floating {binary:?} lacks its right operand"
+                    )));
+                }
+            };
+            self.float_intrinsic(intrinsic, &[left], &name)?
         };
         self.values.insert(*result, value.into());
         Ok(())
+    }
+
+    /// 以操作数自身位宽重载调用 LLVM 浮点内建函数（SPEC-0879）。
+    pub(super) fn float_intrinsic(
+        &self,
+        name: &str,
+        operands: &[FloatValue<'ctx>],
+        result: &str,
+    ) -> Result<FloatValue<'ctx>, LlvmAdapterError> {
+        let ty = operands[0].get_type();
+        let intrinsic = Intrinsic::find(name)
+            .and_then(|intrinsic| intrinsic.get_declaration(self.llvm, &[ty.into()]))
+            .ok_or_else(|| LlvmAdapterError::Build(format!("无法声明 LLVM intrinsic {name}")))?;
+        let arguments = operands
+            .iter()
+            .map(|operand| BasicMetadataValueEnum::from(*operand))
+            .collect::<Vec<_>>();
+        match self
+            .builder
+            .build_call(intrinsic, &arguments, result)?
+            .try_as_basic_value()
+        {
+            ValueKind::Basic(value) => Ok(value.into_float_value()),
+            ValueKind::Instruction(_) => {
+                Err(LlvmAdapterError::Build(format!("{name} 未返回浮点值")))
+            }
+        }
     }
 }

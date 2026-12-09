@@ -1,0 +1,313 @@
+use std::{ffi::OsStr, fs, path::Path};
+
+use super::{TestDirectory, assert_both_native_entries, run};
+
+#[test]
+fn original_value_class_equality_probe_runs_in_both_entries() {
+    assert_both_native_entries(
+        include_str!("../../../../conformance/probes/p35_value_eq.ko"),
+        b"veq\n",
+    );
+}
+
+#[test]
+fn value_class_equality_compares_recursive_fields_and_evaluates_operands_once() {
+    let source = r#"
+value class Point(val x: Int, val y: Int)
+value class Reading(val point: Point, val weight: Double, val range: IntRange)
+value class OptionalPoint(val point: Point?)
+
+fun left(): Point { println("left"); return Point(1, 2) }
+fun right(): Point { println("right"); return Point(1, 2) }
+fun same(left: Point, right: Point): Boolean = left == right
+fun notANumber(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    if (left() != right()) { error("equal dynamic operands") }
+    val point = Point(1, 2)
+    if (!same(point, Point(1, 2))) { error("equal borrowed operands") }
+    if (same(point, Point(3, 2))) { error("different first field") }
+    if (same(point, Point(1, 3))) { error("different second field") }
+    val positive = Reading(point, 0.0, 1 .. 2)
+    val negative = Reading(Point(1, 2), -0.0, 1 .. 2)
+    if (positive != negative) { error("equal sign-distinct zeros") }
+    if (positive == Reading(Point(2, 1), 0.0, 1 .. 2)) { error("different nested field") }
+    if (positive == Reading(point, 0.0, 1 .. 3)) { error("different range") }
+    val nan = Reading(point, notANumber(0.0), 1 .. 2)
+    if (nan == nan) { error("unordered floating field") }
+    if (OptionalPoint(null) != OptionalPoint(null)) { error("both fields absent") }
+    if (OptionalPoint(point) == OptionalPoint(null)) { error("right field absent") }
+    if (OptionalPoint(null) == OptionalPoint(point)) { error("left field absent") }
+    if (OptionalPoint(point) != OptionalPoint(Point(1, 2))) { error("equal present fields") }
+    if (OptionalPoint(point) == OptionalPoint(Point(2, 1))) { error("different present fields") }
+    println("structural")
+}
+"#;
+    assert_both_native_entries(source, b"left\nright\nstructural\n");
+}
+
+#[test]
+fn value_class_equality_keeps_left_value_when_right_reassigns_its_local() {
+    let source = r#"
+value class Point(val x: Int, val y: Int)
+
+fun compare(change: Boolean): Boolean {
+    var point = Point(1, 2)
+    val same = point == if (change) { point = Point(3, 4); Point(1, 2) } else { Point(7, 8) }
+    if (change && point != Point(3, 4)) { error("right operand did not reassign") }
+    return same
+}
+
+fun main(): Unit {
+    if (!compare(true) || compare(false)) { error("left operand was reread") }
+    println("snapshot")
+}
+"#;
+    assert_both_native_entries(source, b"snapshot\n");
+}
+
+#[test]
+fn value_class_equality_compares_map_presence_fields() {
+    assert_both_native_entries(
+        r#"
+value class OptionalCount(val value: Int?)
+
+fun main(): Unit {
+    var numbers = mutableMapOf<Int, Int>()
+    numbers.put(3, 42)
+    val found = OptionalCount(numbers.get(3))
+    val missing = OptionalCount(numbers.get(4))
+    if (found == OptionalCount(42) && missing == OptionalCount(null) && found != missing && missing != found) {
+        println("map result fields")
+    }
+}
+"#,
+        b"map result fields\n",
+    );
+}
+
+#[test]
+fn copyable_enum_equality_reads_only_matching_payloads_and_specializes_hashable() {
+    assert_both_native_entries(
+        r#"
+enum class Part {
+    Number(value: Long), Alternate(value: Long), Flag(value: Boolean, marker: Char), Empty, Missing
+}
+value class Detail(val part: Part)
+value class Key(val detail: Detail, val position: Int)
+
+fun observe(label: String, value: Part): Part { println(label); return value }
+fun <K: Hashable> equivalent(left: K, right: K): Boolean = left == right
+fun <K: Hashable> distinct(left: K, right: K): Boolean = left != right
+
+fun main(): Unit {
+    val wide = Part.Number(4294967336L)
+    val alternate = Part.Alternate(4294967336L)
+    if (observe("left", wide) != observe("right", Part.Number(4294967336L))) { error("same value") }
+    if (wide == Part.Number(40L)) { error("upper bits") }
+    if (wide == alternate || !(wide != alternate)) { error("different tags") }
+    if (Part.Empty != Part.Empty || Part.Empty == Part.Missing || Part.Empty == wide) { error("empty variants") }
+
+    val flag = Part.Flag(true, '🦀')
+    if (flag != Part.Flag(true, '🦀') || flag == Part.Flag(false, '🦀') || flag == Part.Flag(true, '界')) {
+        error("scalar fields")
+    }
+
+    val original = Key(Detail(wide), 7)
+    val same = Key(Detail(Part.Number(4294967336L)), 7)
+    val changed = Key(Detail(alternate), 7)
+    if (original != same || original == changed || original == Key(Detail(wide), 8)) { error("nested fields") }
+    if (!equivalent(original, same) || equivalent(original, changed) || distinct(original, same) ||
+        !distinct(original, changed) || !equivalent(wide, Part.Number(4294967336L))) {
+        error("Hashable specialization")
+    }
+    println("enum equality")
+}
+"#,
+        b"left\nright\nenum equality\n",
+    );
+}
+
+#[test]
+fn nested_copyable_enum_equality_demands_its_discriminant_without_source_ints() {
+    assert_both_native_entries(
+        r#"
+enum class Part { Number(value: Long), Empty }
+value class Key(val part: Part)
+
+fun equivalent(left: Key, right: Key): Boolean = left == right
+fun <K: Hashable> different(left: K, right: K): Boolean = left != right
+fun key(value: Long): Key = Key(Part.Number(value))
+
+fun main(): Unit {
+    if (!equivalent(key(4294967336L), key(4294967336L)) ||
+        !different(key(4294967336L), key(40L))) {
+        error("nested enum comparison")
+    }
+    println("nested enum without Int operands")
+}
+"#,
+        b"nested enum without Int operands\n",
+    );
+}
+
+#[test]
+fn copyable_enum_equality_compares_inline_value_class_payload_fields() {
+    assert_both_native_entries(
+        r#"value class Detail(val value: Long, val flag: Boolean, val marker: Char, val narrow: IntRange, val wide: LongRange)
+enum class Mark { Bare(value: Long), Number(detail: Detail, code: UByte), Other(detail: Detail, code: UByte), Empty, Missing }
+
+fun same(left: Mark, right: Mark): Boolean = left == right
+fun <K: Hashable> different(left: K, right: K): Boolean = left != right
+fun observe(label: String, value: Mark): Mark { println(label); return value }
+
+fun main(): Unit {
+    val detail = Detail(4294967297L, true, '🦀', 1..3, 9L..<9L)
+    val normalized = Detail(4294967297L, true, '🦀', 1..<4, 5L..<5L)
+    val value = Mark.Number(detail, 2u)
+    val equivalent = Mark.Number(normalized, 2u)
+    if (observe("left", value) != observe("right", equivalent) || !same(value, equivalent) ||
+        different(value, equivalent)) { error("normalized ranges") }
+    if (!different(value, Mark.Number(Detail(1L, true, '🦀', 1..3, 9L..<9L), 2u)) ||
+        value == Mark.Number(Detail(4294967297L, false, '🦀', 1..3, 9L..<9L), 2u) ||
+        value == Mark.Number(Detail(4294967297L, true, '界', 1..3, 9L..<9L), 2u) ||
+        value == Mark.Number(Detail(4294967297L, true, '🦀', 3..5, 9L..<9L), 2u) ||
+        value == Mark.Number(Detail(4294967297L, true, '🦀', 1..3, 9L..9L), 2u) ||
+        value == Mark.Number(detail, 3u)) { error("declared fields") }
+    if (value == Mark.Other(detail, 2u) || Mark.Empty == Mark.Missing || Mark.Empty != Mark.Empty ||
+        Mark.Bare(4294967297L) == Mark.Bare(1L) || Mark.Bare(1L) != Mark.Bare(1L)) {
+        error("mixed variant tags and fields")
+    }
+    println("enum value payload equality")
+}
+"#,
+        b"left\nright\nenum value payload equality\n",
+    );
+}
+
+#[test]
+fn copyable_enum_equality_uses_ieee_for_inline_value_class_payloads() {
+    assert_both_native_entries(
+        r#"value class Measure(val single: Float, val double: Double)
+enum class Reading { Measured(value: Measure), Empty }
+
+fun same(left: Reading, right: Reading): Boolean = left == right
+fun nanFloat(zero: Float): Float = zero / zero
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val plus = Reading.Measured(Measure(0f, 0.0))
+    val minus = Reading.Measured(Measure(-0f, -0.0))
+    val nanF = Reading.Measured(Measure(nanFloat(0f), 0.0))
+    val nanD = Reading.Measured(Measure(0f, nanDouble(0.0)))
+    if (plus != minus || !same(plus, minus)) { error("signed zero") }
+    if (nanF == nanF || !(nanD != nanD) || same(nanD, nanD)) { error("unordered payload") }
+    println("enum IEEE payload equality")
+}
+"#,
+        b"enum IEEE payload equality\n",
+    );
+}
+
+#[test]
+fn nested_enum_equality_replays_the_original_parse_error_source() {
+    assert_both_native_entries(
+        r#"
+import koven.text.ParseError
+import koven.text.parseLong
+
+fun equal(left: Result<Long, ParseError>, right: Result<Long, ParseError>): Boolean = left == right
+fun different(left: Result<Long, ParseError>, right: Result<Long, ParseError>): Boolean = left != right
+
+fun main(): Unit {
+    val invalid = parseLong("1z")
+    val sameOffset = parseLong("2q")
+    if (!equal(invalid, sameOffset) || different(invalid, sameOffset)) { error("equal nested fields") }
+    if (!different(invalid, parseLong("123q"))) { error("different nested fields") }
+    if (equal(invalid, parseLong(""))) { error("different nested tags") }
+    if (equal(invalid, parseLong("19"))) { error("different outer tags") }
+    if (different(parseLong("19"), parseLong("+19"))) { error("equal outer scalar fields") }
+    if (equal(parseLong("19"), parseLong("20"))) { error("different outer scalar fields") }
+    println("nested parse error equality")
+}
+"#,
+        b"nested parse error equality\n",
+    );
+}
+
+#[test]
+fn nested_enum_equality_continues_to_the_outer_sibling_field() {
+    assert_both_native_entries(
+        r#"
+enum class Severity { Code(code: Long), Unset }
+enum class Record { Log(severity: Severity, count: Long), Empty }
+
+fun equal(left: Record, right: Record): Boolean = left == right
+
+fun main(): Unit {
+    val left = Record.Log(Severity.Code(4294967336L), 3L)
+    if (!equal(left, Record.Log(Severity.Code(4294967336L), 3L))) { error("equal fields") }
+    if (equal(left, Record.Log(Severity.Code(4294967336L), 4L))) { error("outer sibling field") }
+    if (equal(left, Record.Log(Severity.Code(40L), 3L))) { error("nested wide field") }
+    if (equal(left, Record.Log(Severity.Unset, 3L))) { error("nested tag") }
+    if (equal(left, Record.Empty)) { error("outer tag") }
+    println("nested enum fields")
+}
+"#,
+        b"nested enum fields\n",
+    );
+}
+
+#[test]
+fn nested_enum_equality_preserves_existing_payload_and_expansion_boundaries() {
+    for (declarations, left, right) in [
+        (
+            "enum class Inner { Number(number: Int), Empty }\n\
+             enum class Outer { First(first: Inner), Second(second: Inner) }",
+            "Outer.First(Inner.Number(1))",
+            "Outer.Second(Inner.Empty)",
+        ),
+        (
+            "enum class Outer { Number(number: Float), Empty }",
+            "Outer.Number(1f)",
+            "Outer.Empty",
+        ),
+        (
+            "enum class Outer { Text(text: String), Empty }",
+            "Outer.Text(\"owned\".clone())",
+            "Outer.Empty",
+        ),
+    ] {
+        let directory = TestDirectory::create();
+        let source = directory.join("main.ko");
+        let comparison = directory.join("comparison");
+        let fixture = format!(
+            "{declarations}\n\
+             fun equal(left: Outer, right: Outer): Boolean = left == right\n\
+             fun main(): Unit {{ if (equal({left}, {right})) {{ println(\"equal\") }} }}"
+        );
+        let build = |output: &Path| {
+            run([
+                OsStr::new("build"),
+                source.as_os_str(),
+                OsStr::new("-o"),
+                output.as_os_str(),
+            ])
+        };
+        fs::write(&source, fixture.replace("left == right", "false")).unwrap();
+        let control = build(&directory.join("control"));
+        assert_eq!(control.status.code(), Some(0), "{fixture}\n{control:?}");
+
+        fs::write(&source, &fixture).unwrap();
+        let checked = run([OsStr::new("check"), source.as_os_str()]);
+        assert_eq!(checked.status.code(), Some(0), "{fixture}\n{checked:?}");
+        let built = build(&comparison);
+        assert_eq!(built.status.code(), Some(2), "{fixture}\n{built:?}");
+        assert!(
+            String::from_utf8_lossy(&built.stderr).contains("UnsupportedNode"),
+            "{fixture}\n{built:?}"
+        );
+        assert!(!comparison.exists());
+        assert!(!directory.join("comparison.dSYM").exists());
+    }
+}

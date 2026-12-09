@@ -72,7 +72,7 @@ impl Checker<'_> {
                 )
             })
     }
-    fn named_callable(&self, expression: ExpressionId) -> Option<UnitCallableTarget> {
+    pub(super) fn named_callable(&self, expression: ExpressionId) -> Option<UnitCallableTarget> {
         let node = self.parsed.ast().expressions().get(expression).ok()?;
         let (span, explicit) = match node.payload() {
             Expression::Name => (node.span(), false),
@@ -517,7 +517,9 @@ impl Checker<'_> {
             }
             let direct = matches!(
                 self.parsed.ast().expressions().get(value)?.payload(),
-                Expression::Name | Expression::Lambda { .. }
+                Expression::Name
+                    | Expression::Lambda { .. }
+                    | Expression::CallableReference { receiver: None, .. }
             );
             let ty = self.callable_type(id);
             let span = self.parsed.ast().expressions().get(id)?.span();

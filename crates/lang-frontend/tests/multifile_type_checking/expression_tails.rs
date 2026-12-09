@@ -176,10 +176,14 @@ fn remaining_expression_tails_publish_stable_types_and_traverse_cross_file_child
             Some(UnitTypeKind::Builtin(BuiltinType::IntRange))
         ));
     }
+    // Guide 07 顶层函数引用：跨文件唯一的非泛型顶层函数发布完整函数类型；绑定成员引用仍延迟。
+    assert!(matches!(
+        expression_kind("::target"),
+        Some(UnitTypeKind::Function { parameters, .. }) if parameters.len() == 1
+    ));
     for (text, reason) in [
         ("produce() as Long", DeferredReason::CastOrTypeTest),
         ("produce()?", DeferredReason::ErrorPropagation),
-        ("::target", DeferredReason::OverloadSelection),
         ("this::ping", DeferredReason::OverloadSelection),
         ("produce() to produce()", DeferredReason::Call),
         ("produce() in produce()", DeferredReason::Call),
@@ -225,7 +229,7 @@ fn remaining_expression_tails_publish_stable_types_and_traverse_cross_file_child
     let expected = [
         ("produce() as Long", "L0165", false),
         ("produce()?", "L0085", true),
-        ("::target", "L0165", false),
+        // `::target` 已完整定型，不再是 final 根（Guide 07）。
         ("this::ping", "L0165", false),
         ("produce() to produce()", "L0165", false),
         ("produce() in produce()", "L0165", false),

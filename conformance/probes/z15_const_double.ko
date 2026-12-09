@@ -1,0 +1,6 @@
+const val HALF: Double = 0.5
+const val NEGATIVE_ZERO: Double = -0.0
+
+fun main(): Unit {
+    if (HALF * 3.0 == 1.5 && "${NEGATIVE_ZERO}" == "-0.0") { println("const-double") }
+}

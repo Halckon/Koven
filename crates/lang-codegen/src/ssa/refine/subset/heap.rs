@@ -144,7 +144,9 @@ impl Checker<'_, '_> {
             )) => true,
             Some(UnitTypeKind::Nullable(inner)) => {
                 self.nothing(*inner)
+                    || self.unit(*inner)
                     || self.nullable_scalar_inner(*inner)
+                    || self.enum_type(*inner)
                     || self.range_type(*inner)
                     || self.value_class_seen(*inner, active)
                     || self.view_inner_seen(*inner, active)

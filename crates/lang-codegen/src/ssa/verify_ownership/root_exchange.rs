@@ -468,8 +468,18 @@ pub(in crate::ssa) mod integer {
         let [EntityType::Value(target), EntityType::Value(failed)] = results else {
             return false;
         };
-        is_bitwise_integer(module, value_type(function, operand))
-            && is_bitwise_integer(module, Some(*target))
+        // SPEC-0882/0883：任一端可为 Float/Double/Char；精确组合由前端转换事实固定。
+        let numeric = |ty: Option<SsaTypeId>| {
+            is_bitwise_integer(module, ty)
+                || ty.is_some_and(|ty| {
+                    matches!(
+                        module.type_kind(ty),
+                        Some(SsaTypeKind::Float32 | SsaTypeKind::Float64 | SsaTypeKind::Char)
+                    )
+                })
+        };
+        numeric(value_type(function, operand))
+            && numeric(Some(*target))
             && is_boolean(module, *failed)
     }
 

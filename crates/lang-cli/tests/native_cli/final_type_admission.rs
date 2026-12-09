@@ -104,12 +104,12 @@ fn assert_numeric_range_probe() {
 
 #[test]
 fn single_deferred_user_message_build_preserves_source_root() {
-    let deferred = support::deferred_call_probe();
+    let deferred = support::deferred_user_message_probe();
     let mut cases = Vec::new();
     for (probe, message) in [
         (
             &deferred,
-            "type checking could not complete: the call's type is unresolved",
+            "type checking could not complete: the value representation of Any is unresolved",
         ),
         (
             &PROBES[2],
@@ -146,55 +146,52 @@ fn single_deferred_user_message_build_preserves_source_root() {
     support::assert_rejections_count(&cases, 1, 4);
 }
 
-// SPEC-0323: only invoke the compiler's build command, never a produced artifact.
 #[test]
-fn single_static_recovery_build_preserves_source_roots() {
-    let mut cases = Vec::new();
-    let mut companion_cases = Vec::new();
-    for (index, probe) in support::static_recovery_probes().iter().enumerate() {
+fn single_static_recovery_preserves_source_roots() {
+    for (name, text, stdout) in [
+        (
+            "p28_companion.ko",
+            support::COMPANION_SOURCE,
+            b"companion\n".as_slice(),
+        ),
+        (
+            "p16_result_q.ko",
+            support::PROPAGATION_SOURCE,
+            b"question\n".as_slice(),
+        ),
+    ] {
         for format in ["human", "json"] {
             let directory = TestDirectory::create();
-            let source = directory.join(probe.name);
-            let executable = directory.join("rejected-program");
-            fs::write(&source, probe.text.as_bytes()).expect("original fixture write");
+            let source = directory.join(name);
+            fs::write(&source, text.as_bytes()).expect("original fixture write");
             let before = directory_snapshot(&directory.0);
-            let format_option = format!("--message-format={format}");
             let output = run([
-                OsStr::new(&format_option),
-                OsStr::new("build"),
+                OsStr::new(&format!("--message-format={format}")),
+                OsStr::new("run"),
                 source.as_os_str(),
-                OsStr::new("-o"),
-                executable.as_os_str(),
             ]);
-            eprintln!("SPEC-0341 {} build {format}: {output:?}", probe.name);
-            if index == 0 {
-                companion_cases.push((
-                    output,
-                    before,
-                    directory_snapshot(&directory.0),
-                    executable.exists(),
-                ));
-                continue;
-            }
-            cases.push(RejectionCase {
-                context: format!("SPEC-0323 {} build {format}", probe.name),
-                output,
-                format,
-                expected: expected_diagnostic(probe, source.to_str().unwrap(), ""),
-                before,
-                after: directory_snapshot(&directory.0),
-                executable_exists: executable.exists(),
-            });
+            support::assert_static_run(&output, stdout);
+            assert_eq!(directory_snapshot(&directory.0), before);
         }
     }
-    assert_eq!(companion_cases.len(), 2, "original p28 renderer slots");
-    assert_eq!(cases.len(), 2, "original p16 renderer slots");
-    for (output, before, after, executable_exists) in companion_cases {
-        assert!(!executable_exists, "unexpected companion executable");
-        assert_eq!(after, before, "original source and directory bytes");
-        support::assert_companion_capability_rejection(&output, 2, "native");
+}
+
+#[test]
+fn generic_companions_keep_distinct_nominal_owners() {
+    super::assert_both_native_entries(
+        r#"class Left<T> {
+    companion { fun <U> select(own value: U): U = value }
+}
+class Right {
+    companion { fun select(value: Int): Int = value + 1 }
+}
+fun main(): Unit {
+    if (Left.select(20) == 20 && Left.select(22L) == 22L && Right.select(21) == 22) {
+        println("distinct")
     }
-    support::assert_rejections_count(&cases, 1, 2);
+}"#,
+        b"distinct\n",
+    );
 }
 
 #[test]

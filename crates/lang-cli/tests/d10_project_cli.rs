@@ -51,7 +51,7 @@ fn build_project(
 ) -> (Project, std::path::PathBuf) {
     let project = Project::new();
     let manifest = project.0.join("project.toml");
-    fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"d10-project\"\nsource-roots = [\"src\"]\n").unwrap();
+    fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"d10-project\"\nsource-roots = [\"src\"]\n").unwrap();
     let (callee_path, entry_path) = if callee_first {
         ("A.ko", "Z.ko")
     } else {
@@ -141,7 +141,7 @@ fn single_file_and_single_source_project_preserve_nested_exchange_results() {
             );
             fs::write(&source, &text).unwrap();
             let manifest = project.0.join("project.toml");
-            fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"entry-parity\"\nsource-roots = [\"src\"]\n").unwrap();
+            fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"entry-parity\"\nsource-roots = [\"src\"]\n").unwrap();
             let expected = if parent == 0 {
                 "first\nkept\n"
             } else if order == 0 {

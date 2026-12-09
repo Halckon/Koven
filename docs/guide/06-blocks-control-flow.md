@@ -1,8 +1,8 @@
-# Koven v0.47：Block 与控制流
+# Koven v0.69：Block 与控制流
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.69） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.69 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Block 与函数 Body
 
@@ -296,6 +296,8 @@ AST 形状提前伪造结论。
   interface 的普通 classifier，也不能出现在 supertype、泛型实参或公开签名中；只允许作为
   `is` / `!is` 的目标和 smart-cast 后的内部流类型。其 runtime 公共类型始终是 `E<...>`；
   其他显式 TypeRef 位置使用 L0114，而不是把 case type 当作 root enum 的别名。
+- 泛型 enum 的 `is E.Case` 不写类型实参时，从 subject 已知的 `E<...>` 取实参；写出时必须与 subject
+  的实参逐一相同，否则按无合法关系报 L0106。case 测试不做运行时泛型实参判定。
 - enum 本体作用域内可写短名 `C`；外部源码必须写限定名 `E.C`。同一限定拼写在值位置表示
   case value/constructor，在 `is` / `!is` 的目标位置表示 case type。名称阶段解析完整限定链，
   不允许把“首段已解析、尾段 deferred”伪装为成功；跨 package 的前缀展开仍后置 跨文件名称规则。

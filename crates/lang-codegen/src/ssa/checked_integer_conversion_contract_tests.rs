@@ -77,9 +77,21 @@ fn rejects_non_language_integer_source() {
     );
 }
 
+/// SPEC-0883：Char 码点转换（`c.code`、`Char(code)`）两端为 Char；精确组合由前端事实固定。
 #[test]
-fn rejects_char_target() {
-    assert_invalid(integer(), vec![SsaTypeKind::Char, SsaTypeKind::Boolean]);
+fn accepts_char_code_point_ends() {
+    for (source, target) in [
+        (SsaTypeKind::Char, integer()),
+        (integer(), SsaTypeKind::Char),
+    ] {
+        verify_program(&fixture(source, vec![target, SsaTypeKind::Boolean]))
+            .expect("Char code point conversion contract");
+    }
+}
+
+#[test]
+fn rejects_unit_target() {
+    assert_invalid(integer(), vec![SsaTypeKind::Unit, SsaTypeKind::Boolean]);
 }
 
 #[test]

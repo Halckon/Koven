@@ -3,7 +3,8 @@ use super::constant_value::{ConstValue as Value, decode_char_literal, decode_tex
 use crate::{
     ast::ExpressionId,
     parser::{
-        BinaryOperator, Expression, IntegerLiteralKind, LiteralKind, PrefixOperator, StringPart,
+        BinaryOperator, Expression, FloatLiteralKind, IntegerLiteralKind, LiteralKind,
+        PrefixOperator, StringPart,
     },
     source::Span,
 };
@@ -34,6 +35,23 @@ enum Step<Id> {
     Binary(BinaryOperator, Value, Span),
 }
 
+/// 浮点字面量按其后缀定型并取 IEEE 754 位模式；类型检查已拒绝非有限值。
+fn float_value(text: &str, kind: FloatLiteralKind) -> Option<Value> {
+    let digits = super::float_literal_core(text, kind)?;
+    match kind {
+        FloatLiteralKind::Float => digits
+            .parse::<f32>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(|value| Value::Float(value.to_bits())),
+        FloatLiteralKind::Double => digits
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(|value| Value::Double(value.to_bits())),
+    }
+}
+
 pub(super) fn evaluate<C: ConstantEvaluationContext>(
     context: &mut C,
     root: C::Id,
@@ -56,6 +74,9 @@ pub(super) fn evaluate<C: ConstantEvaluationContext>(
                     }
                     Expression::Literal(LiteralKind::Integer(kind)) => {
                         value = context.integer_value(expression, span, kind, false)?;
+                    }
+                    Expression::Literal(LiteralKind::Float(kind)) => {
+                        value = float_value(context.text(span)?, kind);
                     }
                     Expression::Literal(LiteralKind::Char) => {
                         value = decode_char_literal(context.text(span)?).map(Value::Char);

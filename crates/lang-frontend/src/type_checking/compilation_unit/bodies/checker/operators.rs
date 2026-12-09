@@ -140,6 +140,18 @@ impl BodyChecker<'_> {
                 unit_lambda_tail,
             );
         }
+        if expression.operator == BinaryOperator::To
+            && let Some(pair) = self.names.builtin_pair_declaration()
+        {
+            return self.check_pair_operator(
+                source,
+                expression,
+                pair,
+                expected,
+                expected_span,
+                return_type,
+            );
+        }
         let BinaryExpression {
             expression,
             left,
@@ -605,27 +617,59 @@ impl BodyChecker<'_> {
         let equality = matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual);
         let left_null = equality && self.is_null_comparison_literal(source, left)?;
         let right_null = equality && self.is_null_comparison_literal(source, right)?;
-        let (left_result, right_result) = if left_null && !right_null {
-            let right_result = self.check_expression(source, right, None, None, return_type)?;
-            let expected = self.null_comparison_expected(source, right, right_result.ty);
-            (
-                self.check_expression(source, left, expected, None, return_type)?,
-                right_result,
-            )
-        } else {
-            let left_result = self.check_expression(source, left, None, None, return_type)?;
-            let left_exits = self.has_pending_expression_exit(source, left, left_result)?;
-            let expected = if right_null && !left_null {
-                self.null_comparison_expected(source, left, left_result.ty)
+        let contextual_map_key = matches!(operator, BinaryOperator::In | BinaryOperator::NotIn)
+            && !self.contextual_integer_types(source, left)?.is_empty();
+        // SPEC-0885：算术、比较与相等运算中，单侧整数字面量随对侧整数定型（左右对称）。
+        let literal_operands = matches!(
+            operator,
+            BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::Remainder
+                | BinaryOperator::Less
+                | BinaryOperator::Greater
+                | BinaryOperator::LessEqual
+                | BinaryOperator::GreaterEqual
+                | BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+        );
+        let left_literal =
+            literal_operands && !self.contextual_integer_types(source, left)?.is_empty();
+        let right_literal =
+            literal_operands && !self.contextual_integer_types(source, right)?.is_empty();
+        let left_literal_only = left_literal && !right_literal;
+        let (left_result, right_result) =
+            if left_null && !right_null || contextual_map_key || left_literal_only {
+                let right_result = self.check_expression(source, right, None, None, return_type)?;
+                // An integer literal has no writes or exits. Select its width from the other side.
+                let expected = if contextual_map_key {
+                    self.map_parts(right_result.ty).map(|(_, key, _)| key)
+                } else if left_literal_only {
+                    self.literal_operand_expected(source, left, right_result.ty)?
+                } else {
+                    self.null_comparison_expected(source, right, right_result.ty)
+                };
+                (
+                    self.check_expression(source, left, expected, None, return_type)?,
+                    right_result,
+                )
             } else {
-                None
+                let left_result = self.check_expression(source, left, None, None, return_type)?;
+                let left_exits = self.has_pending_expression_exit(source, left, left_result)?;
+                let expected = if right_null && !left_null {
+                    self.null_comparison_expected(source, left, left_result.ty)
+                } else if right_literal && !left_literal {
+                    self.literal_operand_expected(source, right, left_result.ty)?
+                } else {
+                    None
+                };
+                let right_result =
+                    self.check_loop_paths(left_result.falls_through, left_exits, |checker| {
+                        checker.check_expression(source, right, expected, None, return_type)
+                    })?;
+                (left_result, right_result)
             };
-            let right_result =
-                self.check_loop_paths(left_result.falls_through, left_exits, |checker| {
-                    checker.check_expression(source, right, expected, None, return_type)
-                })?;
-            (left_result, right_result)
-        };
         let pending_exit = self.has_pending_expression_exit(source, left, left_result)?
             && self.has_pending_expression_exit(source, right, right_result)?;
         self.note_pending_exit(
@@ -647,6 +691,15 @@ impl BodyChecker<'_> {
             operator_span,
             left_result,
             right_result,
+        )? {
+            return Ok(result);
+        }
+        if let Some(result) = self.check_map_membership(
+            source,
+            expression,
+            operator,
+            (left, left_result),
+            (right, right_result),
         )? {
             return Ok(result);
         }
@@ -674,12 +727,12 @@ impl BodyChecker<'_> {
             | BinaryOperator::Greater
             | BinaryOperator::LessEqual
             | BinaryOperator::GreaterEqual => (left_result.ty == right_result.ty
-                && (self.is_numeric(left_result.ty)
-                    || self.is_builtin(left_result.ty, BuiltinType::Char)))
+                && self.is_orderable(left_result.ty))
             .then_some(boolean),
-            BinaryOperator::Equal | BinaryOperator::NotEqual => (self
+            BinaryOperator::Equal | BinaryOperator::NotEqual => ((self
                 .assignable(left_result.ty, right_result.ty)
                 || self.assignable(right_result.ty, left_result.ty))
+                && (left_null || right_null || !self.rejects_equality(left_result, right_result)))
             .then_some(boolean),
             BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr => (self
                 .is_builtin(left_result.ty, BuiltinType::Boolean)

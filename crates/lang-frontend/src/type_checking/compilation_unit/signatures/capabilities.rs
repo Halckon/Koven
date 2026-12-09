@@ -7,8 +7,8 @@ use crate::{
     parser::{Item, TypeRef},
     source::Span,
     type_checking::{
-        BuiltinType, Capability, DeferredReason, ExternalTypeBinding, IntrinsicTypeConstructor,
-        NominalKind, TypeCheckingError, UnitTypeRefId,
+        BuiltinType, Capability, Copyability, DeferredReason, ExternalTypeBinding,
+        IntrinsicTypeConstructor, NominalKind, TypeCheckingError, UnitTypeRefId,
     },
 };
 
@@ -471,7 +471,37 @@ impl SignatureCollector<'_> {
                         UnitTypeParameterBound::Capability(Capability::Hashable) => {
                             if self.has_unbound_external_head(argument) {
                                 CapabilityState::Unknown
-                            } else if self.is_hashable_type(argument) {
+                            } else if self
+                                .is_hashable_type_with_inline_errors(argument, invalid_inline)
+                            {
+                                CapabilityState::Yes
+                            } else {
+                                CapabilityState::No
+                            }
+                        }
+                        UnitTypeParameterBound::Capability(Capability::Equatable) => {
+                            if self.has_unbound_external_head(argument) {
+                                CapabilityState::Unknown
+                            } else if self
+                                .is_equatable_type_with_inline_errors(argument, invalid_inline)
+                            {
+                                CapabilityState::Yes
+                            } else {
+                                CapabilityState::No
+                            }
+                        }
+                        UnitTypeParameterBound::Capability(Capability::Comparable) => {
+                            if self.has_unbound_external_head(argument) {
+                                CapabilityState::Unknown
+                            } else if crate::type_checking::compilation_unit::hashability::is_comparable_type(
+                                &self.types,
+                                argument,
+                                |symbol| {
+                                    self.type_parameters
+                                        .get(&symbol)
+                                        .map(|parameter| parameter.bound())
+                                },
+                            ) {
                                 CapabilityState::Yes
                             } else {
                                 CapabilityState::No
@@ -507,6 +537,16 @@ impl SignatureCollector<'_> {
                     codes::HASHABLE_TYPE_ARGUMENT_BOUND,
                     "type argument does not satisfy its Hashable bound",
                     "Hashable bound declared here",
+                ),
+                UnitTypeParameterBound::Capability(Capability::Equatable) => (
+                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                    "type argument does not satisfy its Equatable bound",
+                    "Equatable bound declared here",
+                ),
+                UnitTypeParameterBound::Capability(Capability::Comparable) => (
+                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                    "type argument does not satisfy its Comparable bound",
+                    "Comparable bound declared here",
                 ),
                 _ => continue,
             };
@@ -722,17 +762,54 @@ impl SignatureCollector<'_> {
     }
 
     pub(super) fn is_hashable_type(&self, ty: UnitTypeId) -> bool {
-        match self.types.get(ty) {
-            Some(UnitTypeKind::Builtin(
-                BuiltinType::Int | BuiltinType::Boolean | BuiltinType::Char | BuiltinType::String,
-            )) => true,
-            Some(UnitTypeKind::TypeParameter(symbol)) => {
-                self.type_parameters.get(symbol).is_some_and(|parameter| {
+        self.is_hashable_type_with_inline_errors(ty, &self.invalid_inline_nominals)
+    }
+
+    fn is_hashable_type_with_inline_errors(
+        &self,
+        ty: UnitTypeId,
+        invalid_inline: &BTreeSet<DeclarationId>,
+    ) -> bool {
+        crate::type_checking::compilation_unit::hashability::is_hashable_type(
+            &self.types,
+            ty,
+            |declaration| self.nominals.get(&declaration),
+            |symbol| {
+                self.type_parameters.get(&symbol).is_some_and(|parameter| {
                     parameter.bound() == UnitTypeParameterBound::Capability(Capability::Hashable)
                 })
-            }
-            _ => false,
-        }
+            },
+            |ty| match self.copyability(ty, None, invalid_inline) {
+                CapabilityState::Yes => Copyability::Copyable,
+                CapabilityState::No => Copyability::MoveOnly,
+                CapabilityState::Unknown => Copyability::Unknown,
+                CapabilityState::Error => Copyability::Error,
+            },
+        )
+    }
+
+    /// SPEC-0896：签名阶段的 Equatable 判定，与函数体阶段共用同一保守子集。
+    fn is_equatable_type_with_inline_errors(
+        &self,
+        ty: UnitTypeId,
+        invalid_inline: &BTreeSet<DeclarationId>,
+    ) -> bool {
+        crate::type_checking::compilation_unit::hashability::is_equatable_type(
+            &self.types,
+            ty,
+            |declaration| self.nominals.get(&declaration),
+            |symbol| {
+                self.type_parameters
+                    .get(&symbol)
+                    .map(|parameter| parameter.bound())
+            },
+            |ty| match self.copyability(ty, None, invalid_inline) {
+                CapabilityState::Yes => Copyability::Copyable,
+                CapabilityState::No => Copyability::MoveOnly,
+                CapabilityState::Unknown => Copyability::Unknown,
+                CapabilityState::Error => Copyability::Error,
+            },
+        )
     }
 }
 

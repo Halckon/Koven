@@ -31,7 +31,7 @@ mod text_extension;
 mod text_primitive;
 
 #[derive(Clone, Copy)]
-struct ArgumentCheckStart {
+pub(super) struct ArgumentCheckStart {
     diagnostics: usize,
     deferred_facts: usize,
 }
@@ -55,7 +55,7 @@ impl BodyChecker<'_> {
         self.unresolved_call()
     }
 
-    fn argument_check_start(&self) -> ArgumentCheckStart {
+    pub(super) fn argument_check_start(&self) -> ArgumentCheckStart {
         ArgumentCheckStart {
             diagnostics: self.diagnostics.len(),
             deferred_facts: self.deferred_facts.len(),
@@ -107,7 +107,20 @@ impl BodyChecker<'_> {
         )? {
             return Ok(result);
         }
+        let mut text_receiver_start = None;
         if let Some(result) = self.check_integer_operation_call(
+            source,
+            expression,
+            call_span,
+            callee,
+            type_arguments,
+            arguments,
+            return_type,
+            &mut text_receiver_start,
+        )? {
+            return Ok(result);
+        }
+        if let Some(result) = self.check_string_clone_call(
             source,
             expression,
             call_span,
@@ -118,10 +131,9 @@ impl BodyChecker<'_> {
         )? {
             return Ok(result);
         }
-        if let Some(result) = self.check_string_clone_call(
+        if let Some(result) = self.check_box_unbox_call(
             source,
             expression,
-            call_span,
             callee,
             type_arguments,
             arguments,
@@ -157,7 +169,7 @@ impl BodyChecker<'_> {
                 _ => None,
             })
             .cloned();
-        let argument_start = self.argument_check_start();
+        let argument_start = text_receiver_start.unwrap_or_else(|| self.argument_check_start());
         let (explicit_types, explicit_storage_failures) =
             self.resolve_explicit_call_types(source, type_arguments)?;
         let mut candidates = match target.clone() {
@@ -840,12 +852,69 @@ impl BodyChecker<'_> {
                     .chain(candidate.receiver.iter_mut().map(|(_, ty)| ty)),
             )?;
         }
+        self.note_typed_box_shared_call(
+            source, expression, callee, arguments, &candidate, mapping,
+        )?;
         self.record_call(source, expression, callee, arguments, &candidate, mapping);
         Ok(ExpressionCheck {
             ty: candidate.return_type,
             falls_through: self.call_operands_fall_through(source, callee, arguments)?
                 && !self.is_builtin(candidate.return_type, BuiltinType::Nothing),
         })
+    }
+
+    /// 刷新分支把 `Box.value` 定型为普通只读投影；对借用 enum 载荷中的 Box 字段，
+    /// 仍发布与 main 普通分支相同的 Box 共享调用事实，供所有权与 `borrowed_box` 降级使用。
+    fn note_typed_box_shared_call(
+        &mut self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+        callee: ExpressionId,
+        arguments: &[CallArgument],
+        candidate: &CallCandidate,
+        mapping: &[usize],
+    ) -> Result<(), CompilationUnitTypeError> {
+        let [argument] = arguments else {
+            return Ok(());
+        };
+        let operand = UnitExpressionId::new(source, argument.value);
+        let (UnitCallTarget::Declaration(declaration), [parameter], Some(&box_receiver)) = (
+            candidate.target,
+            candidate.parameters.as_slice(),
+            self.parts.box_value_receivers.get(&operand),
+        ) else {
+            return Ok(());
+        };
+        let callee_node = self
+            .file(source)
+            .ast()
+            .expressions()
+            .get(callee)
+            .map_err(TypeCheckingError::from)?;
+        if mapping != [0]
+            || argument.mode_marker.is_some()
+            || !matches!(callee_node.payload(), Expression::Name)
+            || candidate.receiver.is_some()
+            || !candidate.type_parameters.is_empty()
+            || !candidate.instance_arguments.is_empty()
+            || !candidate.cross_thread_parameters.is_empty()
+            || candidate.result_source != crate::type_checking::CallableResultSource::Owned
+            || parameter.mode != ParameterMode::Borrow
+            || self.parts.expression_types.get(&operand) != Some(&parameter.ty)
+            || self.reference(source, callee_node.span(), Namespace::Value)
+                != Some(&UnitReferenceTarget::Declaration(declaration))
+            || !self.is_borrowed_enum_box_field(box_receiver)?
+        {
+            return Ok(());
+        }
+        self.parts
+            .deferred_box_payload_reads
+            .insert(operand, (box_receiver, parameter.ty));
+        self.parts.deferred_box_shared_calls.insert(
+            UnitExpressionId::new(source, expression),
+            (declaration, operand),
+        );
+        Ok(())
     }
 
     fn is_borrowed_enum_box_field(

@@ -1,0 +1,26 @@
+fun fill(): Receiver<String> {
+    val (sender, receiver) = channel<String>()
+    val clone = sender.clone()
+    if (!sender.send("a")) {
+        error("original sender rejected message")
+    }
+    if (!clone.send("b")) {
+        error("cloned sender rejected message")
+    }
+    return receiver
+}
+
+fun main(): Unit {
+    val receiver = fill()
+    val first = receiver.receive()
+    val second = receiver.receive()
+    if ((first == "a" && second == "b") || (first == "b" && second == "a")) {
+        println("received a+b")
+    } else {
+        error("expected both queued messages")
+    }
+    if (receiver.receive() != null) {
+        error("closed channel returned a third message")
+    }
+    println("closed and empty")
+}

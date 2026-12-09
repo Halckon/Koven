@@ -4,12 +4,12 @@
 mod tests;
 
 use crate::{
-    name_resolution::SourceUnitId,
+    name_resolution::{DeclarationId, SourceUnitId},
     ownership_checking::{
         ConstructionDeliveryKind, ConstructionRootKind, UnitConstructionDeliveryEffect,
         UnitConstructionOwnershipPlan, UnitConstructionRootDropObligation,
     },
-    parser::{Expression, ParsedFile},
+    parser::{BinaryOperator, Expression, ParsedFile},
     type_checking::{
         BuiltinType, Copyability, ExpressionCategory, NominalKind, UnitConstructionDescriptor,
         UnitConstructionTarget, UnitTypeKind,
@@ -22,10 +22,11 @@ pub(super) fn validate_constructions<'descriptor>(
     parsed: &ParsedFile,
     source_unit: SourceUnitId,
     typed: &crate::type_checking::CompilationUnitTypes,
+    builtin_pair: Option<DeclarationId>,
     descriptors: impl IntoIterator<Item = &'descriptor UnitConstructionDescriptor>,
 ) -> Result<(), OwnershipCheckingError> {
     for descriptor in descriptors {
-        validate_construction(parsed, source_unit, typed, descriptor)?;
+        validate_construction(parsed, source_unit, typed, builtin_pair, descriptor)?;
     }
     Ok(())
 }
@@ -34,6 +35,7 @@ fn validate_construction(
     parsed: &ParsedFile,
     source_unit: SourceUnitId,
     typed: &crate::type_checking::CompilationUnitTypes,
+    builtin_pair: Option<DeclarationId>,
     descriptor: &UnitConstructionDescriptor,
 ) -> Result<(), OwnershipCheckingError> {
     let expression = descriptor.expression();
@@ -55,6 +57,16 @@ fn validate_construction(
             .iter()
             .map(|argument| argument.value)
             .collect::<Vec<_>>(),
+        Expression::Binary {
+            left,
+            operator: BinaryOperator::To,
+            right,
+            ..
+        } if builtin_pair
+            .is_some_and(|pair| descriptor.target() == UnitConstructionTarget::Nominal(pair)) =>
+        {
+            vec![*left, *right]
+        }
         Expression::Name | Expression::Member { .. } if descriptor.arguments().is_empty() => {
             Vec::new()
         }
@@ -381,7 +393,13 @@ pub(super) fn collect_validated(
                 source_unit: source.id().index(),
             })?;
         if let Some(descriptors) = construction_descriptors.get(&source.id()) {
-            validate_constructions(input.parsed(), source.id(), typed, descriptors.values())?;
+            validate_constructions(
+                input.parsed(),
+                source.id(),
+                typed,
+                names.builtin_pair_declaration(),
+                descriptors.values(),
+            )?;
         }
     }
     Ok(construction_descriptors)

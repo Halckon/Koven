@@ -30,7 +30,7 @@ fn run_case(source: &str, expected: &[u8]) {
     fs::write(&source_path, source).unwrap();
     fs::write(
         directory.path().join("project.toml"),
-        "schema = \"koven.project\"\nversion = 1\n[project]\n\
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\n\
          name = \"generic-value\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();

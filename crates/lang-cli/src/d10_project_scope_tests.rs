@@ -29,14 +29,24 @@ impl Drop for Directory {
 }
 #[test]
 fn real_project_keeps_standard_facts_outside_the_split_envelope() {
-    const PROJECT_SOURCE_COUNT: usize = 6;
+    // The full standard package check needs a larger stack than the default test thread.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(assert_real_project_keeps_standard_facts_outside_the_split_envelope)
+        .expect("start the project audit")
+        .join()
+        .unwrap();
+}
+
+fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
+    const PROJECT_SOURCE_COUNT: usize = 11;
     for body in [
         "val parentOld = replace(&a, \"parent\"); var inner = childCount; while(inner > 0) { val old = replace(&a, \"next\"); inner -= 1 }; outer -= 1",
         "var inner = childCount; while(inner > 0) { val old = replace(&a, \"next\"); inner -= 1 }; val parentOld = replace(&a, \"parent\"); outer -= 1",
     ] {
         let d = Directory::new();
         let manifest = d.0.join("project.toml");
-        fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"d10-scope\"\nsource-roots = [\"src\"]\n").unwrap();
+        fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"d10-scope\"\nsource-roots = [\"src\"]\n").unwrap();
         fs::write(d.0.join("src/app/a.ko"), format!("package app\nfun run(count: Int, childCount: Int) {{ var a = \"first\"; var b = \"kept\"; var outer = count; while(outer > 0) {{ {body} }}; println(a); println(b) }}")).unwrap();
         fs::write(
             d.0.join("src/app/z.ko"),
@@ -66,11 +76,11 @@ fn real_project_keeps_standard_facts_outside_the_split_envelope() {
         assert!(ledger.matches(owned));
         assert_eq!(ledger.argument_contracts(), facts.call_argument_contracts());
         assert_eq!(ledger.receiver_contracts(), facts.call_receiver_contracts());
-        assert_eq!(ledger.argument_contracts().len(), 67);
+        assert_eq!(ledger.argument_contracts().len(), 272);
         let (captures, closures) = ledger.closure_facts().unwrap();
         assert_eq!(captures, facts.captures());
         assert_eq!(closures, facts.closures());
-        assert_eq!(closures.len(), 1);
+        assert_eq!(closures.len(), 7);
 
         assert!(ledger.matches(&owned.clone()));
         assert_eq!(
@@ -221,7 +231,11 @@ fn real_project_keeps_standard_facts_outside_the_split_envelope() {
             let expected = match source.key().logical_path().unwrap().as_str() {
                 "koven/algorithms/ranges.ko" => (12, 42, 36, 0, 24),
                 "koven/core/result.ko" | "koven/core/display.ko" => (1, 0, 0, 0, 0),
-                "koven/text/text.ko" => (8, 23, 23, 1, 13),
+                "koven/text/text.ko" => (34, 182, 181, 23, 76),
+                "koven/core/pair.ko" => (1, 0, 0, 0, 0),
+                "koven/io/path.ko" => (8, 30, 27, 2, 15),
+                "koven/io/stdout.ko" | "koven/io/stderr.ko" => (2, 1, 1, 0, 1),
+                "koven/math/math.ko" => (22, 18, 18, 0, 30),
                 "app/a.ko" => (1, 4, 6, 4, 2),
                 "app/z.ko" => (1, 2, 2, 0, 0),
                 other => panic!("unexpected original source {other}"),
@@ -238,7 +252,7 @@ fn real_project_keeps_standard_facts_outside_the_split_envelope() {
                 facts.construction_plans().len(),
                 facts.ownership_primitives().len()
             ),
-            (5, 71, 67, 0, 1, 8, 2)
+            (29, 280, 272, 13, 7, 51, 2)
         );
         let entry = select_unit_entry(
             UnitEntrySelection::Project {

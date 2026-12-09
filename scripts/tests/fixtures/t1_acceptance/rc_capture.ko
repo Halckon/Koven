@@ -1,0 +1,8 @@
+fun main(): Unit {
+    val shared = Rc("shared")
+    val worker: Thread<Unit> = thread(move {
+        println(shared.value)
+        return
+    })
+    worker.join()
+}

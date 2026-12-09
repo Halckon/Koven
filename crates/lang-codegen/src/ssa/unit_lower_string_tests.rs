@@ -789,3 +789,96 @@ pub(in crate::ssa) mod lower_frontend_nullable_unit_comparison_tests {
         }
     }
 }
+
+#[path = "unit_lower_string_tests/tagged_clone.rs"]
+mod tagged_clone;
+
+#[test]
+fn rc_inline_payload_read_keeps_the_actual_owner_and_parent_loan() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "test/main.ko",
+        concat!(
+            "package test\n",
+            include_str!("../../tests/fixtures/readonly_methods/rc_inline_payload.ko")
+        ),
+    );
+    let inputs = [SourceUnitInput::new("root", "test/main.ko", source, &file)];
+    let (name_environment, environment) = standard_environments();
+    let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &environment);
+    let (program, _) = lower_scalar_unit_with_entry(
+        &sources,
+        &inputs,
+        &names,
+        &environment,
+        &typed,
+        &owned,
+        declaration(&names, "test", "main"),
+    )
+    .expect("Rc inline field reads lower");
+    crate::llvm::render_verified_program(&program).expect("Rc field loan LLVM verifies");
+
+    let module = &program.modules[0];
+    for (name, count) in [(".runSharedDag.", 2), (".describe.", 1)] {
+        let function = module
+            .functions
+            .iter()
+            .find(|function| function.name.contains(name))
+            .expect("read function lowers");
+        let defining_operation = |result| {
+            &function
+                .instructions
+                .iter()
+                .find(|instruction| instruction.results == [result])
+                .expect("read source defined in this function")
+                .operation
+        };
+        let mut reads = 0;
+        for instruction in &function.instructions {
+            let Operation::PrintString { value } = instruction.operation else {
+                continue;
+            };
+            let Operation::SharedHeapFieldLoan {
+                base: resource,
+                field: 1,
+            } = defining_operation(EntityId::Loan(value))
+            else {
+                continue;
+            };
+            reads += 1;
+            let Operation::SharedFieldLoan {
+                base: payload,
+                field: 0,
+            } = defining_operation(EntityId::Loan(*resource))
+            else {
+                panic!("resource field is inline");
+            };
+            match defining_operation(EntityId::Loan(*payload)) {
+                Operation::BorrowBegin { place, .. } if function.receiver.is_none() => {
+                    let Operation::SharedPayloadPlace { owner } =
+                        defining_operation(EntityId::Place(*place))
+                    else {
+                        panic!("named root lends its Rc payload place");
+                    };
+                    assert!(matches!(
+                        defining_operation(*owner),
+                        Operation::SharedAllocate { .. }
+                    ));
+                }
+                Operation::SharedPayloadLoan { source } if function.receiver.is_some() => {
+                    let Operation::SharedHeapFieldLoan {
+                        base: receiver,
+                        field: 0,
+                    } = defining_operation(EntityId::Loan(*source))
+                    else {
+                        panic!("borrowed Rc handle belongs to the original receiver field");
+                    };
+                    assert_eq!(function.blocks[0].parameters[0], EntityId::Loan(*receiver));
+                }
+                operation => panic!("unexpected Rc payload source: {operation:?}"),
+            }
+        }
+        assert_eq!(reads, count, "{name}");
+    }
+}

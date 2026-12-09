@@ -160,6 +160,13 @@ impl Checker<'_, '_> {
                     return self.borrowed_cases.contains(&field.case);
                 }
                 if mode == ParameterMode::Borrow
+                    && let Some(access) = self.inputs.box_value_argument(call, value, parameter)
+                {
+                    let accepted = self.storage_type(parameter) && self.expression(access.receiver);
+                    self.migrated |= accepted;
+                    return accepted;
+                }
+                if mode == ParameterMode::Borrow
                     && (self.nested_borrow_argument(call, value, parameter)
                         || self.short_range_argument(value, parameter)
                         || self.borrowed_move_only_name(value, parameter)
@@ -170,24 +177,7 @@ impl Checker<'_, '_> {
                     return true;
                 }
                 if mode == ParameterMode::Borrow
-                    && let Some(symbol) = self.direct_place_symbol(value)
-                    && self.known.contains(&symbol)
-                    && self.symbol_type(symbol).is_some_and(|ty| {
-                        self.string(ty)
-                            || (ty == parameter
-                                && self.view_symbols.contains(&symbol)
-                                && self
-                                    .inputs
-                                    .typed
-                                    .non_null_use(self.id(self.ungrouped(value)))
-                                    .is_some_and(|fact| fact.symbol() == symbol))
-                    })
-                    && self.inputs.string_nullable_place_borrow(
-                        self.id(call),
-                        self.id(value),
-                        symbol,
-                        parameter,
-                    )
+                    && self.named_nullable_place_argument(call, value, parameter)
                 {
                     self.note_nullable(parameter);
                     return true;

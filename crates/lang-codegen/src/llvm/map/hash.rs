@@ -1,7 +1,11 @@
 //! Map hash and equality. Struct helpers are shared by concrete SSA type so repeated
 //! inline fields do not cause repeated expansions in callers or in nested helpers.
 use super::*;
+use crate::llvm::adapter::integer_range;
 use inkwell::{module::Linkage, values::ValueKind};
+
+mod tagged_key;
+use tagged_key::TaggedKey;
 
 /// 计算键的哈希值（返回 size_t IntValue）。
 #[allow(clippy::too_many_arguments)]
@@ -10,6 +14,7 @@ pub(super) fn build_key_hash<'ctx>(
     llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,
     function: FunctionValue<'ctx>,
+    types: &TypeMap<'ctx>,
     runtime: &RuntimeAbi<'ctx>,
     module: &Module,
     key_ty: SsaTypeId,
@@ -62,6 +67,19 @@ pub(super) fn build_key_hash<'ctx>(
             let multiplier = runtime.size_type().const_int(2654435761, false);
             Ok(builder.build_int_mul(size_int, multiplier, &format!("{name}.char_hash"))?)
         }
+        Some(SsaTypeKind::TaggedUnion { variants, .. }) => {
+            let helper = TaggedKey {
+                context,
+                llvm,
+                types,
+                runtime,
+                module,
+                key_ty,
+                variants,
+            }
+            .hash()?;
+            call_key_helper(builder, helper, &[key.into()], name)
+        }
         Some(SsaTypeKind::Aggregate { fields, .. }) => {
             let aggregate = key.into_struct_value();
             let function_name = format!("koven.map.hash.t{}", key_ty.index());
@@ -90,6 +108,7 @@ pub(super) fn build_key_hash<'ctx>(
                         llvm,
                         &field_builder,
                         helper,
+                        types,
                         runtime,
                         module,
                         field_ty,
@@ -98,6 +117,15 @@ pub(super) fn build_key_hash<'ctx>(
                     )?;
                     let mixed = field_builder.build_xor(hash, field_hash, "key.field.mixed")?;
                     hash = field_builder.build_int_mul(mixed, prime, "key.field.hash")?;
+                }
+                if module.integer_range_endpoint(key_ty).is_some() {
+                    // Empty ranges form one sequence regardless of their stored bounds.
+                    let empty = field_builder
+                        .build_extract_value(aggregate.into_struct_value(), 2, "key.range.empty")?
+                        .into_int_value();
+                    hash = field_builder
+                        .build_select(empty, size.const_zero(), hash, "key.range.hash")?
+                        .into_int_value();
                 }
                 field_builder.build_return(Some(&hash))?;
                 helper
@@ -186,6 +214,7 @@ pub(super) fn build_key_equal<'ctx>(
     llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,
     function: FunctionValue<'ctx>,
+    types: &TypeMap<'ctx>,
     runtime: &RuntimeAbi<'ctx>,
     module: &Module,
     key_ty: SsaTypeId,
@@ -203,6 +232,24 @@ pub(super) fn build_key_equal<'ctx>(
                 right_int,
                 &format!("{name}.eq"),
             )?)
+        }
+        Some(SsaTypeKind::Aggregate { .. }) if module.integer_range_endpoint(key_ty).is_some() => {
+            let left = integer_range::fields(builder, left.into_struct_value(), "key.left")?;
+            let right = integer_range::fields(builder, right.into_struct_value(), "key.right")?;
+            integer_range::equal(builder, left, right, name)
+        }
+        Some(SsaTypeKind::TaggedUnion { variants, .. }) => {
+            let helper = TaggedKey {
+                context,
+                llvm,
+                types,
+                runtime,
+                module,
+                key_ty,
+                variants,
+            }
+            .equal()?;
+            call_key_helper(builder, helper, &[left.into(), right.into()], name)
         }
         Some(SsaTypeKind::Aggregate { fields, .. }) => {
             let aggregate_type = left.into_struct_value().get_type();
@@ -237,6 +284,7 @@ pub(super) fn build_key_equal<'ctx>(
                         llvm,
                         &field_builder,
                         helper,
+                        types,
                         runtime,
                         module,
                         field_ty,

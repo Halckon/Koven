@@ -561,6 +561,28 @@ impl Checker<'_> {
                             )?;
                         }
                     }
+                    TypeParameterBound::Capability(Capability::Equatable) => {
+                        if !self.is_equatable_type(argument) {
+                            self.emit_with_label(
+                                self.hashable_type_argument_bound_code,
+                                "type argument does not satisfy its Equatable bound",
+                                self.ast().type_refs().get(segment.arguments[index])?.span(),
+                                self.symbol_spans[parameter.symbol().index()],
+                                "Equatable bound declared here",
+                            )?;
+                        }
+                    }
+                    TypeParameterBound::Capability(Capability::Comparable) => {
+                        if !self.is_comparable_type(argument) {
+                            self.emit_with_label(
+                                self.hashable_type_argument_bound_code,
+                                "type argument does not satisfy its Comparable bound",
+                                self.ast().type_refs().get(segment.arguments[index])?.span(),
+                                self.symbol_spans[parameter.symbol().index()],
+                                "Comparable bound declared here",
+                            )?;
+                        }
+                    }
                     TypeParameterBound::Any
                     | TypeParameterBound::Capability(Capability::Transferable)
                     | TypeParameterBound::Error => {}

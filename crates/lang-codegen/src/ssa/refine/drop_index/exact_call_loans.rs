@@ -2,7 +2,7 @@
 use super::{
     BorrowUseKey, HashMap, RefineDropIndex, UnitExpressionId, UnitLoanFact, UnitLoanTarget,
 };
-use lang_frontend::ownership_checking::LoanKind;
+use lang_frontend::{name_resolution::UnitSymbolId, ownership_checking::LoanKind};
 use std::collections::HashSet;
 
 pub(super) struct Rows {
@@ -70,6 +70,32 @@ fn is_temporary_shared(row: &UnitLoanFact, argument: UnitExpressionId) -> bool {
 }
 
 impl super::super::RefineInputs<'_> {
+    /// A synchronous argument borrows a specific direct field of a known root.
+    pub(in crate::ssa::refine) fn has_shared_field_argument(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        root: UnitSymbolId,
+        field: UnitSymbolId,
+    ) -> bool {
+        let facts = self.owned.loans();
+        let exact = self.drop_index.map_or_else(
+            || {
+                let mut rows = facts
+                    .iter()
+                    .filter(|row| row.call() == call && row.argument() == argument);
+                let row = rows.next()?;
+                rows.next().is_none().then_some(row)
+            },
+            |index| index.exact_call_loan(call, argument, facts),
+        );
+        exact.is_some_and(|loan| {
+            loan.kind() == LoanKind::Shared
+                && matches!(loan.target(), UnitLoanTarget::Place(place)
+                    if place.root() == root && place.as_field_path() == Some(&[field]))
+        })
+    }
+
     /// A single Shared call loan of this exact temporary ends before its
     /// only cleanup at normal return. Both rows come from the same indexed
     /// ownership product; a matching argument type alone is not sufficient.
