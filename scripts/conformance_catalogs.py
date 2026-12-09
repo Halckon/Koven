@@ -338,7 +338,7 @@ UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
 # Explicit mapping from all 10 V1 acceptance programs to blocking item IDs in docs/roadmap/v1.json.
 PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "config_parse": [],
-    "expr_eval": ["N02", "N05", "N07", "N08", "L1", "L2", "L7"],
+    "expr_eval": [],
     "linked_stack": ["N01", "N03", "N07", "L1", "L2", "L7"],
     "raii_state_machine": [],
     "varint_codec": [],
@@ -356,7 +356,7 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
 # publishes the program as runnable with its existing exact stdout oracle.
 PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
     "config_parse": [],
-    "expr_eval": ["BE:UnsupportedNode"],
+    "expr_eval": [],
     "linked_stack": ["FE:L0085"],
     "raii_state_machine": [],
     "varint_codec": [],

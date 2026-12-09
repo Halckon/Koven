@@ -802,6 +802,7 @@ subgraph Gactive["现行 active"]
   S0906["S0906<br/>koven.text trim 系列"]
   S0907["S0907<br/>koven.text toCharArray"]
   S0908["S0908<br/>Rc 载荷 String 字段作为拼接操作数"]
+  S0909["S0909<br/>? 失败边结束待定调用借用与活动视图"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2214,6 +2215,7 @@ S0905 --> S0742
 S0905 --> S0781
 S0905 --> S0797
 S0906 --> S0907
+S0908 --> S0909
 ```
 
 ## 节点链接
@@ -3011,6 +3013,7 @@ S0906 --> S0907
 | SPEC-0906 | active | [0906-text-trim.md](../../specs/active/0906-text-trim.md) |
 | SPEC-0907 | active | [0907-text-to-char-array.md](../../specs/active/0907-text-to-char-array.md) |
 | SPEC-0908 | active | [0908-rc-payload-string-operand.md](../../specs/active/0908-rc-payload-string-operand.md) |
+| SPEC-0909 | active | [0909-propagation-pending-call-loans-and-views.md](../../specs/active/0909-propagation-pending-call-loans-and-views.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

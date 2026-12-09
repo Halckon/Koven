@@ -2716,7 +2716,7 @@
       "oracle_derivation": "exercises Rc<T> shared ownership DAG (.share/.value) and composite deinit drop ordering across Rc, Box<enum>, and MutableList"
     },
     "expr_eval": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "4e21f2c3832f6d793fc6aa9be1afaab8a3136bc11eeeab285699c49f32be18a6",
       "source_lines": 119,
       "source_bytes": 3942,
@@ -2726,18 +2726,6 @@
       "expected_lines": 6,
       "expected_bytes": 174,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "N02",
-        "N05",
-        "N07",
-        "N08",
-        "L1",
-        "L2",
-        "L7"
-      ],
       "oracle_derivation": "evaluates recursive Box<Expr> AST with Char/Result error propagation, printing formatted evaluation lines"
     },
     "linked_stack": {

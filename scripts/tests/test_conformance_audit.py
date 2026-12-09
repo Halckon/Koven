@@ -524,10 +524,10 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         prog_blockers = gate.summarize_program_roadmap_blockers(loaded, roadmap_items)
         self.assertEqual(
             set(prog_blockers.keys()),
-            {"L1", "L2", "L7", "N01", "N02", "N03", "N04", "N05", "N07", "N08", "T1"},
+            {"L1", "L2", "L7", "N01", "N03", "N04", "N07", "T1"},
         )
         self.assertNotIn("L3b", prog_blockers)
-        self.assertEqual(len(prog_blockers["N02"]["programs"]), 1)
+        self.assertNotIn("N02", prog_blockers)
         self.assertEqual(set(gate.GUIDE_CHAPTER_DOMAINS.keys()), set(gate.VALID_GUIDE_CHAPTERS))
         cohort = gate.summarize_foundational_cohort(loaded)
         self.assertEqual(cohort["total_foundational"], 85)
@@ -568,7 +568,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         )
         impact = gate.summarize_blocker_unlock_impact(loaded, roadmap_items)
         self.assertEqual(sum(len(v["sole_probes"]) for v in impact.values()), 0)
-        self.assertEqual(impact["N05"]["sole_probes"], [])
+        self.assertNotIn("N05", impact)
         self.assertEqual(impact["L7"]["sole_probes"], [])
         self.assertEqual(impact["L7"]["co_probes"], [])
         self.assertNotIn("L3b", impact)
@@ -576,7 +576,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual([r["stage"] for r in stage_prog], ["P2", "P3", "P4"])
         self.assertEqual([r["projected_probe_cap"] for r in stage_prog], [172, 172, 173])
         self.assertEqual([r["projected_group_a_runnable"] for r in stage_prog], [72, 72, 73])
-        self.assertEqual([r["projected_programs_ready"] for r in stage_prog], [7, 9, 10])
+        self.assertEqual([r["projected_programs_ready"] for r in stage_prog], [8, 9, 10])
         self.assertEqual(stage_prog[0]["newly_unlocked_programs"], [])
         area_impact = gate.summarize_roadmap_area_impact(loaded, roadmap_items)
         self.assertEqual(set(area_impact.keys()), set(gate.ROADMAP_AREA_CATALOG.keys()))
@@ -600,7 +600,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(len(phase_mat[3]["active_negative_probes"]), 4)
         self.assertEqual(len(phase_mat[4]["active_negative_probes"]), 4)
         self.assertEqual(len(phase_mat[4]["blocked_probes"]), 1)
-        self.assertEqual(len(phase_mat[4]["blocked_programs"]), 3)
+        self.assertEqual(len(phase_mat[4]["blocked_programs"]), 2)
         litmus_align = gate.summarize_guide_litmus_alignment(loaded)
         self.assertEqual(list(litmus_align.keys()), list(range(1, 13)))
         self.assertEqual(

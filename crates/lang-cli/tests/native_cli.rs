@@ -91,6 +91,8 @@ mod io_stdout;
 mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
+#[path = "native_cli/propagation_operands.rs"]
+mod propagation_operands;
 #[path = "native_cli/rc_string_operand.rs"]
 mod rc_string_operand;
 #[path = "native_cli/text_queries.rs"]

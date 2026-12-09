@@ -103,7 +103,7 @@
 | `baseline_diagnostic_audited` | 前端负向诊断码契约确认（`error[Lxxxx]` + `diagnostic.rs::codes` 符号匹配） | 11 | 0 | `compile_fail`: 11 |
 | `baseline_unimplemented_audited` | 已知未实现特性边界确认（绑定 `target_stdout` 与 `v1.json` 路线图阻塞项） | 1 | 0 | `known_unimplemented`: 1 |
 | `post_baseline_audited` | 后基线新增 Guide v0.46/v0.47 与 V2 负向探针（`z` 批次，不改写冻结 `baseline-aef3f4f8.tsv`） | 19 | 0 | `compile_fail`: 6, `run_ok`: 12, `runtime_abort`: 1 |
-| `expected_txt_file` | V1 验收程序独立 `expected.txt` 黄金标准输出文件绑定（SHA-256 + 行数/字节数校验） | 0 | 10 | `known_unimplemented`: 3, `run_ok`: 7 |
+| `expected_txt_file` | V1 验收程序独立 `expected.txt` 黄金标准输出文件绑定（SHA-256 + 行数/字节数校验） | 0 | 10 | `known_unimplemented`: 2, `run_ok`: 8 |
 
 ### 1.5 标准输出规模与多行形态分布矩阵（`expected_lines` / `expected_bytes`）
 
@@ -142,7 +142,7 @@
 | `FE:L0148` | Phase 2 导入解析 | 前端标准库包路径或导入目标尚未实现（`UNRESOLVED_IMPORT_TARGET`） | 0 | 0 | 0 |
 | `FE:L0161` | Phase 2 值语义约束 | 前端自动推导 `Hashable` 等值语义协议约束尚未接入（`HASHABLE_TYPE_ARGUMENT_BOUND`） | 0 | 0 | 0 |
 | `FE:L0165` | Phase 2 最终类型准入 | 前端最终类型消费准入显式拦截（`FINAL_TYPE_ANALYSIS_INCOMPLETE`） | 0 | 0 | 0 |
-| `BE:UnsupportedNode` | Phase 4 SSA Lowering | 后端 SSA 构建阶段尚未支持的语法或语义节点 | 0 | 1 | 1 |
+| `BE:UnsupportedNode` | Phase 4 SSA Lowering | 后端 SSA 构建阶段尚未支持的语法或语义节点 | 0 | 1 | 0 |
 | `BE:UnsupportedSource` | Phase 4 Native Object | 后端原生目标文件生成阶段尚未支持的调用来源 | 0 | 0 | 0 |
 | `BE:MissingFact` | Phase 3/4 事实交接 | 前端到后端 lowering 所需的所有权或类型事实尚未完备 | 0 | 1 | 0 |
 
@@ -255,7 +255,7 @@
 |---|---|---:|---:|---|
 | `probes_default_prelude` | 无显式 `import` 探针（默认内建环境） | 164 | 163 / 164 | `p01_int_print`..`x03_if_call_borrow_arg`, `y02_take_no_import` (FE:L0080) |
 | `probes_explicit_import` | 含显式 `import koven.algorithms.take` 探针 | 9 | 9 / 9 | `y01_import_take_for_sum`, `y03_method_take_for`, `y04_take_for_println`, `y05_take_borrow_val_call`, `y06_take_borrow_val_for`, `z06_text_lines_split`, `z07_io_path_join`, `z12_stderr_write`, `z13_math_basics` |
-| `acceptance_programs` | V1 多函数/多类型验收程序（`programs/<name>/main.ko`） | 10 | 7 / 10 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `raii_state_machine`, `text_log_summary`, `varint_codec`, `word_count`, `worker_pipeline` |
+| `acceptance_programs` | V1 多函数/多类型验收程序（`programs/<name>/main.ko`） | 10 | 8 / 10 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `raii_state_machine`, `text_log_summary`, `varint_codec`, `word_count`, `worker_pipeline` |
 
 ## 2. 六个 V1 验收程序（Acceptance Programs）
 
@@ -263,7 +263,7 @@
 |---|---|---|---|---|---|---|
 | `config_parse` | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | `run_ok` |  | [programs/config_parse/expected.txt](programs/config_parse/expected.txt) | 10 行 / 190 B |  |
 | `dag_refcount` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `run_ok` |  | [programs/dag_refcount/expected.txt](programs/dag_refcount/expected.txt) | 12 行 / 199 B |  |
-| `expr_eval` | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | `known_unimplemented` | `N02`, `N05`, `N07`, `N08`, `L1`, `L2`, `L7` | [programs/expr_eval/expected.txt](programs/expr_eval/expected.txt) | 6 行 / 174 B | `BE:UnsupportedNode` |
+| `expr_eval` | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | `run_ok` |  | [programs/expr_eval/expected.txt](programs/expr_eval/expected.txt) | 6 行 / 174 B |  |
 | `linked_stack` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `known_unimplemented` | `N01`, `N03`, `N07`, `L1`, `L2`, `L7` | [programs/linked_stack/expected.txt](programs/linked_stack/expected.txt) | 8 行 / 242 B | `FE:L0085` |
 | `query_pipeline` | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | `run_ok` |  | [programs/query_pipeline/expected.txt](programs/query_pipeline/expected.txt) | 8 行 / 149 B |  |
 | `raii_state_machine` | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | `run_ok` |  | [programs/raii_state_machine/expected.txt](programs/raii_state_machine/expected.txt) | 28 行 / 369 B |  |
@@ -272,20 +272,17 @@
 | `word_count` | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | `run_ok` |  | [programs/word_count/expected.txt](programs/word_count/expected.txt) | 16 行 / 187 B |  |
 | `worker_pipeline` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | `known_unimplemented` | `T1`, `N04`, `L1`, `L2` | [programs/worker_pipeline/expected.txt](programs/worker_pipeline/expected.txt) | 5 行 / 110 B | `FE:L0080` |
 
-### 2.1 六个 V1 验收程序按路线图阻塞项（`v1.json`）归类对账（11 Roadmap Blockers）
+### 2.1 六个 V1 验收程序按路线图阻塞项（`v1.json`）归类对账（8 Roadmap Blockers）
 
 | 路线图条目 ID | 路线图条目标题 | 状态 | 阻塞 Program 数 | 阻塞的验收程序 (`programs`) | 同时阻塞的 Probe 数 |
 |---|---|---|---:|---|---:|
-| `L1` | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable | `partial` | 3 | `expr_eval`, `linked_stack`, `worker_pipeline` | 0 |
-| `L2` | 字符串插值降级："${x}" 要求 x : Display | `partial` | 3 | `expr_eval`, `linked_stack`, `worker_pipeline` | 0 |
-| `L7` | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | `todo` | 2 | `expr_eval`, `linked_stack` | 0 |
+| `L1` | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable | `partial` | 2 | `linked_stack`, `worker_pipeline` | 0 |
+| `L2` | 字符串插值降级："${x}" 要求 x : Display | `partial` | 2 | `linked_stack`, `worker_pipeline` | 0 |
+| `L7` | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | `todo` | 1 | `linked_stack` | 0 |
 | `N01` | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | `partial` | 1 | `linked_stack` | 0 |
-| `N02` | when：Int/String/Char/MoveOnly enum subject、enum 方法内 when (this)、project 模式 enum case 条件 | `partial` | 1 | `expr_eval` | 0 |
 | `N03` | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | `partial` | 1 | `linked_stack` | 0 |
 | `N04` | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | `partial` | 1 | `worker_pipeline` | 1 |
-| `N05` | Double/Float 运算与 Char 比较的 native 支持 | `partial` | 1 | `expr_eval` | 0 |
-| `N07` | Box.value / unbox() 与 Rc.value 字段投影 | `partial` | 2 | `expr_eval`, `linked_stack` | 0 |
-| `N08` | Result + 后缀 ? 的 Int 与 String payload 全路径 | `partial` | 1 | `expr_eval` | 0 |
+| `N07` | Box.value / unbox() 与 Rc.value 字段投影 | `partial` | 1 | `linked_stack` | 0 |
 | `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `todo` | 1 | `worker_pipeline` | 1 |
 
 ### 2.2 六个 V1 验收程序与前置核心能力 Probe 对账矩阵
@@ -294,7 +291,7 @@
 |---|---|---:|---|---|---|
 | `config_parse` | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 7 / 7 | `p02_interp`, `p16_result_q`, `p16b_result_string`, `p31_string_ops`, `q08_enum_string_payload`, `s01_result_builtin`, `w08_map_string_values` |  |  |
 | `dag_refcount` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 6 / 6 | `p02_interp`, `p21_box_enum`, `p22_rc`, `p32_deinit`, `q04_rc_simple`, `q08_enum_string_payload` |  |  |
-| `expr_eval` | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 9 / 9 | `p02_interp`, `p05_double`, `p06_char`, `p09_enum_payload`, `p16_result_q`, `p21_box_enum`, `p24_recursion`, `q08_enum_string_payload`, `s01_result_builtin` |  | `N02`, `N05`, `N07`, `N08`, `L1`, `L2`, `L7` |
+| `expr_eval` | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 9 / 9 | `p02_interp`, `p05_double`, `p06_char`, `p09_enum_payload`, `p16_result_q`, `p21_box_enum`, `p24_recursion`, `q08_enum_string_payload`, `s01_result_builtin` |  |  |
 | `linked_stack` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 8 / 8 | `p02_interp`, `p14_nullable`, `p21_box_enum`, `p25_linked_iter`, `p25b_linked_recursive`, `p40_nested_generic_class`, `q20_replace_field`, `v18_while_nullable_class` |  | `N01`, `N03`, `N07`, `L1`, `L2`, `L7` |
 | `query_pipeline` | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 10 / 10 | `p02_interp`, `p05_double`, `p11_interface_bound`, `p18_move_closure`, `p26_borrow_return`, `p35_value_eq`, `p42_lambda_mutate`, `q03_fn_ref`, `z08_interface_delegation`, `z09_named_destructure` |  |  |
 | `raii_state_machine` | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | 8 / 8 | `p02_interp`, `p12_class_inout`, `p32_deinit`, `p40_nested_generic_class`, `p49_when_enum_no_payload`, `q08_enum_string_payload`, `q19_deep_return_cleanup`, `q20_replace_field` |  |  |
@@ -310,27 +307,24 @@
 | `N04` | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | `partial` | 1 | `p27_thread` |
 | `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `todo` | 1 | `p27_thread` |
 
-### 3.1 路线图阻塞项解封收益分析（单阻塞独立解封 vs 联合阻塞与 P2 门槛贡献，11 Blockers）
+### 3.1 路线图阻塞项解封收益分析（单阻塞独立解封 vs 联合阻塞与 P2 门槛贡献，8 Blockers）
 
 | 路线图条目 | 阶段 | 状态 | 独立解封 Probe (`sole_probes`) | 联合阻塞 Probe (`co_probes`) | P2 A 组贡献数 | 关联 V1 验收程序 |
 |---|---|---|---|---|---:|---|
-| `L1` | `P3` | `partial` | 0 | 0 | 0 | `expr_eval`, `linked_stack`, `worker_pipeline` |
-| `L2` | `P3` | `partial` | 0 | 0 | 0 | `expr_eval`, `linked_stack`, `worker_pipeline` |
-| `L7` | `P3` | `todo` | 0 | 0 | 0 | `expr_eval`, `linked_stack` |
+| `L1` | `P3` | `partial` | 0 | 0 | 0 | `linked_stack`, `worker_pipeline` |
+| `L2` | `P3` | `partial` | 0 | 0 | 0 | `linked_stack`, `worker_pipeline` |
+| `L7` | `P3` | `todo` | 0 | 0 | 0 | `linked_stack` |
 | `N01` | `P2` | `partial` | 0 | 0 | 0 | `linked_stack` |
-| `N02` | `P2` | `partial` | 0 | 0 | 0 | `expr_eval` |
 | `N03` | `P2` | `partial` | 0 | 0 | 0 | `linked_stack` |
 | `N04` | `P2` | `partial` | 0 | 1 (`p27_thread`) | 1 | `worker_pipeline` |
-| `N05` | `P2` | `partial` | 0 | 0 | 0 | `expr_eval` |
-| `N07` | `P2` | `partial` | 0 | 0 | 0 | `expr_eval`, `linked_stack` |
-| `N08` | `P2` | `partial` | 0 | 0 | 0 | `expr_eval` |
+| `N07` | `P2` | `partial` | 0 | 0 | 0 | `linked_stack` |
 | `T1` | `P4` | `todo` | 0 | 1 (`p27_thread`) | 1 | `worker_pipeline` |
 
 ### 3.2 路线图阶段（`P2` → `P3` → `P4`）递进解封与里程碑投射矩阵
 
 | 阶段里程碑 | 阶段核心目标 | 本阶段清零阻塞项 | 本阶段新增解封 Probe | 累计能力通过 (`capability_passed`) | P2 A 组可运行 (`≥ 70 / 74`) | V1 验收程序就绪 |
 |---|---|---|---|---:|---:|---:|
-| **P2 完成** | Native 后端能力补齐（泛型、可空/Result `?`、闭包、浮点/字符与接口分派） | `N01`, `N02`, `N03`, `N04`, `N05`, `N07`, `N08` | 0 | **172 / 173** | **72 / 74** | **7 / 10** |
+| **P2 完成** | Native 后端能力补齐（泛型、可空/Result `?`、闭包、浮点/字符与接口分派） | `N01`, `N03`, `N04`, `N07` | 0 | **172 / 173** | **72 / 74** | **8 / 10** |
 | **P3 完成** | 语言糖、协议与标准库收口（闭包可变捕获、Equatable/Display 插值、位运算、多载荷 enum 与 Pair/to） | `L1`, `L2`, `L7` | 0 | **172 / 173** | **72 / 74** | **9 / 10** |
 | **P4 完成** | 并发与扩展（原生线程 thread 与 JoinHandle） | `T1` | +1 (`p27_thread`) | **173 / 173** | **73 / 74** | **10 / 10** |
 
@@ -338,15 +332,15 @@
 
 | 路线图领域 (`area`) | 领域职责说明 | 涉及编译阶段 (`phases`) | 关联阻塞项 | 阻塞 Probe 数 | 阻塞 Program 数 |
 |---|---|---|---|---:|---:|
-| `types` | 类型系统、标量字面量 (`Double`/`Char`)、位运算与 `Equatable`/`Comparable` 协议 (`L1`, `L3b`, `N05`) | `Phase 2`, `Phase 4`, `Phase 5` | `L1`, `N05` | 0 | 3 |
-| `control` | 多载荷与递归 enum 构造及 `when` 解构分派 (`L7`, `N02`) | `Phase 2`, `Phase 3`, `Phase 4` | `L7`, `N02` | 0 | 2 |
+| `types` | 类型系统、标量字面量 (`Double`/`Char`)、位运算与 `Equatable`/`Comparable` 协议 (`L1`, `L3b`, `N05`) | `Phase 2`, `Phase 4`, `Phase 5` | `L1` | 0 | 2 |
+| `control` | 多载荷与递归 enum 构造及 `when` 解构分派 (`L7`, `N02`) | `Phase 2`, `Phase 3`, `Phase 4` | `L7` | 0 | 1 |
 | `closures` | 函数引用 `::fn` 与移动闭包调用 (`N04`) | `Phase 2`, `Phase 3`, `Phase 4` | `N04` | 1 | 1 |
 | `classes` | 泛型 Interface 上界分派与匿名 `companion` 关联调用 (`N06`) |  |  | 0 | 0 |
-| `errors` | 可空链式访问、Elvis `?:` 与 `Result` `?` 传播 (`N03`, `N08`) | `Phase 2`, `Phase 3`, `Phase 4` | `N03`, `N08` | 0 | 2 |
+| `errors` | 可空链式访问、Elvis `?:` 与 `Result` `?` 传播 (`N03`, `N08`) | `Phase 2`, `Phase 3`, `Phase 4` | `N03` | 0 | 1 |
 | `ownership` | 嵌套泛型 class 字段借用、可变写入与所有权证明 (`N01`) | `Phase 2`, `Phase 3`, `Phase 4` | `N01` | 0 | 1 |
 | `collections` | 内建 `Pair` 构造与中缀 `to` 糖 (`S6`) |  |  | 0 | 0 |
-| `text-io` | `Display` 协议与字符串插值求值 (`L2`) | `Phase 2`, `Phase 4` | `L2` | 0 | 3 |
-| `stdlib` | 递归堆分配容器 `Box<T>` 与原生线程 `thread`/`JoinHandle` (`N07`, `T1`) | `Phase 2`, `Phase 3`, `Phase 4`, `Phase 5` | `N07`, `T1` | 1 | 3 |
+| `text-io` | `Display` 协议与字符串插值求值 (`L2`) | `Phase 2`, `Phase 4` | `L2` | 0 | 2 |
+| `stdlib` | 递归堆分配容器 `Box<T>` 与原生线程 `thread`/`JoinHandle` (`N07`, `T1`) | `Phase 2`, `Phase 3`, `Phase 4`, `Phase 5` | `N07`, `T1` | 1 | 2 |
 
 ### 3.4 1 个 `known_unimplemented` Probe 晋升契约与目标输出（`target_stdout`）对账表
 
@@ -359,10 +353,10 @@
 | 编译器阶段 | 阶段职责范围 | 已生效负向 Probe 数 | 覆盖负向契约 (`FE:Lxxxx` / `abort`) | 关联路线图阻塞项 | 阻塞 Probe 数 | 阻塞 Program 数 |
 |---|---|---:|---|---|---:|---:|
 | **Phase 1 词法与语法解析** | Lexer 词法扫描、Parser AST 构建与恢复契约 (`crates/lang-frontend/src/{lexer,parser}`) | 2 | `FE:L0008`, `FE:L0042` | - | 0 | 0 |
-| **Phase 2 前端名称与类型** | 名称解析、类型检查、运算符/协议约束与最终类型准入 (`crates/lang-frontend/src/type_checking`) | 12 | `FE:L0084`, `FE:L0167`, `FE:L0112`, `FE:L0080`, `FE:L0085`, `FE:L0089`, `FE:L0117`, `FE:L0150` | `L1`, `L2`, `L7`, `N01`, `N02`, `N03`, `N04`, `N07`, `N08`, `T1` | 1 | 3 |
-| **Phase 3 所有权与析构** | 借用冲突、部分移动、生命周期证明与逆序 `deinit` 调度 (`crates/lang-frontend/src/ownership`) | 4 | `FE:L0133`, `FE:L0132`, `FE:L0164`, `FE:L0135`, `FE:L0138` | `L7`, `N01`, `N02`, `N03`, `N04`, `N07`, `N08`, `T1` | 1 | 3 |
-| **Phase 4 SSA / LLVM / Runtime** | SSA 构建、所有权校验、LLVM IR 生成、原生链接与 `abort` 合同 (`crates/lang-codegen`) | 4 | `abort:integer overflow in +`, `abort:boom`, `abort:value out of range for ULong`, `abort:value out of range for Int` | `L1`, `L2`, `L7`, `N01`, `N02`, `N03`, `N04`, `N05`, `N07`, `N08`, `T1` | 1 | 3 |
-| **Phase 5 标准库与并发** | 内建容器、文本/数值协议、`Box`/`Rc` 与原生线程运行时 (`crates/lang-std`) | 0 | - | `L1`, `T1` | 1 | 3 |
+| **Phase 2 前端名称与类型** | 名称解析、类型检查、运算符/协议约束与最终类型准入 (`crates/lang-frontend/src/type_checking`) | 12 | `FE:L0084`, `FE:L0167`, `FE:L0112`, `FE:L0080`, `FE:L0085`, `FE:L0089`, `FE:L0117`, `FE:L0150` | `L1`, `L2`, `L7`, `N01`, `N03`, `N04`, `N07`, `T1` | 1 | 2 |
+| **Phase 3 所有权与析构** | 借用冲突、部分移动、生命周期证明与逆序 `deinit` 调度 (`crates/lang-frontend/src/ownership`) | 4 | `FE:L0133`, `FE:L0132`, `FE:L0164`, `FE:L0135`, `FE:L0138` | `L7`, `N01`, `N03`, `N04`, `N07`, `T1` | 1 | 2 |
+| **Phase 4 SSA / LLVM / Runtime** | SSA 构建、所有权校验、LLVM IR 生成、原生链接与 `abort` 合同 (`crates/lang-codegen`) | 4 | `abort:integer overflow in +`, `abort:boom`, `abort:value out of range for ULong`, `abort:value out of range for Int` | `L1`, `L2`, `L7`, `N01`, `N03`, `N04`, `N07`, `T1` | 1 | 2 |
+| **Phase 5 标准库与并发** | 内建容器、文本/数值协议、`Box`/`Rc` 与原生线程运行时 (`crates/lang-std`) | 0 | - | `L1`, `T1` | 1 | 2 |
 
 ## 4. 154 个 Probe 逐项强 Oracle 与语义推导账本
 
