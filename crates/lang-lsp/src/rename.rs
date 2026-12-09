@@ -6,7 +6,9 @@ use std::{
 };
 
 use lang_frontend::{
-    analysis::{UnitSourceDescriptor, analyze_unit_names, append_builtin_display},
+    analysis::{
+        UnitSourceDescriptor, analyze_unit_names, analyze_unit_recovery, append_builtin_display,
+    },
     diagnostic::{Diagnostic, Severity},
     lexer::{LexemeKind, TokenKind, lex},
     name_resolution::SourceUnitId,
@@ -295,13 +297,15 @@ pub(crate) fn verify_rename_preserves_bindings(
     if !post_name_errors.is_subset(&pre_name_errors) {
         return Err(RenameError::BindingConflict);
     }
-    let Some(validated) = name_snapshot.validated_names() else {
-        return Err(RenameError::BindingConflict);
-    };
-    let unit_inputs = name_snapshot.inputs();
-    let typed =
+    let typed = if let Some(validated) = name_snapshot.validated_names() {
+        let unit_inputs = name_snapshot.inputs();
         check_compilation_unit_types(name_snapshot.sources(), &unit_inputs, validated, &type_env)
-            .map_err(|e| RenameError::Internal(e.to_string()))?;
+            .map_err(|e| RenameError::Internal(e.to_string()))?
+    } else {
+        analyze_unit_recovery(&name_snapshot, &type_env)
+            .map_err(|e| RenameError::Internal(e.to_string()))?
+            .0
+    };
     let pre_type_errors = shifted_error_locations(
         pre_type_diagnostics,
         &old_source_to_unit,
