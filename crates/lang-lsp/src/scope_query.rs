@@ -474,6 +474,19 @@ fn recover_expression_type_ignoring_error(
             *operand,
             depth + 1,
         ),
+        Expression::This => names
+            .index()
+            .declarations()
+            .iter()
+            .filter(|decl| decl.namespace() == Namespace::Type && decl.source_unit() == source_unit)
+            .filter_map(|decl| {
+                let item = parsed.ast().items().get(decl.root()).ok()?;
+                let span = item.span();
+                (span.start() <= node.span().start() && node.span().end() <= span.end())
+                    .then_some((span.len(), decl.id()))
+            })
+            .min_by_key(|(len, _)| *len)
+            .and_then(|(_, decl_id)| typed.signatures().declaration(decl_id).map(|sig| sig.ty())),
         Expression::Name => names
             .references()
             .iter()
