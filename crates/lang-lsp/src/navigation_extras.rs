@@ -8,8 +8,8 @@ use lang_frontend::{
     parser::{Expression, Item, ParameterModeMarker, ParsedFile, Statement},
     source::{SourceId, Span},
     type_checking::{
-        CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitTypeId, UnitTypeKind,
-        UnitTypeParameterBound,
+        CompilationUnitTypes, IntrinsicTypeConstructor, ParameterMode, UnitExpressionId,
+        UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::{
@@ -473,10 +473,18 @@ where
 }
 
 fn unwrap_nominal_declaration(
-    mut ty_id: UnitTypeId,
+    ty_id: UnitTypeId,
     typed: &lang_frontend::type_checking::CompilationUnitTypes,
 ) -> Option<lang_frontend::name_resolution::DeclarationId> {
-    for _ in 0..16 {
+    unwrap_nominal_declaration_depth(ty_id, typed, 0)
+}
+
+fn unwrap_nominal_declaration_depth(
+    mut ty_id: UnitTypeId,
+    typed: &lang_frontend::type_checking::CompilationUnitTypes,
+    depth: usize,
+) -> Option<lang_frontend::name_resolution::DeclarationId> {
+    for step in depth..16 {
         match typed.types().get(ty_id)? {
             UnitTypeKind::Nullable(inner)
             | UnitTypeKind::EnumCase { root: inner, .. }
@@ -486,6 +494,13 @@ fn unwrap_nominal_declaration(
             } => ty_id = *inner,
             UnitTypeKind::Intrinsic { arguments, .. } if arguments.len() == 1 => {
                 ty_id = arguments[0];
+            }
+            UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap,
+                arguments,
+            } if arguments.len() == 2 => {
+                return unwrap_nominal_declaration_depth(arguments[1], typed, step + 1)
+                    .or_else(|| unwrap_nominal_declaration_depth(arguments[0], typed, step + 1));
             }
             UnitTypeKind::TypeParameter(sym) => {
                 let UnitTypeParameterBound::Interface(iface_ty) =

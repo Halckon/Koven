@@ -1,8 +1,8 @@
 use super::*;
 use lsp_types::{
-    CompletionParams, CompletionResponse, SignatureHelp, SignatureHelpParams,
-    TextDocumentPositionParams,
-    request::{Completion, SignatureHelpRequest},
+    CompletionParams, CompletionResponse, GotoDefinitionResponse, SignatureHelp,
+    SignatureHelpParams, TextDocumentPositionParams,
+    request::{Completion, GotoTypeDefinition, GotoTypeDefinitionParams, SignatureHelpRequest},
 };
 
 #[test]
@@ -127,6 +127,92 @@ fun run(maybe: Counter?, fallback: Counter): Int {
         "unexpected signature: {:?}",
         sig.signatures
     );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
+
+#[test]
+fn type_definition_unwraps_map_and_mutable_map_value_types() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch751_map_typedef/main.ko".parse().expect("uri");
+
+    let src = "\
+class Point(public val x: Int)
+class Label(public val text: String)
+
+fun inspect(byName: Map<String, Point>, buckets: MutableMap<Int, List<Label?>>): Unit {
+    borrow val _a = byName
+    borrow val _b = buckets
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. `byName: Map<String, Point>` -> typeDefinition jumps to `Point`.
+    send_request(
+        &client,
+        RequestId::from(1035_i32),
+        GotoTypeDefinition::METHOD,
+        serde_json::to_value(GotoTypeDefinitionParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: position_of(src, "byName", 1),
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("td1"),
+    );
+    let resp1: Option<GotoDefinitionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp1");
+    let GotoDefinitionResponse::Scalar(loc1) =
+        resp1.expect("expected typeDefinition for `byName: Map<String, Point>`")
+    else {
+        panic!("expected scalar location");
+    };
+    assert_eq!(loc1.range.start, position_of(src, "Point", 0));
+
+    // 2. `buckets: MutableMap<Int, List<Label?>>` -> unwraps `MutableMap` -> `List` -> `Nullable` -> `Label`.
+    send_request(
+        &client,
+        RequestId::from(1036_i32),
+        GotoTypeDefinition::METHOD,
+        serde_json::to_value(GotoTypeDefinitionParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: position_of(src, "buckets", 1),
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("td2"),
+    );
+    let resp2: Option<GotoDefinitionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp2");
+    let GotoDefinitionResponse::Scalar(loc2) =
+        resp2.expect("expected typeDefinition for `buckets: MutableMap<Int, List<Label?>>`")
+    else {
+        panic!("expected scalar location");
+    };
+    assert_eq!(loc2.range.start, position_of(src, "Label", 0));
 
     shutdown(&client);
     server_thread
