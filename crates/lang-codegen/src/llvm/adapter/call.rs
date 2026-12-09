@@ -397,7 +397,10 @@ pub(crate) mod integer_range {
         value_name, value_type,
     };
     use crate::ssa::model::ValueId;
-    use inkwell::values::IntValue;
+    use inkwell::{
+        builder::Builder,
+        values::{IntValue, StructValue},
+    };
 
     impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources>
@@ -476,19 +479,7 @@ pub(crate) mod integer_range {
             &self,
             value: ValueId,
         ) -> Result<[IntValue<'ctx>; 3], LlvmAdapterError> {
-            let range = self.struct_value(value)?;
-            let name = value_name(value);
-            Ok([
-                self.builder
-                    .build_extract_value(range, 0, &format!("{name}.first"))?
-                    .into_int_value(),
-                self.builder
-                    .build_extract_value(range, 1, &format!("{name}.last"))?
-                    .into_int_value(),
-                self.builder
-                    .build_extract_value(range, 2, &format!("{name}.empty"))?
-                    .into_int_value(),
-            ])
+            fields(&self.builder, self.struct_value(value)?, &value_name(value))
         }
 
         pub(crate) fn lower_integer_range_contains(
@@ -541,42 +532,54 @@ pub(crate) mod integer_range {
                     results.len(),
                 ));
             };
-            let [lf, ll, le] = self.integer_range_fields(left)?;
-            let [rf, rl, re] = self.integer_range_fields(right)?;
-            let name = value_name(*result);
-            let both_empty = self
-                .builder
-                .build_and(le, re, &format!("{name}.both.empty"))?;
-            let either_empty = self
-                .builder
-                .build_or(le, re, &format!("{name}.either.empty"))?;
-            let both_nonempty = self
-                .builder
-                .build_not(either_empty, &format!("{name}.both.nonempty"))?;
-            let first_equal = self.builder.build_int_compare(
-                IntPredicate::EQ,
-                lf,
-                rf,
-                &format!("{name}.first.equal"),
+            let equal = equal(
+                &self.builder,
+                self.integer_range_fields(left)?,
+                self.integer_range_fields(right)?,
+                &value_name(*result),
             )?;
-            let last_equal = self.builder.build_int_compare(
-                IntPredicate::EQ,
-                ll,
-                rl,
-                &format!("{name}.last.equal"),
-            )?;
-            let same_bounds =
-                self.builder
-                    .build_and(first_equal, last_equal, &format!("{name}.same.bounds"))?;
-            let same_nonempty = self.builder.build_and(
-                both_nonempty,
-                same_bounds,
-                &format!("{name}.same.nonempty"),
-            )?;
-            let equal = self.builder.build_or(both_empty, same_nonempty, &name)?;
             self.values.insert(*result, equal.into());
             Ok(())
         }
+    }
+    /// Extract the bounds and emptiness of a verified Range value.
+    pub(in crate::llvm) fn fields<'ctx>(
+        builder: &Builder<'ctx>,
+        range: StructValue<'ctx>,
+        name: &str,
+    ) -> Result<[IntValue<'ctx>; 3], LlvmAdapterError> {
+        Ok([
+            builder
+                .build_extract_value(range, 0, &format!("{name}.first"))?
+                .into_int_value(),
+            builder
+                .build_extract_value(range, 1, &format!("{name}.last"))?
+                .into_int_value(),
+            builder
+                .build_extract_value(range, 2, &format!("{name}.empty"))?
+                .into_int_value(),
+        ])
+    }
+
+    /// Compare normalized ranges by their ascending sequences.
+    pub(in crate::llvm) fn equal<'ctx>(
+        builder: &Builder<'ctx>,
+        [lf, ll, le]: [IntValue<'ctx>; 3],
+        [rf, rl, re]: [IntValue<'ctx>; 3],
+        name: &str,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let both_empty = builder.build_and(le, re, &format!("{name}.both.empty"))?;
+        let either_empty = builder.build_or(le, re, &format!("{name}.either.empty"))?;
+        let both_nonempty = builder.build_not(either_empty, &format!("{name}.both.nonempty"))?;
+        let first_equal =
+            builder.build_int_compare(IntPredicate::EQ, lf, rf, &format!("{name}.first.equal"))?;
+        let last_equal =
+            builder.build_int_compare(IntPredicate::EQ, ll, rl, &format!("{name}.last.equal"))?;
+        let same_bounds =
+            builder.build_and(first_equal, last_equal, &format!("{name}.same.bounds"))?;
+        let same_nonempty =
+            builder.build_and(both_nonempty, same_bounds, &format!("{name}.same.nonempty"))?;
+        Ok(builder.build_or(both_empty, same_nonempty, name)?)
     }
 }
 

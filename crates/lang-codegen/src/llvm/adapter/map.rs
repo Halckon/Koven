@@ -77,10 +77,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         } else {
             allocator.position_at_end(entry);
         }
-        let pointer = allocator.build_alloca(
-            self.dependencies.type_map.basic_type(inner)?,
-            "map.payload.view",
-        )?;
+        let pointer =
+            allocator.build_alloca(self.local_storage_type(inner)?, "map.payload.view")?;
         self.builder.build_store(pointer, payload)?;
         Ok(pointer)
     }

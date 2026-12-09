@@ -1,0 +1,4 @@
+fun main(): Unit {
+    val missing = 0.0 / 0.0
+    println("${missing.toInt()}")
+}

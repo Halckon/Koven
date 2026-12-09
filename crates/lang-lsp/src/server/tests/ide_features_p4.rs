@@ -422,7 +422,7 @@ fn p4_workspace_manifest_incremental_sync_did_save_and_watched_files_hot_reload(
     let tmp_dir = std::fs::canonicalize(&tmp_dir).expect("canonical tmp");
     std::fs::write(
         tmp_dir.join("project.toml"),
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"demo\"\nsource-roots = [\"src\"]\n",
     )
     .expect("manifest");
     let main_path = tmp_dir.join("src/main.ko");
@@ -669,7 +669,7 @@ fn p4_watched_files_adopting_open_doc_preserves_unsaved_text_and_version() {
     std::fs::write(&helper_path, "public fun helper(): Int = 42\n").expect("write helper");
     std::fs::write(
         &manifest_path,
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"adopt\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"adopt\"\nsource-roots = [\"src\"]\n",
     )
     .expect("write manifest");
     send_notification(
@@ -741,7 +741,7 @@ fn p4_watched_files_deleting_manifest_exits_unit_clears_stale_diags_and_keeps_op
     let manifest_path = tmp_dir.join("project.toml");
     std::fs::write(
         &manifest_path,
-        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"del\"\nsource-roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"del\"\nsource-roots = [\"src\"]\n",
     )
     .expect("manifest");
     let a_path = tmp_dir.join("src/a.ko");

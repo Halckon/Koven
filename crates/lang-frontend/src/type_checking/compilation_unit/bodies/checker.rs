@@ -26,10 +26,12 @@ use crate::{
 
 mod assignment;
 mod bindings;
+mod box_value;
 mod call_operand_flow;
 mod call_writeback;
 mod callable_body;
 mod calls;
+mod char_code;
 mod closure_writeback;
 mod constant_dependencies;
 mod constant_evaluation;
@@ -55,6 +57,7 @@ mod iteration;
 mod lambda;
 mod literals;
 mod map;
+mod map_membership;
 mod members;
 mod missing_classifier;
 mod missing_name;
@@ -72,8 +75,9 @@ mod receiver_recovery;
 mod string;
 mod top_level;
 mod trial;
-mod type_graph;
+pub(in crate::type_checking::compilation_unit) mod type_graph;
 mod type_refs;
+mod value_capabilities;
 mod when;
 mod while_flow;
 

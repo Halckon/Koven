@@ -440,10 +440,15 @@ fn inferred_partial_constructor_still_checks_known_capability_failure() {
         .unwrap();
     let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment).unwrap();
     assert!(typed.constructions().is_empty());
-    assert_eq!(codes(typed.diagnostics()), ["L0115", "L0115", "L0115"]);
+    // Guide 11（v0.57）：`Needs<Int>` 的 expected type 先定 `T = Int`，`value` 与参数类型不符报 L0084；
+    // 其余三处无同 root expected type，由 operand 推导后报告 Copyable bound 失败。
+    assert_eq!(
+        codes(typed.diagnostics()),
+        ["L0115", "L0084", "L0115", "L0115"]
+    );
     assert_eq!(
         primary_texts(&sources, typed.diagnostics()),
-        ["value", "value", "\"text\""]
+        ["value", "value", "value", "\"text\""]
     );
     let result =
         complete_compilation_unit_types(&sources, &inputs, &names, &type_environment, &typed);
@@ -453,7 +458,7 @@ fn inferred_partial_constructor_still_checks_known_capability_failure() {
     assert_eq!(
         codes(&diagnostics),
         [
-            "L0165", "L0115", "L0165", "L0115", "L0165", "L0115", "L0165"
+            "L0165", "L0115", "L0084", "L0115", "L0165", "L0115", "L0165"
         ]
     );
     assert_eq!(

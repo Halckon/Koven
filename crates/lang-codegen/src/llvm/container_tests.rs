@@ -797,7 +797,8 @@ pub(crate) mod entry_tests {
             .expect("abort");
         assert!(matches!(
             render_verified_program_with_entry(&returning, entry),
-            Err(LlvmAdapterError::InvalidEntry(message)) if message.contains("Unit")
+            // 无结果计划的入口必须返回 Unit；带 Result 的入口另由 wrapper plan 声明载体。
+            Err(LlvmAdapterError::InvalidEntry(message)) if message.contains("return type")
         ));
     }
 

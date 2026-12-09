@@ -11,6 +11,7 @@ use concrete_types::deinit;
 mod recipe_validation;
 mod runtime_layout;
 pub(crate) mod scoped_owned;
+mod static_calls;
 
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
@@ -60,6 +61,7 @@ use runtime_layout::recipe_preflight::{
     stable_recipe_failure,
 };
 pub(crate) use runtime_layout::resolve_nominal_runtime_field_types;
+pub(in crate::ssa) use static_calls::static_call_callees;
 
 pub(super) use lang_frontend::type_checking::MAX_UNIT_GENERIC_INSTANCES;
 
@@ -409,6 +411,30 @@ pub(super) fn plan_unit_root_set_from_facts(
         max_generic_instances,
         top_level_only,
         None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_process_display_from_facts(
+    parsed_by_source: &[&ParsedFile],
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitLoweringFacts,
+    entry: DeclarationId,
+    max_generic_instances: usize,
+    display: &ResolvedUnitCallInstance,
+) -> Result<UnitInstancePlan, LoweringError> {
+    plan_unit_root_set_inner(
+        parsed_by_source,
+        names,
+        typed,
+        owned,
+        &[entry],
+        max_generic_instances,
+        false,
+        Some(display),
+        None,
     )
 }
 
@@ -421,6 +447,7 @@ pub(super) fn plan_unit_root_set_inner(
     entries: &[DeclarationId],
     max_generic_instances: usize,
     top_level_only: bool,
+    process_display: Option<&ResolvedUnitCallInstance>,
     indexed_preparation: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
 ) -> Result<UnitInstancePlan, LoweringError> {
     let templates = collect_templates(names, typed, parsed_by_source)?;
@@ -484,6 +511,12 @@ pub(super) fn plan_unit_root_set_inner(
         .collect::<BTreeSet<_>>();
     let mut planned = BTreeMap::new();
     let mut runtime_type_demands = BTreeMap::new();
+    if let Some(display) = process_display {
+        pending.insert(display.key.clone());
+        for &ty in &display.dependent_owner_types {
+            runtime_type_demands.insert(ty, UnitRuntimeTypeDemand::InstanceKeyOnly);
+        }
+    }
     let mut generic_instance_count = 0;
     let mut callables = CallablePlanner::new(
         names,
@@ -646,31 +679,7 @@ pub(super) fn plan_unit_root_set_inner(
             let target_template_index = template_by_target
                 .get(&target_key.key().target())
                 .copied()
-                .ok_or_else(|| {
-                    let resolved = target_key.key();
-                    let companion = matches!(resolved.target(), UnitCallableTarget::Symbol(_))
-                        && resolved.target() == target
-                        && call.receiver().is_none()
-                        && typed
-                            .signatures()
-                            .declarations()
-                            .iter()
-                            .filter_map(|signature| signature.nominal())
-                            .flat_map(|nominal| nominal.companion_members())
-                            .any(|callable| {
-                                callable.target() == resolved.target()
-                                    && callable.has_body()
-                                    && callable.receiver().is_none()
-                                    && callable.type_parameters().len()
-                                        == resolved.type_arguments().len()
-                            });
-                    let kind = if companion {
-                        LoweringErrorKind::UnsupportedCompanionCall
-                    } else {
-                        LoweringErrorKind::MissingFact
-                    };
-                    lowering_error(kind, *span)
-                })?;
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, *span))?;
             if target_key.key().type_arguments().len()
                 != templates[target_template_index].type_parameters.len()
             {
@@ -774,6 +783,7 @@ fn collect_templates(
 ) -> Result<Vec<UnitFunctionTemplate>, LoweringError> {
     let signatures = typed.signatures();
     let mut templates = Vec::new();
+    let mut companion_templates = Vec::new();
     for declaration in names.names().index().declarations() {
         let signature = signatures.declaration(declaration.id()).ok_or_else(|| {
             lowering_error(LoweringErrorKind::MissingFact, declaration.name_span())
@@ -824,33 +834,47 @@ fn collect_templates(
         if let Some(template) = deinit::template(nominal, parsed)? {
             templates.push(template);
         }
-        for member in nominal.members() {
-            let UnitCallableTarget::Symbol(symbol) = member.target() else {
-                return Err(lowering_error(
-                    LoweringErrorKind::MissingFact,
-                    member.name_span(),
-                ));
-            };
-            let item = callable_item(parsed, member)?;
-            let span = parsed
-                .ast()
-                .items()
-                .get(item)
-                .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, member.name_span()))?
-                .span();
-            let mut type_parameters = nominal.type_parameters().to_vec();
-            type_parameters.extend_from_slice(member.type_parameters());
-            templates.push(UnitFunctionTemplate {
-                target: UnitCallableTarget::Symbol(symbol),
-                source_unit: symbol.source_unit(),
-                item,
-                type_parameters,
-                owner: Some(declaration.id()),
-                span,
-                deinit: false,
-            });
+        // Keep nominal ownership for naming, while companion signatures only
+        // bind the type parameters explicitly declared by the callable.
+        for (members, owner_parameters, destination) in [
+            (nominal.members(), nominal.type_parameters(), &mut templates),
+            (
+                nominal.companion_members(),
+                &[][..],
+                &mut companion_templates,
+            ),
+        ] {
+            for member in members {
+                let UnitCallableTarget::Symbol(symbol) = member.target() else {
+                    return Err(lowering_error(
+                        LoweringErrorKind::MissingFact,
+                        member.name_span(),
+                    ));
+                };
+                let item = callable_item(parsed, member)?;
+                let span = parsed
+                    .ast()
+                    .items()
+                    .get(item)
+                    .map_err(|_| {
+                        lowering_error(LoweringErrorKind::MissingFact, member.name_span())
+                    })?
+                    .span();
+                let mut type_parameters = owner_parameters.to_vec();
+                type_parameters.extend_from_slice(member.type_parameters());
+                destination.push(UnitFunctionTemplate {
+                    target: UnitCallableTarget::Symbol(symbol),
+                    source_unit: symbol.source_unit(),
+                    item,
+                    type_parameters,
+                    owner: Some(declaration.id()),
+                    span,
+                    deinit: false,
+                });
+            }
         }
     }
+    templates.extend(companion_templates);
     Ok(templates)
 }
 

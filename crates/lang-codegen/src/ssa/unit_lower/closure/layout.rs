@@ -166,12 +166,14 @@ pub(in crate::ssa) fn declare(
                 )?;
                 let supported_value = parameter.mode() == ParameterMode::Value
                     && super::super::type_lower::is_supported_storage_type(typed, concrete);
-                let supported_storage_borrow = parameter.mode() == ParameterMode::Borrow
+                let supported_storage_borrow = matches!(
+                    parameter.mode(),
+                    ParameterMode::Borrow | ParameterMode::Inout
+                )
                     && super::super::type_lower::is_supported_storage_type(typed, concrete);
-                if parameter.mode() == ParameterMode::Inout
-                    || (!supported_value
-                        && !supported_storage_borrow
-                        && typed.copyability(concrete) != Copyability::Copyable)
+                if (!supported_value
+                    && !supported_storage_borrow
+                    && typed.copyability(concrete) != Copyability::Copyable)
                     || (parameter.mode() == ParameterMode::Borrow
                         && builtin_type(typed, concrete) == Some(BuiltinType::Unit))
                 {
@@ -211,7 +213,10 @@ pub(in crate::ssa) fn declare(
                         kind: LoanKind::Shared,
                         target: ty,
                     },
-                    ParameterMode::Inout => unreachable!("Inout was rejected above"),
+                    ParameterMode::Inout => EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target: ty,
+                    },
                 });
             }
             let result_builtin = builtin_type(typed, return_type);

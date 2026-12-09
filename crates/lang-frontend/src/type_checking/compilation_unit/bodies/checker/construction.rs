@@ -9,10 +9,10 @@ use crate::{
     parser::{CallArgument, Expression},
     source::Span,
     type_checking::{
-        CompilationUnitTypeError, ExternalTypeBinding, IntrinsicTypeConstructor, NominalKind,
-        ParameterMode, TypeCheckingError, UnitConstructionArgumentDescriptor,
-        UnitConstructionDescriptor, UnitConstructionInstanceKey, UnitConstructionTarget,
-        UnitExpressionId, UnitFieldSignature, UnitTypeId, UnitTypeKind,
+        CompilationUnitTypeError, ExternalTypeBinding, IntrinsicTypeConstructor, ParameterMode,
+        TypeCheckingError, UnitConstructionArgumentDescriptor, UnitConstructionDescriptor,
+        UnitConstructionInstanceKey, UnitConstructionTarget, UnitExpressionId, UnitFieldSignature,
+        UnitTypeId, UnitTypeKind,
         argument_mapping::{MappedParameter, map_arguments},
     },
 };
@@ -24,6 +24,7 @@ use bounds::BoundCheck;
 
 mod bounds;
 mod intrinsic;
+mod pair;
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -74,6 +75,17 @@ impl BodyChecker<'_> {
             .map_err(TypeCheckingError::from)?
             .span();
         if matches!(target, Target::Invalid) {
+            if let Some(check) = self.check_char_construction(
+                source,
+                expression,
+                callee,
+                callee_span,
+                type_arguments,
+                arguments,
+                return_type,
+            )? {
+                return Ok(Some(check));
+            }
             self.check_construction_operands(source, arguments, return_type)?;
             self.emit(
                 codes::INVALID_CONSTRUCTION_TARGET,
@@ -305,7 +317,7 @@ impl BodyChecker<'_> {
                 .declaration(*declaration)
                 .and_then(|signature| signature.nominal())
                 .map(|nominal| {
-                    if matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass) {
+                    if self.is_constructible_nominal(source, *declaration, nominal.kind()) {
                         Target::Nominal(*declaration)
                     } else {
                         Target::Invalid

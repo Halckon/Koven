@@ -20,6 +20,12 @@ mod int_comparisons;
 #[path = "range_project_cli/boolean_short_circuit.rs"]
 mod boolean_short_circuit;
 
+#[path = "range_project_cli/equatable_bound.rs"]
+mod equatable_bound;
+
+#[path = "range_project_cli/comparable_bound.rs"]
+mod comparable_bound;
+
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 struct Project(PathBuf);
 impl Project {
@@ -30,7 +36,7 @@ impl Project {
             NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(path.join("src/app")).unwrap();
-        fs::write(path.join("project.toml"), "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"range\"\nsource-roots = [\"src\"]\n").unwrap();
+        fs::write(path.join("project.toml"), "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"range\"\nsource-roots = [\"src\"]\n").unwrap();
         Self(path)
     }
     fn build(&self, source: &str) -> std::process::Output {

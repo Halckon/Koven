@@ -96,8 +96,19 @@ impl Checker<'_> {
                 expression: operand,
                 ..
             } => self.check_expression(operand, state, ExpressionUse::Read),
-            Expression::Propagate { value: operand, .. } => {
-                let mut flows = self.check_expression(operand, state, ExpressionUse::Read)?;
+            Expression::Propagate { value, .. } => {
+                let usage = if self
+                    .typed
+                    .result_propagation(self.unit_expression(id))
+                    .is_some()
+                {
+                    ExpressionUse::Consume {
+                        parameter_span: None,
+                    }
+                } else {
+                    ExpressionUse::Read
+                };
+                let mut flows = self.check_expression(value, state, usage)?;
                 if self
                     .typed
                     .expression_falls_through(self.unit_expression(id))
@@ -139,7 +150,9 @@ impl Checker<'_> {
                 right,
                 ..
             } => {
-                if self.uses_string_binary_operands(left, operator, right) {
+                if self.is_infix_map_membership(id) {
+                    self.check_map_membership(id, left, right, state)
+                } else if self.uses_string_binary_operands(left, operator, right) {
                     self.check_binary_read(id, left, right, state)
                 } else {
                     let flows = self.check_expression(left, state, ExpressionUse::Read)?;
@@ -357,25 +370,20 @@ impl Checker<'_> {
         state: State,
         usage: ExpressionUse,
     ) -> Result<Flows, OwnershipCheckingError> {
-        // Visit the actual Box receiver, never fabricate an assignable
-        // payload place. Its direct call edge installs the shared loan.
-        if let Some((observed_receiver, payload)) =
-            self.typed.box_payload_projection(self.unit_expression(id))
-        {
-            if observed_receiver != self.unit_expression(receiver) {
-                return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
-                    source_unit: self.source_unit.index(),
-                    expression: id.index(),
-                });
-            }
+        if let Some(owner) = self.box_value_owner(id)? {
             let diagnostic_count = self.diagnostics.len();
             let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
             if flows.next.is_some()
                 && self.diagnostics.len() == diagnostic_count
                 && let ExpressionUse::Consume { parameter_span } = usage
-                && self.typed.copyability(payload) == crate::type_checking::Copyability::MoveOnly
+                && self
+                    .typed
+                    .expression_type(self.unit_expression(id))
+                    .is_some_and(|ty| {
+                        self.typed.copyability(ty) == crate::type_checking::Copyability::MoveOnly
+                    })
             {
-                self.report_box_payload_move(receiver, name_span, parameter_span)?;
+                self.report_box_payload_move(owner, name_span, parameter_span)?;
             }
             return Ok(flows);
         }

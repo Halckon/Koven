@@ -1,0 +1,88 @@
+package koven.math
+
+// SPEC-0879：命名对齐 kotlin.math；语义见 Guide 13 基础数学。
+
+// 整数 abs 在 MIN_VALUE 处由 `-x` 的溢出规则 abort；不 abort 的入口是 checkedAbs。
+fun abs(x: Int): Int {
+    if (x < 0) {
+        return -x
+    }
+    return x
+}
+
+fun abs(x: Long): Long {
+    if (x < 0L) {
+        return -x
+    }
+    return x
+}
+
+fun abs(x: Float): Float = mathFloatAbs(x)
+
+fun abs(x: Double): Double = mathDoubleAbs(x)
+
+fun checkedAbs(x: Int): Int? {
+    if (x < 0) {
+        return 0.checkedMinus(x)
+    }
+    return x
+}
+
+fun checkedAbs(x: Long): Long? {
+    if (x < 0L) {
+        return 0L.checkedMinus(x)
+    }
+    return x
+}
+
+fun min(a: Int, b: Int): Int {
+    if (a <= b) {
+        return a
+    }
+    return b
+}
+
+fun min(a: Long, b: Long): Long {
+    if (a <= b) {
+        return a
+    }
+    return b
+}
+
+fun min(a: Float, b: Float): Float = mathFloatMin(a, b)
+
+fun min(a: Double, b: Double): Double = mathDoubleMin(a, b)
+
+fun max(a: Int, b: Int): Int {
+    if (a >= b) {
+        return a
+    }
+    return b
+}
+
+fun max(a: Long, b: Long): Long {
+    if (a >= b) {
+        return a
+    }
+    return b
+}
+
+fun max(a: Float, b: Float): Float = mathFloatMax(a, b)
+
+fun max(a: Double, b: Double): Double = mathDoubleMax(a, b)
+
+fun sqrt(x: Float): Float = mathFloatSqrt(x)
+
+fun sqrt(x: Double): Double = mathDoubleSqrt(x)
+
+fun floor(x: Float): Float = mathFloatFloor(x)
+
+fun floor(x: Double): Double = mathDoubleFloor(x)
+
+fun ceil(x: Float): Float = mathFloatCeil(x)
+
+fun ceil(x: Double): Double = mathDoubleCeil(x)
+
+fun round(x: Float): Float = mathFloatRound(x)
+
+fun round(x: Double): Double = mathDoubleRound(x)

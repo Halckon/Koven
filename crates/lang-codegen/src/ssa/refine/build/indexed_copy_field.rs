@@ -11,7 +11,7 @@ use crate::ssa::{
     refine::body::{ROp, Slot},
 };
 
-use super::{Builder, Lowered};
+use super::{Builder, IndexReceiver, Lowered};
 
 /// The ordered loan chain remains live until the caller reads or transports
 /// its leaf. An index that diverges never creates any part of the chain.
@@ -89,7 +89,12 @@ impl Builder<'_, '_> {
             .get(&(field_parent, field.field()))
             .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let Some(index) = self.required(address.index().expression())? else {
+        let Some(index) = self.lower_index_with_receiver(
+            address.index().expression(),
+            &[],
+            IndexReceiver::Other,
+        )?
+        else {
             return Ok(None);
         };
         let element = self.ssa_type(owner_type, span)?;

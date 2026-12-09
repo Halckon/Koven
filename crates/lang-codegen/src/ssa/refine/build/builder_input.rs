@@ -66,6 +66,7 @@ pub(super) fn build_inner<'a>(
         },
         block: None,
         bindings: BTreeMap::new(),
+        initialized_int_vals: BTreeSet::new(),
         storage_free_nulls: BTreeSet::new(),
         borrowed: BTreeMap::new(),
         borrowed_cases: Vec::new(),
@@ -94,6 +95,7 @@ pub(super) fn build_inner<'a>(
         pending_call_loans: Vec::new(),
         interpolation_owners: Vec::new(),
         index_receiver_loans: Vec::new(),
+        index_receivers: Vec::new(),
         result_source_loans: BTreeMap::new(),
         range_views: BTreeMap::new(),
         short_ranges: ShortRanges::default(),
@@ -169,15 +171,16 @@ pub(super) fn build_inner<'a>(
             } else if inputs.carrier_return.is_some() {
                 builder.lower_carrier_return(*expression, *expression, inputs.span)?;
             } else {
-                let result = match builder.expression(*expression)? {
-                    Lowered::Diverged => None,
-                    Lowered::Unit => Some(None),
-                    Lowered::Value(value) => Some(Some(builder.adapt(
-                        value,
-                        *expression,
-                        inputs.return_type,
-                    )?)),
-                };
+                let result =
+                    match builder.expression_for_storage(*expression, inputs.return_type)? {
+                        Lowered::Diverged => None,
+                        Lowered::Unit => Some(None),
+                        Lowered::Value(value) => Some(Some(builder.adapt(
+                            value,
+                            *expression,
+                            inputs.return_type,
+                        )?)),
+                    };
                 if let Some(result) = result {
                     builder.deliver(*expression);
                     builder.drops(UnitDropPoint::ControlTransfer(builder.unit(*expression)))?;

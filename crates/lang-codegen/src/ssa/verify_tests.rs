@@ -880,3 +880,52 @@ fn nullable_join_rejects_another_arms_payload_on_its_incoming_edge() {
         }]
     );
 }
+
+#[test]
+fn map_key_verifier_checks_all_enum_variants() {
+    use super::model::MapContainerKind;
+
+    for (field_kinds, is_supported) in [
+        (&[SsaTypeKind::Boolean][..], true),
+        (&[SsaTypeKind::StringOwner][..], true),
+        (&[SsaTypeKind::Float32][..], false),
+        (&[SsaTypeKind::StringOwner, SsaTypeKind::Float32][..], false),
+    ] {
+        let mut program = Program::default();
+        let module_id = program.add_module("map_keys");
+        let module = program.module_mut(module_id).unwrap();
+        let fields = field_kinds
+            .iter()
+            .map(|kind| module.intern_type(kind.clone()))
+            .collect();
+        let value = module.intern_type(SsaTypeKind::Boolean);
+        let empty = module.add_aggregate_type("Empty", vec![]).unwrap();
+        let leaf = module.add_aggregate_type("Leaf", fields).unwrap();
+        let inner = module
+            .add_tagged_union_type("Inner", vec![empty, leaf])
+            .unwrap();
+        let nested = module.add_aggregate_type("Nested", vec![inner]).unwrap();
+        let key = module
+            .add_tagged_union_type("Key", vec![empty, nested])
+            .unwrap();
+        let map = module
+            .add_map_container_type(MapContainerKind::Map, key, value)
+            .unwrap();
+
+        let result = verify_program(&program);
+        if is_supported {
+            result.unwrap();
+        } else {
+            assert_eq!(
+                result.unwrap_err().errors,
+                vec![VerifyError {
+                    kind: VerifyErrorKind::InvalidTypeDefinition {
+                        reason: "map key must have a supported Hashable representation",
+                    },
+                    location: VerifyLocation::Type(map),
+                    origin: None,
+                }],
+            );
+        }
+    }
+}

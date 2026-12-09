@@ -12,7 +12,7 @@ use lang_frontend::{
     parser::{BinaryOperator, Expression},
     type_checking::{
         BuiltinType, Copyability, IntrinsicTypeConstructor, ParameterMode, UnitCallReceiverOrigin,
-        UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitExpressionId, UnitMapContainsForm, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -23,7 +23,7 @@ mod field_presence_work;
 
 impl Checker<'_, '_> {
     /// A concrete `Map<K, V>` or `MutableMap<K, V>` with supported Hashable keys and any
-    /// non-recursive supported storage value `V` (nullable `V` must be a pointer-like handle).
+    /// non-recursive supported storage value `V`, including nullable scalars and owner handles.
     pub(super) fn map_kv(&self, ty: UnitTypeId) -> Option<(UnitTypeId, UnitTypeId)> {
         self.map_kv_seen(ty, &mut BTreeSet::new())
     }
@@ -55,7 +55,8 @@ impl Checker<'_, '_> {
         }
         let nullable_ok = match self.kind(*value) {
             Some(UnitTypeKind::Nullable(inner)) => {
-                self.class_seen(*inner, active)
+                self.nullable_scalar_inner(*inner)
+                    || self.class_seen(*inner, active)
                     || self.box_payload_seen(*inner, active).is_some()
                     || self.rc_payload_seen(*inner, active).is_some()
             }
@@ -214,9 +215,16 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let ok = (self.named_map_owner(recv_expr, map_ty, true).is_some()
-            || self.expression(recv_expr))
-            && self.map_query_key(descriptor.key().expression(), key_ty);
+        let owner = |checker: &mut Self| {
+            checker.named_map_owner(recv_expr, map_ty, true).is_some()
+                || checker.expression(recv_expr)
+        };
+        let key = descriptor.key().expression();
+        let key_is_supported = |checker: &mut Self| checker.map_query_key(key, key_ty);
+        let ok = match descriptor.form() {
+            UnitMapContainsForm::Method => owner(self) && key_is_supported(self),
+            UnitMapContainsForm::Infix { .. } => key_is_supported(self) && owner(self),
+        };
         self.migrated |= ok;
         ok
     }
@@ -424,6 +432,12 @@ impl Checker<'_, '_> {
             || self.expression_type(expression) != Some(res_ty)
             || matches!(self.kind(value_ty), Some(UnitTypeKind::Nullable(_)))
             || !(self.scalar(value_ty)
+                || matches!(
+                    self.kind(value_ty),
+                    Some(UnitTypeKind::Builtin(
+                        BuiltinType::Float | BuiltinType::Double
+                    ))
+                )
                 || self.range_type(value_ty)
                 || self.value_class(value_ty)
                 || self.view_inner(value_ty))

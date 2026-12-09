@@ -124,8 +124,8 @@ mod string;
 mod string_length;
 mod text_extension;
 mod text_primitive;
-pub use text_extension::{TextExtensionBinding, TextExtensionKind};
-pub use text_primitive::TextPrimitiveKind;
+pub use text_extension::{BoundTextExtensionKind as TextExtensionKind, TextExtensionBinding};
+pub use text_primitive::{MathOperation, StandardPrimitiveKind};
 
 use crate::name_resolution::NameEnvironment;
 
@@ -177,6 +177,7 @@ pub use result_source::{CallableResultSource, CarrierReturnContract, CarrierSour
 mod range_construction;
 pub use range_construction::{RangeConstructionDescriptor, RangeSizeDescriptor, RangeSourceKind};
 mod display;
+pub use display::ProcessResultDisplay;
 mod range_extension;
 pub use range_extension::RangeExtensionBinding;
 pub use string::*;
@@ -250,23 +251,23 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         ("rangeView", IntrinsicCallable::RangeView),
         (
             "textByteLength",
-            IntrinsicCallable::Text(TextPrimitiveKind::ByteLength),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::ByteLength),
         ),
         (
             "textByteAt",
-            IntrinsicCallable::Text(TextPrimitiveKind::ByteAt),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::ByteAt),
         ),
         (
             "textUtf8ErrorOffset",
-            IntrinsicCallable::Text(TextPrimitiveKind::Utf8ErrorOffset),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::Utf8ErrorOffset),
         ),
         (
             "textCopyBytes",
-            IntrinsicCallable::Text(TextPrimitiveKind::CopyBytes),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::CopyBytes),
         ),
         (
             "textCopySlice",
-            IntrinsicCallable::Text(TextPrimitiveKind::CopySlice),
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::CopySlice),
         ),
     ]
     .map(|(name, callable)| {
@@ -277,7 +278,58 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
             callable,
         )
     });
+    // SPEC-0879：浮点数学原语与文本原语同样全局声明、按授权源身份准入。
+    let math_primitives = [true, false]
+        .into_iter()
+        .flat_map(|double| {
+            MathOperation::ALL
+                .into_iter()
+                .map(move |operation| StandardPrimitiveKind::Math { operation, double })
+        })
+        .map(|kind| {
+            let StandardPrimitiveKind::Math { operation, double } = kind else {
+                unreachable!("only math kinds are enumerated here")
+            };
+            let symbol = names
+                .declare_function(operation.primitive_name(double))
+                .expect("math primitive names must remain unique");
+            (symbol, IntrinsicCallable::Primitive(kind))
+        })
+        .collect::<Vec<_>>();
+    let stdout_write = names.register_stdout_write_primitive();
+    let stderr_write = names.register_stderr_write_primitive();
+    // SPEC-0896：Equatable 追加在末尾，保持既有标准符号编号不变。
+    let equatable = names
+        .declare_type("Equatable")
+        .expect("the Equatable capability name must remain unique");
+    // SPEC-0900：Comparable 继续追加在末尾。
+    let comparable = names
+        .declare_type("Comparable")
+        .expect("the Comparable capability name must remain unique");
     let mut types = TypeEnvironment::new(&names);
+    types
+        .bind_capability(equatable, Capability::Equatable)
+        .expect("the Equatable capability symbol must match its type environment");
+    types
+        .bind_capability(comparable, Capability::Comparable)
+        .expect("the Comparable capability symbol must match its type environment");
+    types
+        .bind_intrinsic_callable(
+            stdout_write,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::StdoutWrite),
+        )
+        .expect("the stdout primitive symbol must match its type environment");
+    types
+        .bind_intrinsic_callable(
+            stderr_write,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::StderrWrite),
+        )
+        .expect("the stderr primitive symbol must match its type environment");
+    for (symbol, callable) in math_primitives {
+        types
+            .bind_intrinsic_callable(symbol, callable)
+            .expect("math primitive symbols must match their type environment");
+    }
     for (symbol, builtin) in builtins {
         types
             .bind_builtin(symbol, builtin)
@@ -323,6 +375,14 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         types
             .bind_intrinsic_callable(symbol, callable)
             .expect("fresh intrinsic callable symbols must match their type environment");
+        if matches!(
+            callable,
+            IntrinsicCallable::Primitive(
+                StandardPrimitiveKind::ByteLength | StandardPrimitiveKind::ByteAt
+            )
+        ) {
+            names.register_path_text_primitive(symbol);
+        }
     }
     (names, types)
 }
@@ -402,6 +462,24 @@ mod tests {
             "textUtf8ErrorOffset",
             "textCopyBytes",
             "textCopySlice",
+            "mathDoubleAbs",
+            "mathDoubleSqrt",
+            "mathDoubleFloor",
+            "mathDoubleCeil",
+            "mathDoubleRound",
+            "mathDoubleMin",
+            "mathDoubleMax",
+            "mathFloatAbs",
+            "mathFloatSqrt",
+            "mathFloatFloor",
+            "mathFloatCeil",
+            "mathFloatRound",
+            "mathFloatMin",
+            "mathFloatMax",
+            "stdOutputWrite",
+            "stdErrorWrite",
+            "Equatable",
+            "Comparable",
         ]);
         let actual = first_names
             .symbols()
@@ -453,6 +531,14 @@ mod tests {
             binding("Hashable"),
             &ExternalTypeBinding::Capability(Capability::Hashable)
         );
+        assert_eq!(
+            binding("Equatable"),
+            &ExternalTypeBinding::Capability(Capability::Equatable)
+        );
+        assert_eq!(
+            binding("Comparable"),
+            &ExternalTypeBinding::Capability(Capability::Comparable)
+        );
         for (name, intrinsic) in [
             ("Box", IntrinsicTypeConstructor::Box),
             ("Rc", IntrinsicTypeConstructor::Rc),
@@ -480,20 +566,27 @@ mod tests {
             );
         }
         for (name, kind) in [
-            ("textByteLength", super::TextPrimitiveKind::ByteLength),
-            ("textByteAt", super::TextPrimitiveKind::ByteAt),
+            ("textByteLength", super::StandardPrimitiveKind::ByteLength),
+            ("textByteAt", super::StandardPrimitiveKind::ByteAt),
             (
                 "textUtf8ErrorOffset",
-                super::TextPrimitiveKind::Utf8ErrorOffset,
+                super::StandardPrimitiveKind::Utf8ErrorOffset,
             ),
-            ("textCopyBytes", super::TextPrimitiveKind::CopyBytes),
-            ("textCopySlice", super::TextPrimitiveKind::CopySlice),
+            ("textCopyBytes", super::StandardPrimitiveKind::CopyBytes),
+            ("textCopySlice", super::StandardPrimitiveKind::CopySlice),
+            ("stdOutputWrite", super::StandardPrimitiveKind::StdoutWrite),
+            ("stdErrorWrite", super::StandardPrimitiveKind::StderrWrite),
         ] {
             assert_eq!(
                 binding(name),
-                &ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::Text(kind))
+                &ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::Primitive(kind))
             );
         }
+        assert!(
+            first_names
+                .lookup(crate::name_resolution::Namespace::Value, "stdOutputWrite")
+                .is_none()
+        );
         let error = first_names
             .symbols()
             .iter()

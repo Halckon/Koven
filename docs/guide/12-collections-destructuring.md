@@ -1,8 +1,8 @@
-# Koven v0.47：集合、索引与解构
+# Koven v0.69：集合、索引与解构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.47） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.69） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
 
-本页是现行 Koven v0.47 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.69 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 顺序容器的表示与索引语义
 
@@ -150,8 +150,9 @@ owner 析构时按高索引到低索引的顺序恰好析构每个元素，随�
 生命周期语法仍留给到时的独立 guide，本条不提前批准任何语法。
 
 三种顺序容器另提供编译器绑定的成员 `getOrNull(index: Int): T?`，仅当 `T` 满足 `Copyable` 时可用：
-index 在 `0 until size` 内时返回该元素的复制值，否则返回 `null`，不 abort。receiver 以 Borrow
-方式读取，index 求值一次。MoveOnly 元素的不 abort 访问留待后续借用访问设计。
+receiver 以 Borrow 方式先求值，随后对 index 求值一次。index 在 `0 until size` 内时返回该元素的
+复制值，否则返回 `null`，既不 abort 也不形成元素 place。Phase 2 验证 `Int` 参数类型及元素的
+`Copyable` 能力。当元素类型为 `U?` 时，`getOrNull` 的返回类型仍为 `U?`。
 
 普通值读取以及调用实参中借用 / 独占借用索引先按源码顺序对 receiver 和 index 各求值
 一次，紧接着做边界检查，再形成绑定到 receiver 有效期的元素 place。`container[i] = value`
@@ -176,11 +177,8 @@ index 在 `0 until size` 内时返回该元素的复制值，否则返回 `null`
 若 RHS 移动 / 析构 receiver，或新值携带指向待替换元素的借用，Phase 3 必须拒绝。最后两个
 move / store 是不可失败的提交步骤；旧值的析构即使 abort，容器槽中也已经是有效新值。
 
-v1 不提供顺序容器 `getOrNull`。当前类型系统既不能用普通 `T?` 表达可空借用，也没有声明
-“仅当 `T: Copyable` 时才出现某成员”的规则；为它添加隐式 clone、条件成员或编译器特判都会
-扩大模型。安全访问必须显式检查 `index in 0..<container.size`，随后在成立分支中复制
-`Copyable` 元素，或把非 `Copyable` 元素 place 作为无 marker 的 Borrow 实参或 `&` 实参。未来若引入
-可空借用或条件 API，再由新 guide 定义安全访问器。
+MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`，再在成立分支中把元素 place
+作为 Borrow 实参或 `&` 实参。这个访问仍遵守容器的可变性以及借用冲突规则。
 
 具体越界与可变性规则如下：
 
@@ -218,7 +216,10 @@ v1 不提供顺序容器 `getOrNull`。当前类型系统既不能用普通 `T?`
    - `Map<K,V?>` 允许 nullable 存储。`withValue` 的 false 是 Missing，true 时 action 可读取 null
      payload；`requireValue` 同样借用确定存在的 nullable 槽位。旧按值 nullable 查询不能表达三态，
      对 nullable V 不以扁平 null 代替缺失，须使用上述控制流接口；
-   - 包含性检查：`key in map` 或 `map.contains(key)` 返回 `Boolean`。
+   - 包含性检查：`key in map` 与 `key !in map` 按源码顺序各求值一次，先左侧 `key`，再右侧
+     `map`。左侧求值提前退出时，右侧不求值；提前退出时已求值的临时值遵循普通清理规则。
+     查询沿 Map 和键的普通共享借用规则，借用保持到本次查询结束。键存在时 `in` 为 `true`，不存在时为 `false`；`!in` 反转该结果。
+     普通方法 `map.contains(key)` 遵循调用求值规则，先接收者再实参。
 4. **修改语义**：
    - `mutableMap.put(key, value)`：取得 `key` 与 `value` 的所有权（`own` 契约）；若覆盖旧条目，旧键与旧值各自就地精确析构一次；
    - `mutableMap[key] = value`：为 `put(key, value)` 的下标语法糖；
@@ -562,5 +563,6 @@ caller root-loan continuation、绑定及 end facts；Phase 4 必须再由 SSA/v
   相同 K/V 的唯一 owner 与全部条目存储整体移交，源 binding 之后不可用，沿用 move 诊断。
 - 活跃借用阻止同来源 consume，沿用 loan 冲突；不 clone、不重新装填、不析构条目，
   转换后只读结果承担唯一清理义务。它不是借用视图，不改变元素能力或 nullable 表示。
-- 此合同不启用复制式 toMap、反向转换或非空 mapOf 参数语法；不将布局字段写入语言规则。
+- 复制式 toMap、反向转换与非空 mapOf 参数语法仍留待后继合同。
+  [标准 Pair](02-names-files-packages.md#标准-pair)可独立构造。
   与插入序存储共用的布局及最终释放由内部合同保证，不得借转换引入公开只读变异。

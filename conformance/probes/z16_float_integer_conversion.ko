@@ -1,0 +1,7 @@
+fun main(): Unit {
+    val value = -2.9
+    val wide = 3000000000.0
+    if (value.toInt() == -2 && wide.toIntOrNull() == null && 7.toDouble() == 7.0 && 16777217.toFloat() == 16777216.0f) {
+        println("float-convert")
+    }
+}

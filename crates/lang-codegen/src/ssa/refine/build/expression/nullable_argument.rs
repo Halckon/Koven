@@ -83,10 +83,30 @@ impl Builder<'_, '_> {
         argument: ExpressionId,
         parameter: UnitTypeId,
     ) -> Result<Option<(Slot, Option<Slot>)>, LoweringError> {
+        if !self
+            .inputs
+            .string_borrow_adaptation(self.unit(argument), self.c(parameter))
+        {
+            return Ok(None);
+        }
+        self.nullable_place_argument(call, argument, parameter)
+    }
+
+    /// Lend the original non-null storage using the nullable parameter ABI.
+    pub(in crate::ssa::refine::build) fn nullable_place_argument(
+        &mut self,
+        call: ExpressionId,
+        argument: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> Result<Option<(Slot, Option<Slot>)>, LoweringError> {
         let parameter = self.c(parameter);
         if !self
             .inputs
             .string_borrow_adaptation(self.unit(argument), parameter)
+            && self
+                .inputs
+                .nullable_class_argument_inner(self.unit(argument), parameter)
+                .is_none()
         {
             return Ok(None);
         }
@@ -97,6 +117,11 @@ impl Builder<'_, '_> {
         }
         let symbol = self.reference(root_span)?;
         if !self.inputs.string_nullable_place_borrow(
+            self.unit(call),
+            self.unit(argument),
+            symbol,
+            parameter,
+        ) && !self.inputs.class_nullable_place_borrow(
             self.unit(call),
             self.unit(argument),
             symbol,
@@ -473,7 +498,7 @@ impl Builder<'_, '_> {
         Ok(value)
     }
 
-    fn take_nullable_owner(
+    pub(super) fn take_nullable_owner(
         &mut self,
         symbol: lang_frontend::name_resolution::UnitSymbolId,
         owner: Slot,

@@ -1,0 +1,83 @@
+import koven.math.abs
+import koven.math.ceil
+import koven.math.checkedAbs
+import koven.math.floor
+import koven.math.max
+import koven.math.min
+import koven.math.round
+import koven.math.sqrt
+
+fun unaryDouble(x: Double): Unit {
+    println("double ${x}: abs=${abs(x)} sqrt=${sqrt(x)} floor=${floor(x)} ceil=${ceil(x)} round=${round(x)}")
+}
+
+fun unaryFloat(x: Float): Unit {
+    println("float ${x}: abs=${abs(x)} sqrt=${sqrt(x)} floor=${floor(x)} ceil=${ceil(x)} round=${round(x)}")
+}
+
+fun binaryDouble(a: Double, b: Double): Unit {
+    println("double ${a} ${b}: min=${min(a, b)} max=${max(a, b)}")
+}
+
+fun binaryFloat(a: Float, b: Float): Unit {
+    println("float ${a} ${b}: min=${min(a, b)} max=${max(a, b)}")
+}
+
+fun checkedInt(x: Int): Unit {
+    val checked = checkedAbs(x)
+    if (checked == null) {
+        println("int ${x}: checkedAbs=null")
+    } else {
+        println("int ${x}: abs=${abs(x)} checkedAbs=${checked}")
+    }
+}
+
+fun checkedLong(x: Long): Unit {
+    val checked = checkedAbs(x)
+    if (checked == null) {
+        println("long ${x}: checkedAbs=null")
+    } else {
+        println("long ${x}: abs=${abs(x)} checkedAbs=${checked}")
+    }
+}
+
+fun main(): Unit {
+    val nan = 0.0 / 0.0
+    val inf = 1.0 / 0.0
+    unaryDouble(2.0)
+    unaryDouble(-2.5)
+    unaryDouble(0.5)
+    unaryDouble(1.5)
+    unaryDouble(-0.5)
+    unaryDouble(3.7)
+    unaryDouble(-0.0)
+    unaryDouble(nan)
+    unaryDouble(inf)
+    unaryDouble(-inf)
+    unaryDouble(10000000000.0)
+    val fnan = 0.0f / 0.0f
+    val finf = 1.0f / 0.0f
+    unaryFloat(2.0f)
+    unaryFloat(-2.5f)
+    unaryFloat(2.5f)
+    unaryFloat(0.1f)
+    unaryFloat(-0.0f)
+    unaryFloat(fnan)
+    unaryFloat(-finf)
+    unaryFloat(16777215.0f)
+    binaryDouble(1.0, 2.0)
+    binaryDouble(-0.0, 0.0)
+    binaryDouble(0.0, -0.0)
+    binaryDouble(nan, 1.0)
+    binaryDouble(1.0, nan)
+    binaryDouble(-inf, inf)
+    binaryFloat(1.5f, -1.5f)
+    binaryFloat(-0.0f, 0.0f)
+    binaryFloat(fnan, 1.0f)
+    println("int min=${min(3, -4)} max=${max(3, -4)} long min=${min(3L, -4L)} max=${max(3L, -4L)}")
+    checkedInt(-7)
+    checkedInt(2147483647)
+    checkedInt(-2147483647 - 1)
+    checkedLong(-7L)
+    checkedLong(-9223372036854775807L - 1L)
+}

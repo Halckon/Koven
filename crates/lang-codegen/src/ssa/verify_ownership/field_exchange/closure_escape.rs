@@ -180,17 +180,17 @@ pub(in crate::ssa) mod proof {
                         ClosureCaptureOperand::Owned(value) => may(*value),
                     }))
                 }
-                Operation::AggregateConstruct { fields, .. } => {
-                    Some(fields.iter().copied().any(may))
-                }
-                Operation::ContainerConstruct { elements, .. } => {
-                    Some(elements.iter().copied().any(may))
-                }
+                Operation::AggregateConstruct { fields, .. }
+                | Operation::ContainerConstruct {
+                    elements: fields, ..
+                } => Some(fields.iter().copied().any(may)),
                 Operation::TaggedConstruct { payload, .. }
                 | Operation::HeapAllocate { payload, .. }
                 | Operation::SharedAllocate { payload, .. } => Some(may(*payload)),
                 Operation::NullableWrap { owner, .. }
                 | Operation::NullableTake { owner, .. }
+                | Operation::TaggedTake { owner, .. }
+                | Operation::BoxUnbox { owner }
                 | Operation::RootPlaceTake { owner, .. } => Some(may(*owner)),
                 Operation::Copy { source } => Some(may(*source)),
                 Operation::SharedRetain { owner }

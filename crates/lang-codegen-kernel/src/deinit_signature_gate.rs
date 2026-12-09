@@ -1,7 +1,7 @@
 //! Compiler-internal `deinit` signature and entry-parameter verification gate kernel.
 
 /// Validates the structural signature contract for `deinit` declaration (`set_deinit`):
-/// - `owner` must be a `HeapOwner`
+/// - `owner` must be a user `HeapOwner` (the caller excludes the intrinsic `Box` owner)
 /// - `function.receiver` must be a shared loan targeting `owner`
 /// - `function.return_types` must be empty (`return_count == 0`)
 /// - `function.never_returns` must be `false`

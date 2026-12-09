@@ -464,11 +464,6 @@ pub enum BuiltinType {
 }
 
 impl BuiltinType {
-    pub(in crate::type_checking) fn has_hashable_implementation(self) -> bool {
-        super::integer::is_integer_builtin(self)
-            || matches!(self, Self::Boolean | Self::Char | Self::String)
-    }
-
     /// 全部编译器内建类型的规范声明顺序。
     pub const ALL: [Self; 18] = [
         Self::Byte,
@@ -526,6 +521,10 @@ pub enum Capability {
     Transferable,
     /// Value can be hashed and compared for map key equivalence.
     Hashable,
+    /// Value supports structural `==` / `!=`（SPEC-0896，Guide 03 值语义能力）。
+    Equatable,
+    /// Value supports `<`/`>`/`<=`/`>=`（SPEC-0900，Guide 03 值语义能力）。
+    Comparable,
 }
 
 /// 由类型环境显式绑定、不能由源码同名声明冒充的内建类型构造器。
@@ -729,6 +728,7 @@ pub struct TypeEnvironment {
     pub(super) range_sources: Vec<SourceId>,
     pub(super) range_extension_sources: Vec<SourceId>,
     pub(super) text_sources: Vec<SourceId>,
+    pub(super) primitive_sources: super::source_authority::PrimitiveSources,
 }
 
 impl TypeEnvironment {
@@ -742,6 +742,7 @@ impl TypeEnvironment {
             range_sources: Vec::new(),
             range_extension_sources: Vec::new(),
             text_sources: Vec::new(),
+            primitive_sources: Default::default(),
         }
     }
 

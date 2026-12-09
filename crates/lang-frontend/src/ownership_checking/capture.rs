@@ -318,7 +318,12 @@ impl<'a> TransferabilityEvaluator<'a> {
                     Some(
                         TypeParameterBound::Any
                         | TypeParameterBound::Interface(_)
-                        | TypeParameterBound::Capability(Capability::Copyable | Capability::Hashable),
+                        | TypeParameterBound::Capability(
+                            Capability::Copyable
+                            | Capability::Hashable
+                            | Capability::Equatable
+                            | Capability::Comparable,
+                        ),
                     )
                     | None => Transferability::NotTransferable,
                 }

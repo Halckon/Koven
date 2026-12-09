@@ -1,3 +1,4 @@
+mod enum_equality;
 mod temporary_copy;
 use crate::test_support::diagnostics::assert_text_eq;
 use lang_frontend::{
@@ -6,7 +7,7 @@ use lang_frontend::{
 
 use super::{
     LoweringErrorKind,
-    model::{EntityId, LoanKind, Operation, SsaTypeKind},
+    model::{ComparisonOperator, EntityId, LoanKind, Operation, SsaTypeKind},
     render::render_program,
     unit_lower::lower_scalar_unit_with_entry,
     unit_lower_test_support::{analyze, declaration, parsed},
@@ -818,6 +819,61 @@ fn generic_value_current_receiver_fields_lower_through_the_refinement_layer() {
         crate::llvm::render_verified_program(&program)
             .unwrap_or_else(|error| panic!("{text}: {error:?}"));
     }
+}
+
+#[test]
+fn value_class_equality_projects_each_operand_in_declaration_order() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "p/main.ko",
+        "package p\n\
+         value class Point(val x: Int, val y: Int)\n\
+         fun equal(left: Point, right: Point): Boolean = left == right\n\
+         fun entry(): Boolean = equal(Point(1, 2), Point(1, 3))",
+    );
+    let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &file)];
+    let (name_environment, type_environment) = standard_environments();
+    let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &type_environment);
+    let (program, _) = lower_scalar_unit_with_entry(
+        &sources,
+        &inputs,
+        &names,
+        &type_environment,
+        &typed,
+        &owned,
+        declaration(&names, "p", "entry"),
+    )
+    .expect("fieldwise equality lowers and verifies");
+    let equality = program.modules[0]
+        .functions
+        .iter()
+        .find(|function| function.name.contains(".equal."))
+        .expect("the comparison callable is lowered");
+    let fields: Vec<_> = equality
+        .instructions
+        .iter()
+        .filter_map(|instruction| match instruction.operation {
+            Operation::AggregateProject { field, .. } => Some(field),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fields, [0, 0, 1, 1]);
+    assert_eq!(
+        equality
+            .instructions
+            .iter()
+            .filter(|instruction| matches!(
+                instruction.operation,
+                Operation::Compare {
+                    operator: ComparisonOperator::Equal,
+                    ..
+                },
+            ))
+            .count(),
+        2
+    );
+    crate::llvm::render_verified_program(&program).expect("fieldwise LLVM verifies");
 }
 
 #[test]

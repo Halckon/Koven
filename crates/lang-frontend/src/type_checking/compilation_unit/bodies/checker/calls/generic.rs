@@ -58,6 +58,8 @@ pub(super) enum UnitBoundFailureKind {
     Copyable,
     Transferable,
     Hashable,
+    Equatable,
+    Comparable,
 }
 
 #[derive(Default)]
@@ -374,6 +376,12 @@ impl BodyChecker<'_> {
                 UnitTypeParameterBound::Capability(Capability::Hashable) => {
                     (!self.is_hashable_type(actual)).then_some(UnitBoundFailureKind::Hashable)
                 }
+                UnitTypeParameterBound::Capability(Capability::Equatable) => {
+                    (!self.is_equatable_type(actual)).then_some(UnitBoundFailureKind::Equatable)
+                }
+                UnitTypeParameterBound::Capability(Capability::Comparable) => {
+                    (!self.is_comparable_type(actual)).then_some(UnitBoundFailureKind::Comparable)
+                }
             };
             if let Some(kind) = kind {
                 return Ok(Err(UnitInstantiationFailure::Bound {
@@ -527,6 +535,14 @@ impl BodyChecker<'_> {
                     UnitBoundFailureKind::Hashable => (
                         codes::HASHABLE_TYPE_ARGUMENT_BOUND,
                         "type argument does not satisfy its Hashable bound",
+                    ),
+                    UnitBoundFailureKind::Equatable => (
+                        codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                        "type argument does not satisfy its Equatable bound",
+                    ),
+                    UnitBoundFailureKind::Comparable => (
+                        codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                        "type argument does not satisfy its Comparable bound",
                     ),
                 };
                 self.emit_maybe_label(

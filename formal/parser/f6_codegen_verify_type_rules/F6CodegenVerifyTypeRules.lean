@@ -18,13 +18,21 @@ inductive MapKeyKind where
   | boolean
   | char
   | signedInt32
+  | otherMachineInteger
+  | structuralComposite
   | other
   deriving DecidableEq, Repr
 
 def isSupportedMapKey (k : MapKeyKind) : Bool :=
   match k with
-  | .stringOwner | .boolean | .char | .signedInt32 => true
+  | .stringOwner | .boolean | .char | .signedInt32
+  | .otherMachineInteger | .structuralComposite => true
   | .other => false
+
+def requiresMemberCheck (k : MapKeyKind) : Bool :=
+  match k with
+  | .structuralComposite => true
+  | _ => false
 
 theorem validIntBits_iff (bits : Nat) :
     isValidIntBits bits = true ↔ 1 ≤ bits ∧ bits ≤ 128 := by
@@ -65,6 +73,10 @@ theorem sigShape_ok_iff (returnCount : Nat) (neverReturns : Bool) :
 
 theorem mapKey_supported_iff (k : MapKeyKind) :
     isSupportedMapKey k = true ↔ k ≠ .other := by
+  cases k <;> decide
+
+theorem mapKey_memberCheck_iff (k : MapKeyKind) :
+    requiresMemberCheck k = true ↔ k = .structuralComposite := by
   cases k <;> decide
 
 end F6CodegenVerifyTypeRules

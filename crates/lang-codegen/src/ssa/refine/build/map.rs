@@ -6,7 +6,7 @@ use lang_frontend::{
     ownership_checking::UnitDropPoint,
     parser::{BinaryOperator, Expression},
     source::Span,
-    type_checking::{BuiltinType, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, UnitMapContainsForm, UnitTypeId, UnitTypeKind},
 };
 
 use super::{Builder, Lowered};
@@ -137,13 +137,31 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver().expression();
         let key = descriptor.key().expression();
-        let Some((owner, drop_receiver)) = self.map_contains_owner(receiver, span)? else {
+        let (map_operand, key_operand) = match descriptor.form() {
+            UnitMapContainsForm::Method => {
+                let Some(map_operand) = self.map_contains_owner(receiver, span)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                (map_operand, self.map_query_key(key, descriptor.key_type())?)
+            }
+            UnitMapContainsForm::Infix { .. } => {
+                let Some(key_operand) = self.map_query_key(key, descriptor.key_type())? else {
+                    return Ok(Lowered::Diverged);
+                };
+                let Some(map_operand) = self.map_contains_owner(receiver, span)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                (map_operand, Some(key_operand))
+            }
+        };
+        let Some(key) = key_operand else {
             return Ok(Lowered::Diverged);
         };
-        let Some(key) = self.map_query_key(key, descriptor.key_type())? else {
-            return Ok(Lowered::Diverged);
-        };
-        let result = self.typed_value(ROp::MapContains { owner, key }, expression)?;
+        let (owner, drop_receiver) = map_operand;
+        let mut result = self.typed_value(ROp::MapContains { owner, key }, expression)?;
+        if let UnitMapContainsForm::Infix { negated: true } = descriptor.form() {
+            result = self.typed_value(ROp::BooleanNot { operand: result }, expression)?;
+        }
         if drop_receiver {
             self.drop_receiver_chain(receiver)?;
         }

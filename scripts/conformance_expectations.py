@@ -39,6 +39,13 @@ from conformance_catalogs import (
     classify_probe_guide_chapter,
 )
 
+from conformance_diagnostics import (
+    PRIMARY_DIAGNOSTIC_RANGES,
+    ranges_fit_source,
+    validate_diagnostic_ranges,
+    verify_probe_range_catalog,
+)
+
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -217,6 +224,8 @@ def load_expectations(path: Path, corpus_root: Path | None = None) -> dict[str, 
                 r"[0-9a-f]{64}", spec["source_sha256"]
             ):
                 raise ValueError(f"{section}.{name} has invalid source_sha256")
+            if "diagnostic_ranges" in spec and kind != "compile_fail":
+                raise ValueError(f"{section}.{name} diagnostic_ranges require compile_fail")
             if kind == "run_ok":
                 if section == "programs":
                     if "expected_file" not in spec or "expected_sha256" not in spec:
@@ -278,6 +287,12 @@ def load_expectations(path: Path, corpus_root: Path | None = None) -> dict[str, 
                         raise ValueError(
                             f"{section}.{name} has invalid all_diagnostics {all_diags!r}"
                         )
+                if "diagnostic_ranges" in spec:
+                    validate_diagnostic_ranges(
+                        spec["diagnostic_ranges"],
+                        spec.get("all_diagnostics", [spec["diagnostic"]]),
+                        f"{section}.{name}",
+                    )
             elif kind == "runtime_abort":
                 if any(
                     k in spec
@@ -451,6 +466,10 @@ def load_expectations(path: Path, corpus_root: Path | None = None) -> dict[str, 
                         f"source_sha256 mismatch for {section}.{name}: expected {spec['source_sha256']}, got {actual_sha}"
                     )
                 src_text = src_bytes.decode("utf-8")
+                if "diagnostic_ranges" in spec and not ranges_fit_source(
+                    spec["diagnostic_ranges"], src_text
+                ):
+                    raise ValueError(f"{section}.{name} diagnostic_ranges exceed source")
                 if "source_bytes" in spec and spec["source_bytes"] != len(src_bytes):
                     raise ValueError(
                         f"source_bytes mismatch for {section}.{name}: expected {spec['source_bytes']}, got {len(src_bytes)}"
@@ -540,14 +559,20 @@ def load_expectations(path: Path, corpus_root: Path | None = None) -> dict[str, 
                             raise ValueError(
                                 f"{section}.{name} has all roadmap_blockers marked done in {v1_json_path.name}: must transition out of known_unimplemented"
                             )
-            verify_static_catalog_invariants(data)
+            current_corpus = Path(__file__).resolve().parents[1] / "conformance"
+            verify_static_catalog_invariants(
+                data, require_diagnostic_ranges=corpus_root.resolve() == current_corpus
+            )
     return data
 
 
-def verify_static_catalog_invariants(expectations: dict[str, Any]) -> None:
+def verify_static_catalog_invariants(
+    expectations: dict[str, Any], *, require_diagnostic_ranges: bool = True
+) -> None:
     """Verify that static catalog tables in conformance_gate.py have no stale keys or unimplemented drift."""
     probes = expectations["probes"]
     programs = expectations["programs"]
+    verify_probe_range_catalog(probes, required=require_diagnostic_ranges)
     probe_keys = set(probes.keys())
     prog_keys = set(programs.keys())
     ku_probes = {k for k, v in probes.items() if v["kind"] == "known_unimplemented"}
@@ -906,6 +931,8 @@ def derive_static_expectations(
             }
 
     for name, entry in probes_out.items():
+        if entry["kind"] == "compile_fail" and name in PRIMARY_DIAGNOSTIC_RANGES:
+            entry["diagnostic_ranges"] = [list(row) for row in PRIMARY_DIAGNOSTIC_RANGES[name]]
         src_lines, src_bytes_len = probe_src_metrics[name]
         entry["source_lines"] = src_lines
         entry["source_bytes"] = src_bytes_len

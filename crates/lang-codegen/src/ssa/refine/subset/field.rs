@@ -19,7 +19,7 @@ use lang_frontend::{
 };
 
 use super::{Checker, receiver::Owner};
-use crate::ssa::refine::RefineBody;
+use crate::ssa::{lowering_support::is_float_builtin, refine::RefineBody};
 
 impl Checker<'_, '_> {
     /// Uncalled siblings do not contribute local storage types to this callable's plan.
@@ -165,6 +165,11 @@ impl Checker<'_, '_> {
                 .is_some_and(|ty| self.nothing(ty)))
             && (take || self.expression(initializer));
         self.known.insert(symbol);
+        if supported
+            && super::super::elvis::initialized_int_val(self.inputs, kind, declared, initializer)
+        {
+            self.initialized_int_vals.insert(symbol);
+        }
         if supported && kind == VariableKind::Val {
             let initializer = self.id(self.ungrouped(initializer));
             if self
@@ -289,39 +294,6 @@ impl Checker<'_, '_> {
         {
             self.replacements.insert(assignment_id);
         }
-        self.view_symbols.remove(&symbol);
-        ok
-    }
-
-    pub(super) fn compound_assignment(
-        &mut self,
-        target: ExpressionId,
-        _operator: AssignmentOperator,
-        value: ExpressionId,
-    ) -> bool {
-        let Ok(target_node) = self.inputs.parsed.ast().expressions().get(target) else {
-            return false;
-        };
-        if !matches!(target_node.payload(), Expression::Name) {
-            return false;
-        }
-        let Some(symbol) = self.reference(target) else {
-            return false;
-        };
-        let Some(target_ty) = self.expression_type(target) else {
-            return false;
-        };
-        if !self.known.contains(&symbol)
-            || self.callables.contains(&symbol)
-            || self.for_borrowed.contains(&symbol)
-            || self.parameter_mode(symbol).is_some()
-            || self.symbol_type(symbol) != Some(target_ty)
-            || !self.integer_type(target_ty)
-            || self.expression_type(value) != Some(target_ty)
-        {
-            return false;
-        }
-        let ok = self.expression(value);
         self.view_symbols.remove(&symbol);
         ok
     }
@@ -895,11 +867,20 @@ impl Checker<'_, '_> {
             return false;
         };
         let field_type = self.c(projection.ty());
+        let floating =
+            matches!(self.kind(field_type), Some(UnitTypeKind::Builtin(b)) if is_float_builtin(*b));
+        let inline_nullable = matches!(
+            self.kind(field_type),
+            Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner)
+        );
         if projection.kind() != UnitAggregateProjectionKind::Field
             || self.expression_type_of(id) != Some(field_type)
             || !(self.scalar(field_type)
                 || self.range_type(field_type)
-                || self.value_class(field_type))
+                || self.value_class(field_type)
+                || self.enum_type(field_type)
+                || floating
+                || inline_nullable)
         {
             return false;
         }
@@ -910,11 +891,29 @@ impl Checker<'_, '_> {
                 }
                 let receiver_expr = receiver.expression();
                 let inner = self.ungrouped(receiver_expr);
+                if let Some(propagation) = typed.result_propagation(self.id(inner)) {
+                    let owner_type = self.c(propagation.success_type());
+                    return receiver_expr != inner
+                        && self.expression_type(receiver_expr) == Some(owner_type)
+                        && self.value_class(owner_type)
+                        && self
+                            .value_signature(owner_type)
+                            .is_some_and(|(nominal, _)| {
+                                nominal
+                                    .fields()
+                                    .iter()
+                                    .any(|field| field.symbol() == projection.field())
+                            })
+                        && self.expression(receiver_expr);
+                }
                 if typed.aggregate_projection(self.id(inner)).is_some() {
                     let Some(owner_type) = self.expression_type(inner) else {
                         return false;
                     };
-                    if !self.value_class(owner_type) || !self.value_projection(inner) {
+                    if inline_nullable
+                        || !self.value_class(owner_type)
+                        || !self.value_projection(inner)
+                    {
                         return false;
                     }
                     self.migrated = true;
@@ -941,7 +940,8 @@ impl Checker<'_, '_> {
                         if !self.known.contains(&symbol)
                             || self.callables.contains(&symbol)
                             || typed.non_null_use(self.id(inner)).is_some_and(|fact| {
-                                fact.symbol() != symbol
+                                inline_nullable
+                                    || fact.symbol() != symbol
                                     || self.copyability_of(self.c(fact.narrowed_type()))
                                         != Copyability::Copyable
                             })
@@ -962,7 +962,9 @@ impl Checker<'_, '_> {
             return false;
         };
         self.migrated = true;
-        (self.value_class(owner_type) || self.move_value_class(owner_type))
+        (!inline_nullable || !is_this)
+            && (self.value_class(owner_type)
+                || (!floating && !inline_nullable && self.move_value_class(owner_type)))
             && self
                 .value_signature(owner_type)
                 .is_some_and(|(nominal, args)| {

@@ -869,7 +869,9 @@ impl<F: Facts> Checker<'_, F> {
                             && name != "inv"
                             || matches!(receiver_kind, Some(Shape::Builtin(BuiltinType::String)))
                                 && name != "clone";
-                    if closed_missing {
+                    // SPEC-0890：失败调用传入的 callee 壳（recovery）已有实参或调用级根因，
+                    // 成员本身存在，不再追加“no such member”级联。
+                    if closed_missing && !recovery {
                         complete = self.emit(
                             codes::UNRESOLVED_NAME,
                             "receiver has no such member".to_owned(),

@@ -1,0 +1,31 @@
+enum class AppError : Display {
+    BadLine(line: Int, detail: String),
+    BadUtf8(offset: Int);
+
+    override fun toString(): String {
+        println("format call")
+        return "parse failure"
+    }
+}
+
+fun parseColumns(lineNo: Int, parts: Array<String>): Result<Long, AppError> {
+    if (parts.size != 2) {
+        return Err(AppError.BadLine(lineNo, "expected 2 columns"))
+    }
+    return Ok(17L)
+}
+
+fun report(own result: Result<Long, AppError>): Unit {
+    when (result) {
+        is Ok -> println("ok")
+        is Err -> {
+            println("err: ${result.error}/${(result.error)}")
+            println("err again: ${result.error}")
+        }
+    }
+}
+
+fun main(): Unit {
+    report(parseColumns(9, arrayOf("only one")))
+    report(parseColumns(10, arrayOf("tag", "ms")))
+}

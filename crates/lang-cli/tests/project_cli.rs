@@ -317,7 +317,7 @@ impl TestProject {
         self.write(
             "project.toml",
             &format!(
-                "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"cli-project\"\nsource-roots = [{roots}]\n"
+                "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"cli-project\"\nsource-roots = [{roots}]\n"
             ),
         );
         self.join("project.toml")
@@ -735,6 +735,7 @@ fn project_output_preflight_and_operational_errors_are_non_clobbering() {
     assert_eq!(missing_text.lines().count(), 1);
     assert!(!missing_output.exists());
 
+    // 前端接受、原生后端仍拒绝的见证：闭包内对外层 var 的可变捕获（SPEC-0877 后浮点插值已可构建）。
     project.write(
         "src/app/Unsupported.ko",
         r#"package app

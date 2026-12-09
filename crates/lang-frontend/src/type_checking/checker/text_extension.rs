@@ -1,7 +1,7 @@
 use super::*;
 use crate::type_checking::{
     CallableResultSource, CallableTarget, TextExtensionBinding, TextExtensionKind,
-    text_extension::TextSignatureType,
+    text_extension::{TextExtensionReturn, TextSignatureType},
 };
 
 impl Checker<'_> {
@@ -29,7 +29,7 @@ impl Checker<'_> {
             .iter()
             .map(|p| self.text_signature_type(p.ty))
             .collect::<Vec<_>>();
-        if !kind.matches_signature(&parameters, self.text_signature_type(result)) {
+        if !kind.matches_signature(&parameters, self.text_extension_return(result)) {
             return None;
         }
         TextExtensionBinding::bind(
@@ -41,6 +41,20 @@ impl Checker<'_> {
             receiver.declaration_span(),
             kind,
         )
+    }
+
+    fn text_extension_return(&self, ty: TypeId) -> TextExtensionReturn {
+        match self.types.get(ty) {
+            Some(TypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::Array,
+                arguments,
+            }) if matches!(arguments.as_slice(), [element] if self.types.get(*element)
+                == Some(&TypeKind::Builtin(BuiltinType::String))) =>
+            {
+                TextExtensionReturn::StringArray
+            }
+            _ => TextExtensionReturn::Standard(self.text_signature_type(ty)),
+        }
     }
 
     fn text_signature_type(&self, ty: TypeId) -> TextSignatureType {
@@ -55,8 +69,8 @@ impl Checker<'_> {
             Some(TypeKind::Intrinsic {
                 constructor: IntrinsicTypeConstructor::Array,
                 arguments,
-            }) if arguments.len() == 1
-                && self.types.get(arguments[0]) == Some(&TypeKind::Builtin(BuiltinType::UByte)) =>
+            }) if matches!(arguments.as_slice(), [element] if self.types.get(*element)
+                == Some(&TypeKind::Builtin(BuiltinType::UByte))) =>
             {
                 TextSignatureType::Bytes
             }

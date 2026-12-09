@@ -12,7 +12,9 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
-        let owner = self.required(left)?.ok_or_else(invalid)?;
+        let Some(owner) = self.required(left)? else {
+            return Ok(Lowered::Diverged);
+        };
         let inner = self.ssa_type(payload, span)?;
         let EntityType::Value(wrapper) = self.body.slots[owner.0] else {
             return Err(invalid());

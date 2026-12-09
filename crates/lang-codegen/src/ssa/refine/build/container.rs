@@ -11,7 +11,7 @@ use lang_frontend::{
 };
 
 use super::{
-    Builder, Lowered,
+    Builder, IndexReceiver, Lowered,
     callable::{LentArgument, ProjectionLoan},
 };
 use crate::ssa::{
@@ -19,6 +19,8 @@ use crate::ssa::{
     model::{EntityType, LoanKind},
     refine::body::{ROp, Slot},
 };
+
+mod get_or_null;
 
 impl Builder<'_, '_> {
     pub(super) fn container_operation(
@@ -33,6 +35,9 @@ impl Builder<'_, '_> {
         }
         if typed.container_size(id).is_some() {
             return self.container_size(expression, span).map(Some);
+        }
+        if typed.container_get_or_null(id).is_some() {
+            return self.container_get_or_null(expression, span).map(Some);
         }
         if typed.element_place(id).is_some() {
             return self.container_index(expression, span).map(Some);
@@ -87,7 +92,12 @@ impl Builder<'_, '_> {
             ContainerConstructionKind::ListForm => {
                 let mut delivered = Vec::with_capacity(arguments.len());
                 for argument in arguments {
-                    let Some(value) = self.required(argument.value)? else {
+                    let value = if self.is_unit(self.expression_type(argument.value)?) {
+                        self.required_unit(argument.value)?
+                    } else {
+                        self.required(argument.value)?
+                    };
+                    let Some(value) = value else {
                         return Ok(Lowered::Diverged);
                     };
                     let value = self.adapt(value, argument.value, element_ty)?;
@@ -398,12 +408,45 @@ impl Builder<'_, '_> {
             .container_size(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver().expression();
+        let Some((loan, created, field_receivers)) = self.shared_container_receiver(
+            expression,
+            receiver,
+            self.c(descriptor.container_type()),
+            span,
+        )?
+        else {
+            return Ok(Lowered::Diverged);
+        };
+        let result_ty = self.ssa_type(self.c(descriptor.result_type()), span)?;
+        let result = self.value(
+            ROp::ContainerLength { owner: loan },
+            EntityType::Value(result_ty),
+            span,
+        )?;
+        for loan in created.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        self.drops(UnitDropPoint::CallReturn(id))?;
+        for parent in field_receivers {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
+        }
+        self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
+        Ok(Lowered::Value(result))
+    }
+
+    fn shared_container_receiver(
+        &mut self,
+        expression: ExpressionId,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
+        span: Span,
+    ) -> Result<Option<ProjectionLoan>, LoweringError> {
         let receiver_span = self.span(receiver);
-        let container_ty = self.c(descriptor.container_type());
         let target = self.ssa_type(container_ty, receiver_span)?;
         let (loan, created, field_receivers) = if self
             .inputs
             .has_shared_field_operand_loan(expression, receiver)
+            || self.inputs.get_or_null_field_receiver(expression, receiver)
         {
             let root = self.ungrouped_expr(receiver)?;
             if self.is_enum_projection(root) {
@@ -452,7 +495,7 @@ impl Builder<'_, '_> {
             }
         } else {
             let Some(owner) = self.required(receiver)? else {
-                return Ok(Lowered::Diverged);
+                return Ok(None);
             };
             let place = self.value(
                 ROp::RootPlace { owner },
@@ -472,21 +515,7 @@ impl Builder<'_, '_> {
             )?;
             (loan, vec![loan], Vec::new())
         };
-        let result_ty = self.ssa_type(self.c(descriptor.result_type()), span)?;
-        let result = self.value(
-            ROp::ContainerLength { owner: loan },
-            EntityType::Value(result_ty),
-            span,
-        )?;
-        for loan in created.into_iter().rev() {
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-        }
-        self.drops(UnitDropPoint::CallReturn(id))?;
-        for parent in field_receivers {
-            self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
-        }
-        self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
-        Ok(Lowered::Value(result))
+        Ok(Some((loan, created, field_receivers)))
     }
 
     fn container_index(
@@ -518,11 +547,12 @@ impl Builder<'_, '_> {
             };
             (owner, Vec::new(), Vec::new())
         };
-        let outer_loans = self.index_receiver_loans.len();
-        self.index_receiver_loans.extend(created.iter().copied());
-        let index = self.required(descriptor.index().expression());
-        self.index_receiver_loans.truncate(outer_loans);
-        let Some(index) = index? else {
+        let Some(index) = self.lower_index_with_receiver(
+            descriptor.index().expression(),
+            &created,
+            IndexReceiver::Other,
+        )?
+        else {
             return Ok(Lowered::Diverged);
         };
         let element = self.ssa_type(self.c(descriptor.element_type()), span)?;
@@ -602,11 +632,12 @@ impl Builder<'_, '_> {
             };
             (owner, Vec::new(), Vec::new())
         };
-        let outer_loans = self.index_receiver_loans.len();
-        self.index_receiver_loans.extend(created.iter().copied());
-        let index = self.required(descriptor.index().expression());
-        self.index_receiver_loans.truncate(outer_loans);
-        let Some(index) = index? else {
+        let Some(index) = self.lower_index_with_receiver(
+            descriptor.index().expression(),
+            &created,
+            IndexReceiver::Other,
+        )?
+        else {
             return Ok(None);
         };
         let element = self.ssa_type(parameter, span)?;
@@ -657,7 +688,12 @@ impl Builder<'_, '_> {
             .element_place(self.unit(root_target))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.required(descriptor.index().expression())? else {
+        let Some(index) = self.lower_index_with_receiver(
+            descriptor.index().expression(),
+            &[],
+            IndexReceiver::Other,
+        )?
+        else {
             let replaced =
                 self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
             self.finish_drops(&replaced);
@@ -701,13 +737,37 @@ impl Builder<'_, '_> {
             .typed
             .container_append(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
         let element_expr = descriptor.element().expression();
         let Some(element) = self.required(element_expr)? else {
             return Ok(Lowered::Diverged);
         };
         let element = self.adapt(element, element_expr, self.c(descriptor.element_type()))?;
         self.deliver(element_expr);
+        if let Some(field) = self.inputs.container_append_field(id) {
+            // The current receiver and its direct field place have no evaluation effects.
+            // Form the exclusive field loan only at the recorded activation point.
+            let base = self
+                .receiver
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, field.begin))?;
+            let target = self.ssa_type(self.c(descriptor.container_type()), field.begin)?;
+            let loan = self.borrow_exclusive_heap_field(
+                base,
+                field.owner_type,
+                field.symbol,
+                target,
+                field.begin,
+            )?;
+            self.push(
+                ROp::ContainerAppendInout { loan, element },
+                Vec::new(),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            self.drops(UnitDropPoint::AfterExpression(descriptor.element()))?;
+            self.drops(UnitDropPoint::CallReturn(id))?;
+            return Ok(Lowered::Unit);
+        }
+        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
         if let Some(loan) = self.inout_loan(symbol) {
             self.end_views_of(symbol, span)?;
             self.push(
@@ -767,7 +827,12 @@ impl Builder<'_, '_> {
             .container_remove_at(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.required(descriptor.index().expression())? else {
+        let Some(index) = self.lower_index_with_receiver(
+            descriptor.index().expression(),
+            &[],
+            IndexReceiver::Other,
+        )?
+        else {
             return Ok(Lowered::Diverged);
         };
         let binding = *self
@@ -855,7 +920,12 @@ impl Builder<'_, '_> {
             .container_insert_at(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.required(descriptor.index().expression())? else {
+        let Some(index) = self.lower_index_with_receiver(
+            descriptor.index().expression(),
+            &[],
+            IndexReceiver::Other,
+        )?
+        else {
             return Ok(Lowered::Diverged);
         };
         let element_expr = descriptor.element().expression();

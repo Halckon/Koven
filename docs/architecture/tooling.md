@@ -13,8 +13,8 @@
 - `--message-format=json` 的版本化 JSON Lines 语言诊断；
 - 显式 `project.toml` 的本地 project build/run；`source-set --project <project.toml>` 导出 ADR-0021 v1 base JSON。 project build 的裸相对 `.ko` 输出按 cwd 检查 canonical 父目录，与 `./` 拼写一致；source root 内仍拒绝，避免污染后续 discovery。
 
-project loader 校验 version 1 manifest、root/logical path、symlink/overlap 和 physical file identity，发布稳定只读 source set；导出保留完整文本与逻辑身份，以 canonical file URI 展示，不分析源码。
-std 依次登记 ranges、result、text；只有完整标准键碰撞时才选择首个空闲 `koven-std-N` 供三源共用，按相关占用 root 数有界避让且与输入顺序无关。用户 root/path 与显示名不改，标准显示名独立避让；所有授权只绑定宿主新建 SourceId，result 经 `NameEnvironment::authorize_builtin_source` 授予内建 `Result`/`Ok`/`Err`。原 SourceMap 移入 `UnitNameSnapshot`，拥有源码、语法、环境与名称事实。
+project loader 校验 version 1 manifest（`[project] language-version` 可选且只接受 `"1"`，缺失时 `check`/`build`/`run --project` 在人类可读格式下于 stderr 提示一行，退出码不变，见 [ADR-0044](../adr/accepted/0044-project-language-version.md)）、root/logical path、symlink/overlap 和 physical file identity，发布稳定只读 source set；导出保留完整文本与逻辑身份，以 canonical file URI 展示，不分析源码。
+std 依次登记 ranges、result、text、display、io、pair。完整标准键碰撞时按相关占用 root 数有界选择首个空闲 `koven-std-N` 供标准源共享，保留用户 root/path 与显示名。宿主按真实 SourceId 分别授权 Result、Display、Pair 或文本原语，Path 复用文本原语。原 SourceMap 移入 `UnitNameSnapshot` 保全源码和名称事实。[SPEC-0831](../specs/active/0831-path-join.md) · [SPEC-0832](../specs/active/0832-standard-pair-to.md)
 `project_build` 与 single bootstrap 共用 `unit_build`（`check_unit_frontend` 跑全部 frontend gate，`emit_unit_object` 其后选入口并生成 object），借 snapshot/同轮类型环境推进；标准 loader/core 共用中立错误，CLI 不从 cwd/祖先猜 manifest。
 共同链在完整 names 前缀后 gate；typed diagnostics 由宿主拦截且先于 entry，再由 `complete_compilation_unit_types`
 准入并调用 `analyze_basic_unit_ownership` 共享 basic validation→普通 ownership；宿主验证 raw ownership 后进入单 object、link 与原子 executable 发布。
@@ -33,7 +33,7 @@ JSON schema 与完整操作错误文本不变。这些 driver 差异不计作类
 
 CLI 以参数数组调用 macOS `/usr/bin/clang` 或 Linux `/usr/bin/cc` 链接 native object，不调用 shell 或重新编译 LLVM IR。
 单文件和项目 build 从预留到清理持有私有 staging 目录句柄。清理前仍校验路径身份。macOS build 在私有 staging 收集 dSYM 后依次 no-clobber 发布调试包和 executable；Linux 发布带行表 ELF。链接失败保留结构化错误，目标在 codegen 边界校验。
-`run` 的链接工具与程序复用进程组取消，回收及私有目录清理后恢复原信号状态；进程内编译仍同步运行，取消在下一外部进程边界阻止启动。
+`run` 的链接工具与程序复用进程组取消，回收及私有目录清理后恢复原信号状态。进程内编译仍同步运行，取消在下一外部进程边界阻止启动。子进程结束后分别转发并刷新两个流，转发失败时保留既定退出状态。[SPEC-0864](../specs/active/0864-run-child-exit-forwarding.md)
 
 实现入口是 `crates/lang-cli/src/main.rs`、`native_command.rs`、`check_command.rs`、`project/`、`project_build.rs` 和
 `project_command.rs`；对应覆盖位于 `native_cli`、`project_cli`、`check_cli` 与 `format_cli` integration suites。

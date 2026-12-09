@@ -3,20 +3,236 @@
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{UnitDropPoint, UnitDropTarget},
-    parser::{AssignmentOperator, Expression},
+    parser::{AssignmentOperator, BinaryOperator, Expression},
     source::Span,
     type_checking::{NominalKind, UnitAggregateProjectionReceiver, UnitTypeId, UnitTypeKind},
 };
 
-use super::{Builder, Lowered};
+use super::{Builder, IndexReceiver, Lowered};
 use crate::ssa::{
     integer::assignment_operator,
-    lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{EntityType, LoanKind},
-    refine::body::{RAbort, ROp, RTerm, Slot},
+    lowering_support::{LoweringError, LoweringErrorKind, error, is_float_builtin},
+    model::{ComparisonOperator, EntityType, LoanKind, ScalarConstant},
+    refine::{
+        body::{BlockRef, RAbort, ROp, RTerm, Slot},
+        nullable_when::CopyableWhenSelector,
+        value_equality::{EnumCaseEquality, ValueEquality},
+    },
 };
 
 impl Builder<'_, '_> {
+    pub(super) fn nominal_equality(
+        &mut self,
+        expression: ExpressionId,
+        left: ExpressionId,
+        operator: BinaryOperator,
+        right: ExpressionId,
+        plan: ValueEquality,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let Some(left) = self.required(left)? else {
+            return Ok(Lowered::Diverged);
+        };
+        // Snapshot a Copyable local before a later operand could rebind its slot.
+        let left = self.value(ROp::Copy { source: left }, self.body.slots[left.0], span)?;
+        let Some(right) = self.required(right)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let equal = self.body.block();
+        let unequal = self.body.block();
+        let join = self.body.block();
+        let boolean = self.ssa_type(self.expression_type(expression)?, span)?;
+        let result = self.body.slot(EntityType::Value(boolean));
+        self.branch_value_equality(&plan, left, right, (equal, unequal), span)?;
+        for (block, fields_equal) in [(equal, true), (unequal, false)] {
+            self.block = Some(block);
+            self.push(
+                ROp::Constant(ScalarConstant::Boolean(
+                    fields_equal == (operator == BinaryOperator::Equal),
+                )),
+                vec![result],
+                span,
+            )?;
+            self.goto(join, span)?;
+        }
+        self.block = Some(join);
+        self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
+        Ok(Lowered::Value(result))
+    }
+
+    fn branch_value_equality(
+        &mut self,
+        plan: &ValueEquality,
+        left: Slot,
+        right: Slot,
+        (equal, unequal): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let op = match plan {
+            ValueEquality::Always => return self.goto(equal, span),
+            ValueEquality::Scalar => ROp::Compare {
+                operator: ComparisonOperator::Equal,
+                left,
+                right,
+            },
+            ValueEquality::Range => ROp::IntegerRangeEqual { left, right },
+            ValueEquality::Fields(fields) => {
+                for (index, (field, plan)) in fields.iter().enumerate() {
+                    if matches!(plan, ValueEquality::Always) {
+                        continue;
+                    }
+                    let ty = EntityType::Value(self.ssa_type(*field, span)?);
+                    let project = |aggregate| ROp::AggregateProject {
+                        aggregate,
+                        field: index,
+                    };
+                    let left_field = self.value(project(left), ty, span)?;
+                    let right_field = self.value(project(right), ty, span)?;
+                    let next = self.body.block();
+                    self.branch_value_equality(
+                        plan,
+                        left_field,
+                        right_field,
+                        (next, unequal),
+                        span,
+                    )?;
+                    self.block = Some(next);
+                }
+                return self.goto(equal, span);
+            }
+            ValueEquality::Enum(root, cases) => {
+                return self.branch_enum_equality(
+                    *root,
+                    cases,
+                    [left, right],
+                    (equal, unequal),
+                    span,
+                );
+            }
+            ValueEquality::Nullable(inner, plan) => {
+                let ty = self.ssa_type(*inner, span)?;
+                let left_null = self.body.block();
+                let left_present = self.body.block();
+                let both_present = self.body.block();
+                let selector = CopyableWhenSelector::Null;
+                let left_payload = self
+                    .copyable_nullable_when_branch(
+                        left,
+                        ty,
+                        None,
+                        selector,
+                        (left_null, left_present),
+                        span,
+                    )?
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                self.block = Some(left_null);
+                let boolean = self.boolean_type(span)?;
+                let right_is_null = self.value(
+                    ROp::NullableIsNull { owner: right },
+                    EntityType::Value(boolean),
+                    span,
+                )?;
+                self.terminate(
+                    RTerm::Branch {
+                        condition: right_is_null,
+                        when_true: equal,
+                        when_false: unequal,
+                    },
+                    span,
+                )?;
+                self.block = Some(left_present);
+                let right_payload = self
+                    .copyable_nullable_when_branch(
+                        right,
+                        ty,
+                        None,
+                        selector,
+                        (unequal, both_present),
+                        span,
+                    )?
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                self.block = Some(both_present);
+                return self.branch_value_equality(
+                    plan,
+                    left_payload,
+                    right_payload,
+                    (equal, unequal),
+                    span,
+                );
+            }
+        };
+        let boolean = self.boolean_type(span)?;
+        let condition = self.value(op, EntityType::Value(boolean), span)?;
+        self.terminate(
+            RTerm::Branch {
+                condition,
+                when_true: equal,
+                when_false: unequal,
+            },
+            span,
+        )
+    }
+
+    fn branch_enum_equality(
+        &mut self,
+        root: UnitTypeId,
+        cases: &[EnumCaseEquality],
+        [left, right]: [Slot; 2],
+        (equal, unequal): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        for EnumCaseEquality { case, fields } in cases {
+            let (_, variant, payload) = self.variant(root, *case, span)?;
+            let left_matches = self.variant_test(left, variant, false, span)?;
+            let test_right = self.body.block();
+            let other_case = self.body.block();
+            self.terminate(
+                RTerm::Branch {
+                    condition: left_matches,
+                    when_true: test_right,
+                    when_false: other_case,
+                },
+                span,
+            )?;
+            self.block = Some(test_right);
+            let right_matches = self.variant_test(right, variant, false, span)?;
+            let matched = self.body.block();
+            self.terminate(
+                RTerm::Branch {
+                    condition: right_matches,
+                    when_true: matched,
+                    when_false: unequal,
+                },
+                span,
+            )?;
+
+            self.block = Some(matched);
+            if !fields.is_empty() {
+                // The positive tag tests on both owners dominate these payload reads.
+                let left_place = self.tagged_payload_place(left, variant, payload, span)?;
+                let right_place = self.tagged_payload_place(right, variant, payload, span)?;
+                for (field, (ty, plan)) in fields.iter().enumerate() {
+                    let ty = self.ssa_type(*ty, span)?;
+                    let left_field = self.copy_tagged_payload_field(left_place, field, ty, span)?;
+                    let right_field =
+                        self.copy_tagged_payload_field(right_place, field, ty, span)?;
+                    let next = self.body.block();
+                    self.branch_value_equality(
+                        plan,
+                        left_field,
+                        right_field,
+                        (next, unequal),
+                        span,
+                    )?;
+                    self.block = Some(next);
+                }
+            }
+            self.goto(equal, span)?;
+            self.block = Some(other_case);
+        }
+        self.goto(unequal, span)
+    }
+
     /// Whether `ty` is a value class.
     pub(super) fn is_value_class(&self, ty: UnitTypeId) -> bool {
         let Some(UnitTypeKind::Nominal { declaration, .. }) = self.inputs.typed.types().get(ty)
@@ -203,11 +419,13 @@ impl Builder<'_, '_> {
                 if receiver.source_unit() != self.inputs.source_unit {
                     return Err(error(LoweringErrorKind::MissingFact, span));
                 }
-                let mut receiver = receiver.expression();
+                let grouped_receiver = receiver.expression();
+                let mut receiver = grouped_receiver;
                 while let (Expression::Group { expression: inner }, _) = self.node(receiver)? {
                     receiver = inner;
                 }
-                let owner_type = match self.inputs.typed.non_null_use(self.unit(receiver)) {
+                let non_null_use = self.inputs.typed.non_null_use(self.unit(receiver));
+                let owner_type = match non_null_use {
                     Some(fact) => self.c(fact.narrowed_type()),
                     None => self.expression_type(receiver)?,
                 };
@@ -220,13 +438,8 @@ impl Builder<'_, '_> {
                         let symbol = self.reference(receiver_span)?;
                         match self.borrowed.get(&symbol).copied() {
                             Some(loan)
-                                if matches!(
-                                    self.body.slots[loan.0],
-                                    EntityType::Loan {
-                                        kind: LoanKind::Shared,
-                                        ..
-                                    }
-                                ) =>
+                                if let EntityType::Loan { kind, .. } = self.body.slots[loan.0]
+                                    && (kind == LoanKind::Shared || non_null_use.is_none()) =>
                             {
                                 loan
                             }
@@ -234,6 +447,17 @@ impl Builder<'_, '_> {
                                 .required(receiver)?
                                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
                         }
+                    }
+                    _ if self
+                        .inputs
+                        .typed
+                        .result_propagation(self.unit(receiver))
+                        .is_some() =>
+                    {
+                        let Some(value) = self.required(grouped_receiver)? else {
+                            return Ok(Lowered::Diverged);
+                        };
+                        value
                     }
                     _ => self
                         .required(receiver)?
@@ -400,46 +624,63 @@ impl Builder<'_, '_> {
         let Some(right) = self.required(value)? else {
             return Ok(Lowered::Diverged);
         };
-        let ty = self.ssa_type(self.expression_type(target)?, span)?;
-        let boolean = self
-            .inputs
-            .typed
-            .types()
-            .builtin(lang_frontend::type_checking::BuiltinType::Boolean)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let boolean = self.ssa_type(boolean, span)?;
+        let target_type = self.expression_type(target)?;
+        let ty = self.ssa_type(target_type, span)?;
         let operator = assignment_operator(operator)
             .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-        let result = self.body.slot(EntityType::Value(ty));
-        let failed = self.body.slot(EntityType::Value(boolean));
-        self.push(
-            ROp::CheckedArithmetic {
-                operator,
-                left: current,
-                right,
-            },
-            vec![result, failed],
-            span,
-        )?;
-        let abort = self.body.block();
-        let success = self.body.block();
-        self.terminate(
-            RTerm::Branch {
-                condition: failed,
-                when_true: abort,
-                when_false: success,
-            },
-            span,
-        )?;
-        self.block = Some(abort);
-        self.terminate(
-            RTerm::Abort(RAbort::CheckedArithmetic {
-                operator,
-                divisor: right,
-            }),
-            span,
-        )?;
-        self.block = Some(success);
+        let result = if matches!(
+            self.inputs.typed.types().get(target_type),
+            Some(UnitTypeKind::Builtin(builtin)) if is_float_builtin(*builtin)
+        ) {
+            self.value(
+                ROp::FloatArithmetic {
+                    operator: operator.into(),
+                    left: current,
+                    right: Some(right),
+                },
+                EntityType::Value(ty),
+                span,
+            )?
+        } else {
+            let boolean = self
+                .inputs
+                .typed
+                .types()
+                .builtin(lang_frontend::type_checking::BuiltinType::Boolean)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let boolean = self.ssa_type(boolean, span)?;
+            let result = self.body.slot(EntityType::Value(ty));
+            let failed = self.body.slot(EntityType::Value(boolean));
+            self.push(
+                ROp::CheckedArithmetic {
+                    operator,
+                    left: current,
+                    right,
+                },
+                vec![result, failed],
+                span,
+            )?;
+            let abort = self.body.block();
+            let success = self.body.block();
+            self.terminate(
+                RTerm::Branch {
+                    condition: failed,
+                    when_true: abort,
+                    when_false: success,
+                },
+                span,
+            )?;
+            self.block = Some(abort);
+            self.terminate(
+                RTerm::Abort(RAbort::CheckedArithmetic {
+                    operator,
+                    divisor: right,
+                }),
+                span,
+            )?;
+            self.block = Some(success);
+            result
+        };
         self.end_views_of(symbol, span)?;
         self.sync_dead();
         self.dead.remove(&symbol);
@@ -466,7 +707,12 @@ impl Builder<'_, '_> {
             .element_place(self.unit(root_target))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.required(descriptor.index().expression())? else {
+        let Some(index) = self.lower_index_with_receiver(
+            descriptor.index().expression(),
+            &[],
+            IndexReceiver::Other,
+        )?
+        else {
             let replaced =
                 self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
             self.finish_drops(&replaced);
@@ -621,12 +867,18 @@ impl Builder<'_, '_> {
                 } else {
                     None
                 };
-                let slot = self.required(value)?;
+                let lowered = self.expression_for_storage(value, self.inputs.return_type);
                 self.expected_nullable = saved_expected;
-                let Some(slot) = slot else {
-                    self.unreachable_drop_points
-                        .push(UnitDropPoint::ControlTransfer(self.unit(expression)));
-                    return Ok(Lowered::Diverged);
+                let slot = match lowered? {
+                    Lowered::Value(slot) => slot,
+                    Lowered::Diverged => {
+                        self.unreachable_drop_points
+                            .push(UnitDropPoint::ControlTransfer(self.unit(expression)));
+                        return Ok(Lowered::Diverged);
+                    }
+                    Lowered::Unit => {
+                        return Err(error(LoweringErrorKind::MissingFact, self.span(value)));
+                    }
                 };
                 let slot = self.adapt(slot, value, self.inputs.return_type)?;
                 self.deliver(value);

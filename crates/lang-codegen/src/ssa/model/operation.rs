@@ -43,6 +43,14 @@ pub(crate) enum Operation {
     StringByteLength {
         source: LoanId,
     },
+    /// Write an active shared String loan to stdout and return the internal status as Int.
+    StdoutWrite {
+        source: LoanId,
+    },
+    /// SPEC-0878: write an active shared String loan to stderr; same status contract as stdout.
+    StderrWrite {
+        source: LoanId,
+    },
     /// Read one byte after checking the signed Int index; invalid indices Abort.
     StringByteAt {
         source: LoanId,
@@ -85,7 +93,8 @@ pub(crate) enum Operation {
         left: ValueId,
         right: Option<ValueId>,
     },
-    /// 返回算术结果与失败标志；lowering 必须把失败标志导向 `Abort`。
+    /// 返回算术结果与失败标志。失败边不得交付该结果，默认运算符转入
+    /// `Abort`，可恢复运算交付空值。
     CheckedArithmetic {
         operator: CheckedArithmeticOperator,
         left: ValueId,
@@ -214,6 +223,10 @@ pub(crate) enum Operation {
         owner: ValueId,
         variant: usize,
     },
+    TaggedTake {
+        owner: ValueId,
+        variant: usize,
+    },
     TaggedDiscriminant {
         owner: ValueId,
     },
@@ -231,6 +244,10 @@ pub(crate) enum Operation {
         payload: ValueId,
     },
     HeapPayloadPlace {
+        owner: ValueId,
+    },
+    /// Transfers the payload out of an intrinsic Box and frees the outer allocation.
+    BoxUnbox {
         owner: ValueId,
     },
     /// Read one Copyable payload field through an active heap-owner receiver loan.
@@ -547,6 +564,8 @@ impl Operation {
             Self::PrintString { value } => vec![EntityId::Loan(*value)],
             Self::StringClone { source }
             | Self::StringByteLength { source }
+            | Self::StdoutWrite { source }
+            | Self::StderrWrite { source }
             | Self::Utf8ErrorOffset { source }
             | Self::StringCopyBytes { source } => {
                 vec![EntityId::Loan(*source)]
@@ -637,7 +656,8 @@ impl Operation {
             Self::AggregateProject { aggregate, .. }
             | Self::AggregateExplode { aggregate }
             | Self::AggregateCopyExplode { aggregate }
-            | Self::HeapPayloadPlace { owner: aggregate } => {
+            | Self::HeapPayloadPlace { owner: aggregate }
+            | Self::BoxUnbox { owner: aggregate } => {
                 vec![EntityId::Value(*aggregate)]
             }
             Self::HeapFieldRead { receiver, .. } => vec![EntityId::Loan(*receiver)],
@@ -670,8 +690,9 @@ impl Operation {
                 vec![EntityId::Value(*owner), EntityId::Loan(*proof)]
             }
             Self::TaggedConstruct { payload, .. } => vec![EntityId::Value(*payload)],
-            Self::TaggedPayloadPlace { owner, .. } => vec![EntityId::Value(*owner)],
-            Self::TaggedDiscriminant { owner } => vec![EntityId::Value(*owner)],
+            Self::TaggedPayloadPlace { owner, .. }
+            | Self::TaggedTake { owner, .. }
+            | Self::TaggedDiscriminant { owner } => vec![EntityId::Value(*owner)],
             Self::BorrowedTaggedDiscriminant { source } => vec![EntityId::Loan(*source)],
             Self::HeapAllocate { payload, .. } => vec![EntityId::Value(*payload)],
             Self::SharedAllocate { payload, .. } => vec![EntityId::Value(*payload)],

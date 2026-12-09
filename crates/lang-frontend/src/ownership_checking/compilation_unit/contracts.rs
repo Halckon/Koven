@@ -10,7 +10,8 @@ use crate::{
         BuiltinType, CompilationUnitTypes, ContainerConstructionKind, ExpressionCategory,
         IntrinsicTypeConstructor, ParameterMode, SequentialContainerKind, UnitCallReceiverOrigin,
         UnitCallTarget, UnitCallableSignature, UnitContainerConstructionDescriptor,
-        UnitExpressionId, UnitFunctionParameterType, UnitTypeId, UnitTypeKind,
+        UnitContainerGetOrNullDescriptor, UnitExpressionId, UnitFunctionParameterType, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -64,6 +65,29 @@ pub(super) fn collect_call_receiver_contracts(
             receiver_span,
             call_node.span(),
             source_receiver_span(typed, call.target()),
+        ));
+    }
+    for (call, receiver) in typed.box_unboxes() {
+        if receiver.source_unit() != call.source_unit() {
+            return Err(invalid_unit_call(call));
+        }
+        let parsed = parsed_for_call(inputs, names, call)?;
+        let receiver_node = parsed.ast().expressions().get(receiver.expression())?;
+        let call_node = parsed.ast().expressions().get(call.expression())?;
+        contracts.push(UnitCallReceiverOwnershipContract::new(
+            call,
+            UnitCallTarget::FunctionValue,
+            UnitCallReceiverOrigin::Expression(receiver),
+            typed
+                .expression_type(receiver)
+                .ok_or_else(|| invalid_unit_call(call))?,
+            typed
+                .expression_category(receiver)
+                .ok_or_else(|| invalid_unit_call(call))?,
+            ownership_kind(ParameterMode::Value),
+            receiver_node.span(),
+            call_node.span(),
+            None,
         ));
     }
     for append in typed.container_appends() {
@@ -209,6 +233,9 @@ pub(super) fn collect_call_receiver_contracts(
             call_node.span(),
             None,
         ));
+    }
+    for descriptor in typed.container_get_or_nulls() {
+        contracts.push(get_or_null_contracts(inputs, names, typed, descriptor)?.0);
     }
     contracts.extend(map::collect(inputs, names, typed)?.0);
     contracts.sort_by_key(|contract| {
@@ -423,6 +450,12 @@ pub(super) fn collect_call_argument_contracts(
             loan_begin_span: element_span,
         });
     }
+    for descriptor in typed.container_get_or_nulls() {
+        if !seen_calls.insert(descriptor.expression()) {
+            return Err(invalid_unit_call(descriptor.expression()));
+        }
+        contracts.push(get_or_null_contracts(inputs, names, typed, descriptor)?.1);
+    }
     contracts.extend(map::collect(inputs, names, typed)?.1);
     contracts.sort_by_key(|contract| {
         (
@@ -432,6 +465,82 @@ pub(super) fn collect_call_argument_contracts(
         )
     });
     Ok(contracts)
+}
+
+fn get_or_null_contracts(
+    inputs: &[SourceUnitInput<'_>],
+    names: &CompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    descriptor: &UnitContainerGetOrNullDescriptor,
+) -> Result<
+    (
+        UnitCallReceiverOwnershipContract,
+        UnitCallArgumentOwnershipContract,
+    ),
+    OwnershipCheckingError,
+> {
+    let call = descriptor.expression();
+    let receiver = descriptor.receiver();
+    let index = descriptor.index();
+    let parsed = parsed_for_call(inputs, names, call)?;
+    let expressions = parsed.ast().expressions();
+    let node = expressions.get(call.expression())?;
+    let Expression::Call {
+        callee, arguments, ..
+    } = node.payload()
+    else {
+        return Err(invalid_unit_call(call));
+    };
+    let [argument] = arguments.as_slice() else {
+        return Err(invalid_unit_call(call));
+    };
+    if index != UnitExpressionId::new(call.source_unit(), argument.value)
+        || receiver.source_unit() != call.source_unit()
+        || !matches!(expressions.get(*callee)?.payload(), Expression::Member {
+            receiver: operand, safe: false, ..
+        } if *operand == receiver.expression())
+    {
+        return Err(invalid_unit_call(call));
+    }
+    let receiver_category = typed
+        .expression_category(receiver)
+        .ok_or_else(|| invalid_unit_call(call))?;
+    let index_category = typed
+        .expression_category(index)
+        .ok_or_else(|| invalid_unit_call_argument(call, 0))?;
+    let int = typed
+        .types()
+        .builtin(BuiltinType::Int)
+        .ok_or_else(|| invalid_unit_call(call))?;
+    let receiver_span = expressions.get(receiver.expression())?.span();
+    let index_span = expressions.get(index.expression())?.span();
+    // The ordinary shared receiver loan stays live during the Value index operand.
+    Ok((
+        UnitCallReceiverOwnershipContract::new(
+            call,
+            UnitCallTarget::FunctionValue,
+            UnitCallReceiverOrigin::Expression(receiver),
+            descriptor.container_type(),
+            receiver_category,
+            ownership_kind(ParameterMode::Borrow),
+            receiver_span,
+            node.span(),
+            None,
+        ),
+        UnitCallArgumentOwnershipContract {
+            call,
+            argument: index,
+            parameter_index: 0,
+            parameter_type: int,
+            category: index_category,
+            kind: ownership_kind(ParameterMode::Value),
+            crosses_thread: false,
+            argument_span: index_span,
+            call_span: node.span(),
+            parameter_span: None,
+            loan_begin_span: index_span,
+        },
+    ))
 }
 
 fn validate_unique_container_calls(

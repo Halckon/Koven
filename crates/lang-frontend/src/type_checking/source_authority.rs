@@ -5,6 +5,15 @@ use super::{
 };
 use crate::source::{SourceId, SourceMap};
 
+/// 宿主实际加载的标准源身份；只有对应源可调用其专属原语
+/// （stdout/stderr 写入见 SPEC-0842、SPEC-0878，浮点数学见 SPEC-0879）。
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct PrimitiveSources {
+    pub(super) stdout: Option<SourceId>,
+    pub(super) stderr: Option<SourceId>,
+    pub(super) math: Option<SourceId>,
+}
+
 impl TypeEnvironment {
     /// Authorize only the actual host-loaded text source; package and path grant no access.
     pub fn authorize_text_source(
@@ -26,6 +35,48 @@ impl TypeEnvironment {
     /// 查询实际 SourceId 的文本能力，不从路径或包名推断。
     pub fn is_authorized_text_source(&self, source: SourceId) -> bool {
         is_source_authorized(&self.text_sources, &source)
+    }
+
+    /// Authorize synchronous stdout writes for the exact host-loaded source.
+    pub fn authorize_stdout_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.stdout != Some(source) {
+            self.primitive_sources.stdout = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// SPEC-0878: authorize synchronous stderr writes for the exact host-loaded source.
+    pub fn authorize_stderr_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.stderr != Some(source) {
+            self.primitive_sources.stderr = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// SPEC-0879: authorize the floating math primitives for the exact host-loaded source.
+    pub fn authorize_math_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.math != Some(source) {
+            self.primitive_sources.math = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
     }
 
     /// 单独授权宿主加载的标准来源登记受限 Borrow List/View 扩展签名。

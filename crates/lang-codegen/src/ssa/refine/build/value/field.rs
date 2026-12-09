@@ -266,10 +266,10 @@ impl Builder<'_, '_> {
                 self.take_nullable_local_initializer(initializer, origin, inner)
                     .map(Lowered::Value)
             } else {
-                self.expression(initializer)
+                self.expression_for_storage(initializer, declared)
             }
         } else {
-            self.expression(initializer)
+            self.expression_for_storage(initializer, declared)
         };
         self.expected_nullable = saved_expected;
         let Lowered::Value(value) = lowered? else {
@@ -304,6 +304,10 @@ impl Builder<'_, '_> {
         self.bridge_suffix_emitted(suffix, Some(binding), span)?;
         self.bridge_entry_emitted(entry, binding, span)?;
         self.bindings.insert(symbol, binding);
+        if crate::ssa::refine::elvis::initialized_int_val(self.inputs, kind, declared, initializer)
+        {
+            self.initialized_int_vals.insert(symbol);
+        }
         self.form_loop_resource_binding(
             self.unit(initializer),
             symbol,

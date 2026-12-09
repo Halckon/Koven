@@ -120,8 +120,12 @@ impl Builder<'_, '_> {
         }
         let mut field_loans = Vec::new();
         let mut field_reads = Vec::new();
-        let view = if copyable_scalar {
-            // Evaluate Copyable operands through the normal value path, including loan reads.
+        let view = if copyable_scalar
+            || self
+                .inputs
+                .copyable_enum_display_payload(self.unit(root), ty)
+        {
+            // Use the ordinary value path for scalar reads and Copyable enum payloads.
             None
         } else if (!string_receiver
             || (self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
@@ -135,7 +139,16 @@ impl Builder<'_, '_> {
                         == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
                 })
         {
-            let (loan, created, reads) = self.field_projection_loan(root, operand_span)?;
+            let (loan, created, reads) = if self
+                .inputs
+                .owned_result_error_display_payload(self.unit(root), ty)
+                .is_some()
+            {
+                self.borrowed_string_field_loan(root, ty, operand_span)?
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, operand_span))?
+            } else {
+                self.field_projection_loan(root, operand_span)?
+            };
             field_loans = created;
             field_reads = reads;
             Some(loan)

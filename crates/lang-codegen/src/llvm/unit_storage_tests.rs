@@ -223,6 +223,132 @@ fn container_unit_storage_does_not_enable_general_value_callable_abi() {
 }
 
 #[test]
+fn tagged_unit_storage_preserves_field_indices_and_layout() {
+    use super::{layout::TargetLayoutPlan, native_target_machine, type_map::TypeMap};
+    use inkwell::context::Context;
+
+    let mut program = Program::default();
+    let module_id = program.add_module("unit-aggregate-layout");
+    let module = program.module_mut(module_id).expect("module");
+    let unit = module.intern_type(SsaTypeKind::Unit);
+    let word = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let field_aggregate = module
+        .add_aggregate_type("UnitField", vec![unit, word, unit])
+        .expect("Unit field model");
+    module
+        .add_tagged_union_type("Choice", vec![field_aggregate])
+        .expect("tagged payload");
+    let context = Context::create();
+    let target = native_target_machine()
+        .expect("supported target")
+        .1
+        .get_target_data();
+    let plan = TargetLayoutPlan::build(&context, module, &target).expect("Unit aggregate layout");
+    let types = TypeMap::lower(&context, module, &target).expect("Unit aggregate storage");
+    let actual = types.aggregate_type(field_aggregate).expect("payload");
+    let empty = context.struct_type(&[], false);
+    let integer = context.i32_type();
+    assert_eq!(
+        actual.get_field_types(),
+        [empty.into(), integer.into(), empty.into()]
+    );
+    assert_eq!(target.get_abi_size(&empty), 0);
+    assert_eq!(target.offset_of_element(&actual, 1), Some(0));
+    assert_eq!(target.get_abi_size(&actual), target.get_abi_size(&integer));
+    assert_eq!(
+        plan.layout(field_aggregate).unwrap().size,
+        target.get_abi_size(&actual)
+    );
+    assert_eq!(
+        plan.layout(field_aggregate).unwrap().alignment,
+        target.get_abi_alignment(&integer)
+    );
+}
+
+#[test]
+fn tagged_construction_writes_a_payload_only_when_its_target_size_is_nonzero() {
+    use super::{native_target_machine, tagged, type_map::TypeMap};
+    use inkwell::{context::Context, values::AnyValue};
+
+    let mut program = Program::default();
+    let module_id = program.add_module("tagged-payload-store");
+    let module = program.module_mut(module_id).expect("module");
+    let unit = module.intern_type(SsaTypeKind::Unit);
+    let word = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let empty = module
+        .add_aggregate_type("Empty", vec![])
+        .expect("empty payload");
+    let unit_field = module
+        .add_aggregate_type("UnitField", vec![unit])
+        .expect("zero-byte payload with a field");
+    let word_field = module
+        .add_aggregate_type("WordField", vec![unit, word])
+        .expect("nonempty payload with a Unit field");
+    let empty_choice = module
+        .add_tagged_union_type("EmptyChoice", vec![empty, unit_field])
+        .expect("all-empty tagged layout");
+    let mixed_choice = module
+        .add_tagged_union_type("MixedChoice", vec![word_field, unit_field])
+        .expect("mixed tagged layout");
+
+    let context = Context::create();
+    let target = native_target_machine()
+        .expect("supported target")
+        .1
+        .get_target_data();
+    let types = TypeMap::lower(&context, module, &target).expect("tagged storage");
+    let llvm = context.create_module("tagged-payload-store");
+    llvm.set_data_layout(&target.get_data_layout());
+    let builder = context.create_builder();
+    for (name, choice, slots, variant, payload, stored) in [
+        ("empty", empty_choice, 0, 0, empty, false),
+        ("unit_field", mixed_choice, 1, 1, unit_field, false),
+        ("word_field", mixed_choice, 1, 0, word_field, true),
+    ] {
+        let carrier = types.tagged_layout(choice).expect("tagged type").value;
+        let storage = carrier
+            .get_field_type_at_index(1)
+            .unwrap()
+            .into_array_type();
+        assert_eq!(storage.len(), slots, "{name}");
+        let payload = types
+            .aggregate_type(payload)
+            .expect("payload type")
+            .const_zero();
+        let function = llvm.add_function(name, carrier.fn_type(&[], false), None);
+        builder.position_at_end(context.append_basic_block(function, "entry"));
+        let value = tagged::construct(&builder, &types, choice, variant, payload, "tagged")
+            .expect("construct tagged value");
+        builder
+            .build_return(Some(&value))
+            .expect("return tagged value");
+
+        let body = function.print_to_string().to_string();
+        let stores = body
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| line.starts_with("store "));
+        assert_eq!(stores.count(), 1 + usize::from(stored), "{body}");
+        assert!(
+            body.contains(&format!("store i32 {variant}, ptr %tagged.tag")),
+            "{body}"
+        );
+        assert_eq!(
+            body.contains("%tagged.payload = getelementptr"),
+            stored,
+            "{body}"
+        );
+    }
+    llvm.verify().expect("tagged constructors must verify");
+}
+
+#[test]
 fn container_unit_storage_does_not_enable_aggregate_fields_or_shared_payloads() {
     use super::{LlvmAdapterError, native_target_machine, type_map::TypeMap};
     use inkwell::context::Context;

@@ -458,26 +458,59 @@ impl Checker<'_, '_> {
         };
         let receiver_ty = self.c(descriptor.receiver_type());
         let result_ty = self.c(descriptor.result_type());
+        // SPEC-0882/0883：浮点与 Char 只经显式转换进入；精确组合已由前端事实校验固定。
+        let numeric = |this: &Self, ty| {
+            this.integer_type(ty)
+                || matches!(
+                    this.kind(ty),
+                    Some(UnitTypeKind::Builtin(
+                        BuiltinType::Float | BuiltinType::Double | BuiltinType::Char
+                    ))
+                )
+        };
         let kind_ok = match descriptor.kind() {
-            IntegerOperationKind::Invert => receiver_ty == result_ty,
-            IntegerOperationKind::CheckedConvert => self.integer_type(result_ty),
+            IntegerOperationKind::Invert => {
+                self.integer_type(receiver_ty) && receiver_ty == result_ty
+            }
+            IntegerOperationKind::CheckedConvert => {
+                numeric(self, receiver_ty) && numeric(self, result_ty)
+            }
             IntegerOperationKind::ConvertOrNull => {
-                matches!(self.kind(result_ty), Some(UnitTypeKind::Nullable(inner))
-                    if self.integer_type(*inner))
+                numeric(self, receiver_ty)
+                    && matches!(self.kind(result_ty), Some(UnitTypeKind::Nullable(inner))
+                        if numeric(self, *inner))
+            }
+            IntegerOperationKind::CheckedArithmetic(_) => {
+                self.integer_type(receiver_ty)
+                    && self.kind(result_ty) == Some(&UnitTypeKind::Nullable(receiver_ty))
+                    && descriptor.argument().is_some_and(|argument| {
+                        argument.source_unit() == self.inputs.source_unit
+                            && self
+                                .expression_type_of(argument)
+                                .is_some_and(|ty| ty == receiver_ty || self.nothing(ty))
+                    })
             }
         };
         let ok = descriptor.expression() == id
             && descriptor.receiver().source_unit() == self.inputs.source_unit
-            && self.integer_type(receiver_ty)
             && kind_ok
             && self.expression_type_of(descriptor.receiver()) == Some(receiver_ty)
             && self.expression_type(expression) == Some(result_ty)
-            && crate::ssa::integer::intrinsic_receiver_matches(
+            && (crate::ssa::integer::intrinsic_call_matches(
                 self.inputs.parsed,
                 expression,
                 descriptor.receiver().expression(),
-            )
-            && self.expression(descriptor.receiver().expression());
+                descriptor.argument().map(UnitExpressionId::expression),
+            ) || (descriptor.argument().is_none()
+                && code_point_matches(
+                    self.inputs.parsed,
+                    expression,
+                    descriptor.receiver().expression(),
+                )))
+            && self.expression(descriptor.receiver().expression())
+            && descriptor
+                .argument()
+                .is_none_or(|argument| self.expression(argument.expression()));
         self.migrated |= ok;
         ok
     }
@@ -569,7 +602,16 @@ impl Checker<'_, '_> {
             )) => Some(*owner),
             _ => None,
         };
-        if self.shared_field_read_type(receiver, temporary_parent) == Some(receiver_ty) {
+        let active_payload = self
+            .inputs
+            .typed
+            .aggregate_projection(self.id(self.ungrouped(receiver)))
+            .is_some_and(|field| {
+                self.c(field.ty()) == receiver_ty && self.borrowed_enum_payload(field) == Some(true)
+            });
+        if active_payload
+            || self.shared_field_read_type(receiver, temporary_parent) == Some(receiver_ty)
+        {
             self.migrated = true;
             return true;
         }
@@ -845,6 +887,14 @@ impl Checker<'_, '_> {
                 Some(UnitTypeKind::Builtin(BuiltinType::Char))
             ),
             lang_frontend::type_checking::ConstValue::String(_) => self.string(ty),
+            lang_frontend::type_checking::ConstValue::Float(_) => matches!(
+                self.kind(ty),
+                Some(UnitTypeKind::Builtin(BuiltinType::Float))
+            ),
+            lang_frontend::type_checking::ConstValue::Double(_) => matches!(
+                self.kind(ty),
+                Some(UnitTypeKind::Builtin(BuiltinType::Double))
+            ),
         };
         if supported {
             self.migrated = true;
@@ -854,3 +904,37 @@ impl Checker<'_, '_> {
 }
 
 pub(in crate::ssa::refine) mod control;
+
+/// SPEC-0883：`c.code`（非安全成员访问）或 `Char(code)`（名字 callee、唯一普通实参）。
+fn code_point_matches(
+    parsed: &lang_frontend::parser::ParsedFile,
+    expression: ExpressionId,
+    receiver: ExpressionId,
+) -> bool {
+    let Ok(node) = parsed.ast().expressions().get(expression) else {
+        return false;
+    };
+    match node.payload() {
+        Expression::Member {
+            receiver: actual,
+            safe: false,
+            ..
+        } => *actual == receiver,
+        Expression::Call {
+            callee,
+            type_arguments,
+            arguments,
+            ..
+        } => {
+            type_arguments.is_empty()
+                && matches!(arguments.as_slice(), [argument] if argument.value == receiver
+                    && argument.named_prefix.is_none() && argument.mode_marker.is_none())
+                && parsed
+                    .ast()
+                    .expressions()
+                    .get(*callee)
+                    .is_ok_and(|callee| matches!(callee.payload(), Expression::Name))
+        }
+        _ => false,
+    }
+}

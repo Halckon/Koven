@@ -744,6 +744,18 @@ impl BodyChecker<'_> {
                     "type argument does not satisfy its Hashable bound",
                     "Hashable bound declared here",
                 ),
+                UnitTypeParameterBound::Capability(Capability::Equatable) => (
+                    !self.is_equatable_type(argument),
+                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                    "type argument does not satisfy its Equatable bound",
+                    "Equatable bound declared here",
+                ),
+                UnitTypeParameterBound::Capability(Capability::Comparable) => (
+                    !self.is_comparable_type(argument),
+                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                    "type argument does not satisfy its Comparable bound",
+                    "Comparable bound declared here",
+                ),
                 UnitTypeParameterBound::Any | UnitTypeParameterBound::Error => continue,
             };
             if failed {

@@ -216,7 +216,7 @@ impl Project {
         }
         project.write(
             "project.toml",
-            "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"ownership-oracle\"\nsource-roots = [\"zroot\", \"aroot\"]\n",
+            "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"ownership-oracle\"\nsource-roots = [\"zroot\", \"aroot\"]\n",
         );
         project.write(ENTRY.0, ENTRY.1);
         for &(path, text) in sources {

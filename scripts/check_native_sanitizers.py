@@ -17,7 +17,15 @@ EXPORT_TEST = "native_sanitizer_tests::asan_instruments_generated_user_runtime_a
 PROVIDER_EXPORT_TEST = "native_sanitizer_tests::map_provider::map_provider_resource_histories_export_real_ir"
 MAP_EXPORT_TEST = "native_sanitizer_tests::map_sanitizer_program_exports_ir_and_runs_clean"
 CONFORMANCE_EXPORT_TEST = "native_sanitizer_tests::conformance::v1_programs_export_verified_sanitizer_ir"
-CONFORMANCE_PROGRAMS = {"raii_state_machine": "Session.apply", "varint_codec": "Reader.next"}
+CONFORMANCE_EXPORT_COMMAND = (
+    "bash", "scripts/run_codegen_default_tests.sh", "--offline",
+    CONFORMANCE_EXPORT_TEST, "--", "--exact", "--nocapture",
+)
+CONFORMANCE_PROGRAMS = {
+    "raii_state_machine": "Session.apply",
+    "varint_codec": "Reader.next",
+    "word_count": "countWords",
+}
 CASES = {"clean", "user", "runtime", "drop", "leak"}
 
 
@@ -190,8 +198,8 @@ def assert_disabled(result):
         raise AssertionError(f"disabled probe unexpectedly reported sanitizer detection: {result!r}")
 
 
-def assert_clean(result, expected):
-    if result.returncode or result.stdout != expected or result.stderr:
+def assert_clean(result, expected, expected_stderr=b""):
+    if result.returncode or result.stdout != expected or result.stderr != expected_stderr:
         raise AssertionError(f"clean native fixture differs from its independent oracle: {result!r}")
 
 
@@ -250,17 +258,27 @@ def check_map(directory, map_dir, clang, symbolizer, asan_env, lsan_entry):
             "LSan map: clean program, no leak report"]
 
 
-def check_clean_llvm(directory, name, raw, asan_input, expected, clang, symbolizer, asan_env, lsan_entry):
+def check_clean_llvm(directory, name, raw, asan_input, expected, clang, symbolizer, asan_env, lsan_entry,
+                     expected_stderr=b""):
     asan_exe = directory / f"{name}-asan"
     checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
              asan_input, "-o", asan_exe], directory, f"build-{name}-asan")
-    assert_clean(run([asan_exe], directory, f"run-{name}-asan", timeout=10, env=asan_env), expected)
+    assert_clean(run([asan_exe], directory, f"run-{name}-asan", timeout=10, env=asan_env), expected,
+                 expected_stderr)
     assert_lsan_entry(raw.read_text())
     lsan_exe = directory / f"{name}-lsan"
     checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=leak", "-pthread",
              "-Wl,--wrap=main", raw, lsan_entry, "-o", lsan_exe], directory, f"build-{name}-lsan")
     options = f"detect_leaks=1:exitcode=87:external_symbolizer_path={symbolizer}"
-    assert_clean(run([lsan_exe], directory, f"run-{name}-lsan", timeout=10, env={"LSAN_OPTIONS": options}), expected)
+    assert_clean(run([lsan_exe], directory, f"run-{name}-lsan", timeout=10, env={"LSAN_OPTIONS": options}), expected,
+                 expected_stderr)
+
+
+def conformance_witnesses(definitions, method, mode):
+    # Only the project transform prepends the app package.
+    package = r"\.app" if mode == "project" else ""
+    pattern = re.compile(rf"f\d+\.koven{package}\.{re.escape(method)}\.[ds]\d+")
+    return [function for function in definitions if pattern.fullmatch(function)]
 
 
 def conformance_identities(export):
@@ -272,7 +290,7 @@ def conformance_identities(export):
 
     labels = {f"{program}-{mode}" for program in CONFORMANCE_PROGRAMS for mode in ("single", "project")}
     if {path.name for path in export.iterdir()} != labels:
-        raise AssertionError("expected exactly the four conformance program/mode exports")
+        raise AssertionError("expected exactly the registered conformance program/mode exports")
     identities = []
     for program, method in CONFORMANCE_PROGRAMS.items():
         fixture = ROOT / "conformance/programs" / program
@@ -288,8 +306,7 @@ def conformance_identities(export):
                 if (case / name).read_bytes() != content:
                     raise AssertionError(f"{label}: exported {name} differs from the conformance input")
             definitions = (case / "functions.txt").read_text().splitlines()
-            witnesses = [function for function in definitions
-                         if re.fullmatch(rf"f\d+\..+\.{re.escape(method)}\..+", function)]
+            witnesses = conformance_witnesses(definitions, method, mode)
             if len(witnesses) != 1:
                 raise AssertionError(f"{label}: expected one emitted {method} definition, got {witnesses}")
             identities.append(dict(case=label, fixture=str(fixture.relative_to(ROOT)),
@@ -303,8 +320,7 @@ def conformance_identities(export):
 
 def check_conformance(directory, clang, symbolizer, asan_env, lsan_entry):
     export = directory / "conformance-fixtures"
-    result = checked(["bash", "scripts/run_codegen_default_tests.sh", "--offline",
-                      CONFORMANCE_EXPORT_TEST, "--", "--exact", "--nocapture"], directory, "export-conformance",
+    result = checked(list(CONFORMANCE_EXPORT_COMMAND), directory, "export-conformance",
                      timeout=900, env={"KOVEN_SANITIZER_CONFORMANCE_ARTIFACTS": str(export)})
     assert_export_ran(result.stdout.decode(), CONFORMANCE_EXPORT_TEST)
     identities = conformance_identities(export)

@@ -1,0 +1,11 @@
+fun launch(message: String): Unit {
+    val worker: Thread<Unit> = thread(move {
+        println(message)
+        return
+    })
+    worker.join()
+}
+
+fun main(): Unit {
+    launch("borrowed")
+}

@@ -48,10 +48,17 @@ pub(super) fn string_from_scalar_contract(
         }
         _ => lang_codegen_kernel::text_op_contract::StringScalarSourceKind::Other,
     };
-    lang_codegen_kernel::text_op_contract::string_from_scalar_allowed(
-        kind,
-        single_value_result(results).is_some_and(|ty| is_string_owner(module, ty)),
-    )
+    let result_is_string =
+        single_value_result(results).is_some_and(|ty| is_string_owner(module, ty));
+    lang_codegen_kernel::text_op_contract::string_from_scalar_allowed(kind, result_is_string)
+        // 刷新分支：浮点显示（Guide v0.59 起）。内核合同的标量来源尚无浮点，待后继对齐 Spec 扩入内核。
+        || (result_is_string
+            && value_type(function, scalar).is_some_and(|ty| {
+                matches!(
+                    module.type_kind(ty),
+                    Some(SsaTypeKind::Float32 | SsaTypeKind::Float64)
+                )
+            }))
 }
 
 pub(super) fn string_binary_contract(

@@ -1,5 +1,6 @@
 //! Text, String and print instruction lowering.
 use super::super::*;
+use crate::llvm::runtime::StandardStream;
 
 impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
     FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources>
@@ -48,23 +49,15 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         let value = self.int_value(scalar)?;
         let string = match kind {
             Some(SsaTypeKind::Boolean) => {
-                let ty = value_type(self.function, result)?;
-                let literal = |bytes: &[u8], name: &str| {
-                    string::literal(
-                        self.llvm,
-                        &self.builder,
-                        self.dependencies.type_map,
-                        runtime,
-                        ty,
-                        bytes,
-                        name,
-                    )
-                };
-                let yes = literal(b"true".as_slice(), &format!("{name}.true"))?;
-                let no = literal(b"false".as_slice(), &format!("{name}.false"))?;
-                self.builder
-                    .build_select(value, yes, no, &name)?
-                    .into_struct_value()
+                let text = string::boolean_view(self.llvm, &self.builder, runtime, value, &name)?;
+                string::build_owner(
+                    &self.builder,
+                    string_type,
+                    text.bytes(),
+                    text.length(),
+                    runtime.size_type().const_zero(),
+                    &name,
+                )?
             }
             Some(SsaTypeKind::Char) => string::from_char(
                 &self.builder,
@@ -181,6 +174,29 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                         instruction.id.index()
                     ),
                 )?;
+            }
+            Operation::StdoutWrite { source } | Operation::StderrWrite { source } => {
+                let stream = if matches!(instruction.operation, Operation::StdoutWrite { .. }) {
+                    StandardStream::Stdout
+                } else {
+                    StandardStream::Stderr
+                };
+                let [result] = results.as_slice() else {
+                    return Err(invalid_result_count(
+                        "standard stream write",
+                        1,
+                        results.len(),
+                    ));
+                };
+                let view = self.string_view(EntityId::Loan(*source))?;
+                let status = self.dependencies.runtime.emit_stream_write(
+                    &self.builder,
+                    stream,
+                    view.bytes(),
+                    view.length(),
+                    &value_name(*result),
+                )?;
+                self.values.insert(*result, status.into());
             }
             Operation::StringLiteral { string, bytes } => {
                 let [result] = results.as_slice() else {

@@ -2,7 +2,7 @@
 
 > **性质**：当前教程 · **状态**：current · **读取时机**：运行最小示例时 · **唯一真源**：本页源码，Guide 定义语义
 
-本页依据现行 [Guide v0.46](../guide/README.md)，仅覆盖继承的已交付子集；每个具名 Koven fence 都已在库存登记。
+本页依据现行 [Guide v0.66](../guide/README.md)，展示已验的能力组合。每个具名 Koven fence 都已在库存登记。
 可执行与诊断示例有输出合同；`planned-thread` 仅登记状态和原因，尚无输出合同，不计通过。
 单文件例使用 `kovenc build source.ko -o program`，运行生成产物，再使用 `kovenc run source.ko`。
 输出合同见 `examples.json`；尚未执行的恢复验收不会标为通过。
@@ -51,6 +51,17 @@ fun main(): Unit { for (value in arrayOf(1, 2, 3)) { if (value == 2) { println("
 fun main(args: Array<String>): Unit { for (arg in args) { println(arg) } }
 ```
 
+## 函数引用与路径拼接
+
+下列原样探针在 Guide v0.52 本地候选的 macOS arm64 和 Linux x86_64 上通过单文件和项目入口。
+可用候选的 `kovenc run` 运行链接中的 `.ko` 文件。
+
+- `::inc` 取得顶层函数 `inc` 的函数值。经函数值调用 `f(1)` 得到 `2`，探针输出 `fnref`。
+  [探针源码](../../conformance/probes/q03_fn_ref.ko) · [函数引用规则](../guide/07-calls-lambdas-closures.md#顶层函数引用)
+- 显式 `import koven.io.Path` 后，`Path.join("dir", "file.txt")` 成功得到 `dir/file.txt`。
+  探针匹配返回的 `Result` 后输出 `io-path`。
+  [探针源码](../../conformance/probes/z07_io_path_join.ko) · [路径拼接规则](../guide/13-program-runtime-standard-library.md#pathjoin-词法拼接)
+
 ## borrowing
 
 普通参数自动借用；调用后 owner 仍可再次使用。
@@ -61,10 +72,74 @@ fun inspect(cell: Cell): Unit { println(cell.text) }
 fun main(): Unit { val cell = Cell("borrowed"); inspect(cell); inspect(cell) }
 ```
 
+## box-payload
+
+读取 `box.value` 时，Copyable 的 `Reading` 得到独立副本 `snapshot`。持有 `String` 的 `Label` 则从同一个 Box 两次
+借给同步函数。两次调用各输出一行标签，随后输出 `reading 18`。
+[Guide 11 的 Box 访问规则](../guide/11-copyability-layout-construction.md#内建-box-身份与实参边界)
+
+```koven box-payload
+value class Reading(val amount: Int)
+value class Label(val text: String)
+
+fun showLabel(label: Label): Unit {
+    println(label.text)
+}
+
+fun main(): Unit {
+    val reading = Box(Reading(18))
+    val snapshot = reading.value
+
+    val label = Box(Label("传感器 A"))
+    showLabel(label.value)
+    showLabel(label.value)
+    println("reading ${snapshot.amount}")
+}
+```
+
+## parse-duration
+
+用 `?` 从 `parseLong` 的 `Result<Long, ParseError>` 取出成功值，再构造本函数的 `Ok(String)`。
+失败时，`?` 将原来的 `ParseError` 转移到 `Result<String, ParseError>` 的 `Err` 并提前返回。
+调用者可用其中的偏移报告出错字节。
+[Guide 09 的 Result 传播规则](../guide/09-nullability-errors.md#resultt-e-与-postfix-)
+
+```koven parse-duration
+import koven.text.ParseError
+import koven.text.parseLong
+
+fun describeDuration(text: String): Result<String, ParseError> {
+    val duration = parseLong(text)?
+    return Ok("${duration} ms")
+}
+
+fun reportDuration(text: String): Unit {
+    val result = describeDuration(text)
+    when (result) {
+        is Ok -> println(result.success)
+        is Err -> {
+            val cause = result.error
+            when (cause) {
+                is ParseError.InvalidDigit -> println("invalid digit at byte ${cause.offset}")
+                ParseError.MissingDigits -> println("missing digits")
+                ParseError.OutOfRange -> println("out of range")
+            }
+        }
+    }
+}
+
+fun main(): Unit {
+    reportDuration("125")
+    reportDuration("12x")
+}
+```
+
+输入 `125` 输出 `125 ms`，输入 `12x` 报告字节偏移为 2。偏移从 0 开始。
+
 ## collections-and-borrow-results
 
 以下说明帮助选择已有能力；不会把任意组合或未列出的标准库 API 当作可用。
-具名 fence 的可执行库存不因此增加，源码保存在本页，已登记的输出合同保存在 `examples.json`。
+本页具名 fence 是示例源码，已登记的输出合同保存在 `examples.json`。
 
 ### List 和 Map 从哪里开始
 
@@ -122,11 +197,27 @@ CLI 测试中使用 `--entry entry` build/run。此能力不表示单文件入�
 
 ### List/View 范围与正常短路
 
-project CLI 会加载真实标准库范围源码，可导入 `koven.algorithms.take`、`drop`、`dropLast`。
-例如 `borrow val part = take(items, 2)` 建立 List/View 的借用范围，不复制元素；
-非负 count 超出长度时截到边界，负数会 abort。View 不是新的 owned List，不能作为 owned 值放入字段/容器或逃逸。
-单文件 `kovenc build source.ko` 不加载这些范围标准源码；应使用 [cross-file](#cross-file)
-介绍的 project manifest/命令，而不是把单文件后端测试当成该 CLI 入口已支持。
+单文件和 project CLI 都从标准库加载范围算法。下面显式导入 `take`，把具名 List 的前两个元素借给
+`available`，再逐项输出 `amber` 和 `blue`。使用 `drop` 或 `dropLast` 时分别导入对应名称。
+[Guide 02 的标准库加载规则](../guide/02-names-files-packages.md#标准环境与允许加载的标准库源)
+
+```koven range-take
+import koven.algorithms.take
+
+fun main(): Unit {
+    val colors = listOf("amber", "blue", "copper")
+    borrow val available = take(colors, 2)
+    for (color in available) {
+        println(color)
+    }
+}
+```
+
+可直接运行 `kovenc run source.ko`。项目模式使用 [cross-file](#cross-file) 的目录布局，在同一源码
+前加一行 `package app`，再执行 `kovenc run --project project.toml --entry app.main`。
+
+`take` 在非负数量超过长度时截到边界，负数会触发 abort。View 借用原集合中的元素，读取期间来源必须存活。
+[Guide 12 的 View 规则](../guide/12-collections-destructuring.md)
 
 已建立的同根范围可在受限词法块里比较 Int、执行语句 `if`，并使用单层 Boolean `&&`/`||`：
 该块的范围绑定须全部在前，短路仅作为直接 Boolean 局部初始化、直接同步调用的 Boolean
@@ -180,10 +271,13 @@ schema = "koven.project"
 version = 1
 
 [project]
+language-version = "1"
 name = "tutorial"
 source-roots = ["src"]
 ```
 
+`language-version = "1"` 声明项目针对的语言版本；省略时按 `"1"` 处理，`check`/`build`/`run`
+会在 stderr 给出一行提示。
 使用 `kovenc build --project project.toml --entry app.start -o program`，
 或 `kovenc run --project project.toml --entry app.start`。
 本例集中展示跨文件普通函数调用；跨文件顺序迭代及退出另见 [unit-loop-cleanup](#unit-loop-cleanup)。
@@ -323,6 +417,199 @@ fun main(): Unit {
     println("return")
     worker.work(2)
     println("caller")
+}
+```
+
+## text-records
+
+用 `lines()` 把 UTF-8 文本拆成行，再用 `split("=")` 拆出键和值。示例同时接收 CRLF、LF 和没有
+行终止符的最后一行。`split` 保留空字段，因此 `voltage=` 会交给 `parseLong` 报缺少数字，
+而 `comment` 会在检查字段数量时失败。`12x` 的偏移 `2` 从值字段起始字节算起。
+
+```koven text-records
+import koven.text.ParseError
+import koven.text.lines
+import koven.text.parseLong
+import koven.text.split
+
+fun showRecord(line: String): Unit {
+    val fields = line.split("=")
+    when (fields) {
+        is Ok -> {
+            if (fields.success.size != 2) {
+                println("expected key=value")
+                return
+            }
+            val reading = parseLong(fields.success[1])
+            when (reading) {
+                is Ok -> {
+                    println(fields.success[0])
+                    println("value = ${reading.success}")
+                }
+                is Err -> {
+                    val cause = reading.error
+                    when (cause) {
+                        is ParseError.InvalidDigit -> println("invalid digit at byte ${cause.offset}")
+                        ParseError.MissingDigits -> println("missing digits")
+                        ParseError.OutOfRange -> println("out of range")
+                    }
+                }
+            }
+        }
+        is Err -> println("invalid separator")
+    }
+}
+
+fun main(): Unit {
+    val rows = "温度=25\r\npressure=12x\nvoltage=\npower=9223372036854775808\ncomment".lines()
+    for (row in rows) { showRecord(row) }
+}
+```
+
+## numbers-and-text
+
+Guide v0.54–v0.62 新增的数值与文本能力：整数字面量随对侧定型（`big + 1` 仍是 `Long`）；
+`koven.math.sqrt` 与浮点显示；浮点到整数的显式截断 `toInt()`；Char 码点 `code` 与 `Char(code)`；
+以及 `koven.text` 的字节级查询。`indexOfBytes` 返回 UTF-8 **字节**偏移（`温度` 占 6 字节），
+可直接交给 `sliceBytes`；`parseInt` 与 `parseLong` 共享词法与错误分类。
+
+```koven numbers-and-text
+import koven.math.sqrt
+import koven.text.byteLength
+import koven.text.indexOfBytes
+import koven.text.parseInt
+import koven.text.sliceBytes
+import koven.text.startsWith
+
+fun doubled(line: String): Unit {
+    val at = line.indexOfBytes("=")
+    if (at == -1) {
+        println("no separator")
+        return
+    }
+    val value = line.sliceBytes(at + 1, line.byteLength())
+    when (value) {
+        is Ok -> {
+            val parsed = parseInt(value.success)
+            when (parsed) {
+                is Ok -> println("${parsed.success * 2}")
+                is Err -> println("not an Int")
+            }
+        }
+        is Err -> println("bad range")
+    }
+}
+
+fun main(): Unit {
+    val big: Long = 4000000000L
+    println("${big + 1}")
+    val side = 3.0
+    println("${sqrt(side * side + 16.0)}")
+    println("${7.9.toInt()} ${'K'.code} ${Char(97)}")
+    val line = "温度=21"
+    if (line.startsWith("温度")) { println("${line.indexOfBytes("=")}") }
+    doubled(line)
+    doubled("压力=12x")
+    doubled("comment")
+}
+```
+
+## equatable-bound
+
+Guide v0.66 允许泛型参数以值语义能力作上界。`<T : Equatable>` 让函数体可以对 `T` 使用
+`==`；整数、`String` 和 value class 都满足它，普通 `class` 不满足（报 L0161）。
+未加上界的 `T` 也不能写 `==`，因为调用方可能传入普通 `class`。
+
+```koven equatable-bound
+fun <T : Equatable> same(left: T, right: T): Boolean = left == right
+
+fun <T : Equatable> countOf(target: T, values: List<T>): Int {
+    var count = 0
+    for (value in values) {
+        if (value == target) { count = count + 1 }
+    }
+    return count
+}
+
+value class Point(val x: Int, val y: Int)
+
+fun main(): Unit {
+    println("${same(1, 1)} ${same("a", "b")} ${same(Point(1, 2), Point(1, 2))}")
+    println("${countOf("ok", listOf("ok", "fail", "ok"))}")
+    println("${countOf(Point(0, 0), listOf(Point(0, 0), Point(1, 0)))}")
+}
+```
+
+## parse-setting
+
+`parseSetting` 对外返回 `Result<Long, SettingError>`。解析失败时，`when` 将原始
+`ParseError` 存入 `SettingError.InvalidValue`，并附上配置行号。合法数字也可能违反配置规则，
+例如零会产生 `SettingError.NonPositive`。调用者可以先匹配配置错误，再检查解析原因。
+
+```koven parse-setting
+import koven.text.ParseError
+import koven.text.parseLong
+
+enum class SettingError {
+    InvalidValue(line: Int, cause: ParseError),
+    NonPositive(line: Int)
+}
+
+fun parseSetting(line: Int, text: String): Result<Long, SettingError> {
+    val parsed = parseLong(text)
+    return when (parsed) {
+        is Ok -> {
+            val value = parsed.success
+            if (value > 0L) Ok(value) else Err(SettingError.NonPositive(line))
+        }
+        is Err -> Err(SettingError.InvalidValue(line, parsed.error))
+    }
+}
+
+fun showSetting(line: Int, text: String): Unit {
+    val result = parseSetting(line, text)
+    when (result) {
+        is Ok -> println("setting: ${result.success}")
+        is Err -> {
+            val failure = result.error
+            when (failure) {
+                is SettingError.InvalidValue -> {
+                    val cause = failure.cause
+                    when (cause) {
+                        is ParseError.InvalidDigit -> println("line ${failure.line}: invalid digit at byte ${cause.offset}")
+                        ParseError.MissingDigits -> println("line ${failure.line}: missing digits")
+                        ParseError.OutOfRange -> println("line ${failure.line}: out of range")
+                    }
+                }
+                is SettingError.NonPositive -> println("line ${failure.line}: expected a positive value")
+            }
+        }
+    }
+}
+
+fun main(): Unit {
+    showSetting(1, "125")
+    showSetting(2, "12x")
+    showSetting(3, "")
+    showSetting(4, "9223372036854775808")
+    showSetting(5, "0")
+}
+```
+
+`125` 返回成功。`12x` 保留非法字节的零基偏移 `2`，空输入和超出 Long 上限分别保留原解析错误。
+`0` 可以解析为数字，在正数检查中失败。
+
+## reject-discarded-result
+
+`parseLong` 返回 `Result<Long, ParseError>`。单独写成一条语句时，编译器报 `L0171`。
+可以用 `when` 处理两种分支，或按 Guide 的错误传播规则在返回 `Result` 的函数中使用 `?`。
+有意忽略时可将结果绑定到局部 `val`。
+
+```koven reject-discarded-result
+import koven.text.parseLong
+
+fun main(): Unit {
+    parseLong("42")
 }
 ```
 

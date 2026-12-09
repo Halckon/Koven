@@ -121,7 +121,28 @@ pub(in crate::ssa::refine::build) mod receiver {
                         .enter(call, fact, &self.bindings, span)?;
                     let begin_span = fact.map(|fact| fact.begin_span()).unwrap_or(span);
                     let mut loans = Vec::new();
-                    let mut operand = if let Some((indexed, root, container)) =
+                    let mut operand = if let OwnerRef::Expression(expression) = owner
+                        && self.move_only(self.c(receiver.ty()))
+                        && fact.is_some_and(|fact| {
+                            self.inputs
+                                .shared_result_display_field(descriptor, fact)
+                                .is_some()
+                                || self
+                                    .inputs
+                                    .shared_value_field_display_receiver(descriptor, fact)
+                                    .is_some()
+                        }) {
+                        let (loan, created, reads) = self
+                            .borrowed_string_field_loan(
+                                expression,
+                                self.c(receiver.ty()),
+                                begin_span,
+                            )?
+                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, begin_span))?;
+                        loans = created;
+                        receiver_reads.extend(reads);
+                        loan
+                    } else if let Some((indexed, root, container)) =
                         fact.and_then(|fact| self.inputs.indexed_member_receiver(descriptor, fact))
                     {
                         // This receiver must use the SSA owner of the exact checked local List.

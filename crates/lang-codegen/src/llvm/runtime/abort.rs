@@ -20,6 +20,9 @@ use super::{RuntimeAbi, add_noreturn_attribute};
 use crate::llvm::{LlvmAdapterError, decimal};
 
 const STDERR: u64 = 2;
+// The supported Darwin and GNU/Linux C ABIs use these signal values.
+const SIGPIPE: u64 = 13;
+const SIG_IGN: u64 = 1;
 
 /// What the `abort: <message>` line prints.
 #[derive(Clone, Copy)]
@@ -240,6 +243,86 @@ impl<'ctx> RuntimeAbi<'ctx> {
         Ok(())
     }
 
+    pub(in crate::llvm) fn emit_process_error(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+        builder: &Builder<'ctx>,
+        bytes: PointerValue<'ctx>,
+        length: IntValue<'ctx>,
+    ) -> Result<(), LlvmAdapterError> {
+        let write = self
+            .write
+            .ok_or_else(|| LlvmAdapterError::Build("write 未声明".to_owned()))?;
+        let write_bytes = define_write_bytes(self.context, llvm, self.size_type, write)?;
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let signal_type = self.context.i32_type();
+        let signal = llvm.add_function(
+            "signal",
+            pointer.fn_type(&[signal_type.into(), pointer.into()], false),
+            None,
+        );
+        let sigpipe = signal_type.const_int(SIGPIPE, false);
+        let ignore = self
+            .size_type
+            .const_int(SIG_IGN, false)
+            .const_to_pointer(pointer);
+        // The synchronous process wrapper treats a broken stderr pipe as a write failure.
+        let previous = match builder
+            .build_call(
+                signal,
+                &[sigpipe.into(), ignore.into()],
+                "entry.sigpipe.previous",
+            )?
+            .try_as_basic_value()
+        {
+            ValueKind::Basic(BasicValueEnum::PointerValue(value)) => value,
+            _ => {
+                return Err(LlvmAdapterError::Build(
+                    "signal 未返回处理函数指针".to_owned(),
+                ));
+            }
+        };
+        let previous_address =
+            builder.build_ptr_to_int(previous, self.size_type, "entry.sigpipe.address")?;
+        let failed = builder.build_int_compare(
+            IntPredicate::EQ,
+            previous_address,
+            self.size_type.const_all_ones(),
+            "entry.sigpipe.failed",
+        )?;
+        let function = builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| LlvmAdapterError::Build("进程错误输出缺少包装函数".to_owned()))?;
+        let write_error = self
+            .context
+            .append_basic_block(function, "entry.error.write");
+        let done = self
+            .context
+            .append_basic_block(function, "entry.error.done");
+        builder.build_conditional_branch(failed, done, write_error)?;
+        builder.position_at_end(write_error);
+        write_text(
+            builder,
+            self.size_type,
+            write_bytes,
+            "error: ",
+            "entry.error.prefix",
+        )?;
+        call(builder, write_bytes, &[bytes.into(), length.into()])?;
+        write_text(
+            builder,
+            self.size_type,
+            write_bytes,
+            "\n",
+            "entry.error.newline",
+        )?;
+        call(builder, signal, &[sigpipe.into(), previous.into()])?;
+        builder.build_unconditional_branch(done)?;
+        builder.position_at_end(done);
+        Ok(())
+    }
+
     fn location_operands(
         &self,
         builder: &Builder<'ctx>,
@@ -274,6 +357,9 @@ fn define_write_bytes<'ctx>(
     size_type: IntType<'ctx>,
     write: FunctionValue<'ctx>,
 ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+    if let Some(function) = llvm.get_function("koven.abort.write") {
+        return Ok(function);
+    }
     let pointer = context.ptr_type(AddressSpace::default());
     let function = llvm.add_function(
         "koven.abort.write",

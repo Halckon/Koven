@@ -10,12 +10,18 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
+TUTORIAL_MARKDOWN = "docs/tutorials/koven-tour.md"
+TUTORIAL_EXAMPLES = "docs/tutorials/examples.json"
+TUTORIAL_PROJECT = ('schema = "koven.project"\nversion = 1\n\n[project]\nlanguage-version = "1"\n'
+                    'name = "tutorial"\nsource-roots = ["src"]\n')
 
-def load_examples(root=ROOT):
-    text = (root / "docs/tutorials/koven-tour.md").read_text()
+
+def parse_examples(text, manifest):
+    # Git blobs can retain CRLF, while the producer reads Markdown in text mode.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     blocks = re.findall(r"^```koven ([a-z0-9-]+)\n(.*?)^```$", text, re.M | re.S)
     sources = dict(blocks)
-    rows = json.loads((root / "docs/tutorials/examples.json").read_text())["examples"]
+    rows = json.loads(manifest)["examples"]
     ids = [row["id"] for row in rows]
     references = []
     for row in rows:
@@ -44,16 +50,36 @@ def load_examples(root=ROOT):
     if (len(sources) != len(blocks) or len(set(ids)) != len(ids)
             or len(set(references)) != len(references) or set(references) != set(sources)):
         raise ValueError("tutorial source/contract identity mismatch or duplicate")
-    if [row["status"] for row in rows].count("executable") != 17:
-        raise ValueError("expected seventeen executable contracts")
-    if [row["status"] for row in rows].count("diagnostic") != 4:
-        raise ValueError("expected four diagnostic contracts")
-    if [row["status"] for row in rows].count("planned") != 1:
-        raise ValueError("expected one explicit planned example")
-    if any(row["status"] not in {"executable", "diagnostic", "planned"} for row in rows):
-        raise ValueError("unknown tutorial status")
     return [(row, {path: sources[source_id] for path, source_id in
                    row.get("files", {"source.ko": row["id"]}).items()}) for row in rows]
+
+
+def load_examples(root=ROOT):
+    examples = parse_examples((root / TUTORIAL_MARKDOWN).read_text(encoding="utf-8"),
+                              (root / TUTORIAL_EXAMPLES).read_text(encoding="utf-8"))
+    statuses = [row["status"] for row, _ in examples]
+    if statuses.count("executable") != 24:
+        raise ValueError("expected twenty-four executable contracts")
+    if statuses.count("diagnostic") != 5:
+        raise ValueError("expected five diagnostic contracts")
+    if statuses.count("planned") != 1:
+        raise ValueError("expected one explicit planned example")
+    if set(statuses) - {"executable", "diagnostic", "planned"}:
+        raise ValueError("unknown tutorial status")
+    return examples
+
+
+def parameter_report_files(examples):
+    """Render the Preview smoke project from an already parsed tutorial."""
+    example = next((item for item in examples if item[0]["id"] == "parameter-report"), None)
+    if example is None:
+        raise ValueError("missing canonical parameter-report tutorial")
+    row, sources = example
+    return row, {
+        **{path: text.encode("utf-8") for path, text in sources.items()},
+        "project.toml": TUTORIAL_PROJECT.encode("utf-8"),
+        "contract.json": (json.dumps(row, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+    }
 
 
 def assert_output(command, expected, cwd):
@@ -105,7 +131,7 @@ def check(cli, selected=None):
                     destination.write_text(source)
                 if "files" in row:
                     (directory / "project.toml").write_text(
-                        'schema = "koven.project"\nversion = 1\n\n[project]\n'
+                        'schema = "koven.project"\nversion = 1\n\n[project]\nlanguage-version = "1"\n'
                         'name = "tutorial"\nsource-roots = ["src"]\n')
                 run_case(cli, row, case, directory)
                 passed += 1

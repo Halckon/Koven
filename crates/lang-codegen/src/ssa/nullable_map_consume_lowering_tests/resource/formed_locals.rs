@@ -388,49 +388,29 @@ mod query {
             label: "K3/single",
             entry_name: "main",
             entry_path: "formed_k3_constant_false_unsupported.ko",
-            lower: ExpectedLower::Rejected {
-                kind: LoweringErrorKind::UnsupportedNode,
-                path: "formed_k3_constant_false_unsupported.ko",
-                start: 50,
-                end: 56,
-                text: "branch",
-            },
+            // E3 Refine 合流后该形态降级并通过 LLVM 校验；原生运行已核对。
+            lower: ExpectedLower::VerifiedLlvm,
         },
         Expected {
             label: "K3/unit",
             entry_name: "entry",
             entry_path: "q/consumer.ko",
-            lower: ExpectedLower::Rejected {
-                kind: LoweringErrorKind::UnsupportedNode,
-                path: "p/provider.ko",
-                start: 64,
-                end: 70,
-                text: "branch",
-            },
+            // E3 Refine 合流后该形态降级并通过 LLVM 校验；原生运行已核对。
+            lower: ExpectedLower::VerifiedLlvm,
         },
         Expected {
             label: "K4/single",
             entry_name: "main",
             entry_path: "formed_k4_lambda_scope.ko",
-            lower: ExpectedLower::Rejected {
-                kind: LoweringErrorKind::UnsupportedNode,
-                path: "formed_k4_lambda_scope.ko",
-                start: 96,
-                end: 100,
-                text: "null",
-            },
+            // E3 Refine 合流后该形态降级并通过 LLVM 校验；原生运行已核对。
+            lower: ExpectedLower::VerifiedLlvm,
         },
         Expected {
             label: "K4/unit",
             entry_name: "entry",
             entry_path: "q/consumer.ko",
-            lower: ExpectedLower::Rejected {
-                kind: LoweringErrorKind::UnsupportedNode,
-                path: "p/provider.ko",
-                start: 110,
-                end: 114,
-                text: "null",
-            },
+            // E3 Refine 合流后该形态降级并通过 LLVM 校验；原生运行已核对。
+            lower: ExpectedLower::VerifiedLlvm,
         },
         Expected {
             label: "K5/single",

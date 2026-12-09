@@ -10,6 +10,7 @@ pub(in crate::ssa) use type_inputs::{RefineTypes, prepare_types};
 pub(crate) mod arm_loop_receipt;
 mod body;
 mod borrowed_box;
+mod box_value;
 pub(in crate::ssa) mod build;
 mod input_proofs;
 mod named_rotation_entry;
@@ -20,6 +21,7 @@ mod callable_rebinding;
 mod child_cycle_receipt;
 mod common_backing_preflight;
 mod conditional_alias;
+mod container_append;
 mod control_bridge_receipt;
 #[cfg(test)]
 pub(in crate::ssa) mod initializer_probe;
@@ -53,11 +55,13 @@ pub(crate) mod multi_receipt;
 #[deny(dead_code)]
 pub(crate) mod nested_receipt;
 mod nullable_local_take;
+mod nullable_place_argument;
 mod nullable_when;
 mod paired_range_retirement;
 mod receiver_field_replace;
 mod receiver_scalar_return;
 mod unit_argument;
+mod value_equality;
 pub(in crate::ssa) use nullable_when::owned_string_presence_only;
 pub(crate) mod receiver_receipt;
 #[deny(dead_code)]

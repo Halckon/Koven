@@ -159,7 +159,10 @@ impl DropPlanner<'_, '_> {
         }
         if temporary.is_none()
             && kind == UnitCallArgumentOwnershipKind::SharedLoan
-            && let Some(owner) = self.checker.temporary_rc_payload_owner(argument)?
+            && let Some(owner) = self
+                .checker
+                .temporary_rc_payload_owner(argument)?
+                .or(self.checker.temporary_box_payload_owner(argument)?)
         {
             temporary = self.borrowed_temporary_parent(call, argument, owner);
         }

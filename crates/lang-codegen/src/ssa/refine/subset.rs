@@ -46,7 +46,7 @@ use lang_frontend::{
     },
 };
 
-use super::{RefineBody, RefineInputs};
+use super::{RefineBody, RefineInputs, value_equality::ValueEquality};
 use crate::ssa::{
     lowering_support::string_literal, unit_plan::resolve_nominal_runtime_field_types,
 };
@@ -56,6 +56,8 @@ struct Checker<'i, 'a> {
     /// Parameters and locals declared so far, with whether they are `var`.
     indexed_member_list_owners: BTreeSet<UnitSymbolId>,
     known: BTreeSet<UnitSymbolId>,
+    /// Ordinary local `val Int?` declarations with a supported, continuing initializer.
+    initialized_int_vals: BTreeSet<UnitSymbolId>,
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Local bindings holding a concrete callable owner (function pointer or closure).
     callables: BTreeSet<UnitSymbolId>,
@@ -100,6 +102,8 @@ struct Checker<'i, 'a> {
     element_replacements: BTreeSet<UnitExpressionId>,
     /// Element or component bindings introduced by a sequential `for` loop (`Borrow` loans).
     for_borrowed: BTreeSet<UnitSymbolId>,
+    /// Active named element bindings of ordinary sequential providers.
+    sequential_elements: BTreeSet<UnitSymbolId>,
     /// Local `borrow val` bindings holding a `RangeView` descriptor (`NewRangeDescriptor`).
     range_view_bindings: BTreeSet<UnitSymbolId>,
     /// MoveOnly nullable bindings whose non-null proof view is active in the current branch.
@@ -117,6 +121,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         inputs,
         indexed_member_list_owners: BTreeSet::new(),
         known,
+        initialized_int_vals: BTreeSet::new(),
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
         shared_capture_bindings: BTreeMap::new(),
@@ -140,6 +145,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         replacements: BTreeSet::new(),
         element_replacements: BTreeSet::new(),
         for_borrowed: BTreeSet::new(),
+        sequential_elements: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
         borrowed_cases: Vec::new(),
@@ -419,6 +425,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         inputs,
         indexed_member_list_owners: BTreeSet::new(),
         known: BTreeSet::new(),
+        initialized_int_vals: BTreeSet::new(),
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
         shared_capture_bindings: BTreeMap::new(),
@@ -442,6 +449,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         replacements: BTreeSet::new(),
         element_replacements: BTreeSet::new(),
         for_borrowed: BTreeSet::new(),
+        sequential_elements: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
         borrowed_cases: Vec::new(),
@@ -466,9 +474,25 @@ pub(super) fn type_demands(inputs: &RefineInputs<'_>) -> Vec<UnitTypeId> {
     if let RefineBody::Lambda(thunk) = &inputs.body {
         demands.extend(thunk.captures.iter().map(|capture| capture.ty));
     }
+    let mut compares_discriminants = false;
     for (expression, node) in inputs.parsed.ast().expressions().iter() {
         let span = node.span();
         if item.start() <= span.start() && span.end() <= item.end() {
+            if !compares_discriminants
+                && let Expression::Binary {
+                    operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+                    left,
+                    right,
+                    ..
+                } = node.payload()
+                && let (Some(left), Some(right)) = (
+                    checker.expression_type(*left),
+                    checker.expression_type(*right),
+                )
+            {
+                compares_discriminants = ValueEquality::nominal(inputs, left, right)
+                    .is_some_and(|plan| plan.requires_discriminant());
+            }
             let id = UnitExpressionId::new(inputs.source_unit, expression);
             checker.demand_prefix_nullable_arguments(id, node.payload(), &mut demands);
             if let Some(ty) = inputs.typed.expression_type(id) {
@@ -491,19 +515,21 @@ pub(super) fn type_demands(inputs: &RefineInputs<'_>) -> Vec<UnitTypeId> {
     }
     demands.extend(checker.local_type_demands(item));
     demands.extend(typed.types().builtin(BuiltinType::Boolean));
-    // Case tests compare the `Int` discriminant; numeric range `for` loops and container
-    // operations use `Int` lengths/indices.
-    if demands.iter().any(|ty| {
-        checker.enum_type(*ty)
-            || checker.box_enum_type(*ty)
-            || checker.container_element(*ty).is_some()
-            || checker.range_view_element(*ty).is_some()
-            || checker.map_kv(*ty).is_some()
-            || matches!(
-                checker.kind(*ty),
-                Some(UnitTypeKind::Builtin(BuiltinType::IntRange))
-            )
-    }) {
+    // Case tests and nominal equality compare an `Int` discriminant; numeric range
+    // `for` loops and container operations use `Int` lengths/indices.
+    if compares_discriminants
+        || demands.iter().any(|ty| {
+            checker.enum_type(*ty)
+                || checker.box_enum_type(*ty)
+                || checker.container_element(*ty).is_some()
+                || checker.range_view_element(*ty).is_some()
+                || checker.map_kv(*ty).is_some()
+                || matches!(
+                    checker.kind(*ty),
+                    Some(UnitTypeKind::Builtin(BuiltinType::IntRange))
+                )
+        })
+    {
         demands.extend(typed.types().builtin(BuiltinType::Int));
     }
     if demands.iter().any(|ty| checker.map_kv(*ty).is_some()) {
@@ -567,7 +593,7 @@ impl Checker<'_, '_> {
         matches!(self.kind(ty), Some(UnitTypeKind::Builtin(b)) if integer(*b))
     }
 
-    /// A concrete `class` with supported storage, including a bounded nullable self handle.
+    /// A concrete `class` whose fields have supported storage types.
     fn class(&self, ty: UnitTypeId) -> bool {
         self.class_seen(ty, &mut BTreeSet::new())
     }
@@ -665,6 +691,7 @@ impl Checker<'_, '_> {
         let id = self.id(expression);
         let typed = self.inputs.typed;
         typed.integer_operation(id).is_none()
+            && typed.box_unbox_receiver(id).is_none()
             && typed.integer_range_operation(id).is_none()
             && typed.string_operation(id).is_none()
             && typed.rc_operation(id).is_none()

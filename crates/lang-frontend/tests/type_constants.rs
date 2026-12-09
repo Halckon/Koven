@@ -111,8 +111,7 @@ fn constant_types_are_closed_without_restricting_ordinary_variables() {
     for (prefix, ty, value) in [
         ("", "Any", "1"),
         ("", "Any?", "1"),
-        ("", "Double", "1.5"),
-        ("", "Float", "1.5f"),
+        ("", "Double?", "1.5"),
         ("", "Int?", "1"),
         ("class Node {}\n", "Node", "Node()"),
         ("value class Token(val sample: Int)\n", "Token", "Token(1)"),
@@ -158,6 +157,7 @@ fn scalar_constant_types_accept_explicit_and_inferred_literals() {
         ("ULong", "1uL"),
         ("Char", "'文'"),
         ("String", "\"text\""),
+        ("Double", "-1.5"),
     ] {
         for annotation in [format!(": {ty}"), String::new()] {
             let (_, typed) = checked(&format!("const val sample{annotation} = {value}"));
@@ -172,13 +172,13 @@ fn scalar_constant_types_accept_explicit_and_inferred_literals() {
 
 #[test]
 fn invalid_inferred_constant_type_points_to_initializer_without_type_error_cascade() {
-    let (sources, typed) = checked("const val sample = 1.5");
+    let (sources, typed) = checked("enum class Color { Red }\nconst val sample = Color.Red");
     assert_eq!(codes(typed.diagnostics()), ["L0155"]);
     assert_eq!(
         sources
             .slice(typed.diagnostics()[0].primary_span())
             .unwrap(),
-        "1.5"
+        "Color.Red"
     );
     for ty in ["Int", "Double"] {
         let (_, typed) = checked(&format!("const val sample: {ty} = true"));
@@ -200,9 +200,9 @@ fn constant_type_gate_applies_inside_object_and_companion_namespaces() {
             "Any?",
         ),
         (
-            "object Config { const val sample: Double = 1.5 }",
+            "object Config { const val sample: Double? = 1.5 }",
             "L0155",
-            "Double",
+            "Double?",
         ),
         (
             "class Config { companion { const val sample: Int? = 1 } }",
@@ -827,6 +827,22 @@ fn constant_acceptance_infers_exact_reference_types_and_values() {
             },
         ),
         (BuiltinType::Char, "'\\n'", ConstValue::Char('\n')),
+        // Guide 05 §36.2（v0.58）：Float/Double 常量按 IEEE 754 位模式保存，前缀负号翻转符号位。
+        (
+            BuiltinType::Double,
+            "3.141592653589793",
+            ConstValue::Double(std::f64::consts::PI.to_bits()),
+        ),
+        (
+            BuiltinType::Double,
+            "-0.0",
+            ConstValue::Double((-0.0f64).to_bits()),
+        ),
+        (
+            BuiltinType::Float,
+            "-2.5f",
+            ConstValue::Float((-2.5f32).to_bits()),
+        ),
         (
             BuiltinType::String,
             "\"中\\n文\"",

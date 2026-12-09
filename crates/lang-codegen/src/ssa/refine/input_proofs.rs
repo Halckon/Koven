@@ -307,16 +307,13 @@ impl RefineInputs<'_> {
         })
     }
 
-    pub(super) fn rc_narrowing_used_after(&self, symbol: UnitSymbolId, control: Span) -> bool {
-        self.narrowing_used_after(symbol, control, |kind| {
-            matches!(
-                kind,
-                UnitTypeKind::Intrinsic {
-                    constructor: lang_frontend::type_checking::IntrinsicTypeConstructor::Rc,
-                    ..
-                }
-            )
-        })
+    /// String or Rc narrowing (plus a borrowed nullable class formal) used after this control.
+    pub(super) fn nullable_handle_narrowing_used_after(
+        &self,
+        symbol: UnitSymbolId,
+        control: Span,
+    ) -> bool {
+        self.borrowed_narrowing_used_after(symbol, control)
     }
 
     pub(super) fn narrowing_used_after(

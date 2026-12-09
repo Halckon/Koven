@@ -374,6 +374,20 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Borrow
+                && let Some(access) = self.inputs.box_value_argument(
+                    expression,
+                    value_expression,
+                    self.c(parameter_type),
+                )
+            {
+                let (loan, receiver) = self.box_value_call_loan(access, call_arg_span)?;
+                loans.push(loan);
+                self.pending_call_loans.push(loan);
+                view_reads.extend([receiver, value_expression]);
+                lowered_slots[param_slot] = Some(loan);
+                continue;
+            }
+            if mode == ParameterMode::Borrow
                 && let Some((loan, created, rc_receiver)) =
                     self.borrowed_rc_payload_loan(value_expression, self.c(parameter_type), span)?
             {
@@ -408,11 +422,8 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Borrow
-                && let Some((view, local)) = self.nullable_string_place_argument(
-                    expression,
-                    value_expression,
-                    parameter_type,
-                )?
+                && let Some((view, local)) =
+                    self.nullable_place_argument(expression, value_expression, parameter_type)?
             {
                 loans.extend(local);
                 loans.push(view);

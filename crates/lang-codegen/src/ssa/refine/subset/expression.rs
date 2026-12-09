@@ -6,6 +6,57 @@ use lang_frontend::{
 };
 
 impl Checker<'_, '_> {
+    fn compound_assignment(
+        &mut self,
+        assignment: ExpressionId,
+        target: ExpressionId,
+        operator: AssignmentOperator,
+        value: ExpressionId,
+    ) -> bool {
+        let Ok(target_node) = self.inputs.parsed.ast().expressions().get(target) else {
+            return false;
+        };
+        if !matches!(target_node.payload(), Expression::Name) {
+            return false;
+        }
+        let Some(symbol) = self.reference(target) else {
+            return false;
+        };
+        let Some(target_ty) = self.expression_type(target) else {
+            return false;
+        };
+        let floating = matches!(self.kind(target_ty),
+            Some(UnitTypeKind::Builtin(kind)) if crate::ssa::lowering_support::is_float_builtin(*kind));
+        if !self.known.contains(&symbol)
+            || self.callables.contains(&symbol)
+            || self.for_borrowed.contains(&symbol)
+            || self.parameter_mode(symbol).is_some()
+            || self.symbol_type(symbol) != Some(target_ty)
+            || !(self.integer_type(target_ty) || floating)
+            || self.expression_type(value) != Some(target_ty)
+        {
+            return false;
+        }
+        if floating
+            && !self
+                .inputs
+                .typed
+                .assignment(self.id(assignment))
+                .is_some_and(|descriptor| {
+                    descriptor.target() == self.id(target)
+                        && descriptor.value() == self.id(value)
+                        && descriptor.operator() == operator
+                        && self.c(descriptor.target_type()) == target_ty
+                })
+        {
+            return false;
+        }
+        let ok = self.expression(value);
+        self.migrated |= ok && floating;
+        self.view_symbols.remove(&symbol);
+        ok
+    }
+
     /// A return in a concat's right operand can abandon its already evaluated
     /// left temporary before the enclosing call can borrow the concatenated value.
     pub(super) fn pending_string_concat_operand(
@@ -112,6 +163,21 @@ impl Checker<'_, '_> {
             return self.expression(right);
         }
         let id = self.id(expression);
+        if let Some(propagation) = self.inputs.typed.result_propagation(id) {
+            let operand = propagation.operand();
+            let operand_carrier = self.c(propagation.operand_carrier());
+            let return_carrier = self.c(propagation.return_carrier());
+            let supported = |ty| self.enum_type(ty) || self.box_enum_type(ty);
+            let accepted = operand.source_unit() == self.inputs.source_unit
+                && return_carrier == self.inputs.return_type
+                && supported(operand_carrier)
+                && supported(return_carrier)
+                && self.inputs.borrow_return.is_none()
+                && self.inputs.carrier_return.is_none()
+                && self.expression(operand.expression());
+            self.migrated |= accepted;
+            return accepted;
+        }
         if let Some(descriptor) = self.inputs.abandoned_map_require_value(id) {
             return self.abandoned_map_require_value(descriptor);
         }
@@ -187,7 +253,24 @@ impl Checker<'_, '_> {
             return (self.unit(ty) || self.storage_type(ty))
                 && self.container_operation(expression);
         }
+        if self.inputs.typed.box_unbox_receiver(id).is_some() {
+            let accepted = self.inputs.box_unbox_access(id).is_some_and(|access| {
+                self.box_payload(access.box_type) == Some(access.payload)
+                    && self.expression(access.receiver)
+            });
+            self.migrated |= accepted;
+            return accepted;
+        }
         // `Rc`, integer, integer-range, and String operations carry their own typed facts.
+        if self.inputs.typed.box_value_receiver(id).is_some()
+            && let Some(access) = self.inputs.box_value_access(expression)
+        {
+            let accepted = self.copyability_of(access.payload) == Copyability::Copyable
+                && self.storage_type(access.payload)
+                && self.expression(access.receiver);
+            self.migrated |= accepted;
+            return accepted;
+        }
         if self.inputs.typed.rc_operation(id).is_some() {
             return self.storage_type(ty) && self.rc_operation(expression);
         }
@@ -317,7 +400,11 @@ impl Checker<'_, '_> {
                     .is_some()
             }
             Expression::Name => self.name(expression),
-            Expression::CallableReference { receiver: None, .. } => self.known_function(expression),
+            Expression::CallableReference { receiver: None, .. } => {
+                let admitted = self.known_function(expression);
+                self.migrated |= admitted;
+                admitted
+            }
             Expression::Member { .. } if self.object_name(expression) => {
                 self.migrated = true;
                 true
@@ -486,7 +573,7 @@ impl Checker<'_, '_> {
                 if self.is_element_target(target) {
                     self.element_compound_assignment(expression, target, operator, value)
                 } else {
-                    self.compound_assignment(target, operator, value)
+                    self.compound_assignment(expression, target, operator, value)
                 }
             }
             Expression::Return { value, .. } => {
@@ -496,12 +583,51 @@ impl Checker<'_, '_> {
                     value.is_some_and(|value| self.carrier_return_body(expression, value))
                 } else {
                     value.is_none_or(|value| {
-                        self.expression(value) || self.returned_nullable_owner(value)
+                        self.expression(value)
+                            || self.returned_nullable_owner(value)
+                            || self.returned_result_case(value)
                     })
                 }
             }
             Expression::Break { .. } | Expression::Continue { .. } => self.loops > 0,
             _ => false,
+        }
+    }
+
+    /// A case-refined Result name delivers its entire declared carrier on this return edge.
+    fn returned_result_case(&mut self, mut expression: ExpressionId) -> bool {
+        let returned = self.inputs.return_type;
+        if !matches!(self.kind(returned), Some(UnitTypeKind::Nominal { declaration, .. })
+            if Some(*declaration) == self.inputs.names.builtin_result_declaration())
+            || !self.storage_type(returned)
+        {
+            return false;
+        }
+        loop {
+            let Some(ty) = self.expression_type(expression) else {
+                return false;
+            };
+            let active_case = matches!(self.kind(ty), Some(UnitTypeKind::EnumCase { root, .. })
+                if self.c(*root) == returned);
+            if !(self.plain(expression) && (active_case || ty == returned)) {
+                return false;
+            }
+            let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
+                return false;
+            };
+            match node.payload() {
+                Expression::Group { expression: inner } => expression = *inner,
+                Expression::Name if active_case => {
+                    let admitted = self
+                        .reference(expression)
+                        .and_then(|symbol| self.symbol_type(symbol))
+                        == Some(returned)
+                        && self.name(expression);
+                    self.migrated |= admitted;
+                    return admitted;
+                }
+                _ => return false,
+            }
         }
     }
 
@@ -591,10 +717,20 @@ impl Checker<'_, '_> {
         ty: UnitTypeId,
         enum_case: bool,
     ) -> bool {
+        let root = self.ungrouped(expression);
+        if self.inputs.copyable_enum_display_payload(self.id(root), ty) {
+            return self.expression(expression);
+        }
+        if let Some(payload) = self
+            .inputs
+            .owned_result_error_display_payload(self.id(root), ty)
+        {
+            return self.borrowed_enum_payload(payload) == Some(true);
+        }
         if self
             .inputs
             .typed
-            .aggregate_projection(self.id(self.ungrouped(expression)))
+            .aggregate_projection(self.id(root))
             .is_some_and(|projection| {
                 projection.kind()
                     == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
@@ -689,11 +825,19 @@ impl Checker<'_, '_> {
         right: ExpressionId,
     ) -> bool {
         if operator == BinaryOperator::Elvis {
-            if super::super::elvis::copyable_value_join(self.inputs, expression, left, right)
-                .is_some()
+            if super::super::elvis::copyable_value_join(
+                self.inputs,
+                expression,
+                left,
+                right,
+                |symbol| self.initialized_int_vals.contains(&symbol),
+            )
+            .is_some()
             {
                 self.migrated = true;
-                return self.expression(left) && self.expression(right);
+                return self.expression(left)
+                    && (self.inputs.typed.expression_falls_through(self.id(left)) == Some(false)
+                        || self.expression(right));
             }
             if super::super::elvis::returning_scalar_parameter(self.inputs, expression, left, right)
                 .is_some()
@@ -738,6 +882,15 @@ impl Checker<'_, '_> {
         {
             // The builder propagates the left exit before asking for the right value.
             return self.expression(left);
+        }
+        if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+            && self.expression_type(right).is_some_and(|right| {
+                super::super::value_equality::ValueEquality::nominal(self.inputs, operand, right)
+                    .is_some()
+            })
+        {
+            self.migrated = true;
+            return self.expression(left) && self.expression(right);
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && self

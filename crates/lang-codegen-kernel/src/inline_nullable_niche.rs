@@ -3,7 +3,7 @@
 /// Structural category of a defined SSA type for ADR-0033 inline nullable representation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InlineNullableInnerKind {
-    /// `Boolean`, `Char`, `Float32`, `Float64`, `Integer`, or `Uninhabited`.
+    /// `Boolean`, `Char`, `Float32`, `Float64`, `Integer`, `Uninhabited`, or `Unit` (SPEC-0778).
     ScalarOrUninhabited,
     /// `Aggregate` without a presence payload.
     Aggregate,

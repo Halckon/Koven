@@ -1,0 +1,56 @@
+class Guard(val text: String) { deinit() { println(text) } }
+enum class Expr { Leaf(witness: Guard), Branch(left: Box<Expr>, right: Box<Expr>) }
+
+fun leaf(label: String): Box<Expr> {
+    val node: Expr = Expr.Leaf(Guard(label.clone()))
+    return Box(node)
+}
+
+fun source(code: Int): Result<Expr, String> {
+    println("operand")
+    if (code < 0) { return Err("source-${code}") }
+    return Ok(Expr.Branch(leaf("drop left"), leaf("drop right")))
+}
+
+fun same(code: Int): Result<Expr, String> {
+    val guard = Guard("drop same")
+    val node = source(code)?
+    println("same continued")
+    return Ok(node)
+}
+
+fun take(own node: Expr): Unit {
+    when (node) {
+        is Expr.Leaf -> error("wrong leaf")
+        is Expr.Branch -> println("branch kept")
+    }
+}
+
+fun cross(code: Int): Result<Long, String> {
+    val guard = Guard("drop cross")
+    val node = source(code)?
+    take(node)
+    println("cross continued")
+    return Ok(42L)
+}
+
+fun showSame(own result: Result<Expr, String>): Unit {
+    when (result) {
+        is Ok -> println("same received")
+        is Err -> println(result.error)
+    }
+}
+
+fun showCross(own result: Result<Long, String>): Unit {
+    when (result) {
+        is Ok -> if (result.success != 42L) { error("wrong success") }
+        is Err -> println(result.error)
+    }
+}
+
+fun main(): Unit {
+    showSame(same(1))
+    showSame(same(-2))
+    showCross(cross(3))
+    showCross(cross(-4))
+}

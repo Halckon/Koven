@@ -115,6 +115,13 @@ pub struct NameEnvironment {
     values: BTreeMap<String, ExternalBinding>,
     builtin_source: Option<SourceId>,
     display_source: Option<SourceId>,
+    pair_source: Option<SourceId>,
+    path_text_source: Option<SourceId>,
+    path_text_primitives: Vec<ExternalSymbolId>,
+    stdout_source: Option<SourceId>,
+    stdout_write_primitive: Option<ExternalSymbolId>,
+    stderr_source: Option<SourceId>,
+    stderr_write_primitive: Option<ExternalSymbolId>,
 }
 
 /// 外部环境声明冲突。
@@ -210,6 +217,122 @@ impl NameEnvironment {
 
     pub(super) const fn display_source(&self) -> Option<SourceId> {
         self.display_source
+    }
+
+    /// Authorizes the standard source providing the canonical Pair value class.
+    pub fn authorize_pair_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.pair_source = Some(source);
+        Ok(())
+    }
+
+    pub(super) const fn pair_source(&self) -> Option<SourceId> {
+        self.pair_source
+    }
+
+    /// 锁定宿主 Path 源中已绑定的 Text 字节读取原语；同包用户声明仍使用普通查找。
+    pub fn authorize_path_text_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.path_text_source = Some(source);
+        Ok(())
+    }
+
+    pub(crate) fn register_path_text_primitive(&mut self, primitive: ExternalSymbolId) {
+        self.path_text_primitives.push(primitive);
+    }
+
+    pub(super) fn path_text_primitive(
+        &self,
+        reference: &NameReference,
+    ) -> Option<ExternalSymbolId> {
+        if self.path_text_source != Some(reference.span().source_id()) {
+            return None;
+        }
+        let candidates = match reference.target() {
+            ReferenceTarget::External(id) => std::slice::from_ref(id),
+            ReferenceTarget::ExternalOverloadSet(ids) => ids.as_slice(),
+            _ => return None,
+        };
+        candidates
+            .iter()
+            .copied()
+            .find(|id| self.path_text_primitives.contains(id))
+    }
+
+    /// Install the host identity without exposing the primitive in global lookup.
+    pub(crate) fn register_stdout_write_primitive(&mut self) -> ExternalSymbolId {
+        let id = self.register_hidden_function("stdOutputWrite");
+        self.stdout_write_primitive = Some(id);
+        id
+    }
+
+    /// SPEC-0878：stderr 原语与 stdout 对称，同样不进入全局查找。
+    pub(crate) fn register_stderr_write_primitive(&mut self) -> ExternalSymbolId {
+        let id = self.register_hidden_function("stdErrorWrite");
+        self.stderr_write_primitive = Some(id);
+        id
+    }
+
+    fn register_hidden_function(&mut self, name: &str) -> ExternalSymbolId {
+        let symbols = Arc::make_mut(&mut self.declarations.symbols);
+        let id = ExternalSymbolId(symbols.len());
+        symbols.push(ExternalSymbol {
+            id,
+            name: name.to_owned(),
+            kind: ExternalSymbolKind::Function,
+        });
+        id
+    }
+
+    /// Grant the primitive only to the host-loaded stdout source.
+    pub fn authorize_stdout_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.stdout_source = Some(source);
+        Ok(())
+    }
+
+    /// Grant the stderr primitive only to the host-loaded stderr source.
+    pub fn authorize_stderr_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.stderr_source = Some(source);
+        Ok(())
+    }
+
+    /// 只在对应标准流源码内按原语名解析 stdout/stderr 写入原语。
+    pub(super) fn stream_write_primitive(
+        &self,
+        source: SourceId,
+        name: &str,
+    ) -> Option<ExternalSymbolId> {
+        [
+            (self.stdout_source, self.stdout_write_primitive),
+            (self.stderr_source, self.stderr_write_primitive),
+        ]
+        .into_iter()
+        .find_map(|(authorized, primitive)| {
+            let primitive = primitive?;
+            (authorized == Some(source)
+                && self
+                    .symbol(primitive)
+                    .is_some_and(|symbol| symbol.name() == name))
+            .then_some(primitive)
+        })
     }
 
     fn declare(

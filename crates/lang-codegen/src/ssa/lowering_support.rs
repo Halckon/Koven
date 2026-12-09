@@ -434,7 +434,6 @@ pub(crate) enum LoweringErrorKind {
     BlockingDeferred,
     InstanceLimitExceeded,
     UnsupportedNode,
-    UnsupportedCompanionCall,
     MissingFact,
     InvalidLiteral,
     InvalidModel,
@@ -496,7 +495,7 @@ pub(in crate::ssa) fn nullable_string_presence_on_left(
     }
 }
 
-/// Common equality storage for same-width nullable floats and null-only pairs.
+/// Common equality storage for compatible nullable scalar operands and null-only pairs.
 pub(in crate::ssa) fn nullable_equality_storage(
     typed: &CompilationUnitTypes,
     left: UnitTypeId,
@@ -507,7 +506,10 @@ pub(in crate::ssa) fn nullable_equality_storage(
     }
     for (nullable, other) in [(left, right), (right, left)] {
         if let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(nullable)
-            && matches!(typed.types().get(*inner), Some(UnitTypeKind::Builtin(b)) if is_float_builtin(*b))
+            && matches!(typed.types().get(*inner), Some(UnitTypeKind::Builtin(b))
+                if matches!(*b, BuiltinType::Boolean | BuiltinType::Char)
+                    || is_integer_builtin(*b)
+                    || is_float_builtin(*b))
             && (other == nullable
                 || other == *inner
                 || is_null_only(typed, other)

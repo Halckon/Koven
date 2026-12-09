@@ -123,7 +123,8 @@ fn assert_raw(diagnostics: &[Diagnostic], code: Option<&str>) {
 fn deferred_iteration_source_reports_initializer_without_static_callee_cascade() {
     for binding in ["n", "(n, flag)"] {
         let text = format!(
-            "fun identity(n: Int): Int = n\nfun run() {{ val reference = ::identity\n for ({binding} in listOf(reference(1))) {{}} }}"
+            // Guide 07：唯一顶层函数的引用已可定型；重载集合的引用仍无法选择，保持延迟来源。
+            "fun identity(n: Int): Int = n\nfun run() {{ val reference = ::identity\n for ({binding} in listOf(reference(1))) {{}} }}\nfun identity(n: Long): Long = n"
         );
         let (sources, diagnostics) = observe(&text, None, false);
         assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
@@ -400,10 +401,12 @@ fn grouped_contextual_lambda_preserves_rejection_and_committed_iteration() {
 
 #[test]
 fn local_callee_shadowing_overloads_keeps_all_independent_deferred_arguments() {
+    // `identity` 是重载集合：Guide 07 规定期望类型不参与选择，三处引用都是独立的延迟根。
     let text = "fun identity(n: Int): Int = n
 fun choose(callback: (Int) -> Int): Int = 1
 fun choose(callback: (String) -> String): String = \"text\"
-fun run() { val choose = ::identity; choose(::identity, ::identity) }";
+fun run() { val choose = ::identity; choose(::identity, ::identity) }
+fun identity(n: Long): Long = n";
     let mut probe_sources = SourceMap::new();
     let (source, file) = parsed(&mut probe_sources, "local-callee.ko", text);
     let (environment, _) = standard_environments();

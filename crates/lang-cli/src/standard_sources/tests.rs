@@ -342,7 +342,7 @@ fn standard_display_without_collision_keeps_the_canonical_name() {
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
     append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 5);
+    assert_eq!(descriptors.len(), 10);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(standard, user);
@@ -370,7 +370,7 @@ fn standard_display_collision_preserves_the_user_source_and_standard_key() {
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
     append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 5);
+    assert_eq!(descriptors.len(), 10);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(standard, user);
@@ -419,7 +419,7 @@ fn standard_display_collision_reaches_the_last_bounded_candidate() {
         let (mut environment, mut types) = standard_environments();
         append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
             .unwrap();
-        assert_eq!(descriptors.len(), 7);
+        assert_eq!(descriptors.len(), 12);
         assert_eq!(&descriptors[..3], originals.as_slice());
         let standard = descriptors[3].source_id();
         for (original, index) in originals.iter().zip(order) {
@@ -469,7 +469,7 @@ fn standard_display_collision_uses_the_first_free_candidate() {
     let originals = descriptors.clone();
     let (mut environment, mut types) = standard_environments();
     append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 7);
+    assert_eq!(descriptors.len(), 12);
     assert_eq!(&descriptors[..3], originals.as_slice());
     let standard = descriptors[3].source_id();
     for (original, (display, text, _)) in originals.iter().zip(users) {
@@ -501,7 +501,7 @@ fn standard_display_collision_keeps_complete_user_diagnostic_locations() {
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
     append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 5);
+    assert_eq!(descriptors.len(), 10);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(user, standard);
@@ -578,7 +578,7 @@ fn standard_display_collision_preserves_range_call_source_identities() {
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
     append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 5);
+    assert_eq!(descriptors.len(), 10);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(user, standard);
@@ -722,7 +722,7 @@ fn loaded_result_source_alone_receives_builtin_name_authority() {
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
     append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 5);
+    assert_eq!(descriptors.len(), 10);
     assert_eq!(descriptors[0], original);
     assert_eq!(
         descriptors[1].logical_path().expect("rooted source"),
@@ -750,7 +750,7 @@ fn loaded_result_source_alone_receives_builtin_name_authority() {
 }
 
 #[test]
-fn loaded_text_source_alone_receives_text_authority_and_owns_its_results() {
+fn loaded_text_source_keeps_text_authority_and_owns_its_results() {
     let mut sources = SourceMap::new();
     let user = sources.add_source("koven-std/koven/text/text.ko",
         "package app\nimport koven.text.byteLength\nimport koven.text.toBytes\nfun useText(text: String): Int { val bytes = text.toBytes(); return text.byteLength() + bytes.size }\n").unwrap();
@@ -778,4 +778,83 @@ fn loaded_text_source_alone_receives_text_authority_and_owns_its_results() {
         check_compilation_unit_ownership(snapshot.sources(), &inputs, names, &types, &typed)
             .unwrap();
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+}
+
+#[test]
+fn standard_to_and_constructor_publish_the_same_pending_operand_cleanup() {
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
+
+    let right = "(if (stop) { return } else { 7 })";
+    for expression in [
+        format!("left() to {right}"),
+        format!("Pair(left(), {right})"),
+    ] {
+        let mut sources = SourceMap::new();
+        let text = format!(
+            "fun left(): String = \"kept\".clone()\n\
+             fun main(stop: Boolean): Unit {{ val pair = {expression} }}"
+        );
+        let user = sources.add_source("main.ko", &text).unwrap();
+        let mut descriptors = vec![UnitSourceDescriptor::new("app", "main.ko", user)];
+        let (mut environment, mut types) = standard_environments();
+        append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+            .unwrap();
+        let snapshot = analyze_unit_names(sources, descriptors, environment).unwrap();
+        let names = snapshot.validated_names().unwrap();
+        let inputs = snapshot.inputs();
+        let typed =
+            check_compilation_unit_types(snapshot.sources(), &inputs, names, &types).unwrap();
+        assert!(
+            typed.diagnostics().is_empty(),
+            "{text}: {:?}",
+            typed.diagnostics()
+        );
+        let typed = typed.validate().unwrap();
+        let user_unit = snapshot
+            .names()
+            .index()
+            .source_units()
+            .iter()
+            .find(|unit| unit.source_id() == user)
+            .unwrap()
+            .id();
+        let constructions: Vec<_> = typed
+            .types()
+            .constructions()
+            .iter()
+            .filter(|construction| construction.expression().source_unit() == user_unit)
+            .collect();
+        let [construction] = constructions.as_slice() else {
+            panic!("one user Pair construction");
+        };
+        let [first, second] = construction.arguments() else {
+            panic!("both source operands");
+        };
+        assert_eq!(first.evaluation_index(), 0);
+        assert_eq!(second.evaluation_index(), 1);
+        let owned =
+            check_compilation_unit_ownership(snapshot.sources(), &inputs, names, &types, &typed)
+                .unwrap();
+        assert!(
+            owned.diagnostics().is_empty(),
+            "{text}: {:?}",
+            owned.diagnostics()
+        );
+        let early_drops: Vec<_> = owned
+            .drops()
+            .iter()
+            .filter(|fact| {
+                matches!(fact.point(), UnitDropPoint::ControlTransfer(site)
+                    if site.source_unit() == user_unit)
+            })
+            .collect();
+        let [drop] = early_drops.as_slice() else {
+            panic!("one pending left temporary on the right return: {early_drops:?}");
+        };
+        assert_eq!(drop.target(), UnitDropTarget::Temporary(first.argument()));
+        assert_eq!(
+            snapshot.sources().slice(drop.value_origin()).unwrap(),
+            "left()"
+        );
+    }
 }

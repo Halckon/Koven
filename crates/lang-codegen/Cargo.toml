@@ -9,6 +9,7 @@ publish.workspace = true
 inkwell.workspace = true
 lang-codegen-kernel.workspace = true
 lang-frontend.workspace = true
+libc.workspace = true
 
 [lints]
 workspace = true

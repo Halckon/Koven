@@ -162,7 +162,7 @@ for path in "$PROBES"/*.ko; do
 
   project="$WORK/$name"
   mkdir -p "$project/src/app"
-  printf 'schema = "koven.project"\nversion = 1\n\n[project]\nname = "probe"\nsource-roots = ["src"]\n' \
+  printf 'schema = "koven.project"\nversion = 1\n\n[project]\nlanguage-version = "1"\nname = "probe"\nsource-roots = ["src"]\n' \
     >"$project/project.toml"
   { printf 'package app\n'; cat "$path"; } >"$project/src/app/main.ko"
   run_in "$project" "$p_out" "$p_err" "$p_st" "$KOVENC" run --project project.toml --entry app.main

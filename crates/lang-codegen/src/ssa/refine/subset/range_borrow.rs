@@ -548,7 +548,7 @@ impl Checker<'_, '_> {
         (self.map_require_receiver(descriptor) || field_receiver_ok)
             && self.expression_type(expression) == Some(self.c(descriptor.value_type()))
             && self.expression_type(key) == Some(self.c(descriptor.key_type()))
-            && (self.borrowed_string_name(key) || self.expression(key))
+            && self.map_query_key(key, self.c(descriptor.key_type()))
     }
 
     fn map_require_receiver(&self, descriptor: UnitMapRequireValueDescriptor) -> bool {
