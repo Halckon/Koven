@@ -302,16 +302,27 @@ impl Builder<'_> {
                 right,
                 ..
             } => {
-                let (left, right) = (*left, *right);
-                let short = matches!(
-                    operator,
-                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr | BinaryOperator::Elvis
-                );
-                if short && self.touches(right)? {
+                let (left, right, operator) = (*left, *right, *operator);
+                if operator == BinaryOperator::Elvis && self.touches(right)? {
+                    // `?:` 即使在 Borrow 实参位置也会移出被选中的臂（前端 L0131），各臂交出的值去向未建模。
                     return Err("general: short-circuit operand touches a tracked value".into());
                 }
                 self.read_expr(left)?;
-                self.read_expr(right)?;
+                if matches!(
+                    operator,
+                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
+                ) {
+                    // 右操作数只在部分路径上求值：投影为条件分支，汇合后由内核合流（前端同样按
+                    // 路径合流，右操作数中的移动在汇合后是“可能已移动”）。结果是 Boolean，不跟踪。
+                    let (evaluated, join) = (self.block(), self.block());
+                    self.finish(Edge::Branch(evaluated, join));
+                    self.current = evaluated;
+                    self.read_expr(right)?;
+                    self.finish(Edge::Goto(join));
+                    self.current = join;
+                } else {
+                    self.read_expr(right)?;
+                }
             }
             Expression::Member {
                 receiver,
