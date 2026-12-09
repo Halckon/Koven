@@ -379,3 +379,138 @@ class Custom : Greeter {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn completion_and_signature_help_after_non_null_assert_receiver() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch741_nonnull/main.ko".parse().expect("uri");
+
+    let dot_src = "\
+class Counter(public val value: Int) {
+    public fun add(delta: Int, scale: Int): Int = this.value + delta * scale
+}
+
+fun getCounter(): Counter? = Counter(1)
+
+fun run(): Int {
+    val x = getCounter()!!.
+    return 0
+}
+";
+    let sig_src = "\
+class Counter(public val value: Int) {
+    public fun add(delta: Int, scale: Int): Int = this.value + delta * scale
+}
+
+fun getCounter(): Counter? = Counter(1)
+
+fun run(): Int {
+    return getCounter()!!.add(1, 
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": dot_src}
+            ]
+        }}})),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. Dot completion on `getCounter()!!.|` must resolve `Counter` members (`value`, `add`).
+    let dot_anchor = position_of(dot_src, "getCounter()!!.", 0);
+    let dot_cursor = Position::new(
+        dot_anchor.line,
+        dot_anchor.character + "getCounter()!!.".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(1010_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: dot_cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("comp"),
+    );
+    let comp: Option<CompletionResponse> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let items = match comp {
+        Some(CompletionResponse::Array(items)) => items,
+        Some(CompletionResponse::List(list)) => list.items,
+        None => Vec::new(),
+    };
+    assert!(
+        items.iter().any(|i| i.label == "add"),
+        "expected `Counter.add` after `getCounter()!!.`, got {items:?}"
+    );
+    assert!(
+        items.iter().any(|i| i.label == "value"),
+        "expected `Counter.value` after `getCounter()!!.`, got {items:?}"
+    );
+
+    // 2. Switch to `sig_src` and verify unclosed signatureHelp on `getCounter()!!.add(1, |`.
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                uri.clone(),
+                "koven".to_owned(),
+                1,
+                sig_src.to_owned(),
+            ),
+        })
+        .expect("open"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let sig_anchor = position_of(sig_src, "getCounter()!!.add(1, ", 0);
+    let sig_cursor = Position::new(
+        sig_anchor.line,
+        sig_anchor.character + "getCounter()!!.add(1, ".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(1011_i32),
+        SignatureHelpRequest::METHOD,
+        serde_json::to_value(SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: sig_cursor,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp"),
+    );
+    let sig: Option<SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sig = sig.expect("expected signatureHelp for `getCounter()!!.add(1, `");
+    assert_eq!(sig.active_parameter, Some(1));
+    assert!(
+        sig.signatures[0]
+            .label
+            .contains("fun add(delta: Int, scale: Int): Int"),
+        "unexpected signature: {:?}",
+        sig.signatures
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

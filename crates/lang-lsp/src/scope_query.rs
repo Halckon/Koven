@@ -9,7 +9,7 @@ use lang_frontend::{
         CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId, SourceUnitKey,
         SymbolKind as FrontSymbolKind, UnitDeclaration,
     },
-    parser::{ForBinding, Item, NameMarker, ParsedFile, Statement},
+    parser::{Expression, ForBinding, Item, NameMarker, ParsedFile, Statement},
     source::{SourceId, SourceMap},
     type_checking::{
         CompilationUnitTypes, NominalKind, UnitExpressionId, UnitNominalSignature, UnitTypeId,
@@ -188,6 +188,10 @@ pub(crate) fn find_receiver_expression_start(receiver_tokens: &[Lexeme]) -> Opti
                 } else {
                     break;
                 }
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::BangBang | Symbol::Question)) => {
+                start = tok.span().start();
+                idx -= 1;
             }
             LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => {
                 if let Some((super_idx, _)) =
@@ -413,7 +417,9 @@ pub(crate) fn expression_type_ending_at(
         if span.end() != recv_end {
             continue;
         }
-        let Some(ty) = typed.expression_type(UnitExpressionId::new(source_unit, expr_id)) else {
+        let Some(ty) =
+            recover_expression_type_ignoring_error(typed, parsed, source_unit, expr_id, 0)
+        else {
             continue;
         };
         let exact_start = expr_start == Some(span.start());
@@ -428,6 +434,52 @@ pub(crate) fn expression_type_ending_at(
         }
     }
     best.map(|(_, _, ty)| ty)
+}
+
+fn recover_expression_type_ignoring_error(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    expr_id: lang_frontend::ast::ExpressionId,
+    depth: usize,
+) -> Option<UnitTypeId> {
+    if depth > 8 {
+        return None;
+    }
+    let key = UnitExpressionId::new(source_unit, expr_id);
+    if let Some(ty) = typed.expression_type(key)
+        && !matches!(typed.types().get(ty), Some(UnitTypeKind::Error))
+    {
+        return Some(ty);
+    }
+    let node = parsed.ast().expressions().get(expr_id).ok()?;
+    match node.payload() {
+        Expression::Group { expression } => recover_expression_type_ignoring_error(
+            typed,
+            parsed,
+            source_unit,
+            *expression,
+            depth + 1,
+        ),
+        Expression::NonNullAssert { operand, .. } => {
+            recover_expression_type_ignoring_error(typed, parsed, source_unit, *operand, depth + 1)
+        }
+        Expression::Call { .. } => {
+            if let Some(call) = typed.calls().iter().find(|c| c.expression() == key)
+                && let Some(callable) =
+                    crate::definition::callable_signature_for_target(typed, call.target())
+            {
+                return Some(callable.return_type());
+            }
+            None
+        }
+        Expression::Member { .. } => typed
+            .aggregate_projections()
+            .iter()
+            .find(|p| p.expression() == key)
+            .and_then(|p| typed.symbol_type(p.field())),
+        _ => None,
+    }
 }
 
 /// 返回在 `offset` 处可见的局部符号列表（由内向外排列，排除已退出块、兄弟函数以及当前正在初始化的自身声明）。
