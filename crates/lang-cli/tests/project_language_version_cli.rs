@@ -128,3 +128,29 @@ fn unsupported_language_version_fails_and_lists_supported_values() {
     );
     assert!(!stderr.contains("warning:"), "{stderr}");
 }
+
+/// `--` 之后是程序实参：单文件 run 不得把其中的 `--project` 当作编译器选项去读取 manifest。
+#[test]
+fn program_arguments_after_separator_never_trigger_the_manifest_warning() {
+    let project = Project::new(None);
+    let source = project.0.join("single.ko");
+    fs::write(
+        &source,
+        "fun main(args: Array<String>): Unit { for (arg in args) { println(arg) } }\n",
+    )
+    .unwrap();
+    let ran = kovenc(&[
+        OsStr::new("run"),
+        source.as_os_str(),
+        OsStr::new("--"),
+        OsStr::new("--project"),
+        project.manifest().as_os_str(),
+    ]);
+    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+    assert_eq!(
+        ran.stdout,
+        format!("--project\n{}\n", project.manifest().display()).into_bytes(),
+        "{ran:?}"
+    );
+    assert!(ran.stderr.is_empty(), "{ran:?}");
+}

@@ -184,19 +184,18 @@ fn warn_missing_language_version(
     stderr: &mut dyn Write,
 ) {
     use lang_cli_kernel::subcommand_dispatch::SubcommandRoute;
-    if !matches!(message_format, MessageFormat::Human)
-        || !matches!(
-            route,
-            SubcommandRoute::Check | SubcommandRoute::Build | SubcommandRoute::Run
-        )
-    {
+    if !matches!(message_format, MessageFormat::Human) {
         return;
     }
-    let Some(manifest) = rest
-        .iter()
-        .position(|argument| argument == "--project")
-        .and_then(|index| rest.get(index + 1))
-    else {
+    // 与各命令的正式参数解析共用判定：只有确实加载项目时才读取 manifest，
+    // `run` 中 `--` 之后的程序实参永不参与。
+    let manifest = match route {
+        SubcommandRoute::Check => check_command::project_manifest(rest),
+        SubcommandRoute::Build => project_command::build_manifest(rest),
+        SubcommandRoute::Run => project_command::run_manifest(rest),
+        _ => None,
+    };
+    let Some(manifest) = manifest else {
         return;
     };
     if let Some(warning) = project::missing_language_version_warning(std::path::Path::new(manifest))

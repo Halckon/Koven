@@ -27,36 +27,69 @@ const RUN_USAGE: &str =
     "usage: kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>...]\n";
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
+/// `kovenc build --project` 的正式参数形态判定；执行与 manifest 提示共用。
+fn build_args_valid(arguments: &[OsString]) -> bool {
+    lang_cli_kernel::project_args::classify_project_build_args(
+        arguments.len(),
+        arguments.first().is_some_and(|a| a == "--project"),
+        arguments.get(1).is_some_and(|a| !is_option(a)),
+        arguments.get(2).is_some_and(|a| a == "--entry"),
+        arguments.get(3).is_some_and(|a| !is_option(a)),
+        arguments.get(4).is_some_and(|a| a == "-o"),
+        arguments.get(5).is_some_and(|a| !is_option(a)),
+    ) == lang_cli_kernel::project_args::ProjectBuildArgsKind::Valid
+}
+
+/// `kovenc run` 以首个 `--` 分开编译器参数与程序实参。
+fn split_run_arguments(arguments: &[OsString]) -> (&[OsString], &[OsString]) {
+    match arguments.iter().position(|argument| argument == "--") {
+        Some(separator) => (&arguments[..separator], &arguments[separator + 1..]),
+        None => (arguments, &[][..]),
+    }
+}
+
+/// `kovenc run --project` 的正式编译器参数形态判定（不含 `--` 之后的程序实参）。
+fn run_args_valid(compiler_arguments: &[OsString]) -> bool {
+    lang_cli_kernel::project_args::classify_project_run_args(
+        compiler_arguments.len(),
+        compiler_arguments.first().is_some_and(|a| a == "--project"),
+        compiler_arguments.get(1).is_some_and(|a| !is_option(a)),
+        compiler_arguments.get(2).is_some_and(|a| a == "--entry"),
+        compiler_arguments.get(3).is_some_and(|a| !is_option(a)),
+    ) == lang_cli_kernel::project_args::ProjectRunArgsKind::Valid
+}
+
+/// 参数确实选择项目 build 时返回将要加载的 manifest。
+pub(super) fn build_manifest(arguments: &[OsString]) -> Option<&OsString> {
+    build_args_valid(arguments).then(|| &arguments[1])
+}
+
+/// 参数确实选择项目 run 时返回将要加载的 manifest；`--` 之后的程序实参不参与。
+pub(super) fn run_manifest(arguments: &[OsString]) -> Option<&OsString> {
+    let (compiler_arguments, _) = split_run_arguments(arguments);
+    run_args_valid(compiler_arguments).then(|| &compiler_arguments[1])
+}
+
 pub(super) fn execute_build(
     arguments: &[OsString],
     message_format: MessageFormat,
 ) -> CommandOutput {
-    let (manifest, selector, executable) =
-        if lang_cli_kernel::project_args::classify_project_build_args(
-            arguments.len(),
-            arguments.first().is_some_and(|a| a == "--project"),
-            arguments.get(1).is_some_and(|a| !is_option(a)),
-            arguments.get(2).is_some_and(|a| a == "--entry"),
-            arguments.get(3).is_some_and(|a| !is_option(a)),
-            arguments.get(4).is_some_and(|a| a == "-o"),
-            arguments.get(5).is_some_and(|a| !is_option(a)),
-        ) == lang_cli_kernel::project_args::ProjectBuildArgsKind::Valid
-        {
-            let selector = match parse_selector(&arguments[3]) {
-                Ok(selector) => selector,
-                Err(message) => return usage(BUILD_USAGE, message),
-            };
-            (
-                PathBuf::from(&arguments[1]),
-                selector,
-                PathBuf::from(&arguments[5]),
-            )
-        } else {
-            return usage(
-                BUILD_USAGE,
-                "expected fixed `--project`, `--entry` and `-o` arguments",
-            );
+    let (manifest, selector, executable) = if build_args_valid(arguments) {
+        let selector = match parse_selector(&arguments[3]) {
+            Ok(selector) => selector,
+            Err(message) => return usage(BUILD_USAGE, message),
         };
+        (
+            PathBuf::from(&arguments[1]),
+            selector,
+            PathBuf::from(&arguments[5]),
+        )
+    } else {
+        return usage(
+            BUILD_USAGE,
+            "expected fixed `--project`, `--entry` and `-o` arguments",
+        );
+    };
     if manifest == executable {
         return operational("project manifest and final executable paths overlap");
     }
@@ -91,19 +124,8 @@ pub(super) fn execute_build(
 }
 
 pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> RunOutput {
-    let separator = arguments.iter().position(|argument| argument == "--");
-    let (compiler_arguments, program_arguments) = match separator {
-        Some(separator) => (&arguments[..separator], &arguments[separator + 1..]),
-        None => (arguments, &[][..]),
-    };
-    let (manifest, selector) = if lang_cli_kernel::project_args::classify_project_run_args(
-        compiler_arguments.len(),
-        compiler_arguments.first().is_some_and(|a| a == "--project"),
-        compiler_arguments.get(1).is_some_and(|a| !is_option(a)),
-        compiler_arguments.get(2).is_some_and(|a| a == "--entry"),
-        compiler_arguments.get(3).is_some_and(|a| !is_option(a)),
-    ) == lang_cli_kernel::project_args::ProjectRunArgsKind::Valid
-    {
+    let (compiler_arguments, program_arguments) = split_run_arguments(arguments);
+    let (manifest, selector) = if run_args_valid(compiler_arguments) {
         let selector = match parse_selector(&compiler_arguments[3]) {
             Ok(selector) => selector,
             Err(message) => return usage(RUN_USAGE, message).into(),
