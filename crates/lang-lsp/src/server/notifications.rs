@@ -130,6 +130,7 @@ pub(super) fn handle_watched_files(
         return Ok(());
     }
     if let SessionState::Unit { session, .. } = state {
+        let mut closed_updates = Vec::new();
         for ev in params.changes {
             if session.contains_uri(&ev.uri)
                 && let Some(path) = workspace_manifest::file_uri_to_path(&ev.uri)
@@ -137,11 +138,16 @@ pub(super) fn handle_watched_files(
             {
                 if session.open_document_version(&ev.uri).is_some() {
                     session.refresh_open_base_text(&ev.uri, disk_text);
-                } else if let Some(update) = session.prepare_base_refresh(&ev.uri, disk_text)? {
-                    publish_unit(connection, update.publications())?;
-                    session.commit(update);
+                } else {
+                    closed_updates.push((ev.uri, disk_text));
                 }
             }
+        }
+        if !closed_updates.is_empty()
+            && let Some(update) = session.prepare_base_refresh_batch(closed_updates)?
+        {
+            publish_unit(connection, update.publications())?;
+            session.commit(update);
         }
     }
     Ok(())
