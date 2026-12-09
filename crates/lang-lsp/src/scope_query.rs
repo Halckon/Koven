@@ -862,15 +862,14 @@ pub(crate) fn visible_declarations<'a>(
     for decl in names.index().declarations() {
         let same_file = decl.source_unit() == source_unit;
         let same_pkg = Some(decl.package()) == current_pkg;
-        if same_file {
-            shadowed_by_explicit.insert(decl.name().to_owned());
-            out.push((decl.name().to_owned(), decl));
-        } else if same_pkg
-            && matches!(
-                decl.visibility(),
-                DeclarationVisibility::Public | DeclarationVisibility::Internal
-            )
+        if same_file
+            || (same_pkg
+                && matches!(
+                    decl.visibility(),
+                    DeclarationVisibility::Public | DeclarationVisibility::Internal
+                ))
         {
+            shadowed_by_explicit.insert(decl.name().to_owned());
             out.push((decl.name().to_owned(), decl));
         }
     }

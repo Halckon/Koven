@@ -623,3 +623,186 @@ fn unused_import_quickfix_flags_duplicate_exact_import() {
         .expect("clean exit");
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn signature_help_and_explicit_type_respect_same_package_shadowing_of_wildcard_import() {
+    use crate::server::{ServerOptions, run_with_options};
+    use lsp_types::{
+        ClientCapabilities, CodeActionClientCapabilities, CodeActionContext, CodeActionKind,
+        CodeActionKindLiteralSupport, CodeActionLiteralSupport, CodeActionOrCommand,
+        CodeActionParams, SignatureHelp, SignatureHelpParams, TextDocumentClientCapabilities,
+        TextDocumentPositionParams, WorkspaceFolder,
+        request::{CodeActionRequest, SignatureHelpRequest},
+    };
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "koven_lsp_batch776_same_pkg_wildcard_shadow_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("src/other")).expect("mkdir other");
+    std::fs::create_dir_all(tmp_dir.join("src/app")).expect("mkdir app");
+    let tmp_dir = std::fs::canonicalize(&tmp_dir).expect("canonical tmp");
+    std::fs::write(
+        tmp_dir.join("project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("manifest");
+    std::fs::write(
+        tmp_dir.join("src/other/api.ko"),
+        "package other\npublic class Item(val label: String)\npublic fun helper(s: String): String = s\n",
+    )
+    .expect("write other");
+    std::fs::write(
+        tmp_dir.join("src/app/local.ko"),
+        "package app\npublic class Item(val id: Int)\npublic fun helper(n: Int): Int = n\n",
+    )
+    .expect("write app local");
+    let main_path = tmp_dir.join("src/app/main.ko");
+    let main_src =
+        "package app\nimport other.*\nfun demo(): Int {\n    val it = Item(1)\n    helper(\n}\n";
+    std::fs::write(&main_path, main_src).expect("write main");
+
+    let root_uri: lsp_types::Uri = format!("file://{}", tmp_dir.display())
+        .parse()
+        .expect("root uri");
+    let main_uri: lsp_types::Uri = format!("file://{}", main_path.display())
+        .parse()
+        .expect("main uri");
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| {
+        run_with_options(
+            server,
+            ServerOptions {
+                workspace_manifest: true,
+                diagnostic_context: false,
+            },
+        )
+    });
+
+    let caps = ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            code_action: Some(CodeActionClientCapabilities {
+                code_action_literal_support: Some(CodeActionLiteralSupport {
+                    code_action_kind: CodeActionKindLiteralSupport {
+                        value_set: vec![CodeActionKind::REFACTOR_REWRITE.as_str().to_owned()],
+                    },
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(1_i32),
+            method: Initialize::METHOD.to_owned(),
+            params: serde_json::to_value(InitializeParams {
+                capabilities: caps,
+                workspace_folders: Some(vec![WorkspaceFolder {
+                    uri: root_uri,
+                    name: "demo".to_owned(),
+                }]),
+                ..InitializeParams::default()
+            })
+            .expect("params"),
+        }))
+        .expect("init");
+    let _ = receive_response(&client);
+    send_notification(
+        &client,
+        Initialized::METHOD,
+        serde_json::to_value(InitializedParams {}).expect("initialized"),
+    );
+    let _ = receive_publications(&client, 3);
+
+    // 1. `helper(` must show ONLY same-package `app.helper(n: Int)`, NOT wildcard-imported `other.helper(s: String)`.
+    let call_marker = "helper(";
+    let idx = main_src.find(call_marker).expect("marker") + call_marker.len();
+    let line = main_src[..idx].bytes().filter(|&b| b == b'\n').count() as u32;
+    let col = (idx - main_src[..idx].rfind('\n').map_or(0, |i| i + 1)) as u32;
+    send_request(
+        &client,
+        RequestId::from(1330_i32),
+        SignatureHelpRequest::METHOD,
+        serde_json::to_value(SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(main_uri.clone()),
+                position: lsp_types::Position::new(line, col),
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp"),
+    );
+    let resp = receive_response(&client);
+    let sig: SignatureHelp =
+        serde_json::from_value(resp.response_result.expect("ok")).expect("sig");
+    assert_eq!(
+        sig.signatures.len(),
+        1,
+        "same-package helper must shadow wildcard-imported other.helper, got: {:?}",
+        sig.signatures
+    );
+    assert!(
+        sig.signatures[0].label.contains("n: Int"),
+        "expected same-package helper(n: Int), got: {:?}",
+        sig.signatures
+    );
+
+    // 2. Fix syntax so `val it = Item(1)` is cleanly typed, then check explicit type refactor uses bare `Item`.
+    let clean_src = "package app\nimport other.*\nfun demo(): Int {\n    val it = Item(1)\n    helper(it.id)\n}\n";
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                main_uri.clone(),
+                "koven".to_owned(),
+                1,
+                clean_src.to_owned(),
+            ),
+        })
+        .expect("open"),
+    );
+    let _ = receive_publications(&client, 3);
+
+    let val_pos = position_of(clean_src, "val it", 0);
+    send_request(
+        &client,
+        RequestId::from(1331_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(main_uri),
+            range: lsp_types::Range::new(val_pos, val_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("codeAction"),
+    );
+    let resp2 = receive_response(&client);
+    let actions: Vec<CodeActionOrCommand> =
+        serde_json::from_value(resp2.response_result.expect("ok")).expect("actions");
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            CodeActionOrCommand::CodeAction(ca) if ca.title == "Add explicit type ': Item'"
+        )),
+        "expected bare ': Item' when same-package Item shadows wildcard other.*, got: {actions:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
