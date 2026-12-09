@@ -470,3 +470,156 @@ fn l0101_quickfix_skips_overridden_super_interface_default_chain() {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn unused_import_quickfix_flags_duplicate_exact_import() {
+    use crate::server::{ServerOptions, run_with_options};
+    use lsp_types::{
+        ClientCapabilities, CodeActionClientCapabilities, CodeActionContext, CodeActionKind,
+        CodeActionKindLiteralSupport, CodeActionLiteralSupport, CodeActionOrCommand,
+        CodeActionParams, TextDocumentClientCapabilities, WorkspaceFolder,
+        request::CodeActionRequest,
+    };
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "koven_lsp_batch775_dup_import_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("src/lib")).expect("mkdir lib");
+    std::fs::create_dir_all(tmp_dir.join("src/app")).expect("mkdir app");
+    let tmp_dir = std::fs::canonicalize(&tmp_dir).expect("canonical tmp");
+    std::fs::write(
+        tmp_dir.join("project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("manifest");
+    std::fs::write(
+        tmp_dir.join("src/lib/api.ko"),
+        "package lib\npublic fun helper(): Int = 42\n",
+    )
+    .expect("write lib");
+    let app_path = tmp_dir.join("src/app/main.ko");
+    let app_src = "package app\nimport lib.helper\nimport lib.helper\nfun main(): Int = helper()\n";
+    std::fs::write(&app_path, app_src).expect("write app");
+
+    let root_uri: lsp_types::Uri = format!("file://{}", tmp_dir.display())
+        .parse()
+        .expect("root uri");
+    let app_uri: lsp_types::Uri = format!("file://{}", app_path.display())
+        .parse()
+        .expect("app uri");
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| {
+        run_with_options(
+            server,
+            ServerOptions {
+                workspace_manifest: true,
+                diagnostic_context: false,
+            },
+        )
+    });
+
+    let caps = ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            code_action: Some(CodeActionClientCapabilities {
+                code_action_literal_support: Some(CodeActionLiteralSupport {
+                    code_action_kind: CodeActionKindLiteralSupport {
+                        value_set: vec![CodeActionKind::QUICKFIX.as_str().to_owned()],
+                    },
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(1_i32),
+            method: Initialize::METHOD.to_owned(),
+            params: serde_json::to_value(InitializeParams {
+                capabilities: caps,
+                workspace_folders: Some(vec![WorkspaceFolder {
+                    uri: root_uri,
+                    name: "demo".to_owned(),
+                }]),
+                ..InitializeParams::default()
+            })
+            .expect("params"),
+        }))
+        .expect("init");
+    let _ = receive_response(&client);
+    send_notification(
+        &client,
+        Initialized::METHOD,
+        serde_json::to_value(InitializedParams {}).expect("initialized"),
+    );
+    let _ = receive_publications(&client, 2);
+
+    // 1. First `import lib.helper` (line 1) is the active import -> must NOT offer Remove.
+    let first_pos = position_of(app_src, "import lib.helper", 0);
+    send_request(
+        &client,
+        RequestId::from(1320_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(app_uri.clone()),
+            range: lsp_types::Range::new(first_pos, first_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("codeAction first"),
+    );
+    let resp1 = receive_response(&client);
+    let actions1: Vec<CodeActionOrCommand> =
+        serde_json::from_value(resp1.response_result.expect("ok")).expect("actions1");
+    assert!(
+        actions1.is_empty(),
+        "first active import must not be flagged as unused: {actions1:?}"
+    );
+
+    // 2. Second `import lib.helper` (line 2) is a redundant duplicate -> MUST offer Remove.
+    let second_pos = position_of(app_src, "import lib.helper", 1);
+    send_request(
+        &client,
+        RequestId::from(1321_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(app_uri),
+            range: lsp_types::Range::new(second_pos, second_pos),
+            context: CodeActionContext {
+                diagnostics: Vec::new(),
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("codeAction second"),
+    );
+    let resp2 = receive_response(&client);
+    let actions2: Vec<CodeActionOrCommand> =
+        serde_json::from_value(resp2.response_result.expect("ok")).expect("actions2");
+    assert!(
+        actions2.iter().any(|a| matches!(
+            a,
+            CodeActionOrCommand::CodeAction(ca) if ca.title == "Remove unused import"
+        )),
+        "expected Remove unused import QuickFix on duplicate import, got: {actions2:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
