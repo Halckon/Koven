@@ -2,7 +2,7 @@
 F6 Slice 70 (`SPEC-0572`): `lang-lsp/workspace_manifest` hex decoding,
 TOML comment-stripping state machine, and URI unreserved byte classification.
 
-Evidence level: `proved (model, unbounded)` for all 7 theorems (zero Mathlib, zero `sorry`).
+Evidence level: `proved (model, unbounded)` for all 6 theorems (zero Mathlib, zero `sorry`).
 -/
 
 namespace F6LspWorkspaceManifest
@@ -112,15 +112,14 @@ theorem stripTomlCommentLen_hash_unquoted_stops_zero (rest : List TomlByte) :
     stripTomlCommentLen (.hash :: rest) .none false = 0 := by
   rfl
 
-/-- Theorem 5a (unbounded): a `#` inside double quotes (unescaped) is never treated as a comment start. -/
-theorem stripTomlCommentLen_hash_in_double_quotes_continues (rest : List TomlByte) :
-    stripTomlCommentLen (.hash :: rest) .double false = 1 + stripTomlCommentLen rest .double false := by
-  rfl
-
-/-- Theorem 5b (unbounded): a `#` inside single quotes (unescaped) is never treated as a comment start. -/
-theorem stripTomlCommentLen_hash_in_single_quotes_continues (rest : List TomlByte) :
-    stripTomlCommentLen (.hash :: rest) .single false = 1 + stripTomlCommentLen rest .single false := by
-  rfl
+/-- Theorem 5 (unbounded): a `#` inside double or single quotes (unescaped) is never treated as a comment start. -/
+theorem stripTomlCommentLen_hash_in_quotes_continues (rest : List TomlByte) (mode : QuoteMode)
+    (h : mode ≠ .none) :
+    stripTomlCommentLen (.hash :: rest) mode false = 1 + stripTomlCommentLen rest mode false := by
+  cases mode
+  · contradiction
+  · rfl
+  · rfl
 
 /-- Theorem 6 (unbounded): every unreserved URI byte is strict 7-bit ASCII (`< 128`) and excludes `%` (37) and space (32). -/
 theorem uriUnreserved_ascii_safe (b : Nat) (h : isUriUnreservedByte b = true) :
