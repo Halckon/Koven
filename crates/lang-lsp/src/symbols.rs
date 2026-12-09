@@ -180,6 +180,20 @@ pub(crate) fn document_symbols(
                                 selection_range: sr,
                                 children: None,
                             });
+                        } else if kind == SymbolKind::METHOD && name == "deinit" {
+                            let r = span_range(sources, full)?;
+                            let sr = span_range(sources, sel)?;
+                            #[allow(deprecated)]
+                            children.push(DocumentSymbol {
+                                name,
+                                detail: Some("() -> Unit".to_owned()),
+                                kind,
+                                tags: None,
+                                deprecated: None,
+                                range: r,
+                                selection_range: sr,
+                                children: None,
+                            });
                         }
                     }
                 }
@@ -335,7 +349,10 @@ pub(crate) fn workspace_symbols(
             }
             if let Some(parsed) = parsed {
                 for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
-                    if kind == SymbolKind::CONSTANT && matches_query(&name, &needle) {
+                    if (kind == SymbolKind::CONSTANT
+                        || (kind == SymbolKind::METHOD && name == "deinit"))
+                        && matches_query(&name, &needle)
+                    {
                         let range = span_range(sources, sel)?;
                         #[allow(deprecated)]
                         out.push(SymbolInformation {
@@ -519,6 +536,9 @@ fn collect_ast_member_item(
                 full,
                 *s,
             ));
+        }
+        Some(Item::Deinit { deinit_span, .. }) if deinit_span.end() <= text.len() => {
+            out.push(("deinit".to_owned(), SymbolKind::METHOD, full, *deinit_span));
         }
         Some(Item::Companion(comp)) => {
             for &comp_item in &comp.body.members {
