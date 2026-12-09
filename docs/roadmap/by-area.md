@@ -16,7 +16,7 @@
 | 类、接口与成员 | 2 | 1 | 0 | 0 | 0 | 0 | 3 |
 | 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
 | 所有权、借用与析构 | 5 | 1 | 0 | 3 | 0 | 0 | 9 |
-| 函数类型与闭包 | 0 | 1 | 0 | 1 | 0 | 0 | 2 |
+| 函数类型与闭包 | 1 | 1 | 0 | 0 | 0 | 0 | 2 |
 | 集合与迭代 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
 | 文本与 IO | 2 | 4 | 0 | 0 | 0 | 0 | 6 |
 | 标准库与运行时 | 4 | 2 | 0 | 1 | 0 | 0 | 7 |
@@ -100,7 +100,7 @@
 | 状态 | ID | 内容 | 阶段 | 优先级 | Guide | Phase | Spec / 依据 |
 |---|---|---|---|---|---|---|---|
 | ◐ 部分 | N04 | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0278](../archive/specs/0278-borrowed-closure-escape-verification.md) [0363](../archive/specs/0363-closure-scope-escape.md) [0364](../archive/specs/0364-refine-closures.md) [0365](../archive/specs/0365-closure-return-facts.md) [0370](../archive/specs/0370-refine-lambda-bodies.md) [0837](../specs/active/0837-unbound-top-level-function-reference.md) [0852](../specs/active/0852-concrete-list-field-call-borrow.md) [borrowed-closure-escape](../architecture/borrowed-closure-escape.md) [0034-refine-closures-and-callable-views](../adr/accepted/0034-refine-closures-and-callable-views.md) |
-| ☐ 未开始 | S1 | 非逃逸闭包以 exclusive loan 可变捕获 var（D7） | P3 语言增量 | v1 必做 | 需新增 | 2,3,4 | — |
+| ✅ 已交付 | S1 | 非逃逸闭包以 exclusive loan 可变捕获 var（D7） | P3 语言增量 | v1 必做 | 需新增 | 2,3,4 | — |
 
 ## 集合与迭代
 
