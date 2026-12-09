@@ -54,7 +54,7 @@ impl Builder<'_> {
     }
 
     /// 名称解析到跟踪槽或借用形参时返回对应来源；其他表达式返回 None。
-    fn name(&self, expr: ExpressionId) -> Result<Option<Val>, String> {
+    pub(super) fn name(&self, expr: ExpressionId) -> Result<Option<Val>, String> {
         let node = self.src.expression(expr)?;
         if !matches!(node.payload(), Expression::Name) {
             return Ok(None);
@@ -69,6 +69,9 @@ impl Builder<'_> {
         if let Some(&(_, local)) = self.symbols.iter().rev().find(|(s, _)| s == symbol) {
             return Ok(Some(Val::Place(local, bytes(node.span()))));
         }
+        if let Some(loan) = self.loan_of(symbol) {
+            return Ok(Some(Val::Loan(loan, bytes(node.span()))));
+        }
         if self.borrowed.contains(symbol) {
             return Ok(Some(Val::Borrowed));
         }
@@ -82,9 +85,33 @@ impl Builder<'_> {
             let inner = node.span();
             if span.start() <= inner.start()
                 && inner.end() <= span.end()
-                && matches!(self.name(id)?, Some(Val::Place(..) | Val::Borrowed))
+                && matches!(
+                    self.name(id)?,
+                    Some(Val::Place(..) | Val::Borrowed | Val::Loan(..))
+                )
             {
                 return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 子树中是否有名称引用移动专属类型的符号（不论是否被跟踪）。
+    fn names_move_only(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        for (_, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(node.payload(), Expression::Name)
+            {
+                for reference in self.src.names.references_at(self.src.unit, inner) {
+                    if let UnitReferenceTarget::Symbol(symbol) = reference.target()
+                        && self.move_only(*symbol)?.is_some()
+                    {
+                        return Ok(true);
+                    }
+                }
             }
         }
         Ok(false)
@@ -202,8 +229,10 @@ impl Builder<'_> {
     }
 
     pub(super) fn read_expr(&mut self, expr: ExpressionId) -> Result<(), String> {
-        if let Val::Place(local, span) = self.value(expr)? {
-            self.read(local, span);
+        match self.value(expr)? {
+            Val::Place(local, span) => self.read(local, span),
+            Val::Loan(loan, span) => self.push(Op::BorrowUse(loan), span),
+            Val::Borrowed | Val::Other => {}
         }
         Ok(())
     }
@@ -214,6 +243,7 @@ impl Builder<'_> {
         match self.value(expr)? {
             Val::Place(local, span) => self.push(Op::Move(local), span),
             Val::Borrowed => return Err("general: consumes a borrowed parameter".into()),
+            Val::Loan(..) => return Err("general: consumes a borrow local".into()),
             Val::Other => {}
         }
         Ok(())
@@ -245,6 +275,10 @@ impl Builder<'_> {
                     return Err("general: lambda captures a tracked value".into());
                 }
                 self.reject_hidden_borrow_calls(expr)?;
+                // lambda 不逐项投影：体内自己的局部或形参若是移动专属值，其所有权错误会被整体跳过。
+                if self.names_move_only(expr)? {
+                    return Err("general: lambda owns move-only values".into());
+                }
                 // 可变捕获与同一调用中其他实参的别名冲突未建模；体内有写入的 lambda 一律范围外。
                 let span = self.src.expression(expr)?.span();
                 if self.src.ast.expressions().iter().any(|(_, node)| {
@@ -373,10 +407,12 @@ impl Builder<'_> {
                     Val::Borrowed => {
                         return Err("general: assigns from a borrowed parameter".into());
                     }
+                    Val::Loan(..) => return Err("general: assigns from a borrow local".into()),
                     Val::Other => self.push(Op::ReplaceFresh(to), span),
                 }
             }
             Some(Val::Borrowed) => return Err("general: assigns to a borrowed parameter".into()),
+            Some(Val::Loan(..)) => return Err("general: assigns to a borrow local".into()),
             _ => {
                 // 成员、元素、形参与 `val` 的写入需要可变性与独占访问检查，根级模型未表达，
                 // 报告范围外；只保留对 `var` Copyable 局部的整值写入。
@@ -389,6 +425,7 @@ impl Builder<'_> {
                     Val::Borrowed => {
                         return Err("general: stores a borrowed parameter".into());
                     }
+                    Val::Loan(..) => return Err("general: stores a borrow local".into()),
                     Val::Other => {}
                 }
                 if !matches!(self.name(target)?, Some(Val::Other)) {
@@ -669,6 +706,11 @@ impl Builder<'_> {
                 Val::Borrowed if operand.mode == ParameterMode::Value => {
                     return Err("general: consumes a borrowed parameter".into());
                 }
+                // 借用局部已在整个持有期保留根，作为 Borrow 实参只是一次使用（前端 L0133 另行处理移出）。
+                Val::Loan(loan, at) if operand.mode == ParameterMode::Borrow => {
+                    self.push(Op::BorrowUse(loan), at);
+                }
+                Val::Loan(..) => return Err("general: consumes a borrow local".into()),
                 Val::Borrowed | Val::Other => {}
             }
         }
@@ -727,7 +769,9 @@ impl Builder<'_> {
                 if let Some(value) = value {
                     self.returned(value)?;
                 }
-                self.close_to(0);
+                // 借用局部（含函数根作用域的）在返回值交付之后结束。
+                self.close_loans(0);
+                self.close_storage_to(0);
                 self.jump(Edge::Return);
                 Ok(())
             }

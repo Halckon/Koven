@@ -1605,3 +1605,39 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 | 无跟踪槽，前端也接受 | 1,012 | 1,111（47.1%） |
 
 借用返回函数中，`borrowed result without a proven source` 剩 5 个，Inout 来源 1 个。修正借用调用缺口时，原先已对照的 41 个普通函数一度退出范围，全部是借用调用结果作 Borrow 实参的夹具，此前的结论只是碰巧一致。借用实参规则收回了其中 36 个；剩余 5 个中，3 个是 `borrow val` 的初值，留给 P2。新规则的反例都先与前端逐例核对，再写入 [general](../../scripts/loan_kernel/phase2_replay/tests/general.rs)。每条规则都做了变异检查，当前 21 条变异中的每一条都会让测试失败。四轮复审和本切片的全部探针共 267 个文件，在范围内的 75 个与前端的结论和主区间全部一致。第五轮复审没有发现新的静默丢失，只发现一处首个切片就有的主区间差异：跟踪槽的字段直接作调用实参且根已移出时（`takeh(h); look(h.r)`），前端把 L0131 标在字段名上，内核标在整个 `h.r` 上。两边结论相同，语料中没有出现这种写法，留待后续切片处理。
+
+### 跨语句借用 P2：借用局部
+
+按[跨语句借用](offline-kernel-persistent-borrows.md)的 P2，内核新增借用局部，测试宿主把 `borrow val` 投影过去，仍不接入生产。
+
+内核见 [borrows](../../scripts/loan_kernel/rust/src/ownership/borrows.rs)：
+
+- `BorrowOpen { borrow, source }` 建立对根 `source` 的 shared 借用，要求根可用，否则报告 `LOAN_UNAVAILABLE`；`BorrowUse` 要求借用仍被持有；`BorrowClose` 结束持有。
+- 持有表与可用性表同构，合流取上界。根上有持有或可能持有的借用时，对根的移动、交付、替换、Own 或 Inout 实参与关闭存储报告 `LOAN_CONFLICT`，主区间是冲突访问，label 是开启区间。
+- 宿主错误（重复开启、未持有时读取或关闭、带着持有返回、编号不稠密）为 `Invalid`。合法输入到不了 `Maybe` 持有状态：在它之后的读取、关闭或返回都是宿主错误。
+- 只有 `check_flow` 支持借用局部，其余分析入口报告范围外；不含这些操作的输入行为不变。
+
+与 proposal 的两处差别：派生借用由宿主折算到同一根，并对父借用发出一次 `BorrowUse`，内核不需要借用到借用的边；借用局部作 Own 或 Inout 实参（前端 L0133）由宿主报告范围外，未单列 `BORROW_MOVE`。
+
+宿主见 [borrow_local](../../scripts/loan_kernel/phase2_replay/tests/general_input/borrow_local.rs)：
+
+- 初值只承认字段链（根为跟踪槽、Borrow 形参或另一借用局部）与指向源码声明、无 receiver、无 Inout 实参的借用调用。借用调用的来源区间取调用末尾：同一调用先借出来源再交付它时，前端只报冲突（语料 `overlap_owned_after_borrow`）。
+- 对借用局部的读取与 Borrow 实参投影为 `BorrowUse`。移出借用局部、需要类型转换的初值、循环体内的声明（前端 L0164）与 lambda 捕获报告范围外。以 Borrow 形参为根的借用局部不产生内核操作。
+- 终止点按前端 `StraightLineBorrowUses`：本块全部语句在直线白名单内时，在最后一次提到借用局部或其派生借用的语句之后关闭；否则在作用域的每个出口关闭，`return` 在返回值交付之后关闭。白名单取前端清单的真子集，不含 `?:`、lambda、callable reference、解构与 `closed_if` 等例外，判定过窄只会使内核更严。已知一例：可复制的 `?:` 前端算作直线，宿主不算，内核更严。
+
+开工前补了 proposal 要求的探针。Guide 不允许裸块（L0030），`if`/`when` 的控制块与函数体遵循同一规则：块内全是直线语句时在最后使用后结束，块内任一 `if`、`when`、循环、`return` 或 `&&` 使借用持有到作用域退出，与这条语句在借用之前还是之后无关；循环体内（含嵌套在 `if` 中）的声明前端报 L0164。这些探针与 proposal 表中的 b1–b3、c1–c4、p_n1、p_s4、p_t2、p_n6 共 55 例，与前端逐例核对后写入 [general_borrow_locals](../../scripts/loan_kernel/phase2_replay/tests/general_borrow_locals.rs)，结论与主区间偏移全部一致。内核另有 [borrow_locals](../../scripts/loan_kernel/rust/tests/borrow_locals.rs) 的 12 个单元测试。
+
+两轮新上下文复审。第一轮发现一处主干已有的缺口：lambda 只要不触及外层跟踪值就被整体跳过，体内局部的所有权错误（L0131、L0135）被内核接受；现在 lambda 体内出现移动专属类型的名称就报告范围外。第二轮没有发现静默丢失（另核对了语料中 70 个含 `borrow val` 的文件、269 个函数），只发现内核未给借用编号设上界，手写的越界编号会 panic；现在编号不小于语句总数即为 `Invalid`。
+
+已知主区间差异：持有期间对根赋值（`k = h`）时，前端把 L0135 标在目标名上，内核标在整条赋值上；结论相同，语料中没有出现。
+
+同一主干源码上的结果，两次运行的输出逐字节相同，没有 panic：
+
+| 项 | P1 | P2 |
+|---|---:|---:|
+| 含跟踪槽，与前端对照 | 646（27.4%） | 709（30.1%） |
+| 其中双方接受 / 双方拒绝 | 628 / 18 | 682 / 27 |
+| 结论不一致 / 主区间不一致 | 0 / 0 | 0 / 0 |
+| 无跟踪槽，前端也接受 | 1,111 | 1,112（47.2%） |
+
+变异检查：内核 18 条全部被测出。宿主 21 条中 19 条被测出；存活的两条中，派生借用对父借用的 `BorrowUse` 只防宿主自身错误，在正确宿主上不改变结论；借用调用初值的“无 receiver”条件只是保守，放开后方法形式的借用调用与前端一致，未扩展。

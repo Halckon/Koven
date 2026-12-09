@@ -97,7 +97,7 @@ impl Builder<'_> {
         read
     }
 
-    fn ungroup(&self, mut expr: ExpressionId) -> Result<ExpressionId, String> {
+    pub(super) fn ungroup(&self, mut expr: ExpressionId) -> Result<ExpressionId, String> {
         while let Expression::Group { expression } = self.src.expression(expr)?.payload() {
             expr = *expression;
         }
@@ -119,7 +119,7 @@ impl Builder<'_> {
     }
 
     /// 名称或字段链（括号透明）的根名称表达式；其他形状返回 None。
-    fn chain_root(&self, expr: ExpressionId) -> Result<Option<ExpressionId>, String> {
+    pub(super) fn chain_root(&self, expr: ExpressionId) -> Result<Option<ExpressionId>, String> {
         let expr = self.ungroup(expr)?;
         match self.src.expression(expr)?.payload() {
             Expression::Name => Ok(Some(expr)),
@@ -260,7 +260,10 @@ impl Builder<'_> {
 
     /// 借用调用 `from` 位置的实参。被调函数以 receiver 为来源、带 `&` 标记或需要可空转换的
     /// 实参都不承认。
-    fn borrow_call_source(&self, call: ExpressionId) -> Result<Option<ExpressionId>, String> {
+    pub(super) fn borrow_call_source(
+        &self,
+        call: ExpressionId,
+    ) -> Result<Option<ExpressionId>, String> {
         let Some(facts) = self.src.typed.call(self.src.id(call)) else {
             return Ok(None);
         };
