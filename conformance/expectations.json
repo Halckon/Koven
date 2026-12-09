@@ -2703,7 +2703,7 @@
       "oracle_derivation": "parses key=value config lines via Result<Int, String> and ? propagation, printing host/port/retries/missing/bad-int outcomes"
     },
     "dag_refcount": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "1208cc036e917cded51c91f4258c81abf626dee0761a592fb23756944c5f564a",
       "source_lines": 50,
       "source_bytes": 1470,
@@ -2713,16 +2713,6 @@
       "expected_lines": 12,
       "expected_bytes": 199,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "N02",
-        "N07",
-        "L1",
-        "L2",
-        "L7"
-      ],
       "oracle_derivation": "exercises Rc<T> shared ownership DAG (.share/.value) and composite deinit drop ordering across Rc, Box<enum>, and MutableList"
     },
     "expr_eval": {

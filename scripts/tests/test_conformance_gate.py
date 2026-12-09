@@ -990,7 +990,7 @@ sys.exit(1)
         self.assertEqual(parsed_audit["schema"], "koven.conformance-audit-summary.v1")
         self.assertEqual(parsed_audit["total_probes"], 173)
         self.assertEqual(parsed_audit["probe_capability_passed"], 172)
-        self.assertEqual(parsed_audit["program_run_ok"], 6)
+        self.assertEqual(parsed_audit["program_run_ok"], 7)
         self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 72)
         self.assertEqual(parsed_audit["project_transform"]["explicit_import_probes"], 9)
 

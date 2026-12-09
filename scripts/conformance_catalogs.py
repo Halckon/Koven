@@ -345,7 +345,7 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "word_count": [],
     "text_log_summary": [],
     "query_pipeline": [],
-    "dag_refcount": ["N02", "N07", "L1", "L2", "L7"],
+    "dag_refcount": [],
     "worker_pipeline": ["T1", "N04", "L1", "L2"],
 }
 
@@ -363,7 +363,7 @@ PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
     "word_count": [],
     "text_log_summary": [],
     "query_pipeline": [],
-    "dag_refcount": ["BE:UnsupportedNode"],
+    "dag_refcount": [],
     "worker_pipeline": ["FE:L0080"],
 }
 
