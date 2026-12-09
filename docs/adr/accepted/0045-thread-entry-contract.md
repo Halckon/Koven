@@ -1,14 +1,15 @@
 # ADR-0045：受限线程的单态化入口契约
 
-> **性质**：架构决策记录 · **状态**：proposed · **读取时机**：设计或审查 T1（`koven.concurrent`）的 lowering、运行时与 ABI 时 · **唯一真源**：本 ADR
+> **性质**：架构决策记录 · **状态**：accepted · **读取时机**：设计或审查 T1（`koven.concurrent`）的 lowering、运行时与 ABI 时 · **唯一真源**：本 ADR
 
 ## 状态
 
-proposed
+accepted
 
 ## 接受依据
 
-不适用（`proposed`）；标记为 `accepted` 时记录单份明确确认或有效站立授权。
+2026-12-09 用户明确确认“接受并开始 T1”：T1 按具体闭包单态化入口，C ABI/POSIX 只是平台层的一种策略，
+不引入运行时类型擦除；实施按本 ADR 的三个切片推进。
 
 2026-12-09 用户给出方向：“从语言设计角度出发，按最佳的来……应该是生成通用 abi 接口？c abi 只是其中一种策略实现？
 应该避免擦除式，否则就违背语言设计了”。本 ADR 按此方向起草，待用户确认后转为 accepted。
@@ -19,7 +20,7 @@ proposed
 `fun <T> thread(own body: move () -> T): Thread<T>`、`join()`、未 join 析构时隐式 join、无上限多生产者单消费者
 channel，以及 join/receive 的可见性。名称由标准 package `koven.concurrent` 显式 import 提供（v0.65）。
 
-[ADR-0034](../accepted/0034-refine-closures-and-callable-views.md) 第 4 节把 Value 位置的 callable 和
+[ADR-0034](0034-refine-closures-and-callable-views.md) 第 4 节把 Value 位置的 callable 和
 “T1 的 `move (...) -> T` 入口”留待 T1 决定；其 4.1 节的内部 owning 例外明确“不引入线程/挂起、公共类型擦除或
 C ABI”。线程需要把 owned 闭包交给另一个 OS 线程执行，必须在这两点上作出长期决定。
 
@@ -94,6 +95,6 @@ C ABI 作为第 3 层的一个策略。
 
 ## 关联
 
-- 修订 [ADR-0034](../accepted/0034-refine-closures-and-callable-views.md) 第 4 节中“T1 的 `move (...) -> T` 入口届时一并决定”，
+- 修订 [ADR-0034](0034-refine-closures-and-callable-views.md) 第 4 节中“T1 的 `move (...) -> T` 入口届时一并决定”，
   以及 4.1 节“不引入线程/C ABI”在 T1 范围内的适用性；ADR-0034 其余决定不变。
-- 依据 [ADR-0009](../accepted/0009-concrete-closure-internal-abi.md) 的具体闭包内部 ABI。
+- 依据 [ADR-0009](0009-concrete-closure-internal-abi.md) 的具体闭包内部 ABI。

@@ -17,6 +17,8 @@
 
 [0044 project 语言版本字段](accepted/0044-project-language-version.md)按 2026-12-07 用户明确裁定接受，局部扩展 0022；实施/验收由 0898 维护。
 
+[0045 受限线程的单态化入口契约](accepted/0045-thread-entry-contract.md)按 2026-12-09 用户明确确认接受，局部扩展 0034：T1 按具体闭包单态化入口，C ABI/POSIX 只是平台层策略，不做运行时类型擦除。
+
 [0028 前端泛型body类型归一化](accepted/0028-frontend-generic-body-type-normalization.md)已按站立授权及独立准备审阅接受；实施/验收由0276维护。
 
 [0029 普通借用结果延续](accepted/0029-ordinary-borrow-result-continuation.md)按 2026-10-07 用户明确批准接受，局部扩展 0016；实施/验收由 0288 维护。
@@ -65,8 +67,6 @@ native ABI 提议；SPEC-0211 的 Phase 3 事实运输不以其被接受为前�
 已有决定与在途复用见[决策盘点](d10-e2-decision-map.md)。0037 编号保留给已有本地
 accepted 候选，未纳入本基线，不在此复制或重新接受。
 
-[0045 受限线程的单态化入口契约](proposed/0045-thread-entry-contract.md)提议 T1 按具体闭包单态化入口，
-C ABI/POSIX 线程只是平台层的一种策略，不引入运行时类型擦除。
 
 新决策使用 [TEMPLATE.md](TEMPLATE.md) 并先放入 `proposed/`。改变 accepted 决定时新增 ADR；完整被取代的旧记录
 进入 archive 并建立双向取代关系；局部扩展保留旧 ADR 的其他决定，只追加双向关系。
