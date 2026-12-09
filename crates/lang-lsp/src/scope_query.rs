@@ -12,8 +12,9 @@ use lang_frontend::{
     parser::{Expression, ForBinding, Item, NameMarker, ParsedFile, Statement},
     source::{SourceId, SourceMap},
     type_checking::{
-        CompilationUnitTypes, NominalKind, UnitExpressionId, UnitNominalSignature, UnitTypeId,
-        UnitTypeKind, check_compilation_unit_types, standard_environments,
+        CompilationUnitTypes, IntrinsicTypeConstructor, NominalKind, UnitExpressionId,
+        UnitNominalSignature, UnitTypeId, UnitTypeKind, check_compilation_unit_types,
+        standard_environments,
     },
 };
 
@@ -545,6 +546,40 @@ fn recover_expression_type_ignoring_error(
             .iter()
             .find(|p| p.expression() == key)
             .and_then(|p| typed.symbol_type(p.field())),
+        Expression::Index { receiver, .. } => {
+            let mut cur = recover_expression_type_ignoring_error(
+                typed,
+                names,
+                parsed,
+                source_unit,
+                *receiver,
+                depth + 1,
+            )?;
+            for _ in 0..8 {
+                match typed.types().get(cur) {
+                    Some(UnitTypeKind::Nullable(inner) | UnitTypeKind::StaticSelf(inner)) => {
+                        cur = *inner;
+                    }
+                    _ => break,
+                }
+            }
+            match typed.types().get(cur) {
+                Some(UnitTypeKind::Intrinsic {
+                    constructor:
+                        IntrinsicTypeConstructor::Array
+                        | IntrinsicTypeConstructor::List
+                        | IntrinsicTypeConstructor::MutableList
+                        | IntrinsicTypeConstructor::View,
+                    arguments,
+                }) => arguments.first().copied(),
+                Some(UnitTypeKind::Intrinsic {
+                    constructor:
+                        IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap,
+                    arguments,
+                }) => arguments.get(1).copied(),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
