@@ -10,7 +10,7 @@ use lang_frontend::{
         WhenCondition, WhenEntry,
     },
     type_checking::{
-        CallableResultSource, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
+        CallableResultSource, Copyability, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
         UnitCallTarget, UnitExpressionId, UnitTypeId,
     },
 };
@@ -387,10 +387,14 @@ impl Builder<'_> {
                 return Err("general: jump inside an expression".into());
             }
             Expression::If { .. } | Expression::When { .. } => {
-                if self.touches(expr)? || self.jumps(expr)? {
-                    return Err("general: control flow inside an expression".into());
+                // 值位置的跳转会在外层调用只求值了部分实参时离开：前端认为已求值的 own 实参
+                // 已被取走（`continue` 后下一轮 L0131），投影尚未表达。
+                if self.jumps(expr)? {
+                    return Err("general: jump inside a control expression".into());
                 }
+                // 控制表达式的值若来自借用调用，前端按其用途报 L0163/L0164，投影无法核对。
                 self.reject_hidden_borrow_calls(expr)?;
+                self.expression_statement(expr)?;
             }
             Expression::Propagate { .. } => {
                 return Err("general: propagation exit".into());
@@ -756,6 +760,7 @@ impl Builder<'_> {
                 else_branch,
                 ..
             } => {
+                let result = self.moves_result(expr)?;
                 self.read_expr(condition)?;
                 let (then_block, join) = (self.block(), self.block());
                 let else_block = if else_branch.is_some() {
@@ -765,11 +770,11 @@ impl Builder<'_> {
                 };
                 self.finish(Edge::Branch(then_block, else_block));
                 self.current = then_block;
-                self.arm(then_branch)?;
+                self.result_arm(then_branch, result)?;
                 self.finish(Edge::Goto(join));
                 if let Some(otherwise) = else_branch {
                     self.current = else_block;
-                    self.arm(otherwise)?;
+                    self.result_arm(otherwise, result)?;
                     self.finish(Edge::Goto(join));
                 }
                 self.current = join;
@@ -778,10 +783,11 @@ impl Builder<'_> {
             Expression::When {
                 subject, entries, ..
             } => {
+                let result = self.moves_result(expr)?;
                 if let Some(subject) = subject {
                     self.read_expr(subject)?;
                 }
-                self.when(&entries)
+                self.when(&entries, result)
             }
             Expression::Return { value, .. } => {
                 if let Some(value) = value {
@@ -813,12 +819,38 @@ impl Builder<'_> {
         }
     }
 
+    /// 控制表达式的类型是否移动专属；是则各臂尾值被移出（前端 `control_result_usage`）。
+    fn moves_result(&self, expr: ExpressionId) -> Result<bool, String> {
+        let ty = self
+            .src
+            .typed
+            .expression_type(self.src.id(expr))
+            .ok_or("general: unresolved control result type")?;
+        match self.src.typed.copyability(ty) {
+            Copyability::MoveOnly => Ok(true),
+            Copyability::Copyable => Ok(false),
+            _ => Err("general: unresolved control result type".into()),
+        }
+    }
+
+    /// `if`/`when` 臂交出的移动专属尾值。跳转仍是跳转；嵌套的控制表达式按自身类型处理臂尾。
+    pub(super) fn result_value(&mut self, expr: ExpressionId) -> Result<(), String> {
+        match self.src.expression(expr)?.payload() {
+            Expression::Return { .. }
+            | Expression::Break { .. }
+            | Expression::Continue { .. }
+            | Expression::If { .. }
+            | Expression::When { .. } => self.expression_statement(expr),
+            _ => self.consume(expr),
+        }
+    }
+
     /// 逐个条件测试 `when` 的各臂；没有 else 臂时，最后一次测试失败直接汇合。
-    fn when(&mut self, entries: &[WhenEntry]) -> Result<(), String> {
+    fn when(&mut self, entries: &[WhenEntry], result: bool) -> Result<(), String> {
         let join = self.block();
         for entry in entries {
             if entry.else_span.is_some() {
-                self.arm(entry.body)?;
+                self.result_arm(entry.body, result)?;
                 self.finish(Edge::Goto(join));
                 self.current = join;
                 return Ok(());
@@ -833,7 +865,7 @@ impl Builder<'_> {
             let (body, next) = (self.block(), self.block());
             self.finish(Edge::Branch(body, next));
             self.current = body;
-            self.arm(entry.body)?;
+            self.result_arm(entry.body, result)?;
             self.finish(Edge::Goto(join));
             self.current = next;
         }
