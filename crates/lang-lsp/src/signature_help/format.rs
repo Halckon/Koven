@@ -103,3 +103,65 @@ pub(super) fn callable_signature_entry_with_substitutions(
         param_names,
     }
 }
+
+pub(super) fn function_type_signature_entry(
+    name: &str,
+    mut ty_id: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+) -> Option<SignatureEntry> {
+    let mut active_subst = substitutions;
+    for _ in 0..8 {
+        match typed.types().get(ty_id)? {
+            lang_frontend::type_checking::UnitTypeKind::TypeParameter(sym) => {
+                let (first, rest) = active_subst.split_first()?;
+                if let Some(&target) = first.get(sym) {
+                    ty_id = target;
+                }
+                active_subst = rest;
+            }
+            lang_frontend::type_checking::UnitTypeKind::Function {
+                move_only,
+                parameters,
+                return_type,
+            } => {
+                let mut params = Vec::with_capacity(parameters.len());
+                let mut param_labels = Vec::with_capacity(parameters.len());
+                let mut param_names = Vec::with_capacity(parameters.len());
+                for param in parameters {
+                    let ty =
+                        format_unit_type_with_substitutions(param.ty(), typed, names, active_subst)
+                            .unwrap_or_else(|| "?".to_owned());
+                    let mode = match param.mode() {
+                        ParameterMode::Value => "own ",
+                        ParameterMode::Borrow => "",
+                        ParameterMode::Inout => "inout ",
+                    };
+                    let label = format!("{mode}{ty}");
+                    param_names.push(String::new());
+                    param_labels.push(label.clone());
+                    params.push(ParameterInformation {
+                        label: ParameterLabel::Simple(label),
+                        documentation: None,
+                    });
+                }
+                let ret =
+                    format_unit_type_with_substitutions(*return_type, typed, names, active_subst)
+                        .unwrap_or_else(|| "Unit".to_owned());
+                let prefix = if *move_only { "move " } else { "" };
+                return Some(SignatureEntry {
+                    info: SignatureInformation {
+                        label: format!("{name}: {prefix}({}) -> {ret}", param_labels.join(", ")),
+                        documentation: None,
+                        parameters: Some(params),
+                        active_parameter: None,
+                    },
+                    param_names,
+                });
+            }
+            _ => return None,
+        }
+    }
+    None
+}

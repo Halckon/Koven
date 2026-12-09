@@ -20,7 +20,7 @@ use lsp_types::SignatureHelp;
 
 use self::format::{
     SignatureEntry, callable_signature_entry, callable_signature_entry_with_substitutions,
-    fields_constructor_signature_entry,
+    fields_constructor_signature_entry, function_type_signature_entry,
 };
 use crate::{
     ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
@@ -299,6 +299,36 @@ pub(crate) fn signature_help_at(
                                     entries.push(callable_signature_entry(sibling, typed, names));
                                 }
                             }
+                        } else if let Some(field) =
+                            nominal.fields().iter().find(|f| f.span() == target.span)
+                            && !seen_member_spans.contains(&field.span())
+                        {
+                            let subst = is_dot_call
+                                .then(|| {
+                                    receiver_substitutions_for_owner(
+                                        typed,
+                                        names,
+                                        parsed_file,
+                                        active_su,
+                                        active_sid,
+                                        text,
+                                        &tokens[..callee_idx - 1],
+                                        decl.id(),
+                                        nominal,
+                                    )
+                                })
+                                .flatten()
+                                .unwrap_or_default();
+                            if let Some(entry) = function_type_signature_entry(
+                                field.name(),
+                                field.ty(),
+                                typed,
+                                names,
+                                &subst,
+                            ) {
+                                seen_member_spans.push(field.span());
+                                entries.push(entry);
+                            }
                         } else if let Some(case) = nominal
                             .enum_cases()
                             .iter()
@@ -314,6 +344,23 @@ pub(crate) fn signature_help_at(
                             ));
                         }
                     }
+                }
+                if entries.is_empty()
+                    && let Some(unit_names) = names
+                        .source_units()
+                        .iter()
+                        .find(|u| u.source_unit() == target.source_unit)
+                    && let Some(sym) = unit_names
+                        .resolution()
+                        .symbols()
+                        .iter()
+                        .find(|s| s.span() == target.span)
+                    && let Some(ty_id) =
+                        typed.symbol_type(UnitSymbolId::new(target.source_unit, sym.id()))
+                    && let Some(entry) =
+                        function_type_signature_entry(sym.name(), ty_id, typed, names, &[])
+                {
+                    entries.push(entry);
                 }
             }
         }
@@ -338,7 +385,22 @@ pub(crate) fn signature_help_at(
         );
     }
 
-    // 3. Bare-call fallback: only for non-qualified calls (`!is_dot_call`), respecting import precedence.
+    // 3. Bare-call fallback: local function-typed symbols first, then visible top-level declarations.
+    if entries.is_empty()
+        && !is_dot_call
+        && let Some((sym_id, sym)) = find_local_symbol_in_scope(
+            names,
+            parsed_file,
+            active_su,
+            active_sid,
+            callee_tok.span().start(),
+            callee_name,
+        )
+        && let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(active_su, sym_id))
+        && let Some(entry) = function_type_signature_entry(sym.name(), ty_id, typed, names, &[])
+    {
+        entries.push(entry);
+    }
     if entries.is_empty() && !is_dot_call {
         for (visible_name, decl) in
             visible_declarations(names, parsed_file, active_sources, active_su)
@@ -818,6 +880,15 @@ fn push_type_method_signatures(
     let inside_owner = is_inside_nominal_decl(parsed_files, owner_decl, caller_unit, cursor_offset);
     let owner_subst = [nominal_type_substitutions(nominal, arguments)];
     let mut seen_sigs: Vec<CallableSignatureKey> = Vec::new();
+    for field in nominal.fields() {
+        if field.name() == callee_name
+            && (inside_owner || field.visibility() != DeclarationVisibility::Private)
+            && let Some(entry) =
+                function_type_signature_entry(field.name(), field.ty(), typed, names, &owner_subst)
+        {
+            entries.push(entry);
+        }
+    }
     for member in nominal.members() {
         if member.name() == callee_name
             && (inside_owner || member.visibility() != DeclarationVisibility::Private)
@@ -914,5 +985,9 @@ fn push_decl_signature(
             typed,
             names,
         ));
+    } else if let Some(ty_id) = typed.symbol_type(sig.symbol()).or(Some(sig.ty()))
+        && let Some(entry) = function_type_signature_entry(name, ty_id, typed, names, &[])
+    {
+        out.push(entry);
     }
 }

@@ -536,3 +536,172 @@ fun run(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn signature_help_supports_function_typed_params_locals_and_fields() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uri: lsp_types::Uri = "file:///batch748_fn_val_sig/main.ko".parse().expect("uri");
+
+    let complete_src = "\
+class Holder<T>(public val handler: (Int, T) -> Boolean)
+
+fun apply(f: (Int, String) -> Int): Int {
+    return f(1, \"hi\")
+}
+";
+    let local_incomplete_src = "\
+class Holder<T>(public val handler: (Int, T) -> Boolean)
+
+fun apply(f: (Int, String) -> Int): Int {
+    val cb: (Int, String) -> Int = f
+    return cb(1, 
+}
+";
+    let field_incomplete_src = "\
+class Holder<T>(public val handler: (Int, T) -> Boolean)
+
+fun run(holder: Holder<String>): Boolean {
+    return holder.handler(1, 
+}
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "main.ko", "uri": uri.as_str(), "text": complete_src}
+            ]
+        }}})),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. Complete call `f(1, "hi")` on function-typed parameter `f`.
+    let anchor1 = position_of(complete_src, "f(1, ", 0);
+    let cursor1 = Position::new(anchor1.line, anchor1.character + "f(1, ".len() as u32);
+    send_request(
+        &client,
+        RequestId::from(1028_i32),
+        SignatureHelpRequest::METHOD,
+        serde_json::to_value(SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor1,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sig1"),
+    );
+    let sig1: Option<SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sig1 = sig1.expect("expected signatureHelp for function-typed param `f(1, \"hi\")`");
+    assert_eq!(sig1.active_parameter, Some(1));
+    assert!(
+        sig1.signatures[0].label.contains("(Int, String) -> Int"),
+        "unexpected sig1: {:?}",
+        sig1.signatures
+    );
+
+    // 2. Incomplete call `cb(1, |` on function-typed local `cb`.
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                uri.clone(),
+                "koven".to_owned(),
+                1,
+                local_incomplete_src.to_owned(),
+            ),
+        })
+        .expect("open1"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let anchor2 = position_of(local_incomplete_src, "cb(1, ", 0);
+    let cursor2 = Position::new(anchor2.line, anchor2.character + "cb(1, ".len() as u32);
+    send_request(
+        &client,
+        RequestId::from(1029_i32),
+        SignatureHelpRequest::METHOD,
+        serde_json::to_value(SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor2,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sig2"),
+    );
+    let sig2: Option<SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sig2 = sig2.expect("expected signatureHelp for function-typed local `cb(1, `");
+    assert_eq!(sig2.active_parameter, Some(1));
+    assert!(
+        sig2.signatures[0].label.contains("(Int, String) -> Int"),
+        "unexpected sig2: {:?}",
+        sig2.signatures
+    );
+
+    // 3. Incomplete dot-call `holder.handler(1, |` on generic field `handler: (Int, T) -> Boolean` with `T = String`.
+    send_notification(
+        &client,
+        DidChangeTextDocument::METHOD,
+        serde_json::to_value(DidChangeTextDocumentParams {
+            text_document: VersionedTextDocumentIdentifier::new(uri.clone(), 2),
+            content_changes: vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: field_incomplete_src.to_owned(),
+            }],
+        })
+        .expect("change2"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let anchor3 = position_of(field_incomplete_src, "holder.handler(1, ", 0);
+    let cursor3 = Position::new(
+        anchor3.line,
+        anchor3.character + "holder.handler(1, ".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(1030_i32),
+        SignatureHelpRequest::METHOD,
+        serde_json::to_value(SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: cursor3,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sig3"),
+    );
+    let sig3: Option<SignatureHelp> =
+        serde_json::from_value(receive_response(&client).response_result.expect("ok"))
+            .expect("resp");
+    let sig3 =
+        sig3.expect("expected signatureHelp for generic function-typed field `holder.handler(1, `");
+    assert_eq!(sig3.active_parameter, Some(1));
+    assert!(
+        sig3.signatures[0]
+            .label
+            .contains("(Int, String) -> Boolean"),
+        "unexpected sig3: {:?}",
+        sig3.signatures
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
