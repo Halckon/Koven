@@ -422,3 +422,20 @@ fn other_flow_analyses_report_borrow_locals_out_of_scope() {
         Err(Failure::Unsupported(_))
     ));
 }
+
+#[test]
+fn a_rejected_conflicting_access_has_no_effect() {
+    // 前端把与持有中借用冲突的操作数视为未发生（s8：内层 `for` 中移动 source 再 break）；
+    // 内核跳过整条语句，比前端粗，只影响首个诊断之后的诊断。
+    // 若照常移出，下一轮重新借用时会在更早的位置派生“不可用”，掩盖真正的冲突。
+    let outer = input(vec![
+        block(&[(Op::Init(H), 1)], Edge::Goto(1)),
+        block(&[open(0, 49)], Edge::Branch(2, 3)),
+        block(
+            &[call(TAKE, H, 60), (Op::BorrowClose(0), 70)],
+            Edge::Goto(1),
+        ),
+        block(&[(Op::BorrowClose(0), 80), (Op::Move(H), 90)], Edge::Return),
+    ]);
+    assert_eq!(check_flow(outer), conflict(60, 49));
+}

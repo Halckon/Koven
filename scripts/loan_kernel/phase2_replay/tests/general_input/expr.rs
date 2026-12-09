@@ -778,11 +778,16 @@ impl Builder<'_> {
             Expression::Break { .. } | Expression::Continue { .. } => {
                 let is_break = matches!(node.payload(), Expression::Break { .. });
                 let target = self.loops.last().ok_or("general: jump outside a loop")?;
-                let (to, depth) = (
+                let (to, depth, provider) = (
                     if is_break { target.exit } else { target.header },
                     target.depth,
+                    target.provider.filter(|_| is_break),
                 );
                 self.close_to(depth);
+                // Guide 37.3：本轮作用域清理之后才结束 source 借用；continue 保留它。
+                if let Some(provider) = provider {
+                    self.push(Op::BorrowClose(provider), self.span);
+                }
                 self.jump(Edge::Goto(to));
                 Ok(())
             }

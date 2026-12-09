@@ -4,6 +4,7 @@
 //! 调用实参按 Phase 2 选中的形参模式投影成 `CallUnit` 操作数。语句级 `if`、`when`、
 //! 循环和跳转建立控制流，嵌套作用域内的跟踪局部带显式存储寿命。凡是触及跟踪槽、
 //! 但本切片尚不能投影的构造，一律以 `Err` 报告为范围外，不静默丢弃所有权效果。
+mod borrow_for;
 mod borrow_local;
 mod borrow_return;
 mod expr;
@@ -48,10 +49,14 @@ struct Loop {
     header: BlockId,
     exit: BlockId,
     depth: usize,
+    /// `for` 的隐藏 source 借用；`break` 在本轮作用域清理之后结束它。
+    provider: Option<koven_offline_kernel::input::BorrowId>,
 }
 
 struct Builder<'a> {
     src: Source<'a>,
+    /// 整份源码文本；只用来识别不引入名称的 `_` binding。
+    text: &'a str,
     span: Span,
     /// 按 Phase 2 类型身份去重的类型表；同一类型的槽共用下标，转移要求两侧相同。
     types: Vec<TypeClass>,
@@ -126,6 +131,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         }
         let mut builder = Builder {
             src,
+            text: source,
             span: bytes(node.span()),
             types: Vec::new(),
             type_ids: Vec::new(),
@@ -340,7 +346,7 @@ impl Builder<'_> {
                 self.finish(Edge::Goto(header));
                 self.current = header;
                 self.read_expr(*condition)?;
-                self.looped(header, *body)
+                self.looped(header, *body, None)
             }
             Statement::For {
                 binding,
@@ -352,14 +358,12 @@ impl Builder<'_> {
                     ForBinding::Name(name) => vec![*name],
                     ForBinding::Destructuring { names, .. } => names.clone(),
                 };
-                if self.any_move_only(&names)? {
-                    return Err("general: loop binding of a move-only element".into());
-                }
-                self.read_expr(*source)?;
+                self.borrow_elements(&names)?;
+                let provider = self.provider(*source, span)?;
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
-                self.looped(header, *body)
+                self.looped(header, *body, provider)
             }
             Statement::Loop { body, .. } => {
                 let header = self.block();
@@ -370,6 +374,7 @@ impl Builder<'_> {
                     header,
                     exit,
                     depth: self.scopes.len() - 1,
+                    provider: None,
                 });
                 self.arm(*body)?;
                 self.loops.pop();
@@ -402,20 +407,38 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 当前块是循环头：分出循环体与出口，循环体末尾回到头部。
-    fn looped(&mut self, header: BlockId, body: StatementId) -> Result<(), String> {
+    /// 当前块是循环头：分出循环体与出口，循环体末尾回到头部。带 source 借用时，正常耗尽
+    /// 经单独的块结束它再到出口，`break` 自行结束后直达出口，两条路径不会重复关闭。
+    fn looped(
+        &mut self,
+        header: BlockId,
+        body: StatementId,
+        provider: Option<koven_offline_kernel::input::BorrowId>,
+    ) -> Result<(), String> {
         let entry = self.block();
         let exit = self.block();
-        self.finish(Edge::Branch(entry, exit));
+        let done = if provider.is_some() {
+            self.block()
+        } else {
+            exit
+        };
+        self.finish(Edge::Branch(entry, done));
         self.current = entry;
         self.loops.push(Loop {
             header,
             exit,
             depth: self.scopes.len() - 1,
+            provider,
         });
         self.arm(body)?;
         self.loops.pop();
         self.finish(Edge::Goto(header));
+        if let Some(provider) = provider {
+            self.current = done;
+            self.push(Op::BorrowClose(provider), self.span);
+            self.loans[provider].open = false;
+            self.finish(Edge::Goto(exit));
+        }
         self.current = exit;
         Ok(())
     }
