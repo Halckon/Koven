@@ -69,12 +69,22 @@ fn simulate_flag_plan_full(
         let writes = plan.writes.get(&block_id);
         for stmt_idx in 0..stmt_count {
             // 1. 语句提交前先按旧标志决定是否执行覆盖析构
-            if let Some(ow) = plan.overwrites.get(&(block_id, stmt_idx))
-                && (ow.always_owned || *flags.get(&ow.owner).unwrap_or(&false))
-            {
-                overwrite_drops.push((step, stmt_idx, ow.owner));
+            if let Some(ow) = plan.overwrites.get(&(block_id, stmt_idx)) {
+                let should_drop = if ow.always_owned {
+                    true
+                } else {
+                    *flags.get(&ow.owner).unwrap_or_else(|| {
+                        panic!(
+                            "overwrite site ({block_id}, {stmt_idx}) reads undeclared flag for owner {}",
+                            ow.owner
+                        )
+                    })
+                };
+                if should_drop {
+                    overwrite_drops.push((step, stmt_idx, ow.owner));
+                }
             }
-            // 2. 应用该语句完成后的标志写入
+            // 2. 应用该语句完成后的标志写入（严禁写入未在 plan.flags 声明的标志）
             if let Some(block_writes) = writes {
                 for &FlagWrite {
                     statement,
@@ -83,7 +93,12 @@ fn simulate_flag_plan_full(
                 } in block_writes
                 {
                     if statement == stmt_idx {
-                        flags.insert(owner, owned);
+                        let slot = flags.get_mut(&owner).unwrap_or_else(|| {
+                            panic!(
+                                "FlagWrite at ({block_id}, {stmt_idx}) targets undeclared flag for owner {owner}"
+                            )
+                        });
+                        *slot = owned;
                     }
                 }
             }
@@ -94,7 +109,17 @@ fn simulate_flag_plan_full(
     let mut return_drops = Vec::new();
     if let Some(entries) = plan.returns.get(&exit_block) {
         for entry in entries {
-            if entry.always_owned || *flags.get(&entry.owner).unwrap_or(&false) {
+            let should_drop = if entry.always_owned {
+                true
+            } else {
+                *flags.get(&entry.owner).unwrap_or_else(|| {
+                    panic!(
+                        "return site at block {exit_block} reads undeclared flag for owner {}",
+                        entry.owner
+                    )
+                })
+            };
+            if should_drop {
                 return_drops.push(entry.owner);
             }
         }
@@ -360,15 +385,35 @@ fn simulate_flow_flag_plan_full(
         let stmt_count = input.blocks[block_id].statements.len();
         let writes = plan.writes.get(&block_id);
         for stmt_idx in 0..stmt_count {
-            if let Some(ow) = plan.overwrites.get(&(block_id, stmt_idx))
-                && (ow.always_owned || *flags.get(&ow.owner).unwrap_or(&false))
-            {
-                overwrite_drops.push((step, stmt_idx, ow.owner));
+            if let Some(ow) = plan.overwrites.get(&(block_id, stmt_idx)) {
+                let should_drop = if ow.always_owned {
+                    true
+                } else {
+                    *flags.get(&ow.owner).unwrap_or_else(|| {
+                        panic!(
+                            "flow overwrite site ({block_id}, {stmt_idx}) reads undeclared flag for owner {}",
+                            ow.owner
+                        )
+                    })
+                };
+                if should_drop {
+                    overwrite_drops.push((step, stmt_idx, ow.owner));
+                }
             }
-            if let Some(sd) = plan.storage_ends.get(&(block_id, stmt_idx))
-                && (sd.always_owned || *flags.get(&sd.owner).unwrap_or(&false))
-            {
-                storage_end_drops.push((step, stmt_idx, sd.owner));
+            if let Some(sd) = plan.storage_ends.get(&(block_id, stmt_idx)) {
+                let should_drop = if sd.always_owned {
+                    true
+                } else {
+                    *flags.get(&sd.owner).unwrap_or_else(|| {
+                        panic!(
+                            "flow storage_end site ({block_id}, {stmt_idx}) reads undeclared flag for owner {}",
+                            sd.owner
+                        )
+                    })
+                };
+                if should_drop {
+                    storage_end_drops.push((step, stmt_idx, sd.owner));
+                }
             }
             if let Some(block_writes) = writes {
                 for &FlagWrite {
@@ -378,7 +423,12 @@ fn simulate_flow_flag_plan_full(
                 } in block_writes
                 {
                     if statement == stmt_idx {
-                        flags.insert(owner, owned);
+                        let slot = flags.get_mut(&owner).unwrap_or_else(|| {
+                            panic!(
+                                "flow FlagWrite at ({block_id}, {stmt_idx}) targets undeclared flag for owner {owner}"
+                            )
+                        });
+                        *slot = owned;
                     }
                 }
             }
@@ -389,7 +439,17 @@ fn simulate_flow_flag_plan_full(
     let mut return_drops = Vec::new();
     if let Some(entries) = plan.returns.get(&exit_block) {
         for entry in entries {
-            if entry.always_owned || *flags.get(&entry.owner).unwrap_or(&false) {
+            let should_drop = if entry.always_owned {
+                true
+            } else {
+                *flags.get(&entry.owner).unwrap_or_else(|| {
+                    panic!(
+                        "flow return site at block {exit_block} reads undeclared flag for owner {}",
+                        entry.owner
+                    )
+                })
+            };
+            if should_drop {
                 return_drops.push(entry.owner);
             }
         }
@@ -581,6 +641,16 @@ fn t6_replace_from_and_self_assign_flag_plan_matches_trace_all_returns() {
 /// 与 `cleanup::trace::replay` 逐事件完全一致。
 #[test]
 fn t6_cyclic_flow_flags_matches_trace_replay_for_zero_one_two_iterations() {
+    let mk_replace = |src: usize, dst: usize, pos: usize| Op::ReplaceFrom {
+        source: koven_offline_kernel::input::Argument {
+            local: src,
+            span: Span {
+                start: pos,
+                end: pos + 1,
+            },
+        },
+        to: dst,
+    };
     let header_ops: Vec<Vec<Op>> = vec![vec![], vec![Op::Init(0)], vec![Op::ReplaceFresh(0)]];
     let body_ops: Vec<Vec<Op>> = vec![
         vec![],
@@ -588,6 +658,17 @@ fn t6_cyclic_flow_flags_matches_trace_replay_for_zero_one_two_iterations() {
         vec![Op::ReplaceFresh(0)],
         vec![Op::StorageLive(1), Op::Init(1), Op::StorageDead(1)],
         vec![Op::StorageLive(1), Op::ReplaceFresh(1), Op::StorageDead(1)],
+        vec![
+            Op::StorageLive(1),
+            Op::Transfer { from: 0, to: 1 },
+            Op::StorageDead(1),
+        ],
+        vec![
+            Op::StorageLive(1),
+            mk_replace(0, 1, 102),
+            Op::StorageDead(1),
+        ],
+        vec![mk_replace(0, 0, 102)],
         vec![Op::Move(0), Op::Init(0)],
     ];
     let exit_ops: Vec<Vec<Op>> = vec![vec![], vec![Op::Move(0)], vec![Op::ReplaceFresh(0)]];

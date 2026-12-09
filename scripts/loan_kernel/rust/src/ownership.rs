@@ -919,6 +919,22 @@ mod tests {
                         "T2 bound violated: transfers={transfers} > B*(1+2S)={bound} (B={reachable_blocks}, S={})",
                         input.locals.len()
                     );
+                    // Post-convergence fixed-point soundness: one more pass across every reachable
+                    // edge must not grow any successor entry state.
+                    for (id, entry_state) in incoming.iter().enumerate() {
+                        let Some(mut out) = entry_state.clone() else {
+                            continue;
+                        };
+                        transfer_block(&input, &input.blocks[id], &mut out, None)
+                            .expect("post-convergence transfer succeeds");
+                        for succ in input.blocks[id].edge.successors() {
+                            let mut succ_state = incoming[succ].clone();
+                            assert!(
+                                !merge(&mut succ_state, &out),
+                                "T2 fixed-point violated on edge {id} -> {succ}: flow_entries stopped early"
+                            );
+                        }
+                    }
                     max_transfers = max_transfers.max(transfers);
                     tested += 1;
                 }
