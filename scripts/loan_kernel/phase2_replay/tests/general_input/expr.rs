@@ -132,20 +132,14 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 子树中是否出现 `return`、`break`、`continue` 或 `?` 传播。
-    fn jumps(&self, expr: ExpressionId) -> Result<bool, String> {
+    /// 子树中是否出现 `?` 传播。
+    fn propagates(&self, expr: ExpressionId) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
         Ok(self.src.ast.expressions().iter().any(|(_, node)| {
             let inner = node.span();
             span.start() <= inner.start()
                 && inner.end() <= span.end()
-                && matches!(
-                    node.payload(),
-                    Expression::Return { .. }
-                        | Expression::Break { .. }
-                        | Expression::Continue { .. }
-                        | Expression::Propagate { .. }
-                )
+                && matches!(node.payload(), Expression::Propagate { .. })
         }))
     }
 
@@ -387,10 +381,10 @@ impl Builder<'_> {
                 return Err("general: jump inside an expression".into());
             }
             Expression::If { .. } | Expression::When { .. } => {
-                // 值位置的跳转会在外层调用只求值了部分实参时离开：前端认为已求值的 own 实参
-                // 已被取走（`continue` 后下一轮 L0131），投影尚未表达。
-                if self.jumps(expr)? {
-                    return Err("general: jump inside a control expression".into());
+                // 值位置的跳转在外层调用只求值了部分实参时离开，由 `abandon_pending` 取走已求值的
+                // own 实参；`?` 传播出口仍未建模。
+                if self.propagates(expr)? {
+                    return Err("general: propagation exit".into());
                 }
                 // 控制表达式的值若来自借用调用，前端按其用途报 L0163/L0164，投影无法核对。
                 self.reject_hidden_borrow_calls(expr)?;
@@ -650,6 +644,13 @@ impl Builder<'_> {
 
     /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
     fn call_operands(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
+        self.pending.push((self.loops.len(), Vec::new()));
+        let result = self.call_operands_in_frame(operands, span);
+        self.pending.pop();
+        result
+    }
+
+    fn call_operands_in_frame(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
         let mut parameters = Vec::new();
         let mut taken = Vec::new();
         for operand in operands {
@@ -724,6 +725,11 @@ impl Builder<'_> {
                         mode,
                     });
                     taken.push(Argument { local, span: at });
+                    if mode == Mode::Own
+                        && let Some((_, owned)) = self.pending.last_mut()
+                    {
+                        owned.push(Argument { local, span: at });
+                    }
                 }
                 Val::Borrowed if operand.mode == ParameterMode::Value => {
                     return Err("general: consumes a borrowed parameter".into());
@@ -790,6 +796,7 @@ impl Builder<'_> {
                 self.when(&entries, result)
             }
             Expression::Return { value, .. } => {
+                self.abandon_pending(0);
                 if let Some(value) = value {
                     self.returned(value)?;
                 }
@@ -801,6 +808,11 @@ impl Builder<'_> {
             }
             Expression::Break { .. } | Expression::Continue { .. } => {
                 let is_break = matches!(node.payload(), Expression::Break { .. });
+                let inside = self.loops.len();
+                if inside == 0 {
+                    return Err("general: jump outside a loop".into());
+                }
+                self.abandon_pending(inside);
                 let target = self.loops.last().ok_or("general: jump outside a loop")?;
                 let (to, depth, provider) = (
                     if is_break { target.exit } else { target.header },
@@ -816,6 +828,19 @@ impl Builder<'_> {
                 Ok(())
             }
             _ => self.read_expr(expr),
+        }
+    }
+
+    /// 跳转离开时，循环层数不少于 `loops` 的调用中已求值的 own 实参被取走（`return` 传 0，取走全部）。
+    fn abandon_pending(&mut self, loops: usize) {
+        let taken: Vec<Argument> = self
+            .pending
+            .iter()
+            .filter(|(depth, _)| *depth >= loops)
+            .flat_map(|(_, owned)| owned.iter().copied())
+            .collect();
+        for argument in taken {
+            self.push(Op::Move(argument.local), argument.span);
         }
     }
 

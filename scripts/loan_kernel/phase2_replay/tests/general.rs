@@ -98,10 +98,6 @@ fn constructs_that_touch_tracked_values_are_reported_out_of_scope() {
             "val r = Resource(1)\n    val k = maybe() ?: return",
             "jump inside an expression",
         ),
-        (
-            "val r = Resource(1)\n    val s = if (r.id > 0) 1 else return",
-            "jump inside a control expression",
-        ),
     ] {
         let source = format!("{base}fun run() {{\n    {body}\n}}\n");
         let error = match project(&source, "run") {

@@ -284,25 +284,17 @@ fn branch_tails_of_a_move_only_control_expression_are_moved() {
 
 #[test]
 fn shapes_the_projection_does_not_cover_stay_out_of_scope() {
-    // 借用形参、借用局部、借用元素作尾值（L0133），字段作尾值（L0132），值位置的跳转（`continue`
-    // 或 `break` 时已求值的 own 实参被取走，L0131），同一调用中再触及已保留的根，以及臂内的借用调用。
+    // 借用形参、借用局部、借用元素作尾值（L0133），字段作尾值（L0132），同一调用中再触及已保留的根，
+    // 以及臂内的借用调用。值位置的跳转见 general_control_jumps。
     for function in [
         "fun f(h: R, d: Boolean) { val y = if (d) h else R(1) }",
         "fun f(own h: H, d: Boolean) { borrow val b = view(h); val y = if (d) b else R(2) }",
         "fun f(own h: H, d: Boolean) { val y = if (d) { borrow val b = view(h); look(b); R(1) } else R(2); takeh(h) }",
         "fun f(own h: H, d: Boolean) { val y = if (d) { borrow val b = view(h); R(b.id) } else R(2); takeh(h) }",
         "fun f(own h: H, d: Boolean) { val y = if (d) h.r else R(1) }",
-        "fun f(own h: R, c: Boolean, d: Boolean) { var k = h; while (c) { two(k, if (d) { break } else { true }); k = R(1) }; take(k) }",
-        "fun f(own h: R, c: Boolean, d: Boolean) { var k = h; while (c) { two(k, if (d) { continue } else { true }); k = R(1) } }",
-        "fun f(own h: R, c: Boolean, d: Boolean) { while (c) { val x = if (d) { break } else { 1 } }; take(h) }",
-        "fun f(own h: R, c: Boolean, d: Boolean) { while (c) { val x = if (d) { continue } else { take(h); 1 } } }",
-        "fun f(own h: R, c: Boolean, d: Boolean) { while (c) { val x = if (d) { take(h); break } else { 1 } }; take(h) }",
         "fun f(own h: R, d: Boolean) { pair2(h, if (d) { take(h); return } else { true }) }",
-        "fun f(own h: R, d: Boolean) { two(h, if (d) { return } else { true }) }",
         "fun f(own h: R, d: Boolean) { two(h, if (d) { take(h); return } else { true }) }",
         "fun f(own h: R, d: Boolean) { two(h, if (d) look(h) else false) }",
-        "fun f(own h: R, d: Boolean) { val x = if (d) { return } else { 1 }; take(h) }",
-        "fun f(own h: R, d: Boolean) { val x = if (d) { take(h); return } else { 1 }; take(h) }",
         "fun f(own l: List<R>, d: Boolean) { for (r in l) { val y = if (d) r else R(1) } }",
     ] {
         assert!(

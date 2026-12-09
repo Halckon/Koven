@@ -84,6 +84,9 @@ struct Builder<'a> {
     inout_parameters: Vec<UnitSymbolId>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
+    /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
+    /// 离开时，前端认为这些实参已被取走（`continue` 后下一轮 L0131）。
+    pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
 }
 
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
@@ -145,6 +148,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             current: 0,
             scopes: vec![Vec::new()],
             loops: Vec::new(),
+            pending: Vec::new(),
             borrow_return: None,
             allowed_borrow_call: None,
             straight: false,
