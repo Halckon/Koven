@@ -127,6 +127,14 @@ impl UnitSession {
             .any(|source| source.uri().as_str() == uri.as_str())
     }
 
+    /// 判断是否存在以指定目录前缀开头的受管源 URI（用于目录删除时的热重载判定）。
+    pub(crate) fn contains_uri_prefix(&self, prefix: &str) -> bool {
+        self.config
+            .sources()
+            .iter()
+            .any(|source| source.uri().as_str().starts_with(prefix))
+    }
+
     /// 返回首个 base-only publication 集合。
     pub(crate) fn publications(&self) -> Result<Vec<UnitPublication>, UnitSessionError> {
         self.snapshot.publications_with_options(

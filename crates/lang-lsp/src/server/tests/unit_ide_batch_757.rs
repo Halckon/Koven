@@ -1,7 +1,10 @@
 use super::*;
 use crate::server::{ServerOptions, run_with_options};
 use lsp_types::{
-    NumberOrString, Range, RenameParams, TextDocumentPositionParams, WorkspaceEdit, request::Rename,
+    DidChangeWatchedFilesParams, DocumentSymbolParams, FileChangeType, FileEvent, NumberOrString,
+    Range, RenameParams, TextDocumentPositionParams, WorkspaceEdit, WorkspaceFolder,
+    notification::DidChangeWatchedFiles,
+    request::{DocumentSymbolRequest, Rename},
 };
 
 #[test]
@@ -323,4 +326,106 @@ fn incremental_did_change_invalid_range_logs_position_mapping_error() {
         .join()
         .expect("server thread")
         .expect("clean exit");
+}
+
+#[test]
+fn watched_files_ignores_non_koven_create_and_delete_without_reloading() {
+    let tmp_dir =
+        std::env::temp_dir().join(format!("koven_lsp_batch761_non_ko_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("src")).expect("mkdir");
+    let tmp_dir = std::fs::canonicalize(&tmp_dir).expect("canonical tmp");
+    std::fs::write(
+        tmp_dir.join("project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("manifest");
+    let main_path = tmp_dir.join("src/main.ko");
+    std::fs::write(&main_path, "fun main(): Int = 1\n").expect("write main");
+
+    let root_uri: lsp_types::Uri = format!("file://{}", tmp_dir.display())
+        .parse()
+        .expect("root uri");
+    let main_uri: lsp_types::Uri = format!("file://{}", main_path.display())
+        .parse()
+        .expect("main uri");
+    let readme_uri: lsp_types::Uri = format!("file://{}/README.md", tmp_dir.display())
+        .parse()
+        .expect("readme uri");
+    let notes_uri: lsp_types::Uri = format!("file://{}/notes.txt", tmp_dir.display())
+        .parse()
+        .expect("notes uri");
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| {
+        run_with_options(
+            server,
+            ServerOptions {
+                workspace_manifest: true,
+                diagnostic_context: false,
+            },
+        )
+    });
+
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(1_i32),
+            method: Initialize::METHOD.to_owned(),
+            params: serde_json::to_value(InitializeParams {
+                workspace_folders: Some(vec![WorkspaceFolder {
+                    uri: root_uri,
+                    name: "demo".to_owned(),
+                }]),
+                ..InitializeParams::default()
+            })
+            .expect("params"),
+        }))
+        .expect("init");
+    let _ = receive_response(&client);
+    send_notification(
+        &client,
+        Initialized::METHOD,
+        serde_json::to_value(InitializedParams {}).expect("initialized"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // Send CREATED/DELETED for non-Koven files; must NOT trigger a workspace reload or diagnostics publish.
+    send_notification(
+        &client,
+        DidChangeWatchedFiles::METHOD,
+        serde_json::to_value(DidChangeWatchedFilesParams {
+            changes: vec![
+                FileEvent::new(readme_uri, FileChangeType::CREATED),
+                FileEvent::new(notes_uri, FileChangeType::DELETED),
+            ],
+        })
+        .expect("watched"),
+    );
+
+    // Follow immediately with a documentSymbol request: the very next message must be its Response,
+    // not a spurious publishDiagnostics notification from an unnecessary full reload.
+    send_request(
+        &client,
+        RequestId::from(1210_i32),
+        DocumentSymbolRequest::METHOD,
+        serde_json::to_value(DocumentSymbolParams {
+            text_document: TextDocumentIdentifier::new(main_uri),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("doc symbols"),
+    );
+    let next_msg = client.receiver.recv_timeout(TIMEOUT).expect("next message");
+    assert!(
+        matches!(next_msg, Message::Response(ref r) if r.id == RequestId::from(1210_i32)),
+        "expected direct documentSymbol response without spurious reload diagnostics, got: {next_msg:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }

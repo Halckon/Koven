@@ -21,6 +21,35 @@ fn collect_open_overlays(docs: &BTreeMap<String, OpenDocument>) -> BTreeMap<Stri
     overlays
 }
 
+fn is_workspace_reload_event(ev: &lsp_types::FileEvent, state: &SessionState) -> bool {
+    let uri = ev.uri.as_str();
+    if uri.ends_with("/project.toml") {
+        return true;
+    }
+    if !matches!(ev.typ, FileChangeType::CREATED | FileChangeType::DELETED) {
+        return false;
+    }
+    if uri.ends_with(".ko") {
+        return true;
+    }
+    if ev.typ == FileChangeType::CREATED
+        && workspace_manifest::file_uri_to_path(&ev.uri).is_some_and(|path| path.is_dir())
+    {
+        return true;
+    }
+    if ev.typ == FileChangeType::DELETED
+        && let SessionState::Unit { session, .. } = state
+    {
+        let prefix = if uri.ends_with('/') {
+            uri.to_owned()
+        } else {
+            format!("{uri}/")
+        };
+        return session.contains_uri_prefix(&prefix);
+    }
+    false
+}
+
 pub(super) fn handle_watched_files(
     connection: &Connection,
     notification: Notification,
@@ -29,10 +58,10 @@ pub(super) fn handle_watched_files(
     initialize_params: &InitializeParams,
 ) -> Result<(), NotificationError> {
     let params: DidChangeWatchedFilesParams = serde_json::from_value(notification.params)?;
-    let needs_full_reload = params.changes.iter().any(|ev| {
-        ev.uri.as_str().ends_with("/project.toml")
-            || matches!(ev.typ, FileChangeType::CREATED | FileChangeType::DELETED)
-    });
+    let needs_full_reload = params
+        .changes
+        .iter()
+        .any(|ev| is_workspace_reload_event(ev, state));
     if needs_full_reload {
         let Ok(discovered) = workspace_manifest::discover_source_set(initialize_params) else {
             return Ok(());
