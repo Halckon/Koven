@@ -69,12 +69,22 @@ fn simulate_flag_plan_full(
         let writes = plan.writes.get(&block_id);
         for stmt_idx in 0..stmt_count {
             // 1. 语句提交前先按旧标志决定是否执行覆盖析构
-            if let Some(ow) = plan.overwrites.get(&(block_id, stmt_idx))
-                && (ow.always_owned || *flags.get(&ow.owner).unwrap_or(&false))
-            {
-                overwrite_drops.push((step, stmt_idx, ow.owner));
+            if let Some(ow) = plan.overwrites.get(&(block_id, stmt_idx)) {
+                let should_drop = if ow.always_owned {
+                    true
+                } else {
+                    *flags.get(&ow.owner).unwrap_or_else(|| {
+                        panic!(
+                            "overwrite site ({block_id}, {stmt_idx}) reads undeclared flag for owner {}",
+                            ow.owner
+                        )
+                    })
+                };
+                if should_drop {
+                    overwrite_drops.push((step, stmt_idx, ow.owner));
+                }
             }
-            // 2. 应用该语句完成后的标志写入
+            // 2. 应用该语句完成后的标志写入（严禁写入未在 plan.flags 声明的标志）
             if let Some(block_writes) = writes {
                 for &FlagWrite {
                     statement,
@@ -83,7 +93,12 @@ fn simulate_flag_plan_full(
                 } in block_writes
                 {
                     if statement == stmt_idx {
-                        flags.insert(owner, owned);
+                        let slot = flags.get_mut(&owner).unwrap_or_else(|| {
+                            panic!(
+                                "FlagWrite at ({block_id}, {stmt_idx}) targets undeclared flag for owner {owner}"
+                            )
+                        });
+                        *slot = owned;
                     }
                 }
             }
@@ -94,7 +109,17 @@ fn simulate_flag_plan_full(
     let mut return_drops = Vec::new();
     if let Some(entries) = plan.returns.get(&exit_block) {
         for entry in entries {
-            if entry.always_owned || *flags.get(&entry.owner).unwrap_or(&false) {
+            let should_drop = if entry.always_owned {
+                true
+            } else {
+                *flags.get(&entry.owner).unwrap_or_else(|| {
+                    panic!(
+                        "return site at block {exit_block} reads undeclared flag for owner {}",
+                        entry.owner
+                    )
+                })
+            };
+            if should_drop {
                 return_drops.push(entry.owner);
             }
         }
@@ -342,4 +367,396 @@ fn cyclic_cfg_check_flow_and_flow_flags_verdicts_agree() {
 
     assert_eq!(total_tested, 2 * body_ops.len() * 3);
     assert!(accepted >= 5, "expected valid cyclic CFGs, got {accepted}");
+}
+
+type DropSite = (usize, usize, usize);
+
+/// 沿一条具体返回路径完整模拟 `FlowFlagPlan`（覆盖 `overwrites`、`storage_ends`、`returns` 三类清理点）。
+fn simulate_flow_flag_plan_full(
+    input: &Input,
+    plan: &cleanup::FlowFlagPlan,
+    path: &[usize],
+) -> (Vec<DropSite>, Vec<DropSite>, Vec<usize>) {
+    let mut flags: BTreeMap<usize, bool> = plan.flags.iter().map(|&id| (id, false)).collect();
+    let mut overwrite_drops = Vec::new();
+    let mut storage_end_drops = Vec::new();
+
+    for (step, &block_id) in path.iter().enumerate() {
+        let stmt_count = input.blocks[block_id].statements.len();
+        let writes = plan.writes.get(&block_id);
+        for stmt_idx in 0..stmt_count {
+            if let Some(ow) = plan.overwrites.get(&(block_id, stmt_idx)) {
+                let should_drop = if ow.always_owned {
+                    true
+                } else {
+                    *flags.get(&ow.owner).unwrap_or_else(|| {
+                        panic!(
+                            "flow overwrite site ({block_id}, {stmt_idx}) reads undeclared flag for owner {}",
+                            ow.owner
+                        )
+                    })
+                };
+                if should_drop {
+                    overwrite_drops.push((step, stmt_idx, ow.owner));
+                }
+            }
+            if let Some(sd) = plan.storage_ends.get(&(block_id, stmt_idx)) {
+                let should_drop = if sd.always_owned {
+                    true
+                } else {
+                    *flags.get(&sd.owner).unwrap_or_else(|| {
+                        panic!(
+                            "flow storage_end site ({block_id}, {stmt_idx}) reads undeclared flag for owner {}",
+                            sd.owner
+                        )
+                    })
+                };
+                if should_drop {
+                    storage_end_drops.push((step, stmt_idx, sd.owner));
+                }
+            }
+            if let Some(block_writes) = writes {
+                for &FlagWrite {
+                    statement,
+                    owner,
+                    owned,
+                } in block_writes
+                {
+                    if statement == stmt_idx {
+                        let slot = flags.get_mut(&owner).unwrap_or_else(|| {
+                            panic!(
+                                "flow FlagWrite at ({block_id}, {stmt_idx}) targets undeclared flag for owner {owner}"
+                            )
+                        });
+                        *slot = owned;
+                    }
+                }
+            }
+        }
+    }
+
+    let exit_block = *path.last().expect("non-empty return path");
+    let mut return_drops = Vec::new();
+    if let Some(entries) = plan.returns.get(&exit_block) {
+        for entry in entries {
+            let should_drop = if entry.always_owned {
+                true
+            } else {
+                *flags.get(&entry.owner).unwrap_or_else(|| {
+                    panic!(
+                        "flow return site at block {exit_block} reads undeclared flag for owner {}",
+                        entry.owner
+                    )
+                })
+            };
+            if should_drop {
+                return_drops.push(entry.owner);
+            }
+        }
+    }
+    (overwrite_drops, storage_end_drops, return_drops)
+}
+
+/// T6 显式存储寿命扩展：在含 `StorageLive` / `StorageDead` 的 4 块 2 槽菱形 DAG 上，
+/// 核对 `cleanup::dag_flags` 模拟的 `Overwrite`、`StorageDead`、`Return` 三类动作
+/// 与 `trace::all_returns` 逐路径完全一致。
+#[test]
+fn t6_scoped_storage_dag_flags_matches_trace_all_returns() {
+    let branch_ops: Vec<Vec<Op>> = vec![
+        vec![],
+        vec![Op::Init(1)],
+        vec![Op::Move(0)],
+        vec![Op::ReplaceFresh(0)],
+        vec![Op::Init(1), Op::Move(1)],
+        vec![Op::Init(1), Op::ReplaceFresh(1)],
+    ];
+
+    let mut checked_dags = 0usize;
+    let mut checked_storage_ends = 0usize;
+    let mut checked_overwrites = 0usize;
+
+    // local 0: root mutable; local 1: explicit scoped mutable
+    for b1 in &branch_ops {
+        for b2 in &branch_ops {
+            let input = Input {
+                source_len: 1000,
+                types: vec![TypeClass::LexicalResource],
+                locals: vec![
+                    Local {
+                        ty: 0,
+                        mutable: true,
+                        scoped: false,
+                    },
+                    Local {
+                        ty: 0,
+                        mutable: true,
+                        scoped: true,
+                    },
+                ],
+                callees: vec![],
+                entry: 0,
+                blocks: vec![
+                    mk_block(
+                        vec![Op::Init(0), Op::StorageLive(1)],
+                        Edge::Branch(1, 2),
+                        10,
+                    ),
+                    mk_block(b1.clone(), Edge::Goto(3), 100),
+                    mk_block(b2.clone(), Edge::Goto(3), 200),
+                    mk_block(vec![Op::StorageDead(1)], Edge::Return, 300),
+                ],
+            };
+            let Ok(flag_plan) = cleanup::dag_flags(&input) else {
+                continue;
+            };
+            let full_traces = trace::all_returns(&input).expect("trace::all_returns succeeds");
+            checked_dags += 1;
+
+            for (path, events) in &full_traces {
+                let expected_overwrites: Vec<(usize, usize, usize)> = events
+                    .iter()
+                    .filter(|ev| ev.disposition == trace::Disposition::Overwrite)
+                    .map(|ev| (ev.step, ev.statement, ev.owner))
+                    .collect();
+                let expected_storage_ends: Vec<(usize, usize, usize)> = events
+                    .iter()
+                    .filter(|ev| ev.disposition == trace::Disposition::StorageDead)
+                    .map(|ev| (ev.step, ev.statement, ev.owner))
+                    .collect();
+                let expected_returns: Vec<usize> = events
+                    .iter()
+                    .filter(|ev| ev.disposition == trace::Disposition::Return)
+                    .map(|ev| ev.owner)
+                    .collect();
+
+                let (actual_overwrites, actual_storage_ends, actual_returns) =
+                    simulate_flow_flag_plan_full(&input, &flag_plan, path);
+                assert_eq!(
+                    actual_overwrites, expected_overwrites,
+                    "T6 scoped overwrite mismatch on path {path:?}"
+                );
+                assert_eq!(
+                    actual_storage_ends, expected_storage_ends,
+                    "T6 scoped storage_end mismatch on path {path:?}"
+                );
+                assert_eq!(
+                    actual_returns, expected_returns,
+                    "T6 scoped return mismatch on path {path:?}"
+                );
+                checked_overwrites += expected_overwrites.len();
+                checked_storage_ends += expected_storage_ends.len();
+            }
+        }
+    }
+
+    assert!(
+        checked_dags >= 20 && checked_storage_ends >= 20 && checked_overwrites >= 10,
+        "expected rich scoped-storage coverage, got {checked_dags} DAGs / {checked_storage_ends} storage_ends / {checked_overwrites} overwrites"
+    );
+}
+
+/// T6 `ReplaceFrom` 扩展：在含跨槽赋值与同槽自赋值（`source == to`）的菱形 DAG 上，
+/// 核对 `cleanup::return_flags` 的 `Overwrite` 与 `Return` 动作与 `trace::all_returns` 逐路径一致。
+#[test]
+fn t6_replace_from_and_self_assign_flag_plan_matches_trace_all_returns() {
+    let mk_replace = |src: usize, dst: usize, pos: usize| Op::ReplaceFrom {
+        source: koven_offline_kernel::input::Argument {
+            local: src,
+            span: Span {
+                start: pos,
+                end: pos + 1,
+            },
+        },
+        to: dst,
+    };
+
+    let mut checked_dags = 0usize;
+    let mut checked_overwrites = 0usize;
+
+    // 0: Init(0), optional Init(1) -> Branch(1, 2) -> 3 (ReplaceFrom) -> Return
+    let b0_pool = [vec![Op::Init(0)], vec![Op::Init(0), Op::Init(1)]];
+    let branch_pool = [vec![], vec![Op::Init(1)], vec![Op::Move(1)]];
+    let b3_pool = [
+        vec![mk_replace(0, 1, 300)], // cross-slot replace (target may be owned or empty)
+        vec![mk_replace(0, 0, 300)], // self-assignment (must NOT drop slot 0)
+    ];
+
+    for b0 in &b0_pool {
+        for b1 in &branch_pool {
+            for b2 in &branch_pool {
+                for b3 in &b3_pool {
+                    let input = mk_input(
+                        2,
+                        vec![
+                            mk_block(b0.clone(), Edge::Branch(1, 2), 10),
+                            mk_block(b1.clone(), Edge::Goto(3), 100),
+                            mk_block(b2.clone(), Edge::Goto(3), 200),
+                            mk_block(b3.clone(), Edge::Return, 300),
+                        ],
+                    );
+                    let Ok(valid) = validate(input.clone()) else {
+                        continue;
+                    };
+                    let Ok(checked) = analyze(valid) else {
+                        continue;
+                    };
+                    let full_plan = cleanup::plan(&checked).unwrap();
+                    let full_traces = trace::all_returns(&input).unwrap();
+                    let flag_plan = cleanup::return_flags(&checked).unwrap();
+                    checked_dags += 1;
+
+                    for (path, actions) in &full_plan {
+                        let expected_owners: Vec<usize> = actions.iter().map(|a| a.owner).collect();
+                        let expected_overwrites: Vec<(usize, usize, usize)> = full_traces[path]
+                            .iter()
+                            .filter(|ev| ev.disposition == trace::Disposition::Overwrite)
+                            .map(|ev| (ev.step, ev.statement, ev.owner))
+                            .collect();
+                        let (actual_overwrites, actual_owners) =
+                            simulate_flag_plan_full(&input, &flag_plan, path);
+                        assert_eq!(
+                            actual_overwrites, expected_overwrites,
+                            "T6 ReplaceFrom overwrite mismatch on path {path:?}"
+                        );
+                        assert_eq!(
+                            actual_owners, expected_owners,
+                            "T6 ReplaceFrom return mismatch on path {path:?}"
+                        );
+                        checked_overwrites += expected_overwrites.len();
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        checked_dags >= 10 && checked_overwrites >= 6,
+        "expected ReplaceFrom DAG & overwrite coverage, got {checked_dags} DAGs / {checked_overwrites} overwrites"
+    );
+}
+
+/// T6 循环回边扩展：在带回边的 3 块 2 槽（含显式 `StorageLive` / `StorageDead` / `ReplaceFresh`）循环 CFG 上，
+/// 对 0 轮（`[0, 2]`）、1 轮（`[0, 1, 0, 2]`）与 2 轮（`[0, 1, 0, 1, 0, 2]`）展开轨迹，
+/// 核对 `cleanup::flow_flags` 模拟的 `Overwrite`、`StorageDead`、`Return` 三类动作
+/// 与 `cleanup::trace::replay` 逐事件完全一致。
+#[test]
+fn t6_cyclic_flow_flags_matches_trace_replay_for_zero_one_two_iterations() {
+    let mk_replace = |src: usize, dst: usize, pos: usize| Op::ReplaceFrom {
+        source: koven_offline_kernel::input::Argument {
+            local: src,
+            span: Span {
+                start: pos,
+                end: pos + 1,
+            },
+        },
+        to: dst,
+    };
+    let header_ops: Vec<Vec<Op>> = vec![vec![], vec![Op::Init(0)], vec![Op::ReplaceFresh(0)]];
+    let body_ops: Vec<Vec<Op>> = vec![
+        vec![],
+        vec![Op::Move(0)],
+        vec![Op::ReplaceFresh(0)],
+        vec![Op::StorageLive(1), Op::Init(1), Op::StorageDead(1)],
+        vec![Op::StorageLive(1), Op::ReplaceFresh(1), Op::StorageDead(1)],
+        vec![
+            Op::StorageLive(1),
+            Op::Transfer { from: 0, to: 1 },
+            Op::StorageDead(1),
+        ],
+        vec![
+            Op::StorageLive(1),
+            mk_replace(0, 1, 102),
+            Op::StorageDead(1),
+        ],
+        vec![mk_replace(0, 0, 102)],
+        vec![Op::Move(0), Op::Init(0)],
+    ];
+    let exit_ops: Vec<Vec<Op>> = vec![vec![], vec![Op::Move(0)], vec![Op::ReplaceFresh(0)]];
+
+    let mut checked_cfgs = 0usize;
+    let mut checked_traces = 0usize;
+    let mut checked_overwrites = 0usize;
+    let mut checked_storage_ends = 0usize;
+
+    // Loop shape: 0 (header) -> Branch(1 body, 2 exit); 1 -> Goto(0 back-edge); 2 -> Return
+    for h_op in &header_ops {
+        for b_op in &body_ops {
+            for e_op in &exit_ops {
+                let input = Input {
+                    source_len: 1000,
+                    types: vec![TypeClass::LexicalResource],
+                    locals: vec![
+                        Local {
+                            ty: 0,
+                            mutable: true,
+                            scoped: false,
+                        },
+                        Local {
+                            ty: 0,
+                            mutable: true,
+                            scoped: true,
+                        },
+                    ],
+                    callees: vec![],
+                    entry: 0,
+                    blocks: vec![
+                        mk_block(h_op.clone(), Edge::Branch(1, 2), 10),
+                        mk_block(b_op.clone(), Edge::Goto(0), 100),
+                        mk_block(e_op.clone(), Edge::Return, 200),
+                    ],
+                };
+
+                let Ok(flag_plan) = cleanup::flow_flags(&input) else {
+                    continue;
+                };
+                let replay = trace::Replay::new(&input).expect("accepted cyclic CFG replays");
+                checked_cfgs += 1;
+
+                for path in [vec![0, 2], vec![0, 1, 0, 2], vec![0, 1, 0, 1, 0, 2]] {
+                    let events = replay.replay(&path).expect("valid loop unroll path");
+                    let expected_overwrites: Vec<DropSite> = events
+                        .iter()
+                        .filter(|ev| ev.disposition == trace::Disposition::Overwrite)
+                        .map(|ev| (ev.step, ev.statement, ev.owner))
+                        .collect();
+                    let expected_storage_ends: Vec<DropSite> = events
+                        .iter()
+                        .filter(|ev| ev.disposition == trace::Disposition::StorageDead)
+                        .map(|ev| (ev.step, ev.statement, ev.owner))
+                        .collect();
+                    let expected_returns: Vec<usize> = events
+                        .iter()
+                        .filter(|ev| ev.disposition == trace::Disposition::Return)
+                        .map(|ev| ev.owner)
+                        .collect();
+
+                    let (actual_overwrites, actual_storage_ends, actual_returns) =
+                        simulate_flow_flag_plan_full(&input, &flag_plan, &path);
+                    assert_eq!(
+                        actual_overwrites, expected_overwrites,
+                        "T6 cyclic overwrite mismatch on path {path:?}"
+                    );
+                    assert_eq!(
+                        actual_storage_ends, expected_storage_ends,
+                        "T6 cyclic storage_end mismatch on path {path:?}"
+                    );
+                    assert_eq!(
+                        actual_returns, expected_returns,
+                        "T6 cyclic return mismatch on path {path:?}"
+                    );
+                    checked_overwrites += expected_overwrites.len();
+                    checked_storage_ends += expected_storage_ends.len();
+                    checked_traces += 1;
+                }
+            }
+        }
+    }
+
+    assert!(
+        checked_cfgs >= 12
+            && checked_traces >= 36
+            && checked_overwrites >= 12
+            && checked_storage_ends >= 6,
+        "expected rich cyclic flow_flags coverage, got {checked_cfgs} CFGs / {checked_traces} traces / {checked_overwrites} overwrites / {checked_storage_ends} storage_ends"
+    );
 }

@@ -48,8 +48,15 @@ mod t1_exhaustive_tests {
 
     fn merged(a: &[Availability], b: &[Availability]) -> (Vec<Availability>, bool) {
         let mut lhs: Slots = a.to_vec().into();
+        let before = Rc::clone(&lhs);
         let rhs: Slots = b.to_vec().into();
         let changed = merge_slots(&mut lhs, &rhs);
+        if !changed {
+            assert!(
+                Rc::ptr_eq(&lhs, &before),
+                "merge_slots must preserve Rc sharing when changed == false"
+            );
+        }
         ((*lhs).clone(), changed)
     }
 
