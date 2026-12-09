@@ -9,7 +9,10 @@ use lang_frontend::{
         AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart,
         WhenCondition, WhenEntry,
     },
-    type_checking::{ParameterMode, RcOperationKind, UnitCallReceiverOrigin, UnitExpressionId},
+    type_checking::{
+        CallableResultSource, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
+        UnitCallTarget, UnitExpressionId, UnitTypeId,
+    },
 };
 
 /// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
@@ -20,6 +23,7 @@ fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
         mode,
         marker: None,
         receiver: false,
+        borrow_argument: None,
     }
 }
 
@@ -31,6 +35,9 @@ struct Operand {
     /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
     /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
     receiver: bool,
+    /// 无 receiver、指向源码声明的一般调用的实参：外层调用与形参类型。只有这里的借用调用
+    /// 结果可作 Borrow 实参投影；内建操作与方法调用中的同类写法前端报 L0163/L0164。
+    borrow_argument: Option<(ExpressionId, UnitTypeId)>,
 }
 
 impl Builder<'_> {
@@ -237,6 +244,7 @@ impl Builder<'_> {
                 if self.touches(expr)? {
                     return Err("general: lambda captures a tracked value".into());
                 }
+                self.reject_hidden_borrow_calls(expr)?;
                 // 可变捕获与同一调用中其他实参的别名冲突未建模；体内有写入的 lambda 一律范围外。
                 let span = self.src.expression(expr)?.span();
                 if self.src.ast.expressions().iter().any(|(_, node)| {
@@ -330,6 +338,7 @@ impl Builder<'_> {
                 if self.touches(expr)? || self.jumps(expr)? {
                     return Err("general: control flow inside an expression".into());
                 }
+                self.reject_hidden_borrow_calls(expr)?;
             }
             Expression::Propagate { .. } => {
                 return Err("general: propagation exit".into());
@@ -402,6 +411,13 @@ impl Builder<'_> {
         let id = self.src.id(expr);
         let mut operands = Vec::new();
         if let Some(call) = self.src.typed.call(id) {
+            // 借用结果的延续（绑定、交付、成员读取）由前端以 L0163/L0164 限制，根级内核不表达；
+            // 只有已证明来源的返回调用与满足前端准入子集的 Borrow 实参可以投影。
+            if !matches!(call.result_source(), CallableResultSource::Owned)
+                && self.allowed_borrow_call != Some(expr)
+            {
+                return Err("general: borrowed call result outside a proven return".into());
+            }
             if let Some(receiver) = call.receiver() {
                 if let UnitCallReceiverOrigin::Expression(receiver_expr) = receiver.origin() {
                     operands.push(Operand {
@@ -409,11 +425,19 @@ impl Builder<'_> {
                         mode: receiver.mode(),
                         marker: None,
                         receiver: true,
+                        borrow_argument: None,
                     });
                 }
             } else if !matches!(self.src.expression(callee)?.payload(), Expression::Name) {
                 self.read_expr(callee)?;
             }
+            // 外层调用自身返回借用时，前端不放行其实参中的借用调用（L0164）。
+            let free = call.receiver().is_none()
+                && matches!(call.result_source(), CallableResultSource::Owned)
+                && matches!(
+                    call.target(),
+                    UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                );
             let mut by_argument: Vec<_> = call.arguments().to_vec();
             by_argument.sort_by_key(|binding| binding.argument_index());
             if by_argument.len() != arguments.len() {
@@ -428,6 +452,7 @@ impl Builder<'_> {
                         _ => None,
                     },
                     receiver: false,
+                    borrow_argument: free.then_some((expr, binding.parameter_type())),
                 });
             }
         } else if let Some(construction) = self.src.typed.construction(id) {
@@ -439,6 +464,7 @@ impl Builder<'_> {
                     mode: argument.mode(),
                     marker: None,
                     receiver: false,
+                    borrow_argument: None,
                 });
             }
         } else if let Some(found) = self.intrinsic_operands(id, &arguments)? {
@@ -474,6 +500,7 @@ impl Builder<'_> {
                         mode: *mode,
                         marker: None,
                         receiver: false,
+                        borrow_argument: None,
                     })
                     .collect();
                 (None, rest)
@@ -581,6 +608,8 @@ impl Builder<'_> {
                 // 根级模型未表达。
                 return Err("general: exclusive borrow of an untracked place".into());
             } else if let Some((local, at)) = self.member_root(operand.value)? {
+                // 字段与下标链不逐项投影，下标中的借用调用须单独排除。
+                self.reject_hidden_borrow_calls(operand.value)?;
                 // 成员的共享借用投影成根的 Shared 借用：仍要求根可用，并与同一调用中
                 // 整根的交付或独占借用冲突。
                 parameters.push(Parameter {
@@ -598,6 +627,25 @@ impl Builder<'_> {
                 && self.mentions(operand.value, &earlier)?
             {
                 return Err("general: operand touches a root reserved by the same call".into());
+            }
+            if operand.mode == ParameterMode::Borrow
+                && let Some((outer, parameter)) = operand.borrow_argument
+                && let Some((call, root)) = self.borrow_argument(operand.value, outer, parameter)?
+            {
+                // 借用调用的结果作为 Borrow 实参：先求值该调用，再把来源根作为本次调用的共享借用
+                // 保留到调用结束，与字段实参相同。
+                self.allowed_borrow_call = Some(call);
+                let inner = self.value(operand.value);
+                self.allowed_borrow_call = None;
+                inner?;
+                if let Some(Val::Place(local, at)) = self.name(root)? {
+                    parameters.push(Parameter {
+                        ty: self.locals[local].ty,
+                        mode,
+                    });
+                    taken.push(Argument { local, span: at });
+                }
+                continue;
             }
             match self.value(operand.value)? {
                 Val::Place(local, mut at) => {
@@ -677,7 +725,7 @@ impl Builder<'_> {
             }
             Expression::Return { value, .. } => {
                 if let Some(value) = value {
-                    self.consume(value)?;
+                    self.returned(value)?;
                 }
                 self.close_to(0);
                 self.jump(Edge::Return);
