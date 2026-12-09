@@ -21,6 +21,7 @@ fun takeb(own r: R): Boolean = true\n\
 fun takeh(own h: H): Boolean = true\n\
 fun takel(own l: List<R>): Boolean = true\n\
 fun look(r: R): Boolean = true\n\
+fun lookn(r: R?): Boolean = true\n\
 fun lookh(h: H): Boolean = true\n\
 fun poke(inout r: R): Boolean = true\n\
 fun two(own a: R, b: Boolean) {}\n\
@@ -237,6 +238,27 @@ fn shapes_the_branches_do_not_cover_stay_out_of_scope() {
         "fun f(own h: R?, own k: R, c: Boolean) { val x = h ?: k }",
         // L0131 "k" @56：即使在 Borrow 实参位置，`?:` 也会移出被选中的臂；只读取会静默接受。
         "fun f(own h: R?, own k: R) { val b = look(h ?: k); take(k) }",
+    ] {
+        assert!(
+            project(&format!("{PRE}{function}\n"), "f").is_err(),
+            "{function}"
+        );
+    }
+}
+
+#[test]
+fn non_null_and_elvis_operands_stay_out_of_scope_in_read_positions() {
+    // 前端在成员 receiver、Borrow 实参、条件与字符串插值中同样把 `h!!` 与 `?:` 的臂视为移出，
+    // 随后再用 `h` 报 L0131；只投影读取会静默接受（第四切片复审发现，前两例是主干已有的写法）。
+    for function in [
+        "fun f(own h: R?, c: Boolean) { look(h!!); lookn(h) }",
+        "fun f(own h: R?, c: Boolean) { look(h ?: R(1)); lookn(h) }",
+        "fun f(own h: R?, c: Boolean) { if (h!!.id > 0) { }; lookn(h) }",
+        "fun f(own h: R?, c: Boolean) { val s = \"${h!!.id}\"; lookn(h) }",
+        "fun f(own h: R?, c: Boolean) { val b = (h!!.id > 0) && c; lookn(h) }",
+        "fun f(own h: R?, c: Boolean) { while (c && h!!.id > 0) { } }",
+        "fun f(own h: R?, c: Boolean) { val b = c || look(h!!); lookn(h) }",
+        "fun f(own h: R?, c: Boolean) { val b = c && (h ?: R(1)).id > 0; lookn(h) }",
     ] {
         assert!(
             project(&format!("{PRE}{function}\n"), "f").is_err(),

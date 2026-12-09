@@ -290,7 +290,12 @@ impl Builder<'_> {
                     return Err("general: lambda writes a captured place".into());
                 }
             }
-            Expression::Prefix { operand, .. } | Expression::NonNullAssert { operand, .. } => {
+            Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
+            Expression::NonNullAssert { operand, .. } => {
+                // 前端在读取位置（成员 receiver、Borrow 实参、条件）同样把 `!!` 的操作数移出。
+                if self.touches(*operand)? {
+                    return Err("general: non-null or elvis operand moves a tracked value".into());
+                }
                 self.read_expr(*operand)?
             }
             Expression::Cast { expression, .. } | Expression::TypeTest { expression, .. } => {
@@ -303,9 +308,11 @@ impl Builder<'_> {
                 ..
             } => {
                 let (left, right, operator) = (*left, *right, *operator);
-                if operator == BinaryOperator::Elvis && self.touches(right)? {
-                    // `?:` 即使在 Borrow 实参位置也会移出被选中的臂（前端 L0131），各臂交出的值去向未建模。
-                    return Err("general: short-circuit operand touches a tracked value".into());
+                if operator == BinaryOperator::Elvis
+                    && (self.touches(left)? || self.touches(right)?)
+                {
+                    // `?:` 即使在读取位置也会移出被选中的臂（前端 L0131），各臂交出的值去向未建模。
+                    return Err("general: non-null or elvis operand moves a tracked value".into());
                 }
                 self.read_expr(left)?;
                 if matches!(
