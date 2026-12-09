@@ -766,3 +766,135 @@ fn implementation_of_interface_method_includes_sub_interface_default_and_skips_a
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn semantic_tokens_colors_import_alias_declaration_with_target_token_type() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "koven_lsp_batch770_import_alias_tokens_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("src/lib")).expect("mkdir lib");
+    std::fs::create_dir_all(tmp_dir.join("src/app")).expect("mkdir app");
+    let tmp_dir = std::fs::canonicalize(&tmp_dir).expect("canonical tmp");
+    std::fs::write(
+        tmp_dir.join("project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("manifest");
+    let lib_path = tmp_dir.join("src/lib/types.ko");
+    let app_path = tmp_dir.join("src/app/main.ko");
+    std::fs::write(
+        &lib_path,
+        "package lib\npublic class Point(val x: Int)\npublic fun make(x: Int): Point = Point(x)\n",
+    )
+    .expect("write lib");
+    let app_src = "package app\nimport lib.Point as Pt\nimport lib.make as createPt\nfun demo(): Pt = createPt(1)\n";
+    std::fs::write(&app_path, app_src).expect("write app");
+
+    let root_uri: lsp_types::Uri = format!("file://{}", tmp_dir.display())
+        .parse()
+        .expect("root uri");
+    let app_uri: lsp_types::Uri = format!("file://{}", app_path.display())
+        .parse()
+        .expect("app uri");
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| {
+        run_with_options(
+            server,
+            ServerOptions {
+                workspace_manifest: true,
+                diagnostic_context: false,
+            },
+        )
+    });
+
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(1_i32),
+            method: Initialize::METHOD.to_owned(),
+            params: serde_json::to_value(InitializeParams {
+                workspace_folders: Some(vec![WorkspaceFolder {
+                    uri: root_uri,
+                    name: "demo".to_owned(),
+                }]),
+                ..InitializeParams::default()
+            })
+            .expect("params"),
+        }))
+        .expect("init");
+    let _ = receive_response(&client);
+    send_notification(
+        &client,
+        Initialized::METHOD,
+        serde_json::to_value(InitializedParams {}).expect("initialized"),
+    );
+    let _ = receive_publications(&client, 2);
+
+    send_request(
+        &client,
+        RequestId::from(1285_i32),
+        lsp_types::request::SemanticTokensFullRequest::METHOD,
+        serde_json::to_value(lsp_types::SemanticTokensParams {
+            text_document: TextDocumentIdentifier::new(app_uri),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("semanticTokens"),
+    );
+    let resp = receive_response(&client);
+    let result: lsp_types::SemanticTokensResult =
+        serde_json::from_value(resp.response_result.expect("ok")).expect("tokens");
+    let data = match result {
+        lsp_types::SemanticTokensResult::Tokens(t) => t.data,
+        lsp_types::SemanticTokensResult::Partial(p) => p.data,
+    };
+
+    // Decode delta tokens to `(line, col, len, token_type, modifiers)`.
+    let mut decoded = Vec::new();
+    let mut line = 0u32;
+    let mut col = 0u32;
+    for tok in data {
+        if tok.delta_line > 0 {
+            line += tok.delta_line;
+            col = tok.delta_start;
+        } else {
+            col += tok.delta_start;
+        }
+        decoded.push((
+            line,
+            col,
+            tok.length,
+            tok.token_type,
+            tok.token_modifiers_bitset,
+        ));
+    }
+
+    let pt_alias_pos = position_of(app_src, "Pt", 0);
+    let create_alias_pos = position_of(app_src, "createPt", 0);
+    let pt_tok = decoded
+        .iter()
+        .find(|&&(l, c, _, _, _)| l == pt_alias_pos.line && c == pt_alias_pos.character);
+    let create_tok = decoded
+        .iter()
+        .find(|&&(l, c, _, _, _)| l == create_alias_pos.line && c == create_alias_pos.character);
+
+    // TT_CLASS = 1, TT_FUNCTION = 6, MOD_DECLARATION = 1 << 0.
+    assert!(
+        matches!(pt_tok, Some(&(_, _, 2, 1, mods)) if mods & 1 != 0),
+        "expected `Pt` import alias at {pt_alias_pos:?} to be CLASS+DECLARATION, got: {pt_tok:?} (all={decoded:?})"
+    );
+    assert!(
+        matches!(create_tok, Some(&(_, _, 8, 6, mods)) if mods & 1 != 0),
+        "expected `createPt` import alias at {create_alias_pos:?} to be FUNCTION+DECLARATION, got: {create_tok:?} (all={decoded:?})"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
