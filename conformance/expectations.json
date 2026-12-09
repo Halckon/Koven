@@ -2703,7 +2703,7 @@
       "oracle_derivation": "parses key=value config lines via Result<Int, String> and ? propagation, printing host/port/retries/missing/bad-int outcomes"
     },
     "dag_refcount": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "1208cc036e917cded51c91f4258c81abf626dee0761a592fb23756944c5f564a",
       "source_lines": 50,
       "source_bytes": 1470,
@@ -2713,20 +2713,10 @@
       "expected_lines": 12,
       "expected_bytes": 199,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "N02",
-        "N07",
-        "L1",
-        "L2",
-        "L7"
-      ],
       "oracle_derivation": "exercises Rc<T> shared ownership DAG (.share/.value) and composite deinit drop ordering across Rc, Box<enum>, and MutableList"
     },
     "expr_eval": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "4e21f2c3832f6d793fc6aa9be1afaab8a3136bc11eeeab285699c49f32be18a6",
       "source_lines": 119,
       "source_bytes": 3942,
@@ -2736,42 +2726,19 @@
       "expected_lines": 6,
       "expected_bytes": 174,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "N02",
-        "N05",
-        "N07",
-        "N08",
-        "L1",
-        "L2",
-        "L7"
-      ],
       "oracle_derivation": "evaluates recursive Box<Expr> AST with Char/Result error propagation, printing formatted evaluation lines"
     },
     "linked_stack": {
-      "kind": "known_unimplemented",
-      "source_sha256": "f3feff593d199bcac7f24dd05e56a227574d1cc35efa3dcd77a5355a2cf5e255",
+      "kind": "run_ok",
+      "source_sha256": "603171c6bf1e677d4c748b1e60144dee36453b0b9da5b28ff8280d0fba4cfd13",
       "source_lines": 89,
-      "source_bytes": 2453,
+      "source_bytes": 2451,
       "guide_chapter": "10-ownership-borrowing-drop.md",
       "expected_file": "programs/linked_stack/expected.txt",
       "expected_sha256": "bebcbde32ea8dd5a716c5e26cacefdc85a2642c8b822c9076e88ca8fb4057c17",
       "expected_lines": 8,
       "expected_bytes": 242,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "FE:L0085"
-      ],
-      "roadmap_blockers": [
-        "N01",
-        "N03",
-        "N07",
-        "L1",
-        "L2",
-        "L7"
-      ],
       "oracle_derivation": "pushes and pops owned Node? linked stack with replace splicing and Box<Cons> snapshot, printing elements and depth"
     },
     "query_pipeline": {
@@ -2841,9 +2808,9 @@
     },
     "worker_pipeline": {
       "kind": "known_unimplemented",
-      "source_sha256": "090d6ceaed29da33f3e02ded23e9820d7836da67f9a1cf1acb39247da2606306",
-      "source_lines": 62,
-      "source_bytes": 1650,
+      "source_sha256": "cbd5853a46531eeb34ffd6e9550aa7aab55836d4d0ad1d4fe2daeb220ffde16c",
+      "source_lines": 64,
+      "source_bytes": 1677,
       "guide_chapter": "13-program-runtime-standard-library.md",
       "expected_file": "programs/worker_pipeline/expected.txt",
       "expected_sha256": "18fa33adfbb2c36d27943d255e200127ab578e71730e4692d5dd59b30014d2a7",
@@ -2851,7 +2818,7 @@
       "expected_bytes": 110,
       "oracle_origin": "expected_txt_file",
       "allowed_markers": [
-        "FE:L0080"
+        "FE:L0148"
       ],
       "roadmap_blockers": [
         "T1",

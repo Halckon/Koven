@@ -51,8 +51,6 @@ impl Builder<'_, '_> {
             .iter()
             .any(|frame| frame.seq_for.is_some() || frame.map_for.is_some())
             || (pending_receiver_state && !self.get_or_null_exit_covers_receivers(exit))
-            || !self.active_views.is_empty()
-            || !self.pending_call_loans.is_empty()
             || !self.interpolation_owners.is_empty()
             || !self.result_source_loans.is_empty()
         {
@@ -71,6 +69,10 @@ impl Builder<'_, '_> {
             span,
         )?;
 
+        // 失败边与 `return` 一样结束外层调用的待定实参借用和全部活动视图；成功边继续
+        // 持有它们，所以在失败边消费前快照、返回后恢复（同 if/when 分支的视图恢复）。
+        let continuing_views = self.active_views.clone();
+        let continuing_call_loans = self.pending_call_loans.clone();
         self.enter(failure);
         let returned = if operand_carrier == return_carrier {
             owner
@@ -80,6 +82,8 @@ impl Builder<'_, '_> {
         self.end_enclosing_index_receiver_loans(span)?;
         self.finish_return_drops(exit, span)?;
         self.owner_return(expression, Some(returned), false, span)?;
+        self.active_views = continuing_views;
+        self.pending_call_loans = continuing_call_loans;
 
         self.enter(success);
         self.result_payload_value(

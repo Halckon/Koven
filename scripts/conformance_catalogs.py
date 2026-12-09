@@ -338,14 +338,14 @@ UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
 # Explicit mapping from all 10 V1 acceptance programs to blocking item IDs in docs/roadmap/v1.json.
 PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "config_parse": [],
-    "expr_eval": ["N02", "N05", "N07", "N08", "L1", "L2", "L7"],
-    "linked_stack": ["N01", "N03", "N07", "L1", "L2", "L7"],
+    "expr_eval": [],
+    "linked_stack": [],
     "raii_state_machine": [],
     "varint_codec": [],
     "word_count": [],
     "text_log_summary": [],
     "query_pipeline": [],
-    "dag_refcount": ["N02", "N07", "L1", "L2", "L7"],
+    "dag_refcount": [],
     "worker_pipeline": ["T1", "N04", "L1", "L2"],
 }
 
@@ -356,15 +356,15 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
 # publishes the program as runnable with its existing exact stdout oracle.
 PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
     "config_parse": [],
-    "expr_eval": ["BE:UnsupportedNode"],
-    "linked_stack": ["FE:L0085"],
+    "expr_eval": [],
+    "linked_stack": [],
     "raii_state_machine": [],
     "varint_codec": [],
     "word_count": [],
     "text_log_summary": [],
     "query_pipeline": [],
-    "dag_refcount": ["BE:UnsupportedNode"],
-    "worker_pipeline": ["FE:L0080"],
+    "dag_refcount": [],
+    "worker_pipeline": ["FE:L0148"],
 }
 
 PROGRAM_ORACLE_DERIVATIONS: dict[str, str] = {

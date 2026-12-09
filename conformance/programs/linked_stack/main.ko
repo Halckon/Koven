@@ -26,7 +26,7 @@ class Stack(var top: Node?, var count: Int) {
         var done: Node? = null
         var rest = replace(&this.top, null)
         while (rest != null) {
-            val node = rest!!
+            val node = rest
             rest = replace(&node.next, done)
             done = node
         }
