@@ -93,3 +93,109 @@ fn l0101_quickfix_generates_disambiguating_override_for_conflicting_default_meth
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn watched_files_logs_error_when_project_toml_becomes_invalid() {
+    use crate::server::{ServerOptions, run_with_options};
+    use lsp_types::{
+        DidChangeWatchedFilesParams, FileChangeType, FileEvent, LogMessageParams, MessageType,
+        WorkspaceFolder,
+        notification::{DidChangeWatchedFiles, LogMessage},
+    };
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "koven_lsp_batch772_invalid_manifest_reload_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("src")).expect("mkdir");
+    let tmp_dir = std::fs::canonicalize(&tmp_dir).expect("canonical tmp");
+    let manifest_path = tmp_dir.join("project.toml");
+    std::fs::write(
+        &manifest_path,
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("manifest");
+    std::fs::write(tmp_dir.join("src/main.ko"), "fun ok(): Int = 1\n").expect("write main");
+
+    let root_uri: lsp_types::Uri = format!("file://{}", tmp_dir.display())
+        .parse()
+        .expect("root uri");
+    let manifest_uri: lsp_types::Uri = format!("file://{}", manifest_path.display())
+        .parse()
+        .expect("manifest uri");
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| {
+        run_with_options(
+            server,
+            ServerOptions {
+                workspace_manifest: true,
+                diagnostic_context: false,
+            },
+        )
+    });
+
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(1_i32),
+            method: Initialize::METHOD.to_owned(),
+            params: serde_json::to_value(InitializeParams {
+                workspace_folders: Some(vec![WorkspaceFolder {
+                    uri: root_uri,
+                    name: "demo".to_owned(),
+                }]),
+                ..InitializeParams::default()
+            })
+            .expect("params"),
+        }))
+        .expect("init");
+    let _ = receive_response(&client);
+    send_notification(
+        &client,
+        Initialized::METHOD,
+        serde_json::to_value(InitializedParams {}).expect("initialized"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // Corrupt project.toml on disk and notify watched-files change.
+    std::fs::write(&manifest_path, "schema = \"wrong.schema\"\nversion = 1\n")
+        .expect("corrupt manifest");
+    send_notification(
+        &client,
+        DidChangeWatchedFiles::METHOD,
+        serde_json::to_value(DidChangeWatchedFilesParams {
+            changes: vec![FileEvent::new(manifest_uri, FileChangeType::CHANGED)],
+        })
+        .expect("watched"),
+    );
+
+    // Server must emit a window/logMessage error rather than silently swallowing the failure.
+    let msg = client
+        .receiver
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("expected window/logMessage notification on invalid project.toml reload");
+    let Message::Notification(note) = msg else {
+        panic!("expected Notification, got: {msg:?}");
+    };
+    assert_eq!(
+        note.method,
+        LogMessage::METHOD,
+        "unexpected method: {note:?}"
+    );
+    let params: LogMessageParams = serde_json::from_value(note.params).expect("log params");
+    assert_eq!(params.typ, MessageType::ERROR);
+    assert!(
+        params.message.contains("project.toml"),
+        "expected project.toml context in log message, got: {}",
+        params.message
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

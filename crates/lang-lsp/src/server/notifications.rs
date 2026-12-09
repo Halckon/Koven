@@ -63,8 +63,15 @@ pub(super) fn handle_watched_files(
         .iter()
         .any(|ev| is_workspace_reload_event(ev, state));
     if needs_full_reload {
-        let Ok(discovered) = workspace_manifest::discover_source_set(initialize_params) else {
-            return Ok(());
+        let discovered = match workspace_manifest::discover_source_set(initialize_params) {
+            Ok(discovered) => discovered,
+            Err(error) => {
+                let _ = super::send_log(
+                    connection,
+                    format!("workspace project.toml reload skipped: {error}"),
+                );
+                return Ok(());
+            }
         };
         let Some(new_config) = discovered else {
             if let SessionState::Unit { session, fallback } = state {
