@@ -1,6 +1,7 @@
 //! `textDocument/completion` 实现：支持真实输入 `.` 错误恢复、词法作用域与导入可见性。
 
 mod companion_constants;
+mod snippet_context;
 
 use std::collections::BTreeMap;
 
@@ -57,7 +58,9 @@ pub(crate) fn completions_at_with_options(
     snippet_support: bool,
 ) -> Vec<CompletionItem> {
     let mut items = compute_completions(snapshot, source_unit, source_id, offset);
-    if snippet_support {
+    if snippet_support
+        && !snippet_context::should_suppress_call_snippet(snapshot, source_id, offset)
+    {
         for item in &mut items {
             let is_payload_enum_ctor = item.kind == Some(CompletionItemKind::ENUM_MEMBER)
                 && item.detail.as_deref().is_some_and(|d| d.starts_with('('));

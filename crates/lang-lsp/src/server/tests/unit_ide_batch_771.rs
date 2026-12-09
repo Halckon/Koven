@@ -199,3 +199,176 @@ fn watched_files_logs_error_when_project_toml_becomes_invalid() {
         .expect("clean exit");
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn completion_skips_call_parens_snippet_in_imports_and_before_existing_parens() {
+    use crate::server::{ServerOptions, run_with_options};
+    use lsp_types::{
+        ClientCapabilities, CompletionClientCapabilities, CompletionItemCapability,
+        CompletionParams, CompletionResponse, InsertTextFormat, TextDocumentClientCapabilities,
+        TextDocumentPositionParams, WorkspaceFolder, request::Completion,
+    };
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "koven_lsp_batch773_snippet_context_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("src/lib")).expect("mkdir lib");
+    std::fs::create_dir_all(tmp_dir.join("src/app")).expect("mkdir app");
+    let tmp_dir = std::fs::canonicalize(&tmp_dir).expect("canonical tmp");
+    std::fs::write(
+        tmp_dir.join("project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("manifest");
+    std::fs::write(
+        tmp_dir.join("src/lib/api.ko"),
+        "package lib\npublic fun helper(x: Int): Int = x\n",
+    )
+    .expect("write lib");
+    let app_path = tmp_dir.join("src/app/main.ko");
+    let app_src =
+        "package app\nimport lib.hel\nfun localFn(x: Int): Int = x\nfun main(): Int = localFn(1)\n";
+    std::fs::write(&app_path, app_src).expect("write app");
+
+    let root_uri: lsp_types::Uri = format!("file://{}", tmp_dir.display())
+        .parse()
+        .expect("root uri");
+    let app_uri: lsp_types::Uri = format!("file://{}", app_path.display())
+        .parse()
+        .expect("app uri");
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| {
+        run_with_options(
+            server,
+            ServerOptions {
+                workspace_manifest: true,
+                diagnostic_context: false,
+            },
+        )
+    });
+
+    let caps = ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            completion: Some(CompletionClientCapabilities {
+                completion_item: Some(CompletionItemCapability {
+                    snippet_support: Some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(1_i32),
+            method: Initialize::METHOD.to_owned(),
+            params: serde_json::to_value(InitializeParams {
+                capabilities: caps,
+                workspace_folders: Some(vec![WorkspaceFolder {
+                    uri: root_uri,
+                    name: "demo".to_owned(),
+                }]),
+                ..InitializeParams::default()
+            })
+            .expect("params"),
+        }))
+        .expect("init");
+    let _ = receive_response(&client);
+    send_notification(
+        &client,
+        Initialized::METHOD,
+        serde_json::to_value(InitializedParams {}).expect("initialized"),
+    );
+    let _ = receive_publications(&client, 2);
+
+    // 1. Inside `import lib.hel|`: `helper` must NOT insert `helper($1)` snippet.
+    let imp_pos = position_of(app_src, "hel", 0);
+    let imp_cursor = lsp_types::Position::new(imp_pos.line, imp_pos.character + 3);
+    send_request(
+        &client,
+        RequestId::from(1300_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(app_uri.clone()),
+                position: imp_cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion import"),
+    );
+    let resp = receive_response(&client);
+    let list: CompletionResponse =
+        serde_json::from_value(resp.response_result.expect("ok")).expect("resp");
+    let items = match list {
+        CompletionResponse::Array(items) => items,
+        CompletionResponse::List(l) => l.items,
+    };
+    let helper_item = items
+        .iter()
+        .find(|i| i.label == "helper")
+        .unwrap_or_else(|| panic!("expected `helper` in import completion, got: {items:?}"));
+    assert_ne!(
+        helper_item.insert_text_format,
+        Some(InsertTextFormat::SNIPPET),
+        "must not emit call-parens snippet inside import statement: {helper_item:?}"
+    );
+    assert!(
+        helper_item.insert_text.is_none(),
+        "must not emit insert_text with parens inside import statement: {helper_item:?}"
+    );
+
+    // 2. Inside `local|Fn(1)` (already followed by `(`): `localFn` must NOT emit duplicate parens snippet.
+    let call_pos = position_of(app_src, "localFn", 1);
+    let call_cursor = lsp_types::Position::new(call_pos.line, call_pos.character + 5);
+    send_request(
+        &client,
+        RequestId::from(1301_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(app_uri),
+                position: call_cursor,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion before paren"),
+    );
+    let resp2 = receive_response(&client);
+    let list2: CompletionResponse =
+        serde_json::from_value(resp2.response_result.expect("ok")).expect("resp2");
+    let items2 = match list2 {
+        CompletionResponse::Array(items) => items,
+        CompletionResponse::List(l) => l.items,
+    };
+    let local_item = items2
+        .iter()
+        .find(|i| i.label == "localFn")
+        .unwrap_or_else(|| panic!("expected `localFn` in completion, got: {items2:?}"));
+    assert_ne!(
+        local_item.insert_text_format,
+        Some(InsertTextFormat::SNIPPET),
+        "must not emit duplicate call-parens snippet before existing `(`: {local_item:?}"
+    );
+    assert!(
+        local_item.insert_text.is_none(),
+        "must not emit insert_text with parens before existing `(`: {local_item:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
