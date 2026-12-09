@@ -72,6 +72,8 @@ struct Builder<'a> {
     allowed_borrow_call: Option<lang_frontend::ast::ExpressionId>,
     /// 函数体是否满足前端借用调用实参的直线条件（无 if、when、return、二元运算与循环）。
     straight: bool,
+    /// Inout 形参；前端不把它们作为借用调用实参的来源根（独占绑定）。
+    inout_parameters: Vec<UnitSymbolId>,
 }
 
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
@@ -135,6 +137,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             borrow_return: None,
             allowed_borrow_call: None,
             straight: false,
+            inout_parameters: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
         if let Some((result, type_ref)) = result {
@@ -147,6 +150,9 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
                 return Err("general: unnamed parameter".into());
             };
             let symbol = builder.src.symbol_at(name, SymbolKind::ValueParameter)?;
+            if matches!(parameter.mode_marker, Some(ParameterModeMarker::Inout(_))) {
+                builder.inout_parameters.push(symbol);
+            }
             let Some(class) = builder.move_only(symbol)? else {
                 continue;
             };

@@ -412,7 +412,7 @@ impl Builder<'_> {
         let mut operands = Vec::new();
         if let Some(call) = self.src.typed.call(id) {
             // 借用结果的延续（绑定、交付、成员读取）由前端以 L0163/L0164 限制，根级内核不表达；
-            // 只有已证明来源的返回调用与普通函数中的 Borrow 实参可以投影。
+            // 只有已证明来源的返回调用与满足前端准入子集的 Borrow 实参可以投影。
             if !matches!(call.result_source(), CallableResultSource::Owned)
                 && self.allowed_borrow_call != Some(expr)
             {
@@ -431,7 +431,9 @@ impl Builder<'_> {
             } else if !matches!(self.src.expression(callee)?.payload(), Expression::Name) {
                 self.read_expr(callee)?;
             }
+            // 外层调用自身返回借用时，前端不放行其实参中的借用调用（L0164）。
             let free = call.receiver().is_none()
+                && matches!(call.result_source(), CallableResultSource::Owned)
                 && matches!(
                     call.target(),
                     UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
@@ -606,6 +608,8 @@ impl Builder<'_> {
                 // 根级模型未表达。
                 return Err("general: exclusive borrow of an untracked place".into());
             } else if let Some((local, at)) = self.member_root(operand.value)? {
+                // 字段与下标链不逐项投影，下标中的借用调用须单独排除。
+                self.reject_hidden_borrow_calls(operand.value)?;
                 // 成员的共享借用投影成根的 Shared 借用：仍要求根可用，并与同一调用中
                 // 整根的交付或独占借用冲突。
                 parameters.push(Parameter {

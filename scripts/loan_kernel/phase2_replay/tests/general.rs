@@ -362,7 +362,7 @@ fn moves_the_projection_cannot_express_stay_out_of_scope() {
 const BORROW_RESULT: &str = "class R(val id: Int)\nclass H(val r: R, val n: R?, val l: List<R>)\n\
 class W(val h: H)\nfun take(own r: R) {}\nfun view(h: H): borrow R from h = h.r\n\
 fun pick(h: H, own t: R): borrow R from h = h.r\nfun inner(w: W): borrow H from w = w.h\n\
-fun v2(a: H, b: H): borrow R from b = b.r\nfun viewn(h: H?): borrow H? from h = h\nfun useh(h: H) {}\nfun pickb(h: H, b: H): borrow R from h = h.r\n";
+fun v2(a: H, b: H): borrow R from b = b.r\nfun viewn(h: H?): borrow H? from h = h\nfun cntH(h: H): Int = 1\nfun pickc(h: H, n: Int): borrow R from h = h.r\nfun useh(h: H) {}\nfun pickb(h: H, b: H): borrow R from h = h.r\n";
 
 #[test]
 fn borrowed_result_bodies_read_their_declared_source() {
@@ -385,6 +385,8 @@ fn borrowed_result_bodies_read_their_declared_source() {
         "fun f(borrow h: H): borrow R from h = h.r",
         "fun f(r: R): borrow Int from r = r.id",
         "fun f(h: H?): borrow H? from h = viewn(h)",
+        // 直线的表达式体中，借用调用作 owned 普通调用的实参，前端同样接受。
+        "fun f(w: W, h: H): borrow R from h = pickc(h, cntH(inner(w)))",
     ] {
         let source = format!("{BORROW_RESULT}{function}\n");
         if let Err(error) = project(&source, "f") {
@@ -683,5 +685,40 @@ fun vio2(h: H, inout g: H): borrow R from h = h.r\n\
         }
     }
     let source = format!("{pre}fun f(own h: H) {{ val n = count2(vr(h), 1); takeh(h) }}\n");
+    assert_eq!(verdict(&source, "f"), None);
+}
+
+#[test]
+fn borrowed_call_arguments_need_an_owned_outer_call_and_a_shared_root() {
+    // 前端 L0164：外层调用自身返回借用（其实参中的借用调用不放行）、来源根为 Inout 形参
+    // （独占绑定），以及下标中的借用调用。这些写法必须报告范围外。
+    let pre = "class R(val id: Int)\n\
+class H(val r: R, val s: String, val n: Int, val l: List<Int>, val rs: List<R>)\n\
+fun takeh(own h: H) {}\n\
+fun look(r: R) {}\n\
+fun lookI(x: Int) {}\n\
+fun lookL(l: List<Int>) {}\n\
+fun count(r: R): Int = 1\n\
+fun vr(h: H): borrow R from h = h.r\n\
+fun vi(r: R): borrow Int from r = r.id\n\
+fun pk(h: H, r: R): borrow R from h = h.r\n\
+fun pkI(h: H, n: Int): borrow R from h = h.r\n\
+fun cnt2(a: R, b: R): Int = 1\n\
+fun vn(x: Int): borrow Int from x = x\n\
+";
+    for function in [
+        "fun f(own h: H, own k: H) { look(pk(h, vr(k))); takeh(h); takeh(k) }",
+        "fun f(own h: H, own k: H) { val n = count(pk(h, vr(k))); takeh(h); takeh(k) }",
+        "fun f(own h: H, own k: H) { look(pkI(h, vi(k.r))); takeh(k); takeh(h) }",
+        "fun f(inout h: H, own k: H) { look(vr(h)); takeh(k) }",
+        "fun f(inout h: H) { lookI(vi(h.r)) }",
+        "fun f(own h: H, n: Int) { lookI(h.l[vn(n)]); takeh(h) }",
+    ] {
+        let source = format!("{pre}{function}\n");
+        if let Ok(projection) = project(&source, "f") {
+            panic!("{function} 应在范围外，tracked={}", projection.tracked);
+        }
+    }
+    let source = format!("{pre}fun f(own h: H, n: Int) {{ lookI(vn(n)); takeh(h) }}\n");
     assert_eq!(verdict(&source, "f"), None);
 }
