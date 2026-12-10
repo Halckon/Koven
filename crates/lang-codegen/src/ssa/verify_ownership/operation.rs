@@ -255,6 +255,12 @@ pub(super) fn apply_operation(
                 errors,
             );
         }
+        Operation::ChannelOpen { .. }
+        | Operation::ChannelSend { .. }
+        | Operation::SenderClone { .. }
+        | Operation::ChannelReceive { .. } => {
+            channel::apply(module, function, instruction, aliases, state, errors);
+        }
         Operation::SharedRetain { owner } | Operation::SharedPayloadPlace { owner } => {
             match owner {
                 EntityId::Value(owner) => {

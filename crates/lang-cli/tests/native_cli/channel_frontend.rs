@@ -1,6 +1,6 @@
 //! SPEC-0917：`koven.concurrent` 的 `channel`/`Channel`/`Sender`/`Receiver` 前端检查。
 //!
-//! 只验证 Phase 2–3（`kovenc check`）与构建失败的结构化边界；channel lowering 属于 ADR-0045 切片 3 后端。
+//! 只验证 Phase 2–3（`kovenc check`）；lowering 与运行见 `channel_native.rs`（SPEC-0919）。
 use super::*;
 
 /// 以 JSON 诊断格式检查单文件，返回退出码与诊断码。
@@ -163,28 +163,4 @@ fn channel_members_enforce_types_and_ownership() {
             "{name}: {codes:?} {errors}"
         );
     }
-}
-
-/// 本切片不降级 channel：构建返回结构化失败而不是 panic。
-#[test]
-fn channel_build_fails_with_a_structured_error() {
-    let directory = TestDirectory::create();
-    let source = directory.join("pipe.ko");
-    fs::write(
-        &source,
-        "import koven.concurrent.*\nfun main(): Unit {\n    val (sender, receiver) = channel<Int>()\n    val ok = sender.send(1)\n    val n = receiver.receive()\n}\n",
-    )
-    .unwrap();
-    let executable = directory.join("pipe");
-    let output = run([
-        OsStr::new("build"),
-        source.as_os_str(),
-        OsStr::new("-o"),
-        executable.as_os_str(),
-    ]);
-    let errors = String::from_utf8(output.stderr).unwrap();
-    // 失败须来自后端边界（而非用法错误或前端诊断），且不 panic。
-    assert_eq!(output.status.code(), Some(2), "{errors}");
-    assert!(errors.contains("native build failed"), "{errors}");
-    assert!(!errors.contains("panicked"), "{errors}");
 }

@@ -36,4 +36,9 @@ fn drop_glue_classification_covers_all_categories() {
         classify_drop_glue_action(DropGlueTypeKind::Thread),
         DropGlueAction::FreeAndRecurse
     );
+    // SPEC-0919: an endpoint may free the shared state and drains (drops) queued elements.
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::ChannelEndpoint),
+        DropGlueAction::FreeAndRecurse
+    );
 }

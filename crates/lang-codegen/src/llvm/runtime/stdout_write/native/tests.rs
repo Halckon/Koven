@@ -47,6 +47,7 @@ fn assert_stream_write_contract(stream: StandardStream) {
         drop_functions: BTreeMap::new(),
         threads: None,
         thread_entries: BTreeMap::new(),
+        channels: None,
     };
     let wrapper = llvm.add_function(
         "koven_test_stdout_write",

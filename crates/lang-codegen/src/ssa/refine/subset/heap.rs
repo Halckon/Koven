@@ -166,6 +166,7 @@ impl Checker<'_, '_> {
                     || self.range_view_element_seen(ty, active).is_some()
                     || self.map_kv_seen(ty, active).is_some()
                     || self.thread_type_seen(ty, active)
+                    || self.channel_endpoint_type_seen(ty, active)
             }
         }
     }

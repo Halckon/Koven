@@ -266,8 +266,12 @@ fn verify_type_definition(
     }
     match kind {
         SsaTypeKind::ScopedOwningCallable => {}
-        SsaTypeKind::Thread { result } => {
-            // SPEC-0918：结果槽类型必须是本模块已定义的类型，且不是借用视图。
+        SsaTypeKind::Thread { result: payload }
+        | SsaTypeKind::ChannelEndpoint {
+            element: payload, ..
+        } => {
+            // SPEC-0918/0919：结果槽与队列元素类型必须是本模块已定义的类型，且不是借用视图。
+            let result = payload;
             if result.module() != module.id
                 || module.type_kind(*result).is_none()
                 || !module.type_is_defined(*result)
@@ -283,7 +287,7 @@ fn verify_type_definition(
                 push_type_error(
                     errors,
                     id,
-                    "thread result must be a defined local value type",
+                    "thread result or channel element must be a defined local value type",
                 );
             }
         }

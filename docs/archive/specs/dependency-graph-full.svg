@@ -1421,6 +1421,8 @@
   <path d="M 56228 312 C 56228 344, 51740 500, 51740 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 56228 312 C 56228 344, 54116 344, 54116 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53852 450 C 53852 482, 51740 500, 51740 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 51740 624 C 51740 656, 51476 656, 51476 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 54116 468 C 54116 500, 51476 656, 51476 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -4970,4 +4972,9 @@
   <text x="54116" y="417" text-anchor="middle" font-size="13">受限线程 lowering（</text>
   <text x="54116" y="435" text-anchor="middle" font-size="13">thread、join 与隐</text>
   <text x="54116" y="453" text-anchor="middle" font-size="13">式 join）</text>
+  <rect x="51356" y="688" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="51476" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0919</text>
+  <text x="51476" y="729" text-anchor="middle" font-size="13">受限 channel low</text>
+  <text x="51476" y="747" text-anchor="middle" font-size="13">ering（channel、</text>
+  <text x="51476" y="765" text-anchor="middle" font-size="13">send、clone、re…</text>
 </svg>
