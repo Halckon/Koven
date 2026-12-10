@@ -209,3 +209,86 @@ fn hover_on_generic_enum_case_shows_type_arguments_and_substitutes_payload_types
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn super_interface_dot_completion_includes_inherited_default_methods_and_excludes_abstract_redecl()
+{
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///workspace/app/super_inherited_default.ko"
+        .parse()
+        .expect("uri");
+    let source = concat!(
+        "package app\n",
+        "public interface Base<T> {\n",
+        "    public fun echo(v: T): T = v\n",
+        "    public fun ping(): Int = 1\n",
+        "}\n",
+        "public interface Sub : Base<Int> {\n",
+        "    public fun ping(): Int\n",
+        "}\n",
+        "public class Impl : Sub {\n",
+        "    public override fun echo(v: Int): Int {\n",
+        "        val x = super<Sub>.\n",
+        "        return v\n",
+        "    }\n",
+        "    public override fun ping(): Int = 2\n",
+        "}\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let dot_pos = position_of(source, "super<Sub>.", 0);
+    let pos = Position::new(dot_pos.line, dot_pos.character + "super<Sub>.".len() as u32);
+    send_request(
+        &client,
+        RequestId::from(30_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                position: pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion params"),
+    );
+    let response = receive_response(&client);
+    assert_eq!(response.id, RequestId::from(30_i32));
+    let list: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(response.response_result.expect("completion result"))
+            .expect("typed completion");
+    let items = match list.expect("completion response") {
+        lsp_types::CompletionResponse::Array(items) => items,
+        lsp_types::CompletionResponse::List(list) => list.items,
+    };
+
+    let echo_item = items.iter().find(|i| i.label == "echo").unwrap_or_else(|| {
+        panic!("expected inherited default method `echo` on `super<Sub>.`, got {items:?}")
+    });
+    assert_eq!(echo_item.kind, Some(lsp_types::CompletionItemKind::METHOD));
+    assert_eq!(echo_item.detail.as_deref(), Some("(v: Int) -> Int"));
+    assert!(
+        !items.iter().any(|i| i.label == "ping"),
+        "abstract redeclaration `Sub.ping` must shadow `Base.ping` default on `super<Sub>.`, got {items:?}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}
