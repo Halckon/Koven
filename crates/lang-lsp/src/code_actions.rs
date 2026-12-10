@@ -136,11 +136,13 @@ pub(crate) fn code_actions(
                             })
                             .map(|tok| tok.kind())
                     });
-            let followed_by_member_access = matches!(
+            let followed_by_dot = matches!(
                 next_tok_kind,
-                Some(LexemeKind::Token(TokenKind::Symbol(
-                    Symbol::Dot | Symbol::ColonColon
-                )))
+                Some(LexemeKind::Token(TokenKind::Symbol(Symbol::Dot)))
+            );
+            let followed_by_callable_ref = matches!(
+                next_tok_kind,
+                Some(LexemeKind::Token(TokenKind::Symbol(Symbol::ColonColon)))
             );
             let followed_by_call = matches!(
                 next_tok_kind,
@@ -169,7 +171,8 @@ pub(crate) fn code_actions(
                                 decl,
                                 parsed_files,
                                 followed_by_call,
-                                followed_by_member_access,
+                                followed_by_dot,
+                                followed_by_callable_ref,
                             )
                     }
                     None => true,
@@ -354,7 +357,8 @@ fn is_constructible_classifier(
     decl: &lang_frontend::name_resolution::UnitDeclaration,
     parsed_files: &[ParsedFile],
     followed_by_call: bool,
-    followed_by_member_access: bool,
+    followed_by_dot: bool,
+    followed_by_callable_ref: bool,
 ) -> bool {
     if decl.namespace() != Namespace::Type {
         return false;
@@ -380,29 +384,35 @@ fn is_constructible_classifier(
     let Some(Item::Classifier(c)) = payload else {
         return false;
     };
+    let has_companion = || {
+        c.body.as_ref().is_some_and(|body| {
+            body.members.iter().any(|&member_id| {
+                parsed
+                    .ast()
+                    .items()
+                    .get(member_id)
+                    .ok()
+                    .is_some_and(|m| match m.payload() {
+                        Item::Companion(_) => true,
+                        Item::Modified { declaration, .. } => parsed
+                            .ast()
+                            .items()
+                            .get(*declaration)
+                            .ok()
+                            .is_some_and(|inner| matches!(inner.payload(), Item::Companion(_))),
+                        _ => false,
+                    })
+            })
+        })
+    };
     match c.kind {
         ClassifierKind::Object { .. } => true,
         ClassifierKind::Class { .. } | ClassifierKind::ValueClass { .. } => {
-            followed_by_call || followed_by_member_access
+            followed_by_call || followed_by_callable_ref || (followed_by_dot && has_companion())
         }
-        ClassifierKind::EnumClass { .. } => followed_by_member_access,
+        ClassifierKind::EnumClass { .. } => followed_by_dot || followed_by_callable_ref,
         ClassifierKind::Interface { .. } => {
-            followed_by_member_access
-                && c.body.as_ref().is_some_and(|body| {
-                    body.members.iter().any(|&member_id| {
-                        parsed.ast().items().get(member_id).ok().is_some_and(|m| {
-                            match m.payload() {
-                                Item::Companion(_) => true,
-                                Item::Modified { declaration, .. } => {
-                                    parsed.ast().items().get(*declaration).ok().is_some_and(
-                                        |inner| matches!(inner.payload(), Item::Companion(_)),
-                                    )
-                                }
-                                _ => false,
-                            }
-                        })
-                    })
-                })
+            followed_by_callable_ref || (followed_by_dot && has_companion())
         }
     }
 }

@@ -843,3 +843,116 @@ fn semantic_tokens_marks_object_methods_as_static() {
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn auto_import_skips_companionless_class_on_dot_access_but_allows_callable_ref_and_companion() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let lib_uri: lsp_types::Uri = "file:///batch800_class_dot_import/lib.ko"
+        .parse()
+        .expect("uri");
+    let app_uri: lsp_types::Uri = "file:///batch800_class_dot_import/app.ko"
+        .parse()
+        .expect("uri");
+    let lib_source = concat!(
+        "package lib\n",
+        "public class PlainBox(public val v: Int) {\n",
+        "    public fun read(): Int = v\n",
+        "}\n",
+        "public class WithComp(public val v: Int) {\n",
+        "    companion {\n",
+        "        public fun create(): WithComp = WithComp(1)\n",
+        "    }\n",
+        "}\n",
+    );
+    let app_source = concat!(
+        "package app\n",
+        "fun a(): Int = PlainBox.missing\n",
+        "fun b(): WithComp = WithComp.create()\n",
+        "fun c() { val f = PlainBox::read }\n",
+    );
+
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(lsp_types::TextDocumentClientCapabilities {
+            code_action: Some(lsp_types::CodeActionClientCapabilities {
+                code_action_literal_support: Some(lsp_types::CodeActionLiteralSupport {
+                    code_action_kind: lsp_types::CodeActionKindLiteralSupport {
+                        value_set: vec![lsp_types::CodeActionKind::QUICKFIX.as_str().to_owned()],
+                    },
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "lib/lib.ko", "uri": lib_uri.as_str(), "text": lib_source},
+                {"root": "src", "logicalPath": "app/app.ko", "uri": app_uri.as_str(), "text": app_source}
+            ]
+        }}})),
+    );
+    let _ = receive_publications(&client, 2);
+
+    let fetch_titles = |id: i32, pos: Position| -> Vec<String> {
+        send_request(
+            &client,
+            RequestId::from(id),
+            lsp_types::request::CodeActionRequest::METHOD,
+            serde_json::to_value(lsp_types::CodeActionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: app_uri.clone(),
+                },
+                range: lsp_types::Range::new(pos, pos),
+                context: lsp_types::CodeActionContext::default(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .expect("codeAction params"),
+        );
+        let resp = receive_response(&client);
+        let actions: Option<lsp_types::CodeActionResponse> =
+            serde_json::from_value(resp.response_result.expect("codeAction result"))
+                .expect("typed codeAction");
+        actions
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|a| match a {
+                lsp_types::CodeActionOrCommand::CodeAction(ca) => Some(ca.title),
+                lsp_types::CodeActionOrCommand::Command(_) => None,
+            })
+            .collect()
+    };
+
+    // 1. `PlainBox.missing`: companionless class on `.` must NOT suggest `Import lib.PlainBox`.
+    let dot_titles = fetch_titles(100, position_of(app_source, "PlainBox.missing", 0));
+    assert!(
+        !dot_titles.iter().any(|t| t == "Import lib.PlainBox"),
+        "companionless class on `.` must not suggest auto-import, got {dot_titles:?}"
+    );
+
+    // 2. `WithComp.create()`: class with companion on `.` MUST suggest `Import lib.WithComp`.
+    let comp_titles = fetch_titles(101, position_of(app_source, "WithComp.create()", 0));
+    assert!(
+        comp_titles.iter().any(|t| t == "Import lib.WithComp"),
+        "class with companion on `.` must suggest auto-import, got {comp_titles:?}"
+    );
+
+    // 3. `PlainBox::read`: companionless class on `::` MUST still suggest `Import lib.PlainBox`.
+    let ref_titles = fetch_titles(102, position_of(app_source, "PlainBox::read", 0));
+    assert!(
+        ref_titles.iter().any(|t| t == "Import lib.PlainBox"),
+        "class on `::` callable reference must suggest auto-import, got {ref_titles:?}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}
