@@ -1,7 +1,7 @@
 //! 补全调用括号片段的上下文抑制判定（独立拆分以保持 `completion.rs` 精简）。
 
 use lang_frontend::{
-    lexer::{Lexeme, LexemeKind, Symbol, TokenKind, lex},
+    lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     source::SourceId,
 };
 
@@ -45,14 +45,51 @@ pub(super) fn is_inside_package_or_import_header(
         || trimmed_line.starts_with("package\t")
 }
 
-/// 在 `package`/`import` 语句、`::` 可调用引用或已有 `(` / `<...>(` 之前抑制函数调用括号片段，避免插入非法或重复括号。
+/// 判断光标是否位于声明名称位置（紧跟 `fun`/`val`/`var`/`class`/`interface`/`object`/`typealias`）。
+pub(super) fn is_declaration_name_position(
+    snapshot: &UnitAnalysisSnapshot,
+    source_id: SourceId,
+    offset: usize,
+) -> bool {
+    let sources = snapshot.name_snapshot().sources();
+    let Ok(text) = sources.source_text(source_id) else {
+        return false;
+    };
+    let Ok(lexed) = lex(sources, source_id) else {
+        return false;
+    };
+    let clamped = offset.min(text.len());
+    let bytes = text.as_bytes();
+    let mut before = clamped;
+    while before > 0 && (bytes[before - 1].is_ascii_alphanumeric() || bytes[before - 1] == b'_') {
+        before -= 1;
+    }
+    prev_same_line_token(lexed.lexemes(), text, before).is_some_and(|tok| {
+        matches!(
+            tok.kind(),
+            LexemeKind::Token(TokenKind::Keyword(
+                Keyword::Fun
+                    | Keyword::Val
+                    | Keyword::Var
+                    | Keyword::Class
+                    | Keyword::Interface
+                    | Keyword::Object
+                    | Keyword::Typealias
+            ))
+        )
+    })
+}
+
+/// 在 `package`/`import` 语句、声明名称、`::` 可调用引用或已有 `(` / `<...>(` 之前抑制函数调用括号片段，避免插入非法或重复括号。
 pub(super) fn should_suppress_call_snippet(
     snapshot: &UnitAnalysisSnapshot,
     source_id: SourceId,
     offset: usize,
 ) -> bool {
-    // 1. Inside a `package` or `import` header (parsed span or line starting with `package `/`import `).
-    if is_inside_package_or_import_header(snapshot, source_id, offset) {
+    // 1. Inside a `package` or `import` header, or at a declaration name position.
+    if is_inside_package_or_import_header(snapshot, source_id, offset)
+        || is_declaration_name_position(snapshot, source_id, offset)
+    {
         return true;
     }
     let sources = snapshot.name_snapshot().sources();

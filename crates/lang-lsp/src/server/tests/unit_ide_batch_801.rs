@@ -198,3 +198,109 @@ fn remove_unused_import_consumes_trailing_semicolon_on_standalone_and_shared_lin
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn declaration_name_completion_suppresses_auto_import_edits_and_call_snippets() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let lib_uri: lsp_types::Uri = "file:///batch802_decl_name_comp/lib.ko"
+        .parse()
+        .expect("uri");
+    let app_uri: lsp_types::Uri = "file:///batch802_decl_name_comp/app.ko"
+        .parse()
+        .expect("uri");
+    let lib_source = concat!("package lib\n", "public fun helper(): Int = 1\n");
+    let app_source = concat!(
+        "package app\n",
+        "fun localHelp(): Int = 2\n",
+        "fun help\n",
+        "val loc\n",
+    );
+
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            completion: Some(lsp_types::CompletionClientCapabilities {
+                completion_item: Some(lsp_types::CompletionItemCapability {
+                    snippet_support: Some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "lib/lib.ko", "uri": lib_uri.as_str(), "text": lib_source},
+                {"root": "src", "logicalPath": "app/app.ko", "uri": app_uri.as_str(), "text": app_source}
+            ]
+        }}})),
+    );
+    let _ = receive_publications(&client, 2);
+
+    let request_items = |id: i32, needle: &str| -> Vec<lsp_types::CompletionItem> {
+        let start = position_of(app_source, needle, 0);
+        let pos = Position::new(start.line, start.character + needle.len() as u32);
+        send_request(
+            &client,
+            RequestId::from(id),
+            lsp_types::request::Completion::METHOD,
+            serde_json::to_value(lsp_types::CompletionParams {
+                text_document_position: lsp_types::TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: app_uri.clone(),
+                    },
+                    position: pos,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: None,
+            })
+            .expect("completion params"),
+        );
+        let resp = receive_response(&client);
+        let comp: Option<lsp_types::CompletionResponse> =
+            serde_json::from_value(resp.response_result.expect("completion result"))
+                .expect("typed completion");
+        match comp.expect("completion") {
+            lsp_types::CompletionResponse::Array(items) => items,
+            lsp_types::CompletionResponse::List(list) => list.items,
+        }
+    };
+
+    // 1. At `fun help|`: must NOT propose auto-import `additionalTextEdits` or call snippets.
+    let fun_items = request_items(20, "fun help");
+    assert!(
+        !fun_items.iter().any(|i| i
+            .additional_text_edits
+            .as_ref()
+            .is_some_and(|e| !e.is_empty())),
+        "`fun help|` declaration name must not propose auto-import additionalTextEdits, got {fun_items:?}"
+    );
+    assert!(
+        !fun_items
+            .iter()
+            .any(|i| i.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET)),
+        "`fun help|` declaration name must suppress call snippets, got {fun_items:?}"
+    );
+
+    // 2. At `val loc|`: must NOT emit call snippets like `localHelp()`.
+    let val_items = request_items(21, "val loc");
+    assert!(
+        !val_items
+            .iter()
+            .any(|i| i.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET)),
+        "`val loc|` declaration name must suppress call snippets, got {val_items:?}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

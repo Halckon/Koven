@@ -838,6 +838,7 @@ fn scope_completions(
     let mut auto_imports: BTreeMap<String, CompletionItem> = BTreeMap::new();
     if !prefix_lower.is_empty()
         && !snippet_context::is_inside_package_or_import_header(snapshot, source_id, offset)
+        && !snippet_context::is_declaration_name_position(snapshot, source_id, offset)
         && let Ok(text) = sources.source_text(source_id)
         && let Ok((insert_pos, insert_prefix, insert_suffix)) =
             import_insertion_point(sources, source_id, parsed_file, text)
