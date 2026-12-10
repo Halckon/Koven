@@ -222,8 +222,19 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        // SPEC-0920: views of other bindings (for example an earlier early-return
+        // narrowing) may stay active across the join, but none may involve the operand,
+        // and the null edge must leave exactly the same views active.
+        let views = |builder: &Self| -> Vec<_> {
+            builder
+                .active_views
+                .iter()
+                .map(|view| (view.symbol, view.slot))
+                .collect()
+        };
+        let entry_views = views(self);
         if !self.loops.is_empty()
-            || !self.active_views.is_empty()
+            || entry_views.iter().any(|(viewed, _)| *viewed == symbol)
             || !self.pending_views.is_empty()
             || !self.pending_call_loans.is_empty()
             || !self.temporaries.is_empty()
@@ -266,7 +277,7 @@ impl Builder<'_, '_> {
         self.sync_dead();
         if !self.dead.contains(&symbol)
             || !self.temporaries.is_empty()
-            || !self.active_views.is_empty()
+            || views(self) != entry_views
             || !self.pending_views.is_empty()
             || !self.pending_call_loans.is_empty()
             || !self.short_ranges.is_empty()

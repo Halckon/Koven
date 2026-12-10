@@ -1,4 +1,6 @@
-use super::assert_both_native_entries;
+use std::{ffi::OsStr, fs};
+
+use super::{TestDirectory, assert_both_native_entries, run};
 
 #[test]
 fn copyable_elvis_executes_the_original_native_probe() {
@@ -273,4 +275,138 @@ fun main(): Unit {
 "#,
         b"named\nexpression return\nexplicit return\nplain Unit\n",
     );
+}
+
+/// SPEC-0920：具名 owned `String?` 局部（含 `var`）在顶层 `val` 初始化与 `return` 值位置接
+/// String 回退；回退只在缺值时求值，左侧在 Elvis 之前仍可读取。
+#[test]
+fn owned_nullable_string_local_joins_a_string_fallback() {
+    assert_both_native_entries(
+        r#"
+fun pick(present: Boolean): String? {
+    if (present) { return "value" }
+    return null
+}
+fun fallback(): String {
+    println("fallback")
+    return "lit"
+}
+fun show(present: Boolean): String {
+    val result = pick(present)
+    return result ?: "missing"
+}
+fun main(): Unit {
+    val absent = pick(false)
+    val first = absent ?: fallback()
+    println(first)
+    var present = pick(true)
+    println("${present == null}")
+    val second = present ?: fallback()
+    println(second)
+    println(show(false))
+    println(show(true))
+}
+"#,
+        b"fallback\nlit\nfalse\nvalue\nmissing\nvalue\n",
+    );
+}
+
+/// SPEC-0920：唯一 owned 形参与非 Unit 返回位置；普通 class 负载在两条边各交付一个 owner。
+#[test]
+fn owned_nullable_parameter_and_class_local_join_their_fallbacks() {
+    assert_both_native_entries(
+        r#"
+class Token(val label: String)
+fun pick(present: Boolean): Token? {
+    if (present) { return Token("present") }
+    return null
+}
+fun describe(own value: String?): String {
+    return value ?: "missing"
+}
+fun show(present: Boolean): Unit {
+    val found = pick(present)
+    val token = found ?: Token("fallback")
+    println(token.label)
+}
+fun main(): Unit {
+    println(describe(null))
+    println(describe("given"))
+    show(false)
+    show(true)
+}
+"#,
+        b"missing\ngiven\nfallback\npresent\n",
+    );
+}
+
+/// SPEC-0920 复审：前面判空早退留下的另一局部的收窄视图在 Elvis 期间保持活动；Elvis 两条边都不
+/// 触碰该视图，之后仍可读取被收窄的局部。
+#[test]
+fn owned_nullable_elvis_keeps_an_unrelated_narrowed_view_alive() {
+    assert_both_native_entries(
+        r#"
+fun pick(present: Boolean): String? {
+    if (present) { return "val" + "ue" }
+    return null
+}
+fun go(present: Boolean): Unit {
+    val kept = pick(present)
+    if (kept == null) { return }
+    val other = pick(false)
+    val chosen = other ?: "fb"
+    println(kept)
+    println(chosen)
+}
+fun main(): Unit {
+    go(true)
+    go(false)
+}
+"#,
+        b"value\nfb\n",
+    );
+}
+
+/// SPEC-0920 复审：回退读取另一被收窄的可空局部时，只有缺值边会结束其视图，两条边状态不同，
+/// 因此不准入；构建必须以 UnsupportedNode 结构化失败，而不是 InvalidModel。去掉 Elvis 的同形程序可构建。
+#[test]
+fn owned_nullable_elvis_rejects_a_fallback_that_reads_another_narrowed_local() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    let fixture = r#"
+fun pick(present: Boolean): String? {
+    if (present) { return "val" + "ue" }
+    return null
+}
+fun go(present: Boolean): String {
+    val kept = pick(present)
+    if (kept == null) { return "early" }
+    val other = pick(false)
+    return other ?: kept + "!"
+}
+fun main(): Unit { println(go(true)) }
+"#;
+    let build = |name: &str| {
+        let output = directory.join(name);
+        run([
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("-o"),
+            output.as_os_str(),
+        ])
+    };
+    fs::write(
+        &source,
+        fixture.replace("other ?: kept + \"!\"", "kept + \"!\""),
+    )
+    .unwrap();
+    let control = build("control");
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+
+    fs::write(&source, fixture).unwrap();
+    let built = build("elvis");
+    assert_eq!(built.status.code(), Some(2), "{built:?}");
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
+    assert!(!stderr.contains("InvalidModel"), "{built:?}");
 }

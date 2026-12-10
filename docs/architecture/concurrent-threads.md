@@ -31,4 +31,4 @@
   `{互斥锁, 条件变量, 发送端计数, 接收端存活, 队首, 队尾}` 与元素类型无关，由内部辅助函数
   `koven.channel.{init,push,pop,retain,release,close}` 维护（`llvm/runtime/channel.rs`）；节点 `{next, T}`
   的读写、被拒绝 send 的值析构与接收端析构时的排空按元素类型单态化。端点接收者只接受名字；
-  兼容路径不接 channel。可空 String 的 elvis 尚未接通，worker_pipeline 原程序因此仍报不支持。
+  兼容路径不接 channel。worker_pipeline 原程序所需的可空 String Elvis 由 SPEC-0920 接通，原程序原样通过。

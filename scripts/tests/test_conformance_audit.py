@@ -522,10 +522,8 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(marker_stats["FE:L0080"]["baseline_count"], 1)
         self.assertEqual(len(marker_stats["BE:UnsupportedSource"]["probes"]), 0)
         prog_blockers = gate.summarize_program_roadmap_blockers(loaded, roadmap_items)
-        self.assertEqual(
-            set(prog_blockers.keys()),
-            {"L1", "L2", "N04", "T1"},
-        )
+        # SPEC-0920：worker_pipeline 原样通过后，10 个验收程序都没有路线图阻塞项。
+        self.assertEqual(set(prog_blockers.keys()), set())
         self.assertNotIn("L3b", prog_blockers)
         self.assertNotIn("N02", prog_blockers)
         self.assertEqual(set(gate.GUIDE_CHAPTER_DOMAINS.keys()), set(gate.VALID_GUIDE_CHAPTERS))
@@ -574,7 +572,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual([r["stage"] for r in stage_prog], ["P2", "P3", "P4"])
         self.assertEqual([r["projected_probe_cap"] for r in stage_prog], [181, 181, 182])
         self.assertEqual([r["projected_group_a_runnable"] for r in stage_prog], [72, 72, 73])
-        self.assertEqual([r["projected_programs_ready"] for r in stage_prog], [9, 9, 10])
+        self.assertEqual([r["projected_programs_ready"] for r in stage_prog], [10, 10, 10])
         self.assertEqual(stage_prog[0]["newly_unlocked_programs"], [])
         area_impact = gate.summarize_roadmap_area_impact(loaded, roadmap_items)
         self.assertEqual(set(area_impact.keys()), set(gate.ROADMAP_AREA_CATALOG.keys()))
@@ -598,7 +596,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(len(phase_mat[3]["active_negative_probes"]), 4)
         self.assertEqual(len(phase_mat[4]["active_negative_probes"]), 4)
         self.assertEqual(len(phase_mat[4]["blocked_probes"]), 2)
-        self.assertEqual(len(phase_mat[4]["blocked_programs"]), 1)
+        self.assertEqual(len(phase_mat[4]["blocked_programs"]), 0)
         litmus_align = gate.summarize_guide_litmus_alignment(loaded)
         self.assertEqual(list(litmus_align.keys()), list(range(1, 13)))
         self.assertEqual(

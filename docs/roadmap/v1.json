@@ -1090,9 +1090,10 @@
         "0779",
         "0839",
         "0843",
-        "0845"
+        "0845",
+        "0920"
       ],
-      "note": "SPEC-0891 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。判空后的借用递归字段读取仍待 E3。"
+      "note": "SPEC-0891 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。SPEC-0920 接通具名 owned 可空 MoveOnly 局部（String 或普通类）在函数体顶层 val 初始化与 return 位置的 Elvis 汇合。判空后的借用递归字段读取仍待 E3。"
     },
     {
       "id": "N04",
@@ -1815,7 +1816,7 @@
         "0918",
         "0919"
       ],
-      "note": "依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide v0.64（SPEC-0889）已把 Guide 07 的 thread 参数类型统一为 move () -> T，与 Guide 13 一致。SPEC-0895（Guide v0.65）：受限线程 API 归入标准 package koven.concurrent，须显式 import。SPEC-0915（Guide v0.71）：前端接通 koven.concurrent 的 thread/Thread/join（Thread 为内建类型构造器、资源类型）；SPEC-0916（Guide v0.72）：无参 lambda 的 return 参与定型，线程体可以 return 结尾。SPEC-0917：channel 前端（Sender/Receiver 内建类型、send/clone/receive），worker_pipeline 前端通过；SPEC-0918：线程 lowering（POSIX 策略、单态启动包、隐式 join）；SPEC-0919：channel lowering（共享状态 + 与 T 无关的辅助函数，节点与排空按元素单态化）；worker_pipeline 原程序余可空 String elvis 缺口。"
+      "note": "依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide v0.64（SPEC-0889）已把 Guide 07 的 thread 参数类型统一为 move () -> T，与 Guide 13 一致。SPEC-0895（Guide v0.65）：受限线程 API 归入标准 package koven.concurrent，须显式 import。SPEC-0915（Guide v0.71）：前端接通 koven.concurrent 的 thread/Thread/join（Thread 为内建类型构造器、资源类型）；SPEC-0916（Guide v0.72）：无参 lambda 的 return 参与定型，线程体可以 return 结尾。SPEC-0917：channel 前端（Sender/Receiver 内建类型、send/clone/receive），worker_pipeline 前端通过；SPEC-0918：线程 lowering（POSIX 策略、单态启动包、隐式 join）；SPEC-0919：channel lowering（共享状态 + 与 T 无关的辅助函数，节点与排空按元素单态化）；SPEC-0920 接通可空 String Elvis 后 worker_pipeline 原程序原样通过（conformance run_ok）。"
     },
     {
       "id": "L6b",
