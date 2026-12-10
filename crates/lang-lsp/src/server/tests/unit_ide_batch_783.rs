@@ -560,3 +560,97 @@ fn auto_import_skips_enum_class_in_bare_value_position_but_offers_for_member_acc
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn auto_import_skips_class_in_bare_value_position_but_offers_for_constructor_or_member_access() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let lib_uri: lsp_types::Uri = "file:///workspace/lib/point_cls.ko"
+        .parse()
+        .expect("lib uri");
+    let app_uri: lsp_types::Uri = "file:///workspace/app/use_point_cls.ko"
+        .parse()
+        .expect("app uri");
+    let lib_src = concat!(
+        "package lib\n",
+        "public class Point(public val x: Int) {\n",
+        "    companion object {\n",
+        "        public fun origin(): Point = Point(0)\n",
+        "    }\n",
+        "}\n",
+    );
+    let app_src = concat!(
+        "package app\n",
+        "fun bare() {\n",
+        "    val a = Point\n",
+        "}\n",
+        "fun ctor() {\n",
+        "    val b = Point(1)\n",
+        "}\n",
+        "fun member() {\n",
+        "    val c = Point.origin()\n",
+        "}\n",
+    );
+
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_capabilities(),
+        Some(serde_json::json!({
+            "koven": {
+                "sourceSet": {
+                    "schema": "koven.lsp.source-set",
+                    "version": 1,
+                    "roots": ["src"],
+                    "sources": [
+                        { "root": "src", "logicalPath": "lib/point_cls.ko", "uri": lib_uri, "text": lib_src },
+                        { "root": "src", "logicalPath": "app/use_point_cls.ko", "uri": app_uri, "text": app_src }
+                    ]
+                }
+            }
+        })),
+    );
+    let _ = receive_publications(&client, 2);
+
+    // 1. Bare value `val a = Point` must NOT offer `Import lib.Point`.
+    let bare_pos = position_of(app_src, "Point\n", 0);
+    let bare_actions = request_code_actions(
+        &client,
+        RequestId::from(44_i32),
+        &app_uri,
+        lsp_types::Range::new(bare_pos, bare_pos),
+    );
+    assert!(
+        !bare_actions.iter().any(|a| a.title == "Import lib.Point"),
+        "bare value `val a = Point` must not suggest importing class Point, got {bare_actions:?}"
+    );
+
+    // 2. Constructor call `Point(1)` MUST offer `Import lib.Point`.
+    let ctor_pos = position_of(app_src, "Point(1)", 0);
+    let ctor_actions = request_code_actions(
+        &client,
+        RequestId::from(45_i32),
+        &app_uri,
+        lsp_types::Range::new(ctor_pos, ctor_pos),
+    );
+    assert!(
+        ctor_actions.iter().any(|a| a.title == "Import lib.Point"),
+        "constructor call `Point(1)` should suggest `Import lib.Point`, got {ctor_actions:?}"
+    );
+
+    // 3. Companion member access `Point.origin()` MUST offer `Import lib.Point`.
+    let member_pos = position_of(app_src, "Point.origin()", 0);
+    let member_actions = request_code_actions(
+        &client,
+        RequestId::from(46_i32),
+        &app_uri,
+        lsp_types::Range::new(member_pos, member_pos),
+    );
+    assert!(
+        member_actions.iter().any(|a| a.title == "Import lib.Point"),
+        "companion access `Point.origin()` should suggest `Import lib.Point`, got {member_actions:?}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

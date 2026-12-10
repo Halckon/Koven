@@ -123,24 +123,31 @@ pub(crate) fn code_actions(
                     in_type.then_some(Namespace::Type)
                 })
             });
-            let followed_by_member_access = lang_frontend::lexer::lex(sources, source_id)
-                .ok()
-                .and_then(|lexed| {
-                    lexed
-                        .lexemes()
-                        .iter()
-                        .find(|tok| {
-                            !matches!(tok.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof)
-                                && tok.span().start() >= span.end()
-                        })
-                        .copied()
-                })
-                .is_some_and(|tok| {
-                    matches!(
-                        tok.kind(),
-                        LexemeKind::Token(TokenKind::Symbol(Symbol::Dot | Symbol::ColonColon))
-                    )
-                });
+            let next_tok_kind =
+                lang_frontend::lexer::lex(sources, source_id)
+                    .ok()
+                    .and_then(|lexed| {
+                        lexed
+                            .lexemes()
+                            .iter()
+                            .find(|tok| {
+                                !matches!(tok.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof)
+                                    && tok.span().start() >= span.end()
+                            })
+                            .map(|tok| tok.kind())
+                    });
+            let followed_by_member_access = matches!(
+                next_tok_kind,
+                Some(LexemeKind::Token(TokenKind::Symbol(
+                    Symbol::Dot | Symbol::ColonColon
+                )))
+            );
+            let followed_by_call = matches!(
+                next_tok_kind,
+                Some(LexemeKind::Token(TokenKind::Symbol(
+                    Symbol::LeftParen | Symbol::Less
+                )))
+            );
 
             // Collect all unique importable FQNs matching `ident` and namespace in other packages.
             let mut candidates: BTreeSet<String> = BTreeSet::new();
@@ -161,6 +168,7 @@ pub(crate) fn code_actions(
                             || is_constructible_classifier(
                                 decl,
                                 parsed_files,
+                                followed_by_call,
                                 followed_by_member_access,
                             )
                     }
@@ -345,6 +353,7 @@ pub(crate) fn code_actions(
 fn is_constructible_classifier(
     decl: &lang_frontend::name_resolution::UnitDeclaration,
     parsed_files: &[ParsedFile],
+    followed_by_call: bool,
     followed_by_member_access: bool,
 ) -> bool {
     if decl.namespace() != Namespace::Type {
@@ -372,9 +381,10 @@ fn is_constructible_classifier(
         return false;
     };
     match c.kind {
-        ClassifierKind::Class { .. }
-        | ClassifierKind::ValueClass { .. }
-        | ClassifierKind::Object { .. } => true,
+        ClassifierKind::Object { .. } => true,
+        ClassifierKind::Class { .. } | ClassifierKind::ValueClass { .. } => {
+            followed_by_call || followed_by_member_access
+        }
         ClassifierKind::EnumClass { .. } => followed_by_member_access,
         ClassifierKind::Interface { .. } => {
             followed_by_member_access
