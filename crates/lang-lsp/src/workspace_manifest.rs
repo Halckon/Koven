@@ -115,6 +115,7 @@ fn workspace_root_path(params: &InitializeParams) -> Option<PathBuf> {
 }
 
 fn parse_minimal_manifest(text: &str) -> Result<Vec<String>, WorkspaceManifestError> {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let mut schema: Option<String> = None;
     let mut version: Option<u64> = None;
     let mut source_roots: Option<Vec<String>> = None;
@@ -467,6 +468,25 @@ mod tests {
             .expect("some config");
         assert_eq!(config.sources().len(), 1);
         assert_eq!(config.sources()[0].root(), "src#generated");
+        assert_eq!(config.sources()[0].logical_path(), "main.ko");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_manifest_with_leading_utf8_bom() {
+        let dir = temp_dir("utf8_bom");
+        fs::create_dir_all(dir.join("src")).expect("src dir");
+        fs::write(
+            dir.join("project.toml"),
+            "\u{FEFF}schema = \"koven.project\"\nversion = 1\n\n[project]\nname = \"demo\"\nsource-roots = [\"src\"]\n",
+        )
+        .expect("manifest");
+        fs::write(dir.join("src/main.ko"), "fun main(): Int = 1\n").expect("main");
+
+        let config = load_from_workspace_root(&dir)
+            .expect("load manifest with leading UTF-8 BOM")
+            .expect("some config");
+        assert_eq!(config.sources().len(), 1);
         assert_eq!(config.sources()[0].logical_path(), "main.ko");
         let _ = fs::remove_dir_all(&dir);
     }

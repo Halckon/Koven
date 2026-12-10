@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use lang_frontend::{
+    lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
     name_resolution::{CompilationUnitNames, UnitSymbolId},
     type_checking::{
         CompilationUnitTypes, ParameterMode, UnitCallableSignature, UnitFieldSignature, UnitTypeId,
@@ -164,4 +165,110 @@ pub(super) fn function_type_signature_entry(
         }
     }
     None
+}
+
+/// 收集当前调用括号内所有顶层具名实参名（按出现顺序去重）。
+pub(super) fn collect_call_named_arguments<'a>(
+    tokens_after_open_paren: &[Lexeme],
+    text: &'a str,
+) -> Vec<&'a str> {
+    let mut named_args = Vec::new();
+    let mut arg_start = 0usize;
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut push_slice = |slice: &[Lexeme]| {
+        if let [first, second, ..] = slice
+            && crate::signature_help_kernel::is_named_argument_prefix(first.kind(), second.kind())
+        {
+            let name = &text[first.span().start()..first.span().end()];
+            if !named_args.contains(&name) {
+                named_args.push(name);
+            }
+        }
+    };
+    for (idx, tok) in tokens_after_open_paren.iter().enumerate() {
+        match tok.kind() {
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => paren_depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightParen)) => {
+                if paren_depth == 0 {
+                    push_slice(&tokens_after_open_paren[arg_start..idx]);
+                    return named_args;
+                }
+                paren_depth -= 1;
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBracket)) => bracket_depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightBracket)) => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBrace)) => brace_depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightBrace)) => {
+                brace_depth = brace_depth.saturating_sub(1);
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Comma))
+                if paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 =>
+            {
+                push_slice(&tokens_after_open_paren[arg_start..idx]);
+                arg_start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    push_slice(&tokens_after_open_paren[arg_start..]);
+    named_args
+}
+
+/// 根据已输入实参数量、全部已出现具名实参及当前具名实参前缀，选择最匹配的重载索引与参数索引。
+pub(super) fn select_active_signature_and_parameter(
+    entries: &[SignatureEntry],
+    comma_count: u32,
+    has_arg_tokens: bool,
+    active_named_arg: Option<&str>,
+    named_args: &[&str],
+) -> (u32, u32) {
+    let min_arity = comma_count as usize + 1;
+    let matches_all_named = |e: &SignatureEntry| {
+        named_args
+            .iter()
+            .all(|name| e.param_names.iter().any(|p| p == name))
+    };
+    if let Some(label) = active_named_arg {
+        for (require_arity, require_all_named) in
+            [(true, true), (false, true), (true, false), (false, false)]
+        {
+            if let Some((sig_idx, param_idx)) = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| {
+                    (!require_arity || e.param_names.len() >= min_arity)
+                        && (!require_all_named || matches_all_named(e))
+                })
+                .find_map(|(i, e)| {
+                    e.param_names
+                        .iter()
+                        .position(|p| p == label)
+                        .map(|p| (i, p))
+                })
+            {
+                return (sig_idx as u32, param_idx as u32);
+            }
+        }
+    }
+    if !named_args.is_empty()
+        && let Some(idx) = entries
+            .iter()
+            .position(|e| e.param_names.len() >= min_arity && matches_all_named(e))
+            .or_else(|| entries.iter().position(matches_all_named))
+    {
+        return (idx as u32, comma_count);
+    }
+    let active_signature = if comma_count > 0 || has_arg_tokens {
+        entries
+            .iter()
+            .position(|e| e.param_names.len() >= min_arity)
+            .unwrap_or(0) as u32
+    } else {
+        0
+    };
+    (active_signature, comma_count)
 }

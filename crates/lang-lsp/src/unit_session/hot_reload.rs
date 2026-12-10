@@ -59,14 +59,33 @@ impl UnitSession {
         })
     }
 
-    /// 刷新指定 URI 的 base 文本（用于 `didSave` 或已关闭磁盘文件外部变更）。
+    /// 仅更新已打开文档的磁盘 base 文本（不覆盖当前 overlay，供 `didClose` 时回落到最新磁盘内容）。
+    pub(crate) fn refresh_open_base_text(&mut self, uri: &Uri, new_base_text: String) -> bool {
+        self.config.update_base_text(uri, new_base_text)
+    }
+
+    /// 刷新指定 URI 的 base 文本（用于 `didSave` 同步磁盘状态）。
     pub(crate) fn prepare_base_refresh(
         &self,
         uri: &Uri,
         new_base_text: String,
     ) -> Result<Option<UnitUpdate>, UnitSessionError> {
+        self.prepare_base_refresh_batch(vec![(uri.clone(), new_base_text)])
+    }
+
+    /// 原子批量刷新多个已关闭磁盘文件的 base 文本，避免多文件外部变更时出现中间态误报诊断。
+    pub(crate) fn prepare_base_refresh_batch(
+        &self,
+        updates: Vec<(Uri, String)>,
+    ) -> Result<Option<UnitUpdate>, UnitSessionError> {
         let mut config = self.config.clone();
-        if !config.update_base_text(uri, new_base_text) {
+        let mut changed = false;
+        for (uri, new_base_text) in updates {
+            if config.update_base_text(&uri, new_base_text) {
+                changed = true;
+            }
+        }
+        if !changed {
             return Ok(None);
         }
         let overlays = self.overlays.clone();

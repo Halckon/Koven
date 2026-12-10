@@ -21,6 +21,35 @@ fn collect_open_overlays(docs: &BTreeMap<String, OpenDocument>) -> BTreeMap<Stri
     overlays
 }
 
+fn is_workspace_reload_event(ev: &lsp_types::FileEvent, state: &SessionState) -> bool {
+    let uri = ev.uri.as_str();
+    if uri.ends_with("/project.toml") {
+        return true;
+    }
+    if !matches!(ev.typ, FileChangeType::CREATED | FileChangeType::DELETED) {
+        return false;
+    }
+    if uri.ends_with(".ko") {
+        return true;
+    }
+    if ev.typ == FileChangeType::CREATED
+        && workspace_manifest::file_uri_to_path(&ev.uri).is_some_and(|path| path.is_dir())
+    {
+        return true;
+    }
+    if ev.typ == FileChangeType::DELETED
+        && let SessionState::Unit { session, .. } = state
+    {
+        let prefix = if uri.ends_with('/') {
+            uri.to_owned()
+        } else {
+            format!("{uri}/")
+        };
+        return session.contains_uri_prefix(&prefix);
+    }
+    false
+}
+
 pub(super) fn handle_watched_files(
     connection: &Connection,
     notification: Notification,
@@ -29,13 +58,20 @@ pub(super) fn handle_watched_files(
     initialize_params: &InitializeParams,
 ) -> Result<(), NotificationError> {
     let params: DidChangeWatchedFilesParams = serde_json::from_value(notification.params)?;
-    let needs_full_reload = params.changes.iter().any(|ev| {
-        ev.uri.as_str().ends_with("/project.toml")
-            || matches!(ev.typ, FileChangeType::CREATED | FileChangeType::DELETED)
-    });
+    let needs_full_reload = params
+        .changes
+        .iter()
+        .any(|ev| is_workspace_reload_event(ev, state));
     if needs_full_reload {
-        let Ok(discovered) = workspace_manifest::discover_source_set(initialize_params) else {
-            return Ok(());
+        let discovered = match workspace_manifest::discover_source_set(initialize_params) {
+            Ok(discovered) => discovered,
+            Err(error) => {
+                let _ = super::send_log(
+                    connection,
+                    format!("workspace project.toml reload skipped: {error}"),
+                );
+                return Ok(());
+            }
         };
         let Some(new_config) = discovered else {
             if let SessionState::Unit { session, fallback } = state {
@@ -101,16 +137,24 @@ pub(super) fn handle_watched_files(
         return Ok(());
     }
     if let SessionState::Unit { session, .. } = state {
+        let mut closed_updates = Vec::new();
         for ev in params.changes {
             if session.contains_uri(&ev.uri)
-                && session.open_document_version(&ev.uri).is_none()
                 && let Some(path) = workspace_manifest::file_uri_to_path(&ev.uri)
                 && let Ok(disk_text) = std::fs::read_to_string(&path)
-                && let Some(update) = session.prepare_base_refresh(&ev.uri, disk_text)?
             {
-                publish_unit(connection, update.publications())?;
-                session.commit(update);
+                if session.open_document_version(&ev.uri).is_some() {
+                    session.refresh_open_base_text(&ev.uri, disk_text);
+                } else {
+                    closed_updates.push((ev.uri, disk_text));
+                }
             }
+        }
+        if !closed_updates.is_empty()
+            && let Some(update) = session.prepare_base_refresh_batch(closed_updates)?
+        {
+            publish_unit(connection, update.publications())?;
+            session.commit(update);
         }
     }
     Ok(())
