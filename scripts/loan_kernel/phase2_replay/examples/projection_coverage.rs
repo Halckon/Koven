@@ -324,7 +324,8 @@ fn run() -> Result<(), String> {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or("non-UTF-8 file name")?;
-        let own = host::standard::SOURCES.iter().any(|(_, t)| *t == text);
+        let own = text == host::standard::DISPLAY
+            || host::standard::SOURCES.iter().any(|(_, t)| *t == text);
         let mut standard = false;
         let mut frontend = if own {
             None

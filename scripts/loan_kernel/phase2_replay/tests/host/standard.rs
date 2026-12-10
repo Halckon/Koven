@@ -1,7 +1,7 @@
 //! 带标准库的编译单元：按 `lang-cli` `standard_sources::append_standard_sources` 的次序追加并授权
 //! 编译器自带的标准源码（宿主不依赖 `lang-cli`，此处复刻其装配；清单由测试与仓库源码对齐）。
-//! 用户文件按 CLI 单文件入口登记为 `single` 根下的“包路径/文件名”；文件内容与某份标准源码相同
-//! 时，单元只含标准源码，被分析的就是那一份。
+//! 用户文件按 CLI 单文件入口登记为 `single` 根下的“包路径/文件名”（不检查包路径与目录是否一致）；
+//! 文件内容与某份标准源码（含 display）相同时，单元只含标准源码，被分析的就是那一份。
 // 只有语料统计与 `general_standard` 测试使用；其余挂载 `host` 的测试二进制不引用。
 #![allow(dead_code)]
 use super::message;
@@ -54,11 +54,17 @@ pub(crate) const SOURCES: [(&str, &str); 8] = [
     ),
 ];
 
+/// 由前端 `append_builtin_display` 在 text 之后追加的 display 源码（与前端嵌入的是同一文件）。
+pub(crate) const DISPLAY: &str =
+    include_str!("../../../../../crates/lang-std/koven/core/display.ko");
+
 /// 名称快照、与之配套的类型环境，以及被分析文件的源码身份。
 pub(crate) struct StandardUnit {
     pub(crate) snapshot: UnitNameSnapshot,
     pub(crate) types: TypeEnvironment,
     pub(crate) user: SourceId,
+    /// 标准源码的实际登记次序（逻辑路径）；快照中的描述符已按路径排序，不再保留次序。
+    pub(crate) standard_order: Vec<String>,
 }
 
 /// 用户文件加标准源码的名称快照；`file_name` 只用于逻辑路径的文件名部分。
@@ -66,8 +72,9 @@ pub(crate) fn standard_unit(source: &str, file_name: &str) -> Result<StandardUni
     let mut sources = SourceMap::new();
     let mut descriptors = Vec::new();
     let own = SOURCES.iter().position(|(_, text)| *text == source);
+    let display = source == DISPLAY;
     let mut user = None;
-    if own.is_none() {
+    if own.is_none() && !display {
         let id = sources
             .add_source(format!("single/{file_name}"), source)
             .map_err(message)?;
@@ -88,13 +95,22 @@ pub(crate) fn standard_unit(source: &str, file_name: &str) -> Result<StandardUni
         if *path == "koven/text/text.ko" {
             append_builtin_display(&mut sources, &mut descriptors, &mut names, ROOT)
                 .map_err(message)?;
+            if display {
+                user = descriptors.last().map(UnitSourceDescriptor::source_id);
+            }
         }
     }
+    let standard_order = descriptors
+        .iter()
+        .filter(|descriptor| descriptor.root_identity() == Some(ROOT))
+        .filter_map(|descriptor| descriptor.logical_path().map(str::to_owned))
+        .collect();
     let snapshot = analyze_unit_names(sources, descriptors, names).map_err(message)?;
     Ok(StandardUnit {
         snapshot,
         types,
         user: user.ok_or("missing analyzed source")?,
+        standard_order,
     })
 }
 
