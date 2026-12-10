@@ -10,6 +10,7 @@ impl ROp {
             Self::Constant(_)
             | Self::StringLiteral { .. }
             | Self::NullableNull { .. }
+            | Self::ChannelOpen { .. }
             | Self::FunctionAddress { .. }
             | Self::MapConstruct { .. } => Vec::new(),
             Self::PackScopedOwningCallable { payload }
@@ -60,6 +61,8 @@ impl ROp {
             | Self::BoxUnbox { owner: slot }
             | Self::ThreadSpawn { closure: slot }
             | Self::ThreadJoin { thread: slot }
+            | Self::SenderClone { sender: slot }
+            | Self::ChannelReceive { receiver: slot }
             | Self::HeapFieldRead { receiver: slot, .. }
             | Self::TaggedConstruct { payload: slot, .. }
             | Self::TaggedDiscriminant { owner: slot }
@@ -142,6 +145,10 @@ impl ROp {
             | Self::ContainerAppend {
                 owner: left,
                 element: right,
+            }
+            | Self::ChannelSend {
+                sender: left,
+                value: right,
             }
             | Self::ContainerAppendInout {
                 loan: left,
@@ -365,7 +372,8 @@ impl ROp {
             | Self::InlineFieldReplace { value, .. }
             | Self::LoanMutate { value, .. }
             | Self::LoanReplace { value, .. }
-            | Self::ContainerAppendInout { element: value, .. } => vec![*value],
+            | Self::ContainerAppendInout { element: value, .. }
+            | Self::ChannelSend { value, .. } => vec![*value],
 
             Self::ProjectedSwap { root, loans } => root.iter().chain(loans).copied().collect(),
             Self::HeapReceiverFieldExchange { loan, replacement }

@@ -649,6 +649,21 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str("thread.join ")?;
             write_entity_id(output, EntityId::Value(*thread))
         }
+        Operation::ChannelOpen { channel } => write!(output, "channel.open t{}", channel.index()),
+        Operation::ChannelSend { sender, value } => {
+            output.write_str("channel.send ")?;
+            write_entity_id(output, *sender)?;
+            output.write_str(", ")?;
+            write_entity_id(output, EntityId::Value(*value))
+        }
+        Operation::SenderClone { sender } => {
+            output.write_str("channel.sender_clone ")?;
+            write_entity_id(output, *sender)
+        }
+        Operation::ChannelReceive { receiver } => {
+            output.write_str("channel.receive ")?;
+            write_entity_id(output, *receiver)
+        }
         Operation::HeapPayloadPlace { owner } => {
             output.write_str("heap.payload_place ")?;
             write_entity_id(output, EntityId::Value(*owner))

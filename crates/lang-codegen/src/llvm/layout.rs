@@ -183,6 +183,7 @@ impl LayoutCalculator<'_, '_> {
             },
             Some(
                 SsaTypeKind::HeapOwner { .. }
+                | SsaTypeKind::ChannelEndpoint { .. }
                 | SsaTypeKind::SharedOwner { .. }
                 | SsaTypeKind::NullableHandle { .. }
                 | SsaTypeKind::SharedReference { .. }
@@ -536,9 +537,9 @@ pub(crate) mod type_map {
                         tagged.insert(id, value);
                         Some(value.into())
                     }
-                    SsaTypeKind::HeapOwner { .. } | SsaTypeKind::NullableHandle { .. } => {
-                        Some(pointer.into())
-                    }
+                    SsaTypeKind::HeapOwner { .. }
+                    | SsaTypeKind::NullableHandle { .. }
+                    | SsaTypeKind::ChannelEndpoint { .. } => Some(pointer.into()),
                     // ADR-0033: inner types precede their nullable identity in the type table.
                     SsaTypeKind::InlineNullable { inner, niche } => {
                         let inner = types

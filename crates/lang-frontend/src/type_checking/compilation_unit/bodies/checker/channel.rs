@@ -87,6 +87,7 @@ impl BodyChecker<'_> {
             .insert(callee_id, ExpressionCategory::Temporary);
         self.parts.calls.push(UnitCallDescriptor {
             text_primitive: None,
+            channel_primitive: Some(IntrinsicCallable::ChannelOpen),
             display_requirement: false,
             expression: UnitExpressionId::new(source, expression),
             instance: UnitCallableInstanceKey {

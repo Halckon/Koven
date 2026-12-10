@@ -12,6 +12,8 @@ pub(super) struct RuntimeRequirements {
     pub(super) needs_empty_string: bool,
     /// SPEC-0918：`pthread_create`/`pthread_join` 与被 spawn 的闭包类型。
     pub(super) needs_threads: bool,
+    /// SPEC-0919：channel 共享状态与辅助函数。
+    pub(super) needs_channels: bool,
     pub(super) thread_spawns: BTreeSet<SsaTypeId>,
     pub(super) heap_payload_owners: BTreeSet<SsaTypeId>,
     pub(super) shared_allocated_owners: BTreeSet<SsaTypeId>,
@@ -33,6 +35,7 @@ impl RuntimeRequirements {
             needs_free: false,
             needs_empty_string: false,
             needs_threads: false,
+            needs_channels: false,
             thread_spawns: BTreeSet::new(),
             heap_payload_owners: BTreeSet::new(),
             shared_allocated_owners: BTreeSet::new(),
@@ -77,6 +80,25 @@ impl RuntimeRequirements {
                         requirements.thread_spawns.insert(closure_type);
                         // 入口函数在调用后析构闭包环境。
                         requirements.collect_drop_type(module, closure_type)?;
+                    }
+                    Operation::ChannelOpen { .. }
+                    | Operation::ChannelSend { .. }
+                    | Operation::SenderClone { .. }
+                    | Operation::ChannelReceive { .. } => {
+                        requirements.needs_channels = true;
+                        requirements.needs_allocation = true;
+                        requirements.needs_abort = true;
+                        requirements.needs_free = true;
+                        // 被拒绝的 send 析构元素；元素类型来自端点类型。
+                        if let Operation::ChannelSend { value, .. } = &instruction.operation {
+                            let ty = function
+                                .entity(EntityId::Value(*value))
+                                .map(|entity| entity.ty.semantic_type())
+                                .ok_or_else(|| {
+                                    LlvmAdapterError::InvalidSsa("channel send 缺少元素值".to_owned())
+                                })?;
+                            requirements.collect_drop_type(module, ty)?;
+                        }
                     }
                     Operation::ThreadJoin { .. } => {
                         requirements.needs_threads = true;
@@ -392,6 +414,10 @@ impl RuntimeRequirements {
                 self.needs_threads = true;
                 lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::Thread
             }
+            Some(SsaTypeKind::ChannelEndpoint { .. }) => {
+                self.needs_channels = true;
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::ChannelEndpoint
+            }
             Some(SsaTypeKind::Opaque { .. }) => {
                 lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::Opaque
             }
@@ -477,6 +503,10 @@ impl RuntimeRequirements {
                     }
                     Some(SsaTypeKind::Thread { result }) => {
                         self.collect_drop_type(module, *result)?;
+                    }
+                    // 接收端析构时排空队列中的元素。
+                    Some(SsaTypeKind::ChannelEndpoint { element, .. }) => {
+                        self.collect_drop_type(module, *element)?;
                     }
                     Some(SsaTypeKind::ConcreteClosure { captures, .. }) => {
                         for capture in captures {

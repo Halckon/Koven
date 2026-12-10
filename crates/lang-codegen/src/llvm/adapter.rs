@@ -143,6 +143,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             })?;
         self.runtime
             .define_thread_entries(self.ssa, &self.type_map)?;
+        self.runtime.define_channel_helpers(self.llvm)?;
         for function in &self.ssa.functions {
             let declaration = self
                 .functions

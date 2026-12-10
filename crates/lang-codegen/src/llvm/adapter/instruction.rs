@@ -5,6 +5,7 @@
 //! report an internal dispatch violation, never a user-source path.
 mod aggregate;
 mod call;
+mod channel;
 mod container;
 mod heap;
 mod numeric_conversion;
@@ -164,6 +165,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             }
             Operation::ThreadSpawn { .. } | Operation::ThreadJoin { .. } => {
                 self.lower_instruction_thread(instruction, results)?
+            }
+            Operation::ChannelOpen { .. }
+            | Operation::ChannelSend { .. }
+            | Operation::SenderClone { .. }
+            | Operation::ChannelReceive { .. } => {
+                self.lower_instruction_channel(instruction, results)?
             }
             Operation::ContainerConstruct { .. }
             | Operation::ContainerGenerate { .. }

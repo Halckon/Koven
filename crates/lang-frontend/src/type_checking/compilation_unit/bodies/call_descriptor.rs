@@ -12,6 +12,8 @@ pub struct UnitCallDescriptor {
     pub(super) range_construction:
         Option<crate::type_checking::RangeConstructionDescriptor<UnitExpressionId, UnitTypeId>>,
     pub(super) text_primitive: Option<crate::type_checking::StandardPrimitiveKind>,
+    /// SPEC-0919：受信 channel 原语（`ChannelOpen`/`ChannelSend`/`SenderClone`/`ChannelReceive`）。
+    pub(super) channel_primitive: Option<crate::type_checking::IntrinsicCallable>,
     pub(super) display_requirement: bool,
     pub(super) receiver: Option<UnitCallReceiverDescriptor>,
     pub(super) arguments: Vec<UnitCallArgumentDescriptor>,
@@ -93,5 +95,11 @@ impl UnitCallDescriptor {
     #[must_use]
     pub const fn prints_line(&self) -> bool {
         self.prints_line
+    }
+
+    /// SPEC-0919：本次调用绑定的受信 channel 原语；其他调用为 `None`。
+    #[must_use]
+    pub const fn channel_primitive(&self) -> Option<crate::type_checking::IntrinsicCallable> {
+        self.channel_primitive
     }
 }
