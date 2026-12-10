@@ -473,3 +473,98 @@ fn completion_exposes_implicit_lambda_parameter_it_in_scope_and_dot_access() {
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn semantic_tokens_highlights_implicit_lambda_parameter_it_as_parameter() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///batch805_implicit_it_tokens/main.ko"
+        .parse()
+        .expect("uri");
+    let source = concat!(
+        "package app\n",
+        "fun apply(f: (Int) -> Int): Int = f(1)\n",
+        "fun demo(): Int = apply({ it + 1 })\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    send_request(
+        &client,
+        RequestId::from(50_i32),
+        lsp_types::request::SemanticTokensFullRequest::METHOD,
+        serde_json::to_value(lsp_types::SemanticTokensParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("semanticTokens params"),
+    );
+    let resp = receive_response(&client);
+    let result: Option<lsp_types::SemanticTokensResult> =
+        serde_json::from_value(resp.response_result.expect("semanticTokens result"))
+            .expect("typed semanticTokens");
+    let lsp_types::SemanticTokensResult::Tokens(tokens) = result.expect("tokens") else {
+        panic!("expected full tokens");
+    };
+
+    let mut line = 0u32;
+    let mut col = 0u32;
+    let mut decoded = Vec::with_capacity(tokens.data.len());
+    for tok in &tokens.data {
+        if tok.delta_line > 0 {
+            line += tok.delta_line;
+            col = tok.delta_start;
+        } else {
+            col += tok.delta_start;
+        }
+        decoded.push((
+            line,
+            col,
+            tok.length,
+            tok.token_type,
+            tok.token_modifiers_bitset,
+        ));
+    }
+
+    const TT_PARAMETER: u32 = 9;
+    const MOD_DECLARATION: u32 = 1 << 0;
+
+    let it_pos = position_of(source, "it", 0);
+    let it_tok = decoded
+        .iter()
+        .find(|&&(l, c, _, _, _)| l == it_pos.line && c == it_pos.character)
+        .copied()
+        .unwrap_or_else(|| {
+            panic!("implicit lambda parameter `it` must receive a semantic token, got {decoded:?}")
+        });
+    assert_eq!(it_tok.2, 2);
+    assert_eq!(it_tok.3, TT_PARAMETER);
+    assert_eq!(it_tok.4 & MOD_DECLARATION, 0);
+
+    // Ensure no bogus declaration token is emitted on `{`.
+    let brace_pos = position_of(source, "{ it", 0);
+    assert!(
+        !decoded
+            .iter()
+            .any(|&(l, c, _, _, _)| l == brace_pos.line && c == brace_pos.character),
+        "synthetic `it` must not emit a declaration token on `{{`, got {decoded:?}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

@@ -416,11 +416,11 @@ fn build_target_index(
 ) -> BTreeMap<TargetKey, (u32, u32)> {
     let mut index: BTreeMap<TargetKey, (u32, u32)> = BTreeMap::new();
 
-    // 1. Local symbols across all source units.
+    // 1. Local symbols across all source units (include synthetic implicit lambda param `it` so references highlight as PARAMETER).
     for unit_names in names.source_units() {
         let su = unit_names.source_unit();
         for sym in unit_names.resolution().symbols() {
-            if !sym.is_synthetic()
+            if (!sym.is_synthetic() || sym.kind() == FrontSymbolKind::LambdaParameter)
                 && let Some((tt, mut mods)) =
                     classify_local_symbol(sym.kind(), sym.span(), mutable_spans)
             {
