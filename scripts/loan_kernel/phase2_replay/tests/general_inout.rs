@@ -1,0 +1,119 @@
+//! 通用投影：MoveOnly 的 Inout 形参是调用者已初始化 place 的独占绑定（Guide 10）。宿主把它投影为
+//! 入口已初始化、可变、不由本函数析构的根槽：整值替换、读取、`&` 再借用与同一调用内的冲突交给内核；
+//! 从中移出（L0133）报告范围外。期望值与固定前端（`analyze_basic_unit_ownership`）逐例对照，
+//! 注释为前端诊断（码、主区间文本）；偏移从 `fun f` 起算，None 为双方接受。
+mod general_input;
+// 共享宿主的其余辅助函数供其他投影使用。
+#[allow(dead_code)]
+mod host;
+#[allow(dead_code)]
+#[path = "host/output.rs"]
+mod output_host;
+
+use general_input::project;
+use koven_offline_kernel::Failure;
+use koven_offline_kernel::ownership::check_flow;
+
+const PRE: &str = "class R(val id: Int)\n\
+class H(val r: R, val q: R)\n\
+fun take(own r: R) {}\n\
+fun look(r: R): Boolean = true\n\
+fun poke(inout r: R): Boolean = true\n\
+fun two(a: R, inout b: R) {}\n\
+fun pk2(inout a: R, inout b: R) {}\n\
+fun lookh(h: H): Boolean = true\n\
+fun pokeh(inout h: H) {}\n\
+fun takeh(own h: H) {}\n\
+fun view(h: H): borrow R from h = h.r\n\
+fun mk(): R = R(1)\n";
+
+/// 首个拒绝的码与相对 `fun f` 的偏移；范围外时 panic。
+fn judged(function: &str) -> Option<(&'static str, usize)> {
+    let source = format!("{PRE}{function}\n");
+    let base = source.rfind("fun f").expect("测试函数");
+    let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
+    assert!(projection.tracked > 0, "{function}");
+    match check_flow(projection.input) {
+        Ok(()) => None,
+        Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
+        Err(other) => panic!("{function}: {other:?}"),
+    }
+}
+
+#[test]
+fn an_inout_parameter_is_replaced_read_and_reborrowed_in_place() {
+    // 形参从入口起持有值，替换不要求先移出；若投影成未初始化或不可变的槽，这些接受例会被拒绝。
+    for function in [
+        "fun f(inout p: R) { p = R(1) }",
+        "fun f(inout p: R) { p = mk(); p = mk(); look(p) }",
+        "fun f(inout p: R, c: Boolean) { if (c) { p = R(1) }; look(p) }",
+        "fun f(inout p: R) { while (look(p)) { p = R(2) } }",
+        "fun f(inout p: R) { poke(&p); look(p) }",
+        "fun f(inout p: R) { poke(&p); poke(&p) }",
+        "fun f(inout p: R) { val b = look(p) && poke(&p) }",
+        "fun f(inout p: R, own h: R) { p = h; look(p) }",
+        "fun f(inout p: R, own h: R) { two(h, &p); take(h) }",
+        "fun f(inout h: H) { borrow val x = h.r; look(x); h = H(R(1), R(2)) }",
+        "fun f(inout h: H) { look(h.r); lookh(h) }",
+    ] {
+        assert_eq!(judged(function), None, "{function}");
+    }
+}
+
+#[test]
+fn conflicts_and_moved_sources_are_judged_by_the_kernel() {
+    for (function, expected) in [
+        // L0131 "h" @42：替换移入了 h。
+        (
+            "fun f(inout p: R, own h: R) { p = h; take(h) }",
+            Some(("MOVE_UNAVAILABLE", 42)),
+        ),
+        // L0131 "h" @41
+        (
+            "fun f(inout p: R, own h: R) { p = h; p = h }",
+            Some(("MOVE_UNAVAILABLE", 41)),
+        ),
+        // L0135 "&" @27：同一调用中先 shared 后 exclusive。
+        (
+            "fun f(inout p: R) { two(p, &p) }",
+            Some(("LOAN_CONFLICT", 27)),
+        ),
+        // L0135 "&" @28
+        (
+            "fun f(inout p: R) { pk2(&p, &p) }",
+            Some(("LOAN_CONFLICT", 28)),
+        ),
+        // L0135 "h" @40：借用局部持有期间替换根。
+        (
+            "fun f(inout h: H) { borrow val x = h.r; h = H(R(1), R(2)); look(x) }",
+            Some(("LOAN_CONFLICT", 40)),
+        ),
+        // L0135 "&" @46
+        (
+            "fun f(inout h: H) { borrow val x = h.r; pokeh(&h); look(x) }",
+            Some(("LOAN_CONFLICT", 46)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn moving_out_of_an_inout_parameter_stays_out_of_scope() {
+    // 前端在移出处报 L0133，内核没有对应规则；投影若照常发出移动，内核会静默接受。
+    for function in [
+        "fun f(inout p: R) { take(p) }",
+        "fun f(inout p: R) { val k = p }",
+        "fun f(inout p: R): R { return p }",
+        "fun f(inout p: R) { p = p }",
+        "fun f(inout h: H) { takeh(h) }",
+        "fun f(inout h: H) { take(h.r) }",
+        // Borrow 形参不可赋值（L0134）。
+        "fun f(p: R) { p = R(1) }",
+    ] {
+        assert!(
+            project(&format!("{PRE}{function}\n"), "f").is_err(),
+            "{function}"
+        );
+    }
+}
