@@ -76,6 +76,15 @@ fn consuming_destructuring_moves_the_source_and_owns_each_component() {
             "fun f(own p: Packet) { block { val (token, n) = p }; block { val (token, n) = p } }",
             Some(("MOVE_UNAVAILABLE", 78)),
         ),
+        // 部分路径消费与循环内重复消费（L0131 `p`）。
+        (
+            "fun f(own p: Packet, c: Boolean) { val (token, n) = if (c) p else mkp(); look(p) }",
+            Some(("LOAN_UNAVAILABLE", 78)),
+        ),
+        (
+            "fun f(own p: Packet, c: Boolean) { while (c) { val (token, n) = p } }",
+            Some(("MOVE_UNAVAILABLE", 64)),
+        ),
         // 分量是独立的移动专属值（L0131 `token`）。
         (
             "fun f(own p: Packet) { val (token, n) = p; touch(token); touch(token) }",
@@ -98,6 +107,15 @@ fn destructuring_a_borrowed_or_component_source_stays_out_of_scope() {
         (
             "fun f(p: Packet) { val (token, n) = p; lookt(token) }",
             "general: consumes a borrowed parameter",
+        ),
+        // L0133：从借用局部或 Inout 形参消费。
+        (
+            "fun f(own h: Holder) { borrow val b = h.packet; val (token, n) = b; lookt(token) }",
+            "general: consumes a borrow local",
+        ),
+        (
+            "fun f(inout p: Packet) { val (token, n) = p; lookt(token) }",
+            "general: moves out of an inout parameter",
         ),
         // L0132：从聚合的字段中移出。
         (

@@ -604,20 +604,32 @@ impl Builder<'_> {
         span: Span,
     ) -> Result<(), String> {
         self.consume(initializer)?;
-        let scoped = self.scopes.len() > 1;
         for component in components {
             let symbol = component.symbol();
             let Some(class) = self.move_only(symbol)? else {
                 continue;
             };
-            let local = self.local(symbol, class, false, scoped);
-            if scoped {
-                self.scopes.last_mut().expect("作用域栈非空").push(local);
-                self.push(Op::StorageLive(local), span);
-            }
+            let local = self.open_local(symbol, class, false, span);
             self.push(Op::Init(local), span);
         }
         Ok(())
+    }
+
+    /// 为局部绑定建槽；在嵌套作用域中登记到当前作用域并开始其存储。
+    fn open_local(
+        &mut self,
+        symbol: UnitSymbolId,
+        class: (UnitTypeId, TypeClass),
+        mutable: bool,
+        span: Span,
+    ) -> LocalId {
+        let scoped = self.scopes.len() > 1;
+        let local = self.local(symbol, class, mutable, scoped);
+        if scoped {
+            self.scopes.last_mut().expect("作用域栈非空").push(local);
+            self.push(Op::StorageLive(local), span);
+        }
+        local
     }
 
     fn declare(
@@ -652,13 +664,8 @@ impl Builder<'_> {
             // 如 `val y: R? = x`：内核的移交要求同类型。
             return Err("general: moves into a local of another type".into());
         }
-        let scoped = self.scopes.len() > 1;
         let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
-        let local = self.local(symbol, class, mutable, scoped);
-        if scoped {
-            self.scopes.last_mut().expect("作用域栈非空").push(local);
-            self.push(Op::StorageLive(local), span);
-        }
+        let local = self.open_local(symbol, class, mutable, span);
         match value {
             Val::Place(from, at) => self.push(Op::Transfer { from, to: local }, at),
             Val::Borrowed => {
