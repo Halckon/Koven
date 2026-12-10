@@ -118,6 +118,9 @@ pub(crate) fn validate_field_table(
 pub struct Argument {
     pub local: LocalId,
     pub span: Span,
+    /// 调用实参借用的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
+    /// Inout 实参上，其余操作数一律交付整根。
+    pub field: Option<Field>,
 }
 
 #[derive(Clone, Debug)]

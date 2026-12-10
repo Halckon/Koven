@@ -71,6 +71,7 @@ fn a_coarse_join_report_does_not_hide_the_common_origin_found_by_recovery() {
         source: Argument {
             local: 0,
             span: site(12),
+            field: None,
         },
         to: 1,
     };
@@ -114,10 +115,12 @@ fn support_and_storage_validation_do_not_depend_on_the_failure_count() {
                 Argument {
                     local: 0,
                     span: site(10),
+                    field: None,
                 },
                 Argument {
                     local: 1,
                     span: site(14),
+                    field: None,
                 },
             ],
             field: Field {
@@ -245,10 +248,12 @@ fn an_unresolved_projected_field_only_blocks_reachable_queries_after_structure_v
                 Argument {
                     local: 0,
                     span: site(10),
+                    field: None,
                 },
                 Argument {
                     local: 1,
                     span: site(14),
+                    field: None,
                 },
             ],
             field: Field {
@@ -277,6 +282,7 @@ fn call_block(locals: &[usize], edge: Edge) -> Block {
         .map(|(index, &local)| Argument {
             local,
             span: site(10 + index * 4),
+            field: None,
         })
         .collect();
     let mut block = block(&[], edge);

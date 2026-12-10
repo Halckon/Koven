@@ -131,13 +131,13 @@ fn field_borrows_hold_the_root_for_the_whole_call() {
         verdict(FIELD_DURING, "transfer").as_deref(),
         Some("LOAN_CONFLICT original")
     );
-    // 同一根的不同字段分别借出且其一独占时，根级模型无法区分字段，报告范围外而不是误判
-    // 为对不可变根的独占借用（前端接受此例）。
+    // 不可变根上 `var` 字段的独占借用（前端接受此例）：字段可写性（K2）建模前报告范围外，
+    // 而不是误判为对不可变根的独占借用。
     let error = project(WRITEBACK, "main")
         .err()
-        .expect("字段级独占借用应在范围外");
+        .expect("字段可写性未建模时应在范围外");
     assert!(
-        error.contains("exclusive borrow of an untracked place"),
+        error.contains("inout field needs field writability"),
         "{error}"
     );
 }
@@ -164,11 +164,15 @@ value class Point(var x: Int, val r: Resource)\nfun bump(inout v: Int): Unit {}\
 fun visit(inout target: String, borrow whole: Holder): Unit {}\n\
 fun mutate(inout item: Resource): Unit {}\n\
 fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
+    // 可变根上 `var` 字段的独占借用已按字段投影（K1）：之后共享整根冲突（前端 L0135 `first`）。
+    let source = format!(
+        "{base}fun run() {{\n    var first = Holder(\"a\", \"b\")\n    visit(&first.right, first)\n}}\n"
+    );
+    assert_eq!(
+        verdict(&source, "run").as_deref(),
+        Some("LOAN_CONFLICT first")
+    );
     for (signature, body) in [
-        (
-            "",
-            "var first = Holder(\"a\", \"b\")\n    visit(&first.right, first)",
-        ),
         ("", "val p = Point(1, Resource(0))\n    bump(&p.x)"),
         (
             "borrow input: Resource",

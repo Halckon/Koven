@@ -42,7 +42,7 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<(LocalId, Span)>, Failure> {
         match statement.op {
             Op::BorrowOpen {
                 borrow,
-                source: Argument { local, span },
+                source: Argument { local, span, .. },
             } => {
                 if local >= input.locals.len()
                     || span.start < statement.span.start

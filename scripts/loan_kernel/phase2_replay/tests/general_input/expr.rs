@@ -480,7 +480,11 @@ impl Builder<'_> {
                 match rhs {
                     Val::Place(local, at) => self.push(
                         Op::ReplaceFrom {
-                            source: Argument { local, span: at },
+                            source: Argument {
+                                local,
+                                span: at,
+                                field: None,
+                            },
                             to,
                         },
                         span,
@@ -765,6 +769,25 @@ impl Builder<'_> {
                 ParameterMode::Borrow => Mode::Shared,
                 ParameterMode::Inout => Mode::Inout,
             };
+            // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1）。
+            // 字段 receiver（`h.p.step()`）首版不投影。
+            if operand.mode != ParameterMode::Value
+                && !operand.receiver
+                && let Some((local, field, mut at)) =
+                    self.field_argument(operand.value, operand.mode == ParameterMode::Inout)?
+            {
+                // 独占借用的诊断位于 `&`，与整根实参相同。
+                if let Some(start) = operand.marker {
+                    at.start = start;
+                }
+                parameters.push(Parameter { ty: field.ty, mode });
+                taken.push(Argument {
+                    local,
+                    span: at,
+                    field: Some(field),
+                });
+                continue;
+            }
             if operand.mode == ParameterMode::Value {
                 self.reject_component_move(operand.value)?;
             } else if operand.mode == ParameterMode::Inout
@@ -782,7 +805,11 @@ impl Builder<'_> {
                     ty: self.locals[local].ty,
                     mode,
                 });
-                taken.push(Argument { local, span: at });
+                taken.push(Argument {
+                    local,
+                    span: at,
+                    field: None,
+                });
                 continue;
             }
             // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。
@@ -829,7 +856,11 @@ impl Builder<'_> {
                         ty: self.locals[local].ty,
                         mode,
                     });
-                    taken.push(Argument { local, span: at });
+                    taken.push(Argument {
+                        local,
+                        span: at,
+                        field: None,
+                    });
                 }
                 continue;
             }
@@ -850,11 +881,19 @@ impl Builder<'_> {
                         ty: self.locals[local].ty,
                         mode,
                     });
-                    taken.push(Argument { local, span: at });
+                    taken.push(Argument {
+                        local,
+                        span: at,
+                        field: None,
+                    });
                     if mode == Mode::Own
                         && let Some((_, owned)) = self.pending.last_mut()
                     {
-                        owned.push(Argument { local, span: at });
+                        owned.push(Argument {
+                            local,
+                            span: at,
+                            field: None,
+                        });
                     }
                 }
                 Val::Borrowed if operand.mode == ParameterMode::Value => {

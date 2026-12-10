@@ -20,6 +20,7 @@ fn argument(local: usize, at: usize) -> Argument {
     Argument {
         local,
         span: span(at),
+        field: None,
     }
 }
 

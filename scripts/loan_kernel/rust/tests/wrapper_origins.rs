@@ -154,10 +154,12 @@ mod caller_evidence {
                 Argument {
                     local: 0,
                     span: anchor(source, "nameOf(", "source"),
+                    field: None,
                 },
                 Argument {
                     local: second_local,
                     span: anchor(source, "nameOf(source, ", second),
+                    field: None,
                 },
             ],
             events: Vec::new(),
@@ -169,6 +171,7 @@ mod caller_evidence {
             argument: Argument {
                 local,
                 span: anchor(source, "consume(", name),
+                field: None,
             },
             parameter: 0,
             statement: anchor(source, "", &format!("consume({name})")),
@@ -310,6 +313,7 @@ mod caller_evidence {
                         start: operand,
                         end: operand + "source".len(),
                     },
+                    field: None,
                 },
                 parameter: 0,
                 statement: Span {

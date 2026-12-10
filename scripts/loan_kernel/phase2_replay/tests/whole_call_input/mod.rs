@@ -372,6 +372,7 @@ impl<'a> Source<'a> {
                 source: Argument {
                     local: from,
                     span: bytes(rhs.span()),
+                    field: None,
                 },
                 to: slot,
             }
@@ -532,7 +533,11 @@ impl<'a> Source<'a> {
             } else {
                 locals[local].ty
             };
-            let argument = Argument { local, span };
+            let argument = Argument {
+                local,
+                span,
+                field: None,
+            };
             Ok((
                 argument,
                 ValueParameter {

@@ -108,7 +108,20 @@ fn validate_call(
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
-        let ty = if param.mode == Mode::Shared
+        let ty = if let Some(field) = arg.field {
+            // 一级字段实参：只借用，不交付；字段属于根的类型，形参取字段类型。
+            if borrowed_field.is_some() || param.mode == Mode::Own {
+                return Err(Failure::Invalid(
+                    "only shared or inout call arguments borrow a field",
+                ));
+            }
+            if field.owner != local.ty {
+                return Err(Failure::Invalid(
+                    "projected field belongs to a different owner type",
+                ));
+            }
+            field.ty
+        } else if param.mode == Mode::Shared
             && let Some(field) = borrowed_field
         {
             if local.ty != field.owner {
@@ -132,6 +145,31 @@ fn validate_call(
         previous_end = arg.span.end;
     }
     Ok(())
+}
+
+/// 调用实参的字段身份：同一声明在同一所属类型中只占一个身份，重叠判定按身份相等进行。
+fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
+    let fields: Vec<Field> = input
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.op {
+            Op::CallUnit { arguments, .. } => Some(arguments),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|argument| argument.field)
+        .collect();
+    if fields.is_empty() {
+        return Ok(());
+    }
+    crate::input::validate_field_table(
+        input.source_len,
+        input.types.len(),
+        crate::input::DuplicateFields::AllowIdentical,
+        fields.into_iter().map(|field| (field, None)),
+    )
+    .map_err(Failure::Invalid)
 }
 
 /// 结构和位置检查覆盖所有块，包括不可达块。
@@ -188,6 +226,9 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     }
                 }
                 Op::ReplaceFrom { source, to } => {
+                    if source.field.is_some() {
+                        return Err(Failure::Invalid("资源赋值的 RHS 只能是整个局部"));
+                    }
                     let (Some(rhs), Some(target)) =
                         (input.locals.get(source.local), input.locals.get(to))
                     else {
@@ -240,7 +281,10 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 } => {
                     validate_call(input, callee, arguments, statement.span, None)?;
                 }
-                // 由下方的借用局部根表统一校验。
+                // 借用局部按根记录，由下方的借用局部根表统一校验。
+                Op::BorrowOpen { source, .. } if source.field.is_some() => {
+                    return Err(Failure::Invalid("借用局部的来源只能是整个局部"));
+                }
                 Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
             }
         }
@@ -249,6 +293,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
         }
     }
     crate::ownership::borrows::roots(input)?;
+    validate_argument_fields(input)?;
     // 所有块的引用和区间均已查过。仅在有范围外的操作时才检查它们是否可达。
     if !outside_profile.is_empty() {
         let mut reached = vec![false; input.blocks.len()];
@@ -507,6 +552,7 @@ mod tests {
         Argument {
             local,
             span: Span { start, end },
+            field: None,
         }
     }
 

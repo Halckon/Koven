@@ -571,6 +571,7 @@ fn t6_replace_from_and_self_assign_flag_plan_matches_trace_all_returns() {
                 start: pos,
                 end: pos + 1,
             },
+            field: None,
         },
         to: dst,
     };
@@ -653,6 +654,7 @@ fn t6_cyclic_flow_flags_matches_trace_replay_for_zero_one_two_iterations() {
                 start: pos,
                 end: pos + 1,
             },
+            field: None,
         },
         to: dst,
     };

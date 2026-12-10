@@ -188,6 +188,7 @@ fn reopened_slots() -> Input {
                         source: Argument {
                             local: 0,
                             span: SITE,
+                            field: None,
                         },
                         to: 0,
                     },
@@ -195,6 +196,7 @@ fn reopened_slots() -> Input {
                         source: Argument {
                             local: 0,
                             span: SITE,
+                            field: None,
                         },
                         to: 1,
                     },

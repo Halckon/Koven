@@ -168,6 +168,7 @@ impl Source<'_> {
                 Initializer::Transfer(Argument {
                     local,
                     span: bytes(init.span()),
+                    field: None,
                 }),
             )
         } else {
@@ -228,6 +229,7 @@ impl Source<'_> {
         Ok(Argument {
             local,
             span: bytes(self.expression(value)?.span()),
+            field: None,
         })
     }
 
@@ -302,6 +304,7 @@ impl Source<'_> {
                     arguments: vec![Argument {
                         local,
                         span: bytes(self.expression(value)?.span()),
+                        field: None,
                     }],
                 }))
             }

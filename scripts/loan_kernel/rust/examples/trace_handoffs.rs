@@ -48,6 +48,7 @@ fn observe_cfg() -> Input {
                         arguments: vec![Argument {
                             local: 2,
                             span: SITE,
+                            field: None,
                         }],
                     },
                 ],

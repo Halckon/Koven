@@ -12,6 +12,7 @@ fn arg(local: usize, start: usize) -> Argument {
             start,
             end: start + 1,
         },
+        field: None,
     }
 }
 

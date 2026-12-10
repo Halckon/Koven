@@ -217,6 +217,7 @@ fn project(
                     arguments.push(Argument {
                         local,
                         span: usage.span,
+                        field: None,
                     });
                     for (path, input) in paths.iter_mut().enumerate() {
                         if index == path || (index == 2 && continues[path]) {

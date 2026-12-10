@@ -9,6 +9,7 @@ mod borrow_local;
 mod borrow_return;
 mod control;
 mod expr;
+mod field_arg;
 
 use crate::host::{
     bytes, function, function_in_source, type_class, with_source, with_standard_source,
@@ -369,6 +370,18 @@ impl Builder<'_> {
         }
     }
 
+    /// 前端类型在内核类型表中的下标，首次出现时登记。
+    fn type_index(&mut self, id: UnitTypeId, class: TypeClass) -> usize {
+        match self.type_ids.iter().position(|known| *known == id) {
+            Some(index) => index,
+            None => {
+                self.type_ids.push(id);
+                self.types.push(class);
+                self.types.len() - 1
+            }
+        }
+    }
+
     fn local(
         &mut self,
         symbol: UnitSymbolId,
@@ -376,14 +389,7 @@ impl Builder<'_> {
         mutable: bool,
         scoped: bool,
     ) -> LocalId {
-        let ty = match self.type_ids.iter().position(|known| *known == id) {
-            Some(index) => index,
-            None => {
-                self.type_ids.push(id);
-                self.types.push(class);
-                self.types.len() - 1
-            }
-        };
+        let ty = self.type_index(id, class);
         self.locals.push(Local {
             ty,
             mutable,
@@ -405,7 +411,11 @@ impl Builder<'_> {
         self.push(
             Op::CallUnit {
                 callee,
-                arguments: vec![koven_offline_kernel::input::Argument { local, span }],
+                arguments: vec![koven_offline_kernel::input::Argument {
+                    local,
+                    span,
+                    field: None,
+                }],
             },
             span,
         );

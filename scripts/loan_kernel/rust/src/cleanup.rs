@@ -378,7 +378,11 @@ mod tests {
     fn call(callee: usize, local: usize) -> Op {
         Op::CallUnit {
             callee,
-            arguments: vec![Argument { local, span: SITE }],
+            arguments: vec![Argument {
+                local,
+                span: SITE,
+                field: None,
+            }],
         }
     }
 
