@@ -32,13 +32,9 @@ ordinary_local_variable_statement
 expression_statement      = expression ;
 nested_block_statement    = "block", block ;
 
-function_declaration      = "fun", [ type_parameter_list ], Identifier,
-                            "(", [ value_parameter,
-                                    { ",", value_parameter } ], ")",
-                            function_return_and_body ;
-value_parameter           = [ explicit_parameter_mode ], Identifier,
-                            ":", type_ref ;
-function_return_and_body  = ":", type_ref, function_body
+/* function_declaration、value_parameter 与 receiver/return 契约复用 05-declarations-callables.md 与 08-class-family-members.md 的权威产生式；
+   本节仅定义返回标注与函数 body 的互斥形态： */
+function_return_and_body  = ":", ( type_ref | borrow_return | carrier_return ), function_body
                           | implicit_unit_body ;
 function_body             = /* empty */
                           | "=", expression

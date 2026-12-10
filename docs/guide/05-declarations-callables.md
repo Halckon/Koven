@@ -12,7 +12,7 @@ val double: (Int) -> Int = { x -> x * 2 }
 fun apply(f: (Int) -> Int, x: Int): Int = f(x)
 
 fun makeAdder(n: Int): (Int) -> Int {
-    return { x -> x + n }
+    return move { x -> x + n }
 }
 
 val ref = ::globalFunction
@@ -93,7 +93,8 @@ constant_declaration = "const", "val", Identifier,
                        [ type_annotation ], "=", expression ;
 type_annotation      = ":", type_ref ;
 
-function_declaration = [ receiver_mode ], "fun", [ type_parameter_list ], function_head,
+function_declaration = [ receiver_mode ], function_definition ;
+function_definition  = "fun", [ type_parameter_list ], function_head,
                        "(", [ value_parameter,
                                { ",", value_parameter } ], ")",
                        [ ":", ( type_ref | borrow_return | carrier_return ) ],
@@ -119,9 +120,9 @@ type_parameter       = Identifier, [ ":", type_ref ] ;
 唯一来源、非逃逸及权限恢复由[普通借用结果合同](10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)定义。
 `carrier_return` 只交付 [N1a 连续范围描述符](12-collections-destructuring.md#n1a-单来源连续范围-carrier)，
 不能用于普通对象 owned 返回。显式 receiver 仅用于该节 N1a 和
-[Guide13 文本表面](13-program-runtime-standard-library.md#文本字节与严格解析)枚举的可信标准 String Borrow 扩展。
-String 扩展只限 byteLength、toBytes、sliceBytes、split、lines、checkedPlus，返回普通 owned 值，
-不得使用 carrier/from 或交付指向 receiver 存储的借用结果；既有 clone intrinsic 不因此改成一般扩展。
+[Guide13 文本表面](13-program-runtime-standard-library.md#文本字节与严格解析)已发布清单中的可信标准 String Borrow 扩展。
+这些 String 扩展返回普通 owned 值，不得使用 carrier/from 或交付指向 receiver 存储的借用结果；既有 clone intrinsic
+不因此改成一般扩展，其显式 import 规则不变。
 `receiver_mode` 在这些受限标准扩展声明中仅允许 `borrow`，位于 `fun` 前；普通 Identifier
 函数头不能带该前缀，也不开放 `inout`/`own` 扩展。缺少来源/选择事实时仍明确拒绝，
 不开放任意用户扩展。

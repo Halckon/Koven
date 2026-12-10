@@ -32,7 +32,9 @@ fun divide(a: Int, b: Int): Int {
 **非空断言 `!!` 保留**，定义为纯语法糖，不引入新的运行时机制：
 
 ```kotlin
-val len = name!!.length
+import koven.text.byteLength
+
+fun nameBytes(own name: String?): Int = name!!.byteLength()
 ```
 
 `e!!` 精确求值一次，类型从 `T?` 收窄为 `T`；失败效果等价于标准 abort。
@@ -171,7 +173,7 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
 ### 35.3 非空断言 `!!`
 
 - `e!!` 继续具有 [空安全规则](09-nullability-errors.md)定义的表面语义：要求 `e : T?`、结果为 `T`，失败等价于
-  `error("Non-null assertion failed")`；此等价仅描述失败效果，assertion 使用 compiler-bound Abort，
+  `error("null assertion failed")`（见[Abort 输出合同](#abort-输出合同)）；此等价仅描述失败效果，assertion 使用 compiler-bound Abort，
   不执行 `error` 名称查找，也不受同名声明遮蔽；显式 `error(...)` 仍遵循普通名称解析。
 - `e` 为 `Copyable` nullable 时，非空 edge 复制 inner；若 `e` 是可继续访问的 place，原值保持
   可用。`e` 为 MoveOnly nullable 时，`!!` 是 Value extraction，必须整体消费合法 owner

@@ -181,8 +181,8 @@ Function 形参、且该形参返回类型含待推导类型参数的无参 lamb
 合并。每个 callable 类型参数都必须得到唯一解，否则该候选推导失败。
 
 候选获得完整替换后，先替换其参数和返回类型，再执行既有 assignability 与参数 mode 检查。
-interface、`Copyable` 和 `Transferable` bound 分别按现有静态能力查询验证；显式或唯一候选的
-interface / `Copyable` 失败继续使用 L0093 / L0115，`Transferable` 失败使用 L0141。overload
+interface、`Copyable`、`Transferable` 与值语义能力（`Equatable`、`Hashable`、`Comparable`）bound 分别按现有静态能力查询验证；显式或唯一候选的
+interface / `Copyable` 失败继续使用 L0093 / L0115，`Transferable` 失败使用 L0141，`Equatable` / `Hashable` / `Comparable` 失败使用 L0161。overload
 trial 中某候选无法推导或不满足 bound 时只淘汰该候选，不泄漏试探诊断；全部候选被淘汰时
 使用 L0123。唯一直接泛型候选无法得到完整一致替换时使用 L0140。
 
