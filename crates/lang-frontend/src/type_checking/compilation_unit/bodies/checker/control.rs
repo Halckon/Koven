@@ -113,6 +113,7 @@ impl BodyChecker<'_> {
                     self.current_return_span,
                     return_type,
                 )?;
+                self.note_lambda_return(source, value, result.ty, return_type)?;
                 !self.is_error(result.ty)
                     && self.has_pending_expression_exit(source, value, result)?
             }
@@ -129,7 +130,10 @@ impl BodyChecker<'_> {
                 )?;
                 false
             }
-            None => true,
+            None => {
+                self.note_bare_lambda_return(keyword_span, return_type);
+                true
+            }
         };
         if normal_return {
             self.record_pending_callable_return();

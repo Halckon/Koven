@@ -59,7 +59,8 @@ fn move_lambda_tail_value_infers_and_checks_bounds() {
     }
 }
 
-/// 推导仍是单向局部的：带参 lambda、以 jump 结尾（尾值为 Unit）与 overload 候选不从 body 推导。
+/// 推导仍是单向局部的：带参 lambda、没有正常结果（只 abort，R 为 Nothing）与 overload 候选不从 body 推导。
+/// （v0.72 起 `return value` 参与 R，`run { return 2 }` 推出 Int，见 SPEC-0916。）
 #[test]
 fn inference_stays_local_for_parameterized_jump_and_overloaded_lambdas() {
     for (name, text, code) in [
@@ -69,8 +70,8 @@ fn inference_stays_local_for_parameterized_jump_and_overloaded_lambdas() {
             "L0140",
         ),
         (
-            "jump-tail",
-            "fun <T> run(body: () -> T): T = body()\nfun main(): Unit { val x: Int = run { return 2 } }",
+            "abort-only",
+            "fun <T> run(body: () -> T): T = body()\nfun main(): Unit { val x: Int = run { error(\"stop\") } }",
             "L0140",
         ),
         (

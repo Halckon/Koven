@@ -1,10 +1,10 @@
-# Koven v0.71 语言规范
+# Koven v0.72 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.71） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.72） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.71 -->
+<!-- current-guide: v0.72 -->
 
-本规范定义 Koven v0.71。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.72。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -37,6 +37,7 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
+- v0.72 继承 v0.71，无 expected type 的无参 lambda 以尾值与 body 内 `return value` 的封闭 join 定型 `() -> R`；参见[启用账本](../archive/migrations/v0.72-enablement.md)。
 - v0.71 继承 v0.70，`Thread<T>` 归为资源类型，未 join 的句柄在词法作用域结束时隐式 join；参见[启用账本](../archive/migrations/v0.71-enablement.md)。
 - v0.70 继承 v0.69，唯一泛型候选的无参 lambda 实参以尾值参与类型实参推导；参见[启用账本](../archive/migrations/v0.70-enablement.md)。
 - v0.69 继承 v0.68，`koven.text` 启用只经 `buildString` 取得的 `StringBuilder`；参见[启用账本](../archive/migrations/v0.69-enablement.md)。
@@ -44,7 +45,6 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
   参见[启用账本](../archive/migrations/v0.68-enablement.md)。
 - v0.67 继承 v0.66，`koven.text` 启用 `trim`/`trimStart`/`trimEnd`（空白集合同 Kotlin `Char.isWhitespace`，返回复制的新 String）。
   参见[启用账本](../archive/migrations/v0.67-enablement.md)。
-
 - v0.66 继承 v0.65，Guide 03 泛型 bound 规则与值语义能力统一（可写 `Equatable`/`Hashable`/`Comparable`），登记 L0161。
 
 - v0.65 继承 v0.64，受限线程 API 由标准 package `koven.concurrent` 显式 import 提供，不再称预声明。

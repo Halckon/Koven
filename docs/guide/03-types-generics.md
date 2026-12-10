@@ -1,8 +1,8 @@
-# Koven v0.71：类型与泛型
+# Koven v0.72：类型与泛型
 
-> **性质**：规范性语言规范 · **状态**：current（v0.71） · **读取时机**：实现或评审类型引用、类型检查、泛型实例化与名义关系时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审类型引用、类型检查、泛型实例化与名义关系时 · **唯一真源**：本页
 
-本页是现行 Koven v0.71 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 基础类型与类型种类
 
@@ -173,11 +173,14 @@ Borrow。四者的满足条件：
   上下文允许普通或 `move` literal。literal 的静态类型沿用 expected Function 的 canonical
   identity；shared / owned capture 仍由 literal 语法与 ownership facts 决定。结构不匹配使用
   L0084，再以对应参数类型检查 body；参数类型不从 body 反推。无 expected type 的无参数
-  lambda 可以从 body 已知尾值推导 `() -> R`，其中 `move` literal 保留含 `move` 的 Function
+  lambda 推导 `() -> R`（v0.72）：body 内每个退出该 lambda 的 `return value`（无 expected 检查；
+  裸 `return` 为 `Unit`）与可正常落空的尾值按源码顺序作[分支封闭 join](06-blocks-control-flow.md)；
+  全部路径都不正常结束时 R 为 `Nothing`；无公共类型报 L0089（primary 为后出现的结果，label 指向
+  首个结果）。嵌套 callable 的 return 只属于它自己。`move` literal 保留含 `move` 的 Function
   身份；带参数 lambda 没有 expected function type 时使用 L0083。已定型的 named Function
   值继续按既有类型身份与 assignability 匹配，不增加 `move Fn` 与普通 Fn 的隐式转换。
-  普通 block 固定为 `Unit`，`LambdaBody` / `ControlBody` 才读取尾 expression；以声明或 jump
-  结束、或空 body 的尾值为 `Unit`。
+  普通 block 固定为 `Unit`，`LambdaBody` / `ControlBody` 才读取尾 expression；以声明结束或空
+  body 的尾值为 `Unit`；以 jump 结束的 body 不正常落空，其结果为 `Nothing`。
 - 这不是 Kotlin 的完整局部双向约束求解：Kotlin 可把使用位置、overload candidate 和 lambda
   body 共同纳入局部约束；基础类型检查 只允许已经确定的外层 expected type 单向流入 child。
   因此本阶段不会从后续使用反推 local，不会用 lambda body 选择 overload，也不会从带参
