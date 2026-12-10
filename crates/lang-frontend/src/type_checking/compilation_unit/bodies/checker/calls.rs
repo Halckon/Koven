@@ -1,5 +1,6 @@
 //! SPEC-0197 compilation-unit source callable mapping、选择与 typed descriptor。
 mod candidate;
+mod channel_members;
 mod descriptor;
 mod diagnostics;
 use crate::{

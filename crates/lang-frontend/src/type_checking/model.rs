@@ -866,6 +866,16 @@ impl TypeEnvironment {
             .is_none_or(|source| self.is_compatible_with_names(source.resolution()))
     }
 
+    /// 绑定到给定内建可调用的外部符号（SPEC-0917 的端点成员由接收者类型选择，不经名称查找）。
+    pub(crate) fn intrinsic_callable_symbol(
+        &self,
+        callable: IntrinsicCallable,
+    ) -> Option<ExternalSymbolId> {
+        self.bindings.iter().find_map(|(symbol, binding)| {
+            (*binding == ExternalTypeBinding::IntrinsicCallable(callable)).then_some(*symbol)
+        })
+    }
+
     pub(crate) fn binding(&self, id: ExternalSymbolId) -> Option<&ExternalTypeBinding> {
         self.bindings.get(&id)
     }

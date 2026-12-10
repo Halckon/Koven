@@ -295,7 +295,9 @@ impl<'a> TransferabilityEvaluator<'a> {
                     | IntrinsicTypeConstructor::List
                     | IntrinsicTypeConstructor::MutableList
                     | IntrinsicTypeConstructor::Map
-                    | IntrinsicTypeConstructor::MutableMap,
+                    | IntrinsicTypeConstructor::MutableMap
+                    | IntrinsicTypeConstructor::Sender
+                    | IntrinsicTypeConstructor::Receiver,
                 arguments,
             } => arguments
                 .iter()

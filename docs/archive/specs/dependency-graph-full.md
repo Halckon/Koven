@@ -810,6 +810,7 @@ subgraph Gactive["现行 active"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
   S0915["S0915<br/>受限线程前端（koven.concurrent 的 thread 与 join）"]
   S0916["S0916<br/>无参 lambda 的 return 参与定型与推导"]
+  S0917["S0917<br/>受限线程 channel 前端（Channel、Sender、Receiver）"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2228,6 +2229,8 @@ S0912 --> S0913
 S0914 --> S0915
 S0914 --> S0916
 S0915 --> S0916
+S0915 --> S0917
+S0916 --> S0917
 ```
 
 ## 节点链接
@@ -3033,6 +3036,7 @@ S0915 --> S0916
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](../../specs/active/0914-lambda-tail-inference.md) |
 | SPEC-0915 | active | [0915-thread-frontend.md](../../specs/active/0915-thread-frontend.md) |
 | SPEC-0916 | active | [0916-lambda-return-inference.md](../../specs/active/0916-lambda-return-inference.md) |
+| SPEC-0917 | active | [0917-channel-frontend.md](../../specs/active/0917-channel-frontend.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

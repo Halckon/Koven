@@ -25,6 +25,14 @@ pub enum IntrinsicCallable {
     Primitive(super::StandardPrimitiveKind),
     /// SPEC-0915：只在授权 `koven.concurrent` 源内可调用的线程 spawn 原语。
     ThreadSpawn,
+    /// SPEC-0917：只在授权源内可调用的 channel 创建原语。
+    ChannelOpen,
+    /// SPEC-0917：`Sender<T>.send(own value: T): Boolean`。
+    ChannelSend,
+    /// SPEC-0917：`Sender<T>.clone(): Sender<T>`。
+    SenderClone,
+    /// SPEC-0917：`Receiver<T>.receive(): T?`。
+    ChannelReceive,
 }
 
 /// v1 封闭的顺序容器种类。

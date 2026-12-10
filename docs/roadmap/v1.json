@@ -1810,9 +1810,10 @@
         "proposals/v1-freeze-decisions.md"
       ],
       "specs": [
-        "0915"
+        "0915",
+        "0917"
       ],
-      "note": "依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide v0.64（SPEC-0889）已把 Guide 07 的 thread 参数类型统一为 move () -> T，与 Guide 13 一致。SPEC-0895（Guide v0.65）：受限线程 API 归入标准 package koven.concurrent，须显式 import。SPEC-0915（Guide v0.71）：前端接通 koven.concurrent 的 thread/Thread/join（Thread 为内建类型构造器、资源类型）；线程 lowering 与 channel 待 ADR-0045 切片 2、3。"
+      "note": "依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide v0.64（SPEC-0889）已把 Guide 07 的 thread 参数类型统一为 move () -> T，与 Guide 13 一致。SPEC-0895（Guide v0.65）：受限线程 API 归入标准 package koven.concurrent，须显式 import。SPEC-0915（Guide v0.71）：前端接通 koven.concurrent 的 thread/Thread/join（Thread 为内建类型构造器、资源类型）；SPEC-0916（Guide v0.72）：无参 lambda 的 return 参与定型，线程体可以 return 结尾。SPEC-0917：channel 前端（Sender/Receiver 内建类型、send/clone/receive），worker_pipeline 前端通过；线程与 channel 的 lowering 待 ADR-0045 切片 2、3 后端。"
     },
     {
       "id": "L6b",

@@ -309,14 +309,28 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         .declare_type("Comparable")
         .expect("the Comparable capability name must remain unique");
     // SPEC-0915：koven.concurrent 的隐藏类型与 spawn 原语继续追加在末尾。
-    let (thread_type, thread_spawn) = names.register_concurrent_names();
+    let concurrent = names.register_concurrent_names();
     let mut types = TypeEnvironment::new(&names);
-    types
-        .bind_intrinsic(thread_type, IntrinsicTypeConstructor::Thread)
-        .expect("the Thread type symbol must match its type environment");
-    types
-        .bind_intrinsic_callable(thread_spawn, IntrinsicCallable::ThreadSpawn)
-        .expect("the thread spawn primitive symbol must match its type environment");
+    for (symbol, constructor) in [
+        (concurrent.thread, IntrinsicTypeConstructor::Thread),
+        (concurrent.sender, IntrinsicTypeConstructor::Sender),
+        (concurrent.receiver, IntrinsicTypeConstructor::Receiver),
+    ] {
+        types
+            .bind_intrinsic(symbol, constructor)
+            .expect("koven.concurrent type symbols must match their type environment");
+    }
+    for (symbol, callable) in [
+        (concurrent.spawn, IntrinsicCallable::ThreadSpawn),
+        (concurrent.channel_open, IntrinsicCallable::ChannelOpen),
+        (concurrent.send, IntrinsicCallable::ChannelSend),
+        (concurrent.clone, IntrinsicCallable::SenderClone),
+        (concurrent.receive, IntrinsicCallable::ChannelReceive),
+    ] {
+        types
+            .bind_intrinsic_callable(symbol, callable)
+            .expect("koven.concurrent callable symbols must match their type environment");
+    }
     types
         .bind_capability(equatable, Capability::Equatable)
         .expect("the Equatable capability symbol must match its type environment");
@@ -492,6 +506,12 @@ mod tests {
             "Comparable",
             "Thread",
             "concurrentThreadSpawn",
+            "Sender",
+            "Receiver",
+            "concurrentChannelOpen",
+            "Sender.send",
+            "Sender.clone",
+            "Receiver.receive",
         ]);
         let actual = first_names
             .symbols()

@@ -219,6 +219,9 @@ impl BodyChecker<'_> {
         {
             return self.text_extension_candidates(source, receiver_type, name_span);
         }
+        if let Some(candidates) = self.channel_member_candidates(receiver_type, name_span)? {
+            return Ok(candidates);
+        }
         // The interface provides signatures; the call still borrows or consumes the actual T.
         let lookup_type = match self.signatures.types().get(receiver_type) {
             Some(UnitTypeKind::TypeParameter(symbol)) => match self
