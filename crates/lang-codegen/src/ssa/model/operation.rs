@@ -190,6 +190,14 @@ pub(crate) enum Operation {
         callable: ValueId,
         arguments: Vec<EntityId>,
     },
+    /// SPEC-0918：按值消费无参闭包（或函数指针），在新的平台线程上执行（ADR-0045 第 2 层）。
+    ThreadSpawn {
+        closure: ValueId,
+    },
+    /// SPEC-0918：按值消费线程句柄，等待其结束并交付结果（结果为 Unit 时无 SSA 结果）。
+    ThreadJoin {
+        thread: ValueId,
+    },
     /// Re-borrows a shared loan of a function pointer or concrete closure as a callable view
     /// loan (ADR-0034); the view depends on `source` like a shared reborrow.
     CallableViewOf {
@@ -657,7 +665,9 @@ impl Operation {
             | Self::AggregateExplode { aggregate }
             | Self::AggregateCopyExplode { aggregate }
             | Self::HeapPayloadPlace { owner: aggregate }
-            | Self::BoxUnbox { owner: aggregate } => {
+            | Self::BoxUnbox { owner: aggregate }
+            | Self::ThreadSpawn { closure: aggregate }
+            | Self::ThreadJoin { thread: aggregate } => {
                 vec![EntityId::Value(*aggregate)]
             }
             Self::HeapFieldRead { receiver, .. } => vec![EntityId::Loan(*receiver)],

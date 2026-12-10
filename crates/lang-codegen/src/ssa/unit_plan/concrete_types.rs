@@ -543,7 +543,8 @@ pub(in crate::ssa::unit_plan) mod deinit {
             schedule_layout(typed, *key, pending, visited, span)?;
             return schedule_layout(typed, *value, pending, visited, span);
         }
-        // Box, Rc and sequential storage can all drop their payload.
+        // Box, Rc and sequential storage can all drop their payload; SPEC-0918 Thread drops
+        // its joined result.
         // The visited set also terminates traversal through indirect edges.
         if let Some(UnitTypeKind::Intrinsic {
             constructor,
@@ -553,6 +554,7 @@ pub(in crate::ssa::unit_plan) mod deinit {
                 constructor,
                 IntrinsicTypeConstructor::Box
                     | IntrinsicTypeConstructor::Rc
+                    | IntrinsicTypeConstructor::Thread
                     | IntrinsicTypeConstructor::Array
                     | IntrinsicTypeConstructor::List
                     | IntrinsicTypeConstructor::MutableList

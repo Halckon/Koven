@@ -149,6 +149,8 @@ mod channel_frontend;
 mod lambda_return_inference;
 #[path = "native_cli/thread_frontend.rs"]
 mod thread_frontend;
+#[path = "native_cli/thread_native.rs"]
+mod thread_native;
 
 use std::{
     ffi::OsStr,

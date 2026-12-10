@@ -599,6 +599,10 @@ pub(super) fn plan_unit_root_set_inner(
         let mut resource_lambdas = BTreeSet::new();
         for (call_index, span) in &calls_by_template[template_index] {
             let call = &typed.calls()[*call_index];
+            // SPEC-0918：受信 `thread` 在调用点按具体闭包降级，不实例化其函数体。
+            if super::thread_spawn::thread_spawn_argument(call).is_some() {
+                continue;
+            }
             let target = match call.target() {
                 UnitCallTarget::Declaration(declaration) => {
                     UnitCallableTarget::Declaration(declaration)

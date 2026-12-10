@@ -176,6 +176,9 @@ impl Builder<'_, '_> {
         if typed.box_unbox_receiver(id).is_some() {
             return self.box_unbox(id, span).map(Some);
         }
+        if let Some(lowered) = self.thread_operation(expression, span)? {
+            return Ok(Some(lowered));
+        }
         if self.inputs.typed.box_value_receiver(id).is_some()
             && let Some(access) = self.inputs.box_value_access(expression)
         {

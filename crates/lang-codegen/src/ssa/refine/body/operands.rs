@@ -58,6 +58,8 @@ impl ROp {
             | Self::HeapAllocate { payload: slot, .. }
             | Self::HeapPayloadPlace { owner: slot }
             | Self::BoxUnbox { owner: slot }
+            | Self::ThreadSpawn { closure: slot }
+            | Self::ThreadJoin { thread: slot }
             | Self::HeapFieldRead { receiver: slot, .. }
             | Self::TaggedConstruct { payload: slot, .. }
             | Self::TaggedDiscriminant { owner: slot }
@@ -314,6 +316,8 @@ impl ROp {
             | Self::AggregateExplode { aggregate: owner }
             | Self::HeapAllocate { payload: owner, .. }
             | Self::BoxUnbox { owner }
+            | Self::ThreadSpawn { closure: owner }
+            | Self::ThreadJoin { thread: owner }
             | Self::TaggedConstruct { payload: owner, .. }
             | Self::TaggedTake { owner, .. }
             | Self::SharedAllocate { payload: owner, .. }

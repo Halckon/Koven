@@ -56,6 +56,7 @@
 [SPEC-0915：受限线程前端（koven.concurrent 的 thread 与 join）](0915-thread-frontend.md)。
 [SPEC-0916：无参 lambda 的 return 参与定型与推导](0916-lambda-return-inference.md)。
 [SPEC-0917：受限线程 channel 前端（Channel、Sender、Receiver）](0917-channel-frontend.md)。
+[SPEC-0918：受限线程 lowering（thread、join 与隐式 join）](0918-thread-lowering.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。

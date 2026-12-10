@@ -765,7 +765,10 @@ pub(super) fn apply_operation(
                 ));
             }
         }
-        Operation::Consume { owner } | Operation::BoxUnbox { owner } => {
+        Operation::Consume { owner }
+        | Operation::BoxUnbox { owner }
+        | Operation::ThreadSpawn { closure: owner }
+        | Operation::ThreadJoin { thread: owner } => {
             consume_value(
                 module,
                 function,

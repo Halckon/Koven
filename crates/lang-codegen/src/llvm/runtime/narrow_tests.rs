@@ -44,6 +44,8 @@ fn narrow_target_checks_physical_buffer_and_logical_length_bridge() {
         shared_allocation_sizes: BTreeMap::new(),
         zst_sentinel: Some(sentinel.as_pointer_value()),
         drop_functions: BTreeMap::new(),
+        threads: None,
+        thread_entries: BTreeMap::new(),
     };
     let buffer = runtime
         .allocate_buffer(
