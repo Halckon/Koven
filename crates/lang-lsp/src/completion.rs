@@ -517,8 +517,13 @@ fn add_target_dot_completions(
         );
         for case in nominal.enum_cases() {
             if matches_prefix(case.name(), prefix_lower) {
-                let detail =
-                    crate::symbols::format_enum_case_detail(case, decl.name(), typed, names);
+                let detail = crate::symbols::format_enum_case_detail(
+                    case,
+                    sig.ty(),
+                    decl.name(),
+                    typed,
+                    names,
+                );
                 insert_item(
                     items,
                     case.name(),

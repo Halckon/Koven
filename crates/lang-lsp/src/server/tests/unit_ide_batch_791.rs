@@ -534,3 +534,132 @@ fn signature_help_resolves_inherited_interface_methods_on_singleton_object() {
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn generic_enum_case_document_symbol_and_dot_completion_include_type_parameters() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let uri: lsp_types::Uri = "file:///batch797_generic_enum_detail/main.ko"
+        .parse()
+        .expect("uri");
+    let source = concat!(
+        "package app\n",
+        "public enum class Outcome<T> {\n",
+        "    Ok(value: T),\n",
+        "    Empty,\n",
+        "}\n",
+        "fun demo(): Outcome<Int> = Outcome.\n",
+    );
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(lsp_types::TextDocumentClientCapabilities {
+            document_symbol: Some(lsp_types::DocumentSymbolClientCapabilities {
+                hierarchical_document_symbol_support: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(&client, caps, None);
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. `Outcome.` dot completion must include `<T>` in enum case details.
+    let dot_pos = position_of(source, "Outcome.", 0);
+    let comp_pos = Position::new(dot_pos.line, dot_pos.character + "Outcome.".len() as u32);
+    send_request(
+        &client,
+        RequestId::from(70_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                position: comp_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion params"),
+    );
+    let comp_resp = receive_response(&client);
+    let comp_val: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(comp_resp.response_result.expect("completion result"))
+            .expect("typed completion");
+    let items = match comp_val.expect("completion") {
+        lsp_types::CompletionResponse::Array(items) => items,
+        lsp_types::CompletionResponse::List(list) => list.items,
+    };
+    let ok_item = items.iter().find(|i| i.label == "Ok").expect("Ok item");
+    assert_eq!(ok_item.detail.as_deref(), Some("(value: T) -> Outcome<T>"));
+    let empty_item = items
+        .iter()
+        .find(|i| i.label == "Empty")
+        .expect("Empty item");
+    assert_eq!(empty_item.detail.as_deref(), Some("Outcome<T>"));
+
+    // 2. Fix syntax so `documentSymbol` runs on a fully typed snapshot and verify `<T>` in children details.
+    let valid_source = concat!(
+        "package app\n",
+        "public enum class Outcome<T> {\n",
+        "    Ok(value: T),\n",
+        "    Empty,\n",
+        "}\n",
+        "fun demo(): Outcome<Int> = Outcome.Ok(1)\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 2,
+                text: valid_source.to_owned(),
+            },
+        })
+        .expect("didOpen valid"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    send_request(
+        &client,
+        RequestId::from(71_i32),
+        lsp_types::request::DocumentSymbolRequest::METHOD,
+        serde_json::to_value(lsp_types::DocumentSymbolParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("docSym params"),
+    );
+    let sym_resp = receive_response(&client);
+    let sym_val: Option<lsp_types::DocumentSymbolResponse> =
+        serde_json::from_value(sym_resp.response_result.expect("docSym result"))
+            .expect("typed docSym");
+    let lsp_types::DocumentSymbolResponse::Nested(syms) = sym_val.expect("nested symbols") else {
+        panic!("expected nested DocumentSymbols");
+    };
+    let outcome = syms.iter().find(|s| s.name == "Outcome").expect("Outcome");
+    let children = outcome.children.as_ref().expect("children");
+    let ok_sym = children.iter().find(|c| c.name == "Ok").expect("Ok");
+    assert_eq!(ok_sym.detail.as_deref(), Some("(value: T) -> Outcome<T>"));
+    let empty_sym = children.iter().find(|c| c.name == "Empty").expect("Empty");
+    assert_eq!(empty_sym.detail.as_deref(), Some("Outcome<T>"));
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}
