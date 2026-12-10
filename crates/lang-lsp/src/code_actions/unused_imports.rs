@@ -125,11 +125,18 @@ pub(super) fn add_unused_import_actions(
         if !ranges_overlap(imp_range, requested_range) {
             continue;
         }
-        // Delete the full import line (including leading indentation and trailing newline when on its own line).
+        // Delete the full import line (including trailing `;`, leading indentation, and trailing newline when on its own line).
         let bytes = text.as_bytes();
         let mut start_byte = import.span.start();
-        let end_byte =
-            crate::code_actions_kernel::unused_import_delete_end(bytes, import.span.end());
+        let mut after_import = import.span.end();
+        let mut semi_scan = after_import;
+        while semi_scan < bytes.len() && matches!(bytes[semi_scan], b' ' | b'\t') {
+            semi_scan += 1;
+        }
+        if semi_scan < bytes.len() && bytes[semi_scan] == b';' {
+            after_import = semi_scan + 1;
+        }
+        let end_byte = crate::code_actions_kernel::unused_import_delete_end(bytes, after_import);
         let line_start = text[..start_byte].rfind(['\n', '\r']).map_or(0, |i| i + 1);
         let only_ws_before = bytes[line_start..start_byte]
             .iter()

@@ -1,0 +1,200 @@
+//! SPEC-0392 §801+ 端到端 LSP 回归测试。
+
+use super::*;
+use lsp_types::{
+    CodeActionClientCapabilities, CodeActionContext, CodeActionKind, CodeActionKindLiteralSupport,
+    CodeActionLiteralSupport, CodeActionOrCommand, CodeActionParams, CodeActionResponse,
+    TextDocumentClientCapabilities, TextDocumentIdentifier, request::CodeActionRequest,
+};
+
+fn code_action_client_caps() -> lsp_types::ClientCapabilities {
+    lsp_types::ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            code_action: Some(CodeActionClientCapabilities {
+                code_action_literal_support: Some(CodeActionLiteralSupport {
+                    code_action_kind: CodeActionKindLiteralSupport {
+                        value_set: vec![
+                            CodeActionKind::QUICKFIX.as_str().to_owned(),
+                            CodeActionKind::REFACTOR_REWRITE.as_str().to_owned(),
+                        ],
+                    },
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn apply_single_file_edit(source: &str, edit: &lsp_types::WorkspaceEdit) -> String {
+    #[allow(clippy::mutable_key_type)]
+    let changes = edit.changes.as_ref().expect("changes map");
+    let edits = changes.values().next().expect("file edits");
+    assert_eq!(edits.len(), 1, "expected single text edit, got {edits:?}");
+    let te = &edits[0];
+    let to_byte = |pos: Position| -> usize {
+        let mut idx = 0usize;
+        for (line, segment) in source.split_inclusive('\n').enumerate() {
+            if line as u32 == pos.line {
+                let mut utf16 = 0u32;
+                for (b, ch) in segment.char_indices() {
+                    if utf16 == pos.character {
+                        return idx + b;
+                    }
+                    utf16 += ch.len_utf16() as u32;
+                }
+                return idx + segment.len();
+            }
+            idx += segment.len();
+        }
+        source.len()
+    };
+    let start = to_byte(te.range.start);
+    let end = to_byte(te.range.end);
+    format!("{}{}{}", &source[..start], te.new_text, &source[end..])
+}
+
+#[test]
+fn remove_unused_import_consumes_trailing_semicolon_on_standalone_and_shared_lines() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let lib_uri: lsp_types::Uri = "file:///batch801_semi_unused_import/lib.ko"
+        .parse()
+        .expect("uri");
+    let app_uri: lsp_types::Uri = "file:///batch801_semi_unused_import/app.ko"
+        .parse()
+        .expect("uri");
+    let lib_source = concat!(
+        "package lib\n",
+        "public fun unused(): Int = 1\n",
+        "public fun used(): Int = 2\n",
+    );
+    let app_source = concat!(
+        "package app\n",
+        "    import lib.unused;\n",
+        "import lib.used;\n",
+        "fun demo(): Int = used()\n",
+    );
+
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_client_caps(),
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "lib/lib.ko", "uri": lib_uri.as_str(), "text": lib_source},
+                {"root": "src", "logicalPath": "app/app.ko", "uri": app_uri.as_str(), "text": app_source}
+            ]
+        }}})),
+    );
+    let _ = receive_publications(&client, 2);
+
+    // 1. Standalone indented `import lib.unused;\n` must delete the entire line including `;` and `\n`.
+    let pos = position_of(app_source, "import lib.unused", 0);
+    send_request(
+        &client,
+        RequestId::from(10_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier {
+                uri: app_uri.clone(),
+            },
+            range: lsp_types::Range::new(pos, pos),
+            context: CodeActionContext::default(),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("codeAction params"),
+    );
+    let resp = receive_response(&client);
+    let actions: Option<CodeActionResponse> =
+        serde_json::from_value(resp.response_result.expect("codeAction result"))
+            .expect("typed codeAction");
+    let remove_action = actions
+        .unwrap_or_default()
+        .into_iter()
+        .find_map(|a| match a {
+            CodeActionOrCommand::CodeAction(ca) if ca.title == "Remove unused import" => Some(ca),
+            _ => None,
+        })
+        .expect("Remove unused import action");
+    let after_standalone =
+        apply_single_file_edit(app_source, remove_action.edit.as_ref().expect("edit"));
+    assert_eq!(
+        after_standalone,
+        concat!(
+            "package app\n",
+            "import lib.used;\n",
+            "fun demo(): Int = used()\n",
+        ),
+        "standalone semicolon-terminated unused import must not leave a stray `;`"
+    );
+
+    // 2. Shared line `import lib.unused; import lib.used\n` must delete `import lib.unused; ` cleanly.
+    let shared_source = concat!(
+        "package app\n",
+        "import lib.unused; import lib.used\n",
+        "fun demo(): Int = used()\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: app_uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 2,
+                text: shared_source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_publications(&client, 2);
+
+    let shared_pos = position_of(shared_source, "import lib.unused", 0);
+    send_request(
+        &client,
+        RequestId::from(11_i32),
+        CodeActionRequest::METHOD,
+        serde_json::to_value(CodeActionParams {
+            text_document: TextDocumentIdentifier {
+                uri: app_uri.clone(),
+            },
+            range: lsp_types::Range::new(shared_pos, shared_pos),
+            context: CodeActionContext::default(),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("codeAction params"),
+    );
+    let resp2 = receive_response(&client);
+    let actions2: Option<CodeActionResponse> =
+        serde_json::from_value(resp2.response_result.expect("codeAction result"))
+            .expect("typed codeAction");
+    let remove_action2 = actions2
+        .unwrap_or_default()
+        .into_iter()
+        .find_map(|a| match a {
+            CodeActionOrCommand::CodeAction(ca) if ca.title == "Remove unused import" => Some(ca),
+            _ => None,
+        })
+        .expect("Remove unused import action on shared line");
+    let after_shared =
+        apply_single_file_edit(shared_source, remove_action2.edit.as_ref().expect("edit"));
+    assert_eq!(
+        after_shared,
+        concat!(
+            "package app\n",
+            "import lib.used\n",
+            "fun demo(): Int = used()\n",
+        ),
+        "shared-line semicolon-terminated unused import must not leave a stray `; `"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}
