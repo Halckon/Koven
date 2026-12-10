@@ -3,7 +3,7 @@
 mod cleanup_work;
 use super::{RefineBody, RefineInputs};
 use lang_frontend::{
-    ast::ExpressionId,
+    ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{UnitDropPoint, UnitDropTarget},
     parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, StringPart, VariableKind},
@@ -232,7 +232,11 @@ pub(super) fn copyable_value_join(
     let source = ungroup(left)?;
     let map_lookup = inputs.typed.map_get(at(source));
     let mut local_slot = false;
-    if let Some(lookup) = inputs.typed.container_get_or_null(at(source)) {
+    let call_temporary = scalar && copyable_call_temporary(inputs, source, left, wrapper);
+    if call_temporary {
+        // SPEC-0921：左侧调用临时值已由普通调用 lowering 求值一次，结果是自有的
+        // Copyable 可空值，汇合不需要额外清理。
+    } else if let Some(lookup) = inputs.typed.container_get_or_null(at(source)) {
         if !lookup_payload_supported()
             || lookup.expression() != at(source)
             || lookup.result_type() != wrapper
@@ -304,7 +308,7 @@ pub(super) fn copyable_value_join(
     match ast.expressions().get(source).ok()?.payload() {
         Expression::Literal(_) | Expression::Name => Some(payload),
         Expression::Prefix { .. }
-            if (map_lookup.is_some() || local_slot)
+            if (map_lookup.is_some() || local_slot || call_temporary)
                 && integer
                 && signed_integer_literal(source) =>
         {
@@ -314,41 +318,8 @@ pub(super) fn copyable_value_join(
             let call = inputs.typed.call(at(source))?;
             // This lazy edge may evaluate pure scalar reads but cannot mutate
             // caller storage or introduce a move-only argument retirement.
-            let scalar_arguments = (map_lookup.is_some() || local_slot)
-                && arguments.len() == call.arguments().len()
-                && call
-                    .arguments()
-                    .iter()
-                    .enumerate()
-                    .all(|(index, argument)| {
-                        let Some(actual) = arguments.get(index) else {
-                            return false;
-                        };
-                        let ty = argument.parameter_type();
-                        let expression = at(actual.value);
-                        actual.mode_marker.is_none()
-                            && actual.named_prefix.is_none()
-                            && argument.argument_index() == index
-                            && argument.parameter_index() == index
-                            && matches!(
-                                argument.mode(),
-                                ParameterMode::Value | ParameterMode::Borrow
-                            )
-                            && !argument.crosses_thread()
-                            && types.get(ty).is_some_and(is_scalar)
-                            && inputs.typed.copyability(ty) == Copyability::Copyable
-                            && inputs.typed.expression_type(expression) == Some(ty)
-                            && inputs.typed.expression_falls_through(expression) == Some(true)
-                            && inputs.owned.call_argument_completed(expression)
-                            && ungroup(actual.value).is_some_and(|operand| {
-                                ast.expressions().get(operand).is_ok_and(|node| {
-                                    matches!(
-                                        node.payload(),
-                                        Expression::Literal(_) | Expression::Name
-                                    )
-                                })
-                            })
-                    });
+            let scalar_arguments = (map_lookup.is_some() || local_slot || call_temporary)
+                && scalar_call_arguments(inputs, source);
             // Reuse ordinary call lowering for a fresh borrowed String.
             // The normal planner must already close the borrow and retire
             // its temporary entirely inside the absent branch.
@@ -376,6 +347,87 @@ pub(super) fn copyable_value_join(
         }
         _ => None,
     }
+}
+
+/// Every actual of the call at `source` is a positional, Copyable scalar literal or
+/// name read: evaluating it cannot mutate caller storage or retire a MoveOnly owner.
+fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> bool {
+    let ast = inputs.parsed.ast();
+    let types = inputs.typed.types();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let Ok(node) = ast.expressions().get(source) else {
+        return false;
+    };
+    let (Expression::Call { arguments, .. }, Some(call)) =
+        (node.payload(), inputs.typed.call(at(source)))
+    else {
+        return false;
+    };
+    let simple_read = |mut expr: ExpressionId| loop {
+        match ast.expressions().get(expr).map(|node| node.payload()) {
+            Ok(Expression::Group { expression }) => expr = *expression,
+            Ok(Expression::Literal(_) | Expression::Name) => return true,
+            _ => return false,
+        }
+    };
+    arguments.len() == call.arguments().len()
+        && call
+            .arguments()
+            .iter()
+            .enumerate()
+            .all(|(index, argument)| {
+                let Some(actual) = arguments.get(index) else {
+                    return false;
+                };
+                let ty = argument.parameter_type();
+                let expression = at(actual.value);
+                actual.mode_marker.is_none()
+                    && actual.named_prefix.is_none()
+                    && argument.argument_index() == index
+                    && argument.parameter_index() == index
+                    && matches!(
+                        argument.mode(),
+                        ParameterMode::Value | ParameterMode::Borrow
+                    )
+                    && !argument.crosses_thread()
+                    && types.get(ty).is_some_and(|kind| {
+                        matches!(kind,
+                        UnitTypeKind::Builtin(builtin)
+                            if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
+                                || crate::ssa::lowering_support::is_integer_builtin(*builtin)
+                                || crate::ssa::lowering_support::is_float_builtin(*builtin))
+                    })
+                    && inputs.typed.copyability(ty) == Copyability::Copyable
+                    && inputs.typed.expression_type(expression) == Some(ty)
+                    && inputs.typed.expression_falls_through(expression) == Some(true)
+                    && inputs.owned.call_argument_completed(expression)
+                    && simple_read(actual.value)
+            })
+}
+
+/// SPEC-0921: the left operand is a direct call to a top-level declaration whose owned
+/// result is exactly the Copyable nullable wrapper; its actuals are scalar reads.
+fn copyable_call_temporary(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+    left: ExpressionId,
+    wrapper: UnitTypeId,
+) -> bool {
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let Some(call) = inputs.typed.call(at(source)) else {
+        return false;
+    };
+    inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
+        && inputs.typed.expression_falls_through(at(source)) == Some(true)
+        && inputs.typed.expression_falls_through(at(left)) == Some(true)
+        && matches!(call.target(), UnitCallTarget::Declaration(_))
+        && call.receiver().is_none()
+        && call.instance().type_arguments().is_empty()
+        && !call.aborts()
+        && call.result_source() == CallableResultSource::Owned
+        && call.return_type() == wrapper
+        && inputs.owned.call_may_dispatch(at(source)) == Some(true)
+        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
 }
 
 pub(super) fn initialized_int_val(
@@ -630,29 +682,7 @@ pub(super) fn named_owned_parameter_join(
     let ast = inputs.parsed.ast();
     let types = inputs.typed.types();
     let at = |id| UnitExpressionId::new(inputs.source_unit, id);
-    let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
-        return None;
-    };
-    // SPEC-0920：只在函数体顶层的 `val` 初始化或 `return` 值位置准入。
-    let top_level = elements.iter().any(|statement| {
-        match ast.statements().get(*statement).map(|node| node.payload()) {
-            Ok(Statement::LocalVariable { declaration }) => {
-                ast.items().get(*declaration).is_ok_and(|item| {
-                    matches!(item.payload(),
-                        Item::Variable { kind: VariableKind::Val, initializer, .. }
-                            if *initializer == expression)
-                })
-            }
-            Ok(Statement::Expression {
-                expression: statement,
-            }) => ast.expressions().get(*statement).is_ok_and(|node| {
-                matches!(node.payload(),
-                        Expression::Return { value: Some(value), .. } if *value == expression)
-            }),
-            _ => false,
-        }
-    });
-    if !top_level {
+    if !top_level_value(inputs, body, expression) {
         return None;
     }
     let operand = ast.expressions().get(left).ok()?;
@@ -668,8 +698,6 @@ pub(super) fn named_owned_parameter_join(
     let nullable = inputs.typed.expression_type(at(left))?;
     if types.get(nullable) != Some(&UnitTypeKind::Nullable(payload))
         || inputs.typed.expression_type(at(right)) != Some(payload)
-        || inputs.typed.copyability(payload) != Copyability::MoveOnly
-        || inputs.typed.is_resource_type(payload) != Some(false)
     {
         return None;
     }
@@ -686,36 +714,173 @@ pub(super) fn named_owned_parameter_join(
     if !owned_parameter() && !owned_local_val(inputs, left, symbol, nullable) {
         return None;
     }
-    // A fallback reading another nullable binding may end that binding's narrowed view
-    // on the null edge only, leaving the two edges with different active views.
-    let fallback = ast.expressions().get(right).ok()?.span();
-    let reads_other_nullable = inputs.references.iter().any(|(&(start, end), &read)| {
+    if fallback_reads_other_nullable(inputs, right, Some(symbol)) {
+        return None;
+    }
+    owned_join_payload(inputs, payload).then_some((symbol, payload))
+}
+
+/// SPEC-0921: an owned nullable call temporary joins with a falling-through fallback of
+/// the same MoveOnly, non-resource payload. The call is a direct top-level declaration
+/// call with scalar actuals; the Elvis is a top-level `val` initializer, a `return`
+/// value or the whole expression body. The frontend hands the temporary to the Elvis
+/// without planning any cleanup, so the null edge must retire the empty wrapper itself.
+pub(super) fn owned_call_temporary_join(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    left: ExpressionId,
+    right: ExpressionId,
+) -> Option<(ExpressionId, UnitTypeId)> {
+    if inputs.receiver.is_some()
+        || inputs.borrow_return.is_some()
+        || inputs.carrier_return.is_some()
+        || !inputs.substitutions.is_empty()
+        || inputs.constant_owned.is_some()
+    {
+        return None;
+    }
+    let ast = inputs.parsed.ast();
+    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    let ungroup = |mut expr: ExpressionId| loop {
+        match ast.expressions().get(expr).ok()?.payload() {
+            Expression::Group { expression } => expr = *expression,
+            _ => return Some(expr),
+        }
+    };
+    let positioned = match inputs.body {
+        RefineBody::Block(body) => top_level_value(inputs, body, expression),
+        RefineBody::Expression(body) => ungroup(body) == Some(expression),
+        RefineBody::Lambda(_) => false,
+    };
+    let source = ungroup(left)?;
+    if !positioned
+        || !matches!(
+            ast.expressions().get(source).ok()?.payload(),
+            Expression::Call { .. }
+        )
+        || inputs.typed.expression_falls_through(at(right)) != Some(true)
+    {
+        return None;
+    }
+    let payload = inputs.typed.expression_type(at(expression))?;
+    let nullable = inputs.typed.expression_type(at(left))?;
+    let call = inputs.typed.call(at(source))?;
+    let unplanned = !inputs
+        .owned
+        .drops()
+        .iter()
+        .any(|drop| drop.target() == UnitDropTarget::Temporary(at(source)));
+    (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
+        && inputs.typed.expression_type(at(right)) == Some(payload)
+        && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
+        && inputs.typed.expression_falls_through(at(source)) == Some(true)
+        && inputs.typed.expression_falls_through(at(left)) == Some(true)
+        && matches!(call.target(), UnitCallTarget::Declaration(_))
+        && call.receiver().is_none()
+        && call.instance().type_arguments().is_empty()
+        && !call.aborts()
+        && call.result_source() == CallableResultSource::Owned
+        && call.return_type() == nullable
+        && inputs.owned.call_may_dispatch(at(source)) == Some(true)
+        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
+        && unplanned
+        && !fallback_reads_other_nullable(inputs, right, None)
+        && !fallback_reads_move_only(inputs, right)
+        && owned_join_payload(inputs, payload))
+    .then_some((source, payload))
+}
+
+/// SPEC-0920: the Elvis is a top-level `val` initializer or `return` value of the
+/// block body, so no loop, branch or pending loan state surrounds it.
+fn top_level_value(inputs: &RefineInputs<'_>, body: StatementId, expression: ExpressionId) -> bool {
+    let ast = inputs.parsed.ast();
+    let Ok(Statement::Block { elements }) = ast.statements().get(body).map(|node| node.payload())
+    else {
+        return false;
+    };
+    elements.iter().any(|statement| {
+        match ast.statements().get(*statement).map(|node| node.payload()) {
+            Ok(Statement::LocalVariable { declaration }) => {
+                ast.items().get(*declaration).is_ok_and(|item| {
+                    matches!(item.payload(),
+                        Item::Variable { kind: VariableKind::Val, initializer, .. }
+                            if *initializer == expression)
+                })
+            }
+            Ok(Statement::Expression {
+                expression: statement,
+            }) => ast.expressions().get(*statement).is_ok_and(|node| {
+                matches!(node.payload(),
+                        Expression::Return { value: Some(value), .. } if *value == expression)
+            }),
+            _ => false,
+        }
+    })
+}
+
+/// A fallback reading another nullable binding may end that binding's narrowed view
+/// on the null edge only, leaving the two edges with different active views.
+fn fallback_reads_other_nullable(
+    inputs: &RefineInputs<'_>,
+    right: ExpressionId,
+    operand: Option<UnitSymbolId>,
+) -> bool {
+    let types = inputs.typed.types();
+    let Ok(fallback) = inputs.parsed.ast().expressions().get(right) else {
+        return true;
+    };
+    let fallback = fallback.span();
+    inputs.references.iter().any(|(&(start, end), &read)| {
         start >= fallback.start()
             && end <= fallback.end()
-            && read != symbol
+            && Some(read) != operand
             && inputs
                 .typed
                 .symbol_type(read)
                 .is_some_and(|ty| matches!(types.get(ty), Some(UnitTypeKind::Nullable(_))))
-    });
-    if reads_other_nullable {
-        return None;
-    }
-    match types.get(payload)? {
-        UnitTypeKind::Builtin(BuiltinType::String) => Some((symbol, payload)),
-        UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        } => (arguments.is_empty()
+    })
+}
+
+/// SPEC-0921: the frontend plans no branch cleanup for a falling-through call-temporary
+/// Elvis, so a fallback that moves, borrows or projects any MoveOnly binding cannot be
+/// reconciled with the present edge.
+fn fallback_reads_move_only(inputs: &RefineInputs<'_>, right: ExpressionId) -> bool {
+    let Ok(fallback) = inputs.parsed.ast().expressions().get(right) else {
+        return true;
+    };
+    let fallback = fallback.span();
+    inputs.references.iter().any(|(&(start, end), &read)| {
+        start >= fallback.start()
+            && end <= fallback.end()
             && inputs
                 .typed
-                .signatures()
-                .declaration(*declaration)?
-                .nominal()?
-                .kind()
-                == NominalKind::Class)
-            .then_some((symbol, payload)),
-        _ => None,
+                .symbol_type(read)
+                .is_some_and(|ty| inputs.typed.copyability(ty) == Copyability::MoveOnly)
+    })
+}
+
+/// The owned joins carry a MoveOnly, non-resource String or non-generic class payload.
+fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
+    if inputs.typed.copyability(payload) != Copyability::MoveOnly
+        || inputs.typed.is_resource_type(payload) != Some(false)
+    {
+        return false;
+    }
+    match inputs.typed.types().get(payload) {
+        Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
+        Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) => {
+            arguments.is_empty()
+                && inputs
+                    .typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|signature| signature.nominal())
+                    .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+        }
+        _ => false,
     }
 }
 

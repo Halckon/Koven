@@ -660,6 +660,16 @@ impl Builder<'_, '_> {
             ) {
                 return self.named_owned_elvis_join(expression, left, right, symbol, payload, span);
             }
+            if let Some((source, payload)) = crate::ssa::refine::elvis::owned_call_temporary_join(
+                self.inputs,
+                expression,
+                left,
+                right,
+            ) {
+                return self.owned_call_temporary_elvis_join(
+                    expression, left, right, source, payload, span,
+                );
+            }
             return self.returning_owned_elvis(expression, left, right, span);
         }
         if matches!(
