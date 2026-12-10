@@ -86,6 +86,11 @@ struct Builder<'a> {
     straight: bool,
     /// Inout 形参；前端不把它们作为借用调用实参的来源根（独占绑定）。
     inout_parameters: Vec<UnitSymbolId>,
+    /// MoveOnly 的 Inout 形参槽：入口已初始化、可变、不由本函数析构。Guide 10 不允许从中移出
+    /// （L0133），任何移出它的操作都记为范围外（见 `push`）。
+    exclusive: Vec<LocalId>,
+    /// 投影过程中发现、但发出点无法直接返回的范围外原因。
+    fault: Option<&'static str>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
     /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
@@ -183,6 +188,8 @@ fn project_declaration(
             allowed_borrow_call: None,
             straight: false,
             inout_parameters: Vec::new(),
+            exclusive: Vec::new(),
+            fault: None,
             loans: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
@@ -207,6 +214,13 @@ fn project_declaration(
                     let local = builder.local(symbol, class, false, false);
                     builder.push(Op::Init(local), bytes(parameter.span));
                 }
+                // Inout 形参是调用者已初始化 place 的独占绑定：整值替换、读取与再借用与可变
+                // 局部相同，冲突由内核的借用检查判定。
+                Some(ParameterModeMarker::Inout(_)) => {
+                    let local = builder.local(symbol, class, true, false);
+                    builder.push(Op::Init(local), bytes(parameter.span));
+                    builder.exclusive.push(local);
+                }
                 _ => builder.borrowed.push(symbol),
             }
         }
@@ -222,6 +236,9 @@ fn project_declaration(
             }
         }
         builder.finish(Edge::Return);
+        if let Some(reason) = builder.fault {
+            return Err(reason.into());
+        }
         let tracked = builder.locals.len();
         Ok(Projection {
             input: Input {
@@ -248,6 +265,20 @@ impl Builder<'_> {
     }
 
     fn push(&mut self, op: Op, span: Span) {
+        let consumed = match &op {
+            Op::Move(local) | Op::Transfer { from: local, .. } => vec![*local],
+            Op::ReplaceFrom { source, .. } => vec![source.local],
+            Op::CallUnit { callee, arguments } => arguments
+                .iter()
+                .zip(&self.callees[*callee])
+                .filter(|(_, parameter)| parameter.mode == Mode::Own)
+                .map(|(argument, _)| argument.local)
+                .collect(),
+            _ => Vec::new(),
+        };
+        if consumed.iter().any(|local| self.exclusive.contains(local)) {
+            self.fault = Some("general: moves out of an inout parameter");
+        }
         self.blocks[self.current].statements.push(Step { op, span });
     }
 
