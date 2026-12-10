@@ -754,3 +754,92 @@ fn package_header_completion_suppresses_auto_import_edits_and_call_snippets() {
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn semantic_tokens_marks_object_methods_as_static() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///batch799_obj_method_static/main.ko"
+        .parse()
+        .expect("uri");
+    let source = concat!(
+        "package app\n",
+        "public object Runner {\n",
+        "    public fun start(): Int = 1\n",
+        "}\n",
+        "fun demo(): Int = Runner.start()\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    send_request(
+        &client,
+        RequestId::from(90_i32),
+        SemanticTokensFullRequest::METHOD,
+        serde_json::to_value(SemanticTokensParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("semanticTokens params"),
+    );
+    let response = receive_response(&client);
+    let result: Option<SemanticTokensResult> =
+        serde_json::from_value(response.response_result.expect("semanticTokens result"))
+            .expect("typed semanticTokens");
+    let SemanticTokensResult::Tokens(tokens) = result.expect("tokens") else {
+        panic!("expected full tokens");
+    };
+    let decoded = decode_semantic_tokens(&tokens.data);
+
+    let decl_pos = position_of(source, "start", 0);
+    let ref_pos = position_of(source, "start", 1);
+
+    let decl_tok = decoded
+        .iter()
+        .find(|&&(l, c, _, _, _)| l == decl_pos.line && c == decl_pos.character)
+        .copied()
+        .expect("start declaration token");
+    let ref_tok = decoded
+        .iter()
+        .find(|&&(l, c, _, _, _)| l == ref_pos.line && c == ref_pos.character)
+        .copied()
+        .expect("start reference token");
+
+    const TT_METHOD: u32 = 7;
+    const MOD_DECLARATION: u32 = 1 << 0;
+    const MOD_STATIC: u32 = 1 << 3;
+
+    assert_eq!(decl_tok.3, TT_METHOD);
+    assert_ne!(decl_tok.4 & MOD_DECLARATION, 0);
+    assert_ne!(
+        decl_tok.4 & MOD_STATIC,
+        0,
+        "singleton object method declaration must carry STATIC modifier"
+    );
+
+    assert_eq!(ref_tok.3, TT_METHOD);
+    assert_eq!(ref_tok.4 & MOD_DECLARATION, 0);
+    assert_ne!(
+        ref_tok.4 & MOD_STATIC,
+        0,
+        "singleton object method reference must carry STATIC modifier"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

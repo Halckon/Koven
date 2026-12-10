@@ -10,7 +10,7 @@ use lang_frontend::{
     },
     parser::{ClassifierKind, Item, NameMarker, ParsedFile, VariableKind},
     source::{SourceId, Span},
-    type_checking::CompilationUnitTypes,
+    type_checking::{CompilationUnitTypes, NominalKind},
 };
 use lsp_types::{
     SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensDelta,
@@ -174,13 +174,18 @@ pub(crate) fn semantic_tokens_full(
                     )?;
                 }
             }
+            let member_static = if nominal.kind() == NominalKind::Object {
+                MOD_STATIC
+            } else {
+                0
+            };
             for member in nominal.members() {
                 if member.name_span().source_id() == source_id {
                     record_span(
                         sources,
                         member.name_span(),
                         TT_METHOD,
-                        MOD_DECLARATION,
+                        MOD_DECLARATION | member_static,
                         &mut raw,
                     )?;
                 }
@@ -457,8 +462,16 @@ fn build_target_index(
                     (TT_ENUM_MEMBER, MOD_STATIC | extra),
                 );
             }
+            let member_static = if nominal.kind() == NominalKind::Object {
+                MOD_STATIC
+            } else {
+                0
+            };
             for member in nominal.members() {
-                index.insert(target_key(su, member.name_span()), (TT_METHOD, extra));
+                index.insert(
+                    target_key(su, member.name_span()),
+                    (TT_METHOD, extra | member_static),
+                );
             }
             for member in nominal.companion_members() {
                 index.insert(
