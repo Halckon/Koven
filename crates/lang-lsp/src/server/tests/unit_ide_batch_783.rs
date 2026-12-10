@@ -395,3 +395,91 @@ fn signature_help_uses_named_arguments_after_cursor_to_select_overload() {
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn dot_completion_on_object_includes_accessible_const_val_members() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let lib_uri: lsp_types::Uri = "file:///workspace/lib/config.ko".parse().expect("lib uri");
+    let app_uri: lsp_types::Uri = "file:///workspace/app/use_config.ko"
+        .parse()
+        .expect("app uri");
+    let lib_src = concat!(
+        "package lib\n",
+        "public object Config {\n",
+        "    public const val MAX_RETRIES: Int = 3\n",
+        "    private const val SECRET_KEY: Int = 9\n",
+        "    public fun version(): Int = 1\n",
+        "}\n",
+    );
+    let app_src = concat!(
+        "package app\n",
+        "import lib.Config\n",
+        "fun demo(): Int {\n",
+        "    val x = Config.\n",
+        "    return 0\n",
+        "}\n",
+    );
+
+    initialize_with_capabilities_and_options(
+        &client,
+        lsp_types::ClientCapabilities::default(),
+        Some(serde_json::json!({
+            "koven": {
+                "sourceSet": {
+                    "schema": "koven.lsp.source-set",
+                    "version": 1,
+                    "roots": ["src"],
+                    "sources": [
+                        { "root": "src", "logicalPath": "lib/config.ko", "uri": lib_uri, "text": lib_src },
+                        { "root": "src", "logicalPath": "app/use_config.ko", "uri": app_uri, "text": app_src }
+                    ]
+                }
+            }
+        })),
+    );
+    let _ = receive_publications(&client, 2);
+
+    let dot_pos = position_of(app_src, "Config.", 0);
+    let pos = Position::new(dot_pos.line, dot_pos.character + "Config.".len() as u32);
+    send_request(
+        &client,
+        RequestId::from(41_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: app_uri.clone(),
+                },
+                position: pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion params"),
+    );
+    let response = receive_response(&client);
+    assert_eq!(response.id, RequestId::from(41_i32));
+    let list: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(response.response_result.expect("completion result"))
+            .expect("typed completion");
+    let items = match list.expect("completion response") {
+        lsp_types::CompletionResponse::Array(items) => items,
+        lsp_types::CompletionResponse::List(list) => list.items,
+    };
+    let max_item = items
+        .iter()
+        .find(|i| i.label == "MAX_RETRIES")
+        .unwrap_or_else(|| panic!("expected MAX_RETRIES on `Config.`, got {items:?}"));
+    assert_eq!(max_item.kind, Some(lsp_types::CompletionItemKind::CONSTANT));
+    assert_eq!(max_item.detail.as_deref(), Some("Int"));
+    assert!(
+        !items.iter().any(|i| i.label == "SECRET_KEY"),
+        "private const val SECRET_KEY must not be exposed outside Config"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

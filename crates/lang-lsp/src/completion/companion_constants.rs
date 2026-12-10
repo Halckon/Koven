@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use lang_frontend::{
     name_resolution::{CompilationUnitNames, UnitDeclaration, UnitSymbolId},
-    parser::{Item, NameMarker, ParsedFile, VisibilityModifier},
+    parser::{ClassifierKind, Item, NameMarker, ParsedFile, VisibilityModifier},
     type_checking::CompilationUnitTypes,
 };
 use lsp_types::{CompletionItem, CompletionItemKind};
@@ -45,15 +45,30 @@ pub(super) fn add_companion_constant_completions(
     let Some(body) = &classifier.body else {
         return;
     };
-    let unit_names = names
+    let is_object = matches!(classifier.kind, ClassifierKind::Object { .. });
+    let resolution = names
         .source_units()
         .iter()
-        .find(|u| u.source_unit() == decl.source_unit());
+        .find(|u| u.source_unit() == decl.source_unit())
+        .map(|u| u.resolution());
 
     for &member_id in &body.members {
         let Ok(member_node) = parsed.ast().items().get(member_id) else {
             continue;
         };
+        if is_object {
+            push_constant_item(
+                parsed,
+                member_node.payload(),
+                decl,
+                resolution,
+                names,
+                typed,
+                inside_decl,
+                prefix_lower,
+                items,
+            );
+        }
         let member_payload = match member_node.payload() {
             Item::Modified { declaration, .. } => parsed
                 .ast()
@@ -70,41 +85,62 @@ pub(super) fn add_companion_constant_completions(
             let Ok(comp_node) = parsed.ast().items().get(comp_item_id) else {
                 continue;
             };
-            let (is_private, inner_payload) = match comp_node.payload() {
-                Item::Modified {
-                    modifiers,
-                    declaration,
-                } => (
-                    matches!(modifiers.visibility, Some(VisibilityModifier::Private(_))),
-                    parsed
-                        .ast()
-                        .items()
-                        .get(*declaration)
-                        .ok()
-                        .map(|n| n.payload()),
-                ),
-                other => (false, Some(other)),
-            };
-            if is_private && !inside_decl {
-                continue;
-            }
-            if let Some(Item::Constant {
-                name: NameMarker::Present(name_span),
-                ..
-            }) = inner_payload
-                && let Some(sym) = unit_names.and_then(|u| {
-                    u.resolution()
-                        .symbols()
-                        .iter()
-                        .find(|s| s.span() == *name_span)
-                })
-                && matches_prefix(sym.name(), prefix_lower)
-            {
-                let detail = typed
-                    .symbol_type(UnitSymbolId::new(decl.source_unit(), sym.id()))
-                    .and_then(|ty| format_unit_type(ty, typed, names));
-                insert_item(items, sym.name(), CompletionItemKind::CONSTANT, detail, "0");
-            }
+            push_constant_item(
+                parsed,
+                comp_node.payload(),
+                decl,
+                resolution,
+                names,
+                typed,
+                inside_decl,
+                prefix_lower,
+                items,
+            );
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_constant_item(
+    parsed: &ParsedFile,
+    payload: &Item,
+    decl: &UnitDeclaration,
+    resolution: Option<&lang_frontend::name_resolution::NameResolution>,
+    names: &CompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    inside_decl: bool,
+    prefix_lower: &str,
+    items: &mut BTreeMap<String, CompletionItem>,
+) {
+    let (is_private, inner_payload) = match payload {
+        Item::Modified {
+            modifiers,
+            declaration,
+        } => (
+            matches!(modifiers.visibility, Some(VisibilityModifier::Private(_))),
+            parsed
+                .ast()
+                .items()
+                .get(*declaration)
+                .ok()
+                .map(|n| n.payload()),
+        ),
+        other => (false, Some(other)),
+    };
+    if is_private && !inside_decl {
+        return;
+    }
+    if let Some(Item::Constant {
+        name: NameMarker::Present(name_span),
+        ..
+    }) = inner_payload
+        && let Some(sym) =
+            resolution.and_then(|r| r.symbols().iter().find(|s| s.span() == *name_span))
+        && matches_prefix(sym.name(), prefix_lower)
+    {
+        let detail = typed
+            .symbol_type(UnitSymbolId::new(decl.source_unit(), sym.id()))
+            .and_then(|ty| format_unit_type(ty, typed, names));
+        insert_item(items, sym.name(), CompletionItemKind::CONSTANT, detail, "0");
     }
 }
