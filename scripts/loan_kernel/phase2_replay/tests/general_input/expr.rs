@@ -319,9 +319,10 @@ impl Builder<'_> {
                 }
                 self.read_expr(*operand)?
             }
-            Expression::Cast { expression, .. } | Expression::TypeTest { expression, .. } => {
-                self.read_expr(*expression)?
-            }
+            // `as` / `as?` 的类型在现行 Guide 中延后，完整流水线以 L0165 拒绝，所有权语义也未定义；
+            // 前端单独的所有权分析会把它当作读取而接受，对照没有意义。
+            Expression::Cast { .. } => return Err("general: cast (rejected as L0165)".into()),
+            Expression::TypeTest { expression, .. } => self.read_expr(*expression)?,
             Expression::Binary {
                 left,
                 operator,
