@@ -188,19 +188,19 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 
 | Guide v0.71 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |
 |---|---:|---:|---:|---:|---:|---:|
-| [01-lexical.md](../docs/guide/01-lexical.md) | 5 | 4 | 1 | 0 | 0 | 5 / 5 |
+| [01-lexical.md](../docs/guide/01-lexical.md) | 6 | 5 | 1 | 0 | 0 | 6 / 6 |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 |
-| [03-types-generics.md](../docs/guide/03-types-generics.md) | 11 | 10 | 0 | 1 | 0 | 11 / 11 |
+| [03-types-generics.md](../docs/guide/03-types-generics.md) | 12 | 11 | 0 | 1 | 0 | 12 / 12 |
 | [04-expressions-operators.md](../docs/guide/04-expressions-operators.md) | 10 | 6 | 2 | 2 | 0 | 10 / 10 |
-| [05-declarations-callables.md](../docs/guide/05-declarations-callables.md) | 5 | 3 | 2 | 0 | 0 | 5 / 5 |
-| [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | 19 | 17 | 2 | 0 | 0 | 19 / 19 |
-| [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 9 | 8 | 1 | 0 | 0 | 9 / 9 |
+| [05-declarations-callables.md](../docs/guide/05-declarations-callables.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 |
+| [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | 20 | 18 | 2 | 0 | 0 | 20 / 20 |
+| [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 10 | 9 | 1 | 0 | 0 | 10 / 10 |
 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | 18 | 17 | 1 | 0 | 0 | 18 / 18 |
-| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 16 | 14 | 1 | 1 | 0 | 16 / 16 |
-| [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 9 | 7 | 2 | 0 | 0 | 9 / 9 |
-| [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 6 | 5 | 1 | 0 | 0 | 6 / 6 |
+| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 18 | 14 | 2 | 1 | 1 | 17 / 18 |
+| [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 10 | 7 | 3 | 0 | 0 | 10 / 10 |
+| [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 7 | 6 | 1 | 0 | 0 | 7 / 7 |
 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 48 | 47 | 1 | 0 | 0 | 48 / 48 |
 | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 11 | 9 | 1 | 0 | 1 | 10 / 11 |
-| **合计** | **173** | **150** | **18** | **4** | **1** | **172 / 173** |
+| **合计** | **182** | **155** | **21** | **4** | **2** | **180 / 182** |
 
 

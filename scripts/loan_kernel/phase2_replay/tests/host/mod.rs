@@ -1,5 +1,6 @@
 //! 读取同一份通过语法、名称及基础 Phase 2 校验的源码快照。
 mod entry;
+pub(crate) mod standard;
 
 use koven_offline_kernel::input::{Span, TypeClass};
 use lang_frontend::{
@@ -101,6 +102,30 @@ pub(super) fn with_source_at<T>(
         vec![UnitSourceDescriptor::memory_document(id)],
         project_user,
     )
+}
+
+/// 带标准源码的单元中，被分析文件的语法树、名称与基础类型（见 `standard`）。
+#[allow(dead_code)]
+pub(super) fn with_standard_source<T>(
+    source: &str,
+    file_name: &str,
+    project: impl FnOnce(
+        &SyntaxAst,
+        &CompilationUnitNames,
+        &CompilationUnitTypes,
+        SourceId,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
+    let unit = standard::standard_unit(source, file_name)?;
+    let user = unit.user;
+    with_validated_types(unit.snapshot, &unit.types, |snap, typed| {
+        let parsed = snap
+            .parsed_files()
+            .iter()
+            .find(|p| p.source_id() == user)
+            .ok_or("missing user source in the analyzed snapshot")?;
+        project(parsed.ast(), snap.names(), typed, user)
+    })
 }
 
 /// 在同一组文件上取得已验证的名称和基础类型，所有表达式身份均来自这份快照。

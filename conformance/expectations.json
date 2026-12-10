@@ -2686,6 +2686,153 @@
       ],
       "source_lines": 3,
       "source_bytes": 48
+    },
+    "z20_neg_discard_result": {
+      "kind": "compile_fail",
+      "diagnostic": "L0171",
+      "guide_chapter": "09-nullability-errors.md",
+      "oracle_derivation": "Guide 09 / L17 forbids silently discarding a Result return value, emitting DISCARDED_RESULT L0171",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "0094feb145730908c41bcbd14d8ba62ad74175aa773b80a02a7a29de38274519",
+      "baseline_marker": "POST_BASELINE",
+      "diagnostic_symbol": "DISCARDED_RESULT",
+      "diagnostic_ranges": [
+        [
+          "L0171",
+          4,
+          5,
+          4,
+          17
+        ]
+      ],
+      "source_lines": 6,
+      "source_bytes": 119
+    },
+    "z21_neg_missing_return": {
+      "kind": "compile_fail",
+      "diagnostic": "L0088",
+      "guide_chapter": "05-declarations-callables.md",
+      "oracle_derivation": "Guide 05/06 / E1b rejects a non-Unit function with a fallthrough path, emitting MISSING_RETURN L0088",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "f9eac114573af8f34c1fc7b8968be74e8227576731a3be829833a586f79d2ac5",
+      "baseline_marker": "POST_BASELINE",
+      "diagnostic_symbol": "MISSING_RETURN",
+      "diagnostic_ranges": [
+        [
+          "L0088",
+          5,
+          1,
+          5,
+          2
+        ]
+      ],
+      "source_lines": 9,
+      "source_bytes": 118
+    },
+    "z22_val_diverge_return": {
+      "kind": "run_ok",
+      "stdout": "val-diverge\n",
+      "guide_chapter": "06-blocks-control-flow.md",
+      "oracle_derivation": "Guide 06 / E1b allows a diverging return branch inside a val initializer; pick(true)==2 and pick(false)==2 prints 'val-diverge'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "6c72000c08393dc77f2fc62986e4e8ff3316ea4ca8be98e8259804c7063b8edf",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 10,
+      "source_bytes": 188,
+      "expected_lines": 1,
+      "expected_bytes": 12
+    },
+    "z23_neg_borrow_escape": {
+      "kind": "compile_fail",
+      "diagnostic": "L0162",
+      "guide_chapter": "10-ownership-borrowing-drop.md",
+      "oracle_derivation": "Guide 10 rejects returning a borrow of a local binding under `borrow String from a`, emitting INVALID_BORROW_CONTRACT L0162",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "8b42dfa0c15cc442dea4564a7fbb72b9eb6f27376eb916b94c6f22956a6fede3",
+      "baseline_marker": "POST_BASELINE",
+      "diagnostic_symbol": "INVALID_BORROW_CONTRACT",
+      "diagnostic_ranges": [
+        [
+          "L0162",
+          5,
+          12,
+          5,
+          15
+        ]
+      ],
+      "source_lines": 11,
+      "source_bytes": 178
+    },
+    "z24_interp_scalar_display": {
+      "kind": "run_ok",
+      "stdout": "interp-scalar\n",
+      "guide_chapter": "01-lexical.md",
+      "oracle_derivation": "Guide 01/04 / L2 scalar Display interpolation formats Int, Double, and Boolean into '42:1.5:true' and prints 'interp-scalar'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "d4df91f08155a859138780f5c9fb351b236fa6f1777320410d2c987c27a0d5b3",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 9,
+      "source_bytes": 169,
+      "expected_lines": 1,
+      "expected_bytes": 14
+    },
+    "z25_float_arith": {
+      "kind": "run_ok",
+      "stdout": "float\n",
+      "guide_chapter": "03-types-generics.md",
+      "oracle_derivation": "Guide 03 / N05 32-bit Float arithmetic 1.5f + 2.5f == 4.0f holds and prints 'float'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "8079f28c64d9d1765dd83cdc6f736467006cc08f77a50df623b322e15debe281",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 6,
+      "source_bytes": 104,
+      "expected_lines": 1,
+      "expected_bytes": 6
+    },
+    "z26_mut_capture_multi_call": {
+      "kind": "run_ok",
+      "stdout": "mut-loop\n",
+      "guide_chapter": "07-calls-lambdas-closures.md",
+      "oracle_derivation": "Guide 07 / S1 synchronous non-escaping mutating closure invoked twice via higher-order runTwice updates x to 2 and prints 'mut-loop'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "4c4add90c571a964153fbfeeaecfeeccd5922f76006c0f26340baae96ab6f8c4",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 12,
+      "source_bytes": 170,
+      "expected_lines": 1,
+      "expected_bytes": 9
+    },
+    "z27_safe_call": {
+      "kind": "known_unimplemented",
+      "allowed_markers": [
+        "FE:L0165"
+      ],
+      "target_stdout": "safe-call\n",
+      "guide_chapter": "09-nullability-errors.md",
+      "roadmap_blockers": [
+        "N03"
+      ],
+      "oracle_derivation": "Guide 09 / N03 safe call `n?.v` yields 5 for N(5) and null for null, printing 'safe-call' (blocked by N03)",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "fc787bfea896d2e8c01d9f5f999480701ce082f2fef79dfb539641bbf49da147",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 11,
+      "source_bytes": 215,
+      "expected_lines": 1,
+      "expected_bytes": 10
+    },
+    "z28_box_unbox": {
+      "kind": "run_ok",
+      "stdout": "unbox\n",
+      "guide_chapter": "11-copyability-layout-construction.md",
+      "oracle_derivation": "Guide 11 / L8 `Box(V(7)).unbox().n == 7` moves the boxed value out and prints 'unbox'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "95f0c09202b2ac2d69b41752a68326185ddec518c0d0fcd9c477152a06a7b5f6",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 9,
+      "source_bytes": 143,
+      "expected_lines": 1,
+      "expected_bytes": 6
     }
   },
   "programs": {

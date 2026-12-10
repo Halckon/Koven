@@ -705,7 +705,7 @@ def main(argv: list[str] | None = None) -> int:
         "--batch",
         action="append",
         dest="batches",
-        help="run only probes in selected batch prefix(es) p/q/r/s/t/u/v/w/x/y/e (repeatable)",
+        help="run only probes in selected batch prefix(es) p/q/r/s/t/u/v/w/x/y/z/e (repeatable)",
     )
     parser.add_argument(
         "--chapter",
@@ -937,7 +937,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     if not summary["gate_passed"]:
         for up_name in summary.get("unexpected_passes", []):
-            catalog = "PROGRAM_ALLOWED_MARKERS" if up_name in PROGRAM_ALLOWED_MARKERS else "V046_PROBE_OVERRIDES"
+            catalog = (
+                "PROGRAM_ALLOWED_MARKERS"
+                if up_name in PROGRAM_ALLOWED_MARKERS
+                else ("V047_POST_BASELINE_PROBES" if up_name.startswith("z") else "V046_PROBE_OVERRIDES")
+            )
             print(
                 f"PROMOTE: {up_name} exited 0 with exact target_stdout in both modes; "
                 f"update {catalog} and run --init-expectations",

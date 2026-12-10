@@ -28,6 +28,9 @@ PRIMARY_DIAGNOSTIC_RANGES: dict[str, tuple[tuple[str, int, int, int, int], ...]]
     "z04_neg_destructure_discard": (("L0042", 4, 10, 4, 11),),
     "z05_neg_redeclare_result": (("L0150", 1, 12, 1, 18),),
     "z19_neg_char_to_int": (("L0080", 2, 20, 2, 25),),
+    "z20_neg_discard_result": (("L0171", 4, 5, 4, 17),),
+    "z21_neg_missing_return": (("L0088", 5, 1, 5, 2),),
+    "z23_neg_borrow_escape": (("L0162", 5, 12, 5, 15),),
 }
 
 _PRIMARY_DIAGNOSTIC = re.compile(

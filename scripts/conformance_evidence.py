@@ -171,8 +171,12 @@ def verify_evidence_bundle(
             if expected_transform["original_source_sha256"] != exp_spec["source_sha256"]:
                 raise ValueError(f"source_sha256 mismatch while verifying {section}.{name}")
         pt = exec_rec.get("project_transform")
-        if not isinstance(pt, dict) or any(
-            pt.get(key) != value for key, value in expected_transform.items()
+        t_sha = pt.get("transformed_source_sha256") if isinstance(pt, dict) else None
+        if (
+            not isinstance(pt, dict)
+            or not isinstance(t_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", t_sha)
+            or any(pt.get(key) != value for key, value in expected_transform.items())
         ):
             raise ValueError(f"invalid project_transform metadata for {section}.{name}")
 
@@ -291,10 +295,11 @@ def verify_evidence_bundle(
         raise ValueError("summary mismatch in results.json")
 
     summary_md_path = evidence_dir / "SUMMARY.md"
-    if summary_md_path.is_file():
-        expected_summary_md = render_evidence_summary_markdown(ledger)
-        if summary_md_path.read_text(encoding="utf-8") != expected_summary_md:
-            raise ValueError("SUMMARY.md mismatch in evidence bundle")
+    if not summary_md_path.is_file():
+        raise ValueError(f"missing SUMMARY.md in evidence bundle: {evidence_dir}")
+    expected_summary_md = render_evidence_summary_markdown(ledger)
+    if summary_md_path.read_text(encoding="utf-8") != expected_summary_md:
+        raise ValueError("SUMMARY.md mismatch in evidence bundle")
 
     return ledger
 
@@ -658,8 +663,10 @@ V3_SANITIZER_RESOURCE_CATALOG: dict[str, dict[str, Any]] = {
             "p17_lambda",
             "p18_move_closure",
             "p27_thread",
+            "p42_lambda_mutate",
             "q01_lambda_local",
             "q02_lambda_arg_inline",
+            "z26_mut_capture_multi_call",
         ],
         "programs": ["query_pipeline", "worker_pipeline"],
     },

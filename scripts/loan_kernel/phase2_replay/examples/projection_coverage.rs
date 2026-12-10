@@ -26,12 +26,14 @@ mod whole_call_input;
 
 use koven_offline_kernel::{Failure, field_values, input::Input, ownership::check_flow};
 use lang_frontend::{
-    analysis::{UnitSourceDescriptor, analyze_basic_unit_ownership, analyze_unit_names},
+    analysis::{
+        UnitNameSnapshot, UnitSourceDescriptor, analyze_basic_unit_ownership, analyze_unit_names,
+    },
     diagnostic::Severity,
     lexer::lex,
     parser::{Item, NameMarker, parse_file},
-    source::SourceMap,
-    type_checking::{check_compilation_unit_types, standard_environments},
+    source::{SourceId, SourceMap},
+    type_checking::{TypeEnvironment, check_compilation_unit_types, standard_environments},
 };
 use std::{
     collections::BTreeMap,
@@ -164,7 +166,19 @@ fn top_functions(text: &str) -> Result<Option<Functions>, String> {
 /// `UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE` 与 `UNSUPPORTED_LEGACY_RECEIVER`。
 const UNSUPPORTED: [&str; 3] = ["L0164", "L0167", "L0170"];
 
-fn frontend_rejections(text: &str) -> Result<Option<Vec<(usize, bool)>>, String> {
+/// 被分析文件所在编译单元的名称快照与类型环境：单文件，或按 CLI 追加标准源码（见
+/// `host::standard`）。名称阶段失败时返回 None。
+fn unit(
+    text: &str,
+    file_name: &str,
+    standard: bool,
+) -> Result<Option<(UnitNameSnapshot, TypeEnvironment, SourceId)>, String> {
+    if standard {
+        // 逻辑路径不合法等装配失败与名称诊断同样使该单元不可分析。
+        return Ok(host::standard::standard_unit(text, file_name)
+            .ok()
+            .map(|unit| (unit.snapshot, unit.types, unit.user)));
+    }
     let mut sources = SourceMap::new();
     let id = sources
         .add_source("coverage.ko".to_string(), text.to_string())
@@ -176,6 +190,22 @@ fn frontend_rejections(text: &str) -> Result<Option<Vec<(usize, bool)>>, String>
         names_env,
     )
     .map_err(|e| e.to_string())?;
+    Ok(Some((snapshot, types_env, id)))
+}
+
+/// 前端诊断主区间起点，以及是否属于前端自身不支持的写法。
+type Rejections = Vec<(usize, bool)>;
+
+/// 外层 None：单元未通过名称或类型阶段；内层 None：前端内部错误；否则为前端 Phase 3 对被分析
+/// 文件报告的 Error 诊断主区间起点。
+fn frontend_rejections(
+    text: &str,
+    file_name: &str,
+    standard: bool,
+) -> Result<Option<Option<Rejections>>, String> {
+    let Some((snapshot, types_env, user)) = unit(text, file_name, standard)? else {
+        return Ok(None);
+    };
     if !snapshot.names().diagnostics().is_empty() {
         return Ok(None);
     }
@@ -193,13 +223,13 @@ fn frontend_rejections(text: &str) -> Result<Option<Vec<(usize, bool)>>, String>
         analyze_basic_unit_ownership(snapshot.sources(), &inputs, names, &types_env, typed)
             .map(|outcome| outcome.into_result())
     else {
-        return Ok(None);
+        return Ok(Some(None));
     };
-    Ok(Some(
+    Ok(Some(Some(
         owned
             .diagnostics()
             .iter()
-            .filter(|d| d.severity() == Severity::Error)
+            .filter(|d| d.severity() == Severity::Error && d.primary_span().source_id() == user)
             .map(|d| {
                 let code = d.code().to_string();
                 (
@@ -208,7 +238,7 @@ fn frontend_rejections(text: &str) -> Result<Option<Vec<(usize, bool)>>, String>
                 )
             })
             .collect(),
-    ))
+    )))
 }
 
 /// 把拒绝原因归类：去掉数字和引号内的名称，只保留前 72 个字符。
@@ -279,7 +309,7 @@ fn run() -> Result<(), String> {
     }
     // 测试宿主的 panic 计入结果，不打印回溯。
     panic::set_hook(Box::new(|_| {}));
-    let (mut functions, mut skipped, mut any) = (0, 0, 0);
+    let (mut functions, mut skipped, mut any, mut standard_units) = (0, 0, 0, 0);
     let mut tallies: Vec<Tally> = PROJECTIONS.iter().map(|_| Tally::default()).collect();
     let mut general = General::default();
     for file in &files {
@@ -288,10 +318,36 @@ fn run() -> Result<(), String> {
             skipped += 1;
             continue;
         };
-        let frontend = frontend_rejections(&text)?;
+        // 先按单文件分析；名称或类型阶段失败（多为引用标准库），或文件本身就是标准源码时，按 CLI
+        // 追加标准源码。投影与前端对照总使用同一个单元。
+        let file_name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("non-UTF-8 file name")?;
+        let own = text == host::standard::DISPLAY
+            || host::standard::SOURCES.iter().any(|(_, t)| *t == text);
+        let mut standard = false;
+        let mut frontend = if own {
+            None
+        } else {
+            frontend_rejections(&text, file_name, false)?
+        };
+        if frontend.is_none() {
+            frontend = frontend_rejections(&text, file_name, true)?;
+            standard = frontend.is_some();
+            standard_units += usize::from(standard);
+        }
+        let frontend = frontend.flatten();
         for (name, start, end) in &names {
             functions += 1;
-            match panic::catch_unwind(AssertUnwindSafe(|| general_input::project(&text, name))) {
+            let general_projection = || {
+                if standard {
+                    general_input::project_with_standard(&text, file_name, name)
+                } else {
+                    general_input::project(&text, name)
+                }
+            };
+            match panic::catch_unwind(AssertUnwindSafe(general_projection)) {
                 Ok(Ok(projection)) if projection.tracked == 0 => {
                     general.trivial += 1;
                     // 无跟踪槽时内核无从拒绝；前端在函数内仍有语义拒绝，说明投影漏掉了某种效果。
@@ -376,7 +432,7 @@ fn run() -> Result<(), String> {
         }
     }
     println!(
-        "files={} error_files={skipped} functions={functions} accepted_by_any={any}",
+        "files={} error_files={skipped} standard_units={standard_units} functions={functions} accepted_by_any={any}",
         files.len()
     );
     for ((name, _), tally) in PROJECTIONS.iter().zip(&tallies) {

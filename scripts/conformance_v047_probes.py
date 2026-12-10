@@ -124,6 +124,63 @@ POST_BASELINE_PROBES: dict[str, dict[str, Any]] = {
         "guide_chapter": "04-expressions-operators.md",
         "oracle_derivation": "Guide 04 v0.60 / SPEC-0883 keeps Kotlin-deprecated Char.toInt() disabled; the member lookup emits L0080",
     },
+    # Post-v0.60 V1 coverage probes ported and renumbered from PR #756 (z20..z28).
+    "z20_neg_discard_result": {
+        "kind": "compile_fail",
+        "diagnostic": "L0171",
+        "guide_chapter": "09-nullability-errors.md",
+        "oracle_derivation": "Guide 09 / L17 forbids silently discarding a Result return value, emitting DISCARDED_RESULT L0171",
+    },
+    "z21_neg_missing_return": {
+        "kind": "compile_fail",
+        "diagnostic": "L0088",
+        "guide_chapter": "05-declarations-callables.md",
+        "oracle_derivation": "Guide 05/06 / E1b rejects a non-Unit function with a fallthrough path, emitting MISSING_RETURN L0088",
+    },
+    "z22_val_diverge_return": {
+        "kind": "run_ok",
+        "stdout": "val-diverge\n",
+        "guide_chapter": "06-blocks-control-flow.md",
+        "oracle_derivation": "Guide 06 / E1b allows a diverging return branch inside a val initializer; pick(true)==2 and pick(false)==2 prints 'val-diverge'",
+    },
+    "z23_neg_borrow_escape": {
+        "kind": "compile_fail",
+        "diagnostic": "L0162",
+        "guide_chapter": "10-ownership-borrowing-drop.md",
+        "oracle_derivation": "Guide 10 rejects returning a borrow of a local binding under `borrow String from a`, emitting INVALID_BORROW_CONTRACT L0162",
+    },
+    "z24_interp_scalar_display": {
+        "kind": "run_ok",
+        "stdout": "interp-scalar\n",
+        "guide_chapter": "01-lexical.md",
+        "oracle_derivation": "Guide 01/04 / L2 scalar Display interpolation formats Int, Double, and Boolean into '42:1.5:true' and prints 'interp-scalar'",
+    },
+    "z25_float_arith": {
+        "kind": "run_ok",
+        "stdout": "float\n",
+        "guide_chapter": "03-types-generics.md",
+        "oracle_derivation": "Guide 03 / N05 32-bit Float arithmetic 1.5f + 2.5f == 4.0f holds and prints 'float'",
+    },
+    "z26_mut_capture_multi_call": {
+        "kind": "run_ok",
+        "stdout": "mut-loop\n",
+        "guide_chapter": "07-calls-lambdas-closures.md",
+        "oracle_derivation": "Guide 07 / S1 synchronous non-escaping mutating closure invoked twice via higher-order runTwice updates x to 2 and prints 'mut-loop'",
+    },
+    "z27_safe_call": {
+        "kind": "known_unimplemented",
+        "allowed_markers": ["FE:L0165"],
+        "target_stdout": "safe-call\n",
+        "guide_chapter": "09-nullability-errors.md",
+        "roadmap_blockers": ["N03"],
+        "oracle_derivation": "Guide 09 / N03 safe call `n?.v` yields 5 for N(5) and null for null, printing 'safe-call' (blocked by N03)",
+    },
+    "z28_box_unbox": {
+        "kind": "run_ok",
+        "stdout": "unbox\n",
+        "guide_chapter": "11-copyability-layout-construction.md",
+        "oracle_derivation": "Guide 11 / L8 `Box(V(7)).unbox().n == 7` moves the boxed value out and prints 'unbox'",
+    },
 }
 
 POST_BASELINE_GUIDE_CHAPTERS: dict[str, str] = {

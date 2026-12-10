@@ -76,5 +76,5 @@ channel（`Channel`/`Sender`/`Receiver`/`channel`）的前端与 lowering（随 
 - 本地 macOS：`cargo test -p lang-frontend` 全部通过；`native_cli` 全量（`--test-threads=4`）通过；
   `lang-lsp`、`lang-cli-kernel`、`lang-std` 通过；`cargo clippy --workspace --all-targets -D warnings`、
   `cargo fmt --check`、`check_rust_sizes --base origin/main`、`check_docs`、脚本单测 64 项通过；
-  `conformance_gate --cli target/debug/kovenc`：172/173 probes、programs 9/10、regression 0。
+  `conformance_gate --cli target/debug/kovenc`：合入最新 main 后 180/182 probes、programs 9/10、regression 0。
 - 未运行：Linux 与 Kani/Lean（待 CI）；`lang-codegen` 全量（本片未改 codegen 源码，新枚举变体由其既有通配分支处理）。
