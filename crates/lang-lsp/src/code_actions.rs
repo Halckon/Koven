@@ -332,17 +332,34 @@ fn is_constructible_classifier(
             .map(|n| n.payload()),
         other => Some(other),
     };
-    matches!(
-        payload,
-        Some(Item::Classifier(c))
-            if matches!(
-                c.kind,
-                ClassifierKind::Class { .. }
-                    | ClassifierKind::ValueClass { .. }
-                    | ClassifierKind::EnumClass { .. }
-                    | ClassifierKind::Object { .. }
-            )
-    )
+    let Some(Item::Classifier(c)) = payload else {
+        return false;
+    };
+    match c.kind {
+        ClassifierKind::Class { .. }
+        | ClassifierKind::ValueClass { .. }
+        | ClassifierKind::EnumClass { .. }
+        | ClassifierKind::Object { .. } => true,
+        ClassifierKind::Interface { .. } => c.body.as_ref().is_some_and(|body| {
+            body.members.iter().any(|&member_id| {
+                parsed
+                    .ast()
+                    .items()
+                    .get(member_id)
+                    .ok()
+                    .is_some_and(|m| match m.payload() {
+                        Item::Companion(_) => true,
+                        Item::Modified { declaration, .. } => parsed
+                            .ast()
+                            .items()
+                            .get(*declaration)
+                            .ok()
+                            .is_some_and(|inner| matches!(inner.payload(), Item::Companion(_))),
+                        _ => false,
+                    })
+            })
+        }),
+    }
 }
 
 fn symbol_name_in_unit(names: &CompilationUnitNames, sym: UnitSymbolId) -> Option<String> {
