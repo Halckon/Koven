@@ -367,3 +367,190 @@ fun main(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn completion_suppresses_call_snippet_before_explicit_type_arguments() {
+    use lsp_types::{
+        ClientCapabilities, CompletionClientCapabilities, CompletionItemCapability,
+        CompletionParams, CompletionResponse, InsertTextFormat, TextDocumentClientCapabilities,
+        TextDocumentPositionParams, request::Completion,
+    };
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let caps = ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            completion: Some(CompletionClientCapabilities {
+                completion_item: Some(CompletionItemCapability {
+                    snippet_support: Some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(&client, caps, None);
+
+    let uri: lsp_types::Uri = "file:///batch780_generic_snippet/main.ko"
+        .parse()
+        .expect("uri");
+    let src = "\
+class Box<T>(val value: T)
+fun <T> identity(own x: T): T = x
+
+fun main(): Int {
+    val a = identity<Int>(1)
+    val b = identity<Box<Int>>(Box(2))
+    return a + b.value
+}
+";
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                uri.clone(),
+                "koven".to_owned(),
+                1,
+                src.to_owned(),
+            ),
+        })
+        .expect("open"),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. Cursor inside `ident|ity<Int>(1)` must suppress `identity($1)` snippet.
+    let call1 = position_of(src, "identity<Int>(1)", 0);
+    let pos1 = Position::new(call1.line, call1.character + 5);
+    send_request(
+        &client,
+        RequestId::from(1370_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: pos1,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion 1"),
+    );
+    let resp1 = receive_response(&client);
+    let CompletionResponse::Array(items1) =
+        serde_json::from_value(resp1.response_result.expect("ok")).expect("items1")
+    else {
+        panic!("expected array");
+    };
+    let item1 = items1
+        .iter()
+        .find(|i| i.label == "identity")
+        .expect("identity item 1");
+    assert_eq!(
+        item1.insert_text, None,
+        "must suppress call snippet before `<Int>(1)`, got: {item1:?}"
+    );
+    assert_ne!(item1.insert_text_format, Some(InsertTextFormat::SNIPPET));
+
+    // 2. Nested generic arguments `ident|ity<Box<Int>>(Box(2))` must also suppress snippet.
+    let call2 = position_of(src, "identity<Box<Int>>(Box(2))", 0);
+    let pos2 = Position::new(call2.line, call2.character + 5);
+    send_request(
+        &client,
+        RequestId::from(1371_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: pos2,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion 2"),
+    );
+    let resp2 = receive_response(&client);
+    let CompletionResponse::Array(items2) =
+        serde_json::from_value(resp2.response_result.expect("ok")).expect("items2")
+    else {
+        panic!("expected array");
+    };
+    let item2 = items2
+        .iter()
+        .find(|i| i.label == "identity")
+        .expect("identity item 2");
+    assert_eq!(
+        item2.insert_text, None,
+        "must suppress call snippet before `<Box<Int>>(...)`, got: {item2:?}"
+    );
+
+    // 3. Plain call position without `<...>(...)` still emits `identity($1)` snippet.
+    let typing_src = "\
+class Box<T>(val value: T)
+fun <T> identity(own x: T): T = x
+
+fun main(): Int {
+    val a = ident
+    return 0
+}
+";
+    send_notification(
+        &client,
+        DidChangeTextDocument::METHOD,
+        serde_json::to_value(DidChangeTextDocumentParams {
+            text_document: VersionedTextDocumentIdentifier::new(uri.clone(), 2),
+            content_changes: vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: typing_src.to_owned(),
+            }],
+        })
+        .expect("didChange"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let call3 = position_of(typing_src, "ident", 1);
+    let pos3 = Position::new(call3.line, call3.character + 5);
+    send_request(
+        &client,
+        RequestId::from(1372_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri),
+                position: pos3,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion 3"),
+    );
+    let resp3 = receive_response(&client);
+    let CompletionResponse::Array(items3) =
+        serde_json::from_value(resp3.response_result.expect("ok")).expect("items3")
+    else {
+        panic!("expected array");
+    };
+    let item3 = items3
+        .iter()
+        .find(|i| i.label == "identity")
+        .expect("identity item 3");
+    assert_eq!(
+        item3.insert_text.as_deref(),
+        Some("identity($1)"),
+        "plain call position must still emit snippet, got: {item3:?}"
+    );
+    assert_eq!(item3.insert_text_format, Some(InsertTextFormat::SNIPPET));
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

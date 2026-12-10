@@ -35,7 +35,7 @@ pub(super) fn should_suppress_call_snippet(
         return true;
     }
 
-    // 2. Immediately followed by `(` after the current identifier token.
+    // 2. Immediately followed by `(` or explicit generic type arguments `<...>(` after the current identifier token.
     let mut after = clamped;
     while after < bytes.len() && (bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_') {
         after += 1;
@@ -43,7 +43,7 @@ pub(super) fn should_suppress_call_snippet(
     while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
         after += 1;
     }
-    if bytes.get(after) == Some(&b'(') {
+    if bytes.get(after) == Some(&b'(') || followed_by_generic_call_args(bytes, after) {
         return true;
     }
 
@@ -56,4 +56,36 @@ pub(super) fn should_suppress_call_snippet(
         before -= 1;
     }
     before >= 2 && &bytes[before - 2..before] == b"::"
+}
+
+fn followed_by_generic_call_args(bytes: &[u8], start: usize) -> bool {
+    if bytes.get(start) != Some(&b'<') {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' => depth += 1,
+            b'>' => {
+                // Skip `->` inside function type arguments (e.g. `<(Int) -> Int>(`).
+                if i > start && bytes[i - 1] == b'-' {
+                    i += 1;
+                    continue;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    let mut after_gt = i + 1;
+                    while after_gt < bytes.len() && matches!(bytes[after_gt], b' ' | b'\t') {
+                        after_gt += 1;
+                    }
+                    return bytes.get(after_gt) == Some(&b'(');
+                }
+            }
+            b'\n' | b'\r' | b';' | b'{' | b'}' | b'=' => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
