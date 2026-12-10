@@ -262,7 +262,11 @@ impl Builder<'_> {
 
     fn push(&mut self, op: Op, span: Span) {
         let consumed = match &op {
-            Op::Move(local) | Op::Transfer { from: local, .. } => vec![*local],
+            Op::Move(local)
+            | Op::Transfer { from: local, .. }
+            | Op::BindOwn { from: local, .. } => vec![*local],
+            // 两个操作数按源码次序排列，不区分哪个是 Own：一并计入，只会更保守。
+            Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().map(|a| a.local).collect(),
             Op::ReplaceFrom { source, .. } => vec![source.local],
             Op::CallUnit { callee, arguments } => arguments
                 .iter()
@@ -552,6 +556,12 @@ impl Builder<'_> {
         };
         self.reject_component_move(*initializer)?;
         let value = self.value(*initializer)?;
+        if let Val::Place(from, _) = value
+            && self.type_ids[self.locals[from].ty] != class.0
+        {
+            // 如 `val y: R? = x`：内核的移交要求同类型。
+            return Err("general: moves into a local of another type".into());
+        }
         let scoped = self.scopes.len() > 1;
         let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
         let local = self.local(symbol, class, mutable, scoped);
