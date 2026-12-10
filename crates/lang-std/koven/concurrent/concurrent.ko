@@ -4,3 +4,9 @@ package koven.concurrent
 // 跨线程 effect 只绑定本声明的 body 形参（Guide 07）。ADR-0045：调用点按具体闭包单态化启动包与入口，
 // 不按普通函数降级本函数体；`concurrentThreadSpawn` 只在本源内可解析。
 fun <T : Transferable> thread(own body: move () -> T): Thread<T> = concurrentThreadSpawn(body)
+
+// SPEC-0917：channel（Guide 13）。`Sender<T>`/`Receiver<T>` 是编译器内建类型，由本 package 导出；
+// `send`/`clone`/`receive` 是其内建成员。`concurrentChannelOpen` 只在本源内可解析。
+value class Channel<T>(val sender: Sender<T>, val receiver: Receiver<T>)
+
+fun <T> channel(): Channel<T> = concurrentChannelOpen<T>()

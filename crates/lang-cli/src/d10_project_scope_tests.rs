@@ -236,7 +236,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
                 "koven/io/path.ko" => (8, 30, 27, 2, 15),
                 "koven/io/stdout.ko" | "koven/io/stderr.ko" => (2, 1, 1, 0, 1),
                 "koven/math/math.ko" => (22, 18, 18, 0, 30),
-                "koven/concurrent/concurrent.ko" => (1, 0, 1, 0, 1),
+                "koven/concurrent/concurrent.ko" => (3, 0, 1, 0, 1),
                 "app/a.ko" => (1, 4, 6, 4, 2),
                 "app/z.ko" => (1, 2, 2, 0, 0),
                 other => panic!("unexpected original source {other}"),

@@ -57,6 +57,17 @@ impl BodyChecker<'_> {
         )? {
             return Ok(Some(result));
         }
+        if let Some(result) = self.check_channel_open_call(
+            source,
+            expression,
+            call_span,
+            callee,
+            type_arguments,
+            arguments,
+            return_type,
+        )? {
+            return Ok(Some(result));
+        }
         self.check_thread_join_call(
             source,
             expression,

@@ -2965,7 +2965,7 @@
       "expected_bytes": 110,
       "oracle_origin": "expected_txt_file",
       "allowed_markers": [
-        "FE:L0080"
+        "BE:UnsupportedNode"
       ],
       "roadmap_blockers": [
         "T1",

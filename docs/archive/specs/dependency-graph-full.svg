@@ -1418,6 +1418,8 @@
   <path d="M 63092 138 C 63092 170, 56228 188, 56228 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 63092 138 C 63092 170, 53852 344, 53852 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 56228 312 C 56228 344, 53852 344, 53852 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 56228 312 C 56228 344, 51740 500, 51740 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 53852 450 C 53852 482, 51740 500, 51740 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -4957,4 +4959,9 @@
   <text x="53852" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0916</text>
   <text x="53852" y="417" text-anchor="middle" font-size="13">无参 lambda 的 re</text>
   <text x="53852" y="435" text-anchor="middle" font-size="13">turn 参与定型与推导</text>
+  <rect x="51620" y="532" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="51740" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0917</text>
+  <text x="51740" y="573" text-anchor="middle" font-size="13">受限线程 channel 前</text>
+  <text x="51740" y="591" text-anchor="middle" font-size="13">端（Channel、Send</text>
+  <text x="51740" y="609" text-anchor="middle" font-size="13">er、Receiver）</text>
 </svg>

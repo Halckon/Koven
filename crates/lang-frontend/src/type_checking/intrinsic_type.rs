@@ -21,6 +21,10 @@ pub enum IntrinsicTypeConstructor {
     View,
     /// SPEC-0915：`koven.concurrent` 导出的线程句柄；MoveOnly 资源，析构时隐式 join。
     Thread,
+    /// SPEC-0917：channel 发送端 `Sender<T>`。
+    Sender,
+    /// SPEC-0917：channel 接收端 `Receiver<T>`。
+    Receiver,
 }
 
 impl IntrinsicTypeConstructor {
@@ -34,7 +38,9 @@ impl IntrinsicTypeConstructor {
             | Self::List
             | Self::MutableList
             | Self::View
-            | Self::Thread => 1,
+            | Self::Thread
+            | Self::Sender
+            | Self::Receiver => 1,
             Self::Map | Self::MutableMap => 2,
         }
     }

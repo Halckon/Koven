@@ -85,7 +85,11 @@ impl BodyChecker<'_> {
                     Some(
                         ExternalTypeBinding::Builtin(_)
                         | ExternalTypeBinding::Capability(_)
-                        | ExternalTypeBinding::Intrinsic(IntrinsicTypeConstructor::Thread),
+                        | ExternalTypeBinding::Intrinsic(
+                            IntrinsicTypeConstructor::Thread
+                            | IntrinsicTypeConstructor::Sender
+                            | IntrinsicTypeConstructor::Receiver,
+                        ),
                     ) => Some(Target::Invalid),
                     _ => None,
                 }

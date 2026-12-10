@@ -107,6 +107,19 @@ impl ExternalDeclarations {
     }
 }
 
+/// SPEC-0915/0917：`koven.concurrent` 的编译器符号，由标准环境绑定到内建类型与可调用。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConcurrentSymbols {
+    pub(crate) thread: ExternalSymbolId,
+    pub(crate) spawn: ExternalSymbolId,
+    pub(crate) sender: ExternalSymbolId,
+    pub(crate) receiver: ExternalSymbolId,
+    pub(crate) channel_open: ExternalSymbolId,
+    pub(crate) send: ExternalSymbolId,
+    pub(crate) clone: ExternalSymbolId,
+    pub(crate) receive: ExternalSymbolId,
+}
+
 /// 显式传给名称解析器的不可变预声明集合。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NameEnvironment {
@@ -125,6 +138,7 @@ pub struct NameEnvironment {
     concurrent_source: Option<SourceId>,
     concurrent_exports: Vec<ExternalSymbolId>,
     concurrent_spawn_primitive: Option<ExternalSymbolId>,
+    concurrent_channel_primitive: Option<ExternalSymbolId>,
 }
 
 /// 外部环境声明冲突。
@@ -299,14 +313,29 @@ impl NameEnvironment {
         id
     }
 
-    /// SPEC-0915：登记 `koven.concurrent` 导出的编译器类型 `Thread` 与其 spawn 原语。
-    /// 二者都不进入全局查找；类型只经授权源所在 package 的 import 可见，原语只在授权源内可见。
-    pub(crate) fn register_concurrent_names(&mut self) -> (ExternalSymbolId, ExternalSymbolId) {
+    /// SPEC-0915/0917：登记 `koven.concurrent` 的编译器类型、源私有原语与端点成员。
+    /// 都不进入全局查找：类型只经授权源所在 package 的 import 可见，原语只在授权源内可见，
+    /// 成员符号（名含 `.`）只由类型检查按接收者类型选择。
+    pub(crate) fn register_concurrent_names(&mut self) -> ConcurrentSymbols {
         let thread = self.register_hidden("Thread", ExternalSymbolKind::Type);
         self.concurrent_exports.push(thread);
         let spawn = self.register_hidden_function("concurrentThreadSpawn");
         self.concurrent_spawn_primitive = Some(spawn);
-        (thread, spawn)
+        let sender = self.register_hidden("Sender", ExternalSymbolKind::Type);
+        let receiver = self.register_hidden("Receiver", ExternalSymbolKind::Type);
+        self.concurrent_exports.extend([sender, receiver]);
+        let channel_open = self.register_hidden_function("concurrentChannelOpen");
+        self.concurrent_channel_primitive = Some(channel_open);
+        ConcurrentSymbols {
+            thread,
+            spawn,
+            sender,
+            receiver,
+            channel_open,
+            send: self.register_hidden_function("Sender.send"),
+            clone: self.register_hidden_function("Sender.clone"),
+            receive: self.register_hidden_function("Receiver.receive"),
+        }
     }
 
     /// SPEC-0915：授权宿主加载的 `koven.concurrent` 标准源；包名相同的用户源不获得授权。
@@ -371,6 +400,7 @@ impl NameEnvironment {
             (self.stdout_source, self.stdout_write_primitive),
             (self.stderr_source, self.stderr_write_primitive),
             (self.concurrent_source, self.concurrent_spawn_primitive),
+            (self.concurrent_source, self.concurrent_channel_primitive),
         ]
         .into_iter()
         .find_map(|(authorized, primitive)| {
