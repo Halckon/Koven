@@ -81,6 +81,11 @@ fn other_accesses_to_a_reserved_root_stay_out_of_scope() {
         "fun f() { var source = \"kept\".clone(); obs2(view(source), poke(&source)); consume(source) }",
         "fun f() { var source = \"kept\".clone(); obs2(source, poke(&source)) }",
         "fun f() { val source = \"kept\".clone(); obs2(source, eat(source)) }",
+        // 后续操作数在分支里移出或独占借用已保留的根（L0135）：扫描只覆盖当前块，分块即范围外。
+        "fun f(c: Boolean) { var s = \"kept\".clone(); obs2(s, if (c) poke(&s) else 2); consume(s) }",
+        "fun f(c: Boolean) { val s = \"kept\".clone(); obs2(s, if (c) eat(s) else 2) }",
+        // 同一根先 Shared、后 Own 保留，后续操作数再触及（L0135）。
+        "fun g3(a: String, own b: String, n: Int) {}\nfun f() { val s = \"kept\".clone(); g3(view(s), s, size(s)) }",
         // 前面的保留是 Own 或 Inout，后续操作数只读（L0131、L0135）。
         "fun f() { val source = \"kept\".clone(); eatn(source, size(source)) }",
         "fun f() { var source = \"kept\".clone(); pokn(&source, size(source)) }",

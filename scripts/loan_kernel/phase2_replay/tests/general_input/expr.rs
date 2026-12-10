@@ -717,6 +717,7 @@ impl Builder<'_> {
             return Ok(());
         };
         let reserved = "general: operand touches a root reserved by the same call";
+        // 只扫描当前块；分支块里的访问看不到，所以操作数内部分块一律报告范围外（承重检查）。
         if self.current != check.block || self.blocks.len() != check.blocks {
             return Err(reserved.into());
         }
@@ -729,6 +730,8 @@ impl Builder<'_> {
                         !check.roots.contains(&argument.local) || parameter.mode == Mode::Shared
                     }),
                 Op::BorrowUse(_) => true,
+                // 以下两臂对根的放行与拒绝是防御性的：现有投影在这些操作触及根之前已由其他规则
+                // 报告范围外（构造、赋值、lambda），尚无可构造的源码到达这里。
                 Op::StorageLive(local)
                 | Op::StorageDead(local)
                 | Op::Init(local)
@@ -782,17 +785,15 @@ impl Builder<'_> {
                 taken.push(Argument { local, span: at });
                 continue;
             }
-            // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作；
-            // 后续操作数再触及这些根时求值顺序会被调换，报告为范围外。
+            // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。
             // 后续操作数再触及这些根时求值顺序会被调换。只有前面对该根的保留都是 Shared、且该操作数
             // 对它只作 Shared 实参时（`observe(view(s), view(s))`），调换不改变任何判定，照常投影；
             // 其余报告为范围外。
             if self.name(operand.value)?.is_none() {
                 let mut roots = Vec::new();
+                // 先查每个被触及的保留的模式，再去重：同一根先 Shared、后 Own/Inout 保留时也要拒绝。
                 for (parameter, argument) in parameters.iter().zip(&taken) {
-                    if roots.contains(&argument.local)
-                        || !self.mentions(operand.value, &[argument.local])?
-                    {
+                    if !self.mentions(operand.value, &[argument.local])? {
                         continue;
                     }
                     if parameter.mode != Mode::Shared {
@@ -800,7 +801,9 @@ impl Builder<'_> {
                             "general: operand touches a root reserved by the same call".into()
                         );
                     }
-                    roots.push(argument.local);
+                    if !roots.contains(&argument.local) {
+                        roots.push(argument.local);
+                    }
                 }
                 if !roots.is_empty() {
                     shared_check = Some(SharedReuse {
