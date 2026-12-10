@@ -13,7 +13,7 @@ SPEC-0179/0211/0212/0182 均已按原有界合同完成归档。0182的精确集
 - [SPEC-0212](../../../archive/specs/0212-borrowed-sequential-iteration-ssa.md)：SSA provider primitive（done）
 - [SPEC-0182](../../../archive/specs/0182-sequential-for-lowering.md)：原有界 `for` lowering（done；不扩大unit native范围）
 
-现行语义见[顺序迭代 §37](../../../guide/12-collections-destructuring.md#37-借用式顺序容器迭代-provider)；
+现行语义见[顺序迭代 §37](../../../guide/12-collections-destructuring.md#借用式顺序容器迭代-provider)；
 内部 provider 边界见[ADR-0023](../../../adr/accepted/0023-borrowed-sequential-iteration-provider.md)。
 
 ## 启用后的实施切片

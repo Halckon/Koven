@@ -133,7 +133,7 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
 
 ## Nullable flow 与 extraction
 
-### 35.1 共同求值、证明与 owner 原则
+### 共同求值、证明与 owner 原则
 
 - nullable subject/operand 精确求值一次。null 判别只读取 nullable source，不复制、retain、移动
   或改变 wrapper；成功的 non-null edge 产生绑定到同一 root/place/loan identity 的 non-owning
@@ -154,7 +154,7 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
   cleanup。只有成功 take 的 non-null edge继续执行，原 binding 在该 edge 已 moved，后续使用
   沿用 L0131。
 
-### 35.2 nullable `when` 的剩余域
+### nullable `when` 的剩余域
 
 - subject 仍按[控制流规则](06-blocks-control-flow.md) 只求值一次。对稳定 `T?` subject，显式 `null` condition 的匹配 edge
   获得 null fact，不匹配 edge 获得 non-null fact；后续 entry 接收之前所有未匹配 condition 的
@@ -165,12 +165,12 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
 - nullable enum/Boolean 的 case coverage 与 null coverage 组合现行有限域规则；重复覆盖、非穷尽、
   branch type 与非法 condition 继续使用 L0108–L0112。临时 subject 没有可供源码复用的 stable
   binding，但 lowering 仍必须在内部携带同一 subject owner，不能重新求值表达式。
-- 分支内只读/借用 subject 使用 non-owning view；若表达式上下文要求 Value `T`，则按 §35.1
+- 分支内只读/借用 subject 使用 non-owning view；若表达式上下文要求 Value `T`，则按[共同求值、证明与 owner 原则](#共同求值证明与-owner-原则)
   Copy/Consume extraction。未提取 temporary 按完整表达式边界析构；named owner 始终服从现行 ASAP/liveness，
   合流后仍有合法使用时不得在分支出口提前析构。已提取分支不再为原 subject drop wrapper
   或 inner；转移后的结果 owner 保留正常析构义务。
 
-### 35.3 非空断言 `!!`
+### 非空断言 `!!`
 
 - `e!!` 继续具有 [空安全规则](09-nullability-errors.md)定义的表面语义：要求 `e : T?`、结果为 `T`，失败等价于
   `error("null assertion failed")`（见[Abort 输出合同](#abort-输出合同)）；此等价仅描述失败效果，assertion 使用 compiler-bound Abort，

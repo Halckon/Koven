@@ -7,7 +7,7 @@
 | 状态 | `done` |
 | Goal ID | `KOV-P3-226` |
 | 所属 Phase | Phase 3 |
-| 语言规范 | [v0.36 §36](../../guide/05-declarations-callables.md#36-无运行时存储的关联常量与封闭求值)、[所有权](../../guide/10-ownership-borrowing-drop.md) |
+| 语言规范 | [v0.36 §36](../../guide/05-declarations-callables.md#无运行时存储的关联常量与封闭求值)、[所有权](../../guide/10-ownership-borrowing-drop.md) |
 | 批准依据 | 2026-09-12 用户启用 v0.36 并持续授权按 guide/分阶段 Specs 实施、分阶段提交 |
 | 前置 Spec | SPEC-0198/0199/0208/0209/0210 `done` |
 | 前置 ADR | ADR-0008/0016/0018/0020 `accepted` |

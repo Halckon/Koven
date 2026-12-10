@@ -139,7 +139,7 @@ val p = Point.origin()
   `companion object { ... }` 与 `companion object Name` 由 Parser 以 L0077 拒绝，并给出删除 `object` 的修正建议；
 - body 只允许 `const val` 与关联函数，不允许普通 `val` / `var`、嵌套类型或初始化块；
 - 关联函数可以执行普通运行时代码、构造对象并返回 `Result`，但没有 `this`，也不能直接读取
-  实例字段；`const val` 遵循[关联常量规则](05-declarations-callables.md#36-无运行时存储的关联常量与封闭求值)，不改变关联函数体；
+  实例字段；`const val` 遵循[关联常量规则](05-declarations-callables.md#无运行时存储的关联常量与封闭求值)，不改变关联函数体；
 - companion 不实现接口，不捕获 enclosing 类型参数。泛型关联函数必须自行声明类型参数，
   例如 `fun <T> identity(own value: T): T = value`；这里必须显式取得可能为 MoveOnly 的 `T`
   才能把它作为 owned 返回值交付。这里不使用 `Box<T>` 作为示例，因为

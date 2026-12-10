@@ -9,7 +9,7 @@
 | 状态 | done |
 | Goal ID | `KOV-P0-0354` |
 | 所属 Phase | Phase 6（工具：conformance 输入与矩阵 runner） |
-| 语言规范 | [Guide v0.46 本版边界](../../guide/15-conformance-and-staging.md#v046-启用边界) |
+| 语言规范 | [Guide v0.46 本版边界](../guides/v0.46/15-conformance-and-staging.md#v046-启用边界) |
 | 批准依据 | 2026-10-22 用户批准 v1 路线图并要求按计划开始实施（路线图条目 V0） |
 | 基线 | SPEC-0343 分支头 `176221de` |
 | 分支 | `feature/spec-0348-conformance-corpus` |

@@ -11,7 +11,7 @@
 | 原因 | 函数数 | Guide 依据 |
 |---|---:|---|
 | 借用返回函数（`: borrow U from p`） | 144 | [Guide 10 普通借用结果](../guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定) |
-| 移动专属元素的 `for` 绑定 | 139 | [Guide 12 §37](../guide/12-collections-destructuring.md#37-借用式顺序容器迭代-provider) |
+| 移动专属元素的 `for` 绑定 | 139 | [Guide 12 §37](../guide/12-collections-destructuring.md#借用式顺序容器迭代-provider) |
 | 借用局部（`borrow val x = ...`） | 72 | Guide 10 普通借用结果 |
 
 内核现有的 loan 只存在于一次同步调用之内（`src/ownership/loan.rs`）。`return_origin` 与 `field_reborrow` 只覆盖一层具名包装和一级字段等固定形状，不是通用机制。后两类原因需要内核表达“在若干语句之间持有、到某处才结束”的 shared loan；第一类只需要投影层的扩展。

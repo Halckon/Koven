@@ -6,7 +6,7 @@ v0.36 已于 2026-09-12 启用；本阶段链已按依赖顺序完成：
 
 - [SPEC-0227](../../../archive/specs/0227-unit-constant-native-lowering.md)：跨文件 native，done。
 
-现行语义见 [v0.36 常量规则](../../../guide/05-declarations-callables.md#36-无运行时存储的关联常量与封闭求值)。
+现行语义见 [v0.36 常量规则](../../../guide/05-declarations-callables.md#无运行时存储的关联常量与封闭求值)。
 
 ## 启用后的实施切片
 

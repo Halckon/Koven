@@ -122,7 +122,7 @@ reify
 - 非转义标识符的首字符匹配 ASCII `[A-Za-z_]`，后续字符匹配 ASCII
   `[A-Za-z0-9_]*`。单独 `_` 在词法阶段仍是普通 `Identifier`；在现行 v1 中仅于
   [Loop 与迭代契约](06-blocks-control-flow.md#loop-与迭代契约)与
-  [借用式顺序容器迭代](12-collections-destructuring.md#372-循环-binding-与借用式解构)明确允许的
+  [借用式顺序容器迭代](12-collections-destructuring.md#循环-binding-与借用式解构)明确允许的
   `for` 循环 binding（单名称 `_` 与顺序容器 `value class` 解构分量 `_`）中解释为丢弃占位符（不创建
   symbol），其余位置维持各自既有规则（例如局部 `val` 解构与 `Map` 迭代仍不接受 `_`，也不提供通用
   `val _ =` 匿名丢弃）。

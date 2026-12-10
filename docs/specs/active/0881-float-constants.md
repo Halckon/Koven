@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2–4 |
-| 语言规范 | [Guide 05 §36.2](../../guide/05-declarations-callables.md#362-const-类型值与重新物化) |
+| 语言规范 | [Guide 05 const 类型、值与重新物化](../../guide/05-declarations-callables.md#const-类型值与重新物化) |
 | 启用账本 | [v0.58](../../archive/migrations/v0.58-enablement.md) |
 
 `const val` 接受 `Float`/`Double`：值为字面量正确舍入后的 IEEE 754 位模式（`ConstValue::Float(u32)` /

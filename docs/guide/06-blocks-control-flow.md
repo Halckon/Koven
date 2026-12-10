@@ -241,7 +241,7 @@ control_element = block_element ;
 - `for` 语法接受一个名称或完整解构 binding，单名称 `_` 与解构中的 `_` 保留为 discard。缺 binding
   用 L0061，缺 `in` 用 L0062。Parser 保留源码顺序和完整 marker，只保存 source、binding 与 body。
   provider、Borrow binding 和借用式 value-class projection 由
-  [顺序迭代规则](12-collections-destructuring.md#37-借用式顺序容器迭代-provider)及
+  [顺序迭代规则](12-collections-destructuring.md#借用式顺序容器迭代-provider)及
   [Range/Map 独立合同](12-collections-destructuring.md#整数-range-与-map-的独立迭代合同)定义；
   binding/discard 的实际接纳由各 provider 限定，Map 不接受 `_`；
   不新增 call/member AST，不按 `iterator()` / `hasNext()` / `next()` 拼写猜测协议。
