@@ -1,8 +1,8 @@
-# Koven v0.70：一致性、Phase 与实施边界
+# Koven v0.71：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.71） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.71 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -595,3 +595,9 @@ v0.69 继承 v0.68，[`koven.text`](13-program-runtime-standard-library.md) 启�
 v0.70 继承 v0.69，[Guide 07 泛型推导](07-calls-lambdas-closures.md#泛型-callable-实例化与-overload-lambda-隔离)允许唯一
 候选的无参 lambda 以尾值参与推导。Phase 2 覆盖普通与 `move` literal、与其他实参共同推导、Transferable 上界，
 以及带参 lambda、jump 结尾和 overload 候选保持不推导。
+
+## v0.71 启用边界
+
+v0.71 继承 v0.70，[`Thread<T>`](13-program-runtime-standard-library.md#线程channel-与-move-closure) 归为
+[资源类型](10-ownership-borrowing-drop.md)，未 join 的句柄按词法作用域逆序隐式 join。Phase 2–3 覆盖
+`koven.concurrent` 的 import 来源、`thread` 推导与 Transferable、join 消费与资源归类；线程 lowering 不在本版启用范围。

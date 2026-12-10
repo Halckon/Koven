@@ -12,6 +12,7 @@ pub(super) struct PrimitiveSources {
     pub(super) stdout: Option<SourceId>,
     pub(super) stderr: Option<SourceId>,
     pub(super) math: Option<SourceId>,
+    pub(super) concurrent: Option<SourceId>,
 }
 
 impl TypeEnvironment {
@@ -77,6 +78,26 @@ impl TypeEnvironment {
             self.advance_snapshot();
         }
         Ok(())
+    }
+
+    /// SPEC-0915：授权 `koven.concurrent` 标准源；其 `thread` 声明的 body 形参获得跨线程 effect，
+    /// 且只有该源可调用线程 spawn 原语。
+    pub fn authorize_concurrent_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.concurrent != Some(source) {
+            self.primitive_sources.concurrent = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// 查询实际 SourceId 是否为授权的 `koven.concurrent` 源。
+    pub fn is_authorized_concurrent_source(&self, source: SourceId) -> bool {
+        self.primitive_sources.concurrent == Some(source)
     }
 
     /// 单独授权宿主加载的标准来源登记受限 Borrow List/View 扩展签名。

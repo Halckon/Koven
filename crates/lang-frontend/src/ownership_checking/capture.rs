@@ -282,7 +282,10 @@ impl<'a> TransferabilityEvaluator<'a> {
             TypeKind::Nullable(inner) => self.with(*inner, frame),
             TypeKind::Nominal { nominal, arguments } => self.nominal(*nominal, arguments, frame),
             TypeKind::Intrinsic {
-                constructor: IntrinsicTypeConstructor::Rc | IntrinsicTypeConstructor::View,
+                constructor:
+                    IntrinsicTypeConstructor::Rc
+                    | IntrinsicTypeConstructor::View
+                    | IntrinsicTypeConstructor::Thread,
                 ..
             } => Transferability::NotTransferable,
             TypeKind::Intrinsic {

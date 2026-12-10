@@ -1,0 +1,6 @@
+package koven.concurrent
+
+// SPEC-0915：受限线程（Guide 13）。`Thread<T>` 是编译器内建类型，由本 package 导出；`join` 是其内建成员。
+// 跨线程 effect 只绑定本声明的 body 形参（Guide 07）。ADR-0045：调用点按具体闭包单态化启动包与入口，
+// 不按普通函数降级本函数体；`concurrentThreadSpawn` 只在本源内可解析。
+fun <T : Transferable> thread(own body: move () -> T): Thread<T> = concurrentThreadSpawn(body)

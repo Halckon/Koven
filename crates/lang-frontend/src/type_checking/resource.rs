@@ -178,6 +178,10 @@ impl TypedFile {
                 constructor: super::IntrinsicTypeConstructor::View,
                 ..
             }) => ResourceType::Pure,
+            Some(TypeKind::Intrinsic {
+                constructor: super::IntrinsicTypeConstructor::Thread,
+                ..
+            }) => ResourceType::Resource,
             Some(TypeKind::Intrinsic { arguments, .. }) => ResourceType::Aggregate(arguments),
             Some(TypeKind::Nullable(inner) | TypeKind::EnumCase { root: inner, .. }) => {
                 ResourceType::Inner(*inner)
@@ -258,6 +262,10 @@ impl CompilationUnitTypes {
                 constructor: super::IntrinsicTypeConstructor::View,
                 ..
             }) => ResourceType::Pure,
+            Some(UnitTypeKind::Intrinsic {
+                constructor: super::IntrinsicTypeConstructor::Thread,
+                ..
+            }) => ResourceType::Resource,
             Some(UnitTypeKind::Intrinsic { arguments, .. }) => ResourceType::Aggregate(arguments),
             Some(UnitTypeKind::Nullable(inner) | UnitTypeKind::EnumCase { root: inner, .. }) => {
                 ResourceType::Inner(*inner)
@@ -330,6 +338,8 @@ struct ResourceNominal<T, P> {
 
 enum ResourceType<'a, T, N, P> {
     Pure,
+    /// SPEC-0915：编译器拥有的资源类型（`Thread<T>`），按词法作用域析构。
+    Resource,
     Unknown,
     Parameter(P),
     Inner(T),
@@ -430,6 +440,7 @@ fn summarize_resource<'a, T: Copy + 'a, N: Copy + Ord, P: Copy + Ord>(
 ) -> ResourceSummary<P> {
     match kind(ty) {
         ResourceType::Pure => ResourceSummary::new(false, false),
+        ResourceType::Resource => ResourceSummary::new(true, false),
         ResourceType::Unknown => ResourceSummary::new(false, true),
         ResourceType::Parameter(parameter) => {
             let mut result = ResourceSummary::new(false, false);

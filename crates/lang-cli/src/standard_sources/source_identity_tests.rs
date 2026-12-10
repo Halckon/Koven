@@ -18,6 +18,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (STDOUT_PATH, "koven.io"),
         (STDERR_PATH, "koven.io"),
         (MATH_PATH, "koven.math"),
+        (CONCURRENT_PATH, "koven.concurrent"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -51,9 +52,19 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert!(types.is_authorized_range_source(descriptors[1].source_id()));
         assert!(types.is_authorized_range_extension_source(descriptors[1].source_id()));
         assert!(types.is_authorized_text_source(descriptors[3].source_id()));
-        let [_, io, pair, stdout, stderr, math] = &descriptors[4..] else {
-            panic!("Display followed by the appended Path, Pair, stdout, stderr and math sources");
+        let [_, io, pair, stdout, stderr, math, concurrent] = &descriptors[4..] else {
+            panic!(
+                "Display followed by the appended Path, Pair, stdout, stderr, math and concurrent sources"
+            );
         };
+        assert_eq!(concurrent.logical_path(), Some(CONCURRENT_PATH));
+        assert_ne!(concurrent.source_id(), user);
+        assert_eq!(
+            sources.source_text(concurrent.source_id()).unwrap(),
+            CONCURRENT_TEXT
+        );
+        assert!(types.is_authorized_concurrent_source(concurrent.source_id()));
+        assert!(!types.is_authorized_concurrent_source(user));
         assert_eq!(math.logical_path(), Some(MATH_PATH));
         assert_ne!(math.source_id(), user);
         assert_eq!(sources.source_text(math.source_id()).unwrap(), MATH_TEXT);

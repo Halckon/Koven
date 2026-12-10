@@ -675,7 +675,11 @@ impl Facts for Unit<'_> {
             UnitCallReceiverOrigin::Expression,
             UnitConstructionTarget::EnumCase(_)
         );
-        if let Some(receiver) = self.typed.box_unbox_receiver(id) {
+        if let Some(receiver) = self
+            .typed
+            .box_unbox_receiver(id)
+            .or_else(|| self.typed.thread_join_receiver(id))
+        {
             let selection = selection.get_or_insert_with(Selection::default);
             selection.static_callee = true;
             selection.receivers.push(receiver.expression());

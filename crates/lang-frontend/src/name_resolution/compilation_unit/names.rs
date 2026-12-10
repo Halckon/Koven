@@ -8,8 +8,8 @@ mod qualified;
 use crate::{
     diagnostic::{Diagnostic, Severity, codes},
     name_resolution::{
-        NameEnvironment, NameResolution, NameResolutionError, Namespace, ReferenceTarget, SymbolId,
-        resolve_names,
+        ExternalSymbolId, NameEnvironment, NameResolution, NameResolutionError, Namespace,
+        ReferenceTarget, SymbolId, resolve_names,
     },
     parser::{Expression, ParsedFile},
     source::{SourceMap, Span},
@@ -39,6 +39,8 @@ struct FileBindings {
     automatic: BTreeMap<(u8, String), DeclarationBinding>,
     exact: BTreeMap<(u8, String), DeclarationBinding>,
     wildcards: Vec<PackageId>,
+    /// SPEC-0915：exact import 引入的标准 package 导出编译器类型。
+    exports: BTreeMap<(u8, String), ExternalSymbolId>,
 }
 
 struct UnitResolver<'a> {
@@ -58,6 +60,8 @@ struct UnitResolver<'a> {
     builtin: Option<builtin::BuiltinResult>,
     builtin_display: Option<DeclarationId>,
     builtin_pair: Option<DeclarationId>,
+    /// SPEC-0915：宿主授权的 `koven.concurrent` 标准源所在 package。
+    concurrent_package: Option<PackageId>,
 }
 
 /// 解析一个显式 compilation unit 的 import、可见性、限定路径与普通名称。
@@ -135,6 +139,13 @@ impl<'a> UnitResolver<'a> {
             builtin::BuiltinResult::locate(environment, &index, &local, &declaration_symbols)?;
         let builtin_display = builtin::locate_display(environment, &index, &inputs)?;
         let builtin_pair = builtin::locate_pair(environment, &index, &inputs)?;
+        let concurrent_package = environment.concurrent_source().and_then(|source| {
+            index
+                .source_units()
+                .iter()
+                .find(|unit| unit.source_id() == source)
+                .map(|unit| unit.package())
+        });
         let unit_count = inputs.len();
         Ok(Self {
             sources,
@@ -153,6 +164,7 @@ impl<'a> UnitResolver<'a> {
             builtin,
             builtin_display,
             builtin_pair,
+            concurrent_package,
         })
     }
 
@@ -374,6 +386,30 @@ impl<'a> UnitResolver<'a> {
             }
             self.insert_exact_binding(source, namespace, local_name, binding_span, visible)?;
         }
+        if !any_declared
+            && let Some(export) = self.package_export(package, Namespace::Type, terminal)
+        {
+            any_declared = true;
+            any_visible = true;
+            self.references.push(UnitNameReference::new(
+                source,
+                terminal_span,
+                Some(Namespace::Type),
+                UnitReferenceTarget::External(export),
+            ));
+            if let Some(alias) = import.alias {
+                self.references.push(UnitNameReference::new(
+                    source,
+                    alias.name_span,
+                    Some(Namespace::Type),
+                    UnitReferenceTarget::External(export),
+                ));
+            }
+            self.bindings[source.index()]
+                .exports
+                .entry((namespace_rank(Namespace::Type), local_name.to_owned()))
+                .or_insert(export);
+        }
         if !any_declared {
             self.push_diagnostic(
                 codes::UNRESOLVED_IMPORT_TARGET,
@@ -575,6 +611,19 @@ impl<'a> UnitResolver<'a> {
                                 UnitReferenceTarget::Unresolved
                             }
                             None => {
+                                // SPEC-0915：package 导出的编译器类型在源码声明之后、内建环境之前。
+                                if let Some(export) = self.imported_export(source, namespace, name)
+                                {
+                                    self.suppressed_unresolved[source_index]
+                                        .insert(span_key(reference.span()));
+                                    self.references.push(UnitNameReference::new(
+                                        source,
+                                        reference.span(),
+                                        Some(namespace),
+                                        UnitReferenceTarget::External(export),
+                                    ));
+                                    continue;
+                                }
                                 // 内建环境是最低优先级；Value→Type 回退与文件绑定相同。
                                 let namespace = reference.namespace();
                                 let builtin = self
@@ -612,6 +661,38 @@ impl<'a> UnitResolver<'a> {
             }
         }
         Ok(())
+    }
+
+    /// SPEC-0915：只有授权 `koven.concurrent` 源所在 package 导出编译器类型。
+    fn package_export(
+        &self,
+        package: PackageId,
+        namespace: Namespace,
+        name: &str,
+    ) -> Option<ExternalSymbolId> {
+        (self.concurrent_package == Some(package))
+            .then(|| self.environment.concurrent_export(namespace, name))
+            .flatten()
+    }
+
+    /// 文件经 exact、wildcard import 或同 package 可见的导出编译器类型。
+    fn imported_export(
+        &self,
+        source: SourceUnitId,
+        namespace: Namespace,
+        name: &str,
+    ) -> Option<ExternalSymbolId> {
+        let file = &self.bindings[source.index()];
+        if let Some(export) = file
+            .exports
+            .get(&(namespace_rank(namespace), name.to_owned()))
+        {
+            return Some(*export);
+        }
+        let own = self.index.source_units()[source.index()].package();
+        std::iter::once(own)
+            .chain(file.wildcards.iter().copied())
+            .find_map(|package| self.package_export(package, namespace, name))
     }
 
     fn lookup_file_binding(

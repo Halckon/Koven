@@ -1,8 +1,8 @@
-# Koven v0.70：程序入口、Runtime 与标准库
+# Koven v0.71：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.71） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.71 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -29,6 +29,8 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   [Abort 输出合同](09-nullability-errors.md#abort-输出合同) abort。
 - **join**：`fun <T> Thread<T>.join(): T` 消费 handle，阻塞到 body 返回并交付其结果。
 - **隐式 join**：`Thread<T>` 尚未 join 就被析构时，析构过程阻塞到该线程结束，并析构其结果。
+  `Thread<T>` 是[资源类型](10-ownership-borrowing-drop.md)（v0.71）：未 join 的句柄在词法作用域结束时按声明
+  逆序隐式 join，不在最后一次使用后提前析构。
   v1 不提供 detach。因此函数返回时，它创建并仍持有的线程都已结束。
 - **channel**：`fun <T> channel(): Channel<T>`，其中
   `value class Channel<T>(val sender: Sender<T>, val receiver: Receiver<T>)`，通常按名解构使用。

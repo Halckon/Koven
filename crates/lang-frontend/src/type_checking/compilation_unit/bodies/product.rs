@@ -81,6 +81,7 @@ impl CompilationUnitTypes {
             ownership_primitives: parts.ownership_primitives,
             box_value_receivers: parts.box_value_receivers,
             box_unbox_receivers: parts.box_unbox_receivers,
+            thread_join_receivers: parts.thread_join_receivers,
             rc_operations: parts.rc_operations,
             deferred_box_payload_reads: parts.deferred_box_payload_reads,
             deferred_box_shared_calls: parts.deferred_box_shared_calls,
@@ -391,6 +392,19 @@ impl CompilationUnitTypes {
             self.box_unbox_receiver(call)
                 .map(|receiver| (call, receiver))
         })
+    }
+
+    /// SPEC-0915：按源码顺序返回 `Thread.join()` 调用及其按值消费的接收者。
+    pub fn thread_joins(&self) -> impl Iterator<Item = (UnitExpressionId, UnitExpressionId)> + '_ {
+        self.thread_join_receivers
+            .iter()
+            .map(|(&call, &receiver)| (call, receiver))
+    }
+
+    /// SPEC-0915：`Thread.join()` 调用按值消费的接收者。
+    #[must_use]
+    pub fn thread_join_receiver(&self, call: UnitExpressionId) -> Option<UnitExpressionId> {
+        self.thread_join_receivers.get(&call).copied()
     }
 
     /// Returns the receiver of a proven intrinsic Box.unbox call.

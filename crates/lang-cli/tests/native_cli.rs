@@ -143,6 +143,9 @@ mod final_debug_artifacts;
 #[path = "native_cli/resource_scope_drop.rs"]
 mod resource_scope_drop;
 
+#[path = "native_cli/thread_frontend.rs"]
+mod thread_frontend;
+
 use std::{
     ffi::OsStr,
     fs,

@@ -654,7 +654,10 @@ impl SignatureCollector<'_> {
                 self.transferability(*inner, frame, invalid_inline)
             }
             Some(UnitTypeKind::Intrinsic {
-                constructor: IntrinsicTypeConstructor::Rc | IntrinsicTypeConstructor::View,
+                constructor:
+                    IntrinsicTypeConstructor::Rc
+                    | IntrinsicTypeConstructor::View
+                    | IntrinsicTypeConstructor::Thread,
                 ..
             }) => CapabilityState::No,
             Some(UnitTypeKind::Intrinsic { arguments, .. }) => {
