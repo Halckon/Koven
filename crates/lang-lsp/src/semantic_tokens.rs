@@ -268,12 +268,19 @@ pub(crate) fn semantic_tokens_full(
                     Some(Namespace::Value) => TT_FUNCTION,
                     None => continue,
                 };
-                record_span(sources, reference.span(), tt, MOD_DEFAULT_LIBRARY, &mut raw)?;
+                let mut mods = MOD_DEFAULT_LIBRARY;
+                if import_alias_spans.contains(&reference.span()) {
+                    mods |= MOD_DECLARATION;
+                }
+                record_span(sources, reference.span(), tt, mods, &mut raw)?;
             }
             UnitReferenceTarget::Declaration(decl_id) => {
                 if let Some(key) = decl_by_id.get(decl_id)
-                    && let Some(&(tt, mods)) = target_index.get(key)
+                    && let Some(&(tt, mut mods)) = target_index.get(key)
                 {
+                    if import_alias_spans.contains(&reference.span()) {
+                        mods |= MOD_DECLARATION;
+                    }
                     record_span(sources, reference.span(), tt, mods, &mut raw)?;
                 }
             }
