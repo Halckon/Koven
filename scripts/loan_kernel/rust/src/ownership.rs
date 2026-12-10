@@ -166,6 +166,11 @@ fn visit_block(
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133）；被拒绝的移出视为未发生。
         if let Some((local, at)) = borrowed_move_source(input, stmt) {
             emit(Rejected((at, local, "MOVE_BORROWED", None)));
+            // 与其余交付一致，失败归因到来源，Own 形参槽按交付成功继续，不在另一侧派生空槽错误。
+            if let Op::BindOwn { to, .. } = stmt.op {
+                emit(Forget(to));
+                set_slot(&mut state.values, to, Availability::Present);
+            }
             continue;
         }
         let slots = &mut state.values;
@@ -393,14 +398,6 @@ fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Spa
 
 fn validate_flow_locals(input: &Input) -> Result<(), Failure> {
     crate::graph::validate_structure(input)?;
-    // Exclusive 根可整值替换，Shared 根不可；两者都绑定调用者的 place，从入口开放。
-    if input.locals.iter().any(|local| match local.root {
-        Root::Owned => false,
-        Root::Exclusive => !local.mutable || local.scoped,
-        Root::Shared => local.mutable || local.scoped,
-    }) {
-        return Err(Failure::Invalid("根能力与可变性或寿命不符"));
-    }
     if input.locals.iter().any(|local| {
         !matches!(
             input.types[local.ty],

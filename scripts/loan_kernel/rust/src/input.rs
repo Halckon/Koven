@@ -30,8 +30,9 @@ pub struct Local {
     pub root: Root,
 }
 
-/// 局部作为 place 根的能力。Inout 与 Borrow 形参槽绑定调用者的 place：入口已初始化、不由本函数
-/// 析构，都不能移出其中的 MoveOnly 值（Guide 10，前端 L0133）。
+/// 局部作为 place 根的能力。Inout 与 Borrow 形参槽绑定调用者的 place：入口已初始化（由宿主在入口
+/// 块发出 `Init`，内核不另行检查）、不由本函数析构，都不能移出其中的 MoveOnly 值（Guide 10，前端
+/// L0133）。只有 `check_flow` 接受这两类根，清理计划等其余分析报告不支持。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Root {
     /// 局部与 Own 形参：拥有其值。

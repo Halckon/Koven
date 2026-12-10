@@ -3,10 +3,11 @@
 //! 未发生；共享与独占使用沿用原有判定。其余基于流的分析不表达这两类根。
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::cleanup::trace;
+use koven_offline_kernel::graph;
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
-use koven_offline_kernel::ownership::{check_flow, linear_diagnostics};
+use koven_offline_kernel::ownership::{analyze, check_flow, linear_diagnostics};
 
 const fn span(start: usize) -> Span {
     Span {
@@ -82,7 +83,6 @@ fn verdict(root: Root, ops: &[(Op, usize)]) -> Option<(&'static str, usize)> {
 
 #[test]
 fn moves_out_of_exclusive_or_shared_roots_are_rejected() {
-    // `BindOwn` 的目标须是刚开放的不可变词法槽，其来源与 `Move`、`Transfer` 走同一判定，不单列。
     let moves = [
         (Op::Move(0), 10),
         (call(0, 0, 11), 10),
@@ -181,6 +181,11 @@ fn root_capability_must_match_mutability_and_lifetime() {
             scoped,
             root,
         };
+        // 能力校验属于所有入口共用的结构校验。
+        assert!(
+            matches!(graph::validate(input.clone()), Err(Failure::Invalid(_))),
+            "{root:?} mutable={mutable} scoped={scoped}"
+        );
         assert!(
             matches!(check_flow(input), Err(Failure::Invalid(_))),
             "{root:?} mutable={mutable} scoped={scoped}"
@@ -191,6 +196,18 @@ fn root_capability_must_match_mutability_and_lifetime() {
 #[test]
 fn other_flow_analyses_do_not_express_borrowed_roots() {
     for root in [Root::Exclusive, Root::Shared] {
+        // 无环清理链路（`graph::validate` → `analyze` → 清理计划）同样不得把借用根当作拥有的资源析构。
+        let mut lexical = input(root, &[]);
+        lexical.types = vec![TypeClass::LexicalResource];
+        assert!(
+            matches!(
+                graph::validate(lexical.clone()).and_then(analyze),
+                Err(Failure::Unsupported(_))
+            ),
+            "{root:?}"
+        );
+        lexical.locals[0].root = Root::Owned;
+        assert!(graph::validate(lexical).and_then(analyze).is_ok());
         let input = input(root, &[(call(1, 0, 11), 10)]);
         assert!(
             matches!(trace::all_returns(&input), Err(Failure::Unsupported(_))),
@@ -200,5 +217,31 @@ fn other_flow_analyses_do_not_express_borrowed_roots() {
             matches!(linear_diagnostics(&input), Err(Failure::Unsupported(_))),
             "{root:?}"
         );
+    }
+}
+
+#[test]
+fn binding_an_own_parameter_from_a_borrowed_root_is_rejected() {
+    // `BindOwn` 的目标须是刚开放的不可变词法槽：在槽 2 上开放、交付并关闭。
+    for root in [Root::Exclusive, Root::Shared] {
+        let mut bound = input(
+            root,
+            &[
+                (Op::StorageLive(2), 9),
+                (Op::BindOwn { from: 0, to: 2 }, 10),
+                (Op::StorageDead(2), 30),
+            ],
+        );
+        bound.locals.push(Local {
+            ty: 0,
+            mutable: false,
+            scoped: true,
+            root: Root::Owned,
+        });
+        let verdict = match check_flow(bound) {
+            Err(Failure::Reject { code, span, .. }) => Some((code, span.start)),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(verdict, Some(("MOVE_BORROWED", 10)), "{root:?}");
     }
 }
