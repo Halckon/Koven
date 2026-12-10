@@ -419,3 +419,62 @@ fn super_interface_signature_help_resolves_inherited_default_and_skips_abstract_
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn signature_help_substitutes_generic_type_arguments_for_class_and_enum_case_constructors() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///workspace/app/generic_ctor_sig.ko"
+        .parse()
+        .expect("uri");
+    let source = concat!(
+        "package app\n",
+        "public class Box<T>(public val value: T)\n",
+        "public enum class Outcome<T> {\n",
+        "    Ok(item: T),\n",
+        "}\n",
+        "fun makeBox(): Box<Int> = Box(42)\n",
+        "fun makeOk(): Outcome<String> = Outcome.Ok(\"hi\")\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. Generic class constructor `Box(42)` should substitute `T -> Int`.
+    let box_call = position_of(source, "Box(42)", 0);
+    let box_pos = Position::new(box_call.line, box_call.character + "Box(".len() as u32);
+    let box_help = request_signature_help(&client, RequestId::from(50_i32), &uri, box_pos)
+        .expect("signatureHelp for Box(42)");
+    assert_eq!(box_help.signatures.len(), 1);
+    assert_eq!(
+        box_help.signatures[0].label, "Box(value: Int)",
+        "expected substituted generic class constructor signature"
+    );
+
+    // 2. Generic enum case constructor `Outcome.Ok("hi")` should substitute `T -> String`.
+    let ok_call = position_of(source, "Outcome.Ok(\"hi\")", 0);
+    let ok_pos = Position::new(ok_call.line, ok_call.character + "Outcome.Ok(".len() as u32);
+    let ok_help = request_signature_help(&client, RequestId::from(51_i32), &uri, ok_pos)
+        .expect("signatureHelp for Outcome.Ok(\"hi\")");
+    assert_eq!(ok_help.signatures.len(), 1);
+    assert_eq!(
+        ok_help.signatures[0].label, "Ok(item: String)",
+        "expected substituted generic enum case constructor signature"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

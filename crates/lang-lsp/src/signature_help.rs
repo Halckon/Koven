@@ -21,8 +21,10 @@ use lsp_types::SignatureHelp;
 use self::format::{
     SignatureEntry, active_named_argument, callable_signature_entry,
     callable_signature_entry_with_substitutions, collect_call_named_arguments,
-    fields_constructor_signature_entry, function_type_signature_entry, push_decl_signature,
-    push_super_interface_signatures, select_active_signature_and_parameter,
+    construction_substitutions_for_callee, fields_constructor_signature_entry,
+    fields_constructor_signature_entry_with_substitutions, function_type_signature_entry,
+    push_decl_signature, push_decl_signature_with_substitutions, push_super_interface_signatures,
+    select_active_signature_and_parameter,
 };
 use crate::{
     ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
@@ -141,7 +143,27 @@ pub(crate) fn signature_help_at(
             {
                 if !seen_decl_ids.contains(&decl.id()) {
                     seen_decl_ids.push(decl.id());
-                    push_decl_signature(decl.name(), sig, typed, names, &mut entries);
+                    let subst = sig
+                        .nominal()
+                        .map(|nominal| {
+                            construction_substitutions_for_callee(
+                                typed,
+                                parsed_file,
+                                active_su,
+                                callee_tok.span(),
+                                decl.id(),
+                                nominal,
+                            )
+                        })
+                        .unwrap_or_default();
+                    push_decl_signature_with_substitutions(
+                        decl.name(),
+                        sig,
+                        typed,
+                        names,
+                        &subst,
+                        &mut entries,
+                    );
                 }
                 // Include sibling overloads in the same binding (same package & name, accessible).
                 if sig.callable().is_some() {
@@ -338,11 +360,20 @@ pub(crate) fn signature_help_at(
                             && !seen_member_spans.contains(&case.name_span())
                         {
                             seen_member_spans.push(case.name_span());
-                            entries.push(fields_constructor_signature_entry(
+                            let subst = construction_substitutions_for_callee(
+                                typed,
+                                parsed_file,
+                                active_su,
+                                callee_tok.span(),
+                                decl.id(),
+                                nominal,
+                            );
+                            entries.push(fields_constructor_signature_entry_with_substitutions(
                                 case.name(),
                                 case.payloads(),
                                 typed,
                                 names,
+                                &subst,
                             ));
                         }
                     }

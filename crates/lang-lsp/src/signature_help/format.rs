@@ -17,7 +17,7 @@ use lang_frontend::{
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureInformation};
 
-use crate::ide_features::{format_unit_type, format_unit_type_with_substitutions};
+use crate::ide_features::format_unit_type_with_substitutions;
 
 pub(super) struct SignatureEntry {
     pub(super) info: SignatureInformation,
@@ -30,11 +30,22 @@ pub(super) fn fields_constructor_signature_entry(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> SignatureEntry {
+    fields_constructor_signature_entry_with_substitutions(name, fields, typed, names, &[])
+}
+
+pub(super) fn fields_constructor_signature_entry_with_substitutions(
+    name: &str,
+    fields: &[UnitFieldSignature],
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+) -> SignatureEntry {
     let mut params = Vec::with_capacity(fields.len());
     let mut param_labels = Vec::with_capacity(fields.len());
     let mut param_names = Vec::with_capacity(fields.len());
     for field in fields {
-        let ty = format_unit_type(field.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
+        let ty = format_unit_type_with_substitutions(field.ty(), typed, names, substitutions)
+            .unwrap_or_else(|| "?".to_owned());
         let label = format!("{}: {ty}", field.name());
         param_names.push(field.name().to_owned());
         param_labels.push(label.clone());
@@ -346,22 +357,99 @@ pub(super) fn push_decl_signature(
     names: &CompilationUnitNames,
     out: &mut Vec<SignatureEntry>,
 ) {
+    push_decl_signature_with_substitutions(name, sig, typed, names, &[], out);
+}
+
+pub(super) fn push_decl_signature_with_substitutions(
+    name: &str,
+    sig: &UnitDeclarationSignature,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    out: &mut Vec<SignatureEntry>,
+) {
     if let Some(callable) = sig.callable() {
         out.push(callable_signature_entry(callable, typed, names));
     } else if let Some(nominal) = sig.nominal()
         && matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
     {
-        out.push(fields_constructor_signature_entry(
+        out.push(fields_constructor_signature_entry_with_substitutions(
             name,
             nominal.fields(),
             typed,
             names,
+            substitutions,
         ));
     } else if let Some(ty_id) = typed.symbol_type(sig.symbol()).or(Some(sig.ty()))
         && let Some(entry) = function_type_signature_entry(name, ty_id, typed, names, &[])
     {
         out.push(entry);
     }
+}
+
+pub(super) fn construction_substitutions_for_callee(
+    typed: &CompilationUnitTypes,
+    parsed_file: Option<&ParsedFile>,
+    source_unit: SourceUnitId,
+    callee_span: lang_frontend::source::Span,
+    owner_decl_id: DeclarationId,
+    owner_nominal: &UnitNominalSignature,
+) -> Vec<BTreeMap<UnitSymbolId, UnitTypeId>> {
+    let Some(parsed) = parsed_file else {
+        return Vec::new();
+    };
+    let exprs = parsed.ast().expressions();
+    let Some(result_ty) = exprs.iter().find_map(|(expr_id, node)| {
+        let lang_frontend::parser::Expression::Call { mut callee, .. } = *node.payload() else {
+            return None;
+        };
+        let matches_callee = loop {
+            let Ok(callee_node) = exprs.get(callee) else {
+                break false;
+            };
+            match callee_node.payload() {
+                lang_frontend::parser::Expression::Group { expression } => callee = *expression,
+                lang_frontend::parser::Expression::Name => break callee_node.span() == callee_span,
+                lang_frontend::parser::Expression::Member { name_span, .. } => {
+                    break *name_span == callee_span;
+                }
+                _ => break false,
+            }
+        };
+        if !matches_callee {
+            return None;
+        }
+        let key = lang_frontend::type_checking::UnitExpressionId::new(source_unit, expr_id);
+        typed
+            .constructions()
+            .iter()
+            .find(|c| c.expression() == key)
+            .map(|c| c.result_type())
+            .or_else(|| typed.expression_type(key))
+    }) else {
+        return Vec::new();
+    };
+    let mut cur = result_ty;
+    for _ in 0..8 {
+        match typed.types().get(cur) {
+            Some(
+                UnitTypeKind::EnumCase { root, .. }
+                | UnitTypeKind::Nullable(root)
+                | UnitTypeKind::StaticSelf(root),
+            ) => cur = *root,
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) if *declaration == owner_decl_id && !arguments.is_empty() => {
+                return vec![crate::ide_features::nominal_type_substitutions(
+                    owner_nominal,
+                    arguments,
+                )];
+            }
+            _ => break,
+        }
+    }
+    Vec::new()
 }
 
 #[allow(clippy::too_many_arguments)]
