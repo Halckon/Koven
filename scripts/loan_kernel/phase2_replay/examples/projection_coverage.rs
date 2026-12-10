@@ -340,13 +340,10 @@ fn run() -> Result<(), String> {
         let frontend = frontend.flatten();
         for (name, start, end) in &names {
             functions += 1;
-            let general_projection = || {
-                if standard {
-                    general_input::project_with_standard(&text, file_name, name)
-                } else {
-                    general_input::project(&text, name)
-                }
-            };
+            // 按区间选择函数：同一文件中的重载同名函数各自投影。
+            let unit_file = standard.then_some(file_name);
+            let general_projection =
+                || general_input::project_range(&text, unit_file, (*start, *end));
             match panic::catch_unwind(AssertUnwindSafe(general_projection)) {
                 Ok(Ok(projection)) if projection.tracked == 0 => {
                     general.trivial += 1;
