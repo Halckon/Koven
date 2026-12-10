@@ -2954,7 +2954,7 @@
       "oracle_derivation": "counts word frequencies in insertion order over MutableMap<String, Int> and prints summary lines"
     },
     "worker_pipeline": {
-      "kind": "known_unimplemented",
+      "kind": "run_ok",
       "source_sha256": "cbd5853a46531eeb34ffd6e9550aa7aab55836d4d0ad1d4fe2daeb220ffde16c",
       "source_lines": 64,
       "source_bytes": 1677,
@@ -2964,15 +2964,6 @@
       "expected_lines": 5,
       "expected_bytes": 110,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "T1",
-        "N04",
-        "L1",
-        "L2"
-      ],
       "oracle_derivation": "runs restricted concurrency via thread(move { }), channel<String>() named destructuring, Sender.clone(), Transferable String ownership transfer, join(), and implicit scope join"
     }
   }

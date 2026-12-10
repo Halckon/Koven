@@ -605,8 +605,11 @@ pub(super) fn returning_call_operand(
     .then_some((source, payload, retire_empty))
 }
 
-/// Only a first immutable binding can take a named owned nullable parameter
-/// into a normal RHS join. The existing RHS planning must retire the wrapper.
+/// A named owned nullable operand joins with a falling-through fallback of the same
+/// MoveOnly, non-resource payload. The operand is either the function's only owned
+/// parameter or an owned local `val`; the Elvis is a top-level `val` initializer or
+/// `return` value, so no loop, branch or pending loan state surrounds it. The existing
+/// RHS planning must retire the wrapper on the null edge.
 pub(super) fn named_owned_parameter_join(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
@@ -626,34 +629,34 @@ pub(super) fn named_owned_parameter_join(
     }
     let ast = inputs.parsed.ast();
     let types = inputs.typed.types();
-    if types.get(inputs.return_type) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit)) {
-        return None;
-    }
     let at = |id| UnitExpressionId::new(inputs.source_unit, id);
     let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
         return None;
     };
-    let [statement] = elements.as_slice() else {
-        return None;
-    };
-    let Statement::LocalVariable { declaration } = ast.statements().get(*statement).ok()?.payload()
-    else {
-        return None;
-    };
-    if !matches!(ast.items().get(*declaration).ok()?.payload(),
-        Item::Variable { kind: VariableKind::Val, initializer, .. } if *initializer == expression)
-    {
+    // SPEC-0920：只在函数体顶层的 `val` 初始化或 `return` 值位置准入。
+    let top_level = elements.iter().any(|statement| {
+        match ast.statements().get(*statement).map(|node| node.payload()) {
+            Ok(Statement::LocalVariable { declaration }) => {
+                ast.items().get(*declaration).is_ok_and(|item| {
+                    matches!(item.payload(),
+                        Item::Variable { kind: VariableKind::Val, initializer, .. }
+                            if *initializer == expression)
+                })
+            }
+            Ok(Statement::Expression {
+                expression: statement,
+            }) => ast.expressions().get(*statement).is_ok_and(|node| {
+                matches!(node.payload(),
+                        Expression::Return { value: Some(value), .. } if *value == expression)
+            }),
+            _ => false,
+        }
+    });
+    if !top_level {
         return None;
     }
     let operand = ast.expressions().get(left).ok()?;
     if !matches!(operand.payload(), Expression::Name)
-        || !matches!(
-            ast.expressions().get(right).ok()?.payload(),
-            Expression::If {
-                else_branch: Some(_),
-                ..
-            }
-        )
         || inputs.typed.non_null_use(at(left)).is_some()
         || inputs.typed.expression_falls_through(at(right)) != Some(true)
     {
@@ -661,17 +664,6 @@ pub(super) fn named_owned_parameter_join(
     }
     let span = operand.span();
     let symbol = *inputs.references.get(&(span.start(), span.end()))?;
-    let mut owned_parameters = inputs
-        .parameters
-        .iter()
-        .zip(&inputs.modes)
-        .filter_map(|(parameter, mode)| (*mode == ParameterMode::Value).then_some(*parameter));
-    if owned_parameters.next() != Some(symbol)
-        || owned_parameters.next().is_some()
-        || inputs.modes.contains(&ParameterMode::Inout)
-    {
-        return None;
-    }
     let payload = inputs.typed.expression_type(at(expression))?;
     let nullable = inputs.typed.expression_type(at(left))?;
     if types.get(nullable) != Some(&UnitTypeKind::Nullable(payload))
@@ -681,20 +673,89 @@ pub(super) fn named_owned_parameter_join(
     {
         return None;
     }
-    let UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    } = types.get(payload)?
-    else {
-        return None;
+    let owned_parameter = || {
+        let mut owned_parameters = inputs
+            .parameters
+            .iter()
+            .zip(&inputs.modes)
+            .filter_map(|(parameter, mode)| (*mode == ParameterMode::Value).then_some(*parameter));
+        owned_parameters.next() == Some(symbol)
+            && owned_parameters.next().is_none()
+            && !inputs.modes.contains(&ParameterMode::Inout)
     };
-    (arguments.is_empty()
-        && inputs
-            .typed
-            .signatures()
-            .declaration(*declaration)?
-            .nominal()?
-            .kind()
-            == NominalKind::Class)
-        .then_some((symbol, payload))
+    if !owned_parameter() && !owned_local_val(inputs, left, symbol, nullable) {
+        return None;
+    }
+    // A fallback reading another nullable binding may end that binding's narrowed view
+    // on the null edge only, leaving the two edges with different active views.
+    let fallback = ast.expressions().get(right).ok()?.span();
+    let reads_other_nullable = inputs.references.iter().any(|(&(start, end), &read)| {
+        start >= fallback.start()
+            && end <= fallback.end()
+            && read != symbol
+            && inputs
+                .typed
+                .symbol_type(read)
+                .is_some_and(|ty| matches!(types.get(ty), Some(UnitTypeKind::Nullable(_))))
+    });
+    if reads_other_nullable {
+        return None;
+    }
+    match types.get(payload)? {
+        UnitTypeKind::Builtin(BuiltinType::String) => Some((symbol, payload)),
+        UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } => (arguments.is_empty()
+            && inputs
+                .typed
+                .signatures()
+                .declaration(*declaration)?
+                .nominal()?
+                .kind()
+                == NominalKind::Class)
+            .then_some((symbol, payload)),
+        _ => None,
+    }
+}
+
+/// An owned local `val` declared earlier in this function (not a parameter, not a
+/// borrow-result binding) whose declared type is the operand's nullable type.
+fn owned_local_val(
+    inputs: &RefineInputs<'_>,
+    name: ExpressionId,
+    symbol: UnitSymbolId,
+    nullable: UnitTypeId,
+) -> bool {
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let Ok(node) = inputs.parsed.ast().expressions().get(name) else {
+        return false;
+    };
+    if symbol.source_unit() != inputs.source_unit
+        || inputs.parameters.contains(&symbol)
+        || inputs.typed.symbol_type(symbol) != Some(nullable)
+        || inputs.typed.expression_category(at(name)) != Some(ExpressionCategory::Place)
+        || inputs
+            .owned
+            .borrow_results()
+            .bindings()
+            .binary_search_by_key(&symbol, |binding| binding.binding())
+            .is_ok()
+    {
+        return false;
+    }
+    let span = node.span();
+    inputs
+        .names
+        .names()
+        .source_units()
+        .get(symbol.source_unit().index())
+        .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
+        .is_some_and(|declared| {
+            let declaration = declared.span();
+            declared.kind() == SymbolKind::Variable
+                && declaration.source_id() == inputs.span.source_id()
+                && declaration.start() >= inputs.span.start()
+                && declaration.end() <= span.start()
+        })
 }

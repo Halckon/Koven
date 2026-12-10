@@ -349,7 +349,7 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "text_log_summary": [],
     "query_pipeline": [],
     "dag_refcount": [],
-    "worker_pipeline": ["T1", "N04", "L1", "L2"],
+    "worker_pipeline": [],
 }
 
 # Strict per-program marker allowlist: a different marker means the failure stage moved
@@ -367,7 +367,7 @@ PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
     "text_log_summary": [],
     "query_pipeline": [],
     "dag_refcount": [],
-    "worker_pipeline": ["BE:UnsupportedNode"],
+    "worker_pipeline": [],
 }
 
 PROGRAM_ORACLE_DERIVATIONS: dict[str, str] = {

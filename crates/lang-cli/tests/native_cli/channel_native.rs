@@ -55,28 +55,13 @@ fun main(): Unit {
     );
 }
 
-/// V1 验收程序 `worker_pipeline` 的等价改写：多生产者、String 跨线程移交、阻塞 receive、join 与隐式
-/// join。原程序中 `result ?: "missing"`（可空 String 的 elvis）尚未接通，这里改写为等价的 if；
-/// 其余源码与期望输出均取自 `conformance/programs/worker_pipeline`。
+/// V1 验收程序 `worker_pipeline` 原样运行：多生产者、String 跨线程移交、阻塞 receive、join、隐式
+/// join 与可空 String 的 Elvis（SPEC-0920）；源码与期望输出取自 `conformance/programs/worker_pipeline`。
 #[test]
-fn worker_pipeline_program_runs_with_if_instead_of_elvis() {
-    let program = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../conformance/programs/worker_pipeline/main.ko"
-    );
-    let expected = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../conformance/programs/worker_pipeline/expected.txt"
-    );
-    let text = fs::read_to_string(program).unwrap();
-    let elvis = "    return result ?: \"missing\"\n";
-    assert_eq!(text.matches(elvis).count(), 1, "worker_pipeline 源码已变化");
-    let text = text.replace(
-        elvis,
-        "    if (result != null) {\n        return result\n    }\n    return \"missing\"\n",
-    );
-    let stdout = fs::read(expected).unwrap();
-    assert_both_native_entries(&text, &stdout);
+fn worker_pipeline_program_runs_unchanged() {
+    let program = include_str!("../../../../conformance/programs/worker_pipeline/main.ko");
+    let stdout = include_bytes!("../../../../conformance/programs/worker_pipeline/expected.txt");
+    assert_both_native_entries(program, stdout);
 }
 
 /// 接收端阻塞等待：worker 在 main 开始 receive 之后才发送，且只有 worker 析构发送端后才返回 null。
