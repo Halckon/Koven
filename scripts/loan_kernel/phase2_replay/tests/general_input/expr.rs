@@ -12,6 +12,14 @@ use lang_frontend::{
     },
 };
 
+/// 已共享保留的根被后续操作数再次触及：该操作数求值前的块位置与涉及的根。
+struct SharedReuse {
+    block: usize,
+    blocks: usize,
+    from: usize,
+    roots: Vec<usize>,
+}
+
 /// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
 /// 由 Phase 2 表达式与模式构造无调用点标记的操作数。
 fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
@@ -702,6 +710,39 @@ impl Builder<'_> {
         Ok(Some(receiver.into_iter().chain(rest).collect()))
     }
 
+    /// 后续操作数求值期间发出的操作对已共享保留的根只能是 Shared 实参；控制流分块或其他访问
+    /// （移出、Inout、借用局部建立等）会因求值顺序调换而改变判定，报告范围外。
+    fn verify_shared_reuse(&self, check: Option<SharedReuse>) -> Result<(), String> {
+        let Some(check) = check else {
+            return Ok(());
+        };
+        let reserved = "general: operand touches a root reserved by the same call";
+        if self.current != check.block || self.blocks.len() != check.blocks {
+            return Err(reserved.into());
+        }
+        for step in &self.blocks[check.block].statements[check.from..] {
+            let shared_only = match &step.op {
+                Op::CallUnit { callee, arguments } => arguments
+                    .iter()
+                    .zip(&self.callees[*callee])
+                    .all(|(argument, parameter)| {
+                        !check.roots.contains(&argument.local) || parameter.mode == Mode::Shared
+                    }),
+                Op::BorrowUse(_) => true,
+                Op::StorageLive(local)
+                | Op::StorageDead(local)
+                | Op::Init(local)
+                | Op::ReplaceFresh(local)
+                | Op::Move(local) => !check.roots.contains(local),
+                _ => false,
+            };
+            if !shared_only {
+                return Err(reserved.into());
+            }
+        }
+        Ok(())
+    }
+
     /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
     fn call_operands(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
         self.pending.push((self.loops.len(), Vec::new()));
@@ -711,9 +752,11 @@ impl Builder<'_> {
     }
 
     fn call_operands_in_frame(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
-        let mut parameters = Vec::new();
-        let mut taken = Vec::new();
+        let mut parameters: Vec<Parameter> = Vec::new();
+        let mut taken: Vec<Argument> = Vec::new();
+        let mut shared_check: Option<SharedReuse> = None;
         for operand in operands {
+            self.verify_shared_reuse(shared_check.take())?;
             let mode = match operand.mode {
                 ParameterMode::Value => Mode::Own,
                 ParameterMode::Borrow => Mode::Shared,
@@ -741,12 +784,32 @@ impl Builder<'_> {
             }
             // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作；
             // 后续操作数再触及这些根时求值顺序会被调换，报告为范围外。
-            let earlier: Vec<usize> = taken.iter().map(|argument| argument.local).collect();
-            if !earlier.is_empty()
-                && self.name(operand.value)?.is_none()
-                && self.mentions(operand.value, &earlier)?
-            {
-                return Err("general: operand touches a root reserved by the same call".into());
+            // 后续操作数再触及这些根时求值顺序会被调换。只有前面对该根的保留都是 Shared、且该操作数
+            // 对它只作 Shared 实参时（`observe(view(s), view(s))`），调换不改变任何判定，照常投影；
+            // 其余报告为范围外。
+            if self.name(operand.value)?.is_none() {
+                let mut roots = Vec::new();
+                for (parameter, argument) in parameters.iter().zip(&taken) {
+                    if roots.contains(&argument.local)
+                        || !self.mentions(operand.value, &[argument.local])?
+                    {
+                        continue;
+                    }
+                    if parameter.mode != Mode::Shared {
+                        return Err(
+                            "general: operand touches a root reserved by the same call".into()
+                        );
+                    }
+                    roots.push(argument.local);
+                }
+                if !roots.is_empty() {
+                    shared_check = Some(SharedReuse {
+                        block: self.current,
+                        blocks: self.blocks.len(),
+                        from: self.blocks[self.current].statements.len(),
+                        roots,
+                    });
+                }
             }
             if operand.mode == ParameterMode::Borrow
                 && let Some((outer, parameter)) = operand.borrow_argument
@@ -802,6 +865,7 @@ impl Builder<'_> {
                 Val::Borrowed | Val::Other => {}
             }
         }
+        self.verify_shared_reuse(shared_check)?;
         if !taken.is_empty() {
             self.callees.push(parameters);
             let callee = self.callees.len() - 1;
