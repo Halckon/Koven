@@ -762,6 +762,11 @@ impl Builder<'_> {
         let mut parameters: Vec<Parameter> = Vec::new();
         let mut taken: Vec<Argument> = Vec::new();
         let mut shared_check: Option<SharedReuse> = None;
+        // 成员折算成整根共享借用的根，以及按字段独占借用的根。两者同在一个根上时，折算会让内核
+        // 把前端可证明不重叠的访问（`h.left.peek(&h.right)`）判为冲突；多级字段与字段 receiver
+        // 建模前报告范围外。
+        let mut folded = Vec::new();
+        let mut exclusive_fields = Vec::new();
         for operand in operands {
             self.verify_shared_reuse(shared_check.take())?;
             let mode = match operand.mode {
@@ -779,6 +784,9 @@ impl Builder<'_> {
                 // 独占借用的诊断位于 `&`，与整根实参相同。
                 if let Some(start) = operand.marker {
                     at.start = start;
+                }
+                if mode == Mode::Inout {
+                    exclusive_fields.push(local);
                 }
                 parameters.push(Parameter { ty: field.ty, mode });
                 taken.push(Argument {
@@ -810,6 +818,7 @@ impl Builder<'_> {
                     span: at,
                     field: None,
                 });
+                folded.push(local);
                 continue;
             }
             // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。
@@ -908,6 +917,9 @@ impl Builder<'_> {
             }
         }
         self.verify_shared_reuse(shared_check)?;
+        if folded.iter().any(|root| exclusive_fields.contains(root)) {
+            return Err("general: folded member and exclusive field on one root".into());
+        }
         if !taken.is_empty() {
             self.callees.push(parameters);
             let callee = self.callees.len() - 1;

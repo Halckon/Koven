@@ -128,6 +128,29 @@ fn a_field_overlaps_itself_and_the_whole_root() {
 }
 
 #[test]
+fn a_conflict_names_the_earliest_overlapping_borrow() {
+    // 整根独占与两个不同字段的共享借用都重叠，冲突的先前借用取最早者。
+    use Mode::{Inout, Shared};
+    let uses = [
+        (0, Some(RIGHT), Shared),
+        (0, Some(LEFT), Shared),
+        (0, None, Inout),
+    ];
+    match check_flow(input(&[], &uses)) {
+        Err(Failure::Reject {
+            code,
+            span,
+            conflict,
+            ..
+        }) => assert_eq!(
+            (code, span, conflict),
+            ("LOAN_CONFLICT", at(2), Some(at(0)))
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn a_field_argument_requires_the_root_to_be_available() {
     use Mode::{Inout, Own, Shared};
     for mode in [Shared, Inout] {

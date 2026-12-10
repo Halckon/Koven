@@ -13,8 +13,11 @@ use general_input::project;
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::ownership::check_flow;
 
-const PRE: &str = "class Res(val id: Int)\n\
+const PRE: &str = "class Res(val id: Int) { fun peek(inout o: Res) {} }\n\
 class Holder(var left: Res, var right: Res, val fixed: Res, var n: Int)\n\
+class Node(var inner: Holder, var other: Res)\n\
+value class VR(var a: Res, var b: Res)\n\
+fun ivr(inout a: Res, own p: VR) {}\n\
 fun visit(borrow seen: Res, inout target: Res) {}\n\
 fun both(inout a: Res, inout b: Res) {}\n\
 fun pk(inout a: Res, own h: Holder) {}\n\
@@ -50,6 +53,13 @@ fn distinct_fields_do_not_overlap_and_a_field_overlaps_itself_and_its_root() {
         ("fun f() { $H both(&h.left, &h.right) }", None),
         ("fun f() { $H sh(h.left, h.left) }", None),
         ("fun f(inout h: Holder) { visit(h.left, &h.right) }", None),
+        // 命名实参按源码次序求值。
+        ("fun f() { $H both(b = &h.left, a = &h.right) }", None),
+        // 移动专属 value class 根。
+        (
+            "fun f() { var p = VR(Res(1), Res(2)); both(&p.a, &p.b) }",
+            None,
+        ),
         // Copyable 字段复制给 own 形参是瞬时读取，之后的独占借用不冲突。
         ("fun f() { $H ownin(h.n, &h.n) }", None),
         // L0135 `&`：同一字段先共享或独占、再独占。
@@ -77,6 +87,14 @@ fn distinct_fields_do_not_overlap_and_a_field_overlaps_itself_and_its_root() {
         (
             "fun f() { $H hold(&h.right, h) }",
             Some(("LOAN_CONFLICT", 68)),
+        ),
+        (
+            "fun f() { $H both(b = &h.left, a = &h.left) }",
+            Some(("LOAN_CONFLICT", 75)),
+        ),
+        (
+            "fun f() { var p = VR(Res(1), Res(2)); ivr(&p.a, p) }",
+            Some(("LOAN_CONFLICT", 48)),
         ),
         // L0131 `left`：根已移出时字段共享借用不可用。
         (
@@ -122,6 +140,16 @@ fn exclusive_fields_without_proven_writability_stay_out_of_scope() {
         (
             "fun f(own h: Holder) { visit(h.left, &h.right) }",
             "general: inout field needs field writability",
+        ),
+        // 前端接受：字段 receiver 与多级字段仍折算为整根共享借用，与同根的字段独占同在一次调用中
+        // 会被误判为冲突，报告范围外。
+        (
+            "fun f() { $H h.left.peek(&h.right) }",
+            "general: folded member and exclusive field on one root",
+        ),
+        (
+            "fun f() { var n = Node(Holder(Res(1), Res(2), Res(3), 0), Res(4)); visit(n.inner.left, &n.other) }",
+            "general: folded member and exclusive field on one root",
         ),
         // L0135 `n`：独占字段之后复制同一字段，求值顺序未建模。
         (
