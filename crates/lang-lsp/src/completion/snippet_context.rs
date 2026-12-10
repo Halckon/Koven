@@ -4,8 +4,8 @@ use lang_frontend::source::SourceId;
 
 use crate::unit_analysis_snapshot::UnitAnalysisSnapshot;
 
-/// 在 `import` 语句、`::` 可调用引用或已有 `(` 之前抑制函数调用括号片段，避免插入非法或重复括号。
-pub(super) fn should_suppress_call_snippet(
+/// 判断光标是否位于 `import` 声明内（已解析 `import` 范围或以 `import ` 开头的行）。
+pub(super) fn is_inside_import_statement(
     snapshot: &UnitAnalysisSnapshot,
     source_id: SourceId,
     offset: usize,
@@ -14,9 +14,6 @@ pub(super) fn should_suppress_call_snippet(
         return false;
     };
     let clamped = offset.min(text.len());
-    let bytes = text.as_bytes();
-
-    // 1. Inside an `import` declaration (parsed span or line starting with `import `).
     if let Some(parsed) = snapshot
         .name_snapshot()
         .parsed_files()
@@ -31,9 +28,24 @@ pub(super) fn should_suppress_call_snippet(
     }
     let line_start = text[..clamped].rfind('\n').map_or(0, |i| i + 1);
     let trimmed_line = text[line_start..clamped].trim_start();
-    if trimmed_line.starts_with("import ") || trimmed_line.starts_with("import\t") {
+    trimmed_line.starts_with("import ") || trimmed_line.starts_with("import\t")
+}
+
+/// 在 `import` 语句、`::` 可调用引用或已有 `(` / `<...>(` 之前抑制函数调用括号片段，避免插入非法或重复括号。
+pub(super) fn should_suppress_call_snippet(
+    snapshot: &UnitAnalysisSnapshot,
+    source_id: SourceId,
+    offset: usize,
+) -> bool {
+    // 1. Inside an `import` declaration (parsed span or line starting with `import `).
+    if is_inside_import_statement(snapshot, source_id, offset) {
         return true;
     }
+    let Ok(text) = snapshot.name_snapshot().sources().source_text(source_id) else {
+        return false;
+    };
+    let clamped = offset.min(text.len());
+    let bytes = text.as_bytes();
 
     // 2. Immediately followed by `(` or explicit generic type arguments `<...>(` after the current identifier token.
     let mut after = clamped;

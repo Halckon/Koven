@@ -554,3 +554,146 @@ fun main(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn completion_skips_auto_import_edits_inside_import_statement() {
+    use lsp_types::{
+        CompletionParams, CompletionResponse, TextDocumentPositionParams, request::Completion,
+    };
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let lib_uri: lsp_types::Uri = "file:///batch781_import_auto/lib/util.ko"
+        .parse()
+        .expect("lib uri");
+    let app_uri: lsp_types::Uri = "file:///batch781_import_auto/app/main.ko"
+        .parse()
+        .expect("app uri");
+
+    let lib_src = "\
+package lib
+
+public fun helper(): Int = 1
+";
+    let app_src_import = "\
+package app
+
+import hel
+
+fun main(): Int = 0
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "lib/util.ko", "uri": lib_uri.as_str(), "text": lib_src},
+                {"root": "src", "logicalPath": "app/main.ko", "uri": app_uri.as_str(), "text": app_src_import}
+            ]
+        }}})),
+    );
+    let _ = receive_publications(&client, 2);
+
+    // 1. Inside `import hel|`, completion must NOT emit auto-import `additionalTextEdits`.
+    let imp_anchor = position_of(app_src_import, "import hel", 0);
+    let imp_pos = Position::new(
+        imp_anchor.line,
+        imp_anchor.character + "import hel".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(1380_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(app_uri.clone()),
+                position: imp_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion in import"),
+    );
+    let resp1 = receive_response(&client);
+    let CompletionResponse::Array(items1) =
+        serde_json::from_value(resp1.response_result.expect("ok")).expect("items1")
+    else {
+        panic!("expected array");
+    };
+    assert!(
+        items1
+            .iter()
+            .all(|i| i.additional_text_edits.as_ref().is_none_or(Vec::is_empty)),
+        "must not offer auto-import additionalTextEdits inside an `import` line, got: {items1:?}"
+    );
+
+    // 2. Outside `import` (in function body `val x = hel|`), auto-import completion still works.
+    let app_src_body = "\
+package app
+
+fun main(): Int {
+    val x = hel
+    return 0
+}
+";
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                app_uri.clone(),
+                "koven".to_owned(),
+                1,
+                app_src_body.to_owned(),
+            ),
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_publications(&client, 2);
+
+    let body_anchor = position_of(app_src_body, "hel", 0);
+    let body_pos = Position::new(body_anchor.line, body_anchor.character + 3);
+    send_request(
+        &client,
+        RequestId::from(1381_i32),
+        Completion::METHOD,
+        serde_json::to_value(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(app_uri),
+                position: body_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion in body"),
+    );
+    let resp2 = receive_response(&client);
+    let CompletionResponse::Array(items2) =
+        serde_json::from_value(resp2.response_result.expect("ok")).expect("items2")
+    else {
+        panic!("expected array");
+    };
+    let helper = items2
+        .iter()
+        .find(|i| i.label == "helper")
+        .expect("auto-import helper in body");
+    assert!(
+        helper
+            .additional_text_edits
+            .as_ref()
+            .is_some_and(|edits| edits
+                .iter()
+                .any(|e| e.new_text.contains("import lib.helper"))),
+        "expected auto-import edit for `helper` in body, got: {helper:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
