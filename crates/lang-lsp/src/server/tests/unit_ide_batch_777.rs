@@ -135,3 +135,111 @@ fun main(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn semantic_tokens_highlights_package_qualifiers_in_qualified_paths() {
+    use lsp_types::{
+        SemanticTokensParams, SemanticTokensResult, request::SemanticTokensFullRequest,
+    };
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let lib_uri: lsp_types::Uri = "file:///batch778_pkg_tokens/a/b/model.ko"
+        .parse()
+        .expect("lib uri");
+    let app_uri: lsp_types::Uri = "file:///batch778_pkg_tokens/app/main.ko"
+        .parse()
+        .expect("app uri");
+
+    let lib_src = "\
+package a.b
+
+public class Point(public val x: Int)
+public fun helper(): Int = 1
+";
+    let app_src = "\
+package app
+
+fun main(): Int {
+    val p: a.b.Point = a.b.Point(a.b.helper())
+    return p.x
+}
+";
+
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "a/b/model.ko", "uri": lib_uri.as_str(), "text": lib_src},
+                {"root": "src", "logicalPath": "app/main.ko", "uri": app_uri.as_str(), "text": app_src}
+            ]
+        }}})),
+    );
+    let pubs = receive_publications(&client, 2);
+    for p in &pubs {
+        assert!(
+            p.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            p.diagnostics
+        );
+    }
+
+    send_request(
+        &client,
+        RequestId::from(1350_i32),
+        SemanticTokensFullRequest::METHOD,
+        serde_json::to_value(SemanticTokensParams {
+            text_document: TextDocumentIdentifier::new(app_uri),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("semanticTokens"),
+    );
+    let resp = receive_response(&client);
+    let result: SemanticTokensResult =
+        serde_json::from_value(resp.response_result.expect("ok")).expect("tokens");
+    let SemanticTokensResult::Tokens(tokens) = result else {
+        panic!("expected full tokens");
+    };
+
+    // Decode absolute `(line, col, length, token_type)` tuples; TT_NAMESPACE == 0.
+    let mut decoded = Vec::new();
+    let mut line = 0u32;
+    let mut col = 0u32;
+    for tok in &tokens.data {
+        if tok.delta_line > 0 {
+            line += tok.delta_line;
+            col = tok.delta_start;
+        } else {
+            col += tok.delta_start;
+        }
+        decoded.push((line, col, tok.length, tok.token_type));
+    }
+
+    // All three `a.b.` occurrences on `val p: a.b.Point = a.b.Point(a.b.helper())` must emit TT_NAMESPACE (0).
+    for occ in 0..3 {
+        let ab_pos = position_of(app_src, "a.b.", occ);
+        assert!(
+            decoded.iter().any(|&(l, c, len, tt)| l == ab_pos.line
+                && c == ab_pos.character
+                && len == 1
+                && tt == 0),
+            "expected TT_NAMESPACE for `a` in occurrence #{occ} of `a.b.`, decoded: {decoded:?}"
+        );
+        assert!(
+            decoded.iter().any(|&(l, c, len, tt)| {
+                l == ab_pos.line && c == ab_pos.character + 2 && len == 1 && tt == 0
+            }),
+            "expected TT_NAMESPACE for `b` in occurrence #{occ} of `a.b.`, decoded: {decoded:?}"
+        );
+    }
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

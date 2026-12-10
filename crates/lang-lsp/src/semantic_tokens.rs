@@ -277,6 +277,9 @@ pub(crate) fn semantic_tokens_full(
                     record_span(sources, reference.span(), tt, mods, &mut raw)?;
                 }
             }
+            UnitReferenceTarget::Package(_) => {
+                record_span(sources, reference.span(), TT_NAMESPACE, 0, &mut raw)?;
+            }
             _ => {}
         }
     }
