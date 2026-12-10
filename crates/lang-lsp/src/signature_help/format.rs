@@ -598,3 +598,97 @@ pub(super) fn push_super_interface_signatures(
         }
     }
 }
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_nominal_static_signatures(
+    decl: &UnitDeclaration,
+    nominal: &UnitNominalSignature,
+    callee_name: &str,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    parsed_files: &[ParsedFile],
+    source_unit: SourceUnitId,
+    cursor_offset: usize,
+    entries: &mut Vec<SignatureEntry>,
+) {
+    let inside_decl =
+        crate::scope_query::is_inside_nominal_decl(parsed_files, decl, source_unit, cursor_offset);
+    for member in nominal.companion_members() {
+        if member.name() == callee_name
+            && (inside_decl || member.visibility() != DeclarationVisibility::Private)
+        {
+            entries.push(callable_signature_entry(member, typed, names));
+        }
+    }
+    if nominal.kind() == NominalKind::Object {
+        let mut seen_sigs = Vec::new();
+        for member in nominal.members() {
+            if member.name() == callee_name
+                && (inside_decl || member.visibility() != DeclarationVisibility::Private)
+            {
+                seen_sigs.push(super::callable_signature_key(member, typed, names, &[]));
+                entries.push(callable_signature_entry(member, typed, names));
+            }
+        }
+        for &iface_ty in nominal.interfaces() {
+            let Some(UnitTypeKind::Nominal {
+                declaration: iface_decl_id,
+                arguments: iface_args,
+            }) = typed.types().get(iface_ty)
+            else {
+                continue;
+            };
+            let Some(iface_decl) = names
+                .index()
+                .declarations()
+                .iter()
+                .find(|d| d.id() == *iface_decl_id)
+            else {
+                continue;
+            };
+            let Some(iface_nominal) = typed
+                .signatures()
+                .declaration(*iface_decl_id)
+                .and_then(|s| s.nominal())
+            else {
+                continue;
+            };
+            let iface_subst = [crate::ide_features::nominal_type_substitutions(
+                iface_nominal,
+                iface_args,
+            )];
+            let inside_iface = crate::scope_query::is_inside_nominal_decl(
+                parsed_files,
+                iface_decl,
+                source_unit,
+                cursor_offset,
+            );
+            for member in iface_nominal.members() {
+                if member.name() == callee_name
+                    && (inside_iface || member.visibility() != DeclarationVisibility::Private)
+                {
+                    let key = super::callable_signature_key(member, typed, names, &iface_subst);
+                    if !seen_sigs.contains(&key) {
+                        seen_sigs.push(key);
+                        entries.push(callable_signature_entry_with_substitutions(
+                            member,
+                            typed,
+                            names,
+                            &iface_subst,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    for case in nominal.enum_cases() {
+        if case.name() == callee_name && !case.payloads().is_empty() {
+            entries.push(fields_constructor_signature_entry(
+                case.name(),
+                case.payloads(),
+                typed,
+                names,
+            ));
+        }
+    }
+}

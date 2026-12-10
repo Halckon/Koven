@@ -478,3 +478,59 @@ fn signature_help_substitutes_generic_type_arguments_for_class_and_enum_case_con
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn signature_help_resolves_inherited_interface_methods_on_singleton_object() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let lib_uri: lsp_types::Uri = "file:///batch796_obj_iface_sig/lib.ko"
+        .parse()
+        .expect("uri");
+    let app_uri: lsp_types::Uri = "file:///batch796_obj_iface_sig/app.ko"
+        .parse()
+        .expect("uri");
+    let lib_source = concat!(
+        "package lib\n",
+        "public interface Greeter<T> {\n",
+        "    public fun greet(target: T): T = target\n",
+        "}\n",
+        "public object DefaultGreeter : Greeter<String> {}\n",
+    );
+    let app_source = concat!(
+        "package app\n",
+        "fun demo(): Int {\n",
+        "    val x = lib.DefaultGreeter.greet(\n",
+        "    return 0\n",
+        "}\n",
+    );
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "lib/lib.ko", "uri": lib_uri.as_str(), "text": lib_source},
+                {"root": "src", "logicalPath": "app/app.ko", "uri": app_uri.as_str(), "text": app_source}
+            ]
+        }}})),
+    );
+    let _ = receive_publications(&client, 2);
+
+    let call = position_of(app_source, "lib.DefaultGreeter.greet(", 0);
+    let pos = Position::new(
+        call.line,
+        call.character + "lib.DefaultGreeter.greet(".len() as u32,
+    );
+    let help = request_signature_help(&client, RequestId::from(60_i32), &app_uri, pos)
+        .expect("expected signatureHelp for inherited interface method on singleton object");
+    assert_eq!(help.signatures.len(), 1);
+    assert_eq!(
+        help.signatures[0].label, "fun greet(target: String): String",
+        "expected substituted inherited interface method signature on singleton object"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

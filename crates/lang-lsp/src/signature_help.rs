@@ -12,8 +12,8 @@ use lang_frontend::{
     },
     source::SourceId,
     type_checking::{
-        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature, UnitTypeId,
-        UnitTypeKind, UnitTypeParameterBound,
+        CompilationUnitTypes, ParameterMode, UnitCallableSignature, UnitTypeId, UnitTypeKind,
+        UnitTypeParameterBound,
     },
 };
 use lsp_types::SignatureHelp;
@@ -21,9 +21,9 @@ use lsp_types::SignatureHelp;
 use self::format::{
     SignatureEntry, active_named_argument, callable_signature_entry,
     callable_signature_entry_with_substitutions, collect_call_named_arguments,
-    construction_substitutions_for_callee, fields_constructor_signature_entry,
-    fields_constructor_signature_entry_with_substitutions, function_type_signature_entry,
-    push_decl_signature, push_decl_signature_with_substitutions, push_super_interface_signatures,
+    construction_substitutions_for_callee, fields_constructor_signature_entry_with_substitutions,
+    function_type_signature_entry, push_decl_signature, push_decl_signature_with_substitutions,
+    push_nominal_static_signatures, push_super_interface_signatures,
     select_active_signature_and_parameter,
 };
 use crate::{
@@ -734,47 +734,6 @@ fn resolve_dot_callee_signatures(
                 cursor_offset,
                 entries,
             );
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_nominal_static_signatures(
-    decl: &lang_frontend::name_resolution::UnitDeclaration,
-    nominal: &lang_frontend::type_checking::UnitNominalSignature,
-    callee_name: &str,
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    parsed_files: &[lang_frontend::parser::ParsedFile],
-    source_unit: SourceUnitId,
-    cursor_offset: usize,
-    entries: &mut Vec<SignatureEntry>,
-) {
-    let inside_decl = is_inside_nominal_decl(parsed_files, decl, source_unit, cursor_offset);
-    for member in nominal.companion_members() {
-        if member.name() == callee_name
-            && (inside_decl || member.visibility() != DeclarationVisibility::Private)
-        {
-            entries.push(callable_signature_entry(member, typed, names));
-        }
-    }
-    if nominal.kind() == NominalKind::Object {
-        for member in nominal.members() {
-            if member.name() == callee_name
-                && (inside_decl || member.visibility() != DeclarationVisibility::Private)
-            {
-                entries.push(callable_signature_entry(member, typed, names));
-            }
-        }
-    }
-    for case in nominal.enum_cases() {
-        if case.name() == callee_name && !case.payloads().is_empty() {
-            entries.push(fields_constructor_signature_entry(
-                case.name(),
-                case.payloads(),
-                typed,
-                names,
-            ));
         }
     }
 }
