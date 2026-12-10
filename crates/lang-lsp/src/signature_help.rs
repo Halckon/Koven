@@ -21,8 +21,9 @@ use lsp_types::SignatureHelp;
 use self::format::{
     SignatureEntry, active_named_argument, callable_signature_entry,
     callable_signature_entry_with_substitutions, collect_call_named_arguments,
-    construction_substitutions_for_callee, fields_constructor_signature_entry_with_substitutions,
-    function_type_signature_entry, push_decl_signature, push_decl_signature_with_substitutions,
+    construction_substitutions_for_callee, explicit_type_args_between,
+    fields_constructor_signature_entry_with_substitutions, function_type_signature_entry,
+    nominal_text_substitutions, push_decl_signature, push_decl_signature_with_substitutions,
     push_nominal_static_signatures, push_super_interface_signatures,
     select_active_signature_and_parameter,
 };
@@ -89,6 +90,7 @@ pub(crate) fn signature_help_at(
     let callee_idx = find_callee_token_before_paren(&tokens, open_idx)?;
     let callee_tok = tokens[callee_idx];
     let callee_name = &text[callee_tok.span().start()..callee_tok.span().end()];
+    let explicit_type_args = explicit_type_args_between(&tokens, callee_idx, open_idx, text);
 
     // Check if the active argument has a named argument prefix (`name = ...`), inspecting the
     // full token stream from the argument start so both `|left = 1` and `left = |1` highlight `left`.
@@ -162,6 +164,7 @@ pub(crate) fn signature_help_at(
                         typed,
                         names,
                         &subst,
+                        &explicit_type_args,
                         &mut entries,
                     );
                 }
@@ -368,12 +371,18 @@ pub(crate) fn signature_help_at(
                                 decl.id(),
                                 nominal,
                             );
+                            let text_subst = if subst.is_empty() {
+                                nominal_text_substitutions(nominal, &explicit_type_args)
+                            } else {
+                                BTreeMap::new()
+                            };
                             entries.push(fields_constructor_signature_entry_with_substitutions(
                                 case.name(),
                                 case.payloads(),
                                 typed,
                                 names,
                                 &subst,
+                                &text_subst,
                             ));
                         }
                     }
@@ -414,6 +423,7 @@ pub(crate) fn signature_help_at(
             text,
             receiver_tokens,
             callee_name,
+            &explicit_type_args,
             &mut entries,
         );
     }
@@ -443,7 +453,15 @@ pub(crate) fn signature_help_at(
                 && let Some(sig) = typed.signatures().declaration(decl.id())
             {
                 seen_decl_ids.push(decl.id());
-                push_decl_signature(&visible_name, sig, typed, names, &mut entries);
+                push_decl_signature_with_substitutions(
+                    &visible_name,
+                    sig,
+                    typed,
+                    names,
+                    &[],
+                    &explicit_type_args,
+                    &mut entries,
+                );
             }
         }
     }
@@ -547,6 +565,7 @@ fn resolve_dot_callee_signatures(
     text: &str,
     receiver_tokens: &[Lexeme],
     callee_name: &str,
+    explicit_type_args: &[String],
     entries: &mut Vec<SignatureEntry>,
 ) {
     let Some(recv_tok) = receiver_tokens.last() else {
@@ -605,7 +624,15 @@ fn resolve_dot_callee_signatures(
                 && accessible
                 && let Some(sig) = typed.signatures().declaration(decl.id())
             {
-                push_decl_signature(decl.name(), sig, typed, names, entries);
+                push_decl_signature_with_substitutions(
+                    decl.name(),
+                    sig,
+                    typed,
+                    names,
+                    &[],
+                    explicit_type_args,
+                    entries,
+                );
             }
         }
         if !entries.is_empty() {
@@ -700,6 +727,7 @@ fn resolve_dot_callee_signatures(
                     decl,
                     nominal,
                     callee_name,
+                    explicit_type_args,
                     typed,
                     names,
                     parsed_files,
@@ -727,6 +755,7 @@ fn resolve_dot_callee_signatures(
                 decl,
                 nominal,
                 callee_name,
+                explicit_type_args,
                 typed,
                 names,
                 parsed_files,

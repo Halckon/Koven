@@ -284,9 +284,11 @@ fn super_interface_dot_completion_includes_inherited_default_methods_and_exclude
     });
     assert_eq!(echo_item.kind, Some(lsp_types::CompletionItemKind::METHOD));
     assert_eq!(echo_item.detail.as_deref(), Some("(v: Int) -> Int"));
+    // Frontend `super_call_candidates` filters `has_body()` before deduplicating, so `Base.ping`
+    // remains callable through `super<Sub>.ping()` even when `Sub` abstractly redeclares it.
     assert!(
-        !items.iter().any(|i| i.label == "ping"),
-        "abstract redeclaration `Sub.ping` must shadow `Base.ping` default on `super<Sub>.`, got {items:?}"
+        items.iter().any(|i| i.label == "ping"),
+        "ancestor default `Base.ping` remains callable via `super<Sub>.`, got {items:?}"
     );
 
     shutdown(&client);
@@ -337,10 +339,12 @@ fn super_interface_signature_help_resolves_inherited_default_and_skips_abstract_
         "}\n",
         "public interface Sub : Base<Int> {\n",
         "    public fun ping(x: Int): Int\n",
+        "    public fun onlyAbstract(x: Int): Int\n",
         "}\n",
         "public class Impl : Sub {\n",
         "    public override fun echo(v: Int): Int = super<Sub>.echo(\n",
         "    public override fun ping(x: Int): Int = x\n",
+        "    public override fun onlyAbstract(x: Int): Int = x\n",
         "}\n",
     );
     send_notification(
@@ -372,7 +376,7 @@ fn super_interface_signature_help_resolves_inherited_default_and_skips_abstract_
         echo_help.signatures[0].label
     );
 
-    // 2. `super<Sub>.ping(` is redeclared abstract in `Sub`, so it must NOT return `Base.ping`.
+    // 2. `super<Sub>.onlyAbstract(` has no default implementation anywhere, so it must return None.
     let ping_uri: lsp_types::Uri = "file:///workspace/app/super_sig_ping.ko"
         .parse()
         .expect("uri");
@@ -384,10 +388,12 @@ fn super_interface_signature_help_resolves_inherited_default_and_skips_abstract_
         "}\n",
         "public interface Sub : Base<Int> {\n",
         "    public fun ping(x: Int): Int\n",
+        "    public fun onlyAbstract(x: Int): Int\n",
         "}\n",
         "public class Impl : Sub {\n",
         "    public override fun echo(v: Int): Int = v\n",
-        "    public override fun ping(x: Int): Int = super<Sub>.ping(\n",
+        "    public override fun ping(x: Int): Int = x\n",
+        "    public override fun onlyAbstract(x: Int): Int = super<Sub>.onlyAbstract(\n",
         "}\n",
     );
     send_notification(
@@ -405,15 +411,15 @@ fn super_interface_signature_help_resolves_inherited_default_and_skips_abstract_
     );
     let _ = receive_diagnostics(&client);
 
-    let ping_call = position_of(ping_source, "super<Sub>.ping(", 0);
+    let ping_call = position_of(ping_source, "super<Sub>.onlyAbstract(", 0);
     let ping_pos = Position::new(
         ping_call.line,
-        ping_call.character + "super<Sub>.ping(".len() as u32,
+        ping_call.character + "super<Sub>.onlyAbstract(".len() as u32,
     );
     let ping_help = request_signature_help(&client, RequestId::from(41_i32), &ping_uri, ping_pos);
     assert!(
         ping_help.is_none(),
-        "abstract redeclaration `Sub.ping` must shadow `Base.ping` in `super<Sub>.ping(`, got {ping_help:?}"
+        "abstract-only `Sub.onlyAbstract` has no default implementation, got {ping_help:?}"
     );
 
     shutdown(&client);

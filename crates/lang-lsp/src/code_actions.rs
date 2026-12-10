@@ -123,19 +123,14 @@ pub(crate) fn code_actions(
                     in_type.then_some(Namespace::Type)
                 })
             });
-            let next_tok_kind =
-                lang_frontend::lexer::lex(sources, source_id)
-                    .ok()
-                    .and_then(|lexed| {
-                        lexed
-                            .lexemes()
-                            .iter()
-                            .find(|tok| {
-                                !matches!(tok.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof)
-                                    && tok.span().start() >= span.end()
-                            })
-                            .map(|tok| tok.kind())
-                    });
+            let lexemes = lang_frontend::lexer::lex(sources, source_id)
+                .map(|lexed| lexed.lexemes().to_vec())
+                .unwrap_or_default();
+            let next_tok_idx = lexemes.iter().position(|tok| {
+                !matches!(tok.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof)
+                    && tok.span().start() >= span.end()
+            });
+            let next_tok_kind = next_tok_idx.map(|i| lexemes[i].kind());
             let followed_by_dot = matches!(
                 next_tok_kind,
                 Some(LexemeKind::Token(TokenKind::Symbol(Symbol::Dot)))
@@ -144,12 +139,8 @@ pub(crate) fn code_actions(
                 next_tok_kind,
                 Some(LexemeKind::Token(TokenKind::Symbol(Symbol::ColonColon)))
             );
-            let followed_by_call = matches!(
-                next_tok_kind,
-                Some(LexemeKind::Token(TokenKind::Symbol(
-                    Symbol::LeftParen | Symbol::Less
-                )))
-            );
+            let followed_by_call =
+                is_call_callee_position(parsed_file, &lexemes, next_tok_idx, span);
 
             // Collect all unique importable FQNs matching `ident` and namespace in other packages.
             let mut candidates: BTreeSet<String> = BTreeSet::new();
@@ -730,10 +721,101 @@ fn insertion_after_header_span(
     }
 }
 
+fn is_call_callee_position(
+    parsed_file: Option<&ParsedFile>,
+    lexemes: &[lang_frontend::lexer::Lexeme],
+    next_tok_idx: Option<usize>,
+    span: lang_frontend::source::Span,
+) -> bool {
+    if let Some(parsed) = parsed_file {
+        let exprs = parsed.ast().expressions();
+        let unwrap_group_span = |mut id: lang_frontend::ast::ExpressionId| loop {
+            let Ok(node) = exprs.get(id) else {
+                break None;
+            };
+            match node.payload() {
+                lang_frontend::parser::Expression::Group { expression } => id = *expression,
+                lang_frontend::parser::Expression::Name => break Some(node.span()),
+                _ => break None,
+            }
+        };
+        let is_ast_callee = exprs.iter().any(|(_, node)| {
+            matches!(
+                node.payload(),
+                lang_frontend::parser::Expression::Call { callee, .. }
+                    if unwrap_group_span(*callee) == Some(span)
+            )
+        });
+        if is_ast_callee {
+            return true;
+        }
+        let is_binary_operand = exprs.iter().any(|(_, node)| {
+            matches!(
+                node.payload(),
+                lang_frontend::parser::Expression::Binary { left, right, .. }
+                    if unwrap_group_span(*left) == Some(span)
+                        || unwrap_group_span(*right) == Some(span)
+            )
+        });
+        if is_binary_operand {
+            return false;
+        }
+    }
+    let Some(next_idx) = next_tok_idx else {
+        return false;
+    };
+    match lexemes[next_idx].kind() {
+        LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen | Symbol::LeftBrace)) => true,
+        LexemeKind::Token(TokenKind::Symbol(Symbol::Less)) => {
+            let mut depth = 0usize;
+            for (idx, tok) in lexemes.iter().enumerate().skip(next_idx) {
+                match tok.kind() {
+                    LexemeKind::Trivia(_) => {}
+                    LexemeKind::Eof => return false,
+                    LexemeKind::Token(TokenKind::Symbol(Symbol::Less)) => depth += 1,
+                    LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return lexemes[idx + 1..]
+                                .iter()
+                                .find(|t| {
+                                    !matches!(t.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof)
+                                })
+                                .is_some_and(|t| {
+                                    matches!(
+                                        t.kind(),
+                                        LexemeKind::Token(TokenKind::Symbol(
+                                            Symbol::LeftParen | Symbol::LeftBrace
+                                        ))
+                                    )
+                                });
+                        }
+                    }
+                    LexemeKind::Token(TokenKind::Symbol(
+                        Symbol::Semicolon | Symbol::LeftBrace | Symbol::RightBrace | Symbol::Equal,
+                    )) => return false,
+                    _ => {}
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
 fn build_single_file_edit(
     uri: &Uri,
     doc_version: Option<i32>,
     edit: TextEdit,
+    supports_document_changes: bool,
+) -> WorkspaceEdit {
+    build_single_file_edits(uri, doc_version, vec![edit], supports_document_changes)
+}
+
+pub(super) fn build_single_file_edits(
+    uri: &Uri,
+    doc_version: Option<i32>,
+    edits: Vec<TextEdit>,
     supports_document_changes: bool,
 ) -> WorkspaceEdit {
     if supports_document_changes {
@@ -744,14 +826,14 @@ fn build_single_file_edit(
                         uri: uri.clone(),
                         version: doc_version,
                     },
-                    edits: vec![OneOf::Left(edit)],
+                    edits: edits.into_iter().map(OneOf::Left).collect(),
                 }),
             ])),
             ..WorkspaceEdit::default()
         }
     } else {
         #[allow(clippy::mutable_key_type)]
-        let changes = HashMap::from([(uri.clone(), vec![edit])]);
+        let changes = HashMap::from([(uri.clone(), edits)]);
         WorkspaceEdit {
             changes: Some(changes),
             ..WorkspaceEdit::default()

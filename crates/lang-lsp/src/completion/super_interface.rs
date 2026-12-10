@@ -43,6 +43,9 @@ pub(super) fn add_super_interface_completions(
 
     let direct_subst = [base_subst.clone()];
     for member in iface_nominal.members() {
+        if crate::scope_query::is_abstract_interface_method(parsed_files, member.name_span()) {
+            continue;
+        }
         let key = (
             member.name().to_owned(),
             crate::signature_help::callable_signature_key(member, typed, names, &direct_subst),
@@ -78,6 +81,9 @@ pub(super) fn add_super_interface_completions(
             base_subst.clone(),
         ];
         for member in super_nominal.members() {
+            if crate::scope_query::is_abstract_interface_method(parsed_files, member.name_span()) {
+                continue;
+            }
             let key = (
                 member.name().to_owned(),
                 crate::signature_help::callable_signature_key(member, typed, names, &subst),

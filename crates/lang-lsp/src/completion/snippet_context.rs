@@ -37,15 +37,52 @@ pub(super) fn is_inside_package_or_import_header(
             return true;
         }
     }
+    let sources = snapshot.name_snapshot().sources();
     let line_start = text[..clamped].rfind('\n').map_or(0, |i| i + 1);
-    let trimmed_line = text[line_start..clamped].trim_start();
-    trimmed_line.starts_with("import ")
-        || trimmed_line.starts_with("import\t")
-        || trimmed_line.starts_with("package ")
-        || trimmed_line.starts_with("package\t")
+    let Ok(lexed) = lex(sources, source_id) else {
+        return false;
+    };
+    let line_tokens: Vec<Lexeme> = lexed
+        .lexemes()
+        .iter()
+        .copied()
+        .filter(|tok| {
+            !matches!(tok.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof)
+                && tok.span().start() >= line_start
+                && tok.span().start() < clamped
+        })
+        .collect();
+    let seg_start = line_tokens
+        .iter()
+        .rposition(|tok| {
+            matches!(
+                tok.kind(),
+                LexemeKind::Token(TokenKind::Symbol(Symbol::Semicolon))
+            )
+        })
+        .map_or(0, |idx| idx + 1);
+    let seg = &line_tokens[seg_start..];
+    let Some(first) = seg.first() else {
+        return false;
+    };
+    let starts_header = matches!(
+        first.kind(),
+        LexemeKind::Token(TokenKind::Keyword(Keyword::Package | Keyword::Import))
+    );
+    starts_header
+        && seg[1..].iter().all(|tok| {
+            matches!(
+                tok.kind(),
+                LexemeKind::Token(
+                    TokenKind::Identifier
+                        | TokenKind::Keyword(Keyword::As)
+                        | TokenKind::Symbol(Symbol::Dot | Symbol::Star)
+                )
+            )
+        })
 }
 
-/// 判断光标是否位于声明名称位置（紧跟 `fun`/`val`/`var`/`class`/`interface`/`object`/`typealias`）。
+/// 判断光标是否位于声明名称位置（紧跟 `fun`/`val`/`var`/`class`/`interface`/`object`/`typealias`，支持 `fun <T> name`）。
 pub(super) fn is_declaration_name_position(
     snapshot: &UnitAnalysisSnapshot,
     source_id: SourceId,
@@ -64,20 +101,34 @@ pub(super) fn is_declaration_name_position(
     while before > 0 && (bytes[before - 1].is_ascii_alphanumeric() || bytes[before - 1] == b'_') {
         before -= 1;
     }
-    prev_same_line_token(lexed.lexemes(), text, before).is_some_and(|tok| {
-        matches!(
-            tok.kind(),
-            LexemeKind::Token(TokenKind::Keyword(
-                Keyword::Fun
-                    | Keyword::Val
-                    | Keyword::Var
-                    | Keyword::Class
-                    | Keyword::Interface
-                    | Keyword::Object
-                    | Keyword::Typealias
-            ))
-        )
-    })
+    let lexemes = lexed.lexemes();
+    let Some(prev_idx) = prev_same_line_token_index(lexemes, text, before) else {
+        return false;
+    };
+    match lexemes[prev_idx].kind() {
+        LexemeKind::Token(TokenKind::Keyword(
+            Keyword::Fun
+            | Keyword::Val
+            | Keyword::Var
+            | Keyword::Class
+            | Keyword::Interface
+            | Keyword::Object
+            | Keyword::Typealias,
+        )) => true,
+        LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => {
+            skip_decl_type_params_backwards(lexemes, text, prev_idx)
+                .and_then(|lt_idx| {
+                    prev_same_line_token(lexemes, text, lexemes[lt_idx].span().start())
+                })
+                .is_some_and(|tok| {
+                    matches!(
+                        tok.kind(),
+                        LexemeKind::Token(TokenKind::Keyword(Keyword::Fun))
+                    )
+                })
+        }
+        _ => false,
+    }
 }
 
 /// 在 `package`/`import` 语句、声明名称、`::` 可调用引用或已有 `(` / `<...>(` 之前抑制函数调用括号片段，避免插入非法或重复括号。
@@ -160,6 +211,10 @@ fn next_same_line_token_index(lexemes: &[Lexeme], text: &str, start_byte: usize)
 }
 
 fn prev_same_line_token(lexemes: &[Lexeme], text: &str, end_byte: usize) -> Option<Lexeme> {
+    prev_same_line_token_index(lexemes, text, end_byte).map(|idx| lexemes[idx])
+}
+
+fn prev_same_line_token_index(lexemes: &[Lexeme], text: &str, end_byte: usize) -> Option<usize> {
     let mut idx = lexemes.partition_point(|l| l.span().end() <= end_byte);
     while idx > 0 {
         idx -= 1;
@@ -173,9 +228,33 @@ fn prev_same_line_token(lexemes: &[Lexeme], text: &str, end_byte: usize) -> Opti
             }
             return None;
         }
-        return Some(tok);
+        return Some(idx);
     }
     None
+}
+
+fn skip_decl_type_params_backwards(lexemes: &[Lexeme], text: &str, gt_idx: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut idx = gt_idx;
+    while idx > 0 && depth > 0 {
+        idx -= 1;
+        let tok = lexemes[idx];
+        match tok.kind() {
+            LexemeKind::Eof => continue,
+            LexemeKind::Trivia(_) => {
+                if !is_inline_skippable_trivia(tok, text) {
+                    return None;
+                }
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Less)) => depth -= 1,
+            LexemeKind::Token(TokenKind::Symbol(
+                Symbol::Semicolon | Symbol::LeftBrace | Symbol::RightBrace | Symbol::Equal,
+            )) => return None,
+            _ => {}
+        }
+    }
+    (depth == 0).then_some(idx)
 }
 
 fn followed_by_generic_call_args(lexemes: &[Lexeme], text: &str, lt_idx: usize) -> bool {

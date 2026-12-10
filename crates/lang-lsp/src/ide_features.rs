@@ -702,7 +702,7 @@ pub(crate) fn format_unit_type(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, &[], &[], false, 0)
+    format_unit_type_depth(ty, typed, names, &[], None, &[], false, 0)
 }
 
 /// 按由内向外的分层替换表并行格式化 `UnitTypeId`（每层替换只向更外层继续，避免自指 `T -> T` 递归溢出）。
@@ -712,7 +712,27 @@ pub(crate) fn format_unit_type_with_substitutions(
     names: &CompilationUnitNames,
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, substitutions, &[], false, 0)
+    format_unit_type_depth(ty, typed, names, substitutions, None, &[], false, 0)
+}
+
+/// 在分层 `UnitTypeId` 替换之外叠加显式类型实参文本替换（用于未闭合泛型调用恢复路径）。
+pub(crate) fn format_unit_type_with_text_substitutions(
+    ty: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    text_substitutions: &BTreeMap<UnitSymbolId, String>,
+) -> Option<String> {
+    format_unit_type_depth(
+        ty,
+        typed,
+        names,
+        substitutions,
+        Some(text_substitutions),
+        &[],
+        false,
+        0,
+    )
 }
 
 /// 供签名键比较使用的规范化格式化：将方法级泛型类型参数按位置规范化为 `#0`、`#1`…，并保留名义类型声明身份以区分跨包同名类型。
@@ -723,14 +743,25 @@ pub(crate) fn format_unit_type_for_signature_key(
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
     method_type_params: &[UnitSymbolId],
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, substitutions, method_type_params, true, 0)
+    format_unit_type_depth(
+        ty,
+        typed,
+        names,
+        substitutions,
+        None,
+        method_type_params,
+        true,
+        0,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn format_unit_type_depth(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    text_substitutions: Option<&BTreeMap<UnitSymbolId, String>>,
     method_type_params: &[UnitSymbolId],
     canonical_identity: bool,
     depth: usize,
@@ -746,6 +777,7 @@ fn format_unit_type_depth(
                 typed,
                 names,
                 substitutions,
+                text_substitutions,
                 method_type_params,
                 canonical_identity,
                 depth + 1,
@@ -771,6 +803,7 @@ fn format_unit_type_depth(
                     typed,
                     names,
                     substitutions,
+                    text_substitutions,
                     method_type_params,
                     canonical_identity,
                     depth + 1,
@@ -787,6 +820,7 @@ fn format_unit_type_depth(
                 typed,
                 names,
                 substitutions,
+                text_substitutions,
                 method_type_params,
                 canonical_identity,
                 depth + 1,
@@ -819,6 +853,7 @@ fn format_unit_type_depth(
                         typed,
                         names,
                         substitutions,
+                        text_substitutions,
                         method_type_params,
                         canonical_identity,
                         depth + 1,
@@ -842,6 +877,7 @@ fn format_unit_type_depth(
                         typed,
                         names,
                         substitutions,
+                        text_substitutions,
                         method_type_params,
                         canonical_identity,
                         depth + 1,
@@ -855,6 +891,7 @@ fn format_unit_type_depth(
             typed,
             names,
             substitutions,
+            text_substitutions,
             method_type_params,
             canonical_identity,
             depth + 1,
@@ -867,6 +904,7 @@ fn format_unit_type_depth(
                         typed,
                         names,
                         rest,
+                        text_substitutions,
                         method_type_params,
                         canonical_identity,
                         depth + 1,
@@ -877,10 +915,14 @@ fn format_unit_type_depth(
                     typed,
                     names,
                     rest,
+                    text_substitutions,
                     method_type_params,
                     canonical_identity,
                     depth,
                 );
+            }
+            if let Some(text_target) = text_substitutions.and_then(|map| map.get(sym)) {
+                return Some(text_target.clone());
             }
             if let Some(idx) = method_type_params.iter().position(|tp| tp == sym) {
                 return Some(format!("#{idx}"));

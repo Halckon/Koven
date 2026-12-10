@@ -754,6 +754,15 @@ fn scope_completions(
     // 1. Lexically enclosing local scopes (innermost -> outermost; excludes self-initializer).
     for (sym_id, sym) in local_symbols_in_scope(names, parsed_file, source_unit, source_id, offset)
     {
+        if sym.is_synthetic()
+            && sym.kind() == FrontSymbolKind::LambdaParameter
+            && !typed.is_some_and(|t| {
+                t.symbol_type(UnitSymbolId::new(source_unit, sym_id))
+                    .is_some_and(|ty| !matches!(t.types().get(ty), Some(UnitTypeKind::Error)))
+            })
+        {
+            continue;
+        }
         if !matches_prefix(sym.name(), &prefix_lower) {
             continue;
         }
