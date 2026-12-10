@@ -133,9 +133,17 @@ fn thread_build_fails_with_a_structured_error() {
         "import koven.concurrent.*\nfun main(): Unit {\n    val worker = thread(move { 1 })\n    val n = worker.join()\n}\n",
     )
     .unwrap();
-    let output = run([OsStr::new("build"), source.as_os_str()]);
+    let executable = directory.join("worker");
+    let output = run([
+        OsStr::new("build"),
+        source.as_os_str(),
+        OsStr::new("-o"),
+        executable.as_os_str(),
+    ]);
     let errors = String::from_utf8(output.stderr).unwrap();
+    // 失败须来自后端边界（而非用法错误或前端诊断），且不 panic。
     assert_eq!(output.status.code(), Some(2), "{errors}");
+    assert!(errors.contains("native build failed"), "{errors}");
     assert!(!errors.contains("panicked"), "{errors}");
 }
 
