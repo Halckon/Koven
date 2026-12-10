@@ -7,7 +7,9 @@
 
 - **名称**：`Thread` 与 spawn 原语 `concurrentThreadSpawn` 是不进入全局查找的隐藏外部符号。宿主授权的
   `koven/concurrent/concurrent.ko`（按实际 `SourceId`）所在 package 经 exact、wildcard 或同 package 查找导出
-  `Thread`，优先级在源码声明之后、内建环境之前；原语只在该源内解析。未授权的同名 package 不获得导出。
+  `Thread`（`names/export.rs`）：同 package 内导出优先、同名源码顶层声明报 L0150；其余文件按
+  automatic/exact 声明 → exact 导出 → wildcard 查找，exact 冲突报 L0150、wildcard 歧义报 L0151，都在内建
+  环境之前。原语只在该源内解析。未授权的同名 package 不获得导出。
 - **thread**：授权源以普通泛型签名声明 `thread`；推导与 `Transferable` 上界复用泛型调用路径。unit 调用候选只对
   授权源中的这一声明给第 0 形参加跨线程 effect，L0139 复用既有 capture 检查。
 - **Thread<T>**：`IntrinsicTypeConstructor::Thread`，MoveOnly、不可转移、确定不满足 Equatable，资源分类见

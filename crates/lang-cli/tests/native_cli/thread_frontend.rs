@@ -138,3 +138,120 @@ fn thread_build_fails_with_a_structured_error() {
     assert_eq!(output.status.code(), Some(2), "{errors}");
     assert!(!errors.contains("panicked"), "{errors}");
 }
+
+/// 以项目模式检查多个源文件（路径相对 `src`），返回退出码与 stderr。
+fn check_project(files: &[(&str, &str)]) -> (Option<i32>, String) {
+    let directory = TestDirectory::create();
+    for (relative, text) in files {
+        let path = directory.join(&format!("src/{relative}"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+    }
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"thread-names\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    let output = run([
+        OsStr::new("check"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+    ]);
+    (
+        output.status.code(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// 导出的 `Thread` 与源码声明遵守同一套 import 冲突规则：不能借导出静默压过
+/// wildcard 歧义（L0151）、exact 冲突或同 package 的同名声明（L0150）。
+#[test]
+fn exported_thread_obeys_import_conflict_rules() {
+    const LIB: (&str, &str) = (
+        "lib/L.ko",
+        "package lib\npublic class Thread<T>(val v: Int)\n",
+    );
+    for (name, files, code) in [
+        (
+            "wildcard",
+            vec![
+                LIB,
+                (
+                    "app/Main.ko",
+                    "package app\nimport lib.*\nimport koven.concurrent.*\nfun keep(w: Thread<Int>): Unit {}\nfun main(): Unit {}\n",
+                ),
+            ],
+            "L0151",
+        ),
+        (
+            "exact-after",
+            vec![
+                LIB,
+                (
+                    "app/Main.ko",
+                    "package app\nimport lib.Thread\nimport koven.concurrent.Thread\nfun main(): Unit {}\n",
+                ),
+            ],
+            "L0150",
+        ),
+        (
+            "exact-before",
+            vec![
+                LIB,
+                (
+                    "app/Main.ko",
+                    "package app\nimport koven.concurrent.Thread\nimport lib.Thread\nfun main(): Unit {}\n",
+                ),
+            ],
+            "L0150",
+        ),
+        (
+            "local",
+            vec![(
+                "app/Main.ko",
+                "package app\nimport koven.concurrent.Thread\nclass Thread<T>(val v: Int)\nfun main(): Unit {}\n",
+            )],
+            "L0150",
+        ),
+        (
+            "forged-package",
+            vec![
+                (
+                    "koven/concurrent/F.ko",
+                    "package koven.concurrent\nclass Thread<T>(val v: Int)\n",
+                ),
+                ("app/Main.ko", "package app\nfun main(): Unit {}\n"),
+            ],
+            "L0150",
+        ),
+    ] {
+        let (status, errors) = check_project(&files);
+        assert_eq!(status, Some(1), "{name}: {errors}");
+        assert!(
+            errors.contains(&format!("error[{code}]")),
+            "{name}: {errors}"
+        );
+    }
+}
+
+/// exact import 的别名与源码声明一样遮蔽内建名。
+#[test]
+fn exported_thread_alias_shadows_builtin_names() {
+    let (status, codes, errors) = check_codes(
+        "alias",
+        "import koven.concurrent.Thread as Int\nimport koven.concurrent.thread\nfun main(): Unit {\n    val worker: Int<Long> = thread(move { 1L })\n}\n",
+    );
+    assert_eq!(status, Some(0), "{codes:?} {errors}");
+}
+
+/// `Thread` 只能由 `thread` 创建：构造调用报结构化诊断（L0143），不进入内部错误。
+#[test]
+fn thread_is_not_constructible() {
+    let (status, codes, errors) = check_codes(
+        "construct",
+        "import koven.concurrent.*\nfun main(): Unit {\n    val worker = Thread(1)\n}\n",
+    );
+    assert_eq!(status, Some(1), "{errors}");
+    assert!(codes.iter().any(|code| code == "L0143"), "{errors}");
+}

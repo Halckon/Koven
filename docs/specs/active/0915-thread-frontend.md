@@ -32,13 +32,16 @@ fun main() {
   `own fun join()` 消费 `this` 后仍会执行 `deinit`（等于再 join 一次），且句柄字段没有不可伪造的类型。
 - **名称来源**：`Thread` 不进入全局内建查找。宿主加载并授权的标准源 `koven/concurrent/concurrent.ko`
   （`package koven.concurrent`）把它作为包成员导出；只有 exact 或 wildcard import 该包才能解析。
-  用户源声明同名 package 不获得该导出（授权绑定实际 `SourceId`，不看包名或路径）。
+  用户源声明同名 package 不获得该导出（授权绑定实际 `SourceId`，不看包名或路径）；该 package 内与导出
+  同名的源码顶层声明报 L0150。导出与源码声明同处一套文件绑定规则：exact 冲突报 L0150，wildcard 与其他
+  package 同名声明歧义报 L0151，exact import 别名照常遮蔽内建名。
 - **`thread`**：在该标准源中以普通泛型签名声明
   `fun <T : Transferable> thread(own body: move () -> T): Thread<T>`，推导复用 SPEC-0914，
   `T` 的 `Transferable` 检查复用上界检查。只有授权源中的这一声明的第 0 个形参获得编译器绑定的
   cross-thread effect（Guide 07），capture 不满足 `Transferable` 时由既有所有权检查报 L0139。
   函数体调用隐藏原语 `concurrentThreadSpawn(body)`，该原语只在授权源内可解析；
   切片 2 在调用点按具体闭包单态化（ADR-0045 第 1–2 层），不降级该函数体。
+- **构造**：`Thread` 没有构造器，`Thread(...)` 报 L0143。
 - **`join`**：`Thread<T>` 的内建成员 `join(): T`，消费接收者（`Value` 交付），不接受类型实参或实参。
 - **析构**：`Thread<T>` 按资源类型参与词法作用域析构（隐式 join 有可观察的阻塞效果，不得提前析构）。
   2026-12-10 用户裁定，Guide v0.71 修订 Guide 10 资源类型定义与 Guide 13 隐式 join。
@@ -58,11 +61,16 @@ channel（`Channel`/`Sender`/`Receiver`/`channel`）的前端与 lowering（随 
 
 ## 验收
 
-- `native_cli thread_frontend` 5 项：wildcard/exact import 与隐式 join 写法 `check` 通过；未 import 时
+- `native_cli thread_frontend` 8 项：wildcard/exact import 与隐式 join 写法 `check` 通过；未 import 时
   `thread`/`Thread` 都报 L0080；Rc capture 报 L0139，`Rc`/`Thread` 尾值报 L0141，join 后再 join 报 L0131；
-  用户自定义同签名 `thread` 不获得跨线程检查；`build` 返回退出码 2 的结构化失败、无 panic。
-- `lang-frontend thread_frontend_types` 2 项：`Thread<Int>` 与持有它的 class 分类为资源；未授权的同名
-  package 不导出 `Thread`。
+  用户自定义同签名 `thread` 不获得跨线程检查；`build` 返回退出码 2 的结构化失败、无 panic；项目模式下
+  导出与 `lib.Thread` 的 wildcard 歧义（L0151）、两种顺序的 exact 冲突与本地同名类（L0150）、伪造
+  `package koven.concurrent` 的同名类（L0150）；`import koven.concurrent.Thread as Int` 遮蔽内建 `Int`；
+  `Thread(1)` 报 L0143。
+- 独立复审（新上下文）发现上述导出冲突被静默吞掉、`Thread(1)` 进入内部错误、未授权测试断言过弱，
+  均已先补失败测试再修复；未授权测试改为断言 L0080 落在用户源的 `Thread` 上。
+- `lang-frontend thread_frontend_types` 2 项：`Thread<Int>` 与持有它的 class 分类为资源；未授权时用户源的
+  `Thread` 报 L0080。
 - `standard_environments` 快照：`Thread`、`concurrentThreadSpawn` 有编译器绑定且不进入全局查找。
 - 标准源身份、排序与 D10 项目范围计数（concurrent 源 `(1, 0, 1, 0, 1)`，实参合同 272→273）同步。
 - 本地 macOS：`cargo test -p lang-frontend` 全部通过；`native_cli` 全量（`--test-threads=4`）通过；

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 mod builtin;
+mod export;
 mod member_lookup;
 #[path = "qualified.rs"]
 mod qualified;
@@ -171,6 +172,7 @@ impl<'a> UnitResolver<'a> {
     fn run(mut self) -> Result<CompilationUnitNames, CompilationUnitNameError> {
         self.build_automatic_bindings();
         self.report_builtin_conflicts()?;
+        self.report_export_conflicts()?;
         self.resolve_imports()?;
         self.resolve_qualified_paths()?;
         self.resolve_file_references()?;
@@ -405,10 +407,7 @@ impl<'a> UnitResolver<'a> {
                     UnitReferenceTarget::External(export),
                 ));
             }
-            self.bindings[source.index()]
-                .exports
-                .entry((namespace_rank(Namespace::Type), local_name.to_owned()))
-                .or_insert(export);
+            self.insert_exact_export(source, local_name, binding_span, export)?;
         }
         if !any_declared {
             self.push_diagnostic(
@@ -508,6 +507,11 @@ impl<'a> UnitResolver<'a> {
             }
             return Ok(());
         }
+        if self.bindings[source.index()].exports.contains_key(&key) {
+            // SPEC-0915：先 exact import 了同名导出类型；导出没有源码声明可作 label。
+            self.push_binding_conflict(span, &DeclarationBinding(Vec::new()))?;
+            return Ok(());
+        }
         self.bindings[source.index()].exact.insert(key, binding);
         Ok(())
     }
@@ -584,23 +588,23 @@ impl<'a> UnitResolver<'a> {
                             ));
                             continue;
                         }
-                        let mut lookup = self.lookup_file_binding(source, namespace, name);
+                        let mut lookup = self.lookup_file_target(source, namespace, name);
                         if lookup.is_none()
                             && namespace == Namespace::Value
                             && fallback.contains(&span_key(reference.span()))
                         {
                             namespace = Namespace::Type;
-                            lookup = self.lookup_file_binding(source, namespace, name);
+                            lookup = self.lookup_file_target(source, namespace, name);
                         }
                         match lookup {
-                            Some(Ok(binding)) => {
+                            Some(Ok(target)) => {
                                 self.suppressed_unresolved[source_index]
                                     .insert(span_key(reference.span()));
                                 self.references.push(UnitNameReference::new(
                                     source,
                                     reference.span(),
                                     Some(namespace),
-                                    binding.target(),
+                                    target,
                                 ));
                                 continue;
                             }
@@ -611,19 +615,6 @@ impl<'a> UnitResolver<'a> {
                                 UnitReferenceTarget::Unresolved
                             }
                             None => {
-                                // SPEC-0915：package 导出的编译器类型在源码声明之后、内建环境之前。
-                                if let Some(export) = self.imported_export(source, namespace, name)
-                                {
-                                    self.suppressed_unresolved[source_index]
-                                        .insert(span_key(reference.span()));
-                                    self.references.push(UnitNameReference::new(
-                                        source,
-                                        reference.span(),
-                                        Some(namespace),
-                                        UnitReferenceTarget::External(export),
-                                    ));
-                                    continue;
-                                }
                                 // 内建环境是最低优先级；Value→Type 回退与文件绑定相同。
                                 let namespace = reference.namespace();
                                 let builtin = self
@@ -661,38 +652,6 @@ impl<'a> UnitResolver<'a> {
             }
         }
         Ok(())
-    }
-
-    /// SPEC-0915：只有授权 `koven.concurrent` 源所在 package 导出编译器类型。
-    fn package_export(
-        &self,
-        package: PackageId,
-        namespace: Namespace,
-        name: &str,
-    ) -> Option<ExternalSymbolId> {
-        (self.concurrent_package == Some(package))
-            .then(|| self.environment.concurrent_export(namespace, name))
-            .flatten()
-    }
-
-    /// 文件经 exact、wildcard import 或同 package 可见的导出编译器类型。
-    fn imported_export(
-        &self,
-        source: SourceUnitId,
-        namespace: Namespace,
-        name: &str,
-    ) -> Option<ExternalSymbolId> {
-        let file = &self.bindings[source.index()];
-        if let Some(export) = file
-            .exports
-            .get(&(namespace_rank(namespace), name.to_owned()))
-        {
-            return Some(*export);
-        }
-        let own = self.index.source_units()[source.index()].package();
-        std::iter::once(own)
-            .chain(file.wildcards.iter().copied())
-            .find_map(|package| self.package_export(package, namespace, name))
     }
 
     fn lookup_file_binding(
@@ -734,8 +693,8 @@ impl<'a> UnitResolver<'a> {
             .sources
             .slice(reference.span())
             .map_err(NameResolutionError::from)?;
-        match self.lookup_file_binding(source, reference.namespace(), name) {
-            Some(Ok(binding)) => Ok(Some(binding.target())),
+        match self.lookup_file_target(source, reference.namespace(), name) {
+            Some(Ok(target)) => Ok(Some(target)),
             Some(Err(candidates)) => {
                 self.push_wildcard_ambiguity(reference.span(), &candidates)?;
                 Ok(Some(UnitReferenceTarget::Unresolved))

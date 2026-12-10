@@ -23,7 +23,11 @@ fn parse(sources: &mut SourceMap, path: &str, text: &str) -> ParsedFile {
 }
 
 /// 用户源与 concurrent 标准源组成一个 unit；`authorize` 决定宿主是否授权后者。
-fn unit(user: &str, authorize: bool) -> (Vec<String>, Option<CompilationUnitTypes>) {
+/// 诊断返回为 `code` 与（主 span 位于用户源时的）源码片段，以区分标准源自身的诊断。
+fn unit(
+    user: &str,
+    authorize: bool,
+) -> (Vec<(String, Option<String>)>, Option<CompilationUnitTypes>) {
     let mut sources = SourceMap::new();
     let parsed = [
         parse(&mut sources, "main.ko", user),
@@ -51,21 +55,24 @@ fn unit(user: &str, authorize: bool) -> (Vec<String>, Option<CompilationUnitType
     let index = index_compilation_unit(&sources, &inputs).expect("index");
     let resolved =
         resolve_compilation_unit_names(&sources, &inputs, &index, &names).expect("names");
+    let user = parsed[0].source_id();
+    let describe = |diagnostic: &lang_frontend::diagnostic::Diagnostic| {
+        let span = diagnostic.primary_span();
+        let text =
+            (span.source_id() == user).then(|| sources.slice(span).expect("span text").to_owned());
+        (diagnostic.code().to_string(), text)
+    };
     let codes = resolved
         .diagnostics()
         .iter()
-        .map(|diagnostic| diagnostic.code().to_string())
+        .map(describe)
         .collect::<Vec<_>>();
     if !codes.is_empty() {
         return (codes, None);
     }
     let names = resolved.validate().expect("valid names");
     let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).expect("types");
-    let codes = typed
-        .diagnostics()
-        .iter()
-        .map(|diagnostic| diagnostic.code().to_string())
-        .collect();
+    let codes = typed.diagnostics().iter().map(describe).collect();
     (codes, Some(typed))
 }
 
@@ -86,9 +93,11 @@ fn thread_and_its_holders_are_resource_types() {
     assert_eq!(typed.is_resource_type(holder.0.ty()), Some(true));
 }
 
-/// 导出绑定宿主授权的实际源：同名 package 未获授权时 `Thread` 不可解析，原语也不可调用。
+/// 导出绑定宿主授权的实际源：同名 package 未获授权时，用户源里的 `Thread` 本身不可解析
+/// （只看标准源中原语的 L0080 不够——那即便 `Thread` 泄漏也照样出现）。
 #[test]
 fn unauthorized_concurrent_package_exports_nothing() {
     let (codes, _) = unit(HOLDER, false);
-    assert!(codes.iter().any(|code| code == "L0080"), "{codes:?}");
+    let unresolved_thread = ("L0080".to_owned(), Some("Thread".to_owned()));
+    assert!(codes.contains(&unresolved_thread), "{codes:?}");
 }
