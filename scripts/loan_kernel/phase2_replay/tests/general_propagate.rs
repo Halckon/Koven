@@ -21,7 +21,8 @@ fun takeh(own h: H) {}\n\
 fun look(r: R): Boolean = true\n\
 fun two(own a: R, b: Int) {}\n\
 fun num(n: Int): Result<Int, Int> = Result.Ok(n)\n\
-fun view(h: H): borrow R from h = h.r\n";
+fun view(h: H): borrow R from h = h.r\n\
+fun takexs(own xs: List<R>) {}\n";
 
 fn judged(function: &str) -> Option<(&'static str, usize)> {
     let source = format!("{PRE}{function}\n");
@@ -108,6 +109,29 @@ fn propagation_exits_like_a_return_on_the_error_path() {
             "fun f(own r: Result<Int, String>): Result<Int, String> { val k = r?; return Result.Ok(k) }",
             None,
         ),
+        // 短路右操作数中的传播：Err 出口建在条件块里，汇合后 `g` 可能已移动（L0131 `g`）。
+        (
+            "fun f(own g: R, c: Boolean): Result<Int, Int> { if (c && num(1)? == 1) { take(g) }; take(g); return Result.Ok(1) }",
+            Some(("MOVE_UNAVAILABLE", 89)),
+        ),
+        // 循环条件与语句级 `if` 臂内的传播（L0131 `g`）。
+        (
+            "fun f(own g: R): Result<Int, Int> { while (num(1)? == 1) { take(g) }; return Result.Ok(1) }",
+            Some(("MOVE_UNAVAILABLE", 64)),
+        ),
+        (
+            "fun f(own g: R, c: Boolean): Result<Int, Int> { if (c) { num(1)?; take(g) }; take(g); return Result.Ok(1) }",
+            Some(("MOVE_UNAVAILABLE", 82)),
+        ),
+        // 借用式 `for` 体内的传播：Err 出口结束 source 借用；体内移交 source 仍冲突（L0135 `xs`）。
+        (
+            "fun f(own xs: List<R>): Result<Int, Int> { for (e in xs) { num(1)? }; takexs(xs); return Result.Ok(1) }",
+            None,
+        ),
+        (
+            "fun f(own xs: List<R>): Result<Int, Int> { for (e in xs) { num(1)?; takexs(xs) }; return Result.Ok(1) }",
+            Some(("LOAN_CONFLICT", 75)),
+        ),
     ] {
         assert_eq!(judged(function), expected, "{function}");
     }
@@ -115,17 +139,21 @@ fn propagation_exits_like_a_return_on_the_error_path() {
 
 #[test]
 fn propagation_shapes_the_projection_cannot_check_stay_out_of_scope() {
-    for function in [
+    for (function, reason) in [
         // 控制表达式臂内的传播（前端接受）。
-        "fun f(own g: R, c: Boolean): Result<Int, Int> { val k = if (c) num(1)? else 2; take(g); return Result.Ok(k) }",
+        (
+            "fun f(own g: R, c: Boolean): Result<Int, Int> { val k = if (c) num(1)? else 2; take(g); return Result.Ok(k) }",
+            "general: propagation exit",
+        ),
         // 借用形参的传播（前端 L0133）。
-        "fun f(r: Result<Int, String>): Result<Int, String> { val k = r?; return Result.Ok(k) }",
+        (
+            "fun f(r: Result<Int, String>): Result<Int, String> { val k = r?; return Result.Ok(k) }",
+            "general: consumes a borrowed parameter",
+        ),
     ] {
         let source = format!("{PRE}{function}\n");
-        assert!(
-            project_with_standard(&source, "p.ko", "f").is_err(),
-            "{function}"
-        );
+        let error = project_with_standard(&source, "p.ko", "f").err();
+        assert_eq!(error.as_deref(), Some(reason), "{function}");
     }
 }
 
