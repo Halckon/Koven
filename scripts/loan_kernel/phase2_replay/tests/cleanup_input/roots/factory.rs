@@ -1,5 +1,7 @@
 //! 从实际调用目标读取工厂的打印及返回资源的来源。
-use super::{Argument, BlockId, Local, Op, Outputs, SlotKey, Slots, Source, Span, Step, bytes};
+use super::{
+    Argument, BlockId, Local, Op, Outputs, Root, SlotKey, Slots, Source, Span, Step, bytes,
+};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::SymbolKind,
@@ -160,6 +162,7 @@ impl Source<'_> {
                 ty: slot_ty,
                 mutable: false,
                 scoped: true,
+                root: Root::Owned,
             },
         );
         let call_span = bytes(self.expression(expr)?.span());
@@ -289,6 +292,7 @@ impl Source<'_> {
                 ty: slot_ty,
                 mutable: false,
                 scoped: true,
+                root: Root::Owned,
             },
         );
         steps.push(Step {

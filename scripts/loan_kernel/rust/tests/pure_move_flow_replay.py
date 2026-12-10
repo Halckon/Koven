@@ -71,7 +71,7 @@ def rust_input(graph, source):
             raise ValueError(f"unsupported local: {local}")
         mutable = str(local.mutability == "Var").lower()
         scoped = str(bool(local.scope)).lower()
-        locals_rust.append(f"Local {{ ty: 0, mutable: {mutable}, scoped: {scoped} }}")
+        locals_rust.append(f"Local {{ ty: 0, mutable: {mutable}, scoped: {scoped}, root: Root::Owned }}")
 
     blocks_rust = []
     for block in graph.blocks.values():

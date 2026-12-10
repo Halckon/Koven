@@ -1,6 +1,6 @@
 //! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
 use crate::Failure;
-use crate::input::{Argument, BlockId, Edge, Field, Input, Mode, Op, Span, TypeClass};
+use crate::input::{Argument, BlockId, Edge, Field, Input, Mode, Op, Root, Span, TypeClass};
 use std::collections::VecDeque;
 
 #[derive(Debug)]
@@ -147,6 +147,14 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
     {
         return Err(Failure::Invalid("invalid local type"));
     }
+    // Exclusive 根可整值替换，Shared 根不可；两者都绑定调用者的 place，从入口开放。
+    if input.locals.iter().any(|local| match local.root {
+        Root::Owned => false,
+        Root::Exclusive => !local.mutable || local.scoped,
+        Root::Shared => local.mutable || local.scoped,
+    }) {
+        return Err(Failure::Invalid("根能力与可变性或寿命不符"));
+    }
     if input
         .callees
         .iter()
@@ -264,6 +272,12 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     if crate::ownership::borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
+    // 借用根不由本函数析构，清理计划不表达。
+    if input.locals.iter().any(|local| local.root != Root::Owned) {
+        return Err(Failure::Unsupported(
+            "Inout 与 Borrow 形参根只由 check_flow 检查",
+        ));
+    }
     if input
         .locals
         .iter()
@@ -331,7 +345,7 @@ pub(crate) fn validated_dag_order(input: &Input) -> Result<Vec<BlockId>, Failure
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::{Block, Local, Mode, Parameter, Statement};
+    use crate::input::{Block, Local, Mode, Parameter, Root, Statement};
 
     const END: Span = Span { start: 8, end: 8 };
 
@@ -344,6 +358,7 @@ mod tests {
                 Local {
                     ty: 0,
                     scoped: false,
+                    root: Root::Owned,
                     mutable: true
                 };
                 2
