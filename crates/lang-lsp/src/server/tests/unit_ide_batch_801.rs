@@ -304,3 +304,72 @@ fn declaration_name_completion_suppresses_auto_import_edits_and_call_snippets() 
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn inlay_hints_skips_synthetic_implicit_lambda_parameter() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///batch803_implicit_it_inlay/main.ko"
+        .parse()
+        .expect("uri");
+    let source = concat!(
+        "package app\n",
+        "fun apply(f: (Int) -> Int): Int = f(1)\n",
+        "fun demo(): Int {\n",
+        "    val explicit = apply({ x -> x + 1 })\n",
+        "    return apply({ it + 1 })\n",
+        "}\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    send_request(
+        &client,
+        RequestId::from(30_i32),
+        lsp_types::request::InlayHintRequest::METHOD,
+        serde_json::to_value(lsp_types::InlayHintParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range: lsp_types::Range::new(Position::new(0, 0), Position::new(10, 0)),
+            work_done_progress_params: Default::default(),
+        })
+        .expect("inlayHint params"),
+    );
+    let resp = receive_response(&client);
+    let hints: Option<Vec<lsp_types::InlayHint>> =
+        serde_json::from_value(resp.response_result.expect("inlayHint result"))
+            .expect("typed inlayHint");
+    let hints = hints.unwrap_or_default();
+
+    // Explicit lambda param `x` on line 3 MUST still receive `: Int`.
+    let x_pos = position_of(source, "{ x ->", 0);
+    assert!(
+        hints
+            .iter()
+            .any(|h| h.position.line == x_pos.line && h.position.character == x_pos.character + 3),
+        "explicit lambda parameter `x` must still receive an inlay hint, got {hints:?}"
+    );
+
+    // Implicit `it` lambda on line 4 MUST NOT receive any synthetic inlay hint on `{`.
+    let it_line = position_of(source, "{ it + 1 }", 0).line;
+    assert!(
+        !hints.iter().any(|h| h.position.line == it_line),
+        "implicit lambda parameter `it` must not emit a bogus inlay hint on `{{`, got {hints:?}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

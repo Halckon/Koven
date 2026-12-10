@@ -178,7 +178,9 @@ pub(crate) fn inlay_hints_for_source(
     let mut lexed_tokens: Option<Vec<Lexeme>> = None;
     let mut hints = Vec::new();
     for symbol in unit_names.resolution().symbols() {
-        if !crate::ide_features_kernel::is_inlay_hint_symbol_kind(symbol.kind()) {
+        if symbol.is_synthetic()
+            || !crate::ide_features_kernel::is_inlay_hint_symbol_kind(symbol.kind())
+        {
             continue;
         }
         let span = symbol.span();
