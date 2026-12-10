@@ -1872,4 +1872,4 @@ Err 出口只增加一条返回路径，判定只看之后的使用，故拒绝�
 
 ### 根能力（字段级 place K0）
 
-按[字段级 place](offline-kernel-field-places.md) K0，`Local` 增加 `root: Owned | Exclusive | Shared`。Exclusive（Inout 形参槽）须可变，Shared（Borrow 形参槽）须不可变，两者都是入口开放的根槽，否则输入无效。`check_flow` 拒绝从这两类根移出 MoveOnly 值，覆盖 `Move`、`Transfer`/`BindOwn` 来源、`ReplaceFrom` 来源与 Own 实参，拒绝码为 `MOVE_BORROWED`（前端 L0133），被拒绝的移出视为未发生；清理计划、逐条诊断、移动来源与路径事件等其余入口对这两类根报告不支持。宿主把 MoveOnly 的 Inout 形参槽标为 Exclusive，并保留原有的移出拦截作为第二道防线；Borrow 形参暂不建槽，留待 K2。内核测试 `root_capability` 覆盖五类移出、循环回边上“被拒绝的移出不清空根”、共享与独占使用、能力校验及其余入口；七项变异均被测出。语料可对照数不变（941），0 不一致。
+按字段级 place 提案（PR #770，待合并）的 K0，`Local` 增加 `root: Owned | Exclusive | Shared`。Exclusive（Inout 形参槽）须可变，Shared（Borrow 形参槽）须不可变，两者都是入口开放的根槽，否则输入无效。`check_flow` 拒绝从这两类根移出 MoveOnly 值，覆盖 `Move`、`Transfer`/`BindOwn` 来源、`ReplaceFrom` 来源与 Own 实参，拒绝码为 `MOVE_BORROWED`（前端 L0133），被拒绝的移出视为未发生；清理计划、逐条诊断、移动来源与路径事件等其余入口对这两类根报告不支持。宿主把 MoveOnly 的 Inout 形参槽标为 Exclusive，并保留原有的移出拦截作为第二道防线；Borrow 形参暂不建槽，留待 K2。内核测试 `root_capability` 覆盖五类移出、循环回边上“被拒绝的移出不清空根”、共享与独占使用、能力校验及其余入口；七项变异均被测出。语料可对照数不变（941），0 不一致。
