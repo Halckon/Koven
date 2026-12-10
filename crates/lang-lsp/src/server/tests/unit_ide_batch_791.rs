@@ -119,3 +119,93 @@ fn semantic_tokens_marks_object_const_val_as_static_and_readonly() {
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+fn request_hover_text(
+    client: &Connection,
+    id: RequestId,
+    uri: &lsp_types::Uri,
+    position: Position,
+) -> Option<String> {
+    send_request(
+        client,
+        id.clone(),
+        lsp_types::request::HoverRequest::METHOD,
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "position": position,
+        }),
+    );
+    let response = receive_response(client);
+    assert_eq!(response.id, id);
+    let hover: Option<lsp_types::Hover> =
+        serde_json::from_value(response.response_result.expect("hover result"))
+            .expect("typed hover");
+    hover.map(|h| match h.contents {
+        lsp_types::HoverContents::Markup(m) => m.value,
+        other => panic!("unexpected hover contents: {other:?}"),
+    })
+}
+
+#[test]
+fn hover_on_generic_enum_case_shows_type_arguments_and_substitutes_payload_types() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///workspace/app/generic_enum_hover.ko"
+        .parse()
+        .expect("uri");
+    let source = concat!(
+        "package app\n",
+        "public enum class Outcome<T> {\n",
+        "    Ok(value: T),\n",
+        "    Empty,\n",
+        "}\n",
+        "fun demo(): Outcome<Int> = Outcome.Ok(42)\n",
+        "fun empty(): Outcome<String> = Outcome.Empty\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. Hover on `Ok` at call site `Outcome.Ok(42)` should show substituted `value: Int` and `Outcome<Int>`.
+    let ok_use_pos = position_of(source, "Ok", 1);
+    let ok_use_hover = request_hover_text(&client, RequestId::from(20_i32), &uri, ok_use_pos)
+        .expect("hover on Outcome.Ok");
+    assert!(
+        ok_use_hover.contains("enum case Ok(value: Int): Outcome<Int>"),
+        "expected substituted generic enum case hover, got:\n{ok_use_hover}"
+    );
+
+    // 2. Hover on `Empty` at use site `Outcome.Empty` should show `Outcome<String>`.
+    let empty_use_pos = position_of(source, "Empty", 1);
+    let empty_use_hover = request_hover_text(&client, RequestId::from(21_i32), &uri, empty_use_pos)
+        .expect("hover on Outcome.Empty");
+    assert!(
+        empty_use_hover.contains("enum case Empty: Outcome<String>"),
+        "expected substituted generic unit enum case hover, got:\n{empty_use_hover}"
+    );
+
+    // 3. Hover on `Ok` at declaration site should include declared type parameter `Outcome<T>`.
+    let ok_decl_pos = position_of(source, "Ok", 0);
+    let ok_decl_hover = request_hover_text(&client, RequestId::from(22_i32), &uri, ok_decl_pos)
+        .expect("hover on Ok declaration");
+    assert!(
+        ok_decl_hover.contains("enum case Ok(value: T): Outcome<T>"),
+        "expected generic enum case declaration hover with `<T>`, got:\n{ok_decl_hover}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

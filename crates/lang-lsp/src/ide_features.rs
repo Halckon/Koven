@@ -62,9 +62,8 @@ pub(crate) fn hover_at(
                 let parsed = parsed_files
                     .iter()
                     .find(|p| p.source_id() == ref_span.source_id())?;
-                parsed
-                    .ast()
-                    .expressions()
+                let exprs = parsed.ast().expressions();
+                exprs
                     .iter()
                     .find_map(|(expr_id, node)| {
                         matches!(
@@ -73,6 +72,24 @@ pub(crate) fn hover_at(
                         )
                         .then(|| t.expression_type(UnitExpressionId::new(source_unit, expr_id)))
                         .flatten()
+                    })
+                    .or_else(|| {
+                        exprs.iter().find_map(|(expr_id, node)| {
+                            let Expression::Call { callee, .. } = node.payload() else {
+                                return None;
+                            };
+                            let callee_node = exprs.get(*callee).ok()?;
+                            let matches_ref = match callee_node.payload() {
+                                Expression::Member { name_span, .. } => *name_span == ref_span,
+                                Expression::Name => callee_node.span() == ref_span,
+                                _ => false,
+                            };
+                            matches_ref
+                                .then(|| {
+                                    t.expression_type(UnitExpressionId::new(source_unit, expr_id))
+                                })
+                                .flatten()
+                        })
                     })
             })
         } else {
@@ -327,29 +344,42 @@ fn describe_target(
         }
         if let Some(t) = typed {
             for owner_decl in names.index().declarations() {
-                if let Some(nominal) = t
-                    .signatures()
-                    .declaration(owner_decl.id())
-                    .and_then(|s| s.nominal())
+                if let Some(owner_sig) = t.signatures().declaration(owner_decl.id())
+                    && let Some(nominal) = owner_sig.nominal()
                     && let Some(case) = nominal
                         .enum_cases()
                         .iter()
                         .find(|c| c.name_span() == target_span)
                 {
+                    let instantiated = ref_expr_type
+                        .and_then(|ty| unwrap_nominal_instance(ty, t, owner_decl.id()));
+                    let (owner_text, subst) = match instantiated {
+                        Some((owner_ty, args)) => (
+                            format_unit_type(owner_ty, t, names)
+                                .unwrap_or_else(|| owner_decl.name().to_owned()),
+                            vec![nominal_type_substitutions(nominal, args)],
+                        ),
+                        None => (
+                            format_unit_type(owner_sig.ty(), t, names)
+                                .unwrap_or_else(|| owner_decl.name().to_owned()),
+                            Vec::new(),
+                        ),
+                    };
                     let sig = if case.payloads().is_empty() {
-                        format!("enum case {}: {}", case.name(), owner_decl.name())
+                        format!("enum case {}: {owner_text}", case.name())
                     } else {
                         let params = case
                             .payloads()
                             .iter()
                             .map(|f| {
-                                let ty = format_unit_type(f.ty(), t, names)
-                                    .unwrap_or_else(|| "?".to_owned());
+                                let ty =
+                                    format_unit_type_with_substitutions(f.ty(), t, names, &subst)
+                                        .unwrap_or_else(|| "?".to_owned());
                                 format!("{}: {ty}", f.name())
                             })
                             .collect::<Vec<_>>()
                             .join(", ");
-                        format!("enum case {}({params}): {}", case.name(), owner_decl.name())
+                        format!("enum case {}({params}): {owner_text}", case.name())
                     };
                     let docs = extract_leading_doc_comment(target_text, target_span.start());
                     return (Some(sig), docs);
@@ -415,6 +445,29 @@ fn describe_target(
     }
 
     (None, None)
+}
+
+fn unwrap_nominal_instance(
+    mut ty: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    target_decl: lang_frontend::name_resolution::DeclarationId,
+) -> Option<(UnitTypeId, &[UnitTypeId])> {
+    for _ in 0..8 {
+        match typed.types().get(ty)? {
+            UnitTypeKind::EnumCase { root, .. }
+            | UnitTypeKind::Nullable(root)
+            | UnitTypeKind::StaticSelf(root)
+            | UnitTypeKind::Function {
+                return_type: root, ..
+            } => ty = *root,
+            UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } if *declaration == target_decl => return Some((ty, arguments.as_slice())),
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn is_unannotated_value_item(parsed: &ParsedFile, root: lang_frontend::ast::ItemId) -> bool {
