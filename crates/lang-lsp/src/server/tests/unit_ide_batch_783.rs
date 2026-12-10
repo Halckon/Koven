@@ -266,3 +266,67 @@ fn add_explicit_type_refactor_triggers_when_cursor_is_on_visibility_modifier() {
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn remove_unused_import_deletes_leading_indentation_without_shifting_next_line() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let lib_uri: lsp_types::Uri = "file:///workspace/lib/unused_mod.ko"
+        .parse()
+        .expect("lib uri");
+    let app_uri: lsp_types::Uri = "file:///workspace/app/main.ko".parse().expect("app uri");
+    let lib_src = "package lib\npublic fun unusedHelper(): Int = 1\n";
+    let app_src = concat!(
+        "package app\n",
+        "    import lib.unusedHelper\n",
+        "public fun main(): Int = 42\n",
+    );
+
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_capabilities(),
+        Some(serde_json::json!({
+            "koven": {
+                "sourceSet": {
+                    "schema": "koven.lsp.source-set",
+                    "version": 1,
+                    "roots": ["src"],
+                    "sources": [
+                        { "root": "src", "logicalPath": "lib/unused_mod.ko", "uri": lib_uri, "text": lib_src },
+                        { "root": "src", "logicalPath": "app/main.ko", "uri": app_uri, "text": app_src }
+                    ]
+                }
+            }
+        })),
+    );
+    let _ = receive_publications(&client, 2);
+
+    let imp_pos = position_of(app_src, "import lib.unusedHelper", 0);
+    let actions = request_code_actions(
+        &client,
+        RequestId::from(30_i32),
+        &app_uri,
+        lsp_types::Range::new(imp_pos, imp_pos),
+    );
+    let remove_action = actions
+        .iter()
+        .find(|a| a.title == "Remove unused import")
+        .unwrap_or_else(|| panic!("expected Remove unused import action, got {actions:?}"));
+    let edits = remove_action
+        .edit
+        .as_ref()
+        .and_then(|e| e.changes.as_ref())
+        .and_then(|c| c.get(&app_uri))
+        .expect("remove import edit");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(
+        edits[0].range,
+        lsp_types::Range::new(Position::new(1, 0), Position::new(2, 0)),
+        "deleting indented unused import must start at column 0 so the next line is not shifted"
+    );
+    assert_eq!(edits[0].new_text, "");
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

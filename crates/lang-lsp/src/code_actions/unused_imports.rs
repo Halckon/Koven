@@ -125,12 +125,21 @@ pub(super) fn add_unused_import_actions(
         if !ranges_overlap(imp_range, requested_range) {
             continue;
         }
-        // Delete the full import line (including trailing newline when on its own line).
-        let end_byte = crate::code_actions_kernel::unused_import_delete_end(
-            text.as_bytes(),
-            import.span.end(),
-        );
-        let start_pos = utf16_position(sources, source_id, import.span.start())?;
+        // Delete the full import line (including leading indentation and trailing newline when on its own line).
+        let bytes = text.as_bytes();
+        let mut start_byte = import.span.start();
+        let end_byte =
+            crate::code_actions_kernel::unused_import_delete_end(bytes, import.span.end());
+        let line_start = text[..start_byte].rfind(['\n', '\r']).map_or(0, |i| i + 1);
+        let only_ws_before = bytes[line_start..start_byte]
+            .iter()
+            .all(|&b| matches!(b, b' ' | b'\t'));
+        let consumed_line_end = end_byte == bytes.len()
+            || (end_byte > import.span.end() && matches!(bytes[end_byte - 1], b'\n' | b'\r'));
+        if only_ws_before && consumed_line_end {
+            start_byte = line_start;
+        }
+        let start_pos = utf16_position(sources, source_id, start_byte)?;
         let end_pos = utf16_position(sources, source_id, end_byte)?;
         let edit = build_single_file_edit(
             uri,
