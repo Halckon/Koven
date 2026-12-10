@@ -171,12 +171,22 @@ impl Builder<'_> {
         }
     }
 
-    /// 投影一组语句；本块声明借用局部且全部语句为直线时，在最后使用之后关闭。
-    pub(super) fn statements(&mut self, elements: &[StatementId]) -> Result<(), String> {
+    /// 投影一组语句；本块声明借用局部且全部语句为直线时，在最后使用之后关闭。`result` 时末尾的
+    /// 表达式语句是 `if`/`when` 臂交出的移动专属值，按移出投影。
+    pub(super) fn statements(
+        &mut self,
+        elements: &[StatementId],
+        result: bool,
+    ) -> Result<(), String> {
         let straight = self.declares_loan(elements)? && self.straight_block(elements)?;
         let depth = self.scopes.len() - 1;
         for (index, &id) in elements.iter().enumerate() {
-            self.statement(id)?;
+            match self.src.statement(id)?.payload() {
+                Statement::Expression { expression } if result && index + 1 == elements.len() => {
+                    self.result_value(*expression)?
+                }
+                _ => self.statement(id)?,
+            }
             if straight {
                 self.end_last_uses(depth, &elements[index + 1..])?;
             }

@@ -7,6 +7,7 @@
 mod borrow_for;
 mod borrow_local;
 mod borrow_return;
+mod control;
 mod expr;
 
 use crate::host::{bytes, function, type_class, with_source};
@@ -84,6 +85,9 @@ struct Builder<'a> {
     inout_parameters: Vec<UnitSymbolId>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
+    /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
+    /// 离开时，前端认为这些实参已被取走（`continue` 后下一轮 L0131）。
+    pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
 }
 
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
@@ -145,6 +149,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             current: 0,
             scopes: vec![Vec::new()],
             loops: Vec::new(),
+            pending: Vec::new(),
             borrow_return: None,
             allowed_borrow_call: None,
             straight: false,
@@ -179,7 +184,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         builder.parameters = builder.locals.len();
         match body {
             Ok(block) => {
-                builder.statements(builder.src.block(block)?)?;
+                builder.statements(builder.src.block(block)?, false)?;
                 builder.close_loans(0);
             }
             Err(expression) => {
@@ -301,8 +306,13 @@ impl Builder<'_> {
 
     /// 在新的词法作用域中投影一组语句，正常离开时按声明逆序关闭本层槽。
     fn scoped(&mut self, elements: &[StatementId]) -> Result<(), String> {
+        self.scoped_result(elements, false)
+    }
+
+    /// 同 `scoped`；`result` 时末尾的表达式语句是本臂交出的移动专属值，在本层关闭之前移出。
+    fn scoped_result(&mut self, elements: &[StatementId], result: bool) -> Result<(), String> {
         self.scopes.push(Vec::new());
-        self.statements(elements)?;
+        self.statements(elements, result)?;
         let depth = self.scopes.len() - 2;
         self.close_to(depth);
         self.forget_loans(depth + 1);
@@ -311,12 +321,18 @@ impl Builder<'_> {
     }
 
     fn arm(&mut self, id: StatementId) -> Result<(), String> {
+        self.result_arm(id, false)
+    }
+
+    /// `if`/`when` 的臂。前端 `control_result_usage`：控制表达式的类型移动专属时，各臂的尾值被
+    /// 移出（语句位置也一样）；否则尾值只被读取。
+    pub(super) fn result_arm(&mut self, id: StatementId, result: bool) -> Result<(), String> {
         match self.src.statement(id)?.payload() {
             Statement::ControlBody { elements } | Statement::Block { elements } => {
                 let elements = elements.clone();
-                self.scoped(&elements)
+                self.scoped_result(&elements, result)
             }
-            _ => self.scoped(&[id]),
+            _ => self.scoped_result(&[id], result),
         }
     }
 
