@@ -423,7 +423,7 @@ impl Builder<'_> {
             }
             Expression::If { .. } | Expression::When { .. } => {
                 // 值位置的跳转在外层调用只求值了部分实参时离开，由 `abandon_pending` 取走已求值的
-                // own 实参；`?` 传播出口仍未建模。
+                // own 实参；臂内的 `?` 传播出口仍未建模。
                 if self.propagates(expr)? {
                     return Err("general: propagation exit".into());
                 }
@@ -431,8 +431,14 @@ impl Builder<'_> {
                 self.reject_hidden_borrow_calls(expr)?;
                 self.expression_statement(expr)?;
             }
-            Expression::Propagate { .. } => {
-                return Err("general: propagation exit".into());
+            Expression::Propagate { value, .. } => {
+                // 借用结果函数的 Err 出口不经过返回来源证明，未建模。
+                if self.borrow_return.is_some() {
+                    return Err("general: propagation in a borrowed-result function".into());
+                }
+                // `?` 消费操作数：跟踪槽被移出（前端 L0131），借用形参与借用局部报告范围外。
+                self.consume(*value)?;
+                self.propagation_exit();
             }
             Expression::Error => return Err("general: error expression".into()),
         }
