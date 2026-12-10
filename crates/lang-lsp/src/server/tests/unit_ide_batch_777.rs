@@ -697,3 +697,113 @@ fun main(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn hover_on_overload_set_import_displays_all_overload_signatures() {
+    use lsp_types::{
+        Hover, HoverContents, HoverParams, TextDocumentPositionParams, request::HoverRequest,
+    };
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let lib_uri: lsp_types::Uri = "file:///batch782_hover_overload/lib/ops.ko"
+        .parse()
+        .expect("lib uri");
+    let app_uri: lsp_types::Uri = "file:///batch782_hover_overload/app/main.ko"
+        .parse()
+        .expect("app uri");
+
+    let lib_src = "\
+package lib
+
+public fun pick(x: Int): Int = x
+public fun pick(x: String): Int = 1
+";
+    let app_src = "\
+package app
+
+import lib.pick
+
+fun main(): Int = pick(1)
+";
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "lib/ops.ko", "uri": lib_uri.as_str(), "text": lib_src},
+                {"root": "src", "logicalPath": "app/main.ko", "uri": app_uri.as_str(), "text": app_src}
+            ]
+        }}})),
+    );
+    let pubs = receive_publications(&client, 2);
+    for p in &pubs {
+        assert!(
+            p.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            p.diagnostics
+        );
+    }
+
+    // 1. Hover on `pick` in `import lib.pick` must display both overloaded signatures.
+    let imp_pos = position_of(app_src, "pick", 0);
+    send_request(
+        &client,
+        RequestId::from(1390_i32),
+        HoverRequest::METHOD,
+        serde_json::to_value(HoverParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(app_uri.clone()),
+                position: imp_pos,
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .expect("hover import"),
+    );
+    let resp1 = receive_response(&client);
+    let hover1: Hover = serde_json::from_value(resp1.response_result.expect("ok")).expect("hover1");
+    let HoverContents::Markup(markup1) = hover1.contents else {
+        panic!("expected markup hover");
+    };
+    assert!(
+        markup1.value.contains("public fun pick(x: Int): Int")
+            && markup1.value.contains("public fun pick(x: String): Int"),
+        "expected both overloads in import hover, got:\n{}",
+        markup1.value
+    );
+
+    // 2. Hover on resolved call `pick(1)` still shows only the matched Int overload.
+    let call_pos = position_of(app_src, "pick", 1);
+    send_request(
+        &client,
+        RequestId::from(1391_i32),
+        HoverRequest::METHOD,
+        serde_json::to_value(HoverParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(app_uri),
+                position: call_pos,
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .expect("hover call"),
+    );
+    let resp2 = receive_response(&client);
+    let hover2: Hover = serde_json::from_value(resp2.response_result.expect("ok")).expect("hover2");
+    let HoverContents::Markup(markup2) = hover2.contents else {
+        panic!("expected markup hover");
+    };
+    assert!(
+        markup2.value.contains("public fun pick(x: Int): Int")
+            && !markup2.value.contains("public fun pick(x: String): Int"),
+        "resolved call hover should show only matched Int overload, got:\n{}",
+        markup2.value
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}
