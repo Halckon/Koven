@@ -1,0 +1,9 @@
+fun missing(b: Boolean): Int {
+    if (b) {
+        return 1
+    }
+}
+
+fun main(): Unit {
+    println("unreachable")
+}

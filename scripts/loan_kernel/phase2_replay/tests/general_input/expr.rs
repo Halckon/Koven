@@ -1,14 +1,11 @@
-//! 表达式投影：求值次序上的读取、移交、调用与语句级控制流。
+//! 表达式投影：求值次序上的读取、移交与调用；控制流见 `control`。
 use super::{Builder, Val};
 use crate::host::bytes;
 use koven_offline_kernel::input::{Argument, Edge, Mode, Op, Parameter, Span};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitReferenceTarget,
-    parser::{
-        AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart,
-        WhenCondition, WhenEntry,
-    },
+    parser::{AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart},
     type_checking::{
         CallableResultSource, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
         UnitCallTarget, UnitExpressionId, UnitTypeId,
@@ -132,20 +129,14 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 子树中是否出现 `return`、`break`、`continue` 或 `?` 传播。
-    fn jumps(&self, expr: ExpressionId) -> Result<bool, String> {
+    /// 子树中是否出现 `?` 传播。
+    fn propagates(&self, expr: ExpressionId) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
         Ok(self.src.ast.expressions().iter().any(|(_, node)| {
             let inner = node.span();
             span.start() <= inner.start()
                 && inner.end() <= span.end()
-                && matches!(
-                    node.payload(),
-                    Expression::Return { .. }
-                        | Expression::Break { .. }
-                        | Expression::Continue { .. }
-                        | Expression::Propagate { .. }
-                )
+                && matches!(node.payload(), Expression::Propagate { .. })
         }))
     }
 
@@ -162,6 +153,10 @@ impl Builder<'_> {
                     if self.touches(*index)? {
                         return Err("general: index touches a tracked value".into());
                     }
+                    // 下标不逐项投影，其中的跳转会被忽略。
+                    if self.has_jump(*index)? {
+                        return Err("general: jump inside an index".into());
+                    }
                     current = *receiver;
                 }
                 Expression::Name if current != expr => {
@@ -175,7 +170,7 @@ impl Builder<'_> {
         }
     }
 
-    /// 被消费的表达式若是跟踪值的成员或元素且自身移动专属，即部分移出，属于范围外。
+    /// 被消费的表达式若是成员或元素且自身移动专属，即部分移出，属于范围外。
     pub(super) fn reject_component_move(&self, expr: ExpressionId) -> Result<(), String> {
         let mut current = expr;
         while let Expression::Group { expression } = self.src.expression(current)?.payload() {
@@ -193,24 +188,47 @@ impl Builder<'_> {
         {
             return Err("general: non-null or elvis operand moves a tracked value".into());
         }
+        // 不论根是跟踪值还是临时值（调用、构造、控制表达式的结果），前端对移出移动专属字段报
+        // L0132、元素报 L0136。
+        if self.component(current)? {
+            return Err("general: moves a component of a value".into());
+        }
+        Ok(())
+    }
+
+    /// 表达式（括号透明）是否为移动专属的成员或元素。
+    fn component(&self, expr: ExpressionId) -> Result<bool, String> {
+        let expr = self.ungroup(expr)?;
         if !matches!(
-            self.src.expression(current)?.payload(),
+            self.src.expression(expr)?.payload(),
             Expression::Member { .. } | Expression::Index { .. }
-        ) || !self.touches(current)?
-        {
-            return Ok(());
+        ) {
+            return Ok(false);
         }
         let ty = self
             .src
             .typed
-            .expression_type(self.src.id(current))
+            .expression_type(self.src.id(expr))
             .ok_or("general: unresolved component type")?;
-        if crate::host::type_class(self.src.typed, ty)?
-            != koven_offline_kernel::input::TypeClass::Copyable
-        {
-            return Err("general: moves a component of a tracked value".into());
-        }
-        Ok(())
+        Ok(crate::host::type_class(self.src.typed, ty)?
+            != koven_offline_kernel::input::TypeClass::Copyable)
+    }
+
+    /// 子树中是否出现 `return`、`break`、`continue` 或 `?` 传播。
+    fn has_jump(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        Ok(self.src.ast.expressions().iter().any(|(_, node)| {
+            let inner = node.span();
+            span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(
+                    node.payload(),
+                    Expression::Return { .. }
+                        | Expression::Break { .. }
+                        | Expression::Continue { .. }
+                        | Expression::Propagate { .. }
+                )
+        }))
     }
 
     /// 未解析调用的被调形状，仅用于归类范围外原因。
@@ -290,7 +308,16 @@ impl Builder<'_> {
                     return Err("general: lambda writes a captured place".into());
                 }
             }
-            Expression::Prefix { operand, .. } | Expression::NonNullAssert { operand, .. } => {
+            Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
+            Expression::NonNullAssert { operand, .. } => {
+                // 前端在读取位置（成员 receiver、Borrow 实参、条件）同样把 `!!` 的操作数移出。
+                if self.touches(*operand)? {
+                    return Err("general: non-null or elvis operand moves a tracked value".into());
+                }
+                // 被包住的若是移动专属字段或元素（根可以是临时值），即部分移出（L0132、L0136）。
+                if self.component(*operand)? {
+                    return Err("general: moves a component of a value".into());
+                }
                 self.read_expr(*operand)?
             }
             Expression::Cast { expression, .. } | Expression::TypeTest { expression, .. } => {
@@ -302,16 +329,29 @@ impl Builder<'_> {
                 right,
                 ..
             } => {
-                let (left, right) = (*left, *right);
-                let short = matches!(
-                    operator,
-                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr | BinaryOperator::Elvis
-                );
-                if short && self.touches(right)? {
-                    return Err("general: short-circuit operand touches a tracked value".into());
+                let (left, right, operator) = (*left, *right, *operator);
+                if operator == BinaryOperator::Elvis
+                    && (self.touches(left)? || self.touches(right)?)
+                {
+                    // `?:` 即使在读取位置也会移出被选中的臂（前端 L0131），各臂交出的值去向未建模。
+                    return Err("general: non-null or elvis operand moves a tracked value".into());
                 }
                 self.read_expr(left)?;
-                self.read_expr(right)?;
+                if matches!(
+                    operator,
+                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
+                ) {
+                    // 右操作数只在部分路径上求值：投影为条件分支，汇合后由内核合流（前端同样按
+                    // 路径合流，右操作数中的移动在汇合后是“可能已移动”）。结果是 Boolean，不跟踪。
+                    let (evaluated, join) = (self.block(), self.block());
+                    self.finish(Edge::Branch(evaluated, join));
+                    self.current = evaluated;
+                    self.read_expr(right)?;
+                    self.finish(Edge::Goto(join));
+                    self.current = join;
+                } else {
+                    self.read_expr(right)?;
+                }
             }
             Expression::Member {
                 receiver,
@@ -369,10 +409,14 @@ impl Builder<'_> {
                 return Err("general: jump inside an expression".into());
             }
             Expression::If { .. } | Expression::When { .. } => {
-                if self.touches(expr)? || self.jumps(expr)? {
-                    return Err("general: control flow inside an expression".into());
+                // 值位置的跳转在外层调用只求值了部分实参时离开，由 `abandon_pending` 取走已求值的
+                // own 实参；`?` 传播出口仍未建模。
+                if self.propagates(expr)? {
+                    return Err("general: propagation exit".into());
                 }
+                // 控制表达式的值若来自借用调用，前端按其用途报 L0163/L0164，投影无法核对。
                 self.reject_hidden_borrow_calls(expr)?;
+                self.expression_statement(expr)?;
             }
             Expression::Propagate { .. } => {
                 return Err("general: propagation exit".into());
@@ -628,6 +672,13 @@ impl Builder<'_> {
 
     /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
     fn call_operands(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
+        self.pending.push((self.loops.len(), Vec::new()));
+        let result = self.call_operands_in_frame(operands, span);
+        self.pending.pop();
+        result
+    }
+
+    fn call_operands_in_frame(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
         let mut parameters = Vec::new();
         let mut taken = Vec::new();
         for operand in operands {
@@ -702,6 +753,11 @@ impl Builder<'_> {
                         mode,
                     });
                     taken.push(Argument { local, span: at });
+                    if mode == Mode::Own
+                        && let Some((_, owned)) = self.pending.last_mut()
+                    {
+                        owned.push(Argument { local, span: at });
+                    }
                 }
                 Val::Borrowed if operand.mode == ParameterMode::Value => {
                     return Err("general: consumes a borrowed parameter".into());
@@ -725,97 +781,6 @@ impl Builder<'_> {
                 span,
             );
         }
-        Ok(())
-    }
-
-    /// 语句级表达式：控制流在此建立块，其余表达式按读取处理。
-    pub(super) fn expression_statement(&mut self, expr: ExpressionId) -> Result<(), String> {
-        let node = self.src.expression(expr)?;
-        match node.payload().clone() {
-            Expression::If {
-                condition,
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                self.read_expr(condition)?;
-                let (then_block, join) = (self.block(), self.block());
-                let else_block = if else_branch.is_some() {
-                    self.block()
-                } else {
-                    join
-                };
-                self.finish(Edge::Branch(then_block, else_block));
-                self.current = then_block;
-                self.arm(then_branch)?;
-                self.finish(Edge::Goto(join));
-                if let Some(otherwise) = else_branch {
-                    self.current = else_block;
-                    self.arm(otherwise)?;
-                    self.finish(Edge::Goto(join));
-                }
-                self.current = join;
-                Ok(())
-            }
-            Expression::When {
-                subject, entries, ..
-            } => {
-                if let Some(subject) = subject {
-                    self.read_expr(subject)?;
-                }
-                self.when(&entries)
-            }
-            Expression::Return { value, .. } => {
-                if let Some(value) = value {
-                    self.returned(value)?;
-                }
-                // 借用局部（含函数根作用域的）在返回值交付之后结束。
-                self.close_loans(0);
-                self.close_storage_to(0);
-                self.jump(Edge::Return);
-                Ok(())
-            }
-            Expression::Break { .. } | Expression::Continue { .. } => {
-                let is_break = matches!(node.payload(), Expression::Break { .. });
-                let target = self.loops.last().ok_or("general: jump outside a loop")?;
-                let (to, depth) = (
-                    if is_break { target.exit } else { target.header },
-                    target.depth,
-                );
-                self.close_to(depth);
-                self.jump(Edge::Goto(to));
-                Ok(())
-            }
-            _ => self.read_expr(expr),
-        }
-    }
-
-    /// 逐个条件测试 `when` 的各臂；没有 else 臂时，最后一次测试失败直接汇合。
-    fn when(&mut self, entries: &[WhenEntry]) -> Result<(), String> {
-        let join = self.block();
-        for entry in entries {
-            if entry.else_span.is_some() {
-                self.arm(entry.body)?;
-                self.finish(Edge::Goto(join));
-                self.current = join;
-                return Ok(());
-            }
-            for condition in &entry.conditions {
-                match condition {
-                    WhenCondition::Expression(expression)
-                    | WhenCondition::Contains { expression, .. } => self.read_expr(*expression)?,
-                    WhenCondition::TypeTest { .. } => {}
-                }
-            }
-            let (body, next) = (self.block(), self.block());
-            self.finish(Edge::Branch(body, next));
-            self.current = body;
-            self.arm(entry.body)?;
-            self.finish(Edge::Goto(join));
-            self.current = next;
-        }
-        self.finish(Edge::Goto(join));
-        self.current = join;
         Ok(())
     }
 }

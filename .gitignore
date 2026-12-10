@@ -8,6 +8,7 @@ Thumbs.db
 
 # IDE & Editor Configuration
 .idea/
+.openidea/
 .vscode/
 .pi/
 *.swp
@@ -23,6 +24,10 @@ __pycache__/
 # Node Modules & Tree-sitter Build Artifacts
 /editors/tree-sitter/node_modules/
 /editors/textmate/node_modules/
+
+# Lean 4 / Lake Build Artifacts
+.lake/
+lake-manifest.json
 
 # Local execution output; durable results belong in CI artifacts or agreed storage.
 /.local-artifacts/

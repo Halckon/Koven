@@ -1,0 +1,9 @@
+value class V(val n: Int)
+
+fun main(): Unit {
+    val b = Box(V(7))
+    val v = b.unbox()
+    if (v.n == 7) {
+        println("unbox")
+    }
+}

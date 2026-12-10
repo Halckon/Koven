@@ -4,8 +4,10 @@
 //! 调用实参按 Phase 2 选中的形参模式投影成 `CallUnit` 操作数。语句级 `if`、`when`、
 //! 循环和跳转建立控制流，嵌套作用域内的跟踪局部带显式存储寿命。凡是触及跟踪槽、
 //! 但本切片尚不能投影的构造，一律以 `Err` 报告为范围外，不静默丢弃所有权效果。
+mod borrow_for;
 mod borrow_local;
 mod borrow_return;
+mod control;
 mod expr;
 
 use crate::host::{bytes, function, type_class, with_source};
@@ -48,10 +50,14 @@ struct Loop {
     header: BlockId,
     exit: BlockId,
     depth: usize,
+    /// `for` 的隐藏 source 借用；`break` 在本轮作用域清理之后结束它。
+    provider: Option<koven_offline_kernel::input::BorrowId>,
 }
 
 struct Builder<'a> {
     src: Source<'a>,
+    /// 整份源码文本；只用来识别不引入名称的 `_` binding。
+    text: &'a str,
     span: Span,
     /// 按 Phase 2 类型身份去重的类型表；同一类型的槽共用下标，转移要求两侧相同。
     types: Vec<TypeClass>,
@@ -79,6 +85,9 @@ struct Builder<'a> {
     inout_parameters: Vec<UnitSymbolId>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
+    /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
+    /// 离开时，前端认为这些实参已被取走（`continue` 后下一轮 L0131）。
+    pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
 }
 
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
@@ -126,6 +135,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         }
         let mut builder = Builder {
             src,
+            text: source,
             span: bytes(node.span()),
             types: Vec::new(),
             type_ids: Vec::new(),
@@ -139,6 +149,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             current: 0,
             scopes: vec![Vec::new()],
             loops: Vec::new(),
+            pending: Vec::new(),
             borrow_return: None,
             allowed_borrow_call: None,
             straight: false,
@@ -173,7 +184,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
         builder.parameters = builder.locals.len();
         match body {
             Ok(block) => {
-                builder.statements(builder.src.block(block)?)?;
+                builder.statements(builder.src.block(block)?, false)?;
                 builder.close_loans(0);
             }
             Err(expression) => {
@@ -295,8 +306,13 @@ impl Builder<'_> {
 
     /// 在新的词法作用域中投影一组语句，正常离开时按声明逆序关闭本层槽。
     fn scoped(&mut self, elements: &[StatementId]) -> Result<(), String> {
+        self.scoped_result(elements, false)
+    }
+
+    /// 同 `scoped`；`result` 时末尾的表达式语句是本臂交出的移动专属值，在本层关闭之前移出。
+    fn scoped_result(&mut self, elements: &[StatementId], result: bool) -> Result<(), String> {
         self.scopes.push(Vec::new());
-        self.statements(elements)?;
+        self.statements(elements, result)?;
         let depth = self.scopes.len() - 2;
         self.close_to(depth);
         self.forget_loans(depth + 1);
@@ -305,12 +321,18 @@ impl Builder<'_> {
     }
 
     fn arm(&mut self, id: StatementId) -> Result<(), String> {
+        self.result_arm(id, false)
+    }
+
+    /// `if`/`when` 的臂。前端 `control_result_usage`：控制表达式的类型移动专属时，各臂的尾值被
+    /// 移出（语句位置也一样）；否则尾值只被读取。
+    pub(super) fn result_arm(&mut self, id: StatementId, result: bool) -> Result<(), String> {
         match self.src.statement(id)?.payload() {
             Statement::ControlBody { elements } | Statement::Block { elements } => {
                 let elements = elements.clone();
-                self.scoped(&elements)
+                self.scoped_result(&elements, result)
             }
-            _ => self.scoped(&[id]),
+            _ => self.scoped_result(&[id], result),
         }
     }
 
@@ -340,7 +362,7 @@ impl Builder<'_> {
                 self.finish(Edge::Goto(header));
                 self.current = header;
                 self.read_expr(*condition)?;
-                self.looped(header, *body)
+                self.looped(header, *body, None)
             }
             Statement::For {
                 binding,
@@ -352,14 +374,12 @@ impl Builder<'_> {
                     ForBinding::Name(name) => vec![*name],
                     ForBinding::Destructuring { names, .. } => names.clone(),
                 };
-                if self.any_move_only(&names)? {
-                    return Err("general: loop binding of a move-only element".into());
-                }
-                self.read_expr(*source)?;
+                self.borrow_elements(&names)?;
+                let provider = self.provider(*source, span)?;
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
-                self.looped(header, *body)
+                self.looped(header, *body, provider)
             }
             Statement::Loop { body, .. } => {
                 let header = self.block();
@@ -370,6 +390,7 @@ impl Builder<'_> {
                     header,
                     exit,
                     depth: self.scopes.len() - 1,
+                    provider: None,
                 });
                 self.arm(*body)?;
                 self.loops.pop();
@@ -402,20 +423,38 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 当前块是循环头：分出循环体与出口，循环体末尾回到头部。
-    fn looped(&mut self, header: BlockId, body: StatementId) -> Result<(), String> {
+    /// 当前块是循环头：分出循环体与出口，循环体末尾回到头部。带 source 借用时，正常耗尽
+    /// 经单独的块结束它再到出口，`break` 自行结束后直达出口，两条路径不会重复关闭。
+    fn looped(
+        &mut self,
+        header: BlockId,
+        body: StatementId,
+        provider: Option<koven_offline_kernel::input::BorrowId>,
+    ) -> Result<(), String> {
         let entry = self.block();
         let exit = self.block();
-        self.finish(Edge::Branch(entry, exit));
+        let done = if provider.is_some() {
+            self.block()
+        } else {
+            exit
+        };
+        self.finish(Edge::Branch(entry, done));
         self.current = entry;
         self.loops.push(Loop {
             header,
             exit,
             depth: self.scopes.len() - 1,
+            provider,
         });
         self.arm(body)?;
         self.loops.pop();
         self.finish(Edge::Goto(header));
+        if let Some(provider) = provider {
+            self.current = done;
+            self.push(Op::BorrowClose(provider), self.span);
+            self.loans[provider].open = false;
+            self.finish(Edge::Goto(exit));
+        }
         self.current = exit;
         Ok(())
     }

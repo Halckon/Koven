@@ -1,0 +1,9 @@
+fun main(): Unit {
+    val n = 42
+    val d = 1.5
+    val ok = true
+    val s = "${n}:${d}:${ok}"
+    if (s == "42:1.5:true") {
+        println("interp-scalar")
+    }
+}

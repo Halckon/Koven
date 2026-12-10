@@ -1,0 +1,11 @@
+class Box1(val v: String)
+
+fun bad(a: Box1): borrow String from a {
+    val b = Box1("x")
+    return b.v
+}
+
+fun main(): Unit {
+    val holder = Box1("y")
+    println(holder.v)
+}

@@ -16,19 +16,22 @@ use lang_frontend::{
 
 /// 一个以跟踪槽为根的借用局部。
 pub(super) struct Loan {
-    symbol: UnitSymbolId,
-    root: LocalId,
-    parent: Option<BorrowId>,
+    /// 借用局部的符号；`for` 的隐藏 source 借用没有符号。
+    pub(super) symbol: Option<UnitSymbolId>,
+    pub(super) root: LocalId,
+    pub(super) parent: Option<BorrowId>,
     /// 声明所在的作用域深度。
-    scope: usize,
+    pub(super) scope: usize,
     /// 在当前投影位置是否仍持有（直线关闭或正常离开作用域后为 false）。
-    open: bool,
+    pub(super) open: bool,
 }
 
 impl Builder<'_> {
     /// 名称解析到的借用局部。
     pub(super) fn loan_of(&self, symbol: &UnitSymbolId) -> Option<BorrowId> {
-        self.loans.iter().position(|loan| loan.symbol == *symbol)
+        self.loans
+            .iter()
+            .position(|loan| loan.symbol == Some(*symbol))
     }
 
     /// 投影 `borrow val` 声明。
@@ -90,7 +93,7 @@ impl Builder<'_> {
         };
         let borrow = self.loans.len();
         self.loans.push(Loan {
-            symbol,
+            symbol: Some(symbol),
             root: local,
             parent,
             scope: self.scopes.len() - 1,
@@ -126,7 +129,7 @@ impl Builder<'_> {
     }
 
     /// 字段链上与根相邻的位置：链为名称时是名称本身，否则是根的直接字段名（前端的读取诊断位置）。
-    fn chain_span(&self, chain: ExpressionId) -> Result<Span, String> {
+    pub(super) fn chain_span(&self, chain: ExpressionId) -> Result<Span, String> {
         let mut current = self.ungroup(chain)?;
         loop {
             let node = self.src.expression(current)?;
@@ -168,12 +171,22 @@ impl Builder<'_> {
         }
     }
 
-    /// 投影一组语句；本块声明借用局部且全部语句为直线时，在最后使用之后关闭。
-    pub(super) fn statements(&mut self, elements: &[StatementId]) -> Result<(), String> {
+    /// 投影一组语句；本块声明借用局部且全部语句为直线时，在最后使用之后关闭。`result` 时末尾的
+    /// 表达式语句是 `if`/`when` 臂交出的移动专属值，按移出投影。
+    pub(super) fn statements(
+        &mut self,
+        elements: &[StatementId],
+        result: bool,
+    ) -> Result<(), String> {
         let straight = self.declares_loan(elements)? && self.straight_block(elements)?;
         let depth = self.scopes.len() - 1;
         for (index, &id) in elements.iter().enumerate() {
-            self.statement(id)?;
+            match self.src.statement(id)?.payload() {
+                Statement::Expression { expression } if result && index + 1 == elements.len() => {
+                    self.result_value(*expression)?
+                }
+                _ => self.statement(id)?,
+            }
             if straight {
                 self.end_last_uses(depth, &elements[index + 1..])?;
             }
@@ -190,7 +203,11 @@ impl Builder<'_> {
             if !loan.open || loan.scope != depth {
                 continue;
             }
-            live[id] = live[id] || self.mentioned(loan.symbol, rest)?;
+            // 隐藏 source 借用只出现在含 `for` 的块中，该块不是直线块。
+            let Some(symbol) = loan.symbol else {
+                continue;
+            };
+            live[id] = live[id] || self.mentioned(symbol, rest)?;
             if live[id]
                 && let Some(parent) = loan.parent
             {
