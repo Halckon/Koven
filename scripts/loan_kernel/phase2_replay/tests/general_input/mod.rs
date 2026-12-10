@@ -20,14 +20,17 @@ use koven_offline_kernel::input::{
 };
 use lang_frontend::type_checking::UnitTypeId;
 use lang_frontend::{
-    ast::{ItemId, StatementId},
+    ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
         ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
         ParameterModeMarker, Statement, SyntaxAst,
     },
     source::SourceId,
-    type_checking::{CompilationUnitTypes, Copyability},
+    type_checking::{
+        CompilationUnitTypes, Copyability, DestructuringMode, UnitDestructuringComponent,
+        UnitStatementId,
+    },
 };
 
 /// 投影结果：内核输入，以及被跟踪的槽数（为 0 时投影不含任何所有权效果）。
@@ -472,10 +475,21 @@ impl Builder<'_> {
                 bindings,
                 ..
             } => {
-                if self.touches(*initializer)? || self.any_move_only(bindings)? {
+                let initializer = *initializer;
+                let fact = self
+                    .src
+                    .typed
+                    .destructuring(UnitStatementId::new(self.src.unit, id))
+                    .filter(|fact| fact.mode() == DestructuringMode::Consume)
+                    .cloned();
+                if let Some(fact) = fact {
+                    return self.consuming_destructuring(initializer, fact.components(), span);
+                }
+                // Copy 模式或 `componentN()` 解构：只读取源值，移动专属分量报告范围外。
+                if self.touches(initializer)? || self.any_move_only(bindings)? {
                     return Err("general: destructuring of a move-only value".into());
                 }
-                self.effects(*initializer)
+                self.effects(initializer)
             }
             Statement::While {
                 condition, body, ..
@@ -578,6 +592,31 @@ impl Builder<'_> {
             self.finish(Edge::Goto(exit));
         }
         self.current = exit;
+        Ok(())
+    }
+
+    /// value class 的消费式结构解构（Guide 12）：先消费整个源值（跟踪槽被移出，部分移出与借用来源
+    /// 报告范围外），再一次性把各分量交给新绑定；移动专属分量各建一个不可变槽。
+    fn consuming_destructuring(
+        &mut self,
+        initializer: ExpressionId,
+        components: &[UnitDestructuringComponent],
+        span: Span,
+    ) -> Result<(), String> {
+        self.consume(initializer)?;
+        let scoped = self.scopes.len() > 1;
+        for component in components {
+            let symbol = component.symbol();
+            let Some(class) = self.move_only(symbol)? else {
+                continue;
+            };
+            let local = self.local(symbol, class, false, scoped);
+            if scoped {
+                self.scopes.last_mut().expect("作用域栈非空").push(local);
+                self.push(Op::StorageLive(local), span);
+            }
+            self.push(Op::Init(local), span);
+        }
         Ok(())
     }
 
