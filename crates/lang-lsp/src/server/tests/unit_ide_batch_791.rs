@@ -663,3 +663,94 @@ fn generic_enum_case_document_symbol_and_dot_completion_include_type_parameters(
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn package_header_completion_suppresses_auto_import_edits_and_call_snippets() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let lib_uri: lsp_types::Uri = "file:///batch798_pkg_header_comp/lib.ko"
+        .parse()
+        .expect("uri");
+    let app_uri: lsp_types::Uri = "file:///batch798_pkg_header_comp/app.ko"
+        .parse()
+        .expect("uri");
+    let lib_source = concat!("package lib\n", "public fun helper(): Int = 1\n");
+    let app_source = concat!("package help\n", "fun localHelp(): Int = 2\n");
+
+    let caps = lsp_types::ClientCapabilities {
+        text_document: Some(lsp_types::TextDocumentClientCapabilities {
+            completion: Some(lsp_types::CompletionClientCapabilities {
+                completion_item: Some(lsp_types::CompletionItemCapability {
+                    snippet_support: Some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    initialize_with_capabilities_and_options(
+        &client,
+        caps,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "lib/lib.ko", "uri": lib_uri.as_str(), "text": lib_source},
+                {"root": "src", "logicalPath": "app/app.ko", "uri": app_uri.as_str(), "text": app_source}
+            ]
+        }}})),
+    );
+    let _ = receive_publications(&client, 2);
+
+    let pkg_line = position_of(app_source, "package help", 0);
+    let comp_pos = Position::new(
+        pkg_line.line,
+        pkg_line.character + "package help".len() as u32,
+    );
+    send_request(
+        &client,
+        RequestId::from(80_i32),
+        lsp_types::request::Completion::METHOD,
+        serde_json::to_value(lsp_types::CompletionParams {
+            text_document_position: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: app_uri.clone(),
+                },
+                position: comp_pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .expect("completion params"),
+    );
+    let resp = receive_response(&client);
+    let comp: Option<lsp_types::CompletionResponse> =
+        serde_json::from_value(resp.response_result.expect("completion result"))
+            .expect("typed completion");
+    let items = match comp.expect("completion") {
+        lsp_types::CompletionResponse::Array(items) => items,
+        lsp_types::CompletionResponse::List(list) => list.items,
+    };
+
+    assert!(
+        !items.iter().any(|i| i
+            .additional_text_edits
+            .as_ref()
+            .is_some_and(|e| !e.is_empty())),
+        "package header completion must not propose auto-import additionalTextEdits, got {items:?}"
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|i| i.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET)),
+        "package header completion must suppress call snippets, got {items:?}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

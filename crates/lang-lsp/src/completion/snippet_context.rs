@@ -7,8 +7,8 @@ use lang_frontend::{
 
 use crate::unit_analysis_snapshot::UnitAnalysisSnapshot;
 
-/// 判断光标是否位于 `import` 声明内（已解析 `import` 范围或以 `import ` 开头的行）。
-pub(super) fn is_inside_import_statement(
+/// 判断光标是否位于 `package` 或 `import` 头部声明内（已解析范围或以 `package`/`import` 开头的行）。
+pub(super) fn is_inside_package_or_import_header(
     snapshot: &UnitAnalysisSnapshot,
     source_id: SourceId,
     offset: usize,
@@ -22,26 +22,37 @@ pub(super) fn is_inside_import_statement(
         .parsed_files()
         .iter()
         .find(|p| p.source_id() == source_id)
-        && parsed
+    {
+        if let Some(pkg) = parsed.package()
+            && pkg.span.start() <= clamped
+            && clamped <= pkg.span.end()
+        {
+            return true;
+        }
+        if parsed
             .imports()
             .iter()
             .any(|imp| imp.span.start() <= clamped && clamped <= imp.span.end())
-    {
-        return true;
+        {
+            return true;
+        }
     }
     let line_start = text[..clamped].rfind('\n').map_or(0, |i| i + 1);
     let trimmed_line = text[line_start..clamped].trim_start();
-    trimmed_line.starts_with("import ") || trimmed_line.starts_with("import\t")
+    trimmed_line.starts_with("import ")
+        || trimmed_line.starts_with("import\t")
+        || trimmed_line.starts_with("package ")
+        || trimmed_line.starts_with("package\t")
 }
 
-/// 在 `import` 语句、`::` 可调用引用或已有 `(` / `<...>(` 之前抑制函数调用括号片段，避免插入非法或重复括号。
+/// 在 `package`/`import` 语句、`::` 可调用引用或已有 `(` / `<...>(` 之前抑制函数调用括号片段，避免插入非法或重复括号。
 pub(super) fn should_suppress_call_snippet(
     snapshot: &UnitAnalysisSnapshot,
     source_id: SourceId,
     offset: usize,
 ) -> bool {
-    // 1. Inside an `import` declaration (parsed span or line starting with `import `).
-    if is_inside_import_statement(snapshot, source_id, offset) {
+    // 1. Inside a `package` or `import` header (parsed span or line starting with `package `/`import `).
+    if is_inside_package_or_import_header(snapshot, source_id, offset) {
         return true;
     }
     let sources = snapshot.name_snapshot().sources();
