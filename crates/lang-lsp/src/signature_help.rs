@@ -12,16 +12,17 @@ use lang_frontend::{
     },
     source::SourceId,
     type_checking::{
-        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
-        UnitDeclarationSignature, UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
+        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature, UnitTypeId,
+        UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::SignatureHelp;
 
 use self::format::{
-    SignatureEntry, callable_signature_entry, callable_signature_entry_with_substitutions,
-    collect_call_named_arguments, fields_constructor_signature_entry,
-    function_type_signature_entry, select_active_signature_and_parameter,
+    SignatureEntry, active_named_argument, callable_signature_entry,
+    callable_signature_entry_with_substitutions, collect_call_named_arguments,
+    fields_constructor_signature_entry, function_type_signature_entry, push_decl_signature,
+    select_active_signature_and_parameter,
 };
 use crate::{
     ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
@@ -421,7 +422,12 @@ pub(crate) fn signature_help_at(
     }
 
     let has_arg_tokens = open_idx + 1 < tokens.len();
-    let call_named_args = collect_call_named_arguments(&tokens[open_idx + 1..], text);
+    let call_named_args = collect_call_named_arguments(
+        &all_tokens,
+        tokens[open_idx].span().end(),
+        &tokens[open_idx + 1..],
+        text,
+    );
     let (active_signature, active_parameter) = select_active_signature_and_parameter(
         &entries,
         comma_count,
@@ -959,40 +965,4 @@ fn find_callee_token_before_paren(tokens: &[Lexeme], open_paren_idx: usize) -> O
         idx = lt_idx.checked_sub(1)?;
     }
     matches!(tokens[idx].kind(), LexemeKind::Token(TokenKind::Identifier)).then_some(idx)
-}
-
-fn active_named_argument<'a>(arg_tokens: &[Lexeme], text: &'a str) -> Option<&'a str> {
-    let [first, second, ..] = arg_tokens else {
-        return None;
-    };
-    if crate::signature_help_kernel::is_named_argument_prefix(first.kind(), second.kind()) {
-        Some(&text[first.span().start()..first.span().end()])
-    } else {
-        None
-    }
-}
-
-fn push_decl_signature(
-    name: &str,
-    sig: &UnitDeclarationSignature,
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    out: &mut Vec<SignatureEntry>,
-) {
-    if let Some(callable) = sig.callable() {
-        out.push(callable_signature_entry(callable, typed, names));
-    } else if let Some(nominal) = sig.nominal()
-        && matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
-    {
-        out.push(fields_constructor_signature_entry(
-            name,
-            nominal.fields(),
-            typed,
-            names,
-        ));
-    } else if let Some(ty_id) = typed.symbol_type(sig.symbol()).or(Some(sig.ty()))
-        && let Some(entry) = function_type_signature_entry(name, ty_id, typed, names, &[])
-    {
-        out.push(entry);
-    }
 }

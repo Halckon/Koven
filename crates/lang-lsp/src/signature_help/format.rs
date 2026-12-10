@@ -6,7 +6,8 @@ use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
     name_resolution::{CompilationUnitNames, UnitSymbolId},
     type_checking::{
-        CompilationUnitTypes, ParameterMode, UnitCallableSignature, UnitFieldSignature, UnitTypeId,
+        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
+        UnitDeclarationSignature, UnitFieldSignature, UnitTypeId,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureInformation};
@@ -167,8 +168,57 @@ pub(super) fn function_type_signature_entry(
     None
 }
 
-/// 收集当前调用括号内所有顶层具名实参名（按出现顺序去重）。
+/// 从调用左括号之后收集当前调用内的全部顶层具名实参名；
+/// 若全文中存在与之匹配的顶层右括号（且未跨越未配对的 `}`/`]`），则扫描完整实参列表（包含光标之后），
+/// 否则退回仅扫描光标之前的实参片段，避免未闭合调用误吞后续语句的赋值目标。
 pub(super) fn collect_call_named_arguments<'a>(
+    all_tokens: &[Lexeme],
+    open_paren_end: usize,
+    cursor_tokens_after_open_paren: &[Lexeme],
+    text: &'a str,
+) -> Vec<&'a str> {
+    let full_after_open = all_tokens.partition_point(|t| t.span().start() < open_paren_end);
+    let after_open = &all_tokens[full_after_open..];
+    let slice = find_matching_close_paren(after_open)
+        .map(|close_idx| &after_open[..close_idx])
+        .unwrap_or(cursor_tokens_after_open_paren);
+    collect_call_named_arguments_from_slice(slice, text)
+}
+
+fn find_matching_close_paren(tokens_after_open_paren: &[Lexeme]) -> Option<usize> {
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    for (idx, tok) in tokens_after_open_paren.iter().enumerate() {
+        match tok.kind() {
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => paren_depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightParen)) => {
+                if paren_depth == 0 {
+                    return (bracket_depth == 0 && brace_depth == 0).then_some(idx);
+                }
+                paren_depth -= 1;
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBracket)) => bracket_depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightBracket)) => {
+                if bracket_depth == 0 {
+                    return None;
+                }
+                bracket_depth -= 1;
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBrace)) => brace_depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightBrace)) => {
+                if brace_depth == 0 {
+                    return None;
+                }
+                brace_depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn collect_call_named_arguments_from_slice<'a>(
     tokens_after_open_paren: &[Lexeme],
     text: &'a str,
 ) -> Vec<&'a str> {
@@ -271,4 +321,40 @@ pub(super) fn select_active_signature_and_parameter(
         0
     };
     (active_signature, comma_count)
+}
+
+pub(super) fn active_named_argument<'a>(arg_tokens: &[Lexeme], text: &'a str) -> Option<&'a str> {
+    let [first, second, ..] = arg_tokens else {
+        return None;
+    };
+    if crate::signature_help_kernel::is_named_argument_prefix(first.kind(), second.kind()) {
+        Some(&text[first.span().start()..first.span().end()])
+    } else {
+        None
+    }
+}
+
+pub(super) fn push_decl_signature(
+    name: &str,
+    sig: &UnitDeclarationSignature,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    out: &mut Vec<SignatureEntry>,
+) {
+    if let Some(callable) = sig.callable() {
+        out.push(callable_signature_entry(callable, typed, names));
+    } else if let Some(nominal) = sig.nominal()
+        && matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
+    {
+        out.push(fields_constructor_signature_entry(
+            name,
+            nominal.fields(),
+            typed,
+            names,
+        ));
+    } else if let Some(ty_id) = typed.symbol_type(sig.symbol()).or(Some(sig.ty()))
+        && let Some(entry) = function_type_signature_entry(name, ty_id, typed, names, &[])
+    {
+        out.push(entry);
+    }
 }

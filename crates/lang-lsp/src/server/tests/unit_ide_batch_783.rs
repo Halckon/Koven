@@ -330,3 +330,68 @@ fn remove_unused_import_deletes_leading_indentation_without_shifting_next_line()
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn signature_help_uses_named_arguments_after_cursor_to_select_overload() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///workspace/app/sig_named_after_cursor.ko"
+        .parse()
+        .expect("uri");
+    let source = concat!(
+        "package app\n",
+        "fun pick(first: Int, other: Int): Int = first + other\n",
+        "fun pick(first: Int, tail: Int): Int = first * tail\n",
+        "fun demo(): Int = pick(, tail = 2)\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // Cursor right after `(` in `pick(|, tail = 2)` while user retypes the first argument
+    // and `tail = 2` appears after the cursor.
+    let call_arg_pos = position_of(source, ", tail = 2", 0);
+    send_request(
+        &client,
+        RequestId::from(40_i32),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                position: call_arg_pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("signatureHelp params"),
+    );
+    let response = receive_response(&client);
+    assert_eq!(response.id, RequestId::from(40_i32));
+    let help: lsp_types::SignatureHelp =
+        serde_json::from_value(response.response_result.expect("signatureHelp result"))
+            .expect("typed signatureHelp");
+    assert_eq!(help.signatures.len(), 2);
+    let active_sig = help.active_signature.expect("active signature") as usize;
+    assert!(
+        help.signatures[active_sig].label.contains("tail: Int"),
+        "expected overload with `tail: Int` to be active when cursor is at `pick(|, tail = 2)`, got {:?}",
+        help
+    );
+    assert_eq!(help.active_parameter, Some(0));
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}
