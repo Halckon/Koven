@@ -2,7 +2,7 @@
 use self::slots::{Availability, Slots, merge_slots, set_slot};
 use crate::Failure;
 use crate::graph::Validated;
-use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Op, Span};
+use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Op, Root, Span, Statement};
 use std::collections::{HashSet, VecDeque};
 
 pub(crate) mod borrows;
@@ -161,6 +161,11 @@ fn visit_block(
         if borrows::conflicts(input, state, stmt, &mut emit)
             && !matches!(stmt.op, Op::StorageDead(_))
         {
+            continue;
+        }
+        // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133）；被拒绝的移出视为未发生。
+        if let Some((local, at)) = borrowed_move_source(input, stmt) {
+            emit(Rejected((at, local, "MOVE_BORROWED", None)));
             continue;
         }
         let slots = &mut state.values;
@@ -367,11 +372,35 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
     if borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
+    if input.locals.iter().any(|local| local.root != Root::Owned) {
+        return Err(Failure::Unsupported(
+            "Inout 与 Borrow 形参根只由 check_flow 检查",
+        ));
+    }
     Ok(())
+}
+
+/// 语句级移出（调用实参另由 `loan::check_call` 判定）的来源若是 Exclusive 或 Shared 根，返回该根与
+/// 诊断区间。
+fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Span)> {
+    let (local, at) = match &stmt.op {
+        Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } => (*from, stmt.span),
+        Op::ReplaceFrom { source, .. } => (source.local, source.span),
+        _ => return None,
+    };
+    (input.locals[local].root != Root::Owned).then_some((local, at))
 }
 
 fn validate_flow_locals(input: &Input) -> Result<(), Failure> {
     crate::graph::validate_structure(input)?;
+    // Exclusive 根可整值替换，Shared 根不可；两者都绑定调用者的 place，从入口开放。
+    if input.locals.iter().any(|local| match local.root {
+        Root::Owned => false,
+        Root::Exclusive => !local.mutable || local.scoped,
+        Root::Shared => local.mutable || local.scoped,
+    }) {
+        return Err(Failure::Invalid("根能力与可变性或寿命不符"));
+    }
     if input.locals.iter().any(|local| {
         !matches!(
             input.types[local.ty],
@@ -417,7 +446,7 @@ mod tests {
     use super::*;
     use crate::graph::validate;
     use crate::input::{
-        Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+        Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
     };
     use std::rc::Rc;
 
@@ -477,6 +506,7 @@ mod tests {
                 Local {
                     ty: 0,
                     scoped: false,
+                    root: Root::Owned,
                     mutable
                 };
                 2
@@ -506,11 +536,13 @@ mod tests {
                     ty: 0,
                     mutable: true,
                     scoped: false,
+                    root: Root::Owned,
                 },
                 Local {
                     ty: 0,
                     mutable: true,
                     scoped: true,
+                    root: Root::Owned,
                 },
             ],
             callees: vec![vec![

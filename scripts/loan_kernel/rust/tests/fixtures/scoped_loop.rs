@@ -1,5 +1,7 @@
 //! loop-resource-transfer.ko 的资源操作。块 0 是循环头，块 1 是循环体，块 2 是出口。
-use koven_offline_kernel::input::{Block, Edge, Input, Local, Op, Span, Statement, TypeClass};
+use koven_offline_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+};
 
 pub const SITE: Span = Span { start: 0, end: 1 };
 
@@ -22,7 +24,8 @@ pub fn loop_input() -> Input {
             Local {
                 ty: 0,
                 mutable: false,
-                scoped: true
+                scoped: true,
+                root: Root::Owned
             };
             2
         ],

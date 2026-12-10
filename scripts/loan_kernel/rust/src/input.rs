@@ -27,6 +27,19 @@ pub struct Local {
     pub mutable: bool,
     /// 根槽从入口开放；显式寿命槽由 StorageLive 开启、StorageDead 关闭。
     pub scoped: bool,
+    pub root: Root,
+}
+
+/// 局部作为 place 根的能力。Inout 与 Borrow 形参槽绑定调用者的 place：入口已初始化、不由本函数
+/// 析构，都不能移出其中的 MoveOnly 值（Guide 10，前端 L0133）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Root {
+    /// 局部与 Own 形参：拥有其值。
+    Owned,
+    /// Inout 形参槽：可整值替换与独占再借，必须可变。
+    Exclusive,
+    /// Borrow 形参槽：只能共享使用，不可变。
+    Shared,
 }
 
 /// Phase 2 已解析的形参传递模式。

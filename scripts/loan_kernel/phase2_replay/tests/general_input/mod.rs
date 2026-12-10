@@ -15,8 +15,8 @@ use crate::host::{
 };
 use crate::output_host::Source;
 use koven_offline_kernel::input::{
-    Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Span, Statement as Step,
-    TypeClass,
+    Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
+    Statement as Step, TypeClass,
 };
 use lang_frontend::type_checking::UnitTypeId;
 use lang_frontend::{
@@ -87,8 +87,9 @@ struct Builder<'a> {
     straight: bool,
     /// Inout 形参；前端不把它们作为借用调用实参的来源根（独占绑定）。
     inout_parameters: Vec<UnitSymbolId>,
-    /// MoveOnly 的 Inout 形参槽：入口已初始化、可变、不由本函数析构。Guide 10 不允许从中移出
-    /// （L0133），任何移出它的操作都记为范围外（见 `push`）。
+    /// MoveOnly 的 Inout 形参槽：入口已初始化、可变、不由本函数析构（内核根能力 Exclusive）。
+    /// Guide 10 不允许从中移出（L0133）：内核拒绝这类移出，宿主仍把它们记为范围外，作为第二道防线
+    /// （见 `push`）。
     exclusive: Vec<LocalId>,
     /// 投影过程中发现、但发出点无法直接返回的范围外原因。
     /// 函数带 `borrow` 扩展 receiver：`this` 是 Borrow 形参。
@@ -265,6 +266,7 @@ fn project_declaration(
                 // 局部相同，冲突由内核的借用检查判定。
                 Some(ParameterModeMarker::Inout(_)) => {
                     let local = builder.local(symbol, class, true, false);
+                    builder.locals[local].root = Root::Exclusive;
                     builder.push(Op::Init(local), bytes(parameter.span));
                     builder.exclusive.push(local);
                 }
@@ -386,6 +388,7 @@ impl Builder<'_> {
             ty,
             mutable,
             scoped,
+            root: Root::Owned,
         });
         let local = self.locals.len() - 1;
         self.symbols.push((symbol, local));

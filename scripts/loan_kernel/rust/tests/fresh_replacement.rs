@@ -1,7 +1,9 @@
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::cleanup::trace::{self, Disposition, Event, Instance};
 use koven_offline_kernel::cleanup::{self, Action, ResourceId};
-use koven_offline_kernel::input::{Block, Edge, Input, Local, Op, Span, Statement, TypeClass};
+use koven_offline_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+};
 use koven_offline_kernel::{graph, ownership};
 
 const SITE: Span = Span { start: 0, end: 1 };
@@ -25,7 +27,8 @@ fn input(blocks: Vec<Block>) -> Input {
             Local {
                 ty: 0,
                 mutable: true,
-                scoped: false
+                scoped: false,
+                root: Root::Owned
             };
             2
         ],

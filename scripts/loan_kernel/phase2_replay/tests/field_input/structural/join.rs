@@ -3,7 +3,7 @@ pub(crate) mod output;
 pub(crate) mod sink;
 use super::{Input, Replay, ResolvedValue, Span, bytes, message, with_source};
 use koven_offline_kernel::input::{
-    self, Argument, Block, Edge, Local, Mode, Op, Parameter, Statement as Step, TypeClass,
+    self, Argument, Block, Edge, Local, Mode, Op, Parameter, Root, Statement as Step, TypeClass,
 };
 use lang_frontend::{
     ast::StatementId,
@@ -241,7 +241,8 @@ fn project(
                 Local {
                     ty: 0,
                     mutable: false,
-                    scoped: false
+                    scoped: false,
+                    root: Root::Owned
                 };
                 2
             ],

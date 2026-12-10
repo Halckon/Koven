@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use super::FlowEvent;
 use super::slots::{Availability, Slots, set_slot};
-use crate::input::{Argument, Local, LocalId, Mode, Parameter, Span};
+use crate::input::{Argument, Local, LocalId, Mode, Parameter, Root, Span};
 
 #[derive(Default)]
 struct ActiveLoans {
@@ -37,7 +37,11 @@ pub(super) fn check_call(
         // 逐条查询先求值实参，再检查独占权限。图查询保留原来的首错优先级。
         let available = slots[local] == Availability::Present;
         let immutable = mode == Mode::Inout && !locals[local].mutable;
-        let rejection = if immutable && (!linear || available) {
+        // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133），先于可用性判定。
+        let borrowed = mode == Mode::Own && locals[local].root != Root::Owned;
+        let rejection = if borrowed {
+            Some(("MOVE_BORROWED", None))
+        } else if immutable && (!linear || available) {
             Some(("LOAN_IMMUTABLE", None))
         } else if !available {
             let code = if mode == Mode::Own {
@@ -51,8 +55,9 @@ pub(super) fn check_call(
         };
         if let Some((code, prior)) = rejection {
             emit(FlowEvent::Rejected((span, local, code, prior)));
-            // 单块逐条诊断只应用成功实参。图传播和首错检查必须共用原有转移。
-            if linear {
+            // 单块逐条诊断只应用成功实参。图传播和首错检查必须共用原有转移；
+            // 被拒绝的借用根移出不曾发生，两种模式都不转移。
+            if linear || borrowed {
                 continue;
             }
         } else if mode == Mode::Own {

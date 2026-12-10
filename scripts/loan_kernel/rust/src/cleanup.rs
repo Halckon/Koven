@@ -329,7 +329,7 @@ mod tests {
     use super::*;
     use crate::graph::validate;
     use crate::input::{
-        Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+        Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
     };
     use crate::ownership::analyze;
 
@@ -354,6 +354,7 @@ mod tests {
                 Local {
                     ty: 0,
                     scoped: false,
+                    root: Root::Owned,
                     mutable: true
                 };
                 3

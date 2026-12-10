@@ -331,7 +331,7 @@ pub(crate) fn validated_dag_order(input: &Input) -> Result<Vec<BlockId>, Failure
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::{Block, Local, Mode, Parameter, Statement};
+    use crate::input::{Block, Local, Mode, Parameter, Root, Statement};
 
     const END: Span = Span { start: 8, end: 8 };
 
@@ -344,6 +344,7 @@ mod tests {
                 Local {
                     ty: 0,
                     scoped: false,
+                    root: Root::Owned,
                     mutable: true
                 };
                 2

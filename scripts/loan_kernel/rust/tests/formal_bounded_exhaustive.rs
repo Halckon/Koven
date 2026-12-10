@@ -3,7 +3,9 @@
 
 use koven_offline_kernel::cleanup::{self, FlagWrite, ReturnFlagPlan, trace};
 use koven_offline_kernel::graph::validate;
-use koven_offline_kernel::input::{Block, Edge, Input, Local, Op, Span, Statement, TypeClass};
+use koven_offline_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+};
 use koven_offline_kernel::ownership::{analyze, check_flow};
 use std::collections::BTreeMap;
 
@@ -41,6 +43,7 @@ fn mk_input(local_count: usize, blocks: Vec<Block>) -> Input {
                 ty: 0,
                 mutable: true,
                 scoped: false,
+                root: Root::Owned,
             };
             local_count
         ],
@@ -486,11 +489,13 @@ fn t6_scoped_storage_dag_flags_matches_trace_all_returns() {
                         ty: 0,
                         mutable: true,
                         scoped: false,
+                        root: Root::Owned,
                     },
                     Local {
                         ty: 0,
                         mutable: true,
                         scoped: true,
+                        root: Root::Owned,
                     },
                 ],
                 callees: vec![],
@@ -690,11 +695,13 @@ fn t6_cyclic_flow_flags_matches_trace_replay_for_zero_one_two_iterations() {
                             ty: 0,
                             mutable: true,
                             scoped: false,
+                            root: Root::Owned,
                         },
                         Local {
                             ty: 0,
                             mutable: true,
                             scoped: true,
+                            root: Root::Owned,
                         },
                     ],
                     callees: vec![],

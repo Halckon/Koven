@@ -2,7 +2,7 @@
 use super::Source;
 use crate::host::{bytes, function, type_class, with_source};
 use koven_offline_kernel::input::{
-    Block, Edge, Input, Local, Op, Span, Statement as Step, TypeClass,
+    Block, Edge, Input, Local, Op, Root, Span, Statement as Step, TypeClass,
 };
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -262,6 +262,7 @@ pub(in super::super) fn project_moves(source: &str, function_name: &str) -> Resu
                 ty: 0,
                 mutable: false,
                 scoped: i >= outer_count,
+                root: Root::Owned,
             })
             .collect();
         Ok(Input {
