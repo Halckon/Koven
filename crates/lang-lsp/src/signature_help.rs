@@ -420,8 +420,13 @@ pub(crate) fn signature_help_at(
         return None;
     }
 
-    let (active_signature, active_parameter) =
-        select_active_signature_and_parameter(&entries, comma_count, active_named_arg);
+    let has_arg_tokens = open_idx + 1 < tokens.len();
+    let (active_signature, active_parameter) = select_active_signature_and_parameter(
+        &entries,
+        comma_count,
+        has_arg_tokens,
+        active_named_arg,
+    );
 
     Some(SignatureHelp {
         signatures: entries.into_iter().map(|e| e.info).collect(),

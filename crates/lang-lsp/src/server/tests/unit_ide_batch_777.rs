@@ -243,3 +243,127 @@ fun main(): Int {
         .expect("server thread")
         .expect("clean exit");
 }
+
+#[test]
+fn signature_help_prefers_non_zero_arity_overload_when_first_argument_present() {
+    use lsp_types::{
+        SignatureHelp, SignatureHelpParams, TextDocumentPositionParams,
+        request::SignatureHelpRequest,
+    };
+
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    initialize(&client);
+
+    let uri: lsp_types::Uri = "file:///batch779_sig_arity/main.ko".parse().expect("uri");
+    let src = "\
+fun greet(): Int = 0
+fun greet(name: String): Int = 1
+
+fun main(): Int {
+    val a = greet()
+    val b = greet(\"hi\")
+    return a + b
+}
+";
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(
+                uri.clone(),
+                "koven".to_owned(),
+                1,
+                src.to_owned(),
+            ),
+        })
+        .expect("open"),
+    );
+    let diag = receive_diagnostics(&client);
+    assert!(diag.diagnostics.is_empty(), "diag: {:?}", diag.diagnostics);
+
+    // 1. Empty call `greet(|)` should select the 0-arity overload `fun greet(): Int`.
+    let empty_anchor = position_of(src, "greet()", 0);
+    let empty_pos = Position::new(empty_anchor.line, empty_anchor.character + 6);
+    send_request(
+        &client,
+        RequestId::from(1360_i32),
+        SignatureHelpRequest::METHOD,
+        serde_json::to_value(SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: empty_pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp empty"),
+    );
+    let resp1 = receive_response(&client);
+    let sig1: SignatureHelp =
+        serde_json::from_value(resp1.response_result.expect("ok")).expect("sig1");
+    assert_eq!(sig1.signatures.len(), 2, "expected 2 overloads: {sig1:?}");
+    let active1 = sig1.active_signature.expect("active1") as usize;
+    assert_eq!(
+        sig1.signatures[active1].label, "fun greet(): Int",
+        "empty `greet()` should select 0-arity overload, got: {sig1:?}"
+    );
+
+    // 2. While typing an incomplete call `greet("hi"|` (no closing `)` yet),
+    //    `active_signature` must select `fun greet(name: String): Int`, NOT `fun greet(): Int`.
+    let typing_src = "\
+fun greet(): Int = 0
+fun greet(name: String): Int = 1
+
+fun main(): Int {
+    val b = greet(\"hi\"
+    return b
+}
+";
+    send_notification(
+        &client,
+        DidChangeTextDocument::METHOD,
+        serde_json::to_value(DidChangeTextDocumentParams {
+            text_document: VersionedTextDocumentIdentifier::new(uri.clone(), 2),
+            content_changes: vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: typing_src.to_owned(),
+            }],
+        })
+        .expect("didChange"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let arg_anchor = position_of(typing_src, "greet(\"hi\"", 0);
+    let arg_pos = Position::new(arg_anchor.line, arg_anchor.character + 10);
+    send_request(
+        &client,
+        RequestId::from(1361_i32),
+        SignatureHelpRequest::METHOD,
+        serde_json::to_value(SignatureHelpParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri),
+                position: arg_pos,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("sigHelp arg"),
+    );
+    let resp2 = receive_response(&client);
+    let sig2: SignatureHelp =
+        serde_json::from_value(resp2.response_result.expect("ok")).expect("sig2");
+    assert_eq!(sig2.signatures.len(), 2, "expected 2 overloads: {sig2:?}");
+    let active2 = sig2.active_signature.expect("active2") as usize;
+    assert_eq!(
+        sig2.signatures[active2].label, "fun greet(name: String): Int",
+        "live typing `greet(\"hi\"` should select 1-arity overload, got: {sig2:?}"
+    );
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("clean exit");
+}

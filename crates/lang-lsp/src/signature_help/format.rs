@@ -166,10 +166,11 @@ pub(super) fn function_type_signature_entry(
     None
 }
 
-/// 根据已输入实参数量与当前具名实参前缀，选择最匹配的重载索引与参数索引。
+/// 根据已输入实参数量、是否存在首实参及当前具名实参前缀，选择最匹配的重载索引与参数索引。
 pub(super) fn select_active_signature_and_parameter(
     entries: &[SignatureEntry],
     comma_count: u32,
+    has_arg_tokens: bool,
     active_named_arg: Option<&str>,
 ) -> (u32, u32) {
     let min_arity = comma_count as usize + 1;
@@ -196,7 +197,7 @@ pub(super) fn select_active_signature_and_parameter(
             return (sig_idx as u32, param_idx as u32);
         }
     }
-    let active_signature = if comma_count > 0 {
+    let active_signature = if comma_count > 0 || has_arg_tokens {
         entries
             .iter()
             .position(|e| e.param_names.len() >= min_arity)
