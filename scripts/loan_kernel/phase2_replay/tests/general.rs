@@ -476,6 +476,8 @@ fun pick(h: H, own t: R): borrow R from h = h.r\n";
             "fun f(own h: H) { both(view(h), h) }",
             Some(("LOAN_CONFLICT", 32)),
         ),
+        // 两个操作数都只共享借用同一来源（前端接受）。
+        ("fun f(own h: H) { two(view(h), view(h)); takeh(h) }", None),
         // L0131：内层借用调用读取已移出的来源。
         (
             "fun f(own h: H) { takeh(h); look(view(h)) }",
@@ -500,15 +502,12 @@ fun pick(h: H, own t: R): borrow R from h = h.r\n";
     // L0131（`t` 在内层被交付后又被 take）由内核在 `t` 上拒绝；外层操作数再触及已保留的根仍在范围外。
     let moved = format!("{pre}fun f(own h: H, own t: R) {{ look(pick(h, t)); take(t) }}\n");
     assert!(verdict(&moved, "f").is_some_and(|v| v.ends_with(" t")));
-    // 前端对前者报 L0131；对 `two(view(h), view(h))` 接受，投影同样报告范围外，只是偏严。
-    for function in [
-        "fun both2(own h: H, r: R) {}\nfun f(own h: H) { both2(h, view(h)) }",
-        "fun f(own h: H) { two(view(h), view(h)); takeh(h) }",
-    ] {
-        let source = format!("{pre}{function}\n");
-        let error = project(&source, "f").err().expect("应在范围外");
-        assert!(error.contains("reserved by the same call"), "{error}");
-    }
+    // 前端对此报 L0131：前面以 Own 保留的根再被后续操作数借用，投影报告范围外。
+    // （两个操作数都只共享借用同一根的写法照常投影，见上表与 `general_shared_reserve`。）
+    let source =
+        format!("{pre}fun both2(own h: H, r: R) {{}}\nfun f(own h: H) {{ both2(h, view(h)) }}\n");
+    let error = project(&source, "f").err().expect("应在范围外");
+    assert!(error.contains("reserved by the same call"), "{error}");
     // 借用调用结果作为方法 receiver 时前端报 L0164，不按 Borrow 实参投影。
     let receiver = format!(
         "{}fun f(own h: H) {{ val n = view(h).describe(); takeh(h) }}\n",
