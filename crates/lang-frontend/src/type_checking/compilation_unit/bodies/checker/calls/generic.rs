@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    ast::TypeRefId,
+    ast::{ExpressionId, TypeRefId},
     diagnostic::codes,
     name_resolution::{SourceUnitId, UnitSymbolId},
     parser::CallArgument,
     source::Span,
     type_checking::{
-        Capability, CompilationUnitTypeError, Copyability, DeferredReason, UnitTypeId,
+        BuiltinType, Capability, CompilationUnitTypeError, Copyability, DeferredReason, UnitTypeId,
         UnitTypeKind, UnitTypeParameterBound,
     },
 };
@@ -80,6 +80,7 @@ impl BodyChecker<'_> {
         arguments: &[CallArgument],
         expected: Option<UnitTypeId>,
         return_type: UnitTypeId,
+        tail_inferred_lambdas: &BTreeSet<usize>,
     ) -> Result<PrecheckedArguments, CompilationUnitTypeError> {
         let track_arguments = self.tracks_pending_call_flow();
         let mut flow = super::super::call_operand_flow::CallOperandFlow::new(track_arguments);
@@ -88,7 +89,11 @@ impl BodyChecker<'_> {
             postponed: BTreeMap::new(),
         };
         for (index, argument) in arguments.iter().enumerate() {
-            if self.is_lambda_syntax(source, argument.value) {
+            // SPEC-0914：选定的无参 lambda 不推迟，按无 expected 的独立 lambda 定型，
+            // 其 `() -> R` 与其他已定型实参一样参与推导。
+            if self.is_lambda_syntax(source, argument.value)
+                && !tail_inferred_lambdas.contains(&index)
+            {
                 // Later operands are only needed to discover the callable type.
                 // They must not change a contextually checked lambda's input flow.
                 result.postponed.insert(
@@ -106,6 +111,75 @@ impl BodyChecker<'_> {
             }
         }
         Ok(result)
+    }
+
+    /// SPEC-0914：唯一泛型候选中，可由尾值参与推导的无参 lambda 实参下标。
+    ///
+    /// 只选映射到零参数 Function 形参、且其返回类型含候选自身类型参数的无参 lambda；
+    /// 带参 lambda、overload 候选和显式类型实参都保持原有的单向局部推导。
+    pub(super) fn tail_inferred_lambda_arguments(
+        &self,
+        source: SourceUnitId,
+        candidate: &CallCandidate,
+        mapping: &[usize],
+        arguments: &[CallArgument],
+    ) -> Result<BTreeSet<usize>, CompilationUnitTypeError> {
+        let parameters = candidate
+            .type_parameters
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let mut selected = BTreeSet::new();
+        for (index, argument) in arguments.iter().enumerate() {
+            if !self.is_nullary_lambda_syntax(source, argument.value)? {
+                continue;
+            }
+            let Some(parameter) = mapping
+                .get(index)
+                .and_then(|&parameter| candidate.parameters.get(parameter))
+            else {
+                continue;
+            };
+            let Some(UnitTypeKind::Function {
+                parameters: function_parameters,
+                return_type,
+                ..
+            }) = self.signatures.types().get(parameter.ty).cloned()
+            else {
+                continue;
+            };
+            if function_parameters.is_empty()
+                && self
+                    .first_contained_unit_parameter(return_type, &parameters, &mut BTreeSet::new())
+                    .is_some()
+            {
+                selected.insert(index);
+            }
+        }
+        Ok(selected)
+    }
+
+    /// 预先定型的 lambda 实参若推出 `() -> Nothing`，返回其形参模板中待推导的类型参数。
+    fn jump_tail_lambda_parameter(
+        &self,
+        source: SourceUnitId,
+        argument: ExpressionId,
+        actual: UnitTypeId,
+        template: UnitTypeId,
+        parameters: &BTreeSet<UnitSymbolId>,
+    ) -> Result<Option<UnitSymbolId>, CompilationUnitTypeError> {
+        if !self.is_lambda_syntax(source, argument) {
+            return Ok(None);
+        }
+        let Some(UnitTypeKind::Function { return_type, .. }) =
+            self.signatures.types().get(actual).cloned()
+        else {
+            return Ok(None);
+        };
+        if !self.is_builtin(return_type, BuiltinType::Nothing) {
+            return Ok(None);
+        }
+        Ok(self.first_contained_unit_parameter(template, parameters, &mut BTreeSet::new()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -246,6 +320,19 @@ impl BodyChecker<'_> {
                     .get(arguments[argument_index].value)
                     .map_err(crate::type_checking::TypeCheckingError::from)?
                     .span();
+                // SPEC-0914：以 jump 结束的无参 lambda 没有尾值（`() -> Nothing`），不参与推导。
+                if let Some(parameter) = self.jump_tail_lambda_parameter(
+                    source,
+                    arguments[argument_index].value,
+                    actual,
+                    template,
+                    &parameter_set,
+                )? {
+                    return Ok(Err(UnitInstantiationFailure::Inference {
+                        primary: span,
+                        parameter,
+                    }));
+                }
                 if let Err(parameter) = self.infer_unit_type_arguments_tracking(
                     template,
                     actual,

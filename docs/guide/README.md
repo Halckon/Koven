@@ -1,10 +1,10 @@
-# Koven v0.69 语言规范
+# Koven v0.70 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.69） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.70） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.69 -->
+<!-- current-guide: v0.70 -->
 
-本规范定义 Koven v0.69。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.70。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -37,8 +37,8 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
+- v0.70 继承 v0.69，唯一泛型候选的无参 lambda 实参以尾值参与类型实参推导；参见[启用账本](../archive/migrations/v0.70-enablement.md)。
 - v0.69 继承 v0.68，`koven.text` 启用只经 `buildString` 取得的 `StringBuilder`；参见[启用账本](../archive/migrations/v0.69-enablement.md)。
-
 - v0.68 继承 v0.67，`koven.text` 启用 `toCharArray(): Array<Char>`（元素为 Unicode scalar，返回独立复制的数组）。
   参见[启用账本](../archive/migrations/v0.68-enablement.md)。
 

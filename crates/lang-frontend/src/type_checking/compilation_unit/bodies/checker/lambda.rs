@@ -117,6 +117,27 @@ impl BodyChecker<'_> {
         }
     }
 
+    /// 无参数 header（或 header 缺席）的 lambda 字面量。
+    pub(super) fn is_nullary_lambda_syntax(
+        &self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+    ) -> Result<bool, CompilationUnitTypeError> {
+        let node = self
+            .file(source)
+            .ast()
+            .expressions()
+            .get(expression)
+            .map_err(crate::type_checking::TypeCheckingError::from)?;
+        Ok(match node.payload() {
+            crate::parser::Expression::Lambda { parameters, .. } => parameters.is_empty(),
+            crate::parser::Expression::Group { expression } => {
+                self.is_nullary_lambda_syntax(source, *expression)?
+            }
+            _ => false,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_lambda(
         &mut self,

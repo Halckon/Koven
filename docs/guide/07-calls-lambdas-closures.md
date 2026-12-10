@@ -1,8 +1,8 @@
-# Koven v0.69：调用、Lambda 与 Closure
+# Koven v0.70：调用、Lambda 与 Closure
 
-> **性质**：规范性语言规范 · **状态**：current（v0.69） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.69 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Closure Capture 与跨线程转移
 
@@ -164,8 +164,11 @@ constructor 遵守[构造规则](11-copyability-layout-construction.md#名义值
 跨文件 overload 遵守 compilation-unit 类型规则。顶层函数引用遵守本章的独立选择规则，safe call 仍留待后继。
 
 泛型推导保持单向和局部：只读取本次调用中已经具有确定类型的非 lambda 实参，包括具名
-函数值；不从调用结果的 expected type、赋值后的使用、lambda body、未定型 lambda 参数或
-另一个文件反推类型实参。没有 expected type 的数字字面量先按[类型规则](03-types-generics.md)的默认规则定型，再
+函数值；不从调用结果的 expected type、赋值后的使用、带参 lambda 的 body、未定型 lambda 参数或
+另一个文件反推类型实参。唯一例外（v0.70）：调用只有一个候选且省略类型实参时，映射到零参数
+Function 形参、且该形参返回类型含待推导类型参数的无参 lambda，先按[无 expected 的无参 lambda](03-types-generics.md)
+定型为 `() -> R` 再参与推导（`move` literal 保留 move 身份）；以 jump 结束、推出 `() -> Nothing` 的
+lambda 不提供尾值，仍为 L0140。overload 候选不因此由 lambda body 选择。没有 expected type 的数字字面量先按[类型规则](03-types-generics.md)的默认规则定型，再
 参与推导。因此 `identity(1)` 推导 `T = Int`，而仅在 `factory<T>(): T` 返回位置出现的 `T`
 不能从 `val value: String = factory()` 推导。
 

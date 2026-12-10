@@ -1,6 +1,6 @@
 //! Overload applicability and contextual lambda trials.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     ast::{ExpressionId, TypeRefId},
@@ -190,11 +190,22 @@ impl BodyChecker<'_> {
                 .iter()
                 .any(|(candidate, _)| !candidate.type_parameters.is_empty());
         let inference = if needs_inference {
+            let tail_inferred = match mapped.as_slice() {
+                [(candidate, mapping)] if initial_candidate_count == 1 => self
+                    .tail_inferred_lambda_arguments(
+                        site.source,
+                        candidate,
+                        mapping,
+                        site.arguments,
+                    )?,
+                _ => BTreeSet::new(),
+            };
             self.check_generic_inference_arguments(
                 site.source,
                 site.arguments,
                 None,
                 site.return_type,
+                &tail_inferred,
             )?
         } else {
             PrecheckedArguments {
@@ -280,6 +291,7 @@ impl BodyChecker<'_> {
                 site.arguments,
                 expected,
                 site.return_type,
+                &BTreeSet::new(),
             )?;
             &contextual
         };
