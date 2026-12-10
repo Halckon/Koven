@@ -1,6 +1,9 @@
 //! 补全调用括号片段的上下文抑制判定（独立拆分以保持 `completion.rs` 精简）。
 
-use lang_frontend::source::SourceId;
+use lang_frontend::{
+    lexer::{Lexeme, LexemeKind, Symbol, TokenKind, lex},
+    source::SourceId,
+};
 
 use crate::unit_analysis_snapshot::UnitAnalysisSnapshot;
 
@@ -41,63 +44,122 @@ pub(super) fn should_suppress_call_snippet(
     if is_inside_import_statement(snapshot, source_id, offset) {
         return true;
     }
-    let Ok(text) = snapshot.name_snapshot().sources().source_text(source_id) else {
+    let sources = snapshot.name_snapshot().sources();
+    let Ok(text) = sources.source_text(source_id) else {
         return false;
     };
     let clamped = offset.min(text.len());
     let bytes = text.as_bytes();
+    let Ok(lexed) = lex(sources, source_id) else {
+        return false;
+    };
+    let lexemes = lexed.lexemes();
 
-    // 2. Immediately followed by `(` or explicit generic type arguments `<...>(` after the current identifier token.
+    // 2. Immediately followed (allowing inline whitespace & block comments) by `(` or `<...>(`.
     let mut after = clamped;
     while after < bytes.len() && (bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_') {
         after += 1;
     }
-    while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
-        after += 1;
-    }
-    if bytes.get(after) == Some(&b'(') || followed_by_generic_call_args(bytes, after) {
-        return true;
+    if let Some(next_idx) = next_same_line_token_index(lexemes, text, after) {
+        match lexemes[next_idx].kind() {
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => return true,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Less))
+                if followed_by_generic_call_args(lexemes, text, next_idx) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
     }
 
-    // 3. Callable reference (`::member`).
+    // 3. Callable reference (`::member`), allowing inline whitespace & block comments.
     let mut before = clamped;
     while before > 0 && (bytes[before - 1].is_ascii_alphanumeric() || bytes[before - 1] == b'_') {
         before -= 1;
     }
-    while before > 0 && matches!(bytes[before - 1], b' ' | b'\t') {
-        before -= 1;
-    }
-    before >= 2 && &bytes[before - 2..before] == b"::"
+    prev_same_line_token(lexemes, text, before).is_some_and(|tok| {
+        matches!(
+            tok.kind(),
+            LexemeKind::Token(TokenKind::Symbol(Symbol::ColonColon))
+        )
+    })
 }
 
-fn followed_by_generic_call_args(bytes: &[u8], start: usize) -> bool {
-    if bytes.get(start) != Some(&b'<') {
+fn is_inline_skippable_trivia(tok: Lexeme, text: &str) -> bool {
+    if !matches!(tok.kind(), LexemeKind::Trivia(_)) {
         return false;
     }
+    let slice = &text[tok.span().start()..tok.span().end()];
+    slice.starts_with("/*") || !slice.contains(['\n', '\r'])
+}
+
+fn next_same_line_token_index(lexemes: &[Lexeme], text: &str, start_byte: usize) -> Option<usize> {
+    let mut idx = lexemes.partition_point(|l| l.span().start() < start_byte);
+    while let Some(&tok) = lexemes.get(idx) {
+        if matches!(tok.kind(), LexemeKind::Eof) {
+            return None;
+        }
+        if matches!(tok.kind(), LexemeKind::Trivia(_)) {
+            if is_inline_skippable_trivia(tok, text) {
+                idx += 1;
+                continue;
+            }
+            return None;
+        }
+        return Some(idx);
+    }
+    None
+}
+
+fn prev_same_line_token(lexemes: &[Lexeme], text: &str, end_byte: usize) -> Option<Lexeme> {
+    let mut idx = lexemes.partition_point(|l| l.span().end() <= end_byte);
+    while idx > 0 {
+        idx -= 1;
+        let tok = lexemes[idx];
+        if matches!(tok.kind(), LexemeKind::Eof) {
+            continue;
+        }
+        if matches!(tok.kind(), LexemeKind::Trivia(_)) {
+            if is_inline_skippable_trivia(tok, text) {
+                continue;
+            }
+            return None;
+        }
+        return Some(tok);
+    }
+    None
+}
+
+fn followed_by_generic_call_args(lexemes: &[Lexeme], text: &str, lt_idx: usize) -> bool {
     let mut depth = 0usize;
-    let mut i = start;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'<' => depth += 1,
-            b'>' => {
-                // Skip `->` inside function type arguments (e.g. `<(Int) -> Int>(`).
-                if i > start && bytes[i - 1] == b'-' {
-                    i += 1;
-                    continue;
-                }
-                depth -= 1;
-                if depth == 0 {
-                    let mut after_gt = i + 1;
-                    while after_gt < bytes.len() && matches!(bytes[after_gt], b' ' | b'\t') {
-                        after_gt += 1;
-                    }
-                    return bytes.get(after_gt) == Some(&b'(');
+    let mut idx = lt_idx;
+    while let Some(&tok) = lexemes.get(idx) {
+        match tok.kind() {
+            LexemeKind::Eof => return false,
+            LexemeKind::Trivia(_) => {
+                if !is_inline_skippable_trivia(tok, text) {
+                    return false;
                 }
             }
-            b'\n' | b'\r' | b';' | b'{' | b'}' | b'=' => return false,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Less)) => depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => {
+                depth -= 1;
+                if depth == 0 {
+                    return next_same_line_token_index(lexemes, text, tok.span().end())
+                        .is_some_and(|next| {
+                            matches!(
+                                lexemes[next].kind(),
+                                LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen))
+                            )
+                        });
+                }
+            }
+            LexemeKind::Token(TokenKind::Symbol(
+                Symbol::Semicolon | Symbol::LeftBrace | Symbol::RightBrace | Symbol::Equal,
+            )) => return false,
             _ => {}
         }
-        i += 1;
+        idx += 1;
     }
     false
 }

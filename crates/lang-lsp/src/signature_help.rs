@@ -20,8 +20,8 @@ use lsp_types::SignatureHelp;
 
 use self::format::{
     SignatureEntry, callable_signature_entry, callable_signature_entry_with_substitutions,
-    fields_constructor_signature_entry, function_type_signature_entry,
-    select_active_signature_and_parameter,
+    collect_call_named_arguments, fields_constructor_signature_entry,
+    function_type_signature_entry, select_active_signature_and_parameter,
 };
 use crate::{
     ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
@@ -421,11 +421,13 @@ pub(crate) fn signature_help_at(
     }
 
     let has_arg_tokens = open_idx + 1 < tokens.len();
+    let call_named_args = collect_call_named_arguments(&tokens[open_idx + 1..], text);
     let (active_signature, active_parameter) = select_active_signature_and_parameter(
         &entries,
         comma_count,
         has_arg_tokens,
         active_named_arg,
+        &call_named_args,
     );
 
     Some(SignatureHelp {

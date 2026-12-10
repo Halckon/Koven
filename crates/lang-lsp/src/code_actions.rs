@@ -123,6 +123,24 @@ pub(crate) fn code_actions(
                     in_type.then_some(Namespace::Type)
                 })
             });
+            let followed_by_member_access = lang_frontend::lexer::lex(sources, source_id)
+                .ok()
+                .and_then(|lexed| {
+                    lexed
+                        .lexemes()
+                        .iter()
+                        .find(|tok| {
+                            !matches!(tok.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof)
+                                && tok.span().start() >= span.end()
+                        })
+                        .copied()
+                })
+                .is_some_and(|tok| {
+                    matches!(
+                        tok.kind(),
+                        LexemeKind::Token(TokenKind::Symbol(Symbol::Dot | Symbol::ColonColon))
+                    )
+                });
 
             // Collect all unique importable FQNs matching `ident` and namespace in other packages.
             let mut candidates: BTreeSet<String> = BTreeSet::new();
@@ -140,7 +158,11 @@ pub(crate) fn code_actions(
                     Some(Namespace::Type) => decl.namespace() == Namespace::Type,
                     Some(Namespace::Value) => {
                         decl.namespace() == Namespace::Value
-                            || is_constructible_classifier(decl, parsed_files)
+                            || is_constructible_classifier(
+                                decl,
+                                parsed_files,
+                                followed_by_member_access,
+                            )
                     }
                     None => true,
                 };
@@ -310,6 +332,7 @@ pub(crate) fn code_actions(
 fn is_constructible_classifier(
     decl: &lang_frontend::name_resolution::UnitDeclaration,
     parsed_files: &[ParsedFile],
+    followed_by_member_access: bool,
 ) -> bool {
     if decl.namespace() != Namespace::Type {
         return false;
@@ -340,25 +363,24 @@ fn is_constructible_classifier(
         | ClassifierKind::ValueClass { .. }
         | ClassifierKind::EnumClass { .. }
         | ClassifierKind::Object { .. } => true,
-        ClassifierKind::Interface { .. } => c.body.as_ref().is_some_and(|body| {
-            body.members.iter().any(|&member_id| {
-                parsed
-                    .ast()
-                    .items()
-                    .get(member_id)
-                    .ok()
-                    .is_some_and(|m| match m.payload() {
-                        Item::Companion(_) => true,
-                        Item::Modified { declaration, .. } => parsed
-                            .ast()
-                            .items()
-                            .get(*declaration)
-                            .ok()
-                            .is_some_and(|inner| matches!(inner.payload(), Item::Companion(_))),
-                        _ => false,
+        ClassifierKind::Interface { .. } => {
+            followed_by_member_access
+                && c.body.as_ref().is_some_and(|body| {
+                    body.members.iter().any(|&member_id| {
+                        parsed.ast().items().get(member_id).ok().is_some_and(|m| {
+                            match m.payload() {
+                                Item::Companion(_) => true,
+                                Item::Modified { declaration, .. } => {
+                                    parsed.ast().items().get(*declaration).ok().is_some_and(
+                                        |inner| matches!(inner.payload(), Item::Companion(_)),
+                                    )
+                                }
+                                _ => false,
+                            }
+                        })
                     })
-            })
-        }),
+                })
+        }
     }
 }
 

@@ -93,13 +93,12 @@ pub(super) fn add_missing_interface_member_actions(
             .filter_map(|&tp| symbol_name_in_unit(names, tp))
             .collect();
 
-        // Pre-collect default providers across all implemented interfaces so supertype
-        // declaration order and sub-interface overrides (`Sub : Base` overriding `Base.ping`)
-        // resolve to their most-specific providers rather than false diamond conflicts.
-        let mut default_providers: Vec<(
-            (String, crate::signature_help::CallableSignatureKey),
-            Vec<DeclarationId>,
-        )> = Vec::new();
+        // Pre-collect all interface method declarations (both default and abstract) across all
+        // implemented interfaces so sub-interface overrides and abstract redeclarations shadow
+        // super-interface defaults when resolving effective default counts.
+        type MethodSigKey = (String, crate::signature_help::CallableSignatureKey);
+        let mut interface_declarations: Vec<(MethodSigKey, Vec<(DeclarationId, bool)>)> =
+            Vec::new();
         for &iface_ty in nominal.interfaces() {
             let Some(UnitTypeKind::Nominal {
                 declaration: iface_id,
@@ -123,12 +122,10 @@ pub(super) fn add_missing_interface_member_actions(
                 .collect();
             let subst_slice = [substitutions];
             for member in iface_nominal.members() {
-                if crate::scope_query::is_abstract_interface_method(
+                let is_abstract = crate::scope_query::is_abstract_interface_method(
                     parsed_files,
                     member.name_span(),
-                ) {
-                    continue;
-                }
+                );
                 let sig_key = (
                     member.name().to_owned(),
                     crate::signature_help::callable_signature_key(
@@ -138,27 +135,32 @@ pub(super) fn add_missing_interface_member_actions(
                         &subst_slice,
                     ),
                 );
-                if let Some((_, providers)) =
-                    default_providers.iter_mut().find(|(k, _)| *k == sig_key)
+                if let Some((_, providers)) = interface_declarations
+                    .iter_mut()
+                    .find(|(k, _)| *k == sig_key)
                 {
-                    if !providers.contains(iface_id) {
-                        providers.push(*iface_id);
+                    if let Some((_, prev_abs)) =
+                        providers.iter_mut().find(|(id, _)| *id == *iface_id)
+                    {
+                        *prev_abs &= is_abstract;
+                    } else {
+                        providers.push((*iface_id, is_abstract));
                     }
                 } else {
-                    default_providers.push((sig_key, vec![*iface_id]));
+                    interface_declarations.push((sig_key, vec![(*iface_id, is_abstract)]));
                 }
             }
         }
         let default_method_counts: Vec<(
             (String, crate::signature_help::CallableSignatureKey),
             usize,
-        )> = default_providers
+        )> = interface_declarations
             .into_iter()
             .map(|(sig_key, providers)| {
-                let effective = providers
+                let effective_defaults = providers
                     .iter()
-                    .filter(|&&prov| {
-                        !providers.iter().any(|&other| {
+                    .filter(|&&(prov, _)| {
+                        !providers.iter().any(|&(other, _)| {
                             other != prov
                                 && typed
                                     .signatures()
@@ -175,8 +177,9 @@ pub(super) fn add_missing_interface_member_actions(
                                     })
                         })
                     })
+                    .filter(|&&(_, is_abstract)| !is_abstract)
                     .count();
-                (sig_key, effective)
+                (sig_key, effective_defaults)
             })
             .collect();
 
