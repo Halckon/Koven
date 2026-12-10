@@ -198,6 +198,23 @@ pub(crate) enum Operation {
     ThreadJoin {
         thread: ValueId,
     },
+    /// SPEC-0919：分配共享 channel 状态，结果为 `Channel<T>` 聚合 `{Sender<T>, Receiver<T>}`。
+    ChannelOpen {
+        channel: SsaTypeId,
+    },
+    /// SPEC-0919：借用发送端，按值移入 `value`；接收端已析构时析构 `value` 并得到 false。
+    ChannelSend {
+        sender: EntityId,
+        value: ValueId,
+    },
+    /// SPEC-0919：借用发送端，增加发送端计数并得到新的发送端。
+    SenderClone {
+        sender: EntityId,
+    },
+    /// SPEC-0919：借用接收端，阻塞到收到值，或全部发送端已析构且队列为空时得到 null。
+    ChannelReceive {
+        receiver: EntityId,
+    },
     /// Re-borrows a shared loan of a function pointer or concrete closure as a callable view
     /// loan (ADR-0034); the view depends on `source` like a shared reborrow.
     CallableViewOf {
@@ -558,7 +575,13 @@ impl Operation {
             Self::Constant(_)
             | Self::PrintLiteral { .. }
             | Self::StringLiteral { .. }
-            | Self::NullableNull { .. } => Vec::new(),
+            | Self::NullableNull { .. }
+            | Self::ChannelOpen { .. } => Vec::new(),
+            Self::ChannelSend { sender, value } => vec![*sender, EntityId::Value(*value)],
+            Self::SenderClone { sender: endpoint }
+            | Self::ChannelReceive { receiver: endpoint } => {
+                vec![*endpoint]
+            }
             Self::StringFromScalar { scalar } => vec![EntityId::Value(*scalar)],
             Self::StringAppend { owner, fragment } => vec![EntityId::Value(*owner), *fragment],
             Self::StringConcat { left, right } | Self::StringEqual { left, right } => {

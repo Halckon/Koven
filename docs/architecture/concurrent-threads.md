@@ -4,7 +4,7 @@
 
 语言规则见 [Guide 13 受限线程](../guide/13-program-runtime-standard-library.md#线程channel-与-move-closure)；
 长期决策见 [ADR-0045](../adr/accepted/0045-thread-entry-contract.md)；交付见 [SPEC-0915](../specs/active/0915-thread-frontend.md)、[SPEC-0917](../specs/active/0917-channel-frontend.md)、
-[SPEC-0918](../specs/active/0918-thread-lowering.md)。
+[SPEC-0918](../specs/active/0918-thread-lowering.md)、[SPEC-0919](../specs/active/0919-channel-lowering.md)。
 
 - **名称**：`Thread`、`Sender`、`Receiver` 与原语 `concurrentThreadSpawn`、`concurrentChannelOpen` 是不进入全局查找的
   隐藏外部符号（`ConcurrentSymbols`）。宿主授权的
@@ -26,5 +26,9 @@
   生成 `ThreadJoin`。SSA 类型 `Thread { result }` 布局为 `{size_t 句柄, 启动包指针}`；启动包 `{T 结果槽, C 闭包}`
   的结果槽在偏移 0，每个闭包类型一份单态入口 `koven.thread.entry.tN`。drop glue 即隐式 join：等待、析构结果、
   释放启动包。POSIX 策略位于 `llvm/runtime/thread.rs`；兼容路径对线程调用报 UnsupportedNode。
-- **未接通**：channel 的 lowering 与运行时（切片 3 后端）。使用 channel 的程序在原生构建时返回结构化不支持错误；
-  未调用的泛型 `channel` 不被实例化。
+- **channel lowering**（切片 3）：调用描述符的 `channel_primitive()` 选择 `ChannelOpen`/`ChannelSend`/
+  `SenderClone`/`ChannelReceive`。SSA 类型 `ChannelEndpoint { element, end }` 是指向共享状态的指针；共享状态
+  `{互斥锁, 条件变量, 发送端计数, 接收端存活, 队首, 队尾}` 与元素类型无关，由内部辅助函数
+  `koven.channel.{init,push,pop,retain,release,close}` 维护（`llvm/runtime/channel.rs`）；节点 `{next, T}`
+  的读写、被拒绝 send 的值析构与接收端析构时的排空按元素类型单态化。端点接收者只接受名字；
+  兼容路径不接 channel。可空 String 的 elvis 尚未接通，worker_pipeline 原程序因此仍报不支持。

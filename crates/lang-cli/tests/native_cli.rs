@@ -145,6 +145,8 @@ mod resource_scope_drop;
 
 #[path = "native_cli/channel_frontend.rs"]
 mod channel_frontend;
+#[path = "native_cli/channel_native.rs"]
+mod channel_native;
 #[path = "native_cli/lambda_return_inference.rs"]
 mod lambda_return_inference;
 #[path = "native_cli/thread_frontend.rs"]

@@ -28,6 +28,7 @@ mod whole_nominal_exit;
 use control::LoopRoute;
 pub(super) use control::accepts;
 use scalar_text::control;
+mod channel;
 mod tagged;
 mod thread;
 use tagged::receiver;
@@ -299,6 +300,8 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                                         || checker.map_kv(ty).is_some()
                                         || checker.rc_payload(ty).is_some()
                                         || checker.nullable_storage(ty)
+                                        // SPEC-0919：端点方法只借用接收者。
+                                        || checker.channel_endpoint(ty)
                                 }
                                 ParameterMode::Inout => true,
                             }

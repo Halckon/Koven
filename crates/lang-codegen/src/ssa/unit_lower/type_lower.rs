@@ -321,6 +321,24 @@ impl UnitTypeLowering {
                 let result = self.intern_inner(module, typed, *result, span)?;
                 module.intern_type(SsaTypeKind::Thread { result })
             }
+            // SPEC-0919：channel 端点是指向共享状态的指针，代码按元素类型单态化。
+            UnitTypeKind::Intrinsic {
+                constructor:
+                    constructor
+                    @ (IntrinsicTypeConstructor::Sender | IntrinsicTypeConstructor::Receiver),
+                arguments,
+            } => {
+                let [element] = arguments.as_slice() else {
+                    return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+                };
+                let element = self.intern_inner(module, typed, *element, span)?;
+                let end = if constructor == IntrinsicTypeConstructor::Sender {
+                    crate::ssa::model::ChannelEnd::Sender
+                } else {
+                    crate::ssa::model::ChannelEnd::Receiver
+                };
+                module.intern_type(SsaTypeKind::ChannelEndpoint { element, end })
+            }
             UnitTypeKind::Intrinsic {
                 constructor:
                     constructor @ (IntrinsicTypeConstructor::Array

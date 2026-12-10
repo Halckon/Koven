@@ -70,6 +70,7 @@ use short_range_index::ShortRanges;
 pub(in crate::ssa) mod rc;
 mod while_loop;
 use rc::receiver;
+mod channel;
 mod scalar_text;
 mod statements;
 mod tagged;

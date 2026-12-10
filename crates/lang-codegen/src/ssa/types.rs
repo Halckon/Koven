@@ -201,9 +201,9 @@ impl Module {
 
     pub(crate) fn type_ownership(&self, id: SsaTypeId) -> Option<Ownership> {
         match self.type_kind(id)? {
-            SsaTypeKind::ScopedOwningCallable | SsaTypeKind::Thread { .. } => {
-                Some(Ownership::MoveOnly)
-            }
+            SsaTypeKind::ScopedOwningCallable
+            | SsaTypeKind::Thread { .. }
+            | SsaTypeKind::ChannelEndpoint { .. } => Some(Ownership::MoveOnly),
             SsaTypeKind::Unit
             | SsaTypeKind::Uninhabited
             | SsaTypeKind::Boolean

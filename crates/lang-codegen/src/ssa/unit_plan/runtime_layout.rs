@@ -305,6 +305,36 @@ pub(crate) fn resolve_nominal_runtime_field_types(
                 .position(|candidate| candidate == parameter)
                 .and_then(|index| arguments.get(index).copied())
                 .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, field.span())),
+            // SPEC-0919：`Channel<T>` 的 `Sender<T>`/`Receiver<T>` 字段代入实参后取前端已发布的具体类型。
+            Some(UnitTypeKind::Intrinsic {
+                constructor:
+                    constructor
+                    @ (IntrinsicTypeConstructor::Sender | IntrinsicTypeConstructor::Receiver),
+                arguments: field_arguments,
+            }) => {
+                let [element] = field_arguments.as_slice() else {
+                    return Err(lowering_error(LoweringErrorKind::MissingFact, field.span()));
+                };
+                let Some(UnitTypeKind::TypeParameter(parameter)) = typed.types().get(*element)
+                else {
+                    return Err(lowering_error(
+                        LoweringErrorKind::UnsupportedNode,
+                        field.span(),
+                    ));
+                };
+                nominal
+                    .type_parameters()
+                    .iter()
+                    .position(|candidate| candidate == parameter)
+                    .and_then(|index| arguments.get(index).copied())
+                    .and_then(|argument| {
+                        typed.types().find(&UnitTypeKind::Intrinsic {
+                            constructor: *constructor,
+                            arguments: vec![argument],
+                        })
+                    })
+                    .ok_or_else(|| lowering_error(LoweringErrorKind::UnsupportedNode, field.span()))
+            }
             Some(kind) if contains_type_parameter(typed, kind) => Err(lowering_error(
                 LoweringErrorKind::UnsupportedNode,
                 field.span(),
@@ -370,6 +400,11 @@ fn supported_nested_runtime_field_recipe_with(
             constructor,
             arguments,
         } if *constructor == IntrinsicTypeConstructor::List
+            // SPEC-0919：`Channel<T>` 的端点字段只是按元素类型参数化的指针。
+            || matches!(
+                constructor,
+                IntrinsicTypeConstructor::Sender | IntrinsicTypeConstructor::Receiver
+            )
             || (owner.kind() == NominalKind::Class
                 && *constructor == IntrinsicTypeConstructor::MutableList) =>
         {

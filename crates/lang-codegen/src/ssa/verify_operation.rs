@@ -1,5 +1,6 @@
 //! Typed SSA operation 的局部类型契约。
 
+mod channel;
 mod container;
 mod scalar;
 mod storage;
@@ -354,6 +355,18 @@ pub(super) fn verify_operation(
         }
         Operation::ThreadJoin { thread } => {
             thread::thread_join_contract(module, function, *thread, &results)
+        }
+        Operation::ChannelOpen { channel } => {
+            channel::channel_open_contract(module, *channel, &results)
+        }
+        Operation::ChannelSend { sender, value } => {
+            channel::channel_send_contract(module, function, *sender, *value, &results)
+        }
+        Operation::SenderClone { sender } => {
+            channel::sender_clone_contract(module, function, *sender, &results)
+        }
+        Operation::ChannelReceive { receiver } => {
+            channel::channel_receive_contract(module, function, *receiver, &results)
         }
         Operation::HeapFieldRead { receiver, field } => {
             heap_field_type(module, function, *receiver, *field).is_some_and(|field| {
@@ -820,6 +833,8 @@ pub(super) fn is_first_class(module: &Module, ty: SsaTypeId) -> bool {
                 | SsaTypeKind::ConcreteClosure { .. }
                 // SPEC-0918: an owned `{handle, packet}` thread handle.
                 | SsaTypeKind::Thread { .. }
+                // SPEC-0919: an owned pointer to shared channel state.
+                | SsaTypeKind::ChannelEndpoint { .. }
                 // Admitted only as a shared loan target; entity rules reject view values.
                 | SsaTypeKind::CallableView { .. }
         )

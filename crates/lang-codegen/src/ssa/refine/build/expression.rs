@@ -179,6 +179,9 @@ impl Builder<'_, '_> {
         if let Some(lowered) = self.thread_operation(expression, span)? {
             return Ok(Some(lowered));
         }
+        if let Some(lowered) = self.channel_operation(expression, span)? {
+            return Ok(Some(lowered));
+        }
         if self.inputs.typed.box_value_receiver(id).is_some()
             && let Some(access) = self.inputs.box_value_access(expression)
         {
