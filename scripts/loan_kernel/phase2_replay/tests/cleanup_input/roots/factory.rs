@@ -180,6 +180,7 @@ impl Source<'_> {
         Ok(ResultValue::Returned(Argument {
             local: returned,
             span: call_span,
+            field: None,
         }))
     }
 

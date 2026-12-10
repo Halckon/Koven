@@ -498,6 +498,7 @@ mod tests {
             argument: Argument {
                 local,
                 span: span(start + 5, start + 6),
+                field: None,
             },
             parameter: 0,
             statement: span(start, start + 10),
@@ -518,10 +519,12 @@ mod tests {
                 Argument {
                     local: 0,
                     span: span(104, 105),
+                    field: None,
                 },
                 Argument {
                     local: 1,
                     span: span(110, 111),
+                    field: None,
                 },
             ],
             events,
@@ -578,6 +581,7 @@ mod tests {
                 argument: Argument {
                     local: 0,
                     span: span(175, 176),
+                    field: None,
                 },
                 parameter: 1,
                 statement: span(170, 180),
@@ -628,6 +632,7 @@ mod tests {
             argument: Argument {
                 local: 0,
                 span: span(155, 156),
+                field: None,
             },
             parameter: 1,
             statement: span(150, 160),
@@ -817,6 +822,7 @@ mod tests {
             argument: Argument {
                 local: 1,
                 span: span(155, 156),
+                field: None,
             },
             parameter: 1,
             statement: span(150, 160),

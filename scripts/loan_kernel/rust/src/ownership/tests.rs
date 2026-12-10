@@ -45,6 +45,7 @@ fn call(callee: usize, args: &[(usize, usize)]) -> Op {
             .map(|&(local, pos)| Argument {
                 local,
                 span: span(pos),
+                field: None,
             })
             .collect(),
     }

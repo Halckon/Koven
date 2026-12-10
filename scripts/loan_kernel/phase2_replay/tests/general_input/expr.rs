@@ -480,7 +480,11 @@ impl Builder<'_> {
                 match rhs {
                     Val::Place(local, at) => self.push(
                         Op::ReplaceFrom {
-                            source: Argument { local, span: at },
+                            source: Argument {
+                                local,
+                                span: at,
+                                field: None,
+                            },
                             to,
                         },
                         span,
@@ -758,6 +762,11 @@ impl Builder<'_> {
         let mut parameters: Vec<Parameter> = Vec::new();
         let mut taken: Vec<Argument> = Vec::new();
         let mut shared_check: Option<SharedReuse> = None;
+        // 成员折算成整根共享借用的根，以及按字段独占借用的根。两者同在一个根上时，折算会让内核
+        // 把前端可证明不重叠的访问（`h.left.peek(&h.right)`）判为冲突；多级字段与字段 receiver
+        // 建模前报告范围外。
+        let mut folded = Vec::new();
+        let mut exclusive_fields = Vec::new();
         for operand in operands {
             self.verify_shared_reuse(shared_check.take())?;
             let mode = match operand.mode {
@@ -765,6 +774,28 @@ impl Builder<'_> {
                 ParameterMode::Borrow => Mode::Shared,
                 ParameterMode::Inout => Mode::Inout,
             };
+            // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1）。
+            // 字段 receiver（`h.p.step()`）首版不投影。
+            if operand.mode != ParameterMode::Value
+                && !operand.receiver
+                && let Some((local, field, mut at)) =
+                    self.field_argument(operand.value, operand.mode == ParameterMode::Inout)?
+            {
+                // 独占借用的诊断位于 `&`，与整根实参相同。
+                if let Some(start) = operand.marker {
+                    at.start = start;
+                }
+                if mode == Mode::Inout {
+                    exclusive_fields.push(local);
+                }
+                parameters.push(Parameter { ty: field.ty, mode });
+                taken.push(Argument {
+                    local,
+                    span: at,
+                    field: Some(field),
+                });
+                continue;
+            }
             if operand.mode == ParameterMode::Value {
                 self.reject_component_move(operand.value)?;
             } else if operand.mode == ParameterMode::Inout
@@ -782,7 +813,12 @@ impl Builder<'_> {
                     ty: self.locals[local].ty,
                     mode,
                 });
-                taken.push(Argument { local, span: at });
+                taken.push(Argument {
+                    local,
+                    span: at,
+                    field: None,
+                });
+                folded.push(local);
                 continue;
             }
             // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。
@@ -829,7 +865,11 @@ impl Builder<'_> {
                         ty: self.locals[local].ty,
                         mode,
                     });
-                    taken.push(Argument { local, span: at });
+                    taken.push(Argument {
+                        local,
+                        span: at,
+                        field: None,
+                    });
                 }
                 continue;
             }
@@ -850,11 +890,19 @@ impl Builder<'_> {
                         ty: self.locals[local].ty,
                         mode,
                     });
-                    taken.push(Argument { local, span: at });
+                    taken.push(Argument {
+                        local,
+                        span: at,
+                        field: None,
+                    });
                     if mode == Mode::Own
                         && let Some((_, owned)) = self.pending.last_mut()
                     {
-                        owned.push(Argument { local, span: at });
+                        owned.push(Argument {
+                            local,
+                            span: at,
+                            field: None,
+                        });
                     }
                 }
                 Val::Borrowed if operand.mode == ParameterMode::Value => {
@@ -869,6 +917,9 @@ impl Builder<'_> {
             }
         }
         self.verify_shared_reuse(shared_check)?;
+        if folded.iter().any(|root| exclusive_fields.contains(root)) {
+            return Err("general: folded member and exclusive field on one root".into());
+        }
         if !taken.is_empty() {
             self.callees.push(parameters);
             let callee = self.callees.len() - 1;

@@ -20,19 +20,33 @@ pub(super) fn check_call(
     linear: bool,
     emit: &mut impl FnMut(FlowEvent),
 ) {
-    let mut active: BTreeMap<LocalId, ActiveLoans> = BTreeMap::new();
+    // 按 (根, 字段声明区间) 记录；整根（`None`）与同根任一字段重叠，同一字段与自身重叠。
+    let mut active: BTreeMap<(LocalId, Option<Span>), ActiveLoans> = BTreeMap::new();
     for (parameter, argument) in parameters.iter().zip(arguments) {
         let mode = parameter.mode;
-        let Argument { local, span } = *argument;
-        let loans = active.entry(local).or_default();
-        let conflict = match mode {
-            Mode::Shared => loans.first_inout,
-            Mode::Own | Mode::Inout => loans
-                .first_shared
-                .into_iter()
-                .chain(loans.first_inout)
-                .min(),
-        };
+        let Argument { local, span, field } = *argument;
+        let place = field.map(|field| field.span);
+        let overlapping = active
+            .range(
+                (local, None)
+                    ..=(
+                        local,
+                        Some(Span {
+                            start: usize::MAX,
+                            end: usize::MAX,
+                        }),
+                    ),
+            )
+            .filter(|((_, other), _)| place.is_none() || other.is_none() || *other == place)
+            .map(|(_, loans)| loans);
+        let conflict = overlapping
+            .flat_map(|loans| match mode {
+                Mode::Shared => [None, loans.first_inout],
+                Mode::Own | Mode::Inout => [loans.first_shared, loans.first_inout],
+            })
+            .flatten()
+            .min();
+        let loans = active.entry((local, place)).or_default();
 
         // 逐条查询先求值实参，再检查独占权限。图查询保留原来的首错优先级。
         let available = slots[local] == Availability::Present;

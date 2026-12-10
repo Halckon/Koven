@@ -33,6 +33,7 @@ impl<'a> Facts<'a> {
             return Ok(Argument {
                 local,
                 span: bytes(self.expression(expr)?.span()),
+                field: None,
             });
         }
         Err("expected a direct name of an initialized owning root".into())

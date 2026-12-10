@@ -1877,3 +1877,9 @@ Err 出口只增加一条返回路径，判定只看之后的使用，故拒绝�
 ### 根能力（字段级 place K0）
 
 按字段级 place 提案（PR #770，待合并）的 K0，`Local` 增加 `root: Owned | Exclusive | Shared`。Exclusive（Inout 形参槽）须可变，Shared（Borrow 形参槽）须不可变，两者都是入口开放的根槽，否则输入无效；该校验位于所有入口共用的结构校验。入口初始化由宿主在入口块发出 `Init`，内核不另行检查。`check_flow` 拒绝从这两类根移出 MoveOnly 值，覆盖 `Move`、`Transfer`/`BindOwn` 来源、`ReplaceFrom` 来源与 Own 实参，拒绝码为 `MOVE_BORROWED`（前端 L0133），被拒绝的移出视为未发生；清理计划（含 `graph::validate` → `analyze` 的无环链路）、逐条诊断、移动来源与路径事件等其余入口对这两类根报告不支持。被拒绝的 `BindOwn` 与其余交付一致，Own 形参槽按交付成功继续。宿主把 MoveOnly 的 Inout 形参槽标为 Exclusive，并保留原有的移出拦截作为第二道防线；Borrow 形参暂不建槽，留待 K2。内核测试 `root_capability` 覆盖各类移出（含 `BindOwn`）、循环回边上“被拒绝的移出不清空根”、共享与独占使用、能力校验及其余入口；九项变异均被测出。新上下文复审发现无环清理链路绕过根能力检查（会为借用根产出析构动作），已修复并补测试。待 K2 接入 Borrow 形参前确认：借用局部持有期间移出借用根时，内核先报冲突而非 `MOVE_BORROWED`，需与前端对照；宿主的 Exclusive 标记目前没有测试能区分（移出先被宿主拦截）。语料可对照数不变（941），0 不一致。
+
+### 调用实参的一级字段（字段级 place K1）
+
+按字段级 place 提案（PR #770，待合并）的 K1，`Argument` 增加 `field: Option<Field>`。与提案的差异：字段身份内联在实参上，不另设 `Input.fields` 表；结构校验收集全部字段实参，按 `validate_field_table`（允许完全相同的行）保证同一声明在同一所属类型中只有一个身份，效果与字段表相同，并免去改动 `Input` 的全部构造点。字段只出现在 `CallUnit` 的 Shared 与 Inout 实参上：所属类型须是根的类型，形参取字段类型；Own 实参、`ReplaceFrom` 来源、`BorrowOpen` 来源与 `CallSharedFieldOwn` 实参带字段一律无效。`check_call` 的调用内活跃借用按（根, 字段）记录：整根与同根任一字段重叠，同一字段与自身重叠，不同字段不重叠；冲突矩阵与“字段实参仍要求根可用”不变。字段可写性（K2）建模前，Inout 字段实参保守地沿用根的可变性。
+
+宿主把跟踪槽的一级字段（字段在本文件声明）作为 Borrow 或 Inout 实参时按字段投影，独占借用的诊断位于 `&`；Inout 字段实参只在字段为 `var`、根为可变局部时投影，其余报告范围外（“inout field needs field writability”），以免放过前端的 L0134。多级字段、下标与字段 receiver 沿用原有处理。根不可用时 Inout 字段实参的诊断位于 `&`，前端位于字段名，与整根 `&r` 的现有约定相同。Borrow 字段实参的区间从字段名开始，使 L0131（前端标在字段名）对齐；代价是 L0135 中前端标在整个表达式（`inseen(&h.left, h.left)` 前端 @`h`、内核 @`left`），双方都拒绝，主区间差异可见。字段 receiver 与多级字段仍折算为整根共享借用，与同根的字段独占同在一次调用中时（`h.left.peek(&h.right)`）会被误判为冲突，宿主报告范围外。内核测试 `field_arguments` 与宿主 `general_field_arguments` 的期望值逐例经前端核对；内核七项、宿主四项变异均被测出；新上下文复审（69 个探针函数）未发现前端拒绝而内核接受的情形，按其建议补入折算根与字段独占同根的范围外、冲突先前借用取最早者、命名实参与 value class 根的回归。语料可对照数 945→947（以合入消费式解构后的主干为基），0 不一致。
