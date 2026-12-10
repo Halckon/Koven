@@ -1837,3 +1837,15 @@ Guide 10 规定 `Inout T` 形参是调用者已初始化 place 的独占绑定�
 Inout 与泛型切片的复审曾记录“前端对 `take(p as R); take(p)` 不判移出”。核查后确认这不是前端缺陷：现行 Guide 把 cast 的类型标为延后（Guide 03），完整流水线（`kovenc check`）以 L0165 “cast or type test is unresolved”拒绝整个程序；前端的所有权分析单独调用、不经最终准入时才会把 cast 当作读取而接受，真实程序走不到这条路径。Guide 也没有定义 `as` 的所有权语义，启用 `as` 时需要在新 Guide 中写明（例如 `take(p as R)` 是否移出 `p`）。
 
 测试宿主原先同样把 `as` 当作读取，`fun f(inout p: R): R = p as R` 会被计为双方接受。现在通用投影遇到 `as` / `as?` 报告范围外；`general_borrow_locals` 中借 `(x as R).id` 检查直线白名单的一例移到范围外断言。类型测试 `is` 不变。语料结果不变（929，0 不一致）。
+
+### 受信标准扩展的 `borrow` receiver
+
+Guide 05 只开放受信标准 String 扩展，receiver 只能是 `borrow`；用户扩展在前端类型阶段以 L0164 拒绝。通用投影原先对所有带扩展 receiver 的函数报告范围外（语料 20 个，全在标准库）。现在 receiver 带显式 `borrow`（修饰符保存在声明根的 `Item::Modified` 链上）时，`this` 按 Borrow 形参处理：MoveOnly 时与借用形参共用“不可移出、不可存入、`touches`”等检查，Copyable 时是普通值。`from this` 的借用结果仍报告范围外（ranges.ko 的 6 个）。
+
+| 指标 | 之前 | 之后 |
+|---|---:|---:|
+| 无跟踪槽（trivial） | 1,285 | 1,299 |
+| 可对照（with_slots） | 929 | 929 |
+| 结论不一致 / panic | 0 / 0 | 0 / 0 |
+
+14 个 String 扩展都没有移动专属局部，进入投影即与前端同为接受。局限：`this` 解析为 Borrow 形参的分支无法用对照例覆盖，因为能触发它的写法（移出或存入 `this`）只出现在前端已拒绝的用户扩展中；把接受 receiver 的改动撤回的变异由 `general_receiver` 测出。
