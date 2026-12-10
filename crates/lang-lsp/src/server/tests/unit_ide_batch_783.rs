@@ -483,3 +483,80 @@ fn dot_completion_on_object_includes_accessible_const_val_members() {
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+#[test]
+fn auto_import_skips_enum_class_in_bare_value_position_but_offers_for_member_access() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+
+    let lib_uri: lsp_types::Uri = "file:///workspace/lib/palette.ko".parse().expect("lib uri");
+    let app_uri: lsp_types::Uri = "file:///workspace/app/use_palette.ko"
+        .parse()
+        .expect("app uri");
+    let lib_src = concat!(
+        "package lib\n",
+        "public enum class Palette {\n",
+        "    Red,\n",
+        "    Green,\n",
+        "}\n",
+    );
+    let app_src = concat!(
+        "package app\n",
+        "fun bare() {\n",
+        "    val a = Palette\n",
+        "}\n",
+        "fun qualified() {\n",
+        "    val b = Palette.Red\n",
+        "}\n",
+    );
+
+    initialize_with_capabilities_and_options(
+        &client,
+        code_action_capabilities(),
+        Some(serde_json::json!({
+            "koven": {
+                "sourceSet": {
+                    "schema": "koven.lsp.source-set",
+                    "version": 1,
+                    "roots": ["src"],
+                    "sources": [
+                        { "root": "src", "logicalPath": "lib/palette.ko", "uri": lib_uri, "text": lib_src },
+                        { "root": "src", "logicalPath": "app/use_palette.ko", "uri": app_uri, "text": app_src }
+                    ]
+                }
+            }
+        })),
+    );
+    let _ = receive_publications(&client, 2);
+
+    // 1. Bare value position `val a = Palette` must NOT offer `Import lib.Palette`.
+    let bare_pos = position_of(app_src, "Palette", 0);
+    let bare_actions = request_code_actions(
+        &client,
+        RequestId::from(42_i32),
+        &app_uri,
+        lsp_types::Range::new(bare_pos, bare_pos),
+    );
+    assert!(
+        !bare_actions.iter().any(|a| a.title == "Import lib.Palette"),
+        "bare value `val a = Palette` must not suggest importing enum class Palette, got {bare_actions:?}"
+    );
+
+    // 2. Member access position `val b = Palette.Red` MUST offer `Import lib.Palette`.
+    let member_pos = position_of(app_src, "Palette.Red", 0);
+    let member_actions = request_code_actions(
+        &client,
+        RequestId::from(43_i32),
+        &app_uri,
+        lsp_types::Range::new(member_pos, member_pos),
+    );
+    assert!(
+        member_actions
+            .iter()
+            .any(|a| a.title == "Import lib.Palette"),
+        "member access `Palette.Red` should suggest `Import lib.Palette`, got {member_actions:?}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}

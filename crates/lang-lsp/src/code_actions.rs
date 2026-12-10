@@ -374,8 +374,8 @@ fn is_constructible_classifier(
     match c.kind {
         ClassifierKind::Class { .. }
         | ClassifierKind::ValueClass { .. }
-        | ClassifierKind::EnumClass { .. }
         | ClassifierKind::Object { .. } => true,
+        ClassifierKind::EnumClass { .. } => followed_by_member_access,
         ClassifierKind::Interface { .. } => {
             followed_by_member_access
                 && c.body.as_ref().is_some_and(|body| {
