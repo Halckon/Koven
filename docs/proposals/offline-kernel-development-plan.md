@@ -1873,3 +1873,7 @@ Err 出口只增加一条返回路径，判定只看之后的使用，故拒绝�
 ### value class 的消费式结构解构
 
 `val (token, n) = p` 中出现移动专属值时原先报告范围外。现在宿主按前端的解构事实（`UnitDestructuringDescriptor`）处理：模式为 Consume 时先消费整个源值（跟踪槽被移出；借用形参 L0133 与部分移出 L0132 报告范围外），再一次性把各分量交给新绑定，移动专属分量各建一个不可变槽（Guide 12）。Copy 模式与 `componentN()` 解构（没有解构事实）沿用原有处理。`general_destructure` 的期望值逐例经前端核对；“读取代替消费”与“分量不初始化”两项变异均被测出。新上下文复审（约 65 个探针函数，覆盖循环、`when`/`if` 臂、嵌套与泛型 value class、资源分量、遮蔽、`return`/`?` 出口）未发现前端拒绝而内核接受的情形；按其建议补入借用局部与 Inout 形参作初值、部分路径消费与循环内重复消费的回归。语料可对照 941→945，0 不一致。
+
+### 根能力（字段级 place K0）
+
+按字段级 place 提案（PR #770，待合并）的 K0，`Local` 增加 `root: Owned | Exclusive | Shared`。Exclusive（Inout 形参槽）须可变，Shared（Borrow 形参槽）须不可变，两者都是入口开放的根槽，否则输入无效；该校验位于所有入口共用的结构校验。入口初始化由宿主在入口块发出 `Init`，内核不另行检查。`check_flow` 拒绝从这两类根移出 MoveOnly 值，覆盖 `Move`、`Transfer`/`BindOwn` 来源、`ReplaceFrom` 来源与 Own 实参，拒绝码为 `MOVE_BORROWED`（前端 L0133），被拒绝的移出视为未发生；清理计划（含 `graph::validate` → `analyze` 的无环链路）、逐条诊断、移动来源与路径事件等其余入口对这两类根报告不支持。被拒绝的 `BindOwn` 与其余交付一致，Own 形参槽按交付成功继续。宿主把 MoveOnly 的 Inout 形参槽标为 Exclusive，并保留原有的移出拦截作为第二道防线；Borrow 形参暂不建槽，留待 K2。内核测试 `root_capability` 覆盖各类移出（含 `BindOwn`）、循环回边上“被拒绝的移出不清空根”、共享与独占使用、能力校验及其余入口；九项变异均被测出。新上下文复审发现无环清理链路绕过根能力检查（会为借用根产出析构动作），已修复并补测试。待 K2 接入 Borrow 形参前确认：借用局部持有期间移出借用根时，内核先报冲突而非 `MOVE_BORROWED`，需与前端对照；宿主的 Exclusive 标记目前没有测试能区分（移出先被宿主拦截）。语料可对照数不变（941），0 不一致。

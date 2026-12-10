@@ -2,7 +2,8 @@ use koven_offline_kernel::Failure;
 use koven_offline_kernel::cleanup::{Action, Plan, ResourceId, plan, plan_path};
 use koven_offline_kernel::graph::validate;
 use koven_offline_kernel::input::{
-    Argument, Block, BlockId, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+    Argument, Block, BlockId, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
+    TypeClass,
 };
 use koven_offline_kernel::ownership::{Checked, analyze};
 
@@ -27,6 +28,7 @@ fn checked(entry: BlockId, blocks: Vec<Block>) -> Checked {
             Local {
                 ty: 0,
                 scoped: false,
+                root: Root::Owned,
                 mutable: true
             };
             3

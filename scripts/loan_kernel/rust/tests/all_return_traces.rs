@@ -7,7 +7,7 @@ use koven_offline_kernel::Failure;
 use koven_offline_kernel::cleanup::trace::{self, Disposition, Event, Instance};
 use koven_offline_kernel::cleanup::{ResourceId, dag_flags};
 use koven_offline_kernel::graph;
-use koven_offline_kernel::input::{Argument, Edge, Input, Local, Mode, Op, Parameter};
+use koven_offline_kernel::input::{Argument, Edge, Input, Local, Mode, Op, Parameter, Root};
 use scoped_loop::{SITE, block, loop_input};
 
 fn both_reject(input: &Input, expected: Failure) {
@@ -51,7 +51,8 @@ fn each_complete_path_preserves_current_owners_and_event_order_including_the_emp
         Local {
             ty: 0,
             mutable: false,
-            scoped: false
+            scoped: false,
+            root: Root::Owned
         };
         2
     ]);

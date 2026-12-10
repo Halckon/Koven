@@ -10,7 +10,8 @@ use koven_offline_kernel::{
     },
     field_values, graph,
     input::{
-        Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+        Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
+        TypeClass,
     },
     ownership::{analyze, check_flow, unique_prior_move},
 };
@@ -76,7 +77,8 @@ fn call_input(
             Local {
                 ty: 0,
                 mutable: false,
-                scoped: false
+                scoped: false,
+                root: Root::Owned
             };
             2
         ],

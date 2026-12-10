@@ -5,7 +5,7 @@ mod prior_move;
 mod python_replay;
 
 use koven_offline_kernel::input::{
-    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
 use koven_offline_kernel::{Failure, cleanup, graph, ownership};
 
@@ -36,11 +36,13 @@ fn fixture(blocks: Vec<Block>) -> Input {
             Local {
                 ty: 0,
                 scoped: false,
+                root: Root::Owned,
                 mutable: false,
             },
             Local {
                 ty: 0,
                 scoped: false,
+                root: Root::Owned,
                 mutable: true,
             },
         ],
@@ -359,6 +361,7 @@ fn conditional_cleanup_matches_python_paths_owners_and_original_init_sites() {
     input.locals.push(Local {
         ty: 0,
         scoped: false,
+        root: Root::Owned,
         mutable: false,
     });
     let expected = "0/1/3 1 0/1\n0/2/3 1 0/1\n0/2/3 2 0/0";

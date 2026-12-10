@@ -1,6 +1,8 @@
 //! 将手写中立图的每条正常出口轨迹与 nested-lexical-exits.ko 的原生观测对照。
 use koven_offline_kernel::cleanup::trace::{self, Disposition};
-use koven_offline_kernel::input::{Block, Edge, Input, Local, Op, Span, Statement, TypeClass};
+use koven_offline_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+};
 
 const SITE: Span = Span { start: 0, end: 1 };
 const NAMES: [&str; 6] = ["root", "a", "b", "c", "d", "tail"];
@@ -26,6 +28,7 @@ fn input() -> Input {
                 ty: 0,
                 mutable: false,
                 scoped: id != 0,
+                root: Root::Owned,
             })
             .collect(),
         callees: vec![],
