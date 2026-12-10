@@ -210,8 +210,7 @@ impl Builder<'_> {
             .typed
             .expression_type(self.src.id(expr))
             .ok_or("general: unresolved component type")?;
-        Ok(crate::host::type_class(self.src.typed, ty)?
-            != koven_offline_kernel::input::TypeClass::Copyable)
+        Ok(self.class_of(ty)? != koven_offline_kernel::input::TypeClass::Copyable)
     }
 
     /// 子树中是否出现 `return`、`break`、`continue` 或 `?` 传播。
@@ -440,6 +439,16 @@ impl Builder<'_> {
                 if operator != AssignmentOperator::Assign {
                     return Err("general: compound assignment to a tracked value".into());
                 }
+                // 内核只替换可变局部，且移交要求同类型；其余情形（前端多报 L0134 或接受可空
+                // 目标）报告范围外，而不是交给内核一个非法输入。
+                if !self.locals[to].mutable {
+                    return Err("general: assigns to an immutable binding".into());
+                }
+                if let Val::Place(local, _) = rhs
+                    && self.locals[local].ty != self.locals[to].ty
+                {
+                    return Err("general: moves into a local of another type".into());
+                }
                 match rhs {
                     Val::Place(local, at) => self.push(
                         Op::ReplaceFrom {
@@ -509,7 +518,10 @@ impl Builder<'_> {
                         borrow_argument: None,
                     });
                 }
-            } else if !matches!(self.src.expression(callee)?.payload(), Expression::Name) {
+            } else if !matches!(self.src.expression(callee)?.payload(), Expression::Name)
+                || matches!(self.name(callee)?, Some(Val::Place(..) | Val::Loan(..)))
+            {
+                // 以名称调用跟踪槽或借用局部中的函数值（`g()`）同样读取它；声明名称不是值。
                 self.read_expr(callee)?;
             }
             // 外层调用自身返回借用时，前端不放行其实参中的借用调用（L0164）。
