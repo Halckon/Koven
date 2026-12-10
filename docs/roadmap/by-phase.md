@@ -14,10 +14,10 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 1 | 0 | 3 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 3 | 0 | 1 | 1 | 0 | 0 | 5 |
-| Phase 2 名称/类型 | 30 | 16 | 4 | 9 | 0 | 0 | 59 |
-| Phase 3 所有权 | 19 | 8 | 4 | 7 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 23 | 18 | 4 | 7 | 0 | 0 | 52 |
-| Phase 5 标准库 | 2 | 6 | 1 | 3 | 0 | 0 | 12 |
+| Phase 2 名称/类型 | 30 | 17 | 4 | 8 | 0 | 0 | 59 |
+| Phase 3 所有权 | 19 | 9 | 4 | 6 | 0 | 0 | 38 |
+| Phase 4 SSA/native | 23 | 19 | 4 | 6 | 0 | 0 | 52 |
+| Phase 5 标准库 | 2 | 7 | 1 | 2 | 0 | 0 | 12 |
 | Phase 6 工具 | 8 | 1 | 2 | 0 | 0 | 0 | 11 |
 
 ## 矩阵
@@ -98,7 +98,7 @@
 | ◐ 部分 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询、trim系列、toCharArray与StringBuilder；其余文本API仍待后继合同 | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ◐ 部分 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ◐ 部分 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
-| ☐ 未开始 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 | 需新增 |  |  | ● | ● | ● | ● |  |
+| ◐ 部分 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 | 需新增 |  |  | ● | ● | ● | ● |  |
 | ◐ 部分 | L6b | time/sleep/math 基础 API | P4 | 需新增 |  |  | ● |  | ● | ● |  |
 | ▶ 进行中 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | P5 | — |  |  |  |  |  |  | ● |
 | ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | P5 | — |  |  | ● | ● | ● |  |  |

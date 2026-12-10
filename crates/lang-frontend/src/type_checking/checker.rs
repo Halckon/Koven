@@ -834,6 +834,7 @@ impl<'a> Checker<'a> {
                     IntrinsicTypeConstructor::Map => "Map",
                     IntrinsicTypeConstructor::MutableMap => "MutableMap",
                     IntrinsicTypeConstructor::View => "View",
+                    IntrinsicTypeConstructor::Thread => "Thread",
                 };
                 let args = arguments
                     .iter()

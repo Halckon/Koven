@@ -1,10 +1,10 @@
-# Conformance 强 Oracle 语义推导与 Guide v0.70 章节覆盖对账账本
+# Conformance 强 Oracle 语义推导与 Guide v0.71 章节覆盖对账账本
 
 > 本文件由 `python3 scripts/conformance_gate.py --init-expectations` 从 `conformance/expectations.json` 确定性生成，并由 `scripts/check_docs.py`（`DocsChecker.check_conformance_corpus`）与 `scripts/tests/test_conformance_gate.py` 自动校验同步。
 
-## 1. Guide v0.70 章节覆盖与正/负向极性汇总（182 Probes）
+## 1. Guide v0.71 章节覆盖与正/负向极性汇总（182 Probes）
 
-| Guide v0.70 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
+| Guide v0.71 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
 |---|---:|---:|---:|---:|---:|---:|---|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 6 | 5 | 1 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
@@ -139,10 +139,10 @@
 
 | 允许记号 (`allowed_marker`) | 归属编译阶段 | 记号契约说明 | 基线命中数 (`baseline_marker`) | 授权 Probe 数 | 授权 Program 数 |
 |---|---|---|---:|---:|---:|
-| `FE:L0080` | Phase 2 名称解析 | 前端未解析符号或尚未注入的标准库声明（`UNRESOLVED_NAME`） | 1 | 1 | 0 |
+| `FE:L0080` | Phase 2 名称解析 | 前端未解析符号或尚未注入的标准库声明（`UNRESOLVED_NAME`） | 1 | 1 | 1 |
 | `FE:L0084` | Phase 2 类型检查 | 前端类型不匹配或转换契约尚未接入（`TYPE_MISMATCH`） | 0 | 0 | 0 |
 | `FE:L0085` | Phase 2 运算符类型 | 前端操作数或协议约束尚未接入（`INVALID_OPERAND_TYPES`） | 0 | 0 | 0 |
-| `FE:L0148` | Phase 2 导入解析 | 前端标准库包路径或导入目标尚未实现（`UNRESOLVED_IMPORT_TARGET`） | 0 | 0 | 1 |
+| `FE:L0148` | Phase 2 导入解析 | 前端标准库包路径或导入目标尚未实现（`UNRESOLVED_IMPORT_TARGET`） | 0 | 0 | 0 |
 | `FE:L0161` | Phase 2 值语义约束 | 前端自动推导 `Hashable` 等值语义协议约束尚未接入（`HASHABLE_TYPE_ARGUMENT_BOUND`） | 0 | 0 | 0 |
 | `FE:L0165` | Phase 2 最终类型准入 | 前端最终类型消费准入显式拦截（`FINAL_TYPE_ANALYSIS_INCOMPLETE`） | 0 | 1 | 0 |
 | `BE:UnsupportedNode` | Phase 4 SSA Lowering | 后端 SSA 构建阶段尚未支持的语法或语义节点 | 0 | 1 | 0 |
@@ -203,7 +203,7 @@
 
 ### 1.12 语料库源码规模、LF 尾换行卫生契约与章节源码分布汇总
 
-| Guide v0.70 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
+| Guide v0.71 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
 |---|---|---:|---:|---|---:|---:|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 词法 | 6 | 23 行 / 623 B | - | 0 行 / 0 B | 23 行 / 623 B |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 名称、文件、Package 与 Import | 6 | 8 行 / 584 B | - | 0 行 / 0 B | 8 行 / 584 B |
@@ -273,7 +273,7 @@
 | `text_log_summary` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | `run_ok` |  | [programs/text_log_summary/expected.txt](programs/text_log_summary/expected.txt) | 11 行 / 179 B |  |
 | `varint_codec` | [03-types-generics.md](../docs/guide/03-types-generics.md) | `run_ok` |  | [programs/varint_codec/expected.txt](programs/varint_codec/expected.txt) | 17 行 / 375 B |  |
 | `word_count` | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | `run_ok` |  | [programs/word_count/expected.txt](programs/word_count/expected.txt) | 16 行 / 187 B |  |
-| `worker_pipeline` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | `known_unimplemented` | `T1`, `N04`, `L1`, `L2` | [programs/worker_pipeline/expected.txt](programs/worker_pipeline/expected.txt) | 5 行 / 110 B | `FE:L0148` |
+| `worker_pipeline` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | `known_unimplemented` | `T1`, `N04`, `L1`, `L2` | [programs/worker_pipeline/expected.txt](programs/worker_pipeline/expected.txt) | 5 行 / 110 B | `FE:L0080` |
 
 ### 2.1 六个 V1 验收程序按路线图阻塞项（`v1.json`）归类对账（4 Roadmap Blockers）
 
@@ -282,7 +282,7 @@
 | `L1` | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable | `partial` | 1 | `worker_pipeline` | 0 |
 | `L2` | 字符串插值降级："${x}" 要求 x : Display | `partial` | 1 | `worker_pipeline` | 0 |
 | `N04` | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | `partial` | 1 | `worker_pipeline` | 1 |
-| `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `todo` | 1 | `worker_pipeline` | 1 |
+| `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `partial` | 1 | `worker_pipeline` | 1 |
 
 ### 2.2 六个 V1 验收程序与前置核心能力 Probe 对账矩阵
 
@@ -305,7 +305,7 @@
 |---|---|---|---:|---|
 | `N03` | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | `partial` | 1 | `z27_safe_call` |
 | `N04` | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | `partial` | 1 | `p27_thread` |
-| `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `todo` | 1 | `p27_thread` |
+| `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `partial` | 1 | `p27_thread` |
 
 ### 3.1 路线图阻塞项解封收益分析（单阻塞独立解封 vs 联合阻塞与 P2 门槛贡献，5 Blockers）
 
@@ -315,7 +315,7 @@
 | `L2` | `P3` | `partial` | 0 | 0 | 0 | `worker_pipeline` |
 | `N03` | `P2` | `partial` | 1 (`z27_safe_call`) | 0 | 0 | - |
 | `N04` | `P2` | `partial` | 0 | 1 (`p27_thread`) | 1 | `worker_pipeline` |
-| `T1` | `P4` | `todo` | 0 | 1 (`p27_thread`) | 1 | `worker_pipeline` |
+| `T1` | `P4` | `partial` | 0 | 1 (`p27_thread`) | 1 | `worker_pipeline` |
 
 ### 3.2 路线图阶段（`P2` → `P3` → `P4`）递进解封与里程碑投射矩阵
 

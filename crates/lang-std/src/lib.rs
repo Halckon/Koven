@@ -23,6 +23,12 @@ mod tests {
         assert!(stderr.is_file(), "标准 stderr 必须由 Koven 源码声明");
         let math = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/math/math.ko");
         assert!(math.is_file(), "koven.math 必须由 Koven 源码声明");
+        let concurrent =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/concurrent/concurrent.ko");
+        assert!(
+            concurrent.is_file(),
+            "koven.concurrent 必须由 Koven 源码声明"
+        );
         let pair = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/pair.ko");
         assert!(pair.is_file(), "内建环境 Pair 必须由标准库 Koven 源码声明");
         let result = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/result.ko");

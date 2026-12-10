@@ -15,6 +15,8 @@
 `TypedFile` / `CompilationUnitTypes::is_resource_type` 返回三值分类。字段、enum payload、nullable、
 标准容器递归承接资源义务；未证明的开放类型/closure capture 返回 None。具体泛型通过字段持有的
 类型参数依赖摘要求有限固定点，再组合实参；不创建 TypeId、不展开不断增长的泛型实例。
+编译器内建 `Thread<T>`（[SPEC-0915](../specs/active/0915-thread-frontend.md)）直接分类为资源，
+不依赖 `T`；持有它的字段、payload 与容器同样递归承接资源义务。
 只在最终 typed 产物内缓存摘要，checker trial 不参与缓存；phantom 参数不引入不存在的资源字段。
 分类支持不意味着所有对应类型已可 native 执行。
 

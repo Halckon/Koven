@@ -228,7 +228,8 @@ impl BodyChecker<'_> {
                 IntrinsicCallable::Replace
                 | IntrinsicCallable::Swap
                 | IntrinsicCallable::RangeView
-                | IntrinsicCallable::Primitive(_) => return Ok(None),
+                | IntrinsicCallable::Primitive(_)
+                | IntrinsicCallable::ThreadSpawn => return Ok(None),
             };
             return Ok(Some(target));
         }
@@ -678,7 +679,8 @@ impl BodyChecker<'_> {
             | IntrinsicTypeConstructor::Rc
             | IntrinsicTypeConstructor::Map
             | IntrinsicTypeConstructor::MutableMap
-            | IntrinsicTypeConstructor::View => None,
+            | IntrinsicTypeConstructor::View
+            | IntrinsicTypeConstructor::Thread => None,
         }
     }
 

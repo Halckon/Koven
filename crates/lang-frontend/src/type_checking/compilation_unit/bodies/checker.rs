@@ -73,6 +73,7 @@ mod range_construction;
 mod rc;
 mod receiver_recovery;
 mod string;
+mod thread;
 mod top_level;
 mod trial;
 pub(in crate::type_checking::compilation_unit) mod type_graph;

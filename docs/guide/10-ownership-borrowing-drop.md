@@ -1,8 +1,8 @@
-# Koven v0.70：所有权、借用与析构
+# Koven v0.71：所有权、借用与析构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：实现或评审 loan、move、place、drop 与 Transferable 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.71） · **读取时机**：实现或评审 loan、move、place、drop 与 Transferable 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.71 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## `Transferable`
 
@@ -193,7 +193,7 @@ drop 与 loan 冲突时 primary 指向该访问，label 同样指向 loan 来源
 Koven 采用兼顾高吞吐堆内存回收与确定性资源清理的**双轨析构模型**（Dual-Track Drop Strategy）：
 
 1. **类型分类**：
-   - **资源类型（Resource Types）**：显式声明了 `deinit(): Unit` 析构成员的普通 `class`（见[class-family 与成员规则](08-class-family-members.md)），以及递归包含资源类型的复合类型。“包含”覆盖字段、enum payload、可空包裹，以及 `Box<T>`、`Array<T>`、`List<T>`、`Rc<T>` 等标准内建容器的类型实参：`Box<File>`、`List<File>`、`File?` 在 `File` 是资源类型时也是资源类型；
+   - **资源类型（Resource Types）**：显式声明了 `deinit(): Unit` 析构成员的普通 `class`（见[class-family 与成员规则](08-class-family-members.md)）、编译器拥有的线程句柄 `Thread<T>`（v0.71，其析构隐式 join，见[受限线程](13-program-runtime-standard-library.md#线程channel-与-move-closure)），以及递归包含资源类型的复合类型。“包含”覆盖字段、enum payload、可空包裹，以及 `Box<T>`、`Array<T>`、`List<T>`、`Rc<T>` 等标准内建容器的类型实参：`Box<File>`、`List<File>`、`File?` 在 `File` 是资源类型时也是资源类型；
    - **纯内存类型（Pure Memory Types）**：不属于资源类型的类型，即未声明 `deinit` 且不递归包含资源类型的普通 `class`、`value class`、`enum class` 与标准内建容器。尚未实例化的类型参数等无法证明为纯内存的类型按资源类型处理：在词法作用域结束时析构，不得提前析构。
 2. **纯内存类型：ASAP 激进析构**：
    - 维持既有的 ASAP 规则：在保持所有未来合法读取、借用、移动和赋值不变的前提下，于 owner 不再 live 的最早边界析构仍 `Available` 的 `MoveOnly` 值。如果 owner 从未使用，则在 initializer 完成且绑定建立后立即析构，尽早归还堆内存。

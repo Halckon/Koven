@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{
     ast::{ExpressionId, TypeRefId},
     diagnostic::codes,
-    name_resolution::{DeclarationId, Namespace, SourceUnitId, UnitReferenceTarget, UnitSymbolId},
-    parser::{CallArgument, Expression},
+    name_resolution::{DeclarationId, SourceUnitId, UnitSymbolId},
+    parser::CallArgument,
     source::Span,
     type_checking::{
-        CompilationUnitTypeError, ExternalTypeBinding, IntrinsicTypeConstructor, ParameterMode,
-        TypeCheckingError, UnitConstructionArgumentDescriptor, UnitConstructionDescriptor,
+        CompilationUnitTypeError, IntrinsicTypeConstructor, ParameterMode, TypeCheckingError,
+        UnitConstructionArgumentDescriptor, UnitConstructionDescriptor,
         UnitConstructionInstanceKey, UnitConstructionTarget, UnitExpressionId, UnitFieldSignature,
         UnitTypeId, UnitTypeKind,
         argument_mapping::{MappedParameter, map_arguments},
@@ -25,6 +25,7 @@ use bounds::BoundCheck;
 mod bounds;
 mod intrinsic;
 mod pair;
+mod target;
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -261,107 +262,6 @@ impl BodyChecker<'_> {
             ty: result_type,
             falls_through: true,
         }))
-    }
-
-    fn construction_target(
-        &self,
-        source: SourceUnitId,
-        callee: ExpressionId,
-    ) -> Result<Option<Target>, CompilationUnitTypeError> {
-        let node = self
-            .file(source)
-            .ast()
-            .expressions()
-            .get(callee)
-            .map_err(TypeCheckingError::from)?;
-        let lookup_span = match node.payload() {
-            Expression::Member {
-                receiver,
-                name_span,
-                safe: false,
-                ..
-            } => {
-                if let Some(case) = self.enum_case_by_value_symbol(source, *name_span) {
-                    return Ok(Some(Target::EnumCase(case)));
-                }
-                let qualifier_node = self
-                    .file(source)
-                    .ast()
-                    .expressions()
-                    .get(*receiver)
-                    .map_err(TypeCheckingError::from)?;
-                let qualifier_span = match qualifier_node.payload() {
-                    Expression::Member { name_span, .. } => *name_span,
-                    _ => qualifier_node.span(),
-                };
-                if !self.is_package_reference(source, qualifier_span) {
-                    return Ok(None);
-                }
-                *name_span
-            }
-            Expression::Name => node.span(),
-            _ => return Ok(None),
-        };
-        if let Some(case) = self.enum_case_by_value_symbol(source, lookup_span) {
-            return Ok(Some(Target::EnumCase(case)));
-        }
-        if !matches!(
-            self.reference(source, lookup_span, Namespace::Value),
-            None | Some(UnitReferenceTarget::Unresolved)
-        ) {
-            return Ok(None);
-        }
-        Ok(match self.reference(source, lookup_span, Namespace::Type) {
-            Some(UnitReferenceTarget::Declaration(declaration)) => self
-                .signatures
-                .declaration(*declaration)
-                .and_then(|signature| signature.nominal())
-                .map(|nominal| {
-                    if self.is_constructible_nominal(source, *declaration, nominal.kind()) {
-                        Target::Nominal(*declaration)
-                    } else {
-                        Target::Invalid
-                    }
-                }),
-            Some(UnitReferenceTarget::External(external)) => {
-                match self.environment.binding(*external) {
-                    Some(ExternalTypeBinding::Intrinsic(IntrinsicTypeConstructor::Box)) => {
-                        Some(Target::Box)
-                    }
-                    Some(ExternalTypeBinding::Intrinsic(IntrinsicTypeConstructor::Rc)) => {
-                        Some(Target::Rc)
-                    }
-                    Some(ExternalTypeBinding::Builtin(_) | ExternalTypeBinding::Capability(_)) => {
-                        Some(Target::Invalid)
-                    }
-                    _ => None,
-                }
-            }
-            Some(UnitReferenceTarget::Symbol(_)) | Some(UnitReferenceTarget::Symbols(_)) => {
-                Some(Target::Invalid)
-            }
-            _ => None,
-        })
-    }
-
-    fn enum_case_by_value_symbol(&self, source: SourceUnitId, span: Span) -> Option<UnitSymbolId> {
-        let UnitReferenceTarget::Symbol(symbol) = self.reference(source, span, Namespace::Value)?
-        else {
-            return None;
-        };
-        self.names
-            .index()
-            .declarations()
-            .iter()
-            .find_map(|declaration| {
-                self.signatures
-                    .declaration(declaration.id())?
-                    .nominal()?
-                    .enum_cases()
-                    .iter()
-                    .any(|case| case.value_symbol() == *symbol)
-                    .then_some(*symbol)
-            })
     }
 
     fn source_construction_shape(&self, target: Target) -> Result<Shape, CompilationUnitTypeError> {

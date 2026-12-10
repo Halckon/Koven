@@ -129,3 +129,18 @@ impl BodyChecker<'_> {
         })
     }
 }
+
+impl BodyChecker<'_> {
+    /// 源码声明的调用候选；SPEC-0915：授权 `thread` 声明的第 0 形参获得跨线程 effect。
+    pub(super) fn source_call_candidate(
+        &self,
+        declaration: DeclarationId,
+        callable: &UnitCallableSignature,
+    ) -> CallCandidate {
+        let mut candidate = CallCandidate::from_signature(declaration, callable);
+        if self.is_trusted_thread_entry(declaration) {
+            candidate.cross_thread_parameters.insert(0);
+        }
+        candidate
+    }
+}

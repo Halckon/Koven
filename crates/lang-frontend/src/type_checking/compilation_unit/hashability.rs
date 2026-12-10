@@ -73,7 +73,7 @@ impl CompilationUnitSignatures {
     /// 只拒绝确定的否定情形；其余 Equatable 类型即使原生尚未接通也不在此拒绝。
     #[must_use]
     pub fn is_never_equatable(&self, ty: UnitTypeId) -> bool {
-        use crate::type_checking::IntrinsicTypeConstructor::{Map, MutableMap, Rc};
+        use crate::type_checking::IntrinsicTypeConstructor::{Map, MutableMap, Rc, Thread};
         match self.types().get(ty) {
             Some(UnitTypeKind::Nullable(inner)) => self.is_never_equatable(*inner),
             Some(UnitTypeKind::Function { .. }) => true,
@@ -84,7 +84,7 @@ impl CompilationUnitSignatures {
                 Some(NominalKind::Class)
             ),
             Some(UnitTypeKind::Intrinsic { constructor, .. }) => {
-                matches!(constructor, Rc | Map | MutableMap)
+                matches!(constructor, Rc | Map | MutableMap | Thread)
             }
             Some(UnitTypeKind::TypeParameter(parameter)) => !matches!(
                 self.type_parameter(*parameter)

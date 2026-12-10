@@ -21,8 +21,9 @@ use super::{
     ContainerAppendDescriptor, ContainerClearDescriptor, ContainerConstructionDescriptor,
     ContainerInsertAtDescriptor, ContainerRemoveAtDescriptor, ContainerRemoveFirstDescriptor,
     ContainerRemoveLastDescriptor, ContainerSizeDescriptor, ElementPlaceDescriptor,
-    ExpressionCategory, FunctionParameterType, IntrinsicCallable, OwnershipPrimitiveDescriptor,
-    ParameterBindingDescriptor, ParameterMode, RcOperationDescriptor, StringOperationDescriptor,
+    ExpressionCategory, FunctionParameterType, IntrinsicCallable, IntrinsicTypeConstructor,
+    OwnershipPrimitiveDescriptor, ParameterBindingDescriptor, ParameterMode, RcOperationDescriptor,
+    StringOperationDescriptor,
     canonical::{CanonicalTypeId, CanonicalTypeKind, CanonicalTypeTable},
 };
 
@@ -525,38 +526,6 @@ pub enum Capability {
     Equatable,
     /// Value supports `<`/`>`/`<=`/`>=`（SPEC-0900，Guide 03 值语义能力）。
     Comparable,
-}
-
-/// 由类型环境显式绑定、不能由源码同名声明冒充的内建类型构造器。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum IntrinsicTypeConstructor {
-    /// Exclusive heap owner for one concrete value-class instance.
-    Box,
-    /// Reference-counted shared owner; runtime API remains a Phase 5 concern.
-    Rc,
-    /// Fixed-length mutable-element sequential owner.
-    Array,
-    /// Read-only sequential owner.
-    List,
-    /// Growable sequential owner.
-    MutableList,
-    /// Read-only associative key-value owner.
-    Map,
-    /// Growable associative key-value owner.
-    MutableMap,
-    /// Single-source, non-escaping inline range descriptor; owns no elements.
-    View,
-}
-
-impl IntrinsicTypeConstructor {
-    /// 期望的泛型类型实参数量。
-    #[must_use]
-    pub const fn expected_type_argument_count(self) -> usize {
-        match self {
-            Self::Box | Self::Rc | Self::Array | Self::List | Self::MutableList | Self::View => 1,
-            Self::Map | Self::MutableMap => 2,
-        }
-    }
 }
 
 /// 一个规范化类型在当前静态上下文中的复制能力。

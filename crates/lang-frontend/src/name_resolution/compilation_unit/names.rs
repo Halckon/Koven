@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 mod builtin;
+mod export;
 mod member_lookup;
 #[path = "qualified.rs"]
 mod qualified;
@@ -8,8 +9,8 @@ mod qualified;
 use crate::{
     diagnostic::{Diagnostic, Severity, codes},
     name_resolution::{
-        NameEnvironment, NameResolution, NameResolutionError, Namespace, ReferenceTarget, SymbolId,
-        resolve_names,
+        ExternalSymbolId, NameEnvironment, NameResolution, NameResolutionError, Namespace,
+        ReferenceTarget, SymbolId, resolve_names,
     },
     parser::{Expression, ParsedFile},
     source::{SourceMap, Span},
@@ -39,6 +40,8 @@ struct FileBindings {
     automatic: BTreeMap<(u8, String), DeclarationBinding>,
     exact: BTreeMap<(u8, String), DeclarationBinding>,
     wildcards: Vec<PackageId>,
+    /// SPEC-0915：exact import 引入的标准 package 导出编译器类型。
+    exports: BTreeMap<(u8, String), ExternalSymbolId>,
 }
 
 struct UnitResolver<'a> {
@@ -58,6 +61,8 @@ struct UnitResolver<'a> {
     builtin: Option<builtin::BuiltinResult>,
     builtin_display: Option<DeclarationId>,
     builtin_pair: Option<DeclarationId>,
+    /// SPEC-0915：宿主授权的 `koven.concurrent` 标准源所在 package。
+    concurrent_package: Option<PackageId>,
 }
 
 /// 解析一个显式 compilation unit 的 import、可见性、限定路径与普通名称。
@@ -135,6 +140,13 @@ impl<'a> UnitResolver<'a> {
             builtin::BuiltinResult::locate(environment, &index, &local, &declaration_symbols)?;
         let builtin_display = builtin::locate_display(environment, &index, &inputs)?;
         let builtin_pair = builtin::locate_pair(environment, &index, &inputs)?;
+        let concurrent_package = environment.concurrent_source().and_then(|source| {
+            index
+                .source_units()
+                .iter()
+                .find(|unit| unit.source_id() == source)
+                .map(|unit| unit.package())
+        });
         let unit_count = inputs.len();
         Ok(Self {
             sources,
@@ -153,12 +165,14 @@ impl<'a> UnitResolver<'a> {
             builtin,
             builtin_display,
             builtin_pair,
+            concurrent_package,
         })
     }
 
     fn run(mut self) -> Result<CompilationUnitNames, CompilationUnitNameError> {
         self.build_automatic_bindings();
         self.report_builtin_conflicts()?;
+        self.report_export_conflicts()?;
         self.resolve_imports()?;
         self.resolve_qualified_paths()?;
         self.resolve_file_references()?;
@@ -374,6 +388,27 @@ impl<'a> UnitResolver<'a> {
             }
             self.insert_exact_binding(source, namespace, local_name, binding_span, visible)?;
         }
+        if !any_declared
+            && let Some(export) = self.package_export(package, Namespace::Type, terminal)
+        {
+            any_declared = true;
+            any_visible = true;
+            self.references.push(UnitNameReference::new(
+                source,
+                terminal_span,
+                Some(Namespace::Type),
+                UnitReferenceTarget::External(export),
+            ));
+            if let Some(alias) = import.alias {
+                self.references.push(UnitNameReference::new(
+                    source,
+                    alias.name_span,
+                    Some(Namespace::Type),
+                    UnitReferenceTarget::External(export),
+                ));
+            }
+            self.insert_exact_export(source, local_name, binding_span, export)?;
+        }
         if !any_declared {
             self.push_diagnostic(
                 codes::UNRESOLVED_IMPORT_TARGET,
@@ -472,6 +507,11 @@ impl<'a> UnitResolver<'a> {
             }
             return Ok(());
         }
+        if self.bindings[source.index()].exports.contains_key(&key) {
+            // SPEC-0915：先 exact import 了同名导出类型；导出没有源码声明可作 label。
+            self.push_binding_conflict(span, &DeclarationBinding(Vec::new()))?;
+            return Ok(());
+        }
         self.bindings[source.index()].exact.insert(key, binding);
         Ok(())
     }
@@ -548,23 +588,23 @@ impl<'a> UnitResolver<'a> {
                             ));
                             continue;
                         }
-                        let mut lookup = self.lookup_file_binding(source, namespace, name);
+                        let mut lookup = self.lookup_file_target(source, namespace, name);
                         if lookup.is_none()
                             && namespace == Namespace::Value
                             && fallback.contains(&span_key(reference.span()))
                         {
                             namespace = Namespace::Type;
-                            lookup = self.lookup_file_binding(source, namespace, name);
+                            lookup = self.lookup_file_target(source, namespace, name);
                         }
                         match lookup {
-                            Some(Ok(binding)) => {
+                            Some(Ok(target)) => {
                                 self.suppressed_unresolved[source_index]
                                     .insert(span_key(reference.span()));
                                 self.references.push(UnitNameReference::new(
                                     source,
                                     reference.span(),
                                     Some(namespace),
-                                    binding.target(),
+                                    target,
                                 ));
                                 continue;
                             }
@@ -653,8 +693,8 @@ impl<'a> UnitResolver<'a> {
             .sources
             .slice(reference.span())
             .map_err(NameResolutionError::from)?;
-        match self.lookup_file_binding(source, reference.namespace(), name) {
-            Some(Ok(binding)) => Ok(Some(binding.target())),
+        match self.lookup_file_target(source, reference.namespace(), name) {
+            Some(Ok(target)) => Ok(Some(target)),
             Some(Err(candidates)) => {
                 self.push_wildcard_ambiguity(reference.span(), &candidates)?;
                 Ok(Some(UnitReferenceTarget::Unresolved))

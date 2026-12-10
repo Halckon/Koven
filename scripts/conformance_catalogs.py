@@ -367,7 +367,7 @@ PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
     "text_log_summary": [],
     "query_pipeline": [],
     "dag_refcount": [],
-    "worker_pipeline": ["FE:L0148"],
+    "worker_pipeline": ["FE:L0080"],
 }
 
 PROGRAM_ORACLE_DERIVATIONS: dict[str, str] = {

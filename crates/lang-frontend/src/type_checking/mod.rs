@@ -87,6 +87,7 @@ mod integer_range;
 mod integer_range_kani;
 #[cfg(test)]
 mod integer_range_tests;
+mod intrinsic_type;
 mod iteration;
 mod literal_value;
 mod literal_value_kernel;
@@ -160,6 +161,7 @@ pub use container::*;
 pub use error::TypeCheckingError;
 pub use integer::*;
 pub use integer_range::*;
+pub use intrinsic_type::IntrinsicTypeConstructor;
 pub use iteration::*;
 pub use literal_value::{float_literal_core, integer_literal_magnitude};
 pub use map_descriptor::*;
@@ -306,7 +308,15 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     let comparable = names
         .declare_type("Comparable")
         .expect("the Comparable capability name must remain unique");
+    // SPEC-0915：koven.concurrent 的隐藏类型与 spawn 原语继续追加在末尾。
+    let (thread_type, thread_spawn) = names.register_concurrent_names();
     let mut types = TypeEnvironment::new(&names);
+    types
+        .bind_intrinsic(thread_type, IntrinsicTypeConstructor::Thread)
+        .expect("the Thread type symbol must match its type environment");
+    types
+        .bind_intrinsic_callable(thread_spawn, IntrinsicCallable::ThreadSpawn)
+        .expect("the thread spawn primitive symbol must match its type environment");
     types
         .bind_capability(equatable, Capability::Equatable)
         .expect("the Equatable capability symbol must match its type environment");
@@ -480,6 +490,8 @@ mod tests {
             "stdErrorWrite",
             "Equatable",
             "Comparable",
+            "Thread",
+            "concurrentThreadSpawn",
         ]);
         let actual = first_names
             .symbols()
@@ -585,6 +597,28 @@ mod tests {
         assert!(
             first_names
                 .lookup(crate::name_resolution::Namespace::Value, "stdOutputWrite")
+                .is_none()
+        );
+        // SPEC-0915：Thread 与 spawn 原语有编译器绑定，但都不进入全局查找。
+        assert_eq!(
+            binding("Thread"),
+            &ExternalTypeBinding::Intrinsic(IntrinsicTypeConstructor::Thread)
+        );
+        assert_eq!(
+            binding("concurrentThreadSpawn"),
+            &ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::ThreadSpawn)
+        );
+        assert!(
+            first_names
+                .lookup(crate::name_resolution::Namespace::Type, "Thread")
+                .is_none()
+        );
+        assert!(
+            first_names
+                .lookup(
+                    crate::name_resolution::Namespace::Value,
+                    "concurrentThreadSpawn"
+                )
                 .is_none()
         );
         let error = first_names

@@ -141,6 +141,17 @@ impl BodyChecker<'_> {
         )? {
             return Ok(result);
         }
+        if let Some(result) = self.check_thread_surface_call(
+            source,
+            expression,
+            call_span,
+            callee,
+            type_arguments,
+            arguments,
+            return_type,
+        )? {
+            return Ok(result);
+        }
         if let Some(result) = self.check_rc_share_call(
             source,
             expression,
@@ -183,7 +194,7 @@ impl BodyChecker<'_> {
                 .declaration(declaration)
                 .and_then(|signature| signature.callable())
                 .filter(|callable| callable.receiver().is_none())
-                .map(|callable| CallCandidate::from_signature(declaration, callable))
+                .map(|callable| self.source_call_candidate(declaration, callable))
         })
         .collect::<Vec<_>>();
         let allow_implicit_receiver = !matches!(callee_payload, Expression::Member { .. });

@@ -263,7 +263,8 @@ impl Checker<'_> {
                 | IntrinsicTypeConstructor::List
                 | IntrinsicTypeConstructor::MutableList
                 | IntrinsicTypeConstructor::View
-                | IntrinsicTypeConstructor::Rc,
+                | IntrinsicTypeConstructor::Rc
+                | IntrinsicTypeConstructor::Thread,
                 _,
             ) => self.is_structurally_storable_type(argument),
             (IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap, _) => false,

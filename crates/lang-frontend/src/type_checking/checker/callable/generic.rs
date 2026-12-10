@@ -437,7 +437,10 @@ impl Checker<'_> {
                 self.nominal_transferability(*nominal, arguments, frame)
             }
             TypeKind::Intrinsic {
-                constructor: IntrinsicTypeConstructor::Rc | IntrinsicTypeConstructor::View,
+                constructor:
+                    IntrinsicTypeConstructor::Rc
+                    | IntrinsicTypeConstructor::View
+                    | IntrinsicTypeConstructor::Thread,
                 ..
             } => Transferability::NotTransferable,
             TypeKind::Intrinsic {
