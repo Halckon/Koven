@@ -20,7 +20,7 @@ use koven_offline_kernel::input::{
 };
 use lang_frontend::type_checking::UnitTypeId;
 use lang_frontend::{
-    ast::StatementId,
+    ast::{ItemId, StatementId},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
         ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
@@ -91,6 +91,8 @@ struct Builder<'a> {
     /// （L0133），任何移出它的操作都记为范围外（见 `push`）。
     exclusive: Vec<LocalId>,
     /// 投影过程中发现、但发出点无法直接返回的范围外原因。
+    /// 函数带 `borrow` 扩展 receiver：`this` 是 Borrow 形参。
+    borrowed_receiver: bool,
     fault: Option<&'static str>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
@@ -178,14 +180,19 @@ fn project_declaration(
         };
         let node = ast.items().get(decl.root()).map_err(crate::host::message)?;
         let Item::Function {
-            extension_receiver: None,
+            extension_receiver,
             parameters,
             form,
             ..
         } = src.item(decl.root())?
         else {
-            return Err("general: expected a top-level function without receiver".into());
+            return Err("general: expected a top-level function".into());
         };
+        // 扩展函数只开放受信标准扩展，receiver 只能是 `borrow`（Guide 05）：`this` 按 Borrow 形参处理。
+        let borrowed_receiver = extension_receiver.is_some();
+        if borrowed_receiver && !receiver_is_borrow(ast, decl.root())? {
+            return Err("general: extension receiver without `borrow`".into());
+        }
         // 表达式体 `= expression` 等价于只含 `return expression` 的块。
         let (body, result): (_, Option<(FunctionResultSource, _)>) = match form {
             FunctionForm::ImplicitUnitBlock(block) => (Ok(*block), None),
@@ -228,6 +235,7 @@ fn project_declaration(
             straight: false,
             inout_parameters: Vec::new(),
             exclusive: Vec::new(),
+            borrowed_receiver,
             fault: None,
             loans: Vec::new(),
         };
@@ -622,4 +630,27 @@ impl Builder<'_> {
         }
         Ok(())
     }
+}
+
+/// 声明前缀的 receiver mode 是否为显式 `borrow`；修饰符保存在从声明根向内包裹函数的
+/// `Item::Modified` 链上。
+fn receiver_is_borrow(ast: &SyntaxAst, mut item: ItemId) -> Result<bool, String> {
+    while let Item::Modified {
+        modifiers,
+        declaration,
+    } = ast
+        .items()
+        .get(item)
+        .map_err(crate::host::message)?
+        .payload()
+    {
+        if matches!(
+            modifiers.receiver_mode,
+            Some(ParameterModeMarker::Borrow(_))
+        ) {
+            return Ok(true);
+        }
+        item = *declaration;
+    }
+    Ok(false)
 }

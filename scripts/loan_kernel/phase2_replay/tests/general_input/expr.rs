@@ -7,7 +7,7 @@ use lang_frontend::{
     name_resolution::UnitReferenceTarget,
     parser::{AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart},
     type_checking::{
-        CallableResultSource, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
+        CallableResultSource, Copyability, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
         UnitCallTarget, UnitExpressionId, UnitTypeId,
     },
 };
@@ -53,6 +53,19 @@ impl Builder<'_> {
     /// 名称解析到跟踪槽或借用形参时返回对应来源；其他表达式返回 None。
     pub(super) fn name(&self, expr: ExpressionId) -> Result<Option<Val>, String> {
         let node = self.src.expression(expr)?;
+        if matches!(node.payload(), Expression::This) && self.borrowed_receiver {
+            // `this` 是 Borrow receiver：MoveOnly 时与 Borrow 形参相同，Copyable 时是普通值。
+            let ty = self
+                .src
+                .typed
+                .expression_type(self.src.id(expr))
+                .ok_or("general: unresolved receiver type")?;
+            return match self.src.typed.copyability(ty) {
+                Copyability::MoveOnly => Ok(Some(Val::Borrowed)),
+                Copyability::Copyable => Ok(Some(Val::Other)),
+                _ => Err("general: unresolved receiver type".into()),
+            };
+        }
         if !matches!(node.payload(), Expression::Name) {
             return Ok(None);
         }
