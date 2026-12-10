@@ -4,10 +4,15 @@ use std::collections::BTreeMap;
 
 use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
-    name_resolution::{CompilationUnitNames, UnitSymbolId},
+    name_resolution::{
+        CompilationUnitNames, DeclarationId, DeclarationVisibility, SourceUnitId, UnitDeclaration,
+        UnitSymbolId,
+    },
+    parser::ParsedFile,
     type_checking::{
         CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
-        UnitDeclarationSignature, UnitFieldSignature, UnitTypeId,
+        UnitDeclarationSignature, UnitFieldSignature, UnitNominalSignature, UnitTypeId,
+        UnitTypeKind,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureInformation};
@@ -356,5 +361,152 @@ pub(super) fn push_decl_signature(
         && let Some(entry) = function_type_signature_entry(name, ty_id, typed, names, &[])
     {
         out.push(entry);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_super_interface_signatures(
+    iface_decl: &UnitDeclaration,
+    iface_nominal: &UnitNominalSignature,
+    iface_args: &[UnitTypeId],
+    callee_name: &str,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    parsed_files: &[ParsedFile],
+    source_unit: SourceUnitId,
+    cursor_offset: usize,
+    entries: &mut Vec<SignatureEntry>,
+) {
+    type SigKey = (String, super::CallableSignatureKey);
+    let base_subst = crate::ide_features::nominal_type_substitutions(iface_nominal, iface_args);
+    let mut declared_by: Vec<(SigKey, Vec<DeclarationId>)> = Vec::new();
+    let mut record_decl = |sig_key: SigKey, owner_id: DeclarationId| {
+        if let Some((_, owners)) = declared_by.iter_mut().find(|(k, _)| *k == sig_key) {
+            if !owners.contains(&owner_id) {
+                owners.push(owner_id);
+            }
+        } else {
+            declared_by.push((sig_key, vec![owner_id]));
+        }
+    };
+
+    let direct_subst = [base_subst.clone()];
+    for m in iface_nominal.members() {
+        if m.name() == callee_name {
+            let key = (
+                m.name().to_owned(),
+                super::callable_signature_key(m, typed, names, &direct_subst),
+            );
+            record_decl(key, iface_decl.id());
+        }
+    }
+    let mut super_ifaces = Vec::new();
+    for &super_ty in iface_nominal.interfaces() {
+        let Some(UnitTypeKind::Nominal {
+            declaration: super_id,
+            arguments: super_args,
+        }) = typed.types().get(super_ty)
+        else {
+            continue;
+        };
+        let Some(super_decl) = names
+            .index()
+            .declarations()
+            .iter()
+            .find(|d| d.id() == *super_id)
+        else {
+            continue;
+        };
+        let Some(super_nominal) = typed
+            .signatures()
+            .declaration(*super_id)
+            .and_then(|s| s.nominal())
+        else {
+            continue;
+        };
+        let subst = [
+            crate::ide_features::nominal_type_substitutions(super_nominal, super_args),
+            base_subst.clone(),
+        ];
+        for m in super_nominal.members() {
+            if m.name() == callee_name {
+                let key = (
+                    m.name().to_owned(),
+                    super::callable_signature_key(m, typed, names, &subst),
+                );
+                record_decl(key, *super_id);
+            }
+        }
+        super_ifaces.push((super_decl, super_nominal, subst));
+    }
+
+    let is_shadowed = |owner_id: DeclarationId, key: &SigKey| {
+        declared_by
+            .iter()
+            .find(|(k, _)| k == key)
+            .is_some_and(|(_, owners)| {
+                owners.iter().any(|&other| {
+                    other != owner_id
+                        && typed
+                            .signatures()
+                            .declaration(other)
+                            .and_then(|s| s.nominal())
+                            .is_some_and(|other_nom| {
+                                other_nom.interfaces().iter().any(|&ty| {
+                                    matches!(
+                                        typed.types().get(ty),
+                                        Some(UnitTypeKind::Nominal { declaration, .. })
+                                            if *declaration == owner_id
+                                    )
+                                })
+                            })
+                })
+            })
+    };
+
+    let inside = crate::scope_query::is_inside_nominal_decl(
+        parsed_files,
+        iface_decl,
+        source_unit,
+        cursor_offset,
+    );
+    for m in iface_nominal.members() {
+        if m.name() == callee_name
+            && (inside || m.visibility() != DeclarationVisibility::Private)
+            && !crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
+        {
+            entries.push(callable_signature_entry_with_substitutions(
+                m,
+                typed,
+                names,
+                &direct_subst,
+            ));
+        }
+    }
+    for (super_decl, super_nominal, subst) in super_ifaces {
+        let inside_super = crate::scope_query::is_inside_nominal_decl(
+            parsed_files,
+            super_decl,
+            source_unit,
+            cursor_offset,
+        );
+        for m in super_nominal.members() {
+            if m.name() != callee_name
+                || (!inside_super && m.visibility() == DeclarationVisibility::Private)
+                || crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
+            {
+                continue;
+            }
+            let key = (
+                m.name().to_owned(),
+                super::callable_signature_key(m, typed, names, &subst),
+            );
+            if is_shadowed(super_decl.id(), &key) {
+                continue;
+            }
+            entries.push(callable_signature_entry_with_substitutions(
+                m, typed, names, &subst,
+            ));
+        }
     }
 }

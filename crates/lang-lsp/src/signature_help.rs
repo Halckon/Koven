@@ -22,7 +22,7 @@ use self::format::{
     SignatureEntry, active_named_argument, callable_signature_entry,
     callable_signature_entry_with_substitutions, collect_call_named_arguments,
     fields_constructor_signature_entry, function_type_signature_entry, push_decl_signature,
-    select_active_signature_and_parameter,
+    push_super_interface_signatures, select_active_signature_and_parameter,
 };
 use crate::{
     ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
@@ -532,18 +532,18 @@ fn resolve_dot_callee_signatures(
         text,
         receiver_tokens,
     ) {
-        let subst = [nominal_type_substitutions(iface_nominal, &iface_args)];
-        let inside = is_inside_nominal_decl(parsed_files, iface_decl, source_unit, cursor_offset);
-        for m in iface_nominal.members() {
-            if m.name() == callee_name
-                && (inside || m.visibility() != DeclarationVisibility::Private)
-                && !crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
-            {
-                entries.push(callable_signature_entry_with_substitutions(
-                    m, typed, names, &subst,
-                ));
-            }
-        }
+        push_super_interface_signatures(
+            iface_decl,
+            iface_nominal,
+            &iface_args,
+            callee_name,
+            typed,
+            names,
+            parsed_files,
+            source_unit,
+            cursor_offset,
+            entries,
+        );
         return;
     }
     let qualifier = collect_qualifier_segments(text, receiver_tokens);

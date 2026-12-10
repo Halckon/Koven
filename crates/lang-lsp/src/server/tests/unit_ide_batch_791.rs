@@ -292,3 +292,130 @@ fn super_interface_dot_completion_includes_inherited_default_methods_and_exclude
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+fn request_signature_help(
+    client: &Connection,
+    id: RequestId,
+    uri: &lsp_types::Uri,
+    position: Position,
+) -> Option<lsp_types::SignatureHelp> {
+    send_request(
+        client,
+        id.clone(),
+        lsp_types::request::SignatureHelpRequest::METHOD,
+        serde_json::to_value(lsp_types::SignatureHelpParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                position,
+            },
+            work_done_progress_params: Default::default(),
+            context: None,
+        })
+        .expect("signatureHelp params"),
+    );
+    let response = receive_response(client);
+    assert_eq!(response.id, id);
+    serde_json::from_value(response.response_result.expect("signatureHelp result"))
+        .expect("typed signatureHelp")
+}
+
+#[test]
+fn super_interface_signature_help_resolves_inherited_default_and_skips_abstract_redecl() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+    initialize(&client);
+
+    // 1. `super<Sub>.echo(` should resolve inherited default `Base.echo` with `T -> Int`.
+    let echo_uri: lsp_types::Uri = "file:///workspace/app/super_sig_echo.ko"
+        .parse()
+        .expect("uri");
+    let echo_source = concat!(
+        "package app\n",
+        "public interface Base<T> {\n",
+        "    public fun echo(v: T): T = v\n",
+        "    public fun ping(x: Int): Int = x\n",
+        "}\n",
+        "public interface Sub : Base<Int> {\n",
+        "    public fun ping(x: Int): Int\n",
+        "}\n",
+        "public class Impl : Sub {\n",
+        "    public override fun echo(v: Int): Int = super<Sub>.echo(\n",
+        "    public override fun ping(x: Int): Int = x\n",
+        "}\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: echo_uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: echo_source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let echo_call = position_of(echo_source, "super<Sub>.echo(", 0);
+    let echo_pos = Position::new(
+        echo_call.line,
+        echo_call.character + "super<Sub>.echo(".len() as u32,
+    );
+    let echo_help = request_signature_help(&client, RequestId::from(40_i32), &echo_uri, echo_pos)
+        .expect("expected signatureHelp for inherited default `super<Sub>.echo(`");
+    assert_eq!(echo_help.signatures.len(), 1);
+    assert!(
+        echo_help.signatures[0].label.contains("v: Int"),
+        "expected substituted `v: Int` in `super<Sub>.echo(`, got {:?}",
+        echo_help.signatures[0].label
+    );
+
+    // 2. `super<Sub>.ping(` is redeclared abstract in `Sub`, so it must NOT return `Base.ping`.
+    let ping_uri: lsp_types::Uri = "file:///workspace/app/super_sig_ping.ko"
+        .parse()
+        .expect("uri");
+    let ping_source = concat!(
+        "package app\n",
+        "public interface Base<T> {\n",
+        "    public fun echo(v: T): T = v\n",
+        "    public fun ping(x: Int): Int = x\n",
+        "}\n",
+        "public interface Sub : Base<Int> {\n",
+        "    public fun ping(x: Int): Int\n",
+        "}\n",
+        "public class Impl : Sub {\n",
+        "    public override fun echo(v: Int): Int = v\n",
+        "    public override fun ping(x: Int): Int = super<Sub>.ping(\n",
+        "}\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: ping_uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: ping_source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    let ping_call = position_of(ping_source, "super<Sub>.ping(", 0);
+    let ping_pos = Position::new(
+        ping_call.line,
+        ping_call.character + "super<Sub>.ping(".len() as u32,
+    );
+    let ping_help = request_signature_help(&client, RequestId::from(41_i32), &ping_uri, ping_pos);
+    assert!(
+        ping_help.is_none(),
+        "abstract redeclaration `Sub.ping` must shadow `Base.ping` in `super<Sub>.ping(`, got {ping_help:?}"
+    );
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}
