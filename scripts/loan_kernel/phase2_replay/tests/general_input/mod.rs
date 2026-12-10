@@ -10,7 +10,9 @@ mod borrow_return;
 mod control;
 mod expr;
 
-use crate::host::{bytes, function, type_class, with_source};
+use crate::host::{
+    bytes, function, function_in_source, type_class, with_source, with_standard_source,
+};
 use crate::output_host::Source;
 use koven_offline_kernel::input::{
     Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Span, Statement as Step,
@@ -19,11 +21,12 @@ use koven_offline_kernel::input::{
 use lang_frontend::type_checking::UnitTypeId;
 use lang_frontend::{
     ast::StatementId,
-    name_resolution::{SymbolKind, UnitSymbolId},
+    name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
         ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
-        ParameterModeMarker, Statement,
+        ParameterModeMarker, Statement, SyntaxAst,
     },
+    type_checking::CompilationUnitTypes,
 };
 
 /// 投影结果：内核输入，以及被跟踪的槽数（为 0 时投影不含任何所有权效果）。
@@ -93,6 +96,32 @@ struct Builder<'a> {
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, function_name)?;
+        project_declaration(source, ast, names, typed, decl)
+    })
+}
+
+/// 在带标准源码的单元中投影 `file_name` 文件里的函数（见 `host::standard`）。只有语料统计与
+/// `general_standard` 使用。
+#[allow(dead_code)]
+pub(crate) fn project_with_standard(
+    source: &str,
+    file_name: &str,
+    function_name: &str,
+) -> Result<Projection, String> {
+    with_standard_source(source, file_name, |ast, names, typed, user| {
+        let decl = function_in_source(names, user, function_name)?;
+        project_declaration(source, ast, names, typed, decl)
+    })
+}
+
+fn project_declaration(
+    source: &str,
+    ast: &SyntaxAst,
+    names: &CompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    decl: &UnitDeclaration,
+) -> Result<Projection, String> {
+    {
         let src = Source {
             ast,
             names,
@@ -205,7 +234,7 @@ pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, S
             },
             tracked,
         })
-    })
+    }
 }
 
 impl Builder<'_> {
