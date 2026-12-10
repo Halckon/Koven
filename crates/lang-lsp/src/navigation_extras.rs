@@ -626,6 +626,7 @@ where
         }
     }
     if let Some((iface_id, iface_nominal, iface_member)) = iface_owner_and_method {
+        let parsed_files = snapshot.name_snapshot().parsed_files();
         let mut locations = Vec::new();
         for decl in names.index().declarations() {
             if decl.namespace() != Namespace::Type || decl.id() == iface_id {
@@ -638,9 +639,8 @@ where
             else {
                 continue;
             };
-            if nominal.kind() == lang_frontend::type_checking::NominalKind::Interface {
-                continue;
-            }
+            let is_sub_interface =
+                nominal.kind() == lang_frontend::type_checking::NominalKind::Interface;
             let iface_args =
                 nominal
                     .interfaces()
@@ -667,6 +667,11 @@ where
             );
             for member in nominal.members() {
                 if member.name() == iface_member.name()
+                    && (!is_sub_interface
+                        || !crate::scope_query::is_abstract_interface_method(
+                            parsed_files,
+                            member.name_span(),
+                        ))
                     && crate::signature_help::callable_signature_key(member, typed, names, &[])
                         == expected_key
                     && let Some(uri) = uri_for_unit(decl.source_unit())
@@ -675,16 +680,18 @@ where
                     locations.push(Location::new(uri, range));
                 }
             }
-            for plan in typed.signatures().delegations() {
-                if plan.owner() == decl.id()
-                    && plan
-                        .forwarders()
-                        .iter()
-                        .any(|f| f.requirement() == iface_member.target())
-                    && let Some(uri) = uri_for_unit(decl.source_unit())
-                {
-                    let range = span_range(sources, plan.delegation_span())?;
-                    locations.push(Location::new(uri, range));
+            if !is_sub_interface {
+                for plan in typed.signatures().delegations() {
+                    if plan.owner() == decl.id()
+                        && plan
+                            .forwarders()
+                            .iter()
+                            .any(|f| f.requirement() == iface_member.target())
+                        && let Some(uri) = uri_for_unit(decl.source_unit())
+                    {
+                        let range = span_range(sources, plan.delegation_span())?;
+                        locations.push(Location::new(uri, range));
+                    }
                 }
             }
         }

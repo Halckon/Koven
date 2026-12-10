@@ -220,6 +220,12 @@ pub(crate) fn semantic_tokens_full(
         }
     }
 
+    let import_alias_spans: Vec<Span> = parsed_file
+        .into_iter()
+        .flat_map(|p| p.imports().iter())
+        .filter_map(|imp| imp.alias.map(|a| a.name_span))
+        .collect();
+
     // 4. All resolved references in this file via O(log N) target index; set MOD_MODIFICATION only on actual writes.
     for (ref_span, targets) in snapshot.definitions().entries_in_unit(source_unit) {
         if ref_span.source_id() != source_id {
@@ -236,6 +242,9 @@ pub(crate) fn semantic_tokens_full(
         {
             if assignment_writes.contains(&(ref_span.start(), ref_span.end())) {
                 mods |= MOD_MODIFICATION;
+            }
+            if import_alias_spans.contains(&ref_span) {
+                mods |= MOD_DECLARATION;
             }
             record_span(sources, ref_span, tt, mods, &mut raw)?;
         }
@@ -267,6 +276,9 @@ pub(crate) fn semantic_tokens_full(
                 {
                     record_span(sources, reference.span(), tt, mods, &mut raw)?;
                 }
+            }
+            UnitReferenceTarget::Package(_) => {
+                record_span(sources, reference.span(), TT_NAMESPACE, 0, &mut raw)?;
             }
             _ => {}
         }
