@@ -58,6 +58,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [顶层状态、静态存储与全局生命周期](global-and-static-state.md)：G1 接纳面收窄已决（v0.46 C），G2–G5 分层候选
 - [String Copyable 候选取舍](string-copyability.md)
 - [显式 clone() 候选设计](explicit-clone.md)
+- [Inout 目标的消费式原地更新](inout-consuming-update.md)：保留 L0133，增加编译器绑定的 `update` / `updateWith` 原语补上“取出旧值、加工后写回”，未启用
 - [受限扩展函数候选设计](restricted-extension-functions.md)
 - [集合算法所有权原候选](collection-algorithm-ownership.md)：保留原稿供对照，不作为独立启用依据
 - [集合算法所有权受审修订（r3.1）](collection-algorithm-ownership-r3.md)
