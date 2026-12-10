@@ -143,6 +143,8 @@ mod final_debug_artifacts;
 #[path = "native_cli/resource_scope_drop.rs"]
 mod resource_scope_drop;
 
+#[path = "native_cli/lambda_return_inference.rs"]
+mod lambda_return_inference;
 #[path = "native_cli/thread_frontend.rs"]
 mod thread_frontend;
 

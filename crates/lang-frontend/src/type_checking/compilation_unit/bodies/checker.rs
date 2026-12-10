@@ -55,6 +55,7 @@ mod integer;
 mod integer_range;
 mod iteration;
 mod lambda;
+mod lambda_return;
 mod literals;
 mod map;
 mod map_membership;
@@ -177,6 +178,8 @@ pub(super) struct BodyChecker<'a> {
     pending_abrupt_sites: BTreeSet<while_flow::PendingControlSite>,
     unreachable_loop_jumps: BTreeSet<UnitExpressionId>,
     pending_callable_returns: Option<call_writeback::PendingCallableReturns>,
+    /// SPEC-0916：无 expected 的无参 lambda 中 `return` 的值类型与位置，按源码顺序。
+    lambda_return_values: Option<Vec<(UnitTypeId, Span)>>,
     closure_effects: closure_writeback::ClosureEffects,
     closure_origins: closure_writeback::ClosureOrigins,
     call_writebacks: call_writeback::PendingWritebacks,
@@ -278,6 +281,7 @@ impl<'a> BodyChecker<'a> {
             pending_abrupt_sites: BTreeSet::new(),
             unreachable_loop_jumps: BTreeSet::new(),
             pending_callable_returns: None,
+            lambda_return_values: None,
             closure_effects: BTreeMap::new(),
             closure_origins: BTreeMap::new(),
             call_writebacks: BTreeSet::new(),
