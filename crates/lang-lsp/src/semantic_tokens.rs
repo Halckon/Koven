@@ -593,6 +593,7 @@ fn classify_declaration(
             }
             (TT_CLASS, 0)
         }
+        FrontSymbolKind::ObjectValue => (TT_CLASS, 0),
         FrontSymbolKind::EnumVariant => (TT_ENUM_MEMBER, MOD_STATIC),
         FrontSymbolKind::Field => (TT_PROPERTY, 0),
         FrontSymbolKind::TypeParameter => (TT_TYPE_PARAMETER, 0),
@@ -614,27 +615,37 @@ fn collect_companion_constant_spans(parsed_files: &[ParsedFile]) -> Vec<Span> {
     let mut out = Vec::new();
     for parsed in parsed_files {
         for (_, node) in parsed.ast().items().iter() {
-            if let Item::Companion(comp) = node.payload() {
-                for &member_id in &comp.body.members {
-                    let Ok(member_node) = parsed.ast().items().get(member_id) else {
-                        continue;
-                    };
-                    let payload = match member_node.payload() {
-                        Item::Modified { declaration, .. } => parsed
-                            .ast()
-                            .items()
-                            .get(*declaration)
-                            .ok()
-                            .map(|n| n.payload()),
-                        other => Some(other),
-                    };
-                    if let Some(Item::Constant {
-                        name: NameMarker::Present(s),
-                        ..
-                    }) = payload
-                    {
-                        out.push(*s);
-                    }
+            let member_ids: Option<&[lang_frontend::ast::ItemId]> = match node.payload() {
+                Item::Companion(comp) => Some(&comp.body.members),
+                Item::Classifier(classifier)
+                    if matches!(classifier.kind, ClassifierKind::Object { .. }) =>
+                {
+                    classifier.body.as_ref().map(|b| b.members.as_slice())
+                }
+                _ => None,
+            };
+            let Some(member_ids) = member_ids else {
+                continue;
+            };
+            for &member_id in member_ids {
+                let Ok(member_node) = parsed.ast().items().get(member_id) else {
+                    continue;
+                };
+                let payload = match member_node.payload() {
+                    Item::Modified { declaration, .. } => parsed
+                        .ast()
+                        .items()
+                        .get(*declaration)
+                        .ok()
+                        .map(|n| n.payload()),
+                    other => Some(other),
+                };
+                if let Some(Item::Constant {
+                    name: NameMarker::Present(s),
+                    ..
+                }) = payload
+                {
+                    out.push(*s);
                 }
             }
         }
