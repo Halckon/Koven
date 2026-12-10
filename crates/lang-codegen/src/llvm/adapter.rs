@@ -141,6 +141,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             .define_drop_functions(self.ssa, &self.type_map, |id| {
                 self.functions.get(&id).map(|declaration| declaration.value)
             })?;
+        self.runtime
+            .define_thread_entries(self.ssa, &self.type_map)?;
         for function in &self.ssa.functions {
             let declaration = self
                 .functions

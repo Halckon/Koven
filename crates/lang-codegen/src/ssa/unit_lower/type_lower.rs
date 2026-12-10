@@ -310,6 +310,17 @@ impl UnitTypeLowering {
                 constructor: IntrinsicTypeConstructor::Box,
                 arguments,
             } => self.intern_box(module, ty, &arguments, span)?,
+            // SPEC-0918：`Thread<T>` 的句柄布局只依赖结果类型。
+            UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::Thread,
+                arguments,
+            } => {
+                let [result] = arguments.as_slice() else {
+                    return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+                };
+                let result = self.intern_inner(module, typed, *result, span)?;
+                module.intern_type(SsaTypeKind::Thread { result })
+            }
             UnitTypeKind::Intrinsic {
                 constructor:
                     constructor @ (IntrinsicTypeConstructor::Array

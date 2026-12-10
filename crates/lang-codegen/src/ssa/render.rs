@@ -641,6 +641,14 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str("box.unbox ")?;
             write_entity_id(output, EntityId::Value(*owner))
         }
+        Operation::ThreadSpawn { closure } => {
+            output.write_str("thread.spawn ")?;
+            write_entity_id(output, EntityId::Value(*closure))
+        }
+        Operation::ThreadJoin { thread } => {
+            output.write_str("thread.join ")?;
+            write_entity_id(output, EntityId::Value(*thread))
+        }
         Operation::HeapPayloadPlace { owner } => {
             output.write_str("heap.payload_place ")?;
             write_entity_id(output, EntityId::Value(*owner))

@@ -29,6 +29,7 @@ use control::LoopRoute;
 pub(super) use control::accepts;
 use scalar_text::control;
 mod tagged;
+mod thread;
 use tagged::receiver;
 
 use std::collections::{BTreeMap, BTreeSet};

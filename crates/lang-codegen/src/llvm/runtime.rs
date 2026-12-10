@@ -11,6 +11,7 @@ mod narrow_tests;
 mod stdout_write;
 pub(in crate::llvm) use stdout_write::StandardStream;
 pub(crate) mod string;
+mod thread;
 
 use std::{
     cell::RefCell,
@@ -51,6 +52,9 @@ pub(super) struct RuntimeAbi<'ctx> {
     shared_allocation_sizes: BTreeMap<SsaTypeId, u64>,
     zst_sentinel: Option<PointerValue<'ctx>>,
     drop_functions: BTreeMap<SsaTypeId, FunctionValue<'ctx>>,
+    /// SPEC-0918：平台线程原语与每个闭包类型的单态入口。
+    threads: Option<thread::ThreadPrimitives<'ctx>>,
+    thread_entries: BTreeMap<SsaTypeId, thread::ThreadEntry<'ctx>>,
 }
 
 impl<'ctx> RuntimeAbi<'ctx> {
@@ -174,6 +178,18 @@ impl<'ctx> RuntimeAbi<'ctx> {
             shared_allocation_sizes.insert(owner, size);
         }
 
+        let threads = requirements
+            .needs_threads
+            .then(|| thread::ThreadPrimitives::declare(context, llvm, size_type));
+        let thread_entries = thread::declare_entries(
+            context,
+            llvm,
+            module,
+            types,
+            target,
+            &requirements.thread_spawns,
+            max_buffer_bytes,
+        )?;
         let mut drop_functions = BTreeMap::new();
         for ty in &requirements.drop_types {
             let parameter = types.basic_type(*ty)?;
@@ -200,6 +216,8 @@ impl<'ctx> RuntimeAbi<'ctx> {
             shared_allocation_sizes,
             zst_sentinel,
             drop_functions,
+            threads,
+            thread_entries,
         };
         Ok(runtime)
     }
@@ -697,6 +715,9 @@ impl<'ctx> RuntimeAbi<'ctx> {
                 }
                 Some(SsaTypeKind::InlineNullable { inner, niche }) => {
                     self.define_inline_nullable_drop(*inner, *niche, *function, &builder, value)?;
+                }
+                Some(SsaTypeKind::Thread { result }) => {
+                    self.define_thread_drop(module, types, &builder, *function, *result, value)?;
                 }
                 Some(SsaTypeKind::ZeroSized { .. } | SsaTypeKind::FunctionPointer { .. }) => {}
                 _ => {

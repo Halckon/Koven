@@ -239,6 +239,11 @@ pub(crate) enum SsaTypeKind {
         signature: CallableSignature,
     },
     ScopedOwningCallable,
+    /// SPEC-0918 `Thread<T>`：`{平台句柄, 启动包指针}`，布局只依赖 `result`（ADR-0045 第 2 层）。
+    /// 启动包 `{T 结果槽, C 闭包}` 的结果槽在偏移 0，join 与 drop 不需要具体闭包类型。
+    Thread {
+        result: SsaTypeId,
+    },
     ConcreteClosure {
         name: String,
         signature: CallableSignature,

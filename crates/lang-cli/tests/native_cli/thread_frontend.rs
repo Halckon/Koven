@@ -1,6 +1,6 @@
 //! SPEC-0915：`koven.concurrent` 的 `thread`/`Thread<T>`/`join` 前端检查。
 //!
-//! 只验证 Phase 2–3（`kovenc check`）与构建失败的结构化边界；线程 lowering 属于 ADR-0045 切片 2。
+//! 只验证 Phase 2–3（`kovenc check`）；线程 lowering 与运行见 `thread_native.rs`（SPEC-0918）。
 use super::*;
 
 /// 以 JSON 诊断格式检查单文件，返回退出码与全部诊断码。
@@ -121,30 +121,6 @@ fn user_thread_function_has_no_cross_thread_effect() {
         "fun <T> thread(own body: move () -> T): Int = 0\nfun main(): Unit {\n    val shared = Rc(1)\n    val n = thread(move { shared.value })\n}\n",
     );
     assert_eq!(status, Some(0), "{codes:?} {errors}");
-}
-
-/// 本切片不降级线程：构建返回结构化失败而不是 panic。
-#[test]
-fn thread_build_fails_with_a_structured_error() {
-    let directory = TestDirectory::create();
-    let source = directory.join("worker.ko");
-    fs::write(
-        &source,
-        "import koven.concurrent.*\nfun main(): Unit {\n    val worker = thread(move { 1 })\n    val n = worker.join()\n}\n",
-    )
-    .unwrap();
-    let executable = directory.join("worker");
-    let output = run([
-        OsStr::new("build"),
-        source.as_os_str(),
-        OsStr::new("-o"),
-        executable.as_os_str(),
-    ]);
-    let errors = String::from_utf8(output.stderr).unwrap();
-    // 失败须来自后端边界（而非用法错误或前端诊断），且不 panic。
-    assert_eq!(output.status.code(), Some(2), "{errors}");
-    assert!(errors.contains("native build failed"), "{errors}");
-    assert!(!errors.contains("panicked"), "{errors}");
 }
 
 /// 以项目模式检查多个源文件（路径相对 `src`），返回退出码与 stderr。

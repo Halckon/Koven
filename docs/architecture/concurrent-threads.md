@@ -3,7 +3,8 @@
 > **性质**：实现事实 · **状态**：current · **读取时机**：修改 `koven.concurrent` 名称、`Thread`/`Sender`/`Receiver` 类型身份或线程与 channel 检查时 · **唯一真源**：frontend 名称/类型检查代码与测试
 
 语言规则见 [Guide 13 受限线程](../guide/13-program-runtime-standard-library.md#线程channel-与-move-closure)；
-长期决策见 [ADR-0045](../adr/accepted/0045-thread-entry-contract.md)；交付见 [SPEC-0915](../specs/active/0915-thread-frontend.md)、[SPEC-0917](../specs/active/0917-channel-frontend.md)。
+长期决策见 [ADR-0045](../adr/accepted/0045-thread-entry-contract.md)；交付见 [SPEC-0915](../specs/active/0915-thread-frontend.md)、[SPEC-0917](../specs/active/0917-channel-frontend.md)、
+[SPEC-0918](../specs/active/0918-thread-lowering.md)。
 
 - **名称**：`Thread`、`Sender`、`Receiver` 与原语 `concurrentThreadSpawn`、`concurrentChannelOpen` 是不进入全局查找的
   隐藏外部符号（`ConcurrentSymbols`）。宿主授权的
@@ -20,5 +21,10 @@
   （`checker/channel.rs`）。`Sender<T>`/`Receiver<T>` 为 MoveOnly、非资源、`Transferable` 随 `T`、确定不满足
   Equatable、不可构造。`send`/`clone`/`receive` 由 `calls/channel_members.rs` 产出 External 目标、借用接收者的
   普通候选，成员符号名含 `.`（`Sender.send` 等），只按接收者类型选择。
-- **未接通**：线程与 channel 的 lowering 与运行时（ADR-0045 切片 2、3 后端）。使用它们的程序在原生构建时返回
-  结构化不支持错误；未调用的泛型 `thread`/`channel` 不被实例化，不影响其他程序。
+- **线程 lowering**（切片 2）：调用描述符的 `crosses_thread()` 识别受信 `thread` 调用点（`ssa/thread_spawn.rs`）；
+  规划器不实例化 `thread` 的函数体，refine 在调用点对 lambda 字面量形成具体闭包并生成 `ThreadSpawn`，`join`
+  生成 `ThreadJoin`。SSA 类型 `Thread { result }` 布局为 `{size_t 句柄, 启动包指针}`；启动包 `{T 结果槽, C 闭包}`
+  的结果槽在偏移 0，每个闭包类型一份单态入口 `koven.thread.entry.tN`。drop glue 即隐式 join：等待、析构结果、
+  释放启动包。POSIX 策略位于 `llvm/runtime/thread.rs`；兼容路径对线程调用报 UnsupportedNode。
+- **未接通**：channel 的 lowering 与运行时（切片 3 后端）。使用 channel 的程序在原生构建时返回结构化不支持错误；
+  未调用的泛型 `channel` 不被实例化。

@@ -346,6 +346,14 @@ pub(super) enum ROp {
     BoxUnbox {
         owner: Slot,
     },
+    /// SPEC-0918：按值消费无参闭包，启动平台线程。
+    ThreadSpawn {
+        closure: Slot,
+    },
+    /// SPEC-0918：按值消费线程句柄并交付结果。
+    ThreadJoin {
+        thread: Slot,
+    },
     /// The heap payload place of a class owner.
     HeapPayloadPlace {
         owner: Slot,

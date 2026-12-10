@@ -81,7 +81,11 @@ impl UnitExpressionLowerer<'_> {
             .typed
             .call(call)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        if self.typed.ownership_primitive(call).is_some() {
+        // SPEC-0918：线程调用只在 refine 路径降级，兼容路径报结构化不支持。
+        if self.typed.ownership_primitive(call).is_some()
+            || crate::ssa::thread_spawn::thread_spawn_argument(descriptor).is_some()
+            || self.typed.thread_join_receiver(call).is_some()
+        {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
         }
         if let Some(receiver) =

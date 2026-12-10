@@ -33,6 +33,8 @@ pub enum DropGlueTypeKind {
     CallableView,
     /// Concrete closure environment with captures.
     ConcreteClosure,
+    /// SPEC-0918 thread handle: joins, drops its result and frees the start packet.
+    Thread,
     /// Borrowed range view.
     RangeView,
     /// Shared reference target.
@@ -69,7 +71,8 @@ pub const fn classify_drop_glue_action(kind: DropGlueTypeKind) -> DropGlueAction
         DropGlueTypeKind::HeapOwner
         | DropGlueTypeKind::SharedOwner
         | DropGlueTypeKind::SequentialContainer
-        | DropGlueTypeKind::MapContainer => DropGlueAction::FreeAndRecurse,
+        | DropGlueTypeKind::MapContainer
+        | DropGlueTypeKind::Thread => DropGlueAction::FreeAndRecurse,
         DropGlueTypeKind::StringOwner => DropGlueAction::FreeLeaf,
         DropGlueTypeKind::ZeroSized
         | DropGlueTypeKind::FunctionPointer

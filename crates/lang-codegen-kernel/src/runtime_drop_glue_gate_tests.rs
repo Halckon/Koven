@@ -31,4 +31,9 @@ fn drop_glue_classification_covers_all_categories() {
     assert!(drop_glue_needs_free(DropGlueTypeKind::MapContainer));
     assert!(drop_glue_needs_free(DropGlueTypeKind::StringOwner));
     assert!(!drop_glue_needs_free(DropGlueTypeKind::ConcreteClosure));
+    // SPEC-0918: a thread handle frees its start packet after joining.
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::Thread),
+        DropGlueAction::FreeAndRecurse
+    );
 }

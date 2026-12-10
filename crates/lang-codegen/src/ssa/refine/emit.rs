@@ -444,6 +444,12 @@ impl Emitter<'_> {
             ROp::BoxUnbox { owner } => Operation::BoxUnbox {
                 owner: self.value(*owner, span)?,
             },
+            ROp::ThreadSpawn { closure } => Operation::ThreadSpawn {
+                closure: self.value(*closure, span)?,
+            },
+            ROp::ThreadJoin { thread } => Operation::ThreadJoin {
+                thread: self.value(*thread, span)?,
+            },
             ROp::HeapPayloadPlace { owner } => Operation::HeapPayloadPlace {
                 owner: self.value(*owner, span)?,
             },

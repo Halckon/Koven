@@ -266,6 +266,27 @@ fn verify_type_definition(
     }
     match kind {
         SsaTypeKind::ScopedOwningCallable => {}
+        SsaTypeKind::Thread { result } => {
+            // SPEC-0918：结果槽类型必须是本模块已定义的类型，且不是借用视图。
+            if result.module() != module.id
+                || module.type_kind(*result).is_none()
+                || !module.type_is_defined(*result)
+                || matches!(
+                    module.type_kind(*result),
+                    Some(
+                        SsaTypeKind::RangeView { .. }
+                            | SsaTypeKind::SharedReference { .. }
+                            | SsaTypeKind::CallableView { .. }
+                    )
+                )
+            {
+                push_type_error(
+                    errors,
+                    id,
+                    "thread result must be a defined local value type",
+                );
+            }
+        }
         SsaTypeKind::Aggregate {
             fields, ownership, ..
         } => {

@@ -102,6 +102,7 @@ pub(in crate::ssa) fn write_type_kind(output: &mut String, kind: &SsaTypeKind) -
         SsaTypeKind::ScopedOwningCallable => {
             output.write_str("experimental.scoped-owning-callable")
         }
+        SsaTypeKind::Thread { result } => write!(output, "thread<t{}>", result.index()),
         SsaTypeKind::Unit => output.write_str("unit"),
         SsaTypeKind::Uninhabited => output.write_str("uninhabited"),
         SsaTypeKind::Boolean => output.write_str("bool"),

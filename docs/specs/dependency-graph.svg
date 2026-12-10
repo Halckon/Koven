@@ -192,6 +192,7 @@
   <path d="M 13460 138 C 13460 170, 7916 344, 7916 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 10292 312 C 10292 344, 7916 344, 7916 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 10292 312 C 10292 344, 4748 500, 4748 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 10292 312 C 10292 344, 8180 344, 8180 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7916 450 C 7916 482, 4748 500, 4748 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 6992 92, 6992 257, 13684 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1014,6 +1015,11 @@
   <text x="4748" y="573" text-anchor="middle" font-size="13">受限线程 channel 前</text>
   <text x="4748" y="591" text-anchor="middle" font-size="13">端（Channel、Send</text>
   <text x="4748" y="609" text-anchor="middle" font-size="13">er、Receiver）</text>
+  <rect x="8060" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="8180" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0918</text>
+  <text x="8180" y="417" text-anchor="middle" font-size="13">受限线程 lowering（</text>
+  <text x="8180" y="435" text-anchor="middle" font-size="13">thread、join 与隐</text>
+  <text x="8180" y="453" text-anchor="middle" font-size="13">式 join）</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，617 份</text>

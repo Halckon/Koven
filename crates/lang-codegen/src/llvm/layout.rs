@@ -265,6 +265,10 @@ impl LayoutCalculator<'_, '_> {
             Some(SsaTypeKind::ScopedOwningCallable) => {
                 self.record(ty, &[self.pointer_layout; 3])?
             }
+            // SPEC-0918：`{平台线程句柄, 启动包指针}`；POSIX `pthread_t` 在受支持目标上与 size_t 等宽。
+            Some(SsaTypeKind::Thread { .. }) => {
+                self.record(ty, &[self.size_layout, self.pointer_layout])?
+            }
             Some(SsaTypeKind::Opaque { .. }) => {
                 return Err(LlvmAdapterError::Unsupported(
                     "SSA type does not have target storage".to_owned(),
@@ -628,6 +632,11 @@ pub(crate) mod type_map {
                     SsaTypeKind::ScopedOwningCallable => Some(
                         context
                             .struct_type(&[pointer.into(), pointer.into(), pointer.into()], false)
+                            .into(),
+                    ),
+                    SsaTypeKind::Thread { .. } => Some(
+                        context
+                            .struct_type(&[size_type.into(), pointer.into()], false)
                             .into(),
                     ),
                     SsaTypeKind::Opaque { .. } => None,
