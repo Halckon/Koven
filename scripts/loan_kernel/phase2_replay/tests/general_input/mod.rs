@@ -26,6 +26,7 @@ use lang_frontend::{
         ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
         ParameterModeMarker, Statement, SyntaxAst,
     },
+    source::SourceId,
     type_checking::{CompilationUnitTypes, Copyability},
 };
 
@@ -98,6 +99,8 @@ struct Builder<'a> {
     pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
 }
 
+// 语料统计改用 `project_range`；按名称选择只供集成测试使用。
+#[allow(dead_code)]
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, function_name)?;
@@ -117,6 +120,46 @@ pub(crate) fn project_with_standard(
         let decl = function_in_source(names, user, function_name)?;
         project_declaration(source, ast, names, typed, decl)
     })
+}
+
+/// 按源码区间 `[start, end)` 选择顶层函数并投影：重载的同名函数按位置区分。`file_name` 为
+/// Some 时在带标准源码的单元中分析（见 `host::standard`）。只有语料统计与 `general_overloads`
+/// 使用。
+#[allow(dead_code)]
+pub(crate) fn project_range(
+    source: &str,
+    file_name: Option<&str>,
+    (start, end): (usize, usize),
+) -> Result<Projection, String> {
+    let select = |ast: &SyntaxAst,
+                  names: &CompilationUnitNames,
+                  typed: &CompilationUnitTypes,
+                  user: SourceId| {
+        // 区间内名称最靠前的函数声明就是该顶层函数；体内的局部函数名称都在它之后。
+        let decl = names
+            .index()
+            .declarations()
+            .iter()
+            .filter(|d| {
+                let at = d.name_span();
+                at.source_id() == user
+                    && d.kind() == SymbolKind::Function
+                    && start <= at.start()
+                    && at.start() < end
+            })
+            .min_by_key(|d| d.name_span().start())
+            .ok_or("missing function in the selected range")?;
+        project_declaration(source, ast, names, typed, decl)
+    };
+    match file_name {
+        Some(file_name) => with_standard_source(source, file_name, select),
+        None => with_source(source, |ast, names, typed| {
+            let [unit] = names.index().source_units() else {
+                return Err("function lookup requires a single source unit".into());
+            };
+            select(ast, names, typed, unit.source_id())
+        }),
+    }
 }
 
 fn project_declaration(
