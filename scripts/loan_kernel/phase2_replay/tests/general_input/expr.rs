@@ -210,8 +210,7 @@ impl Builder<'_> {
             .typed
             .expression_type(self.src.id(expr))
             .ok_or("general: unresolved component type")?;
-        Ok(crate::host::type_class(self.src.typed, ty)?
-            != koven_offline_kernel::input::TypeClass::Copyable)
+        Ok(self.class_of(ty)? != koven_offline_kernel::input::TypeClass::Copyable)
     }
 
     /// 子树中是否出现 `return`、`break`、`continue` 或 `?` 传播。

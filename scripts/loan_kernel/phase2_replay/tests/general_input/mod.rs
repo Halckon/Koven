@@ -26,7 +26,7 @@ use lang_frontend::{
         ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
         ParameterModeMarker, Statement, SyntaxAst,
     },
-    type_checking::CompilationUnitTypes,
+    type_checking::{CompilationUnitTypes, Copyability},
 };
 
 /// 投影结果：内核输入，以及被跟踪的槽数（为 0 时投影不含任何所有权效果）。
@@ -136,7 +136,6 @@ fn project_declaration(
         let node = ast.items().get(decl.root()).map_err(crate::host::message)?;
         let Item::Function {
             extension_receiver: None,
-            type_parameters,
             parameters,
             form,
             ..
@@ -164,9 +163,6 @@ fn project_declaration(
                 return Err("general: function without a body".into());
             }
         };
-        if !type_parameters.is_empty() {
-            return Err("general: generic function".into());
-        }
         let mut builder = Builder {
             src,
             text: source,
@@ -292,6 +288,17 @@ impl Builder<'_> {
         self.current = self.block();
     }
 
+    /// 内核类型类别。资源性未定的移动专属类型（类型参数、含类型参数的类型、接口）按词法资源处理，
+    /// 与前端析构规划对未定资源性的保守默认（不按 ASAP 析构）一致；内核的移动与借用判定不区分
+    /// 两类移动专属类型。
+    pub(super) fn class_of(&self, ty: UnitTypeId) -> Result<TypeClass, String> {
+        let typed = self.src.typed;
+        if typed.copyability(ty) == Copyability::MoveOnly && typed.is_resource_type(ty).is_none() {
+            return Ok(TypeClass::LexicalResource);
+        }
+        type_class(typed, ty)
+    }
+
     /// 符号类型为移动专属时返回其类型与类别；Copyable 返回 None。
     fn move_only(&self, symbol: UnitSymbolId) -> Result<Option<(UnitTypeId, TypeClass)>, String> {
         let ty = self
@@ -299,7 +306,7 @@ impl Builder<'_> {
             .typed
             .symbol_type(symbol)
             .ok_or("general: unresolved symbol type")?;
-        match type_class(self.src.typed, ty)? {
+        match self.class_of(ty)? {
             TypeClass::Copyable => Ok(None),
             class => Ok(Some((ty, class))),
         }
