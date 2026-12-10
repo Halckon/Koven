@@ -16,12 +16,12 @@
 | P0 止血 | 7 | 0 | 3 | 0 | 0 | 0 | 10 |
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
 | P2 补齐现有 Guide 能力 | 1 | 8 | 0 | 1 | 0 | 0 | 10 |
-| P3 语言增量 | 14 | 5 | 0 | 8 | 0 | 0 | 27 |
+| P3 语言增量 | 15 | 5 | 0 | 7 | 0 | 0 | 27 |
 | P4 文本与 IO | 0 | 4 | 0 | 1 | 0 | 0 | 5 |
 | P5 验收与发布 | 0 | 3 | 2 | 1 | 0 | 0 | 6 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 11 | 11 |
 
-v1 范围内 84 项（必做 75，其中已交付 42）；X 阶段只列边界，不计入 v1。
+v1 范围内 84 项（必做 75，其中已交付 43）；X 阶段只列边界，不计入 v1。
 
 ## 最近一次实测
 
@@ -158,7 +158,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ✅ 已交付 | L19 | companion 语法改为 `companion { }`，语义不变（不产生对象）（D13） | v1 必做 | 类、接口与成员 | 需新增 | 1,2 | [0342](../archive/specs/0342-companion-block-syntax.md) | — |
 | ◐ 部分 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | v1 必做 | 空安全与错误值 | 已定义 | 2,4,5 | [0870](../specs/active/0870-nullable-scalar-map-values.md) [0873](../specs/active/0873-copyable-container-get-or-null.md) [0874](../specs/active/0874-copyable-get-or-null-unit-enum.md) [0876](../specs/active/0876-result-propagation-in-container-index.md) [0904](../specs/active/0904-copyable-get-or-null-elvis.md) [0682](../specs/active/0682-projected-copyable-get-or-null.md) [0817](../specs/active/0817-integer-convert-or-null.md) [0819](../specs/active/0819-checked-integer-arithmetic.md) [0841](../specs/active/0841-aggregate-get-or-null-elvis.md) [v0.46-language-decisions](../proposals/v0.46-language-decisions.md) | Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。 |
 | ✅ 已交付 | L14 | 按 D6 将 unsafe、extern 与 RawPtr 草图移出 Guide（D6） | v1 必做 | 验收、发布与文档 | 已定义 | — | [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md#受控底层能力的边界) [unsafe-and-ffi-boundary](../proposals/unsafe-and-ffi-boundary.md) | Guide 13 记录 v1 的边界并指向候选草图。D5 要求的受限线程与 channel 仍由 T1 交付。 |
-| ☐ 未开始 | S1 | 非逃逸闭包以 exclusive loan 可变捕获 var（D7） | v1 必做 | 函数类型与闭包 | 需新增 | 2,3,4 | — | D7 已决：非逃逸（借用）闭包以独占借用捕获 var；move/逃逸闭包不允许。L16 的前置。 |
+| ✅ 已交付 | S1 | 非逃逸闭包以 exclusive loan 可变捕获 var（D7） | v1 必做 | 函数类型与闭包 | 需新增 | 2,3,4 | — | D7 已决：非逃逸（借用）闭包以独占借用捕获 var；move/逃逸闭包不允许。单次与多次调用可变捕获（p42_lambda_mutate、z26_mut_capture_multi_call）均已通过 conformance 双模式验证；仍为 L16 的前置。 |
 | ☐ 未开始 | S2 | 泛型推导读取 lambda 返回值（两段式） | v1 建议 | 类型、泛型与声明 | 需新增 | 2 | — | map/fold 的前置。 |
 | ☐ 未开始 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | v1 建议 | 集合与迭代 | 需新增 | 2,3,4,5 | [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | SPEC-0896 先交付 Equatable 上界；contains/indexOf 的接收者写法需新的可信 List/View 普通值扩展机制。 |
 | ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | v1 建议 | 类型、泛型与声明 | 已定义 | 2 | [0885](../specs/active/0885-literal-operand-typing.md) | Guide v0.61 启用：算术、比较与相等运算中单侧整数字面量对称采用对侧同族整数类型（SPEC-0885）；二元表达式整体的 expected type 传播不在范围内。 |

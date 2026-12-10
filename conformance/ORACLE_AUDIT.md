@@ -228,7 +228,7 @@
 | `heap_class_rc_and_box` | 堆分配 `class`、`Rc<T>` 共享引用计数、`Box<T>` 递归枚举与 `replace` | ASan `user` / `runtime` 与 LSan `leak` 对照 | 11 / 11 | - | `dag_refcount`, `expr_eval`, `linked_stack` | `all_runnable` |
 | `string_and_text_owner` | 堆拥有 `String` 克隆、拼接、重赋值、枚举行李与可空返回 | ASan 堆缓冲区边界 / LSan 字符串所有权释放 | 8 / 8 | - | `config_parse`, `text_log_summary` | `all_runnable` |
 | `collection_list_and_map_provider` | `List` / `MutableList` / `Map` / `MutableMap` 扩容、覆盖、删除与遍历析构 | SPEC-0288 `map-fixture` 与 12 组 `provider-fixtures` (`singleton`/`overwrite`/`growth`) | 15 / 15 | - | `word_count` | `all_runnable` |
-| `closure_env_and_thread_spawn` | 捕获闭包环境、`move` 闭包所有权转移与 `thread(move { ... })` | ASan 闭包环境生命周期 / 跨线程 `Send` 所有权传递 | 4 / 5 | `p27_thread` (`N04`, `T1`) | `query_pipeline`, `worker_pipeline` | `partial` |
+| `closure_env_and_thread_spawn` | 捕获闭包环境、`move` 闭包所有权转移与 `thread(move { ... })` | ASan 闭包环境生命周期 / 跨线程 `Send` 所有权传递 | 6 / 7 | `p27_thread` (`N04`, `T1`) | `query_pipeline`, `worker_pipeline` | `partial` |
 | `checked_abort_and_overflow` | 受检整数溢出、`error(msg)` 与显式数值转换 `SIGABRT` 中止边界 | Guide 09 D12 `abort: <msg>` + 栈帧确定性退出 | 3 / 3 | - | `varint_codec` | `all_runnable` |
 
 ### 1.14 Guide 14 语法索引（36 项语法形式）与 Conformance 章节探针对账矩阵

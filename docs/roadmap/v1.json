@@ -1609,7 +1609,7 @@
       "stage": "P3",
       "area": "closures",
       "priority": "must",
-      "status": "todo",
+      "status": "done",
       "guide": "needed",
       "phases": [
         2,
@@ -1618,7 +1618,7 @@
       ],
       "title": "非逃逸闭包以 exclusive loan 可变捕获 var",
       "decision": "D7",
-      "note": "D7 已决：非逃逸（借用）闭包以独占借用捕获 var；move/逃逸闭包不允许。L16 的前置。"
+      "note": "D7 已决：非逃逸（借用）闭包以独占借用捕获 var；move/逃逸闭包不允许。单次与多次调用可变捕获（p42_lambda_mutate、z26_mut_capture_multi_call）均已通过 conformance 双模式验证；仍为 L16 的前置。"
     },
     {
       "id": "S2",
