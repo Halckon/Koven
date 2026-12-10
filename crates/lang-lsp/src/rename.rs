@@ -6,7 +6,9 @@ use std::{
 };
 
 use lang_frontend::{
-    analysis::{UnitSourceDescriptor, analyze_unit_names, append_builtin_display},
+    analysis::{
+        UnitSourceDescriptor, analyze_unit_names, analyze_unit_recovery, append_builtin_display,
+    },
     diagnostic::{Diagnostic, Severity},
     lexer::{LexemeKind, TokenKind, lex},
     name_resolution::SourceUnitId,
@@ -108,6 +110,20 @@ pub(crate) struct RenameSourceInput<'a> {
 
 type DiagnosticLocationKey = (String, SourceUnitId, usize, usize);
 
+fn shift_span_start(offset: usize, edits: &[ByteRange], new_len: usize) -> usize {
+    let mut delta: isize = 0;
+    for &(start, end) in edits {
+        if end <= offset {
+            delta += new_len as isize - (end - start) as isize;
+        } else if start <= offset {
+            return (start as isize + delta).max(0) as usize;
+        } else {
+            break;
+        }
+    }
+    (offset as isize + delta).max(0) as usize
+}
+
 fn shift_offset(offset: usize, edits: &[ByteRange], new_len: usize) -> usize {
     crate::rename_kernel::shift_offset(offset, edits, new_len)
 }
@@ -135,8 +151,12 @@ fn shifted_error_locations(
             continue;
         };
         let edits = edits_by_unit.get(&old_unit).map_or(&[][..], Vec::as_slice);
-        let shifted_start = shift_offset(span.start(), edits, new_len);
-        let shifted_end = shift_offset(span.end(), edits, new_len);
+        let shifted_start = shift_span_start(span.start(), edits, new_len);
+        let shifted_end = if span.start() == span.end() {
+            shifted_start
+        } else {
+            shift_offset(span.end(), edits, new_len)
+        };
         set.insert((
             diag.code().to_string(),
             new_unit,
@@ -277,13 +297,15 @@ pub(crate) fn verify_rename_preserves_bindings(
     if !post_name_errors.is_subset(&pre_name_errors) {
         return Err(RenameError::BindingConflict);
     }
-    let Some(validated) = name_snapshot.validated_names() else {
-        return Err(RenameError::BindingConflict);
-    };
-    let unit_inputs = name_snapshot.inputs();
-    let typed =
+    let typed = if let Some(validated) = name_snapshot.validated_names() {
+        let unit_inputs = name_snapshot.inputs();
         check_compilation_unit_types(name_snapshot.sources(), &unit_inputs, validated, &type_env)
-            .map_err(|e| RenameError::Internal(e.to_string()))?;
+            .map_err(|e| RenameError::Internal(e.to_string()))?
+    } else {
+        analyze_unit_recovery(&name_snapshot, &type_env)
+            .map_err(|e| RenameError::Internal(e.to_string()))?
+            .0
+    };
     let pre_type_errors = shifted_error_locations(
         pre_type_diagnostics,
         &old_source_to_unit,
@@ -329,7 +351,11 @@ pub(crate) fn verify_rename_preserves_bindings(
                 .iter()
                 .map(|t| (t.source_unit, t.span.start(), t.span.end()))
                 .collect();
-            if actual_targets != expected_targets {
+            if actual_targets.is_empty()
+                || !actual_targets
+                    .iter()
+                    .all(|target| expected_targets.contains(target))
+            {
                 return Err(RenameError::BindingConflict);
             }
         }
@@ -337,16 +363,22 @@ pub(crate) fn verify_rename_preserves_bindings(
     expected_edited_keys.sort_unstable();
     expected_edited_keys.dedup();
 
-    // Also verify no unrelated same-name occurrence was newly captured by the renamed declaration.
-    if let Some(&(first_unit, first_start, _)) = expected_targets.first() {
-        let post_refs = post_index.references_at(first_unit, first_start, true);
+    // Also verify no unrelated same-name occurrence was newly captured by any renamed declaration.
+    if !expected_targets.is_empty() {
         let mut actual_same_name_refs: Vec<(SourceUnitId, usize, usize)> = Vec::new();
-        for item in post_refs {
-            if let Ok(text) = name_snapshot.sources().source_text(item.span.source_id())
-                && item.span.end() <= text.len()
-                && &text[item.span.start()..item.span.end()] == new_name
-            {
-                actual_same_name_refs.push((item.source_unit, item.span.start(), item.span.end()));
+        for &(target_unit, target_start, _) in &expected_targets {
+            let post_refs = post_index.references_at(target_unit, target_start, true);
+            for item in post_refs {
+                if let Ok(text) = name_snapshot.sources().source_text(item.span.source_id())
+                    && item.span.end() <= text.len()
+                    && &text[item.span.start()..item.span.end()] == new_name
+                {
+                    actual_same_name_refs.push((
+                        item.source_unit,
+                        item.span.start(),
+                        item.span.end(),
+                    ));
+                }
             }
         }
         actual_same_name_refs.sort_unstable();

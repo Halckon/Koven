@@ -20,13 +20,14 @@ use koven_offline_kernel::input::{
 };
 use lang_frontend::type_checking::UnitTypeId;
 use lang_frontend::{
-    ast::StatementId,
+    ast::{ItemId, StatementId},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
         ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
         ParameterModeMarker, Statement, SyntaxAst,
     },
-    type_checking::CompilationUnitTypes,
+    source::SourceId,
+    type_checking::{CompilationUnitTypes, Copyability},
 };
 
 /// 投影结果：内核输入，以及被跟踪的槽数（为 0 时投影不含任何所有权效果）。
@@ -90,6 +91,8 @@ struct Builder<'a> {
     /// （L0133），任何移出它的操作都记为范围外（见 `push`）。
     exclusive: Vec<LocalId>,
     /// 投影过程中发现、但发出点无法直接返回的范围外原因。
+    /// 函数带 `borrow` 扩展 receiver：`this` 是 Borrow 形参。
+    borrowed_receiver: bool,
     fault: Option<&'static str>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
@@ -98,6 +101,8 @@ struct Builder<'a> {
     pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
 }
 
+// 语料统计改用 `project_range`；按名称选择只供集成测试使用。
+#[allow(dead_code)]
 pub(crate) fn project(source: &str, function_name: &str) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, function_name)?;
@@ -119,6 +124,46 @@ pub(crate) fn project_with_standard(
     })
 }
 
+/// 按源码区间 `[start, end)` 选择顶层函数并投影：重载的同名函数按位置区分。`file_name` 为
+/// Some 时在带标准源码的单元中分析（见 `host::standard`）。只有语料统计与 `general_overloads`
+/// 使用。
+#[allow(dead_code)]
+pub(crate) fn project_range(
+    source: &str,
+    file_name: Option<&str>,
+    (start, end): (usize, usize),
+) -> Result<Projection, String> {
+    let select = |ast: &SyntaxAst,
+                  names: &CompilationUnitNames,
+                  typed: &CompilationUnitTypes,
+                  user: SourceId| {
+        // 区间内名称最靠前的函数声明就是该顶层函数；体内的局部函数名称都在它之后。
+        let decl = names
+            .index()
+            .declarations()
+            .iter()
+            .filter(|d| {
+                let at = d.name_span();
+                at.source_id() == user
+                    && d.kind() == SymbolKind::Function
+                    && start <= at.start()
+                    && at.start() < end
+            })
+            .min_by_key(|d| d.name_span().start())
+            .ok_or("missing function in the selected range")?;
+        project_declaration(source, ast, names, typed, decl)
+    };
+    match file_name {
+        Some(file_name) => with_standard_source(source, file_name, select),
+        None => with_source(source, |ast, names, typed| {
+            let [unit] = names.index().source_units() else {
+                return Err("function lookup requires a single source unit".into());
+            };
+            select(ast, names, typed, unit.source_id())
+        }),
+    }
+}
+
 fn project_declaration(
     source: &str,
     ast: &SyntaxAst,
@@ -135,15 +180,19 @@ fn project_declaration(
         };
         let node = ast.items().get(decl.root()).map_err(crate::host::message)?;
         let Item::Function {
-            extension_receiver: None,
-            type_parameters,
+            extension_receiver,
             parameters,
             form,
             ..
         } = src.item(decl.root())?
         else {
-            return Err("general: expected a top-level function without receiver".into());
+            return Err("general: expected a top-level function".into());
         };
+        // 扩展函数只开放受信标准扩展，receiver 只能是 `borrow`（Guide 05）：`this` 按 Borrow 形参处理。
+        let borrowed_receiver = extension_receiver.is_some();
+        if borrowed_receiver && !receiver_is_borrow(ast, decl.root())? {
+            return Err("general: extension receiver without `borrow`".into());
+        }
         // 表达式体 `= expression` 等价于只含 `return expression` 的块。
         let (body, result): (_, Option<(FunctionResultSource, _)>) = match form {
             FunctionForm::ImplicitUnitBlock(block) => (Ok(*block), None),
@@ -164,9 +213,6 @@ fn project_declaration(
                 return Err("general: function without a body".into());
             }
         };
-        if !type_parameters.is_empty() {
-            return Err("general: generic function".into());
-        }
         let mut builder = Builder {
             src,
             text: source,
@@ -189,6 +235,7 @@ fn project_declaration(
             straight: false,
             inout_parameters: Vec::new(),
             exclusive: Vec::new(),
+            borrowed_receiver,
             fault: None,
             loans: Vec::new(),
         };
@@ -266,7 +313,11 @@ impl Builder<'_> {
 
     fn push(&mut self, op: Op, span: Span) {
         let consumed = match &op {
-            Op::Move(local) | Op::Transfer { from: local, .. } => vec![*local],
+            Op::Move(local)
+            | Op::Transfer { from: local, .. }
+            | Op::BindOwn { from: local, .. } => vec![*local],
+            // 两个操作数按源码次序排列，不区分哪个是 Own：一并计入，只会更保守。
+            Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().map(|a| a.local).collect(),
             Op::ReplaceFrom { source, .. } => vec![source.local],
             Op::CallUnit { callee, arguments } => arguments
                 .iter()
@@ -292,6 +343,17 @@ impl Builder<'_> {
         self.current = self.block();
     }
 
+    /// 内核类型类别。资源性未定的移动专属类型（类型参数、含类型参数的类型、接口）按词法资源处理，
+    /// 与前端析构规划对未定资源性的保守默认（不按 ASAP 析构）一致；内核的移动与借用判定不区分
+    /// 两类移动专属类型。
+    pub(super) fn class_of(&self, ty: UnitTypeId) -> Result<TypeClass, String> {
+        let typed = self.src.typed;
+        if typed.copyability(ty) == Copyability::MoveOnly && typed.is_resource_type(ty).is_none() {
+            return Ok(TypeClass::LexicalResource);
+        }
+        type_class(typed, ty)
+    }
+
     /// 符号类型为移动专属时返回其类型与类别；Copyable 返回 None。
     fn move_only(&self, symbol: UnitSymbolId) -> Result<Option<(UnitTypeId, TypeClass)>, String> {
         let ty = self
@@ -299,7 +361,7 @@ impl Builder<'_> {
             .typed
             .symbol_type(symbol)
             .ok_or("general: unresolved symbol type")?;
-        match type_class(self.src.typed, ty)? {
+        match self.class_of(ty)? {
             TypeClass::Copyable => Ok(None),
             class => Ok(Some((ty, class))),
         }
@@ -545,6 +607,12 @@ impl Builder<'_> {
         };
         self.reject_component_move(*initializer)?;
         let value = self.value(*initializer)?;
+        if let Val::Place(from, _) = value
+            && self.type_ids[self.locals[from].ty] != class.0
+        {
+            // 如 `val y: R? = x`：内核的移交要求同类型。
+            return Err("general: moves into a local of another type".into());
+        }
         let scoped = self.scopes.len() > 1;
         let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
         let local = self.local(symbol, class, mutable, scoped);
@@ -562,4 +630,27 @@ impl Builder<'_> {
         }
         Ok(())
     }
+}
+
+/// 声明前缀的 receiver mode 是否为显式 `borrow`；修饰符保存在从声明根向内包裹函数的
+/// `Item::Modified` 链上。
+fn receiver_is_borrow(ast: &SyntaxAst, mut item: ItemId) -> Result<bool, String> {
+    while let Item::Modified {
+        modifiers,
+        declaration,
+    } = ast
+        .items()
+        .get(item)
+        .map_err(crate::host::message)?
+        .payload()
+    {
+        if matches!(
+            modifiers.receiver_mode,
+            Some(ParameterModeMarker::Borrow(_))
+        ) {
+            return Ok(true);
+        }
+        item = *declaration;
+    }
+    Ok(false)
 }

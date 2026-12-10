@@ -858,19 +858,19 @@ pub(crate) fn visible_declarations<'a>(
     let mut out = Vec::new();
 
     // 1. Same file (including private) & same package (Public/Internal only).
-    let mut shadowed_by_explicit: BTreeSet<String> = BTreeSet::new();
+    let ns_key = |ns: Namespace| matches!(ns, Namespace::Type);
+    let mut shadowed_by_explicit: BTreeSet<(bool, String)> = BTreeSet::new();
     for decl in names.index().declarations() {
         let same_file = decl.source_unit() == source_unit;
         let same_pkg = Some(decl.package()) == current_pkg;
-        if same_file {
-            shadowed_by_explicit.insert(decl.name().to_owned());
-            out.push((decl.name().to_owned(), decl));
-        } else if same_pkg
-            && matches!(
-                decl.visibility(),
-                DeclarationVisibility::Public | DeclarationVisibility::Internal
-            )
+        if same_file
+            || (same_pkg
+                && matches!(
+                    decl.visibility(),
+                    DeclarationVisibility::Public | DeclarationVisibility::Internal
+                ))
         {
+            shadowed_by_explicit.insert((ns_key(decl.namespace()), decl.name().to_owned()));
             out.push((decl.name().to_owned(), decl));
         }
     }
@@ -902,7 +902,6 @@ pub(crate) fn visible_declarations<'a>(
                     .then_some(&text[a.name_span.start()..a.name_span.end()])
             });
             let exposed_name = alias_name.unwrap_or(target_name);
-            let mut matched_any = false;
             for decl in names.index().declarations() {
                 if decl_matches_package(names, decl, pkg_segs)
                     && decl.name() == target_name
@@ -911,19 +910,20 @@ pub(crate) fn visible_declarations<'a>(
                         DeclarationVisibility::Public | DeclarationVisibility::Internal
                     )
                 {
-                    matched_any = true;
+                    shadowed_by_explicit
+                        .insert((ns_key(decl.namespace()), exposed_name.to_owned()));
                     out.push((exposed_name.to_owned(), decl));
                 }
             }
-            if matched_any {
-                shadowed_by_explicit.insert(exposed_name.to_owned());
-            }
         }
 
-        // 3. Wildcard imports: skip names already bound by same-file declarations or explicit imports.
+        // 3. Wildcard imports: skip names already bound in the same namespace by same-file
+        // declarations, same-package declarations, or explicit imports.
         for segs in wildcard_pkgs {
             for decl in names.index().declarations() {
-                if shadowed_by_explicit.contains(decl.name()) {
+                if shadowed_by_explicit
+                    .contains(&(ns_key(decl.namespace()), decl.name().to_owned()))
+                {
                     continue;
                 }
                 if decl_matches_package(names, decl, &segs)

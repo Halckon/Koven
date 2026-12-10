@@ -10,7 +10,10 @@ use lang_frontend::{
     },
     parser::{Expression, ParsedFile, SyntaxAst},
     source::{SourceMap, Span},
-    type_checking::{CompilationUnitTypes, UnitCallTarget, UnitCallableTarget},
+    type_checking::{
+        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind,
+        UnitCallTarget, UnitCallableSignature, UnitCallableTarget, UnitTypeKind,
+    },
 };
 
 use crate::rename::{RenameError, span_slice};
@@ -21,9 +24,13 @@ pub(crate) struct RenamePlan {
     pub(crate) occurrences: Vec<UnitDefinitionTarget>,
 }
 
+type TargetKey = (SourceUnitId, usize, usize);
+
 /// compilation-unit reference facts 到跨 source definition target 的确定性索引。
 pub(crate) struct UnitDefinitionIndex {
     entries: Vec<UnitDefinitionEntry>,
+    override_links: Vec<(TargetKey, TargetKey)>,
+    non_renamable_targets: Vec<TargetKey>,
 }
 
 struct UnitDefinitionEntry {
@@ -45,8 +52,9 @@ impl UnitDefinitionIndex {
         names: &CompilationUnitNames,
         typed: Option<&CompilationUnitTypes>,
     ) -> Result<Self, DefinitionIndexError> {
-        let mut entries =
-            BTreeMap::<(SourceUnitId, usize, usize), (Span, Vec<UnitDefinitionTarget>)>::new();
+        let mut entries = BTreeMap::<TargetKey, (Span, Vec<UnitDefinitionTarget>)>::new();
+        let mut override_links: Vec<(TargetKey, TargetKey)> = Vec::new();
+        let mut non_renamable_targets: Vec<TargetKey> = Vec::new();
 
         for declaration in names.index().declarations() {
             merge_unit_targets(
@@ -61,6 +69,9 @@ impl UnitDefinitionIndex {
         }
         for source in names.source_units() {
             for symbol in source.resolution().symbols() {
+                if symbol.is_synthetic() {
+                    continue;
+                }
                 merge_unit_targets(
                     &mut entries,
                     source.source_unit(),
@@ -154,9 +165,102 @@ impl UnitDefinitionIndex {
                     );
                 }
             }
+            let embedded = names.builtin_display_source();
+            for decl in typed.signatures().declarations() {
+                if let Some(callable) = decl.callable() {
+                    index_callable_result_source(&mut entries, names, callable)?;
+                }
+                if let Some(nominal) = decl.nominal() {
+                    for member in nominal
+                        .members()
+                        .iter()
+                        .chain(nominal.companion_members().iter())
+                    {
+                        index_callable_result_source(&mut entries, names, member)?;
+                    }
+                    for over in nominal.static_dispatch_overrides() {
+                        push_override_link(
+                            &mut override_links,
+                            &mut non_renamable_targets,
+                            names,
+                            embedded,
+                            over.requirement(),
+                            over.implementation(),
+                        )?;
+                    }
+                    if nominal.kind() == NominalKind::Interface {
+                        for &iface_ty in nominal.interfaces() {
+                            let Some(UnitTypeKind::Nominal {
+                                declaration: iface_id,
+                                arguments: iface_args,
+                            }) = typed.types().get(iface_ty)
+                            else {
+                                continue;
+                            };
+                            let Some(iface_nominal) = typed
+                                .signatures()
+                                .declaration(*iface_id)
+                                .and_then(|s| s.nominal())
+                            else {
+                                continue;
+                            };
+                            let iface_subst = [crate::ide_features::nominal_type_substitutions(
+                                iface_nominal,
+                                iface_args,
+                            )];
+                            for sub_member in nominal.members() {
+                                let sub_key = crate::signature_help::callable_signature_key(
+                                    sub_member,
+                                    typed,
+                                    names,
+                                    &[],
+                                );
+                                for base_member in iface_nominal.members() {
+                                    if sub_member.name() == base_member.name()
+                                        && sub_key
+                                            == crate::signature_help::callable_signature_key(
+                                                base_member,
+                                                typed,
+                                                names,
+                                                &iface_subst,
+                                            )
+                                    {
+                                        push_override_link(
+                                            &mut override_links,
+                                            &mut non_renamable_targets,
+                                            names,
+                                            embedded,
+                                            base_member.target(),
+                                            sub_member.target(),
+                                        )?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for plan in typed.signatures().delegations() {
+                for forwarder in plan.forwarders() {
+                    if let Some(imp) = forwarder.implementation() {
+                        push_override_link(
+                            &mut override_links,
+                            &mut non_renamable_targets,
+                            names,
+                            embedded,
+                            forwarder.requirement(),
+                            imp.target(),
+                        )?;
+                    }
+                }
+            }
         }
 
         let embedded = names.builtin_display_source();
+        override_links.sort_unstable();
+        override_links.dedup();
+        non_renamable_targets.sort_unstable();
+        non_renamable_targets.dedup();
         let entries = entries
             .into_iter()
             .filter_map(|((source_unit, _, _), (reference, mut targets))| {
@@ -174,7 +278,11 @@ impl UnitDefinitionIndex {
                 })
             })
             .collect();
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            override_links,
+            non_renamable_targets,
+        })
     }
 
     pub(crate) fn targets_at(
@@ -240,6 +348,26 @@ impl UnitDefinitionIndex {
         Some((entry.reference, entry.targets.as_slice()))
     }
 
+    fn expand_override_targets(&self, target_keys: &mut Vec<TargetKey>) {
+        let mut expanded = true;
+        while expanded {
+            expanded = false;
+            for &(lhs, rhs) in &self.override_links {
+                let has_lhs = target_keys.contains(&lhs);
+                let has_rhs = target_keys.contains(&rhs);
+                if has_lhs && !has_rhs {
+                    target_keys.push(rhs);
+                    expanded = true;
+                } else if has_rhs && !has_lhs {
+                    target_keys.push(lhs);
+                    expanded = true;
+                }
+            }
+        }
+        target_keys.sort_unstable();
+        target_keys.dedup();
+    }
+
     pub(crate) fn references_at(
         &self,
         source_unit: SourceUnitId,
@@ -249,10 +377,11 @@ impl UnitDefinitionIndex {
         let Some((_, targets)) = self.entry_at(source_unit, offset) else {
             return Vec::new();
         };
-        let target_keys: Vec<(SourceUnitId, usize, usize)> = targets
+        let mut target_keys: Vec<TargetKey> = targets
             .iter()
             .map(|t| (t.source_unit, t.span.start(), t.span.end()))
             .collect();
+        self.expand_override_targets(&mut target_keys);
         let mut refs = Vec::new();
         for entry in &self.entries {
             let matches_target = entry.targets.iter().any(|t| {
@@ -304,6 +433,12 @@ impl UnitDefinitionIndex {
         let Some(cursor_text) = span_slice(sources, cursor_span) else {
             return Ok(None);
         };
+        if targets.iter().any(|t| {
+            span_slice(sources, t.span)
+                .is_none_or(|text| !crate::rename::is_valid_rename_identifier(text))
+        }) {
+            return Ok(None);
+        }
         if !targets
             .iter()
             .all(|t| span_slice(sources, t.span) == Some(cursor_text))
@@ -311,10 +446,17 @@ impl UnitDefinitionIndex {
             return Err(RenameError::AliasReference);
         }
 
-        let target_keys: Vec<(SourceUnitId, usize, usize)> = targets
+        let mut target_keys: Vec<TargetKey> = targets
             .iter()
             .map(|t| (t.source_unit, t.span.start(), t.span.end()))
             .collect();
+        self.expand_override_targets(&mut target_keys);
+        if target_keys
+            .iter()
+            .any(|key| self.non_renamable_targets.binary_search(key).is_ok())
+        {
+            return Ok(None);
+        }
         let mut occurrences = Vec::new();
         for entry in &self.entries {
             let intersects = entry.targets.iter().any(|t| {
@@ -348,6 +490,75 @@ impl UnitDefinitionIndex {
             target_keys,
             occurrences,
         }))
+    }
+}
+
+fn index_callable_result_source(
+    entries: &mut BTreeMap<(SourceUnitId, usize, usize), (Span, Vec<UnitDefinitionTarget>)>,
+    names: &CompilationUnitNames,
+    callable: &UnitCallableSignature,
+) -> Result<(), DefinitionIndexError> {
+    let (origin, source_span) = match callable.result_source() {
+        CallableResultSource::Borrow(contract) => (contract.origin(), contract.source_span()),
+        CallableResultSource::Carrier(contract) if contract.from_span().is_some() => {
+            (contract.origin(), contract.source_span())
+        }
+        _ => return Ok(()),
+    };
+    let BorrowReturnOrigin::Parameter(param_index) = origin else {
+        return Ok(());
+    };
+    if let Some(param_sym) = callable
+        .parameters()
+        .get(param_index)
+        .and_then(|param| param.symbol())
+    {
+        replace_unit_targets(
+            entries,
+            param_sym.source_unit(),
+            source_span,
+            [unit_symbol_target(names, param_sym)?],
+        );
+    }
+    Ok(())
+}
+
+fn push_override_link(
+    links: &mut Vec<(TargetKey, TargetKey)>,
+    non_renamable_targets: &mut Vec<TargetKey>,
+    names: &CompilationUnitNames,
+    embedded: Option<lang_frontend::source::SourceId>,
+    requirement: UnitCallableTarget,
+    implementation: UnitCallableTarget,
+) -> Result<(), DefinitionIndexError> {
+    let req = unit_callable_target(names, requirement)?;
+    let imp = unit_callable_target(names, implementation)?;
+    let req_embedded = Some(req.span.source_id()) == embedded;
+    let imp_embedded = Some(imp.span.source_id()) == embedded;
+    let req_key = (req.source_unit, req.span.start(), req.span.end());
+    let imp_key = (imp.source_unit, imp.span.start(), imp.span.end());
+    if req_embedded || imp_embedded {
+        if !imp_embedded {
+            non_renamable_targets.push(imp_key);
+        }
+        if !req_embedded {
+            non_renamable_targets.push(req_key);
+        }
+        return Ok(());
+    }
+    if req_key != imp_key {
+        links.push((req_key, imp_key));
+    }
+    Ok(())
+}
+
+fn unit_callable_target(
+    names: &CompilationUnitNames,
+    target: UnitCallableTarget,
+) -> Result<UnitDefinitionTarget, DefinitionIndexError> {
+    match target {
+        UnitCallableTarget::Declaration(declaration) => unit_declaration_target(names, declaration),
+        UnitCallableTarget::Symbol(symbol) => unit_symbol_target(names, symbol),
     }
 }
 
@@ -583,249 +794,4 @@ impl From<AstError> for DefinitionIndexError {
 }
 
 #[cfg(test)]
-mod tests {
-    use lang_frontend::{
-        lexer::lex,
-        name_resolution::{
-            SourceUnitId, SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
-        },
-        parser::{ParsedFile, parse_file},
-        source::{SourceId, SourceMap},
-        type_checking::{check_compilation_unit_types, standard_environments},
-    };
-
-    use crate::analysis::analyze;
-
-    use super::UnitDefinitionIndex;
-
-    #[test]
-    fn indexes_declarations_names_types_enum_cases_later_locals_and_null_targets() {
-        let source = "enum class Choice { First; }\n\
-            fun choose(): Choice = Choice.First\n\
-            fun later(): Unit {\n\
-                val before = deferred\n\
-                val deferred = 1\n\
-            }\n\
-            fun identity(choice: Choice): Choice = choice\n\
-            fun external(value: List<Int>): Unit {}\n\
-            fun missingUse(): Unit = missing";
-        let analysis = analyze("file:///names.ko", source).expect("analysis");
-
-        assert_target(source, &analysis, "Choice", 1, "Choice", 0);
-        assert_target(source, &analysis, "Choice", 2, "Choice", 0);
-        assert_target(source, &analysis, "First", 1, "First", 0);
-        assert_target(source, &analysis, "deferred", 0, "deferred", 1);
-        assert_target(source, &analysis, "choice", 1, "choice", 0);
-        assert_no_target(source, &analysis, "List", 0);
-        assert_no_target(source, &analysis, "missing", 1);
-    }
-
-    #[test]
-    fn typed_calls_and_fields_narrow_overload_and_member_targets() {
-        let source = "class Holder(val field: Int) { fun read(): Int = this.field }\n\
-            fun pick(value: Int): Int = value\n\
-            fun pick(value: String): String = value\n\
-            fun failed(): Int = pick(true)\n\
-            fun use(holder: Holder): Int = holder.read() + pick(1)";
-        let analysis = analyze("file:///typed.ko", source).expect("analysis");
-
-        assert_target(source, &analysis, "field", 1, "field", 0);
-        assert_target(source, &analysis, "read", 1, "read", 0);
-        assert_target(source, &analysis, "pick", 3, "pick", 0);
-
-        let failed = occurrence(source, "pick", 2);
-        let targets = analysis.1.definitions().targets_at(
-            source_unit(analysis.1.name_snapshot().names(), analysis.0),
-            failed,
-        );
-        assert_eq!(targets.len(), 2);
-        assert_eq!(targets[0].span.start(), occurrence(source, "pick", 0));
-        assert_eq!(targets[1].span.start(), occurrence(source, "pick", 1));
-    }
-
-    #[test]
-    fn component_method_definition_requires_a_declared_method() {
-        let source = "value class Pair(val field: Int)\n\
-            value class Explicit(val field: Int) { fun component1(): Int = this.field }\n\
-            fun missing(pair: Pair): Int = pair.component1()\n\
-            fun existing(value: Explicit): Int = value.component1()";
-        let analysis = analyze("file:///components.ko", source).expect("analysis");
-
-        assert_no_target(source, &analysis, "component1", 1);
-        assert_target(source, &analysis, "component1", 2, "component1", 0);
-        assert_target(source, &analysis, "field", 2, "field", 1);
-    }
-
-    #[test]
-    fn indexes_call_after_utf16_surrogate_content() {
-        let source = "fun target(): Unit {}\nfun use(): Unit { /* 😀 */ target() }";
-        let analysis = analyze("file:///unicode.ko", source).expect("analysis");
-
-        assert_target(source, &analysis, "target", 1, "target", 0);
-    }
-
-    #[test]
-    fn unit_typed_facts_narrow_overloads_and_cross_file_members() {
-        let provider_source = "package lib\n\
-            public class Holder(val field: Int) { fun read(): Int = this.field }\n\
-            public fun pick(item: Int): Int = item\n\
-            public fun pick(item: String): String = item";
-        let consumer_source = "package app\nimport lib.Holder\nimport lib.pick\n\
-            fun failed(): Int = pick(true)\n\
-            fun use(holder: Holder): Int = holder.read() + holder.field + pick(1)";
-        let mut sources = SourceMap::new();
-        let (provider_id, provider) = parsed(&mut sources, "provider.ko", provider_source);
-        let (consumer_id, consumer) = parsed(&mut sources, "consumer.ko", consumer_source);
-        // UnitDefinitionIndex consumes ParsedFile in canonical SourceUnitId order, not caller order.
-        let parsed = vec![consumer, provider];
-        let inputs = [
-            SourceUnitInput::new("root", "app/use.ko", consumer_id, &parsed[0]),
-            SourceUnitInput::new("root", "lib/api.ko", provider_id, &parsed[1]),
-        ];
-        let (name_environment, type_environment) = standard_environments();
-        let unit_index = index_compilation_unit(&sources, &inputs).expect("unit index");
-        let names =
-            resolve_compilation_unit_names(&sources, &inputs, &unit_index, &name_environment)
-                .expect("unit names");
-        let validated_names = names.clone().validate().expect("validated names");
-        let typed =
-            check_compilation_unit_types(&sources, &inputs, &validated_names, &type_environment)
-                .expect("unit types");
-        let definitions =
-            UnitDefinitionIndex::build(&parsed, &names, Some(&typed)).expect("definitions");
-        let provider_unit = source_unit(&names, provider_id);
-        let consumer_unit = source_unit(&names, consumer_id);
-
-        assert_unit_target(
-            &definitions,
-            consumer_unit,
-            occurrence(consumer_source, "pick", 2),
-            provider_unit,
-            occurrence(provider_source, "pick", 0),
-        );
-        assert_unit_target(
-            &definitions,
-            consumer_unit,
-            occurrence(consumer_source, "read", 0),
-            provider_unit,
-            occurrence(provider_source, "read", 0),
-        );
-        assert_unit_target(
-            &definitions,
-            consumer_unit,
-            occurrence(consumer_source, "field", 0),
-            provider_unit,
-            occurrence(provider_source, "field", 0),
-        );
-
-        let failed = definitions.targets_at(consumer_unit, occurrence(consumer_source, "pick", 1));
-        assert_eq!(failed.len(), 2);
-        assert_eq!(failed[0].source_unit, provider_unit);
-        assert_eq!(
-            failed[0].span.start(),
-            occurrence(provider_source, "pick", 0)
-        );
-        assert_eq!(failed[1].source_unit, provider_unit);
-        assert_eq!(
-            failed[1].span.start(),
-            occurrence(provider_source, "pick", 1)
-        );
-    }
-
-    fn assert_target(
-        source: &str,
-        analysis: &(
-            SourceId,
-            crate::unit_analysis_snapshot::UnitAnalysisSnapshot,
-        ),
-        reference_name: &str,
-        reference_index: usize,
-        target_name: &str,
-        target_index: usize,
-    ) {
-        let reference = occurrence(source, reference_name, reference_index);
-        let target = occurrence(source, target_name, target_index);
-        let unit = source_unit(analysis.1.name_snapshot().names(), analysis.0);
-        let targets = analysis.1.definitions().targets_at(unit, reference);
-        assert_eq!(
-            targets.len(),
-            1,
-            "targets for {reference_name}[{reference_index}]"
-        );
-        assert_eq!(targets[0].span.start(), target);
-        assert!(
-            analysis
-                .1
-                .definitions()
-                .targets_at(unit, reference + reference_name.len())
-                .is_empty()
-        );
-    }
-
-    fn assert_no_target(
-        source: &str,
-        analysis: &(
-            SourceId,
-            crate::unit_analysis_snapshot::UnitAnalysisSnapshot,
-        ),
-        name: &str,
-        index: usize,
-    ) {
-        assert!(
-            analysis
-                .1
-                .definitions()
-                .targets_at(
-                    source_unit(analysis.1.name_snapshot().names(), analysis.0),
-                    occurrence(source, name, index)
-                )
-                .is_empty()
-        );
-    }
-
-    fn assert_unit_target(
-        definitions: &UnitDefinitionIndex,
-        source_unit: SourceUnitId,
-        reference: usize,
-        target_unit: SourceUnitId,
-        target: usize,
-    ) {
-        let targets = definitions.targets_at(source_unit, reference);
-        assert_eq!(targets.len(), 1);
-        assert_eq!(targets[0].source_unit, target_unit);
-        assert_eq!(targets[0].span.start(), target);
-    }
-
-    fn parsed(sources: &mut SourceMap, name: &str, text: &str) -> (SourceId, ParsedFile) {
-        let source = sources.add_source(name, text).expect("source");
-        let lexed = lex(sources, source).expect("lex");
-        let parsed = parse_file(sources, &lexed).expect("parse");
-        assert!(
-            parsed.diagnostics().is_empty(),
-            "{:?}",
-            parsed.diagnostics()
-        );
-        (source, parsed)
-    }
-
-    fn source_unit(
-        names: &lang_frontend::name_resolution::CompilationUnitNames,
-        source: SourceId,
-    ) -> SourceUnitId {
-        names
-            .index()
-            .source_units()
-            .iter()
-            .find(|unit| unit.source_id() == source)
-            .expect("source unit")
-            .id()
-    }
-
-    fn occurrence(source: &str, needle: &str, index: usize) -> usize {
-        source
-            .match_indices(needle)
-            .nth(index)
-            .map(|(offset, _)| offset)
-            .unwrap_or_else(|| panic!("missing {needle}[{index}]"))
-    }
-}
+mod tests;
