@@ -272,8 +272,17 @@ pub(crate) fn code_actions(
                 .filter(|(_, d)| d.namespace() == Namespace::Type)
                 .map(|(n, d)| (n, d.id()))
                 .collect();
+        let modified_spans: Vec<(lang_frontend::ast::ItemId, lang_frontend::source::Span)> = parsed
+            .ast()
+            .items()
+            .iter()
+            .filter_map(|(_, node)| match node.payload() {
+                Item::Modified { declaration, .. } => Some((*declaration, node.span())),
+                _ => None,
+            })
+            .collect();
         let mut seen_offsets: BTreeSet<usize> = BTreeSet::new();
-        for (_, node) in parsed.ast().items().iter() {
+        for (item_id, node) in parsed.ast().items().iter() {
             let (Item::Variable {
                 name: NameMarker::Present(name_span),
                 type_ref: None,
@@ -290,7 +299,11 @@ pub(crate) fn code_actions(
             if name_span.source_id() != source_id || !seen_offsets.insert(name_span.start()) {
                 continue;
             }
-            let item_range = span_range(sources, node.span())?;
+            let effective_span = modified_spans
+                .iter()
+                .find_map(|&(id, span)| (id == item_id).then_some(span))
+                .unwrap_or_else(|| node.span());
+            let item_range = span_range(sources, effective_span)?;
             if !ranges_overlap(item_range, requested_range) {
                 continue;
             }

@@ -116,3 +116,153 @@ fn semantic_tokens_marks_builtin_display_import_alias_as_declaration() {
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+fn code_action_capabilities() -> lsp_types::ClientCapabilities {
+    lsp_types::ClientCapabilities {
+        text_document: Some(lsp_types::TextDocumentClientCapabilities {
+            code_action: Some(lsp_types::CodeActionClientCapabilities {
+                code_action_literal_support: Some(lsp_types::CodeActionLiteralSupport {
+                    code_action_kind: lsp_types::CodeActionKindLiteralSupport {
+                        value_set: vec![
+                            lsp_types::CodeActionKind::QUICKFIX.as_str().to_owned(),
+                            lsp_types::CodeActionKind::REFACTOR_REWRITE
+                                .as_str()
+                                .to_owned(),
+                        ],
+                    },
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn request_code_actions(
+    client: &Connection,
+    id: RequestId,
+    uri: &lsp_types::Uri,
+    range: lsp_types::Range,
+) -> Vec<lsp_types::CodeAction> {
+    send_request(
+        client,
+        id.clone(),
+        lsp_types::request::CodeActionRequest::METHOD,
+        serde_json::to_value(lsp_types::CodeActionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range,
+            context: lsp_types::CodeActionContext::default(),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .expect("codeAction params"),
+    );
+    let response = receive_response(client);
+    assert_eq!(response.id, id);
+    let resp: Option<lsp_types::CodeActionResponse> =
+        serde_json::from_value(response.response_result.expect("codeAction result"))
+            .expect("typed codeAction response");
+    resp.unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| match item {
+            lsp_types::CodeActionOrCommand::CodeAction(ca) => Some(ca),
+            lsp_types::CodeActionOrCommand::Command(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn add_explicit_type_refactor_triggers_when_cursor_is_on_visibility_modifier() {
+    let (client, server) = Connection::memory();
+    let handle = thread::spawn(move || run(server));
+    initialize_with_capabilities_and_options(&client, code_action_capabilities(), None);
+
+    let uri: lsp_types::Uri = "file:///workspace/app/modified_bindings.ko"
+        .parse()
+        .expect("uri");
+    let source = concat!(
+        "package app\n",
+        "public val answer = 42\n",
+        "private const val LIMIT = 10\n",
+    );
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: source.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    let _ = receive_diagnostics(&client);
+
+    // 1. Cursor on `public` in `public val answer = 42`.
+    let pub_pos = position_of(source, "public", 0);
+    let actions_val = request_code_actions(
+        &client,
+        RequestId::from(20_i32),
+        &uri,
+        lsp_types::Range::new(pub_pos, pub_pos),
+    );
+    let val_action = actions_val
+        .iter()
+        .find(|a| a.title == "Add explicit type ': Int'")
+        .unwrap_or_else(|| {
+            panic!("expected Add explicit type refactor on `public` modifier, got {actions_val:?}")
+        });
+    let val_changes = val_action
+        .edit
+        .as_ref()
+        .and_then(|e| e.changes.as_ref())
+        .and_then(|c| c.get(&uri))
+        .expect("val edit");
+    let answer_start = position_of(source, "answer", 0);
+    assert_eq!(
+        val_changes[0].range.start,
+        Position::new(
+            answer_start.line,
+            answer_start.character + "answer".len() as u32
+        )
+    );
+    assert_eq!(val_changes[0].new_text, ": Int");
+
+    // 2. Cursor on `private` in `private const val LIMIT = 10`.
+    let priv_pos = position_of(source, "private", 0);
+    let actions_const = request_code_actions(
+        &client,
+        RequestId::from(21_i32),
+        &uri,
+        lsp_types::Range::new(priv_pos, priv_pos),
+    );
+    let const_action = actions_const
+        .iter()
+        .find(|a| a.title == "Add explicit type ': Int'")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected Add explicit type refactor on `private` modifier, got {actions_const:?}"
+            )
+        });
+    let const_changes = const_action
+        .edit
+        .as_ref()
+        .and_then(|e| e.changes.as_ref())
+        .and_then(|c| c.get(&uri))
+        .expect("const edit");
+    let limit_start = position_of(source, "LIMIT", 0);
+    assert_eq!(
+        const_changes[0].range.start,
+        Position::new(
+            limit_start.line,
+            limit_start.character + "LIMIT".len() as u32
+        )
+    );
+    assert_eq!(const_changes[0].new_text, ": Int");
+
+    shutdown(&client);
+    handle.join().expect("server thread").expect("server exit");
+}
