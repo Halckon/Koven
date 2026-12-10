@@ -62,16 +62,18 @@ fn verify_lsp_completion_visibility_and_rank_exhaustive() {
 #[kani::proof]
 fn verify_lsp_completion_kind_projection_exhaustive() {
     let tag: u8 = kani::any();
-    let front = match tag % 10 {
+    let front = match tag % 12 {
         0 => FrontSymbolKind::Function,
         1 => FrontSymbolKind::Constant,
         2 => FrontSymbolKind::Variable,
         3 => FrontSymbolKind::ValueParameter,
         4 => FrontSymbolKind::ForBinding,
         5 => FrontSymbolKind::LambdaParameter,
-        6 => FrontSymbolKind::Field,
-        7 => FrontSymbolKind::EnumVariant,
-        8 => FrontSymbolKind::Classifier,
+        6 => FrontSymbolKind::DestructuringBinding,
+        7 => FrontSymbolKind::Field,
+        8 => FrontSymbolKind::EnumVariant,
+        9 => FrontSymbolKind::Classifier,
+        10 => FrontSymbolKind::ObjectValue,
         _ => FrontSymbolKind::TypeParameter,
     };
     let lsp = map_completion_kind(front);
@@ -81,10 +83,13 @@ fn verify_lsp_completion_kind_projection_exhaustive() {
         FrontSymbolKind::Variable
         | FrontSymbolKind::ValueParameter
         | FrontSymbolKind::ForBinding
-        | FrontSymbolKind::LambdaParameter => assert_eq!(lsp, CompletionItemKind::VARIABLE),
+        | FrontSymbolKind::LambdaParameter
+        | FrontSymbolKind::DestructuringBinding => assert_eq!(lsp, CompletionItemKind::VARIABLE),
         FrontSymbolKind::Field => assert_eq!(lsp, CompletionItemKind::FIELD),
         FrontSymbolKind::EnumVariant => assert_eq!(lsp, CompletionItemKind::ENUM_MEMBER),
-        FrontSymbolKind::Classifier => assert_eq!(lsp, CompletionItemKind::CLASS),
+        FrontSymbolKind::Classifier | FrontSymbolKind::ObjectValue => {
+            assert_eq!(lsp, CompletionItemKind::CLASS)
+        }
         FrontSymbolKind::TypeParameter => assert_eq!(lsp, CompletionItemKind::TYPE_PARAMETER),
         _ => assert_eq!(lsp, CompletionItemKind::TEXT),
     }
