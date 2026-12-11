@@ -436,7 +436,6 @@ mod emitted {
             Ok(())
         }
     }
-    impl Receipt {}
 }
 use super::body::{BlockRef, ROp, Slot};
 use crate::ssa::{

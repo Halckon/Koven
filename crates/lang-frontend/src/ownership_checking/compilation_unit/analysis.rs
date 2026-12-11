@@ -22,7 +22,7 @@ pub(super) fn analyze(
     typed: &CompilationUnitTypes,
     constant_control: bool,
 ) -> Result<CompilationUnitOwnership, OwnershipCheckingError> {
-    { analyze_inner(sources, inputs, names, environment, typed, constant_control) }
+    analyze_inner(sources, inputs, names, environment, typed, constant_control)
 }
 
 type AnalysisOutput = CompilationUnitOwnership;
@@ -209,7 +209,7 @@ pub(super) fn analyze_inner_with_policy(
         typed,
         owned.deferred().is_empty(),
     );
-    { Ok(owned) }
+    Ok(owned)
 }
 
 pub(super) fn collect_bindings(
