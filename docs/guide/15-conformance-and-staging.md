@@ -1,8 +1,8 @@
-# Koven v0.73：一致性、Phase 与实施边界
+# Koven v0.74：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.73） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.73 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -402,3 +402,9 @@ v0.72 继承 v0.71，[无 expected type 的无参 lambda](03-types-generics.md) 
 v0.73 继承 v0.72，[局部结构化解构](11-copyability-layout-construction.md#局部结构化解构)的源类型为 `Nothing` 时由
 Phase 2 以 L0172 拒绝，不再推迟为最终准入的 L0165。Phase 2 覆盖全分支 `return` 的 `if`/`when` 与返回
 `Nothing` 的调用作为解构 initializer；普通局部 `val`/`var` 的全分支终止 initializer 仍合法并使函数末尾不可达。
+
+## v0.74 启用边界
+
+v0.74 继承 v0.73，[局部结构化解构](11-copyability-layout-construction.md#局部结构化解构)的 L0172 从 `Nothing` 扩展到
+其余内建类型、未定型整数字面量、可空类型与函数类型；内建泛型容器、类型参数、enum case 与非 `value class`
+名义类型仍保留 deferred。Phase 2 覆盖 compilation-unit 两入口与旧单文件入口。

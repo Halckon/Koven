@@ -812,9 +812,10 @@
       "title": "声明/函数终止性：val 初始化全分支 return 与 L0088 入口一致",
       "specs": [
         "0326",
-        "0923"
+        "0923",
+        "0924"
       ],
-      "note": "SPEC-0326 §5 原见证（局部初始化全分支 return 误报 L0088）由 SPEC-0392 §26 修复；SPEC-0923 锁定该见证（if/when/var/类型标注/块内/Nothing 调用），并按 Guide v0.73 对解构 Nothing 源类型报 L0172，取代兜底 L0165。"
+      "note": "SPEC-0326 §5 原见证（局部初始化全分支 return 误报 L0088）由 SPEC-0392 §26 修复；SPEC-0923 锁定该见证（if/when/var/类型标注/块内/Nothing 调用），并按 Guide v0.73 对解构 Nothing 源类型报 L0172，取代兜底 L0165。SPEC-0924（Guide v0.74）把 L0172 扩展到其余内建类型、整数字面量、可空与函数类型。"
     },
     {
       "id": "E4",
