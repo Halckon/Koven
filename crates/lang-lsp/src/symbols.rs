@@ -7,8 +7,8 @@ use lang_frontend::{
     parser::{ClassifierKind, Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
     type_checking::{
-        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
-        UnitFieldSignature, UnitTypeId,
+        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind, ParameterMode,
+        UnitCallableSignature, UnitFieldSignature, UnitTypeId,
     },
 };
 use lsp_types::{DocumentSymbol, Location, SymbolInformation, SymbolKind, Uri};
@@ -643,7 +643,32 @@ pub(crate) fn format_callable_detail_with_substitutions(
     let ret =
         format_unit_type_with_substitutions(callable.return_type(), typed, names, substitutions)
             .unwrap_or_else(|| "Unit".to_owned());
-    format!("({params}) -> {ret}")
+    let ret_clause = match callable.result_source() {
+        CallableResultSource::Borrow(contract) => {
+            let origin = match contract.origin() {
+                BorrowReturnOrigin::Receiver => "this",
+                BorrowReturnOrigin::Parameter(i) => callable
+                    .parameters()
+                    .get(i)
+                    .and_then(|p| p.name())
+                    .unwrap_or("_"),
+            };
+            format!("borrow {ret} from {origin}")
+        }
+        CallableResultSource::Carrier(contract) if contract.from_span().is_some() => {
+            let origin = match contract.origin() {
+                BorrowReturnOrigin::Receiver => "this",
+                BorrowReturnOrigin::Parameter(i) => callable
+                    .parameters()
+                    .get(i)
+                    .and_then(|p| p.name())
+                    .unwrap_or("_"),
+            };
+            format!("{ret} from {origin}")
+        }
+        _ => ret,
+    };
+    format!("({params}) -> {ret_clause}")
 }
 
 fn decl_symbol_kind(

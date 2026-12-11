@@ -27,10 +27,11 @@ use crate::{
         nominal_type_substitutions,
     },
     scope_query::{
-        collect_qualifier_segments, expression_type_ending_at, find_local_symbol_in_scope,
-        find_receiver_expression_start, is_inside_nominal_decl, local_symbols_in_scope,
-        non_trivia_tokens_through, recover_unit_snapshot, replace_span_with_spaces,
-        replace_span_with_zero, resolve_super_interface, visible_declarations,
+        collect_qualifier_segments, enclosing_instance_nominal_decl, expression_type_ending_at,
+        find_local_symbol_in_scope, find_receiver_expression_start, is_inside_nominal_decl,
+        local_symbols_in_scope, non_trivia_tokens_through, recover_unit_snapshot,
+        replace_span_with_spaces, replace_span_with_zero, resolve_super_interface,
+        visible_declarations,
     },
     symbols::{
         format_callable_detail, format_callable_detail_with_substitutions as format_subst_callable,
@@ -769,6 +770,39 @@ fn scope_completions(
             detail,
             "0",
         );
+    }
+
+    // 1b. Enclosing instance nominal type's own fields and member methods (excludes `companion`).
+    if let (Some(typed), Some(parsed)) = (typed, parsed_file)
+        && let Some(owner_decl) =
+            enclosing_instance_nominal_decl(names, parsed, source_unit, offset)
+        && let Some(nominal) = typed
+            .signatures()
+            .declaration(owner_decl.id())
+            .and_then(|s| s.nominal())
+    {
+        for field in nominal.fields() {
+            if matches_prefix(field.name(), &prefix_lower) {
+                insert_item(
+                    &mut items,
+                    field.name(),
+                    CompletionItemKind::FIELD,
+                    format_unit_type(field.ty(), typed, names),
+                    "0b",
+                );
+            }
+        }
+        for member in nominal.members() {
+            if matches_prefix(member.name(), &prefix_lower) {
+                insert_item(
+                    &mut items,
+                    member.name(),
+                    CompletionItemKind::METHOD,
+                    Some(format_callable_detail(member, typed, names)),
+                    "0c",
+                );
+            }
+        }
     }
 
     // 2. Visible top-level declarations (same file, same package non-private, and imports/aliases).

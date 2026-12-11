@@ -6,7 +6,8 @@ use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
     name_resolution::{CompilationUnitNames, UnitSymbolId},
     type_checking::{
-        CompilationUnitTypes, ParameterMode, UnitCallableSignature, UnitFieldSignature, UnitTypeId,
+        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, ParameterMode,
+        UnitCallableSignature, UnitFieldSignature, UnitTypeId,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureInformation};
@@ -85,6 +86,31 @@ pub(super) fn callable_signature_entry_with_substitutions(
     let ret =
         format_unit_type_with_substitutions(callable.return_type(), typed, names, substitutions)
             .unwrap_or_else(|| "Unit".to_owned());
+    let ret_clause = match callable.result_source() {
+        CallableResultSource::Borrow(contract) => {
+            let origin = match contract.origin() {
+                BorrowReturnOrigin::Receiver => "this",
+                BorrowReturnOrigin::Parameter(i) => callable
+                    .parameters()
+                    .get(i)
+                    .and_then(|p| p.name())
+                    .unwrap_or("_"),
+            };
+            format!("borrow {ret} from {origin}")
+        }
+        CallableResultSource::Carrier(contract) if contract.from_span().is_some() => {
+            let origin = match contract.origin() {
+                BorrowReturnOrigin::Receiver => "this",
+                BorrowReturnOrigin::Parameter(i) => callable
+                    .parameters()
+                    .get(i)
+                    .and_then(|p| p.name())
+                    .unwrap_or("_"),
+            };
+            format!("{ret} from {origin}")
+        }
+        _ => ret,
+    };
     let receiver_prefix = match callable.receiver().map(|r| r.mode()) {
         Some(ParameterMode::Value) => "own ",
         Some(ParameterMode::Inout) => "inout ",
@@ -93,7 +119,7 @@ pub(super) fn callable_signature_entry_with_substitutions(
     SignatureEntry {
         info: SignatureInformation {
             label: format!(
-                "{receiver_prefix}fun {}({}): {ret}",
+                "{receiver_prefix}fun {}({}): {ret_clause}",
                 callable.name(),
                 param_labels.join(", ")
             ),
