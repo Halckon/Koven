@@ -212,58 +212,26 @@ fn field_arguments_are_validated() {
 }
 
 #[test]
-fn only_call_arguments_carry_fields() {
-    fn field(local: usize) -> Argument {
-        Argument {
-            local,
-            span: Span { start: 20, end: 21 },
-            field: Some(inline(LEFT)),
-            receiver: false,
-        }
-    }
-    for ops in [
-        vec![Op::ReplaceFrom {
-            source: field(1),
-            to: 0,
-        }],
-        // 借用局部须在返回前关闭，否则会因另一原因无效。
-        vec![
-            Op::BorrowOpen {
-                borrow: 0,
-                source: field(0),
-            },
-            Op::BorrowClose(0),
-        ],
-    ] {
+fn assignment_sources_do_not_carry_fields() {
+    // 资源赋值的 RHS 交付整个局部；借用局部的字段来源见 `field_holds`。
+    let assign = |field| {
         let mut input = input(&[], &[]);
         input.blocks[0].statements.pop();
-        let mut whole = input.clone();
-        for op in &ops {
-            let statement = |op: &Op, with_field| Statement {
-                op: match (op, with_field) {
-                    (Op::ReplaceFrom { to, .. }, false) => Op::ReplaceFrom {
-                        source: Argument {
-                            field: None,
-                            ..field(1)
-                        },
-                        to: *to,
-                    },
-                    (Op::BorrowOpen { borrow, .. }, false) => Op::BorrowOpen {
-                        borrow: *borrow,
-                        source: Argument {
-                            field: None,
-                            ..field(0)
-                        },
-                    },
-                    _ => op.clone(),
+        input.blocks[0].statements.push(Statement {
+            op: Op::ReplaceFrom {
+                source: Argument {
+                    local: 1,
+                    span: Span { start: 20, end: 21 },
+                    field,
+                    receiver: false,
                 },
-                span: Span { start: 20, end: 21 },
-            };
-            input.blocks[0].statements.push(statement(op, true));
-            whole.blocks[0].statements.push(statement(op, false));
-        }
-        assert!(invalid(input), "{ops:?}");
-        // 同样的操作交付整根时有效。
-        assert!(check_flow(whole).is_ok(), "{ops:?}");
-    }
+                to: 0,
+            },
+            span: Span { start: 20, end: 21 },
+        });
+        input
+    };
+    assert!(invalid(assign(Some(inline(LEFT)))));
+    // 同样的赋值交付整根时有效。
+    assert!(check_flow(assign(None)).is_ok());
 }

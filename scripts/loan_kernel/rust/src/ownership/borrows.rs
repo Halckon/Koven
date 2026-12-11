@@ -1,15 +1,19 @@
 //! 跨语句 shared 借用（借用局部）。终止点由宿主放置，内核只校验开闭序列并检查冲突。
 //!
 //! 持有表与可用性表同构：每个借用局部为 Present（持有）、Empty（未持有）或 Maybe，合流取上界。
-//! 某根上存在持有或可能持有的借用局部时，对该根的移动、替换、Own 或 Inout 实参与关闭存储
-//! 报告 `LOAN_CONFLICT`，主区间是冲突访问，label 是 BorrowOpen 的区间。
+//! 借用局部借整根或根的一级字段。存在持有或可能持有、且与之重叠的借用局部时，排他访问（整根的
+//! 移动、替换、Own 或 Inout 实参与关闭存储，Inout 字段实参与字段写入）报告 `LOAN_CONFLICT`，主区间
+//! 是冲突访问，label 是 BorrowOpen 的区间。整根与任一字段重叠，同一字段（按声明区间）与自身重叠。
 use super::slots::{Availability, Slots, set_slot};
 use super::{FlowEvent, FlowState};
 use crate::Failure;
 use crate::input::{Argument, BorrowId, Input, LocalId, Mode, Op, Span, Statement};
 
-/// 每个借用局部的根与 BorrowOpen 区间，按编号排列。
-pub(super) type Roots = std::rc::Rc<[(LocalId, Span)]>;
+/// 每个借用局部的根、所借字段的声明区间（`None` 为整根）与 BorrowOpen 区间，按编号排列。
+pub(super) type Roots = std::rc::Rc<[Hold]>;
+
+/// 借用局部所借的 place 与开启区间。
+pub(crate) type Hold = (LocalId, Option<Span>, Span);
 
 /// 输入是否含借用局部操作。只有 `check_flow` 支持它们，其余分析入口报告范围外。
 pub(crate) fn has_borrow_ops(input: &Input) -> bool {
@@ -23,8 +27,8 @@ pub(crate) fn has_borrow_ops(input: &Input) -> bool {
 
 /// 校验借用局部操作的结构并给出根表：编号稠密、每个编号恰有一处 BorrowOpen、根为已声明局部、
 /// 来源区间位于语句区间内，Use/Close 只引用已开启的编号。
-pub(crate) fn roots(input: &Input) -> Result<Vec<(LocalId, Span)>, Failure> {
-    let mut opened: Vec<Option<(LocalId, Span)>> = Vec::new();
+pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
+    let mut opened: Vec<Option<Hold>> = Vec::new();
     let mut referenced = 0;
     // 稠密编号各有一处开启，合法编号必小于语句总数；先界定，再做加法与分配。
     let statements = input
@@ -42,7 +46,9 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<(LocalId, Span)>, Failure> {
         match statement.op {
             Op::BorrowOpen {
                 borrow,
-                source: Argument { local, span, .. },
+                source: Argument {
+                    local, span, field, ..
+                },
             } => {
                 if local >= input.locals.len()
                     || span.start < statement.span.start
@@ -54,7 +60,11 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<(LocalId, Span)>, Failure> {
                 if borrow >= opened.len() {
                     opened.resize(borrow + 1, None);
                 }
-                if opened[borrow].replace((local, statement.span)).is_some() {
+                let place = field.map(|place| place.field.span);
+                if opened[borrow]
+                    .replace((local, place, statement.span))
+                    .is_some()
+                {
                     return Err(Failure::Invalid("借用局部须恰有一处开启"));
                 }
             }
@@ -84,8 +94,8 @@ pub(super) fn conflicts(
         return false;
     }
     let mut conflicted = false;
-    for (local, span) in exclusive_accesses(input, &stmt.op, stmt.span) {
-        if let Some(open) = holder(&state.roots, &state.held, local) {
+    for (local, place, span) in exclusive_accesses(input, &stmt.op, stmt.span) {
+        if let Some(open) = holder(&state.roots, &state.held, local, place) {
             conflicted = true;
             emit(FlowEvent::Rejected((
                 span,
@@ -118,8 +128,10 @@ pub(super) fn transfer(
     }
 }
 
-/// 与持有中的借用局部冲突的访问：被访问的根与访问区间。共享读取不在其中。
-fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<(LocalId, Span)> {
+/// 与持有中的借用局部冲突的访问：被访问的根、字段声明区间（`None` 为整根）与访问区间。共享读取
+/// 不在其中。
+fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Hold> {
+    let whole = |local: LocalId, span: Span| (local, None, span);
     // Copyable 局部的复制是共享读取（K4），不在其中。
     let copy = |local: LocalId| super::copyable(input, local);
     let call = |callee: usize, arguments: &[Argument]| {
@@ -130,23 +142,32 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<(LocalId, Span)> 
                 parameter.mode == Mode::Inout
                     || parameter.mode == Mode::Own && !copy(argument.local)
             })
-            .map(|(_, argument)| (argument.local, argument.span))
+            .map(|(_, argument)| {
+                let place = argument.field.map(|place| place.field.span);
+                (argument.local, place, argument.span)
+            })
             .collect()
     };
     match op {
         Op::Move(local) if copy(*local) => Vec::new(),
         Op::Transfer { from, .. } | Op::BindOwn { from, .. } if copy(*from) => Vec::new(),
-        Op::Move(local) | Op::ReplaceFresh(local) | Op::StorageDead(local) => vec![(*local, at)],
-        Op::Transfer { from, .. } | Op::BindOwn { from, .. } => vec![(*from, at)],
+        Op::Move(local) | Op::ReplaceFresh(local) | Op::StorageDead(local) => {
+            vec![whole(*local, at)]
+        }
+        Op::Transfer { from, .. } | Op::BindOwn { from, .. } => vec![whole(*from, at)],
         Op::ReplaceFrom { source, to } => {
-            let mut accesses = vec![(*to, at)];
+            let mut accesses = vec![whole(*to, at)];
             if source.local != *to && !copy(source.local) {
-                accesses.push((source.local, source.span));
+                accesses.push(whole(source.local, source.span));
             }
             accesses
         }
         Op::CallUnit { callee, arguments } => call(*callee, arguments),
-        Op::Write(place) => vec![(place.local, place.span)],
+        Op::Write(place) => vec![(
+            place.local,
+            place.field.map(|place| place.field.span),
+            place.span,
+        )],
         Op::CallSharedFieldOwn {
             callee, arguments, ..
         } => call(*callee, arguments),
@@ -158,13 +179,22 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<(LocalId, Span)> 
     }
 }
 
-/// 根 `local` 上持有或可能持有的借用局部中，开启区间最早的一个。
-fn holder(roots: &Roots, held: &[Availability], local: LocalId) -> Option<Span> {
+/// 与根 `local` 上的 `place`（`None` 为整根）重叠、持有或可能持有的借用局部中，开启区间最早的一个。
+fn holder(
+    roots: &Roots,
+    held: &[Availability],
+    local: LocalId,
+    place: Option<Span>,
+) -> Option<Span> {
     roots
         .iter()
         .zip(held)
-        .filter(|((root, _), state)| *root == local && **state != Availability::Empty)
-        .map(|((_, open), _)| *open)
+        .filter(|((root, field, _), state)| {
+            *root == local
+                && **state != Availability::Empty
+                && (place.is_none() || field.is_none() || *field == place)
+        })
+        .map(|((_, _, open), _)| *open)
         .min()
 }
 

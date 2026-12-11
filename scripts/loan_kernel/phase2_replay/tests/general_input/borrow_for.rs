@@ -71,6 +71,7 @@ impl Builder<'_> {
             }
             Some(Val::Place(local, _)) => {
                 let span = self.chain_span(inner)?;
+                let field = self.first_field(inner)?;
                 let borrow = self.loans.len();
                 self.loans.push(Loan {
                     symbol: None,
@@ -78,12 +79,12 @@ impl Builder<'_> {
                     parent: None,
                     scope: self.scopes.len() - 1,
                     open: true,
-                    whole: root == inner,
+                    field,
                 });
                 let source = Argument {
                     local,
                     span,
-                    field: None,
+                    field,
                     receiver: false,
                 };
                 self.push(Op::BorrowOpen { borrow, source }, at);

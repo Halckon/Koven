@@ -4,8 +4,7 @@
 //! 始终可用，复制也不是独占访问，不发操作。
 //!
 //! 范围外：移动专属字段的写入（须回收旧值）；出现在调用实参求值之中的写入（内核的调用内活跃借用表
-//! 看不到它）；根上有以字段链或借用调用开启的借用局部时的字段写入（持有表按根记录，会把不同字段的
-//! 写入一并拒绝，前端接受）。
+//! 看不到它）。持有中的借用局部按字段判定重叠。
 use super::{Builder, Val};
 use crate::host::bytes;
 use koven_offline_kernel::input::{Argument, FieldPlace, LocalId, Op, Span, TypeClass};
@@ -24,13 +23,6 @@ impl Builder<'_> {
         };
         if self.types[place.field.ty] != TypeClass::Copyable {
             return Err("general: writes a move-only field".into());
-        }
-        if self
-            .loans
-            .iter()
-            .any(|loan| loan.root == local && !loan.whole)
-        {
-            return Err("general: writes a field of a root with a field borrow local".into());
         }
         self.write(target, local, Some(place), rhs, span)?;
         Ok(true)

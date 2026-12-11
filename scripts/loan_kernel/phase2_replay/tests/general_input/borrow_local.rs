@@ -6,7 +6,7 @@
 //! 初值只承认字段链与满足来源条件的借用调用；循环体内的声明、类型转换与其余初值报告范围外。
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, BorrowId, LocalId, Op, Span};
+use koven_offline_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
@@ -24,9 +24,9 @@ pub(super) struct Loan {
     pub(super) scope: usize,
     /// 在当前投影位置是否仍持有（直线关闭或正常离开作用域后为 false）。
     pub(super) open: bool,
-    /// 是否以整根开启（初值是根名称本身，含借用局部的派生）。字段链与借用调用开启的借用局部
-    /// 在内核中同样折算到根，对其他字段的写入（K5）会被按根拒绝，宿主据此报告范围外。
-    pub(super) whole: bool,
+    /// 所借的根的一级字段（字段链取第一级，借用调用取来源实参的链，派生借用沿用父借用）；`None`
+    /// 为整根，无法按字段投影的链也按整根。内核按字段判定与其他字段访问的重叠。
+    pub(super) field: Option<FieldPlace>,
 }
 
 impl Builder<'_> {
@@ -94,8 +94,11 @@ impl Builder<'_> {
             }
             _ => return Err("general: borrow local of an untracked value".into()),
         };
-        // 借用调用的根是来源实参的根，不是初值本身。
-        let whole = root == self.ungroup(initializer)?;
+        // 借用调用的结果按来源实参的 place 持有（`pickr(h.left)` 之后 `&h.right` 前端接受）。
+        let field = match parent {
+            Some(parent) => self.loans[parent].field,
+            None => self.first_field(chain)?,
+        };
         let borrow = self.loans.len();
         self.loans.push(Loan {
             symbol: Some(symbol),
@@ -103,16 +106,33 @@ impl Builder<'_> {
             parent,
             scope: self.scopes.len() - 1,
             open: true,
-            whole,
+            field,
         });
         let source = Argument {
             local,
             span: at,
-            field: None,
+            field,
             receiver: false,
         };
         self.push(Op::BorrowOpen { borrow, source }, span);
         Ok(())
+    }
+
+    /// 根为跟踪槽的字段链所在的一级字段：内核的访问粒度是一级字段，`h.left.id` 与 `h.left` 重叠的
+    /// 访问相同。链是根名称本身或第一级不能按字段投影时为 `None`（整根）。
+    pub(super) fn first_field(
+        &mut self,
+        chain: ExpressionId,
+    ) -> Result<Option<FieldPlace>, String> {
+        let mut expr = self.ungroup(chain)?;
+        while let Expression::Member { receiver, .. } = self.src.expression(expr)?.payload() {
+            let receiver = self.ungroup(*receiver)?;
+            if matches!(self.src.expression(receiver)?.payload(), Expression::Name) {
+                return Ok(self.field_argument(expr)?.map(|(_, place, _)| place));
+            }
+            expr = receiver;
+        }
+        Ok(None)
     }
 
     /// 借用调用初值 `from` 位置的实参。条件取前端借用调用来源的保守子集：被调方是源码声明，
