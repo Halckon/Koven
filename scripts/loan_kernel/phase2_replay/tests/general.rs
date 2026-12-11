@@ -91,7 +91,7 @@ fn constructs_that_touch_tracked_values_are_reported_out_of_scope() {
             "lambda captures",
         ),
         (
-            "val r = Resource(1)\n    var n = 0\n    val f = { n = n + 1 }",
+            "val r = Resource(1)\n    val f = { var m = 0\n m = m + 1 }",
             "lambda writes",
         ),
         (
@@ -179,6 +179,17 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
             "val keep = Resource(0)\n    mutate(&input)",
             "LOAN_IMMUTABLE &input",
         ),
+        // 跟踪槽一级 Copyable 字段的写入（K5）：前端 L0134 `input.id`、`q.x`。
+        (
+            "borrow input: Resource",
+            "val keep = Resource(0)\n    input.id = 2",
+            "LOAN_IMMUTABLE input.id",
+        ),
+        (
+            "",
+            "val keep = Resource(0)\n    val q = Pair(1)\n    q.x += 1",
+            "LOAN_IMMUTABLE q.x",
+        ),
         // `&` 位置上的 Copyable 局部已建槽（K4）：前端 L0134 `&`、L0135 第二个 `&`。
         (
             "",
@@ -194,18 +205,10 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
         let source = format!("{base}fun run({signature}) {{\n    {body}\n}}\n");
         assert_eq!(verdict(&source, "run").as_deref(), Some(expected), "{body}");
     }
-    for (signature, body) in [
-        (
-            "borrow input: Resource",
-            "val keep = Resource(0)\n    input.id = 2",
-        ),
-        ("", "val keep = Resource(0)\n    keep.id = 2"),
-        (
-            "",
-            "val keep = Resource(0)\n    val q = Pair(1)\n    q.x += 1",
-        ),
-    ] {
-        let source = format!("{base}fun run({signature}) {{\n    {body}\n}}\n");
+    // 多级字段（`val` 字段上移动专属 handle 的 payload）的写入未投影。
+    {
+        let body = "val p = Point(1, Resource(0))\n    p.r.id = 2";
+        let source = format!("{base}fun run() {{\n    {body}\n}}\n");
         // 必须是投影自身的范围外原因，而不是源码有名称或类型错误。
         match project(&source, "run") {
             Ok(projection) => panic!("{body} 应在范围外，实际 tracked={}", projection.tracked),

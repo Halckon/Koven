@@ -76,7 +76,7 @@ impl FlowState {
             Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
-            Op::BorrowOpen { source, .. } => open(source.local),
+            Op::BorrowOpen { source, .. } | Op::Write(source) => open(source.local),
             Op::BorrowUse(_) | Op::BorrowClose(_) => true,
         };
         if !valid {
@@ -155,6 +155,13 @@ fn visit_block(
         if checking {
             state.check_storage(&stmt.op)?;
             borrows::check_sequence(&stmt.op, &state.held)?;
+        }
+        // 写入的可写性是静态判定，先于借用冲突与可用性（前端 L0134 优先）。
+        if let Op::Write(place) = stmt.op
+            && !loan::writable(&input.locals[place.local], place.field, false)
+        {
+            emit(Rejected((place.span, place.local, "LOAN_IMMUTABLE", None)));
+            continue;
         }
         // 与持有中借用冲突的访问被拒绝且视为未发生，不派生后续的不可用诊断；
         // 作用域结束是结构事实，存储照常关闭。前端只跳过冲突的那个操作数，这里跳过
@@ -269,6 +276,16 @@ fn visit_block(
                 set_slot(slots, *to, value);
                 if !copyable(input, *from) {
                     set_slot(slots, *from, Availability::Empty);
+                }
+            }
+            Op::Write(place) => {
+                if slots[place.local] != Availability::Present {
+                    emit(Rejected((
+                        place.span,
+                        place.local,
+                        "LOAN_UNAVAILABLE",
+                        None,
+                    )));
                 }
             }
             Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {
@@ -393,6 +410,9 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
     if borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
+    if has_writes(input) {
+        return Err(Failure::Unsupported("写入只由 check_flow 检查"));
+    }
     if input.locals.iter().any(|local| local.root != Root::Owned) {
         return Err(Failure::Unsupported(
             "Inout 与 Borrow 形参根只由 check_flow 检查",
@@ -410,6 +430,15 @@ fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Spa
         _ => return None,
     };
     (input.locals[local].root != Root::Owned && !copyable(input, local)).then_some((local, at))
+}
+
+/// 输入是否含写入（K5）。只有 `check_flow` 支持，其余分析入口报告范围外。
+pub(crate) fn has_writes(input: &Input) -> bool {
+    input
+        .blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .any(|s| matches!(s.op, Op::Write(_)))
 }
 
 /// Copyable 局部（K4）：Own 实参与各类移交来源是复制，不清空来源槽。

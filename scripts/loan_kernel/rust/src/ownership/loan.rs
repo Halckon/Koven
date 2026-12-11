@@ -16,7 +16,7 @@ struct ActiveLoans {
 /// Inout 实参所落 place 的静态可写性（前端 `is_mutable_place` 与 `is_mutable_receiver_place`）：整根
 /// 看根是否可变，普通 class handle 的 receiver 只要求根能力不是 `Shared`；`var` 字段按所属类型区分，
 /// 普通 class 只要求根能力不是 `Shared`，其余类型要求根可变；`val` 字段不可写。
-fn writable(root: &Local, field: Option<FieldPlace>, receiver: bool) -> bool {
+pub(super) fn writable(root: &Local, field: Option<FieldPlace>, receiver: bool) -> bool {
     match field.map(|place| place.access) {
         None if receiver => root.root != Root::Shared,
         None | Some(FieldAccess::Inline) => root.mutable,

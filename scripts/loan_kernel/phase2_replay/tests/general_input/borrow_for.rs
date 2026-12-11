@@ -71,6 +71,7 @@ impl Builder<'_> {
                     parent: None,
                     scope: self.scopes.len() - 1,
                     open: true,
+                    whole: root == inner,
                 });
                 let source = Argument {
                     local,

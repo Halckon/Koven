@@ -464,11 +464,12 @@ impl Builder<'_> {
         self.reject_component_move(value)?;
         let rhs = self.value(value)?;
         match self.name(target)? {
+            // Copyable 跟踪槽的赋值与复合赋值都是一次整值写入（K5），可写性由内核判定。
+            Some(Val::Place(to, _)) if self.types[self.locals[to].ty] == TypeClass::Copyable => {
+                self.write_whole(target, to, rhs, span)?;
+            }
             Some(Val::Place(to, _)) => {
-                // Copyable 跟踪槽（K4）的复合赋值读后整值写入，与赋值同为对根的一次写入。
-                if operator != AssignmentOperator::Assign
-                    && self.types[self.locals[to].ty] != TypeClass::Copyable
-                {
+                if operator != AssignmentOperator::Assign {
                     return Err("general: compound assignment to a tracked value".into());
                 }
                 // 内核只替换可变局部，且移交要求同类型；其余情形（前端多报 L0134 或接受可空
@@ -504,8 +505,12 @@ impl Builder<'_> {
             Some(Val::Borrowed) => return Err("general: assigns to a borrowed parameter".into()),
             Some(Val::Loan(..)) => return Err("general: assigns to a borrow local".into()),
             _ => {
-                // 成员、元素、形参与 `val` 的写入需要可变性与独占访问检查，根级模型未表达，
-                // 报告范围外；只保留对 `var` Copyable 局部的整值写入。
+                // 跟踪槽的一级字段写入（K5）。
+                if self.write_field(target, rhs, span)? {
+                    return Ok(());
+                }
+                // 其余成员、元素、形参与 `val` 的写入需要可变性与独占访问检查，根级模型未表达，
+                // 报告范围外；只保留对未跟踪 `var` Copyable 局部的整值写入。
                 if !self.copyable_var(target)? {
                     return Err("general: writes into a place other than a var local".into());
                 }

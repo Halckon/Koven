@@ -146,6 +146,7 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<(LocalId, Span)> 
             accesses
         }
         Op::CallUnit { callee, arguments } => call(*callee, arguments),
+        Op::Write(place) => vec![(place.local, place.span)],
         Op::CallSharedFieldOwn {
             callee, arguments, ..
         } => call(*callee, arguments),

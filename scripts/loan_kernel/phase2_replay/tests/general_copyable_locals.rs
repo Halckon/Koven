@@ -144,7 +144,8 @@ fn unprojectable_uses_of_a_tracked_copyable_local_stay_out_of_scope() {
 #[test]
 fn lambdas_that_borrow_exclusively_or_capture_a_var_local_stay_out_of_scope() {
     // lambda 体不逐项投影。新上下文复审发现主干上的三处静默丢失：体内只涉及 Copyable 值的借用错误
-    // 被整体跳过；共享捕获 `var` Copyable 局部后在闭包存活期间写入它，宿主看不到捕获。
+    // 被整体跳过；共享捕获 `var` Copyable 局部后在闭包存活期间写入它，宿主看不到捕获（写入是赋值
+    // 目标，K5 起该局部建槽，按跟踪值的捕获报告范围外）。
     for (function, reason) in [
         // 前端 L0135 `&`。
         (
@@ -159,7 +160,7 @@ fn lambdas_that_borrow_exclusively_or_capture_a_var_local_stay_out_of_scope() {
         // 前端 L0135 `n`。
         (
             "fun f() { var n = 1; val g = { look(n) }; n = 3; g() }",
-            "lambda captures a var local",
+            "lambda captures a tracked value",
         ),
     ] {
         let error = projected(function).expect_err(function);
