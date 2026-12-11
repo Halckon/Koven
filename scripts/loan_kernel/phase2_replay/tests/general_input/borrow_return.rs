@@ -146,7 +146,7 @@ impl Builder<'_> {
     }
 
     /// 作为一般调用 `outer` 的 Borrow 实参（形参类型 `parameter`）的借用调用：满足前端准入条件的
-    /// 保守子集时，返回该调用与其 `from` 实参字段链的根名称。调用方把根作为外层调用的共享借用
+    /// 保守子集时，返回该调用、其 `from` 实参字段链的根名称与字段链本身。调用方把根（或一级字段）作为外层调用的共享借用
     /// 保留到调用结束（前端 n1、n2）。条件取自前端 `borrow_call_argument` 与
     /// `AdmissionIndex::allows`：函数体为直线（见 `straight_function`）；外层调用结果为 owned、
     /// 无 receiver（调用方判定）；外层调用内没有 `!!`、一元负号或 Nothing 类型的表达式；实参无需
@@ -157,7 +157,7 @@ impl Builder<'_> {
         expr: ExpressionId,
         outer: ExpressionId,
         parameter: UnitTypeId,
-    ) -> Result<Option<(ExpressionId, ExpressionId)>, String> {
+    ) -> Result<Option<(ExpressionId, ExpressionId, ExpressionId)>, String> {
         if !self.straight {
             return Ok(None);
         }
@@ -181,7 +181,11 @@ impl Builder<'_> {
         {
             return Ok(None);
         }
-        let Some(argument) = carrier.or(self.borrow_call_source(call)?) else {
+        let argument = match carrier {
+            Some(source) => Some(source),
+            None => self.borrow_call_source(call)?,
+        };
+        let Some(argument) = argument else {
             return Ok(None);
         };
         let Some(root) = self.chain_root(argument)? else {
@@ -196,7 +200,7 @@ impl Builder<'_> {
             matches!(reference.target(),
                 UnitReferenceTarget::Symbol(symbol) if self.inout_parameters.contains(symbol))
         });
-        Ok((!exclusive).then_some((call, root)))
+        Ok((!exclusive).then_some((call, root, argument)))
     }
 
     /// 外层调用内是否有 `!!`、一元负号或 Nothing 类型的表达式（前端 `AdmissionIndex` 的阻断）。

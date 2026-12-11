@@ -25,7 +25,10 @@ fun mkh(): H = H(listOf(\"a\"), listOf(\"b\"))\n\
 fun eath(own h: H): Unit {}\n\
 fun cnt(xs: List<String>): Int = 0\n\
 class G(var xs: List<String>, var n: Int)\n\
-fun mkg(): G = G(listOf(\"a\"), 0)\n";
+fun mkg(): G = G(listOf(\"a\"), 0)\n\
+fun readbi(view: View<String>, inout k: Int): Unit {}\n\
+fun readeat(view: View<String>, own xs: List<String>): Unit {}\n\
+fun readgx(view: View<String>, own g: G): Unit {}\n";
 
 const XS: &str = "val xs = listOf(\"a\", \"b\");";
 
@@ -171,6 +174,28 @@ fn a_carrier_borrow_argument_is_used_immediately() {
         (
             "fun f() { val h = mkh(); read(take(h.xs, 1)); eath(h) }",
             None,
+        ),
+        // 外层调用按来源的一级字段保留：同一调用中独占另一字段前端接受。
+        (
+            "fun f() { var g = mkg(); readbi(take(g.xs, 1), &g.n) }",
+            None,
+        ),
+        (
+            "fun f() { var g = mkg(); readbi(g.xs.take(1), &g.n) }",
+            None,
+        ),
+        // L0135：同一调用中移出来源根。
+        (
+            "fun f() { val xs = listOf(\"a\"); readeat(take(xs, 1), xs) }",
+            Some(("LOAN_CONFLICT", 53)),
+        ),
+        (
+            "fun f() { val xs = listOf(\"a\"); readeat(xs.take(1), xs) }",
+            Some(("LOAN_CONFLICT", 52)),
+        ),
+        (
+            "fun f() { var g = mkg(); readgx(take(g.xs, 1), g) }",
+            Some(("LOAN_CONFLICT", 47)),
         ),
     ]);
 }
