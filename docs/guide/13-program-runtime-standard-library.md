@@ -388,6 +388,7 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 `ParseError` 为 InvalidDigit(offset)、MissingDigits、OutOfRange。偏移均从 0 开始计字节。
 `InvalidUtf8(offset)` 指向第一个无法完整解码的 UTF-8 序列的起始字节：
 `41 E2 28 A1` 与截断的 `41 E2 82` 均返回 1；孤立 continuation byte 指向自身。
+`TextError` 与 `ParseError` 均实现预声明接口 `Display`（因此可直接作为 `main(): Result<Unit, E>` 的错误类型），`toString()` 分别返回确定性的可读诊断文本（如 `"invalid UTF-8 at byte <offset>"`、`"invalid byte range"`、`"byte offset is not on a scalar boundary"`、`"separator must not be empty"` 及 `"invalid digit at byte <offset>"`、`"missing digits"`、`"integer out of range"`）。
 `parseLong` 先验证完整词法形状，再检查范围：空串及单独 `+`/`-` 为 MissingDigits，
 其他非法字符返回首个 InvalidDigit 的字节偏移；只有词法合法的数字才可能 OutOfRange。
 因此 `9223372036854775808x` 返回 InvalidDigit(19)，`x` 返回 InvalidDigit(0)。
@@ -431,7 +432,7 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 `koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、
 InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class
 `IoError(kind: IoErrorKind, operation: String, path: String?, description: String)`
-提供同名公开只读字段与普通构造器。它独立持有操作、路径和描述。描述供人阅读，跨平台
+提供同名公开只读字段与普通构造器，并实现预声明接口 `Display`（`toString()` 返回 `"<operation>: <description>"`，可直接作为 `main(): Result<Unit, IoError>` 的错误类型）。它独立持有操作、路径和描述。描述供人阅读，跨平台
 错误合同以稳定分类、操作和适用路径为准。
 #### Path.join 词法拼接
 

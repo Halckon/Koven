@@ -233,7 +233,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
                 "koven/core/result.ko" | "koven/core/display.ko" => (1, 0, 0, 0, 0),
                 "koven/text/text.ko" => (34, 182, 181, 23, 76),
                 "koven/core/pair.ko" => (1, 0, 0, 0, 0),
-                "koven/io/path.ko" => (8, 30, 27, 2, 15),
+                "koven/io/path.ko" => (8, 32, 27, 4, 15),
                 "koven/io/stdout.ko" | "koven/io/stderr.ko" => (2, 1, 1, 0, 1),
                 "koven/math/math.ko" => (22, 18, 18, 0, 30),
                 "koven/concurrent/concurrent.ko" => (3, 0, 1, 0, 1),
@@ -253,7 +253,7 @@ fn assert_real_project_keeps_standard_facts_outside_the_split_envelope() {
                 facts.construction_plans().len(),
                 facts.ownership_primitives().len()
             ),
-            (29, 280, 273, 13, 7, 51, 2)
+            (31, 282, 273, 13, 7, 56, 2)
         );
         let entry = select_unit_entry(
             UnitEntrySelection::Project {

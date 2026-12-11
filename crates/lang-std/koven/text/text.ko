@@ -1,11 +1,18 @@
 package koven.text
 
 // Byte offsets and error policy live here; storage access remains compiler-bound.
-enum class TextError {
+enum class TextError : Display {
     InvalidUtf8(offset: Int),
     InvalidRange,
     NotScalarBoundary,
-    EmptySeparator
+    EmptySeparator;
+
+    override fun toString(): String = when (this) {
+        is InvalidUtf8 -> "invalid UTF-8 at byte ${offset}"
+        InvalidRange -> "invalid byte range"
+        NotScalarBoundary -> "byte offset is not on a scalar boundary"
+        EmptySeparator -> "separator must not be empty"
+    }
 }
 
 borrow fun String.byteLength(): Int = textByteLength(this)
@@ -198,10 +205,16 @@ private fun textContinuation(text: String, offset: Int): Int = textByteAt(text, 
 // 对齐 Kotlin 同名成员，但元素是 Unicode scalar：每个 UTF-8 字符恰好一个 Char。返回独立复制的数组。
 borrow fun String.toCharArray(): Array<Char> = textScalars(this)
 
-enum class ParseError {
+enum class ParseError : Display {
     InvalidDigit(offset: Int),
     MissingDigits,
-    OutOfRange
+    OutOfRange;
+
+    override fun toString(): String = when (this) {
+        is InvalidDigit -> "invalid digit at byte ${offset}"
+        MissingDigits -> "missing digits"
+        OutOfRange -> "integer out of range"
+    }
 }
 
 fun parseLong(text: String): Result<Long, ParseError> {

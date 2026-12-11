@@ -131,12 +131,24 @@ fn try_lower_public_text_program(
         include_str!("../../../lang-std/koven/text/text.ko"),
     );
     let (app_id, app) = support::parsed(&mut sources, "app.ko", source);
+    let (mut names, mut types) = standard_environments();
+    let mut display_descriptors = Vec::new();
+    lang_frontend::analysis::append_builtin_display(
+        &mut sources,
+        &mut display_descriptors,
+        &mut names,
+        "std",
+    )
+    .unwrap();
+    let display_id = display_descriptors[0].source_id();
+    let display_lexed = lang_frontend::lexer::lex(&sources, display_id).unwrap();
+    let display = lang_frontend::parser::parse_file(&sources, &display_lexed).unwrap();
     let inputs = [
         SourceUnitInput::new("std", "koven/core/result.ko", result_id, &result),
+        SourceUnitInput::new("std", "koven/core/display.ko", display_id, &display),
         SourceUnitInput::new("std", "koven/text/text.ko", text_id, &text),
         SourceUnitInput::new("app", "app/Main.ko", app_id, &app),
     ];
-    let (mut names, mut types) = standard_environments();
     names.authorize_builtin_source(&sources, result_id).unwrap();
     types.authorize_text_source(&sources, text_id).unwrap();
     let (names, typed, owned) = support::analyze(&sources, &inputs, &names, &types);
