@@ -144,6 +144,8 @@ pub(in crate::ssa) use map_consume_lowering_tests::unit_lower_straight_line_test
 #[allow(unused_imports)]
 pub(in crate::ssa) use unit_field_borrow_tests::unit_lower_short_circuit_tests;
 #[cfg(test)]
+mod entry_call_lowering_regression_tests;
+#[cfg(test)]
 pub(in crate::ssa) mod unit_lower_string_tests;
 #[cfg(test)]
 mod unit_lower_test_support;
