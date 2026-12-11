@@ -124,15 +124,10 @@ fn a_class_handle_receiver_keeps_availability_and_conflicts() {
 
 #[test]
 fn receiver_calls_that_read_the_receiver_root_follow_the_existing_rules() {
-    // K3 不实现 Guide 10 的两阶段借用：receiver 在调用开始时立即独占。实参是调用时，读取 receiver
-    // 根报告范围外（前端对 `p.skip(p.peek())` 接受）。
-    let error = projected("fun f() { $P p.skip(p.peek()) }").expect_err("范围外");
-    assert!(
-        error.contains("operand touches a root reserved by the same call"),
-        "{error}"
-    );
-    // 实参是同根字段时按 K1 的字段实参投影，与 `var p` 相同：前端 L0135 `p.pos` @44（与 Guide 10
-    // 的两阶段规定不一致，另行记录），内核在字段名报冲突，即 K1 已知的主区间差异。
+    // Guide 10 两阶段：实参求值期间 receiver 是 Reserved，读取其根的调用（`p.skip(p.peek())`）前端接受。
+    assert_eq!(projected("fun f() { $P p.skip(p.peek()) }"), Ok(None));
+    // 实参是同根字段、交给 Borrow 形参：借用持续到被调返回，激活时与 receiver 重叠，前端 L0135
+    // `p.pos` @44（符合 Guide 10）；内核在字段名报冲突，即 K1 已知的主区间差异。
     for (function, expected) in [
         ("fun f() { $P p.skip(p.pos) }", Some(("LOAN_CONFLICT", 46))),
         (

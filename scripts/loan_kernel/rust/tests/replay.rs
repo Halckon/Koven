@@ -152,6 +152,7 @@ fn synchronous_borrows_end_on_each_iteration_and_owned_arguments_stay_consumed()
             .collect();
         let mut body = vec![(
             Op::CallUnit {
+                reserved_receiver: false,
                 callee: 0,
                 arguments,
             },
@@ -328,6 +329,7 @@ fn synchronous_calls_match_borrow_origins_and_normal_return_lifetimes() {
             .collect();
         b.statements.push(Statement {
             op: Op::CallUnit {
+                reserved_receiver: false,
                 callee: 0,
                 arguments,
             },
@@ -482,6 +484,7 @@ fn overwriting_a_resource_is_an_invalid_graph_in_the_cleanup_profile() {
 fn equal_source_sites_choose_the_same_diagnostic_on_either_branch_order() {
     let site = Span { start: 5, end: 7 };
     let borrow = Op::CallUnit {
+        reserved_receiver: false,
         callee: 0,
         arguments: vec![Argument {
             local: 0,
@@ -542,6 +545,7 @@ fn loop_availability_replays_the_pinned_compiler_fixture_locations() {
         };
         let consume = |context: &str, call: &str, arg: &str| Statement {
             op: Op::CallUnit {
+                reserved_receiver: false,
                 callee: 0,
                 arguments: vec![Argument {
                     local: 1,

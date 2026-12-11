@@ -321,8 +321,19 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 Op::CallUnit {
                     callee,
                     ref arguments,
+                    reserved_receiver,
                 } => {
                     validate_call(input, callee, arguments, statement.span, None)?;
+                    // 两阶段 receiver 是第一个实参，整根的 Inout。
+                    if reserved_receiver
+                        && !arguments.first().is_some_and(|receiver| {
+                            receiver.field.is_none() && input.callees[callee][0].mode == Mode::Inout
+                        })
+                    {
+                        return Err(Failure::Invalid(
+                            "a reserved receiver is the whole first inout argument",
+                        ));
+                    }
                 }
                 // 借用局部按根记录，由下方的借用局部根表统一校验。
                 Op::BorrowOpen { source, .. } if source.receiver => {
@@ -384,6 +395,9 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     }
     if crate::ownership::has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
+    }
+    if crate::ownership::has_reserved_receivers(input) {
+        return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
     }
     // 借用根不由本函数析构，清理计划不表达。
     if input.locals.iter().any(|local| local.root != Root::Owned) {
@@ -610,7 +624,11 @@ mod tests {
             2
         ]];
         input.blocks[1].statements.push(Statement {
-            op: Op::CallUnit { callee, arguments },
+            op: Op::CallUnit {
+                callee,
+                arguments,
+                reserved_receiver: false,
+            },
             span: Span { start: 1, end: 7 },
         });
         input

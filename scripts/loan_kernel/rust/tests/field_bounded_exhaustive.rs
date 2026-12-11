@@ -7,7 +7,8 @@
 //! 参照规则：整根与任一字段重叠，同一字段与自身重叠。持有中的借用局部与重叠的排他访问（Inout、
 //! 移出、整值替换、字段写入）冲突。同一调用中，先前的 Inout 与之后任何重叠实参冲突，先前的 Shared
 //! 与之后重叠的 Inout 或移出冲突；复制（Copyable 字段的 Own 实参）只与先前重叠的 Inout 冲突，不移出根。
-//! 根须可用；整值替换重新初始化根。
+//! 根须可用；整值替换重新初始化根。方法调用的整根 Inout receiver 是两阶段的（Guide 10）：实参求值期间
+//! Reserved，之后的复制不与之冲突，其余重叠实参照常冲突（激活时仍存活）。
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
@@ -41,7 +42,8 @@ enum Access {
 enum Step {
     Open(usize, Place),
     Close(usize),
-    Call(Vec<(Access, Place)>),
+    /// 实参；为真时第一个实参是两阶段 receiver。
+    Call(Vec<(Access, Place)>, bool),
     Write(Place),
     Move,
     Replace,
@@ -71,7 +73,8 @@ fn alphabet() -> Vec<Step> {
         (Access::Own, B),
     ];
     for argument in arguments {
-        steps.push(Step::Call(vec![argument]));
+        steps.push(Step::Call(vec![argument], false));
+        steps.push(Step::Call(vec![(Access::Inout, Whole), argument], true));
     }
     let pairs = [
         (Access::Inout, A),
@@ -83,7 +86,7 @@ fn alphabet() -> Vec<Step> {
     ];
     for first in pairs {
         for second in pairs {
-            steps.push(Step::Call(vec![first, second]));
+            steps.push(Step::Call(vec![first, second], false));
         }
     }
     steps.extend([Step::Write(A), Step::Write(B), Step::Move, Step::Replace]);
@@ -128,7 +131,7 @@ fn reference(steps: &[Step]) -> Option<(usize, Vec<&'static str>)> {
                 }
                 available = true;
             }
-            Step::Call(arguments) => {
+            Step::Call(arguments, reserved) => {
                 let mut earlier: Vec<(Access, Place)> = Vec::new();
                 for &(access, place) in arguments {
                     let copy = access == Access::Own && place != Whole;
@@ -143,8 +146,10 @@ fn reference(steps: &[Step]) -> Option<(usize, Vec<&'static str>)> {
                             LOAN_UNAVAILABLE
                         });
                     }
-                    let within = earlier.iter().any(|&(prior, at)| {
+                    // 两阶段 receiver（第 0 项）在复制时仍是 Reserved。
+                    let within = earlier.iter().enumerate().any(|(i, &(prior, at))| {
                         overlaps(at, place)
+                            && !(*reserved && i == 0 && copy)
                             && (prior == Access::Inout || prior == Access::Shared && exclusive)
                     });
                     if within {
@@ -221,7 +226,7 @@ fn input(steps: &[Step]) -> Input {
             Step::Write(place) => Op::Write(argument(*place, at + 1)),
             Step::Move => Op::Move(0),
             Step::Replace => Op::ReplaceFresh(0),
-            Step::Call(arguments) => {
+            Step::Call(arguments, reserved) => {
                 callees.push(
                     arguments
                         .iter()
@@ -236,6 +241,7 @@ fn input(steps: &[Step]) -> Input {
                         .collect(),
                 );
                 Op::CallUnit {
+                    reserved_receiver: *reserved,
                     callee: callees.len() - 1,
                     arguments: arguments
                         .iter()

@@ -252,6 +252,7 @@ fn mixed_call_clears_only_own_arguments_in_source_order_and_reinit_restores_the_
             block([Op::Init(0), Op::Init(1), Op::Init(2)], Edge::Branch(1, 3)),
             block(
                 [Op::CallUnit {
+                    reserved_receiver: false,
                     callee: 2,
                     arguments: [2, 1, 0]
                         .into_iter()

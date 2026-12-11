@@ -1945,3 +1945,17 @@ Copyable 字段交给 Own 形参是复制，沿用 K4 Copyable 局部的复制�
 `rust/tests/field_bounded_exhaustive.rs` 在一个移动专属根（两个 Copyable 字段）上枚举至多三条语句的全部直线序列，共 42850 条：借用局部按编号依次开启（整根或字段）与关闭、单实参与双实参调用（Shared、Inout、移出整根、复制字段）、字段写入、移出与整值替换；末尾补齐关闭。每条序列把 `check_flow` 与测试内按规则写成的参照模型对照：是否接受、首个被拒绝的语句必须一致，内核的诊断码须属于参照模型对该语句给出的码集合（只比较码集合，不把内核内部的报告优先级抄进参照模型）。参照规则：整根与任一字段重叠、同一字段与自身重叠；持有中的借用局部与重叠的排他访问冲突；调用内先前的 Inout 与之后任何重叠实参冲突，先前的 Shared 与之后重叠的 Inout 或移出冲突；复制只与先前重叠的 Inout 冲突且不移出根；根须可用，整值替换重新初始化。
 
 对字段持有重叠判定（四项）、排他访问中的字段复制排除、调用内重叠过滤（两项）、复制与 Shared 的冲突臂（三项）、复制条件与写入可用性的十二项内核变异全部被测出；debug 构建约 1 秒。Lean 一侧的字段性质仍待补。
+
+### 两阶段 receiver
+
+按[调用结果提案](offline-kernel-call-results.md) §3 R 落地 Guide 10 的两阶段借用。`CallUnit` 增加 `reserved_receiver`：为真时第一个实参是方法的整根 Inout receiver，在实参求值期间是 Reserved。`check_call` 仍按原规则检查它的可写性（含 K3 不可变 handle）与可用性，并登记为 Reserved：之后的复制（Copyable 字段与 Copyable 局部的 Own 实参）不与之冲突；Shared、Inout 实参与移出照常冲突（这些借用持续到被调返回，激活时重叠），冲突标注不变。结构校验要求标记为真时第一个实参存在、是整根、形参为 Inout；之后的普通 Inout 实参不推迟激活。`check_call` 改为接收 `input` 与被调编号，以免参数过多。
+
+宿主为用户方法与内建操作（`xs.add(xs.size)`）的 Inout receiver 发出标记；索引赋值 `m[k] = v` 不是方法调用，不适用。实参中对 receiver 根的嵌套访问按共享保留处理：只读的嵌套操作（Shared 实参、字段复制）照常投影，移出、独占借用与操作数内分支报告范围外——前端在嵌套处报 L0135，而嵌套操作先于外层调用发出，内核会在 receiver 处报不可用，主区间不同。删除 #796 的“copies a field of a root reserved by an inout receiver”。`p.skip(p.peek())`、`c.step(c.n)`、`h.step(lookh(h) + h.n)`、`xs.add(xs.size)` 等由内核判定；`h.stepb(h.n)`（Borrow 形参）双方都拒绝，主区间差异同 K1。
+
+有界穷举的字母表加入两阶段 receiver 调用（整根 Inout receiver 加一个实参，共八种），参照模型写出 Reserved 规则：复制不与 Reserved 的 receiver 冲突，其余重叠实参照常冲突。序列数由 42850 增到 56404；删除 Reserved 登记、Shared 与 Own/Inout 两个冲突臂对 Reserved 的取舍、复制臂改为与 Reserved 冲突、发出时丢弃标记，五项内核变异均被测出。
+
+与写入、字段复制相同，逐条诊断与清理计划入口对含两阶段 receiver 的输入报告不支持。
+
+内核测试 `two_phase_receiver` 与宿主 `general_two_phase` 的期望值逐例经前端核对；`general_field_copies`、`general_receiver_writability` 中原先报告范围外的 receiver 用例改为内核判定。单元测试测出内核九项、宿主八项变异。语料可对照数 1551 → 1552（`worker.update(worker.read())`），结论与主区间不一致仍为 0；剩余两个“reserved by the same call”是嵌套移出 `worker.update(consume(worker))`（前端 L0135）与 S 类的操作数内分支。
+
+新上下文复审 311 个对抗探针，在本提交与基线上逐函数比对：没有静默丢失，没有 Invalid 或 panic；155 处结论变化中，范围外变为双方接受 99 处、双方拒绝 28 处，内核更严消除 14 处（`v.stv(v)` 一类），主区间改为与前端一致 5 处。复审发现并已修复：设计要求其余入口不接纳两阶段标记，代码未设门控（当时无行为差异，因为这些入口本就拒绝复制），现按字段复制的做法补上。已知既有的内核更严（基线即如此，不由本步引入）：`xs.removeAt(xs.size)`、`xs.removeAt(xs[0])`、`m.remove(m.size)` 前端接受，内核报冲突——内建操作的 Borrow 实参 `xs.size` 被投影为根上的 Shared 借用，前端把它当临时值。保守的范围外：整个 Copyable 局部的嵌套复制（`v.st(takev(v))`）与前面实参中的字段复制之后再读同根（`m.st2(m.k, lookm(m))`），前端均接受。

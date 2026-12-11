@@ -68,21 +68,14 @@ fn a_field_copy_conflicts_only_with_an_earlier_overlapping_inout() {
 }
 
 #[test]
-fn a_copy_after_an_inout_receiver_of_its_root_stays_out_of_scope() {
-    // 前端接受：receiver 在实参求值之后才激活（两阶段），复制不留下借用；内核把 receiver 当作已生效的
-    // Inout，会误拒。receiver 的保留与激活未建模，报告范围外。
+fn a_copy_after_a_reserved_receiver_of_its_root_is_a_read() {
+    // 前端接受：receiver 在实参求值之后才激活（Guide 10 两阶段），复制不留下借用。
     for function in [
         "fun f() { $VC c.step(c.n) }",
         "fun f() { $C c.step(c.k) }",
         "fun f(inout c: C) { c.step(c.n) }",
     ] {
-        let source = format!("{PRE}{}\n", function.replace("$VC", VAR_C).replace("$C", C));
-        let error = project(&source, "f").err();
-        assert_eq!(
-            error.as_deref(),
-            Some("general: copies a field of a root reserved by an inout receiver"),
-            "{function}"
-        );
+        assert_eq!(judged(function), None, "{function}");
     }
 }
 

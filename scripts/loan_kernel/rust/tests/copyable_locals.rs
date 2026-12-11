@@ -58,6 +58,7 @@ fn call(callees: &mut Vec<Vec<Parameter>>, start: usize, operands: &[(LocalId, M
             .collect(),
     );
     Op::CallUnit {
+        reserved_receiver: false,
         callee: callees.len() - 1,
         arguments: operands
             .iter()

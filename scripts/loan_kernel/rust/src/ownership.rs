@@ -200,12 +200,12 @@ fn visit_block(
             }
         }
         // 字段借用和整值交付在同根上按实参顺序检查，先交付会使后续借用读到空槽。
-        let mut call = |callee: usize, arguments: &[Argument]| {
+        let mut call = |callee: usize, arguments: &[Argument], reserved_receiver: bool| {
             loan::check_call(
-                &input.callees[callee],
+                input,
+                callee,
                 arguments,
-                &input.locals,
-                &input.types,
+                reserved_receiver,
                 slots,
                 pass == FlowPass::Linear,
                 &mut emit,
@@ -222,10 +222,14 @@ fn visit_block(
                 emit(Forget(*id));
                 set_slot(slots, *id, Availability::Empty);
             }
-            Op::CallUnit { callee, arguments } => call(*callee, arguments),
+            Op::CallUnit {
+                callee,
+                arguments,
+                reserved_receiver,
+            } => call(*callee, arguments, *reserved_receiver),
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
-            } => call(*callee, arguments),
+            } => call(*callee, arguments, false),
             Op::Init(to) | Op::ReplaceFresh(to) => {
                 emit(Forget(*to));
                 set_slot(slots, *to, Availability::Present);
@@ -416,6 +420,9 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
     if has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
     }
+    if has_reserved_receivers(input) {
+        return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
+    }
     if input.locals.iter().any(|local| local.root != Root::Owned) {
         return Err(Failure::Unsupported(
             "Inout 与 Borrow 形参根只由 check_flow 检查",
@@ -451,16 +458,29 @@ pub(crate) fn has_field_copies(input: &Input) -> bool {
         .iter()
         .flat_map(|b| &b.statements)
         .any(|s| match &s.op {
-            Op::CallUnit { callee, arguments } => {
-                input.callees[*callee]
-                    .iter()
-                    .zip(arguments)
-                    .any(|(parameter, argument)| {
-                        parameter.mode == crate::input::Mode::Own && argument.field.is_some()
-                    })
-            }
+            Op::CallUnit {
+                callee, arguments, ..
+            } => input.callees[*callee]
+                .iter()
+                .zip(arguments)
+                .any(|(parameter, argument)| {
+                    parameter.mode == crate::input::Mode::Own && argument.field.is_some()
+                }),
             _ => false,
         })
+}
+
+/// 是否含两阶段 receiver 调用（Guide 10）；与字段复制相同，只由 `check_flow` 接纳。
+pub(crate) fn has_reserved_receivers(input: &Input) -> bool {
+    input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+        matches!(
+            s.op,
+            Op::CallUnit {
+                reserved_receiver: true,
+                ..
+            }
+        )
+    })
 }
 
 /// Copyable 局部（K4）：Own 实参与各类移交来源是复制，不清空来源槽。

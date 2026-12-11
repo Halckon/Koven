@@ -189,7 +189,9 @@ fn replay_events<T>(
                     .ok_or(Failure::Invalid("checked transfer has no source resource"))?;
                 owners.insert(*to, resource);
             }
-            Op::CallUnit { callee, arguments } => call(*callee, arguments)?,
+            Op::CallUnit {
+                callee, arguments, ..
+            } => call(*callee, arguments)?,
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
             } => call(*callee, arguments)?,
@@ -379,6 +381,7 @@ mod tests {
     fn call(callee: usize, local: usize) -> Op {
         Op::CallUnit {
             callee,
+            reserved_receiver: false,
             arguments: vec![Argument {
                 local,
                 span: SITE,

@@ -92,7 +92,9 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
                     panic!("此整值重放桥不编码借用局部")
                 }
                 Op::Write(_) => panic!("此整值重放桥不编码写入"),
-                Op::CallUnit { callee, arguments } => {
+                Op::CallUnit {
+                    callee, arguments, ..
+                } => {
                     let operands = arguments
                         .iter()
                         .map(|a| format!("[{},{},{}]", a.local, a.span.start, a.span.end))

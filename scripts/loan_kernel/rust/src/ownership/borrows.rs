@@ -164,7 +164,9 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Hold> {
             }
             accesses
         }
-        Op::CallUnit { callee, arguments } => call(*callee, arguments),
+        Op::CallUnit {
+            callee, arguments, ..
+        } => call(*callee, arguments),
         Op::Write(place) => vec![(
             place.local,
             place.field.map(|place| place.field.span),

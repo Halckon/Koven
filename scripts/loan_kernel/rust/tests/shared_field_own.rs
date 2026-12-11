@@ -210,6 +210,7 @@ fn a_direct_argument_with_the_same_root_still_requires_the_exact_parameter_type(
         unreachable!()
     };
     *call = Op::CallUnit {
+        reserved_receiver: false,
         callee: *callee,
         arguments: arguments.to_vec(),
     };

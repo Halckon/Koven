@@ -67,6 +67,7 @@ fn input(before: &[Op], uses: &[Use]) -> Input {
         .collect();
     statements.push(Statement {
         op: Op::CallUnit {
+            reserved_receiver: false,
             callee: 0,
             arguments,
         },

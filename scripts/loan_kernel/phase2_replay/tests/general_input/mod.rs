@@ -338,7 +338,9 @@ impl Builder<'_> {
             // 两个操作数按源码次序排列，不区分哪个是 Own：一并计入，只会更保守。
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().map(|a| a.local).collect(),
             Op::ReplaceFrom { source, .. } => vec![source.local],
-            Op::CallUnit { callee, arguments } => arguments
+            Op::CallUnit {
+                callee, arguments, ..
+            } => arguments
                 .iter()
                 .zip(&self.callees[*callee])
                 // 带字段的 Own 实参是复制，不是移出。
@@ -429,6 +431,7 @@ impl Builder<'_> {
         let callee = self.callees.len() - 1;
         self.push(
             Op::CallUnit {
+                reserved_receiver: false,
                 callee,
                 arguments: vec![koven_offline_kernel::input::Argument {
                     local,

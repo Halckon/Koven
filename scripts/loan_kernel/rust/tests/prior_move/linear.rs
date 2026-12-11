@@ -91,6 +91,7 @@ fn failed_handoffs_do_not_invent_or_overwrite_a_prior_move() {
             (ReplaceFresh(1), 7),
             (
                 CallUnit {
+                    reserved_receiver: false,
                     callee: 0,
                     arguments: vec![arg(1, 10), arg(1, 11)],
                 },
@@ -289,6 +290,7 @@ fn an_earlier_argument_can_explain_a_later_failure_in_the_same_call() {
             (Init(0), 2),
             (
                 CallUnit {
+                    reserved_receiver: false,
                     callee: 0,
                     arguments: vec![arg(0, 6), arg(0, 7)],
                 },
@@ -320,6 +322,7 @@ fn evaluation_order_keeps_both_arguments_even_when_source_offsets_run_backwards(
             (Move(1), 30),
             (
                 CallUnit {
+                    reserved_receiver: false,
                     callee: 0,
                     arguments: vec![arg(0, 6), arg(0, 7)],
                 },
@@ -439,6 +442,7 @@ fn reinitializing_a_slot_that_kept_its_value_after_a_rejected_handoff_is_invalid
             (Init(0), 2),
             (
                 CallUnit {
+                    reserved_receiver: false,
                     callee: 0,
                     arguments: vec![arg(0, 6), arg(0, 7)],
                 },

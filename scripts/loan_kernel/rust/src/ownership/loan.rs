@@ -4,13 +4,15 @@ use std::collections::BTreeMap;
 use super::FlowEvent;
 use super::slots::{Availability, Slots, set_slot};
 use crate::input::{
-    Argument, FieldAccess, FieldPlace, Local, LocalId, Mode, Parameter, Root, Span, TypeClass,
+    Argument, FieldAccess, FieldPlace, Input, Local, LocalId, Mode, Root, Span, TypeClass,
 };
 
 #[derive(Default)]
 struct ActiveLoans {
     first_shared: Option<Span>,
     first_inout: Option<Span>,
+    /// 两阶段 receiver（Reserved）：只与激活时仍存活的实参借用和移出冲突，不与复制冲突。
+    reserved: Option<Span>,
 }
 
 /// Inout 实参所落 place 的静态可写性（前端 `is_mutable_place` 与 `is_mutable_receiver_place`）：整根
@@ -27,17 +29,18 @@ pub(super) fn writable(root: &Local, field: Option<FieldPlace>, receiver: bool) 
 
 /// 参数个数、类型身份和源码次序已经过结构校验。
 pub(super) fn check_call(
-    parameters: &[Parameter],
+    input: &Input,
+    callee: usize,
     arguments: &[Argument],
-    locals: &[Local],
-    types: &[TypeClass],
+    reserved_receiver: bool,
     slots: &mut Slots,
     linear: bool,
     emit: &mut impl FnMut(FlowEvent),
 ) {
+    let (parameters, locals, types) = (&input.callees[callee], &input.locals, &input.types);
     // 按 (根, 字段声明区间) 记录；整根（`None`）与同根任一字段重叠，同一字段与自身重叠。
     let mut active: BTreeMap<(LocalId, Option<Span>), ActiveLoans> = BTreeMap::new();
-    for (parameter, argument) in parameters.iter().zip(arguments) {
+    for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
         let mode = parameter.mode;
         let Argument {
             local,
@@ -65,9 +68,9 @@ pub(super) fn check_call(
             .map(|(_, loans)| loans);
         let conflict = overlapping
             .flat_map(|loans| match mode {
-                Mode::Shared => [None, loans.first_inout],
-                Mode::Own if copy => [None, loans.first_inout],
-                Mode::Own | Mode::Inout => [loans.first_shared, loans.first_inout],
+                Mode::Shared => [None, loans.first_inout, loans.reserved],
+                Mode::Own if copy => [None, loans.first_inout, None],
+                Mode::Own | Mode::Inout => [loans.first_shared, loans.first_inout, loans.reserved],
             })
             .flatten()
             .min();
@@ -109,6 +112,7 @@ pub(super) fn check_call(
             Mode::Shared => {
                 loans.first_shared.get_or_insert(span);
             }
+            Mode::Inout if reserved_receiver && index == 0 => loans.reserved = Some(span),
             Mode::Inout => {
                 loans.first_inout.get_or_insert(span);
             }

@@ -16,6 +16,7 @@ fn generate(input: &Input) -> ReturnFlagPlan {
 #[test]
 fn a_conditional_replacement_needs_both_the_call_clear_and_the_new_init_write() {
     let call = Op::CallUnit {
+        reserved_receiver: false,
         callee: 0,
         arguments: vec![
             Argument {
@@ -74,6 +75,7 @@ fn a_conditional_replacement_needs_both_the_call_clear_and_the_new_init_write() 
 #[test]
 fn a_conditional_drop_after_the_final_call_skips_the_uninitialized_arm() {
     let call = Op::CallUnit {
+        reserved_receiver: false,
         callee: 0,
         arguments: vec![Argument {
             local: 0,
@@ -136,6 +138,7 @@ fn joined_calls_distinguish_which_owner_was_delivered_and_in_what_order() {
         };
         (
             Op::CallUnit {
+                reserved_receiver: false,
                 callee: 0,
                 arguments: vec![Argument {
                     local,

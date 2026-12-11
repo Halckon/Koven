@@ -178,6 +178,10 @@ pub enum Op {
     CallUnit {
         callee: usize,
         arguments: Vec<Argument>,
+        /// 第一个实参是方法的 Inout receiver，按 Guide 10 两阶段借用：实参求值期间 Reserved，之后的
+        /// 复制不与之冲突；激活时与仍存活的实参借用和移出冲突。只允许整根的 Inout 实参；与
+        /// `Argument::receiver`（不可变 handle 的可写性）独立。
+        reserved_receiver: bool,
     },
     /// 建立借用局部：对 `source` 根（或其一级字段）的 shared 借用持续到 BorrowClose。派生借用由宿主
     /// 折算到同一根与字段。持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
