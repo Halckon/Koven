@@ -29,20 +29,6 @@ use lang_frontend::{
 
 mod process_entry;
 
-#[cfg(test)]
-pub(crate) fn plan_sanitizer_entry(
-    names: &ValidatedCompilationUnitNames,
-    types: &CompilationUnitTypes,
-    declaration: DeclarationId,
-    program: &crate::ssa::model::Program,
-    function: crate::ssa::model::FunctionId,
-) -> Result<NativeEntryPlan, NativeObjectError> {
-    let entry = NativeUnitEntry::NoArguments(declaration);
-    let returned = process_entry::validate(names, types, entry)?;
-    // The registered Result fixture uses the built-in String display route.
-    process_entry::plan(program, entry, function, returned, None)
-}
-
 use crate::{
     llvm,
     llvm::entry::NativeEntryPlan,
@@ -93,9 +79,6 @@ pub enum NativeObjectErrorKind {
     InvalidModel,
     /// LLVM target、验证或 object emission 失败。
     Backend,
-    /// Experimental create-only publication found an existing target directory entry.
-    #[cfg(feature = "d10-catalog-experiment")]
-    OutputAlreadyExists,
     /// 当前 target 无法表示来源类型的存储布局。
     TargetLayout,
 }
@@ -337,30 +320,8 @@ pub fn emit_native_owned_unit_object(
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
-    let entry = entry.into();
     let sources = unit.sources();
-    let returned = process_entry::validate(unit.names(), unit.types(), entry)?;
-    let (program, function, formatter) = if let Some(route) = process_entry::resolve_display(
-        unit.names(),
-        unit.types(),
-        unit.ownership(),
-        entry,
-        returned,
-    )? {
-        let (program, function, formatter) =
-            crate::ssa::unit_lower::constant::lower_owned_process_display(
-                unit,
-                entry.declaration(),
-                &route,
-            )
-            .map_err(map_lowering_error)?;
-        (program, function, Some(formatter))
-    } else {
-        let (program, function) =
-            lower_owned_unit_with_entry(unit, entry.declaration()).map_err(map_lowering_error)?;
-        (program, function, None)
-    };
-    let plan = process_entry::plan(&program, entry, function, returned, formatter)?;
+    let (program, plan) = owned_unit_process_program(unit, entry.into())?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_object(&program, sources, plan, temporary.path())
         .map_err(|error| map_backend_error(sources, &program, error))?;
@@ -497,8 +458,52 @@ pub fn emit_native_const_owned_unit_object(
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
-    let entry = entry.into();
     let sources = unit.sources();
+    let (program, plan) = const_owned_unit_process_program(unit, entry.into())?;
+    let temporary = SiblingObject::reserve(output)?;
+    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+        .map_err(|error| map_backend_error(sources, &program, error))?;
+    temporary.commit(output)
+}
+
+/// 生产 object 与 sanitizer 导出共用的 owned-unit 进程程序。
+///
+/// 校验入口返回形状；`Result` 错误需要用户 `Display` 时走专用 lowering，再规划进程包装。
+/// 两条调用方共用本函数，保证 sanitizer 检查的 IR 与 `kovenc` 实际生成的一致。
+pub(crate) fn owned_unit_process_program(
+    unit: &OwnedCompilationUnitView<'_, '_>,
+    entry: NativeUnitEntry,
+) -> Result<(crate::ssa::model::Program, NativeEntryPlan), NativeObjectError> {
+    let returned = process_entry::validate(unit.names(), unit.types(), entry)?;
+    let (program, function, formatter) = if let Some(route) = process_entry::resolve_display(
+        unit.names(),
+        unit.types(),
+        unit.ownership(),
+        entry,
+        returned,
+    )? {
+        let (program, function, formatter) =
+            crate::ssa::unit_lower::constant::lower_owned_process_display(
+                unit,
+                entry.declaration(),
+                &route,
+            )
+            .map_err(map_lowering_error)?;
+        (program, function, Some(formatter))
+    } else {
+        let (program, function) =
+            lower_owned_unit_with_entry(unit, entry.declaration()).map_err(map_lowering_error)?;
+        (program, function, None)
+    };
+    let plan = process_entry::plan(&program, entry, function, returned, formatter)?;
+    Ok((program, plan))
+}
+
+/// 常量专用 owned-unit 的对应版本；语义同 [`owned_unit_process_program`]。
+pub(crate) fn const_owned_unit_process_program(
+    unit: &ConstOwnedCompilationUnitView<'_, '_>,
+    entry: NativeUnitEntry,
+) -> Result<(crate::ssa::model::Program, NativeEntryPlan), NativeObjectError> {
     let returned = process_entry::validate(unit.names(), unit.types(), entry)?;
     let (program, function, formatter) = if let Some(route) = process_entry::resolve_display(
         unit.names(),
@@ -525,10 +530,7 @@ pub fn emit_native_const_owned_unit_object(
         (program, function, None)
     };
     let plan = process_entry::plan(&program, entry, function, returned, formatter)?;
-    let temporary = SiblingObject::reserve(output)?;
-    llvm::emit_verified_object(&program, sources, plan, temporary.path())
-        .map_err(|error| map_backend_error(sources, &program, error))?;
-    temporary.commit(output)
+    Ok((program, plan))
 }
 
 pub(crate) fn validate_unit_entry(
@@ -757,25 +759,6 @@ impl SiblingObject {
         self.path.as_deref().expect("live sibling object")
     }
 
-    // Same-directory hard-link publication is create-if-absent: never fall back to rename.
-    // The target is committed at link success. Drop then best-effort removes the sibling name;
-    // cleanup failure cannot retroactively report publication failure after the target exists.
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn commit_new(self, output: &Path) -> Result<(), NativeObjectError> {
-        fs::hard_link(self.path(), output).map_err(|error| {
-            if error.kind() == ErrorKind::AlreadyExists {
-                NativeObjectError {
-                    kind: NativeObjectErrorKind::OutputAlreadyExists,
-                    span: None,
-                    detail: "create-only target already exists".to_owned(),
-                    diagnostic: None,
-                }
-            } else {
-                backend_io_error("publish new sibling object", error)
-            }
-        })
-    }
-
     fn commit(mut self, output: &Path) -> Result<(), NativeObjectError> {
         fs::rename(self.path(), output)
             .map_err(|error| backend_io_error("commit sibling object", error))?;
@@ -840,11 +823,3 @@ fn emit_two_source_parts(
         .map_err(|error| map_backend_error(sources, program, error))?;
     temporary.commit(output)
 }
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) mod d10_named_wrapper;
-
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) mod d10_named_after_child;
-
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) mod d10_split_entry;

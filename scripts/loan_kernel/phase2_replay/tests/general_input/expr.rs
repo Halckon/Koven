@@ -653,6 +653,16 @@ impl Builder<'_> {
                     Some(operand(found.receiver(), Borrow)),
                     vec![operand(found.key(), Borrow)],
                 )
+            } else if let Some(found) = typed.map_require_value(id) {
+                // Guide 12：`requireValue(key): borrow V from this` 交出借用结果，只在其延续已投影的
+                // 位置（借用局部初值）放行；其余延续由前端以 L0163/L0164 限制，报告范围外。
+                if self.allowed_borrow_call != Some(found.expression().expression()) {
+                    return Err("general: borrowed call result outside a proven return".into());
+                }
+                (
+                    Some(operand(found.receiver(), Borrow)),
+                    vec![operand(found.key(), Borrow)],
+                )
             } else if let Some(found) = typed.map_contains(id) {
                 (
                     Some(operand(found.receiver(), Borrow)),
@@ -888,23 +898,29 @@ impl Builder<'_> {
             }
             if operand.mode == ParameterMode::Borrow
                 && let Some((outer, parameter)) = operand.borrow_argument
-                && let Some((call, root)) = self.borrow_argument(operand.value, outer, parameter)?
+                && let Some(found) = self.borrow_argument(operand.value, outer, parameter)?
             {
                 // 借用调用的结果作为 Borrow 实参：先求值该调用，再把来源根作为本次调用的共享借用
                 // 保留到调用结束，与字段实参相同。
-                self.allowed_borrow_call = Some(call);
+                self.allowed_borrow_call = Some(found.call);
                 let inner = self.value(operand.value);
                 self.allowed_borrow_call = None;
                 inner?;
-                if let Some(Val::Place(local, at)) = self.name(root)? {
+                // 可空转换在实参处复制，借用随即结束（前端 `copies`），外层调用不保留来源。
+                if found.copies {
+                    continue;
+                }
+                if let Some(Val::Place(local, at)) = self.name(found.root)? {
+                    // 按来源链的一级字段保留，与借用局部、`for` 的持有粒度一致。
+                    let field = self.first_field(found.chain)?;
                     parameters.push(Parameter {
-                        ty: self.locals[local].ty,
+                        ty: field.map_or(self.locals[local].ty, |place| place.field.ty),
                         mode,
                     });
                     taken.push(Argument {
                         local,
                         span: at,
-                        field: None,
+                        field,
                         receiver: false,
                     });
                 }

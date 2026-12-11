@@ -166,7 +166,7 @@ LSan两组通过测试专用C入口和Linux linker `--wrap=main` 在worker执行
 默认stack/register/TLS扫描保留。线程创建/join失败直接成为普通执行错误，不触发退出时泄漏检测。
 Linux driver 对导出 Cargo 整体限时，并对 sanitizer 命令逐项限时；超时终止对应子进程组。
 普通 codegen suite 的 counter 调用没有独立期限。Linux test job 将源文件、IR、精确命令、版本和结果保留到 CI artifact。
-该必需步骤失败传递到 required summary，并覆盖 [V1 两个 conformance 程序的 rooted Unit 输入](../specs/active/0567-v1-release-evidence.md#v3-交接与验收表)。
+该必需步骤失败传递到 required summary，并覆盖全部十个 V1 conformance 程序 single/project 两种布局的 rooted Unit 输入（[SPEC-0567](../specs/active/0567-v1-release-evidence.md#v3-交接与验收表)、[SPEC-0925](../specs/active/0925-v1-program-sanitizers.md)）；导出端与生产 object 共用 `owned_unit_process_program` / `const_owned_unit_process_program` 规划进程入口，含用户 `Display` 的 `Result` 入口；`koven.concurrent` 等标准源按程序授权。
 本机已验证资源计数、三层 IR 检查与属性关闭红测；Linux CI实际通过8组ASan与4组LSan动态对照。
 LSan曾因残留主线程栈指针视为可达而漏报；worker入口已验证故意泄漏报告4字节/1对象，
 正常与关闭检测对照无报告。macOS仅有普通IR/counter测试证据，动态ASan/LSan未验收。

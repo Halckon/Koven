@@ -63,6 +63,7 @@
 [SPEC-0922：分支与嵌套块内的 owned Elvis 汇合](0922-nested-owned-elvis-join.md)。
 [SPEC-0923：解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）](0923-destructuring-nothing-source.md)。
 [SPEC-0924：无分量解构源类型统一报 L0172](0924-componentless-destructuring-sources.md)。
+[SPEC-0925：十个 V1 验收程序的 Linux ASan/LSan 证据](0925-v1-program-sanitizers.md)。
 [SPEC-0926：koven.io.File 便利文件读写](0926-file-io.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。

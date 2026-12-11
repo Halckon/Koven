@@ -8,10 +8,6 @@ mod build_artifacts;
 mod check_command;
 mod diagnostic_renderer;
 mod doc;
-#[cfg(feature = "d10-catalog-experiment")]
-mod experimental_d10_object;
-#[cfg(feature = "d10-catalog-experiment")]
-mod experimental_d10_split_object;
 mod format;
 mod linker;
 mod machine_diagnostic_renderer;
@@ -89,33 +85,12 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let rest = arguments.get(1..).unwrap_or(&[]);
     let route = lang_cli_kernel::subcommand_dispatch::classify_subcommand(
         arguments.first().and_then(|command| command.to_str()),
-        cfg!(feature = "d10-catalog-experiment"),
     );
     warn_missing_language_version(route, message_format, rest, stderr);
     let output = match route {
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Help => {
             let help = HELP.as_bytes().to_vec();
-            #[cfg(feature = "d10-catalog-experiment")]
-            let help = {
-                let mut help = help;
-                help.extend_from_slice(b"\nExperimental (builtin-only, object emission only):\n  kovenc experimental-d10-object <source.ko> --entry <name> -o <object>\n");
-                help.extend_from_slice(b"  kovenc experimental-d10-split-object <source1.ko> <source2.ko> --entry <name> -o <object>\n");
-                help
-            };
             CommandOutput::success(help)
-        }
-        #[cfg(feature = "d10-catalog-experiment")]
-        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10Object => {
-            experimental_d10_object::execute(rest, message_format)
-        }
-        #[cfg(feature = "d10-catalog-experiment")]
-        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10SplitObject => {
-            experimental_d10_split_object::execute(rest, message_format)
-        }
-        #[cfg(not(feature = "d10-catalog-experiment"))]
-        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10Object
-        | lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10SplitObject => {
-            unreachable!("experimental routes are disabled when feature is off")
         }
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::SourceSet => {
             source_set::execute(rest)

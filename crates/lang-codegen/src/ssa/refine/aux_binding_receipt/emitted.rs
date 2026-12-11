@@ -24,8 +24,6 @@ pub(crate) struct Receipt {
 pub(in crate::ssa::refine) struct Emitted {
     receipts: Vec<Receipt>,
     blocks: Vec<Option<BlockId>>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    literals: Vec<(InstructionId, Vec<u8>, EntityId)>,
 }
 impl Emitted {
     pub(in crate::ssa::refine) fn new(
@@ -66,27 +64,8 @@ impl Emitted {
         }
         Ok(Self {
             blocks: vec![None; receipts.len()],
-            #[cfg(feature = "d10-catalog-experiment")]
-            literals: Vec::new(),
             receipts,
         })
-    }
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ssa::refine) fn literal(
-        &mut self,
-        statement: &super::super::body::RStmt,
-        instruction: InstructionId,
-        current: &BTreeMap<Slot, EntityId>,
-    ) {
-        if self.receipts.is_empty() {
-            return;
-        }
-        if let ROp::StringLiteral { bytes, .. } = &statement.op
-            && let [slot] = statement.results.as_slice()
-            && let Some(entity) = current.get(slot)
-        {
-            self.literals.push((instruction, bytes.clone(), *entity));
-        }
     }
     fn frozen(
         p: &Plan,
@@ -200,15 +179,6 @@ impl Emitted {
             {
                 return Err(invalid(span));
             }
-        }
-        #[cfg(feature = "d10-catalog-experiment")]
-        for receipt in &self.receipts {
-            crate::ssa::d10_project_audit::aux_binding_consumption::record(
-                plans,
-                function,
-                receipt,
-                &self.literals,
-            );
         }
         #[cfg(test)]
         ci_tests::record(plans, function, &self.receipts, span);
@@ -328,71 +298,4 @@ fn validate_operation(
         _ => return Err(invalid(span)),
     }
     Ok(())
-}
-
-#[cfg(feature = "d10-catalog-experiment")]
-impl Receipt {
-    pub(crate) fn validate(
-        &self,
-        plans: &Plans,
-        function: &Function,
-        span: Span,
-    ) -> Result<(), LoweringError> {
-        let [p] = plans.entries.as_slice() else {
-            return Err(invalid(span));
-        };
-        if p.stage != 10
-            || !p.completed
-            || !p.retired
-            || !p.committed
-            || !p.consumer_authorized
-            || !p.drop_authorized
-            || !p.activated
-            || !p.source_authorized
-            || !p.auxiliary_authorized
-            || p.source_index > 1
-            || self.ids != p.ids
-            || self.callable != p.callable
-            || self.caller != function.id()
-            || self.binding != p.binding
-            || self.root != p.root
-            || self.source_call != p.source_call
-            || self.auxiliary_argument != p.auxiliary_argument
-            || self.consumer_call != p.consumer_call
-            || self.entry_statement != p.entry_statement
-            || self.completion_statement != p.completion_statement
-            || self.instructions.len() != 10
-            || self.entities.len() != 6
-        {
-            return Err(invalid(span));
-        }
-        let slots = [
-            p.owner,
-            p.place,
-            p.source,
-            p.auxiliary_place,
-            p.auxiliary,
-            p.result,
-        ];
-        let current: BTreeMap<_, _> = slots
-            .into_iter()
-            .zip(&self.entities)
-            .map(|(s, e)| s.map(|s| (s, *e)).ok_or_else(|| invalid(span)))
-            .collect::<Result<_, _>>()?;
-        if current.len() != 6 {
-            return Err(invalid(span));
-        }
-        let mut rebuilt = self.clone();
-        rebuilt.entities.clear();
-        rebuilt.instructions.clear();
-        for (role, id) in self.instructions.iter().enumerate() {
-            Emitted::frozen(p, &rebuilt, &current, span)?;
-            validate_operation(p, &mut rebuilt, role as u8, function, *id, &current, span)?;
-            rebuilt.instructions.push(*id);
-        }
-        if rebuilt.entities != self.entities {
-            return Err(invalid(span));
-        }
-        Ok(())
-    }
 }

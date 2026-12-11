@@ -31,8 +31,6 @@ pub(super) fn build_inner<'a>(
         mixed_loop_cleanup: mixed_loop_cleanup
             .map(partial_resource::mixed_loop_emission::State::new),
         body: RefinedBody {
-            #[cfg(feature = "d10-catalog-experiment")]
-            entry_borrows: Vec::new(),
             loan_plans: super::super::loan_receipt::Plans::new(inputs)?,
             receiver_plans: super::super::receiver_receipt::Plans::new(inputs)?,
             named_plans: super::super::named_receipt::Plans::new(inputs)?,
