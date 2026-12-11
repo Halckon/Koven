@@ -61,11 +61,13 @@ fn call_input(
                     local: 0,
                     span: site(source, "original.id"),
                     field: None,
+                    receiver: false,
                 },
                 Argument {
                     local: own_id,
                     span: span(call.end - 1 - own.len(), call.end - 1),
                     field: None,
+                    receiver: false,
                 },
             ],
             field,
@@ -208,6 +210,7 @@ fn a_direct_argument_with_the_same_root_still_requires_the_exact_parameter_type(
         unreachable!()
     };
     *call = Op::CallUnit {
+        reserved_receiver: false,
         callee: *callee,
         arguments: arguments.to_vec(),
     };

@@ -1,8 +1,8 @@
-# Koven v0.72：词法
+# Koven v0.74：词法
 
-> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审 Lexer、token、字面量、注释与词法恢复时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审 Lexer、token、字面量、注释与词法恢复时 · **唯一真源**：本页
 
-本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 词法错误与 Parser 交接
 
@@ -75,6 +75,7 @@ super       this        true
 
 ```
 value       loop        block       own         borrow      inout       move
+deinit      from
 ```
 
 - `value`：仅在类型声明起始处修饰 `value class` 时作为关键字；在成员名（如 `node.value`、`owner.value`）、函数参数名（如 `println(value: String)`、`Ok(value: T)`）或局部变量名时均为普通 `Identifier`。
@@ -82,6 +83,8 @@ value       loop        block       own         borrow      inout       move
 - `block`：按形状保留而非全局硬关键字；仅当未限定名 `block` 与 `{` 同行且位于语句起点时解析为显式词法作用域块 `Statement::Block`（表达式位置的 `block { ... }` 明确报 `L0009`，不回退为尾 lambda 调用）；在变量名（`val block`）、普通调用（`block(...)`、`block({ ... })`）与成员访问/调用（`obj.block { ... }`）中均为普通 `Identifier`（见[Block 与函数 Body](06-blocks-control-flow.md#block-与函数-body)）。
 - `own` / `borrow` / `inout`：仅在具名函数参数模式（如 `own x: T`、`borrow y: T`、`inout z: T`）、函数类型签名（如 `(own T) -> R`）或实例方法 receiver 声明的模式位置识别为模式关键字；在调用表达式或标识符位置（如 `borrow(x)`、`cell.borrow()`、`own()`）均为普通 `Identifier`。调用处不识别 `borrow` 模式标记。
 - `move`：仅在 lambda 表达式前缀（`move { ... }`）或逃逸函数类型前缀（`move () -> R`）识别为逃逸/移动捕获关键字；在成员名或方法调用位置（如 `player.move()`）均为普通 `Identifier`。
+- `deinit`：仅在普通 `class` body 成员起点处声明析构成员 `deinit() { ... }` 时识别为上下文关键字（见[Receiver Grammar](08-class-family-members.md#receiver-grammar)与[`deinit` 成员语法与资源析构契约](08-class-family-members.md#deinit-成员语法与资源析构契约)）；在其他语法位置为普通 `Identifier`。
+- `from`：仅在具名函数显式返回契约的 `borrow_return`（`: borrow T from source`）与 `carrier_return`（`: T from source`）来源子句位置识别为上下文关键字（见[声明语法](05-declarations-callables.md#声明语法)）；在其他语法位置为普通 `Identifier`。
 
 ### 表达式中缀与接口软关键字
 
@@ -117,7 +120,12 @@ reify
 - Koven 源文件必须是有效 UTF-8。文件加载器在进入 lexer 前拒绝非 UTF-8 字节；lexer
   处理 Unicode scalar 并使用已有的 UTF-8 字节 `Span`。
 - 非转义标识符的首字符匹配 ASCII `[A-Za-z_]`，后续字符匹配 ASCII
-  `[A-Za-z0-9_]*`。单独 `_` 也是普通标识符；v1 不为它赋予丢弃或通配含义。
+  `[A-Za-z0-9_]*`。单独 `_` 在词法阶段仍是普通 `Identifier`；在现行 v1 中仅于
+  [Loop 与迭代契约](06-blocks-control-flow.md#loop-与迭代契约)与
+  [借用式顺序容器迭代](12-collections-destructuring.md#循环-binding-与借用式解构)明确允许的
+  `for` 循环 binding（单名称 `_` 与顺序容器 `value class` 解构分量 `_`）中解释为丢弃占位符（不创建
+  symbol），其余位置维持各自既有规则（例如局部 `val` 解构与 `Map` 迭代仍不接受 `_`，也不提供通用
+  `val _ =` 匿名丢弃）。
   Unicode scalar 仍可出现在注释、`Char` 和 `String` 中，但不能组成标识符。
 - 标识符大小写敏感，不做 case folding。
 - lexer 必须先扫描完整标识符，再与硬关键字和未来保留字做大小写敏感的

@@ -1,10 +1,11 @@
 //! 调用实参的一级字段（字段级 place 提案 K1）。`Argument.field` 指向根局部的一级字段：同一根的整根
 //! 与任一字段重叠，同一字段与自身重叠，不同字段不重叠（Guide 10：首个不同字段代表可证明不重叠的
-//! 存储）；冲突矩阵不变。字段实参仍要求根可用；字段的可写性在 K2 之前保守地沿用根的可变性。
+//! 存储）；冲突矩阵不变。字段实参仍要求根可用。用例的字段按内联规则交付（可写性随根的可变性），
+//! 可写规则本身见 `field_writability`。
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{
-    Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
-    TypeClass,
+    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
+    Span, Statement, TypeClass,
 };
 use koven_offline_kernel::ownership::check_flow;
 
@@ -19,6 +20,14 @@ const RIGHT: Field = Field {
     ty: 1,
     span: Span { start: 6, end: 10 },
 };
+
+/// 按内联规则交付的字段：Inout 是否可写只看根的可变性。
+const fn inline(field: Field) -> FieldPlace {
+    FieldPlace {
+        field,
+        access: FieldAccess::Inline,
+    }
+}
 
 /// 一个实参：根局部、可选字段与形参模式。
 type Use = (usize, Option<Field>, Mode);
@@ -45,7 +54,8 @@ fn input(before: &[Op], uses: &[Use]) -> Input {
         .map(|(index, (local, field, _))| Argument {
             local: *local,
             span: at(index),
-            field: *field,
+            field: field.map(inline),
+            receiver: false,
         })
         .collect();
     let parameters = uses
@@ -57,6 +67,7 @@ fn input(before: &[Op], uses: &[Use]) -> Input {
         .collect();
     statements.push(Statement {
         op: Op::CallUnit {
+            reserved_receiver: false,
             callee: 0,
             arguments,
         },
@@ -169,15 +180,6 @@ fn a_field_argument_requires_the_root_to_be_available() {
     }
 }
 
-#[test]
-fn an_exclusive_field_borrow_requires_a_mutable_root_until_field_writability() {
-    assert_eq!(
-        verdict(&[], &[(1, Some(LEFT), Mode::Inout)]),
-        Some(("LOAN_IMMUTABLE", at(0).start))
-    );
-    assert_eq!(verdict(&[], &[(1, Some(LEFT), Mode::Shared)]), None);
-}
-
 fn invalid(input: Input) -> bool {
     matches!(check_flow(input), Err(Failure::Invalid(_)))
 }
@@ -185,8 +187,11 @@ fn invalid(input: Input) -> bool {
 #[test]
 fn field_arguments_are_validated() {
     use Mode::{Inout, Own, Shared};
-    // Own 实参只能交付整根。
-    assert!(invalid(input(&[], &[(0, Some(LEFT), Own)])));
+    // Own 实参交付整根，带字段时只能复制 Copyable 字段（见 `field_copies`）。
+    assert!(invalid(input(
+        &[],
+        &[(0, Some(Field { ty: 0, ..LEFT }), Own)]
+    )));
     // 字段的所属类型须是根的类型。
     let foreign = Field { owner: 1, ..LEFT };
     assert!(invalid(input(&[], &[(0, Some(foreign), Shared)])));
@@ -211,57 +216,26 @@ fn field_arguments_are_validated() {
 }
 
 #[test]
-fn only_call_arguments_carry_fields() {
-    fn field(local: usize) -> Argument {
-        Argument {
-            local,
-            span: Span { start: 20, end: 21 },
-            field: Some(LEFT),
-        }
-    }
-    for ops in [
-        vec![Op::ReplaceFrom {
-            source: field(1),
-            to: 0,
-        }],
-        // 借用局部须在返回前关闭，否则会因另一原因无效。
-        vec![
-            Op::BorrowOpen {
-                borrow: 0,
-                source: field(0),
-            },
-            Op::BorrowClose(0),
-        ],
-    ] {
+fn assignment_sources_do_not_carry_fields() {
+    // 资源赋值的 RHS 交付整个局部；借用局部的字段来源见 `field_holds`。
+    let assign = |field| {
         let mut input = input(&[], &[]);
         input.blocks[0].statements.pop();
-        let mut whole = input.clone();
-        for op in &ops {
-            let statement = |op: &Op, with_field| Statement {
-                op: match (op, with_field) {
-                    (Op::ReplaceFrom { to, .. }, false) => Op::ReplaceFrom {
-                        source: Argument {
-                            field: None,
-                            ..field(1)
-                        },
-                        to: *to,
-                    },
-                    (Op::BorrowOpen { borrow, .. }, false) => Op::BorrowOpen {
-                        borrow: *borrow,
-                        source: Argument {
-                            field: None,
-                            ..field(0)
-                        },
-                    },
-                    _ => op.clone(),
+        input.blocks[0].statements.push(Statement {
+            op: Op::ReplaceFrom {
+                source: Argument {
+                    local: 1,
+                    span: Span { start: 20, end: 21 },
+                    field,
+                    receiver: false,
                 },
-                span: Span { start: 20, end: 21 },
-            };
-            input.blocks[0].statements.push(statement(op, true));
-            whole.blocks[0].statements.push(statement(op, false));
-        }
-        assert!(invalid(input), "{ops:?}");
-        // 同样的操作交付整根时有效。
-        assert!(check_flow(whole).is_ok(), "{ops:?}");
-    }
+                to: 0,
+            },
+            span: Span { start: 20, end: 21 },
+        });
+        input
+    };
+    assert!(invalid(assign(Some(inline(LEFT)))));
+    // 同样的赋值交付整根时有效。
+    assert!(check_flow(assign(None)).is_ok());
 }

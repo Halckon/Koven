@@ -169,6 +169,7 @@ impl Source<'_> {
                     local,
                     span: bytes(init.span()),
                     field: None,
+                    receiver: false,
                 }),
             )
         } else {
@@ -230,6 +231,7 @@ impl Source<'_> {
             local,
             span: bytes(self.expression(value)?.span()),
             field: None,
+            receiver: false,
         })
     }
 
@@ -300,11 +302,13 @@ impl Source<'_> {
                     entry.insert(self.sink(target, ty)?);
                 }
                 Ok(Some(Op::CallUnit {
+                    reserved_receiver: false,
                     callee,
                     arguments: vec![Argument {
                         local,
                         span: bytes(self.expression(value)?.span()),
                         field: None,
+                        receiver: false,
                     }],
                 }))
             }

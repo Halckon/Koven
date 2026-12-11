@@ -373,6 +373,7 @@ impl<'a> Source<'a> {
                     local: from,
                     span: bytes(rhs.span()),
                     field: None,
+                    receiver: false,
                 },
                 to: slot,
             }
@@ -537,6 +538,7 @@ impl<'a> Source<'a> {
                 local,
                 span,
                 field: None,
+                receiver: false,
             };
             Ok((
                 argument,
@@ -559,6 +561,7 @@ impl<'a> Source<'a> {
         let (op, field_use) = match (first_field, second_field) {
             (None, None) => (
                 Op::CallUnit {
+                    reserved_receiver: false,
                     callee: 0,
                     arguments: vec![first, second],
                 },

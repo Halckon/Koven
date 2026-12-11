@@ -73,7 +73,10 @@ fn frozen_call_moves_the_selected_argument_and_the_loan_ends_before_return() {
         (&first.op, &second.op),
         (Op::Init(0), Op::Init(1))
     ));
-    let Op::CallUnit { callee, arguments } = &call.op else {
+    let Op::CallUnit {
+        callee, arguments, ..
+    } = &call.op
+    else {
         panic!("expected a synchronous call")
     };
     let args: Vec<_> = arguments.iter().map(|a| (a.local, a.span)).collect();

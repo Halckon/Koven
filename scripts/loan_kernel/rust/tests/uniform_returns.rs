@@ -62,11 +62,13 @@ fn input_with_locals(blocks: Vec<Block>, locals: usize) -> Input {
 
 fn call(callee: usize, local: usize) -> Op {
     Op::CallUnit {
+        reserved_receiver: false,
         callee,
         arguments: vec![Argument {
             local,
             span: SITE,
             field: None,
+            receiver: false,
         }],
     }
 }

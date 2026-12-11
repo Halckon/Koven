@@ -9,7 +9,7 @@
 | 状态 | `done` |
 | Goal ID | `KOV-P3-211` |
 | 所属 Phase | Phase 3 |
-| 语言规范 | [现行 v0.37 §37](../../guide/12-collections-destructuring.md#37-借用式顺序容器迭代-provider) |
+| 语言规范 | [现行 v0.37 §37](../../guide/12-collections-destructuring.md#借用式顺序容器迭代-provider) |
 | 批准依据 | 2026-09-19 用户明确启用 v0.37；按持续 Goal 顺序推进 |
 | 前置 Spec | SPEC-0029、0030、0032、0179 `done` |
 | 前置 ADR | [ADR-0023](../../adr/accepted/0023-borrowed-sequential-iteration-provider.md) `accepted` |

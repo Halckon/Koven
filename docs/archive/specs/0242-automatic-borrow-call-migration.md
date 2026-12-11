@@ -7,7 +7,7 @@
 | 状态 | `done` |
 | Goal ID | `KOV-P1-242` |
 | 所属 Phase | Phase 1；Phase 2/3 与 native/CLI 回归 |
-| 语言规范 | [调用实参](../../guide/07-calls-lambdas-closures.md#typed-call-argument)、[v0.40 迁移](../../guide/15-conformance-and-staging.md#v040-迁移与未完成边界) |
+| 语言规范 | [调用实参](../../guide/07-calls-lambdas-closures.md#typed-call-argument)、[v0.40 迁移](../guides/v0.40/15-conformance-and-staging.md#v040-迁移与未完成边界) |
 | 批准依据 | 2026-10-01 用户已启用 v0.40，并授权 SPEC-0241/0242 联合发布 |
 | 前置 Spec / ADR | SPEC-0235 已启用 Guide v0.40；不新增 ADR |
 | 阻塞项 | 本地扩大验证已完成；联合 PR CI 尚未完成，既有失败不得隐藏 |

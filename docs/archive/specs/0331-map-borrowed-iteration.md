@@ -11,7 +11,7 @@
 | 分支 | `feature/spec-0331-map-borrowed-iteration` |
 | 批准依据 | 用户同意 PR117 正常合并并保留分支，随后以新 Spec 推进 Map 借用遍历 |
 | 前置 Spec | [SPEC-0291 插入序共享存储与 consume](../../specs/active/0291-readonly-map-construction.md)，只承接已交付能力，不将其 active 待项改记完成 |
-| 语言规范 | [Guide12 Map 独立迭代合同](../../guide/12-collections-destructuring.md#整数-range-与-map-的独立迭代合同)、[provider 清理](../../guide/12-collections-destructuring.md#373-source-loan退出清理与冲突) |
+| 语言规范 | [Guide12 Map 独立迭代合同](../../guide/12-collections-destructuring.md#整数-range-与-map-的独立迭代合同)、[provider 清理](../../guide/12-collections-destructuring.md#source-loan退出清理与冲突) |
 | 影响范围 | frontend typed/ownership、typed SSA/verifier、LLVM、普通与 CI-only 测试 |
 | 语言语义变更 | 否 |
 

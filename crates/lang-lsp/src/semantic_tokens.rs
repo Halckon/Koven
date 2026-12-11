@@ -10,7 +10,7 @@ use lang_frontend::{
     },
     parser::{ClassifierKind, Item, NameMarker, ParsedFile, VariableKind},
     source::{SourceId, Span},
-    type_checking::CompilationUnitTypes,
+    type_checking::{CompilationUnitTypes, NominalKind},
 };
 use lsp_types::{
     SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensDelta,
@@ -174,13 +174,18 @@ pub(crate) fn semantic_tokens_full(
                     )?;
                 }
             }
+            let member_static = if nominal.kind() == NominalKind::Object {
+                MOD_STATIC
+            } else {
+                0
+            };
             for member in nominal.members() {
                 if member.name_span().source_id() == source_id {
                     record_span(
                         sources,
                         member.name_span(),
                         TT_METHOD,
-                        MOD_DECLARATION,
+                        MOD_DECLARATION | member_static,
                         &mut raw,
                     )?;
                 }
@@ -268,12 +273,19 @@ pub(crate) fn semantic_tokens_full(
                     Some(Namespace::Value) => TT_FUNCTION,
                     None => continue,
                 };
-                record_span(sources, reference.span(), tt, MOD_DEFAULT_LIBRARY, &mut raw)?;
+                let mut mods = MOD_DEFAULT_LIBRARY;
+                if import_alias_spans.contains(&reference.span()) {
+                    mods |= MOD_DECLARATION;
+                }
+                record_span(sources, reference.span(), tt, mods, &mut raw)?;
             }
             UnitReferenceTarget::Declaration(decl_id) => {
                 if let Some(key) = decl_by_id.get(decl_id)
-                    && let Some(&(tt, mods)) = target_index.get(key)
+                    && let Some(&(tt, mut mods)) = target_index.get(key)
                 {
+                    if import_alias_spans.contains(&reference.span()) {
+                        mods |= MOD_DECLARATION;
+                    }
                     record_span(sources, reference.span(), tt, mods, &mut raw)?;
                 }
             }
@@ -440,11 +452,11 @@ fn build_target_index(
 ) -> BTreeMap<TargetKey, (u32, u32)> {
     let mut index: BTreeMap<TargetKey, (u32, u32)> = BTreeMap::new();
 
-    // 1. Local symbols across all source units.
+    // 1. Local symbols across all source units (include synthetic implicit lambda param `it` so references highlight as PARAMETER).
     for unit_names in names.source_units() {
         let su = unit_names.source_unit();
         for sym in unit_names.resolution().symbols() {
-            if !sym.is_synthetic()
+            if (!sym.is_synthetic() || sym.kind() == FrontSymbolKind::LambdaParameter)
                 && let Some((tt, mut mods)) =
                     classify_local_symbol(sym.kind(), sym.span(), mutable_spans)
             {
@@ -486,8 +498,16 @@ fn build_target_index(
                     (TT_ENUM_MEMBER, MOD_STATIC | extra),
                 );
             }
+            let member_static = if nominal.kind() == NominalKind::Object {
+                MOD_STATIC
+            } else {
+                0
+            };
             for member in nominal.members() {
-                index.insert(target_key(su, member.name_span()), (TT_METHOD, extra));
+                index.insert(
+                    target_key(su, member.name_span()),
+                    (TT_METHOD, extra | member_static),
+                );
             }
             for member in nominal.companion_members() {
                 index.insert(
@@ -622,6 +642,7 @@ fn classify_declaration(
             }
             (TT_CLASS, 0)
         }
+        FrontSymbolKind::ObjectValue => (TT_CLASS, 0),
         FrontSymbolKind::EnumVariant => (TT_ENUM_MEMBER, MOD_STATIC),
         FrontSymbolKind::Field => (TT_PROPERTY, 0),
         FrontSymbolKind::TypeParameter => (TT_TYPE_PARAMETER, 0),
@@ -643,27 +664,37 @@ fn collect_companion_constant_spans(parsed_files: &[ParsedFile]) -> Vec<Span> {
     let mut out = Vec::new();
     for parsed in parsed_files {
         for (_, node) in parsed.ast().items().iter() {
-            if let Item::Companion(comp) = node.payload() {
-                for &member_id in &comp.body.members {
-                    let Ok(member_node) = parsed.ast().items().get(member_id) else {
-                        continue;
-                    };
-                    let payload = match member_node.payload() {
-                        Item::Modified { declaration, .. } => parsed
-                            .ast()
-                            .items()
-                            .get(*declaration)
-                            .ok()
-                            .map(|n| n.payload()),
-                        other => Some(other),
-                    };
-                    if let Some(Item::Constant {
-                        name: NameMarker::Present(s),
-                        ..
-                    }) = payload
-                    {
-                        out.push(*s);
-                    }
+            let member_ids: Option<&[lang_frontend::ast::ItemId]> = match node.payload() {
+                Item::Companion(comp) => Some(&comp.body.members),
+                Item::Classifier(classifier)
+                    if matches!(classifier.kind, ClassifierKind::Object { .. }) =>
+                {
+                    classifier.body.as_ref().map(|b| b.members.as_slice())
+                }
+                _ => None,
+            };
+            let Some(member_ids) = member_ids else {
+                continue;
+            };
+            for &member_id in member_ids {
+                let Ok(member_node) = parsed.ast().items().get(member_id) else {
+                    continue;
+                };
+                let payload = match member_node.payload() {
+                    Item::Modified { declaration, .. } => parsed
+                        .ast()
+                        .items()
+                        .get(*declaration)
+                        .ok()
+                        .map(|n| n.payload()),
+                    other => Some(other),
+                };
+                if let Some(Item::Constant {
+                    name: NameMarker::Present(s),
+                    ..
+                }) = payload
+                {
+                    out.push(*s);
                 }
             }
         }

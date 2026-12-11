@@ -1,7 +1,7 @@
 //! 表达式投影：求值次序上的读取、移交与调用；控制流见 `control`。
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, Edge, Mode, Op, Parameter, Span};
+use koven_offline_kernel::input::{Argument, Edge, Mode, Op, Parameter, Span, TypeClass};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitReferenceTarget,
@@ -28,6 +28,7 @@ fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
         mode,
         marker: None,
         receiver: false,
+        two_phase: false,
         borrow_argument: None,
     }
 }
@@ -40,24 +41,15 @@ struct Operand {
     /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
     /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
     receiver: bool,
+    /// 是否为方法调用（用户方法或内建操作）的 receiver：Inout 时按 Guide 10 两阶段借用投影。索引赋值
+    /// `m[k] = v` 的 receiver 不是方法调用，不适用。
+    two_phase: bool,
     /// 无 receiver、指向源码声明的一般调用的实参：外层调用与形参类型。只有这里的借用调用
     /// 结果可作 Borrow 实参投影；内建操作与方法调用中的同类写法前端报 L0163/L0164。
     borrow_argument: Option<(ExpressionId, UnitTypeId)>,
 }
 
 impl Builder<'_> {
-    /// 名称是否解析到以 `var` 声明的 Copyable 局部。
-    fn copyable_var(&self, expr: ExpressionId) -> Result<bool, String> {
-        let node = self.src.expression(expr)?;
-        if !matches!(node.payload(), Expression::Name) {
-            return Ok(false);
-        }
-        let refs = self.src.names.references_at(self.src.unit, node.span());
-        Ok(matches!(refs, [reference]
-            if matches!(reference.target(), UnitReferenceTarget::Symbol(symbol)
-                if self.copyable_vars.contains(symbol))))
-    }
-
     /// 名称解析到跟踪槽或借用形参时返回对应来源；其他表达式返回 None。
     pub(super) fn name(&self, expr: ExpressionId) -> Result<Option<Val>, String> {
         let node = self.src.expression(expr)?;
@@ -107,6 +99,27 @@ impl Builder<'_> {
                     self.name(id)?,
                     Some(Val::Place(..) | Val::Borrowed | Val::Loan(..))
                 )
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 同 `touches`，但不计 Copyable 跟踪槽：对它们的移出是复制（K4），不改变可用性。
+    fn touches_moved(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        for (id, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && match self.name(id)? {
+                    Some(Val::Place(local, _)) => {
+                        self.types[self.locals[local].ty] != TypeClass::Copyable
+                    }
+                    Some(Val::Borrowed | Val::Loan(..)) => true,
+                    _ => false,
+                }
             {
                 return Ok(true);
             }
@@ -197,7 +210,8 @@ impl Builder<'_> {
         while let Expression::Group { expression } = self.src.expression(current)?.payload() {
             current = *expression;
         }
-        // `!!` 与 `?:` 在值位置移出其左操作数；投影只把它们当作读取，触及跟踪值时报告范围外。
+        // `!!` 与 `?:` 在值位置移出其左操作数；投影只把它们当作读取，触及移动专属的跟踪值时报告
+        // 范围外（Copyable 跟踪槽的移出是复制）。
         if matches!(
             self.src.expression(current)?.payload(),
             Expression::NonNullAssert { .. }
@@ -205,7 +219,7 @@ impl Builder<'_> {
                     operator: BinaryOperator::Elvis,
                     ..
                 }
-        ) && self.touches(current)?
+        ) && self.touches_moved(current)?
         {
             return Err("general: non-null or elvis operand moves a tracked value".into());
         }
@@ -327,11 +341,12 @@ impl Builder<'_> {
                 }) {
                     return Err("general: lambda writes a captured place".into());
                 }
+                self.reject_opaque_lambda(expr)?;
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
             Expression::NonNullAssert { operand, .. } => {
                 // 前端在读取位置（成员 receiver、Borrow 实参、条件）同样把 `!!` 的操作数移出。
-                if self.touches(*operand)? {
+                if self.touches_moved(*operand)? {
                     return Err("general: non-null or elvis operand moves a tracked value".into());
                 }
                 // 被包住的若是移动专属字段或元素（根可以是临时值），即部分移出（L0132、L0136）。
@@ -352,7 +367,7 @@ impl Builder<'_> {
             } => {
                 let (left, right, operator) = (*left, *right, *operator);
                 if operator == BinaryOperator::Elvis
-                    && (self.touches(left)? || self.touches(right)?)
+                    && (self.touches_moved(left)? || self.touches_moved(right)?)
                 {
                     // `?:` 即使在读取位置也会移出被选中的臂（前端 L0131），各臂交出的值去向未建模。
                     return Err("general: non-null or elvis operand moves a tracked value".into());
@@ -463,6 +478,10 @@ impl Builder<'_> {
         self.reject_component_move(value)?;
         let rhs = self.value(value)?;
         match self.name(target)? {
+            // Copyable 跟踪槽的赋值与复合赋值都是一次整值写入（K5），可写性由内核判定。
+            Some(Val::Place(to, _)) if self.types[self.locals[to].ty] == TypeClass::Copyable => {
+                self.write_whole(target, to, rhs, span)?;
+            }
             Some(Val::Place(to, _)) => {
                 if operator != AssignmentOperator::Assign {
                     return Err("general: compound assignment to a tracked value".into());
@@ -484,6 +503,7 @@ impl Builder<'_> {
                                 local,
                                 span: at,
                                 field: None,
+                                receiver: false,
                             },
                             to,
                         },
@@ -499,23 +519,13 @@ impl Builder<'_> {
             Some(Val::Borrowed) => return Err("general: assigns to a borrowed parameter".into()),
             Some(Val::Loan(..)) => return Err("general: assigns to a borrow local".into()),
             _ => {
-                // 成员、元素、形参与 `val` 的写入需要可变性与独占访问检查，根级模型未表达，
-                // 报告范围外；只保留对 `var` Copyable 局部的整值写入。
-                if !self.copyable_var(target)? {
-                    return Err("general: writes into a place other than a var local".into());
+                // 跟踪槽的一级字段写入（K5）。
+                if self.write_field(target, rhs, span)? {
+                    return Ok(());
                 }
-                // 写入未跟踪位置（字段、元素或 Copyable 局部）：跟踪值整值移入。
-                match rhs {
-                    Val::Place(local, at) => self.push(Op::Move(local), at),
-                    Val::Borrowed => {
-                        return Err("general: stores a borrowed parameter".into());
-                    }
-                    Val::Loan(..) => return Err("general: stores a borrow local".into()),
-                    Val::Other => {}
-                }
-                if !matches!(self.name(target)?, Some(Val::Other)) {
-                    self.read_expr(target)?;
-                }
+                // 其余目标（多级字段、元素、移动专属值的成员等）需要的可写性与独占访问检查未建模，
+                // 报告范围外。名称目标都是独占位置，已建槽（K5）。
+                return Err("general: writes into an untracked place".into());
             }
         }
         Ok(())
@@ -547,6 +557,7 @@ impl Builder<'_> {
                         mode: receiver.mode(),
                         marker: None,
                         receiver: true,
+                        two_phase: true,
                         borrow_argument: None,
                     });
                 }
@@ -577,6 +588,7 @@ impl Builder<'_> {
                         _ => None,
                     },
                     receiver: false,
+                    two_phase: false,
                     borrow_argument: free.then_some((expr, binding.parameter_type())),
                 });
             }
@@ -589,6 +601,7 @@ impl Builder<'_> {
                     mode: argument.mode(),
                     marker: None,
                     receiver: false,
+                    two_phase: false,
                     borrow_argument: None,
                 });
             }
@@ -625,6 +638,7 @@ impl Builder<'_> {
                         mode: *mode,
                         marker: None,
                         receiver: false,
+                        two_phase: false,
                         borrow_argument: None,
                     })
                     .collect();
@@ -711,6 +725,10 @@ impl Builder<'_> {
         {
             return Err("general: intrinsic arguments differ from its fact".into());
         }
+        let receiver = receiver.map(|receiver| Operand {
+            two_phase: true,
+            ..receiver
+        });
         Ok(Some(receiver.into_iter().chain(rest).collect()))
     }
 
@@ -727,11 +745,16 @@ impl Builder<'_> {
         }
         for step in &self.blocks[check.block].statements[check.from..] {
             let shared_only = match &step.op {
-                Op::CallUnit { callee, arguments } => arguments
+                // 字段复制（带字段的 Own 实参）也是只读访问。
+                Op::CallUnit {
+                    callee, arguments, ..
+                } => arguments
                     .iter()
                     .zip(&self.callees[*callee])
                     .all(|(argument, parameter)| {
-                        !check.roots.contains(&argument.local) || parameter.mode == Mode::Shared
+                        !check.roots.contains(&argument.local)
+                            || parameter.mode == Mode::Shared
+                            || parameter.mode == Mode::Own && argument.field.is_some()
                     }),
                 Op::BorrowUse(_) => true,
                 // 以下两臂对根的放行与拒绝是防御性的：现有投影在这些操作触及根之前已由其他规则
@@ -767,6 +790,9 @@ impl Builder<'_> {
         // 建模前报告范围外。
         let mut folded = Vec::new();
         let mut exclusive_fields = Vec::new();
+        // 第一个实参是跟踪槽的 Inout receiver（Guide 10 两阶段）：实参求值期间 Reserved，由内核按
+        // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
+        let mut reserved_receiver = false;
         for operand in operands {
             self.verify_shared_reuse(shared_check.take())?;
             let mode = match operand.mode {
@@ -774,25 +800,34 @@ impl Builder<'_> {
                 ParameterMode::Borrow => Mode::Shared,
                 ParameterMode::Inout => Mode::Inout,
             };
-            // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1）。
+            // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1），Inout
+            // 字段的可写性由内核按字段的可写规则判定（K2）。作为值实参的 Copyable 字段是复制，交给
+            // 内核按同一调用中已生效的重叠 Inout 判定（`inown(&c.n, c.m)`）；移动专属字段沿用原有处理。
             // 字段 receiver（`h.p.step()`）首版不投影。
-            if operand.mode != ParameterMode::Value
-                && !operand.receiver
-                && let Some((local, field, mut at)) =
-                    self.field_argument(operand.value, operand.mode == ParameterMode::Inout)?
+            if !operand.receiver
+                && let Some((local, field, mut at)) = self.field_argument(operand.value)?
+                && (operand.mode != ParameterMode::Value
+                    || self.types[field.field.ty] == TypeClass::Copyable)
             {
-                // 独占借用的诊断位于 `&`，与整根实参相同。
+                // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
+                // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
                 if let Some(start) = operand.marker {
                     at.start = start;
+                } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
+                    at.start = bytes(self.src.expression(operand.value)?.span()).start;
                 }
                 if mode == Mode::Inout {
                     exclusive_fields.push(local);
                 }
-                parameters.push(Parameter { ty: field.ty, mode });
+                parameters.push(Parameter {
+                    ty: field.field.ty,
+                    mode,
+                });
                 taken.push(Argument {
                     local,
                     span: at,
                     field: Some(field),
+                    receiver: false,
                 });
                 continue;
             }
@@ -817,6 +852,7 @@ impl Builder<'_> {
                     local,
                     span: at,
                     field: None,
+                    receiver: false,
                 });
                 folded.push(local);
                 continue;
@@ -828,11 +864,11 @@ impl Builder<'_> {
             if self.name(operand.value)?.is_none() {
                 let mut roots = Vec::new();
                 // 先查每个被触及的保留的模式，再去重：同一根先 Shared、后 Own/Inout 保留时也要拒绝。
-                for (parameter, argument) in parameters.iter().zip(&taken) {
+                for (index, (parameter, argument)) in parameters.iter().zip(&taken).enumerate() {
                     if !self.mentions(operand.value, &[argument.local])? {
                         continue;
                     }
-                    if parameter.mode != Mode::Shared {
+                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0) {
                         return Err(
                             "general: operand touches a root reserved by the same call".into()
                         );
@@ -869,6 +905,7 @@ impl Builder<'_> {
                         local,
                         span: at,
                         field: None,
+                        receiver: false,
                     });
                 }
                 continue;
@@ -876,13 +913,13 @@ impl Builder<'_> {
             match self.value(operand.value)? {
                 Val::Place(local, mut at) => {
                     // Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，
-                    // 而内核的 Inout 同时要求可变；不可变根上的 Inout receiver 报告范围外。
-                    if operand.receiver
-                        && operand.mode == ParameterMode::Inout
-                        && !self.locals[local].mutable
-                    {
-                        return Err("general: inout receiver on an immutable binding".into());
+                    // 由内核按根能力判定（K3）；其余 receiver 与显式 `&p` 按整根可变性判定。
+                    if operand.two_phase && mode == Mode::Inout {
+                        reserved_receiver = true;
                     }
+                    let receiver = operand.receiver
+                        && mode == Mode::Inout
+                        && self.class_handle(operand.value)?;
                     if let Some(start) = operand.marker {
                         at.start = start;
                     }
@@ -894,6 +931,7 @@ impl Builder<'_> {
                         local,
                         span: at,
                         field: None,
+                        receiver,
                     });
                     if mode == Mode::Own
                         && let Some((_, owned)) = self.pending.last_mut()
@@ -902,6 +940,7 @@ impl Builder<'_> {
                             local,
                             span: at,
                             field: None,
+                            receiver: false,
                         });
                     }
                 }
@@ -927,6 +966,7 @@ impl Builder<'_> {
                 Op::CallUnit {
                     callee,
                     arguments: taken,
+                    reserved_receiver,
                 },
                 span,
             );

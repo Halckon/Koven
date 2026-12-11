@@ -1,0 +1,275 @@
+//! 通用投影：写入（字段级 place 提案 K5）。跟踪槽一级 Copyable 字段的赋值 `r.f = v` 与 Copyable 跟踪槽的
+//! 整值赋值投影为 `Op::Write`：可写性按字段可写规则与根判定（L0134，先于其余判定），与持有中的借用
+//! 局部冲突（L0135），根须可用（L0131）。赋值目标及字段赋值目标的根是独占位置，其中的 Copyable 局部
+//! 与形参建跟踪槽。期望值与固定前端（`analyze_basic_unit_ownership`）逐例对照，注释为前端诊断；偏移
+//! 从 `fun f` 起算，None 为双方接受。
+mod general_input;
+#[allow(dead_code)]
+mod host;
+#[allow(dead_code)]
+#[path = "host/output.rs"]
+mod output_host;
+
+use general_input::project;
+use koven_offline_kernel::Failure;
+use koven_offline_kernel::ownership::check_flow;
+
+const PRE: &str = "class R(val id: Int)\n\
+class C(var n: Int, val k: Int, var r: R)\n\
+class H(var c: C)\n\
+value class V(var a: Int, val b: Int)\n\
+fun take(own c: C) {}\n\
+fun look(c: C) {}\n\
+fun lookn(n: Int) {}\n\
+fun two(inout a: Int, b: Int) {}\n\
+fun takev(own v: V) {}\n\
+fun lookv(v: V) {}\n\
+class L(var xs: MutableList<Int>, var n: Int)\n\
+fun bumpr(inout r: IntRange) {}\n\
+fun lookr(r: IntRange) {}\n";
+
+const C: &str = "val c = C(1, 2, R(1));";
+
+/// 内核结论（拒绝码与相对 `fun f` 的偏移，None 为接受）与跟踪槽数。
+type Projected = (Option<(&'static str, usize)>, usize);
+
+fn projected(function: &str) -> Result<Projected, String> {
+    let source = format!("{PRE}{}\n", function.replace("$C", C));
+    let base = source.rfind("fun f").expect("测试函数");
+    let projection = project(&source, "f")?;
+    let verdict = match check_flow(projection.input) {
+        Ok(()) => None,
+        Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
+        Err(other) => panic!("{function}: {other:?}"),
+    };
+    Ok((verdict, projection.tracked))
+}
+
+fn judged(function: &str) -> Option<(&'static str, usize)> {
+    let (verdict, tracked) = projected(function).unwrap_or_else(|e| panic!("{function}: {e}"));
+    assert!(tracked > 0, "{function}");
+    verdict
+}
+
+#[test]
+fn a_field_write_needs_a_writable_field() {
+    for (function, expected) in [
+        // 普通 class 的 `var` 字段：根能力不是 Shared 即可写。
+        ("fun f() { $C c.n = 5 }", None),
+        ("fun f(own c: C) { c.n = 5 }", None),
+        ("fun f(inout c: C) { c.n = 5 }", None),
+        ("fun f() { $C c.n += 1 }", None),
+        ("fun f() { $C c.n = c.n + 1 }", None),
+        ("fun f() { $C while (c.n < 3) { c.n = c.n + 1 } }", None),
+        // 内联 value 的 `var` 字段：根须可变；复制给 Own 形参不移出。
+        ("fun f() { var v = V(1, 2); v.a = 3 }", None),
+        ("fun f(inout v: V) { v.a = 3 }", None),
+        ("fun f() { var v = V(1, 2); takev(v); v.a = 3 }", None),
+        ("fun f() { var v = V(1, 2); v.a += v.b }", None),
+        // L0134：Borrow（含省略模式）形参、`val` 字段、内联 value 的不可变根。
+        ("fun f(c: C) { c.n = 5 }", Some(("LOAN_IMMUTABLE", 14))),
+        (
+            "fun f(borrow c: C) { c.n = 5 }",
+            Some(("LOAN_IMMUTABLE", 21)),
+        ),
+        ("fun f() { $C c.k = 5 }", Some(("LOAN_IMMUTABLE", 33))),
+        (
+            "fun f() { val v = V(1, 2); v.a = 3 }",
+            Some(("LOAN_IMMUTABLE", 27)),
+        ),
+        (
+            "fun f() { var v = V(1, 2); v.b = 3 }",
+            Some(("LOAN_IMMUTABLE", 27)),
+        ),
+        ("fun f(v: V) { v.a = 3 }", Some(("LOAN_IMMUTABLE", 14))),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_whole_copyable_write_needs_a_mutable_root() {
+    for (function, expected) in [
+        ("fun f(inout x: Int) { x = 1 }", None),
+        ("fun f(inout x: Int) { x += 1 }", None),
+        ("fun f(inout v: V) { v = V(1, 2) }", None),
+        ("fun f() { var n = 1; n = 2 }", None),
+        // L0134：Borrow 与 Own 形参、`val` 局部。
+        ("fun f(x: Int) { x = 1 }", Some(("LOAN_IMMUTABLE", 16))),
+        ("fun f(own x: Int) { x = 1 }", Some(("LOAN_IMMUTABLE", 20))),
+        ("fun f(v: V) { v = V(1, 2) }", Some(("LOAN_IMMUTABLE", 14))),
+        ("fun f() { val n = 1; n = 2 }", Some(("LOAN_IMMUTABLE", 21))),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_write_needs_an_available_root_and_leaves_it_available() {
+    for (function, expected) in [
+        ("fun f() { $C look(c); c.n = 5; look(c) }", None),
+        ("fun f(): Int { $C c.n = 5; return c.n }", None),
+        (
+            "fun f() { var c = C(1, 2, R(1)); c.n = 5; c = C(2, 3, R(2)); c.n = 6 }",
+            None,
+        ),
+        // L0131 `c.n`：根已移出。
+        (
+            "fun f() { $C take(c); c.n = 5 }",
+            Some(("LOAN_UNAVAILABLE", 42)),
+        ),
+        (
+            "fun f() { $C val d = c; c.n = 5 }",
+            Some(("LOAN_UNAVAILABLE", 44)),
+        ),
+        (
+            "fun f() { $C c.n = 5; take(c); c.n = 6 }",
+            Some(("LOAN_UNAVAILABLE", 51)),
+        ),
+        // L0131 `c`：只在一个分支中移出。
+        (
+            "fun f() { $C if (true) { c.n = 5 } else { take(c) }; look(c) }",
+            Some(("LOAN_UNAVAILABLE", 78)),
+        ),
+        // L0134 `c.k`：可写性先于可用性。
+        (
+            "fun f() { $C take(c); c.k = 5 }",
+            Some(("LOAN_IMMUTABLE", 42)),
+        ),
+        (
+            "fun f() { val v = V(1, 2); takev(v); v.a = 3 }",
+            Some(("LOAN_IMMUTABLE", 37)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_write_conflicts_with_a_whole_root_borrow_local() {
+    for (function, expected) in [
+        ("fun f() { $C borrow val x = c; look(x); c.n = 5 }", None),
+        // 借用局部借字段时只与同一字段的写入冲突（持有表按字段记录）：前端接受与 L0135 `c.n`。
+        ("fun f() { $C borrow val x = c.k; c.n = 5; lookn(x) }", None),
+        (
+            "fun f() { $C borrow val x = c.n; c.n = 5; lookn(x) }",
+            Some(("LOAN_CONFLICT", 53)),
+        ),
+        (
+            "fun f() { val l = L(mutableListOf<Int>(), 0); for (x in l.xs) { l.n = x } }",
+            None,
+        ),
+        // L0135 `c.n`：整根借用局部的派生。
+        (
+            "fun f() { $C borrow val x = c; borrow val y = x; c.n = 5; look(y) }",
+            Some(("LOAN_CONFLICT", 69)),
+        ),
+        // L0135：借用局部持有期间写入其根的字段或 Copyable 根整值。
+        (
+            "fun f() { $C borrow val x = c; c.n = 5; look(x) }",
+            Some(("LOAN_CONFLICT", 51)),
+        ),
+        (
+            "fun f() { var v = V(1, 2); borrow val w = v; v.a = 3; lookv(w) }",
+            Some(("LOAN_CONFLICT", 45)),
+        ),
+        (
+            "fun f() { var n = 1; borrow val x = n; n = 2; lookn(x) }",
+            Some(("LOAN_CONFLICT", 39)),
+        ),
+        (
+            "fun f(inout x: Int) { borrow val y = x; x = 2; lookn(y) }",
+            Some(("LOAN_CONFLICT", 40)),
+        ),
+        // L0134：可写性先于借用冲突。
+        (
+            "fun f(c: C) { borrow val x = c; c.n = 5; look(x) }",
+            Some(("LOAN_IMMUTABLE", 32)),
+        ),
+        (
+            "fun f() { $C borrow val x = c; c.k = 5; look(x) }",
+            Some(("LOAN_IMMUTABLE", 51)),
+        ),
+        (
+            "fun f(x: Int) { borrow val y = x; x = 2; lookn(y) }",
+            Some(("LOAN_IMMUTABLE", 34)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn unprojectable_writes_stay_out_of_scope() {
+    for (function, reason) in [
+        // 前端接受：移动专属字段的写入须回收旧值。
+        ("fun f() { $C c.r = R(2) }", "writes a move-only field"),
+        // 前端接受：调用实参求值之中的写入。
+        (
+            "fun f() { $C lookn(if (true) { c.n = 1; 0 } else { 0 }) }",
+            "writes inside a call argument",
+        ),
+        // 前端接受与 L0135 `x`：右值是借用局部，读取须延续其持有。
+        (
+            "fun f(inout x: Int) { borrow val y = x; $C c.n = y; x = 2 }",
+            "stores a borrow local",
+        ),
+        (
+            "fun f(inout x: Int) { borrow val y = x; x = y }",
+            "stores a borrow local",
+        ),
+        // 前端接受与 L0131 `c`：移动专属跟踪值作 `?:`、`!!` 的操作数。
+        (
+            "fun f() { var c: C? = C(1, 2, R(1)); val d = c ?: C(1, 2, R(1)); c = null }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        (
+            "fun f() { var c: C? = C(1, 2, R(1)); val d = c!!; look(c!!) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        // L0133 `y`：从借用局部移出（根为 Borrow 形参或跟踪槽）。
+        (
+            "fun f(x: C?) { borrow val y = x; val d = y!!; look(d) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        (
+            "fun f() { val c: C? = C(1, 2, R(1)); borrow val y = c; val d = y!!; look(d) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        // L0133 `c`：从 Borrow 形参移出。
+        (
+            "fun f(c: C?) { val d = c!!; look(d) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        (
+            "fun f(borrow c: C?) { val d = c ?: C(1, 2, R(1)); look(d) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        // 前端接受：多级字段。
+        (
+            "fun f() { val h = H(C(1, 2, R(1))); h.c.n = 5 }",
+            "writes into an untracked place",
+        ),
+    ] {
+        let error = projected(function).expect_err(function);
+        assert!(error.contains(reason), "{function}: {error}");
+    }
+}
+
+#[test]
+fn copies_of_a_written_copyable_local_stay_in_scope() {
+    // 赋值目标建槽后，Copyable 局部的其余用法仍是复制。新上下文复审发现：`for` 的 Copyable 来源
+    // （`IntRange`）原先开启持续整个循环的借用，循环体内写入其根被误拒；`?:`、`!!` 的 Copyable
+    // 操作数原先报告范围外。前端均接受。
+    for function in [
+        "fun f() { var r = 0..3; for (i in r) { r = 0..1 } }",
+        "fun f() { var r = 0..3; for (i in r) { bumpr(&r) } }",
+        "fun f() { var r = 0..3; for (i in r) { lookn(i) }; r = 0..1; lookr(r) }",
+        "fun f() { var q: Int? = 1; val z = q ?: 3; q = 2 }",
+        "fun f() { var q: Int? = 1; val z = q!!; q = 2 }",
+        "fun f() { var n: Int? = 1; val m = n ?: 2; n = 3; lookn(m) }",
+        "fun f() { var n: Int? = 1; lookn(n!!); n = 2 }",
+    ] {
+        assert_eq!(judged(function), None, "{function}");
+    }
+}

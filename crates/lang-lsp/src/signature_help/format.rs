@@ -4,32 +4,52 @@ use std::collections::BTreeMap;
 
 use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
-    name_resolution::{CompilationUnitNames, UnitSymbolId},
+    name_resolution::{
+        CompilationUnitNames, DeclarationId, DeclarationVisibility, SourceUnitId, UnitDeclaration,
+        UnitSymbolId,
+    },
+    parser::ParsedFile,
     type_checking::{
-        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, ParameterMode,
-        UnitCallableSignature, UnitFieldSignature, UnitTypeId,
+        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind, ParameterMode,
+        UnitCallableSignature, UnitDeclarationSignature, UnitFieldSignature, UnitNominalSignature,
+        UnitTypeId, UnitTypeKind,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureInformation};
 
-use crate::ide_features::{format_unit_type, format_unit_type_with_substitutions};
+use crate::ide_features::{
+    format_unit_type_with_substitutions, format_unit_type_with_text_substitutions,
+};
 
 pub(super) struct SignatureEntry {
     pub(super) info: SignatureInformation,
     pub(super) param_names: Vec<String>,
 }
 
-pub(super) fn fields_constructor_signature_entry(
+pub(super) fn fields_constructor_signature_entry_with_substitutions(
     name: &str,
     fields: &[UnitFieldSignature],
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    text_substitutions: &BTreeMap<UnitSymbolId, String>,
 ) -> SignatureEntry {
     let mut params = Vec::with_capacity(fields.len());
     let mut param_labels = Vec::with_capacity(fields.len());
     let mut param_names = Vec::with_capacity(fields.len());
     for field in fields {
-        let ty = format_unit_type(field.ty(), typed, names).unwrap_or_else(|| "?".to_owned());
+        let ty = if text_substitutions.is_empty() {
+            format_unit_type_with_substitutions(field.ty(), typed, names, substitutions)
+        } else {
+            format_unit_type_with_text_substitutions(
+                field.ty(),
+                typed,
+                names,
+                substitutions,
+                text_substitutions,
+            )
+        }
+        .unwrap_or_else(|| "?".to_owned());
         let label = format!("{}: {ty}", field.name());
         param_names.push(field.name().to_owned());
         param_labels.push(label.clone());
@@ -227,8 +247,57 @@ pub(super) fn function_type_signature_entry(
     None
 }
 
-/// 收集当前调用括号内所有顶层具名实参名（按出现顺序去重）。
+/// 从调用左括号之后收集当前调用内的全部顶层具名实参名；
+/// 若全文中存在与之匹配的顶层右括号（且未跨越未配对的 `}`/`]`），则扫描完整实参列表（包含光标之后），
+/// 否则退回仅扫描光标之前的实参片段，避免未闭合调用误吞后续语句的赋值目标。
 pub(super) fn collect_call_named_arguments<'a>(
+    all_tokens: &[Lexeme],
+    open_paren_end: usize,
+    cursor_tokens_after_open_paren: &[Lexeme],
+    text: &'a str,
+) -> Vec<&'a str> {
+    let full_after_open = all_tokens.partition_point(|t| t.span().start() < open_paren_end);
+    let after_open = &all_tokens[full_after_open..];
+    let slice = find_matching_close_paren(after_open)
+        .map(|close_idx| &after_open[..close_idx])
+        .unwrap_or(cursor_tokens_after_open_paren);
+    collect_call_named_arguments_from_slice(slice, text)
+}
+
+fn find_matching_close_paren(tokens_after_open_paren: &[Lexeme]) -> Option<usize> {
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    for (idx, tok) in tokens_after_open_paren.iter().enumerate() {
+        match tok.kind() {
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => paren_depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightParen)) => {
+                if paren_depth == 0 {
+                    return (bracket_depth == 0 && brace_depth == 0).then_some(idx);
+                }
+                paren_depth -= 1;
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBracket)) => bracket_depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightBracket)) => {
+                if bracket_depth == 0 {
+                    return None;
+                }
+                bracket_depth -= 1;
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBrace)) => brace_depth += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightBrace)) => {
+                if brace_depth == 0 {
+                    return None;
+                }
+                brace_depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn collect_call_named_arguments_from_slice<'a>(
     tokens_after_open_paren: &[Lexeme],
     text: &'a str,
 ) -> Vec<&'a str> {
@@ -331,4 +400,448 @@ pub(super) fn select_active_signature_and_parameter(
         0
     };
     (active_signature, comma_count)
+}
+
+pub(super) fn active_named_argument<'a>(arg_tokens: &[Lexeme], text: &'a str) -> Option<&'a str> {
+    let [first, second, ..] = arg_tokens else {
+        return None;
+    };
+    if crate::signature_help_kernel::is_named_argument_prefix(first.kind(), second.kind()) {
+        Some(&text[first.span().start()..first.span().end()])
+    } else {
+        None
+    }
+}
+
+pub(super) fn explicit_type_args_between(
+    tokens: &[Lexeme],
+    callee_idx: usize,
+    open_idx: usize,
+    text: &str,
+) -> Vec<String> {
+    if open_idx <= callee_idx + 2 {
+        return Vec::new();
+    }
+    if !matches!(
+        tokens[callee_idx + 1].kind(),
+        LexemeKind::Token(TokenKind::Symbol(Symbol::Less))
+    ) || !matches!(
+        tokens[open_idx - 1].kind(),
+        LexemeKind::Token(TokenKind::Symbol(Symbol::Greater))
+    ) {
+        return Vec::new();
+    }
+    let inner = &tokens[callee_idx + 2..open_idx - 1];
+    let mut args = Vec::new();
+    let mut start = 0usize;
+    let mut angle = 0usize;
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut push_arg = |slice: &[Lexeme]| {
+        if let (Some(first), Some(last)) = (slice.first(), slice.last()) {
+            let s = text[first.span().start()..last.span().end()].trim();
+            if !s.is_empty() {
+                args.push(s.to_owned());
+            }
+        }
+    };
+    for (i, tok) in inner.iter().enumerate() {
+        match tok.kind() {
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Less)) => angle += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => {
+                angle = angle.saturating_sub(1);
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => paren += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightParen)) => {
+                paren = paren.saturating_sub(1);
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBracket)) => bracket += 1,
+            LexemeKind::Token(TokenKind::Symbol(Symbol::RightBracket)) => {
+                bracket = bracket.saturating_sub(1);
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Comma))
+                if angle == 0 && paren == 0 && bracket == 0 =>
+            {
+                push_arg(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    push_arg(&inner[start..]);
+    args
+}
+
+pub(super) fn nominal_text_substitutions(
+    nominal: &UnitNominalSignature,
+    explicit_type_args: &[String],
+) -> BTreeMap<UnitSymbolId, String> {
+    if explicit_type_args.is_empty() || explicit_type_args.len() != nominal.type_parameters().len()
+    {
+        return BTreeMap::new();
+    }
+    nominal
+        .type_parameters()
+        .iter()
+        .copied()
+        .zip(explicit_type_args.iter().cloned())
+        .collect()
+}
+
+pub(super) fn push_decl_signature(
+    name: &str,
+    sig: &UnitDeclarationSignature,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    out: &mut Vec<SignatureEntry>,
+) {
+    push_decl_signature_with_substitutions(name, sig, typed, names, &[], &[], out);
+}
+
+pub(super) fn push_decl_signature_with_substitutions(
+    name: &str,
+    sig: &UnitDeclarationSignature,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    explicit_type_args: &[String],
+    out: &mut Vec<SignatureEntry>,
+) {
+    if let Some(callable) = sig.callable() {
+        out.push(callable_signature_entry(callable, typed, names));
+    } else if let Some(nominal) = sig.nominal()
+        && matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
+    {
+        let text_subst = if substitutions.is_empty() {
+            nominal_text_substitutions(nominal, explicit_type_args)
+        } else {
+            BTreeMap::new()
+        };
+        out.push(fields_constructor_signature_entry_with_substitutions(
+            name,
+            nominal.fields(),
+            typed,
+            names,
+            substitutions,
+            &text_subst,
+        ));
+    } else if let Some(ty_id) = typed.symbol_type(sig.symbol()).or(Some(sig.ty()))
+        && let Some(entry) = function_type_signature_entry(name, ty_id, typed, names, &[])
+    {
+        out.push(entry);
+    }
+}
+
+pub(super) fn construction_substitutions_for_callee(
+    typed: &CompilationUnitTypes,
+    parsed_file: Option<&ParsedFile>,
+    source_unit: SourceUnitId,
+    callee_span: lang_frontend::source::Span,
+    owner_decl_id: DeclarationId,
+    owner_nominal: &UnitNominalSignature,
+) -> Vec<BTreeMap<UnitSymbolId, UnitTypeId>> {
+    let Some(parsed) = parsed_file else {
+        return Vec::new();
+    };
+    let exprs = parsed.ast().expressions();
+    let Some(result_ty) = exprs.iter().find_map(|(expr_id, node)| {
+        let lang_frontend::parser::Expression::Call { mut callee, .. } = *node.payload() else {
+            return None;
+        };
+        let matches_callee = loop {
+            let Ok(callee_node) = exprs.get(callee) else {
+                break false;
+            };
+            match callee_node.payload() {
+                lang_frontend::parser::Expression::Group { expression } => callee = *expression,
+                lang_frontend::parser::Expression::Name => break callee_node.span() == callee_span,
+                lang_frontend::parser::Expression::Member { name_span, .. } => {
+                    break *name_span == callee_span;
+                }
+                _ => break false,
+            }
+        };
+        if !matches_callee {
+            return None;
+        }
+        let key = lang_frontend::type_checking::UnitExpressionId::new(source_unit, expr_id);
+        typed
+            .constructions()
+            .iter()
+            .find(|c| c.expression() == key)
+            .map(|c| c.result_type())
+            .or_else(|| typed.expression_type(key))
+    }) else {
+        return Vec::new();
+    };
+    let mut cur = result_ty;
+    for _ in 0..8 {
+        match typed.types().get(cur) {
+            Some(
+                UnitTypeKind::EnumCase { root, .. }
+                | UnitTypeKind::Nullable(root)
+                | UnitTypeKind::StaticSelf(root),
+            ) => cur = *root,
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) if *declaration == owner_decl_id && !arguments.is_empty() => {
+                return vec![crate::ide_features::nominal_type_substitutions(
+                    owner_nominal,
+                    arguments,
+                )];
+            }
+            _ => break,
+        }
+    }
+    Vec::new()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_super_interface_signatures(
+    iface_decl: &UnitDeclaration,
+    iface_nominal: &UnitNominalSignature,
+    iface_args: &[UnitTypeId],
+    callee_name: &str,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    parsed_files: &[ParsedFile],
+    source_unit: SourceUnitId,
+    cursor_offset: usize,
+    entries: &mut Vec<SignatureEntry>,
+) {
+    type SigKey = (String, super::CallableSignatureKey);
+    let base_subst = crate::ide_features::nominal_type_substitutions(iface_nominal, iface_args);
+    let mut declared_by: Vec<(SigKey, Vec<DeclarationId>)> = Vec::new();
+    let mut record_decl = |sig_key: SigKey, owner_id: DeclarationId| {
+        if let Some((_, owners)) = declared_by.iter_mut().find(|(k, _)| *k == sig_key) {
+            if !owners.contains(&owner_id) {
+                owners.push(owner_id);
+            }
+        } else {
+            declared_by.push((sig_key, vec![owner_id]));
+        }
+    };
+
+    let direct_subst = [base_subst.clone()];
+    for m in iface_nominal.members() {
+        if m.name() == callee_name
+            && !crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
+        {
+            let key = (
+                m.name().to_owned(),
+                super::callable_signature_key(m, typed, names, &direct_subst),
+            );
+            record_decl(key, iface_decl.id());
+        }
+    }
+    let mut super_ifaces = Vec::new();
+    for &super_ty in iface_nominal.interfaces() {
+        let Some(UnitTypeKind::Nominal {
+            declaration: super_id,
+            arguments: super_args,
+        }) = typed.types().get(super_ty)
+        else {
+            continue;
+        };
+        let Some(super_decl) = names
+            .index()
+            .declarations()
+            .iter()
+            .find(|d| d.id() == *super_id)
+        else {
+            continue;
+        };
+        let Some(super_nominal) = typed
+            .signatures()
+            .declaration(*super_id)
+            .and_then(|s| s.nominal())
+        else {
+            continue;
+        };
+        let subst = [
+            crate::ide_features::nominal_type_substitutions(super_nominal, super_args),
+            base_subst.clone(),
+        ];
+        for m in super_nominal.members() {
+            if m.name() == callee_name
+                && !crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
+            {
+                let key = (
+                    m.name().to_owned(),
+                    super::callable_signature_key(m, typed, names, &subst),
+                );
+                record_decl(key, *super_id);
+            }
+        }
+        super_ifaces.push((super_decl, super_nominal, subst));
+    }
+
+    let is_shadowed = |owner_id: DeclarationId, key: &SigKey| {
+        declared_by
+            .iter()
+            .find(|(k, _)| k == key)
+            .is_some_and(|(_, owners)| {
+                owners.iter().any(|&other| {
+                    other != owner_id
+                        && typed
+                            .signatures()
+                            .declaration(other)
+                            .and_then(|s| s.nominal())
+                            .is_some_and(|other_nom| {
+                                other_nom.interfaces().iter().any(|&ty| {
+                                    matches!(
+                                        typed.types().get(ty),
+                                        Some(UnitTypeKind::Nominal { declaration, .. })
+                                            if *declaration == owner_id
+                                    )
+                                })
+                            })
+                })
+            })
+    };
+
+    let inside = crate::scope_query::is_inside_nominal_decl(
+        parsed_files,
+        iface_decl,
+        source_unit,
+        cursor_offset,
+    );
+    for m in iface_nominal.members() {
+        if m.name() == callee_name
+            && (inside || m.visibility() != DeclarationVisibility::Private)
+            && !crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
+        {
+            entries.push(callable_signature_entry_with_substitutions(
+                m,
+                typed,
+                names,
+                &direct_subst,
+            ));
+        }
+    }
+    for (super_decl, super_nominal, subst) in super_ifaces {
+        let inside_super = crate::scope_query::is_inside_nominal_decl(
+            parsed_files,
+            super_decl,
+            source_unit,
+            cursor_offset,
+        );
+        for m in super_nominal.members() {
+            if m.name() != callee_name
+                || (!inside_super && m.visibility() == DeclarationVisibility::Private)
+                || crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
+            {
+                continue;
+            }
+            let key = (
+                m.name().to_owned(),
+                super::callable_signature_key(m, typed, names, &subst),
+            );
+            if is_shadowed(super_decl.id(), &key) {
+                continue;
+            }
+            entries.push(callable_signature_entry_with_substitutions(
+                m, typed, names, &subst,
+            ));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_nominal_static_signatures(
+    decl: &UnitDeclaration,
+    nominal: &UnitNominalSignature,
+    callee_name: &str,
+    explicit_type_args: &[String],
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    parsed_files: &[ParsedFile],
+    source_unit: SourceUnitId,
+    cursor_offset: usize,
+    entries: &mut Vec<SignatureEntry>,
+) {
+    let inside_decl =
+        crate::scope_query::is_inside_nominal_decl(parsed_files, decl, source_unit, cursor_offset);
+    for member in nominal.companion_members() {
+        if member.name() == callee_name
+            && (inside_decl || member.visibility() != DeclarationVisibility::Private)
+        {
+            entries.push(callable_signature_entry(member, typed, names));
+        }
+    }
+    if nominal.kind() == NominalKind::Object {
+        let mut seen_sigs = Vec::new();
+        for member in nominal.members() {
+            if member.name() == callee_name
+                && (inside_decl || member.visibility() != DeclarationVisibility::Private)
+            {
+                seen_sigs.push(super::callable_signature_key(member, typed, names, &[]));
+                entries.push(callable_signature_entry(member, typed, names));
+            }
+        }
+        for &iface_ty in nominal.interfaces() {
+            let Some(UnitTypeKind::Nominal {
+                declaration: iface_decl_id,
+                arguments: iface_args,
+            }) = typed.types().get(iface_ty)
+            else {
+                continue;
+            };
+            let Some(iface_decl) = names
+                .index()
+                .declarations()
+                .iter()
+                .find(|d| d.id() == *iface_decl_id)
+            else {
+                continue;
+            };
+            let Some(iface_nominal) = typed
+                .signatures()
+                .declaration(*iface_decl_id)
+                .and_then(|s| s.nominal())
+            else {
+                continue;
+            };
+            let iface_subst = [crate::ide_features::nominal_type_substitutions(
+                iface_nominal,
+                iface_args,
+            )];
+            let inside_iface = crate::scope_query::is_inside_nominal_decl(
+                parsed_files,
+                iface_decl,
+                source_unit,
+                cursor_offset,
+            );
+            for member in iface_nominal.members() {
+                if member.name() == callee_name
+                    && (inside_iface || member.visibility() != DeclarationVisibility::Private)
+                {
+                    let key = super::callable_signature_key(member, typed, names, &iface_subst);
+                    if !seen_sigs.contains(&key) {
+                        seen_sigs.push(key);
+                        entries.push(callable_signature_entry_with_substitutions(
+                            member,
+                            typed,
+                            names,
+                            &iface_subst,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    for case in nominal.enum_cases() {
+        if case.name() == callee_name && !case.payloads().is_empty() {
+            let text_subst = nominal_text_substitutions(nominal, explicit_type_args);
+            entries.push(fields_constructor_signature_entry_with_substitutions(
+                case.name(),
+                case.payloads(),
+                typed,
+                names,
+                &[],
+                &text_subst,
+            ));
+        }
+    }
 }

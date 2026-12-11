@@ -1,8 +1,8 @@
-# Koven v0.72：集合、索引与解构
+# Koven v0.74：集合、索引与解构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
 
-本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 顺序容器的表示与索引语义
 
@@ -184,20 +184,35 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 
 | 类型 | 长度 / 可变性 | 越界或缺失行为 | 安全访问方式 |
 |---|---|---|---|
-| `Array<T>` | 构造后长度固定，元素可替换 | `array[i]` 越界触发 `error()` | 显式检查 `i in 0..<array.size` |
-| `List<T>` | 运行时长度，只读 | `list[i]` 越界触发 `error()` | 显式检查 `i in 0..<list.size` |
-| `MutableList<T>` | 可增删，元素可替换 | `list[i]` / `list[i] = v` 越界触发 `error()` | 显式检查 `i in 0..<list.size` |
+| `Array<T>` | 构造后长度固定，元素可替换 | `array[i]` 越界触发 `error()` | 显式检查 `i in 0..<array.size`（`Copyable` 可用 `getOrNull`） |
+| `List<T>` | 运行时长度，只读 | `list[i]` 越界触发 `error()` | 显式检查 `i in 0..<list.size`（`Copyable` 可用 `getOrNull`） |
+| `MutableList<T>` | 可增删，元素可替换 | `list[i]` / `list[i] = v` 越界触发 `error()` | 显式检查 `i in 0..<list.size`（`Copyable` 可用 `getOrNull`） |
+
+#### 已启用的顺序容器操作一览
+
+以下为现行版本已启用的顺序容器内建成员与限制（`MutableList` 变异操作均要求独占 `Inout` receiver，且在存在活跃元素/容器借用时冲突，不接受额外类型实参）：
+
+| 容器 | 成员 / 签名 | 契约与限制 |
+|---|---|---|
+| `Array<T>` / `List<T>` / `MutableList<T>` | `size: Int` | 只读属性，不能赋值或作为 `&` 目标 |
+| `Array<T>` / `List<T>` / `MutableList<T>` | `getOrNull(index: Int): T?` | 仅当 `T : Copyable` 时可用；越界返回 `null`，不 abort；支持 `index` 命名实参 |
+| `MutableList<T>` | `add(own element: T): Unit` | 末尾追加元素，取得所有权；**仅接受位置实参**（不接受实参标签） |
+| `MutableList<T>` | `insertAt(index: Int, own element: T): Unit` | 在 `0 <= index <= size` 位置插入元素，取得所有权；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` / `element =` 实参标签） |
+| `MutableList<T>` | `removeAt(index: Int): T` | 移出 `0 <= index < size` 位置的元素并按值交付；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` 实参标签） |
+| `MutableList<T>` | `removeFirst(): T`、`removeLast(): T` | 移出首/尾元素并按值交付；空列表按 Abort 合同终止（`list is empty`） |
+| `MutableList<T>` | `clear(): Unit` | 按高索引到低索引析构全部元素并将 `size` 置 `0` |
+
+`MutableList` 暂无 `consume()` 只读移交或初值 `mapOf(k to v)` 式构造；`List`/`View` 的范围操作（`take`/`drop`/`dropLast` 及 `View.size`）见下文 [N1a 单来源连续范围 carrier](#n1a-单来源连续范围-carrier)。
 
 ### `Map` / `MutableMap` 键值容器所有权规范
 
 `Map<K, V>` 与 `MutableMap<K, V>` 是编译器预声明的独占 owning 键值映射容器。
 
 1. **键能力与等价约束 (`Hashable`)**：
-   - 键类型 `K` 必须满足 `Hashable`（满足条件见[值语义能力](03-types-generics.md#值语义能力)，
-     `Hashable` 蕴含 `Equatable`）；
-   - 八种整数、`Boolean`、`Char`、`String` 内建满足 `Hashable`；`Float`/`Double` 不满足；
+   - `Map<K, V>` 与 `MutableMap<K, V>` 强制要求键类型 `K` 必须满足 `Hashable`（从而也满足 `Equatable`），不满足 `Hashable` 的类型（如 `Float`、`Double`、普通 `class`、`Rc<T>`）均被 `Map` 键准入拒绝（报 L0161）；`Hashable` / `Equatable` 能力定义以[值语义能力](03-types-generics.md#值语义能力)为唯一来源；
    - `Hashable` 与 `Copyable` 正交：`String` 虽为 `MoveOnly`，仍可稳定按其 UTF-8 字节进行确定性哈希与相等比较；
-   - 普通 `class`、`Box<T>`、`Rc<T>` 默认不满足 `Hashable`。
+   - `IntRange` 与 `LongRange` 按升序元素序列满足 `Equatable` 与 `Hashable`：同一类型、同一元素序列的 Range 相等且作为 `Map` 键时一致命中与覆盖（不固定哈希值、不公开哈希方法或内部布局）；
+   - **额外限制：现版本 `Map` / `MutableMap` 键不接纳 `Box<T>`**（报 L0161；`Box<T>` 的原生相等、哈希与 `Map` 键准入另案处理，不借本节放宽 `Box<T>` 元素类型限制）。
 2. **容器角色与所有权**：
    - `Map<K, V>` 是构造后大小确定、只读的独占 owning 容器；
    - `MutableMap<K, V>` 是支持条目插入、覆盖与删除的可变独占 owning 容器；
@@ -221,10 +236,10 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
      查询沿 Map 和键的普通共享借用规则，借用保持到本次查询结束。键存在时 `in` 为 `true`，不存在时为 `false`；`!in` 反转该结果。
      普通方法 `map.contains(key)` 遵循调用求值规则，先接收者再实参。
 4. **修改语义**：
-   - `mutableMap.put(key, value)`：取得 `key` 与 `value` 的所有权（`own` 契约）；若覆盖旧条目，旧键与旧值各自就地精确析构一次；
+   - `mutableMap.put(own key: K, own value: V): Unit`：取得 `key` 与 `value` 的所有权（`own` 契约）；若覆盖旧条目，旧键与旧值各自就地精确析构一次；
    - `mutableMap[key] = value`：为 `put(key, value)` 的下标语法糖；
-   - `mutableMap.remove(key)`：Borrow `key` 定位并移出条目，按值交付 `value`，被移出的 `key` 精确析构；
-   - 变异操作要求 receiver 具有独占 Inout 权限，并在存在活跃借用时报告借用冲突。
+   - `mutableMap.remove(key: K): V?`：Borrow `key` 定位并移出条目，存在时按值交付 `value` 并精确析构被移出的 `key`，缺失时返回 `null`（`V` 本身为可空类型时结果仍为该可空类型）；
+   - 变异操作要求 receiver 具有独占 Inout 权限，并在存在活跃借用时报告借用冲突；由于容器 header 为内联独占 owner，对其执行变异操作需通过可变根（如 `var` 绑定或 `inout` 参数）。
 
 ### 分配、禁止的隐式表示与 codegen 优化
 
@@ -394,9 +409,9 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
   所有权诊断。
 
 
-## 37. 借用式顺序容器迭代 provider
+## 借用式顺序容器迭代 provider
 
-### 37.1 compiler-bound provider 与执行顺序
+### compiler-bound provider 与执行顺序
 
 - 本节顺序容器 provider 只有编译器绑定的 `Array<T>`、`List<T>`、`MutableList<T>` identity。
   整数 Range 与 Map 各按下文独立 provider 合同，不冒充顺序容器 element place。
@@ -418,7 +433,7 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
 下文 Range / Map 独立 provider 按各自合同判定，不由本句拒绝。primary 为完整 source expression，
 可用时 label 指向其类型声明。已有 Error/Deferred 根因不追加 L0159；同名方法或类型不改变结果。
 
-### 37.2 循环 binding 与借用式解构
+### 循环 binding 与借用式解构
 
 - 每轮 `NextPlace` 形成当前逻辑 element place 的 shared access；单名称 binding 是只在本轮 body
   可见的 `Borrow T` binding，不取得或移动容器元素。`T: Copyable` 时普通值使用从该借用读取
@@ -435,7 +450,7 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
 - 该解构不是局部 `val` 解构的 Copy/Consume，也不调用用户 `componentN()`。element owner 始终
   留在 container；循环 binding 与其派生 closure 均不得活过本轮 element access。
 
-### 37.3 source loan、退出清理与冲突
+### source loan、退出清理与冲突
 
 - owned place source 在 source 求值完成后建立覆盖整个 provider 生命周期的 shared loan；Borrow
   source 复用或 shared-reborrow 既有能力，Inout source 只建立 shared reborrow。循环正常耗尽、
@@ -457,7 +472,7 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
   copy 可以返回，MoveOnly borrowed element owned return 使用 L0133。`error()`/abort 沿用无
   unwind 契约，不生成清理 edge。
 
-### 37.4 IR/Phase 交接与非目标
+### IR/Phase 交接与非目标
 
 - provider 使用无分配的 IR-local 线性状态：shared source loan、一次 length snapshot、hidden
   cursor 和当前 element access；LLVM 只读取既有 container header、执行 checked element
@@ -468,7 +483,7 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
   AST 到 native 的集成只消费前述 validated facts，不重推 provider 或所有权。
 - typed/ownership 契约包含 owned place、Borrow、Inout、field 与 temporary source；首轮 native
   必须覆盖 owned named source、Borrow 参数及 temporary source。临时 source 精确求值一次，
-  hidden owner 在正常耗尽、break、return 时按 §37.3 清理，continue 保留，Abort 不展开。
+  hidden owner 在正常耗尽、break、return 时按[source loan、退出清理与冲突](#source-loan退出清理与冲突)清理，continue 保留，Abort 不展开。
   Inout/field source 的 native lowering 延后，不得因前端已验证而误报为可执行。
 
 本节不启用 consuming iteration、可逃逸 iterator value、反向/步进/并行迭代、String/
@@ -550,7 +565,7 @@ caller root-loan continuation、绑定及 end facts；Phase 4 必须再由 SSA/v
   不得移出或逃逸。source 求值一次，temporary source 由隐藏 owner 保持至 provider 结束。
 - Map 按插入顺序遍历；覆盖已有 key 不改变位置，remove 后重新 put 同一 key 进入末尾。
   不承诺具体哈希表布局。正常 fallthrough/continue、break、return 的 body-local owner、
-  派生及分量 loan、provider/source loan、temporary source owner 清理顺序沿用 37.3；
+  派生及分量 loan、provider/source loan、temporary source owner 清理顺序沿用[source loan、退出清理与冲突](#source-loan退出清理与冲突)；
   return 求值/交付不能提前解除来源保护。活跃遍历拒绝 put/remove/consume/relocation/
   整体 move/drop，允许共享查询及嵌套共享遍历；借用不得超出所属 provider。
 - 遍历顺序不构成整体析构顺序。Map 整体销毁时每个仍有 owner 的 key/value 精确销毁一次，

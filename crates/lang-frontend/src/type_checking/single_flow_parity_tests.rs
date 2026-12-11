@@ -702,3 +702,32 @@ fn rc_share_map_consume_and_mutable_list_recovery_parity() {
         ["L0121", "L0088", "L0121", "L0088", "L0121", "L0088"]
     );
 }
+
+/// SPEC-0923：旧单文件入口与 compilation-unit 入口一致，解构 `Nothing` 源类型报 L0172，
+/// 全分支 return 的普通局部初始化不报 L0088。
+#[test]
+fn single_entry_rejects_nothing_destructuring_and_accepts_terminating_initializers() {
+    assert_eq!(
+        single_diagnostic_codes(
+            "fun f(flag: Boolean): Int {\n    val (a, b) = if (flag) return 1 else return 2\n}\n"
+        ),
+        ["L0172"]
+    );
+    assert!(
+        single_diagnostic_codes(
+            "fun f(flag: Boolean): Int { val result = if (flag) return 1 else return 2 }\n"
+        )
+        .is_empty()
+    );
+}
+
+/// SPEC-0924：旧单文件入口对内建标量、可空与函数类型的解构同样报 L0172。
+#[test]
+fn single_entry_rejects_componentless_destructuring_sources() {
+    assert_eq!(
+        single_diagnostic_codes(
+            "fun f(n: Int, s: String?, g: () -> Int) {\n    val (a, b) = n\n    val (c, d) = s\n    val (e, h) = g\n}\n"
+        ),
+        ["L0172", "L0172", "L0172"]
+    );
+}

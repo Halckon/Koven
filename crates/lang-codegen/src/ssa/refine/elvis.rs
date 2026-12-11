@@ -659,8 +659,9 @@ pub(super) fn returning_call_operand(
 
 /// A named owned nullable operand joins with a falling-through fallback of the same
 /// MoveOnly, non-resource payload. The operand is either the function's only owned
-/// parameter or an owned local `val`; the Elvis is a top-level `val` initializer or
-/// `return` value, so no loop, branch or pending loan state surrounds it. The existing
+/// parameter or an owned local `val`; the Elvis is a statement-level `val` initializer
+/// or `return` value outside any loop or lambda (see `top_level_value`), so no loop or
+/// pending loan state surrounds it. The existing
 /// RHS planning must retire the wrapper on the null edge.
 pub(super) fn named_owned_parameter_join(
     inputs: &RefineInputs<'_>,
@@ -714,7 +715,9 @@ pub(super) fn named_owned_parameter_join(
     if !owned_parameter() && !owned_local_val(inputs, left, symbol, nullable) {
         return None;
     }
-    if fallback_reads_other_nullable(inputs, right, Some(symbol)) {
+    if fallback_reads_other_nullable(inputs, right, Some(symbol))
+        || !branch_exits_drop_only(inputs, expression, Some(symbol))
+    {
         return None;
     }
     owned_join_payload(inputs, payload).then_some((symbol, payload))
@@ -722,8 +725,8 @@ pub(super) fn named_owned_parameter_join(
 
 /// SPEC-0921: an owned nullable call temporary joins with a falling-through fallback of
 /// the same MoveOnly, non-resource payload. The call is a direct top-level declaration
-/// call with scalar actuals; the Elvis is a top-level `val` initializer, a `return`
-/// value or the whole expression body. The frontend hands the temporary to the Elvis
+/// call with scalar actuals; the Elvis is a statement-level `val` initializer or
+/// `return` value outside any loop or lambda, or the whole expression body. The frontend hands the temporary to the Elvis
 /// without planning any cleanup, so the null edge must retire the empty wrapper itself.
 pub(super) fn owned_call_temporary_join(
     inputs: &RefineInputs<'_>,
@@ -784,38 +787,102 @@ pub(super) fn owned_call_temporary_join(
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
         && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
         && unplanned
+        && branch_exits_drop_only(inputs, expression, None)
         && !fallback_reads_other_nullable(inputs, right, None)
         && !fallback_reads_move_only(inputs, right)
         && owned_join_payload(inputs, payload))
     .then_some((source, payload))
 }
 
-/// SPEC-0920: the Elvis is a top-level `val` initializer or `return` value of the
-/// block body, so no loop, branch or pending loan state surrounds it.
+/// SPEC-0922 review: the join requires each edge to leave the entry views unchanged.
+/// When the Elvis sits on a path that later returns, the frontend may plan the drop of
+/// another binding (for example a narrowed owned nullable local that other paths still
+/// use) on the Elvis branch exits, which would end that binding's view on one edge.
+/// Besides the operand's own retirement, only bindings that can never carry a view
+/// (non-nullable String or plain class values) may be dropped there.
+fn branch_exits_drop_only(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    operand: Option<UnitSymbolId>,
+) -> bool {
+    let control = UnitExpressionId::new(inputs.source_unit, expression);
+    inputs.owned.drops().iter().all(|drop| match drop.point() {
+        UnitDropPoint::BranchExit { control: at, .. } if at == control => {
+            let UnitDropTarget::Named(dropped) = drop.target() else {
+                return false;
+            };
+            operand == Some(dropped)
+                || inputs
+                    .typed
+                    .symbol_type(dropped)
+                    .is_some_and(|ty| owned_join_payload(inputs, ty))
+        }
+        _ => true,
+    })
+}
+
+/// SPEC-0920/0922: the Elvis is a statement-level `val` initializer or `return` value
+/// of the block body, reached only through nested `block { }` bodies and the branches
+/// of statement-position `if`. Loop and lambda bodies are never entered, so no loop
+/// or pending loan state surrounds it; a branch's narrowed views are left unchanged
+/// by the join, which the builder checks on exit.
 fn top_level_value(inputs: &RefineInputs<'_>, body: StatementId, expression: ExpressionId) -> bool {
     let ast = inputs.parsed.ast();
-    let Ok(Statement::Block { elements }) = ast.statements().get(body).map(|node| node.payload())
-    else {
-        return false;
+    let elements = match ast.statements().get(body).map(|node| node.payload()) {
+        Ok(Statement::Block { elements } | Statement::ControlBody { elements }) => elements,
+        _ => return false,
     };
-    elements.iter().any(|statement| {
-        match ast.statements().get(*statement).map(|node| node.payload()) {
-            Ok(Statement::LocalVariable { declaration }) => {
-                ast.items().get(*declaration).is_ok_and(|item| {
-                    matches!(item.payload(),
-                        Item::Variable { kind: VariableKind::Val, initializer, .. }
-                            if *initializer == expression)
-                })
-            }
-            Ok(Statement::Expression {
-                expression: statement,
-            }) => ast.expressions().get(*statement).is_ok_and(|node| {
-                matches!(node.payload(),
-                        Expression::Return { value: Some(value), .. } if *value == expression)
-            }),
-            _ => false,
+    elements
+        .iter()
+        .any(|statement| statement_value(inputs, *statement, expression))
+}
+
+/// One statement of a searched body: a `val` initializer, a `return` value, a nested
+/// `block { }`, or a statement-position `if` whose branches are searched in turn.
+fn statement_value(
+    inputs: &RefineInputs<'_>,
+    statement: StatementId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    match ast.statements().get(statement).map(|node| node.payload()) {
+        Ok(Statement::Block { .. } | Statement::ControlBody { .. }) => {
+            top_level_value(inputs, statement, expression)
         }
-    })
+        Ok(Statement::LocalVariable { declaration }) => {
+            ast.items().get(*declaration).is_ok_and(|item| {
+                matches!(item.payload(),
+                    Item::Variable { kind: VariableKind::Val, initializer, .. }
+                        if *initializer == expression)
+            })
+        }
+        Ok(Statement::Expression {
+            expression: statement,
+        }) => match ast.expressions().get(*statement).map(|node| node.payload()) {
+            Ok(Expression::Return {
+                value: Some(value), ..
+            }) => *value == expression,
+            Ok(Expression::If {
+                then_branch,
+                else_branch,
+                ..
+            }) => {
+                top_level_value(inputs, *then_branch, expression)
+                    || else_branch.is_some_and(|branch| statement_value(inputs, branch, expression))
+            }
+            // Only a subject-less `when`: a subject may keep a loan or payload view
+            // open across the entries, which the join's entry checks refuse.
+            Ok(Expression::When {
+                subject: None,
+                entries,
+                ..
+            }) => entries
+                .iter()
+                .any(|entry| top_level_value(inputs, entry.body, expression)),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// A fallback reading another nullable binding may end that binding's narrowed view

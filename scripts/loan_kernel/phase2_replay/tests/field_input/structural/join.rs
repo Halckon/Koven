@@ -218,6 +218,7 @@ fn project(
                         local,
                         span: usage.span,
                         field: None,
+                        receiver: false,
                     });
                     for (path, input) in paths.iter_mut().enumerate() {
                         if index == path || (index == 2 && continues[path]) {
@@ -226,7 +227,11 @@ fn project(
                     }
                 }
                 block.statements.push(Step {
-                    op: Op::CallUnit { callee, arguments },
+                    op: Op::CallUnit {
+                        reserved_receiver: false,
+                        callee,
+                        arguments,
+                    },
                     span: bytes(replay.ast.statements().get(*id).map_err(message)?.span()),
                 });
             }

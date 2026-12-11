@@ -194,6 +194,7 @@ pub mod codes {
     pub(crate) const UNSUPPORTED_LEGACY_RECEIVER: &str = "L0170";
 
     pub(crate) const DISCARDED_RESULT: &str = "L0171";
+    pub(crate) const DESTRUCTURING_WITHOUT_COMPONENTS: &str = "L0172";
 
     /// 已发布的生产错误码。
     pub const ALL: &[&str] = &[
@@ -368,6 +369,7 @@ pub mod codes {
         EXPECTED_STATEMENT_SEPARATOR,
         UNSUPPORTED_LEGACY_RECEIVER,
         DISCARDED_RESULT,
+        DESTRUCTURING_WITHOUT_COMPONENTS,
     ];
 
     /// 由集中定义创建生产错误码目录。

@@ -783,3 +783,48 @@ fn float_compound_assignment_does_not_admit_a_captured_binding() {
         "{stderr}"
     );
 }
+
+/// SPEC-0923（E1b）：用户可见的 `kovenc check` 对解构 `Nothing` 源类型报 L0172，
+/// 不再泄漏最终准入的兜底诊断 L0165；E1b 原见证（全分支 return 的局部初始化）通过。
+#[test]
+fn destructuring_a_nothing_initializer_reports_l0172_instead_of_l0165() {
+    let directory = TestDirectory::create();
+    let source = directory.join("destructure.ko");
+    fs::write(
+        &source,
+        "fun test(flag: Boolean): Int {\n    val (a, b) = if (flag) return 1 else return 2\n}\n",
+    )
+    .expect("source write");
+    let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(0), "{output:?}");
+    assert!(stderr.starts_with("error[L0172] "), "{stderr}");
+    assert!(!stderr.contains("L0165"), "{stderr}");
+
+    let witness = directory.join("witness.ko");
+    fs::write(
+        &witness,
+        "fun test(flag: Boolean): Int { val result = if (flag) return 1 else return 2 }\n",
+    )
+    .expect("source write");
+    let output = kovenc([OsStr::new("check"), witness.as_os_str()]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+/// SPEC-0924：内建标量与可空源类型的解构同样报 L0172，不再泄漏兜底 L0165。
+#[test]
+fn destructuring_a_componentless_source_reports_l0172_instead_of_l0165() {
+    let directory = TestDirectory::create();
+    let source = directory.join("componentless.ko");
+    fs::write(
+        &source,
+        "fun test(n: Int, s: String?) {\n    val (a, b) = n\n    val (c, d) = s\n}\n",
+    )
+    .expect("source write");
+    let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(stderr.matches("error[L0172]").count(), 2, "{stderr}");
+    assert!(!stderr.contains("L0165"), "{stderr}");
+}

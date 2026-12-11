@@ -1,8 +1,8 @@
-# Koven v0.72：类型与泛型
+# Koven v0.74：类型与泛型
 
-> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审类型引用、类型检查、泛型实例化与名义关系时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审类型引用、类型检查、泛型实例化与名义关系时 · **唯一真源**：本页
 
-本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 基础类型与类型种类
 
@@ -114,17 +114,21 @@ Borrow。四者的满足条件：
 | 八种整数、`Boolean`、`Char`、`String` | ✓ | ✓ | ✓ | 整数、`Char`、`String` |
 | `Unit` | ✓ | ✓ | ✗ | ✗ |
 | `Float`、`Double` | ✓（IEEE 754，`NaN != NaN`） | ✗ | ✓ | ✓ |
-| `IntRange`、`LongRange` | ✓（升序元素序列相等） | ✓ | ✗ | ✗ |
+| `IntRange`、`LongRange` | ✓（同型升序元素序列相等） | ✓（按升序元素序列一致作 Map 键） | ✗ | ✗ |
 | `T?` | `T` 满足时 | `T` 满足时 | ✗ | ✗ |
 | `value class` | 全部字段满足时自动满足，按声明顺序逐字段比较 | 全部字段满足时 | 显式实现时 | ✗ |
 | `enum class` | 全部变体的全部 payload 满足时：先比较变体，再逐字段比较 | 同左 | 显式实现时 | ✗ |
-| `Box<T>` | `T` 满足时，比较内部值 | `T` 满足时 | ✗ | ✗ |
+| `Box<T>` | `T` 满足时，比较内部值 | `T` 满足时（注：现版本 `Map` 键不接纳 `Box<T>`，见[Map 键值容器规范](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)） | ✗ | ✗ |
 | `Array<T>`、`List<T>`、`MutableList<T>` | `T` 满足时：长度相同且逐元素相等 | ✗ | ✗ | ✗ |
 | 普通 `class` | ✗ | ✗ | 显式实现时 | ✗ |
 | `Rc<T>`、`Map`/`MutableMap`、函数类型 | ✗ | ✗ | ✗ | ✗ |
 
 - 泛型上界可以写 `<T : Equatable>`、`<T : Hashable>`、`<T : Comparable>`、`<T : Display>`，在
   泛型体内作为能力证明；未约束的 `T` 不得假设满足任何一项。泛型类型按实际类型实参求值。
+- 本节是值语义能力定义的唯一规范来源。`IntRange`/`LongRange` 满足 `Equatable` 与 `Hashable`（同一
+  类型、同一升序元素序列的 Range 相等，且作为 `Map` 键时一致命中与覆盖，不固定哈希值、不公开哈希方法或内部布局）。
+  现版本 `Map`/`MutableMap` 键不接纳 `Box<T>`；`Box<T>` 的原生相等、哈希与 `Map` 键准入另案处理，本节不因此放宽
+  `Box<T>` 的元素类型约束。
 - 普通 `class` 的 `==` 是类型错误（L0085）；需要比较时比较具体字段或提供显式方法。
 - `String` 的 `Comparable` 按 UTF-8 字节序列的字典序比较（等价于 Unicode 标量序），不做
   locale 或大小写折叠；`Float`/`Double` 的比较遵守 IEEE 754，含 `NaN` 的比较结果均为 `false`。
@@ -155,7 +159,8 @@ Borrow。四者的满足条件：
   链式赋值按右结合及外层 storage 兼容性检查，不能全局禁用。Boolean 条件不能接收 Unit。
 - `IntRange`、`LongRange` 是环境身份绑定的公开非泛型类型，分别由 Int、Long 同型端点
   的区间表达式产生；不是按用户声明拼写识别。二者为无 loan 的普通 Copyable、Transferable
-  值，可进入局部、参数、返回、字段和容器。无公共构造器或额外成员，亦不据此成为 Hashable。
+  值，可进入局部、参数、返回、字段和容器。无公共构造器或额外成员；其 `Equatable` 与 `Hashable`
+  能力按上文[值语义能力](#值语义能力)以升序元素序列定义，不公开哈希方法或内部布局。
   操作及序列相等见[整数 Range](04-expressions-operators.md#整数-range-与显式整数转换)。
 
 ### Expected Type、Local 与 Lambda
@@ -347,7 +352,7 @@ Borrow。四者的满足条件：
 | L0091 | 名义类型实参数量不等于声明参数数量 | primary 为 use-site 类型实参表或类型名；label 指向声明参数表/名称 |
 | L0092 | 类型参数 bound 不是 `Any`、interface 或预声明能力 | primary 为 bound TypeRef；label 指向类型参数名称 |
 | L0093 | 类型实参不满足已可判定的 interface bound | primary 为该实参；label 指向声明 bound |
-| L0161 | 类型实参不满足值语义能力 bound（`Equatable`/`Hashable`，v0.66 登记） | primary 为该实参；label 指向声明 bound |
+| L0161 | 类型实参不满足值语义能力 bound（`Equatable`/`Hashable`/`Comparable`）或 `Map` 键不满足 `Hashable` 准入 | primary 为该实参或键类型；label 指向声明 bound（若来自泛型 bound） |
 | L0094 | interface 被用于需要运行时值表示的位置 | primary 为完整 TypeRef；label 指向 interface 声明 |
 | L0095 | class-family supertype 不是 interface，或同一 interface 声明重复实例化 | primary 为后出现的 supertype；label 指向实际声明或首次实例 |
 | L0096 | interface 继承图形成环 | primary 为闭环 edge 的 TypeRef；label 按路径顺序指向先前 edge |

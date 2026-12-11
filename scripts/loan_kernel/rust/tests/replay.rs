@@ -147,10 +147,12 @@ fn synchronous_borrows_end_on_each_iteration_and_owned_arguments_stay_consumed()
                     end: start + 1,
                 },
                 field: None,
+                receiver: false,
             })
             .collect();
         let mut body = vec![(
             Op::CallUnit {
+                reserved_receiver: false,
                 callee: 0,
                 arguments,
             },
@@ -275,12 +277,10 @@ fn whole_value_replay_matches_python_and_handwritten_expectations() {
         );
         assert_eq!(rust_verdict(input), expected, "Rust: {name}");
     }
-    // 两个入口各自说明其能力范围。词法清理继续使用原有理由。
+    // 两个入口各自说明其能力范围。词法清理继续使用原有理由。Python 模型不表达 Copyable 局部；
+    // Rust 的 `check_flow` 自 K4 起接纳它们，转移与移出都是复制。
     assert_eq!(python_result(&copyable, "ownership"), "unsupported");
-    assert_eq!(
-        ownership::check_flow(copyable.clone()),
-        Err(Failure::Unsupported("flow requires move-only locals"))
-    );
+    assert_eq!(ownership::check_flow(copyable.clone()), Ok(()));
     assert_eq!(
         graph::validate(copyable).unwrap_err(),
         Failure::Unsupported("only lexical resource locals are supported")
@@ -323,11 +323,13 @@ fn synchronous_calls_match_borrow_origins_and_normal_return_lifetimes() {
                         end: start + 1,
                     },
                     field: None,
+                    receiver: false,
                 }
             })
             .collect();
         b.statements.push(Statement {
             op: Op::CallUnit {
+                reserved_receiver: false,
                 callee: 0,
                 arguments,
             },
@@ -482,11 +484,13 @@ fn overwriting_a_resource_is_an_invalid_graph_in_the_cleanup_profile() {
 fn equal_source_sites_choose_the_same_diagnostic_on_either_branch_order() {
     let site = Span { start: 5, end: 7 };
     let borrow = Op::CallUnit {
+        reserved_receiver: false,
         callee: 0,
         arguments: vec![Argument {
             local: 0,
             span: site,
             field: None,
+            receiver: false,
         }],
     };
     for edge in [Edge::Branch(1, 2), Edge::Branch(2, 1)] {
@@ -541,11 +545,13 @@ fn loop_availability_replays_the_pinned_compiler_fixture_locations() {
         };
         let consume = |context: &str, call: &str, arg: &str| Statement {
             op: Op::CallUnit {
+                reserved_receiver: false,
                 callee: 0,
                 arguments: vec![Argument {
                     local: 1,
                     span: site(context, arg),
                     field: None,
+                    receiver: false,
                 }],
             },
             span: site(context, call),

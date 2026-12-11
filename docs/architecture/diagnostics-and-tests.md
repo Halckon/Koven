@@ -39,6 +39,11 @@ Phase 2 用宿主授权的内建 Result 声明识别 L0171。语句结果及 Uni
 沿分组和 if/when 的结果分支检查。值用途保持原有 expected type 与诊断，见
 [SPEC-0570](../archive/specs/0570-result-must-use.md)。
 
+局部结构化解构的源类型为 `Nothing`、其余内建类型、整数字面量、可空类型或函数类型时，compilation-unit
+与旧单文件两个检查入口在解构检查中直接报 L0172（primary 为解构 pattern，label 为 initializer），绑定记为错误类型，不再生成 `Destructuring` 推迟原因，
+因此不会在最终准入落成 L0165（SPEC-0923/0924）。内建泛型容器、类型参数、enum case 与非 value class
+名义类型仍记 `Destructuring` 推迟原因。
+
 ## Fixture harness
 
 `crates/lang-frontend/tests/fixtures.rs` 是 Cargo 自动发现的 fixture runner。fixture 位于

@@ -43,6 +43,8 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [离线所有权内核开发计划](offline-kernel-development-plan.md)：可迁移基线、模块与 crate 边界、分阶段离线验收
 - [离线所有权内核的形式化验证](offline-kernel-formal-verification.md)：待证性质 T1–T6、Lean 模型与 Rust 实现的对应、有界穷举和分阶段验收
 - [离线所有权内核的跨语句借用](offline-kernel-persistent-borrows.md)：借用返回、借用局部与借用式 `for` 的内核持有表、前端实测的终止规则和分阶段验收
+- [离线所有权内核的字段级 place](offline-kernel-field-places.md)：语料中因字段 place 报告范围外的函数清单，字段路径、可变 place、Copyable 局部与字段写入的分步改法（K0–K5 已落地，持有表已细化到字段）
+- [离线所有权内核的调用结果与两阶段 receiver](offline-kernel-call-results.md)：语料中因借用调用结果、carrier 结果与方法 receiver 报告范围外的函数分类，两阶段 receiver、carrier 调用点与其他借用调用的分步改法
 - [路线 S 挂起与生成器试金石（之七 S3/S4）](suspend-generator-litmus.md)：二叉树中序遍历生成器、单线程异步回显服务器与作用域取消（含在途 IO 交接）及五类反例矩阵
 - [路线 X 存在类型试金石与反例矩阵（之三 X2/X3）](existential-visitor-litmus.md)：借用 existential 零分配访问者、事件总线 `MutableList<EventHandler>`、`Result<T, Error>` 单 `?` 转换及五类反例矩阵
 - [借用内核演算（内核 MVP 第 1–3 步）](loan-kernel-calculus.md)：参考检查器原型的语法、规则、用例清单与原型得到的发现
@@ -58,6 +60,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [顶层状态、静态存储与全局生命周期](global-and-static-state.md)：G1 接纳面收窄已决（v0.46 C），G2–G5 分层候选
 - [String Copyable 候选取舍](string-copyability.md)
 - [显式 clone() 候选设计](explicit-clone.md)
+- [Inout 目标的消费式原地更新](inout-consuming-update.md)：保留 L0133，增加编译器绑定的 `update` / `updateWith` 原语补上“取出旧值、加工后写回”；候选提案，未启用、不进 v1
 - [受限扩展函数候选设计](restricted-extension-functions.md)
 - [集合算法所有权原候选](collection-algorithm-ownership.md)：保留原稿供对照，不作为独立启用依据
 - [集合算法所有权受审修订（r3.1）](collection-algorithm-ownership-r3.md)

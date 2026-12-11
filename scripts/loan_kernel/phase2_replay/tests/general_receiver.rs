@@ -40,8 +40,8 @@ fn standard_string_extensions_project_with_a_borrowed_receiver() {
         tracked += projection.tracked;
         assert_eq!(check_flow(projection.input), Ok(()), "{name}");
     }
-    // 这些扩展没有移动专属局部，进入投影即与前端同为接受；语料中计为无跟踪槽的函数。
-    assert_eq!(tracked, 0);
+    // 这些扩展只有移动专属的 Borrow 形参（Shared 根，只被共享使用），与前端同为接受。
+    assert_eq!(tracked, 6);
 }
 
 #[test]

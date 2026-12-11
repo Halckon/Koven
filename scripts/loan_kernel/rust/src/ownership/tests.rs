@@ -40,12 +40,14 @@ fn check(blocks: Vec<Block>) -> Result<Checked, Failure> {
 fn call(callee: usize, args: &[(usize, usize)]) -> Op {
     Op::CallUnit {
         callee,
+        reserved_receiver: false,
         arguments: args
             .iter()
             .map(|&(local, pos)| Argument {
                 local,
                 span: span(pos),
                 field: None,
+                receiver: false,
             })
             .collect(),
     }
@@ -137,10 +139,11 @@ fn pure_move_only_values_have_no_trace_events_or_return_plan_eligibility() {
             trace::all_returns(&input),
             Err(Failure::Unsupported(_))
         ));
-        assert!(matches!(
-            check_flow(input.clone()),
-            Err(Failure::Unsupported(_))
-        ));
+        // `check_flow` 自 K4 起接纳 Copyable 局部，只拒绝类别未定的局部。
+        assert_eq!(
+            matches!(check_flow(input.clone()), Err(Failure::Unsupported(_))),
+            class != TypeClass::Copyable
+        );
     }
     input.blocks.push(block(&[(Op::Move(9), 5)], Edge::Return));
     assert!(matches!(check_flow(input), Err(Failure::Invalid(_))));

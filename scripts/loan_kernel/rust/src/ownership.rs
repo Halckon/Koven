@@ -2,7 +2,9 @@
 use self::slots::{Availability, Slots, merge_slots, set_slot};
 use crate::Failure;
 use crate::graph::Validated;
-use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Op, Root, Span, Statement};
+use crate::input::{
+    Argument, Block, BlockId, Edge, Input, LocalId, Op, Root, Span, Statement, TypeClass,
+};
 use std::collections::{HashSet, VecDeque};
 
 pub(crate) mod borrows;
@@ -74,7 +76,7 @@ impl FlowState {
             Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
-            Op::BorrowOpen { source, .. } => open(source.local),
+            Op::BorrowOpen { source, .. } | Op::Write(source) => open(source.local),
             Op::BorrowUse(_) | Op::BorrowClose(_) => true,
         };
         if !valid {
@@ -154,6 +156,13 @@ fn visit_block(
             state.check_storage(&stmt.op)?;
             borrows::check_sequence(&stmt.op, &state.held)?;
         }
+        // 写入的可写性是静态判定，先于借用冲突与可用性（前端 L0134 优先）。
+        if let Op::Write(place) = stmt.op
+            && !loan::writable(&input.locals[place.local], place.field, false)
+        {
+            emit(Rejected((place.span, place.local, "LOAN_IMMUTABLE", None)));
+            continue;
+        }
         // 与持有中借用冲突的访问被拒绝且视为未发生，不派生后续的不可用诊断；
         // 作用域结束是结构事实，存储照常关闭。前端只跳过冲突的那个操作数，这里跳过
         // 整条语句：同一调用中其余 own 实参的移动随之丢失，结论与首个诊断不变，
@@ -164,6 +173,7 @@ fn visit_block(
             continue;
         }
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133）；被拒绝的移出视为未发生。
+        // Copyable 值的复制不是移出（K4）。
         if let Some((local, at)) = borrowed_move_source(input, stmt) {
             emit(Rejected((at, local, "MOVE_BORROWED", None)));
             // 与其余交付一致，失败归因到来源，Own 形参槽按交付成功继续，不在另一侧派生空槽错误。
@@ -182,17 +192,20 @@ fn visit_block(
         }
         if let Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } = stmt.op {
             if slots[from] == Availability::Present {
-                emit(Moved(from, stmt.span));
+                if !copyable(input, from) {
+                    emit(Moved(from, stmt.span));
+                }
             } else {
                 emit(Rejected((stmt.span, from, "MOVE_UNAVAILABLE", None)));
             }
         }
         // 字段借用和整值交付在同根上按实参顺序检查，先交付会使后续借用读到空槽。
-        let mut call = |callee: usize, arguments: &[Argument]| {
+        let mut call = |callee: usize, arguments: &[Argument], reserved_receiver: bool| {
             loan::check_call(
-                &input.callees[callee],
+                input,
+                callee,
                 arguments,
-                &input.locals,
+                reserved_receiver,
                 slots,
                 pass == FlowPass::Linear,
                 &mut emit,
@@ -209,10 +222,14 @@ fn visit_block(
                 emit(Forget(*id));
                 set_slot(slots, *id, Availability::Empty);
             }
-            Op::CallUnit { callee, arguments } => call(*callee, arguments),
+            Op::CallUnit {
+                callee,
+                arguments,
+                reserved_receiver,
+            } => call(*callee, arguments, *reserved_receiver),
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
-            } => call(*callee, arguments),
+            } => call(*callee, arguments, false),
             Op::Init(to) | Op::ReplaceFresh(to) => {
                 emit(Forget(*to));
                 set_slot(slots, *to, Availability::Present);
@@ -227,7 +244,9 @@ fn visit_block(
                         None,
                     )));
                 } else if source.local != *to {
-                    emit(Moved(source.local, source.span));
+                    if !copyable(input, source.local) {
+                        emit(Moved(source.local, source.span));
+                    }
                     emit(Forget(*to));
                 }
                 if source.local != *to {
@@ -238,10 +257,16 @@ fn visit_block(
                     if rhs == Availability::Present || slots[*to] == Availability::Empty {
                         set_slot(slots, *to, rhs);
                     }
-                    set_slot(slots, source.local, Availability::Empty);
+                    if !copyable(input, source.local) {
+                        set_slot(slots, source.local, Availability::Empty);
+                    }
                 }
             }
-            Op::Move(from) => set_slot(slots, *from, Availability::Empty),
+            Op::Move(from) => {
+                if !copyable(input, *from) {
+                    set_slot(slots, *from, Availability::Empty);
+                }
+            }
             Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                 // 正常进入或返回都以交付成功为前提。失败归因到源操作数，避免在另一侧派生空槽错误。
                 let value = if matches!(stmt.op, Op::BindOwn { .. }) {
@@ -253,7 +278,19 @@ fn visit_block(
                     emit(Forget(*to));
                 }
                 set_slot(slots, *to, value);
-                set_slot(slots, *from, Availability::Empty);
+                if !copyable(input, *from) {
+                    set_slot(slots, *from, Availability::Empty);
+                }
+            }
+            Op::Write(place) => {
+                if slots[place.local] != Availability::Present {
+                    emit(Rejected((
+                        place.span,
+                        place.local,
+                        "LOAN_UNAVAILABLE",
+                        None,
+                    )));
+                }
             }
             Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {
                 borrows::transfer(&stmt.op, slots, &mut state.held, &mut emit);
@@ -365,17 +402,26 @@ pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure>
 }
 
 /// 检查 PureMoveOnly 和词法资源的存储与整值可用性，支持回边。
-/// 借用局部（BorrowOpen/Use/Close）只由此入口检查。
+/// 借用局部（BorrowOpen/Use/Close）与 Copyable 局部（K4）只由此入口检查。
 pub fn check_flow(input: Input) -> Result<(), Failure> {
-    validate_flow_locals(&input)?;
+    validate_locals(&input, true)?;
     check_validated_flow(&input)
 }
 
 /// 其余基于流的分析（逐条诊断、移动来源、清理计划）不表达借用局部。
 pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
-    validate_flow_locals(input)?;
+    validate_locals(input, false)?;
     if borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
+    }
+    if has_writes(input) {
+        return Err(Failure::Unsupported("写入只由 check_flow 检查"));
+    }
+    if has_field_copies(input) {
+        return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
+    }
+    if has_reserved_receivers(input) {
+        return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
     }
     if input.locals.iter().any(|local| local.root != Root::Owned) {
         return Err(Failure::Unsupported(
@@ -393,17 +439,67 @@ fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Spa
         Op::ReplaceFrom { source, .. } => (source.local, source.span),
         _ => return None,
     };
-    (input.locals[local].root != Root::Owned).then_some((local, at))
+    (input.locals[local].root != Root::Owned && !copyable(input, local)).then_some((local, at))
 }
 
-fn validate_flow_locals(input: &Input) -> Result<(), Failure> {
-    crate::graph::validate_structure(input)?;
-    if input.locals.iter().any(|local| {
-        !matches!(
-            input.types[local.ty],
-            crate::input::TypeClass::PureMoveOnly | crate::input::TypeClass::LexicalResource
+/// 输入是否含写入（K5）。只有 `check_flow` 支持，其余分析入口报告范围外。
+pub(crate) fn has_writes(input: &Input) -> bool {
+    input
+        .blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .any(|s| matches!(s.op, Op::Write(_)))
+}
+
+/// 输入是否含字段复制（带字段的 Own 实参）。只有 `check_flow` 支持，其余分析入口报告范围外。
+pub(crate) fn has_field_copies(input: &Input) -> bool {
+    input
+        .blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .any(|s| match &s.op {
+            Op::CallUnit {
+                callee, arguments, ..
+            } => input.callees[*callee]
+                .iter()
+                .zip(arguments)
+                .any(|(parameter, argument)| {
+                    parameter.mode == crate::input::Mode::Own && argument.field.is_some()
+                }),
+            _ => false,
+        })
+}
+
+/// 是否含两阶段 receiver 调用（Guide 10）；与字段复制相同，只由 `check_flow` 接纳。
+pub(crate) fn has_reserved_receivers(input: &Input) -> bool {
+    input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+        matches!(
+            s.op,
+            Op::CallUnit {
+                reserved_receiver: true,
+                ..
+            }
         )
-    }) {
+    })
+}
+
+/// Copyable 局部（K4）：Own 实参与各类移交来源是复制，不清空来源槽。
+pub(super) fn copyable(input: &Input, local: LocalId) -> bool {
+    input.types[input.locals[local].ty] == TypeClass::Copyable
+}
+
+/// `copyable` 只对 `check_flow` 为真：其余入口不表达复制。
+fn validate_locals(input: &Input, copyable: bool) -> Result<(), Failure> {
+    crate::graph::validate_structure(input)?;
+    if input
+        .locals
+        .iter()
+        .any(|local| match input.types[local.ty] {
+            TypeClass::PureMoveOnly | TypeClass::LexicalResource => false,
+            TypeClass::Copyable => !copyable,
+            _ => true,
+        })
+    {
         return Err(Failure::Unsupported("flow requires move-only locals"));
     }
     Ok(())

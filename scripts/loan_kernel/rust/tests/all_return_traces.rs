@@ -17,11 +17,13 @@ fn both_reject(input: &Input, expected: Failure) {
 
 fn call(local: usize) -> Op {
     Op::CallUnit {
+        reserved_receiver: false,
         callee: 0,
         arguments: vec![Argument {
             local,
             span: SITE,
             field: None,
+            receiver: false,
         }],
     }
 }

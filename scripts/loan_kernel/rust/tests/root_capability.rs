@@ -21,6 +21,7 @@ fn argument(local: usize, at: usize) -> Argument {
         local,
         span: span(at),
         field: None,
+        receiver: false,
     }
 }
 
@@ -69,6 +70,7 @@ fn input(root: Root, ops: &[(Op, usize)]) -> Input {
 
 fn call(callee: usize, local: usize, at: usize) -> Op {
     Op::CallUnit {
+        reserved_receiver: false,
         callee,
         arguments: vec![argument(local, at)],
     }

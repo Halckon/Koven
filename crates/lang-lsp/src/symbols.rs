@@ -127,7 +127,13 @@ pub(crate) fn document_symbols(
                         #[allow(deprecated)]
                         children.push(DocumentSymbol {
                             name: case.name().to_owned(),
-                            detail: Some(format_enum_case_detail(case, decl.name(), typed, names)),
+                            detail: Some(format_enum_case_detail(
+                                case,
+                                sig.ty(),
+                                decl.name(),
+                                typed,
+                                names,
+                            )),
                             kind: SymbolKind::ENUM_MEMBER,
                             tags: None,
                             deprecated: None,
@@ -715,12 +721,14 @@ fn decl_symbol_kind(
 
 pub(crate) fn format_enum_case_detail(
     case: &lang_frontend::type_checking::UnitEnumCaseSignature,
+    owner_ty: UnitTypeId,
     enum_name: &str,
     typed: &CompilationUnitTypes,
     names: &lang_frontend::name_resolution::CompilationUnitNames,
 ) -> String {
+    let owner = format_unit_type(owner_ty, typed, names).unwrap_or_else(|| enum_name.to_owned());
     if case.payloads().is_empty() {
-        return enum_name.to_owned();
+        return owner;
     }
     let params = case
         .payloads()
@@ -731,7 +739,7 @@ pub(crate) fn format_enum_case_detail(
         })
         .collect::<Vec<_>>()
         .join(", ");
-    format!("({params}) -> {enum_name}")
+    format!("({params}) -> {owner}")
 }
 
 fn map_symbol_kind(kind: FrontSymbolKind) -> SymbolKind {

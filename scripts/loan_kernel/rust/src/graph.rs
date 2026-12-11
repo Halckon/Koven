@@ -1,6 +1,8 @@
 //! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
 use crate::Failure;
-use crate::input::{Argument, BlockId, Edge, Field, Input, Mode, Op, Root, Span, TypeClass};
+use crate::input::{
+    Argument, BlockId, Edge, Field, FieldPlace, Input, Mode, Op, Root, Span, TypeClass,
+};
 use std::collections::VecDeque;
 
 #[derive(Debug)]
@@ -103,16 +105,25 @@ fn validate_call(
         }
     }
     let mut previous_end = span.start;
-    for (param, arg) in params.iter().zip(args) {
+    for (index, (param, arg)) in params.iter().zip(args).enumerate() {
+        if arg.receiver && (index != 0 || param.mode != Mode::Inout || arg.field.is_some()) {
+            return Err(Failure::Invalid(
+                "a handle receiver is the whole first inout argument",
+            ));
+        }
         let local = input
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
-        let ty = if let Some(field) = arg.field {
-            // 一级字段实参：只借用，不交付；字段属于根的类型，形参取字段类型。
-            if borrowed_field.is_some() || param.mode == Mode::Own {
+        let ty = if let Some(FieldPlace { field, .. }) = arg.field {
+            // 一级字段实参：Shared/Inout 借用字段，Own 复制 Copyable 字段（不交付）；字段属于根的
+            // 类型，形参取字段类型。
+            if borrowed_field.is_some()
+                || param.mode == Mode::Own
+                    && input.types.get(field.ty) != Some(&TypeClass::Copyable)
+            {
                 return Err(Failure::Invalid(
-                    "only shared or inout call arguments borrow a field",
+                    "a field argument borrows a field or copies a Copyable one",
                 ));
             }
             if field.owner != local.ty {
@@ -147,17 +158,46 @@ fn validate_call(
     Ok(())
 }
 
-/// 调用实参的字段身份：同一声明在同一所属类型中只占一个身份，重叠判定按身份相等进行。
+/// 写入（K5）只落在 Copyable place 上：根的一级字段（字段属于根的类型）或 Copyable 根整值。
+/// 移动专属 place 的写入须回收旧值，整根由 ReplaceFresh/ReplaceFrom 表达。
+fn validate_write(input: &Input, place: Argument, span: Span) -> Result<(), Failure> {
+    let local = input
+        .locals
+        .get(place.local)
+        .ok_or(Failure::Invalid("invalid write local"))?;
+    let ty = match place.field {
+        Some(FieldPlace { field, .. }) if field.owner != local.ty => {
+            return Err(Failure::Invalid(
+                "written field belongs to a different owner type",
+            ));
+        }
+        Some(FieldPlace { field, .. }) => field.ty,
+        None => local.ty,
+    };
+    if input.types.get(ty) != Some(&TypeClass::Copyable) {
+        return Err(Failure::Invalid("a write targets a Copyable place"));
+    }
+    if place.receiver
+        || place.span.start < span.start
+        || place.span.start >= place.span.end
+        || place.span.end > span.end
+    {
+        return Err(Failure::Invalid("invalid write span or receiver flag"));
+    }
+    Ok(())
+}
+
+/// 调用实参、写入与借用局部来源的字段身份：同一声明在同一所属类型中只占一个身份与一种可写规则，重叠判定按身份相等进行。
 fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
-    let fields: Vec<Field> = input
+    let fields: Vec<FieldPlace> = input
         .blocks
         .iter()
         .flat_map(|block| &block.statements)
-        .filter_map(|statement| match &statement.op {
-            Op::CallUnit { arguments, .. } => Some(arguments),
-            _ => None,
+        .flat_map(|statement| match &statement.op {
+            Op::CallUnit { arguments, .. } => arguments.as_slice(),
+            Op::Write(place) | Op::BorrowOpen { source: place, .. } => std::slice::from_ref(place),
+            _ => &[],
         })
-        .flatten()
         .filter_map(|argument| argument.field)
         .collect();
     if fields.is_empty() {
@@ -167,7 +207,10 @@ fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
         input.source_len,
         input.types.len(),
         crate::input::DuplicateFields::AllowIdentical,
-        fields.into_iter().map(|field| (field, None)),
+        // 同一声明的可写规则须一致。
+        fields
+            .into_iter()
+            .map(|place| (place.field, Some(place.access))),
     )
     .map_err(Failure::Invalid)
 }
@@ -226,7 +269,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     }
                 }
                 Op::ReplaceFrom { source, to } => {
-                    if source.field.is_some() {
+                    if source.field.is_some() || source.receiver {
                         return Err(Failure::Invalid("资源赋值的 RHS 只能是整个局部"));
                     }
                     let (Some(rhs), Some(target)) =
@@ -278,14 +321,44 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 Op::CallUnit {
                     callee,
                     ref arguments,
+                    reserved_receiver,
                 } => {
                     validate_call(input, callee, arguments, statement.span, None)?;
+                    // 两阶段 receiver 是第一个实参，整根的 Inout。
+                    if reserved_receiver
+                        && !arguments.first().is_some_and(|receiver| {
+                            receiver.field.is_none() && input.callees[callee][0].mode == Mode::Inout
+                        })
+                    {
+                        return Err(Failure::Invalid(
+                            "a reserved receiver is the whole first inout argument",
+                        ));
+                    }
                 }
                 // 借用局部按根记录，由下方的借用局部根表统一校验。
-                Op::BorrowOpen { source, .. } if source.field.is_some() => {
-                    return Err(Failure::Invalid("借用局部的来源只能是整个局部"));
+                Op::BorrowOpen { source, .. } if source.receiver => {
+                    return Err(Failure::Invalid("借用局部的来源不带 receiver 标志"));
+                }
+                // 借用局部可借根的一级字段：字段须属于根的类型。
+                Op::BorrowOpen {
+                    source:
+                        Argument {
+                            local,
+                            field: Some(FieldPlace { field, .. }),
+                            ..
+                        },
+                    ..
+                } if input
+                    .locals
+                    .get(local)
+                    .is_some_and(|root| root.ty != field.owner) =>
+                {
+                    return Err(Failure::Invalid(
+                        "borrowed field belongs to a different owner type",
+                    ));
                 }
                 Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
+                Op::Write(place) => validate_write(input, place, statement.span)?,
             }
         }
         if let Some(reason) = unsupported {
@@ -316,6 +389,15 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     validate_structure(input)?;
     if crate::ownership::borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
+    }
+    if crate::ownership::has_writes(input) {
+        return Err(Failure::Unsupported("写入只由 check_flow 检查"));
+    }
+    if crate::ownership::has_field_copies(input) {
+        return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
+    }
+    if crate::ownership::has_reserved_receivers(input) {
+        return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
     }
     // 借用根不由本函数析构，清理计划不表达。
     if input.locals.iter().any(|local| local.root != Root::Owned) {
@@ -542,7 +624,11 @@ mod tests {
             2
         ]];
         input.blocks[1].statements.push(Statement {
-            op: Op::CallUnit { callee, arguments },
+            op: Op::CallUnit {
+                callee,
+                arguments,
+                reserved_receiver: false,
+            },
             span: Span { start: 1, end: 7 },
         });
         input
@@ -553,6 +639,7 @@ mod tests {
             local,
             span: Span { start, end },
             field: None,
+            receiver: false,
         }
     }
 

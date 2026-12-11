@@ -4,6 +4,7 @@ mod companion_constants;
 pub(crate) mod intrinsic_members;
 mod member_completions;
 mod snippet_context;
+mod super_interface;
 
 use std::collections::BTreeMap;
 
@@ -15,14 +16,14 @@ use lang_frontend::{
     },
     parser::ParsedFile,
     source::SourceId,
-    type_checking::{BuiltinType, CompilationUnitTypes, NominalKind},
+    type_checking::{BuiltinType, CompilationUnitTypes, NominalKind, UnitTypeKind},
 };
 use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, Range, TextEdit};
 
 use self::member_completions::{add_nominal_instance_members, add_type_member_completions};
 use crate::{
     code_actions::import_insertion_point,
-    ide_features::{format_unit_type, nominal_type_substitutions},
+    ide_features::format_unit_type,
     scope_query::{
         collect_qualifier_segments, enclosing_instance_nominal_decl, expression_type_ending_at,
         find_local_symbol_in_scope, find_receiver_expression_start, is_inside_nominal_decl,
@@ -30,9 +31,7 @@ use crate::{
         replace_span_with_spaces, replace_span_with_zero, resolve_super_interface,
         visible_declarations,
     },
-    symbols::{
-        format_callable_detail, format_callable_detail_with_substitutions as format_subst_callable,
-    },
+    symbols::format_callable_detail,
     unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
 
@@ -278,7 +277,8 @@ fn dot_completions(
     let parsed_files = snapshot.name_snapshot().parsed_files();
     let parsed_file = parsed_files.iter().find(|p| p.source_id() == source_id);
 
-    // 1b. Qualified `super<Interface>.` completion -> default-implemented interface methods only.
+    // 1b. Qualified `super<Interface>.` completion -> default-implemented interface methods
+    // (including inherited super-interface defaults not shadowed by abstract redeclarations).
     if let Some((iface_decl, iface_nominal, iface_args)) = resolve_super_interface(
         names,
         typed,
@@ -290,26 +290,18 @@ fn dot_completions(
         text,
         receiver_tokens,
     ) {
-        let inside_iface =
-            is_inside_nominal_decl(parsed_files, iface_decl, source_unit, cursor_offset);
-        let subst = [nominal_type_substitutions(iface_nominal, &iface_args)];
-        for member in iface_nominal.members() {
-            if crate::completion_kernel::member_accessible(inside_iface, member.visibility())
-                && !crate::scope_query::is_abstract_interface_method(
-                    parsed_files,
-                    member.name_span(),
-                )
-                && matches_prefix(member.name(), &prefix_lower)
-            {
-                insert_item(
-                    &mut items,
-                    member.name(),
-                    CompletionItemKind::METHOD,
-                    Some(format_subst_callable(member, typed, names, &subst)),
-                    "1",
-                );
-            }
-        }
+        super_interface::add_super_interface_completions(
+            iface_decl,
+            iface_nominal,
+            &iface_args,
+            typed,
+            names,
+            parsed_files,
+            source_unit,
+            cursor_offset,
+            &prefix_lower,
+            &mut items,
+        );
         return items.into_values().collect();
     }
 
@@ -521,8 +513,13 @@ fn add_target_dot_completions(
         );
         for case in nominal.enum_cases() {
             if matches_prefix(case.name(), prefix_lower) {
-                let detail =
-                    crate::symbols::format_enum_case_detail(case, decl.name(), typed, names);
+                let detail = crate::symbols::format_enum_case_detail(
+                    case,
+                    sig.ty(),
+                    decl.name(),
+                    typed,
+                    names,
+                );
                 insert_item(
                     items,
                     case.name(),
@@ -595,6 +592,15 @@ fn scope_completions(
     // 1. Lexically enclosing local scopes (innermost -> outermost; excludes self-initializer).
     for (sym_id, sym) in local_symbols_in_scope(names, parsed_file, source_unit, source_id, offset)
     {
+        if sym.is_synthetic()
+            && sym.kind() == FrontSymbolKind::LambdaParameter
+            && !typed.is_some_and(|t| {
+                t.symbol_type(UnitSymbolId::new(source_unit, sym_id))
+                    .is_some_and(|ty| !matches!(t.types().get(ty), Some(UnitTypeKind::Error)))
+            })
+        {
+            continue;
+        }
         if !matches_prefix(sym.name(), &prefix_lower) {
             continue;
         }
@@ -711,7 +717,8 @@ fn scope_completions(
     // same-FQN overloads are deduplicated and already-in-scope names remain shadowed.
     let mut auto_imports: BTreeMap<String, CompletionItem> = BTreeMap::new();
     if !prefix_lower.is_empty()
-        && !snippet_context::is_inside_import_statement(snapshot, source_id, offset)
+        && !snippet_context::is_inside_package_or_import_header(snapshot, source_id, offset)
+        && !snippet_context::is_declaration_name_position(snapshot, source_id, offset)
         && let Ok(text) = sources.source_text(source_id)
         && let Ok((insert_pos, insert_prefix, insert_suffix)) =
             import_insertion_point(sources, source_id, parsed_file, text)

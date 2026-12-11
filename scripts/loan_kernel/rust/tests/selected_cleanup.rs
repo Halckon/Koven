@@ -101,11 +101,13 @@ fn conditional_move_can_leave_an_empty_exit() {
 #[test]
 fn validate_the_entire_path_before_reporting_an_opaque_call() {
     let inout = Op::CallUnit {
+        reserved_receiver: false,
         callee: 0,
         arguments: vec![Argument {
             local: 0,
             span: SITE,
             field: None,
+            receiver: false,
         }],
     };
     let graph = checked(

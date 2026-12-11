@@ -9,7 +9,7 @@ use lang_frontend::{
     source::Span,
     type_checking::{
         BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind, ParameterMode,
-        UnitCallableSignature, UnitNominalSignature, UnitTypeId, UnitTypeKind,
+        UnitCallableSignature, UnitExpressionId, UnitNominalSignature, UnitTypeId, UnitTypeKind,
         UnitTypeParameterBound,
     },
 };
@@ -534,4 +534,71 @@ pub(super) fn intrinsic_member_hover_at(
     }
 
     Ok(None)
+}
+
+/// 解析引用点 `ref_span` 处的表达式实例类型、接收者类型与显式调用类型实参，供悬停签名做泛型替换。
+pub(super) fn hover_ref_type_context<'a>(
+    names: &CompilationUnitNames,
+    typed: Option<&'a CompilationUnitTypes>,
+    parsed_files: &[ParsedFile],
+    source_unit: SourceUnitId,
+    ref_span: Span,
+) -> (
+    Option<UnitTypeId>,
+    Option<UnitTypeId>,
+    Option<&'a [UnitTypeId]>,
+) {
+    typed
+        .and_then(|t| {
+            let parsed = parsed_files
+                .iter()
+                .find(|p| p.source_id() == ref_span.source_id())?;
+            let call_type_args = call_type_arguments_at_ref(t, parsed, source_unit, ref_span);
+            let exprs = parsed.ast().expressions();
+            let (expr_ty, recv_ty) = exprs
+                .iter()
+                .find_map(|(expr_id, node)| match node.payload() {
+                    Expression::Member {
+                        receiver,
+                        name_span,
+                        ..
+                    } if *name_span == ref_span => Some((
+                        t.expression_type(UnitExpressionId::new(source_unit, expr_id)),
+                        t.expression_type(UnitExpressionId::new(source_unit, *receiver)),
+                    )),
+                    Expression::SuperMember { name_span, .. } if *name_span == ref_span => {
+                        let owner_ty = crate::scope_query::enclosing_instance_nominal_decl(
+                            names,
+                            parsed,
+                            source_unit,
+                            ref_span.start(),
+                        )
+                        .and_then(|d| t.signatures().declaration(d.id()).map(|s| s.ty()));
+                        Some((
+                            t.expression_type(UnitExpressionId::new(source_unit, expr_id)),
+                            owner_ty,
+                        ))
+                    }
+                    _ => None,
+                })
+                .unwrap_or((None, None));
+            let expr_ty = expr_ty.or_else(|| {
+                exprs.iter().find_map(|(expr_id, node)| {
+                    let Expression::Call { callee, .. } = node.payload() else {
+                        return None;
+                    };
+                    let callee_node = exprs.get(*callee).ok()?;
+                    let matches_ref = match callee_node.payload() {
+                        Expression::Member { name_span, .. } => *name_span == ref_span,
+                        Expression::Name => callee_node.span() == ref_span,
+                        _ => false,
+                    };
+                    matches_ref
+                        .then(|| t.expression_type(UnitExpressionId::new(source_unit, expr_id)))
+                        .flatten()
+                })
+            });
+            Some((expr_ty, recv_ty, call_type_args))
+        })
+        .unwrap_or((None, None, None))
 }

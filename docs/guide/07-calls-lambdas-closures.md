@@ -1,8 +1,8 @@
-# Koven v0.72：调用、Lambda 与 Closure
+# Koven v0.74：调用、Lambda 与 Closure
 
-> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Closure Capture 与跨线程转移
 
@@ -181,8 +181,8 @@ Function 形参、且该形参返回类型含待推导类型参数的无参 lamb
 合并。每个 callable 类型参数都必须得到唯一解，否则该候选推导失败。
 
 候选获得完整替换后，先替换其参数和返回类型，再执行既有 assignability 与参数 mode 检查。
-interface、`Copyable` 和 `Transferable` bound 分别按现有静态能力查询验证；显式或唯一候选的
-interface / `Copyable` 失败继续使用 L0093 / L0115，`Transferable` 失败使用 L0141。overload
+interface、`Copyable`、`Transferable` 与值语义能力（`Equatable`、`Hashable`、`Comparable`）bound 分别按现有静态能力查询验证；显式或唯一候选的
+interface / `Copyable` 失败继续使用 L0093 / L0115，`Transferable` 失败使用 L0141，`Equatable` / `Hashable` / `Comparable` 失败使用 L0161。overload
 trial 中某候选无法推导或不满足 bound 时只淘汰该候选，不泄漏试探诊断；全部候选被淘汰时
 使用 L0123。唯一直接泛型候选无法得到完整一致替换时使用 L0140。
 

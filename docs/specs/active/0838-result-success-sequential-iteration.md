@@ -8,11 +8,11 @@
 | 所属 Phase | 4 |
 | 前置 Spec | [SPEC-0727](0727-result-sequence-success.md) |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 语言规范 | [Guide 12 §37.3](../../guide/12-collections-destructuring.md#373-source-loan退出清理与冲突) |
+| 语言规范 | [Guide 12 source loan、退出清理与冲突](../../guide/12-collections-destructuring.md#source-loan退出清理与冲突) · [IR/Phase 交接与非目标](../../guide/12-collections-destructuring.md#irphase-交接与非目标) |
 
 ## 合同
 
-本片接续 Guide 12 §37.4 的首轮原生交付。Phase 4 消费既有迭代所有权计划与类型投影。提供者来源必须是具名自有标准
+本片接续 [Guide 12 IR/Phase 交接与非目标](../../guide/12-collections-destructuring.md#irphase-交接与非目标)的首轮原生交付。Phase 4 消费既有迭代所有权计划与类型投影。提供者来源必须是具名自有标准
 `Result` 已缩窄到 `Ok` 后的唯一直接成功字段。活动载荷只建立一个共享 loan，
 交给现有顺序提供者。提供者在退出时关闭该 loan，外层 Result owner 按既有事实清理。
 `Inout` 来源和一般字段来源继续沿原交付边界。

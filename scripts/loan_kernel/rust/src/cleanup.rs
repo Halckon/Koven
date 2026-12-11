@@ -189,12 +189,15 @@ fn replay_events<T>(
                     .ok_or(Failure::Invalid("checked transfer has no source resource"))?;
                 owners.insert(*to, resource);
             }
-            Op::CallUnit { callee, arguments } => call(*callee, arguments)?,
+            Op::CallUnit {
+                callee, arguments, ..
+            } => call(*callee, arguments)?,
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
             } => call(*callee, arguments)?,
             // 入口已按范围外拒绝借用局部。
-            Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
+            // 入口已按范围外拒绝写入。
+            Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) | Op::Write(_) => {}
         }
     }
     Ok(())
@@ -378,10 +381,12 @@ mod tests {
     fn call(callee: usize, local: usize) -> Op {
         Op::CallUnit {
             callee,
+            reserved_receiver: false,
             arguments: vec![Argument {
                 local,
                 span: SITE,
                 field: None,
+                receiver: false,
             }],
         }
     }

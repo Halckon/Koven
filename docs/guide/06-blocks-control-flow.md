@@ -1,8 +1,8 @@
-# Koven v0.72：Block 与控制流
+# Koven v0.74：Block 与控制流
 
-> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Block 与函数 Body
 
@@ -32,13 +32,9 @@ ordinary_local_variable_statement
 expression_statement      = expression ;
 nested_block_statement    = "block", block ;
 
-function_declaration      = "fun", [ type_parameter_list ], Identifier,
-                            "(", [ value_parameter,
-                                    { ",", value_parameter } ], ")",
-                            function_return_and_body ;
-value_parameter           = [ explicit_parameter_mode ], Identifier,
-                            ":", type_ref ;
-function_return_and_body  = ":", type_ref, function_body
+/* function_declaration、value_parameter 与 receiver/return 契约复用 05-declarations-callables.md 与 08-class-family-members.md 的权威产生式；
+   本节仅定义返回标注与函数 body 的互斥形态： */
+function_return_and_body  = ":", ( type_ref | borrow_return | carrier_return ), function_body
                           | implicit_unit_body ;
 function_body             = /* empty */
                           | "=", expression
@@ -245,7 +241,7 @@ control_element = block_element ;
 - `for` 语法接受一个名称或完整解构 binding，单名称 `_` 与解构中的 `_` 保留为 discard。缺 binding
   用 L0061，缺 `in` 用 L0062。Parser 保留源码顺序和完整 marker，只保存 source、binding 与 body。
   provider、Borrow binding 和借用式 value-class projection 由
-  [顺序迭代规则](12-collections-destructuring.md#37-借用式顺序容器迭代-provider)及
+  [顺序迭代规则](12-collections-destructuring.md#借用式顺序容器迭代-provider)及
   [Range/Map 独立合同](12-collections-destructuring.md#整数-range-与-map-的独立迭代合同)定义；
   binding/discard 的实际接纳由各 provider 限定，Map 不接受 `_`；
   不新增 call/member AST，不按 `iterator()` / `hasNext()` / `next()` 拼写猜测协议。

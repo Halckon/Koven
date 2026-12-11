@@ -31,7 +31,26 @@ impl Checker<'_> {
             falls_through: checked.falls_through,
         };
         let TypeKind::Nominal { nominal, arguments } = self.kind(source).clone() else {
-            let fallback = if self.is_error(source) {
+            // Guide v0.73/v0.74 (SPEC-0923/0924): mirrors the compilation-unit entry.
+            let componentless = match self.kind(source) {
+                TypeKind::Builtin(BuiltinType::Nothing) => {
+                    Some("this initializer never produces a value")
+                }
+                TypeKind::Builtin(_)
+                | TypeKind::IntegerLiteral(_)
+                | TypeKind::Nullable(_)
+                | TypeKind::Function { .. } => Some("this value has no components to destructure"),
+                _ => None,
+            };
+            if let Some(label) = componentless {
+                self.report_componentless_destructuring(
+                    left_paren_span,
+                    right_paren_span,
+                    initializer,
+                    label,
+                )?;
+            }
+            let fallback = if self.is_error(source) || componentless.is_some() {
                 self.error_type()
             } else {
                 self.deferred(DeferredReason::Destructuring)
@@ -153,5 +172,28 @@ impl Checker<'_> {
         }
 
         Ok(result)
+    }
+
+    /// L0172: primary is the destructuring pattern, the label is the initializer.
+    fn report_componentless_destructuring(
+        &mut self,
+        left_paren_span: Span,
+        right_paren_span: Option<Span>,
+        initializer: ExpressionId,
+        label_message: &'static str,
+    ) -> Result<(), TypeCheckingError> {
+        let end = right_paren_span.map_or(left_paren_span.end(), |span| span.end());
+        let pattern = self
+            .sources
+            .span(self.parsed.source_id(), left_paren_span.start(), end)?;
+        let code = codes::catalog()?.resolve(codes::DESTRUCTURING_WITHOUT_COMPONENTS)?;
+        let label = self.parsed.ast().expressions().get(initializer)?.span();
+        self.emit_with_label(
+            code,
+            "destructuring source has no components",
+            pattern,
+            label,
+            label_message,
+        )
     }
 }

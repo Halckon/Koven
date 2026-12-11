@@ -91,7 +91,7 @@ fn constructs_that_touch_tracked_values_are_reported_out_of_scope() {
             "lambda captures",
         ),
         (
-            "val r = Resource(1)\n    var n = 0\n    val f = { n = n + 1 }",
+            "val r = Resource(1)\n    val f = { var m = 0\n m = m + 1 }",
             "lambda writes",
         ),
         (
@@ -131,27 +131,22 @@ fn field_borrows_hold_the_root_for_the_whole_call() {
         verdict(FIELD_DURING, "transfer").as_deref(),
         Some("LOAN_CONFLICT original")
     );
-    // 不可变根上 `var` 字段的独占借用（前端接受此例）：字段可写性（K2）建模前报告范围外，
-    // 而不是误判为对不可变根的独占借用。
-    let error = project(WRITEBACK, "main")
-        .err()
-        .expect("字段可写性未建模时应在范围外");
-    assert!(
-        error.contains("inout field needs field writability"),
-        "{error}"
-    );
+    // 不可变根上普通 class `var` 字段的独占借用（前端接受此例）：字段按 payload 规则可写（K2），
+    // 不误判为对不可变根的独占借用。
+    assert_eq!(verdict(WRITEBACK, "main"), None);
 }
 
 #[test]
 fn diagnostic_spans_follow_the_frontend_conventions() {
-    // 独占借用的主区间从 `&` 开始；读取已移出根的字段时标在字段名上。
+    // 独占借用的主区间从 `&` 开始；复制已移出根的字段时标在字段名上（字段复制与 K4 的复制同码，
+    // 前端 L0131）。
     assert_eq!(
         verdict(IMMUTABLE, "transfer").as_deref(),
         Some("LOAN_IMMUTABLE &original")
     );
     assert_eq!(
         verdict(FIELD_AFTER, "fail").as_deref(),
-        Some("LOAN_UNAVAILABLE second")
+        Some("MOVE_UNAVAILABLE second")
     );
 }
 
@@ -172,26 +167,49 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
         verdict(&source, "run").as_deref(),
         Some("LOAN_CONFLICT first")
     );
-    for (signature, body) in [
-        ("", "val p = Point(1, Resource(0))\n    bump(&p.x)"),
+    // 字段与 Borrow 形参的可写性已建模（K2）：内联 value 的不可变根上 `var` 字段、Borrow 形参整根
+    // 都不可写（前端 L0134 `&`）。
+    for (signature, body, expected) in [
+        (
+            "",
+            "val p = Point(1, Resource(0))\n    bump(&p.x)",
+            "LOAN_IMMUTABLE &p.x",
+        ),
         (
             "borrow input: Resource",
             "val keep = Resource(0)\n    mutate(&input)",
+            "LOAN_IMMUTABLE &input",
         ),
+        // 跟踪槽一级 Copyable 字段的写入（K5）：前端 L0134 `input.id`、`q.x`。
         (
             "borrow input: Resource",
             "val keep = Resource(0)\n    input.id = 2",
+            "LOAN_IMMUTABLE input.id",
         ),
-        ("", "val keep = Resource(0)\n    keep.id = 2"),
-        // Copyable 值上的可变性与同一调用内的别名冲突（L0134/L0135）同样不由根级模型表达。
-        ("", "val keep = Resource(0)\n    val n = 1\n    bump(&n)"),
-        ("", "val keep = Resource(0)\n    var n = 1\n    two(&n, &n)"),
         (
             "",
             "val keep = Resource(0)\n    val q = Pair(1)\n    q.x += 1",
+            "LOAN_IMMUTABLE q.x",
+        ),
+        // `&` 位置上的 Copyable 局部已建槽（K4）：前端 L0134 `&`、L0135 第二个 `&`。
+        (
+            "",
+            "val keep = Resource(0)\n    val n = 1\n    bump(&n)",
+            "LOAN_IMMUTABLE &n",
+        ),
+        (
+            "",
+            "val keep = Resource(0)\n    var n = 1\n    two(&n, &n)",
+            "LOAN_CONFLICT &n",
         ),
     ] {
         let source = format!("{base}fun run({signature}) {{\n    {body}\n}}\n");
+        assert_eq!(verdict(&source, "run").as_deref(), Some(expected), "{body}");
+    }
+    // 多级字段（`val` 字段上移动专属 handle 的 payload）的写入未投影。
+    {
+        let body = "val p = Point(1, Resource(0))\n    p.r.id = 2";
+        let source = format!("{base}fun run() {{\n    {body}\n}}\n");
         // 必须是投影自身的范围外原因，而不是源码有名称或类型错误。
         match project(&source, "run") {
             Ok(projection) => panic!("{body} 应在范围外，实际 tracked={}", projection.tracked),
@@ -239,20 +257,6 @@ fn intrinsic_operations_follow_the_guide_parameter_contracts() {
         let source = format!("{head}{body}\n}}\n");
         assert_eq!(verdict(&source, "run").as_deref(), expected, "{body}");
     }
-}
-
-#[test]
-fn inout_receivers_on_immutable_bindings_stay_out_of_scope() {
-    // Guide 08：普通 class 的 val handle 可调用 Inout method，内核的 Inout 却要求可变根。
-    let source = "class Counter(var n: Int) {\n    inout fun bump(): Unit { this.n = this.n + 1 }\n}\n\
-fun run() {\n    val c = Counter(0)\n    c.bump()\n}\n";
-    let error = project(source, "run")
-        .err()
-        .expect("不可变根上的 Inout receiver 应在范围外");
-    assert!(
-        error.contains("inout receiver on an immutable binding"),
-        "{error}"
-    );
 }
 
 #[test]
@@ -341,7 +345,6 @@ fn moves_the_projection_cannot_express_stay_out_of_scope() {
             "fun run(own m: MutableMap<String, Int>) { val r = m.consume() }",
             "consume of a receiver other than an owned local",
         ),
-        ("fun run(borrow r: R): R = r", "borrowed parameter"),
     ] {
         let source = format!("{pre}{function}\n");
         match project(&source, "run") {
@@ -349,12 +352,15 @@ fn moves_the_projection_cannot_express_stay_out_of_scope() {
             Err(error) => assert!(error.contains(reason), "{function}: {error}"),
         }
     }
+    // 从 Borrow 形参移出由内核拒绝（K0 的 Shared 根，前端 L0133 `r`）。
+    let source = format!("{pre}fun run(borrow r: R): R = r\n");
+    assert_eq!(verdict(&source, "run").as_deref(), Some("MOVE_BORROWED r"));
     // 整数转换按值复制 receiver：读取已移出根的字段时，诊断与前端一样标在字段名上。
     let source =
         format!("{pre}fun run(own r: R): Long {{\n    take(r)\n    return r.id.toLong()\n}}\n");
     assert_eq!(
         verdict(&source, "run").as_deref(),
-        Some("LOAN_UNAVAILABLE id")
+        Some("MOVE_UNAVAILABLE id")
     );
 }
 

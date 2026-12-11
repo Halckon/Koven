@@ -7,7 +7,7 @@
 | 状态 | `done` |
 | Goal ID | `KOV-P4-227` |
 | 所属 Phase | Phase 4 |
-| 语言规范 | [v0.36 §36](../../guide/05-declarations-callables.md#36-无运行时存储的关联常量与封闭求值) |
+| 语言规范 | [v0.36 §36](../../guide/05-declarations-callables.md#无运行时存储的关联常量与封闭求值) |
 | 批准依据 | 用户持续授权分阶段实施；2026-09-13 前置完成后迁入 active |
 | 前置 Spec | SPEC-0198/0199/0208/0209/0210/0226 `done` |
 | 前置 ADR | ADR-0007/0008/0010/0018/0020 `accepted` |

@@ -73,18 +73,36 @@ pub struct Field {
     pub span: Span,
 }
 
+/// 调用实参所借的一级字段及其可写规则。
+#[derive(Clone, Copy, Debug)]
+pub struct FieldPlace {
+    pub field: Field,
+    pub access: FieldAccess,
+}
+
+/// 字段的可写规则（前端 L0134），由字段声明与其所属类型决定；同一声明在一份输入中只有一种规则。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FieldAccess {
+    /// `val` 字段：不可写。
+    ReadOnly,
+    /// 普通 class 的 `var` 字段：独占的是 payload，根能力不是 `Shared` 即可写，不要求根可变。
+    Payload,
+    /// 内联 value、enum 等其余类型的 `var` 字段：根本身可变时可写。
+    Inline,
+}
+
 pub(crate) enum DuplicateFields {
     Reject,
     AllowIdentical,
 }
 
 /// 一张表的声明均来自同一文件。附加标志在同一声明的各实例化间必须一致，
-/// 字段重借交付可写性，返回来源交付稳定性，值用途无需该标志。
-pub(crate) fn validate_field_table(
+/// 字段重借与调用实参交付可写性，返回来源交付稳定性，值用途无需该标志。
+pub(crate) fn validate_field_table<F: Copy + Ord>(
     source_len: usize,
     type_count: usize,
     duplicates: DuplicateFields,
-    fields: impl ExactSizeIterator<Item = (Field, Option<bool>)>,
+    fields: impl ExactSizeIterator<Item = (Field, Option<F>)>,
 ) -> Result<(), &'static str> {
     let mut declarations = Vec::with_capacity(fields.len());
     for (field, flag) in fields {
@@ -118,10 +136,14 @@ pub(crate) fn validate_field_table(
 pub struct Argument {
     pub local: LocalId,
     pub span: Span,
-    /// 调用实参借用的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
-    /// Inout 实参上，其余操作数一律交付整根。内核尚不表达字段可写性（K2）：Inout 字段只检查根的
-    /// 可变性，宿主须保证所交的 Inout 字段本身可写。
-    pub field: Option<Field>,
+    /// 操作数落在的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
+    /// Inout 实参、写入与借用局部的来源上，其余操作数一律交付整根。Inout 字段的可写性按字段的
+    /// 可写规则与根判定。
+    pub field: Option<FieldPlace>,
+    /// 普通 class handle 的 Inout receiver（Guide 08）：callee 独占的是 payload，只要求根能力不是
+    /// `Shared`，不要求根可变。只允许出现在调用的第一个实参上，形参为 Inout，实参为整根；其余
+    /// receiver 与显式 `&handle` 不带标志，按整根可变性判定。
+    pub receiver: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -156,9 +178,14 @@ pub enum Op {
     CallUnit {
         callee: usize,
         arguments: Vec<Argument>,
+        /// 第一个实参是方法的 Inout receiver，按 Guide 10 两阶段借用：实参求值期间 Reserved，之后的
+        /// 复制不与之冲突；激活时与仍存活的实参借用和移出冲突。只允许整根的 Inout 实参；与
+        /// `Argument::receiver`（不可变 handle 的可写性）独立。
+        reserved_receiver: bool,
     },
-    /// 建立借用局部：对 `source` 根的 shared 借用持续到 BorrowClose。派生借用由宿主折算到同一根。
-    /// 持有期间，对根的移动、替换、Own 或 Inout 实参与关闭存储都与之冲突。
+    /// 建立借用局部：对 `source` 根（或其一级字段）的 shared 借用持续到 BorrowClose。派生借用由宿主
+    /// 折算到同一根与字段。持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
+    /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入。
     BorrowOpen {
         borrow: BorrowId,
         source: Argument,
@@ -167,6 +194,10 @@ pub enum Op {
     BorrowUse(BorrowId),
     /// 结束借用局部的持有。终止点由宿主按前端规则放置，内核只校验开闭序列。
     BorrowClose(BorrowId),
+    /// 对 Copyable place（根的一级字段，或 Copyable 根整值）的一次写入：瞬时独占访问，要求可写、
+    /// 与持有中的借用局部无冲突、根可用，不改变可用性。字段的可写性同 Inout 字段实参；整值按根
+    /// 是否可变。不带 receiver 标志。只由 `check_flow` 检查。
+    Write(Argument),
 }
 
 #[derive(Clone, Debug)]

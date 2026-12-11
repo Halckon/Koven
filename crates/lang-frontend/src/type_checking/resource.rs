@@ -175,14 +175,27 @@ impl TypedFile {
                 ResourceType::Nominal(*nominal, arguments)
             }
             Some(TypeKind::Intrinsic {
-                constructor: super::IntrinsicTypeConstructor::View,
+                constructor:
+                    super::IntrinsicTypeConstructor::View
+                    | super::IntrinsicTypeConstructor::Sender
+                    | super::IntrinsicTypeConstructor::Receiver,
                 ..
             }) => ResourceType::Pure,
             Some(TypeKind::Intrinsic {
                 constructor: super::IntrinsicTypeConstructor::Thread,
                 ..
             }) => ResourceType::Resource,
-            Some(TypeKind::Intrinsic { arguments, .. }) => ResourceType::Aggregate(arguments),
+            Some(TypeKind::Intrinsic {
+                constructor:
+                    super::IntrinsicTypeConstructor::Box
+                    | super::IntrinsicTypeConstructor::Rc
+                    | super::IntrinsicTypeConstructor::Array
+                    | super::IntrinsicTypeConstructor::List
+                    | super::IntrinsicTypeConstructor::MutableList
+                    | super::IntrinsicTypeConstructor::Map
+                    | super::IntrinsicTypeConstructor::MutableMap,
+                arguments,
+            }) => ResourceType::Aggregate(arguments),
             Some(TypeKind::Nullable(inner) | TypeKind::EnumCase { root: inner, .. }) => {
                 ResourceType::Inner(*inner)
             }
@@ -259,14 +272,27 @@ impl CompilationUnitTypes {
                 arguments,
             }) => ResourceType::Nominal(*declaration, arguments),
             Some(UnitTypeKind::Intrinsic {
-                constructor: super::IntrinsicTypeConstructor::View,
+                constructor:
+                    super::IntrinsicTypeConstructor::View
+                    | super::IntrinsicTypeConstructor::Sender
+                    | super::IntrinsicTypeConstructor::Receiver,
                 ..
             }) => ResourceType::Pure,
             Some(UnitTypeKind::Intrinsic {
                 constructor: super::IntrinsicTypeConstructor::Thread,
                 ..
             }) => ResourceType::Resource,
-            Some(UnitTypeKind::Intrinsic { arguments, .. }) => ResourceType::Aggregate(arguments),
+            Some(UnitTypeKind::Intrinsic {
+                constructor:
+                    super::IntrinsicTypeConstructor::Box
+                    | super::IntrinsicTypeConstructor::Rc
+                    | super::IntrinsicTypeConstructor::Array
+                    | super::IntrinsicTypeConstructor::List
+                    | super::IntrinsicTypeConstructor::MutableList
+                    | super::IntrinsicTypeConstructor::Map
+                    | super::IntrinsicTypeConstructor::MutableMap,
+                arguments,
+            }) => ResourceType::Aggregate(arguments),
             Some(UnitTypeKind::Nullable(inner) | UnitTypeKind::EnumCase { root: inner, .. }) => {
                 ResourceType::Inner(*inner)
             }
@@ -473,5 +499,133 @@ fn summarize_resource<'a, T: Copy + 'a, N: Copy + Ord, P: Copy + Ord>(
             }
             result
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        lexer::lex,
+        name_resolution::{NameEnvironment, SymbolKind, resolve_names},
+        parser::parse_file,
+        source::SourceMap,
+        type_checking::{BuiltinType, IntrinsicTypeConstructor, TypeEnvironment, check_types},
+    };
+
+    #[test]
+    fn single_file_typed_resource_classification_marks_channel_endpoints_pure() {
+        let source_text = "\
+class Res(val id: Int) { deinit() { val seen: Int = id } }
+value class BoxedRes(val item: Res)
+class TxInt(val tx: Sender<Int>)
+class RxInt(val rx: Receiver<Int>)
+class TxRes(val tx: Sender<Res>)
+class RxRes(val rx: Receiver<Res>)
+class GenericTx<T>(val tx: Sender<T>)
+class GenericRx<T>(val rx: Receiver<T>)
+class ThreadInt(val worker: Thread<Int>)
+class ThreadRes(val worker: Thread<Res>)
+class BoxResOwner(val item: Box<BoxedRes>)
+class RcResOwner(val item: Rc<Res>)
+class ArrayResOwner(val item: Array<Res>)
+class ListResOwner(val item: List<Res>)
+class MutableListResOwner(val item: MutableList<Res>)
+class MapResOwner(val item: Map<String, Res>)
+class MutableMapResOwner(val item: MutableMap<String, Res>)
+fun inspectView(view: View<Res>): Unit {}
+";
+        let mut sources = SourceMap::new();
+        let source = sources
+            .add_source("single-channel-resource.ko", source_text)
+            .expect("source");
+        let lexed = lex(&sources, source).expect("lex");
+        let parsed = parse_file(&sources, &lexed).expect("parse");
+        assert!(
+            parsed.diagnostics().is_empty(),
+            "{:?}",
+            parsed.diagnostics()
+        );
+
+        let mut name_env = NameEnvironment::new();
+        let builtins = [
+            ("Int", BuiltinType::Int),
+            ("String", BuiltinType::String),
+            ("Unit", BuiltinType::Unit),
+        ]
+        .map(|(name, builtin)| (name_env.declare_type(name).expect("builtin"), builtin));
+        let intrinsics = [
+            ("Box", IntrinsicTypeConstructor::Box),
+            ("Rc", IntrinsicTypeConstructor::Rc),
+            ("Array", IntrinsicTypeConstructor::Array),
+            ("List", IntrinsicTypeConstructor::List),
+            ("MutableList", IntrinsicTypeConstructor::MutableList),
+            ("Map", IntrinsicTypeConstructor::Map),
+            ("MutableMap", IntrinsicTypeConstructor::MutableMap),
+            ("View", IntrinsicTypeConstructor::View),
+            ("Thread", IntrinsicTypeConstructor::Thread),
+            ("Sender", IntrinsicTypeConstructor::Sender),
+            ("Receiver", IntrinsicTypeConstructor::Receiver),
+        ]
+        .map(|(name, constructor)| (name_env.declare_type(name).expect("intrinsic"), constructor));
+        let mut type_env = TypeEnvironment::new(&name_env);
+        for (symbol, builtin) in builtins {
+            type_env
+                .bind_builtin(symbol, builtin)
+                .expect("bind builtin");
+        }
+        for (symbol, constructor) in intrinsics {
+            type_env
+                .bind_intrinsic(symbol, constructor)
+                .expect("bind intrinsic");
+        }
+        let resolution = resolve_names(&sources, &parsed, &name_env).expect("resolve");
+        assert!(
+            resolution.diagnostics().is_empty(),
+            "{:?}",
+            resolution.diagnostics()
+        );
+        let typed = check_types(&sources, &parsed, &resolution, &type_env).expect("check_types");
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+
+        let expected: &[(&str, Option<bool>)] = &[
+            ("Res", Some(true)),
+            ("BoxedRes", Some(true)),
+            ("TxInt", Some(false)),
+            ("RxInt", Some(false)),
+            ("TxRes", Some(false)),
+            ("RxRes", Some(false)),
+            ("GenericTx", Some(false)),
+            ("GenericRx", Some(false)),
+            ("ThreadInt", Some(true)),
+            ("ThreadRes", Some(true)),
+            ("BoxResOwner", Some(true)),
+            ("RcResOwner", Some(true)),
+            ("ArrayResOwner", Some(true)),
+            ("ListResOwner", Some(true)),
+            ("MutableListResOwner", Some(true)),
+            ("MapResOwner", Some(true)),
+            ("MutableMapResOwner", Some(true)),
+        ];
+
+        for &(name, expected_resource) in expected {
+            let symbol = resolution
+                .symbols()
+                .iter()
+                .find(|symbol| symbol.name() == name && symbol.kind() == SymbolKind::Classifier)
+                .unwrap_or_else(|| panic!("missing nominal symbol {name}"))
+                .id();
+            let ty = typed
+                .symbol_type(symbol)
+                .unwrap_or_else(|| panic!("missing nominal type {name}"));
+            assert_eq!(typed.is_resource_type(ty), expected_resource, "{name}");
+        }
+        let view_symbol = resolution
+            .symbols()
+            .iter()
+            .find(|symbol| symbol.name() == "view" && symbol.kind() == SymbolKind::ValueParameter)
+            .expect("missing view parameter")
+            .id();
+        let view_ty = typed.symbol_type(view_symbol).expect("missing view type");
+        assert_eq!(typed.is_resource_type(view_ty), Some(false), "View<Res>");
     }
 }

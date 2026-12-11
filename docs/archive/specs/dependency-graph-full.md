@@ -815,6 +815,9 @@ subgraph Gactive["现行 active"]
   S0919["S0919<br/>受限 channel lowering（channel、send、clone、receive 与端点析构）"]
   S0920["S0920<br/>具名 owned 可空 MoveOnly 局部的 Elvis 汇合"]
   S0921["S0921<br/>调用临时值作 Elvis 左侧的汇合"]
+  S0922["S0922<br/>分支与嵌套块内的 owned Elvis 汇合"]
+  S0923["S0923<br/>解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）"]
+  S0924["S0924<br/>无分量解构源类型统一报 L0172"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2239,6 +2242,8 @@ S0916 --> S0917
 S0917 --> S0919
 S0918 --> S0919
 S0920 --> S0921
+S0920 --> S0922
+S0921 --> S0922
 ```
 
 ## 节点链接
@@ -3049,6 +3054,9 @@ S0920 --> S0921
 | SPEC-0919 | active | [0919-channel-lowering.md](../../specs/active/0919-channel-lowering.md) |
 | SPEC-0920 | active | [0920-owned-nullable-elvis-join.md](../../specs/active/0920-owned-nullable-elvis-join.md) |
 | SPEC-0921 | active | [0921-call-temporary-elvis-join.md](../../specs/active/0921-call-temporary-elvis-join.md) |
+| SPEC-0922 | active | [0922-nested-owned-elvis-join.md](../../specs/active/0922-nested-owned-elvis-join.md) |
+| SPEC-0923 | active | [0923-destructuring-nothing-source.md](../../specs/active/0923-destructuring-nothing-source.md) |
+| SPEC-0924 | active | [0924-componentless-destructuring-sources.md](../../specs/active/0924-componentless-destructuring-sources.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

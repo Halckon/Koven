@@ -7,7 +7,7 @@
 | 状态 | done |
 | Goal ID | `KOV-P4-MAP-RETURN-LAST-USE` |
 | 所属 Phase | Phase 4，保留 Phase 2/3 事实并以 Phase 5/6 验证 |
-| 语言规范 | [v0.43](../../guide/README.md)、[ASAP](../../guide/10-ownership-borrowing-drop.md#asap-析构)、[顺序 provider](../../guide/12-collections-destructuring.md#373-source-loan退出清理与冲突) |
+| 语言规范 | [v0.43](../../guide/README.md)、[ASAP](../../guide/10-ownership-borrowing-drop.md#asap-析构)、[顺序 provider](../../guide/12-collections-destructuring.md#source-loan退出清理与冲突) |
 | 批准依据 | 用户已批准本轮 M2B 有界收尾顺序；本片由实际基线与独立审阅冻结，不扩大语言语义 |
 | 前置 Spec | SPEC-0313、SPEC-0314（均 done） |
 | 前置 ADR | 无 |

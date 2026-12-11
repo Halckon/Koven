@@ -99,6 +99,8 @@ fun main(): Unit {
 
 /// 接收端析构时按入队顺序排空并析构剩余的 MoveOnly 元素；此后 send 返回 false 并析构被拒绝的值。
 /// 每次析构都由 deinit 输出，漏析构或重复析构都会改变输出。
+/// `Receiver<Token>` 是非资源 MoveOnly，`release` 中未使用的 `own receiver` 在函数入口 ASAP 析构，
+/// 因此排空发生在 `println("closing")` 之前。
 #[test]
 fn dropping_the_receiver_drains_queued_values_and_rejects_later_sends() {
     assert_both_native_entries(
@@ -123,7 +125,7 @@ fun main(): Unit {
     }
 }
 "#,
-        b"closing\nqueued one\nqueued two\nlate\nrejected\n",
+        b"queued one\nqueued two\nclosing\nlate\nrejected\n",
     );
 }
 
@@ -170,5 +172,37 @@ fun main(): Unit {
 }
 "#,
         b"7\n",
+    );
+}
+
+/// 承载带 `deinit` 载荷的 `Sender<Token>` 仍按非资源 MoveOnly 在最后一次 `send` 后自动关闭，
+/// 接收端无需手动释放发送端即可读完队列并收到 `null`，同时收到的 `Token?` 仍按词法作用域析构。
+#[test]
+fn sender_with_deinit_payload_closes_automatically_after_last_send() {
+    assert_both_native_entries(
+        r#"import koven.concurrent.*
+
+class Token(val label: String) {
+    deinit() { println(this.label) }
+}
+
+fun main(): Unit {
+    val (sender, receiver) = channel<Token>()
+    sender.send(Token("one"))
+    sender.send(Token("two"))
+    var done = false
+    while (!done) {
+        val item = receiver.receive()
+        if (item == null) {
+            println("eof")
+            done = true
+        } else {
+            println("got")
+        }
+    }
+    println("after")
+}
+"#,
+        b"got\none\ngot\ntwo\neof\nafter\n",
     );
 }

@@ -8,8 +8,10 @@ mod borrow_for;
 mod borrow_local;
 mod borrow_return;
 mod control;
+mod copyable;
 mod expr;
 mod field_arg;
+mod write;
 
 use crate::host::{
     bytes, function, function_in_source, type_class, with_source, with_standard_source,
@@ -74,8 +76,8 @@ struct Builder<'a> {
     symbols: Vec<(UnitSymbolId, LocalId)>,
     /// 形参占据跟踪槽表的前缀；此后的槽都是函数体内声明的局部。
     parameters: usize,
-    /// 以 `var` 声明的 Copyable 局部；只有它们可以作为写入目标。
-    copyable_vars: Vec<UnitSymbolId>,
+    /// 出现在独占位置的符号；其中的 Copyable 局部与形参建跟踪槽（K4，见 `copyable`）。
+    exclusive_copyables: Vec<UnitSymbolId>,
     borrowed: Vec<UnitSymbolId>,
     callees: Vec<Vec<Parameter>>,
     blocks: Vec<Block>,
@@ -227,7 +229,7 @@ fn project_declaration(
             locals: Vec::new(),
             symbols: Vec::new(),
             parameters: 0,
-            copyable_vars: Vec::new(),
+            exclusive_copyables: Vec::new(),
             borrowed: Vec::new(),
             callees: Vec::new(),
             blocks: Vec::new(),
@@ -245,6 +247,7 @@ fn project_declaration(
             loans: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
+        builder.exclusive_copyables = builder.exclusive_names()?;
         if let Some((result, type_ref)) = result {
             let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
             builder.borrow_return = Some(contract);
@@ -258,7 +261,8 @@ fn project_declaration(
             if matches!(parameter.mode_marker, Some(ParameterModeMarker::Inout(_))) {
                 builder.inout_parameters.push(symbol);
             }
-            let Some(class) = builder.move_only(symbol)? else {
+            let copyable = builder.tracked_copyable(symbol)?;
+            let Some(class) = builder.move_only(symbol)?.or(copyable) else {
                 continue;
             };
             match parameter.mode_marker {
@@ -272,9 +276,18 @@ fn project_declaration(
                     let local = builder.local(symbol, class, true, false);
                     builder.locals[local].root = Root::Exclusive;
                     builder.push(Op::Init(local), bytes(parameter.span));
-                    builder.exclusive.push(local);
+                    // Copyable 值从中复制不是移出。
+                    if copyable.is_none() {
+                        builder.exclusive.push(local);
+                    }
                 }
-                _ => builder.borrowed.push(symbol),
+                // Borrow 形参（含省略模式）绑定调用者的 place，只能共享使用（K0 的 Shared 根）：
+                // 移出由内核报告（L0133），独占借用整根或其字段按可写性判定（L0134）。
+                _ => {
+                    let local = builder.local(symbol, class, false, false);
+                    builder.locals[local].root = Root::Shared;
+                    builder.push(Op::Init(local), bytes(parameter.span));
+                }
             }
         }
         builder.parameters = builder.locals.len();
@@ -325,10 +338,15 @@ impl Builder<'_> {
             // 两个操作数按源码次序排列，不区分哪个是 Own：一并计入，只会更保守。
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().map(|a| a.local).collect(),
             Op::ReplaceFrom { source, .. } => vec![source.local],
-            Op::CallUnit { callee, arguments } => arguments
+            Op::CallUnit {
+                callee, arguments, ..
+            } => arguments
                 .iter()
                 .zip(&self.callees[*callee])
-                .filter(|(_, parameter)| parameter.mode == Mode::Own)
+                // 带字段的 Own 实参是复制，不是移出。
+                .filter(|(argument, parameter)| {
+                    parameter.mode == Mode::Own && argument.field.is_none()
+                })
                 .map(|(argument, _)| argument.local)
                 .collect(),
             _ => Vec::new(),
@@ -413,11 +431,13 @@ impl Builder<'_> {
         let callee = self.callees.len() - 1;
         self.push(
             Op::CallUnit {
+                reserved_receiver: false,
                 callee,
                 arguments: vec![koven_offline_kernel::input::Argument {
                     local,
                     span,
                     field: None,
+                    receiver: false,
                 }],
             },
             span,
@@ -663,10 +683,7 @@ impl Builder<'_> {
         if matches!(kind, lang_frontend::parser::VariableKind::BorrowVal(_)) {
             return self.declare_borrow(symbol, *initializer, span);
         }
-        let Some(class) = self.move_only(symbol)? else {
-            if matches!(kind, lang_frontend::parser::VariableKind::Var) {
-                self.copyable_vars.push(symbol);
-            }
+        let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);
         };
         self.reject_component_move(*initializer)?;

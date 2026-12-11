@@ -1883,3 +1883,79 @@ Err 出口只增加一条返回路径，判定只看之后的使用，故拒绝�
 按字段级 place 提案（PR #770，待合并）的 K1，`Argument` 增加 `field: Option<Field>`。与提案的差异：字段身份内联在实参上，不另设 `Input.fields` 表；结构校验收集全部字段实参，按 `validate_field_table`（允许完全相同的行）保证同一声明在同一所属类型中只有一个身份，效果与字段表相同，并免去改动 `Input` 的全部构造点。字段只出现在 `CallUnit` 的 Shared 与 Inout 实参上：所属类型须是根的类型，形参取字段类型；Own 实参、`ReplaceFrom` 来源、`BorrowOpen` 来源与 `CallSharedFieldOwn` 实参带字段一律无效。`check_call` 的调用内活跃借用按（根, 字段）记录：整根与同根任一字段重叠，同一字段与自身重叠，不同字段不重叠；冲突矩阵与“字段实参仍要求根可用”不变。字段可写性（K2）建模前，Inout 字段实参保守地沿用根的可变性。
 
 宿主把跟踪槽的一级字段（字段在本文件声明）作为 Borrow 或 Inout 实参时按字段投影，独占借用的诊断位于 `&`；Inout 字段实参只在字段为 `var`、根为可变局部时投影，其余报告范围外（“inout field needs field writability”），以免放过前端的 L0134。多级字段、下标与字段 receiver 沿用原有处理。根不可用时 Inout 字段实参的诊断位于 `&`，前端位于字段名，与整根 `&r` 的现有约定相同。Borrow 字段实参的区间从字段名开始，使 L0131（前端标在字段名）对齐；代价是 L0135 中前端标在整个表达式（`inseen(&h.left, h.left)` 前端 @`h`、内核 @`left`），双方都拒绝，主区间差异可见。字段 receiver 与多级字段仍折算为整根共享借用，与同根的字段独占同在一次调用中时（`h.left.peek(&h.right)`）会被误判为冲突，宿主报告范围外。内核测试 `field_arguments` 与宿主 `general_field_arguments` 的期望值逐例经前端核对；内核七项、宿主四项变异均被测出；新上下文复审（69 个探针函数）未发现前端拒绝而内核接受的情形，按其建议补入折算根与字段独占同根的范围外、冲突先前借用取最早者、命名实参与 value class 根的回归。语料可对照数 945→947（以合入消费式解构后的主干为基），0 不一致。
+
+### 字段的可写性（字段级 place K2）
+
+按字段级 place 提案（PR #770，待合并）的 K2，Inout 实参落在一级字段上时的可写性由内核静态判定，对齐前端 `is_mutable_place`（L0134）：`val` 字段不可写；普通 class 的 `var` 字段独占的是 payload，根能力不是 `Shared` 即可写，不要求根可变（`val node` 的 `&node.next`）；内联 value 等其余类型的 `var` 字段要求根可变（`val point` 的 `&point.x` 不可写）；整根仍看 `Local.mutable`。与提案的差异：不另设与 `types` 平行的 `Input.nominal` 表，`Argument.field` 改为 `FieldPlace { field, access }`，可写规则 `FieldAccess::{ReadOnly, Payload, Inline}` 随字段交付。规则由字段声明及其所属 classifier 决定，是声明的事实；结构校验沿用 `validate_field_table` 的附加标志（泛化为任意可排序标志），保证同一声明在一份输入中只有一种规则，并免去改动 `Input` 的全部构造点。`check_call` 中“不可变先于不可用”的次序不变。
+
+宿主从根类型在本文件的主构造器中找到该字段时交付其规则（`var` 且 classifier 为 `class` 为 payload，其余 `var` 为内联），找不到（含 `Box`、`Rc` 等根类型并非字段所属类型、enum 变体载荷）时沿用原有处理；不再以“inout field needs field writability”报告范围外。Borrow 形参（含省略模式）改为跟踪槽、根能力 `Shared`，入口 `Init`：移出由内核报告 `MOVE_BORROWED`（L0133），整根与字段的独占借用报 `LOAN_IMMUTABLE`（L0134），主区间均与前端一致。内建容器的 Inout receiver 落在字段上（`p.xs.add(..)`）时没有 `&`，前端把 L0134 标在 receiver 表达式起点、L0131 标在字段名，宿主按字段在该根上是否可写选择相同的起点（新上下文复审发现，已补回归）；`this` 形式的 Borrow receiver、借用局部与借用式 `for` 绑定仍不跟踪。已知可见差异（双方都拒绝）：根已移出后的 Inout 字段实参，前端先在字段名报 L0131，内核按现有次序先报不可写或在 `&` 报不可用，整根 `val r` 移出后 `&r` 原本即如此。内核测试 `field_writability` 与宿主 `general_field_writability` 的期望值逐例经前端核对（`?` 传播一例经语料工具在带标准库的单元中核对为同一主区间）；内核五项、宿主七项变异均被测出；新上下文复审（约 190 个探针函数）未发现前端拒绝而内核接受或内核更严的情形。语料可对照数 947→1519，0 不一致，两次运行逐字节相同：其中 563 个函数原先只有未跟踪的 Borrow 形参、计为无跟踪槽，现在经内核判定；其余为字段可写性 5、Borrow 形参的移出与初始化 4、未跟踪 place 的独占借用 1 等原先范围外的函数。
+
+### 不可变 handle 上的 Inout receiver（字段级 place K3）
+
+按字段级 place 提案（PR #770，待合并）的 K3，`Argument` 增加 `receiver: bool`，标出普通 class handle 的 Inout receiver。Guide 08 规定这类调用修改的是 payload 而非 handle，因此对齐前端 `is_mutable_receiver_place`（L0134）：带标志时只要求根能力不是 `Shared`，不要求根可变（`val parser` 的 `parser.parseAll()`）；不带标志的整根 Inout 仍看 `Local.mutable`，内联 value 的 receiver（`val point` 的 `point.shift()`）与显式 `&parser` 由此仍不可写，不会放过 Guide 10 禁止的整 handle 替换。与提案的差异同 K2：不设 `nominal` 表，“根类型是普通 class”由宿主判定后随标志交付，内核无从核对类别，只校验形状：标志只能出现在 `CallUnit` 的第一个实参上，形参须为 Inout，实参须为整根；`ReplaceFrom` 与 `BorrowOpen` 的来源带标志一律无效。标志只改可写性，可用性与调用内借用冲突不变，“不可变先于不可用”的次序也不变。
+
+宿主只为用户方法的 receiver（`call.receiver()`）设置标志，条件是模式为 Inout、根是跟踪槽、receiver 表达式的类型为普通 `class`（前端 `expression_nominal_kind`，含跨单元的标准库类型 `StringBuilder`）。取表达式在智能转换后的类型而非局部的声明类型：`val p: Parser?` 经 `p != null` 转换后的 `p.step()` 前端接受，按声明类型判定会使内核更严；内建容器的 Inout receiver 按 Guide 12 要求可变 place，不设标志。不再以“inout receiver on an immutable binding”报告范围外：普通 class 的 `val` 局部与 Own 形参上的 Inout 方法调用由内核接受；Borrow 形参（含省略模式）上的调用与内联 value、泛型参数的不可变根由内核报 `LOAN_IMMUTABLE`，handle 已移出时报 `LOAN_UNAVAILABLE`，receiver 与同根后续实参报 `LOAN_CONFLICT`，主区间均与前端一致。字段 receiver（`h.p.step()`）仍报告范围外。
+
+K3 不实现 Guide 10 的两阶段借用，receiver 在调用开始时立即独占。提案原以为实参读取 receiver 根的调用都会被“operand touches a root reserved by the same call”挡在范围外，实际只有实参是调用（`p.skip(p.peek())`，前端接受）时如此；实参是同根字段（`p.skip(p.pos)`）时宿主按 K1 的字段实参投影，内核报 `LOAN_CONFLICT`，前端报 L0135。这与 `var p` 的现状相同，主区间差异即 K1 已记录的“前端标在整个成员表达式、内核标在字段名”。前端此处的 L0135 与 Guide 10 的两阶段规定不一致，仍作为前端待查问题单独记录。
+
+内核测试 `receiver_writability` 与宿主 `general_receiver_writability` 的期望值逐例经前端核对；内核七项、宿主五项变异均被测出。新上下文复审（109 个新探针函数，连同既有探针集共 502 个，在本提交与基线上逐函数比对）未发现前端拒绝而内核接受；发现一处内核更严：可空 class 的不可变根经智能转换后调用 Inout method（6 例），原因是宿主按局部声明类型判定类别，已改为按 receiver 表达式类型并补回归，修正后这 6 例与前端一致，其余探针结论不变。语料可对照数 1519→1524，0 不一致，两次运行逐字节相同；新增 5 个均为原先报“inout receiver on an immutable binding”的函数，现双方接受。
+
+### Copyable 局部（字段级 place K4）
+
+按字段级 place 提案的 K4，`check_flow` 接纳 `TypeClass::Copyable` 局部；逐条诊断、清理计划等其余入口仍报告不支持。Copyable 局部初始化后始终可用，使用分两种。复制是 Own 实参与 `Move`、`Transfer`、`BindOwn`、`ReplaceFrom` 的来源，属于瞬时读取：不清空槽；在 `check_call` 中只与同一调用中已生效的 Inout 借用冲突，不进入调用内活跃借用表；不是对借用局部根的排他访问；从 Inout、Borrow 形参根复制也不报 `MOVE_BORROWED`。共享借用、独占借用与写入同移动专属值。`Input` 与 `Argument` 不变。
+
+宿主预扫描函数区间，找出出现在独占位置（带 `&` 的实参、用户方法的 Inout receiver）且直接是名称的符号，为其中的 Copyable 局部与形参建跟踪槽：Inout 形参为 Exclusive 根，Borrow（含省略模式）为 Shared 根，Own 形参与局部为 Owned 根。此后它们的用法都走跟踪槽路径。Copyable Inout 形参不登记为“移出 Inout 形参”的拦截对象；Copyable 跟踪槽允许复合赋值，投影为整值写入。不在独占位置出现的 Copyable 值仍不跟踪，以它为来源的借用局部仍报告范围外；字段的复制（`inown(&c.n, c.n)`）仍报告范围外。
+
+新上下文复审在主干上发现三处与 lambda 有关的静默丢失：lambda 体内只涉及 Copyable 值的借用错误被整体跳过（`{ var n = 1; two(&n, &n) }` 前端 L0135、`{ val n = 1; bump(&n) }` 前端 L0134）；共享捕获 `var n` 后在闭包存活期间写入 `n`（前端 L0135）。宿主现在对体内有独占位置或引用外层 `var` Copyable 局部的 lambda 报告范围外。另一例 `{ bump(&n) }` 捕获外层 `var n`（前端 L0135）在 K4 建槽后已按跟踪值的捕获报告范围外。已知可见差异（双方都拒绝，机制在移动专属值上原已存在）：借用局部持有期间对不可变根 `&n`，前端报 L0134，内核先报借用局部冲突；共享成员实参与同一调用中先前的独占借用冲突时，前端标在整个成员表达式、内核标在字段名（同 K1）。
+
+内核测试 `copyable_locals` 与宿主 `general_copyable_locals` 的期望值逐例经前端核对；内核十五项、宿主七项变异均被测出。新上下文复审约 850 个探针函数，其中 724 个在本提交与基线上逐函数比对：结论变化 187 个，162 个由范围外变为与前端一致，3 个为上述错误码差异，1 个由静默接受变为范围外，其余仍在范围外；没有函数从一致变为丢失、更严或错位，也没有 Invalid 或 panic。语料可对照数 1524→1526，0 不一致，两次运行逐字节相同：新进入范围 3 个，1 个因 lambda 体内含独占借用退出。
+
+### 字段与 Copyable 整值写入（字段级 place K5）
+
+按字段级 place 提案的 K5，内核新增 `Op::Write(Argument)`：对 Copyable place（根的一级字段，字段类型 Copyable；或 Copyable 根整值）的一次瞬时独占访问，不改变可用性。判定次序同前端：先可写性（`loan::writable`，字段规则同 Inout 字段实参，整值按根可变性，`LOAN_IMMUTABLE`），再与持有中借用局部冲突（`LOAN_CONFLICT`），最后根须可用（`LOAN_UNAVAILABLE`）。结构校验要求写入落在 Copyable place、字段属于根的类型、不带 receiver 标志、区间位于语句内，字段身份与调用实参的字段共同校验；逐条诊断、移动来源与清理计划入口对含写入的输入报告不支持。
+
+宿主把跟踪槽一级 Copyable 字段的赋值与复合赋值、Copyable 跟踪槽的整值赋值投影为 `Write`（右值先求值；它与 place 同类型，是复制，不发操作）。赋值目标与字段赋值目标的根并入 K4 的独占位置，其中的 Copyable 局部与形参建槽；K4 的 `var` 捕获检查随之冗余并删除，名称目标已全部建槽，未跟踪 `var` 的写入路径一并删除。报告范围外：移动专属字段的写入、多级字段、调用实参求值之中的写入、右值为借用局部的写入，以及根上存在非整根开启（字段链、借用调用、`for` 字段来源）的借用局部时的字段写入——持有表按根记录，否则会误拒写其他字段（`borrow val x = c.k; c.n = 5` 前端接受）。
+
+新上下文复审约 1130 个探针函数，其中 937 个在本提交与基线上逐函数比对：结论变化全部是范围外变为与前端一致，没有静默丢失，没有 Invalid 或 panic。复审发现并已修复：赋值目标建槽后，`for` 的 Copyable 来源（`IntRange`）开启持续整个循环的借用，循环体内写入或 `&` 其根被误拒（`&r` 情形自 K4 起即存在），现按复制读取；可空 Copyable 局部作 `?:`、`!!` 的操作数报告范围外，现只在操作数涉及移动专属跟踪值或借用局部时报告。已知可见差异（双方都拒绝）：右值读取已移出的根（`take(c); c.n = c.n`）时前端标在右值读取，内核按最小区间标在写入目标；循环中写入与移出的组合同既有循环诊断。
+
+内核测试 `field_writes` 与宿主 `general_field_writes` 的期望值逐例经前端核对。内核十二项、宿主十五项变异被测出；`touches_moved` 中被借用 `this` receiver 一支未被测出（只出现在方法体内 `?:` 左侧的子表达式里，宿主测试不投影方法体）。语料可对照数 1526→1551，范围外 90→88，0 不一致，两次运行逐字节相同。
+
+### 借用局部按字段持有
+
+`BorrowOpen` 的来源可以是根的一级字段（字段属于根的类型，并入字段身份校验；仍不带 receiver 标志）。持有表记录（根，字段声明区间或整根，开启区间），排他访问也带字段：Inout 字段实参与字段写入落在字段上，移出、替换、Own 与整根 Inout 实参、关闭存储落在整根上。重叠规则同调用内字段实参：整根与任一字段重叠，同一字段与自身重叠；冲突标注最早的重叠开启。原先按根记录，`borrow val x = h.left` 之后 `visit(&h.right)`、`bump(&h.n)`、`h.n = 3` 被内核误拒。
+
+宿主为借用局部记录来源链的第一级字段（`first_field`：根为名称的成员链取第一级，经 `field_argument` 解析，解析不出时为整根），借用调用取来源实参的链（`pickr(h.left)` 之后 `&h.right` 前端接受），派生借用沿用父借用的字段，`for` 的字段来源同样处理。K5 对“根上有字段借用局部时的字段写入”报告范围外的保守检查随之删除。
+
+新上下文复审 1373 个探针函数（既有探针集 1165 个与新写 208 个），在本提交与基线上逐函数比对：没有静默丢失，没有 Invalid 或 panic；基线上 24 处内核更严全部消除，其余变化都是范围外或主区间差异变为一致。复审发现一处由此暴露的内核更严并已修复：`for` 的 Copyable 来源按根的类型判定，移动专属根的 Copyable 字段（`for (i in c.rg)`）仍开启隐藏借用，循环体内 `c.rg = ...`、`&c.rg` 被误拒；现按来源表达式的类型判定。
+
+内核测试 `field_holds` 与宿主 `general_field_holds` 的期望值逐例经前端核对。内核九项、宿主七项变异被测出。语料结论不变（1551，0 不一致），语料中没有字段借用局部与其他字段访问交错的写法。
+
+### Copyable 字段的复制
+
+Copyable 字段交给 Own 形参是复制，沿用 K4 Copyable 局部的复制语义：瞬时读取，只与同一调用中已生效、与之重叠的 Inout 冲突，不进入活跃借用表，不清空根槽，不做从借用根移出的判定；根不可用时报 `MOVE_UNAVAILABLE`（同 K4，前端 L0131）。结构校验只允许 Own 实参带 Copyable 字段；排他访问不计入字段复制；逐条诊断、移动来源与清理计划入口对含字段复制的输入报告不支持。
+
+宿主把跟踪槽一级 Copyable 字段的值实参投影为带字段的 Own 实参，并且不再把它算作从 inout 形参移出。`inown(&c.n, c.m)`（前端接受）与 `inown(&c.n, c.n)`（前端 L0135 `n`）原先以“operand touches a root reserved by the same call”报告范围外，现由内核判定。从已移出根复制字段的诊断码随之由 `LOAN_UNAVAILABLE` 改为 `MOVE_UNAVAILABLE`（前端同为 L0131）。
+
+新上下文复审 1502 个探针函数，在本提交与基线上逐函数比对：没有静默丢失，没有 Invalid 或 panic，约 57 处结论变化逐条核对。复审发现并已修复：同根的 Inout receiver 之后复制字段（`c.step(c.n)`，前端接受）被内核误拒——前端在实参求值之后才激活 receiver（两阶段），内核把 receiver 当作已生效的 Inout；receiver 的保留与激活建模前，宿主报告范围外。已知覆盖回退：字段复制登记为同根实参后，之后触及该根的复合操作数（`own2(c.n, eat(c))`、`own2(c.n, c.m + 1)`，前端接受）按既有规则报告范围外；这一保守是必要的，嵌套操作先于外层调用发出，放行会把 `eat(c)` 的移出排在复制之前。
+
+内核测试 `field_copies` 与宿主 `general_field_copies` 的期望值逐例经前端核对。内核七项、宿主三项变异被测出。语料结论不变（1551，0 不一致）：语料中报“reserved by the same call”的三个函数是 receiver 保留期间调用 receiver 方法（两个）与操作数内分支（一个），不是字段复制。
+
+### 一级字段的有界穷举
+
+`rust/tests/field_bounded_exhaustive.rs` 在一个移动专属根（两个 Copyable 字段）上枚举至多三条语句的全部直线序列，共 42850 条：借用局部按编号依次开启（整根或字段）与关闭、单实参与双实参调用（Shared、Inout、移出整根、复制字段）、字段写入、移出与整值替换；末尾补齐关闭。每条序列把 `check_flow` 与测试内按规则写成的参照模型对照：是否接受、首个被拒绝的语句必须一致，内核的诊断码须属于参照模型对该语句给出的码集合（只比较码集合，不把内核内部的报告优先级抄进参照模型）。参照规则：整根与任一字段重叠、同一字段与自身重叠；持有中的借用局部与重叠的排他访问冲突；调用内先前的 Inout 与之后任何重叠实参冲突，先前的 Shared 与之后重叠的 Inout 或移出冲突；复制只与先前重叠的 Inout 冲突且不移出根；根须可用，整值替换重新初始化。
+
+对字段持有重叠判定（四项）、排他访问中的字段复制排除、调用内重叠过滤（两项）、复制与 Shared 的冲突臂（三项）、复制条件与写入可用性的十二项内核变异全部被测出；debug 构建约 1 秒。Lean 一侧的字段性质仍待补。
+
+### 两阶段 receiver
+
+按[调用结果提案](offline-kernel-call-results.md) §3 R 落地 Guide 10 的两阶段借用。`CallUnit` 增加 `reserved_receiver`：为真时第一个实参是方法的整根 Inout receiver，在实参求值期间是 Reserved。`check_call` 仍按原规则检查它的可写性（含 K3 不可变 handle）与可用性，并登记为 Reserved：之后的复制（Copyable 字段与 Copyable 局部的 Own 实参）不与之冲突；Shared、Inout 实参与移出照常冲突（这些借用持续到被调返回，激活时重叠），冲突标注不变。结构校验要求标记为真时第一个实参存在、是整根、形参为 Inout；之后的普通 Inout 实参不推迟激活。`check_call` 改为接收 `input` 与被调编号，以免参数过多。
+
+宿主为用户方法与内建操作（`xs.add(xs.size)`）的 Inout receiver 发出标记；索引赋值 `m[k] = v` 不是方法调用，不适用。实参中对 receiver 根的嵌套访问按共享保留处理：只读的嵌套操作（Shared 实参、字段复制）照常投影，移出、独占借用与操作数内分支报告范围外——前端在嵌套处报 L0135，而嵌套操作先于外层调用发出，内核会在 receiver 处报不可用，主区间不同。删除 #796 的“copies a field of a root reserved by an inout receiver”。`p.skip(p.peek())`、`c.step(c.n)`、`h.step(lookh(h) + h.n)`、`xs.add(xs.size)` 等由内核判定；`h.stepb(h.n)`（Borrow 形参）双方都拒绝，主区间差异同 K1。
+
+有界穷举的字母表加入两阶段 receiver 调用（整根 Inout receiver 加一个实参，共八种），参照模型写出 Reserved 规则：复制不与 Reserved 的 receiver 冲突，其余重叠实参照常冲突。序列数由 42850 增到 56404；删除 Reserved 登记、Shared 与 Own/Inout 两个冲突臂对 Reserved 的取舍、复制臂改为与 Reserved 冲突、发出时丢弃标记，五项内核变异均被测出。
+
+与写入、字段复制相同，逐条诊断与清理计划入口对含两阶段 receiver 的输入报告不支持。
+
+内核测试 `two_phase_receiver` 与宿主 `general_two_phase` 的期望值逐例经前端核对；`general_field_copies`、`general_receiver_writability` 中原先报告范围外的 receiver 用例改为内核判定。单元测试测出内核九项、宿主八项变异。语料可对照数 1551 → 1552（`worker.update(worker.read())`），结论与主区间不一致仍为 0；剩余两个“reserved by the same call”是嵌套移出 `worker.update(consume(worker))`（前端 L0135）与 S 类的操作数内分支。
+
+新上下文复审 311 个对抗探针，在本提交与基线上逐函数比对：没有静默丢失，没有 Invalid 或 panic；155 处结论变化中，范围外变为双方接受 99 处、双方拒绝 28 处，内核更严消除 14 处（`v.stv(v)` 一类），主区间改为与前端一致 5 处。复审发现并已修复：设计要求其余入口不接纳两阶段标记，代码未设门控（当时无行为差异，因为这些入口本就拒绝复制），现按字段复制的做法补上。已知既有的内核更严（基线即如此，不由本步引入）：`xs.removeAt(xs.size)`、`xs.removeAt(xs[0])`、`m.remove(m.size)` 前端接受，内核报冲突——内建操作的 Borrow 实参 `xs.size` 被投影为根上的 Shared 借用，前端把它当临时值。保守的范围外：整个 Copyable 局部的嵌套复制（`v.st(takev(v))`）与前面实参中的字段复制之后再读同根（`m.st2(m.k, lookm(m))`），前端均接受。
