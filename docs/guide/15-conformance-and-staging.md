@@ -1,8 +1,8 @@
-# Koven v0.72：一致性、Phase 与实施边界
+# Koven v0.73：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.73） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.73 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -396,3 +396,9 @@ v0.72 继承 v0.71，[无 expected type 的无参 lambda](03-types-generics.md) 
 只 abort 的 lambda 仍为 L0140，以及 `thread(move { ...; return v })`；无 expected 的 `return null` 仍为 L0083。
 
 其余历史版本（v0.40–v0.43、v0.48–v0.71）的迁移与启用边界均保留于各自归档快照中，见[历史规范索引](../archive/guides/README.md)与 [Archive](../archive/README.md)。
+
+## v0.73 启用边界
+
+v0.73 继承 v0.72，[局部结构化解构](11-copyability-layout-construction.md#局部结构化解构)的源类型为 `Nothing` 时由
+Phase 2 以 L0172 拒绝，不再推迟为最终准入的 L0165。Phase 2 覆盖全分支 `return` 的 `if`/`when` 与返回
+`Nothing` 的调用作为解构 initializer；普通局部 `val`/`var` 的全分支终止 initializer 仍合法并使函数末尾不可达。

@@ -48,7 +48,19 @@ impl BodyChecker<'_> {
             .cloned()
             .unwrap_or(UnitTypeKind::Error)
         else {
-            let fallback = if self.is_error(source_type) {
+            // Guide v0.73 (SPEC-0923): a `Nothing` initializer never produces a value, so
+            // there is no component to match; reject instead of deferring to L0165.
+            if self.is_builtin(source_type, BuiltinType::Nothing) {
+                self.report_nothing_destructuring(
+                    source,
+                    left_paren_span,
+                    right_paren_span,
+                    initializer,
+                )?;
+            }
+            let fallback = if self.is_error(source_type)
+                || self.is_builtin(source_type, BuiltinType::Nothing)
+            {
                 self.error_type()
             } else {
                 self.deferred_type(DeferredReason::Destructuring)
@@ -186,6 +198,35 @@ impl BodyChecker<'_> {
             ty,
             substitutions,
             &mut BTreeMap::new(),
+        )
+    }
+
+    /// L0172: primary is the destructuring pattern, the label is the `Nothing` initializer.
+    fn report_nothing_destructuring(
+        &mut self,
+        source: SourceUnitId,
+        left_paren_span: Span,
+        right_paren_span: Option<Span>,
+        initializer: ExpressionId,
+    ) -> Result<(), CompilationUnitTypeError> {
+        let end = right_paren_span.map_or(left_paren_span.end(), |span| span.end());
+        let pattern = self
+            .sources
+            .span(left_paren_span.source_id(), left_paren_span.start(), end)
+            .map_err(crate::type_checking::TypeCheckingError::from)?;
+        let label = self
+            .file(source)
+            .ast()
+            .expressions()
+            .get(initializer)
+            .ok()
+            .map(|node| node.span());
+        self.emit_maybe_label(
+            codes::DESTRUCTURING_NOTHING_SOURCE,
+            "cannot destructure a value of type Nothing",
+            pattern,
+            label,
+            "this initializer never produces a value",
         )
     }
 }

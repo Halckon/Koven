@@ -804,16 +804,17 @@
       "stage": "P0",
       "area": "control",
       "priority": "must",
-      "status": "active",
+      "status": "done",
       "guide": "enabled",
       "phases": [
         2
       ],
       "title": "声明/函数终止性：val 初始化全分支 return 与 L0088 入口一致",
       "specs": [
-        "0326"
+        "0326",
+        "0923"
       ],
-      "note": "0326 作者已认领，尚未分 Spec。"
+      "note": "SPEC-0326 §5 原见证（局部初始化全分支 return 误报 L0088）由 SPEC-0392 §26 修复；SPEC-0923 锁定该见证（if/when/var/类型标注/块内/Nothing 调用），并按 Guide v0.73 对解构 Nothing 源类型报 L0172，取代兜底 L0165。"
     },
     {
       "id": "E4",

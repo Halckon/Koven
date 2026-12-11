@@ -60,13 +60,13 @@ def render_oracle_audit_markdown(expectations: dict[str, Any]) -> str:
     v2_readiness = summarize_v2_chapter_readiness(expectations)
 
     lines = [
-        "# Conformance 强 Oracle 语义推导与 Guide v0.72 章节覆盖对账账本",
+        "# Conformance 强 Oracle 语义推导与 Guide v0.73 章节覆盖对账账本",
         "",
         "> 本文件由 `python3 scripts/conformance_gate.py --init-expectations` 从 `conformance/expectations.json` 确定性生成，并由 `scripts/check_docs.py`（`DocsChecker.check_conformance_corpus`）与 `scripts/tests/test_conformance_gate.py` 自动校验同步。",
         "",
-        f"## 1. Guide v0.72 章节覆盖与正/负向极性汇总（{len(probes)} Probes）",
+        f"## 1. Guide v0.73 章节覆盖与正/负向极性汇总（{len(probes)} Probes）",
         "",
-        "| Guide v0.72 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |",
+        "| Guide v0.73 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |",
         "|---|---:|---:|---:|---:|---:|---:|---|",
     ]
     tot_all = tot_ok = tot_cf = tot_ab = tot_ku = tot_cap = 0
@@ -329,7 +329,7 @@ def render_oracle_audit_markdown(expectations: dict[str, Any]) -> str:
             "",
             "### 1.12 语料库源码规模、LF 尾换行卫生契约与章节源码分布汇总",
             "",
-            "| Guide v0.72 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |",
+            "| Guide v0.73 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |",
             "|---|---|---:|---:|---|---:|---:|",
         ]
     )
