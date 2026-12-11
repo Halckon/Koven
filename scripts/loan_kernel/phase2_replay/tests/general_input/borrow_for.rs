@@ -76,6 +76,7 @@ impl Builder<'_> {
                     local,
                     span,
                     field: None,
+                    receiver: false,
                 };
                 self.push(Op::BorrowOpen { borrow, source }, at);
                 Ok(Some(borrow))

@@ -424,6 +424,7 @@ impl Builder<'_> {
                     local,
                     span,
                     field: None,
+                    receiver: false,
                 }],
             },
             span,

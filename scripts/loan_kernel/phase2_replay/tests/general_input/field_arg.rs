@@ -2,7 +2,8 @@
 //! 以字段身份与可写规则交给内核，按字段判定重叠（Guide 10），Inout 字段的可写性由内核按规则与根判定
 //! （前端 `is_mutable_place`，L0134）。字段须由根类型在本文件的主构造器中声明才投影；其他形状（含
 //! `Box`、`Rc` 等根类型并非字段所属类型的情形）由调用方沿用原有处理（共享成员折算到根，独占成员
-//! 报告范围外）。
+//! 报告范围外）。另判定根类型是否为普通 class，用于标出 handle 的 Inout
+//! receiver（K3，前端 `is_mutable_receiver_place`）。
 use super::Builder;
 use crate::host::bytes;
 use koven_offline_kernel::input::{Field, FieldAccess, FieldPlace, LocalId, Root, Span};
@@ -10,7 +11,7 @@ use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
     parser::{ClassifierKind, Expression, Item, NameMarker, VariableKind},
-    type_checking::{UnitAggregateProjectionKind, UnitTypeKind},
+    type_checking::{NominalKind, UnitAggregateProjectionKind, UnitTypeKind},
 };
 
 impl Builder<'_> {
@@ -85,6 +86,29 @@ impl Builder<'_> {
             FieldAccess::Payload => root.root != Root::Shared,
             FieldAccess::Inline => root.mutable,
         }
+    }
+
+    /// 根的类型是否为普通 class（前端 `expression_nominal_kind`）：其 Inout receiver 独占的是 payload，
+    /// 只要求根能力不是 Shared。
+    pub(super) fn class_handle(&self, local: LocalId) -> Result<bool, String> {
+        let Some(ty) = self
+            .src
+            .typed
+            .types()
+            .get(self.type_ids[self.locals[local].ty])
+        else {
+            return Err("general: unresolved receiver type".into());
+        };
+        let UnitTypeKind::Nominal { declaration, .. } = ty else {
+            return Ok(false);
+        };
+        Ok(self
+            .src
+            .typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|signature| signature.nominal())
+            .is_some_and(|nominal| nominal.kind() == NominalKind::Class))
     }
 
     /// 字段的可写规则：在根类型的主构造器中找到该字段时，`val` 不可写；`var` 按所属类型区分普通

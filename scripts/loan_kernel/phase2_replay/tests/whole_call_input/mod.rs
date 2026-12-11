@@ -373,6 +373,7 @@ impl<'a> Source<'a> {
                     local: from,
                     span: bytes(rhs.span()),
                     field: None,
+                    receiver: false,
                 },
                 to: slot,
             }
@@ -537,6 +538,7 @@ impl<'a> Source<'a> {
                 local,
                 span,
                 field: None,
+                receiver: false,
             };
             Ok((
                 argument,

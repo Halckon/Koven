@@ -271,6 +271,7 @@ impl Source<'_> {
                 local,
                 span: bytes(span),
                 field: None,
+                receiver: false,
             })
         };
         let initializer = bytes(
@@ -339,6 +340,7 @@ impl Source<'_> {
                 local,
                 span: operand,
                 field: None,
+                receiver: false,
             },
             parameter,
             statement,

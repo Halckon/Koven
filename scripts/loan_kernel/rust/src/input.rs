@@ -139,6 +139,10 @@ pub struct Argument {
     /// 调用实参借用的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
     /// Inout 实参上，其余操作数一律交付整根。Inout 字段的可写性按字段的可写规则与根判定。
     pub field: Option<FieldPlace>,
+    /// 普通 class handle 的 Inout receiver（Guide 08）：callee 独占的是 payload，只要求根能力不是
+    /// `Shared`，不要求根可变。只允许出现在调用的第一个实参上，形参为 Inout，实参为整根；其余
+    /// receiver 与显式 `&handle` 不带标志，按整根可变性判定。
+    pub receiver: bool,
 }
 
 #[derive(Clone, Debug)]

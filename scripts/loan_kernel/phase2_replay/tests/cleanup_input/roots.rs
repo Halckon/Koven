@@ -169,6 +169,7 @@ impl Source<'_> {
                     local,
                     span: bytes(init.span()),
                     field: None,
+                    receiver: false,
                 }),
             )
         } else {
@@ -230,6 +231,7 @@ impl Source<'_> {
             local,
             span: bytes(self.expression(value)?.span()),
             field: None,
+            receiver: false,
         })
     }
 
@@ -305,6 +307,7 @@ impl Source<'_> {
                         local,
                         span: bytes(self.expression(value)?.span()),
                         field: None,
+                        receiver: false,
                     }],
                 }))
             }

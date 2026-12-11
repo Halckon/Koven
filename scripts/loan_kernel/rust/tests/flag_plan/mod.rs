@@ -22,11 +22,13 @@ fn a_conditional_replacement_needs_both_the_call_clear_and_the_new_init_write() 
                 local: 1,
                 span: Span { start: 10, end: 11 },
                 field: None,
+                receiver: false,
             },
             Argument {
                 local: 0,
                 span: Span { start: 11, end: 12 },
                 field: None,
+                receiver: false,
             },
         ],
     };
@@ -77,6 +79,7 @@ fn a_conditional_drop_after_the_final_call_skips_the_uninitialized_arm() {
             local: 0,
             span: Span { start: 30, end: 32 },
             field: None,
+            receiver: false,
         }],
     };
     let mut input = fixture(vec![
@@ -138,6 +141,7 @@ fn joined_calls_distinguish_which_owner_was_delivered_and_in_what_order() {
                     local,
                     span,
                     field: None,
+                    receiver: false,
                 }],
             },
             start,
