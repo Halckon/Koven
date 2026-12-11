@@ -48,19 +48,19 @@ impl BodyChecker<'_> {
             .cloned()
             .unwrap_or(UnitTypeKind::Error)
         else {
-            // Guide v0.73 (SPEC-0923): a `Nothing` initializer never produces a value, so
-            // there is no component to match; reject instead of deferring to L0165.
-            if self.is_builtin(source_type, BuiltinType::Nothing) {
-                self.report_nothing_destructuring(
+            // Guide v0.73/v0.74 (SPEC-0923/0924): builtin, literal, nullable and function
+            // sources have no component to match; reject instead of deferring to L0165.
+            let componentless = self.componentless_source(source_type);
+            if let Some(label) = componentless {
+                self.report_componentless_destructuring(
                     source,
                     left_paren_span,
                     right_paren_span,
                     initializer,
+                    label,
                 )?;
             }
-            let fallback = if self.is_error(source_type)
-                || self.is_builtin(source_type, BuiltinType::Nothing)
-            {
+            let fallback = if self.is_error(source_type) || componentless.is_some() {
                 self.error_type()
             } else {
                 self.deferred_type(DeferredReason::Destructuring)
@@ -201,13 +201,30 @@ impl BodyChecker<'_> {
         )
     }
 
-    /// L0172: primary is the destructuring pattern, the label is the `Nothing` initializer.
-    fn report_nothing_destructuring(
+    /// Sources that can never supply destructuring components, with the label text for
+    /// L0172. Intrinsic containers, type parameters, enum cases and non-value-class
+    /// nominals depend on general `componentN()` selection and stay deferred.
+    fn componentless_source(&self, ty: UnitTypeId) -> Option<&'static str> {
+        match self.signatures.types().get(ty)? {
+            UnitTypeKind::Builtin(BuiltinType::Nothing) => {
+                Some("this initializer never produces a value")
+            }
+            UnitTypeKind::Builtin(_)
+            | UnitTypeKind::IntegerLiteral(_)
+            | UnitTypeKind::Nullable(_)
+            | UnitTypeKind::Function { .. } => Some("this value has no components to destructure"),
+            _ => None,
+        }
+    }
+
+    /// L0172: primary is the destructuring pattern, the label is the initializer.
+    fn report_componentless_destructuring(
         &mut self,
         source: SourceUnitId,
         left_paren_span: Span,
         right_paren_span: Option<Span>,
         initializer: ExpressionId,
+        label_message: &'static str,
     ) -> Result<(), CompilationUnitTypeError> {
         let end = right_paren_span.map_or(left_paren_span.end(), |span| span.end());
         let pattern = self
@@ -222,11 +239,11 @@ impl BodyChecker<'_> {
             .ok()
             .map(|node| node.span());
         self.emit_maybe_label(
-            codes::DESTRUCTURING_NOTHING_SOURCE,
-            "cannot destructure a value of type Nothing",
+            codes::DESTRUCTURING_WITHOUT_COMPONENTS,
+            "destructuring source has no components",
             pattern,
             label,
-            "this initializer never produces a value",
+            label_message,
         )
     }
 }

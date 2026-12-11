@@ -77,3 +77,75 @@ fn destructuring_a_nothing_initializer_reports_l0172_in_both_unit_entries() {
         );
     }
 }
+
+/// Guide v0.74（SPEC-0924）：内建类型、整数字面量、可空类型与函数类型同样没有可解构的分量，
+/// 与 `Nothing` 一并以 L0172 拒绝；primary 为解构 pattern，label 指向 initializer。
+#[test]
+fn destructuring_componentless_sources_reports_l0172_in_both_unit_entries() {
+    let text = "value class Pair(val first: Int, val second: Int)
+                fun scalar(n: Int) {
+                    val (a, b) = n
+                }
+                fun literal() {
+                    val (c, d) = 5
+                }
+                fun text(s: String) {
+                    val (e, f) = s
+                }
+                fun flag(b: Boolean) {
+                    val (g, h) = b
+                }
+                fun nullable(p: Pair?) {
+                    val (first, second) = p
+                }
+                fun callable(f: () -> Int) {
+                    val (i, j) = f
+                }";
+    let (sources, _, entries) = checked_entries(text);
+    for (_, typed) in entries {
+        assert_eq!(
+            codes(typed.diagnostics()),
+            ["L0172"; 6],
+            "{:?}",
+            typed.diagnostics()
+        );
+        let spans = typed
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic_spans(&sources, diagnostic))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            spans,
+            [
+                ("(a, b)", "n"),
+                ("(c, d)", "5"),
+                ("(e, f)", "s"),
+                ("(g, h)", "b"),
+                ("(first, second)", "p"),
+                ("(i, j)", "f"),
+            ]
+        );
+    }
+}
+
+/// 内建泛型容器与类型参数的分量取决于尚未实施的一般 `componentN()` 选择，仍保持推迟，
+/// 不在 Phase 2 报 L0172。
+#[test]
+fn destructuring_containers_and_type_parameters_stays_deferred() {
+    let text = "fun list(values: List<Int>) {
+                    val (a, b) = values
+                }
+                fun <T> generic(value: T) {
+                    val (c, d) = value
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, typed) in entries {
+        assert!(
+            !codes(typed.diagnostics())
+                .iter()
+                .any(|code| code == "L0172"),
+            "{:?}",
+            typed.diagnostics()
+        );
+    }
+}

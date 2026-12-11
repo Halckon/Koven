@@ -720,3 +720,14 @@ fn single_entry_rejects_nothing_destructuring_and_accepts_terminating_initialize
         .is_empty()
     );
 }
+
+/// SPEC-0924：旧单文件入口对内建标量、可空与函数类型的解构同样报 L0172。
+#[test]
+fn single_entry_rejects_componentless_destructuring_sources() {
+    assert_eq!(
+        single_diagnostic_codes(
+            "fun f(n: Int, s: String?, g: () -> Int) {\n    val (a, b) = n\n    val (c, d) = s\n    val (e, h) = g\n}\n"
+        ),
+        ["L0172", "L0172", "L0172"]
+    );
+}

@@ -1,8 +1,8 @@
-# Koven v0.73：Copyable、布局、构造与结构移动
+# Koven v0.74：Copyable、布局、构造与结构移动
 
-> **性质**：规范性语言规范 · **状态**：current（v0.73） · **读取时机**：实现或评审 Copyable、Box、有限布局、构造和结构化移动时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审 Copyable、Box、有限布局、构造和结构化移动时 · **唯一真源**：本页
 
-本页是现行 Koven v0.73 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## `Copyable` 推导与显式 Opt-out 边界
 
@@ -89,9 +89,17 @@ intrinsic `Box` 时，编译器不得按拼写猜测。intrinsic `Box` 的实参
 源类型、每个绑定 symbol 对应的字段与分量类型，以及整次操作是 `Copy` 还是 `Consume`：源类型满足
 `Copyable` 时为 `Copy`，否则为 `Consume`。
 
-源类型为 `Nothing`（initializer 的所有路径都不正常完成，例如每个分支都 `return` 或 abort）时没有可匹配的
-分量，Phase 2 以 L0172 拒绝（v0.73），不记录解构 descriptor，也不把它推迟为 `componentN()` 选择；绑定名
-仍进入作用域但不可达。这与普通局部 `val x = <Nothing>` 不同：后者合法且使声明不正常完成。
+以下源类型没有可匹配的分量，Phase 2 以 L0172 拒绝，不记录解构 descriptor，也不把它推迟为 `componentN()`
+选择；绑定名仍进入作用域并取错误类型：
+
+- `Nothing`（initializer 的所有路径都不正常完成，例如每个分支都 `return` 或 abort；v0.73）。这与普通局部
+  `val x = <Nothing>` 不同：后者合法且使声明不正常完成。
+- 其余内建类型（整数、浮点、`Boolean`、`Char`、`String`、`Unit`、`Any`、整数 Range）与未定型整数字面量（v0.74）。
+- 可空类型 `T?`，包括可空 `value class`（v0.74）。
+- 函数类型（v0.74）。
+
+内建泛型容器（如 `List`、`Map`、`Array`、`Box`、`Rc`）、类型参数、enum case 与非 `value class` 名义类型的分量
+取决于尚未实施的一般 `componentN()` 选择，继续保留为专用 deferred reason。
 
 这里的 `Consume` 只是交给 Phase 3 的原子所有权动作描述；类型检查不判定解构后再次使用、
 字段析构或部分移动。非 `value class` 的 `componentN()` 选择依赖尚未实施的一般 member/call
@@ -113,7 +121,7 @@ intrinsic `Box` 时，编译器不得按拼写猜测。intrinsic `Box` 的实参
 | L0116 | 直接或间接形成无限内联布局环 | primary 为闭环字段 / payload TypeRef；labels 按环中声明顺序列出其余边 |
 | L0117 | intrinsic `Box` 的实参不是可证明的具体 `value class` 或 `enum class` 实例 | primary 为实参 TypeRef；无 intrinsic 绑定时不使用此诊断 |
 | L0118 | `value class` 解构绑定数量与主构造器字段数量不一致（覆盖局部 `val` 解构与顺序容器 `for` 借用解构的 arity 检查；局部按名解构中的未知字段名、私有字段或重名绑定按各自名称/可见性诊断报告） | primary 为解构 pattern；label 指向类型声明并给出期望数量 |
-| L0172 | 局部 `val` 解构的源类型为 `Nothing`，没有可匹配的分量 | primary 为解构 pattern；label 指向 initializer |
+| L0172 | 局部 `val` 解构的源类型没有可匹配的分量（`Nothing`、其余内建类型、整数字面量、可空类型或函数类型） | primary 为解构 pattern；label 指向 initializer |
 
 本节不定义一般 callable/member/constructor 选择、独立 `componentN()` 调用、字段投影所有权、
 move-after-use、drop、容器类型、`Transferable`、companion 或 codegen。L0115–L0118 与 L0172 具有稳定含义。

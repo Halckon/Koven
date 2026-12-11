@@ -811,3 +811,20 @@ fn destructuring_a_nothing_initializer_reports_l0172_instead_of_l0165() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+/// SPEC-0924：内建标量与可空源类型的解构同样报 L0172，不再泄漏兜底 L0165。
+#[test]
+fn destructuring_a_componentless_source_reports_l0172_instead_of_l0165() {
+    let directory = TestDirectory::create();
+    let source = directory.join("componentless.ko");
+    fs::write(
+        &source,
+        "fun test(n: Int, s: String?) {\n    val (a, b) = n\n    val (c, d) = s\n}\n",
+    )
+    .expect("source write");
+    let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(stderr.matches("error[L0172]").count(), 2, "{stderr}");
+    assert!(!stderr.contains("L0165"), "{stderr}");
+}
