@@ -1,5 +1,6 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
+mod diagnostic_quickfixes;
 mod interface_stubs;
 mod unused_imports;
 
@@ -222,6 +223,23 @@ pub(crate) fn code_actions(
                     .map(|(n, d)| (n, d.id()))
                     .collect();
             interface_stubs::add_missing_interface_member_actions(
+                snapshot,
+                typed,
+                names,
+                parsed,
+                parsed_files,
+                sources,
+                source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                &visible_types,
+                supports_document_changes,
+                &mut actions,
+            )?;
+            diagnostic_quickfixes::add_diagnostic_quickfixes(
                 snapshot,
                 typed,
                 names,
