@@ -48,6 +48,7 @@ fn input(
         .collect();
     statements.push(Statement {
         op: Op::CallUnit {
+            reserved_receiver: false,
             callee: 0,
             arguments: vec![Argument {
                 local: 0,

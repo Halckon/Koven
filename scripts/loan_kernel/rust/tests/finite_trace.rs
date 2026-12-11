@@ -48,6 +48,7 @@ fn input(blocks: Vec<Block>) -> Input {
 
 fn call(callee: usize, locals: &[usize]) -> Op {
     Op::CallUnit {
+        reserved_receiver: false,
         callee,
         arguments: locals
             .iter()

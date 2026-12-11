@@ -227,7 +227,11 @@ fn project(
                     }
                 }
                 block.statements.push(Step {
-                    op: Op::CallUnit { callee, arguments },
+                    op: Op::CallUnit {
+                        reserved_receiver: false,
+                        callee,
+                        arguments,
+                    },
                     span: bytes(replay.ast.statements().get(*id).map_err(message)?.span()),
                 });
             }

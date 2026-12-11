@@ -121,7 +121,10 @@ impl SourceCalls {
         let mut unseen: BTreeSet<Span> = self.inlined.keys().copied().collect();
         // 全图检查也能发现藏在不可达块中的额外或重复调用。
         for step in input.blocks.iter().flat_map(|block| &block.statements) {
-            let Op::CallUnit { callee, arguments } = &step.op else {
+            let Op::CallUnit {
+                callee, arguments, ..
+            } = &step.op
+            else {
                 continue;
             };
             let Span { start, end } = step.span;

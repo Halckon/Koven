@@ -25,7 +25,10 @@ fn frozen_calls_distinguish_a_readonly_declaration_from_an_active_exclusive_loan
     let projection = project_without_prints(DISTINCT, "transfer").unwrap();
     assert!(projection.input.locals[0].mutable);
     assert!(!projection.input.locals[1].mutable);
-    let Op::CallUnit { callee, arguments } = &projection.input.blocks[0].statements[2].op else {
+    let Op::CallUnit {
+        callee, arguments, ..
+    } = &projection.input.blocks[0].statements[2].op
+    else {
         panic!("expected a whole-root call")
     };
     let params = &projection.input.callees[*callee];

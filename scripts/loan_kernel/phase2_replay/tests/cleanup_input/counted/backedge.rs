@@ -59,7 +59,9 @@ impl Counted {
                     Op::StorageLive(_) | Op::StorageDead(_) => continue,
                     Op::Init(to) | Op::ReplaceFresh(to) => (None, Some(*to)),
                     Op::Transfer { from, to } => (Some((*from, step.span)), Some(*to)),
-                    Op::CallUnit { callee, arguments } => {
+                    Op::CallUnit {
+                        callee, arguments, ..
+                    } => {
                         let [param] = self.input.callees[*callee].as_slice() else {
                             return None;
                         };

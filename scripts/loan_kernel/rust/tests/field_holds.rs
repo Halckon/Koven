@@ -119,6 +119,7 @@ fn held(source: Option<usize>, access: Op, mode: Mode) -> Input {
 
 fn inout_field(at: usize) -> Op {
     Op::CallUnit {
+        reserved_receiver: false,
         callee: 0,
         arguments: vec![place(Some(field(at)), 21)],
     }
@@ -126,6 +127,7 @@ fn inout_field(at: usize) -> Op {
 
 fn whole_call() -> Op {
     Op::CallUnit {
+        reserved_receiver: false,
         callee: 1,
         arguments: vec![place(None, 21)],
     }
@@ -184,6 +186,7 @@ fn a_whole_root_access_reports_the_earliest_overlapping_hold() {
             open(0, Some(LEFT), 11),
             open(1, Some(RIGHT), 21),
             Op::CallUnit {
+                reserved_receiver: false,
                 callee: 1,
                 arguments: vec![place(None, 31)],
             },
@@ -203,6 +206,7 @@ fn a_whole_root_access_reports_the_earliest_overlapping_hold() {
                 open(1, Some(RIGHT), 21),
                 Op::BorrowClose(0),
                 Op::CallUnit {
+                    reserved_receiver: false,
                     callee: 0,
                     arguments: vec![place(Some(field(at)), 41)],
                 },

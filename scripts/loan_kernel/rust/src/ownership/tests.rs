@@ -40,6 +40,7 @@ fn check(blocks: Vec<Block>) -> Result<Checked, Failure> {
 fn call(callee: usize, args: &[(usize, usize)]) -> Op {
     Op::CallUnit {
         callee,
+        reserved_receiver: false,
         arguments: args
             .iter()
             .map(|&(local, pos)| Argument {

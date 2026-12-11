@@ -200,12 +200,12 @@ fn visit_block(
             }
         }
         // 字段借用和整值交付在同根上按实参顺序检查，先交付会使后续借用读到空槽。
-        let mut call = |callee: usize, arguments: &[Argument]| {
+        let mut call = |callee: usize, arguments: &[Argument], reserved_receiver: bool| {
             loan::check_call(
-                &input.callees[callee],
+                input,
+                callee,
                 arguments,
-                &input.locals,
-                &input.types,
+                reserved_receiver,
                 slots,
                 pass == FlowPass::Linear,
                 &mut emit,
@@ -222,10 +222,14 @@ fn visit_block(
                 emit(Forget(*id));
                 set_slot(slots, *id, Availability::Empty);
             }
-            Op::CallUnit { callee, arguments } => call(*callee, arguments),
+            Op::CallUnit {
+                callee,
+                arguments,
+                reserved_receiver,
+            } => call(*callee, arguments, *reserved_receiver),
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
-            } => call(*callee, arguments),
+            } => call(*callee, arguments, false),
             Op::Init(to) | Op::ReplaceFresh(to) => {
                 emit(Forget(*to));
                 set_slot(slots, *to, Availability::Present);
@@ -451,14 +455,14 @@ pub(crate) fn has_field_copies(input: &Input) -> bool {
         .iter()
         .flat_map(|b| &b.statements)
         .any(|s| match &s.op {
-            Op::CallUnit { callee, arguments } => {
-                input.callees[*callee]
-                    .iter()
-                    .zip(arguments)
-                    .any(|(parameter, argument)| {
-                        parameter.mode == crate::input::Mode::Own && argument.field.is_some()
-                    })
-            }
+            Op::CallUnit {
+                callee, arguments, ..
+            } => input.callees[*callee]
+                .iter()
+                .zip(arguments)
+                .any(|(parameter, argument)| {
+                    parameter.mode == crate::input::Mode::Own && argument.field.is_some()
+                }),
             _ => false,
         })
 }

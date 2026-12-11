@@ -302,6 +302,7 @@ impl Source<'_> {
                     entry.insert(self.sink(target, ty)?);
                 }
                 Ok(Some(Op::CallUnit {
+                    reserved_receiver: false,
                     callee,
                     arguments: vec![Argument {
                         local,

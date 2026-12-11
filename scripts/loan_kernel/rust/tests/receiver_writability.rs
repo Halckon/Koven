@@ -42,6 +42,7 @@ fn input((root, mutable): (Root, bool), before: &[Op], arguments: &[(Mode, bool)
         .collect();
     statements.push(Statement {
         op: Op::CallUnit {
+            reserved_receiver: false,
             callee: 0,
             arguments: (0..arguments.len())
                 .map(|index| argument(31 + 5 * index, arguments[index].1))

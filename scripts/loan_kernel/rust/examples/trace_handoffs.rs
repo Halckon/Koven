@@ -44,6 +44,7 @@ fn observe_cfg() -> Input {
                     Op::Init(1),
                     Op::Transfer { from: 1, to: 2 },
                     Op::CallUnit {
+                        reserved_receiver: false,
                         callee: 0,
                         arguments: vec![Argument {
                             local: 2,

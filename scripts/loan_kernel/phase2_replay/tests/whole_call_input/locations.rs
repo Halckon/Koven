@@ -31,9 +31,9 @@ impl Projection {
                     .ok_or("missing selected parameter")
             };
             let (mut primary, parameter) = match op {
-                Op::CallUnit { callee, arguments } => {
-                    (rejection.span, Some(formal(*callee, arguments)?))
-                }
+                Op::CallUnit {
+                    callee, arguments, ..
+                } => (rejection.span, Some(formal(*callee, arguments)?)),
                 Op::CallSharedFieldOwn {
                     callee, arguments, ..
                 } => {

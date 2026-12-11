@@ -321,8 +321,19 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 Op::CallUnit {
                     callee,
                     ref arguments,
+                    reserved_receiver,
                 } => {
                     validate_call(input, callee, arguments, statement.span, None)?;
+                    // 两阶段 receiver 是第一个实参，整根的 Inout。
+                    if reserved_receiver
+                        && !arguments.first().is_some_and(|receiver| {
+                            receiver.field.is_none() && input.callees[callee][0].mode == Mode::Inout
+                        })
+                    {
+                        return Err(Failure::Invalid(
+                            "a reserved receiver is the whole first inout argument",
+                        ));
+                    }
                 }
                 // 借用局部按根记录，由下方的借用局部根表统一校验。
                 Op::BorrowOpen { source, .. } if source.receiver => {
@@ -610,7 +621,11 @@ mod tests {
             2
         ]];
         input.blocks[1].statements.push(Statement {
-            op: Op::CallUnit { callee, arguments },
+            op: Op::CallUnit {
+                callee,
+                arguments,
+                reserved_receiver: false,
+            },
             span: Span { start: 1, end: 7 },
         });
         input

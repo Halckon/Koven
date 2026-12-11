@@ -54,6 +54,7 @@ fn handing_the_transferred_instance_to_an_own_parameter_leaves_neither_slot_to_d
         4,
         Statement {
             op: Op::CallUnit {
+                reserved_receiver: false,
                 callee: 0,
                 arguments: vec![Argument {
                     local: 1,

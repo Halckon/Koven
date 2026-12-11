@@ -294,6 +294,7 @@ fn call_block(locals: &[usize], edge: Edge) -> Block {
     let mut block = block(&[], edge);
     block.statements.push(Statement {
         op: Op::CallUnit {
+            reserved_receiver: false,
             callee: 0,
             arguments,
         },

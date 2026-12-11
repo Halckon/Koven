@@ -57,7 +57,10 @@ fn reversed_names_keep_nominal_types_and_the_move_site_of_the_returned_root() {
             "second = /* 移交 */ unrelated, first = original",
         );
     let (input, _) = project_with_parameters(&source, "transfer").unwrap();
-    let Op::CallUnit { callee, arguments } = &input.blocks[0].statements[2].op else {
+    let Op::CallUnit {
+        callee, arguments, ..
+    } = &input.blocks[0].statements[2].op
+    else {
         panic!("expected a whole-value call")
     };
     assert_eq!(input.callees[*callee][0].mode, Mode::Own);

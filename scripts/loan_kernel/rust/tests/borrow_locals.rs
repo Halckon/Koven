@@ -44,6 +44,7 @@ fn open(borrow: usize, pos: usize) -> (Op, usize) {
 fn call(callee: usize, local: usize, pos: usize) -> (Op, usize) {
     (
         Op::CallUnit {
+            reserved_receiver: false,
             callee,
             arguments: vec![arg(local, pos)],
         },

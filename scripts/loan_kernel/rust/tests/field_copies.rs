@@ -65,6 +65,7 @@ fn input(root: Root, moved: bool, calls: Vec<Vec<(Argument, Parameter)>>) -> Inp
         callees.push(parameters);
         statements.push(Statement {
             op: Op::CallUnit {
+                reserved_receiver: false,
                 callee: index,
                 arguments,
             },

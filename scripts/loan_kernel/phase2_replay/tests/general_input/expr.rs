@@ -28,6 +28,7 @@ fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
         mode,
         marker: None,
         receiver: false,
+        two_phase: false,
         borrow_argument: None,
     }
 }
@@ -40,6 +41,9 @@ struct Operand {
     /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
     /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
     receiver: bool,
+    /// 是否为方法调用（用户方法或内建操作）的 receiver：Inout 时按 Guide 10 两阶段借用投影。索引赋值
+    /// `m[k] = v` 的 receiver 不是方法调用，不适用。
+    two_phase: bool,
     /// 无 receiver、指向源码声明的一般调用的实参：外层调用与形参类型。只有这里的借用调用
     /// 结果可作 Borrow 实参投影；内建操作与方法调用中的同类写法前端报 L0163/L0164。
     borrow_argument: Option<(ExpressionId, UnitTypeId)>,
@@ -553,6 +557,7 @@ impl Builder<'_> {
                         mode: receiver.mode(),
                         marker: None,
                         receiver: true,
+                        two_phase: true,
                         borrow_argument: None,
                     });
                 }
@@ -583,6 +588,7 @@ impl Builder<'_> {
                         _ => None,
                     },
                     receiver: false,
+                    two_phase: false,
                     borrow_argument: free.then_some((expr, binding.parameter_type())),
                 });
             }
@@ -595,6 +601,7 @@ impl Builder<'_> {
                     mode: argument.mode(),
                     marker: None,
                     receiver: false,
+                    two_phase: false,
                     borrow_argument: None,
                 });
             }
@@ -631,6 +638,7 @@ impl Builder<'_> {
                         mode: *mode,
                         marker: None,
                         receiver: false,
+                        two_phase: false,
                         borrow_argument: None,
                     })
                     .collect();
@@ -717,6 +725,10 @@ impl Builder<'_> {
         {
             return Err("general: intrinsic arguments differ from its fact".into());
         }
+        let receiver = receiver.map(|receiver| Operand {
+            two_phase: true,
+            ..receiver
+        });
         Ok(Some(receiver.into_iter().chain(rest).collect()))
     }
 
@@ -733,11 +745,16 @@ impl Builder<'_> {
         }
         for step in &self.blocks[check.block].statements[check.from..] {
             let shared_only = match &step.op {
-                Op::CallUnit { callee, arguments } => arguments
+                // 字段复制（带字段的 Own 实参）也是只读访问。
+                Op::CallUnit {
+                    callee, arguments, ..
+                } => arguments
                     .iter()
                     .zip(&self.callees[*callee])
                     .all(|(argument, parameter)| {
-                        !check.roots.contains(&argument.local) || parameter.mode == Mode::Shared
+                        !check.roots.contains(&argument.local)
+                            || parameter.mode == Mode::Shared
+                            || parameter.mode == Mode::Own && argument.field.is_some()
                     }),
                 Op::BorrowUse(_) => true,
                 // 以下两臂对根的放行与拒绝是防御性的：现有投影在这些操作触及根之前已由其他规则
@@ -773,9 +790,9 @@ impl Builder<'_> {
         // 建模前报告范围外。
         let mut folded = Vec::new();
         let mut exclusive_fields = Vec::new();
-        // Inout receiver 的根：前端在实参求值之后才激活 receiver（两阶段），之后复制其字段前端接受，
-        // 而内核把 receiver 当作已生效的 Inout。保留与激活建模前，这样的复制报告范围外。
-        let mut inout_receivers = Vec::new();
+        // 第一个实参是跟踪槽的 Inout receiver（Guide 10 两阶段）：实参求值期间 Reserved，由内核按
+        // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
+        let mut reserved_receiver = false;
         for operand in operands {
             self.verify_shared_reuse(shared_check.take())?;
             let mode = match operand.mode {
@@ -792,11 +809,6 @@ impl Builder<'_> {
                 && (operand.mode != ParameterMode::Value
                     || self.types[field.field.ty] == TypeClass::Copyable)
             {
-                if operand.mode == ParameterMode::Value && inout_receivers.contains(&local) {
-                    return Err(
-                        "general: copies a field of a root reserved by an inout receiver".into(),
-                    );
-                }
                 // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
                 // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
                 if let Some(start) = operand.marker {
@@ -852,11 +864,11 @@ impl Builder<'_> {
             if self.name(operand.value)?.is_none() {
                 let mut roots = Vec::new();
                 // 先查每个被触及的保留的模式，再去重：同一根先 Shared、后 Own/Inout 保留时也要拒绝。
-                for (parameter, argument) in parameters.iter().zip(&taken) {
+                for (index, (parameter, argument)) in parameters.iter().zip(&taken).enumerate() {
                     if !self.mentions(operand.value, &[argument.local])? {
                         continue;
                     }
-                    if parameter.mode != Mode::Shared {
+                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0) {
                         return Err(
                             "general: operand touches a root reserved by the same call".into()
                         );
@@ -902,8 +914,8 @@ impl Builder<'_> {
                 Val::Place(local, mut at) => {
                     // Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，
                     // 由内核按根能力判定（K3）；其余 receiver 与显式 `&p` 按整根可变性判定。
-                    if operand.receiver && mode == Mode::Inout {
-                        inout_receivers.push(local);
+                    if operand.two_phase && mode == Mode::Inout {
+                        reserved_receiver = true;
                     }
                     let receiver = operand.receiver
                         && mode == Mode::Inout
@@ -954,6 +966,7 @@ impl Builder<'_> {
                 Op::CallUnit {
                     callee,
                     arguments: taken,
+                    reserved_receiver,
                 },
                 span,
             );
