@@ -14,7 +14,10 @@ use lang_frontend::{
 impl Builder<'_> {
     /// 区间内出现在独占位置的表达式：带 `&` 的调用实参、用户方法的 Inout receiver、赋值目标，以及
     /// 字段赋值目标 `r.f = v` 的根 `r`（K5 写入）。
-    fn exclusive_places(&self, (start, end): (usize, usize)) -> Result<Vec<ExpressionId>, String> {
+    pub(super) fn exclusive_places(
+        &self,
+        (start, end): (usize, usize),
+    ) -> Result<Vec<ExpressionId>, String> {
         let mut places = Vec::new();
         for (id, node) in self.src.ast.expressions().iter() {
             let span = node.span();
@@ -52,7 +55,7 @@ impl Builder<'_> {
     }
 
     /// 名称表达式所指的符号。
-    fn symbol_of(&self, expr: ExpressionId) -> Result<Option<UnitSymbolId>, String> {
+    pub(super) fn symbol_of(&self, expr: ExpressionId) -> Result<Option<UnitSymbolId>, String> {
         let node = self.src.expression(expr)?;
         if !matches!(node.payload(), Expression::Name) {
             return Ok(None);

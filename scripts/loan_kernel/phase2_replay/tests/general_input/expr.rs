@@ -322,7 +322,10 @@ impl Builder<'_> {
                     }
                 }
             }
-            Expression::Lambda { .. } => {
+            Expression::Lambda { move_span, .. } => {
+                if move_span.is_some() && self.touches(expr)? {
+                    return self.form_move_lambda(expr).map(|()| Val::Other);
+                }
                 if self.touches(expr)? {
                     return Err("general: lambda captures a tracked value".into());
                 }
@@ -805,6 +808,24 @@ impl Builder<'_> {
         let mut reserved_receiver = false;
         for operand in operands {
             self.verify_shared_reuse(shared_check.take())?;
+            // 有捕获的普通 lambda 作 Borrow 实参（闭包捕获 L1）：每个捕获是本次调用的一个操作数。
+            if operand.mode == ParameterMode::Borrow
+                && let Some(captures) = self.immediate_lambda(operand.value)?
+            {
+                for (mode, local, at) in captures {
+                    parameters.push(Parameter {
+                        ty: self.locals[local].ty,
+                        mode,
+                    });
+                    taken.push(Argument {
+                        local,
+                        span: at,
+                        field: None,
+                        receiver: false,
+                    });
+                }
+                continue;
+            }
             let mode = match operand.mode {
                 ParameterMode::Value => Mode::Own,
                 ParameterMode::Borrow => Mode::Shared,
