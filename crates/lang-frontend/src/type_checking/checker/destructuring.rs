@@ -31,7 +31,12 @@ impl Checker<'_> {
             falls_through: checked.falls_through,
         };
         let TypeKind::Nominal { nominal, arguments } = self.kind(source).clone() else {
-            let fallback = if self.is_error(source) {
+            // Guide v0.73 (SPEC-0923): mirrors the compilation-unit entry.
+            let nothing = self.kind(source) == &TypeKind::Builtin(BuiltinType::Nothing);
+            if nothing {
+                self.report_nothing_destructuring(left_paren_span, right_paren_span, initializer)?;
+            }
+            let fallback = if self.is_error(source) || nothing {
                 self.error_type()
             } else {
                 self.deferred(DeferredReason::Destructuring)
@@ -153,5 +158,27 @@ impl Checker<'_> {
         }
 
         Ok(result)
+    }
+
+    /// L0172: primary is the destructuring pattern, the label is the `Nothing` initializer.
+    fn report_nothing_destructuring(
+        &mut self,
+        left_paren_span: Span,
+        right_paren_span: Option<Span>,
+        initializer: ExpressionId,
+    ) -> Result<(), TypeCheckingError> {
+        let end = right_paren_span.map_or(left_paren_span.end(), |span| span.end());
+        let pattern = self
+            .sources
+            .span(self.parsed.source_id(), left_paren_span.start(), end)?;
+        let code = codes::catalog()?.resolve(codes::DESTRUCTURING_NOTHING_SOURCE)?;
+        let label = self.parsed.ast().expressions().get(initializer)?.span();
+        self.emit_with_label(
+            code,
+            "cannot destructure a value of type Nothing",
+            pattern,
+            label,
+            "this initializer never produces a value",
+        )
     }
 }
