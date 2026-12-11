@@ -27,7 +27,8 @@ class Parser(var pos: Int, var r: Res) {\n\
 value class VP(var a: Res) {\n\
     inout fun shift() {}\n\
 }\n\
-fun take(own p: Parser) {}\n";
+fun take(own p: Parser) {}\n\
+fun mkOpt(): Parser? = null\n";
 
 const P: &str = "val p = Parser(0, Res(1));";
 
@@ -137,6 +138,33 @@ fn receiver_calls_that_read_the_receiver_root_follow_the_existing_rules() {
         (
             "fun f() { var p = Parser(0, Res(1)); p.skip(p.pos) }",
             Some(("LOAN_CONFLICT", 46)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_smart_cast_nullable_handle_is_judged_by_the_receiver_type() {
+    // 前端按 receiver 表达式的类型（智能转换后为 `Parser`，并剥去可空）判定是否普通 class，不看局部
+    // 的声明类型 `Parser?`。
+    for (function, expected) in [
+        (
+            "fun f() { val p: Parser? = mkOpt(); if (p != null) { p.step() } }",
+            None,
+        ),
+        (
+            "fun f(own p: Parser?) { if (p == null) { return }; p.step() }",
+            None,
+        ),
+        (
+            "fun f() { val p: Parser? = mkOpt(); if (p != null) { p.step(); take(p) } }",
+            None,
+        ),
+        // L0131 `p`。
+        (
+            "fun f() { val p: Parser? = mkOpt(); if (p != null) { take(p); p.step() } }",
+            Some(("LOAN_UNAVAILABLE", 62)),
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");

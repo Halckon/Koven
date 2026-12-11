@@ -88,23 +88,18 @@ impl Builder<'_> {
         }
     }
 
-    /// 根的类型是否为普通 class（前端 `expression_nominal_kind`）：其 Inout receiver 独占的是 payload，
-    /// 只要求根能力不是 Shared。
-    pub(super) fn class_handle(&self, local: LocalId) -> Result<bool, String> {
-        let Some(ty) = self
-            .src
-            .typed
-            .types()
-            .get(self.type_ids[self.locals[local].ty])
-        else {
-            return Err("general: unresolved receiver type".into());
-        };
-        let UnitTypeKind::Nominal { declaration, .. } = ty else {
+    /// receiver 表达式的类型是否为普通 class（前端 `expression_nominal_kind`：取表达式在智能转换后的
+    /// 类型，不看局部的声明类型）：其 Inout receiver 独占的是 payload，只要求根能力不是 Shared。
+    pub(super) fn class_handle(&self, expr: ExpressionId) -> Result<bool, String> {
+        let typed = self.src.typed;
+        // 非安全调用的 receiver 在智能转换后不可空（`p?.step()` 不投影），无需像前端那样剥去可空。
+        let ty = typed
+            .expression_type(self.src.id(expr))
+            .ok_or("general: unresolved receiver type")?;
+        let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(ty) else {
             return Ok(false);
         };
-        Ok(self
-            .src
-            .typed
+        Ok(typed
             .signatures()
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())

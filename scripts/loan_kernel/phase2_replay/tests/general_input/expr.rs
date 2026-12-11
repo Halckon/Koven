@@ -886,8 +886,9 @@ impl Builder<'_> {
                 Val::Place(local, mut at) => {
                     // Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，
                     // 由内核按根能力判定（K3）；其余 receiver 与显式 `&p` 按整根可变性判定。
-                    let receiver =
-                        operand.receiver && mode == Mode::Inout && self.class_handle(local)?;
+                    let receiver = operand.receiver
+                        && mode == Mode::Inout
+                        && self.class_handle(operand.value)?;
                     if let Some(start) = operand.marker {
                         at.start = start;
                     }
