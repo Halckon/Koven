@@ -1995,3 +1995,9 @@ carrier 生产者只能来自受信标准源码，回归 `general_carrier_calls`
 - lambda 体不投影到外层的 Input，只检查体内对捕获的使用都落在已证明的位置：移动专属捕获只作一般调用的 Borrow 实参或 Borrow receiver、Copyable 字段读取或作 Borrow 实参的字段的 receiver；Copyable 捕获作方法 receiver 时只接受 Borrow receiver；独占位置只允许 mutating 捕获自身的赋值目标。其余（L0133/L0134/L0135）、嵌套 lambda、`this`、体内自己的移动专属值、闭包局部（L2）与逃逸（L0137）报告范围外。
 
 回归 `general_closure_captures` 期望值逐例经前端核对。宿主十二项变异中十一项测出；未测出的是 move 闭包对 Copyable 捕获的读取——唯一能与之冲突的同一调用先前 Inout 保留已由宿主报告范围外，待 L2 的独占持有落地后可测。语料可对照数 1565 → 1573，双方拒绝 35 → 38，结论与主区间不一致仍为 0，两次运行逐字节相同；lambda 类范围外 18 → 8。新上下文复审 330 个对抗探针，与基线逐函数比对：无静默丢失、无内核更严，范围外变为双方接受 118、双方拒绝 63，主区间不同 2 例（循环内与 `bump(&h)` 的主区间，与不含 lambda 的同构写法在基线上相同）；复审的三个可疑点（内建 Inout receiver、过时注释、首次引用顺序）已收紧。
+
+### 独占借用局部（闭包捕获 L0）
+
+按[闭包捕获提案](offline-kernel-closure-captures.md) §3 L0 落地，为 mutating closure 绑定到局部（L2）做准备，宿主暂不发出。`BorrowOpen` 增加 `exclusive` 标记：独占持有只借本函数局部（`Root::Owned`）的整根，否则输入无效（Guide 07：mutating closure 只写本函数的局部 `var`，`inout` 形参由宿主报告范围外）；要求根可写（同 Inout 实参，`LOAN_IMMUTABLE`，先于不可用）且来源可用（`LOAN_UNAVAILABLE`）；持有期间，与之重叠的排他访问和共享读取（Shared 实参、Copyable 与字段的复制、Copyable 局部的移交与替换来源、共享借用局部的开启）都报 `LOAN_CONFLICT`，主区间是冲突访问，label 是独占开启；开启独占持有与任何重叠持有冲突。冲突的开启照常建立持有，宿主放置的使用与关闭与之匹配。与借用局部相同，只由 `check_flow` 接纳。
+
+内核单元测试 `exclusive_borrow_locals` 覆盖上述规则；一级字段有界穷举的字母表加入独占持有，参照模型按上述规则扩展，三步以内全部直线序列与内核一致。内核十二项变异全部测出（补测 Copyable 移交与替换来源、可写性先于可用性）。新上下文复审没有发现漏报的冲突或共享持有的回归；指出的 `inout` 形参根与诊断优先级两处已按上述规则收紧，文档随之更新。Lean 一侧未同步。

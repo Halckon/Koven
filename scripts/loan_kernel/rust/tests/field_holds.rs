@@ -42,6 +42,7 @@ fn place(field: Option<FieldPlace>, start: usize) -> Argument {
 fn open(borrow: usize, at: Option<usize>, start: usize) -> Op {
     Op::BorrowOpen {
         borrow,
+        exclusive: false,
         source: place(at.map(field), start),
     }
 }
@@ -227,6 +228,7 @@ fn field_hold_sources_are_well_formed() {
     foreign.field.owner = 1;
     let source = Op::BorrowOpen {
         borrow: 0,
+        exclusive: false,
         source: place(Some(foreign), 11),
     };
     assert!(invalid(input(
@@ -238,6 +240,7 @@ fn field_hold_sources_are_well_formed() {
     inline.access = FieldAccess::Inline;
     let source = Op::BorrowOpen {
         borrow: 0,
+        exclusive: false,
         source: place(Some(inline), 11),
     };
     assert!(invalid(input(
@@ -263,6 +266,7 @@ fn field_hold_sources_are_well_formed() {
         vec![
             Op::BorrowOpen {
                 borrow: 0,
+                exclusive: false,
                 source: flagged
             },
             Op::BorrowClose(0)

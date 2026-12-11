@@ -164,11 +164,12 @@ fn visit_block(
             continue;
         }
         // 与持有中借用冲突的访问被拒绝且视为未发生，不派生后续的不可用诊断；
-        // 作用域结束是结构事实，存储照常关闭。前端只跳过冲突的那个操作数，这里跳过
-        // 整条语句：同一调用中其余 own 实参的移动随之丢失，结论与首个诊断不变，
-        // 只是后续诊断可能比前端少。
+        // 作用域结束是结构事实，存储照常关闭；冲突的借用局部开启（独占持有遇上已有持有，或共享
+        // 持有遇上独占持有）同样照常建立持有，宿主放置的使用与关闭才与之匹配。前端只跳过冲突的
+        // 那个操作数，这里跳过整条语句：同一调用中其余 own 实参的移动随之丢失，结论与首个诊断
+        // 不变，只是后续诊断可能比前端少。
         if borrows::conflicts(input, state, stmt, &mut emit)
-            && !matches!(stmt.op, Op::StorageDead(_))
+            && !matches!(stmt.op, Op::StorageDead(_) | Op::BorrowOpen { .. })
         {
             continue;
         }
@@ -293,7 +294,7 @@ fn visit_block(
                 }
             }
             Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {
-                borrows::transfer(&stmt.op, slots, &mut state.held, &mut emit);
+                borrows::transfer(input, &stmt.op, slots, &mut state.held, &mut emit);
             }
         }
     }
