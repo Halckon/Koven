@@ -195,6 +195,11 @@ fn a_closure_local_holds_its_captures_until_its_last_use() {
             "fun f() { $H if (true) { val a = { look(h) }; a() }; eat(h) }",
             None,
         ),
+        // 声明之前的提前返回与闭包无关。
+        (
+            "fun f(c: Boolean) { $H if (c) { look(h); return }; val a = { look(h) }; a(); eat(h) }",
+            None,
+        ),
         // `return` 按借用局部在出口关闭。
         (
             "fun f(c: Boolean) { $H val a = { look(h) }; if (c) { return }; a(); eat(h) }",
@@ -223,6 +228,11 @@ fn a_mutating_closure_local_is_exclusive_until_its_last_use() {
             "fun f() { var x = 0; val a = { x = x + 1 }; a(); x = 5 }",
             None,
         ),
+        // 提前返回之前的访问在每条路径上都先于 `a` 的使用：L0135。
+        (
+            "fun f(c: Boolean) { var x = 0; val a = { x = x + 1 }; pi(x); if (c) { return }; a() }",
+            Some(("LOAN_CONFLICT", 57)),
+        ),
         (
             "fun f() { var x = 0; val a = { x = x + 1 }; a(); a(); pi(x) }",
             None,
@@ -246,10 +256,6 @@ fn a_mutating_closure_local_is_exclusive_until_its_last_use() {
             Some(("LOAN_CONFLICT", 47)),
         ),
         (
-            "fun f() { var x = 0; val a = { x = x + 1 }; while (x < 3) { a() } }",
-            Some(("LOAN_CONFLICT", 51)),
-        ),
-        (
             "fun f() { var x = 0; val a = { x = x + 1 }; val b = { pi(x) }; a(); b() }",
             Some(("LOAN_CONFLICT", 57)),
         ),
@@ -271,8 +277,14 @@ fn unproven_closure_locals_stay_out_of_scope() {
         "fun f() { $H val g = Res(2); val a = { look(h); look(g) }; borrow val b = a; eat(g); b() }",
         // 共享闭包在循环内使用：前端持有到作用域结束，比 Guide 严（提案 §2）。
         "fun f() { $H val a = { look(h) }; for (i in 0..2) { a() }; eat(h) }",
-        // 分支内的 ASAP 比按语句放置的关闭更早。
+        // 前端按路径、按表达式放置 ASAP 关闭点，比按语句放置的关闭更早：最后一次使用所在的语句又
+        // 访问捕获的根（分支、同一调用、循环的出口路径），或提前返回的路径上访问。前三例前端接受，
+        // `while` 条件一例前端 L0135，同样归入范围外。
         "fun f(c: Boolean) { var x = 0; val a = { x = x + 1 }; if (c) { a() } else { pi(x) }; pi(x) }",
+        "fun f() { $H val a = { look(h) }; withr(a, h) }",
+        "fun f(c: Boolean) { var x = 0; val a = { x = x + 1 }; while (c) { a(); pi(x); break } }",
+        "fun f() { var x = 0; val a = { x = x + 1 }; while (x < 3) { a() } }",
+        "fun f(c: Boolean) { $H val a = { look(h) }; if (c) { eat(h); return }; a() }",
         // 被另一闭包捕获（嵌套闭包持有到作用域结束，Guide 10）、循环内声明。
         "fun f() { $H val a = { look(h) }; run({ a() }); eat(h) }",
         "fun f() { var x = 0; for (i in 0..2) { val a = { x = x + 1 }; a() }; pi(x) }",

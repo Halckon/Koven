@@ -2,7 +2,7 @@
 //! 本次调用的操作数（共享捕获为根上的 Shared 实参，mutating 捕获为 Inout 实参），调用返回后不保留；
 //! move lambda 在形成处对 Copyable 捕获读取、对移动专属捕获移出。lambda 体不投影到外层的 Input，
 //! 只检查体内对捕获的使用都落在已证明的只读位置，其余写法报告范围外（前端 L0133/L0134/L0135）。
-use super::borrow_local::Loan;
+use super::borrow_local::{ClosureHold, Loan};
 use super::{Builder, Val};
 use koven_offline_kernel::input::{Argument, Mode, Op, Parameter, Root, Span, TypeClass};
 use lang_frontend::{
@@ -328,7 +328,11 @@ impl Builder<'_> {
         self.check_lambda_body(lambda, &captures)?;
         let roots: Vec<UnitSymbolId> = captures.iter().map(|capture| capture.symbol).collect();
         let shared = captures.iter().any(|capture| !capture.exclusive);
-        self.check_closure_uses(symbol, shared, &roots, span.start)?;
+        self.check_closure_uses(symbol, shared)?;
+        let hold = ClosureHold {
+            roots,
+            declared: span.start,
+        };
         let scope = self.scopes.len() - 1;
         for capture in captures {
             match capture.value {
@@ -341,7 +345,7 @@ impl Builder<'_> {
                         scope,
                         open: true,
                         field: None,
-                        closure: true,
+                        closure: Some(hold.clone()),
                     });
                     let source = Argument {
                         local,
@@ -368,15 +372,8 @@ impl Builder<'_> {
 
     /// 闭包局部之后的每次出现都须是调用 `a()` 的 callee 或一般调用的 Borrow 实参；复制或移动闭包值
     /// （`val b = a`）、逃逸（L0137）与被另一闭包捕获报告范围外。`shared` 时（有共享捕获）在循环内
-    /// 出现也报告范围外。关闭点按语句放置，比 ASAP 在分支内粗：提到 `a` 的 `if`/`when` 中又访问了
-    /// 捕获的根时（`if (c) { a() } else { pi(x) }`，else 入口 `a` 已不 live），报告范围外。
-    fn check_closure_uses(
-        &self,
-        symbol: UnitSymbolId,
-        shared: bool,
-        roots: &[UnitSymbolId],
-        declared: usize,
-    ) -> Result<(), String> {
+    /// 出现也报告范围外。
+    fn check_closure_uses(&self, symbol: UnitSymbolId, shared: bool) -> Result<(), String> {
         let (start, end) = (self.span.start, self.span.end);
         let borrowed = self.borrow_positions((start, end))?;
         let nodes = self.src.ast.expressions();
@@ -403,49 +400,8 @@ impl Builder<'_> {
             if shared && self.inside_loop(inner)? {
                 return Err("general: shared closure used in a loop".into());
             }
-            if self.branch_touches(inner, roots, declared) {
-                return Err("general: closure used in a branch that touches its captures".into());
-            }
         }
         Ok(())
-    }
-
-    /// 声明之后开始、包含 `inner` 的某个 `if`/`when` 是否也提到 `roots` 中的符号。
-    fn branch_touches(
-        &self,
-        inner: lang_frontend::source::Span,
-        roots: &[UnitSymbolId],
-        declared: usize,
-    ) -> bool {
-        let nodes = self.src.ast.expressions();
-        let refers = |span: lang_frontend::source::Span| {
-            nodes.iter().any(|(_, node)| {
-                let name = node.span();
-                matches!(node.payload(), Expression::Name)
-                    && span.start() <= name.start()
-                    && name.end() <= span.end()
-                    && self
-                        .src
-                        .names
-                        .references_at(self.src.unit, name)
-                        .iter()
-                        .any(|r| {
-                            roots
-                                .iter()
-                                .any(|root| r.target() == &UnitReferenceTarget::Symbol(*root))
-                        })
-            })
-        };
-        nodes.iter().any(|(_, node)| {
-            let span = node.span();
-            matches!(
-                node.payload(),
-                Expression::If { .. } | Expression::When { .. }
-            ) && declared < span.start()
-                && span.start() <= inner.start()
-                && inner.end() <= span.end()
-                && refers(span)
-        })
     }
 
     /// 区间是否落在某个循环语句内。
@@ -460,24 +416,72 @@ impl Builder<'_> {
         }))
     }
 
-    /// 关闭本层中后续语句不再提到的闭包持有（Guide 07 ASAP drop point）。不要求块是直线块：最后一次
-    /// 提到它的语句（含分支与循环）结束后闭包值即不再 live。
+    /// 本层第 `index` 条语句之后，关闭后续语句不再提到的闭包持有（Guide 07 ASAP drop point）。不要求
+    /// 块是直线块：最后一次提到它的语句（含分支与循环）结束后闭包值即不再 live。
     pub(super) fn end_closure_uses(
         &mut self,
         depth: usize,
-        rest: &[StatementId],
+        elements: &[StatementId],
+        index: usize,
     ) -> Result<(), String> {
         for id in (0..self.loans.len()).rev() {
             let loan = &self.loans[id];
-            if !loan.closure || !loan.open || loan.scope != depth {
+            if !loan.open || loan.scope != depth {
                 continue;
             }
-            let Some(symbol) = loan.symbol else { continue };
-            if !self.mentioned(symbol, rest)? {
+            let (Some(symbol), Some(hold)) = (loan.symbol, loan.closure.clone()) else {
+                continue;
+            };
+            if !self.mentioned(symbol, &elements[index + 1..])? {
+                self.check_closure_close(&hold, &elements[..=index])?;
                 self.push(Op::BorrowClose(id), self.span);
                 self.loans[id].open = false;
             }
         }
         Ok(())
+    }
+
+    /// 前端按路径、按表达式放置 ASAP 关闭点，宿主只在语句之后关闭；二者不同的写法报告范围外：
+    /// - 最后一次提到 `a` 的语句也提到捕获的根（`val y = a() + gi(x)`、`if (c) { a() } else { pi(x) }`、
+    ///   循环内 `a(); pi(x); break`）：同一语句中 `a` 之后的访问前端接受；
+    /// - 声明之后、该语句之前的语句含 `return` 且提到捕获的根（`if (c) { pi(x); return }; a()`）：
+    ///   提前退出的路径上 `a` 已不 live。
+    ///
+    /// 其余对根的访问要么在关闭之后，要么在每条路径上都先于 `a` 的使用，冲突与前端相同。
+    fn check_closure_close(&self, hold: &ClosureHold, done: &[StatementId]) -> Result<(), String> {
+        let Some((&last, earlier)) = done.split_last() else {
+            return Ok(());
+        };
+        let after = |id: StatementId| -> Result<bool, String> {
+            Ok(hold.declared < self.src.statement(id)?.span().start())
+        };
+        let touches = |id: StatementId| -> Result<bool, String> {
+            for &root in &hold.roots {
+                if self.mentioned(root, &[id])? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        if after(last)? && touches(last)? {
+            return Err("general: closure's last use shares a statement with its captures".into());
+        }
+        for &id in earlier {
+            if after(id)? && touches(id)? && self.returns_within(id)? {
+                return Err("general: early return touches a closure's captures".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// 语句中是否含 `return`。
+    fn returns_within(&self, id: StatementId) -> Result<bool, String> {
+        let span = self.src.statement(id)?.span();
+        Ok(self.src.ast.expressions().iter().any(|(_, node)| {
+            let inner = node.span();
+            matches!(node.payload(), Expression::Return { .. })
+                && span.start() <= inner.start()
+                && inner.end() <= span.end()
+        }))
     }
 }

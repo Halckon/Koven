@@ -144,7 +144,7 @@ impl Builder<'_> {
             scope: self.scopes.len() - 1,
             open: true,
             field,
-            closure: false,
+            closure: None,
         });
         let source = Argument {
             local,
