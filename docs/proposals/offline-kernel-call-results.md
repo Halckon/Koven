@@ -81,7 +81,7 @@
 
 | 步骤 | 依赖 | 覆盖 | 内核改动 |
 |---|---|---|---|
-| R 两阶段 receiver | 字段复制（#796） | R 1 个，及探针 | `CallUnit` 两阶段标记 |
+| R 两阶段 receiver | 字段复制（#796） | R 1 个，及探针 | `CallUnit` 两阶段标记（已落地，见开发计划“两阶段 receiver”） |
 | C carrier 调用点 | 字段持有（#795） | C 10 个 | 无 |
 | B 其他借用调用 | C 的 receiver 来源 | B 3 个 | 无 |
 | W carrier 函数体 | C | W 12 个 | 视来源证明而定 |
@@ -92,7 +92,7 @@
 
 - 每步：内核与宿主全部测试、fmt、clippy、尺寸门禁、`check_docs` 通过；变异全部测出或写明无法测出的原因；新上下文复审在本步与基线上逐函数比对探针，无静默丢失。
 - 语料：可对照数随每步增加，结论与主区间不一致保持 0，两次运行逐字节相同。
-- 形式化：R 落地后，在字段有界穷举（`rust/tests/field_bounded_exhaustive.rs`）的字母表中加入两阶段 receiver 调用，参照模型按 Guide 10 写出 Reserved 与激活规则。
+- 形式化：R 落地后，在字段有界穷举（`rust/tests/field_bounded_exhaustive.rs`）的字母表中加入两阶段 receiver 调用，参照模型按 Guide 10 写出 Reserved 与激活规则（已随 R 完成）。
 
 ## 6. 不做与未决
 
