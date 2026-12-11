@@ -277,7 +277,7 @@ pub(crate) fn folding_ranges(
         flush_comment_run(&mut run_start, &mut run_end, &mut seen, &mut out);
     }
 
-    // 3. Multi-line AST items, blocks, and `when` expressions.
+    // 3. Multi-line AST items, primary constructors, blocks, control expressions, and calls.
     if let Some(parsed) = parsed_file {
         for (_, node) in parsed.ast().items().iter() {
             if matches!(
@@ -288,6 +288,14 @@ pub(crate) fn folding_ranges(
                     | Item::Deinit { .. }
             ) {
                 push_region_fold(sources, node.span(), &mut seen, &mut out)?;
+            }
+            if let Item::Classifier(classifier) = node.payload()
+                && let Some(ctor) = &classifier.primary_constructor
+                && let Some(right_paren) = ctor.right_paren_span
+            {
+                let start_line = span_range(sources, ctor.left_paren_span)?.start.line;
+                let end_line = span_range(sources, right_paren)?.end.line;
+                push_region_lines(start_line, end_line, &mut seen, &mut out);
             }
         }
         for (_, node) in parsed.ast().statements().iter() {
@@ -304,8 +312,14 @@ pub(crate) fn folding_ranges(
             }
         }
         for (_, node) in parsed.ast().expressions().iter() {
-            if matches!(node.payload(), Expression::When { .. }) {
-                push_region_fold(sources, node.span(), &mut seen, &mut out)?;
+            match node.payload() {
+                Expression::When { .. } | Expression::If { .. } => {
+                    push_region_fold(sources, node.span(), &mut seen, &mut out)?;
+                }
+                Expression::Call { arguments, .. } if !arguments.is_empty() => {
+                    push_region_fold(sources, node.span(), &mut seen, &mut out)?;
+                }
+                _ => {}
             }
         }
     }
@@ -337,6 +351,29 @@ fn flush_comment_run(
     *run_end = None;
 }
 
+fn push_region_lines(
+    start_line: u32,
+    end_line: u32,
+    seen: &mut BTreeSet<(u32, u32)>,
+    out: &mut Vec<FoldingRange>,
+) {
+    let Some(fold_end) =
+        crate::navigation_extras_kernel::region_fold_end_line(start_line, end_line)
+    else {
+        return;
+    };
+    if seen.insert((start_line, fold_end)) {
+        out.push(FoldingRange {
+            start_line,
+            start_character: None,
+            end_line: fold_end,
+            end_character: None,
+            kind: Some(FoldingRangeKind::Region),
+            collapsed_text: None,
+        });
+    }
+}
+
 fn push_region_fold(
     sources: &lang_frontend::source::SourceMap,
     span: Span,
@@ -344,21 +381,7 @@ fn push_region_fold(
     out: &mut Vec<FoldingRange>,
 ) -> Result<(), PositionMappingError> {
     let range = span_range(sources, span)?;
-    let Some(end_line) =
-        crate::navigation_extras_kernel::region_fold_end_line(range.start.line, range.end.line)
-    else {
-        return Ok(());
-    };
-    if seen.insert((range.start.line, end_line)) {
-        out.push(FoldingRange {
-            start_line: range.start.line,
-            start_character: None,
-            end_line,
-            end_character: None,
-            kind: Some(FoldingRangeKind::Region),
-            collapsed_text: None,
-        });
-    }
+    push_region_lines(range.start.line, range.end.line, seen, out);
     Ok(())
 }
 
@@ -399,7 +422,8 @@ where
         return decl_location_response(sources, decl, &uri_for_unit);
     }
 
-    // 2. Prefer substituted expression type at cursor (preserves concrete generic projections like `h.value` -> `Point`).
+    // 2. Prefer innermost expression with a resolvable nominal type (so generic callees like
+    // `identity(Point(4))` skip unsubstituted `T` on the `Name` callee and pick the `Call` result).
     let mut resolved_type: Option<UnitTypeId> = None;
     if let Some(parsed) = parsed_file {
         let mut best: Option<(usize, UnitTypeId)> = None;
@@ -408,6 +432,7 @@ where
             if s.start() <= offset
                 && offset <= s.end()
                 && let Some(ty) = typed.expression_type(UnitExpressionId::new(source_unit, expr_id))
+                && unwrap_nominal_declaration(ty, typed).is_some()
             {
                 let len = s.len();
                 if crate::navigation_extras_kernel::should_replace_innermost_expr(
@@ -418,14 +443,12 @@ where
                 }
             }
         }
-        if let Some((_, ty)) = best
-            && unwrap_nominal_declaration(ty, typed).is_some()
-        {
+        if let Some((_, ty)) = best {
             resolved_type = Some(ty);
         }
     }
 
-    // 3. Fallback to declaration/symbol/field type (for variable/parameter declarations without an expression node).
+    // 3. Fallback to declaration/symbol/field/callable return type.
     if resolved_type.is_none()
         && let Some(target) = entry_target
     {
@@ -443,10 +466,22 @@ where
         }
         if resolved_type.is_none() {
             'outer: for sig in typed.signatures().declarations() {
+                if let Some(callable) = sig.callable()
+                    && callable.name_span() == target.span
+                {
+                    resolved_type = Some(callable.return_type());
+                    break 'outer;
+                }
                 if let Some(nominal) = sig.nominal() {
                     for field in nominal.fields() {
                         if field.span() == target.span {
                             resolved_type = Some(field.ty());
+                            break 'outer;
+                        }
+                    }
+                    for member in nominal.members().iter().chain(nominal.companion_members()) {
+                        if member.name_span() == target.span {
+                            resolved_type = Some(member.return_type());
                             break 'outer;
                         }
                     }
@@ -596,12 +631,13 @@ where
         return finish_implementation_locations(locations);
     }
 
-    // Case 2: Cursor is on an `interface` method -> find overriding methods in concrete implementors.
-    let mut iface_owner_and_method: Option<(
+    // Case 2: Cursor is on an `interface` method OR on a concrete overriding method/call site
+    // -> collect all matching interface requirements and return all sibling implementations + delegations.
+    let mut matched_requirements: Vec<(
         lang_frontend::name_resolution::DeclarationId,
         &lang_frontend::type_checking::UnitNominalSignature,
         &lang_frontend::type_checking::UnitCallableSignature,
-    )> = None;
+    )> = Vec::new();
     for decl in names.index().declarations() {
         if decl.namespace() != Namespace::Type {
             continue;
@@ -613,92 +649,150 @@ where
         else {
             continue;
         };
-        if nominal.kind() != lang_frontend::type_checking::NominalKind::Interface {
-            continue;
-        }
-        if let Some(member) = nominal
+        let Some(member) = nominal
             .members()
             .iter()
             .find(|m| m.name_span() == target.span)
-        {
-            iface_owner_and_method = Some((decl.id(), nominal, member));
-            break;
-        }
-    }
-    if let Some((iface_id, iface_nominal, iface_member)) = iface_owner_and_method {
-        let parsed_files = snapshot.name_snapshot().parsed_files();
-        let mut locations = Vec::new();
-        for decl in names.index().declarations() {
-            if decl.namespace() != Namespace::Type || decl.id() == iface_id {
-                continue;
-            }
-            let Some(nominal) = typed
-                .signatures()
-                .declaration(decl.id())
-                .and_then(|s| s.nominal())
-            else {
-                continue;
-            };
-            let is_sub_interface =
-                nominal.kind() == lang_frontend::type_checking::NominalKind::Interface;
-            let iface_args =
-                nominal
-                    .interfaces()
-                    .iter()
-                    .find_map(|&ty| match typed.types().get(ty) {
-                        Some(UnitTypeKind::Nominal {
-                            declaration,
-                            arguments,
-                        }) if *declaration == iface_id => Some(arguments.as_slice()),
-                        _ => None,
-                    });
-            let Some(iface_args) = iface_args else {
-                continue;
-            };
-            let iface_subst = [crate::ide_features::nominal_type_substitutions(
-                iface_nominal,
-                iface_args,
-            )];
-            let expected_key = crate::signature_help::callable_signature_key(
-                iface_member,
-                typed,
-                names,
-                &iface_subst,
-            );
-            for member in nominal.members() {
-                if member.name() == iface_member.name()
-                    && (!is_sub_interface
-                        || !crate::scope_query::is_abstract_interface_method(
-                            parsed_files,
-                            member.name_span(),
-                        ))
-                    && crate::signature_help::callable_signature_key(member, typed, names, &[])
-                        == expected_key
-                    && let Some(uri) = uri_for_unit(decl.source_unit())
-                {
-                    let range = span_range(sources, member.name_span())?;
-                    locations.push(Location::new(uri, range));
-                }
-            }
-            if !is_sub_interface {
-                for plan in typed.signatures().delegations() {
-                    if plan.owner() == decl.id()
-                        && plan
-                            .forwarders()
-                            .iter()
-                            .any(|f| f.requirement() == iface_member.target())
-                        && let Some(uri) = uri_for_unit(decl.source_unit())
+        else {
+            continue;
+        };
+        if nominal.kind() == lang_frontend::type_checking::NominalKind::Interface {
+            matched_requirements.push((decl.id(), nominal, member));
+        } else {
+            let member_key =
+                crate::signature_help::callable_signature_key(member, typed, names, &[]);
+            for &iface_ty in nominal.interfaces() {
+                let Some(UnitTypeKind::Nominal {
+                    declaration: iface_id,
+                    arguments,
+                }) = typed.types().get(iface_ty)
+                else {
+                    continue;
+                };
+                let Some(iface_nominal) = typed
+                    .signatures()
+                    .declaration(*iface_id)
+                    .and_then(|s| s.nominal())
+                else {
+                    continue;
+                };
+                let iface_subst = [crate::ide_features::nominal_type_substitutions(
+                    iface_nominal,
+                    arguments,
+                )];
+                for iface_member in iface_nominal.members() {
+                    if iface_member.name() == member.name()
+                        && crate::signature_help::callable_signature_key(
+                            iface_member,
+                            typed,
+                            names,
+                            &iface_subst,
+                        ) == member_key
                     {
-                        let range = span_range(sources, plan.delegation_span())?;
-                        locations.push(Location::new(uri, range));
+                        matched_requirements.push((*iface_id, iface_nominal, iface_member));
                     }
                 }
             }
+        }
+        break;
+    }
+    if !matched_requirements.is_empty() {
+        let mut locations = Vec::new();
+        for (iface_id, iface_nominal, iface_member) in matched_requirements {
+            collect_interface_method_implementations(
+                snapshot,
+                typed,
+                iface_id,
+                iface_nominal,
+                iface_member,
+                &uri_for_unit,
+                &mut locations,
+            )?;
         }
         return finish_implementation_locations(locations);
     }
 
     Ok(None)
+}
+
+fn collect_interface_method_implementations<F>(
+    snapshot: &UnitAnalysisSnapshot,
+    typed: &CompilationUnitTypes,
+    iface_id: lang_frontend::name_resolution::DeclarationId,
+    iface_nominal: &lang_frontend::type_checking::UnitNominalSignature,
+    iface_member: &lang_frontend::type_checking::UnitCallableSignature,
+    uri_for_unit: &F,
+    locations: &mut Vec<Location>,
+) -> Result<(), PositionMappingError>
+where
+    F: Fn(SourceUnitId) -> Option<Uri>,
+{
+    let names = snapshot.name_snapshot().names();
+    let sources = snapshot.name_snapshot().sources();
+    let parsed_files = snapshot.name_snapshot().parsed_files();
+    for decl in names.index().declarations() {
+        if decl.namespace() != Namespace::Type || decl.id() == iface_id {
+            continue;
+        }
+        let Some(nominal) = typed
+            .signatures()
+            .declaration(decl.id())
+            .and_then(|s| s.nominal())
+        else {
+            continue;
+        };
+        let is_sub_interface =
+            nominal.kind() == lang_frontend::type_checking::NominalKind::Interface;
+        let iface_args = nominal
+            .interfaces()
+            .iter()
+            .find_map(|&ty| match typed.types().get(ty) {
+                Some(UnitTypeKind::Nominal {
+                    declaration,
+                    arguments,
+                }) if *declaration == iface_id => Some(arguments.as_slice()),
+                _ => None,
+            });
+        let Some(iface_args) = iface_args else {
+            continue;
+        };
+        let iface_subst = [crate::ide_features::nominal_type_substitutions(
+            iface_nominal,
+            iface_args,
+        )];
+        let expected_key =
+            crate::signature_help::callable_signature_key(iface_member, typed, names, &iface_subst);
+        for member in nominal.members() {
+            if member.name() == iface_member.name()
+                && (!is_sub_interface
+                    || !crate::scope_query::is_abstract_interface_method(
+                        parsed_files,
+                        member.name_span(),
+                    ))
+                && crate::signature_help::callable_signature_key(member, typed, names, &[])
+                    == expected_key
+                && let Some(uri) = uri_for_unit(decl.source_unit())
+            {
+                let range = span_range(sources, member.name_span())?;
+                locations.push(Location::new(uri, range));
+            }
+        }
+        if !is_sub_interface {
+            for plan in typed.signatures().delegations() {
+                if plan.owner() == decl.id()
+                    && plan
+                        .forwarders()
+                        .iter()
+                        .any(|f| f.requirement() == iface_member.target())
+                    && let Some(uri) = uri_for_unit(decl.source_unit())
+                {
+                    let range = span_range(sources, plan.delegation_span())?;
+                    locations.push(Location::new(uri, range));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn finish_implementation_locations(
