@@ -7,6 +7,7 @@
 mod borrow_for;
 mod borrow_local;
 mod borrow_return;
+mod closure;
 mod control;
 mod copyable;
 mod expr;

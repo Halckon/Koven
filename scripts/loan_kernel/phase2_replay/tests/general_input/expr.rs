@@ -322,6 +322,9 @@ impl Builder<'_> {
                     }
                 }
             }
+            Expression::Lambda {
+                move_span: Some(_), ..
+            } if self.touches(expr)? => return self.form_move_lambda(expr).map(|()| Val::Other),
             Expression::Lambda { .. } => {
                 if self.touches(expr)? {
                     return Err("general: lambda captures a tracked value".into());
@@ -805,6 +808,11 @@ impl Builder<'_> {
         let mut reserved_receiver = false;
         for operand in operands {
             self.verify_shared_reuse(shared_check.take())?;
+            if operand.mode == ParameterMode::Borrow
+                && self.immediate_lambda(operand.value, &mut parameters, &mut taken)?
+            {
+                continue;
+            }
             let mode = match operand.mode {
                 ParameterMode::Value => Mode::Own,
                 ParameterMode::Borrow => Mode::Shared,

@@ -1984,3 +1984,14 @@ carrier 生产者只能来自受信标准源码，回归 `general_carrier_calls`
 回归 `general_other_borrow_calls` 期望值逐例经前端核对。宿主六项变异中五项测出；未测出的一项是 `actual != parameter` 条件——形参是 `Nullable(actual)` 时必然成立，已删除。语料可对照数 1562 → 1565（B 类 3 个函数全部可判定），结论与主区间不一致仍为 0，两次运行逐字节相同；剩余两个“borrowed call result outside a proven return”是 U 类（`for` source 中的普通借用调用 `same(source)`、`borrow T from this`），前端报 L0164。
 
 新上下文复审 214 个对抗探针，在本提交与基线上逐函数比对，发现并已修复一处静默丢失：借用调用的来源根是借用局部、其根槽为 Inout 形参时（`borrow val bb = boxed; observe(view(bb, aux))`，`inout boxed`），前端先把借用局部换成规范来源（`canonical_borrow_place`）再以 L0164 拒绝，宿主只检查名称本身而放行。基线上非可空的 `observei(view(bb, aux))` 已有此丢失，可空复制与 `requireValue` 借用局部扩大了触发面；现沿借用局部的根槽判定独占根，修复后同批探针无静默丢失、无内核更严，变异测出。
+
+### 闭包捕获的立即实参与 move 闭包（闭包捕获 L1）
+
+按[闭包捕获提案](offline-kernel-closure-captures.md) §3 L1 落地，只改宿主，不改内核。
+
+- 捕获由宿主按 Guide 07 自行推出（前端的捕获事实只在分析成功时导出）：lambda 体内解析到外层跟踪槽、借用形参或借用局部的名称按符号去重，首次引用按源码区间取；体内直接赋值、且为本函数 Copyable 可变局部的捕获是 mutating。
+- 有捕获的普通 lambda 直接作 Borrow 实参时，每个捕获是本次调用的一个操作数：共享捕获为根上的 Shared 实参，mutating 捕获为 Inout 实参，调用返回后不保留；与同一调用其他实参的冲突由 `check_call` 判定（`withe({ look(h) }, h)`、`apply({ v -> x = x + v }, x)` 报 L0135）。
+- move lambda 在形成处复制 Copyable 捕获、移出移动专属捕获，闭包值没有 loan；从 Borrow 形参移入由内核以 `MOVE_BORROWED` 判出（前端 L0138），借用局部与 `inout` 形参报告范围外。
+- lambda 体不投影到外层的 Input，只检查体内对捕获的使用都落在已证明的位置：移动专属捕获只作一般调用的 Borrow 实参或 Borrow receiver、Copyable 字段读取或作 Borrow 实参的字段的 receiver；Copyable 捕获作方法 receiver 时只接受 Borrow receiver；独占位置只允许 mutating 捕获自身的赋值目标。其余（L0133/L0134/L0135）、嵌套 lambda、`this`、体内自己的移动专属值、闭包局部（L2）与逃逸（L0137）报告范围外。
+
+回归 `general_closure_captures` 期望值逐例经前端核对。宿主十二项变异中十一项测出；未测出的是 move 闭包对 Copyable 捕获的读取——唯一能与之冲突的同一调用先前 Inout 保留已由宿主报告范围外，待 L2 的独占持有落地后可测。语料可对照数 1565 → 1573，双方拒绝 35 → 38，结论与主区间不一致仍为 0，两次运行逐字节相同；lambda 类范围外 18 → 8。新上下文复审 330 个对抗探针，与基线逐函数比对：无静默丢失、无内核更严，范围外变为双方接受 118、双方拒绝 63，主区间不同 2 例（循环内与 `bump(&h)` 的主区间，与不含 lambda 的同构写法在基线上相同）；复审的三个可疑点（内建 Inout receiver、过时注释、首次引用顺序）已收紧。
