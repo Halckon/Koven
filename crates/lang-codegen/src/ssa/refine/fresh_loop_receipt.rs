@@ -24,10 +24,6 @@ mod validation;
 mod whole_function;
 pub(super) use emitted::Emitted;
 pub(crate) use emitted::Receipt;
-#[cfg(feature = "d10-catalog-experiment")]
-pub(in crate::ssa::refine) use whole_function::check as audit_whole_function;
-#[cfg(feature = "d10-catalog-experiment")]
-pub(in crate::ssa::refine) use whole_function::check_counter_failure as audit_counter_whole_function;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tag {
     Condition,
@@ -78,15 +74,6 @@ pub(crate) struct SourceConsumer {
     pub(super) callee: FunctionId,
     pub(super) span: Span,
     pub(super) argument_span: Span,
-}
-#[cfg(feature = "d10-catalog-experiment")]
-impl SourceConsumer {
-    pub(crate) fn argument(&self) -> UnitExpressionId {
-        self.argument
-    }
-    pub(crate) fn callee(&self) -> FunctionId {
-        self.callee
-    }
 }
 #[derive(Clone, Debug, Default)]
 pub(super) struct SourceSegment {
@@ -232,6 +219,3 @@ pub(super) fn record(receipt: Receipt) {
     #[cfg(not(test))]
     let _ = receipt;
 }
-
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) use source_admission::{audit_consumer, audit_segments};

@@ -13,8 +13,6 @@ impl DropPlanner<'_, '_> {
                 if self.liveness.skipped_functions.contains(&id.index()) {
                     return Ok(());
                 }
-                #[cfg(feature = "d10-catalog-experiment")]
-                let drop_start = (self.facts.len(), self.conditional_receiver_facts.len());
                 self.begin_owner_function(id);
                 let mut state = ValueState {
                     inherited_shared: inherited_shared_site::recognize(self.checker, id)
@@ -155,14 +153,6 @@ impl DropPlanner<'_, '_> {
                 self.iteration_actions.close_nested_callable(
                     crate::type_checking::UnitItemId::new(self.checker.source_unit, id),
                 );
-                #[cfg(feature = "d10-catalog-experiment")]
-                self.record_callable_drops(
-                    super::super::super::d10_catalog_experiment::DropCallable::Function {
-                        item: crate::type_checking::UnitItemId::new(self.checker.source_unit, id),
-                        has_body,
-                    },
-                    drop_start,
-                );
             }
             Item::Classifier(classifier) => {
                 if let Some(body) = classifier.body {
@@ -177,8 +167,6 @@ impl DropPlanner<'_, '_> {
                 }
             }
             Item::Deinit { body, .. } => {
-                #[cfg(feature = "d10-catalog-experiment")]
-                let drop_start = (self.facts.len(), self.conditional_receiver_facts.len());
                 self.begin_unsupported_owner(
                     crate::ownership_checking::UnitOwnerCallable::Deinit(
                         crate::type_checking::UnitItemId::new(self.checker.source_unit, id),
@@ -190,13 +178,6 @@ impl DropPlanner<'_, '_> {
                     self.drop_all(PlannerDropPoint::AfterStatement(body), &mut state);
                 }
                 self.finish_owner_observation();
-                #[cfg(feature = "d10-catalog-experiment")]
-                self.record_callable_drops(
-                    super::super::super::d10_catalog_experiment::DropCallable::Deinit(
-                        crate::type_checking::UnitItemId::new(self.checker.source_unit, id),
-                    ),
-                    drop_start,
-                );
             }
             Item::Error | Item::Variable { .. } | Item::Constant { .. } => {}
         }

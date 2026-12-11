@@ -1,26 +1,12 @@
 use crate::subcommand_dispatch::{SubcommandRoute, classify_subcommand};
 
 #[test]
-fn subcommand_dispatch_routes_core_help_and_experimental() {
-    assert_eq!(classify_subcommand(None, false), SubcommandRoute::Missing);
+fn subcommand_dispatch_routes_core_and_help() {
+    assert_eq!(classify_subcommand(None), SubcommandRoute::Missing);
+    assert_eq!(classify_subcommand(Some("-h")), SubcommandRoute::Help);
+    assert_eq!(classify_subcommand(Some("build")), SubcommandRoute::Build);
     assert_eq!(
-        classify_subcommand(Some("-h"), false),
-        SubcommandRoute::Help
-    );
-    assert_eq!(
-        classify_subcommand(Some("build"), false),
-        SubcommandRoute::Build
-    );
-    assert_eq!(
-        classify_subcommand(Some("experimental-d10-object"), false),
+        classify_subcommand(Some("experimental-d10-object")),
         SubcommandRoute::Unknown
-    );
-    assert_eq!(
-        classify_subcommand(Some("experimental-d10-object"), true),
-        SubcommandRoute::ExperimentalD10Object
-    );
-    assert_eq!(
-        classify_subcommand(Some("experimental-d10-split-object"), true),
-        SubcommandRoute::ExperimentalD10SplitObject
     );
 }

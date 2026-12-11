@@ -143,8 +143,6 @@ impl Checker<'_> {
                     }
                 }
                 let previous_return = self.enter_callable(name);
-                #[cfg(feature = "d10-catalog-experiment")]
-                let previous_producer = self.loan_producers.enter_item(self.source_unit, id, false);
                 let member = match &form {
                     FunctionForm::Explicit {
                         body: FunctionBody::Block(body),
@@ -165,8 +163,6 @@ impl Checker<'_> {
                 let result = self.check_function(form, function_state);
                 self.indexed_caller_item = indexed_caller;
                 self.active_indexed_copy_use = prior;
-                #[cfg(feature = "d10-catalog-experiment")]
-                self.loan_producers.restore(previous_producer);
                 self.leave_callable(previous_return);
                 self.current_borrow_return = previous_borrow;
                 self.current_receiver = previous_receiver;
@@ -206,13 +202,9 @@ impl Checker<'_> {
                         declaration_span,
                     });
                 let previous_receiver = std::mem::replace(&mut self.current_receiver, receiver);
-                #[cfg(feature = "d10-catalog-experiment")]
-                let previous_producer = self.loan_producers.enter_item(self.source_unit, id, true);
                 let indexed_caller = self.indexed_caller_item.take();
                 let result = self.check_statement(body, State::default());
                 self.indexed_caller_item = indexed_caller;
-                #[cfg(feature = "d10-catalog-experiment")]
-                self.loan_producers.restore(previous_producer);
                 self.current_receiver = previous_receiver;
                 result?;
                 Ok(Flows::next(state))

@@ -4,24 +4,6 @@ use super::origin_probe::{Event, WhileRole};
 use super::*;
 use std::sync::Arc;
 mod coverage;
-#[cfg(feature = "d10-catalog-experiment")]
-mod dual;
-#[cfg(feature = "d10-catalog-experiment")]
-mod dual_coverage;
-#[cfg(feature = "d10-catalog-experiment")]
-mod named;
-#[cfg(feature = "d10-catalog-experiment")]
-mod named_coverage;
-#[cfg(feature = "d10-catalog-experiment")]
-mod nested;
-#[cfg(feature = "d10-catalog-experiment")]
-mod nested_coverage;
-#[cfg(feature = "d10-catalog-experiment")]
-mod source_contracts;
-#[cfg(feature = "d10-catalog-experiment")]
-mod split_wrapper;
-#[cfg(feature = "d10-catalog-experiment")]
-mod wrapper_roles;
 
 /// A site denotes construction in the current iteration, not a runtime object ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,65 +274,3 @@ impl DropPlanner<'_, '_> {
         })
     }
 }
-
-#[cfg(feature = "d10-catalog-experiment")]
-impl DropPlanner<'_, '_> {
-    pub(in super::super) fn enable_loop_generation_probe(&mut self) {
-        let ast = self.checker.parsed.ast();
-        if matches!(
-            (
-                ast.items().iter().count(),
-                ast.statements().iter().count(),
-                ast.expressions().iter().count()
-            ),
-            (4, 7, 12) | (5, 9, 16) | (6, 13, 23) | (7, 14, 27) | (7, 15, 30)
-        ) {
-            self.origin_probe = Some(Vec::with_capacity(34));
-        }
-    }
-    pub(in super::super) fn loop_pending(
-        &self,
-    ) -> Option<crate::ownership_checking::compilation_unit::d10_catalog_experiment::LoopPending>
-    {
-        use crate::ownership_checking::compilation_unit::d10_catalog_experiment::LoopPending;
-        let c = self.loop_generation_candidate()?;
-        let (Generation::EntrySite(initial), Generation::IterationSite(incoming)) =
-            (c.entry, c.backedge)
-        else {
-            return None;
-        };
-        if c.exit != c.header
-            || c.replacement.1 != c.header
-            || c.replacement.2 != c.backedge
-            || c.cleanup[0].0 != c.replacement.3
-            || c.cleanup[1].0 != c.header
-        {
-            return None;
-        }
-        let loan = self.origin_probe.as_ref()?.iter().find_map(|e| match e {
-            Event::BorrowRegistered(loan) => Some(loan.clone()),
-            _ => None,
-        })?;
-        Some(LoopPending {
-            retained: c.retained.map(|r| crate::ownership_checking::compilation_unit::d10_catalog_experiment::RetainedLoopRoot { root: r.root, initial: r.initial, call: r.call, loan: r.loan, cleanup: r.cleanup }),
-            typed: c.typed,
-            callable: c.coverage.callable,
-            control: c.control,
-            root: c.root,
-            counter: c.coverage.counter,
-            parameter: c.coverage.parameter,
-            condition: c.coverage.condition,
-            step: c.coverage.step,
-            initial,
-            incoming,
-            call: c.replacement.0,
-            cleanup: [c.cleanup[0].1, c.cleanup[1].1],
-            loan,
-        })
-    }
-}
-
-#[cfg(feature = "d10-catalog-experiment")]
-mod after_child;
-#[cfg(feature = "d10-catalog-experiment")]
-mod after_child_coverage;

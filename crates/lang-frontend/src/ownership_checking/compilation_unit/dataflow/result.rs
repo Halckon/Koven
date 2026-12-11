@@ -49,35 +49,6 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         Vec<super::drop_planner::computed_callee_cleanup::Receipt>,
     pub(in crate::ownership_checking::compilation_unit) guarded_capture_inputs:
         Vec<super::drop_planner::guarded_teardown::Receipt>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) source_collection_ledger:
-        super::super::d10_catalog_experiment::SourceCollectionLedger,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) split_source_catalogs:
-        Vec<super::super::d10_catalog_experiment::SplitSourcePending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) analysis_owner: std::sync::Arc<()>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) catalogs:
-        Vec<super::super::d10_catalog_experiment::Pending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) loop_catalogs:
-        Vec<super::super::d10_catalog_experiment::LoopPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) nested_catalogs:
-        Vec<super::super::d10_catalog_experiment::NestedPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) dual_nested_catalogs:
-        Vec<super::super::d10_catalog_experiment::DualNestedPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) after_child_catalogs:
-        Vec<super::super::d10_catalog_experiment::AfterChildPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) wrapped_dual_catalogs:
-        Vec<super::super::d10_catalog_experiment::WrappedDualPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(in crate::ownership_checking::compilation_unit) wrapped_after_child_catalogs:
-        Vec<super::super::d10_catalog_experiment::WrappedAfterChildPending>,
     pub(in crate::ownership_checking::compilation_unit) no_carry:
         super::super::loop_no_carry::CompletedNoCarry,
     pub(in crate::ownership_checking::compilation_unit) borrow_return_origins:
@@ -210,32 +181,6 @@ impl Analysis {
             named_callable_prefixes: Default::default(),
             computed_callee_retirements: Default::default(),
             guarded_capture_inputs: Default::default(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            source_collection_ledger:
-                super::super::d10_catalog_experiment::SourceCollectionLedger::new(
-                    Default::default(),
-                    Vec::new(),
-                    &[],
-                    &[],
-                ),
-            #[cfg(feature = "d10-catalog-experiment")]
-            split_source_catalogs: Default::default(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            analysis_owner: Default::default(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            catalogs: Default::default(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            loop_catalogs: Default::default(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            nested_catalogs: Default::default(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            dual_nested_catalogs: Default::default(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            after_child_catalogs: Default::default(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            wrapped_dual_catalogs: Default::default(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            wrapped_after_child_catalogs: Default::default(),
             no_carry: Default::default(),
             borrow_return_origins: Default::default(),
             callable_provenance: Default::default(),
