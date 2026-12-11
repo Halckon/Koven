@@ -59,7 +59,8 @@ pub(crate) fn hover_at(
         let Ok(target_text) = sources.source_text(target_source_id) else {
             continue;
         };
-        let (ref_expr_type, ref_receiver_type) = if source_unit != target.source_unit
+        let (ref_expr_type, ref_receiver_type, ref_call_type_args) = if source_unit
+            != target.source_unit
             || ref_span != target.span
         {
             typed
@@ -67,33 +68,42 @@ pub(crate) fn hover_at(
                     let parsed = parsed_files
                         .iter()
                         .find(|p| p.source_id() == ref_span.source_id())?;
-                    parsed
+                    let call_type_args =
+                        member_hover::call_type_arguments_at_ref(t, parsed, source_unit, ref_span);
+                    let (expr_ty, recv_ty) = parsed
                         .ast()
                         .expressions()
                         .iter()
-                        .find_map(|(expr_id, node)| {
-                            let Expression::Member {
+                        .find_map(|(expr_id, node)| match node.payload() {
+                            Expression::Member {
                                 receiver,
                                 name_span,
                                 ..
-                            } = node.payload()
-                            else {
-                                return None;
-                            };
-                            (*name_span == ref_span).then(|| {
-                                (
-                                    t.expression_type(UnitExpressionId::new(source_unit, expr_id)),
-                                    t.expression_type(UnitExpressionId::new(
-                                        source_unit,
-                                        *receiver,
-                                    )),
+                            } if *name_span == ref_span => Some((
+                                t.expression_type(UnitExpressionId::new(source_unit, expr_id)),
+                                t.expression_type(UnitExpressionId::new(source_unit, *receiver)),
+                            )),
+                            Expression::SuperMember { name_span, .. } if *name_span == ref_span => {
+                                let owner_ty = crate::scope_query::enclosing_instance_nominal_decl(
+                                    names,
+                                    parsed,
+                                    source_unit,
+                                    ref_span.start(),
                                 )
-                            })
+                                .and_then(|d| t.signatures().declaration(d.id()).map(|s| s.ty()));
+                                Some((
+                                    t.expression_type(UnitExpressionId::new(source_unit, expr_id)),
+                                    owner_ty,
+                                ))
+                            }
+                            _ => None,
                         })
+                        .unwrap_or((None, None));
+                    Some((expr_ty, recv_ty, call_type_args))
                 })
-                .unwrap_or((None, None))
+                .unwrap_or((None, None, None))
         } else {
-            (None, None)
+            (None, None, None)
         };
         let (signature, doc_comment) = describe_target(
             names,
@@ -104,6 +114,7 @@ pub(crate) fn hover_at(
             target_text,
             ref_expr_type,
             ref_receiver_type,
+            ref_call_type_args,
         );
         if let Some(sig) = signature {
             if !signatures.contains(&sig) {
@@ -273,6 +284,7 @@ fn describe_target(
     target_text: &str,
     ref_expr_type: Option<UnitTypeId>,
     ref_receiver_type: Option<UnitTypeId>,
+    ref_call_type_args: Option<&[UnitTypeId]>,
 ) -> (Option<String>, Option<String>) {
     // 1. Top-level or member declaration
     if let Some(decl) = names
@@ -288,6 +300,33 @@ fn describe_target(
             .and_then(|p| p.ast().items().get(decl.root()).ok())
             .map(|item| item.span());
         let mut header = extract_declaration_header(target_text, ast_span, target_span.start());
+        if decl.kind() == SymbolKind::Function
+            && let (Some(t), Some(call_args)) = (typed, ref_call_type_args)
+            && let Some(callable) = t
+                .signatures()
+                .declaration(decl.id())
+                .and_then(|s| s.callable())
+            && let Some(substituted) = member_hover::format_substituted_top_level_call_hover(
+                t, names, callable, call_args, &header,
+            )
+        {
+            header = substituted;
+        } else if let (Some(t), Some(call_args)) = (typed, ref_call_type_args)
+            && let Some(nominal) = t
+                .signatures()
+                .declaration(decl.id())
+                .and_then(|s| s.nominal())
+            && let Some(substituted) = member_hover::format_substituted_nominal_construction_hover(
+                t,
+                names,
+                decl.name(),
+                nominal,
+                call_args,
+                &header,
+            )
+        {
+            header = substituted;
+        }
         if matches!(decl.kind(), SymbolKind::Variable | SymbolKind::Constant)
             && let Some(parsed) = parsed_for_decl
             && let Some(span) = ast_span
@@ -337,12 +376,13 @@ fn describe_target(
                 .find(|p| p.source_id() == target_span.source_id())
                 .and_then(|p| find_function_item_span(p, target_span));
             let raw_header = extract_declaration_header(target_text, ast_span, target_span.start());
-            let substituted = typed.zip(ref_receiver_type).and_then(|(t, recv_ty)| {
+            let substituted = typed.and_then(|t| {
                 member_hover::format_substituted_member_hover(
                     t,
                     names,
                     target_span,
-                    recv_ty,
+                    ref_receiver_type,
+                    ref_call_type_args,
                     &raw_header,
                 )
             });

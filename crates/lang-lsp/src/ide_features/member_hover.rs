@@ -1,49 +1,154 @@
-//! 泛型成员方法调用的接收者类型替换悬停格式化（独立拆分以保持 `ide_features.rs` 精简）。
+//! 泛型函数与成员方法调用的接收者/调用点类型替换悬停格式化（独立拆分以保持 `ide_features.rs` 精简）。
+
+use std::collections::BTreeMap;
 
 use lang_frontend::{
-    name_resolution::CompilationUnitNames,
+    name_resolution::{CompilationUnitNames, SourceUnitId, UnitSymbolId},
+    parser::{Expression, ParsedFile},
     source::Span,
     type_checking::{
-        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, ParameterMode, UnitTypeId,
-        UnitTypeKind, UnitTypeParameterBound,
+        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind, ParameterMode,
+        UnitCallableSignature, UnitNominalSignature, UnitTypeId, UnitTypeKind,
+        UnitTypeParameterBound,
     },
 };
 
 use super::{format_unit_type_with_substitutions, nominal_type_substitutions};
 
+pub(super) fn call_type_arguments_at_ref<'a>(
+    typed: &'a CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    ref_span: Span,
+) -> Option<&'a [UnitTypeId]> {
+    for call in typed.calls() {
+        let type_args = call.instance().type_arguments();
+        if call.expression().source_unit() != source_unit || type_args.is_empty() {
+            continue;
+        }
+        let Ok(node) = parsed
+            .ast()
+            .expressions()
+            .get(call.expression().expression())
+        else {
+            continue;
+        };
+        let Expression::Call { mut callee, .. } = *node.payload() else {
+            continue;
+        };
+        while let Ok(callee_node) = parsed.ast().expressions().get(callee) {
+            match callee_node.payload() {
+                Expression::Group { expression } => callee = *expression,
+                Expression::Name if callee_node.span() == ref_span => {
+                    return Some(type_args);
+                }
+                Expression::Member { name_span, .. }
+                | Expression::SuperMember { name_span, .. }
+                    if *name_span == ref_span =>
+                {
+                    return Some(type_args);
+                }
+                _ => break,
+            }
+        }
+    }
+    for construction in typed.constructions() {
+        let type_args = construction.instance().type_arguments();
+        if construction.expression().source_unit() != source_unit || type_args.is_empty() {
+            continue;
+        }
+        let Ok(node) = parsed
+            .ast()
+            .expressions()
+            .get(construction.expression().expression())
+        else {
+            continue;
+        };
+        let Expression::Call { mut callee, .. } = *node.payload() else {
+            continue;
+        };
+        while let Ok(callee_node) = parsed.ast().expressions().get(callee) {
+            match callee_node.payload() {
+                Expression::Group { expression } => callee = *expression,
+                Expression::Name if callee_node.span() == ref_span => {
+                    return Some(type_args);
+                }
+                Expression::Member { name_span, .. } if *name_span == ref_span => {
+                    return Some(type_args);
+                }
+                _ => break,
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn format_substituted_nominal_construction_hover(
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    decl_name: &str,
+    nominal: &UnitNominalSignature,
+    call_type_args: &[UnitTypeId],
+    raw_header: &str,
+) -> Option<String> {
+    if !matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
+        || call_type_args.is_empty()
+        || nominal.type_parameters().len() != call_type_args.len()
+    {
+        return None;
+    }
+    let subst = [nominal_type_substitutions(nominal, call_type_args)];
+    let kw = match nominal.kind() {
+        NominalKind::ValueClass => "value class ",
+        _ => "class ",
+    };
+    let prefix = raw_header.find(kw).map_or("", |idx| &raw_header[..idx]);
+    let fields: Vec<String> = nominal
+        .fields()
+        .iter()
+        .map(|f| {
+            let ty = format_unit_type_with_substitutions(f.ty(), typed, names, &subst)
+                .unwrap_or_else(|| "?".to_owned());
+            format!("val {}: {ty}", f.name())
+        })
+        .collect();
+    Some(format!("{prefix}{kw}{decl_name}({})", fields.join(", ")))
+}
+
+pub(super) fn format_substituted_top_level_call_hover(
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    callable: &UnitCallableSignature,
+    call_type_args: &[UnitTypeId],
+    raw_header: &str,
+) -> Option<String> {
+    if call_type_args.is_empty() || callable.type_parameters().len() != call_type_args.len() {
+        return None;
+    }
+    let call_subst: BTreeMap<UnitSymbolId, UnitTypeId> = callable
+        .type_parameters()
+        .iter()
+        .copied()
+        .zip(call_type_args.iter().copied())
+        .collect();
+    Some(format_callable_with_subst(
+        typed,
+        names,
+        callable,
+        &[call_subst],
+        false,
+        raw_header,
+    ))
+}
+
 pub(super) fn format_substituted_member_hover(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
     target_span: Span,
-    mut recv_ty: UnitTypeId,
+    recv_ty: Option<UnitTypeId>,
+    call_type_args: Option<&[UnitTypeId]>,
     raw_header: &str,
 ) -> Option<String> {
-    let mut resolved_recv = None;
-    for _ in 0..8 {
-        match typed.types().get(recv_ty)? {
-            UnitTypeKind::Nullable(inner)
-            | UnitTypeKind::EnumCase { root: inner, .. }
-            | UnitTypeKind::StaticSelf(inner) => recv_ty = *inner,
-            UnitTypeKind::TypeParameter(sym) => {
-                let UnitTypeParameterBound::Interface(iface_ty) =
-                    typed.signatures().type_parameter(*sym)?.bound()
-                else {
-                    return None;
-                };
-                recv_ty = iface_ty;
-            }
-            UnitTypeKind::Nominal {
-                declaration,
-                arguments,
-            } => {
-                resolved_recv = Some((*declaration, arguments.as_slice()));
-                break;
-            }
-            _ => return None,
-        }
-    }
-    let (recv_decl_id, recv_args) = resolved_recv?;
-    let recv_nominal = typed.signatures().declaration(recv_decl_id)?.nominal()?;
     let (owner_decl_id, owner_nominal, member) = typed
         .signatures()
         .declarations()
@@ -53,39 +158,120 @@ pub(super) fn format_substituted_member_hover(
             let m = nom
                 .members()
                 .iter()
+                .chain(nom.companion_members().iter())
                 .find(|m| m.name_span() == target_span)?;
             Some((decl_sig.declaration(), nom, m))
         })?;
-    let subst = if recv_decl_id == owner_decl_id {
-        if recv_args.is_empty() {
-            return None;
+
+    let mut subst: Vec<BTreeMap<UnitSymbolId, UnitTypeId>> = Vec::new();
+    let method_tp_len = member.type_parameters().len();
+    let owner_tp_len = owner_nominal.type_parameters().len();
+    let method_type_args = call_type_args.and_then(|args| {
+        if method_tp_len == 0 {
+            None
+        } else if args.len() == method_tp_len {
+            Some(args)
+        } else if args.len() == owner_tp_len + method_tp_len {
+            Some(&args[owner_tp_len..])
+        } else {
+            None
         }
-        vec![nominal_type_substitutions(owner_nominal, recv_args)]
-    } else {
-        let iface_args =
-            recv_nominal
-                .interfaces()
+    });
+    let instantiated_method_tps = if let Some(args) = method_type_args {
+        subst.push(
+            member
+                .type_parameters()
                 .iter()
-                .find_map(|&ty| match typed.types().get(ty) {
-                    Some(UnitTypeKind::Nominal {
-                        declaration,
-                        arguments,
-                    }) if *declaration == owner_decl_id => Some(arguments.as_slice()),
-                    _ => None,
-                })?;
-        if iface_args.is_empty() {
-            return None;
-        }
-        vec![
-            nominal_type_substitutions(owner_nominal, iface_args),
-            nominal_type_substitutions(recv_nominal, recv_args),
-        ]
+                .copied()
+                .zip(args.iter().copied())
+                .collect(),
+        );
+        true
+    } else {
+        false
     };
+
+    let mut has_recv_subst = false;
+    if let Some(mut cur_recv) = recv_ty {
+        let mut resolved_recv = None;
+        for _ in 0..8 {
+            match typed.types().get(cur_recv)? {
+                UnitTypeKind::Nullable(inner)
+                | UnitTypeKind::EnumCase { root: inner, .. }
+                | UnitTypeKind::StaticSelf(inner) => cur_recv = *inner,
+                UnitTypeKind::TypeParameter(sym) => {
+                    let UnitTypeParameterBound::Interface(iface_ty) =
+                        typed.signatures().type_parameter(*sym)?.bound()
+                    else {
+                        break;
+                    };
+                    cur_recv = iface_ty;
+                }
+                UnitTypeKind::Nominal {
+                    declaration,
+                    arguments,
+                } => {
+                    resolved_recv = Some((*declaration, arguments.as_slice()));
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if let Some((recv_decl_id, recv_args)) = resolved_recv
+            && let Some(recv_nominal) = typed.signatures().declaration(recv_decl_id)?.nominal()
+        {
+            if recv_decl_id == owner_decl_id {
+                if !recv_args.is_empty() {
+                    subst.push(nominal_type_substitutions(owner_nominal, recv_args));
+                    has_recv_subst = true;
+                }
+            } else if let Some(iface_args) =
+                recv_nominal
+                    .interfaces()
+                    .iter()
+                    .find_map(|&ty| match typed.types().get(ty) {
+                        Some(UnitTypeKind::Nominal {
+                            declaration,
+                            arguments,
+                        }) if *declaration == owner_decl_id => Some(arguments.as_slice()),
+                        _ => None,
+                    })
+                && !iface_args.is_empty()
+            {
+                subst.push(nominal_type_substitutions(owner_nominal, iface_args));
+                subst.push(nominal_type_substitutions(recv_nominal, recv_args));
+                has_recv_subst = true;
+            }
+        }
+    }
+
+    if !instantiated_method_tps && !has_recv_subst {
+        return None;
+    }
+
+    Some(format_callable_with_subst(
+        typed,
+        names,
+        member,
+        &subst,
+        !instantiated_method_tps,
+        raw_header,
+    ))
+}
+
+fn format_callable_with_subst(
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    callable: &UnitCallableSignature,
+    subst: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+    include_type_params: bool,
+    raw_header: &str,
+) -> String {
     let prefix = raw_header.find("fun ").map_or("", |idx| &raw_header[..idx]);
-    let tp_prefix = if member.type_parameters().is_empty() {
+    let tp_prefix = if !include_type_params || callable.type_parameters().is_empty() {
         String::new()
     } else {
-        let tps: Vec<String> = member
+        let tps: Vec<String> = callable
             .type_parameters()
             .iter()
             .map(|&tp| {
@@ -103,7 +289,7 @@ pub(super) fn format_substituted_member_hover(
                     .to_owned();
                 match typed.signatures().type_parameter(tp).map(|d| d.bound()) {
                     Some(UnitTypeParameterBound::Interface(b)) => {
-                        format_unit_type_with_substitutions(b, typed, names, &subst)
+                        format_unit_type_with_substitutions(b, typed, names, subst)
                             .map_or_else(|| tp_name.clone(), |s| format!("{tp_name} : {s}"))
                     }
                     Some(UnitTypeParameterBound::Capability(c)) => format!("{tp_name} : {c:?}"),
@@ -113,12 +299,12 @@ pub(super) fn format_substituted_member_hover(
             .collect();
         format!("<{}> ", tps.join(", "))
     };
-    let params: Vec<String> = member
+    let params: Vec<String> = callable
         .parameters()
         .iter()
         .map(|p| {
             let name = p.name().unwrap_or("_");
-            let ty = format_unit_type_with_substitutions(p.ty(), typed, names, &subst)
+            let ty = format_unit_type_with_substitutions(p.ty(), typed, names, subst)
                 .unwrap_or_else(|| "?".to_owned());
             let mode = match p.mode() {
                 ParameterMode::Value => "own ",
@@ -128,13 +314,13 @@ pub(super) fn format_substituted_member_hover(
             format!("{mode}{name}: {ty}")
         })
         .collect();
-    let ret = format_unit_type_with_substitutions(member.return_type(), typed, names, &subst)
+    let ret = format_unit_type_with_substitutions(callable.return_type(), typed, names, subst)
         .unwrap_or_else(|| "Unit".to_owned());
-    let ret_clause = match member.result_source() {
+    let ret_clause = match callable.result_source() {
         CallableResultSource::Borrow(contract) => {
             let origin = match contract.origin() {
                 BorrowReturnOrigin::Receiver => "this",
-                BorrowReturnOrigin::Parameter(i) => member
+                BorrowReturnOrigin::Parameter(i) => callable
                     .parameters()
                     .get(i)
                     .and_then(|p| p.name())
@@ -145,7 +331,7 @@ pub(super) fn format_substituted_member_hover(
         CallableResultSource::Carrier(contract) if contract.from_span().is_some() => {
             let origin = match contract.origin() {
                 BorrowReturnOrigin::Receiver => "this",
-                BorrowReturnOrigin::Parameter(i) => member
+                BorrowReturnOrigin::Parameter(i) => callable
                     .parameters()
                     .get(i)
                     .and_then(|p| p.name())
@@ -155,9 +341,9 @@ pub(super) fn format_substituted_member_hover(
         }
         _ => ret,
     };
-    Some(format!(
+    format!(
         "{prefix}fun {tp_prefix}{}({}): {ret_clause}",
-        member.name(),
+        callable.name(),
         params.join(", ")
-    ))
+    )
 }
