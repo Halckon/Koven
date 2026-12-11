@@ -351,10 +351,10 @@ fn copyable_elvis_keeps_the_block_conservative() {
 }
 
 #[test]
-fn borrow_locals_of_borrowed_parameters_need_no_kernel_operations() {
-    // 前端接受：Borrow 形参不可移动，以它为根的借用局部不限制任何跟踪槽。
+fn borrow_locals_of_borrowed_parameters_are_shared_loans() {
+    // 前端接受：Borrow 形参是 Shared 根（K2 起跟踪），以它为根的借用局部是对它的共享借用。
     let source = format!("{PRE}fun f(h: H) {{ borrow val x = view(h); look(x) }}\n");
     let projection = project(&source, "f").expect("在范围内");
-    assert_eq!(projection.tracked, 0);
+    assert_eq!(projection.tracked, 1);
     assert_eq!(check_flow(projection.input), Ok(()));
 }

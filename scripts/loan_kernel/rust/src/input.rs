@@ -73,18 +73,36 @@ pub struct Field {
     pub span: Span,
 }
 
+/// 调用实参所借的一级字段及其可写规则。
+#[derive(Clone, Copy, Debug)]
+pub struct FieldPlace {
+    pub field: Field,
+    pub access: FieldAccess,
+}
+
+/// 字段的可写规则（前端 L0134），由字段声明与其所属类型决定；同一声明在一份输入中只有一种规则。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FieldAccess {
+    /// `val` 字段：不可写。
+    ReadOnly,
+    /// 普通 class 的 `var` 字段：独占的是 payload，根能力不是 `Shared` 即可写，不要求根可变。
+    Payload,
+    /// 内联 value、enum 等其余类型的 `var` 字段：根本身可变时可写。
+    Inline,
+}
+
 pub(crate) enum DuplicateFields {
     Reject,
     AllowIdentical,
 }
 
 /// 一张表的声明均来自同一文件。附加标志在同一声明的各实例化间必须一致，
-/// 字段重借交付可写性，返回来源交付稳定性，值用途无需该标志。
-pub(crate) fn validate_field_table(
+/// 字段重借与调用实参交付可写性，返回来源交付稳定性，值用途无需该标志。
+pub(crate) fn validate_field_table<F: Copy + Ord>(
     source_len: usize,
     type_count: usize,
     duplicates: DuplicateFields,
-    fields: impl ExactSizeIterator<Item = (Field, Option<bool>)>,
+    fields: impl ExactSizeIterator<Item = (Field, Option<F>)>,
 ) -> Result<(), &'static str> {
     let mut declarations = Vec::with_capacity(fields.len());
     for (field, flag) in fields {
@@ -119,9 +137,8 @@ pub struct Argument {
     pub local: LocalId,
     pub span: Span,
     /// 调用实参借用的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
-    /// Inout 实参上，其余操作数一律交付整根。内核尚不表达字段可写性（K2）：Inout 字段只检查根的
-    /// 可变性，宿主须保证所交的 Inout 字段本身可写。
-    pub field: Option<Field>,
+    /// Inout 实参上，其余操作数一律交付整根。Inout 字段的可写性按字段的可写规则与根判定。
+    pub field: Option<FieldPlace>,
 }
 
 #[derive(Clone, Debug)]

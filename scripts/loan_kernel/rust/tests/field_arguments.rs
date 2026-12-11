@@ -1,10 +1,11 @@
 //! 调用实参的一级字段（字段级 place 提案 K1）。`Argument.field` 指向根局部的一级字段：同一根的整根
 //! 与任一字段重叠，同一字段与自身重叠，不同字段不重叠（Guide 10：首个不同字段代表可证明不重叠的
-//! 存储）；冲突矩阵不变。字段实参仍要求根可用；字段的可写性在 K2 之前保守地沿用根的可变性。
+//! 存储）；冲突矩阵不变。字段实参仍要求根可用。用例的字段按内联规则交付（可写性随根的可变性），
+//! 可写规则本身见 `field_writability`。
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{
-    Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
-    TypeClass,
+    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
+    Span, Statement, TypeClass,
 };
 use koven_offline_kernel::ownership::check_flow;
 
@@ -19,6 +20,14 @@ const RIGHT: Field = Field {
     ty: 1,
     span: Span { start: 6, end: 10 },
 };
+
+/// 按内联规则交付的字段：Inout 是否可写只看根的可变性。
+const fn inline(field: Field) -> FieldPlace {
+    FieldPlace {
+        field,
+        access: FieldAccess::Inline,
+    }
+}
 
 /// 一个实参：根局部、可选字段与形参模式。
 type Use = (usize, Option<Field>, Mode);
@@ -45,7 +54,7 @@ fn input(before: &[Op], uses: &[Use]) -> Input {
         .map(|(index, (local, field, _))| Argument {
             local: *local,
             span: at(index),
-            field: *field,
+            field: field.map(inline),
         })
         .collect();
     let parameters = uses
@@ -169,15 +178,6 @@ fn a_field_argument_requires_the_root_to_be_available() {
     }
 }
 
-#[test]
-fn an_exclusive_field_borrow_requires_a_mutable_root_until_field_writability() {
-    assert_eq!(
-        verdict(&[], &[(1, Some(LEFT), Mode::Inout)]),
-        Some(("LOAN_IMMUTABLE", at(0).start))
-    );
-    assert_eq!(verdict(&[], &[(1, Some(LEFT), Mode::Shared)]), None);
-}
-
 fn invalid(input: Input) -> bool {
     matches!(check_flow(input), Err(Failure::Invalid(_)))
 }
@@ -216,7 +216,7 @@ fn only_call_arguments_carry_fields() {
         Argument {
             local,
             span: Span { start: 20, end: 21 },
-            field: Some(LEFT),
+            field: Some(inline(LEFT)),
         }
     }
     for ops in [

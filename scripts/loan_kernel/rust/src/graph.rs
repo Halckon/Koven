@@ -1,6 +1,8 @@
 //! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
 use crate::Failure;
-use crate::input::{Argument, BlockId, Edge, Field, Input, Mode, Op, Root, Span, TypeClass};
+use crate::input::{
+    Argument, BlockId, Edge, Field, FieldPlace, Input, Mode, Op, Root, Span, TypeClass,
+};
 use std::collections::VecDeque;
 
 #[derive(Debug)]
@@ -108,7 +110,7 @@ fn validate_call(
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
-        let ty = if let Some(field) = arg.field {
+        let ty = if let Some(FieldPlace { field, .. }) = arg.field {
             // 一级字段实参：只借用，不交付；字段属于根的类型，形参取字段类型。
             if borrowed_field.is_some() || param.mode == Mode::Own {
                 return Err(Failure::Invalid(
@@ -147,9 +149,9 @@ fn validate_call(
     Ok(())
 }
 
-/// 调用实参的字段身份：同一声明在同一所属类型中只占一个身份，重叠判定按身份相等进行。
+/// 调用实参的字段身份：同一声明在同一所属类型中只占一个身份与一种可写规则，重叠判定按身份相等进行。
 fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
-    let fields: Vec<Field> = input
+    let fields: Vec<FieldPlace> = input
         .blocks
         .iter()
         .flat_map(|block| &block.statements)
@@ -167,7 +169,10 @@ fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
         input.source_len,
         input.types.len(),
         crate::input::DuplicateFields::AllowIdentical,
-        fields.into_iter().map(|field| (field, None)),
+        // 同一声明的可写规则须一致。
+        fields
+            .into_iter()
+            .map(|place| (place.field, Some(place.access))),
     )
     .map_err(Failure::Invalid)
 }
