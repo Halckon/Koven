@@ -10,7 +10,7 @@ use lang_frontend::{
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
-use super::{build_single_file_edit, ranges_overlap};
+use super::ranges_overlap;
 use crate::{
     position_adapter::{PositionMappingError, span_range, utf16_position},
     scope_query::non_trivia_tokens_through,
@@ -74,6 +74,9 @@ pub(super) fn add_unused_import_actions(
         }
     }
 
+    let lexemes = lang_frontend::lexer::lex(sources, source_id)
+        .map(|l| l.lexemes().to_vec())
+        .unwrap_or_default();
     let mut claimed_used_bindings: BTreeSet<(Vec<DeclarationId>, &str)> = BTreeSet::new();
     for import in parsed.imports() {
         if import.wildcard_span.is_some() {
@@ -125,19 +128,9 @@ pub(super) fn add_unused_import_actions(
         if !ranges_overlap(imp_range, requested_range) {
             continue;
         }
-        // Delete the full import line (including trailing newline when on its own line).
-        let end_byte = crate::code_actions_kernel::unused_import_delete_end(
-            text.as_bytes(),
-            import.span.end(),
-        );
-        let start_pos = utf16_position(sources, source_id, import.span.start())?;
-        let end_pos = utf16_position(sources, source_id, end_byte)?;
-        let edit = build_single_file_edit(
-            uri,
-            doc_version,
-            TextEdit::new(Range::new(start_pos, end_pos), String::new()),
-            supports_document_changes,
-        );
+        let edits = unused_import_delete_edits(sources, source_id, text, &lexemes, import.span)?;
+        let edit =
+            super::build_single_file_edits(uri, doc_version, edits, supports_document_changes);
         actions.push(CodeActionOrCommand::CodeAction(CodeAction {
             title: "Remove unused import".to_owned(),
             kind: Some(CodeActionKind::QUICKFIX),
@@ -146,4 +139,95 @@ pub(super) fn add_unused_import_actions(
         }));
     }
     Ok(())
+}
+
+fn unused_import_delete_edits(
+    sources: &SourceMap,
+    source_id: SourceId,
+    text: &str,
+    lexemes: &[lang_frontend::lexer::Lexeme],
+    import_span: lang_frontend::source::Span,
+) -> Result<Vec<TextEdit>, PositionMappingError> {
+    let bytes = text.as_bytes();
+    let mut start_byte = import_span.start();
+    let line_start = text[..start_byte].rfind(['\n', '\r']).map_or(0, |i| i + 1);
+    let only_ws_before = bytes[line_start..start_byte]
+        .iter()
+        .all(|&b| matches!(b, b' ' | b'\t'));
+
+    // Scan trivia after `import_span.end()` to find any trailing `;` even across block comments.
+    let mut first_comment_start: Option<usize> = None;
+    let mut last_comment_end: usize = import_span.end();
+    let mut trailing_semi: Option<lang_frontend::source::Span> = None;
+    let mut idx = lexemes.partition_point(|l| l.span().start() < import_span.end());
+    while let Some(&tok) = lexemes.get(idx) {
+        match tok.kind() {
+            LexemeKind::Trivia(_) => {
+                let slice = &text[tok.span().start()..tok.span().end()];
+                if slice.starts_with("/*") {
+                    first_comment_start.get_or_insert(tok.span().start());
+                    last_comment_end = tok.span().end();
+                } else if slice.starts_with("//") || slice.contains(['\n', '\r']) {
+                    break;
+                }
+            }
+            LexemeKind::Token(TokenKind::Symbol(Symbol::Semicolon)) => {
+                trailing_semi = Some(tok.span());
+                break;
+            }
+            _ => break,
+        }
+        idx += 1;
+    }
+
+    if let (Some(comment_start), Some(semi)) = (first_comment_start, trailing_semi) {
+        if only_ws_before {
+            start_byte = line_start;
+        }
+        let mut semi_start = semi.start();
+        while semi_start > last_comment_end && matches!(bytes[semi_start - 1], b' ' | b'\t') {
+            semi_start -= 1;
+        }
+        let mut semi_end = semi.end();
+        let mut after_ws = semi_end;
+        while after_ws < bytes.len() && matches!(bytes[after_ws], b' ' | b'\t') {
+            after_ws += 1;
+        }
+        if after_ws == bytes.len() || matches!(bytes[after_ws], b'\n' | b'\r') {
+            semi_end = after_ws;
+        }
+        return Ok(vec![
+            TextEdit::new(
+                Range::new(
+                    utf16_position(sources, source_id, start_byte)?,
+                    utf16_position(sources, source_id, comment_start)?,
+                ),
+                String::new(),
+            ),
+            TextEdit::new(
+                Range::new(
+                    utf16_position(sources, source_id, semi_start)?,
+                    utf16_position(sources, source_id, semi_end)?,
+                ),
+                String::new(),
+            ),
+        ]);
+    }
+
+    let mut after_import = import_span.end();
+    if let Some(semi) = trailing_semi {
+        after_import = semi.end();
+    }
+    let end_byte = crate::code_actions_kernel::unused_import_delete_end(bytes, after_import);
+    let consumed_line_end = end_byte == bytes.len()
+        || (end_byte > import_span.end() && matches!(bytes[end_byte - 1], b'\n' | b'\r'));
+    if only_ws_before && consumed_line_end {
+        start_byte = line_start;
+    }
+    let start_pos = utf16_position(sources, source_id, start_byte)?;
+    let end_pos = utf16_position(sources, source_id, end_byte)?;
+    Ok(vec![TextEdit::new(
+        Range::new(start_pos, end_pos),
+        String::new(),
+    )])
 }

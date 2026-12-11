@@ -753,7 +753,9 @@ pub(crate) fn local_symbols_in_scope<'a>(
     let mut out = Vec::new();
     for sid in scope_chain {
         for sym in resolution.symbols() {
-            if sym.is_synthetic() || sym.span().source_id() != source_id {
+            if (sym.is_synthetic() && sym.kind() != FrontSymbolKind::LambdaParameter)
+                || sym.span().source_id() != source_id
+            {
                 continue;
             }
             if sym.scope() != sid || sym.span().start() >= offset {

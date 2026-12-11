@@ -79,7 +79,7 @@ pub(crate) const fn map_completion_kind(kind: FrontSymbolKind) -> CompletionItem
         | FrontSymbolKind::DestructuringBinding => CompletionItemKind::VARIABLE,
         FrontSymbolKind::Field => CompletionItemKind::FIELD,
         FrontSymbolKind::EnumVariant => CompletionItemKind::ENUM_MEMBER,
-        FrontSymbolKind::Classifier => CompletionItemKind::CLASS,
+        FrontSymbolKind::Classifier | FrontSymbolKind::ObjectValue => CompletionItemKind::CLASS,
         FrontSymbolKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
         _ => CompletionItemKind::TEXT,
     }

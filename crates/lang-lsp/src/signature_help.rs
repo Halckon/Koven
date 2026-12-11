@@ -12,16 +12,20 @@ use lang_frontend::{
     },
     source::SourceId,
     type_checking::{
-        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
-        UnitDeclarationSignature, UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
+        CompilationUnitTypes, ParameterMode, UnitCallableSignature, UnitTypeId, UnitTypeKind,
+        UnitTypeParameterBound,
     },
 };
 use lsp_types::SignatureHelp;
 
 use self::format::{
-    SignatureEntry, callable_signature_entry, callable_signature_entry_with_substitutions,
-    collect_call_named_arguments, fields_constructor_signature_entry,
-    function_type_signature_entry, select_active_signature_and_parameter,
+    SignatureEntry, active_named_argument, callable_signature_entry,
+    callable_signature_entry_with_substitutions, collect_call_named_arguments,
+    construction_substitutions_for_callee, explicit_type_args_between,
+    fields_constructor_signature_entry_with_substitutions, function_type_signature_entry,
+    nominal_text_substitutions, push_decl_signature, push_decl_signature_with_substitutions,
+    push_nominal_static_signatures, push_super_interface_signatures,
+    select_active_signature_and_parameter,
 };
 use crate::{
     ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
@@ -86,6 +90,7 @@ pub(crate) fn signature_help_at(
     let callee_idx = find_callee_token_before_paren(&tokens, open_idx)?;
     let callee_tok = tokens[callee_idx];
     let callee_name = &text[callee_tok.span().start()..callee_tok.span().end()];
+    let explicit_type_args = explicit_type_args_between(&tokens, callee_idx, open_idx, text);
 
     // Check if the active argument has a named argument prefix (`name = ...`), inspecting the
     // full token stream from the argument start so both `|left = 1` and `left = |1` highlight `left`.
@@ -140,7 +145,28 @@ pub(crate) fn signature_help_at(
             {
                 if !seen_decl_ids.contains(&decl.id()) {
                     seen_decl_ids.push(decl.id());
-                    push_decl_signature(decl.name(), sig, typed, names, &mut entries);
+                    let subst = sig
+                        .nominal()
+                        .map(|nominal| {
+                            construction_substitutions_for_callee(
+                                typed,
+                                parsed_file,
+                                active_su,
+                                callee_tok.span(),
+                                decl.id(),
+                                nominal,
+                            )
+                        })
+                        .unwrap_or_default();
+                    push_decl_signature_with_substitutions(
+                        decl.name(),
+                        sig,
+                        typed,
+                        names,
+                        &subst,
+                        &explicit_type_args,
+                        &mut entries,
+                    );
                 }
                 // Include sibling overloads in the same binding (same package & name, accessible).
                 if sig.callable().is_some() {
@@ -337,11 +363,26 @@ pub(crate) fn signature_help_at(
                             && !seen_member_spans.contains(&case.name_span())
                         {
                             seen_member_spans.push(case.name_span());
-                            entries.push(fields_constructor_signature_entry(
+                            let subst = construction_substitutions_for_callee(
+                                typed,
+                                parsed_file,
+                                active_su,
+                                callee_tok.span(),
+                                decl.id(),
+                                nominal,
+                            );
+                            let text_subst = if subst.is_empty() {
+                                nominal_text_substitutions(nominal, &explicit_type_args)
+                            } else {
+                                BTreeMap::new()
+                            };
+                            entries.push(fields_constructor_signature_entry_with_substitutions(
                                 case.name(),
                                 case.payloads(),
                                 typed,
                                 names,
+                                &subst,
+                                &text_subst,
                             ));
                         }
                     }
@@ -382,6 +423,7 @@ pub(crate) fn signature_help_at(
             text,
             receiver_tokens,
             callee_name,
+            &explicit_type_args,
             &mut entries,
         );
     }
@@ -411,7 +453,15 @@ pub(crate) fn signature_help_at(
                 && let Some(sig) = typed.signatures().declaration(decl.id())
             {
                 seen_decl_ids.push(decl.id());
-                push_decl_signature(&visible_name, sig, typed, names, &mut entries);
+                push_decl_signature_with_substitutions(
+                    &visible_name,
+                    sig,
+                    typed,
+                    names,
+                    &[],
+                    &explicit_type_args,
+                    &mut entries,
+                );
             }
         }
     }
@@ -421,7 +471,12 @@ pub(crate) fn signature_help_at(
     }
 
     let has_arg_tokens = open_idx + 1 < tokens.len();
-    let call_named_args = collect_call_named_arguments(&tokens[open_idx + 1..], text);
+    let call_named_args = collect_call_named_arguments(
+        &all_tokens,
+        tokens[open_idx].span().end(),
+        &tokens[open_idx + 1..],
+        text,
+    );
     let (active_signature, active_parameter) = select_active_signature_and_parameter(
         &entries,
         comma_count,
@@ -510,6 +565,7 @@ fn resolve_dot_callee_signatures(
     text: &str,
     receiver_tokens: &[Lexeme],
     callee_name: &str,
+    explicit_type_args: &[String],
     entries: &mut Vec<SignatureEntry>,
 ) {
     let Some(recv_tok) = receiver_tokens.last() else {
@@ -526,18 +582,18 @@ fn resolve_dot_callee_signatures(
         text,
         receiver_tokens,
     ) {
-        let subst = [nominal_type_substitutions(iface_nominal, &iface_args)];
-        let inside = is_inside_nominal_decl(parsed_files, iface_decl, source_unit, cursor_offset);
-        for m in iface_nominal.members() {
-            if m.name() == callee_name
-                && (inside || m.visibility() != DeclarationVisibility::Private)
-                && !crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
-            {
-                entries.push(callable_signature_entry_with_substitutions(
-                    m, typed, names, &subst,
-                ));
-            }
-        }
+        push_super_interface_signatures(
+            iface_decl,
+            iface_nominal,
+            &iface_args,
+            callee_name,
+            typed,
+            names,
+            parsed_files,
+            source_unit,
+            cursor_offset,
+            entries,
+        );
         return;
     }
     let qualifier = collect_qualifier_segments(text, receiver_tokens);
@@ -568,7 +624,15 @@ fn resolve_dot_callee_signatures(
                 && accessible
                 && let Some(sig) = typed.signatures().declaration(decl.id())
             {
-                push_decl_signature(decl.name(), sig, typed, names, entries);
+                push_decl_signature_with_substitutions(
+                    decl.name(),
+                    sig,
+                    typed,
+                    names,
+                    &[],
+                    explicit_type_args,
+                    entries,
+                );
             }
         }
         if !entries.is_empty() {
@@ -663,6 +727,7 @@ fn resolve_dot_callee_signatures(
                     decl,
                     nominal,
                     callee_name,
+                    explicit_type_args,
                     typed,
                     names,
                     parsed_files,
@@ -690,6 +755,7 @@ fn resolve_dot_callee_signatures(
                 decl,
                 nominal,
                 callee_name,
+                explicit_type_args,
                 typed,
                 names,
                 parsed_files,
@@ -697,47 +763,6 @@ fn resolve_dot_callee_signatures(
                 cursor_offset,
                 entries,
             );
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_nominal_static_signatures(
-    decl: &lang_frontend::name_resolution::UnitDeclaration,
-    nominal: &lang_frontend::type_checking::UnitNominalSignature,
-    callee_name: &str,
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    parsed_files: &[lang_frontend::parser::ParsedFile],
-    source_unit: SourceUnitId,
-    cursor_offset: usize,
-    entries: &mut Vec<SignatureEntry>,
-) {
-    let inside_decl = is_inside_nominal_decl(parsed_files, decl, source_unit, cursor_offset);
-    for member in nominal.companion_members() {
-        if member.name() == callee_name
-            && (inside_decl || member.visibility() != DeclarationVisibility::Private)
-        {
-            entries.push(callable_signature_entry(member, typed, names));
-        }
-    }
-    if nominal.kind() == NominalKind::Object {
-        for member in nominal.members() {
-            if member.name() == callee_name
-                && (inside_decl || member.visibility() != DeclarationVisibility::Private)
-            {
-                entries.push(callable_signature_entry(member, typed, names));
-            }
-        }
-    }
-    for case in nominal.enum_cases() {
-        if case.name() == callee_name && !case.payloads().is_empty() {
-            entries.push(fields_constructor_signature_entry(
-                case.name(),
-                case.payloads(),
-                typed,
-                names,
-            ));
         }
     }
 }
@@ -959,40 +984,4 @@ fn find_callee_token_before_paren(tokens: &[Lexeme], open_paren_idx: usize) -> O
         idx = lt_idx.checked_sub(1)?;
     }
     matches!(tokens[idx].kind(), LexemeKind::Token(TokenKind::Identifier)).then_some(idx)
-}
-
-fn active_named_argument<'a>(arg_tokens: &[Lexeme], text: &'a str) -> Option<&'a str> {
-    let [first, second, ..] = arg_tokens else {
-        return None;
-    };
-    if crate::signature_help_kernel::is_named_argument_prefix(first.kind(), second.kind()) {
-        Some(&text[first.span().start()..first.span().end()])
-    } else {
-        None
-    }
-}
-
-fn push_decl_signature(
-    name: &str,
-    sig: &UnitDeclarationSignature,
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    out: &mut Vec<SignatureEntry>,
-) {
-    if let Some(callable) = sig.callable() {
-        out.push(callable_signature_entry(callable, typed, names));
-    } else if let Some(nominal) = sig.nominal()
-        && matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
-    {
-        out.push(fields_constructor_signature_entry(
-            name,
-            nominal.fields(),
-            typed,
-            names,
-        ));
-    } else if let Some(ty_id) = typed.symbol_type(sig.symbol()).or(Some(sig.ty()))
-        && let Some(entry) = function_type_signature_entry(name, ty_id, typed, names, &[])
-    {
-        out.push(entry);
-    }
 }
