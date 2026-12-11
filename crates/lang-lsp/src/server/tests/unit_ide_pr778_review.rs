@@ -671,3 +671,106 @@ fn pr778_p2_7_unclosed_generic_constructor_signature_help_preserves_explicit_typ
     shutdown(&client);
     handle.join().expect("server thread").expect("server exit");
 }
+
+/// PR #778 复审 P2: 跨行且尚未写完的泛型函数声明名（如 `fun <T>\n hel|`、`fun <T : Comparable>\n    hel|`、
+/// `fun <T>\n    |`）同样不应触发自动导入或调用括号片段；对照跨行表达式体 `fun demo(): Int =\n    hel|`
+/// 仍须正常提供自动导入与调用片段。
+#[test]
+fn pr778_p2_multiline_generic_function_declaration_name_suppresses_auto_import_and_snippets() {
+    let lib_source = "package lib\npublic fun helper(): Int = 1\n";
+
+    for (case_idx, (app_source, needle, expect_suppressed)) in [
+        (
+            "package app\nfun localHelper(): Int = 2\nfun <T>\n hel\n",
+            " hel",
+            true,
+        ),
+        (
+            "package app\nfun localHelper(): Int = 2\nfun <T : Comparable>\n    hel\n",
+            "    hel",
+            true,
+        ),
+        (
+            "package app\nfun localHelper(): Int = 2\nfun <T>\n    \n",
+            "    ",
+            true,
+        ),
+        (
+            "package app\nfun localHelper(): Int = 2\nfun\n    hel\n",
+            "    hel",
+            true,
+        ),
+        (
+            "package app\nfun localHelper(): Int = 2\nfun demo(): Int =\n    hel\n",
+            "    hel",
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (client, server) = Connection::memory();
+        let handle = thread::spawn(move || run(server));
+
+        let lib_uri: lsp_types::Uri = format!("file:///pr778/p2_ml_{case_idx}/lib.ko")
+            .parse()
+            .expect("uri");
+        let app_uri: lsp_types::Uri = format!("file:///pr778/p2_ml_{case_idx}/app.ko")
+            .parse()
+            .expect("uri");
+
+        initialize_with_capabilities_and_options(
+            &client,
+            snippet_capabilities(),
+            Some(serde_json::json!({"koven": {"sourceSet": {
+                "schema": "koven.lsp.source-set",
+                "version": 1,
+                "roots": ["src"],
+                "sources": [
+                    {"root": "src", "logicalPath": "lib/lib.ko", "uri": lib_uri.as_str(), "text": lib_source},
+                    {"root": "src", "logicalPath": "app/app.ko", "uri": app_uri.as_str(), "text": app_source}
+                ]
+            }}})),
+        );
+        let _ = receive_publications(&client, 2);
+
+        let pos = position_of(app_source, needle, 0);
+        let items = completion_items(
+            &client,
+            80 + case_idx as i32,
+            &app_uri,
+            Position::new(pos.line, pos.character + needle.len() as u32),
+        );
+        let has_auto_import = items.iter().any(|i| {
+            i.additional_text_edits
+                .as_ref()
+                .is_some_and(|e| !e.is_empty())
+        });
+        let has_snippet = items
+            .iter()
+            .any(|i| i.insert_text_format == Some(InsertTextFormat::SNIPPET));
+
+        if expect_suppressed {
+            assert!(
+                !has_auto_import,
+                "case {case_idx}: multiline decl name must not propose auto-import edits, got {items:?}"
+            );
+            assert!(
+                !has_snippet,
+                "case {case_idx}: multiline decl name must suppress call snippets, got {items:?}"
+            );
+        } else {
+            assert!(
+                has_auto_import,
+                "case {case_idx}: multiline expression body should still propose auto-import, got {items:?}"
+            );
+            assert!(
+                has_snippet,
+                "case {case_idx}: multiline expression body should still propose call snippets, got {items:?}"
+            );
+        }
+
+        shutdown(&client);
+        handle.join().expect("server thread").expect("server exit");
+    }
+}

@@ -2,6 +2,7 @@
 
 use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
+    parser::{Item, NameMarker},
     source::SourceId,
 };
 
@@ -82,7 +83,9 @@ pub(super) fn is_inside_package_or_import_header(
         })
 }
 
-/// 判断光标是否位于声明名称位置（紧跟 `fun`/`val`/`var`/`class`/`interface`/`object`/`typealias`，支持 `fun <T> name`）。
+/// 判断光标是否位于声明名称位置：
+/// 1. 优先依据 frontend AST 中 `Item` 的声明名 `NameMarker` 范围判定（覆盖跨行与未写完的函数/变量/常量/类型声明）；
+/// 2. 对 AST 尚未构出或尚未键入名称的声明头（如 `fun <T>\n    |`、`typealias\n Foo|`），回退为允许跨行 trivia 的词法前缀判定。
 pub(super) fn is_declaration_name_position(
     snapshot: &UnitAnalysisSnapshot,
     source_id: SourceId,
@@ -92,17 +95,50 @@ pub(super) fn is_declaration_name_position(
     let Ok(text) = sources.source_text(source_id) else {
         return false;
     };
+    let clamped = offset.min(text.len());
     let Ok(lexed) = lex(sources, source_id) else {
         return false;
     };
-    let clamped = offset.min(text.len());
+    let lexemes = lexed.lexemes();
+
+    if let Some(parsed) = snapshot
+        .name_snapshot()
+        .parsed_files()
+        .iter()
+        .find(|p| p.source_id() == source_id)
+    {
+        for (_, node) in parsed.ast().items().iter() {
+            let name = match node.payload() {
+                Item::Function { name, .. }
+                | Item::Variable { name, .. }
+                | Item::Constant { name, .. } => name,
+                Item::Classifier(classifier) => &classifier.name,
+                _ => continue,
+            };
+            match name {
+                NameMarker::Present(span) | NameMarker::Error(span)
+                    if span.start() <= clamped && clamped <= span.end() =>
+                {
+                    return true;
+                }
+                NameMarker::Missing(span)
+                    if (span.start() <= clamped && clamped <= span.end())
+                        || (span.end() <= clamped
+                            && only_trivia_between(lexemes, span.end(), clamped)) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+    }
+
     let bytes = text.as_bytes();
     let mut before = clamped;
     while before > 0 && (bytes[before - 1].is_ascii_alphanumeric() || bytes[before - 1] == b'_') {
         before -= 1;
     }
-    let lexemes = lexed.lexemes();
-    let Some(prev_idx) = prev_same_line_token_index(lexemes, text, before) else {
+    let Some(prev_idx) = prev_non_trivia_token_index(lexemes, before) else {
         return false;
     };
     match lexemes[prev_idx].kind() {
@@ -116,13 +152,13 @@ pub(super) fn is_declaration_name_position(
             | Keyword::Typealias,
         )) => true,
         LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => {
-            skip_decl_type_params_backwards(lexemes, text, prev_idx)
+            skip_decl_type_params_backwards(lexemes, prev_idx)
                 .and_then(|lt_idx| {
-                    prev_same_line_token(lexemes, text, lexemes[lt_idx].span().start())
+                    prev_non_trivia_token_index(lexemes, lexemes[lt_idx].span().start())
                 })
-                .is_some_and(|tok| {
+                .is_some_and(|idx| {
                     matches!(
-                        tok.kind(),
+                        lexemes[idx].kind(),
                         LexemeKind::Token(TokenKind::Keyword(Keyword::Fun))
                     )
                 })
@@ -233,19 +269,41 @@ fn prev_same_line_token_index(lexemes: &[Lexeme], text: &str, end_byte: usize) -
     None
 }
 
-fn skip_decl_type_params_backwards(lexemes: &[Lexeme], text: &str, gt_idx: usize) -> Option<usize> {
+fn only_trivia_between(lexemes: &[Lexeme], start_byte: usize, end_byte: usize) -> bool {
+    let mut idx = lexemes.partition_point(|l| l.span().end() <= start_byte);
+    while let Some(&tok) = lexemes.get(idx) {
+        if tok.span().start() >= end_byte || matches!(tok.kind(), LexemeKind::Eof) {
+            return true;
+        }
+        if !matches!(tok.kind(), LexemeKind::Trivia(_)) {
+            return false;
+        }
+        idx += 1;
+    }
+    true
+}
+
+fn prev_non_trivia_token_index(lexemes: &[Lexeme], end_byte: usize) -> Option<usize> {
+    let mut idx = lexemes.partition_point(|l| l.span().end() <= end_byte);
+    while idx > 0 {
+        idx -= 1;
+        let tok = lexemes[idx];
+        if matches!(tok.kind(), LexemeKind::Eof | LexemeKind::Trivia(_)) {
+            continue;
+        }
+        return Some(idx);
+    }
+    None
+}
+
+fn skip_decl_type_params_backwards(lexemes: &[Lexeme], gt_idx: usize) -> Option<usize> {
     let mut depth = 1usize;
     let mut idx = gt_idx;
     while idx > 0 && depth > 0 {
         idx -= 1;
         let tok = lexemes[idx];
         match tok.kind() {
-            LexemeKind::Eof => continue,
-            LexemeKind::Trivia(_) => {
-                if !is_inline_skippable_trivia(tok, text) {
-                    return None;
-                }
-            }
+            LexemeKind::Eof | LexemeKind::Trivia(_) => continue,
             LexemeKind::Token(TokenKind::Symbol(Symbol::Greater)) => depth += 1,
             LexemeKind::Token(TokenKind::Symbol(Symbol::Less)) => depth -= 1,
             LexemeKind::Token(TokenKind::Symbol(
