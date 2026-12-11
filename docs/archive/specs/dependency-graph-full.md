@@ -819,6 +819,7 @@ subgraph Gactive["现行 active"]
   S0923["S0923<br/>解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）"]
   S0924["S0924<br/>无分量解构源类型统一报 L0172"]
   S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
+  S0926["S0926<br/>koven.io.File 便利文件读写"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3059,6 +3060,7 @@ S0921 --> S0922
 | SPEC-0923 | active | [0923-destructuring-nothing-source.md](../../specs/active/0923-destructuring-nothing-source.md) |
 | SPEC-0924 | active | [0924-componentless-destructuring-sources.md](../../specs/active/0924-componentless-destructuring-sources.md) |
 | SPEC-0925 | active | [0925-v1-program-sanitizers.md](../../specs/active/0925-v1-program-sanitizers.md) |
+| SPEC-0926 | active | [0926-file-io.md](../../specs/active/0926-file-io.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

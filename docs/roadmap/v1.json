@@ -1765,8 +1765,8 @@
         "proposals/text-input-and-io.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。",
-      "specs": ["0831", "0842", "0878"]
+      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。 Guide v0.75 补全 File 错误分类，SPEC-0926 实现 File.readBytes/readText/writeBytes/writeText；Directory.list 与 stdin.readLine 待实现。",
+      "specs": ["0831", "0842", "0878", "0926"]
     },
     {
       "id": "L21",

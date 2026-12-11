@@ -7,6 +7,8 @@ pub(super) struct RuntimeRequirements {
     pub(super) needs_print: bool,
     pub(super) needs_stdout_write: bool,
     pub(super) needs_stderr_write: bool,
+    /// SPEC-0926：任一 `koven.io.File` 原语。
+    pub(super) needs_file: bool,
     pub(super) needs_free: bool,
     /// ADR-0033: an empty String literal points at the shared non-null sentinel.
     pub(super) needs_empty_string: bool,
@@ -32,6 +34,7 @@ impl RuntimeRequirements {
             needs_print: false,
             needs_stdout_write: false,
             needs_stderr_write: false,
+            needs_file: false,
             needs_free: false,
             needs_empty_string: false,
             needs_threads: false,
@@ -197,6 +200,11 @@ impl RuntimeRequirements {
                     }
                     Operation::StderrWrite { .. } => {
                         requirements.needs_stderr_write = true;
+                    }
+                    // 逐字节读取在越界时 Abort。
+                    Operation::File(_) => {
+                        requirements.needs_file = true;
+                        requirements.needs_abort = true;
                     }
                     Operation::PrintString { .. } => {
                         requirements.needs_print = true;
