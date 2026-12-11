@@ -188,6 +188,10 @@ pub enum Op {
     BorrowUse(BorrowId),
     /// 结束借用局部的持有。终止点由宿主按前端规则放置，内核只校验开闭序列。
     BorrowClose(BorrowId),
+    /// 对 Copyable place（根的一级字段，或 Copyable 根整值）的一次写入：瞬时独占访问，要求可写、
+    /// 与持有中的借用局部无冲突、根可用，不改变可用性。字段的可写性同 Inout 字段实参；整值按根
+    /// 是否可变。不带 receiver 标志。只由 `check_flow` 检查。
+    Write(Argument),
 }
 
 #[derive(Clone, Debug)]

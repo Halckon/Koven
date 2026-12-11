@@ -6,7 +6,7 @@
 //! Borrow：移动专属的按借用形参处理，可读取、可作 Borrow 实参，交付或独占使用报告范围外；
 //! source 借用已在整个循环体保护根，元素不需要单独的内核借用。
 use super::{Builder, Val, borrow_local::Loan};
-use koven_offline_kernel::input::{Argument, BorrowId, Op, Span};
+use koven_offline_kernel::input::{Argument, BorrowId, Op, Span, TypeClass};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
@@ -62,6 +62,13 @@ impl Builder<'_> {
             return Ok(None);
         };
         match self.name(root)? {
+            // Copyable 来源（如 `IntRange`）是复制，前端不持有借用：按读取处理，循环体可写其根。
+            Some(Val::Place(local, _))
+                if self.types[self.locals[local].ty] == TypeClass::Copyable =>
+            {
+                self.read_expr(source)?;
+                Ok(None)
+            }
             Some(Val::Place(local, _)) => {
                 let span = self.chain_span(inner)?;
                 let borrow = self.loans.len();
@@ -71,6 +78,7 @@ impl Builder<'_> {
                     parent: None,
                     scope: self.scopes.len() - 1,
                     open: true,
+                    whole: root == inner,
                 });
                 let source = Argument {
                     local,

@@ -24,6 +24,9 @@ pub(super) struct Loan {
     pub(super) scope: usize,
     /// 在当前投影位置是否仍持有（直线关闭或正常离开作用域后为 false）。
     pub(super) open: bool,
+    /// 是否以整根开启（初值是根名称本身，含借用局部的派生）。字段链与借用调用开启的借用局部
+    /// 在内核中同样折算到根，对其他字段的写入（K5）会被按根拒绝，宿主据此报告范围外。
+    pub(super) whole: bool,
 }
 
 impl Builder<'_> {
@@ -91,6 +94,8 @@ impl Builder<'_> {
             }
             _ => return Err("general: borrow local of an untracked value".into()),
         };
+        // 借用调用的根是来源实参的根，不是初值本身。
+        let whole = root == self.ungroup(initializer)?;
         let borrow = self.loans.len();
         self.loans.push(Loan {
             symbol: Some(symbol),
@@ -98,6 +103,7 @@ impl Builder<'_> {
             parent,
             scope: self.scopes.len() - 1,
             open: true,
+            whole,
         });
         let source = Argument {
             local,

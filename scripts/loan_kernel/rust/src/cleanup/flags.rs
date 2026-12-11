@@ -178,11 +178,12 @@ fn finish_flags(
                 Op::CallSharedFieldOwn {
                     callee, arguments, ..
                 } => call(*callee, arguments),
-                // 入口已按范围外拒绝借用局部。
+                // 入口已按范围外拒绝借用局部与写入。
                 Op::StorageLive(_)
                 | Op::BorrowOpen { .. }
                 | Op::BorrowUse(_)
-                | Op::BorrowClose(_) => {}
+                | Op::BorrowClose(_)
+                | Op::Write(_) => {}
             }
         }
     }

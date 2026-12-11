@@ -154,17 +154,46 @@ fn validate_call(
     Ok(())
 }
 
+/// 写入（K5）只落在 Copyable place 上：根的一级字段（字段属于根的类型）或 Copyable 根整值。
+/// 移动专属 place 的写入须回收旧值，整根由 ReplaceFresh/ReplaceFrom 表达。
+fn validate_write(input: &Input, place: Argument, span: Span) -> Result<(), Failure> {
+    let local = input
+        .locals
+        .get(place.local)
+        .ok_or(Failure::Invalid("invalid write local"))?;
+    let ty = match place.field {
+        Some(FieldPlace { field, .. }) if field.owner != local.ty => {
+            return Err(Failure::Invalid(
+                "written field belongs to a different owner type",
+            ));
+        }
+        Some(FieldPlace { field, .. }) => field.ty,
+        None => local.ty,
+    };
+    if input.types.get(ty) != Some(&TypeClass::Copyable) {
+        return Err(Failure::Invalid("a write targets a Copyable place"));
+    }
+    if place.receiver
+        || place.span.start < span.start
+        || place.span.start >= place.span.end
+        || place.span.end > span.end
+    {
+        return Err(Failure::Invalid("invalid write span or receiver flag"));
+    }
+    Ok(())
+}
+
 /// 调用实参的字段身份：同一声明在同一所属类型中只占一个身份与一种可写规则，重叠判定按身份相等进行。
 fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
     let fields: Vec<FieldPlace> = input
         .blocks
         .iter()
         .flat_map(|block| &block.statements)
-        .filter_map(|statement| match &statement.op {
-            Op::CallUnit { arguments, .. } => Some(arguments),
-            _ => None,
+        .flat_map(|statement| match &statement.op {
+            Op::CallUnit { arguments, .. } => arguments.as_slice(),
+            Op::Write(place) => std::slice::from_ref(place),
+            _ => &[],
         })
-        .flatten()
         .filter_map(|argument| argument.field)
         .collect();
     if fields.is_empty() {
@@ -296,6 +325,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     return Err(Failure::Invalid("借用局部的来源只能是整个局部"));
                 }
                 Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
+                Op::Write(place) => validate_write(input, place, statement.span)?,
             }
         }
         if let Some(reason) = unsupported {
@@ -326,6 +356,9 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     validate_structure(input)?;
     if crate::ownership::borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
+    }
+    if crate::ownership::has_writes(input) {
+        return Err(Failure::Unsupported("写入只由 check_flow 检查"));
     }
     // 借用根不由本函数析构，清理计划不表达。
     if input.locals.iter().any(|local| local.root != Root::Owned) {
