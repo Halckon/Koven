@@ -66,7 +66,7 @@ body 只允许 `const val` 与普通成员函数，不允许普通 `val` / `var`
 - `Nothing` 是所有类型的 bottom type；`Nothing?` 只包含 `null`，可适配任意 nullable 类型。
   对任意非空 `T`，`T` 可适配 `T?`；除此之外 基础类型检查 不引入隐式子类型或数值 widening。
   两个相同规范化类型相容，`Error` 与任何类型相容以抑制级联，`Deferred` 不参与成功判定。
-- 无后缀十进制整数字面量先保留有符号数学整数约束；存在 `Byte` / `Short` / `Int` / `Long`
+- 无后缀整数字面量（十进制、十六进制、二进制）先保留有符号数学整数约束；存在 `Byte` / `Short` / `Int` / `Long`
   expected type 时只要值落入范围即可适配。无 expected type 时先默认 `Int`，超出 `Int` 但
   落入 `Long` 时默认 `Long`，再超出使用 L0090。`L` 后缀固定为 `Long`。
 - `u` / `U` 后缀建立无符号整数约束：存在 `UByte` / `UShort` / `UInt` / `ULong` expected
@@ -92,15 +92,14 @@ body 只允许 `const val` 与普通成员函数，不允许普通 `val` / `var`
   `Byte` / `Short` / `Int` / `Long`，`u` 后缀对应四种无符号），字面量以该类型为 expected type，
   左右对称，值域不足使用 L0090。两侧都是字面量、对侧为浮点或跨族时不适配，仍按上条检查。
   这只是字面量定型：`Byte + 1` 的结果是 `Byte`，不引入混合算术或隐式 widening。
-- Elvis `left ?: right` 要求左侧为 `T?` 或 `Nothing?`，并以 expected type 检查右侧可适配
-  `T`；结果为 `T`。`!!` 要求 nullable operand 并返回非空 `T`。`to`、cast/type-test、
+- Elvis `left ?: right` 要求左侧为 `T?` 或 `Nothing?`（非可空左侧报 L0085）：左侧为 `Nothing?` 时由右侧决定整体类型（继承外层 expected），左侧为非 `Nothing` 的 `T?` 时以 `T` 作为右侧 expected 且结果为 `T`，并遵循单次求值、右侧短路与 extraction 所有权规则（完整规则见 [Elvis 运算符 `?:`](09-nullability-errors.md#elvis-运算符-)）。`!!` 要求 nullable operand 并返回非空 `T`。`to`、cast/type-test、
   尚未由专门合同覆盖的 assignment、member、index、call/callable reference 与 postfix `?` 需要 nominal、place、
   callable 或 `Result` 信息，基础类型检查 只遍历 child 并将自身结果标为 deferred，不臆造类型。
 
 ### 值语义能力
 
 `Equatable`、`Hashable` 与 `Comparable` 是编译器推导的能力，用户不能手动实现；`Hashable`
-蕴含 `Equatable`。`Display` 是预声明 interface：
+与 `Comparable` 均蕴含 `Equatable`。`Display` 是预声明 interface：
 
 ```kotlin
 interface Display { fun toString(): String }
@@ -112,7 +111,7 @@ Borrow。四者的满足条件：
 | 类型 | Equatable | Hashable | Display | Comparable |
 |---|---|---|---|---|
 | 八种整数、`Boolean`、`Char`、`String` | ✓ | ✓ | ✓ | 整数、`Char`、`String` |
-| `Unit` | ✓ | ✓ | ✗ | ✗ |
+| `Unit` | ✓ | ✓（注：当前编译器原生 `Hashable` 暂未接通 `Unit`） | ✗ | ✗ |
 | `Float`、`Double` | ✓（IEEE 754，`NaN != NaN`） | ✗ | ✓ | ✓ |
 | `IntRange`、`LongRange` | ✓（同型升序元素序列相等） | ✓（按升序元素序列一致作 Map 键） | ✗ | ✗ |
 | `T?` | `T` 满足时 | `T` 满足时 | ✗ | ✗ |
@@ -120,8 +119,8 @@ Borrow。四者的满足条件：
 | `enum class` | 全部变体的全部 payload 满足时：先比较变体，再逐字段比较 | 同左 | 显式实现时 | ✗ |
 | `Box<T>` | `T` 满足时，比较内部值 | `T` 满足时（注：现版本 `Map` 键不接纳 `Box<T>`，见[Map 键值容器规范](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)） | ✗ | ✗ |
 | `Array<T>`、`List<T>`、`MutableList<T>` | `T` 满足时：长度相同且逐元素相等 | ✗ | ✗ | ✗ |
-| 普通 `class` | ✗ | ✗ | 显式实现时 | ✗ |
-| `Rc<T>`、`Map`/`MutableMap`、函数类型 | ✗ | ✗ | ✗ | ✗ |
+| 普通 `class`、具名 `object` | ✗ | ✗ | 显式实现时 | ✗ |
+| `Rc<T>`、`Map`/`MutableMap`、`Thread<T>`、`Sender<T>`、`Receiver<T>`、`View<T>`、函数类型 | ✗ | ✗ | ✗ | ✗ |
 
 - 泛型上界可以写 `<T : Equatable>`、`<T : Hashable>`、`<T : Comparable>`、`<T : Display>`，在
   泛型体内作为能力证明；未约束的 `T` 不得假设满足任何一项。泛型类型按实际类型实参求值。
@@ -220,7 +219,7 @@ Borrow。四者的满足条件：
 | L0086 | `return` 不在任何 callable 内 | primary 为 `return` keyword |
 | L0087 | `return` 的有值 / 无值形态与 callable 返回类型冲突 | primary 为 `return` 或其值；label 返回标注 |
 | L0088 | 显式非 `Unit` block body 可以到达末尾 | primary 为 body 结束位置；label 返回标注 |
-| L0089 | control 分支没有本阶段可确定的公共类型 | primary 为 `else` / 第二分支；label 指向第一分支尾值 |
+| L0089 | control 分支或无 expected type 的无参 lambda 多个结果没有本阶段可确定的公共类型 | primary 为 `else` / 第二分支或后出现的结果；label 指向第一分支尾值或首个结果 |
 | L0090 | 数值字面量无法由后缀、expected type 或默认规则表示 | primary 为完整字面量；label 在存在 expected type 时指向该类型 |
 
 所有 typed 表、deferred reason 与诊断顺序必须确定；同一根因产生 `Error` 后，下游不得再发
@@ -422,7 +421,7 @@ typed contract。
 移动，传入 `Copyable` place 时交付 owned copy。`Borrow` 参数在调用点也不写 mode，按
 callee 契约自动借用；调用点不接受 `borrow x`。只有 `Inout` 参数强制要求调用点写符号 `&`（`&x`，不是关键字
 `inout`）。调用点 `own x` 不属于语法。这条规则同时适用于具名函数
-调用与函数类型值的调用，详见[调用、lambda 与 closure 规则](07-calls-lambdas-closures.md)“调用点自动化的设计说明”。
+调用与函数类型值的调用，详见[调用、lambda 与 closure 规则](07-calls-lambdas-closures.md#callable-参数契约与调用匹配)。
 
 模式写在该参数 `type_ref` 之前，不能写在整个函数类型之前，也不能写在参数类型之后；
 `move` 仍只约束闭包捕获，与任一参数模式正交。`move (inout T) -> Unit` 同时编码

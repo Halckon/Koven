@@ -27,7 +27,7 @@ fun divide(a: Int, b: Int): Int {
 - `error` **不是关键字**，而是标准库顶层函数：`fun error(message: String): Nothing`。`Nothing`
   的 bottom-type 规则适用于所有返回 `Nothing` 的 callable，不按函数名特判。
 - `error()` 不抛出可捕获异常，而是终止进程（abort）。
-- `Nothing` 参与 bottom-type 类型推导：`if` 一个分支返回 `Nothing`，另一分支返回 `T`，整体类型推导为 `T`。
+- `Nothing` 参与 bottom-type 类型推导：`if` 一个分支返回 `Nothing`，另一分支返回 `T`，整体类型推导为 `T`。`Nothing` 在普通局部 `val`/`var` 初始化式中的终止传播见[控制流 `return` 边界](06-blocks-control-flow.md#return-边界)；局部解构 `val (a, b) = <Nothing>` 由 Phase 2 以 `L0172` 拒绝（见[局部结构化解构](11-copyability-layout-construction.md#局部结构化解构)）。
 
 **非空断言 `!!` 保留**，定义为纯语法糖，不引入新的运行时机制：
 
@@ -105,7 +105,7 @@ fun readConfig(path: String): Result<Config, IoError> {
   `E` 的类型和值，省去错误转换或克隆。函数内的 `?` 退出该函数，lambda 内的 `?` 退出该 lambda。
 - `?` 的优先级与 `!!` 相同，归入[表达式与运算符规则](04-expressions-operators.md)运算符层级表的第 1 级（postfix，左结合，
   可连续）。由于 `?.` 是 Kotlin safe-member 的单一最长匹配 token，传播后立即访问普通成员
-  必须显式分组为 `(foo()?).bar`；`foo()?.bar` 永远表示 safe member，不解释为 `foo()?` 后
+  必须显式分组为 `(foo()?).bar`；`foo()?.bar` 永远表示 safe member（现行版本 `?.` 语义暂未启用，详见[Nullable 的阶段交接](15-conformance-and-staging.md#nullable-的阶段交接)），不解释为 `foo()?` 后
   接 `.bar`。
 - `?` 与 `!!` 的差异：`!!` 面向 `T?`，失败时 `error()`（abort，不可恢复）；`?` 面向
   `Result<T, E>`，失败时是**callable 级别的普通提前返回**，把错误值交还给调用者，不终止进程。
@@ -125,11 +125,10 @@ expression context 接受 `?`；上述 callable、operand 与 `E` 约束由类�
 
 ### `Result` 必须被使用
 
-类型为 `Result<T, E>` 的表达式出现在结果被丢弃的位置时，Phase 2 报错。丢弃的位置包括表达式
-语句、block 中非尾部的表达式，以及结果类型为 `Unit` 的 lambda 中的尾表达式。作为 `?` 的
+类型为 `Result<T, E>` 的表达式出现在结果被丢弃的位置时，Phase 2 报 `L0171`（不正常完成即 `Nothing` 发散的表达式不触发该诊断）。丢弃的位置包括普通 block 中的全部表达式语句、control/lambda body 中的非尾部表达式，以及结果类型为 `Unit` 的 lambda 中的尾表达式。作为 `?` 的
 operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返回值、赋值给字段都算使用。
 诊断的 help 给出三种处理方式：用 `?` 传播、用 `when` 处理，或绑定到局部 `val` 以表示有意忽略。
-本规则只针对 `Result`；其他类型的返回值被丢弃不报诊断。新诊断码由实施 Spec 分配。
+本规则只针对 `Result`；其他类型的返回值被丢弃不报诊断。
 
 ## Nullable flow 与 extraction
 
@@ -172,7 +171,7 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
 
 ### 非空断言 `!!`
 
-- `e!!` 继续具有 [空安全规则](09-nullability-errors.md)定义的表面语义：要求 `e : T?`、结果为 `T`，失败等价于
+- `e!!` 具有本页[错误与空安全表面](#error-与空安全运算符)定义的表面语义：要求 `e : T?`、结果为 `T`，失败等价于
   `error("null assertion failed")`（见[Abort 输出合同](#abort-输出合同)）；此等价仅描述失败效果，assertion 使用 compiler-bound Abort，
   不执行 `error` 名称查找，也不受同名声明遮蔽；显式 `error(...)` 仍遵循普通名称解析。
 - `e` 为 `Copyable` nullable 时，非空 edge 复制 inner；若 `e` 是可继续访问的 place，原值保持
@@ -186,3 +185,12 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
 - 非 nullable operand 继续使用 L0085；move/partial-move/loan 失败使用上述
   L0131–L0133/L0135/L0136 稳定分类，不把 L0134 的 mutable-place 含义挪作 extraction。
   本规范不分配 L0153，也不把 codegen 尚未接线伪装成新的源码错误。
+
+### Elvis 运算符 `?:`
+
+- **求值与短路**：`left ?: right` 先求值 `left` 一次。若运行时非空，直接产生其内层非空值且**不求值** `right`；若为空，再求值 `right` 并以其结果作为整体结果。
+- **类型规则**：`left` 必须具有可空类型 `T?` 或 `Nothing?`，否则报 `L0085`。
+  - 当 `left` 为 `Nothing?`（例如 `null`）时，左侧永远无法绕过右侧，`right` 继承外层 expected type（若有）并决定整体类型；
+  - 当 `left` 为非 `Nothing` 的 `T?` 时，以非空 `T` 作为 `right` 的 expected type 检查 `right`（兼容 `T` 或发散 `Nothing`，不兼容报 `L0084`），整体结果为 `T`。
+- **流事实**：若 `left` 是稳定可追踪 place 且 `right` 发散不正常完成（例如 `val x = opt ?: return` 或 `opt ?: error("missing")`），Elvis 之后的正常后继路径保留 `left : T` 的非空证明事实。
+- **所有权与 extraction**：与 `!!` 和 nullable `when` 共享本节[共同求值、证明与 owner 原则](#共同求值证明与-owner-原则)。`T : Copyable` 时非空分支复制 inner，原可空 binding 仍可用；`T` 为 `MoveOnly` 时非空分支执行整体 Value extraction（消费合法 owned root 或 temporary），不得对 Borrow/Inout binding、普通字段或容器元素执行部分移动（沿用 `L0131`–`L0133`、`L0135`、`L0136`）。Phase 4 现行切片覆盖范围见[Nullable 的阶段交接](15-conformance-and-staging.md#nullable-的阶段交接)。

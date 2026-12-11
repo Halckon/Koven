@@ -190,7 +190,7 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 
 #### 已启用的顺序容器操作一览
 
-以下为现行版本已启用的顺序容器内建成员与限制（`MutableList` 变异操作均要求独占 `Inout` receiver，且在存在活跃元素/容器借用时冲突，不接受额外类型实参）：
+以下为现行版本已启用的顺序容器内建成员与限制（`MutableList` 变异操作均要求独占 `Inout` receiver，且在存在活跃元素/容器借用时冲突，不接受额外类型实参；因容器 header 为内联独占 owner，对其执行变异操作需通过可变根，如 `var` 绑定或 `inout` 参数）：
 
 | 容器 | 成员 / 签名 | 契约与限制 |
 |---|---|---|
@@ -385,7 +385,7 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
 
 对所有类型，`val (a, b) = e` 都必须先把
 `e` **只求值一次**并保存为编译器内部临时值；带副作用的右值不得因分量数量重复执行。随后
-按源类型分成两条互不混用的规则。
+按源类型分流：无分量源类型（`Nothing`、内建标量/`String`/`Unit`/`Any`/整数 Range、未定型整数字面量、可空类型 `T?` 与函数类型）由 Phase 2 直接以 `L0172` 拒绝（详见[局部结构化解构](11-copyability-layout-construction.md#局部结构化解构)）；其余类型分成两条互不混用的规则。
 
 对 `value class`，编译器使用按字段名匹配的内建结构解构，不展开为普通方法调用：
 
@@ -442,8 +442,8 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
   clone、retain、Box 或 Rc。
 - 单名称 `_` 是 `Discard`，不创建 symbol。provider 仍推进一次，但实现可以不建立无消费者的
   element loan；这不能改变索引顺序、body 执行次数或 source 生命周期。
-- 解构 binding 首轮只接受 concrete `value class` element，按主构造器字段顺序建立 borrowed
-  projection；每个具名分量都是 `Borrow FieldType`，`_` 分量不创建 symbol。Copyable 分量的
+- 解构 binding 首轮只接受 concrete `value class` element，按主构造器字段**声明顺序**建立 borrowed
+  projection（**注意**：与局部 `val (a, b) = v` 的按字段名匹配不同，详见[局部结构化解构](11-copyability-layout-construction.md#局部结构化解构)）；每个具名分量都是 `Borrow FieldType`，`_` 分量不创建 symbol。Copyable 分量的
   普通使用可以复制，MoveOnly 分量不能从 element 中移出。分量数量必须完整且精确，继续使用
   L0118；非 value-class 或不能建立结构投影的 element 使用 L0160，primary 为完整 binding，
   label 指向 element 类型声明。
@@ -535,17 +535,25 @@ return cleanup 仍遵守本页既有 provider 顺序，Abort 不展开。
 
 ### 算法与声明边界
 
-首个闭环是 List/View 的 take，后续范围算法复用同一构造原语。算法 body 由 `.ko`
-实现；编译器只绑定可复用范围构造、访问和迭代原语，不按算法名称重推语义。
+首个闭环是 List/View 的 take，后续范围算法复用同一构造原语。算法 body 由 `package koven.algorithms`（需显式 import）的 `.ko`
+实现；编译器只绑定可复用范围构造、访问和迭代原语，不按算法名称重推语义。已启用公开表面如下：
+
+| 公开接口（`koven.algorithms` / `View<T>`） | 合同 |
+|---|---|
+| `View<T>.size: Int` | 内建只读属性，当前范围元素个数（无需 import） |
+| `take(source: List<T>, count: Int): View<T> from source` / `List<T>.take(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 保留前 `min(count, size)` 个元素 |
+| `drop(source: List<T>, count: Int): View<T> from source` / `List<T>.drop(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉前 `min(count, size)` 个元素 |
+| `dropLast(source: List<T>, count: Int): View<T> from source` / `List<T>.dropLast(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉后 `min(count, size)` 个元素 |
+
 本节 N1a 扩展声明只允许可信标准库来源和本片 List/View 的 Borrow receiver；package、源码名
 或文件路径不能充当可信来源证明。未发布该证明及 canonical 选择事实前继续拒绝扩展
 语义；不开放用户扩展、任意 receiver、扩展属性、mode 重载或 inout 扩展。
 
 范围构造原语只从实际 List/View source 和受检边界创建描述符；动态边界必须满足
-`0 <= begin <= end <= source.size`，否则按 error()/Abort 处理，不能扩大父范围。
-语言可观察的计数规则如下：take/drop/dropLast 的 `n < 0` 一律 Abort；非负时先令
-`k = min(n, size)`，take 保留前 k 个、drop 去前 k 个、dropLast 去后 k 个。
-`n = 0` 时结果分别为空/原范围/原范围；`n >= size` 时分别为原范围/空/空。
+`0 <= begin <= end <= source.size`，否则按 error()/Abort（`range out of bounds`）处理，不能扩大父范围。
+语言可观察的计数规则如下：take/drop/dropLast 的 `count < 0` 一律由标准库 `error(...)` Abort；非负时先令
+`k = min(count, size)`，take 保留前 k 个、drop 去前 k 个、dropLast 去后 k 个。
+`count = 0` 时结果分别为空/原范围/原范围；`count >= size` 时分别为原范围/空/空。
 空源的非负计数都返回空范围，负数仍 Abort。最大 Int 必须先 clip 后算边界，避免先加减
 产生溢出。此计数合同不改变普通索引的越界规则。
 

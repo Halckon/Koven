@@ -1,6 +1,6 @@
 # Conformance 种子集
 
-本目录是 Koven v1 的固定 conformance 语料：173 个 probe（含冻结于 PR #120 的 154 个历史基线种子与 19 个后基线 `z` 批次探针）与 10 个 V1 验收程序的源码。
+本目录是 Koven v1 的固定 conformance 语料：182 个 probe（含冻结于 PR #120 的 154 个历史基线种子与 28 个后基线 `z` 批次探针）与 10 个 V1 验收程序的源码。
 它承担两件事：
 
 - **回归基准**：每次 review 或管线改动都在同一套 probe 上运行，结果与已记录的基线逐行比较；
@@ -18,8 +18,8 @@ Display、stderr、`koven.math`、构造 expected-first、浮点常量、浮点�
 
 | 路径 | 内容 |
 |---|---|
-| `probes/*.ko` | 173 个独立小程序（含 154 个历史基线种子与 19 个后基线 `z` 批次探针），成功时打印明确输出 |
-| `expectations.json` | 173 个 probe 与 10 个验收程序的机器可读期望（强 oracle、`oracle_origin` 溯源标注、`all_diagnostics` 多诊断码列表、源文件 SHA-256 与 `v046_baseline_exempt` 历史基线豁免标注） |
+| `probes/*.ko` | 182 个独立小程序（含 154 个历史基线种子与 28 个后基线 `z` 批次探针），成功时打印明确输出 |
+| `expectations.json` | 182 个 probe 与 10 个验收程序的机器可读期望（强 oracle、`oracle_origin` 溯源标注、`all_diagnostics` 多诊断码列表、源文件 SHA-256 与 `v046_baseline_exempt` 历史基线豁免标注） |
 | `baseline-aef3f4f8.tsv` | 154 个历史种子 probe 在 PR #120 head `aef3f4f8` 上的冻结结果（来源见下文） |
 | `programs/<name>/main.ko` | 10 个验收程序（V1 目标） |
 | `programs/<name>/expected.txt` | 对应程序 stdout 的精确期望 |
@@ -184,7 +184,7 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 
 ## Guide v0.74 章节覆盖矩阵与语义推导对账（V2）
 
-`expectations.json` 中每个 probe 与验收程序均通过 `guide_chapter` 绑定到对应的 Guide v0.74 规范章节，并由 `oracle_derivation` 记录逐条语义推导、前端诊断码 `crates/lang-frontend/src/diagnostic.rs` 常量或 Guide 09 abort 合同出处。完整 173 个 probe 与 10 个验收程序的逐项推导表见自动生成并受 `scripts/check_docs.py` 门禁保护的 [ORACLE_AUDIT.md](ORACLE_AUDIT.md)：
+`expectations.json` 中每个 probe 与验收程序均通过 `guide_chapter` 绑定到对应的 Guide v0.74 规范章节，并由 `oracle_derivation` 记录逐条语义推导、前端诊断码 `crates/lang-frontend/src/diagnostic.rs` 常量或 Guide 09 abort 合同出处。完整 182 个 probe 与 10 个验收程序的逐项推导表见自动生成并受 `scripts/check_docs.py` 门禁保护的 [ORACLE_AUDIT.md](ORACLE_AUDIT.md)：
 
 | Guide v0.74 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |
 |---|---:|---:|---:|---:|---:|---:|
