@@ -166,9 +166,12 @@ impl Builder<'_> {
                     if self.touches(*index)? {
                         return Err("general: index touches a tracked value".into());
                     }
-                    // 下标不逐项投影，其中的跳转会被忽略。
+                    // 下标不逐项投影，其中的跳转与 lambda 体会被忽略。
                     if self.has_jump(*index)? {
                         return Err("general: jump inside an index".into());
+                    }
+                    if self.has_lambda(*index)? {
+                        return Err("general: lambda inside an index".into());
                     }
                     current = *receiver;
                 }
@@ -241,6 +244,17 @@ impl Builder<'_> {
                         | Expression::Continue { .. }
                         | Expression::Propagate { .. }
                 )
+        }))
+    }
+
+    /// 表达式子树中是否有 lambda。
+    fn has_lambda(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        Ok(self.src.ast.expressions().iter().any(|(_, node)| {
+            let inner = node.span();
+            span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(node.payload(), Expression::Lambda { .. })
         }))
     }
 
@@ -409,6 +423,10 @@ impl Builder<'_> {
                     self.assign(target, operator, value, span)?;
                 }
             }
+            // 表达式内的 Nothing 调用与表达式内的跳转相同，未建模。
+            Expression::Call { .. } if self.diverges(expr)? => {
+                return Err("general: call of type Nothing inside an expression".into());
+            }
             Expression::Call { .. } => self.call(expr, span)?,
             Expression::Return { .. } | Expression::Break { .. } | Expression::Continue { .. } => {
                 return Err("general: jump inside an expression".into());
@@ -501,7 +519,7 @@ impl Builder<'_> {
     }
 
     /// 已解析调用或构造：先按源码次序求值非名称实参，再以一次 `CallUnit` 取得各名称实参的权限。
-    fn call(&mut self, expr: ExpressionId, span: Span) -> Result<(), String> {
+    pub(super) fn call(&mut self, expr: ExpressionId, span: Span) -> Result<(), String> {
         let Expression::Call {
             callee, arguments, ..
         } = self.src.expression(expr)?.payload()

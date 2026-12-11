@@ -30,12 +30,12 @@ use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
-        ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
+        Expression, ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
         ParameterModeMarker, Statement, SyntaxAst,
     },
     source::SourceId,
     type_checking::{
-        CompilationUnitTypes, Copyability, DestructuringMode, ParameterMode,
+        BuiltinType, CompilationUnitTypes, Copyability, DestructuringMode, ParameterMode,
         UnitDestructuringComponent, UnitStatementId,
     },
 };
@@ -153,8 +153,8 @@ struct Builder<'a> {
     fault: Option<&'static str>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
-    /// 已投影的 lambda 体的内核输入（闭包捕获 L3），含其中嵌套的 lambda 体。
-    lambdas: Vec<Input>,
+    /// 已投影的 lambda 体的内核输入（闭包捕获 L3），含其中嵌套的 lambda 体，各带形成处所在的块。
+    lambdas: Vec<(BlockId, Input)>,
     /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
     /// 离开时，前端认为这些实参已被取走（`continue` 后下一轮 L0131）。
     pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
@@ -346,6 +346,15 @@ impl<'a> Builder<'a> {
         Ok(builder)
     }
 
+    /// 是否为 Nothing 类型的调用：它不返回，其后的代码不可达，前端不检查。
+    pub(super) fn diverges(&self, expr: ExpressionId) -> Result<bool, String> {
+        let nothing = self.src.builtin(BuiltinType::Nothing)?;
+        Ok(matches!(
+            self.src.expression(expr)?.payload(),
+            Expression::Call { .. }
+        ) && self.src.typed.expression_type(self.src.id(expr)) == Some(nothing))
+    }
+
     /// 按形参模式给跟踪类型的形参建槽并初始化。
     fn bind_parameter(
         &mut self,
@@ -392,9 +401,16 @@ impl<'a> Builder<'a> {
         if let Some(reason) = self.fault {
             return Err(reason.into());
         }
+        // 形成处不可达的 lambda 不会被创建，前端也不检查它的体。
+        let reachable = reachable_blocks(&self.blocks);
+        let lambdas: Vec<Input> = self
+            .lambdas
+            .into_iter()
+            .filter(|(block, _)| reachable[*block])
+            .map(|(_, input)| input)
+            .collect();
         // lambda 体的槽同样是本函数的所有权效果。
-        let tracked =
-            self.locals.len() + self.lambdas.iter().map(|i| i.locals.len()).sum::<usize>();
+        let tracked = self.locals.len() + lambdas.iter().map(|i| i.locals.len()).sum::<usize>();
         Ok(Projection {
             input: Input {
                 source_len: self.text.len(),
@@ -404,10 +420,27 @@ impl<'a> Builder<'a> {
                 entry: 0,
                 blocks: self.blocks,
             },
-            lambdas: self.lambdas,
+            lambdas,
             tracked,
         })
     }
+}
+
+/// 从入口块（0）可达的块。
+fn reachable_blocks(blocks: &[Block]) -> Vec<bool> {
+    let mut seen = vec![false; blocks.len()];
+    let mut pending = vec![0];
+    while let Some(block) = pending.pop() {
+        if std::mem::replace(&mut seen[block], true) {
+            continue;
+        }
+        match blocks[block].edge {
+            Edge::Return => {}
+            Edge::Goto(next) => pending.push(next),
+            Edge::Branch(left, right) => pending.extend([left, right]),
+        }
+    }
+    seen
 }
 
 impl Builder<'_> {

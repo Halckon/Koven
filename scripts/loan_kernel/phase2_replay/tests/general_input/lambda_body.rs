@@ -71,7 +71,9 @@ impl Builder<'_> {
         inner.close_loans(0);
         inner.finish(Edge::Return);
         let projection = inner.into_projection()?;
-        self.lambdas.extend(projection.into_inputs());
+        let block = self.current;
+        self.lambdas
+            .extend(projection.into_inputs().map(|input| (block, input)));
         Ok(())
     }
 

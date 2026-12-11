@@ -26,7 +26,8 @@ fun bumpi(inout x: Int): Unit {}\n\
 fun applyr(f: (Res) -> Unit): Unit {}\n\
 fun applyo(f: (own Res) -> Unit): Unit {}\n\
 fun applyi(f: (inout Res) -> Unit): Unit {}\n\
-fun runr(f: () -> Res): Unit {}\n";
+fun runr(f: () -> Res): Unit {}\n\
+fun nope(): Nothing { loop { } }\n";
 
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let source = format!("{PRE}{function}\n");
@@ -195,6 +196,69 @@ fn the_first_rejection_across_inputs_is_reported() {
             Some(("MOVE_UNAVAILABLE", 38)),
         ),
     ]);
+}
+
+#[test]
+fn unreachable_lambdas_are_not_judged() {
+    // 前端不检查不可达代码，lambda 没有形成；体的输入只在形成处可达时并入（复审 L3a）。可达的
+    // 同一 lambda 仍判定（L0131）。
+    judged(&[
+        (
+            "fun f() { val h = Res(0); eat(h); return; run({ val q = Res(1); eat(q); eat(q) }) }",
+            None,
+        ),
+        (
+            "fun f() { val h = Res(0); eat(h); run({ return; run({ val q = Res(1); eat(q); eat(q) }) }) }",
+            None,
+        ),
+        (
+            "fun f() { val h = Res(0); eat(h); while (true) { break; run({ val q = Res(1); eat(q); eat(q) }) } }",
+            None,
+        ),
+        (
+            "fun f() { val h = Res(0); eat(h); run({ val q = Res(1); eat(q); eat(q) }) }",
+            Some(("MOVE_UNAVAILABLE", 68)),
+        ),
+        // 分支的两臂都可达。
+        (
+            "fun f(c: Boolean) { val h = Res(0); eat(h); if (c) { look(Res(2)) } else { run({ val q = Res(1); eat(q); eat(q) }) } }",
+            Some(("MOVE_UNAVAILABLE", 109)),
+        ),
+    ]);
+}
+
+#[test]
+fn nothing_typed_calls_end_the_flow() {
+    // 语句级的 Nothing 调用不返回，其后不可达，前端不检查（复审 L3a）；之前的错误照常判定。
+    judged(&[
+        ("fun f() { val h = Res(1); nope(); eat(h); eat(h) }", None),
+        (
+            "fun f() { val h = Res(0); eat(h); nope(); run({ val q = Res(1); eat(q); eat(q) }) }",
+            None,
+        ),
+        (
+            "fun f() { val h = Res(0); eat(h); run({ nope(); val q = Res(1); eat(q); eat(q) }) }",
+            None,
+        ),
+        (
+            "fun f() { val h = Res(1); eat(h); eat(h); nope() }",
+            Some(("MOVE_UNAVAILABLE", 38)),
+        ),
+        (
+            "fun f(c: Boolean) { val h = Res(1); if (c) { nope() }; eat(h); eat(h) }",
+            Some(("MOVE_UNAVAILABLE", 67)),
+        ),
+    ]);
+    // 表达式内的 Nothing 调用未建模，报告范围外。
+    let function = "fun f() { val h = Res(1); look(if (true) h else nope()); eat(h) }";
+    assert!(projected(function).is_err(), "{function}");
+}
+
+#[test]
+fn lambdas_inside_an_index_stay_out_of_scope() {
+    // 下标不逐项投影，其中的 lambda 体到不了体的投影（前端 L0131），报告范围外（复审 L3a）。
+    let function = "fun f(xs: List<Res>) { look(xs[runi({ val q = Res(9); eat(q); eat(q); 0 })]) }";
+    assert!(projected(function).is_err(), "{function}");
 }
 
 #[test]
