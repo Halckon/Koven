@@ -135,9 +135,13 @@ impl Builder<'_> {
         Ok(None)
     }
 
-    /// 借用调用初值 `from` 位置的实参。条件取前端借用调用来源的保守子集：被调方是源码声明，
-    /// 无 receiver，无 Inout 实参。
+    /// 借用调用初值 `from` 位置的实参。carrier 调用（Guide 12 N1a）取合同的唯一来源，含标准库被调方
+    /// 与 receiver 来源（来源事实由前端给出）。其余借用调用取前端借用调用来源的保守子集：被调方是
+    /// 源码声明，无 receiver，无 Inout 实参。
     fn borrow_local_call(&self, call: ExpressionId) -> Result<ExpressionId, String> {
+        if let Some(source) = self.carrier_source(call)? {
+            return Ok(source);
+        }
         let facts = self
             .src
             .typed

@@ -888,7 +888,8 @@ impl Builder<'_> {
             }
             if operand.mode == ParameterMode::Borrow
                 && let Some((outer, parameter)) = operand.borrow_argument
-                && let Some((call, root)) = self.borrow_argument(operand.value, outer, parameter)?
+                && let Some((call, root, chain)) =
+                    self.borrow_argument(operand.value, outer, parameter)?
             {
                 // 借用调用的结果作为 Borrow 实参：先求值该调用，再把来源根作为本次调用的共享借用
                 // 保留到调用结束，与字段实参相同。
@@ -897,14 +898,16 @@ impl Builder<'_> {
                 self.allowed_borrow_call = None;
                 inner?;
                 if let Some(Val::Place(local, at)) = self.name(root)? {
+                    // 按来源链的一级字段保留，与借用局部、`for` 的持有粒度一致。
+                    let field = self.first_field(chain)?;
                     parameters.push(Parameter {
-                        ty: self.locals[local].ty,
+                        ty: field.map_or(self.locals[local].ty, |place| place.field.ty),
                         mode,
                     });
                     taken.push(Argument {
                         local,
                         span: at,
-                        field: None,
+                        field,
                         receiver: false,
                     });
                 }
