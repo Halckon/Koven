@@ -33,5 +33,5 @@
 - 当前候选的两个 `native_cli native_char_when` 回归在 macOS arm64 与固定 Linux x86_64 均通过。
   两宿主在相同双入口中保留原始 Char `when`，配置计数与表达式解析对照均匹配原输出。两份完整
   程序继续在 Phase 4 报 `UnsupportedNode`。配置报告的字段来源迭代见
-  [Guide 12 §37.4](../../guide/12-collections-destructuring.md#374-irphase-交接与非目标)。
+  [Guide 12 IR/Phase 交接与非目标](../../guide/12-collections-destructuring.md#irphase-交接与非目标)。
   `Setting.toString` 和 `expr_eval.show` 的共享借用枚举属于已有 E3 路线。正式候选 CI 待验。

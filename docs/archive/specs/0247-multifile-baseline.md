@@ -7,7 +7,7 @@
 | 状态 | `done` |
 | Goal ID | `KOV-P2-247` |
 | 所属 Phase | Phase 2，直接 Phase 3/4 消费者回归 |
-| 语言规范 | [类型](../../guide/03-types-generics.md)、[控制流](../../guide/06-blocks-control-flow.md)、[lambda](../../guide/07-calls-lambdas-closures.md)、[常量交接](../../guide/05-declarations-callables.md#364-import分阶段交接与非目标) |
+| 语言规范 | [类型](../../guide/03-types-generics.md)、[控制流](../../guide/06-blocks-control-flow.md)、[lambda](../../guide/07-calls-lambdas-closures.md)、[常量交接](../../guide/05-declarations-callables.md#import分阶段交接与非目标) |
 | 批准依据 | 用户持续推进演进计划，分阶段实施、验证、提交及“本地验证 → 草稿 PR → 双平台 CI”的站立授权 |
 | 基线 | PR #13 已合并的 main `efc52b6993b60c0bdf5072ef1283c145479f7531` |
 | 前置 Spec / ADR | 已启用 Guide v0.40；不新增语言或架构决定 |

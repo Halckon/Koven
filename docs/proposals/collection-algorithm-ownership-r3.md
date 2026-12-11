@@ -70,7 +70,7 @@ val result = list.filter { it == a }
 
 ### 2.1 现行事实（以当前 guide 核对）
 
-- 顺序容器迭代是借用式的：单名称 binding 是只在本轮 body 可见的 `Borrow T`；`T: Copyable` 时普通值使用从该借用读取 owned copy，`MoveOnly` `T` 只能读取或继续 Borrow（[借用式顺序容器迭代 provider](../guide/12-collections-destructuring.md#37-借用式顺序容器迭代-provider)）。
+- 顺序容器迭代是借用式的：单名称 binding 是只在本轮 body 可见的 `Borrow T`；`T: Copyable` 时普通值使用从该借用读取 owned copy，`MoveOnly` `T` 只能读取或继续 Borrow（[借用式顺序容器迭代 provider](../guide/12-collections-destructuring.md#借用式顺序容器迭代-provider)）。
 - 索引是 place 而非隐式 owned 返回：`T` 不满足 `Copyable` 时，普通 owned 读取与按值实参都产生所有权诊断，禁止移出元素留下未初始化洞（[集合、索引与解构](../guide/12-collections-destructuring.md)）。
 - 三种顺序容器自身不满足 `Copyable`，即使元素 `Copyable` 也不例外。
 - `MutableList` 已有 owned 取出路径：`removeAt`、`removeFirst`、`removeLast`（SPEC-0282–0284，应以当前 guide 为准）。它们是"从容器取出元素并持有"在 v1 内已经可用的方式。

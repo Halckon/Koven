@@ -10,7 +10,7 @@ accepted
 
 2026-09-19 用户明确启用 v0.37，并将 temporary source 纳入首轮 native。依据持续 Goal
 “继续实施 guide 和推进分阶段 specs”的站立授权，接受本 ADR；语言契约以
-[现行 §37](../../guide/12-collections-destructuring.md#37-借用式顺序容器迭代-provider)为准。
+[现行 §37](../../guide/12-collections-destructuring.md#借用式顺序容器迭代-provider)为准。
 接受不表示 provider primitives 或真实 for lowering 已实现。
 
 ## 背景

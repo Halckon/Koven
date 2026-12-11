@@ -7,7 +7,7 @@
 | 状态 | done |
 | Goal ID | `KOV-P3-265` |
 | 所属 Phase | Phase 2–3；现行语义实现 |
-| 语言规范 | [Guide v0.40 §37](../../guide/12-collections-destructuring.md#37-借用式顺序容器迭代-provider) |
+| 语言规范 | [Guide v0.40 §37](../../guide/12-collections-destructuring.md#借用式顺序容器迭代-provider) |
 | 批准依据 | 用户于2026-10-04要求持续实施M1A；按实际依赖独立交付A4 |
 | 前置 Spec | SPEC-0182、SPEC-0197、SPEC-0198、SPEC-0263 |
 | 前置 ADR | 无 |

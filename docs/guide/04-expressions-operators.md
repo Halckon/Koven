@@ -42,7 +42,7 @@
 - `shl` 左移后只保留结果类型宽度内的位，高位丢弃、低位补零；不套用 `+ - *` 的 checked
   溢出规则。`shr` 对有符号整数做符号扩展，对无符号整数补零；`ushr` 始终补零。
 - 这是屏蔽位数与位级结果的规则，不改变表达式求值顺序、整数类型边界或 const-expression
-  白名单；const 支持必须另按[关联常量规则](05-declarations-callables.md#363-封闭-const-expression-与求值失败)判断。
+  白名单；const 支持必须另按[关联常量规则](05-declarations-callables.md#封闭-const-expression-与求值失败)判断。
 
 ## Primary 表达式
 

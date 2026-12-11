@@ -7,7 +7,7 @@
 | 状态 | done |
 | Goal ID | `KOV-P4-0300` |
 | 所属 Phase | Phase 3 cleanup事实消费、Phase 4 single SSA/native |
-| 语言规范 | [Guide v0.43](../../guide/README.md)、[for生命周期](../../guide/12-collections-destructuring.md#373-source-loan退出清理与冲突) |
+| 语言规范 | [Guide v0.43](../../guide/README.md)、[for生命周期](../../guide/12-collections-destructuring.md#source-loan退出清理与冲突) |
 | 批准依据 | 2026-10-12在0297/PR78合并后开始本地实施；从actual main `003f1299f817f6c903f3f450c73ba32e222ce5ba`建立`fix/spec-0300` |
 | 前置 Spec | [SPEC-0297](../../archive/specs/0297-map-key-return-cleanup.md)、[SPEC-0295](../../archive/specs/0295-map-argv-word-frequency.md)、[SPEC-0296](../../archive/specs/0296-owned-null-comparison-cleanup.md) |
 | 前置 ADR | [ADR-0006](../../adr/accepted/0006-typed-ssa-block-parameters.md) |

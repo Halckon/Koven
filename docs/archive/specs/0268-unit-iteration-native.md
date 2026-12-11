@@ -7,7 +7,7 @@
 | 状态 | done |
 | Goal ID | `KOV-P4-268` |
 | 所属 Phase | Phase 4 SSA/native；Phase 6 CLI project 验收 |
-| 语言规范 | [Guide v0.40](../../guide/README.md)、[顺序容器 §37](../../guide/12-collections-destructuring.md#37-借用式顺序容器迭代-provider)、[程序入口](../../guide/13-program-runtime-standard-library.md) |
+| 语言规范 | [Guide v0.40](../../guide/README.md)、[顺序容器 §37](../../guide/12-collections-destructuring.md#借用式顺序容器迭代-provider)、[程序入口](../../guide/13-program-runtime-standard-library.md) |
 | 批准依据 | 用户要求持续实施里程碑；前置 PR43 已合并后从 main 新建 feature/spec-0268 |
 | 前置 Spec | SPEC-0182、SPEC-0263、SPEC-0264、SPEC-0265 |
 | 前置 ADR | ADR-0006、ADR-0018、ADR-0019、ADR-0022 |

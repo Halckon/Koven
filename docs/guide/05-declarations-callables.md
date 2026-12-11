@@ -132,7 +132,7 @@ type_parameter       = Identifier, [ ":", type_ref ] ;
 - 普通不可变、可变与常量声明分别以 `val`、`var`、固定的 `const val` 开始；不存在
   `const x = 1` 或 `const var x = 1`。三者都必须有普通 `Identifier` 名称和 `=` 初始化式，
   parser 接受省略类型标注并保存完整 initializer。普通 `val` / `var` 的省略标注由 Phase 2
-  推导；`const val` 的 Phase 2 规则见[关联常量与封闭求值](#36-无运行时存储的关联常量与封闭求值)。parser 不按表达式
+  推导；`const val` 的 Phase 2 规则见[关联常量与封闭求值](#无运行时存储的关联常量与封闭求值)。parser 不按表达式
   内容提前判定。
 - `fun` 只声明具名函数。泛型参数表若存在，位于 `fun` 与函数名之间；参数可以在
   `name: type_ref` 前写一个 `own` / `borrow` / `inout` mode。无标记和显式 `borrow` 都表示
@@ -298,7 +298,7 @@ parser 诊断。每条恢复路径必须消费输入或抵达明确 delimiter / 
   诊断，但不得进入 ownership 与 native 产物。
 - 函数体内的局部 `val`/`var` 不受影响。静态不可变存储、惰性初始化与共享可变全局状态不在 v1。
 
-## 36. 无运行时存储的关联常量与封闭求值
+## 无运行时存储的关联常量与封闭求值
 
 本节在完整继承 v0.35 的基础上启用；不引入通用 CTFE、runtime global、singleton 初始化或
 object instance receiver。`constant_declaration` initializer 仍解析普通 expression，Phase 2
@@ -309,7 +309,7 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
 声明位置、modifier 顺序、separator、Span 与 owner-aware recovery 不变；formatter 和编辑器
 语法无新增 token/grammar 工作。
 
-### 36.1 关联命名空间与 target 选择
+### 关联命名空间与 target 选择
 
 - 顶层 `const val`、具名 object body 的 `const val` 及 class/value class/enum class/interface
   companion 的 `const val` 是 compile-time declaration identity。companion 仍是匿名关联命名
@@ -324,7 +324,7 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
   实现类型继承或 override。不存在 target/member 使用 L0080；非法 companion context 与越界
   访问分别使用 L0153/L0154。
 
-### 36.2 const 类型、值与重新物化
+### const 类型、值与重新物化
 
 - v1 const 类型封闭为 `Boolean`、`Byte`/`Short`/`Int`/`Long`、`UByte`/`UShort`/`UInt`/
   `ULong`、`Float`/`Double`、`Char` 与 `String`。整数值按声明类型的精确 width/signedness 规范化，
@@ -340,7 +340,7 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
 - constant identity 不进入 closure capture environment、loan graph 或 runtime reachability root。
   引用 object/companion 常量不捕获 object/Type，也不产生 singleton 地址或退出析构。
 
-### 36.3 封闭 const expression 与求值失败
+### 封闭 const expression 与求值失败
 
 - initializer 只接受上述类型的 literal、group、其他 const reference（含 `Type.CONST`）、prefix
   `+`/`-`/`!`（浮点取负只翻转符号位）、整数 `+ - * / %`、具名中缀位运算（`shl`, `shr`, `ushr`, `and`, `or`, `xor`）与比较/相等、Boolean `&&`/`||`、String `+`/相等。所有 operand
@@ -361,7 +361,7 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
   checked operation 或 Abort。literal representability、operand/type mismatch 继续分别使用
   L0090、L0085、L0084，不以 L0158 覆盖既有诊断。
 
-### 36.4 import、分阶段交接与非目标
+### import、分阶段交接与非目标
 
 - 按[名称与 import 规则](02-names-files-packages.md)，exact import 的终端只能是
   可见顶层类型、顶层值或同 package 函数 overload set；enum case、companion/object member

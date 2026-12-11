@@ -409,9 +409,9 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
   所有权诊断。
 
 
-## 37. 借用式顺序容器迭代 provider
+## 借用式顺序容器迭代 provider
 
-### 37.1 compiler-bound provider 与执行顺序
+### compiler-bound provider 与执行顺序
 
 - 本节顺序容器 provider 只有编译器绑定的 `Array<T>`、`List<T>`、`MutableList<T>` identity。
   整数 Range 与 Map 各按下文独立 provider 合同，不冒充顺序容器 element place。
@@ -433,7 +433,7 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
 下文 Range / Map 独立 provider 按各自合同判定，不由本句拒绝。primary 为完整 source expression，
 可用时 label 指向其类型声明。已有 Error/Deferred 根因不追加 L0159；同名方法或类型不改变结果。
 
-### 37.2 循环 binding 与借用式解构
+### 循环 binding 与借用式解构
 
 - 每轮 `NextPlace` 形成当前逻辑 element place 的 shared access；单名称 binding 是只在本轮 body
   可见的 `Borrow T` binding，不取得或移动容器元素。`T: Copyable` 时普通值使用从该借用读取
@@ -450,7 +450,7 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
 - 该解构不是局部 `val` 解构的 Copy/Consume，也不调用用户 `componentN()`。element owner 始终
   留在 container；循环 binding 与其派生 closure 均不得活过本轮 element access。
 
-### 37.3 source loan、退出清理与冲突
+### source loan、退出清理与冲突
 
 - owned place source 在 source 求值完成后建立覆盖整个 provider 生命周期的 shared loan；Borrow
   source 复用或 shared-reborrow 既有能力，Inout source 只建立 shared reborrow。循环正常耗尽、
@@ -472,7 +472,7 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
   copy 可以返回，MoveOnly borrowed element owned return 使用 L0133。`error()`/abort 沿用无
   unwind 契约，不生成清理 edge。
 
-### 37.4 IR/Phase 交接与非目标
+### IR/Phase 交接与非目标
 
 - provider 使用无分配的 IR-local 线性状态：shared source loan、一次 length snapshot、hidden
   cursor 和当前 element access；LLVM 只读取既有 container header、执行 checked element
@@ -483,7 +483,7 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
   AST 到 native 的集成只消费前述 validated facts，不重推 provider 或所有权。
 - typed/ownership 契约包含 owned place、Borrow、Inout、field 与 temporary source；首轮 native
   必须覆盖 owned named source、Borrow 参数及 temporary source。临时 source 精确求值一次，
-  hidden owner 在正常耗尽、break、return 时按 §37.3 清理，continue 保留，Abort 不展开。
+  hidden owner 在正常耗尽、break、return 时按[source loan、退出清理与冲突](#source-loan退出清理与冲突)清理，continue 保留，Abort 不展开。
   Inout/field source 的 native lowering 延后，不得因前端已验证而误报为可执行。
 
 本节不启用 consuming iteration、可逃逸 iterator value、反向/步进/并行迭代、String/
@@ -565,7 +565,7 @@ caller root-loan continuation、绑定及 end facts；Phase 4 必须再由 SSA/v
   不得移出或逃逸。source 求值一次，temporary source 由隐藏 owner 保持至 provider 结束。
 - Map 按插入顺序遍历；覆盖已有 key 不改变位置，remove 后重新 put 同一 key 进入末尾。
   不承诺具体哈希表布局。正常 fallthrough/continue、break、return 的 body-local owner、
-  派生及分量 loan、provider/source loan、temporary source owner 清理顺序沿用 37.3；
+  派生及分量 loan、provider/source loan、temporary source owner 清理顺序沿用[source loan、退出清理与冲突](#source-loan退出清理与冲突)；
   return 求值/交付不能提前解除来源保护。活跃遍历拒绝 put/remove/consume/relocation/
   整体 move/drop，允许共享查询及嵌套共享遍历；借用不得超出所属 provider。
 - 遍历顺序不构成整体析构顺序。Map 整体销毁时每个仍有 owner 的 key/value 精确销毁一次，
