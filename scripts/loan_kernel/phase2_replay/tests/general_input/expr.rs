@@ -46,18 +46,6 @@ struct Operand {
 }
 
 impl Builder<'_> {
-    /// 名称是否解析到以 `var` 声明的 Copyable 局部。
-    fn copyable_var(&self, expr: ExpressionId) -> Result<bool, String> {
-        let node = self.src.expression(expr)?;
-        if !matches!(node.payload(), Expression::Name) {
-            return Ok(false);
-        }
-        let refs = self.src.names.references_at(self.src.unit, node.span());
-        Ok(matches!(refs, [reference]
-            if matches!(reference.target(), UnitReferenceTarget::Symbol(symbol)
-                if self.copyable_vars.contains(symbol))))
-    }
-
     /// 名称解析到跟踪槽或借用形参时返回对应来源；其他表达式返回 None。
     pub(super) fn name(&self, expr: ExpressionId) -> Result<Option<Val>, String> {
         let node = self.src.expression(expr)?;
@@ -107,6 +95,27 @@ impl Builder<'_> {
                     self.name(id)?,
                     Some(Val::Place(..) | Val::Borrowed | Val::Loan(..))
                 )
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 同 `touches`，但不计 Copyable 跟踪槽：对它们的移出是复制（K4），不改变可用性。
+    fn touches_moved(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        for (id, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && match self.name(id)? {
+                    Some(Val::Place(local, _)) => {
+                        self.types[self.locals[local].ty] != TypeClass::Copyable
+                    }
+                    Some(Val::Borrowed | Val::Loan(..)) => true,
+                    _ => false,
+                }
             {
                 return Ok(true);
             }
@@ -197,7 +206,8 @@ impl Builder<'_> {
         while let Expression::Group { expression } = self.src.expression(current)?.payload() {
             current = *expression;
         }
-        // `!!` 与 `?:` 在值位置移出其左操作数；投影只把它们当作读取，触及跟踪值时报告范围外。
+        // `!!` 与 `?:` 在值位置移出其左操作数；投影只把它们当作读取，触及移动专属的跟踪值时报告
+        // 范围外（Copyable 跟踪槽的移出是复制）。
         if matches!(
             self.src.expression(current)?.payload(),
             Expression::NonNullAssert { .. }
@@ -205,7 +215,7 @@ impl Builder<'_> {
                     operator: BinaryOperator::Elvis,
                     ..
                 }
-        ) && self.touches(current)?
+        ) && self.touches_moved(current)?
         {
             return Err("general: non-null or elvis operand moves a tracked value".into());
         }
@@ -332,7 +342,7 @@ impl Builder<'_> {
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
             Expression::NonNullAssert { operand, .. } => {
                 // 前端在读取位置（成员 receiver、Borrow 实参、条件）同样把 `!!` 的操作数移出。
-                if self.touches(*operand)? {
+                if self.touches_moved(*operand)? {
                     return Err("general: non-null or elvis operand moves a tracked value".into());
                 }
                 // 被包住的若是移动专属字段或元素（根可以是临时值），即部分移出（L0132、L0136）。
@@ -353,7 +363,7 @@ impl Builder<'_> {
             } => {
                 let (left, right, operator) = (*left, *right, *operator);
                 if operator == BinaryOperator::Elvis
-                    && (self.touches(left)? || self.touches(right)?)
+                    && (self.touches_moved(left)? || self.touches_moved(right)?)
                 {
                     // `?:` 即使在读取位置也会移出被选中的臂（前端 L0131），各臂交出的值去向未建模。
                     return Err("general: non-null or elvis operand moves a tracked value".into());
@@ -509,23 +519,9 @@ impl Builder<'_> {
                 if self.write_field(target, rhs, span)? {
                     return Ok(());
                 }
-                // 其余成员、元素、形参与 `val` 的写入需要可变性与独占访问检查，根级模型未表达，
-                // 报告范围外；只保留对未跟踪 `var` Copyable 局部的整值写入。
-                if !self.copyable_var(target)? {
-                    return Err("general: writes into a place other than a var local".into());
-                }
-                // 写入未跟踪位置（字段、元素或 Copyable 局部）：跟踪值整值移入。
-                match rhs {
-                    Val::Place(local, at) => self.push(Op::Move(local), at),
-                    Val::Borrowed => {
-                        return Err("general: stores a borrowed parameter".into());
-                    }
-                    Val::Loan(..) => return Err("general: stores a borrow local".into()),
-                    Val::Other => {}
-                }
-                if !matches!(self.name(target)?, Some(Val::Other)) {
-                    self.read_expr(target)?;
-                }
+                // 其余目标（多级字段、元素、移动专属值的成员等）需要的可写性与独占访问检查未建模，
+                // 报告范围外。名称目标都是独占位置，已建槽（K5）。
+                return Err("general: writes into an untracked place".into());
             }
         }
         Ok(())

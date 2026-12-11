@@ -24,7 +24,9 @@ fun lookn(n: Int) {}\n\
 fun two(inout a: Int, b: Int) {}\n\
 fun takev(own v: V) {}\n\
 fun lookv(v: V) {}\n\
-class L(var xs: MutableList<Int>, var n: Int)\n";
+class L(var xs: MutableList<Int>, var n: Int)\n\
+fun bumpr(inout r: IntRange) {}\n\
+fun lookr(r: IntRange) {}\n";
 
 const C: &str = "val c = C(1, 2, R(1));";
 
@@ -220,13 +222,58 @@ fn unprojectable_writes_stay_out_of_scope() {
             "fun f(inout x: Int) { borrow val y = x; x = y }",
             "stores a borrow local",
         ),
+        // 前端接受与 L0131 `c`：移动专属跟踪值作 `?:`、`!!` 的操作数。
+        (
+            "fun f() { var c: C? = C(1, 2, R(1)); val d = c ?: C(1, 2, R(1)); c = null }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        (
+            "fun f() { var c: C? = C(1, 2, R(1)); val d = c!!; look(c!!) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        // L0133 `y`：从借用局部移出（根为 Borrow 形参或跟踪槽）。
+        (
+            "fun f(x: C?) { borrow val y = x; val d = y!!; look(d) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        (
+            "fun f() { val c: C? = C(1, 2, R(1)); borrow val y = c; val d = y!!; look(d) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        // L0133 `c`：从 Borrow 形参移出。
+        (
+            "fun f(c: C?) { val d = c!!; look(d) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
+        (
+            "fun f(borrow c: C?) { val d = c ?: C(1, 2, R(1)); look(d) }",
+            "non-null or elvis operand moves a tracked value",
+        ),
         // 前端接受：多级字段。
         (
             "fun f() { val h = H(C(1, 2, R(1))); h.c.n = 5 }",
-            "writes into a place other than a var local",
+            "writes into an untracked place",
         ),
     ] {
         let error = projected(function).expect_err(function);
         assert!(error.contains(reason), "{function}: {error}");
+    }
+}
+
+#[test]
+fn copies_of_a_written_copyable_local_stay_in_scope() {
+    // 赋值目标建槽后，Copyable 局部的其余用法仍是复制。新上下文复审发现：`for` 的 Copyable 来源
+    // （`IntRange`）原先开启持续整个循环的借用，循环体内写入其根被误拒；`?:`、`!!` 的 Copyable
+    // 操作数原先报告范围外。前端均接受。
+    for function in [
+        "fun f() { var r = 0..3; for (i in r) { r = 0..1 } }",
+        "fun f() { var r = 0..3; for (i in r) { bumpr(&r) } }",
+        "fun f() { var r = 0..3; for (i in r) { lookn(i) }; r = 0..1; lookr(r) }",
+        "fun f() { var q: Int? = 1; val z = q ?: 3; q = 2 }",
+        "fun f() { var q: Int? = 1; val z = q!!; q = 2 }",
+        "fun f() { var n: Int? = 1; val m = n ?: 2; n = 3; lookn(m) }",
+        "fun f() { var n: Int? = 1; lookn(n!!); n = 2 }",
+    ] {
+        assert_eq!(judged(function), None, "{function}");
     }
 }

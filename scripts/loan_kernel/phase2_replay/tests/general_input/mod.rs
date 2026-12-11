@@ -76,8 +76,6 @@ struct Builder<'a> {
     symbols: Vec<(UnitSymbolId, LocalId)>,
     /// 形参占据跟踪槽表的前缀；此后的槽都是函数体内声明的局部。
     parameters: usize,
-    /// 以 `var` 声明的 Copyable 局部；只有它们可以作为写入目标。
-    copyable_vars: Vec<UnitSymbolId>,
     /// 出现在独占位置的符号；其中的 Copyable 局部与形参建跟踪槽（K4，见 `copyable`）。
     exclusive_copyables: Vec<UnitSymbolId>,
     borrowed: Vec<UnitSymbolId>,
@@ -231,7 +229,6 @@ fn project_declaration(
             locals: Vec::new(),
             symbols: Vec::new(),
             parameters: 0,
-            copyable_vars: Vec::new(),
             exclusive_copyables: Vec::new(),
             borrowed: Vec::new(),
             callees: Vec::new(),
@@ -681,9 +678,6 @@ impl Builder<'_> {
             return self.declare_borrow(symbol, *initializer, span);
         }
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
-            if matches!(kind, lang_frontend::parser::VariableKind::Var) {
-                self.copyable_vars.push(symbol);
-            }
             return self.effects(*initializer);
         };
         self.reject_component_move(*initializer)?;
