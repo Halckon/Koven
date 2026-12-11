@@ -18,6 +18,8 @@ class H(var left: R, var right: R, var n: Int, val k: Int)\n\
 value class P(var a: Int, var b: Int)\n\
 class L(var xs: MutableList<Int>, var ys: MutableList<Int>, var n: Int)\n\
 class G(var h: H, var m: Int)\n\
+class Q(var rg: IntRange, var n: Int)\n\
+fun bumpr(inout rg: IntRange) {}\n\
 fun visit(inout target: R) {}\n\
 fun look(r: R) {}\n\
 fun lookh(h: H) {}\n\
@@ -183,6 +185,15 @@ fn borrow_call_results_hold_their_source_place() {
 fn a_loop_over_a_field_holds_that_field() {
     for (function, expected) in [
         ("fun f() { $L for (x in l.xs) { l.n = x } }", None),
+        // Copyable 来源（`IntRange` 字段）是复制，前端不持有借用：按来源表达式的类型判定，不按根。
+        (
+            "fun f() { val q = Q(0..1, 0); for (i in q.rg) { q.rg = 0..2 } }",
+            None,
+        ),
+        (
+            "fun f() { val q = Q(0..1, 0); for (i in q.rg) { bumpr(&q.rg) } }",
+            None,
+        ),
         ("fun f() { $L for (x in l.xs) { bumpl(&l.ys) } }", None),
         // L0135 `&`。
         (

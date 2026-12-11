@@ -61,11 +61,16 @@ impl Builder<'_> {
             self.read_expr(source)?;
             return Ok(None);
         };
+        // Copyable 来源（如 `IntRange`，也可以是移动专属根的字段 `c.rg`）是复制，前端不持有借用：
+        // 按来源表达式的类型判定，按读取处理，循环体可写其根。
+        let ty = self
+            .src
+            .typed
+            .expression_type(self.src.id(inner))
+            .ok_or("general: unresolved loop source type")?;
+        let copied = self.class_of(ty)? == TypeClass::Copyable;
         match self.name(root)? {
-            // Copyable 来源（如 `IntRange`）是复制，前端不持有借用：按读取处理，循环体可写其根。
-            Some(Val::Place(local, _))
-                if self.types[self.locals[local].ty] == TypeClass::Copyable =>
-            {
+            Some(Val::Place(..)) if copied => {
                 self.read_expr(source)?;
                 Ok(None)
             }
