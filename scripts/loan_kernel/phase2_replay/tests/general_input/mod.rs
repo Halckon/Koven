@@ -18,10 +18,12 @@ use crate::host::{
     bytes, function, function_in_source, type_class, with_source, with_standard_source,
 };
 use crate::output_host::Source;
+use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{
     Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
     Statement as Step, TypeClass,
 };
+use koven_offline_kernel::ownership::check_flow;
 use lang_frontend::type_checking::UnitTypeId;
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
@@ -37,10 +39,51 @@ use lang_frontend::{
     },
 };
 
-/// 投影结果：内核输入，以及被跟踪的槽数（为 0 时投影不含任何所有权效果）。
+/// 投影结果：函数体的内核输入、各 lambda 体单独的内核输入（闭包捕获 L3），以及被跟踪的槽数
+/// （为 0 时投影不含任何所有权效果）。输入不直接暴露，只经 [`Projection::check`] 合并判定：只检查
+/// 外层会漏掉 lambda 体内的拒绝。
 pub(crate) struct Projection {
-    pub(crate) input: Input,
+    input: Input,
+    lambdas: Vec<Input>,
     pub(crate) tracked: usize,
+}
+
+impl Projection {
+    /// 没有 lambda 体输入时的唯一内核输入；有时报错，调用方须改用 [`Projection::check`]。只有需要
+    /// 轨迹的测试使用。
+    #[allow(dead_code)]
+    pub(crate) fn single(&self) -> Result<&Input, String> {
+        if self.lambdas.is_empty() {
+            Ok(&self.input)
+        } else {
+            Err("general: projection has lambda bodies; use the combined verdict".into())
+        }
+    }
+
+    /// 合并判定：各输入依次检查，任一非拒绝的失败（范围外、输入无效）优先；否则任一拒绝即拒绝，
+    /// 取区间最靠前者（前端按遍历次序报告，近似源码次序）。
+    pub(crate) fn check(&self) -> Result<(), Failure> {
+        let mut first: Option<Failure> = None;
+        for input in std::iter::once(&self.input).chain(&self.lambdas) {
+            match check_flow(input.clone()) {
+                Ok(()) => {}
+                Err(reject @ Failure::Reject { .. }) => {
+                    let earlier = match (&first, &reject) {
+                        (None, _) => true,
+                        (Some(Failure::Reject { span: old, .. }), Failure::Reject { span, .. }) => {
+                            span.start < old.start
+                        }
+                        _ => false,
+                    };
+                    if earlier {
+                        first = Some(reject);
+                    }
+                }
+                Err(other) => return Err(other),
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
 }
 
 /// 名称解析到的值来源。
@@ -316,6 +359,7 @@ fn project_declaration(
                 entry: 0,
                 blocks: builder.blocks,
             },
+            lambdas: Vec::new(),
             tracked,
         })
     }

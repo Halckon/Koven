@@ -11,7 +11,6 @@ mod output_host;
 
 use general_input::project;
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
 
 const PRE: &str = "class R(val id: Int)\nclass H(val r: R)\nfun takeh(own h: H) {}\n\
 fun look(r: R) {}\nfun lookh(h: H) {}\nfun view(h: H): borrow R from h = h.r\n\
@@ -25,7 +24,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
     // 每例都有被跟踪的 owned 根，判定来自内核而非“无槽即接受”。
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -356,5 +355,5 @@ fn borrow_locals_of_borrowed_parameters_are_shared_loans() {
     let source = format!("{PRE}fun f(h: H) {{ borrow val x = view(h); look(x) }}\n");
     let projection = project(&source, "f").expect("在范围内");
     assert_eq!(projection.tracked, 1);
-    assert_eq!(check_flow(projection.input), Ok(()));
+    assert_eq!(projection.check(), Ok(()));
 }

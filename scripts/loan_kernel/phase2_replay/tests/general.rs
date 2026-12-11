@@ -9,7 +9,6 @@ mod output_host;
 
 use general_input::project;
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
 
 const STRAIGHT: &str = include_str!("../../differential_cases/move-to-local.ko");
 const STRAIGHT_ERR: &str = include_str!("../../differential_cases/use-after-move.ko");
@@ -23,7 +22,7 @@ const CALL: &str = include_str!("../../differential_cases/move-after-shared-call
 fn verdict(source: &str, function: &str) -> Option<String> {
     let projection = project(source, function).expect("投影应在范围内");
     assert!(projection.tracked > 0, "固定样例都含有移动专属槽");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => {
             Some(format!("{code} {}", &source[span.start..span.end]))
@@ -502,7 +501,7 @@ fun pick(h: H, own t: R): borrow R from h = h.r\n";
         let source = format!("{pre}{function}\n");
         let base = source.rfind("fun f").expect("测试函数");
         let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
-        let actual = match check_flow(projection.input) {
+        let actual = match projection.check() {
             Ok(()) => None,
             Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
             Err(other) => panic!("{function}: {other:?}"),
