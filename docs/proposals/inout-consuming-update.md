@@ -72,7 +72,10 @@ val response = updateWith<State, Response>(&state) { old -> old.process(event) }
 
 调用 `updateWith<T, R>(&place, transform)`（位置实参或具名实参均可）：
 
-1. **实参求值**：全部实参按源码中的书写顺序各求值恰好一次，具名实参也不例外（例如 `updateWith(transform = f, place = &s)` 先求值 `f`）。每个实参求值完毕，立即应用其参数模式：`place` 此刻建立 exclusive loan，其目标地址只计算这一次；`transform` 此刻成为 Borrow 函数实参。
+1. **实参求值**：全部实参按源码中的书写顺序各求值恰好一次，具名实参也不例外（例如 `updateWith(transform = f, place = &s)` 先求值 `f`）。每个实参求值完毕，立即应用其参数模式：`place` 此刻建立 exclusive loan，其目标地址只计算这一次；`transform` 此刻成为 Borrow 函数实参，它的捕获 loan（shared，或 mutating closure 的独占借用）此刻已经活跃，并持续到调用结束。两种书写顺序因此对应两种不同的冲突方向：
+   - **`place` 在前**（位置实参的常规写法）：求值 `transform` 时，`place` 的 exclusive loan 已建立；`transform` 捕获 `place`、其前缀或字段所建立的 capture loan 与之冲突，报 L0135。
+   - **`transform` 在前**（具名实参把 `transform` 写在前面）：求值 `transform` 时 `place` 的 exclusive loan **尚未**建立；捕获 loan 先成立并保持活跃，随后对 `place` 建立 exclusive loan 时与这个活跃捕获冲突，同样报 L0135。
+   两种顺序下被拒绝的是同一类程序：`transform` 与 `place` 存在重叠访问。冲突检测的发生点不同，primary 是后发生的那一个 loan，但结论一致。
 2. **取出旧值**：全部实参就绪后，原语才从该地址取出旧值，作为 owned 值交给 `transform`。
 3. **回调**：`transform` 被同步调用**恰好一次**，原语不保存它，调用结束后也不再引用它。
 4. **写回与交付**：`transform` 正常返回 `Pair<T, R>` 后，原语把 `first` 写回第 1 步算出的同一地址，然后以 owned 值交付 `second`，最后才结束 exclusive loan。`Pair` 的两个字段各被消费恰好一次（一个写回，一个交付），`Pair` 本身不再析构其字段。
@@ -89,11 +92,23 @@ val response = updateWith<State, Response>(&state) { old -> old.process(event) }
 
 | 可能观察空洞的途径 | 为什么不可能 | 依据 |
 |---|---|---|
-| `transform` 读写 `place` 或与之重叠的 place | `transform` 求值时 `place` 已处于 exclusive loan 之下；闭包捕获 `place`、其前缀或字段建立 shared capture，与之冲突（L0135） | Guide 07 捕获规则，Guide 10 冲突矩阵 |
+| `transform` 读写 `place` 或与之重叠的 place | 按第 1 步的两种顺序分别排除：`place` 在前时，`transform` 随后建立的重叠捕获与已建立的 exclusive loan 冲突；`transform` 在前时，它的活跃捕获阻止随后对 `place` 建立 exclusive loan。两种情况都报 L0135，所以到第 2 步时不存在指向 `place` 的活跃别名 | Guide 07 捕获规则，Guide 10 冲突矩阵 |
 | `transform` 不返回新值就离开 | lambda 体中的 `return` 只退出最近的 lambda；正常完成路径必须交付 `Pair<T, R>`，由类型检查保证 | Guide 06、07 |
 | `transform` 中途失败，调用方恢复执行 | Koven 没有可恢复异常；不可恢复错误终止进程（Abort），不展开栈，任何代码都看不到空洞 | Guide 04 |
 | `transform` 逃逸、被保存或多次调用 | 原语同步调用一次、不保存；`transform` 是普通 Borrow 函数参数，借用闭包本就不能逃逸（L0137） | Guide 07 |
 | 挂起或取消 | 现行版本没有挂起；协程属于 v3，不在现行版本 | Guide 15 |
+
+两种顺序的 L0135 对照（`state`、`other` 为不同的局部 `var`，`merge` 只借用第二个参数）：
+
+```kotlin
+// place 在前：transform 的捕获与已建立的 exclusive loan 冲突
+update(&state) { old -> merge(old, state) }                    // L0135，primary 为 lambda 中对 state 的捕获
+// transform 在前：活跃捕获阻止随后建立 exclusive loan
+update(transform = { old -> merge(old, state) }, place = &state)   // L0135，primary 为 &state
+// 对照：不重叠的捕获在两种顺序下都合法
+update(&state) { old -> merge(old, other) }
+update(transform = { old -> merge(old, other) }, place = &state)
+```
 
 所以原评审稿中的“必须重新初始化”“不得重复析构”“禁止重叠访问”“不可逃逸”等合同，大部分已由现行规则或类型系统保证，不需要新的数据流分析。真正新增的只有原语自身：编译器识别受信任标准源的这一声明，按上表固定求值次序，并保证 lowering 中恰好调用一次、写回前不析构。
 
