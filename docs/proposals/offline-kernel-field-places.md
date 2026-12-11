@@ -82,7 +82,7 @@ K3 只改 receiver 的可写性，不实现 Guide 10 的两阶段借用：receiv
 - 前端实测（主干 `3da1c9a21`）与上述区分一致：复制在前 `ownin(n, &n)`（`own a: Int, inout b: Int`）接受，独占借用之后复制 `inown(&n, n)` 报 L0135；共享借用在前 `valin(n, &n)` 报 L0135，两个共享借用 `sh(n, n)` 接受；借用局部持有期间 `bumpi(&n)` 报 L0135，复制 `take(n)` 接受。
 - 宿主一旦给某个 Copyable 局部建槽，就投影它的**所有**用法：复制、共享借用与以它为根的借用局部 `BorrowOpen`；遇到无法投影的用法报告范围外。只为出现在独占位置（带 `&` 的实参、用户方法的 Inout receiver）的 Copyable 局部与形参建槽，赋值目标不单独触发建槽，其余 Copyable 值仍不跟踪；Copyable 跟踪槽允许复合赋值（整值写入）。
 - lambda 体不逐项投影：体内有独占位置，或引用外层 `var` Copyable 局部的 lambda 报告范围外。落地复审发现，这两种 lambda 在主干上会被静默接受：体内只涉及 Copyable 值的借用错误（`{ var n = 1; two(&n, &n) }`）被整体跳过，共享捕获 `var n` 后在闭包存活期间写入 `n` 也看不到。
-- 字段同理。Copyable 字段的共享借用已随 K1 作为 `Shared` 字段实参投影（`valin(c.n, &c.n)` 双方都拒绝）。Copyable 字段的复制目前不发实参：复制在独占借用之前（`ownin(c.n, &c.n)`）双方接受；在同根的独占借用之后，宿主以“operand touches a root reserved by the same call”报告范围外，同一字段（`inown(&c.n, c.n)`，前端 L0135）和不同字段（`inown(&c.n, c.m)`，前端接受）都是如此。字段复制首版未实现，仍报告范围外；按瞬时读取发出、按字段判定与已生效独占借用的重叠，留待后续。
+- 字段同理。Copyable 字段的共享借用已随 K1 作为 `Shared` 字段实参投影（`valin(c.n, &c.n)` 双方都拒绝）。Copyable 字段的复制目前不发实参：复制在独占借用之前（`ownin(c.n, &c.n)`）双方接受；在同根的独占借用之后，宿主以“operand touches a root reserved by the same call”报告范围外，同一字段（`inown(&c.n, c.n)`，前端 L0135）和不同字段（`inown(&c.n, c.m)`，前端接受）都是如此。K4 首版未实现字段复制；随后落地：Copyable 字段的值实参投影为带字段的 Own 实参，按瞬时读取判定，只与同一调用中已生效、重叠的 Inout 冲突（见开发计划“Copyable 字段的复制”）。同根的 Inout receiver 之后的字段复制仍报告范围外：前端在实参求值之后才激活 receiver（两阶段）。
 - 已知可见差异（双方都拒绝）：借用局部持有期间对不可变根 `&n`，前端报 L0134，内核先报借用局部冲突（移动专属值原本如此）；共享成员实参与同一调用中先前的独占借用冲突时，主区间差异同 K1。
 
 ### K5 字段写入（已落地，#793）
@@ -109,7 +109,7 @@ K5 之前，借用局部与借用式 `for` 的持有表按根记录，字段访�
 | K1 一级字段与重叠 | K0 | A 的冲突部分 | 已落地（#784） |
 | K2 字段可写性 | K0、K1；Copyable 的内联 value 根还依赖 K4 | A 的 L0134 部分 | 已落地（#788） |
 | K3 handle receiver | K0、K2 的可写性判定 | F | 已落地（#790） |
-| K4 Copyable 局部 | 无（字段复制部分依赖 K1） | B | 已落地（#791，字段复制除外） |
+| K4 Copyable 局部 | 无（字段复制部分依赖 K1） | B | 已落地（#791；字段复制随后落地） |
 | K5 字段写入 | K1、K2；Copyable 写入依赖 K4 | C | 已落地（#793） |
 
 每步单独交付：先写失败的内核单元测试与宿主回归，再实现；宿主回归逐例与前端 `analyze_basic_unit_ownership` 核对；变异检查与新上下文复审后再合并。
@@ -123,7 +123,7 @@ K5 之前，借用局部与借用式 `for` 的持有表按根记录，字段访�
 ## 6. 不做与未决
 
 - 不做元素 place（D）、调用内借用结果与 two-phase（E）、部分移出（G）、多级字段与字段 receiver。
-- 未决：`field_reborrow` 与 `CallSharedFieldOwn` 是否并入 `check_flow` 的判定（K2 落地后仍保留独立入口）；前端 `p.step(p.count)` 报 L0135 与 Guide 10 两阶段规定的不一致；K4 的字段复制（`inown(&c.n, c.m)` 前端接受，现报告范围外），以及是否为借用局部来源上的 Copyable 局部建槽；移动专属字段的写入（字段级替换）。
+- 未决：`field_reborrow` 与 `CallSharedFieldOwn` 是否并入 `check_flow` 的判定（K2 落地后仍保留独立入口）；前端 `p.step(p.count)` 报 L0135 与 Guide 10 两阶段规定的不一致；receiver 的保留与激活（两阶段，`c.step(c.n)` 前端接受，现报告范围外）；是否为借用局部来源上的 Copyable 局部建槽；移动专属字段的写入（字段级替换）。
 
 ## 7. 评审记录
 
