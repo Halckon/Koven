@@ -11,7 +11,7 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
     parser::{BinaryOperator, Expression, Item, Statement, StringPart, VariableKind},
-    type_checking::{ParameterMode, UnitCallTarget},
+    type_checking::UnitCallTarget,
 };
 
 /// 一个以跟踪槽为根的借用局部。
@@ -99,7 +99,11 @@ impl Builder<'_> {
             scope: self.scopes.len() - 1,
             open: true,
         });
-        let source = Argument { local, span: at };
+        let source = Argument {
+            local,
+            span: at,
+            field: None,
+        };
         self.push(Op::BorrowOpen { borrow, source }, span);
         Ok(())
     }
@@ -117,10 +121,6 @@ impl Builder<'_> {
                 facts.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
             )
-            || facts
-                .arguments()
-                .iter()
-                .any(|argument| argument.mode() == ParameterMode::Inout)
         {
             return Err("general: borrow local initializer".into());
         }

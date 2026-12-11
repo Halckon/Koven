@@ -176,6 +176,12 @@ impl Builder<'_, '_> {
         if typed.box_unbox_receiver(id).is_some() {
             return self.box_unbox(id, span).map(Some);
         }
+        if let Some(lowered) = self.thread_operation(expression, span)? {
+            return Ok(Some(lowered));
+        }
+        if let Some(lowered) = self.channel_operation(expression, span)? {
+            return Ok(Some(lowered));
+        }
         if self.inputs.typed.box_value_receiver(id).is_some()
             && let Some(access) = self.inputs.box_value_access(expression)
         {
@@ -653,6 +659,16 @@ impl Builder<'_, '_> {
                 right,
             ) {
                 return self.named_owned_elvis_join(expression, left, right, symbol, payload, span);
+            }
+            if let Some((source, payload)) = crate::ssa::refine::elvis::owned_call_temporary_join(
+                self.inputs,
+                expression,
+                left,
+                right,
+            ) {
+                return self.owned_call_temporary_elvis_join(
+                    expression, left, right, source, payload, span,
+                );
             }
             return self.returning_owned_elvis(expression, left, right, span);
         }

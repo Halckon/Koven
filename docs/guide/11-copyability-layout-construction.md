@@ -1,8 +1,8 @@
-# Koven v0.70：Copyable、布局、构造与结构移动
+# Koven v0.72：Copyable、布局、构造与结构移动
 
-> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：实现或评审 Copyable、Box、有限布局、构造和结构化移动时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审 Copyable、Box、有限布局、构造和结构化移动时 · **唯一真源**：本页
 
-本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## `Copyable` 推导与显式 Opt-out 边界
 
@@ -108,7 +108,7 @@ intrinsic `Box` 时，编译器不得按拼写猜测。intrinsic `Box` 的实参
 | L0115 | 类型实参不满足内建 `Copyable` 上界 | primary 为实参 TypeRef；label 指向上界声明 |
 | L0116 | 直接或间接形成无限内联布局环 | primary 为闭环字段 / payload TypeRef；labels 按环中声明顺序列出其余边 |
 | L0117 | intrinsic `Box` 的实参不是可证明的具体 `value class` 或 `enum class` 实例 | primary 为实参 TypeRef；无 intrinsic 绑定时不使用此诊断 |
-| L0118 | `value class` 结构化解构绑定数与字段数不一致 | primary 为解构 pattern；label 指向类型声明并给出期望数量 |
+| L0118 | `value class` 解构绑定数量与主构造器字段数量不一致（覆盖局部 `val` 解构与顺序容器 `for` 借用解构的 arity 检查；局部按名解构中的未知字段名、私有字段或重名绑定按各自名称/可见性诊断报告） | primary 为解构 pattern；label 指向类型声明并给出期望数量 |
 
 本节不定义一般 callable/member/constructor 选择、独立 `componentN()` 调用、字段投影所有权、
 move-after-use、drop、容器类型、`Transferable`、companion 或 codegen。L0115–L0118 具有稳定含义。

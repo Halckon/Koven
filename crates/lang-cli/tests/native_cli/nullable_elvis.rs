@@ -1,4 +1,6 @@
-use super::assert_both_native_entries;
+use std::{ffi::OsStr, fs};
+
+use super::{TestDirectory, assert_both_native_entries, run};
 
 #[test]
 fn copyable_elvis_executes_the_original_native_probe() {
@@ -273,4 +275,306 @@ fun main(): Unit {
 "#,
         b"named\nexpression return\nexplicit return\nplain Unit\n",
     );
+}
+
+/// SPEC-0920：具名 owned `String?` 局部（含 `var`）在顶层 `val` 初始化与 `return` 值位置接
+/// String 回退；回退只在缺值时求值，左侧在 Elvis 之前仍可读取。
+#[test]
+fn owned_nullable_string_local_joins_a_string_fallback() {
+    assert_both_native_entries(
+        r#"
+fun pick(present: Boolean): String? {
+    if (present) { return "value" }
+    return null
+}
+fun fallback(): String {
+    println("fallback")
+    return "lit"
+}
+fun show(present: Boolean): String {
+    val result = pick(present)
+    return result ?: "missing"
+}
+fun main(): Unit {
+    val absent = pick(false)
+    val first = absent ?: fallback()
+    println(first)
+    var present = pick(true)
+    println("${present == null}")
+    val second = present ?: fallback()
+    println(second)
+    println(show(false))
+    println(show(true))
+}
+"#,
+        b"fallback\nlit\nfalse\nvalue\nmissing\nvalue\n",
+    );
+}
+
+/// SPEC-0920：唯一 owned 形参与非 Unit 返回位置；普通 class 负载在两条边各交付一个 owner。
+#[test]
+fn owned_nullable_parameter_and_class_local_join_their_fallbacks() {
+    assert_both_native_entries(
+        r#"
+class Token(val label: String)
+fun pick(present: Boolean): Token? {
+    if (present) { return Token("present") }
+    return null
+}
+fun describe(own value: String?): String {
+    return value ?: "missing"
+}
+fun show(present: Boolean): Unit {
+    val found = pick(present)
+    val token = found ?: Token("fallback")
+    println(token.label)
+}
+fun main(): Unit {
+    println(describe(null))
+    println(describe("given"))
+    show(false)
+    show(true)
+}
+"#,
+        b"missing\ngiven\nfallback\npresent\n",
+    );
+}
+
+/// SPEC-0920 复审：前面判空早退留下的另一局部的收窄视图在 Elvis 期间保持活动；Elvis 两条边都不
+/// 触碰该视图，之后仍可读取被收窄的局部。
+#[test]
+fn owned_nullable_elvis_keeps_an_unrelated_narrowed_view_alive() {
+    assert_both_native_entries(
+        r#"
+fun pick(present: Boolean): String? {
+    if (present) { return "val" + "ue" }
+    return null
+}
+fun go(present: Boolean): Unit {
+    val kept = pick(present)
+    if (kept == null) { return }
+    val other = pick(false)
+    val chosen = other ?: "fb"
+    println(kept)
+    println(chosen)
+}
+fun main(): Unit {
+    go(true)
+    go(false)
+}
+"#,
+        b"value\nfb\n",
+    );
+}
+
+/// SPEC-0920 复审：回退读取另一被收窄的可空局部时，只有缺值边会结束其视图，两条边状态不同，
+/// 因此不准入；构建必须以 UnsupportedNode 结构化失败，而不是 InvalidModel。去掉 Elvis 的同形程序可构建。
+#[test]
+fn owned_nullable_elvis_rejects_a_fallback_that_reads_another_narrowed_local() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    let fixture = r#"
+fun pick(present: Boolean): String? {
+    if (present) { return "val" + "ue" }
+    return null
+}
+fun go(present: Boolean): String {
+    val kept = pick(present)
+    if (kept == null) { return "early" }
+    val other = pick(false)
+    return other ?: kept + "!"
+}
+fun main(): Unit { println(go(true)) }
+"#;
+    let build = |name: &str| {
+        let output = directory.join(name);
+        run([
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("-o"),
+            output.as_os_str(),
+        ])
+    };
+    fs::write(
+        &source,
+        fixture.replace("other ?: kept + \"!\"", "kept + \"!\""),
+    )
+    .unwrap();
+    let control = build("control");
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+
+    fs::write(&source, fixture).unwrap();
+    let built = build("elvis");
+    assert_eq!(built.status.code(), Some(2), "{built:?}");
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
+    assert!(!stderr.contains("InvalidModel"), "{built:?}");
+}
+
+/// SPEC-0921：调用临时值作 Copyable Elvis 左侧。左侧调用只求值一次，fallback 只在
+/// 缺值时求值；0 与 false 等合法载荷不得被当作缺值。
+#[test]
+fn copyable_call_temporary_elvis_evaluates_the_call_once() {
+    assert_both_native_entries(
+        r#"
+fun pick(flag: Boolean, value: Int): Int? {
+    println("pick")
+    if (flag) {
+        return value
+    }
+    return null
+}
+fun fallback(): Int {
+    println("fallback")
+    return 7
+}
+fun flagOf(present: Boolean): Boolean? {
+    if (present) {
+        return false
+    }
+    return null
+}
+fun choose(flag: Boolean): Int = pick(flag, 0) ?: fallback()
+fun main(): Unit {
+    val a = pick(true, 5) ?: -1
+    println("a=${a}")
+    val b = (pick(false, 5)) ?: -1
+    println("b=${b}")
+    println("c=${choose(true)}")
+    println("d=${choose(false)}")
+    val e = flagOf(true) ?: true
+    println("e=${e}")
+}
+"#,
+        b"pick\na=5\npick\nb=-1\npick\nc=0\npick\nfallback\nd=7\ne=false\n",
+    );
+}
+
+/// SPEC-0921：owned 可空调用临时值（String 或普通类）作 Elvis 左侧。左侧调用只求值
+/// 一次；缺值边先退役空包装再求 fallback，有值边把载荷交给结果，fallback 不被求值。
+#[test]
+fn owned_call_temporary_elvis_joins_string_and_class_fallbacks() {
+    assert_both_native_entries(
+        r#"
+class Tag(val name: String)
+fun make(flag: Boolean, n: Int): Tag? {
+    println("make")
+    if (flag) {
+        return Tag("got" + "${n}")
+    }
+    return null
+}
+fun fallback(): Tag {
+    println("fallback")
+    return Tag("lit")
+}
+fun text(flag: Boolean): String? {
+    println("text")
+    if (flag) {
+        return "t" + "ext"
+    }
+    return null
+}
+fun choose(flag: Boolean): Tag {
+    return make(flag, 2) ?: fallback()
+}
+fun label(flag: Boolean): String = (text(flag)) ?: "dflt"
+fun main(): Unit {
+    val a = make(true, 1) ?: fallback()
+    println(a.name)
+    val b = make(false, 1) ?: Tag("inline")
+    println(b.name)
+    println(choose(false).name)
+    println(choose(true).name)
+    println(label(true))
+    println(label(false))
+}
+"#,
+        b"make\ngot1\nmake\ninline\nmake\nfallback\nlit\nmake\ngot2\ntext\ntext\ntext\ndflt\n",
+    );
+}
+
+/// SPEC-0921：fallback 读取另一个已窄化的可空局部时，两条边的活动视图不同，准入必须
+/// 拒绝并退化为 UnsupportedNode，不得进入 refine 后报 InvalidModel。
+#[test]
+fn owned_call_temporary_elvis_rejects_a_fallback_that_reads_a_narrowed_local() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    let fixture = r#"
+fun pick(present: Boolean): String? {
+    if (present) { return "val" + "ue" }
+    return null
+}
+fun go(present: Boolean): String {
+    val kept = pick(present)
+    if (kept == null) { return "early" }
+    return pick(false) ?: kept + "!"
+}
+fun main(): Unit { println(go(true)) }
+"#;
+    let build = |name: &str| {
+        let output = directory.join(name);
+        run([
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("-o"),
+            output.as_os_str(),
+        ])
+    };
+    fs::write(
+        &source,
+        fixture.replace("pick(false) ?: kept + \"!\"", "kept + \"!\""),
+    )
+    .unwrap();
+    let control = build("control");
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+
+    fs::write(&source, fixture).unwrap();
+    let built = build("elvis");
+    assert_eq!(built.status.code(), Some(2), "{built:?}");
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
+    assert!(!stderr.contains("InvalidModel"), "{built:?}");
+}
+
+/// SPEC-0921 复审：前端不为可正常完成的调用临时值 Elvis 规划分支清理，fallback 中对
+/// MoveOnly 绑定的移动、借用或字段读取无法在两条边上对齐，准入必须拒绝为 UnsupportedNode。
+#[test]
+fn owned_call_temporary_elvis_rejects_fallbacks_touching_move_only_bindings() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    let prelude = r#"
+class Tag(val name: String)
+fun s(flag: Boolean): String? {
+    if (flag) { return "v" + "al" }
+    return null
+}
+fun nameOf(tag: Tag): String = "n"
+"#;
+    for (index, tail) in [
+        "fun g(flag: Boolean): String {\n    val loc = \"lo\" + \"c\"\n    val a = s(flag) ?: loc\n    return a\n}",
+        "fun h(own p: String, flag: Boolean): String = s(flag) ?: p\nfun g(flag: Boolean): String = h(\"p\" + \"q\", flag)",
+        "fun g(flag: Boolean): String {\n    val h = Tag(\"h\" + \"x\")\n    val a = s(flag) ?: h.name + \"!\"\n    return a\n}",
+        "fun g(flag: Boolean): String {\n    val h = Tag(\"h\" + \"x\")\n    val a = s(flag) ?: nameOf(h)\n    return a\n}",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(
+            &source,
+            format!("{prelude}{tail}\nfun main(): Unit {{ println(g(false)) }}\n"),
+        )
+        .unwrap();
+        let output = directory.join(&format!("case{index}"));
+        let built = run([
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("-o"),
+            output.as_os_str(),
+        ]);
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert_eq!(built.status.code(), Some(2), "{index}: {built:?}");
+        assert!(stderr.contains("UnsupportedNode"), "{index}: {built:?}");
+        assert!(!stderr.contains("InvalidModel"), "{index}: {built:?}");
+    }
 }

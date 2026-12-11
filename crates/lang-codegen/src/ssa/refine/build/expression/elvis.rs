@@ -222,8 +222,19 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        // SPEC-0920: views of other bindings (for example an earlier early-return
+        // narrowing) may stay active across the join, but none may involve the operand,
+        // and the null edge must leave exactly the same views active.
+        let views = |builder: &Self| -> Vec<_> {
+            builder
+                .active_views
+                .iter()
+                .map(|view| (view.symbol, view.slot))
+                .collect()
+        };
+        let entry_views = views(self);
         if !self.loops.is_empty()
-            || !self.active_views.is_empty()
+            || entry_views.iter().any(|(viewed, _)| *viewed == symbol)
             || !self.pending_views.is_empty()
             || !self.pending_call_loans.is_empty()
             || !self.temporaries.is_empty()
@@ -266,7 +277,7 @@ impl Builder<'_, '_> {
         self.sync_dead();
         if !self.dead.contains(&symbol)
             || !self.temporaries.is_empty()
-            || !self.active_views.is_empty()
+            || views(self) != entry_views
             || !self.pending_views.is_empty()
             || !self.pending_call_loans.is_empty()
             || !self.short_ranges.is_empty()
@@ -278,6 +289,98 @@ impl Builder<'_, '_> {
         self.enter(present);
         let available = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
         self.dead.insert(symbol);
+        self.push(ROp::Alias { source: available }, vec![result], span)?;
+        self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
+        self.goto(join, span)?;
+        self.enter(join);
+        Ok(Lowered::Value(result))
+    }
+}
+
+impl Builder<'_, '_> {
+    /// SPEC-0921: joins an owned nullable call temporary with its fallback. The null
+    /// edge retires the empty wrapper before evaluating the fallback; the present edge
+    /// takes the payload out of the temporary and delivers it as the Elvis result.
+    pub(super) fn owned_call_temporary_elvis_join(
+        &mut self,
+        expression: ExpressionId,
+        left: ExpressionId,
+        right: ExpressionId,
+        source: ExpressionId,
+        payload: UnitTypeId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let views = |builder: &Self| -> Vec<_> {
+            builder
+                .active_views
+                .iter()
+                .map(|view| (view.symbol, view.slot))
+                .collect()
+        };
+        let entry_views = views(self);
+        if !self.loops.is_empty()
+            || !self.pending_views.is_empty()
+            || !self.pending_call_loans.is_empty()
+            || !self.temporaries.is_empty()
+            || !self.short_ranges.is_empty()
+            || !self.index_receiver_loans.is_empty()
+        {
+            return Err(invalid());
+        }
+        let owner = self.required(left)?.ok_or_else(invalid)?;
+        // Grouping parentheses register the same owner under each group node.
+        let aliases = self.temporaries.clone();
+        if aliases.get(&self.unit(source)) != Some(&owner)
+            || aliases.values().any(|slot| *slot != owner)
+        {
+            return Err(invalid());
+        }
+        let inner = self.ssa_type(payload, span)?;
+        let ty = EntityType::Value(inner);
+        let absent = self.body.block();
+        let present = self.body.block();
+        let join = self.body.block();
+        let result = self.body.slot(ty);
+        let proof = self.body.slot(EntityType::Loan {
+            kind: crate::ssa::model::LoanKind::Shared,
+            target: inner,
+        });
+        self.body.blocks[present.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null: absent,
+                when_non_null: present,
+            },
+            span,
+        )?;
+        let control = self.unit(expression);
+        self.enter(absent);
+        // This edge proves the wrapper holds no payload to destroy.
+        self.push(ROp::Drop { owner }, Vec::new(), span)?;
+        self.temporaries.clear();
+        let fallback = self.required(right)?.ok_or_else(invalid)?;
+        self.deliver(right);
+        self.push(ROp::Alias { source: fallback }, vec![result], span)?;
+        self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
+        if !self.temporaries.is_empty()
+            || views(self) != entry_views
+            || !self.pending_views.is_empty()
+            || !self.pending_call_loans.is_empty()
+            || !self.short_ranges.is_empty()
+            || !self.index_receiver_loans.is_empty()
+        {
+            return Err(invalid());
+        }
+        self.goto(join, span)?;
+        self.enter(present);
+        self.temporaries = aliases;
+        let available = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
+        self.deliver(left);
+        if !self.temporaries.is_empty() {
+            return Err(invalid());
+        }
         self.push(ROp::Alias { source: available }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
         self.goto(join, span)?;

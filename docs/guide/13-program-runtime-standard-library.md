@@ -1,8 +1,8 @@
-# Koven v0.70：程序入口、Runtime 与标准库
+# Koven v0.72：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -29,6 +29,8 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   [Abort 输出合同](09-nullability-errors.md#abort-输出合同) abort。
 - **join**：`fun <T> Thread<T>.join(): T` 消费 handle，阻塞到 body 返回并交付其结果。
 - **隐式 join**：`Thread<T>` 尚未 join 就被析构时，析构过程阻塞到该线程结束，并析构其结果。
+  `Thread<T>` 是[资源类型](10-ownership-borrowing-drop.md)（v0.71）：未 join 的句柄在词法作用域结束时按声明
+  逆序隐式 join，不在最后一次使用后提前析构。
   v1 不提供 detach。因此函数返回时，它创建并仍持有的线程都已结束。
 - **channel**：`fun <T> channel(): Channel<T>`，其中
   `value class Channel<T>(val sender: Sender<T>, val receiver: Receiver<T>)`，通常按名解构使用。
@@ -38,6 +40,10 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`；
   - `Receiver<T>` 不可复制。`T` 满足 `Transferable` 时，`Sender<T>` 与 `Receiver<T>` 满足
     `Transferable`；`Thread<T>` 不满足。
+  - **端点析构轨道**：`Sender<T>` 与 `Receiver<T>` 端点本身是**非资源 MoveOnly 值**（不归入
+    `Thread<T>` 的词法资源轨道，见[双轨析构策略](10-ownership-borrowing-drop.md#双轨析构策略纯内存与资源类型)），
+    按最后一次使用后关闭，避免同作用域持有 `Sender` 的线程循环 `receive()` 等待 `null` 时死锁；
+    接收端析构时仍按入队顺序析构队列中尚未消费的元素（不因此将端点本身提升为词法资源）。
 - **可见性**：`join` 返回时，线程中的全部写入对调用者可见；`send` 之前的写入，对收到该值的
   `receive` 之后可见。
 - 任何线程中的 abort 都终止整个进程。`Shareable`、共享/别名原语、`Mutex`、原子类型、
@@ -189,8 +195,8 @@ String 的既有核心操作如下；本版新增表面见[文本字节与严格
 - 标准 `error(message: String): Nothing` 必须先按普通求值/借用规则形成 message，再进入既有
   abort effect；输出与失败边界遵守 [Abort 输出合同](09-nullability-errors.md#abort-输出合同)。
 
-除下文明确启用的文本表面外，不发布 length、任意索引、builder、用户构造器、可变 buffer、
-intern 或隐式共享。Display 与字符串插值沿用 [Guide03](03-types-generics.md#值语义能力) 和
+除下文明确启用的文本表面（包括仅经 `buildString` 作用域受控提供的 `StringBuilder`，用户不可直接构造，L0143）外，不发布
+`length`、任意索引、通用可变 buffer、用户构造器、intern 或隐式共享。Display 与字符串插值沿用 [Guide03](03-types-generics.md#值语义能力) 和
 [Guide04](04-expressions-operators.md) 的已启用规则；实现不足必须明确拒绝，不能用旧禁令取消规范。
 
 ### 运行时和编译阶段边界

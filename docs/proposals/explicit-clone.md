@@ -110,7 +110,7 @@ fun makeTask(name: String): () -> String {
 
 ### 4.4 不是 `const val` 的替代
 
-`const val` 的使用点会重新物化 String temporary owner（[关联常量](../guide/05-declarations-callables.md#36-无运行时存储的关联常量与封闭求值)），
+`const val` 的使用点会重新物化 String temporary owner（[关联常量](../guide/05-declarations-callables.md#无运行时存储的关联常量与封闭求值)），
 因此常量场景不需要 `clone()`。`clone()` 服务的是**运行时字符串**。
 
 ## 5. 范围边界

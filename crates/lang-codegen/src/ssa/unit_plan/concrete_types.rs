@@ -543,7 +543,8 @@ pub(in crate::ssa::unit_plan) mod deinit {
             schedule_layout(typed, *key, pending, visited, span)?;
             return schedule_layout(typed, *value, pending, visited, span);
         }
-        // Box, Rc and sequential storage can all drop their payload.
+        // Box, Rc and sequential storage can all drop their payload; SPEC-0918 Thread drops
+        // its joined result.
         // The visited set also terminates traversal through indirect edges.
         if let Some(UnitTypeKind::Intrinsic {
             constructor,
@@ -553,6 +554,9 @@ pub(in crate::ssa::unit_plan) mod deinit {
                 constructor,
                 IntrinsicTypeConstructor::Box
                     | IntrinsicTypeConstructor::Rc
+                    | IntrinsicTypeConstructor::Thread
+                    | IntrinsicTypeConstructor::Sender
+                    | IntrinsicTypeConstructor::Receiver
                     | IntrinsicTypeConstructor::Array
                     | IntrinsicTypeConstructor::List
                     | IntrinsicTypeConstructor::MutableList
@@ -586,6 +590,16 @@ pub(in crate::ssa::unit_plan) mod deinit {
                 .flatten()
             {
                 schedule_layout(typed, payload, pending, visited, span)?;
+            }
+            return Ok(());
+        }
+        // SPEC-0919：没有自身 deinit 的泛型 value class（如 `Channel<T>`）只需调度其具体字段。
+        if nominal.kind() == NominalKind::ValueClass
+            && !arguments.is_empty()
+            && nominal.deinit().is_none()
+        {
+            for field in resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)? {
+                schedule_layout(typed, field, pending, visited, span)?;
             }
             return Ok(());
         }

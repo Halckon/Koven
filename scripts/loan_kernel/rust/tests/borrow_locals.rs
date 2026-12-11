@@ -2,7 +2,7 @@
 //! 终止点由宿主放置，这里按前端规则手工放置，检查内核在开闭序列下的冲突判定。
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{
-    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
 use koven_offline_kernel::ownership::{check_flow, linear_diagnostics};
 
@@ -26,6 +26,7 @@ fn arg(local: usize, pos: usize) -> Argument {
     Argument {
         local,
         span: at(pos),
+        field: None,
     }
 }
 
@@ -68,6 +69,7 @@ fn input(blocks: Vec<Block>) -> Input {
         ty: 0,
         mutable: true,
         scoped,
+        root: Root::Owned,
     };
     let modes = [Mode::Shared, Mode::Own, Mode::Inout];
     Input {

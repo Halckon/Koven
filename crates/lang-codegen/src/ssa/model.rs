@@ -160,6 +160,13 @@ impl SequentialContainerKind {
     }
 }
 
+/// SPEC-0919：channel 端点的一侧。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum ChannelEnd {
+    Sender,
+    Receiver,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum SsaTypeKind {
     Unit,
@@ -239,6 +246,17 @@ pub(crate) enum SsaTypeKind {
         signature: CallableSignature,
     },
     ScopedOwningCallable,
+    /// SPEC-0918 `Thread<T>`：`{平台句柄, 启动包指针}`，布局只依赖 `result`（ADR-0045 第 2 层）。
+    /// 启动包 `{T 结果槽, C 闭包}` 的结果槽在偏移 0，join 与 drop 不需要具体闭包类型。
+    Thread {
+        result: SsaTypeId,
+    },
+    /// SPEC-0919 `Sender<T>`/`Receiver<T>`：指向共享 channel 状态的指针，元素类型决定队列与析构代码
+    /// （ADR-0045 切片 3）。
+    ChannelEndpoint {
+        element: SsaTypeId,
+        end: ChannelEnd,
+    },
     ConcreteClosure {
         name: String,
         signature: CallableSignature,

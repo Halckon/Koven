@@ -55,7 +55,7 @@ impl Input {
             self.source_len,
             self.types.len(),
             crate::input::DuplicateFields::Reject,
-            self.fields.iter().map(|&field| (field, None)),
+            self.fields.iter().map(|&field| (field, None::<bool>)),
         )
         .map_err(Failure::Invalid)?;
         for param in &self.parameters {

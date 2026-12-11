@@ -5,12 +5,14 @@
 //! report an internal dispatch violation, never a user-source path.
 mod aggregate;
 mod call;
+mod channel;
 mod container;
 mod heap;
 mod numeric_conversion;
 mod place;
 mod scalar;
 mod text;
+mod thread;
 
 use super::*;
 
@@ -160,6 +162,15 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::SharedReferenceFollow { .. }
             | Operation::SharedPayloadLoan { .. } => {
                 self.lower_instruction_heap(instruction, results)?
+            }
+            Operation::ThreadSpawn { .. } | Operation::ThreadJoin { .. } => {
+                self.lower_instruction_thread(instruction, results)?
+            }
+            Operation::ChannelOpen { .. }
+            | Operation::ChannelSend { .. }
+            | Operation::SenderClone { .. }
+            | Operation::ChannelReceive { .. } => {
+                self.lower_instruction_channel(instruction, results)?
             }
             Operation::ContainerConstruct { .. }
             | Operation::ContainerGenerate { .. }

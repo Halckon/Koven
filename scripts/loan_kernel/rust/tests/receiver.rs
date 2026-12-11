@@ -16,10 +16,12 @@ fn call(source: &str, operand: usize, activation: usize, effect: Effect) -> Inpu
         receiver: Argument {
             local: 0,
             span: token(source, 284, "worker"),
+            field: None,
         },
         operand: Argument {
             local: 0,
             span: token(source, operand, "worker"),
+            field: None,
         },
         activation: token(source, activation, ")"),
         effect,

@@ -1,6 +1,8 @@
 //! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
 use crate::Failure;
-use crate::input::{Argument, BlockId, Edge, Field, Input, Mode, Op, Span, TypeClass};
+use crate::input::{
+    Argument, BlockId, Edge, Field, FieldPlace, Input, Mode, Op, Root, Span, TypeClass,
+};
 use std::collections::VecDeque;
 
 #[derive(Debug)]
@@ -108,7 +110,20 @@ fn validate_call(
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
-        let ty = if param.mode == Mode::Shared
+        let ty = if let Some(FieldPlace { field, .. }) = arg.field {
+            // 一级字段实参：只借用，不交付；字段属于根的类型，形参取字段类型。
+            if borrowed_field.is_some() || param.mode == Mode::Own {
+                return Err(Failure::Invalid(
+                    "only shared or inout call arguments borrow a field",
+                ));
+            }
+            if field.owner != local.ty {
+                return Err(Failure::Invalid(
+                    "projected field belongs to a different owner type",
+                ));
+            }
+            field.ty
+        } else if param.mode == Mode::Shared
             && let Some(field) = borrowed_field
         {
             if local.ty != field.owner {
@@ -134,6 +149,34 @@ fn validate_call(
     Ok(())
 }
 
+/// 调用实参的字段身份：同一声明在同一所属类型中只占一个身份与一种可写规则，重叠判定按身份相等进行。
+fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
+    let fields: Vec<FieldPlace> = input
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.op {
+            Op::CallUnit { arguments, .. } => Some(arguments),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|argument| argument.field)
+        .collect();
+    if fields.is_empty() {
+        return Ok(());
+    }
+    crate::input::validate_field_table(
+        input.source_len,
+        input.types.len(),
+        crate::input::DuplicateFields::AllowIdentical,
+        // 同一声明的可写规则须一致。
+        fields
+            .into_iter()
+            .map(|place| (place.field, Some(place.access))),
+    )
+    .map_err(Failure::Invalid)
+}
+
 /// 结构和位置检查覆盖所有块，包括不可达块。
 pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
     let mut outside_profile = Vec::new();
@@ -146,6 +189,14 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
         .any(|local| local.ty >= input.types.len())
     {
         return Err(Failure::Invalid("invalid local type"));
+    }
+    // Exclusive 根可整值替换，Shared 根不可；两者都绑定调用者的 place，从入口开放。
+    if input.locals.iter().any(|local| match local.root {
+        Root::Owned => false,
+        Root::Exclusive => !local.mutable || local.scoped,
+        Root::Shared => local.mutable || local.scoped,
+    }) {
+        return Err(Failure::Invalid("根能力与可变性或寿命不符"));
     }
     if input
         .callees
@@ -180,6 +231,9 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     }
                 }
                 Op::ReplaceFrom { source, to } => {
+                    if source.field.is_some() {
+                        return Err(Failure::Invalid("资源赋值的 RHS 只能是整个局部"));
+                    }
                     let (Some(rhs), Some(target)) =
                         (input.locals.get(source.local), input.locals.get(to))
                     else {
@@ -232,7 +286,10 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 } => {
                     validate_call(input, callee, arguments, statement.span, None)?;
                 }
-                // 由下方的借用局部根表统一校验。
+                // 借用局部按根记录，由下方的借用局部根表统一校验。
+                Op::BorrowOpen { source, .. } if source.field.is_some() => {
+                    return Err(Failure::Invalid("借用局部的来源只能是整个局部"));
+                }
                 Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
             }
         }
@@ -241,6 +298,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
         }
     }
     crate::ownership::borrows::roots(input)?;
+    validate_argument_fields(input)?;
     // 所有块的引用和区间均已查过。仅在有范围外的操作时才检查它们是否可达。
     if !outside_profile.is_empty() {
         let mut reached = vec![false; input.blocks.len()];
@@ -263,6 +321,12 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     validate_structure(input)?;
     if crate::ownership::borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
+    }
+    // 借用根不由本函数析构，清理计划不表达。
+    if input.locals.iter().any(|local| local.root != Root::Owned) {
+        return Err(Failure::Unsupported(
+            "Inout 与 Borrow 形参根只由 check_flow 检查",
+        ));
     }
     if input
         .locals
@@ -331,7 +395,7 @@ pub(crate) fn validated_dag_order(input: &Input) -> Result<Vec<BlockId>, Failure
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::{Block, Local, Mode, Parameter, Statement};
+    use crate::input::{Block, Local, Mode, Parameter, Root, Statement};
 
     const END: Span = Span { start: 8, end: 8 };
 
@@ -344,6 +408,7 @@ mod tests {
                 Local {
                     ty: 0,
                     scoped: false,
+                    root: Root::Owned,
                     mutable: true
                 };
                 2
@@ -492,6 +557,7 @@ mod tests {
         Argument {
             local,
             span: Span { start, end },
+            field: None,
         }
     }
 

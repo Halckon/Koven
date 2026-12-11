@@ -143,6 +143,17 @@ mod final_debug_artifacts;
 #[path = "native_cli/resource_scope_drop.rs"]
 mod resource_scope_drop;
 
+#[path = "native_cli/channel_frontend.rs"]
+mod channel_frontend;
+#[path = "native_cli/channel_native.rs"]
+mod channel_native;
+#[path = "native_cli/lambda_return_inference.rs"]
+mod lambda_return_inference;
+#[path = "native_cli/thread_frontend.rs"]
+mod thread_frontend;
+#[path = "native_cli/thread_native.rs"]
+mod thread_native;
+
 use std::{
     ffi::OsStr,
     fs,

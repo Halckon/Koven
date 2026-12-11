@@ -87,6 +87,7 @@ mod integer_range;
 mod integer_range_kani;
 #[cfg(test)]
 mod integer_range_tests;
+mod intrinsic_type;
 mod iteration;
 mod literal_value;
 mod literal_value_kernel;
@@ -160,6 +161,7 @@ pub use container::*;
 pub use error::TypeCheckingError;
 pub use integer::*;
 pub use integer_range::*;
+pub use intrinsic_type::IntrinsicTypeConstructor;
 pub use iteration::*;
 pub use literal_value::{float_literal_core, integer_literal_magnitude};
 pub use map_descriptor::*;
@@ -306,7 +308,29 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     let comparable = names
         .declare_type("Comparable")
         .expect("the Comparable capability name must remain unique");
+    // SPEC-0915：koven.concurrent 的隐藏类型与 spawn 原语继续追加在末尾。
+    let concurrent = names.register_concurrent_names();
     let mut types = TypeEnvironment::new(&names);
+    for (symbol, constructor) in [
+        (concurrent.thread, IntrinsicTypeConstructor::Thread),
+        (concurrent.sender, IntrinsicTypeConstructor::Sender),
+        (concurrent.receiver, IntrinsicTypeConstructor::Receiver),
+    ] {
+        types
+            .bind_intrinsic(symbol, constructor)
+            .expect("koven.concurrent type symbols must match their type environment");
+    }
+    for (symbol, callable) in [
+        (concurrent.spawn, IntrinsicCallable::ThreadSpawn),
+        (concurrent.channel_open, IntrinsicCallable::ChannelOpen),
+        (concurrent.send, IntrinsicCallable::ChannelSend),
+        (concurrent.clone, IntrinsicCallable::SenderClone),
+        (concurrent.receive, IntrinsicCallable::ChannelReceive),
+    ] {
+        types
+            .bind_intrinsic_callable(symbol, callable)
+            .expect("koven.concurrent callable symbols must match their type environment");
+    }
     types
         .bind_capability(equatable, Capability::Equatable)
         .expect("the Equatable capability symbol must match its type environment");
@@ -480,6 +504,14 @@ mod tests {
             "stdErrorWrite",
             "Equatable",
             "Comparable",
+            "Thread",
+            "concurrentThreadSpawn",
+            "Sender",
+            "Receiver",
+            "concurrentChannelOpen",
+            "Sender.send",
+            "Sender.clone",
+            "Receiver.receive",
         ]);
         let actual = first_names
             .symbols()
@@ -585,6 +617,28 @@ mod tests {
         assert!(
             first_names
                 .lookup(crate::name_resolution::Namespace::Value, "stdOutputWrite")
+                .is_none()
+        );
+        // SPEC-0915：Thread 与 spawn 原语有编译器绑定，但都不进入全局查找。
+        assert_eq!(
+            binding("Thread"),
+            &ExternalTypeBinding::Intrinsic(IntrinsicTypeConstructor::Thread)
+        );
+        assert_eq!(
+            binding("concurrentThreadSpawn"),
+            &ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::ThreadSpawn)
+        );
+        assert!(
+            first_names
+                .lookup(crate::name_resolution::Namespace::Type, "Thread")
+                .is_none()
+        );
+        assert!(
+            first_names
+                .lookup(
+                    crate::name_resolution::Namespace::Value,
+                    "concurrentThreadSpawn"
+                )
                 .is_none()
         );
         let error = first_names

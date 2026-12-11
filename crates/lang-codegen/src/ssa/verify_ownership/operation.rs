@@ -255,6 +255,12 @@ pub(super) fn apply_operation(
                 errors,
             );
         }
+        Operation::ChannelOpen { .. }
+        | Operation::ChannelSend { .. }
+        | Operation::SenderClone { .. }
+        | Operation::ChannelReceive { .. } => {
+            channel::apply(module, function, instruction, aliases, state, errors);
+        }
         Operation::SharedRetain { owner } | Operation::SharedPayloadPlace { owner } => {
             match owner {
                 EntityId::Value(owner) => {
@@ -765,7 +771,10 @@ pub(super) fn apply_operation(
                 ));
             }
         }
-        Operation::Consume { owner } | Operation::BoxUnbox { owner } => {
+        Operation::Consume { owner }
+        | Operation::BoxUnbox { owner }
+        | Operation::ThreadSpawn { closure: owner }
+        | Operation::ThreadJoin { thread: owner } => {
             consume_value(
                 module,
                 function,

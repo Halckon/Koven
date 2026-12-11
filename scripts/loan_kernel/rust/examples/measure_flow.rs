@@ -2,7 +2,9 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
-use koven_offline_kernel::input::{Block, Edge, Input, Local, Op, Span, Statement, TypeClass};
+use koven_offline_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+};
 use koven_offline_kernel::{cleanup, graph, ownership};
 
 const SITE: Span = Span { start: 0, end: 1 };
@@ -29,6 +31,7 @@ fn empty_chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input 
                 ty: 0,
                 mutable: false,
                 scoped: false,
+                root: Root::Owned,
             };
             slot_count
         ],

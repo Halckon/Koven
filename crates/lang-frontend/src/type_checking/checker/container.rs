@@ -144,7 +144,12 @@ impl Checker<'_> {
                 IntrinsicCallable::Replace
                 | IntrinsicCallable::Swap
                 | IntrinsicCallable::RangeView
-                | IntrinsicCallable::Primitive(_) => return Ok(None),
+                | IntrinsicCallable::Primitive(_)
+                | IntrinsicCallable::ThreadSpawn
+                | IntrinsicCallable::ChannelOpen
+                | IntrinsicCallable::ChannelSend
+                | IntrinsicCallable::SenderClone
+                | IntrinsicCallable::ChannelReceive => return Ok(None),
             };
             return self
                 .check_list_form_construction(call, kind, expected)
@@ -449,7 +454,10 @@ impl Checker<'_> {
             | IntrinsicTypeConstructor::Rc
             | IntrinsicTypeConstructor::Map
             | IntrinsicTypeConstructor::MutableMap
-            | IntrinsicTypeConstructor::View => None,
+            | IntrinsicTypeConstructor::View
+            | IntrinsicTypeConstructor::Thread
+            | IntrinsicTypeConstructor::Sender
+            | IntrinsicTypeConstructor::Receiver => None,
         }
     }
 

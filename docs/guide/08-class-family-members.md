@@ -1,8 +1,8 @@
-# Koven v0.70：Class Family、成员与 Receiver
+# Koven v0.72：Class Family、成员与 Receiver
 
-> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Value Class
 
@@ -56,7 +56,7 @@ class Node(var value: Int, var next: Node?)    // 引用语义：堆分配，遵
   构造时按 `ParameterMode::Value` 交付但不重复写 `own`。这只是存储声明的专用语法，不允许
   普通 callable 用 `val` / `var` 代替 `own`，也不改变无标记 callable 参数的 Borrow 默认值。
 - **字段访问不允许隐式部分移动**：`aggregate.field` 是一个 place。`Copyable` 字段可复制
-  读取；字段 place 可以在调用实参中被借用（`Borrow` 契约，标注可选）或（字段可变时）被
+  读取；字段 place 可以在调用实参中被借用（`Borrow` 契约，调用点不写标注）或（字段可变时）被
   `Inout` 契约借用（标注必须）。v1 禁止用普通字段读取从聚合中移出不可复制字段：不可复制
   聚合只能整体移动，或按[局部结构化解构](11-copyability-layout-construction.md#局部结构化解构)
   一次性完整消费；不能产生需要追踪“哪些字段已经移走”的部分移动状态。
@@ -139,12 +139,12 @@ val p = Point.origin()
   `companion object { ... }` 与 `companion object Name` 由 Parser 以 L0077 拒绝，并给出删除 `object` 的修正建议；
 - body 只允许 `const val` 与关联函数，不允许普通 `val` / `var`、嵌套类型或初始化块；
 - 关联函数可以执行普通运行时代码、构造对象并返回 `Result`，但没有 `this`，也不能直接读取
-  实例字段；`const val` 遵循[关联常量规则](05-declarations-callables.md#36-无运行时存储的关联常量与封闭求值)，不改变关联函数体；
+  实例字段；`const val` 遵循[关联常量规则](05-declarations-callables.md#无运行时存储的关联常量与封闭求值)，不改变关联函数体；
 - companion 不实现接口，不捕获 enclosing 类型参数。泛型关联函数必须自行声明类型参数，
   例如 `fun <T> identity(own value: T): T = value`；这里必须显式取得可能为 MoveOnly 的 `T`
   才能把它作为 owned 返回值交付。这里不使用 `Box<T>` 作为示例，因为
   [内建 `Box` 的实参边界](11-copyability-layout-construction.md#内建-box-身份与实参边界)
-  要求实参是具体 `value class`，未约束的 `T` 不能证明这一点；
+  要求实参是具体 `value class` 或 `enum class`，未约束的 `T` 不能证明这一点；
 - `Type.member` 在名称解析后可以指向关联函数符号；它不分配 singleton、不生成初始化 guard，
   也没有退出时析构。常量选择与物化见
   [常量阶段交接](15-conformance-and-staging.md#const-val-的阶段交接)。
@@ -289,7 +289,7 @@ L0099/L0100（contract）、L0131–L0135（move/loan/mutable place），不得�
 ```ebnf
 visibility_modifier = "public" | "internal" | "private" ;
 declaration_modifiers = [ visibility_modifier ] ;
-method_modifiers = [ visibility_modifier ], [ "override" ] ;
+/* method_modifiers、class_member、interface_member、object_member、enum_member 与 deinit_declaration 见下文 Receiver Grammar 唯一权威产生式 */
 
 simple_declaration = declaration_modifiers,
                      ( variable_declaration | constant_declaration
@@ -330,19 +330,14 @@ interface_body = "{", [ interface_member,
 object_body = "{", [ object_member,
               { member_separator, object_member } ], [ member_separator ], "}" ;
 
-class_member = method_modifiers, function_declaration
-             | declaration_modifiers, companion_block ;
-interface_member = [ "public" ], function_declaration
-                 | declaration_modifiers, companion_block ;
-object_member = method_modifiers, function_declaration
-              | declaration_modifiers, constant_declaration ;
+/* class_member、interface_member、object_member、enum_member 与 deinit_declaration 见下文 Receiver Grammar，避免重复定义 */
 
 companion_block = "companion", companion_body ;
 companion_body = "{", [ companion_member,
                  { member_separator, companion_member } ],
                  [ member_separator ], "}" ;
 companion_member = declaration_modifiers, constant_declaration
-                 | declaration_modifiers, function_declaration ;
+                 | declaration_modifiers, function_definition ;
 
 enum_body = "{", enum_variant, { ",", enum_variant },
             ( "}" | ";", enum_member,
@@ -350,14 +345,12 @@ enum_body = "{", enum_variant, { ",", enum_variant },
 enum_variant = Identifier, [ "(", enum_variant_parameter,
                { ",", enum_variant_parameter }, ")" ] ;
 enum_variant_parameter = Identifier, ":", type_ref ;
-enum_member = method_modifiers, function_declaration
-            | declaration_modifiers, companion_block ;
 
 member_separator = trivia_with_line_break | trivia*, ";", trivia* ;
 ```
 
 `type_parameter_list` 与 `type_ref` 复用[类型语法](03-types-generics.md#typeref-与函数类型语法)，
-`function_declaration` 与 `constant_declaration` 复用[声明语法](05-declarations-callables.md#声明语法)；
+`function_declaration`、`function_definition` 与 `constant_declaration` 复用[声明语法](05-declarations-callables.md#声明语法)（成员与 companion 方法直接复用不含前置 `receiver_mode` 的 `function_definition`，保证每个函数声明至多解析一次接收者修饰符）；
 不得为成员复制第二套 callable 参数、返回标注或 TypeRef AST。
 
 ### 声明头、构造器字段与修饰符
@@ -374,11 +367,10 @@ member_separator = trivia_with_line_break | trivia*, ";", trivia* ;
 - `public` / `internal` / `private` 可作为顶层声明、class-family、构造器字段、普通成员与
   companion 成员的单一 visibility；省略精确表示 `public`。Phase 1 保存显式 token 与缺省
   的差异，文件私有、package 可见和成员访问检查属于 Phase 2。
-- 修饰符顺序固定为 visibility 后接可选 `override`。`override` 只接受在 class/value/enum/
+- 修饰符顺序固定为 visibility 后接可选 `override` 及实例方法可选 receiver mode（`borrow`/`inout`/`own`，见下文[Receiver Grammar](#receiver-grammar)）。`override` 只接受在 class/value/enum/
   object 的实例成员函数上；interface 成员只允许省略 visibility 或显式 `public`。顶层
-  `override`、重复/逆序 visibility、`extern`、`operator`、`unsafe`、`own`、`nocopy` 及其他
-  未列修饰符均为 unsupported class-family form，不能由名称或 Kotlin 经验补齐。这里拒绝的
-  `own` 是成员声明的修饰符位置；成员函数参数列表内的 `own parameter: T` 仍按
+  `override`、重复/逆序 visibility、`extern`、`operator`、`unsafe`、`nocopy`、除[声明语法](05-declarations-callables.md#声明语法)受限标准库 `borrow` 扩展（如 `borrow fun String.byteLength()`）外出现在非实例方法位置的 receiver marker 及其他
+  未列修饰符均为 unsupported class-family form，不能由名称或 Kotlin 经验补齐。成员函数参数列表内的 `own parameter: T` 仍按
   [声明语法](05-declarations-callables.md#声明语法)合法。
 - `class`、`value class`、`enum class` 与具名 `object` 的 supertype list 在 Phase 1 保存
   TypeRef 源码顺序；interface 的同形列表表示父接口。Phase 2 必须证明每项都是接口，Koven
@@ -468,23 +460,24 @@ method_receiver_mode = "borrow" | "inout" | "own" ;
 method_modifiers = [ visibility_modifier ], [ "override" ],
                    [ method_receiver_mode ] ;
 
-class_member = method_modifiers, function_declaration
+class_member = method_modifiers, function_definition
              | deinit_declaration
              | declaration_modifiers, companion_block ;
 deinit_declaration = "deinit", "(", ")", block ;
 interface_member = [ "public" ], [ method_receiver_mode ],
-                   function_declaration
+                   function_definition
                  | declaration_modifiers, companion_block ;
-object_member = method_modifiers, function_declaration
+object_member = method_modifiers, function_definition
               | declaration_modifiers, constant_declaration ;
-enum_member = method_modifiers, function_declaration
+enum_member = method_modifiers, function_definition
             | declaration_modifiers, companion_block ;
 ```
 
 - 固定顺序是 visibility、`override`、receiver mode、`fun`；缺省 receiver mode 与显式
   `borrow` 保留不同源码 Span，但后续统一规范化为 Borrow。重复、逆序、marker 后缺 `fun`
   继续使用 L0076/L0077 与既有 owner-aware member recovery，不新增 Parser 错误码。
-- receiver marker 只在 class/value/interface/enum/object 的 instance-function slot 提交。顶层
+- receiver marker 只在 class/value/interface/enum/object 的 instance-function slot 提交
+  （受限标准库 `borrow` 扩展例外见[声明语法](05-declarations-callables.md#声明语法)）。普通顶层
   function、companion member、field、constant、classifier 与其他声明位置仍定向拒绝，不能把
   marker 解释为函数名或普通参数 mode。
 - object 的 Borrow/Inout/Value 三种显式形态都先进入 AST；其无状态 singleton 只允许 Borrow

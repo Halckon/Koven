@@ -192,7 +192,16 @@ impl BodyChecker<'_> {
                 }
                 // No parameter gets a contextual type when the shape is invalid.
                 let return_type = expectation.child(return_type).resolve(self)?;
-                self.check_lambda_body(source, body, return_type, expected_span, None, &[], None)?;
+                self.check_lambda_body(
+                    source,
+                    body,
+                    return_type,
+                    expected_span,
+                    None,
+                    &[],
+                    None,
+                    false,
+                )?;
                 return Ok(ExpressionCheck {
                     ty: error,
                     falls_through: true,
@@ -230,6 +239,7 @@ impl BodyChecker<'_> {
                 Some(return_type),
                 &inout_parameters,
                 writeback_origin,
+                false,
             )?;
             return Ok(ExpressionCheck {
                 ty: function,
@@ -245,7 +255,7 @@ impl BodyChecker<'_> {
             )?;
             let error = self.error_type();
             self.set_span_symbol(source, opener_span, error);
-            self.check_lambda_body(source, body, error, None, None, &[], None)?;
+            self.check_lambda_body(source, body, error, None, None, &[], None, false)?;
             return Ok(ExpressionCheck {
                 ty: error,
                 falls_through: true,
@@ -261,6 +271,7 @@ impl BodyChecker<'_> {
                 None,
                 &[],
                 writeback_origin,
+                true,
             )?;
             let ty = if self.is_error(body.ty) || self.is_deferred(body.ty) {
                 body.ty
@@ -285,7 +296,7 @@ impl BodyChecker<'_> {
         for &parameter_span in parameter_spans {
             self.set_span_symbol(source, parameter_span, error);
         }
-        self.check_lambda_body(source, body, error, None, None, &[], None)?;
+        self.check_lambda_body(source, body, error, None, None, &[], None, false)?;
         Ok(ExpressionCheck {
             ty: error,
             falls_through: true,
@@ -302,6 +313,7 @@ impl BodyChecker<'_> {
         expected: Option<UnitTypeId>,
         inout_parameters: &[(UnitSymbolId, UnitTypeId)],
         writeback_origin: Option<UnitExpressionId>,
+        collect_returns: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let previous_return_span = self.current_return_span;
         // Creating a lambda does not execute its body. Preserve inbound facts for checking,
@@ -310,6 +322,11 @@ impl BodyChecker<'_> {
         let previous_versions = self.flow_versions.clone();
         let previous_callable_returns = self.pending_callable_returns.take();
         let previous_body_reachability = std::mem::replace(&mut self.body_path_reachable, true);
+        // 收集器只属于当前 callable body：嵌套 lambda 不向外层登记 return。
+        let outer_returns = std::mem::replace(
+            &mut self.lambda_return_values,
+            collect_returns.then(Vec::new),
+        );
         if writeback_origin.is_some() {
             self.pending_callable_returns = Some(PendingCallableReturns::for_closure());
         }
@@ -337,7 +354,13 @@ impl BodyChecker<'_> {
         self.flow_versions = previous_versions;
         self.pending_callable_returns = previous_callable_returns;
         self.body_path_reachable = previous_body_reachability;
-        result
+        let returns = std::mem::replace(&mut self.lambda_return_values, outer_returns);
+        match (result, returns) {
+            (Ok(checked), Some(returns)) => {
+                self.join_lambda_results(source, body, checked, &returns)
+            }
+            (result, _) => result,
+        }
     }
 }
 

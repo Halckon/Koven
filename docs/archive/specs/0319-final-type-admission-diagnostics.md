@@ -7,7 +7,7 @@
 | 状态 | done |
 | Goal ID | `KOV-P2-0319` |
 | 所属 Phase | Phase 2 最终类型资格；Phase 3 前置准入；Phase 6 CLI 诊断 |
-| 语言规范 | [Guide v0.43](../../guide/README.md)、[类型阶段边界](../../guide/03-types-generics.md#基础类型检查与局部推导)、[Result](../../guide/09-nullability-errors.md)、[迭代](../../guide/12-collections-destructuring.md#371-compiler-bound-provider-与执行顺序) |
+| 语言规范 | [Guide v0.43](../../guide/README.md)、[类型阶段边界](../../guide/03-types-generics.md#基础类型检查与局部推导)、[Result](../../guide/09-nullability-errors.md)、[迭代](../../guide/12-collections-destructuring.md#compiler-bound-provider-与执行顺序) |
 | 批准依据 | 2026-10-14 用户确认有限收尾后按 A诊断阶段封闭→B enum实参分类→C List MoveOnly转移追踪推进；有限收尾main CI已通过，按已审合同推进红测与最小修复；真实helper独审与逐名开测许可分别确认 |
 | 前置 Spec | [SPEC-0252](../../archive/specs/0252-basic-unit-ownership-driver.md)、[SPEC-0253](../../archive/specs/0253-single-file-analysis-facade.md)；保留其 raw/recovery 合同 |
 | 基线 | official fetch main `188654603edde5ece3edab114458116c61510371`，tree `ad1e85b00e64aabd832b00218cb17385e1c8ac29`；独立 `fix/spec-0319` |

@@ -1,6 +1,7 @@
 //! `textDocument/completion` 实现：支持真实输入 `.` 错误恢复、词法作用域与导入可见性。
 
 mod companion_constants;
+mod snippet_context;
 
 use std::collections::BTreeMap;
 
@@ -57,7 +58,9 @@ pub(crate) fn completions_at_with_options(
     snippet_support: bool,
 ) -> Vec<CompletionItem> {
     let mut items = compute_completions(snapshot, source_unit, source_id, offset);
-    if snippet_support {
+    if snippet_support
+        && !snippet_context::should_suppress_call_snippet(snapshot, source_id, offset)
+    {
         for item in &mut items {
             let is_payload_enum_ctor = item.kind == Some(CompletionItemKind::ENUM_MEMBER)
                 && item.detail.as_deref().is_some_and(|d| d.starts_with('('));
@@ -831,7 +834,11 @@ fn scope_completions(
     }
 
     // 2b. Cross-package unimported accessible declarations with `additionalTextEdits` auto-import.
+    // Keyed by FQN so distinct packages exporting the same short name are all offered while
+    // same-FQN overloads are deduplicated and already-in-scope names remain shadowed.
+    let mut auto_imports: BTreeMap<String, CompletionItem> = BTreeMap::new();
     if !prefix_lower.is_empty()
+        && !snippet_context::is_inside_import_statement(snapshot, source_id, offset)
         && let Ok(text) = sources.source_text(source_id)
         && let Ok((insert_pos, insert_prefix, insert_suffix)) =
             import_insertion_point(sources, source_id, parsed_file, text)
@@ -862,6 +869,9 @@ fn scope_completions(
             } else {
                 format!("{}.{}", pkg_name.segments().join("."), decl.name())
             };
+            if auto_imports.contains_key(&fqn) {
+                continue;
+            }
             let base_detail = typed.and_then(|t| decl_detail(decl.id(), t, names));
             let detail = match base_detail {
                 Some(d) => Some(format!("{d} (import {fqn})")),
@@ -871,13 +881,13 @@ fn scope_completions(
                 Range::new(insert_pos, insert_pos),
                 format!("{insert_prefix}import {fqn}{insert_suffix}"),
             );
-            items.insert(
-                decl.name().to_owned(),
+            auto_imports.insert(
+                fqn.clone(),
                 CompletionItem {
                     label: decl.name().to_owned(),
                     kind: Some(decl_completion_kind(decl, typed)),
                     detail,
-                    sort_text: Some(format!("2z_{}", decl.name())),
+                    sort_text: Some(format!("2z_{}_{fqn}", decl.name())),
                     additional_text_edits: Some(vec![edit]),
                     ..CompletionItem::default()
                 },
@@ -885,7 +895,10 @@ fn scope_completions(
         }
     }
 
-    items.into_values().collect()
+    items
+        .into_values()
+        .chain(auto_imports.into_values())
+        .collect()
 }
 
 fn decl_detail(

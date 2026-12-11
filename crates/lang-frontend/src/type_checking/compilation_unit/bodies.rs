@@ -467,6 +467,8 @@ pub(crate) struct CompilationUnitTypeParts {
     pub(crate) ownership_primitives: Vec<UnitOwnershipPrimitiveDescriptor>,
     pub(crate) box_value_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     pub(crate) box_unbox_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
+    /// SPEC-0915：`Thread.join()` 调用到其按值消费的接收者。
+    pub(crate) thread_join_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     pub(crate) rc_operations: Vec<UnitRcOperationDescriptor>,
     pub(crate) deferred_box_payload_reads:
         BTreeMap<UnitExpressionId, (UnitExpressionId, UnitTypeId)>,
@@ -536,6 +538,7 @@ pub struct CompilationUnitTypes {
     ownership_primitives: Vec<UnitOwnershipPrimitiveDescriptor>,
     box_value_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     box_unbox_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
+    thread_join_receivers: BTreeMap<UnitExpressionId, UnitExpressionId>,
     rc_operations: Vec<UnitRcOperationDescriptor>,
     deferred_box_payload_reads: BTreeMap<UnitExpressionId, (UnitExpressionId, UnitTypeId)>,
     deferred_box_shared_calls: BTreeMap<UnitExpressionId, (DeclarationId, UnitExpressionId)>,

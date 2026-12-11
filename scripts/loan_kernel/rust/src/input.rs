@@ -27,6 +27,20 @@ pub struct Local {
     pub mutable: bool,
     /// 根槽从入口开放；显式寿命槽由 StorageLive 开启、StorageDead 关闭。
     pub scoped: bool,
+    pub root: Root,
+}
+
+/// 局部作为 place 根的能力。Inout 与 Borrow 形参槽绑定调用者的 place：入口已初始化（由宿主在入口
+/// 块发出 `Init`，内核不另行检查）、不由本函数析构，都不能移出其中的 MoveOnly 值（Guide 10，前端
+/// L0133）。只有 `check_flow` 接受这两类根，清理计划等其余分析报告不支持。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Root {
+    /// 局部与 Own 形参：拥有其值。
+    Owned,
+    /// Inout 形参槽：可整值替换与独占再借，必须可变。
+    Exclusive,
+    /// Borrow 形参槽：只能共享使用，不可变。
+    Shared,
 }
 
 /// Phase 2 已解析的形参传递模式。
@@ -59,18 +73,36 @@ pub struct Field {
     pub span: Span,
 }
 
+/// 调用实参所借的一级字段及其可写规则。
+#[derive(Clone, Copy, Debug)]
+pub struct FieldPlace {
+    pub field: Field,
+    pub access: FieldAccess,
+}
+
+/// 字段的可写规则（前端 L0134），由字段声明与其所属类型决定；同一声明在一份输入中只有一种规则。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FieldAccess {
+    /// `val` 字段：不可写。
+    ReadOnly,
+    /// 普通 class 的 `var` 字段：独占的是 payload，根能力不是 `Shared` 即可写，不要求根可变。
+    Payload,
+    /// 内联 value、enum 等其余类型的 `var` 字段：根本身可变时可写。
+    Inline,
+}
+
 pub(crate) enum DuplicateFields {
     Reject,
     AllowIdentical,
 }
 
 /// 一张表的声明均来自同一文件。附加标志在同一声明的各实例化间必须一致，
-/// 字段重借交付可写性，返回来源交付稳定性，值用途无需该标志。
-pub(crate) fn validate_field_table(
+/// 字段重借与调用实参交付可写性，返回来源交付稳定性，值用途无需该标志。
+pub(crate) fn validate_field_table<F: Copy + Ord>(
     source_len: usize,
     type_count: usize,
     duplicates: DuplicateFields,
-    fields: impl ExactSizeIterator<Item = (Field, Option<bool>)>,
+    fields: impl ExactSizeIterator<Item = (Field, Option<F>)>,
 ) -> Result<(), &'static str> {
     let mut declarations = Vec::with_capacity(fields.len());
     for (field, flag) in fields {
@@ -104,6 +136,9 @@ pub(crate) fn validate_field_table(
 pub struct Argument {
     pub local: LocalId,
     pub span: Span,
+    /// 调用实参借用的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
+    /// Inout 实参上，其余操作数一律交付整根。Inout 字段的可写性按字段的可写规则与根判定。
+    pub field: Option<FieldPlace>,
 }
 
 #[derive(Clone, Debug)]

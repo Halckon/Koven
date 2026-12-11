@@ -3,12 +3,24 @@ use std::collections::BTreeMap;
 
 use super::FlowEvent;
 use super::slots::{Availability, Slots, set_slot};
-use crate::input::{Argument, Local, LocalId, Mode, Parameter, Span};
+use crate::input::{
+    Argument, FieldAccess, FieldPlace, Local, LocalId, Mode, Parameter, Root, Span,
+};
 
 #[derive(Default)]
 struct ActiveLoans {
     first_shared: Option<Span>,
     first_inout: Option<Span>,
+}
+
+/// Inout 实参所落 place 的静态可写性（前端 `is_mutable_place`）：整根看根是否可变；`var` 字段按
+/// 所属类型区分，普通 class 只要求根能力不是 `Shared`，其余类型要求根可变；`val` 字段不可写。
+fn writable(root: &Local, field: Option<FieldPlace>) -> bool {
+    match field.map(|place| place.access) {
+        None | Some(FieldAccess::Inline) => root.mutable,
+        Some(FieldAccess::Payload) => root.root != Root::Shared,
+        Some(FieldAccess::ReadOnly) => false,
+    }
 }
 
 /// 参数个数、类型身份和源码次序已经过结构校验。
@@ -20,24 +32,42 @@ pub(super) fn check_call(
     linear: bool,
     emit: &mut impl FnMut(FlowEvent),
 ) {
-    let mut active: BTreeMap<LocalId, ActiveLoans> = BTreeMap::new();
+    // 按 (根, 字段声明区间) 记录；整根（`None`）与同根任一字段重叠，同一字段与自身重叠。
+    let mut active: BTreeMap<(LocalId, Option<Span>), ActiveLoans> = BTreeMap::new();
     for (parameter, argument) in parameters.iter().zip(arguments) {
         let mode = parameter.mode;
-        let Argument { local, span } = *argument;
-        let loans = active.entry(local).or_default();
-        let conflict = match mode {
-            Mode::Shared => loans.first_inout,
-            Mode::Own | Mode::Inout => loans
-                .first_shared
-                .into_iter()
-                .chain(loans.first_inout)
-                .min(),
-        };
+        let Argument { local, span, field } = *argument;
+        let place = field.map(|place| place.field.span);
+        let overlapping = active
+            .range(
+                (local, None)
+                    ..=(
+                        local,
+                        Some(Span {
+                            start: usize::MAX,
+                            end: usize::MAX,
+                        }),
+                    ),
+            )
+            .filter(|((_, other), _)| place.is_none() || other.is_none() || *other == place)
+            .map(|(_, loans)| loans);
+        let conflict = overlapping
+            .flat_map(|loans| match mode {
+                Mode::Shared => [None, loans.first_inout],
+                Mode::Own | Mode::Inout => [loans.first_shared, loans.first_inout],
+            })
+            .flatten()
+            .min();
+        let loans = active.entry((local, place)).or_default();
 
         // 逐条查询先求值实参，再检查独占权限。图查询保留原来的首错优先级。
         let available = slots[local] == Availability::Present;
-        let immutable = mode == Mode::Inout && !locals[local].mutable;
-        let rejection = if immutable && (!linear || available) {
+        let immutable = mode == Mode::Inout && !writable(&locals[local], field);
+        // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133），先于可用性判定。
+        let borrowed = mode == Mode::Own && locals[local].root != Root::Owned;
+        let rejection = if borrowed {
+            Some(("MOVE_BORROWED", None))
+        } else if immutable && (!linear || available) {
             Some(("LOAN_IMMUTABLE", None))
         } else if !available {
             let code = if mode == Mode::Own {
@@ -51,8 +81,9 @@ pub(super) fn check_call(
         };
         if let Some((code, prior)) = rejection {
             emit(FlowEvent::Rejected((span, local, code, prior)));
-            // 单块逐条诊断只应用成功实参。图传播和首错检查必须共用原有转移。
-            if linear {
+            // 单块逐条诊断只应用成功实参。图传播和首错检查必须共用原有转移；
+            // 被拒绝的借用根移出不曾发生，两种模式都不转移。
+            if linear || borrowed {
                 continue;
             }
         } else if mode == Mode::Own {

@@ -3,7 +3,7 @@ use crate::runtime_drop_glue_gate::{
 };
 
 fn any_kind() -> DropGlueTypeKind {
-    match kani::any::<u8>() % 18 {
+    match kani::any::<u8>() % 20 {
         0 => DropGlueTypeKind::Aggregate,
         1 => DropGlueTypeKind::TaggedUnion,
         2 => DropGlueTypeKind::HeapOwner,
@@ -21,6 +21,8 @@ fn any_kind() -> DropGlueTypeKind {
         14 => DropGlueTypeKind::ConcreteClosure,
         15 => DropGlueTypeKind::RangeView,
         16 => DropGlueTypeKind::SharedReference,
+        17 => DropGlueTypeKind::Thread,
+        18 => DropGlueTypeKind::ChannelEndpoint,
         _ => DropGlueTypeKind::PrimitiveOrUnknown,
     }
 }
@@ -37,6 +39,8 @@ fn verify_codegen_drop_glue_needs_free_iff() {
                 | DropGlueTypeKind::SequentialContainer
                 | DropGlueTypeKind::MapContainer
                 | DropGlueTypeKind::StringOwner
+                | DropGlueTypeKind::Thread
+                | DropGlueTypeKind::ChannelEndpoint
         )
     );
 }

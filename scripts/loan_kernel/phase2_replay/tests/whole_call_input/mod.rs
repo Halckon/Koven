@@ -2,8 +2,8 @@
 //! 单个 Boolean 形参可把唯一一次字段调用放进省略 else 的 if 臂。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::input::{
-    Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
-    TypeClass, ValueParameter,
+    Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Root as PlaceRoot, Span,
+    Statement as Step, TypeClass, ValueParameter,
 };
 use koven_offline_kernel::{Failure, ownership::check_flow};
 use lang_frontend::{
@@ -372,6 +372,7 @@ impl<'a> Source<'a> {
                 source: Argument {
                     local: from,
                     span: bytes(rhs.span()),
+                    field: None,
                 },
                 to: slot,
             }
@@ -532,7 +533,11 @@ impl<'a> Source<'a> {
             } else {
                 locals[local].ty
             };
-            let argument = Argument { local, span };
+            let argument = Argument {
+                local,
+                span,
+                field: None,
+            };
             Ok((
                 argument,
                 ValueParameter {
@@ -743,6 +748,7 @@ pub(super) fn projection(source: &str, function_name: &str) -> Result<Projection
                 ty: usize::from(root.ty != roots[0].ty),
                 mutable: root.mutable,
                 scoped: false,
+                root: PlaceRoot::Owned,
             })
             .collect::<Vec<_>>();
         let call = facts.expr_statement(call)?;

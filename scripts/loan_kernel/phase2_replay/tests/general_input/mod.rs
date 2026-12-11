@@ -9,25 +9,29 @@ mod borrow_local;
 mod borrow_return;
 mod control;
 mod expr;
+mod field_arg;
 
 use crate::host::{
     bytes, function, function_in_source, type_class, with_source, with_standard_source,
 };
 use crate::output_host::Source;
 use koven_offline_kernel::input::{
-    Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Span, Statement as Step,
-    TypeClass,
+    Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
+    Statement as Step, TypeClass,
 };
 use lang_frontend::type_checking::UnitTypeId;
 use lang_frontend::{
-    ast::StatementId,
+    ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
         ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
         ParameterModeMarker, Statement, SyntaxAst,
     },
     source::SourceId,
-    type_checking::{CompilationUnitTypes, Copyability},
+    type_checking::{
+        CompilationUnitTypes, Copyability, DestructuringMode, UnitDestructuringComponent,
+        UnitStatementId,
+    },
 };
 
 /// 投影结果：内核输入，以及被跟踪的槽数（为 0 时投影不含任何所有权效果）。
@@ -87,10 +91,13 @@ struct Builder<'a> {
     straight: bool,
     /// Inout 形参；前端不把它们作为借用调用实参的来源根（独占绑定）。
     inout_parameters: Vec<UnitSymbolId>,
-    /// MoveOnly 的 Inout 形参槽：入口已初始化、可变、不由本函数析构。Guide 10 不允许从中移出
-    /// （L0133），任何移出它的操作都记为范围外（见 `push`）。
+    /// MoveOnly 的 Inout 形参槽：入口已初始化、可变、不由本函数析构（内核根能力 Exclusive）。
+    /// Guide 10 不允许从中移出（L0133）：内核拒绝这类移出，宿主仍把它们记为范围外，作为第二道防线
+    /// （见 `push`）。
     exclusive: Vec<LocalId>,
     /// 投影过程中发现、但发出点无法直接返回的范围外原因。
+    /// 函数带 `borrow` 扩展 receiver：`this` 是 Borrow 形参。
+    borrowed_receiver: bool,
     fault: Option<&'static str>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
@@ -178,14 +185,19 @@ fn project_declaration(
         };
         let node = ast.items().get(decl.root()).map_err(crate::host::message)?;
         let Item::Function {
-            extension_receiver: None,
+            extension_receiver,
             parameters,
             form,
             ..
         } = src.item(decl.root())?
         else {
-            return Err("general: expected a top-level function without receiver".into());
+            return Err("general: expected a top-level function".into());
         };
+        // 扩展函数只开放受信标准扩展，receiver 只能是 `borrow`（Guide 05）：`this` 按 Borrow 形参处理。
+        let borrowed_receiver = extension_receiver.is_some();
+        if borrowed_receiver && !receiver_is_borrow(ast, decl.root())? {
+            return Err("general: extension receiver without `borrow`".into());
+        }
         // 表达式体 `= expression` 等价于只含 `return expression` 的块。
         let (body, result): (_, Option<(FunctionResultSource, _)>) = match form {
             FunctionForm::ImplicitUnitBlock(block) => (Ok(*block), None),
@@ -228,6 +240,7 @@ fn project_declaration(
             straight: false,
             inout_parameters: Vec::new(),
             exclusive: Vec::new(),
+            borrowed_receiver,
             fault: None,
             loans: Vec::new(),
         };
@@ -257,10 +270,17 @@ fn project_declaration(
                 // 局部相同，冲突由内核的借用检查判定。
                 Some(ParameterModeMarker::Inout(_)) => {
                     let local = builder.local(symbol, class, true, false);
+                    builder.locals[local].root = Root::Exclusive;
                     builder.push(Op::Init(local), bytes(parameter.span));
                     builder.exclusive.push(local);
                 }
-                _ => builder.borrowed.push(symbol),
+                // Borrow 形参（含省略模式）绑定调用者的 place，只能共享使用（K0 的 Shared 根）：
+                // 移出由内核报告（L0133），独占借用整根或其字段按可写性判定（L0134）。
+                _ => {
+                    let local = builder.local(symbol, class, false, false);
+                    builder.locals[local].root = Root::Shared;
+                    builder.push(Op::Init(local), bytes(parameter.span));
+                }
             }
         }
         builder.parameters = builder.locals.len();
@@ -359,6 +379,18 @@ impl Builder<'_> {
         }
     }
 
+    /// 前端类型在内核类型表中的下标，首次出现时登记。
+    fn type_index(&mut self, id: UnitTypeId, class: TypeClass) -> usize {
+        match self.type_ids.iter().position(|known| *known == id) {
+            Some(index) => index,
+            None => {
+                self.type_ids.push(id);
+                self.types.push(class);
+                self.types.len() - 1
+            }
+        }
+    }
+
     fn local(
         &mut self,
         symbol: UnitSymbolId,
@@ -366,18 +398,12 @@ impl Builder<'_> {
         mutable: bool,
         scoped: bool,
     ) -> LocalId {
-        let ty = match self.type_ids.iter().position(|known| *known == id) {
-            Some(index) => index,
-            None => {
-                self.type_ids.push(id);
-                self.types.push(class);
-                self.types.len() - 1
-            }
-        };
+        let ty = self.type_index(id, class);
         self.locals.push(Local {
             ty,
             mutable,
             scoped,
+            root: Root::Owned,
         });
         let local = self.locals.len() - 1;
         self.symbols.push((symbol, local));
@@ -394,7 +420,11 @@ impl Builder<'_> {
         self.push(
             Op::CallUnit {
                 callee,
-                arguments: vec![koven_offline_kernel::input::Argument { local, span }],
+                arguments: vec![koven_offline_kernel::input::Argument {
+                    local,
+                    span,
+                    field: None,
+                }],
             },
             span,
         );
@@ -464,10 +494,21 @@ impl Builder<'_> {
                 bindings,
                 ..
             } => {
-                if self.touches(*initializer)? || self.any_move_only(bindings)? {
+                let initializer = *initializer;
+                let fact = self
+                    .src
+                    .typed
+                    .destructuring(UnitStatementId::new(self.src.unit, id))
+                    .filter(|fact| fact.mode() == DestructuringMode::Consume)
+                    .cloned();
+                if let Some(fact) = fact {
+                    return self.consuming_destructuring(initializer, fact.components(), span);
+                }
+                // Copy 模式或 `componentN()` 解构：只读取源值，移动专属分量报告范围外。
+                if self.touches(initializer)? || self.any_move_only(bindings)? {
                     return Err("general: destructuring of a move-only value".into());
                 }
-                self.effects(*initializer)
+                self.effects(initializer)
             }
             Statement::While {
                 condition, body, ..
@@ -573,6 +614,43 @@ impl Builder<'_> {
         Ok(())
     }
 
+    /// value class 的消费式结构解构（Guide 12）：先消费整个源值（跟踪槽被移出，部分移出与借用来源
+    /// 报告范围外），再一次性把各分量交给新绑定；移动专属分量各建一个不可变槽。
+    fn consuming_destructuring(
+        &mut self,
+        initializer: ExpressionId,
+        components: &[UnitDestructuringComponent],
+        span: Span,
+    ) -> Result<(), String> {
+        self.consume(initializer)?;
+        for component in components {
+            let symbol = component.symbol();
+            let Some(class) = self.move_only(symbol)? else {
+                continue;
+            };
+            let local = self.open_local(symbol, class, false, span);
+            self.push(Op::Init(local), span);
+        }
+        Ok(())
+    }
+
+    /// 为局部绑定建槽；在嵌套作用域中登记到当前作用域并开始其存储。
+    fn open_local(
+        &mut self,
+        symbol: UnitSymbolId,
+        class: (UnitTypeId, TypeClass),
+        mutable: bool,
+        span: Span,
+    ) -> LocalId {
+        let scoped = self.scopes.len() > 1;
+        let local = self.local(symbol, class, mutable, scoped);
+        if scoped {
+            self.scopes.last_mut().expect("作用域栈非空").push(local);
+            self.push(Op::StorageLive(local), span);
+        }
+        local
+    }
+
     fn declare(
         &mut self,
         declaration: lang_frontend::ast::ItemId,
@@ -605,13 +683,8 @@ impl Builder<'_> {
             // 如 `val y: R? = x`：内核的移交要求同类型。
             return Err("general: moves into a local of another type".into());
         }
-        let scoped = self.scopes.len() > 1;
         let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
-        let local = self.local(symbol, class, mutable, scoped);
-        if scoped {
-            self.scopes.last_mut().expect("作用域栈非空").push(local);
-            self.push(Op::StorageLive(local), span);
-        }
+        let local = self.open_local(symbol, class, mutable, span);
         match value {
             Val::Place(from, at) => self.push(Op::Transfer { from, to: local }, at),
             Val::Borrowed => {
@@ -622,4 +695,27 @@ impl Builder<'_> {
         }
         Ok(())
     }
+}
+
+/// 声明前缀的 receiver mode 是否为显式 `borrow`；修饰符保存在从声明根向内包裹函数的
+/// `Item::Modified` 链上。
+fn receiver_is_borrow(ast: &SyntaxAst, mut item: ItemId) -> Result<bool, String> {
+    while let Item::Modified {
+        modifiers,
+        declaration,
+    } = ast
+        .items()
+        .get(item)
+        .map_err(crate::host::message)?
+        .payload()
+    {
+        if matches!(
+            modifiers.receiver_mode,
+            Some(ParameterModeMarker::Borrow(_))
+        ) {
+            return Ok(true);
+        }
+        item = *declaration;
+    }
+    Ok(false)
 }

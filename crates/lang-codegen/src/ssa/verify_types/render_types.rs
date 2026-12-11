@@ -2,7 +2,7 @@
 use std::fmt::{self, Write};
 
 use crate::ssa::{
-    model::{ClosureCaptureMode, EntityId, Operation, SsaTypeKind},
+    model::{ChannelEnd, ClosureCaptureMode, EntityId, Operation, SsaTypeKind},
     render::{write_callable_signature, write_entity_id, write_type_id, write_type_ids},
 };
 
@@ -102,6 +102,11 @@ pub(in crate::ssa) fn write_type_kind(output: &mut String, kind: &SsaTypeKind) -
         SsaTypeKind::ScopedOwningCallable => {
             output.write_str("experimental.scoped-owning-callable")
         }
+        SsaTypeKind::Thread { result } => write!(output, "thread<t{}>", result.index()),
+        SsaTypeKind::ChannelEndpoint { element, end } => match end {
+            ChannelEnd::Sender => write!(output, "sender<t{}>", element.index()),
+            ChannelEnd::Receiver => write!(output, "receiver<t{}>", element.index()),
+        },
         SsaTypeKind::Unit => output.write_str("unit"),
         SsaTypeKind::Uninhabited => output.write_str("uninhabited"),
         SsaTypeKind::Boolean => output.write_str("bool"),

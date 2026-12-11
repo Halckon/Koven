@@ -287,11 +287,19 @@ fn branch_tails_of_a_move_only_control_expression_are_moved() {
 }
 
 #[test]
+fn a_borrowed_parameter_as_a_tail_value_is_rejected_by_the_kernel() {
+    // L0133 "h" @41：Borrow 形参是 Shared 根，作尾值即移出。
+    assert_eq!(
+        judged("fun f(h: R, d: Boolean) { val y = if (d) h else R(1) }"),
+        Some(("MOVE_BORROWED", 41))
+    );
+}
+
+#[test]
 fn shapes_the_projection_does_not_cover_stay_out_of_scope() {
-    // 借用形参、借用局部、借用元素作尾值（L0133），字段作尾值（L0132），同一调用中再触及已保留的根，
+    // 借用局部、借用元素作尾值（L0133；借用形参作尾值由内核拒绝，见下），字段作尾值（L0132），同一调用中再触及已保留的根，
     // 以及臂内的借用调用。值位置的跳转见 general_control_jumps。
     for function in [
-        "fun f(h: R, d: Boolean) { val y = if (d) h else R(1) }",
         "fun f(own h: H, d: Boolean) { borrow val b = view(h); val y = if (d) b else R(2) }",
         "fun f(own h: H, d: Boolean) { val y = if (d) { borrow val b = view(h); look(b); R(1) } else R(2); takeh(h) }",
         "fun f(own h: H, d: Boolean) { val y = if (d) { borrow val b = view(h); R(b.id) } else R(2); takeh(h) }",

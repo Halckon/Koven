@@ -279,15 +279,11 @@ fn borrow_locals_end_where_the_frontend_ends_them() {
             "fun f(own h: H) { var k = H(R(1)); borrow val x = view(k); look(x); k = H(R(2)); takeh(k) }",
             None,
         ),
-        // 白名单的排除项：`?.`、`as`、`||`、`if` 表达式使整块非直线（前端 L0135）；
+        // 白名单的排除项：`?.`、`||`、`if` 表达式使整块非直线（前端 L0135）；
         // 一元负号与字符串插值仍是直线（前端接受）。
         (
             "fun f(own h: H, n: String?) { borrow val x = view(h); look(x); n?.length; takeh(h) }",
             Some(("LOAN_CONFLICT", 80)),
-        ),
-        (
-            "fun f(own h: H) { borrow val x = view(h); look(x); (x as R).id; takeh(h) }",
-            Some(("LOAN_CONFLICT", 70)),
         ),
         (
             "fun f(own h: H, c: Boolean) { borrow val x = view(h); look(x); val k = c || c; takeh(h) }",
@@ -322,6 +318,8 @@ fn borrow_locals_the_kernel_cannot_check_stay_out_of_scope() {
         "fun f(own h: H) { borrow val x = h; takeh(x) }",
         "fun f(own h: H) { borrow val x = view(h); take(x) }",
         "fun f(own h: H) { borrow val x = h.r; val y = x }",
+        // `as` 在完整流水线报 L0165（类型延后），所有权语义未定义。
+        "fun f(own h: H) { borrow val x = view(h); look(x); (x as R).id; takeh(h) }",
         // L0162：需要可空转换。
         "fun f(own h: H) { borrow val x: R? = view(h); takeh(h) }",
         // L0164：lambda 捕获借用局部（前端不支持的捕获，否则会被内核静默接受）。
@@ -353,10 +351,10 @@ fn copyable_elvis_keeps_the_block_conservative() {
 }
 
 #[test]
-fn borrow_locals_of_borrowed_parameters_need_no_kernel_operations() {
-    // 前端接受：Borrow 形参不可移动，以它为根的借用局部不限制任何跟踪槽。
+fn borrow_locals_of_borrowed_parameters_are_shared_loans() {
+    // 前端接受：Borrow 形参是 Shared 根（K2 起跟踪），以它为根的借用局部是对它的共享借用。
     let source = format!("{PRE}fun f(h: H) {{ borrow val x = view(h); look(x) }}\n");
     let projection = project(&source, "f").expect("在范围内");
-    assert_eq!(projection.tracked, 0);
+    assert_eq!(projection.tracked, 1);
     assert_eq!(check_flow(projection.input), Ok(()));
 }

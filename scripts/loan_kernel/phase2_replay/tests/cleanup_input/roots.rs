@@ -5,7 +5,7 @@ use super::output::Outputs;
 use super::{Block, Input, Mode, Op, Parameter, Source, Span, Step};
 use crate::host::{bytes, message, type_class};
 use koven_offline_kernel::cleanup::ResourceId;
-use koven_offline_kernel::input::{Argument, BlockId, Local, TypeClass};
+use koven_offline_kernel::input::{Argument, BlockId, Local, Root, TypeClass};
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
@@ -168,6 +168,7 @@ impl Source<'_> {
                 Initializer::Transfer(Argument {
                     local,
                     span: bytes(init.span()),
+                    field: None,
                 }),
             )
         } else {
@@ -191,6 +192,7 @@ impl Source<'_> {
                 ty,
                 mutable,
                 scoped,
+                root: Root::Owned,
             },
         );
         Ok((local, initializer))
@@ -227,6 +229,7 @@ impl Source<'_> {
         Ok(Argument {
             local,
             span: bytes(self.expression(value)?.span()),
+            field: None,
         })
     }
 
@@ -301,6 +304,7 @@ impl Source<'_> {
                     arguments: vec![Argument {
                         local,
                         span: bytes(self.expression(value)?.span()),
+                        field: None,
                     }],
                 }))
             }

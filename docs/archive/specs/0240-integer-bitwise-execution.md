@@ -17,7 +17,7 @@
 ## 合同与边界
 
 以 [整数位运算规则](../../guide/04-expressions-operators.md#整数具名位运算与移位) 为唯一语义真源。
-常量资格仍遵守 [封闭 const expression](../../guide/05-declarations-callables.md#363-封闭-const-expression-与求值失败)：
+常量资格仍遵守 [封闭 const expression](../../guide/05-declarations-callables.md#封闭-const-expression-与求值失败)：
 具名二元位运算在白名单内，`inv()` 是 call，仍不允许出现在 const initializer。
 
 共享纯值内核负责两条前端路径的整数常量计算。整数取反发布稳定、可回滚的 typed descriptor，

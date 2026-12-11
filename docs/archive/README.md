@@ -55,5 +55,7 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.68 v0.68：koven.text toCharArray 启用账本](migrations/v0.68-enablement.md)
 - [v0.69 v0.69：koven.text StringBuilder 启用账本](migrations/v0.69-enablement.md)
 - [v0.70 v0.70：无参 lambda 尾值参与泛型推导启用账本](migrations/v0.70-enablement.md)
+- [v0.71 v0.71：Thread 归为资源类型启用账本](migrations/v0.71-enablement.md)
+- [v0.72 v0.72：无参 lambda return 参与定型启用账本](migrations/v0.72-enablement.md)
 - [v0.49 Result 异载体传播启用账本](migrations/v0.49-enablement.md)
 - [v0.48 Map 中缀求值顺序启用账本](migrations/v0.48-enablement.md)

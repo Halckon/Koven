@@ -1,7 +1,9 @@
 //! 用串联菱形和带出口的回边测量各离线阶段。输入构造、核对结果与打印排除在计时外。
 use std::time::Instant;
 
-use koven_offline_kernel::input::{Block, Edge, Input, Local, Op, Span, Statement, TypeClass};
+use koven_offline_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+};
 use koven_offline_kernel::{Failure, cleanup, graph, ownership};
 
 fn diamonds(depth: usize, back_edge: bool) -> Input {
@@ -39,6 +41,7 @@ fn diamonds(depth: usize, back_edge: bool) -> Input {
             Local {
                 ty: 0,
                 scoped: false,
+                root: Root::Owned,
                 mutable: false
             };
             2

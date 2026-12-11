@@ -107,6 +107,19 @@ impl ExternalDeclarations {
     }
 }
 
+/// SPEC-0915/0917：`koven.concurrent` 的编译器符号，由标准环境绑定到内建类型与可调用。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConcurrentSymbols {
+    pub(crate) thread: ExternalSymbolId,
+    pub(crate) spawn: ExternalSymbolId,
+    pub(crate) sender: ExternalSymbolId,
+    pub(crate) receiver: ExternalSymbolId,
+    pub(crate) channel_open: ExternalSymbolId,
+    pub(crate) send: ExternalSymbolId,
+    pub(crate) clone: ExternalSymbolId,
+    pub(crate) receive: ExternalSymbolId,
+}
+
 /// 显式传给名称解析器的不可变预声明集合。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NameEnvironment {
@@ -122,6 +135,10 @@ pub struct NameEnvironment {
     stdout_write_primitive: Option<ExternalSymbolId>,
     stderr_source: Option<SourceId>,
     stderr_write_primitive: Option<ExternalSymbolId>,
+    concurrent_source: Option<SourceId>,
+    concurrent_exports: Vec<ExternalSymbolId>,
+    concurrent_spawn_primitive: Option<ExternalSymbolId>,
+    concurrent_channel_primitive: Option<ExternalSymbolId>,
 }
 
 /// 外部环境声明冲突。
@@ -282,14 +299,73 @@ impl NameEnvironment {
     }
 
     fn register_hidden_function(&mut self, name: &str) -> ExternalSymbolId {
+        self.register_hidden(name, ExternalSymbolKind::Function)
+    }
+
+    fn register_hidden(&mut self, name: &str, kind: ExternalSymbolKind) -> ExternalSymbolId {
         let symbols = Arc::make_mut(&mut self.declarations.symbols);
         let id = ExternalSymbolId(symbols.len());
         symbols.push(ExternalSymbol {
             id,
             name: name.to_owned(),
-            kind: ExternalSymbolKind::Function,
+            kind,
         });
         id
+    }
+
+    /// SPEC-0915/0917：登记 `koven.concurrent` 的编译器类型、源私有原语与端点成员。
+    /// 都不进入全局查找：类型只经授权源所在 package 的 import 可见，原语只在授权源内可见，
+    /// 成员符号（名含 `.`）只由类型检查按接收者类型选择。
+    pub(crate) fn register_concurrent_names(&mut self) -> ConcurrentSymbols {
+        let thread = self.register_hidden("Thread", ExternalSymbolKind::Type);
+        self.concurrent_exports.push(thread);
+        let spawn = self.register_hidden_function("concurrentThreadSpawn");
+        self.concurrent_spawn_primitive = Some(spawn);
+        let sender = self.register_hidden("Sender", ExternalSymbolKind::Type);
+        let receiver = self.register_hidden("Receiver", ExternalSymbolKind::Type);
+        self.concurrent_exports.extend([sender, receiver]);
+        let channel_open = self.register_hidden_function("concurrentChannelOpen");
+        self.concurrent_channel_primitive = Some(channel_open);
+        ConcurrentSymbols {
+            thread,
+            spawn,
+            sender,
+            receiver,
+            channel_open,
+            send: self.register_hidden_function("Sender.send"),
+            clone: self.register_hidden_function("Sender.clone"),
+            receive: self.register_hidden_function("Receiver.receive"),
+        }
+    }
+
+    /// SPEC-0915：授权宿主加载的 `koven.concurrent` 标准源；包名相同的用户源不获得授权。
+    pub fn authorize_concurrent_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.concurrent_source = Some(source);
+        Ok(())
+    }
+
+    pub(super) const fn concurrent_source(&self) -> Option<SourceId> {
+        self.concurrent_source
+    }
+
+    /// 授权源所在 package 按名导出的编译器类型。
+    pub(super) fn concurrent_export(
+        &self,
+        namespace: Namespace,
+        name: &str,
+    ) -> Option<ExternalSymbolId> {
+        if namespace != Namespace::Type || self.concurrent_source.is_none() {
+            return None;
+        }
+        self.concurrent_exports
+            .iter()
+            .copied()
+            .find(|id| self.symbol(*id).is_some_and(|symbol| symbol.name() == name))
     }
 
     /// Grant the primitive only to the host-loaded stdout source.
@@ -314,7 +390,7 @@ impl NameEnvironment {
         Ok(())
     }
 
-    /// 只在对应标准流源码内按原语名解析 stdout/stderr 写入原语。
+    /// 只在对应标准源内按原语名解析源私有原语：stdout/stderr 写入与 SPEC-0915 的线程 spawn。
     pub(super) fn stream_write_primitive(
         &self,
         source: SourceId,
@@ -323,6 +399,8 @@ impl NameEnvironment {
         [
             (self.stdout_source, self.stdout_write_primitive),
             (self.stderr_source, self.stderr_write_primitive),
+            (self.concurrent_source, self.concurrent_spawn_primitive),
+            (self.concurrent_source, self.concurrent_channel_primitive),
         ]
         .into_iter()
         .find_map(|(authorized, primitive)| {

@@ -253,6 +253,12 @@ impl Checker<'_, '_> {
             return (self.unit(ty) || self.storage_type(ty))
                 && self.container_operation(expression);
         }
+        if let Some(accepted) = self.thread_operation(expression) {
+            return accepted;
+        }
+        if let Some(accepted) = self.channel_operation(expression) {
+            return accepted;
+        }
         if self.inputs.typed.box_unbox_receiver(id).is_some() {
             let accepted = self.inputs.box_unbox_access(id).is_some_and(|access| {
                 self.box_payload(access.box_type) == Some(access.payload)
@@ -846,6 +852,12 @@ impl Checker<'_, '_> {
                 return self.expression(left) && self.expression(right);
             }
             if super::super::elvis::named_owned_parameter_join(self.inputs, expression, left, right)
+                .is_some()
+            {
+                self.migrated = true;
+                return self.expression(left) && self.expression(right);
+            }
+            if super::super::elvis::owned_call_temporary_join(self.inputs, expression, left, right)
                 .is_some()
             {
                 self.migrated = true;

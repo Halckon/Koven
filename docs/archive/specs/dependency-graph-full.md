@@ -808,6 +808,13 @@ subgraph Gactive["现行 active"]
   S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
   S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
+  S0915["S0915<br/>受限线程前端（koven.concurrent 的 thread 与 join）"]
+  S0916["S0916<br/>无参 lambda 的 return 参与定型与推导"]
+  S0917["S0917<br/>受限线程 channel 前端（Channel、Sender、Receiver）"]
+  S0918["S0918<br/>受限线程 lowering（thread、join 与隐式 join）"]
+  S0919["S0919<br/>受限 channel lowering（channel、send、clone、receive 与端点析构）"]
+  S0920["S0920<br/>具名 owned 可空 MoveOnly 局部的 Elvis 汇合"]
+  S0921["S0921<br/>调用临时值作 Elvis 左侧的汇合"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2223,6 +2230,15 @@ S0906 --> S0907
 S0908 --> S0909
 S0909 --> S0910
 S0912 --> S0913
+S0914 --> S0915
+S0914 --> S0916
+S0915 --> S0916
+S0915 --> S0917
+S0915 --> S0918
+S0916 --> S0917
+S0917 --> S0919
+S0918 --> S0919
+S0920 --> S0921
 ```
 
 ## 节点链接
@@ -3026,6 +3042,13 @@ S0912 --> S0913
 | SPEC-0912 | active | [0912-inout-lambda-parameters.md](../../specs/active/0912-inout-lambda-parameters.md) |
 | SPEC-0913 | active | [0913-string-builder.md](../../specs/active/0913-string-builder.md) |
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](../../specs/active/0914-lambda-tail-inference.md) |
+| SPEC-0915 | active | [0915-thread-frontend.md](../../specs/active/0915-thread-frontend.md) |
+| SPEC-0916 | active | [0916-lambda-return-inference.md](../../specs/active/0916-lambda-return-inference.md) |
+| SPEC-0917 | active | [0917-channel-frontend.md](../../specs/active/0917-channel-frontend.md) |
+| SPEC-0918 | active | [0918-thread-lowering.md](../../specs/active/0918-thread-lowering.md) |
+| SPEC-0919 | active | [0919-channel-lowering.md](../../specs/active/0919-channel-lowering.md) |
+| SPEC-0920 | active | [0920-owned-nullable-elvis-join.md](../../specs/active/0920-owned-nullable-elvis-join.md) |
+| SPEC-0921 | active | [0921-call-temporary-elvis-join.md](../../specs/active/0921-call-temporary-elvis-join.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

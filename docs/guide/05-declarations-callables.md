@@ -1,8 +1,8 @@
-# Koven v0.70：声明与 Callable
+# Koven v0.72：声明与 Callable
 
-> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
 
-本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Callable 与函数值
 
@@ -12,7 +12,7 @@ val double: (Int) -> Int = { x -> x * 2 }
 fun apply(f: (Int) -> Int, x: Int): Int = f(x)
 
 fun makeAdder(n: Int): (Int) -> Int {
-    return { x -> x + n }
+    return move { x -> x + n }
 }
 
 val ref = ::globalFunction
@@ -93,7 +93,8 @@ constant_declaration = "const", "val", Identifier,
                        [ type_annotation ], "=", expression ;
 type_annotation      = ":", type_ref ;
 
-function_declaration = [ receiver_mode ], "fun", [ type_parameter_list ], function_head,
+function_declaration = [ receiver_mode ], function_definition ;
+function_definition  = "fun", [ type_parameter_list ], function_head,
                        "(", [ value_parameter,
                                { ",", value_parameter } ], ")",
                        [ ":", ( type_ref | borrow_return | carrier_return ) ],
@@ -119,9 +120,9 @@ type_parameter       = Identifier, [ ":", type_ref ] ;
 唯一来源、非逃逸及权限恢复由[普通借用结果合同](10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)定义。
 `carrier_return` 只交付 [N1a 连续范围描述符](12-collections-destructuring.md#n1a-单来源连续范围-carrier)，
 不能用于普通对象 owned 返回。显式 receiver 仅用于该节 N1a 和
-[Guide13 文本表面](13-program-runtime-standard-library.md#文本字节与严格解析)枚举的可信标准 String Borrow 扩展。
-String 扩展只限 byteLength、toBytes、sliceBytes、split、lines、checkedPlus，返回普通 owned 值，
-不得使用 carrier/from 或交付指向 receiver 存储的借用结果；既有 clone intrinsic 不因此改成一般扩展。
+[Guide13 文本表面](13-program-runtime-standard-library.md#文本字节与严格解析)已发布清单中的可信标准 String Borrow 扩展。
+这些 String 扩展返回普通 owned 值，不得使用 carrier/from 或交付指向 receiver 存储的借用结果；既有 clone intrinsic
+不因此改成一般扩展，其显式 import 规则不变。
 `receiver_mode` 在这些受限标准扩展声明中仅允许 `borrow`，位于 `fun` 前；普通 Identifier
 函数头不能带该前缀，也不开放 `inout`/`own` 扩展。缺少来源/选择事实时仍明确拒绝，
 不开放任意用户扩展。
@@ -131,7 +132,7 @@ String 扩展只限 byteLength、toBytes、sliceBytes、split、lines、checkedP
 - 普通不可变、可变与常量声明分别以 `val`、`var`、固定的 `const val` 开始；不存在
   `const x = 1` 或 `const var x = 1`。三者都必须有普通 `Identifier` 名称和 `=` 初始化式，
   parser 接受省略类型标注并保存完整 initializer。普通 `val` / `var` 的省略标注由 Phase 2
-  推导；`const val` 的 Phase 2 规则见[关联常量与封闭求值](#36-无运行时存储的关联常量与封闭求值)。parser 不按表达式
+  推导；`const val` 的 Phase 2 规则见[关联常量与封闭求值](#无运行时存储的关联常量与封闭求值)。parser 不按表达式
   内容提前判定。
 - `fun` 只声明具名函数。泛型参数表若存在，位于 `fun` 与函数名之间；参数可以在
   `name: type_ref` 前写一个 `own` / `borrow` / `inout` mode。无标记和显式 `borrow` 都表示
@@ -297,7 +298,7 @@ parser 诊断。每条恢复路径必须消费输入或抵达明确 delimiter / 
   诊断，但不得进入 ownership 与 native 产物。
 - 函数体内的局部 `val`/`var` 不受影响。静态不可变存储、惰性初始化与共享可变全局状态不在 v1。
 
-## 36. 无运行时存储的关联常量与封闭求值
+## 无运行时存储的关联常量与封闭求值
 
 本节在完整继承 v0.35 的基础上启用；不引入通用 CTFE、runtime global、singleton 初始化或
 object instance receiver。`constant_declaration` initializer 仍解析普通 expression，Phase 2
@@ -308,7 +309,7 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
 声明位置、modifier 顺序、separator、Span 与 owner-aware recovery 不变；formatter 和编辑器
 语法无新增 token/grammar 工作。
 
-### 36.1 关联命名空间与 target 选择
+### 关联命名空间与 target 选择
 
 - 顶层 `const val`、具名 object body 的 `const val` 及 class/value class/enum class/interface
   companion 的 `const val` 是 compile-time declaration identity。companion 仍是匿名关联命名
@@ -323,7 +324,7 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
   实现类型继承或 override。不存在 target/member 使用 L0080；非法 companion context 与越界
   访问分别使用 L0153/L0154。
 
-### 36.2 const 类型、值与重新物化
+### const 类型、值与重新物化
 
 - v1 const 类型封闭为 `Boolean`、`Byte`/`Short`/`Int`/`Long`、`UByte`/`UShort`/`UInt`/
   `ULong`、`Float`/`Double`、`Char` 与 `String`。整数值按声明类型的精确 width/signedness 规范化，
@@ -339,7 +340,7 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
 - constant identity 不进入 closure capture environment、loan graph 或 runtime reachability root。
   引用 object/companion 常量不捕获 object/Type，也不产生 singleton 地址或退出析构。
 
-### 36.3 封闭 const expression 与求值失败
+### 封闭 const expression 与求值失败
 
 - initializer 只接受上述类型的 literal、group、其他 const reference（含 `Type.CONST`）、prefix
   `+`/`-`/`!`（浮点取负只翻转符号位）、整数 `+ - * / %`、具名中缀位运算（`shl`, `shr`, `ushr`, `and`, `or`, `xor`）与比较/相等、Boolean `&&`/`||`、String `+`/相等。所有 operand
@@ -360,7 +361,7 @@ type/value target、visibility 与 companion scope 均由 typed selection 决定
   checked operation 或 Abort。literal representability、operand/type mismatch 继续分别使用
   L0090、L0085、L0084，不以 L0158 覆盖既有诊断。
 
-### 36.4 import、分阶段交接与非目标
+### import、分阶段交接与非目标
 
 - 按[名称与 import 规则](02-names-files-packages.md)，exact import 的终端只能是
   可见顶层类型、顶层值或同 package 函数 overload set；enum case、companion/object member

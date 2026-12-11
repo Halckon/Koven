@@ -31,4 +31,14 @@ fn drop_glue_classification_covers_all_categories() {
     assert!(drop_glue_needs_free(DropGlueTypeKind::MapContainer));
     assert!(drop_glue_needs_free(DropGlueTypeKind::StringOwner));
     assert!(!drop_glue_needs_free(DropGlueTypeKind::ConcreteClosure));
+    // SPEC-0918: a thread handle frees its start packet after joining.
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::Thread),
+        DropGlueAction::FreeAndRecurse
+    );
+    // SPEC-0919: an endpoint may free the shared state and drains (drops) queued elements.
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::ChannelEndpoint),
+        DropGlueAction::FreeAndRecurse
+    );
 }

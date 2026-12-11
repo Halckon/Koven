@@ -32,68 +32,85 @@ pub(crate) fn hover_at(
     let Some((ref_span, targets)) = snapshot.definitions().entry_at(source_unit, offset) else {
         return Ok(None);
     };
-    let Some(target) = targets.first().copied() else {
+    if targets.is_empty() {
         return Ok(None);
-    };
+    }
     let sources = snapshot.name_snapshot().sources();
     let names = snapshot.name_snapshot().names();
     let typed = snapshot.typed();
-
-    let Some(target_source) = names
-        .index()
-        .source_units()
-        .iter()
-        .find(|u| u.id() == target.source_unit)
-    else {
-        return Ok(None);
-    };
-    let target_source_id = target_source.source_id();
-    let Ok(target_text) = sources.source_text(target_source_id) else {
-        return Ok(None);
-    };
-
     let parsed_files = snapshot.name_snapshot().parsed_files();
-    let ref_expr_type = if source_unit != target.source_unit || ref_span != target.span {
-        typed.and_then(|t| {
-            let parsed = parsed_files
-                .iter()
-                .find(|p| p.source_id() == ref_span.source_id())?;
-            parsed
-                .ast()
-                .expressions()
-                .iter()
-                .find_map(|(expr_id, node)| {
-                    matches!(
-                        node.payload(),
-                        Expression::Member { name_span, .. } if *name_span == ref_span
-                    )
-                    .then(|| t.expression_type(UnitExpressionId::new(source_unit, expr_id)))
-                    .flatten()
-                })
-        })
-    } else {
-        None
-    };
-    let (signature, doc_comment) = describe_target(
-        names,
-        typed,
-        parsed_files,
-        target.source_unit,
-        target.span,
-        target_text,
-        ref_expr_type,
-    );
-    let Some(signature) = signature else {
-        return Ok(None);
-    };
 
-    let pkg_line = names
-        .index()
-        .packages()
-        .get(target_source.package().index())
-        .and_then(|pkg| pkg.name())
-        .filter(|name| !name.is_default())
-        .map(|name| format!("`package {}`", name.segments().join(".")));
+    let mut signatures = Vec::new();
+    let mut docs = Vec::new();
+    let mut pkg_line: Option<String> = None;
+
+    for &target in targets {
+        let Some(target_source) = names
+            .index()
+            .source_units()
+            .iter()
+            .find(|u| u.id() == target.source_unit)
+        else {
+            continue;
+        };
+        let target_source_id = target_source.source_id();
+        let Ok(target_text) = sources.source_text(target_source_id) else {
+            continue;
+        };
+        let ref_expr_type = if source_unit != target.source_unit || ref_span != target.span {
+            typed.and_then(|t| {
+                let parsed = parsed_files
+                    .iter()
+                    .find(|p| p.source_id() == ref_span.source_id())?;
+                parsed
+                    .ast()
+                    .expressions()
+                    .iter()
+                    .find_map(|(expr_id, node)| {
+                        matches!(
+                            node.payload(),
+                            Expression::Member { name_span, .. } if *name_span == ref_span
+                        )
+                        .then(|| t.expression_type(UnitExpressionId::new(source_unit, expr_id)))
+                        .flatten()
+                    })
+            })
+        } else {
+            None
+        };
+        let (signature, doc_comment) = describe_target(
+            names,
+            typed,
+            parsed_files,
+            target.source_unit,
+            target.span,
+            target_text,
+            ref_expr_type,
+        );
+        if let Some(sig) = signature {
+            if !signatures.contains(&sig) {
+                signatures.push(sig);
+            }
+            if pkg_line.is_none() {
+                pkg_line = names
+                    .index()
+                    .packages()
+                    .get(target_source.package().index())
+                    .and_then(|pkg| pkg.name())
+                    .filter(|name| !name.is_default())
+                    .map(|name| format!("`package {}`", name.segments().join(".")));
+            }
+            if let Some(doc) = doc_comment
+                && !docs.contains(&doc)
+            {
+                docs.push(doc);
+            }
+        }
+    }
+
+    if signatures.is_empty() {
+        return Ok(None);
+    }
 
     let mut markdown = String::new();
     if let Some(pkg) = pkg_line {
@@ -101,11 +118,11 @@ pub(crate) fn hover_at(
         markdown.push_str("\n\n");
     }
     markdown.push_str("```koven\n");
-    markdown.push_str(&signature);
+    markdown.push_str(&signatures.join("\n"));
     markdown.push_str("\n```");
-    if let Some(doc) = doc_comment {
+    if !docs.is_empty() {
         markdown.push_str("\n\n---\n\n");
-        markdown.push_str(&doc);
+        markdown.push_str(&docs.join("\n\n"));
     }
 
     let range = span_range(sources, ref_span)?;

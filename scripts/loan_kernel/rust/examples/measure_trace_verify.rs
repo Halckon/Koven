@@ -4,7 +4,7 @@ use koven_offline_kernel::{
         ResourceId,
         trace::{Disposition, Event, Instance, Replay},
     },
-    input::{Block, Edge, Input, Local, Op, Span, Statement, TypeClass},
+    input::{Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass},
 };
 use std::{env, error::Error, time::Instant};
 
@@ -51,6 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             ty: 0,
             mutable: false,
             scoped: false,
+            root: Root::Owned,
         }],
         callees: vec![],
         entry: 0,

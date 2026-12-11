@@ -2,7 +2,7 @@ use koven_offline_kernel::Failure;
 use koven_offline_kernel::cleanup::trace::{self, Disposition, Event, Instance};
 use koven_offline_kernel::cleanup::{self, Action, FlagWrite, ResourceId};
 use koven_offline_kernel::input::{
-    Argument, Block, Edge, Input, Local, Op, Span, Statement, TypeClass,
+    Argument, Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
 };
 use koven_offline_kernel::{graph, ownership};
 
@@ -14,6 +14,7 @@ fn assign(from: usize, to: usize) -> Op {
         source: Argument {
             local: from,
             span: RHS,
+            field: None,
         },
         to,
     }
@@ -38,7 +39,8 @@ fn input(blocks: Vec<Block>) -> Input {
             Local {
                 ty: 0,
                 mutable: true,
-                scoped: false
+                scoped: false,
+                root: Root::Owned
             };
             2
         ],
@@ -289,6 +291,7 @@ fn assignment_requires_existing_type_matched_mutable_target_and_rhs_span_even_of
             source: Argument {
                 local: from,
                 span: Span { start, end },
+                field: None,
             },
             to,
         };

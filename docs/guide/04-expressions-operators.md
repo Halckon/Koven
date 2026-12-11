@@ -1,8 +1,8 @@
-# Koven v0.70：表达式与运算符
+# Koven v0.72：表达式与运算符
 
-> **性质**：规范性语言规范 · **状态**：current（v0.70） · **读取时机**：实现或评审表达式 Parser、优先级和运算语义时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.72） · **读取时机**：实现或评审表达式 Parser、优先级和运算语义时 · **唯一真源**：本页
 
-本页是现行 Koven v0.70 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.72 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 整数溢出与除零
 
@@ -42,7 +42,7 @@
 - `shl` 左移后只保留结果类型宽度内的位，高位丢弃、低位补零；不套用 `+ - *` 的 checked
   溢出规则。`shr` 对有符号整数做符号扩展，对无符号整数补零；`ushr` 始终补零。
 - 这是屏蔽位数与位级结果的规则，不改变表达式求值顺序、整数类型边界或 const-expression
-  白名单；const 支持必须另按[关联常量规则](05-declarations-callables.md#363-封闭-const-expression-与求值失败)判断。
+  白名单；const 支持必须另按[关联常量规则](05-declarations-callables.md#封闭-const-expression-与求值失败)判断。
 
 ## Primary 表达式
 
@@ -119,8 +119,8 @@ index_suffix      = "[", expression, "]" ;
 确定的左结合链，`!!` 与 `?` 均可重复。`.`、`?.` 和有 receiver 的 `::` 后必须是普通
 `Identifier`，不能用硬关键字或 reserved-word token 冒充名称。无 receiver 的 `::name`
 属于 primary，有 receiver 的 `value::name` 属于 postfix。两类引用在此阶段只产生 AST，名称
-解析、可见性与 callable 类型均属后续阶段，见[顶层函数引用](07-calls-lambdas-closures.md#顶层函数引用)。`e!!` 的既有语义不变，仍脱糖为
-`e ?: error("Non-null assertion failed")`。`e?` 建立 `Propagate { value, question_span }`，
+解析、可见性与 callable 类型均属后续阶段，见[顶层函数引用](07-calls-lambdas-closures.md#顶层函数引用)。`e!!` 的既有语义不变，仍等价于 `e ?: error("null assertion failed")`（失败输出见
+[Abort 输出合同](09-nullability-errors.md#abort-输出合同)）。`e?` 建立 `Propagate { value, question_span }`，
 其 `Result<T, E>` 与最近 callable 约束见[空安全与错误值规则](09-nullability-errors.md)；Phase 1 不做类型或上下文拒绝。
 Lexer 的 `?`、`?.`、`?:` 是三个最长匹配 token，parser 不拆分后两者。因而 `result?` 是
 propagate，`result?.member` 是 safe member，`result ?: fallback` 是 Elvis；`result??` 是
@@ -259,8 +259,10 @@ unsupported operator，不能把它们接受为两次 prefix / binary 或 range 
 - `x in range`、`x !in range` 要求 x 与 range 端点的整数类型相同，返回 Boolean；
   两个 operand 按源码顺序各求值一次，空区间的 in 为 false。既有 Map 包含性不变。
 - 同型 Range 的 `==`/`!=` 按升序元素序列比较；同型空区间彼此相等，`1..2` 与 `1..<3`
-  相等。不同 Range 类型不隐式转换。此合同不要求逐元素比较，不允许闭区间 MAX 再加一
-  或空区间端点归一计算溢出；也不发布排序、hash、first/last/step/size 等 API。
+  相等。同一类型、同一元素序列的 Range 满足 `Hashable`（见[值语义能力](03-types-generics.md#值语义能力)），
+  作为 `Map` 键时一致命中与覆盖。不同 Range 类型不隐式转换。此合同不要求逐元素比较，不固定哈希值、
+  不公开哈希方法或内部布局，不允许使用同位宽闭区间 `MAX + 1` 或空区间端点归一计算溢出；也不发布排序、
+  `first`/`last`/`step`/`size` 等 API。
 - 八整数 builtin（Byte、Short、Int、Long、UByte、UShort、UInt、ULong）各提供零参成员
   `toByte()`、`toShort()`、`toInt()`、`toLong()`、`toUByte()`、`toUShort()`、`toUInt()`、
   `toULong()`，完整覆盖 8×8 包括同型 identity。receiver 求值一次，数学整数在目标类型

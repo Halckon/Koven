@@ -49,6 +49,7 @@ pub(crate) mod provider;
 #[cfg(test)]
 mod render;
 mod statement_core;
+mod thread_spawn;
 #[cfg(test)]
 pub(crate) fn render_program(program: &model::Program) -> String {
     render::render_program(program)
@@ -95,6 +96,8 @@ pub(in crate::ssa) mod borrowed_container_lowering_tests;
 #[cfg(test)]
 pub(crate) mod borrowed_generate_tests;
 #[cfg(test)]
+mod channel_operation_tests;
+#[cfg(test)]
 mod closure_operation_tests;
 #[cfg(test)]
 mod container_lowering_tests;
@@ -104,6 +107,8 @@ mod container_operation_tests;
 pub(in crate::ssa) mod mutable_list_delivery_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_operation_tests;
 #[cfg(test)]
 pub(in crate::ssa) mod type_tests;
 #[cfg(test)]

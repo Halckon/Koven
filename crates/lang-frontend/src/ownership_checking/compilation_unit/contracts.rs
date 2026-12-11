@@ -67,7 +67,7 @@ pub(super) fn collect_call_receiver_contracts(
             source_receiver_span(typed, call.target()),
         ));
     }
-    for (call, receiver) in typed.box_unboxes() {
+    for (call, receiver) in typed.box_unboxes().chain(typed.thread_joins()) {
         if receiver.source_unit() != call.source_unit() {
             return Err(invalid_unit_call(call));
         }

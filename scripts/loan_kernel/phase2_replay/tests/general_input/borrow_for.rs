@@ -72,7 +72,11 @@ impl Builder<'_> {
                     scope: self.scopes.len() - 1,
                     open: true,
                 });
-                let source = Argument { local, span };
+                let source = Argument {
+                    local,
+                    span,
+                    field: None,
+                };
                 self.push(Op::BorrowOpen { borrow, source }, at);
                 Ok(Some(borrow))
             }

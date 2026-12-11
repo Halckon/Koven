@@ -113,7 +113,7 @@ SSO 让 `String` 小串内联、大串走堆，看起来"常见场景无堆"，�
 
 | 想要的 | 现行机制 | 是否仍需新能力 |
 |---|---|---|
-| 常量字符串反复使用 | `const val`：声明本身没有运行时地址、owner、init guard 或 drop，每个运行时 use 重新物化（[关联常量](../guide/05-declarations-callables.md#36-无运行时存储的关联常量与封闭求值)） | ❌ |
+| 常量字符串反复使用 | `const val`：声明本身没有运行时地址、owner、init guard 或 drop，每个运行时 use 重新物化（[关联常量](../guide/05-declarations-callables.md#无运行时存储的关联常量与封闭求值)） | ❌ |
 | 只读传递字符串 | 默认参数模式 `Borrow`，零拷贝 | ❌ |
 | 字面量避免堆分配 | 13 页允许实现让 literal 引用静态只读字节 | ❌ |
 | 显式复制字符串 | v0.40 已定义 `String.clone()`：shared Borrow → 独立新 owner | 已由独立切片补齐规范；实现验收见 SPEC-0236 |

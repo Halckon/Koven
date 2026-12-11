@@ -8,7 +8,7 @@
 | 所属 Phase | 4 |
 | 前置 Spec | [SPEC-0838](0838-result-success-sequential-iteration.md) |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 语言规范 | [Guide 12 §37.3](../../guide/12-collections-destructuring.md#373-source-loan退出清理与冲突) |
+| 语言规范 | [Guide 12 source loan、退出清理与冲突](../../guide/12-collections-destructuring.md#source-loan退出清理与冲突) |
 
 来自既有顺序 provider 的具名借用元素为非泛型 MoveOnly 值类时，
 Phase 4 凭调用、实参、元素根和单段 String 字段身份核对唯一同步共享借用事实。

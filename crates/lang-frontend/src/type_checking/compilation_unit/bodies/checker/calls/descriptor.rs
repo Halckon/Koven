@@ -67,8 +67,21 @@ impl BodyChecker<'_> {
         self.parts
             .expression_categories
             .insert(callee, crate::type_checking::ExpressionCategory::Temporary);
+        // SPEC-0919：channel 成员的受信原语身份，后端据此选择 channel 操作。
+        let channel_primitive = match candidate.target {
+            UnitCallTarget::External(external) => match self.environment.binding(external) {
+                Some(crate::type_checking::ExternalTypeBinding::IntrinsicCallable(
+                    callable @ (crate::type_checking::IntrinsicCallable::ChannelSend
+                    | crate::type_checking::IntrinsicCallable::SenderClone
+                    | crate::type_checking::IntrinsicCallable::ChannelReceive),
+                )) => Some(*callable),
+                _ => None,
+            },
+            _ => None,
+        };
         self.parts.calls.push(UnitCallDescriptor {
             text_primitive: None,
+            channel_primitive,
             display_requirement: self.display_requirement().is_some_and(|requirement| {
                 matches!(requirement.target(), UnitCallableTarget::Symbol(symbol)
                     if candidate.target == UnitCallTarget::Symbol(symbol))

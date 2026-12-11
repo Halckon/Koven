@@ -346,6 +346,31 @@ pub(super) enum ROp {
     BoxUnbox {
         owner: Slot,
     },
+    /// SPEC-0918：按值消费无参闭包，启动平台线程。
+    ThreadSpawn {
+        closure: Slot,
+    },
+    /// SPEC-0918：按值消费线程句柄并交付结果。
+    ThreadJoin {
+        thread: Slot,
+    },
+    /// SPEC-0919：分配共享 channel 状态，结果为 `Channel<T>` 聚合。
+    ChannelOpen {
+        channel: SsaTypeId,
+    },
+    /// SPEC-0919：借用发送端（值或借用），按值移入元素。
+    ChannelSend {
+        sender: Slot,
+        value: Slot,
+    },
+    /// SPEC-0919：借用发送端，得到新的发送端。
+    SenderClone {
+        sender: Slot,
+    },
+    /// SPEC-0919：借用接收端，阻塞接收。
+    ChannelReceive {
+        receiver: Slot,
+    },
     /// The heap payload place of a class owner.
     HeapPayloadPlace {
         owner: Slot,

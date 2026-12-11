@@ -64,14 +64,24 @@ impl BodyChecker<'_> {
             self.signatures.types().get(receiver_result.ty),
             Some(UnitTypeKind::Builtin(BuiltinType::String))
         ) {
-            if matches!(
+            // SPEC-0917：`Sender<T>.clone()` 是 channel 端点的内建成员，交给成员候选。
+            let sender = matches!(
                 self.signatures.types().get(receiver_result.ty),
-                Some(
-                    UnitTypeKind::Builtin(_)
-                        | UnitTypeKind::Intrinsic { .. }
-                        | UnitTypeKind::Nullable(_)
+                Some(UnitTypeKind::Intrinsic {
+                    constructor: crate::type_checking::IntrinsicTypeConstructor::Sender,
+                    ..
+                })
+            );
+            if !sender
+                && matches!(
+                    self.signatures.types().get(receiver_result.ty),
+                    Some(
+                        UnitTypeKind::Builtin(_)
+                            | UnitTypeKind::Intrinsic { .. }
+                            | UnitTypeKind::Nullable(_)
+                    )
                 )
-            ) {
+            {
                 self.emit(
                     codes::UNRESOLVED_NAME,
                     "receiver has no clone member",

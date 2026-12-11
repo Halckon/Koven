@@ -74,12 +74,9 @@ pub(super) fn add_unused_import_actions(
         }
     }
 
+    let mut claimed_used_bindings: BTreeSet<(Vec<DeclarationId>, &str)> = BTreeSet::new();
     for import in parsed.imports() {
         if import.wildcard_span.is_some() {
-            continue;
-        }
-        let imp_range = span_range(sources, import.span)?;
-        if !ranges_overlap(imp_range, requested_range) {
             continue;
         }
         let bound_name = import
@@ -113,11 +110,19 @@ pub(super) fn add_unused_import_actions(
                 }
             }
         }
-        if target_decls.is_empty()
-            || target_decls
-                .iter()
-                .any(|id| used_bare_bindings.contains(&(*id, bound_name)))
-        {
+        if target_decls.is_empty() {
+            continue;
+        }
+        target_decls.sort_unstable();
+        target_decls.dedup();
+        let is_used = target_decls
+            .iter()
+            .any(|id| used_bare_bindings.contains(&(*id, bound_name)));
+        if is_used && claimed_used_bindings.insert((target_decls, bound_name)) {
+            continue;
+        }
+        let imp_range = span_range(sources, import.span)?;
+        if !ranges_overlap(imp_range, requested_range) {
             continue;
         }
         // Delete the full import line (including trailing newline when on its own line).

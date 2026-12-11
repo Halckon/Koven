@@ -4,7 +4,7 @@ use koven_offline_kernel::cleanup::trace::{
     Disposition, Event, Instance, Replay, all_returns, replay, verify,
 };
 use koven_offline_kernel::input::{
-    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
 
 const SITE: Span = Span { start: 0, end: 4 };
@@ -28,6 +28,7 @@ fn input(blocks: Vec<Block>) -> Input {
             Local {
                 ty: 0,
                 scoped: false,
+                root: Root::Owned,
                 mutable: true
             };
             3
@@ -57,6 +58,7 @@ fn call(callee: usize, locals: &[usize]) -> Op {
                     start: i,
                     end: i + 1,
                 },
+                field: None,
             })
             .collect(),
     }
@@ -274,6 +276,7 @@ fn pure_overwrites_transfers_and_scope_exit_have_no_resource_events() {
                 source: Argument {
                     local: 0,
                     span: SITE,
+                    field: None,
                 },
                 to: 1,
             },

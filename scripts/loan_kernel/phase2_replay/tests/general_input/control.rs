@@ -1,5 +1,5 @@
-//! 控制流投影：`if`/`when` 的建块与臂尾结果（前端 `control_result_usage`），以及跳转离开时取走
-//! 外层调用中已求值的 own 实参。
+//! 控制流投影：`if`/`when` 的建块与臂尾结果（前端 `control_result_usage`）、`?` 的传播出口，以及
+//! 跳转离开时取走外层调用中已求值的 own 实参。
 use super::Builder;
 use koven_offline_kernel::input::{Argument, Edge, Op};
 use lang_frontend::{
@@ -82,6 +82,19 @@ impl Builder<'_> {
             }
             _ => self.read_expr(expr),
         }
+    }
+
+    /// postfix `?` 的出口：Err 路径与 `return` 语句相同，取走外层调用已求值的 own 实参、结束借用局部、
+    /// 离开全部作用域后返回；Ok 路径在新块中以解包后的值继续。
+    pub(super) fn propagation_exit(&mut self) {
+        let (error, ok) = (self.block(), self.block());
+        self.finish(Edge::Branch(error, ok));
+        self.current = error;
+        self.abandon_pending(0);
+        self.close_loans(0);
+        self.close_storage_to(0);
+        self.finish(Edge::Return);
+        self.current = ok;
     }
 
     /// 跳转离开时，循环层数不少于 `loops` 的调用中已求值的 own 实参被取走（`return` 传 0，取走全部）。

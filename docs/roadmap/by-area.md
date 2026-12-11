@@ -12,14 +12,14 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 词法与语法 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 | 类型、泛型与声明 | 8 | 3 | 0 | 1 | 0 | 0 | 12 |
-| 控制流 | 2 | 1 | 1 | 2 | 0 | 0 | 6 |
+| 控制流 | 2 | 1 | 1 | 1 | 0 | 0 | 5 |
 | 类、接口与成员 | 2 | 1 | 0 | 0 | 0 | 0 | 3 |
 | 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
 | 所有权、借用与析构 | 5 | 1 | 0 | 3 | 0 | 0 | 9 |
 | 函数类型与闭包 | 1 | 1 | 0 | 0 | 0 | 0 | 2 |
 | 集合与迭代 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
 | 文本与 IO | 2 | 4 | 0 | 0 | 0 | 0 | 6 |
-| 标准库与运行时 | 4 | 2 | 0 | 1 | 0 | 0 | 7 |
+| 标准库与运行时 | 4 | 3 | 0 | 0 | 0 | 0 | 7 |
 | 编译器结构 | 4 | 0 | 3 | 0 | 0 | 0 | 7 |
 | 工具链 | 2 | 0 | 2 | 0 | 0 | 0 | 4 |
 | 安全验证 | 1 | 1 | 0 | 1 | 0 | 0 | 3 |
@@ -59,7 +59,7 @@
 | ☐ 未开始 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | P3 语言增量 | v1 必做 | 需新增 | 2,3,4 | — |
 | ✅ 已交付 | L9a | 封闭 if/when 结果 join：不再合并到 Any（D3） | P3 语言增量 | v1 必做 | 已定义 | 2 | [0326](../archive/specs/0326-closed-control-branch-join.md) |
 | ✅ 已交付 | L15 | while 保守流事实：条件为真的 body 事实与写入/回边/break 失效 | P3 语言增量 | v1 必做 | 已定义 | 2 | [0330](../archive/specs/0330-while-conservative-flow.md) |
-| ☐ 未开始 | S5 | while/for 循环标签 | P3 语言增量 | v1 建议 | 需新增 | 1,2,4 | — |
+| ⏸ 延后 | S5 | while/for 循环标签 | X v1 之外 | v1.x | 需新增 | 1,2,4 | — |
 
 ## 类、接口与成员
 
@@ -75,7 +75,7 @@
 | 状态 | ID | 内容 | 阶段 | 优先级 | Guide | Phase | Spec / 依据 |
 |---|---|---|---|---|---|---|---|
 | ✅ 已交付 | L12 | error()/!!/越界/溢出 abort 时向 stderr 打印消息与源码位置（D12） | P0 止血 | v1 必做 | 已定义 | 4,5 | [0355](../archive/specs/0355-abort-output.md) |
-| ◐ 部分 | N03 | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0220](../archive/specs/0220-compilation-unit-pointer-nullable-storage-lowering.md) [0296](../archive/specs/0296-owned-null-comparison-cleanup.md) [0891](../specs/active/0891-copyable-parameter-elvis.md) [0758](../specs/active/0758-named-nullable-scalar-elvis.md) [0760](../specs/active/0760-copyable-map-lookup-elvis.md) [0764](../specs/active/0764-recursive-class-refine-storage.md) [0778](../specs/active/0778-unit-nullable-storage.md) [0779](../specs/active/0779-borrowed-nullable-class-argument.md) [0839](../specs/active/0839-owned-nullable-string-continuation.md) [0843](../specs/active/0843-map-range-elvis.md) [0845](../specs/active/0845-map-nominal-elvis.md) |
+| ◐ 部分 | N03 | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0220](../archive/specs/0220-compilation-unit-pointer-nullable-storage-lowering.md) [0296](../archive/specs/0296-owned-null-comparison-cleanup.md) [0891](../specs/active/0891-copyable-parameter-elvis.md) [0758](../specs/active/0758-named-nullable-scalar-elvis.md) [0760](../specs/active/0760-copyable-map-lookup-elvis.md) [0764](../specs/active/0764-recursive-class-refine-storage.md) [0778](../specs/active/0778-unit-nullable-storage.md) [0779](../specs/active/0779-borrowed-nullable-class-argument.md) [0839](../specs/active/0839-owned-nullable-string-continuation.md) [0843](../specs/active/0843-map-range-elvis.md) [0845](../specs/active/0845-map-nominal-elvis.md) [0920](../specs/active/0920-owned-nullable-elvis-join.md) [0921](../specs/active/0921-call-temporary-elvis-join.md) |
 | ◐ 部分 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0862](../specs/active/0862-result-propagation-native.md) [0866](../specs/active/0866-copyable-nominal-result-error.md) [0867](../specs/active/0867-result-propagation-payloads.md) [0876](../specs/active/0876-result-propagation-in-container-index.md) [0905](../specs/active/0905-nullable-result-success.md) [0727](../specs/active/0727-result-sequence-success.md) [0740](../specs/active/0740-copyable-value-class-result-success.md) [0742](../specs/active/0742-inline-nullable-value-class-result-field.md) [0749](../specs/active/0749-direct-result-value-field-projection.md) [0781](../specs/active/0781-nullable-unit-result-success.md) [0784](../specs/active/0784-result-nullable-unit-construction.md) [0785](../specs/active/0785-nullable-string-result-success.md) [0789](../specs/active/0789-nullable-string-result-error-identity.md) [0797](../specs/active/0797-copyable-nullable-unit-result.md) [0756](../specs/active/0756-copyable-enum-result-success.md) [0822](../specs/active/0822-nested-and-concrete-enum-result.md) [0825](../specs/active/0825-active-result-carrier-return.md) [0838](../specs/active/0838-result-success-sequential-iteration.md) [0840](../specs/active/0840-sequential-element-string-field-borrow.md) [09-nullability-errors](../guide/09-nullability-errors.md) |
 | ✅ 已交付 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | P3 语言增量 | v1 必做 | 已定义 | 2 | [0570](../archive/specs/0570-result-must-use.md) |
 | ◐ 部分 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | P3 语言增量 | v1 必做 | 已定义 | 2,4,5 | [0870](../specs/active/0870-nullable-scalar-map-values.md) [0873](../specs/active/0873-copyable-container-get-or-null.md) [0874](../specs/active/0874-copyable-get-or-null-unit-enum.md) [0876](../specs/active/0876-result-propagation-in-container-index.md) [0904](../specs/active/0904-copyable-get-or-null-elvis.md) [0682](../specs/active/0682-projected-copyable-get-or-null.md) [0817](../specs/active/0817-integer-convert-or-null.md) [0819](../specs/active/0819-checked-integer-arithmetic.md) [0841](../specs/active/0841-aggregate-get-or-null-elvis.md) [v0.46-language-decisions](../proposals/v0.46-language-decisions.md) |
@@ -137,7 +137,7 @@
 | ✅ 已交付 | E4 | Result/Ok/Err 注入内建环境（单文件与 project 相同）；kovenc check 与 --help | P0 止血 | v1 必做 | 已定义 | 5,6 | [0349](../archive/specs/0349-builtin-result-and-check.md) |
 | ◐ 部分 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0359](../archive/specs/0359-refine-rc.md) [0681](../specs/active/0681-box-value-place.md) [0685](../specs/active/0685-box-native-payload.md) [0689](../specs/active/0689-box-unbox-ownership.md) [0693](../specs/active/0693-rc-inline-payload-projection.md) [0701](../specs/active/0701-box-unbox-ssa.md) |
 | ✅ 已交付 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 语言增量 | v1 必做 | 需新增 | 2 | [0681](../specs/active/0681-box-value-place.md) [0685](../specs/active/0685-box-native-payload.md) [0887](../specs/active/0887-guide-box-case-sync.md) |
-| ☐ 未开始 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 文本与 IO | v1 必做 | 需新增 | 2,3,4,5 | [thread-transfer](../proposals/thread-transfer.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ◐ 部分 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 文本与 IO | v1 必做 | 需新增 | 2,3,4,5 | [0915](../specs/active/0915-thread-frontend.md) [0917](../specs/active/0917-channel-frontend.md) [0918](../specs/active/0918-thread-lowering.md) [0919](../specs/active/0919-channel-lowering.md) [thread-transfer](../proposals/thread-transfer.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ◐ 部分 | L6b | time/sleep/math 基础 API | P4 文本与 IO | v1 必做 | 需新增 | 2,4,5 | [0879](../specs/active/0879-basic-math.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ⏸ 延后 | X05 | Weak<T> 与 Rc 环处理；Copyable 显式 opt-in/opt-out | X v1 之外 | v1.x | 需新增 | 2,5 | — |
 | ⏸ 延后 | X09 | Shareable、Arc/Mutex/原子、scoped threads；Lazy 与共享可变全局（G3/G4） | X v1 之外 | v2 | 需新增 | 2,3,4,5 | [global-and-static-state](../proposals/global-and-static-state.md) |

@@ -629,7 +629,10 @@ impl BodyChecker<'_> {
                 | IntrinsicTypeConstructor::List
                 | IntrinsicTypeConstructor::MutableList
                 | IntrinsicTypeConstructor::View
-                | IntrinsicTypeConstructor::Rc,
+                | IntrinsicTypeConstructor::Rc
+                | IntrinsicTypeConstructor::Thread
+                | IntrinsicTypeConstructor::Sender
+                | IntrinsicTypeConstructor::Receiver,
                 _,
             ) => self.could_be_structurally_storable_type(argument),
             (IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap, _) => false,

@@ -7,10 +7,18 @@ use lang_frontend::{
     name_resolution::UnitReferenceTarget,
     parser::{AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart},
     type_checking::{
-        CallableResultSource, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
+        CallableResultSource, Copyability, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
         UnitCallTarget, UnitExpressionId, UnitTypeId,
     },
 };
+
+/// 已共享保留的根被后续操作数再次触及：该操作数求值前的块位置与涉及的根。
+struct SharedReuse {
+    block: usize,
+    blocks: usize,
+    from: usize,
+    roots: Vec<usize>,
+}
 
 /// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
 /// 由 Phase 2 表达式与模式构造无调用点标记的操作数。
@@ -53,6 +61,19 @@ impl Builder<'_> {
     /// 名称解析到跟踪槽或借用形参时返回对应来源；其他表达式返回 None。
     pub(super) fn name(&self, expr: ExpressionId) -> Result<Option<Val>, String> {
         let node = self.src.expression(expr)?;
+        if matches!(node.payload(), Expression::This) && self.borrowed_receiver {
+            // `this` 是 Borrow receiver：MoveOnly 时与 Borrow 形参相同，Copyable 时是普通值。
+            let ty = self
+                .src
+                .typed
+                .expression_type(self.src.id(expr))
+                .ok_or("general: unresolved receiver type")?;
+            return match self.src.typed.copyability(ty) {
+                Copyability::MoveOnly => Ok(Some(Val::Borrowed)),
+                Copyability::Copyable => Ok(Some(Val::Other)),
+                _ => Err("general: unresolved receiver type".into()),
+            };
+        }
         if !matches!(node.payload(), Expression::Name) {
             return Ok(None);
         }
@@ -319,9 +340,10 @@ impl Builder<'_> {
                 }
                 self.read_expr(*operand)?
             }
-            Expression::Cast { expression, .. } | Expression::TypeTest { expression, .. } => {
-                self.read_expr(*expression)?
-            }
+            // `as` / `as?` 的类型在现行 Guide 中延后，完整流水线以 L0165 拒绝，所有权语义也未定义；
+            // 前端单独的所有权分析会把它当作读取而接受，对照没有意义。
+            Expression::Cast { .. } => return Err("general: cast (rejected as L0165)".into()),
+            Expression::TypeTest { expression, .. } => self.read_expr(*expression)?,
             Expression::Binary {
                 left,
                 operator,
@@ -409,7 +431,7 @@ impl Builder<'_> {
             }
             Expression::If { .. } | Expression::When { .. } => {
                 // 值位置的跳转在外层调用只求值了部分实参时离开，由 `abandon_pending` 取走已求值的
-                // own 实参；`?` 传播出口仍未建模。
+                // own 实参；臂内的 `?` 传播出口仍未建模。
                 if self.propagates(expr)? {
                     return Err("general: propagation exit".into());
                 }
@@ -417,8 +439,14 @@ impl Builder<'_> {
                 self.reject_hidden_borrow_calls(expr)?;
                 self.expression_statement(expr)?;
             }
-            Expression::Propagate { .. } => {
-                return Err("general: propagation exit".into());
+            Expression::Propagate { value, .. } => {
+                // 借用结果函数的 Err 出口不经过返回来源证明，未建模。
+                if self.borrow_return.is_some() {
+                    return Err("general: propagation in a borrowed-result function".into());
+                }
+                // `?` 消费操作数：跟踪槽被移出（前端 L0131），借用形参与借用局部报告范围外。
+                self.consume(*value)?;
+                self.propagation_exit();
             }
             Expression::Error => return Err("general: error expression".into()),
         }
@@ -452,7 +480,11 @@ impl Builder<'_> {
                 match rhs {
                     Val::Place(local, at) => self.push(
                         Op::ReplaceFrom {
-                            source: Argument { local, span: at },
+                            source: Argument {
+                                local,
+                                span: at,
+                                field: None,
+                            },
                             to,
                         },
                         span,
@@ -682,6 +714,42 @@ impl Builder<'_> {
         Ok(Some(receiver.into_iter().chain(rest).collect()))
     }
 
+    /// 后续操作数求值期间发出的操作对已共享保留的根只能是 Shared 实参；控制流分块或其他访问
+    /// （移出、Inout、借用局部建立等）会因求值顺序调换而改变判定，报告范围外。
+    fn verify_shared_reuse(&self, check: Option<SharedReuse>) -> Result<(), String> {
+        let Some(check) = check else {
+            return Ok(());
+        };
+        let reserved = "general: operand touches a root reserved by the same call";
+        // 只扫描当前块；分支块里的访问看不到，所以操作数内部分块一律报告范围外（承重检查）。
+        if self.current != check.block || self.blocks.len() != check.blocks {
+            return Err(reserved.into());
+        }
+        for step in &self.blocks[check.block].statements[check.from..] {
+            let shared_only = match &step.op {
+                Op::CallUnit { callee, arguments } => arguments
+                    .iter()
+                    .zip(&self.callees[*callee])
+                    .all(|(argument, parameter)| {
+                        !check.roots.contains(&argument.local) || parameter.mode == Mode::Shared
+                    }),
+                Op::BorrowUse(_) => true,
+                // 以下两臂对根的放行与拒绝是防御性的：现有投影在这些操作触及根之前已由其他规则
+                // 报告范围外（构造、赋值、lambda），尚无可构造的源码到达这里。
+                Op::StorageLive(local)
+                | Op::StorageDead(local)
+                | Op::Init(local)
+                | Op::ReplaceFresh(local)
+                | Op::Move(local) => !check.roots.contains(local),
+                _ => false,
+            };
+            if !shared_only {
+                return Err(reserved.into());
+            }
+        }
+        Ok(())
+    }
+
     /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
     fn call_operands(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
         self.pending.push((self.loops.len(), Vec::new()));
@@ -691,14 +759,48 @@ impl Builder<'_> {
     }
 
     fn call_operands_in_frame(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
-        let mut parameters = Vec::new();
-        let mut taken = Vec::new();
+        let mut parameters: Vec<Parameter> = Vec::new();
+        let mut taken: Vec<Argument> = Vec::new();
+        let mut shared_check: Option<SharedReuse> = None;
+        // 成员折算成整根共享借用的根，以及按字段独占借用的根。两者同在一个根上时，折算会让内核
+        // 把前端可证明不重叠的访问（`h.left.peek(&h.right)`）判为冲突；多级字段与字段 receiver
+        // 建模前报告范围外。
+        let mut folded = Vec::new();
+        let mut exclusive_fields = Vec::new();
         for operand in operands {
+            self.verify_shared_reuse(shared_check.take())?;
             let mode = match operand.mode {
                 ParameterMode::Value => Mode::Own,
                 ParameterMode::Borrow => Mode::Shared,
                 ParameterMode::Inout => Mode::Inout,
             };
+            // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1），Inout
+            // 字段的可写性由内核按字段的可写规则判定（K2）。字段 receiver（`h.p.step()`）首版不投影。
+            if operand.mode != ParameterMode::Value
+                && !operand.receiver
+                && let Some((local, field, mut at)) = self.field_argument(operand.value)?
+            {
+                // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
+                // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
+                if let Some(start) = operand.marker {
+                    at.start = start;
+                } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
+                    at.start = bytes(self.src.expression(operand.value)?.span()).start;
+                }
+                if mode == Mode::Inout {
+                    exclusive_fields.push(local);
+                }
+                parameters.push(Parameter {
+                    ty: field.field.ty,
+                    mode,
+                });
+                taken.push(Argument {
+                    local,
+                    span: at,
+                    field: Some(field),
+                });
+                continue;
+            }
             if operand.mode == ParameterMode::Value {
                 self.reject_component_move(operand.value)?;
             } else if operand.mode == ParameterMode::Inout
@@ -716,17 +818,42 @@ impl Builder<'_> {
                     ty: self.locals[local].ty,
                     mode,
                 });
-                taken.push(Argument { local, span: at });
+                taken.push(Argument {
+                    local,
+                    span: at,
+                    field: None,
+                });
+                folded.push(local);
                 continue;
             }
-            // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作；
-            // 后续操作数再触及这些根时求值顺序会被调换，报告为范围外。
-            let earlier: Vec<usize> = taken.iter().map(|argument| argument.local).collect();
-            if !earlier.is_empty()
-                && self.name(operand.value)?.is_none()
-                && self.mentions(operand.value, &earlier)?
-            {
-                return Err("general: operand touches a root reserved by the same call".into());
+            // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。
+            // 后续操作数再触及这些根时求值顺序会被调换。只有前面对该根的保留都是 Shared、且该操作数
+            // 对它只作 Shared 实参时（`observe(view(s), view(s))`），调换不改变任何判定，照常投影；
+            // 其余报告为范围外。
+            if self.name(operand.value)?.is_none() {
+                let mut roots = Vec::new();
+                // 先查每个被触及的保留的模式，再去重：同一根先 Shared、后 Own/Inout 保留时也要拒绝。
+                for (parameter, argument) in parameters.iter().zip(&taken) {
+                    if !self.mentions(operand.value, &[argument.local])? {
+                        continue;
+                    }
+                    if parameter.mode != Mode::Shared {
+                        return Err(
+                            "general: operand touches a root reserved by the same call".into()
+                        );
+                    }
+                    if !roots.contains(&argument.local) {
+                        roots.push(argument.local);
+                    }
+                }
+                if !roots.is_empty() {
+                    shared_check = Some(SharedReuse {
+                        block: self.current,
+                        blocks: self.blocks.len(),
+                        from: self.blocks[self.current].statements.len(),
+                        roots,
+                    });
+                }
             }
             if operand.mode == ParameterMode::Borrow
                 && let Some((outer, parameter)) = operand.borrow_argument
@@ -743,7 +870,11 @@ impl Builder<'_> {
                         ty: self.locals[local].ty,
                         mode,
                     });
-                    taken.push(Argument { local, span: at });
+                    taken.push(Argument {
+                        local,
+                        span: at,
+                        field: None,
+                    });
                 }
                 continue;
             }
@@ -764,11 +895,19 @@ impl Builder<'_> {
                         ty: self.locals[local].ty,
                         mode,
                     });
-                    taken.push(Argument { local, span: at });
+                    taken.push(Argument {
+                        local,
+                        span: at,
+                        field: None,
+                    });
                     if mode == Mode::Own
                         && let Some((_, owned)) = self.pending.last_mut()
                     {
-                        owned.push(Argument { local, span: at });
+                        owned.push(Argument {
+                            local,
+                            span: at,
+                            field: None,
+                        });
                     }
                 }
                 Val::Borrowed if operand.mode == ParameterMode::Value => {
@@ -781,6 +920,10 @@ impl Builder<'_> {
                 Val::Loan(..) => return Err("general: consumes a borrow local".into()),
                 Val::Borrowed | Val::Other => {}
             }
+        }
+        self.verify_shared_reuse(shared_check)?;
+        if folded.iter().any(|root| exclusive_fields.contains(root)) {
+            return Err("general: folded member and exclusive field on one root".into());
         }
         if !taken.is_empty() {
             self.callees.push(parameters);

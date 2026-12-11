@@ -270,6 +270,7 @@ impl Source<'_> {
             Ok(Argument {
                 local,
                 span: bytes(span),
+                field: None,
             })
         };
         let initializer = bytes(
@@ -337,6 +338,7 @@ impl Source<'_> {
             argument: Argument {
                 local,
                 span: operand,
+                field: None,
             },
             parameter,
             statement,

@@ -276,7 +276,7 @@ fn invalid_generic_source_calls_keep_single_candidate_diagnostics_and_recovery()
              val transferBound = sent(shared)\n\
              val noOverload = overloaded(1)\n\
              val ambiguous = pick(items)\n\
-             val lambdaOnly = fromFactory({ return 1 })\n\
+             val lambdaOnly = fromFactory({ x -> 1 })\n\
          }",
     );
     let forward_inputs = [
@@ -328,7 +328,7 @@ fn invalid_generic_source_calls_keep_single_candidate_diagnostics_and_recovery()
             "shared",
             "overloaded",
             "pick",
-            "{ return 1 }"
+            "fromFactory"
         ]
     );
     let labels = |diagnostic: &Diagnostic| {

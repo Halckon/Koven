@@ -11,7 +11,8 @@ use koven_offline_kernel::cleanup::{
 };
 use koven_offline_kernel::graph::validate;
 use koven_offline_kernel::input::{
-    Argument, Block, BlockId, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+    Argument, Block, BlockId, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
+    TypeClass,
 };
 use koven_offline_kernel::ownership::{Checked, analyze};
 
@@ -46,6 +47,7 @@ fn input_with_locals(blocks: Vec<Block>, locals: usize) -> Input {
             Local {
                 ty: 0,
                 scoped: false,
+                root: Root::Owned,
                 mutable: true
             };
             locals
@@ -61,7 +63,11 @@ fn input_with_locals(blocks: Vec<Block>, locals: usize) -> Input {
 fn call(callee: usize, local: usize) -> Op {
     Op::CallUnit {
         callee,
-        arguments: vec![Argument { local, span: SITE }],
+        arguments: vec![Argument {
+            local,
+            span: SITE,
+            field: None,
+        }],
     }
 }
 

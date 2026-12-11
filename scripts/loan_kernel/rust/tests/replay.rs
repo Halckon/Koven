@@ -5,7 +5,7 @@ mod prior_move;
 mod python_replay;
 
 use koven_offline_kernel::input::{
-    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
 use koven_offline_kernel::{Failure, cleanup, graph, ownership};
 
@@ -36,11 +36,13 @@ fn fixture(blocks: Vec<Block>) -> Input {
             Local {
                 ty: 0,
                 scoped: false,
+                root: Root::Owned,
                 mutable: false,
             },
             Local {
                 ty: 0,
                 scoped: false,
+                root: Root::Owned,
                 mutable: true,
             },
         ],
@@ -144,6 +146,7 @@ fn synchronous_borrows_end_on_each_iteration_and_owned_arguments_stay_consumed()
                     start,
                     end: start + 1,
                 },
+                field: None,
             })
             .collect();
         let mut body = vec![(
@@ -319,6 +322,7 @@ fn synchronous_calls_match_borrow_origins_and_normal_return_lifetimes() {
                         start,
                         end: start + 1,
                     },
+                    field: None,
                 }
             })
             .collect();
@@ -359,6 +363,7 @@ fn conditional_cleanup_matches_python_paths_owners_and_original_init_sites() {
     input.locals.push(Local {
         ty: 0,
         scoped: false,
+        root: Root::Owned,
         mutable: false,
     });
     let expected = "0/1/3 1 0/1\n0/2/3 1 0/1\n0/2/3 2 0/0";
@@ -481,6 +486,7 @@ fn equal_source_sites_choose_the_same_diagnostic_on_either_branch_order() {
         arguments: vec![Argument {
             local: 0,
             span: site,
+            field: None,
         }],
     };
     for edge in [Edge::Branch(1, 2), Edge::Branch(2, 1)] {
@@ -539,6 +545,7 @@ fn loop_availability_replays_the_pinned_compiler_fixture_locations() {
                 arguments: vec![Argument {
                     local: 1,
                     span: site(context, arg),
+                    field: None,
                 }],
             },
             span: site(context, call),
