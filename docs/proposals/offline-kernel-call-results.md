@@ -10,7 +10,8 @@
 
 | 类 | 写法 | 宿主原因 | 前端 | 函数 |
 |---|---|---|---|---|
-| R 两阶段 receiver | `worker.update(worker.read())`、`worker.update(consume(worker))`、实参内含分支的 `inspect(current.text, if ..)` | operand touches a root reserved by the same call | 接受 2，L0135 1 | 3 |
+| R 两阶段 receiver | `worker.update(worker.read())`、`worker.update(consume(worker))` | operand touches a root reserved by the same call | 接受 1，L0135 1 | 2 |
+| S 保留根后的分支操作数 | `inspect(current.text, if (flag) { .. })`（普通调用：字段 Shared 保留之后，操作数内有分支） | 同上 | 接受 | 1 |
 | C carrier 调用点 | `borrow val v = take(xs, 2)`、`for (x in xs.take(2))`、`for (s in take(xs, 2))` | borrow local initializer；borrowed call result outside a proven return | 全部接受 | 10 |
 | B 其他借用调用 | `borrow val item = map.requireValue(1)`；`observe(view(boxed, aux))`（`Int` 结果交给 `Int?` 形参） | 同上 | 全部接受 | 3 |
 | W carrier 结果函数体 | 标准库 `ranges.ko` 的 `take`、`drop`、`dropLast`（各四个重载） | function with a carrier result | 全部接受 | 12 |
@@ -34,7 +35,7 @@
 
 内核：
 
-- `Argument` 已有的 `receiver` 标志目前只表示 K3 的不可变 handle receiver。新增独立的两阶段标记（例如 `CallUnit` 上的 `reserved_receiver: bool`，只允许第一个实参、Inout、整根），不与 K3 的可写性规则混用。
+- `CallUnit` 新增两阶段标记 `reserved_receiver: bool`：为真时第一个实参是方法的 Inout receiver，必须是整根（字段 receiver 不投影）。它与 K3 的 `Argument.receiver`（不可变 handle 的可写性）独立，可以同时成立。放在调用上而不是实参上：约束只涉及第一个实参，校验更简单；两者的改动面相当（`Op::CallUnit` 约 74 处、`Argument` 构造约 102 处，多为测试）。
 - `check_call` 中，标记为两阶段的 receiver 仍按原规则检查可写性与可用性，并进入活跃借用表；之后的复制（K4 局部与字段复制）不与它冲突，Shared 与 Inout 实参照常冲突（这些借用持续到被调返回，激活时重叠）。冲突标注不变。
 - 只由 `check_flow` 接纳，其余入口报告不支持（与写入、字段复制相同）。
 
@@ -43,13 +44,13 @@
 - Inout receiver 的根按 Shared 保留参与 `verify_shared_reuse`：实参求值中对该根只作 Shared 实参的嵌套操作照常投影（顺序调换不改变判定：读取本就先于激活）；移出、独占借用、写入与分块仍报告范围外（前端在嵌套处报 L0135，而调换后内核会在 receiver 处报不可用，主区间不同）。
 - 删除 #796 的“copies a field of a root reserved by an inout receiver”，改发两阶段标记。
 
-收益：语料 R 类 2 个前端接受的函数可判定（第三个含实参内分支，仍报告范围外）；探针中的 `c.step(c.n)`、`p.step(lookp(p))`、`p.step(p.size())` 等。
+收益：语料 R 类前端接受的 `worker.update(worker.read())` 可判定；`worker.update(consume(worker))`（前端 L0135，嵌套移出）仍报告范围外；探针中的 `c.step(c.n)`、`p.step(lookp(p))`、`p.step(p.size())` 等可判定。S 类不在本文范围内（需要建模操作数内分支与外层调用的求值顺序）。
 
 ### C carrier 调用点
 
 语义（Guide 12 N1a）：`View<T> from source` 交付新的内联描述符，延续 source 的根 loan；活跃的父、子、兄弟描述符与元素 loan 都保护同一根，存活期间根不可移出、drop、变异或独占访问。允许的位置：Borrow 形参与同步 Borrow 实参、表达式链、`for` source、显式 `borrow val`。
 
-这与内核现有的借用局部持有一致，内核不需要新操作：
+这与内核现有的借用局部持有一致（持有粒度同借用局部：整根或来源链的一级字段；字段粒度与 `for` 元素借用的交互在落地时用探针核实），内核不需要新操作：
 
 - `borrow val v = take(xs, 2)`：投影为来源实参根（或一级字段）上的 `BorrowOpen`，与 `borrow val x = pick(h)` 相同；来源是 View 局部（`take(v, 1)`）时按派生借用继承父借用的根与字段。
 - `for (x in take(xs, 2))`、`for (x in xs.take(2))`：投影为覆盖整个循环的隐藏借用，与字段来源的 `for` 相同。
@@ -73,14 +74,14 @@
 ### W 与 O（暂不做）
 
 - W：12 个函数都是标准库 `ranges.ko` 的包装，函数体只转发 `take(this, count)` 或内建范围操作，前端全部接受，语料中没有负例。投影它们需要把返回 carrier 的来源证明接入现有的借用返回路径，验证价值低，排在 C 之后再评估。
-- O：6 个前端负例是返回借用的来源证明（Guide 10 返回 origin），不是控制流冲突；其中一层具名包装已由独立的 `return_origin` 投影与 `origins` 测试覆盖。并入 `check_flow` 需要新的返回来源操作，另行设计。
+- O：6 个前端负例是返回借用的来源证明（Guide 10 返回 origin），不是控制流冲突；其中两个（`wrapper-origin-wrong-leaf`、`wrapper-origin-wrong-branch`）已由独立的 `return_origin` 投影与 `origins` 测试覆盖。并入 `check_flow` 需要新的返回来源操作，另行设计。
 - U：前端以 L0164 报告未支持，宿主报告范围外即与前端一致，不做。
 
 ## 4. 推进路线与依赖
 
 | 步骤 | 依赖 | 覆盖 | 内核改动 |
 |---|---|---|---|
-| R 两阶段 receiver | 字段复制（#796） | R 2 个，及探针 | `CallUnit` 两阶段标记 |
+| R 两阶段 receiver | 字段复制（#796） | R 1 个，及探针 | `CallUnit` 两阶段标记 |
 | C carrier 调用点 | 字段持有（#795） | C 10 个 | 无 |
 | B 其他借用调用 | C 的 receiver 来源 | B 3 个 | 无 |
 | W carrier 函数体 | C | W 12 个 | 视来源证明而定 |
@@ -96,4 +97,4 @@
 ## 6. 不做与未决
 
 - 不做：前端 L0164 未支持的写法（U）；返回借用来源证明并入 `check_flow`（O，另行设计）；元素 place、部分移出、生产接入。
-- 未决：两阶段标记放在 `CallUnit` 上还是 `Argument` 上（前者只允许第一个实参，校验更简单）；W 是否值得投影；实参内含分支的 receiver 调用（`pending`）是否随 R 一并处理。
+- 未决：W 是否值得投影；S 类（保留根后的分支操作数）是否随后建模求值顺序。
