@@ -3,16 +3,13 @@
 //! move lambda 在形成处对 Copyable 捕获读取、对移动专属捕获移出。lambda 体不投影到外层的 Input，
 //! 只检查体内对捕获的使用都落在已证明的只读位置，其余写法报告范围外（前端 L0133/L0134/L0135）。
 use super::{Builder, Val};
-use koven_offline_kernel::input::{LocalId, Mode, Op, Root, Span, TypeClass};
+use koven_offline_kernel::input::{Argument, Mode, Op, Parameter, Root, TypeClass};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
     parser::Expression,
     type_checking::{ParameterMode, UnitCallReceiverOrigin},
 };
-
-/// 立即实参中一个捕获对应的调用操作数：模式、根槽与首次引用区间。
-pub(super) type CaptureOperand = (Mode, LocalId, Span);
 
 /// lambda 对一个外层符号的捕获：首次引用处解析出的值，以及体内是否直接给它赋值（mutating）。
 struct Capture {
@@ -22,21 +19,24 @@ struct Capture {
 }
 
 impl Builder<'_> {
-    /// lambda 直接作 Borrow 实参时，每个捕获的模式、根槽与首次引用区间；不是有捕获的普通 lambda 时
-    /// 返回 None（无捕获的 lambda 仍走原有处理）。借用形参的共享捕获不产生操作数。
+    /// lambda 直接作 Borrow 实参时，把每个捕获作为本次调用的操作数（形参与首次引用处的实参）追加并
+    /// 返回 true；不是有捕获的普通 lambda 时返回 false（无捕获的 lambda 仍走原有处理）。借用形参的
+    /// 共享捕获不产生操作数。
     pub(super) fn immediate_lambda(
         &self,
         expr: ExpressionId,
-    ) -> Result<Option<Vec<CaptureOperand>>, String> {
+        parameters: &mut Vec<Parameter>,
+        arguments: &mut Vec<Argument>,
+    ) -> Result<bool, String> {
         let Expression::Lambda { move_span, .. } = self.src.expression(expr)?.payload() else {
-            return Ok(None);
+            return Ok(false);
         };
         if move_span.is_some() {
-            return Ok(None);
+            return Ok(false);
         }
         let captures = self.captures(expr)?;
         if captures.is_empty() {
-            return Ok(None);
+            return Ok(false);
         }
         self.check_lambda_body(expr, &captures)?;
         let mut operands = Vec::new();
@@ -56,7 +56,19 @@ impl Builder<'_> {
                 _ => return Err("general: lambda captures an unproven value".into()),
             }
         }
-        Ok(Some(operands))
+        for (mode, local, span) in operands {
+            let ty = self.locals[local].ty;
+            parameters.push(Parameter { ty, mode });
+            let receiver = false;
+            let field = None;
+            arguments.push(Argument {
+                local,
+                span,
+                field,
+                receiver,
+            });
+        }
+        Ok(true)
     }
 
     /// move lambda 的形成（Guide 07 Move Closure）：Copyable 捕获复制快照（读取），移动专属捕获从
