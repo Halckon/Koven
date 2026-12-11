@@ -26,7 +26,8 @@ fun two(value: Int?, own b: Boxed): Unit {}\n\
 fun twoi(value: Int, own b: Boxed): Unit {}\n\
 fun twon(value: Int?, inout b: Boxed): Unit {}\n\
 fun eatr(own r: R): Unit {}\n\
-fun lookr(r: R): Unit {}\n";
+fun lookr(r: R): Unit {}\n\
+fun viewrr(source: R): borrow R from source = source\n";
 
 const B: &str = "val boxed = Boxed(7); val aux = Boxed(9);";
 const M: &str = "var map = mutableMapOf<Int, R>(); map.put(1, R(1));";
@@ -112,6 +113,13 @@ fn other_continuations_stay_out_of_scope() {
         "fun f() { $M lookr(map.requireValue(1)); map.put(2, R(2)) }",
         "fun f() { $M borrow val item = map.requireValue(1); eatr(item) }",
         "fun f() { $B val k: Int? = view(boxed, aux); eatb(boxed) }",
+        // 来源经借用局部回到 Inout 形参：前端把借用局部换成其来源后报 L0164（不放行独占根上的
+        // 借用调用来源）。
+        "fun f(inout boxed: Boxed) { val aux = Boxed(9); borrow val bb = boxed; observe(view(bb, aux)) }",
+        "fun f(inout boxed: Boxed) { val aux = Boxed(9); borrow val bb = boxed; borrow val b2 = bb; observe(view(b2, aux)) }",
+        "fun f(inout boxed: Boxed) { val aux = Boxed(9); borrow val bb = boxed; two(view(bb, aux), aux) }",
+        "fun f(inout map: MutableMap<Int, R>) { borrow val item = map.requireValue(1); lookr(viewrr(item)) }",
+        "fun f(inout map: MutableMap<Int, R>) { borrow val mm = map; borrow val item = mm.requireValue(1); lookr(viewrr(item)) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }

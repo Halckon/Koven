@@ -3,8 +3,9 @@
 //! 来源合同（L0162/L0164）由前端判定，根级内核不表达。投影只承认前端可证明来源的形状的子集：
 //! 返回值是根恰为 `p` 的字段链，或把这样的字段链交给被调函数 `from` 位置的单层借用调用。
 //! 其余返回值一律报告范围外，不当作读取，否则前端拒绝的来源会被内核接受。
-use super::Builder;
+use super::{Builder, Val};
 use crate::host::bytes;
+use koven_offline_kernel::input::Root;
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
@@ -213,10 +214,15 @@ impl Builder<'_> {
             .src
             .names
             .references_at(self.src.unit, self.src.expression(root)?.span());
-        let exclusive = refs.iter().any(|reference| {
+        let direct = refs.iter().any(|reference| {
             matches!(reference.target(),
                 UnitReferenceTarget::Symbol(symbol) if self.inout_parameters.contains(symbol))
         });
+        // 前端先把借用局部换成其规范来源（`canonical_borrow_place`）再判定：借用局部的根槽是 Inout
+        // 形参（独占根）时同样不放行。
+        let through_loan = matches!(self.name(root)?,
+            Some(Val::Loan(loan, _)) if self.locals[self.loans[loan].root].root == Root::Exclusive);
+        let exclusive = direct || through_loan;
         Ok((!exclusive).then_some(BorrowArgument {
             call,
             root,
