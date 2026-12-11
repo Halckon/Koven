@@ -341,7 +341,10 @@ impl Builder<'_> {
             Op::CallUnit { callee, arguments } => arguments
                 .iter()
                 .zip(&self.callees[*callee])
-                .filter(|(_, parameter)| parameter.mode == Mode::Own)
+                // 带字段的 Own 实参是复制，不是移出。
+                .filter(|(argument, parameter)| {
+                    parameter.mode == Mode::Own && argument.field.is_none()
+                })
                 .map(|(argument, _)| argument.local)
                 .collect(),
             _ => Vec::new(),

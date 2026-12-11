@@ -773,6 +773,9 @@ impl Builder<'_> {
         // 建模前报告范围外。
         let mut folded = Vec::new();
         let mut exclusive_fields = Vec::new();
+        // Inout receiver 的根：前端在实参求值之后才激活 receiver（两阶段），之后复制其字段前端接受，
+        // 而内核把 receiver 当作已生效的 Inout。保留与激活建模前，这样的复制报告范围外。
+        let mut inout_receivers = Vec::new();
         for operand in operands {
             self.verify_shared_reuse(shared_check.take())?;
             let mode = match operand.mode {
@@ -781,11 +784,19 @@ impl Builder<'_> {
                 ParameterMode::Inout => Mode::Inout,
             };
             // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1），Inout
-            // 字段的可写性由内核按字段的可写规则判定（K2）。字段 receiver（`h.p.step()`）首版不投影。
-            if operand.mode != ParameterMode::Value
-                && !operand.receiver
+            // 字段的可写性由内核按字段的可写规则判定（K2）。作为值实参的 Copyable 字段是复制，交给
+            // 内核按同一调用中已生效的重叠 Inout 判定（`inown(&c.n, c.m)`）；移动专属字段沿用原有处理。
+            // 字段 receiver（`h.p.step()`）首版不投影。
+            if !operand.receiver
                 && let Some((local, field, mut at)) = self.field_argument(operand.value)?
+                && (operand.mode != ParameterMode::Value
+                    || self.types[field.field.ty] == TypeClass::Copyable)
             {
+                if operand.mode == ParameterMode::Value && inout_receivers.contains(&local) {
+                    return Err(
+                        "general: copies a field of a root reserved by an inout receiver".into(),
+                    );
+                }
                 // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
                 // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
                 if let Some(start) = operand.marker {
@@ -891,6 +902,9 @@ impl Builder<'_> {
                 Val::Place(local, mut at) => {
                     // Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，
                     // 由内核按根能力判定（K3）；其余 receiver 与显式 `&p` 按整根可变性判定。
+                    if operand.receiver && mode == Mode::Inout {
+                        inout_receivers.push(local);
+                    }
                     let receiver = operand.receiver
                         && mode == Mode::Inout
                         && self.class_handle(operand.value)?;

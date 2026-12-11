@@ -137,11 +137,6 @@ fn field_receivers_and_reserved_roots_stay_out_of_scope() {
             "fun f() { var n = Node(Holder(Res(1), Res(2), Res(3), 0), Res(4)); visit(n.inner.left, &n.other) }",
             "general: folded member and exclusive field on one root",
         ),
-        // L0135 `n`：独占字段之后复制同一字段，求值顺序未建模。
-        (
-            "fun f() { $H inown(&h.n, h.n) }",
-            "general: operand touches a root reserved by the same call",
-        ),
     ] {
         let error = project(&source(function), "f").err();
         assert_eq!(error.as_deref(), Some(reason), "{function}");

@@ -132,7 +132,7 @@ pub(super) fn transfer(
 /// 不在其中。
 fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Hold> {
     let whole = |local: LocalId, span: Span| (local, None, span);
-    // Copyable 局部的复制是共享读取（K4），不在其中。
+    // Copyable 局部（K4）与字段的复制是共享读取，不在其中。
     let copy = |local: LocalId| super::copyable(input, local);
     let call = |callee: usize, arguments: &[Argument]| {
         input.callees[callee]
@@ -140,7 +140,9 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Hold> {
             .zip(arguments)
             .filter(|(parameter, argument)| {
                 parameter.mode == Mode::Inout
-                    || parameter.mode == Mode::Own && !copy(argument.local)
+                    || parameter.mode == Mode::Own
+                        && argument.field.is_none()
+                        && !copy(argument.local)
             })
             .map(|(_, argument)| {
                 let place = argument.field.map(|place| place.field.span);

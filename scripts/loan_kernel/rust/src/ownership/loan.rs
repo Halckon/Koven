@@ -46,9 +46,10 @@ pub(super) fn check_call(
             receiver,
         } = *argument;
         let place = field.map(|place| place.field.span);
-        // Copyable 局部交给 Own 形参是复制（K4）：瞬时读取，只与已生效的独占借用冲突，不进入活跃
-        // 借用表，不清空槽，也不是从借用根移出。
-        let copy = mode == Mode::Own && types[locals[local].ty] == TypeClass::Copyable;
+        // Copyable 局部（K4）或 Copyable 字段交给 Own 形参是复制：瞬时读取，只与已生效的独占借用
+        // 冲突，不进入活跃借用表，不清空槽，也不是从借用根移出。带字段的 Own 实参只能是复制。
+        let copy = mode == Mode::Own
+            && (field.is_some() || types[locals[local].ty] == TypeClass::Copyable);
         let overlapping = active
             .range(
                 (local, None)

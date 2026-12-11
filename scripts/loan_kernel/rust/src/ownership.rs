@@ -413,6 +413,9 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
     if has_writes(input) {
         return Err(Failure::Unsupported("写入只由 check_flow 检查"));
     }
+    if has_field_copies(input) {
+        return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
+    }
     if input.locals.iter().any(|local| local.root != Root::Owned) {
         return Err(Failure::Unsupported(
             "Inout 与 Borrow 形参根只由 check_flow 检查",
@@ -439,6 +442,25 @@ pub(crate) fn has_writes(input: &Input) -> bool {
         .iter()
         .flat_map(|b| &b.statements)
         .any(|s| matches!(s.op, Op::Write(_)))
+}
+
+/// 输入是否含字段复制（带字段的 Own 实参）。只有 `check_flow` 支持，其余分析入口报告范围外。
+pub(crate) fn has_field_copies(input: &Input) -> bool {
+    input
+        .blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .any(|s| match &s.op {
+            Op::CallUnit { callee, arguments } => {
+                input.callees[*callee]
+                    .iter()
+                    .zip(arguments)
+                    .any(|(parameter, argument)| {
+                        parameter.mode == crate::input::Mode::Own && argument.field.is_some()
+                    })
+            }
+            _ => false,
+        })
 }
 
 /// Copyable 局部（K4）：Own 实参与各类移交来源是复制，不清空来源槽。
