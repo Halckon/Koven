@@ -410,3 +410,171 @@ fun main(): Unit { println(go(true)) }
     assert!(stderr.contains("UnsupportedNode"), "{built:?}");
     assert!(!stderr.contains("InvalidModel"), "{built:?}");
 }
+
+/// SPEC-0921：调用临时值作 Copyable Elvis 左侧。左侧调用只求值一次，fallback 只在
+/// 缺值时求值；0 与 false 等合法载荷不得被当作缺值。
+#[test]
+fn copyable_call_temporary_elvis_evaluates_the_call_once() {
+    assert_both_native_entries(
+        r#"
+fun pick(flag: Boolean, value: Int): Int? {
+    println("pick")
+    if (flag) {
+        return value
+    }
+    return null
+}
+fun fallback(): Int {
+    println("fallback")
+    return 7
+}
+fun flagOf(present: Boolean): Boolean? {
+    if (present) {
+        return false
+    }
+    return null
+}
+fun choose(flag: Boolean): Int = pick(flag, 0) ?: fallback()
+fun main(): Unit {
+    val a = pick(true, 5) ?: -1
+    println("a=${a}")
+    val b = (pick(false, 5)) ?: -1
+    println("b=${b}")
+    println("c=${choose(true)}")
+    println("d=${choose(false)}")
+    val e = flagOf(true) ?: true
+    println("e=${e}")
+}
+"#,
+        b"pick\na=5\npick\nb=-1\npick\nc=0\npick\nfallback\nd=7\ne=false\n",
+    );
+}
+
+/// SPEC-0921：owned 可空调用临时值（String 或普通类）作 Elvis 左侧。左侧调用只求值
+/// 一次；缺值边先退役空包装再求 fallback，有值边把载荷交给结果，fallback 不被求值。
+#[test]
+fn owned_call_temporary_elvis_joins_string_and_class_fallbacks() {
+    assert_both_native_entries(
+        r#"
+class Tag(val name: String)
+fun make(flag: Boolean, n: Int): Tag? {
+    println("make")
+    if (flag) {
+        return Tag("got" + "${n}")
+    }
+    return null
+}
+fun fallback(): Tag {
+    println("fallback")
+    return Tag("lit")
+}
+fun text(flag: Boolean): String? {
+    println("text")
+    if (flag) {
+        return "t" + "ext"
+    }
+    return null
+}
+fun choose(flag: Boolean): Tag {
+    return make(flag, 2) ?: fallback()
+}
+fun label(flag: Boolean): String = (text(flag)) ?: "dflt"
+fun main(): Unit {
+    val a = make(true, 1) ?: fallback()
+    println(a.name)
+    val b = make(false, 1) ?: Tag("inline")
+    println(b.name)
+    println(choose(false).name)
+    println(choose(true).name)
+    println(label(true))
+    println(label(false))
+}
+"#,
+        b"make\ngot1\nmake\ninline\nmake\nfallback\nlit\nmake\ngot2\ntext\ntext\ntext\ndflt\n",
+    );
+}
+
+/// SPEC-0921：fallback 读取另一个已窄化的可空局部时，两条边的活动视图不同，准入必须
+/// 拒绝并退化为 UnsupportedNode，不得进入 refine 后报 InvalidModel。
+#[test]
+fn owned_call_temporary_elvis_rejects_a_fallback_that_reads_a_narrowed_local() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    let fixture = r#"
+fun pick(present: Boolean): String? {
+    if (present) { return "val" + "ue" }
+    return null
+}
+fun go(present: Boolean): String {
+    val kept = pick(present)
+    if (kept == null) { return "early" }
+    return pick(false) ?: kept + "!"
+}
+fun main(): Unit { println(go(true)) }
+"#;
+    let build = |name: &str| {
+        let output = directory.join(name);
+        run([
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("-o"),
+            output.as_os_str(),
+        ])
+    };
+    fs::write(
+        &source,
+        fixture.replace("pick(false) ?: kept + \"!\"", "kept + \"!\""),
+    )
+    .unwrap();
+    let control = build("control");
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+
+    fs::write(&source, fixture).unwrap();
+    let built = build("elvis");
+    assert_eq!(built.status.code(), Some(2), "{built:?}");
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
+    assert!(!stderr.contains("InvalidModel"), "{built:?}");
+}
+
+/// SPEC-0921 复审：前端不为可正常完成的调用临时值 Elvis 规划分支清理，fallback 中对
+/// MoveOnly 绑定的移动、借用或字段读取无法在两条边上对齐，准入必须拒绝为 UnsupportedNode。
+#[test]
+fn owned_call_temporary_elvis_rejects_fallbacks_touching_move_only_bindings() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    let prelude = r#"
+class Tag(val name: String)
+fun s(flag: Boolean): String? {
+    if (flag) { return "v" + "al" }
+    return null
+}
+fun nameOf(tag: Tag): String = "n"
+"#;
+    for (index, tail) in [
+        "fun g(flag: Boolean): String {\n    val loc = \"lo\" + \"c\"\n    val a = s(flag) ?: loc\n    return a\n}",
+        "fun h(own p: String, flag: Boolean): String = s(flag) ?: p\nfun g(flag: Boolean): String = h(\"p\" + \"q\", flag)",
+        "fun g(flag: Boolean): String {\n    val h = Tag(\"h\" + \"x\")\n    val a = s(flag) ?: h.name + \"!\"\n    return a\n}",
+        "fun g(flag: Boolean): String {\n    val h = Tag(\"h\" + \"x\")\n    val a = s(flag) ?: nameOf(h)\n    return a\n}",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(
+            &source,
+            format!("{prelude}{tail}\nfun main(): Unit {{ println(g(false)) }}\n"),
+        )
+        .unwrap();
+        let output = directory.join(&format!("case{index}"));
+        let built = run([
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("-o"),
+            output.as_os_str(),
+        ]);
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert_eq!(built.status.code(), Some(2), "{index}: {built:?}");
+        assert!(stderr.contains("UnsupportedNode"), "{index}: {built:?}");
+        assert!(!stderr.contains("InvalidModel"), "{index}: {built:?}");
+    }
+}
