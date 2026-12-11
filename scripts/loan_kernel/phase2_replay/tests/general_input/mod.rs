@@ -135,6 +135,8 @@ struct Builder<'a> {
     /// 每层词法作用域内按声明顺序开放的显式寿命槽；第 0 层是函数根。
     scopes: Vec<Vec<LocalId>>,
     loops: Vec<Loop>,
+    /// lambda 体的投影：形成处是否在外层的循环内（前端按词法判断循环内的借用局部与闭包局部）。
+    enclosing_loop: bool,
     /// 借用返回函数的来源合同；为 None 时返回值整值交付。
     borrow_return: Option<borrow_return::BorrowReturn>,
     /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
@@ -330,6 +332,7 @@ impl<'a> Builder<'a> {
             current: 0,
             scopes: vec![Vec::new()],
             loops: Vec::new(),
+            enclosing_loop: false,
             pending: Vec::new(),
             borrow_return: None,
             allowed_borrow_call: None,
@@ -483,6 +486,11 @@ impl Builder<'_> {
     /// 以 `edge` 结束当前块，并转入一个新块；跳转之后的语句落在不可达块中。
     fn finish(&mut self, edge: Edge) {
         self.blocks[self.current].edge = edge;
+    }
+
+    /// 是否在循环内，含 lambda 形成处外层的循环。
+    pub(super) fn within_loop(&self) -> bool {
+        self.enclosing_loop || !self.loops.is_empty()
     }
 
     fn jump(&mut self, edge: Edge) {

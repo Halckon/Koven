@@ -322,7 +322,7 @@ impl Builder<'_> {
         if mutable {
             return Err("general: var closure local".into());
         }
-        if !self.loops.is_empty() {
+        if self.within_loop() {
             return Err("general: closure local inside a loop".into());
         }
         let captures = self.captures(lambda)?;

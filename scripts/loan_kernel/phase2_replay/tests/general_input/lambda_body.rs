@@ -62,6 +62,7 @@ impl Builder<'_> {
         };
         let mut inner = Builder::new(src, self.text, bytes(span), self.borrowed_receiver)?;
         inner.current = inner.block();
+        inner.enclosing_loop = self.within_loop();
         for (name, parameter) in names.iter().zip(types) {
             let symbol = inner.src.symbol_at(*name, SymbolKind::LambdaParameter)?;
             inner.bind_parameter(symbol, parameter.mode(), bytes(*name))?;

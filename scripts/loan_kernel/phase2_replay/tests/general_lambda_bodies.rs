@@ -255,6 +255,18 @@ fn nothing_typed_calls_end_the_flow() {
 }
 
 #[test]
+fn loop_gates_reach_into_lambda_bodies() {
+    // 前端按词法判断借用局部是否在循环内，外层循环中的 lambda 体也算（L0164）；体的投影继承外层
+    // 的循环上下文，与外层相同地报告范围外（复审 L3b）。
+    for function in [
+        "fun f() { for (i in 0..3) { run({ val r = Res(1); borrow val b = r; look(b) }) } }",
+        "fun f() { for (i in 0..3) { run({ run({ val r = Res(1); borrow val b = r; look(b) }) }) } }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
 fn lambdas_inside_an_index_stay_out_of_scope() {
     // 下标不逐项投影，其中的 lambda 体到不了体的投影（前端 L0131），报告范围外（复审 L3a）。
     let function = "fun f(xs: List<Res>) { look(xs[runi({ val q = Res(9); eat(q); eat(q); 0 })]) }";
