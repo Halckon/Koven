@@ -303,12 +303,6 @@ impl CompilationUnitOwnership {
             } else {
                 Default::default()
             },
-            #[cfg(feature = "d10-catalog-experiment")]
-            source_collection_ledger: (successful && dataflow.deferred.is_empty()).then(|| {
-                dataflow
-                    .source_collection_ledger
-                    .with_final_closures(&captures, &capture.closures)
-            }),
             iteration_conditional_scopes: dataflow.iteration_conditional_scopes,
             iteration_owner_scopes: dataflow.iteration_owner_scopes,
             iteration_loan_ends: dataflow.iteration_loan_ends,
@@ -374,9 +368,6 @@ impl CompilationUnitOwnership {
                 typed_analysis_owner: Arc::clone(typed.analysis_owner()),
                 typed_basic_is_valid: typed.has_valid_basic_types(),
                 typed_const_is_valid: typed.has_valid_constant_types(),
-                #[cfg(feature = "d10-catalog-experiment")]
-                analysis_owner: dataflow.analysis_owner,
-                #[cfg(not(feature = "d10-catalog-experiment"))]
                 analysis_owner: Arc::new(()),
                 requires_constant_capability: typed
                     .constants()

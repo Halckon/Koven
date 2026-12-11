@@ -79,14 +79,6 @@ pub(super) fn plan_with_named_observation(
         }));
     }
     planner.direct_exhaustion = direct.map(Box::new);
-    #[cfg(feature = "d10-catalog-experiment")]
-    planner.enable_producer_catalog();
-    #[cfg(feature = "d10-catalog-experiment")]
-    planner.enable_loop_generation_probe();
-    #[cfg(feature = "d10-catalog-experiment")]
-    planner.enable_named_wrapper_probe();
-    #[cfg(feature = "d10-catalog-experiment")]
-    planner.enable_split_wrapper_probe();
     if let Some(ready) = super::super::finite_mode::take_ready(checker) {
         planner.arm_finite_mode(ready);
     }
@@ -240,20 +232,6 @@ pub(super) fn finish_analyzed_planner(
     let borrow_call_transports = planner.iteration_actions.consumer_transports();
     let return_borrow_retirements = planner.return_borrow_retirements();
     let borrow_forward_transports = planner.iteration_actions.forward_transports();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let loop_catalog = planner.loop_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let nested_catalog = planner.nested_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let dual_nested_catalog = planner.dual_nested_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let after_child_catalog = planner.after_child_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let wrapped_dual_catalog = planner.wrapped_dual_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let split_source_catalog = planner.split_source_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let wrapped_after_child_catalog = planner.wrapped_after_child_pending();
     let drops: Vec<_> = std::mem::take(&mut planner.facts)
         .into_iter()
         .map(|fact| fact.into_unit(checker.source_unit))
@@ -379,24 +357,6 @@ pub(super) fn finish_analyzed_planner(
             .flatten()
             .collect(),
         guarded_capture_inputs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        drop_traversals: planner.drop_traversals,
-        #[cfg(feature = "d10-catalog-experiment")]
-        split_source_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        loop_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        nested_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        dual_nested_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        after_child_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        wrapped_dual_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        wrapped_after_child_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        catalog: planner.producer_catalog.and_then(|c| c.into_pending()),
         owner_observations: planner.owner_observations,
         loan_action_observations: planner
             .iteration_actions

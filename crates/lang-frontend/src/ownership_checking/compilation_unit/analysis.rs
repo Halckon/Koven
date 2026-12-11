@@ -22,32 +22,9 @@ pub(super) fn analyze(
     typed: &CompilationUnitTypes,
     constant_control: bool,
 ) -> Result<CompilationUnitOwnership, OwnershipCheckingError> {
-    #[cfg(feature = "d10-catalog-experiment")]
-    {
-        analyze_inner(sources, inputs, names, environment, typed, constant_control)
-            .map(|(owned, _, _, _, _, _, _, _, _)| owned)
-    }
-    #[cfg(not(feature = "d10-catalog-experiment"))]
-    {
-        analyze_inner(sources, inputs, names, environment, typed, constant_control)
-    }
+    { analyze_inner(sources, inputs, names, environment, typed, constant_control) }
 }
 
-#[cfg(feature = "d10-catalog-experiment")]
-pub(super) use analyze_inner as analyze_with_catalog;
-#[cfg(feature = "d10-catalog-experiment")]
-type AnalysisOutput = (
-    CompilationUnitOwnership,
-    Vec<super::d10_catalog_experiment::Pending>,
-    Vec<super::d10_catalog_experiment::LoopPending>,
-    Vec<super::d10_catalog_experiment::NestedPending>,
-    Vec<super::d10_catalog_experiment::DualNestedPending>,
-    Vec<super::d10_catalog_experiment::AfterChildPending>,
-    Vec<super::d10_catalog_experiment::WrappedDualPending>,
-    Vec<super::d10_catalog_experiment::WrappedAfterChildPending>,
-    Vec<super::d10_catalog_experiment::SplitSourcePending>,
-);
-#[cfg(not(feature = "d10-catalog-experiment"))]
 type AnalysisOutput = CompilationUnitOwnership;
 
 pub(super) fn analyze_inner(
@@ -163,22 +140,6 @@ pub(super) fn analyze_inner_with_policy(
     };
     suppress_failed_execution_facts(&mut dataflow, typed);
 
-    #[cfg(feature = "d10-catalog-experiment")]
-    let catalogs = std::mem::take(&mut dataflow.catalogs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    let loop_catalogs = std::mem::take(&mut dataflow.loop_catalogs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    let nested_catalogs = std::mem::take(&mut dataflow.nested_catalogs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    let dual_nested_catalogs = std::mem::take(&mut dataflow.dual_nested_catalogs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    let after_child_catalogs = std::mem::take(&mut dataflow.after_child_catalogs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    let wrapped_dual_catalogs = std::mem::take(&mut dataflow.wrapped_dual_catalogs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    let wrapped_after_child_catalogs = std::mem::take(&mut dataflow.wrapped_after_child_catalogs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    let split_source_catalogs = std::mem::take(&mut dataflow.split_source_catalogs);
     let pending = dataflow.conditional_break_pending.take();
     let alternate_cleanup_selected =
         pending.is_some() || marker_residual.is_some() || nullable_recurrence.is_some();
@@ -248,24 +209,7 @@ pub(super) fn analyze_inner_with_policy(
         typed,
         owned.deferred().is_empty(),
     );
-    #[cfg(feature = "d10-catalog-experiment")]
-    {
-        Ok((
-            owned,
-            catalogs,
-            loop_catalogs,
-            nested_catalogs,
-            dual_nested_catalogs,
-            after_child_catalogs,
-            wrapped_dual_catalogs,
-            wrapped_after_child_catalogs,
-            split_source_catalogs,
-        ))
-    }
-    #[cfg(not(feature = "d10-catalog-experiment"))]
-    {
-        Ok(owned)
-    }
+    { Ok(owned) }
 }
 
 pub(super) fn collect_bindings(
@@ -471,8 +415,6 @@ pub(in crate::ownership_checking) fn check_with_mixed_loop_capture(
         },
         Some(capture),
     )?;
-    #[cfg(feature = "d10-catalog-experiment")]
-    let output = output.0;
     Ok(output)
 }
 
@@ -520,22 +462,6 @@ fn suppress_failed_execution_facts(
                 == crate::ownership_checking::OwnershipDeferredReason::RecursiveClosureCapture
         })
     {
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.loop_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.nested_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.dual_nested_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.after_child_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.wrapped_dual_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.wrapped_after_child_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.split_source_catalogs.clear();
         // Usually empty already at this point; a late pending receipt veto
         // must also discard entered calls and origins collected speculatively.
         if !dataflow.diagnostics.is_empty() || !typed.has_valid_type_facts() {

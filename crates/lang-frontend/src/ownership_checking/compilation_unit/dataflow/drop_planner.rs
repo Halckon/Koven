@@ -99,11 +99,21 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
-    pub(super) lexical_alias_replacements: Vec<crate::ownership_checking::borrow_result::LexicalAliasReplacement<UnitExpressionId, UnitSymbolId>>,
+    pub(super) lexical_alias_replacements: Vec<
+        crate::ownership_checking::borrow_result::LexicalAliasReplacement<
+            UnitExpressionId,
+            UnitSymbolId,
+        >,
+    >,
     pub(super) pending_owned_aborts: Vec<pending_owned_abort::UnitPendingOwnedCallable>,
     pub(super) nested_return_seals: BTreeSet<UnitExpressionId>,
     pub(super) nested_range: Option<(UnitSymbolId, crate::ownership_checking::NestedRangeBinding)>,
-    pub(super) direct_shared: Option<Box<(Box<direct_replacement::Receipt>, direct_replacement::Projection)>>,
+    pub(super) direct_shared: Option<
+        Box<(
+            Box<direct_replacement::Receipt>,
+            direct_replacement::Projection,
+        )>,
+    >,
     pub(super) finite_loop: Option<crate::ownership_checking::UnitSelectedOwnedLoop>,
     pub(super) mixed_owned_wrappers: Vec<mixed_owned_wrapper::Completed>,
     pub(super) mixed_break_completed: Vec<mixed_owned_wrapper::mixed_break_site::BreakCompleted>,
@@ -119,35 +129,6 @@ pub(super) struct Analysis {
     pub(super) named_callable_prefixes: Vec<named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<guarded_teardown::Receipt>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) drop_traversals: super::super::d10_catalog_experiment::DropCollections,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) split_source_catalog: Option<super::super::d10_catalog_experiment::SplitSourcePending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) catalog:
-        Option<crate::ownership_checking::compilation_unit::d10_catalog_experiment::Pending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) loop_catalog:
-        Option<crate::ownership_checking::compilation_unit::d10_catalog_experiment::LoopPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) nested_catalog:
-        Option<crate::ownership_checking::compilation_unit::d10_catalog_experiment::NestedPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) dual_nested_catalog: Option<
-        crate::ownership_checking::compilation_unit::d10_catalog_experiment::DualNestedPending,
-    >,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) after_child_catalog: Option<
-        crate::ownership_checking::compilation_unit::d10_catalog_experiment::AfterChildPending,
-    >,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) wrapped_dual_catalog: Option<
-        crate::ownership_checking::compilation_unit::d10_catalog_experiment::WrappedDualPending,
-    >,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) wrapped_after_child_catalog: Option<
-        crate::ownership_checking::compilation_unit::d10_catalog_experiment::WrappedAfterChildPending,
-    >,
 
     pub(super) iteration_conditional_scopes:
         Vec<(UnitConditionalReceiverDropFact, Vec<UnitStatementId>)>,
@@ -179,7 +160,8 @@ pub(super) struct Analysis {
     pub(super) borrow_call_handoffs: Vec<crate::ownership_checking::UnitBorrowCallHandoffFact>,
     pub(super) borrow_call_transports: Vec<crate::ownership_checking::UnitBorrowCallTransportFact>,
     pub(super) conditional_range_seals: Vec<conditional_custody::Seal>,
-    pub(super) paired_range_retirements: Vec<super::super::paired_range_retirement::PairedRangeRetirement>,
+    pub(super) paired_range_retirements:
+        Vec<super::super::paired_range_retirement::PairedRangeRetirement>,
     pub(super) return_borrow_retirements: Vec<super::super::loan::ReturnBorrowRetirement>,
     pub(super) borrow_binding_transports:
         Vec<crate::ownership_checking::UnitBorrowBindingTransportFact>,
@@ -192,8 +174,10 @@ pub(super) struct Analysis {
     pub(super) drops: Vec<UnitDropFact>,
     pub(super) conditional_receiver_drops: Vec<UnitConditionalReceiverDropFact>,
     pub(super) deferred: Vec<UnitOwnershipDeferredFact>,
-    pub(super) prepared_partial_resources: BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
-    pub(super) prepared_loop_resources: BTreeMap<UnitExpressionId, super::super::PreparedLoopResource>,
+    pub(super) prepared_partial_resources:
+        BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
+    pub(super) prepared_loop_resources:
+        BTreeMap<UnitExpressionId, super::super::PreparedLoopResource>,
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -263,11 +247,11 @@ struct DropPlanner<'a, 'checker> {
     #[cfg(test)]
     carry_probe: Option<Vec<owner_transport::carry_probe::Visit>>,
     // Opt-in contiguous source-root boundaries; not a callable capability or filtered trace.
-    #[cfg(any(test, feature = "d10-catalog-experiment"))]
+    #[cfg(test)]
     root_trace_ranges: Option<Vec<(crate::type_checking::UnitItemId, std::ops::Range<usize>)>>,
-    #[cfg(any(test, feature = "d10-catalog-experiment"))]
+    #[cfg(test)]
     origin_probe: Option<Vec<owner_transport::origin_probe::Event>>,
-    #[cfg(any(test, feature = "d10-catalog-experiment"))]
+    #[cfg(test)]
     producer_catalog: Option<owner_transport::producer_catalog::Catalog>,
     scalar_entry: Option<owner_transport::loops::scalar_entry::Tracker>,
     no_carry_exit: no_carry_exit::Tracker,
@@ -337,8 +321,6 @@ struct DropPlanner<'a, 'checker> {
     loan_region_index: PlannerIndex<std::cell::OnceCell<loan_region::AdmissionIndex>>,
     borrow_forward_index: PlannerIndex<std::cell::OnceCell<loan_provenance::BorrowForwardIndex>>,
     liveness: PlannerLiveness,
-    #[cfg(feature = "d10-catalog-experiment")]
-    drop_traversals: super::super::d10_catalog_experiment::DropCollections,
     facts: Vec<PlannerDropFact>,
     conditional_receiver_facts: Vec<PlannerConditionalReceiverDropFact>,
     loop_boundaries: Vec<usize>,
@@ -383,11 +365,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             return_lookup_probe: Default::default(),
             #[cfg(test)]
             carry_probe: None,
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             root_trace_ranges: None,
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             origin_probe: None,
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             producer_catalog: None,
             active_same_backing_scope: None,
             mixed_owned_wrapper: None,
@@ -499,8 +481,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             loan_region_index: index!(loan_region_index, std::cell::OnceCell::new()),
             borrow_forward_index: index!(borrow_forward_index, std::cell::OnceCell::new()),
             liveness,
-            #[cfg(feature = "d10-catalog-experiment")]
-            drop_traversals: Default::default(),
             facts: Vec::new(),
             conditional_receiver_facts: Vec::new(),
             loop_boundaries: Vec::new(),

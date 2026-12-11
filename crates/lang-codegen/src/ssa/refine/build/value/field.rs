@@ -257,8 +257,6 @@ impl Builder<'_, '_> {
         } else {
             self.expected_nullable = None;
         }
-        #[cfg(feature = "d10-catalog-experiment")]
-        let entry_scalar_start = self.entry_position();
         let lowered = if kind == lang_frontend::parser::VariableKind::Val {
             if let Some((origin, inner)) =
                 crate::ssa::refine::nullable_local_take::source(self.inputs, initializer, declared)
@@ -324,15 +322,6 @@ impl Builder<'_, '_> {
                 .debug_locals
                 .push((name.to_owned(), binding, None, name_span));
         }
-        #[cfg(feature = "d10-catalog-experiment")]
-        self.entry_scalar(
-            declaration,
-            initializer,
-            symbol,
-            value,
-            binding,
-            entry_scalar_start,
-        );
         self.owner_binding_emitted(symbol, binding);
         #[cfg(test)]
         if self.owner_is_suffix(symbol)

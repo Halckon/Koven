@@ -5,12 +5,12 @@ pub(super) mod capture;
 pub(super) mod carry_probe;
 pub(super) mod choice;
 mod entry_concat;
-#[cfg(any(test, feature = "d10-catalog-experiment"))]
+#[cfg(test)]
 mod loop_generation;
 pub(super) mod loops;
-#[cfg(any(test, feature = "d10-catalog-experiment"))]
+#[cfg(test)]
 pub(super) mod origin_probe;
-#[cfg(any(test, feature = "d10-catalog-experiment"))]
+#[cfg(test)]
 pub(super) mod producer_catalog;
 pub(super) mod replace_call_consumer;
 pub(super) mod replace_consumer;
@@ -298,7 +298,7 @@ impl DropPlanner<'_, '_> {
     }
 
     pub(super) fn define_string_owner(&mut self, expression: ExpressionId) -> Option<UnitOwnerId> {
-        #[cfg(any(test, feature = "d10-catalog-experiment"))]
+        #[cfg(test)]
         self.origin_literal(expression);
         self.owner_loop
             .segment_literal(self.checker.unit_expression(expression));
@@ -320,7 +320,7 @@ impl DropPlanner<'_, '_> {
             self.mixed_ranges
                 .moved(self.checker.unit_expression(expression), value.symbol);
         }
-        #[cfg(any(test, feature = "d10-catalog-experiment"))]
+        #[cfg(test)]
         if let Some(value) = &value {
             self.origin_moved(expression, value.symbol);
         }
@@ -379,7 +379,7 @@ impl DropPlanner<'_, '_> {
     }
 
     pub(super) fn inserted_owner(&mut self, symbol: UnitSymbolId, initializer: ExpressionId) {
-        #[cfg(any(test, feature = "d10-catalog-experiment"))]
+        #[cfg(test)]
         self.origin_bound(symbol, initializer);
         if let Some(choice) = &mut self.owner_choice {
             choice.bound(symbol, self.checker.unit_expression(initializer));
@@ -654,7 +654,7 @@ impl DropPlanner<'_, '_> {
         usage: DropExpressionUse,
     ) -> Result<OwnerExpressionFrame, OwnershipCheckingError> {
         self.check_owner_expression(id)?;
-        #[cfg(any(test, feature = "d10-catalog-experiment"))]
+        #[cfg(test)]
         if matches!(
             self.checker.parsed.ast().expressions().get(id)?.payload(),
             Expression::Call { .. }

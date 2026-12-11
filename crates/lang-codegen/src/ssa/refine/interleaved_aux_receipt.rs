@@ -8,8 +8,6 @@ use crate::ssa::{
     model::{FunctionId, LoanKind},
 };
 pub(super) use emitted::Emitted;
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) use emitted::Receipt;
 use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{BorrowSourceLoan, UnitDropPoint, UnitDropTarget, UnitLoanActionId},

@@ -53,14 +53,7 @@ fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
                 None,
             )
             .unwrap();
-            #[cfg(not(feature = "d10-catalog-experiment"))]
-            {
-                out
-            }
-            #[cfg(feature = "d10-catalog-experiment")]
-            {
-                out.0
-            }
+            { out }
         };
         let normal = read(TestPolicy::Normal);
         assert_eq!(normal.selected_owned_loops.len(), 1, "rooted={rooted}");
