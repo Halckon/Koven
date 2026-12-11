@@ -1973,3 +1973,14 @@ Copyable 字段交给 Own 形参是复制，沿用 K4 Copyable 局部的复制�
 carrier 生产者只能来自受信标准源码，回归 `general_carrier_calls` 在带标准源码的单元中分析，期望值逐例与同一单元上的前端核对。宿主变异九项中八项测出；未测出的一项是派生 View 作 `for` 来源时省略对父借用局部的 `BorrowUse`——所在块含 `for`，父借用本就持有到作用域退出，判定等价。语料可对照数 1552 → 1562（C 类 10 个函数全部可判定），结论与主区间不一致仍为 0，两次运行逐字节相同。
 
 新上下文复审 411 个对抗探针，在本提交与基线上逐函数比对：没有静默丢失、Invalid 或 panic；范围外变为双方拒绝 128 处、双方接受 93 处、主区间不同 14 处（循环第二轮的冲突位置、字段链 receiver 或 Borrow 实参来源标在根名称上，基线的非 carrier 写法同样如此）。复审发现的整根保留已修复。前端待查（宿主报告范围外，无丢失）：`readbump(xs.take(1), &xs)` 与 `read(xs.take(bumpn(&xs)))` 前端接受，View 与同根的独占借用在同一调用中并存。
+
+### 其他借用调用
+
+按[调用结果提案](offline-kernel-call-results.md) §3 B 落地，只改宿主。
+
+- Map `requireValue(key): borrow V from this`（Guide 12）没有一般调用事实，由前端的 `map_require_value` 描述符给出 receiver 与 key。作借用局部初值时来源取 receiver，与 carrier 的 receiver 来源相同；它作为内建操作投影（receiver 与 key 都是 Borrow），只在借用局部初值处放行，立即的 Borrow 实参等其余延续（前端 L0164）报告范围外——内建操作不经过一般调用的借用结果检查，缺这道闸门就会被当作普通值静默接受。
+- 借用调用的结果交给可空形参：按前端 `borrow_call_argument` 的 `copies`，只有 Copyable 结果交给其可空类型（`Int` → `Int?`）时在实参处复制，借用随即结束，外层调用不保留来源（`two(view(boxed, aux), boxed)`、`twon(view(boxed, aux), &boxed)` 前端接受；对照的非可空 `twoi(view(boxed, aux), boxed)` 报 L0135）。移动专属结果的可空转换（前端 L0164）仍报告范围外。
+
+回归 `general_other_borrow_calls` 期望值逐例经前端核对。宿主六项变异中五项测出；未测出的一项是 `actual != parameter` 条件——形参是 `Nullable(actual)` 时必然成立，已删除。语料可对照数 1562 → 1565（B 类 3 个函数全部可判定），结论与主区间不一致仍为 0，两次运行逐字节相同；剩余两个“borrowed call result outside a proven return”是 U 类（`for` source 中的普通借用调用 `same(source)`、`borrow T from this`），前端报 L0164。
+
+新上下文复审 214 个对抗探针，在本提交与基线上逐函数比对，发现并已修复一处静默丢失：借用调用的来源根是借用局部、其根槽为 Inout 形参时（`borrow val bb = boxed; observe(view(bb, aux))`，`inout boxed`），前端先把借用局部换成规范来源（`canonical_borrow_place`）再以 L0164 拒绝，宿主只检查名称本身而放行。基线上非可空的 `observei(view(bb, aux))` 已有此丢失，可空复制与 `requireValue` 借用局部扩大了触发面；现沿借用局部的根槽判定独占根，修复后同批探针无静默丢失、无内核更严，变异测出。
