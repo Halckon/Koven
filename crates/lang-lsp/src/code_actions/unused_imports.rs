@@ -16,22 +16,18 @@ use crate::{
     scope_query::non_trivia_tokens_through,
 };
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn add_unused_import_actions(
+/// 收集当前文件中所有未使用（或重复绑定）的精确导入在 `parsed.imports()` 中的下标。
+pub(super) fn collect_unused_import_indices(
     names: &CompilationUnitNames,
     parsed: &ParsedFile,
     sources: &SourceMap,
     source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
-    uri: &Uri,
-    doc_version: Option<i32>,
-    requested_range: Range,
-    supports_document_changes: bool,
-    actions: &mut Vec<CodeActionOrCommand>,
-) -> Result<(), PositionMappingError> {
+) -> BTreeSet<usize> {
+    let mut unused = BTreeSet::new();
     if parsed.imports().is_empty() {
-        return Ok(());
+        return unused;
     }
     let import_spans: Vec<(usize, usize)> = parsed
         .imports()
@@ -74,11 +70,8 @@ pub(super) fn add_unused_import_actions(
         }
     }
 
-    let lexemes = lang_frontend::lexer::lex(sources, source_id)
-        .map(|l| l.lexemes().to_vec())
-        .unwrap_or_default();
     let mut claimed_used_bindings: BTreeSet<(Vec<DeclarationId>, &str)> = BTreeSet::new();
-    for import in parsed.imports() {
+    for (imp_idx, import) in parsed.imports().iter().enumerate() {
         if import.wildcard_span.is_some() {
             continue;
         }
@@ -124,6 +117,35 @@ pub(super) fn add_unused_import_actions(
         if is_used && claimed_used_bindings.insert((target_decls, bound_name)) {
             continue;
         }
+        unused.insert(imp_idx);
+    }
+    unused
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_unused_import_actions(
+    names: &CompilationUnitNames,
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    text: &str,
+    uri: &Uri,
+    doc_version: Option<i32>,
+    requested_range: Range,
+    supports_document_changes: bool,
+    actions: &mut Vec<CodeActionOrCommand>,
+) -> Result<(), PositionMappingError> {
+    let unused =
+        collect_unused_import_indices(names, parsed, sources, source_unit, source_id, text);
+    if unused.is_empty() {
+        return Ok(());
+    }
+    let lexemes = lang_frontend::lexer::lex(sources, source_id)
+        .map(|l| l.lexemes().to_vec())
+        .unwrap_or_default();
+    for imp_idx in unused {
+        let import = &parsed.imports()[imp_idx];
         let imp_range = span_range(sources, import.span)?;
         if !ranges_overlap(imp_range, requested_range) {
             continue;

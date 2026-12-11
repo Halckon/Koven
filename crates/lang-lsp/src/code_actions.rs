@@ -2,6 +2,8 @@
 
 mod diagnostic_quickfixes;
 mod interface_stubs;
+mod organize_imports;
+mod syntax_quickfixes;
 mod unused_imports;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -56,6 +58,7 @@ pub(crate) fn code_actions(
 
     let allow_quickfix = kind_allowed(only, &CodeActionKind::QUICKFIX);
     let allow_refactor = kind_allowed(only, &CodeActionKind::REFACTOR_REWRITE);
+    let allow_organize = kind_allowed(only, &CodeActionKind::SOURCE_ORGANIZE_IMPORTS);
 
     // 1. QuickFix: Auto-import for L0080 unresolved names overlapping `requested_range`.
     if allow_quickfix {
@@ -274,6 +277,35 @@ pub(crate) fn code_actions(
                 &mut actions,
             )?;
         }
+        // 1d. Syntax-level QuickFixes (work even when type checking is skipped after parse recovery).
+        syntax_quickfixes::add_syntax_quickfixes(
+            snapshot,
+            parsed_file,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+    }
+
+    // 1e. Source action: Organize imports (`source.organizeImports`).
+    if allow_organize && let Some(parsed) = parsed_file {
+        organize_imports::add_organize_imports_action(
+            names,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            supports_document_changes,
+            &mut actions,
+        )?;
     }
 
     // 2. Refactor: Add explicit type annotation `: T` on unannotated `val`/`var` intersecting `requested_range`,

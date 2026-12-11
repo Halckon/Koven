@@ -1,6 +1,7 @@
 //! `textDocument/completion` 实现：支持真实输入 `.` 错误恢复、词法作用域与导入可见性。
 
 mod companion_constants;
+mod named_args;
 mod snippet_context;
 mod super_interface;
 
@@ -187,17 +188,21 @@ fn compute_completions(
         );
     }
 
-    if snapshot.typed().is_none()
+    let mut named =
+        named_args::named_argument_completions(snapshot, source_unit, source_id, clamped, prefix);
+    let mut scope = if snapshot.typed().is_none()
         && !prefix.is_empty()
         && let Some(last) = tokens.last()
         && let Some(repaired_text) = replace_span_with_zero(text, last.span().start(), erase_end)
         && let Some((repaired, repaired_su, repaired_sid)) =
             recover_unit_snapshot(snapshot, source_unit, source_id, repaired_text)
     {
-        return scope_completions(&repaired, repaired_su, repaired_sid, clamped, prefix);
-    }
-
-    scope_completions(snapshot, source_unit, source_id, clamped, prefix)
+        scope_completions(&repaired, repaired_su, repaired_sid, clamped, prefix)
+    } else {
+        scope_completions(snapshot, source_unit, source_id, clamped, prefix)
+    };
+    named.append(&mut scope);
+    named
 }
 
 #[allow(clippy::too_many_arguments)]
