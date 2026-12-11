@@ -41,7 +41,7 @@ impl Builder<'_> {
         if captures.is_empty() {
             return Ok(false);
         }
-        self.check_lambda_body(expr, &captures)?;
+        self.check_lambda_body(expr, &captures, false)?;
         self.project_lambda_body(expr, &bindings(&captures))?;
         let mut operands = Vec::new();
         for capture in captures {
@@ -82,7 +82,7 @@ impl Builder<'_> {
         if captures.iter().any(|capture| capture.exclusive) {
             return Err("general: move lambda writes a captured place".into());
         }
-        self.check_lambda_body(expr, &captures)?;
+        self.check_lambda_body(expr, &captures, true)?;
         let moved: Vec<_> = captures
             .iter()
             .map(|capture| (capture.symbol, Binding::Moved))
@@ -174,8 +174,15 @@ impl Builder<'_> {
     /// 体的输入看不到的两类写法报告范围外：体内的借用调用结果（沿用外层的闸门），以及 Copyable
     /// 捕获作内建操作的 receiver——内建的 Inout receiver 不在 `exclusive_places` 中，体的输入又不跟踪
     /// 只读的 Copyable 捕获，只接受已证明的 Borrow receiver（前端对捕获的独占使用报 L0135）。目前没有
-    /// 带 Inout receiver 内建操作的 Copyable 类型，后者实测不可达，作为防线保留。
-    fn check_lambda_body(&self, lambda: ExpressionId, captures: &[Capture]) -> Result<(), String> {
+    /// 带 Inout receiver 内建操作的 Copyable 类型，后者实测不可达，作为防线保留。move lambda 的捕获
+    /// 同理：前端接受 `var` 来源的 move 捕获作内建 Inout receiver（与 Guide 07“move 捕获是快照”
+    /// 待查），体内按不可变局部建槽会更严。
+    fn check_lambda_body(
+        &self,
+        lambda: ExpressionId,
+        captures: &[Capture],
+        moved: bool,
+    ) -> Result<(), String> {
         let span = self.src.expression(lambda)?.span();
         self.reject_hidden_borrow_calls(lambda)?;
         let borrowed = self.borrow_positions((span.start(), span.end()))?;
@@ -195,7 +202,7 @@ impl Builder<'_> {
                 Val::Place(local, _) => self.types[self.locals[local].ty] == TypeClass::Copyable,
                 _ => false,
             };
-            if copyable && self.method_receiver(id)? && !borrowed.contains(&id) {
+            if (copyable || moved) && self.method_receiver(id)? && !borrowed.contains(&id) {
                 return Err("general: lambda uses a captured value outside a proven read".into());
             }
         }
@@ -272,7 +279,7 @@ impl Builder<'_> {
             return Err("general: closure local inside a loop".into());
         }
         let captures = self.captures(lambda)?;
-        self.check_lambda_body(lambda, &captures)?;
+        self.check_lambda_body(lambda, &captures, false)?;
         self.project_lambda_body(lambda, &bindings(&captures))?;
         let roots: Vec<UnitSymbolId> = captures.iter().map(|capture| capture.symbol).collect();
         let shared = captures.iter().any(|capture| !capture.exclusive);

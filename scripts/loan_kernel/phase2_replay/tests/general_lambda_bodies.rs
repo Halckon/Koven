@@ -218,6 +218,9 @@ fn a_captured_lambda_body_binds_its_captures() {
         "fun f() { var x = 0; run({ bumpi(&x) }) }",
         // mutating 捕获只作直接赋值目标，体内对它的独占借用仍是 L0135。
         "fun f() { var x = 0; run({ x = 1; bumpi(&x) }) }",
+        // move 捕获作内建 Inout receiver：前端接受 `var` 来源（与 Guide 07 move 捕获是快照的说法
+        // 待查），体内按不可变局部建槽会更严，报告范围外（复审 L3b）。
+        "fun f() { var xs = MutableList<Int>(); keepm(move { xs.add(1) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
