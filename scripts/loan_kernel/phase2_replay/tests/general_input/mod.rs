@@ -12,6 +12,7 @@ mod control;
 mod copyable;
 mod expr;
 mod field_arg;
+mod lambda_body;
 mod write;
 
 use crate::host::{
@@ -34,8 +35,8 @@ use lang_frontend::{
     },
     source::SourceId,
     type_checking::{
-        CompilationUnitTypes, Copyability, DestructuringMode, UnitDestructuringComponent,
-        UnitStatementId,
+        CompilationUnitTypes, Copyability, DestructuringMode, ParameterMode,
+        UnitDestructuringComponent, UnitStatementId,
     },
 };
 
@@ -49,6 +50,11 @@ pub(crate) struct Projection {
 }
 
 impl Projection {
+    /// 全部内核输入：外层在前，lambda 体按投影次序在后。
+    fn into_inputs(self) -> impl Iterator<Item = Input> {
+        std::iter::once(self.input).chain(self.lambdas)
+    }
+
     /// 没有 lambda 体输入时的唯一内核输入；有时报错，调用方须改用 [`Projection::check`]。只有需要
     /// 轨迹的测试使用。
     #[allow(dead_code)]
@@ -147,6 +153,8 @@ struct Builder<'a> {
     fault: Option<&'static str>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
+    /// 已投影的 lambda 体的内核输入（闭包捕获 L3），含其中嵌套的 lambda 体。
+    lambdas: Vec<Input>,
     /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
     /// 离开时，前端认为这些实参已被取走（`continue` 后下一轮 L0131）。
     pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
@@ -264,10 +272,52 @@ fn project_declaration(
                 return Err("general: function without a body".into());
             }
         };
+        let mut builder = Builder::new(src, source, bytes(node.span()), borrowed_receiver)?;
+        if let Some((result, type_ref)) = result {
+            let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
+            builder.borrow_return = Some(contract);
+        }
+        builder.current = builder.block();
+        for parameter in parameters {
+            let NameMarker::Present(name) = parameter.name else {
+                return Err("general: unnamed parameter".into());
+            };
+            let symbol = builder.src.symbol_at(name, SymbolKind::ValueParameter)?;
+            let mode = match parameter.mode_marker {
+                Some(ParameterModeMarker::Own(_)) => ParameterMode::Value,
+                Some(ParameterModeMarker::Inout(_)) => ParameterMode::Inout,
+                _ => ParameterMode::Borrow,
+            };
+            builder.bind_parameter(symbol, mode, bytes(parameter.span))?;
+        }
+        builder.parameters = builder.locals.len();
+        match body {
+            Ok(block) => {
+                builder.statements(builder.src.block(block)?, false)?;
+                builder.close_loans(0);
+            }
+            Err(expression) => {
+                builder.returned(expression)?;
+                builder.close_to(0);
+            }
+        }
+        builder.finish(Edge::Return);
+        builder.into_projection()
+    }
+}
+
+impl<'a> Builder<'a> {
+    /// 以 `span` 为 callable 区间的空 Builder（具名函数或 lambda 体）。
+    fn new(
+        src: Source<'a>,
+        text: &'a str,
+        span: Span,
+        borrowed_receiver: bool,
+    ) -> Result<Self, String> {
         let mut builder = Builder {
             src,
-            text: source,
-            span: bytes(node.span()),
+            text,
+            span,
             types: Vec::new(),
             type_ids: Vec::new(),
             locals: Vec::new(),
@@ -289,77 +339,72 @@ fn project_declaration(
             borrowed_receiver,
             fault: None,
             loans: Vec::new(),
+            lambdas: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
         builder.exclusive_copyables = builder.exclusive_names()?;
-        if let Some((result, type_ref)) = result {
-            let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
-            builder.borrow_return = Some(contract);
+        Ok(builder)
+    }
+
+    /// 按形参模式给跟踪类型的形参建槽并初始化。
+    fn bind_parameter(
+        &mut self,
+        symbol: UnitSymbolId,
+        mode: ParameterMode,
+        span: Span,
+    ) -> Result<(), String> {
+        if mode == ParameterMode::Inout {
+            self.inout_parameters.push(symbol);
         }
-        builder.current = builder.block();
-        for parameter in parameters {
-            let NameMarker::Present(name) = parameter.name else {
-                return Err("general: unnamed parameter".into());
-            };
-            let symbol = builder.src.symbol_at(name, SymbolKind::ValueParameter)?;
-            if matches!(parameter.mode_marker, Some(ParameterModeMarker::Inout(_))) {
-                builder.inout_parameters.push(symbol);
+        let copyable = self.tracked_copyable(symbol)?;
+        let Some(class) = self.move_only(symbol)?.or(copyable) else {
+            return Ok(());
+        };
+        match mode {
+            ParameterMode::Value => {
+                let local = self.local(symbol, class, false, false);
+                self.push(Op::Init(local), span);
             }
-            let copyable = builder.tracked_copyable(symbol)?;
-            let Some(class) = builder.move_only(symbol)?.or(copyable) else {
-                continue;
-            };
-            match parameter.mode_marker {
-                Some(ParameterModeMarker::Own(_)) => {
-                    let local = builder.local(symbol, class, false, false);
-                    builder.push(Op::Init(local), bytes(parameter.span));
-                }
-                // Inout 形参是调用者已初始化 place 的独占绑定：整值替换、读取与再借用与可变
-                // 局部相同，冲突由内核的借用检查判定。
-                Some(ParameterModeMarker::Inout(_)) => {
-                    let local = builder.local(symbol, class, true, false);
-                    builder.locals[local].root = Root::Exclusive;
-                    builder.push(Op::Init(local), bytes(parameter.span));
-                    // Copyable 值从中复制不是移出。
-                    if copyable.is_none() {
-                        builder.exclusive.push(local);
-                    }
-                }
-                // Borrow 形参（含省略模式）绑定调用者的 place，只能共享使用（K0 的 Shared 根）：
-                // 移出由内核报告（L0133），独占借用整根或其字段按可写性判定（L0134）。
-                _ => {
-                    let local = builder.local(symbol, class, false, false);
-                    builder.locals[local].root = Root::Shared;
-                    builder.push(Op::Init(local), bytes(parameter.span));
+            // Inout 形参是调用者已初始化 place 的独占绑定：整值替换、读取与再借用与可变
+            // 局部相同，冲突由内核的借用检查判定。
+            ParameterMode::Inout => {
+                let local = self.local(symbol, class, true, false);
+                self.locals[local].root = Root::Exclusive;
+                self.push(Op::Init(local), span);
+                // Copyable 值从中复制不是移出。
+                if copyable.is_none() {
+                    self.exclusive.push(local);
                 }
             }
-        }
-        builder.parameters = builder.locals.len();
-        match body {
-            Ok(block) => {
-                builder.statements(builder.src.block(block)?, false)?;
-                builder.close_loans(0);
-            }
-            Err(expression) => {
-                builder.returned(expression)?;
-                builder.close_to(0);
+            // Borrow 形参（含省略模式）绑定调用者的 place，只能共享使用（K0 的 Shared 根）：
+            // 移出由内核报告（L0133），独占借用整根或其字段按可写性判定（L0134）。
+            ParameterMode::Borrow => {
+                let local = self.local(symbol, class, false, false);
+                self.locals[local].root = Root::Shared;
+                self.push(Op::Init(local), span);
             }
         }
-        builder.finish(Edge::Return);
-        if let Some(reason) = builder.fault {
+        Ok(())
+    }
+
+    /// 已 finish 的 Builder 交出投影结果。
+    fn into_projection(self) -> Result<Projection, String> {
+        if let Some(reason) = self.fault {
             return Err(reason.into());
         }
-        let tracked = builder.locals.len();
+        // lambda 体的槽同样是本函数的所有权效果。
+        let tracked =
+            self.locals.len() + self.lambdas.iter().map(|i| i.locals.len()).sum::<usize>();
         Ok(Projection {
             input: Input {
-                source_len: source.len(),
-                types: builder.types,
-                locals: builder.locals,
-                callees: builder.callees,
+                source_len: self.text.len(),
+                types: self.types,
+                locals: self.locals,
+                callees: self.callees,
                 entry: 0,
-                blocks: builder.blocks,
+                blocks: self.blocks,
             },
-            lambdas: Vec::new(),
+            lambdas: self.lambdas,
             tracked,
         })
     }

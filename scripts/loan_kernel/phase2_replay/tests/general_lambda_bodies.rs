@@ -1,0 +1,206 @@
+//! 通用投影：闭包捕获 L3（闭包捕获提案 §3）。lambda 体作为独立的 callable 投影成单独的内核输入：
+//! lambda 形参按函数类型的形参模式建槽，`return` 退出最近的 lambda，末尾表达式是结果值；嵌套
+//! lambda 在体的投影中按 L1、L2 处理（Guide 07：从紧邻的外层环境捕获）。期望值与同一单元上的前端
+//! `analyze_basic_unit_ownership` 逐例对照，注释为前端诊断；偏移从 `fun f` 起算，None 为双方接受。
+mod general_input;
+#[allow(dead_code)]
+mod host;
+#[allow(dead_code)]
+#[path = "host/output.rs"]
+mod output_host;
+
+use general_input::project;
+use koven_offline_kernel::Failure;
+
+const PRE: &str = "class Res(val n: Int)\n\
+fun look(r: Res): Unit {}\n\
+fun eat(own r: Res): Unit {}\n\
+fun bump(inout r: Res): Unit {}\n\
+fun run(f: () -> Unit): Unit { f() }\n\
+fun runi(f: () -> Int): Int = f()\n\
+fun apply(f: (Int) -> Unit, x: Int): Unit { f(x) }\n\
+fun pi(x: Int): Unit {}\n\
+fun keepm(own f: move () -> Unit): Unit {}\n\
+class Box2(var a: Res, var n: Int)\n\
+fun bumpi(inout x: Int): Unit {}\n\
+fun applyr(f: (Res) -> Unit): Unit {}\n\
+fun applyo(f: (own Res) -> Unit): Unit {}\n\
+fun applyi(f: (inout Res) -> Unit): Unit {}\n\
+fun runr(f: () -> Res): Unit {}\n";
+
+fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
+    let source = format!("{PRE}{function}\n");
+    let base = source.rfind("fun f").expect("测试函数");
+    let projection = project(&source, "f")?;
+    assert!(projection.tracked > 0, "{function}");
+    match projection.check() {
+        Ok(()) => Ok(None),
+        Err(Failure::Reject { code, span, .. }) => Ok(Some((code, span.start - base))),
+        Err(other) => panic!("{function}: {other:?}"),
+    }
+}
+
+fn judged(cases: &[(&str, Option<(&'static str, usize)>)]) {
+    for (function, expected) in cases {
+        assert_eq!(projected(function), Ok(*expected), "{function}");
+    }
+}
+
+#[test]
+fn a_lambda_body_owns_its_locals() {
+    judged(&[
+        ("fun f() { run({ val q = Res(2); eat(q) }) }", None),
+        ("fun f() { run({ val q = Res(2); look(q); eat(q) }) }", None),
+        (
+            "fun f() { run({ var q = Res(2); bump(&q); eat(q) }) }",
+            None,
+        ),
+        ("fun f() { run({ var n = 1; bumpi(&n) }) }", None),
+        ("fun f() { run({ var m = 0; m = m + 1 }) }", None),
+        // 外层与体各自判定。
+        (
+            "fun f() { val h = Res(1); run({ val q = Res(2); eat(q) }); look(h); eat(h) }",
+            None,
+        ),
+        // L0131：体内重复移出，或移出后读取；L0134：独占借用不可变局部。
+        (
+            "fun f() { run({ val q = Res(2); eat(q); eat(q) }) }",
+            Some(("MOVE_UNAVAILABLE", 44)),
+        ),
+        (
+            "fun f() { run({ val q = Res(2); eat(q); look(q) }) }",
+            Some(("LOAN_UNAVAILABLE", 45)),
+        ),
+        (
+            "fun f() { run({ val q = Res(2); bump(&q) }) }",
+            Some(("LOAN_IMMUTABLE", 37)),
+        ),
+        (
+            "fun f() { val g = { val q = Res(2); eat(q); eat(q) }; g() }",
+            Some(("MOVE_UNAVAILABLE", 48)),
+        ),
+        (
+            "fun f() { run({ val q = Res(2); for (i in 0..2) { eat(q) } }) }",
+            Some(("MOVE_UNAVAILABLE", 54)),
+        ),
+        // 外层的拒绝不受体的影响；同名的体内局部是另一个符号。
+        (
+            "fun f() { val h = Res(1); eat(h); run({ val q = Res(2); eat(q) }); eat(h) }",
+            Some(("MOVE_UNAVAILABLE", 71)),
+        ),
+        (
+            "fun f() { val h = Res(1); run({ val h = Res(2); eat(h); eat(h) }); eat(h) }",
+            Some(("MOVE_UNAVAILABLE", 60)),
+        ),
+    ]);
+}
+
+#[test]
+fn lambda_parameters_follow_the_function_type_modes() {
+    judged(&[
+        ("fun f() { applyr({ r -> look(r) }) }", None),
+        ("fun f() { applyr { look(it) } }", None),
+        ("fun f() { applyo({ r -> eat(r) }) }", None),
+        ("fun f() { applyi({ r -> bump(&r) }) }", None),
+        // L0133：移出 Borrow 形参（含隐式 `it`）；L0134：独占借用 Borrow 形参；L0131。
+        (
+            "fun f() { applyr({ r -> eat(r) }) }",
+            Some(("MOVE_BORROWED", 28)),
+        ),
+        (
+            "fun f() { applyr { eat(it) } }",
+            Some(("MOVE_BORROWED", 23)),
+        ),
+        (
+            "fun f() { applyr({ r -> bump(&r) }) }",
+            Some(("LOAN_IMMUTABLE", 29)),
+        ),
+        (
+            "fun f() { applyo({ r -> eat(r); eat(r) }) }",
+            Some(("MOVE_UNAVAILABLE", 36)),
+        ),
+    ]);
+}
+
+#[test]
+fn return_exits_the_lambda_and_the_tail_is_its_result() {
+    judged(&[
+        (
+            "fun f() { run({ val q = Res(2); if (true) { eat(q); return }; eat(q) }) }",
+            None,
+        ),
+        (
+            "fun f() { val k = runi { val q = Res(2); if (true) { eat(q); return 1 }; eat(q); 2 } }",
+            None,
+        ),
+        ("fun f() { runr({ val q = Res(2); q }) }", None),
+        // L0131：结果值是已移出的局部。
+        (
+            "fun f() { runr({ val q = Res(2); eat(q); q }) }",
+            Some(("MOVE_UNAVAILABLE", 41)),
+        ),
+    ]);
+}
+
+#[test]
+fn nested_lambdas_capture_from_the_enclosing_body() {
+    judged(&[
+        (
+            "fun f() { run({ val q = Res(2); run({ look(q) }); eat(q) }) }",
+            None,
+        ),
+        (
+            "fun f() { run({ val q = Res(2); val a = { look(q) }; a(); eat(q) }) }",
+            None,
+        ),
+        (
+            "fun f() { run({ var n = 1; run({ n = n + 1 }); pi(n) }) }",
+            None,
+        ),
+        ("fun f() { applyo { r -> run({ look(r) }); eat(r) } }", None),
+        // L0135：闭包局部存活期间移出或读取其捕获；L0131：move 闭包移走后再用。
+        (
+            "fun f() { run({ val q = Res(2); val a = { look(q) }; eat(q); a() }) }",
+            Some(("LOAN_CONFLICT", 57)),
+        ),
+        (
+            "fun f() { run({ var n = 1; val a = { n = n + 1 }; pi(n); a() }) }",
+            Some(("LOAN_CONFLICT", 53)),
+        ),
+        (
+            "fun f() { applyo { r -> val a = { look(r) }; eat(r); a() } }",
+            Some(("LOAN_CONFLICT", 49)),
+        ),
+        (
+            "fun f() { run({ val q = Res(2); keepm(move { look(q) }); eat(q) }) }",
+            Some(("MOVE_UNAVAILABLE", 61)),
+        ),
+        (
+            "fun f() { run({ run({ val q = Res(2); eat(q); eat(q) }) }) }",
+            Some(("MOVE_UNAVAILABLE", 50)),
+        ),
+    ]);
+}
+
+#[test]
+fn the_first_rejection_across_inputs_is_reported() {
+    // 外层与体都拒绝时，前端按源码次序报告，主区间取最靠前者（L0131）。
+    judged(&[
+        (
+            "fun f() { val h = Res(1); eat(h); run({ val q = Res(2); eat(q); eat(q) }); eat(h) }",
+            Some(("MOVE_UNAVAILABLE", 68)),
+        ),
+        (
+            "fun f() { val h = Res(1); eat(h); eat(h); run({ val q = Res(2); eat(q); eat(q) }) }",
+            Some(("MOVE_UNAVAILABLE", 38)),
+        ),
+    ]);
+}
+
+#[test]
+fn writes_outside_the_body_stay_out_of_scope() {
+    // 对 lambda 外符号的赋值与独占借用按捕获规则判定，体的输入看不到；字段等其他形状的赋值目标
+    // 同样报告范围外（前端接受）。
+    let function = "fun f() { run({ val c = Box2(Res(3), 4); c.n = 5 }) }";
+    assert!(projected(function).is_err(), "{function}");
+}

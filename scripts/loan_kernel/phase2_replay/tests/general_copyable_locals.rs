@@ -145,21 +145,16 @@ fn lambdas_that_borrow_exclusively_or_capture_a_var_local_stay_out_of_scope() {
     // lambda 体不逐项投影。新上下文复审发现主干上的三处静默丢失：体内只涉及 Copyable 值的借用错误
     // 被整体跳过；共享捕获 `var` Copyable 局部后在闭包存活期间写入它，宿主看不到捕获（写入是赋值
     // 目标，K5 起该局部建槽，按跟踪值的捕获报告范围外）。
-    for (function, reason) in [
-        // 前端 L0135 `&`。
-        (
-            "fun f() { val g = { var n = 1; two(&n, &n) }; g() }",
-            "lambda borrows exclusively",
-        ),
-        // 前端 L0134 `&`。
-        (
-            "fun f() { val g = { val n = 1; bump(&n) }; g() }",
-            "lambda borrows exclusively",
-        ),
-    ] {
-        let error = projected(function).expect_err(function);
-        assert!(error.contains(reason), "{function}: {error}");
-    }
+    // 闭包捕获 L3 起 lambda 体单独投影，体内只涉及自身局部的借用错误由体的输入判定：前端 L0135、
+    // L0134 `&`。
+    assert_eq!(
+        judged("fun f() { val g = { var n = 1; two(&n, &n) }; g() }"),
+        Some(("LOAN_CONFLICT", 39))
+    );
+    assert_eq!(
+        judged("fun f() { val g = { val n = 1; bump(&n) }; g() }"),
+        Some(("LOAN_IMMUTABLE", 36))
+    );
     // 前端 L0135 `n`：闭包捕获 L2 起闭包局部持有共享捕获，写入与之冲突。
     assert_eq!(
         judged("fun f() { var n = 1; val g = { look(n) }; n = 3; g() }"),

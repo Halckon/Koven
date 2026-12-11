@@ -90,10 +90,6 @@ fn constructs_that_touch_tracked_values_are_reported_out_of_scope() {
             "lambda uses a captured value outside a proven read",
         ),
         (
-            "val r = Resource(1)\n    val f = { var m = 0\n m = m + 1 }",
-            "lambda writes",
-        ),
-        (
             "val r = Resource(1)\n    val k = maybe() ?: return",
             "jump inside an expression",
         ),

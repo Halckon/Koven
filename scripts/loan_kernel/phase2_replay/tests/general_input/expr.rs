@@ -127,27 +127,6 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 子树中是否有名称引用移动专属类型的符号（不论是否被跟踪）。
-    fn names_move_only(&self, expr: ExpressionId) -> Result<bool, String> {
-        let span = self.src.expression(expr)?.span();
-        for (_, node) in self.src.ast.expressions().iter() {
-            let inner = node.span();
-            if span.start() <= inner.start()
-                && inner.end() <= span.end()
-                && matches!(node.payload(), Expression::Name)
-            {
-                for reference in self.src.names.references_at(self.src.unit, inner) {
-                    if let UnitReferenceTarget::Symbol(symbol) = reference.target()
-                        && self.move_only(*symbol)?.is_some()
-                    {
-                        return Ok(true);
-                    }
-                }
-            }
-        }
-        Ok(false)
-    }
-
     /// 子树中是否出现对给定跟踪槽的名称引用。
     fn mentions(&self, expr: ExpressionId, locals: &[usize]) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
@@ -330,21 +309,8 @@ impl Builder<'_> {
                     return Err("general: lambda captures a tracked value".into());
                 }
                 self.reject_hidden_borrow_calls(expr)?;
-                // lambda 不逐项投影：体内自己的局部或形参若是移动专属值，其所有权错误会被整体跳过。
-                if self.names_move_only(expr)? {
-                    return Err("general: lambda owns move-only values".into());
-                }
-                // 可变捕获与同一调用中其他实参的别名冲突未建模；体内有写入的 lambda 一律范围外。
-                let span = self.src.expression(expr)?.span();
-                if self.src.ast.expressions().iter().any(|(_, node)| {
-                    let inner = node.span();
-                    span.start() <= inner.start()
-                        && inner.end() <= span.end()
-                        && matches!(node.payload(), Expression::Assignment { .. })
-                }) {
-                    return Err("general: lambda writes a captured place".into());
-                }
-                self.reject_opaque_lambda(expr)?;
+                // 闭包捕获 L3：体作为独立的 callable 单独投影。
+                self.project_lambda_body(expr)?;
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
             Expression::NonNullAssert { operand, .. } => {

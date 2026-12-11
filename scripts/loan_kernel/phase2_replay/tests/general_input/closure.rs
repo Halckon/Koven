@@ -32,7 +32,8 @@ impl Builder<'_> {
         let Expression::Lambda { move_span, .. } = self.src.expression(expr)?.payload() else {
             return Ok(false);
         };
-        if move_span.is_some() {
+        // 不捕获跟踪值的 lambda（含体内另有嵌套 lambda 的）交给体的投影（闭包捕获 L3）。
+        if move_span.is_some() || !self.touches(expr)? {
             return Ok(false);
         }
         let captures = self.captures(expr)?;
