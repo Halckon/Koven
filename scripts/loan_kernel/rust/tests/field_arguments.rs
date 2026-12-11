@@ -55,6 +55,7 @@ fn input(before: &[Op], uses: &[Use]) -> Input {
             local: *local,
             span: at(index),
             field: field.map(inline),
+            receiver: false,
         })
         .collect();
     let parameters = uses
@@ -217,6 +218,7 @@ fn only_call_arguments_carry_fields() {
             local,
             span: Span { start: 20, end: 21 },
             field: Some(inline(LEFT)),
+            receiver: false,
         }
     }
     for ops in [

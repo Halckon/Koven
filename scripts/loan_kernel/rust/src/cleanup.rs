@@ -382,6 +382,7 @@ mod tests {
                 local,
                 span: SITE,
                 field: None,
+                receiver: false,
             }],
         }
     }

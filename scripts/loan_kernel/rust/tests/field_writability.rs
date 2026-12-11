@@ -53,6 +53,7 @@ fn input(
                 local: 0,
                 span: Span { start: 31, end: 34 },
                 field,
+                receiver: false,
             }],
         },
         span: Span { start: 30, end: 60 },

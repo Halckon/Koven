@@ -61,11 +61,13 @@ fn call_input(
                     local: 0,
                     span: site(source, "original.id"),
                     field: None,
+                    receiver: false,
                 },
                 Argument {
                     local: own_id,
                     span: span(call.end - 1 - own.len(), call.end - 1),
                     field: None,
+                    receiver: false,
                 },
             ],
             field,

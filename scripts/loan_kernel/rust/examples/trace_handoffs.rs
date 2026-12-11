@@ -49,6 +49,7 @@ fn observe_cfg() -> Input {
                             local: 2,
                             span: SITE,
                             field: None,
+                            receiver: false,
                         }],
                     },
                 ],

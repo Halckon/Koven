@@ -21,6 +21,7 @@ fn argument(local: usize, at: usize) -> Argument {
         local,
         span: span(at),
         field: None,
+        receiver: false,
     }
 }
 

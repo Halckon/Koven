@@ -105,7 +105,12 @@ fn validate_call(
         }
     }
     let mut previous_end = span.start;
-    for (param, arg) in params.iter().zip(args) {
+    for (index, (param, arg)) in params.iter().zip(args).enumerate() {
+        if arg.receiver && (index != 0 || param.mode != Mode::Inout || arg.field.is_some()) {
+            return Err(Failure::Invalid(
+                "a handle receiver is the whole first inout argument",
+            ));
+        }
         let local = input
             .locals
             .get(arg.local)
@@ -231,7 +236,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     }
                 }
                 Op::ReplaceFrom { source, to } => {
-                    if source.field.is_some() {
+                    if source.field.is_some() || source.receiver {
                         return Err(Failure::Invalid("资源赋值的 RHS 只能是整个局部"));
                     }
                     let (Some(rhs), Some(target)) =
@@ -287,7 +292,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     validate_call(input, callee, arguments, statement.span, None)?;
                 }
                 // 借用局部按根记录，由下方的借用局部根表统一校验。
-                Op::BorrowOpen { source, .. } if source.field.is_some() => {
+                Op::BorrowOpen { source, .. } if source.field.is_some() || source.receiver => {
                     return Err(Failure::Invalid("借用局部的来源只能是整个局部"));
                 }
                 Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
@@ -558,6 +563,7 @@ mod tests {
             local,
             span: Span { start, end },
             field: None,
+            receiver: false,
         }
     }
 

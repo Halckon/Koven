@@ -248,20 +248,6 @@ fn intrinsic_operations_follow_the_guide_parameter_contracts() {
 }
 
 #[test]
-fn inout_receivers_on_immutable_bindings_stay_out_of_scope() {
-    // Guide 08：普通 class 的 val handle 可调用 Inout method，内核的 Inout 却要求可变根。
-    let source = "class Counter(var n: Int) {\n    inout fun bump(): Unit { this.n = this.n + 1 }\n}\n\
-fun run() {\n    val c = Counter(0)\n    c.bump()\n}\n";
-    let error = project(source, "run")
-        .err()
-        .expect("不可变根上的 Inout receiver 应在范围外");
-    assert!(
-        error.contains("inout receiver on an immutable binding"),
-        "{error}"
-    );
-}
-
-#[test]
 fn intrinsic_receivers_and_element_borrows_keep_their_modes() {
     // 期望值已与前端诊断逐例对照：内建容器的 Inout receiver 要求可变 place（L0134），
     // get/contains 只借用 key，insertAt 取得元素，元素下标借用整个容器根（L0135）。

@@ -484,6 +484,7 @@ impl Builder<'_> {
                                 local,
                                 span: at,
                                 field: None,
+                                receiver: false,
                             },
                             to,
                         },
@@ -798,6 +799,7 @@ impl Builder<'_> {
                     local,
                     span: at,
                     field: Some(field),
+                    receiver: false,
                 });
                 continue;
             }
@@ -822,6 +824,7 @@ impl Builder<'_> {
                     local,
                     span: at,
                     field: None,
+                    receiver: false,
                 });
                 folded.push(local);
                 continue;
@@ -874,6 +877,7 @@ impl Builder<'_> {
                         local,
                         span: at,
                         field: None,
+                        receiver: false,
                     });
                 }
                 continue;
@@ -881,13 +885,10 @@ impl Builder<'_> {
             match self.value(operand.value)? {
                 Val::Place(local, mut at) => {
                     // Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，
-                    // 而内核的 Inout 同时要求可变；不可变根上的 Inout receiver 报告范围外。
-                    if operand.receiver
-                        && operand.mode == ParameterMode::Inout
-                        && !self.locals[local].mutable
-                    {
-                        return Err("general: inout receiver on an immutable binding".into());
-                    }
+                    // 由内核按根能力判定（K3）；其余 receiver 与显式 `&p` 按整根可变性判定。
+                    let receiver = operand.receiver
+                        && mode == Mode::Inout
+                        && self.class_handle(operand.value)?;
                     if let Some(start) = operand.marker {
                         at.start = start;
                     }
@@ -899,6 +900,7 @@ impl Builder<'_> {
                         local,
                         span: at,
                         field: None,
+                        receiver,
                     });
                     if mode == Mode::Own
                         && let Some((_, owned)) = self.pending.last_mut()
@@ -907,6 +909,7 @@ impl Builder<'_> {
                             local,
                             span: at,
                             field: None,
+                            receiver: false,
                         });
                     }
                 }

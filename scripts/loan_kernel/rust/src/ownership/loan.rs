@@ -13,10 +13,12 @@ struct ActiveLoans {
     first_inout: Option<Span>,
 }
 
-/// Inout 实参所落 place 的静态可写性（前端 `is_mutable_place`）：整根看根是否可变；`var` 字段按
-/// 所属类型区分，普通 class 只要求根能力不是 `Shared`，其余类型要求根可变；`val` 字段不可写。
-fn writable(root: &Local, field: Option<FieldPlace>) -> bool {
+/// Inout 实参所落 place 的静态可写性（前端 `is_mutable_place` 与 `is_mutable_receiver_place`）：整根
+/// 看根是否可变，普通 class handle 的 receiver 只要求根能力不是 `Shared`；`var` 字段按所属类型区分，
+/// 普通 class 只要求根能力不是 `Shared`，其余类型要求根可变；`val` 字段不可写。
+fn writable(root: &Local, field: Option<FieldPlace>, receiver: bool) -> bool {
     match field.map(|place| place.access) {
+        None if receiver => root.root != Root::Shared,
         None | Some(FieldAccess::Inline) => root.mutable,
         Some(FieldAccess::Payload) => root.root != Root::Shared,
         Some(FieldAccess::ReadOnly) => false,
@@ -36,7 +38,12 @@ pub(super) fn check_call(
     let mut active: BTreeMap<(LocalId, Option<Span>), ActiveLoans> = BTreeMap::new();
     for (parameter, argument) in parameters.iter().zip(arguments) {
         let mode = parameter.mode;
-        let Argument { local, span, field } = *argument;
+        let Argument {
+            local,
+            span,
+            field,
+            receiver,
+        } = *argument;
         let place = field.map(|place| place.field.span);
         let overlapping = active
             .range(
@@ -62,7 +69,7 @@ pub(super) fn check_call(
 
         // 逐条查询先求值实参，再检查独占权限。图查询保留原来的首错优先级。
         let available = slots[local] == Availability::Present;
-        let immutable = mode == Mode::Inout && !writable(&locals[local], field);
+        let immutable = mode == Mode::Inout && !writable(&locals[local], field, receiver);
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133），先于可用性判定。
         let borrowed = mode == Mode::Own && locals[local].root != Root::Owned;
         let rejection = if borrowed {
