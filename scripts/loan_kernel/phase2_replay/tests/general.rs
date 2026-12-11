@@ -179,6 +179,17 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
             "val keep = Resource(0)\n    mutate(&input)",
             "LOAN_IMMUTABLE &input",
         ),
+        // `&` 位置上的 Copyable 局部已建槽（K4）：前端 L0134 `&`、L0135 第二个 `&`。
+        (
+            "",
+            "val keep = Resource(0)\n    val n = 1\n    bump(&n)",
+            "LOAN_IMMUTABLE &n",
+        ),
+        (
+            "",
+            "val keep = Resource(0)\n    var n = 1\n    two(&n, &n)",
+            "LOAN_CONFLICT &n",
+        ),
     ] {
         let source = format!("{base}fun run({signature}) {{\n    {body}\n}}\n");
         assert_eq!(verdict(&source, "run").as_deref(), Some(expected), "{body}");
@@ -189,9 +200,6 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
             "val keep = Resource(0)\n    input.id = 2",
         ),
         ("", "val keep = Resource(0)\n    keep.id = 2"),
-        // Copyable 值上的可变性与同一调用内的别名冲突（L0134/L0135）同样不由根级模型表达。
-        ("", "val keep = Resource(0)\n    val n = 1\n    bump(&n)"),
-        ("", "val keep = Resource(0)\n    var n = 1\n    two(&n, &n)"),
         (
             "",
             "val keep = Resource(0)\n    val q = Pair(1)\n    q.x += 1",

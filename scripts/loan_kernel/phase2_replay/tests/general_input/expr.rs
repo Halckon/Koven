@@ -1,7 +1,7 @@
 //! 表达式投影：求值次序上的读取、移交与调用；控制流见 `control`。
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, Edge, Mode, Op, Parameter, Span};
+use koven_offline_kernel::input::{Argument, Edge, Mode, Op, Parameter, Span, TypeClass};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitReferenceTarget,
@@ -464,7 +464,10 @@ impl Builder<'_> {
         let rhs = self.value(value)?;
         match self.name(target)? {
             Some(Val::Place(to, _)) => {
-                if operator != AssignmentOperator::Assign {
+                // Copyable 跟踪槽（K4）的复合赋值读后整值写入，与赋值同为对根的一次写入。
+                if operator != AssignmentOperator::Assign
+                    && self.types[self.locals[to].ty] != TypeClass::Copyable
+                {
                     return Err("general: compound assignment to a tracked value".into());
                 }
                 // 内核只替换可变局部，且移交要求同类型；其余情形（前端多报 L0134 或接受可空

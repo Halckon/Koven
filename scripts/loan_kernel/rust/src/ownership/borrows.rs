@@ -120,20 +120,27 @@ pub(super) fn transfer(
 
 /// 与持有中的借用局部冲突的访问：被访问的根与访问区间。共享读取不在其中。
 fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<(LocalId, Span)> {
+    // Copyable 局部的复制是共享读取（K4），不在其中。
+    let copy = |local: LocalId| super::copyable(input, local);
     let call = |callee: usize, arguments: &[Argument]| {
         input.callees[callee]
             .iter()
             .zip(arguments)
-            .filter(|(parameter, _)| parameter.mode != Mode::Shared)
+            .filter(|(parameter, argument)| {
+                parameter.mode == Mode::Inout
+                    || parameter.mode == Mode::Own && !copy(argument.local)
+            })
             .map(|(_, argument)| (argument.local, argument.span))
             .collect()
     };
     match op {
+        Op::Move(local) if copy(*local) => Vec::new(),
+        Op::Transfer { from, .. } | Op::BindOwn { from, .. } if copy(*from) => Vec::new(),
         Op::Move(local) | Op::ReplaceFresh(local) | Op::StorageDead(local) => vec![(*local, at)],
         Op::Transfer { from, .. } | Op::BindOwn { from, .. } => vec![(*from, at)],
         Op::ReplaceFrom { source, to } => {
             let mut accesses = vec![(*to, at)];
-            if source.local != *to {
+            if source.local != *to && !copy(source.local) {
                 accesses.push((source.local, source.span));
             }
             accesses
