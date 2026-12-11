@@ -14,7 +14,10 @@ use super::ranges_overlap;
 use crate::{
     position_adapter::{PositionMappingError, span_range, utf16_position},
     scope_query::non_trivia_tokens_through,
+    unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
+
+const UNRESOLVED_IMPORT_TARGET_CODE: &str = "L0148";
 
 /// 收集当前文件中所有未使用（或重复绑定）的精确导入在 `parsed.imports()` 中的下标。
 pub(super) fn collect_unused_import_indices(
@@ -156,6 +159,65 @@ pub(super) fn add_unused_import_actions(
         actions.push(CodeActionOrCommand::CodeAction(CodeAction {
             title: "Remove unused import".to_owned(),
             kind: Some(CodeActionKind::QUICKFIX),
+            edit: Some(edit),
+            ..CodeAction::default()
+        }));
+    }
+    Ok(())
+}
+
+/// `L0148`（`UNRESOLVED_IMPORT_TARGET`）QuickFix：删除无法解析的 `import` 语句（SPEC-0392 §838）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_unresolved_import_actions(
+    snapshot: &UnitAnalysisSnapshot,
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    source_id: SourceId,
+    text: &str,
+    uri: &Uri,
+    doc_version: Option<i32>,
+    requested_range: Range,
+    supports_document_changes: bool,
+    actions: &mut Vec<CodeActionOrCommand>,
+) -> Result<(), PositionMappingError> {
+    if parsed.imports().is_empty() {
+        return Ok(());
+    }
+    let mut matched_imports: BTreeSet<usize> = BTreeSet::new();
+    for diag in snapshot.diagnostics() {
+        if diag.primary_span().source_id() != source_id
+            || diag.code().to_string() != UNRESOLVED_IMPORT_TARGET_CODE
+        {
+            continue;
+        }
+        let span = diag.primary_span();
+        if let Some((idx, imp)) = parsed
+            .imports()
+            .iter()
+            .enumerate()
+            .find(|(_, imp)| imp.span.start() <= span.start() && span.end() <= imp.span.end())
+        {
+            let imp_range = span_range(sources, imp.span)?;
+            if ranges_overlap(imp_range, requested_range) {
+                matched_imports.insert(idx);
+            }
+        }
+    }
+    if matched_imports.is_empty() {
+        return Ok(());
+    }
+    let lexemes = lang_frontend::lexer::lex(sources, source_id)
+        .map(|l| l.lexemes().to_vec())
+        .unwrap_or_default();
+    for imp_idx in matched_imports {
+        let import = &parsed.imports()[imp_idx];
+        let edits = unused_import_delete_edits(sources, source_id, text, &lexemes, import.span)?;
+        let edit =
+            super::build_single_file_edits(uri, doc_version, edits, supports_document_changes);
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: "Remove unresolved import".to_owned(),
+            kind: Some(CodeActionKind::QUICKFIX),
+            is_preferred: Some(true),
             edit: Some(edit),
             ..CodeAction::default()
         }));

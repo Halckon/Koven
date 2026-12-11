@@ -5,6 +5,7 @@ mod interface_stubs;
 mod organize_imports;
 mod syntax_quickfixes;
 mod unused_imports;
+mod when_else_quickfixes;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -261,13 +262,37 @@ pub(crate) fn code_actions(
             )?;
         }
 
-        // 1c. QuickFix: Remove unused exact imports intersecting `requested_range`.
+        // 1c. QuickFix: Remove unused / unresolved imports & fix `when` `else` branches.
         if let Some(parsed) = parsed_file {
             unused_imports::add_unused_import_actions(
                 names,
                 parsed,
                 sources,
                 source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                supports_document_changes,
+                &mut actions,
+            )?;
+            unused_imports::add_unresolved_import_actions(
+                snapshot,
+                parsed,
+                sources,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                supports_document_changes,
+                &mut actions,
+            )?;
+            when_else_quickfixes::add_when_else_quickfixes(
+                snapshot,
+                parsed,
+                sources,
                 source_id,
                 text,
                 uri,

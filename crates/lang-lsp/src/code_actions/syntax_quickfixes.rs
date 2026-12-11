@@ -1,7 +1,7 @@
-//! 语法恢复诊断 QuickFix：`L0026`/`L0036`/`L0044`（尾随逗号）与 `L0077`（旧式 `companion object`）（SPEC-0392 §835）。
+//! 语法恢复诊断 QuickFix：`L0026`/`L0036`/`L0044`（尾随逗号）、`L0077`（旧式 `companion object`）、`L0022`（`const` 后缺失/误写 `val`）与 `L0054`（通配导入别名）（SPEC-0392 §835、§837）。
 
 use lang_frontend::{
-    parser::{Item, ParsedFile},
+    parser::{Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
@@ -12,9 +12,11 @@ use crate::{
     unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
 
+const EXPECTED_VAL_AFTER_CONST_CODE: &str = "L0022";
 const UNSUPPORTED_TRAILING_COMMA_CODE: &str = "L0026";
 const UNSUPPORTED_ARGUMENT_TRAILING_COMMA_CODE: &str = "L0036";
 const UNSUPPORTED_DESTRUCTURING_TRAILING_COMMA_CODE: &str = "L0044";
+const WILDCARD_IMPORT_ALIAS_CODE: &str = "L0054";
 const UNSUPPORTED_CLASS_FAMILY_FORM_CODE: &str = "L0077";
 
 #[allow(clippy::too_many_arguments)]
@@ -52,6 +54,149 @@ pub(super) fn add_syntax_quickfixes(
                     );
                     actions.push(CodeActionOrCommand::CodeAction(CodeAction {
                         title: "Remove trailing comma".to_owned(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        is_preferred: Some(true),
+                        edit: Some(edit),
+                        ..CodeAction::default()
+                    }));
+                }
+            }
+            EXPECTED_VAL_AFTER_CONST_CODE => {
+                let Some(parsed) = parsed else {
+                    continue;
+                };
+                let diag_span = diag.primary_span();
+                let matched_const = parsed.ast().items().iter().find_map(|(_, node)| {
+                    if let Item::Constant {
+                        const_span,
+                        val_marker,
+                        ..
+                    } = node.payload()
+                    {
+                        match val_marker {
+                            NameMarker::Missing(missing)
+                                if missing.start() == diag_span.start() =>
+                            {
+                                Some((*const_span, *val_marker))
+                            }
+                            NameMarker::Error(err_span) if *err_span == diag_span => {
+                                Some((*const_span, *val_marker))
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                });
+                let Some((const_span, val_marker)) = matched_const else {
+                    continue;
+                };
+                match val_marker {
+                    NameMarker::Missing(missing) => {
+                        let next_var_span = lang_frontend::lexer::lex(sources, source_id)
+                            .ok()
+                            .and_then(|lexed| {
+                                lexed.lexemes().iter().find_map(|tok| {
+                                    (tok.span().start() == missing.start()
+                                        && matches!(
+                                            tok.kind(),
+                                            lang_frontend::lexer::LexemeKind::Token(
+                                                lang_frontend::lexer::TokenKind::Keyword(
+                                                    lang_frontend::lexer::Keyword::Var
+                                                )
+                                            )
+                                        ))
+                                    .then_some(tok.span())
+                                })
+                            });
+                        if let Some(var_span) = next_var_span {
+                            let var_range = span_range(sources, var_span)?;
+                            let edit = super::build_single_file_edit(
+                                uri,
+                                doc_version,
+                                TextEdit::new(var_range, "val".to_owned()),
+                                supports_document_changes,
+                            );
+                            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                                title: "Replace with 'val'".to_owned(),
+                                kind: Some(CodeActionKind::QUICKFIX),
+                                is_preferred: Some(true),
+                                edit: Some(edit),
+                                ..CodeAction::default()
+                            }));
+                        } else {
+                            let insert_pos = utf16_position(sources, source_id, missing.start())?;
+                            let replacement = if const_span.end() < missing.start() {
+                                "val "
+                            } else {
+                                " val"
+                            };
+                            let edit = super::build_single_file_edit(
+                                uri,
+                                doc_version,
+                                TextEdit::new(
+                                    Range::new(insert_pos, insert_pos),
+                                    replacement.to_owned(),
+                                ),
+                                supports_document_changes,
+                            );
+                            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                                title: "Insert 'val' after 'const'".to_owned(),
+                                kind: Some(CodeActionKind::QUICKFIX),
+                                is_preferred: Some(true),
+                                edit: Some(edit),
+                                ..CodeAction::default()
+                            }));
+                        }
+                    }
+                    NameMarker::Error(err_span) => {
+                        let err_range = span_range(sources, err_span)?;
+                        let edit = super::build_single_file_edit(
+                            uri,
+                            doc_version,
+                            TextEdit::new(err_range, "val".to_owned()),
+                            supports_document_changes,
+                        );
+                        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                            title: "Replace with 'val'".to_owned(),
+                            kind: Some(CodeActionKind::QUICKFIX),
+                            is_preferred: Some(true),
+                            edit: Some(edit),
+                            ..CodeAction::default()
+                        }));
+                    }
+                    NameMarker::Present(_) => {}
+                }
+            }
+            WILDCARD_IMPORT_ALIAS_CODE => {
+                let Some(parsed) = parsed else {
+                    continue;
+                };
+                let diag_span = diag.primary_span();
+                let matched = parsed.imports().iter().find_map(|imp| {
+                    let ws = imp.wildcard_span?;
+                    if ws.end() <= diag_span.start() && diag_span.end() <= imp.span.end() {
+                        Some((ws.end(), imp.span.end()))
+                    } else {
+                        None
+                    }
+                });
+                let Some((start, end)) = matched else {
+                    continue;
+                };
+                if start <= end && end <= text.len() {
+                    let del_range = Range::new(
+                        utf16_position(sources, source_id, start)?,
+                        utf16_position(sources, source_id, end)?,
+                    );
+                    let edit = super::build_single_file_edit(
+                        uri,
+                        doc_version,
+                        TextEdit::new(del_range, String::new()),
+                        supports_document_changes,
+                    );
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title: "Remove alias from wildcard import".to_owned(),
                         kind: Some(CodeActionKind::QUICKFIX),
                         is_preferred: Some(true),
                         edit: Some(edit),
