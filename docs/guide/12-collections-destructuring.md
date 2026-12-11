@@ -184,20 +184,35 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 
 | 类型 | 长度 / 可变性 | 越界或缺失行为 | 安全访问方式 |
 |---|---|---|---|
-| `Array<T>` | 构造后长度固定，元素可替换 | `array[i]` 越界触发 `error()` | 显式检查 `i in 0..<array.size` |
-| `List<T>` | 运行时长度，只读 | `list[i]` 越界触发 `error()` | 显式检查 `i in 0..<list.size` |
-| `MutableList<T>` | 可增删，元素可替换 | `list[i]` / `list[i] = v` 越界触发 `error()` | 显式检查 `i in 0..<list.size` |
+| `Array<T>` | 构造后长度固定，元素可替换 | `array[i]` 越界触发 `error()` | 显式检查 `i in 0..<array.size`（`Copyable` 可用 `getOrNull`） |
+| `List<T>` | 运行时长度，只读 | `list[i]` 越界触发 `error()` | 显式检查 `i in 0..<list.size`（`Copyable` 可用 `getOrNull`） |
+| `MutableList<T>` | 可增删，元素可替换 | `list[i]` / `list[i] = v` 越界触发 `error()` | 显式检查 `i in 0..<list.size`（`Copyable` 可用 `getOrNull`） |
+
+#### 已启用的顺序容器操作一览
+
+以下为现行版本已启用的顺序容器内建成员与限制（`MutableList` 变异操作均要求独占 `Inout` receiver，且在存在活跃元素/容器借用时冲突，不接受额外类型实参）：
+
+| 容器 | 成员 / 签名 | 契约与限制 |
+|---|---|---|
+| `Array<T>` / `List<T>` / `MutableList<T>` | `size: Int` | 只读属性，不能赋值或作为 `&` 目标 |
+| `Array<T>` / `List<T>` / `MutableList<T>` | `getOrNull(index: Int): T?` | 仅当 `T : Copyable` 时可用；越界返回 `null`，不 abort；支持 `index` 命名实参 |
+| `MutableList<T>` | `add(own element: T): Unit` | 末尾追加元素，取得所有权；**仅接受位置实参**（不接受实参标签） |
+| `MutableList<T>` | `insertAt(index: Int, own element: T): Unit` | 在 `0 <= index <= size` 位置插入元素，取得所有权；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` / `element =` 实参标签） |
+| `MutableList<T>` | `removeAt(index: Int): T` | 移出 `0 <= index < size` 位置的元素并按值交付；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` 实参标签） |
+| `MutableList<T>` | `removeFirst(): T`、`removeLast(): T` | 移出首/尾元素并按值交付；空列表按 Abort 合同终止（`list is empty`） |
+| `MutableList<T>` | `clear(): Unit` | 按高索引到低索引析构全部元素并将 `size` 置 `0` |
+
+`MutableList` 暂无 `consume()` 只读移交或初值 `mapOf(k to v)` 式构造；`List`/`View` 的范围操作（`take`/`drop`/`dropLast` 及 `View.size`）见下文 [N1a 单来源连续范围 carrier](#n1a-单来源连续范围-carrier)。
 
 ### `Map` / `MutableMap` 键值容器所有权规范
 
 `Map<K, V>` 与 `MutableMap<K, V>` 是编译器预声明的独占 owning 键值映射容器。
 
 1. **键能力与等价约束 (`Hashable`)**：
-   - 键类型 `K` 必须满足 `Hashable`（满足条件见[值语义能力](03-types-generics.md#值语义能力)，
-     `Hashable` 蕴含 `Equatable`）；
-   - 八种整数、`Boolean`、`Char`、`String` 内建满足 `Hashable`；`Float`/`Double` 不满足；
+   - `Map<K, V>` 与 `MutableMap<K, V>` 强制要求键类型 `K` 必须满足 `Hashable`（从而也满足 `Equatable`），不满足 `Hashable` 的类型（如 `Float`、`Double`、普通 `class`、`Rc<T>`）均被 `Map` 键准入拒绝（报 L0161）；`Hashable` / `Equatable` 能力定义以[值语义能力](03-types-generics.md#值语义能力)为唯一来源；
    - `Hashable` 与 `Copyable` 正交：`String` 虽为 `MoveOnly`，仍可稳定按其 UTF-8 字节进行确定性哈希与相等比较；
-   - 普通 `class`、`Box<T>`、`Rc<T>` 默认不满足 `Hashable`。
+   - `IntRange` 与 `LongRange` 按升序元素序列满足 `Equatable` 与 `Hashable`：同一类型、同一元素序列的 Range 相等且作为 `Map` 键时一致命中与覆盖（不固定哈希值、不公开哈希方法或内部布局）；
+   - **额外限制：现版本 `Map` / `MutableMap` 键不接纳 `Box<T>`**（报 L0161；`Box<T>` 的原生相等、哈希与 `Map` 键准入另案处理，不借本节放宽 `Box<T>` 元素类型限制）。
 2. **容器角色与所有权**：
    - `Map<K, V>` 是构造后大小确定、只读的独占 owning 容器；
    - `MutableMap<K, V>` 是支持条目插入、覆盖与删除的可变独占 owning 容器；
@@ -221,10 +236,10 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
      查询沿 Map 和键的普通共享借用规则，借用保持到本次查询结束。键存在时 `in` 为 `true`，不存在时为 `false`；`!in` 反转该结果。
      普通方法 `map.contains(key)` 遵循调用求值规则，先接收者再实参。
 4. **修改语义**：
-   - `mutableMap.put(key, value)`：取得 `key` 与 `value` 的所有权（`own` 契约）；若覆盖旧条目，旧键与旧值各自就地精确析构一次；
+   - `mutableMap.put(own key: K, own value: V): Unit`：取得 `key` 与 `value` 的所有权（`own` 契约）；若覆盖旧条目，旧键与旧值各自就地精确析构一次；
    - `mutableMap[key] = value`：为 `put(key, value)` 的下标语法糖；
-   - `mutableMap.remove(key)`：Borrow `key` 定位并移出条目，按值交付 `value`，被移出的 `key` 精确析构；
-   - 变异操作要求 receiver 具有独占 Inout 权限，并在存在活跃借用时报告借用冲突。
+   - `mutableMap.remove(key: K): V?`：Borrow `key` 定位并移出条目，存在时按值交付 `value` 并精确析构被移出的 `key`，缺失时返回 `null`（`V` 本身为可空类型时结果仍为该可空类型）；
+   - 变异操作要求 receiver 具有独占 Inout 权限，并在存在活跃借用时报告借用冲突；由于容器 header 为内联独占 owner，对其执行变异操作需通过可变根（如 `var` 绑定或 `inout` 参数）。
 
 ### 分配、禁止的隐式表示与 codegen 优化
 

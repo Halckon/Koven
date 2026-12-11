@@ -41,6 +41,7 @@ frontend 仍不得自行推根或读取文件系统。
 | `koven.algorithms` | `crates/lang-std/koven/algorithms/ranges.ko` | 按本页 import/可见性规则使用 List/View `take`、`drop`、`dropLast` |
 | `koven.text` | 标准文本源；具体资产路径由实施 Spec 冻结 | 显式 import 文本函数、错误类型与 String 扩展，不自动进入内建环境 |
 | `koven.io` | 标准同步 IO 源；具体资产路径由实施 Spec 冻结 | 显式 import File、Directory、Path、标准流及其错误／条目类型 |
+| `koven.math` | `crates/lang-std/koven/math/math.ko` | 显式 import [基础数学](13-program-runtime-standard-library.md#基础数学-kovenmath) 的 `abs`、`checkedAbs`、`min`、`max`、`sqrt`、`floor`、`ceil`、`round`，不自动进入内建环境 |
 | `koven.concurrent` | 受限线程标准源；具体资产路径由 T1 实施 Spec 冻结（v0.65） | 显式 import `thread`、`channel`、`Thread`、`Channel`、`Sender`、`Receiver`，不自动进入内建环境 |
 | `koven.core` | `crates/lang-std/koven/core/result.ko` | 声明内建环境的 `Result<T, E>`、`Ok`、`Err`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/display.ko` | 声明 [Guide03](03-types-generics.md) 的预声明接口 `Display`；按下文内建环境规则无需 import |
@@ -252,15 +253,19 @@ declaration_separator = trivia_with_line_break
 ```
 
 - 空文件合法。文件产物按源码顺序保存零个或多个既有 `ItemId`；`AstFile` 已是文件级容器，
-  不增加虚构的根 Item。本节只组合现有 `val`、`var`、`const val`、`fun`，不接纳
-  `package` / `import`、control-flow、class-family 或其他顶层产生式；文件头由下节在同一
-  `source_file` 中组合。
+  不增加虚构的根 Item。`simple_declaration` 的权威产生式见
+  [Class Family 声明](08-class-family-members.md#class-family-声明)（组合了可见性修饰符及
+  [声明语法](05-declarations-callables.md#声明语法)的 `val`、`var`、`const val`、`fun` 与
+  `value class` / `class` / `interface` / `enum class` / `object`）；文件头 `package` / `import`
+  由下节在同一 `source_file` 中组合。顶层 `val` / `var` 在 Phase 1 仍按语法解析以保留恢复能力，
+  但在 Phase 2 按[顶层与关联命名空间的值声明](05-declarations-callables.md#顶层与关联命名空间的值声明)以
+  L0167 拒绝。
 - `trivia_with_line_break` 是至少包含一个实际 LF / CRLF 的非空 trivia 序列；已终止 block
   comment 内的 LF / CRLF 同样计入，只有 space、tab 或不含换行的注释不构成分隔。声明之间
   必须存在该换行分隔或一个 `;`；因此同一行多个声明必须写 `;`。分隔区域可同时包含换行和
   一个 `;`，最后一个声明后允许一个可选 `;`；文件开头或连续的 `;` 不产生空声明，按非法
   顶层区域恢复。`const val` 仍由同一 constant declaration 消费，不拆成两个声明。
-- 上述四个 starter 与 `;` 只在 delimiter stack 为空且 lexical owner 回到文件 baseline 时
+- 上述顶层声明 starter（`val`、`var`、`const val`、`fun`、`class-family` 起始关键字及其单一可见性前缀）与 `;` 只在 delimiter stack 为空且 lexical owner 回到文件 baseline 时
   构成恢复用 **soft declaration boundary**。括号、方括号、大括号、string 或 interpolation
   内的同形 token 属于当前声明或错误区，不能提前开始下一声明；EOF 是唯一无条件 hard
   boundary。恢复边界不等于合法分隔：两个同行 starter 之间缺少 `;` 时仍保留后一声明，
