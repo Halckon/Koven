@@ -371,6 +371,7 @@ fn capabilities(
                 code_action_kinds: Some(vec![
                     CodeActionKind::QUICKFIX,
                     CodeActionKind::REFACTOR_REWRITE,
+                    CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
                 ]),
                 ..CodeActionOptions::default()
             })

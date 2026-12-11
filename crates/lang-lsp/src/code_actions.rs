@@ -55,6 +55,7 @@ pub(crate) fn code_actions(
 
     let allow_quickfix = kind_allowed(only, &CodeActionKind::QUICKFIX);
     let allow_refactor = kind_allowed(only, &CodeActionKind::REFACTOR_REWRITE);
+    let allow_organize_imports = kind_allowed(only, &CodeActionKind::SOURCE_ORGANIZE_IMPORTS);
 
     // 1. QuickFix: Auto-import for L0080 unresolved names overlapping `requested_range`.
     if allow_quickfix {
@@ -324,6 +325,22 @@ pub(crate) fn code_actions(
                 ..CodeAction::default()
             }));
         }
+    }
+
+    // 3. Source: Organize imports (drop unused/duplicate exact imports, sort deterministically).
+    if allow_organize_imports && let Some(parsed) = parsed_file {
+        unused_imports::add_organize_imports_action(
+            names,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            supports_document_changes,
+            &mut actions,
+        )?;
     }
 
     Ok(actions)

@@ -284,6 +284,42 @@ pub(crate) fn semantic_tokens_full(
         }
     }
 
+    // 5b. Builtin (`String`) and intrinsic container/smart-pointer member accesses & calls.
+    if let (Some(parsed), Some(typed)) = (parsed_file, typed) {
+        for (_, node) in parsed.ast().expressions().iter() {
+            let lang_frontend::parser::Expression::Member {
+                receiver,
+                name_span,
+                ..
+            } = node.payload()
+            else {
+                continue;
+            };
+            if name_span.source_id() != source_id {
+                continue;
+            }
+            let Some(member_name) = crate::rename::span_slice(sources, *name_span) else {
+                continue;
+            };
+            let Some(recv_ty) = typed.expression_type(
+                lang_frontend::type_checking::UnitExpressionId::new(source_unit, *receiver),
+            ) else {
+                continue;
+            };
+            let specs = crate::completion::intrinsic_members::intrinsic_members_for_type(
+                recv_ty, typed, names,
+            );
+            if let Some(spec) = specs.into_iter().find(|s| s.name == member_name) {
+                let (tt, mods) = if spec.is_method {
+                    (TT_METHOD, MOD_DEFAULT_LIBRARY)
+                } else {
+                    (TT_PROPERTY, MOD_DEFAULT_LIBRARY | MOD_READONLY)
+                };
+                record_span(sources, *name_span, tt, mods, &mut raw)?;
+            }
+        }
+    }
+
     // 6. Delta-encode in strictly increasing `(line, col)` order, dropping any overlapping spans.
     let mut data = Vec::with_capacity(raw.len());
     let mut prev = None;

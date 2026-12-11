@@ -389,39 +389,72 @@ pub(super) fn intrinsic_member_hover_at(
             }
             _ => None,
         });
-    let Some((receiver, name_span)) = matched else {
-        return Ok(None);
-    };
-    let Some(member_name) = crate::rename::span_slice(sources, name_span) else {
-        return Ok(None);
-    };
-    let Some(recv_ty) = typed.expression_type(lang_frontend::type_checking::UnitExpressionId::new(
-        source_unit,
-        receiver,
-    )) else {
-        return Ok(None);
-    };
-    let specs =
-        crate::completion::intrinsic_members::intrinsic_members_for_type(recv_ty, typed, names);
-    let Some(spec) = specs.into_iter().find(|s| s.name == member_name) else {
-        return Ok(None);
-    };
-    let sig = if spec.is_method {
-        format!(
-            "fun {}({}): {}",
-            spec.name,
-            spec.params.join(", "),
-            spec.result_type
+    if let Some((receiver, name_span)) = matched {
+        let Some(member_name) = crate::rename::span_slice(sources, name_span) else {
+            return Ok(None);
+        };
+        let Some(recv_ty) = typed.expression_type(
+            lang_frontend::type_checking::UnitExpressionId::new(source_unit, receiver),
+        ) else {
+            return Ok(None);
+        };
+        let specs =
+            crate::completion::intrinsic_members::intrinsic_members_for_type(recv_ty, typed, names);
+        let Some(spec) = specs.into_iter().find(|s| s.name == member_name) else {
+            return Ok(None);
+        };
+        let sig = if spec.is_method {
+            format!(
+                "fun {}({}): {}",
+                spec.name,
+                spec.params.join(", "),
+                spec.result_type
+            )
+        } else {
+            format!("val {}: {}", spec.name, spec.result_type)
+        };
+        let range = crate::position_adapter::span_range(sources, name_span)?;
+        return Ok(Some(lsp_types::Hover {
+            contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
+                kind: lsp_types::MarkupKind::Markdown,
+                value: format!("```koven\n{sig}\n```"),
+            }),
+            range: Some(range),
+        }));
+    }
+
+    if let Some((expr_id, this_span)) =
+        parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find_map(|(expr_id, node)| match node.payload() {
+                Expression::This
+                    if node.span().start() <= offset && offset <= node.span().end() =>
+                {
+                    Some((expr_id, node.span()))
+                }
+                _ => None,
+            })
+        && let Some(raw_ty) = typed.expression_type(
+            lang_frontend::type_checking::UnitExpressionId::new(source_unit, expr_id),
         )
-    } else {
-        format!("val {}: {}", spec.name, spec.result_type)
-    };
-    let range = crate::position_adapter::span_range(sources, name_span)?;
-    Ok(Some(lsp_types::Hover {
-        contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
-            kind: lsp_types::MarkupKind::Markdown,
-            value: format!("```koven\n{sig}\n```"),
-        }),
-        range: Some(range),
-    }))
+    {
+        let display_ty = match typed.types().get(raw_ty) {
+            Some(UnitTypeKind::StaticSelf(inner)) => *inner,
+            _ => raw_ty,
+        };
+        if let Some(ty_text) = format_unit_type_with_substitutions(display_ty, typed, names, &[]) {
+            let range = crate::position_adapter::span_range(sources, this_span)?;
+            return Ok(Some(lsp_types::Hover {
+                contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
+                    kind: lsp_types::MarkupKind::Markdown,
+                    value: format!("```koven\nthis: {ty_text}\n```"),
+                }),
+                range: Some(range),
+            }));
+        }
+    }
+
+    Ok(None)
 }
