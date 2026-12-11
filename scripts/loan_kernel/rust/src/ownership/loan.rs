@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::FlowEvent;
 use super::slots::{Availability, Slots, set_slot};
 use crate::input::{
-    Argument, FieldAccess, FieldPlace, Local, LocalId, Mode, Parameter, Root, Span,
+    Argument, FieldAccess, FieldPlace, Local, LocalId, Mode, Parameter, Root, Span, TypeClass,
 };
 
 #[derive(Default)]
@@ -30,6 +30,7 @@ pub(super) fn check_call(
     parameters: &[Parameter],
     arguments: &[Argument],
     locals: &[Local],
+    types: &[TypeClass],
     slots: &mut Slots,
     linear: bool,
     emit: &mut impl FnMut(FlowEvent),
@@ -45,6 +46,9 @@ pub(super) fn check_call(
             receiver,
         } = *argument;
         let place = field.map(|place| place.field.span);
+        // Copyable 局部交给 Own 形参是复制（K4）：瞬时读取，只与已生效的独占借用冲突，不进入活跃
+        // 借用表，不清空槽，也不是从借用根移出。
+        let copy = mode == Mode::Own && types[locals[local].ty] == TypeClass::Copyable;
         let overlapping = active
             .range(
                 (local, None)
@@ -61,6 +65,7 @@ pub(super) fn check_call(
         let conflict = overlapping
             .flat_map(|loans| match mode {
                 Mode::Shared => [None, loans.first_inout],
+                Mode::Own if copy => [None, loans.first_inout],
                 Mode::Own | Mode::Inout => [loans.first_shared, loans.first_inout],
             })
             .flatten()
@@ -71,7 +76,7 @@ pub(super) fn check_call(
         let available = slots[local] == Availability::Present;
         let immutable = mode == Mode::Inout && !writable(&locals[local], field, receiver);
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133），先于可用性判定。
-        let borrowed = mode == Mode::Own && locals[local].root != Root::Owned;
+        let borrowed = mode == Mode::Own && !copy && locals[local].root != Root::Owned;
         let rejection = if borrowed {
             Some(("MOVE_BORROWED", None))
         } else if immutable && (!linear || available) {
@@ -93,11 +98,12 @@ pub(super) fn check_call(
             if linear || borrowed {
                 continue;
             }
-        } else if mode == Mode::Own {
+        } else if mode == Mode::Own && !copy {
             emit(FlowEvent::Moved(local, span));
         }
 
         match mode {
+            Mode::Own if copy => {}
             Mode::Own => set_slot(slots, local, Availability::Empty),
             Mode::Shared => {
                 loans.first_shared.get_or_insert(span);
