@@ -25,7 +25,8 @@ fun take(own r: Holder) {}\n\
 fun look(h: Holder) {}\n\
 fun bump(inout n: Int) {}\n\
 fun say(s: String) {}\n\
-enum class Msg { Text(s: String), Quit }\n";
+enum class Msg { Text(s: String), Quit }\n\
+class LH(var xs: MutableList<Res>, val ys: MutableList<Res>)\n";
 
 const H: &str = "val h = Holder(Res(1), Res(2), Res(3), 0);";
 const VH: &str = "var h = Holder(Res(1), Res(2), Res(3), 0);";
@@ -138,5 +139,36 @@ fn an_unavailable_root_is_reported_differently_by_the_two_sides() {
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn intrinsic_receivers_on_fields_follow_the_same_writability() {
+    // 内建容器的 Inout receiver 没有 `&`：不可写时前端 L0134 标在 receiver 表达式起点，根不可用时
+    // L0131 标在字段名，内核按字段是否可写选择相同的起点。
+    let list = "LH(mutableListOf<Res>(), mutableListOf<Res>())";
+    for (function, expected) in [
+        (
+            format!("fun f() {{ val h = {list}; h.xs.add(Res(1)) }}"),
+            None,
+        ),
+        (
+            "fun f(p: LH) { p.xs.add(Res(1)) }".to_string(),
+            Some(("LOAN_IMMUTABLE", 15)),
+        ),
+        (
+            "fun f(p: LH) { p.ys.clear() }".to_string(),
+            Some(("LOAN_IMMUTABLE", 15)),
+        ),
+        (
+            format!("fun f() {{ val h = {list}; h.ys.add(Res(1)) }}"),
+            Some(("LOAN_IMMUTABLE", 66)),
+        ),
+        (
+            format!("fun f() {{ var h = {list}; val g = h; h.xs.add(Res(1)) }}"),
+            Some(("LOAN_UNAVAILABLE", 79)),
+        ),
+    ] {
+        assert_eq!(judged(&function), expected, "{function}");
     }
 }

@@ -780,9 +780,12 @@ impl Builder<'_> {
                 && !operand.receiver
                 && let Some((local, field, mut at)) = self.field_argument(operand.value)?
             {
-                // 独占借用的诊断位于 `&`，与整根实参相同。
+                // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
+                // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
                 if let Some(start) = operand.marker {
                     at.start = start;
+                } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
+                    at.start = bytes(self.src.expression(operand.value)?.span()).start;
                 }
                 if mode == Mode::Inout {
                     exclusive_fields.push(local);

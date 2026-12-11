@@ -5,7 +5,7 @@
 //! 报告范围外）。
 use super::Builder;
 use crate::host::bytes;
-use koven_offline_kernel::input::{Field, FieldAccess, FieldPlace, LocalId, Span};
+use koven_offline_kernel::input::{Field, FieldAccess, FieldPlace, LocalId, Root, Span};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -75,6 +75,16 @@ impl Builder<'_> {
             end: span.end,
         };
         Ok(Some((local, FieldPlace { field, access }, at)))
+    }
+
+    /// 字段在该根上是否可写，与内核 `check_call` 的判定相同；只用于选择诊断区间的起点。
+    pub(super) fn field_writable(&self, local: LocalId, access: FieldAccess) -> bool {
+        let root = &self.locals[local];
+        match access {
+            FieldAccess::ReadOnly => false,
+            FieldAccess::Payload => root.root != Root::Shared,
+            FieldAccess::Inline => root.mutable,
+        }
     }
 
     /// 字段的可写规则：在根类型的主构造器中找到该字段时，`val` 不可写；`var` 按所属类型区分普通
