@@ -347,3 +347,81 @@ fn format_callable_with_subst(
         params.join(", ")
     )
 }
+
+pub(super) fn intrinsic_member_hover_at(
+    snapshot: &crate::unit_analysis_snapshot::UnitAnalysisSnapshot,
+    source_unit: SourceUnitId,
+    offset: usize,
+) -> Result<Option<lsp_types::Hover>, crate::position_adapter::PositionMappingError> {
+    let Some(typed) = snapshot.typed() else {
+        return Ok(None);
+    };
+    let names = snapshot.name_snapshot().names();
+    let sources = snapshot.name_snapshot().sources();
+    let Some(unit_meta) = names
+        .index()
+        .source_units()
+        .iter()
+        .find(|u| u.id() == source_unit)
+    else {
+        return Ok(None);
+    };
+    let source_id = unit_meta.source_id();
+    let Some(parsed) = snapshot
+        .name_snapshot()
+        .parsed_files()
+        .iter()
+        .find(|p| p.source_id() == source_id)
+    else {
+        return Ok(None);
+    };
+    let matched = parsed
+        .ast()
+        .expressions()
+        .iter()
+        .find_map(|(_, node)| match node.payload() {
+            Expression::Member {
+                receiver,
+                name_span,
+                ..
+            } if name_span.start() <= offset && offset <= name_span.end() => {
+                Some((*receiver, *name_span))
+            }
+            _ => None,
+        });
+    let Some((receiver, name_span)) = matched else {
+        return Ok(None);
+    };
+    let Some(member_name) = crate::rename::span_slice(sources, name_span) else {
+        return Ok(None);
+    };
+    let Some(recv_ty) = typed.expression_type(lang_frontend::type_checking::UnitExpressionId::new(
+        source_unit,
+        receiver,
+    )) else {
+        return Ok(None);
+    };
+    let specs =
+        crate::completion::intrinsic_members::intrinsic_members_for_type(recv_ty, typed, names);
+    let Some(spec) = specs.into_iter().find(|s| s.name == member_name) else {
+        return Ok(None);
+    };
+    let sig = if spec.is_method {
+        format!(
+            "fun {}({}): {}",
+            spec.name,
+            spec.params.join(", "),
+            spec.result_type
+        )
+    } else {
+        format!("val {}: {}", spec.name, spec.result_type)
+    };
+    let range = crate::position_adapter::span_range(sources, name_span)?;
+    Ok(Some(lsp_types::Hover {
+        contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
+            kind: lsp_types::MarkupKind::Markdown,
+            value: format!("```koven\n{sig}\n```"),
+        }),
+        range: Some(range),
+    }))
+}

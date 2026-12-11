@@ -32,10 +32,10 @@ pub(crate) fn hover_at(
     offset: usize,
 ) -> Result<Option<Hover>, PositionMappingError> {
     let Some((ref_span, targets)) = snapshot.definitions().entry_at(source_unit, offset) else {
-        return Ok(None);
+        return member_hover::intrinsic_member_hover_at(snapshot, source_unit, offset);
     };
     if targets.is_empty() {
-        return Ok(None);
+        return member_hover::intrinsic_member_hover_at(snapshot, source_unit, offset);
     }
     let sources = snapshot.name_snapshot().sources();
     let names = snapshot.name_snapshot().names();

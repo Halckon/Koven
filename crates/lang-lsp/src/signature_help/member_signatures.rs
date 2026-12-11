@@ -19,7 +19,7 @@ use super::{
     CallableSignatureKey, callable_signature_key,
     format::{
         SignatureEntry, callable_signature_entry, callable_signature_entry_with_substitutions,
-        function_type_signature_entry,
+        function_type_signature_entry, intrinsic_signature_entry,
     },
 };
 use crate::{
@@ -197,6 +197,13 @@ pub(super) fn push_type_method_signatures(
     entries: &mut Vec<SignatureEntry>,
 ) {
     let Some((declaration, arguments)) = unwrap_to_nominal_type(ty_id, typed) else {
+        for spec in
+            crate::completion::intrinsic_members::intrinsic_members_for_type(ty_id, typed, names)
+        {
+            if spec.is_method && spec.name == callee_name {
+                entries.push(intrinsic_signature_entry(&spec));
+            }
+        }
         return;
     };
     let declaration = &declaration;

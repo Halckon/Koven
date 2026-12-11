@@ -457,12 +457,35 @@ where
         {
             resolved_type = typed.symbol_type(UnitSymbolId::new(target.source_unit, sym.id()));
         }
+        if resolved_type.is_none()
+            && let Some(decl) = names
+                .index()
+                .declarations()
+                .iter()
+                .find(|d| d.source_unit() == target.source_unit && d.name_span() == target.span)
+            && let Some(callable) = typed
+                .signatures()
+                .declaration(decl.id())
+                .and_then(|s| s.callable())
+        {
+            resolved_type = Some(callable.return_type());
+        }
         if resolved_type.is_none() {
             'outer: for sig in typed.signatures().declarations() {
                 if let Some(nominal) = sig.nominal() {
                     for field in nominal.fields() {
                         if field.span() == target.span {
                             resolved_type = Some(field.ty());
+                            break 'outer;
+                        }
+                    }
+                    for member in nominal
+                        .members()
+                        .iter()
+                        .chain(nominal.companion_members().iter())
+                    {
+                        if member.name_span() == target.span {
+                            resolved_type = Some(member.return_type());
                             break 'outer;
                         }
                     }

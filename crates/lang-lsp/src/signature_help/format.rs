@@ -131,6 +131,40 @@ pub(super) fn callable_signature_entry_with_substitutions(
     }
 }
 
+pub(super) fn intrinsic_signature_entry(
+    spec: &crate::completion::intrinsic_members::IntrinsicMemberSpec,
+) -> SignatureEntry {
+    let mut params = Vec::with_capacity(spec.params.len());
+    let mut param_names = Vec::with_capacity(spec.params.len());
+    for param in &spec.params {
+        let raw_name = param.split(':').next().unwrap_or("").trim();
+        let name = raw_name
+            .strip_prefix("own ")
+            .or_else(|| raw_name.strip_prefix("inout "))
+            .unwrap_or(raw_name)
+            .trim();
+        param_names.push(name.to_owned());
+        params.push(ParameterInformation {
+            label: ParameterLabel::Simple(param.clone()),
+            documentation: None,
+        });
+    }
+    SignatureEntry {
+        info: SignatureInformation {
+            label: format!(
+                "fun {}({}): {}",
+                spec.name,
+                spec.params.join(", "),
+                spec.result_type
+            ),
+            documentation: None,
+            parameters: Some(params),
+            active_parameter: None,
+        },
+        param_names,
+    }
+}
+
 pub(super) fn function_type_signature_entry(
     name: &str,
     mut ty_id: UnitTypeId,
