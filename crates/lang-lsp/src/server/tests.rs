@@ -280,4 +280,5 @@ mod unit_ide_navigation_and_symbols;
 mod unit_ide_pr736_review;
 mod unit_ide_pr754_review;
 mod unit_ide_pr768_review;
+mod unit_ide_pr799_review;
 mod unit_ide_stubs_and_hover;

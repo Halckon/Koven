@@ -75,24 +75,35 @@ fn collect_nested_spans(
     offset: usize,
 ) -> Vec<(usize, usize)> {
     let mut candidates: Vec<(usize, usize)> = Vec::new();
+
+    // 1. Prefer the token strictly covering `offset` (`start <= offset < end`);
+    //    when present, anchor AST containment to that token so a left-adjacent token/AST
+    //    ending at `offset` (e.g., `a` at `a|+b`) cannot hijack the innermost selection.
+    let strict_tok = tokens
+        .iter()
+        .copied()
+        .find(|s| s.start() <= offset && offset < s.end());
+    let anchor_tok = strict_tok.or_else(|| {
+        tokens
+            .iter()
+            .copied()
+            .find(|s| s.start() <= offset && offset <= s.end())
+    });
+
     let mut push_span = |span: Span| {
-        if !span.is_empty() && span.start() <= offset && offset <= span.end() {
+        if span.is_empty() {
+            return;
+        }
+        let covers = match strict_tok {
+            Some(tok) => span.start() <= tok.start() && tok.end() <= span.end(),
+            None => span.start() <= offset && offset <= span.end(),
+        };
+        if covers {
             candidates.push((span.start(), span.end()));
         }
     };
 
-    // 1. Prefer the token strictly covering `offset`, falling back to boundary-touching token.
-    if let Some(tok) = tokens
-        .iter()
-        .copied()
-        .find(|s| s.start() <= offset && offset < s.end())
-        .or_else(|| {
-            tokens
-                .iter()
-                .copied()
-                .find(|s| s.start() <= offset && offset <= s.end())
-        })
-    {
+    if let Some(tok) = anchor_tok {
         push_span(tok);
     }
 

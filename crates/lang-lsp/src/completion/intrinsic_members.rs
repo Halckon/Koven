@@ -1,13 +1,13 @@
 //! 内置类型（`String`）与内建泛型类型（`Array`/`List`/`MutableList`/`View`/`Map`/`MutableMap`/`Box`/`Rc`/`Thread`/`Sender`/`Receiver`）
 //! 的成员目录，供补全、签名帮助与悬停共享。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lang_frontend::{
-    name_resolution::CompilationUnitNames,
+    name_resolution::{CompilationUnitNames, DeclarationId, UnitSymbolId},
     type_checking::{
-        BuiltinType, CompilationUnitTypes, IntrinsicTypeConstructor, UnitTypeId, UnitTypeKind,
-        UnitTypeParameterBound,
+        BuiltinType, Capability, CompilationUnitTypes, IntrinsicTypeConstructor, NominalKind,
+        UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::{CompletionItem, CompletionItemKind};
@@ -114,27 +114,38 @@ fn members_for_intrinsic(
             .unwrap_or_else(|| "V".to_owned())
     };
 
+    let elem_is_copyable = arguments
+        .first()
+        .is_some_and(|&id| is_copyable_type(id, typed));
+    let map_val_allows_get = arguments.get(1).is_some_and(|&id| {
+        !matches!(typed.types().get(id), Some(UnitTypeKind::Nullable(_)))
+            && is_copyable_type(id, typed)
+    });
+
     match constructor {
         IntrinsicTypeConstructor::Array | IntrinsicTypeConstructor::List => {
             let elem = arg0();
-            vec![
-                IntrinsicMemberSpec::field("size", "Int"),
-                IntrinsicMemberSpec::method(
+            let mut members = vec![IntrinsicMemberSpec::field("size", "Int")];
+            if elem_is_copyable {
+                members.push(IntrinsicMemberSpec::method(
                     "getOrNull",
                     vec!["index: Int".to_owned()],
                     format_nullable(&elem),
-                ),
-            ]
+                ));
+            }
+            members
         }
         IntrinsicTypeConstructor::MutableList => {
             let elem = arg0();
-            vec![
-                IntrinsicMemberSpec::field("size", "Int"),
-                IntrinsicMemberSpec::method(
+            let mut members = vec![IntrinsicMemberSpec::field("size", "Int")];
+            if elem_is_copyable {
+                members.push(IntrinsicMemberSpec::method(
                     "getOrNull",
                     vec!["index: Int".to_owned()],
                     format_nullable(&elem),
-                ),
+                ));
+            }
+            members.extend([
                 IntrinsicMemberSpec::method("add", vec![format!("element: {elem}")], "Unit"),
                 IntrinsicMemberSpec::method("clear", Vec::new(), "Unit"),
                 IntrinsicMemberSpec::method(
@@ -149,20 +160,23 @@ fn members_for_intrinsic(
                     vec!["index: Int".to_owned(), format!("element: {elem}")],
                     "Unit",
                 ),
-            ]
+            ]);
+            members
         }
         IntrinsicTypeConstructor::View => vec![IntrinsicMemberSpec::field("size", "Int")],
         IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap => {
             let key = arg0();
             let val = arg1();
             let val_nullable = format_nullable(&val);
-            let mut members = vec![
-                IntrinsicMemberSpec::field("size", "Int"),
-                IntrinsicMemberSpec::method(
+            let mut members = vec![IntrinsicMemberSpec::field("size", "Int")];
+            if map_val_allows_get {
+                members.push(IntrinsicMemberSpec::method(
                     "get",
                     vec![format!("key: {key}")],
                     val_nullable.clone(),
-                ),
+                ));
+            }
+            members.extend([
                 IntrinsicMemberSpec::method("contains", vec![format!("key: {key}")], "Boolean"),
                 IntrinsicMemberSpec::method(
                     "requireValue",
@@ -173,11 +187,11 @@ fn members_for_intrinsic(
                     "withValue",
                     vec![
                         format!("key: {key}"),
-                        format!("body: ({val_nullable}) -> R"),
+                        format!("action: (borrow {val}) -> Unit"),
                     ],
-                    "R",
+                    "Boolean",
                 ),
-            ];
+            ]);
             if constructor == IntrinsicTypeConstructor::MutableMap {
                 members.push(IntrinsicMemberSpec::method(
                     "put",
@@ -260,5 +274,104 @@ pub(crate) fn add_intrinsic_member_completions(
                 sort_text: Some(format!("{rank}_{}", member.name)),
                 ..CompletionItem::default()
             });
+    }
+}
+
+/// 按前端 `CapabilityQuery::copyability_of` 规则判定给定类型是否为 `Copyable`。
+fn is_copyable_type(ty_id: UnitTypeId, typed: &CompilationUnitTypes) -> bool {
+    is_copyable_with(ty_id, typed, &BTreeMap::new(), &mut BTreeSet::new(), 0)
+}
+
+fn is_copyable_with(
+    ty_id: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    subst: &BTreeMap<UnitSymbolId, UnitTypeId>,
+    visiting: &mut BTreeSet<DeclarationId>,
+    depth: usize,
+) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    match typed.types().get(ty_id) {
+        Some(
+            UnitTypeKind::Builtin(
+                BuiltinType::Byte
+                | BuiltinType::Short
+                | BuiltinType::Int
+                | BuiltinType::Long
+                | BuiltinType::UByte
+                | BuiltinType::UShort
+                | BuiltinType::UInt
+                | BuiltinType::ULong
+                | BuiltinType::Float
+                | BuiltinType::Double
+                | BuiltinType::Boolean
+                | BuiltinType::Char
+                | BuiltinType::Unit
+                | BuiltinType::Nothing
+                | BuiltinType::IntRange
+                | BuiltinType::LongRange,
+            )
+            | UnitTypeKind::IntegerLiteral(_),
+        ) => true,
+        Some(UnitTypeKind::Nullable(inner) | UnitTypeKind::EnumCase { root: inner, .. }) => {
+            is_copyable_with(*inner, typed, subst, visiting, depth + 1)
+        }
+        Some(UnitTypeKind::TypeParameter(sym)) => {
+            if let Some(&actual) = subst.get(sym) {
+                return is_copyable_with(actual, typed, &BTreeMap::new(), visiting, depth + 1);
+            }
+            matches!(
+                typed.signatures().type_parameter(*sym).map(|d| d.bound()),
+                Some(UnitTypeParameterBound::Capability(Capability::Copyable))
+            )
+        }
+        Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) => {
+            if typed
+                .signatures()
+                .invalid_inline_nominals()
+                .contains(declaration)
+                || !visiting.insert(*declaration)
+            {
+                return false;
+            }
+            let res = typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|s| s.nominal())
+                .is_some_and(|nominal| match nominal.kind() {
+                    NominalKind::Class | NominalKind::Object | NominalKind::Interface => false,
+                    NominalKind::ValueClass => {
+                        let next_subst: BTreeMap<UnitSymbolId, UnitTypeId> = nominal
+                            .type_parameters()
+                            .iter()
+                            .copied()
+                            .zip(arguments.iter().copied())
+                            .collect();
+                        nominal.fields().iter().all(|f| {
+                            is_copyable_with(f.ty(), typed, &next_subst, visiting, depth + 1)
+                        })
+                    }
+                    NominalKind::EnumClass => {
+                        let next_subst: BTreeMap<UnitSymbolId, UnitTypeId> = nominal
+                            .type_parameters()
+                            .iter()
+                            .copied()
+                            .zip(arguments.iter().copied())
+                            .collect();
+                        nominal.enum_cases().iter().all(|c| {
+                            c.payloads().iter().all(|f| {
+                                is_copyable_with(f.ty(), typed, &next_subst, visiting, depth + 1)
+                            })
+                        })
+                    }
+                });
+            visiting.remove(declaration);
+            res
+        }
+        _ => false,
     }
 }

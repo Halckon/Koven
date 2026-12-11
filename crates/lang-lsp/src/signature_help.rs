@@ -392,23 +392,31 @@ pub(crate) fn signature_help_at(
         );
     }
 
-    // 3. Bare-call fallback: local function-typed symbols, enclosing instance members, then top-level declarations.
-    if entries.is_empty()
-        && !is_dot_call
-        && let Some((sym_id, sym)) = find_local_symbol_in_scope(
+    // 3. Bare-call fallback: local binding (shadows enclosing members & top-level decls),
+    //    then enclosing instance members, then top-level declarations.
+    let shadowed_by_local = if entries.is_empty() && !is_dot_call {
+        if let Some((sym_id, sym)) = find_local_symbol_in_scope(
             names,
             parsed_file,
             active_su,
             active_sid,
             callee_tok.span().start(),
             callee_name,
-        )
-        && let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(active_su, sym_id))
-        && let Some(entry) = function_type_signature_entry(sym.name(), ty_id, typed, names, &[])
-    {
-        entries.push(entry);
-    }
-    if entries.is_empty() && !is_dot_call {
+        ) {
+            if let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(active_su, sym_id))
+                && let Some(entry) =
+                    function_type_signature_entry(sym.name(), ty_id, typed, names, &[])
+            {
+                entries.push(entry);
+            }
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if entries.is_empty() && !is_dot_call && !shadowed_by_local {
         push_enclosing_instance_signatures(
             typed,
             names,
@@ -419,7 +427,7 @@ pub(crate) fn signature_help_at(
             &mut entries,
         );
     }
-    if entries.is_empty() && !is_dot_call {
+    if entries.is_empty() && !is_dot_call && !shadowed_by_local {
         for (visible_name, decl) in
             visible_declarations(names, parsed_file, active_sources, active_su)
         {

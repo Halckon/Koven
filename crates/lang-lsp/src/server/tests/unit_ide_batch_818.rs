@@ -110,7 +110,7 @@ fun demo(
     let sig_share = query_sig(1804, pos_share).expect("r.share signature");
     assert_eq!(sig_share.signatures[0].label, "fun share(): Rc<Num>");
 
-    // 4. Live unclosed call `m.withValue("k", ` -> recovered receiver type + param 1 (`body: (Int?) -> R`).
+    // 4. Live unclosed call `m.withValue("k", ` -> recovered receiver type + param 1 (`action: (borrow Int) -> Unit`).
     let live_with_value = valid_src.replace("val _live = 0", "val _live = m.withValue(\"k\", ");
     send_notification(
         &client,
@@ -133,7 +133,7 @@ fun demo(
     let sig_wv = query_sig(1805, pos_wv).expect("m.withValue live signature");
     assert_eq!(
         sig_wv.signatures[0].label,
-        "fun withValue(key: String, body: (Int?) -> R): R"
+        "fun withValue(key: String, action: (borrow Int) -> Unit): Boolean"
     );
     assert_eq!(sig_wv.active_parameter, Some(1));
 

@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use lang_frontend::{
+    ast::ItemId,
     name_resolution::{CompilationUnitNames, SourceUnitId, UnitSymbolId},
-    parser::{Expression, ParsedFile},
+    parser::{Expression, Item, NameMarker, ParsedFile, VariableKind},
     source::Span,
     type_checking::{
         BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind, ParameterMode,
@@ -90,6 +91,7 @@ pub(super) fn format_substituted_nominal_construction_hover(
     nominal: &UnitNominalSignature,
     call_type_args: &[UnitTypeId],
     raw_header: &str,
+    parsed_decl: Option<(&ParsedFile, ItemId)>,
 ) -> Option<String> {
     if !matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
         || call_type_args.is_empty()
@@ -97,6 +99,22 @@ pub(super) fn format_substituted_nominal_construction_hover(
     {
         return None;
     }
+    let primary_fields = parsed_decl.and_then(|(parsed, root)| {
+        let node = parsed.ast().items().get(root).ok()?;
+        let payload = match node.payload() {
+            Item::Modified { declaration, .. } => {
+                parsed.ast().items().get(*declaration).ok()?.payload()
+            }
+            other => other,
+        };
+        let Item::Classifier(classifier) = payload else {
+            return None;
+        };
+        classifier
+            .primary_constructor
+            .as_ref()
+            .map(|pc| pc.fields.as_slice())
+    });
     let subst = [nominal_type_substitutions(nominal, call_type_args)];
     let kw = match nominal.kind() {
         NominalKind::ValueClass => "value class ",
@@ -109,7 +127,16 @@ pub(super) fn format_substituted_nominal_construction_hover(
         .map(|f| {
             let ty = format_unit_type_with_substitutions(f.ty(), typed, names, &subst)
                 .unwrap_or_else(|| "?".to_owned());
-            format!("val {}: {ty}", f.name())
+            let field_kw = primary_fields
+                .and_then(|fs| {
+                    fs.iter()
+                        .find(|cf| matches!(cf.name, NameMarker::Present(s) if s == f.span()))
+                })
+                .map_or("val", |cf| match cf.kind {
+                    VariableKind::Var => "var",
+                    _ => "val",
+                });
+            format!("{field_kw} {}: {ty}", f.name())
         })
         .collect();
     Some(format!("{prefix}{kw}{decl_name}({})", fields.join(", ")))

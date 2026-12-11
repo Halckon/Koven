@@ -323,6 +323,7 @@ fn describe_target(
                 nominal,
                 call_args,
                 &header,
+                parsed_for_decl.map(|p| (p, decl.root())),
             )
         {
             header = substituted;
