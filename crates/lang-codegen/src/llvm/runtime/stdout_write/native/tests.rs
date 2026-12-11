@@ -48,6 +48,8 @@ fn assert_stream_write_contract(stream: StandardStream) {
         threads: None,
         thread_entries: BTreeMap::new(),
         channels: None,
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        files: None,
     };
     let wrapper = llvm.add_function(
         "koven_test_stdout_write",
@@ -80,6 +82,8 @@ fn assert_stream_write_contract(stream: StandardStream) {
     let descriptor = match stream {
         StandardStream::Stdout => "-DKOVEN_TEST_FD=1",
         StandardStream::Stderr => "-DKOVEN_TEST_FD=2",
+        // 描述符参数变体由 native_cli io_file 端到端覆盖。
+        StandardStream::Descriptor => unreachable!("fixed-descriptor driver"),
     };
     let link = Command::new(compiler)
         .arg("-std=c11")
@@ -110,6 +114,8 @@ fn assert_stream_write_contract(stream: StandardStream) {
         let (written, other) = match stream {
             StandardStream::Stdout => (&output.stdout, &output.stderr),
             StandardStream::Stderr => (&output.stderr, &output.stdout),
+            // 描述符参数变体由 native_cli io_file 端到端覆盖。
+            StandardStream::Descriptor => unreachable!("fixed-descriptor driver"),
         };
         assert_eq!(written.as_slice(), expected, "{mode}: {output:?}");
         assert!(other.is_empty(), "{mode}: {output:?}");

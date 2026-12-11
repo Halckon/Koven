@@ -47,6 +47,8 @@ fn narrow_target_checks_physical_buffer_and_logical_length_bridge() {
         threads: None,
         thread_entries: BTreeMap::new(),
         channels: None,
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        files: None,
     };
     let buffer = runtime
         .allocate_buffer(
