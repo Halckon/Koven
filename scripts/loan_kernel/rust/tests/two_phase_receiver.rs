@@ -3,11 +3,12 @@
 //! 被调的 Shared、Inout 实参）与移出照常冲突。普通实参位置的独占借用不适用。前端对照见注释
 //! （`class C(var n: Int, var m: Int) { inout fun step(own k: Int) {} inout fun stepb(k: Int) {} }`）。
 use koven_offline_kernel::Failure;
+use koven_offline_kernel::graph;
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
     Span, Statement, TypeClass,
 };
-use koven_offline_kernel::ownership::check_flow;
+use koven_offline_kernel::ownership::{check_flow, linear_diagnostics};
 
 /// 类型 0 是移动专属的持有者，类型 1 是 Copyable 字段类型；字段 `n`、`m` 以声明区间区分。
 fn field(start: usize) -> FieldPlace {
@@ -194,4 +195,31 @@ fn reserved_receivers_are_well_formed() {
     assert!(invalid(call(true, vec![arg(0, None, Mode::Shared)])));
     assert!(invalid(call(true, vec![arg(0, Some(N), Mode::Inout)])));
     assert_eq!(verdict(call(true, vec![receiver()])), None);
+}
+
+#[test]
+fn only_check_flow_admits_reserved_receivers() {
+    // 其余入口不表达两阶段（与字段复制相同），报告不支持而不是丢弃标记。
+    let reserved = call(true, vec![receiver()]);
+    assert!(matches!(
+        linear_diagnostics(&reserved),
+        Err(Failure::Unsupported(_))
+    ));
+    // 清理计划只接受词法资源槽；换成词法资源后，拒绝来自两阶段门控。
+    let mut lexical = reserved;
+    lexical.types[0] = TypeClass::LexicalResource;
+    assert!(matches!(
+        graph::validate(lexical.clone()),
+        Err(Failure::Unsupported(reason)) if reason.contains("两阶段")
+    ));
+    let plain = call(false, vec![receiver()]);
+    assert!(linear_diagnostics(&plain).is_ok());
+    let Op::CallUnit {
+        reserved_receiver, ..
+    } = &mut lexical.blocks[0].statements[1].op
+    else {
+        unreachable!()
+    };
+    *reserved_receiver = false;
+    assert!(graph::validate(lexical).is_ok());
 }

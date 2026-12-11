@@ -396,6 +396,9 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     if crate::ownership::has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
     }
+    if crate::ownership::has_reserved_receivers(input) {
+        return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
+    }
     // 借用根不由本函数析构，清理计划不表达。
     if input.locals.iter().any(|local| local.root != Root::Owned) {
         return Err(Failure::Unsupported(

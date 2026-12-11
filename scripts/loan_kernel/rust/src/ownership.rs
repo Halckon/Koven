@@ -420,6 +420,9 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
     if has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
     }
+    if has_reserved_receivers(input) {
+        return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
+    }
     if input.locals.iter().any(|local| local.root != Root::Owned) {
         return Err(Failure::Unsupported(
             "Inout 与 Borrow 形参根只由 check_flow 检查",
@@ -465,6 +468,19 @@ pub(crate) fn has_field_copies(input: &Input) -> bool {
                 }),
             _ => false,
         })
+}
+
+/// 是否含两阶段 receiver 调用（Guide 10）；与字段复制相同，只由 `check_flow` 接纳。
+pub(crate) fn has_reserved_receivers(input: &Input) -> bool {
+    input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+        matches!(
+            s.op,
+            Op::CallUnit {
+                reserved_receiver: true,
+                ..
+            }
+        )
+    })
 }
 
 /// Copyable 局部（K4）：Own 实参与各类移交来源是复制，不清空来源槽。
