@@ -1,6 +1,8 @@
 //! `textDocument/completion` 实现：支持真实输入 `.` 错误恢复、词法作用域与导入可见性。
 
 mod companion_constants;
+pub(crate) mod intrinsic_members;
+mod member_completions;
 mod snippet_context;
 
 use std::collections::BTreeMap;
@@ -13,19 +15,14 @@ use lang_frontend::{
     },
     parser::ParsedFile,
     source::SourceId,
-    type_checking::{
-        BuiltinType, CompilationUnitTypes, NominalKind, UnitTypeId, UnitTypeKind,
-        UnitTypeParameterBound,
-    },
+    type_checking::{BuiltinType, CompilationUnitTypes, NominalKind},
 };
 use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, Range, TextEdit};
 
+use self::member_completions::{add_nominal_instance_members, add_type_member_completions};
 use crate::{
     code_actions::import_insertion_point,
-    ide_features::{
-        format_unit_type, format_unit_type_with_substitutions as format_subst_type,
-        nominal_type_substitutions,
-    },
+    ide_features::{format_unit_type, nominal_type_substitutions},
     scope_query::{
         collect_qualifier_segments, enclosing_instance_nominal_decl, expression_type_ending_at,
         find_local_symbol_in_scope, find_receiver_expression_start, is_inside_nominal_decl,
@@ -577,164 +574,6 @@ fn add_target_dot_completions(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn add_type_member_completions(
-    mut ty_id: UnitTypeId,
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    parsed_files: &[ParsedFile],
-    caller_unit: SourceUnitId,
-    cursor_offset: usize,
-    prefix_lower: &str,
-    items: &mut BTreeMap<String, CompletionItem>,
-) {
-    let mut resolved = None;
-    for _ in 0..8 {
-        match typed.types().get(ty_id) {
-            Some(
-                UnitTypeKind::Nullable(inner)
-                | UnitTypeKind::EnumCase { root: inner, .. }
-                | UnitTypeKind::StaticSelf(inner),
-            ) => ty_id = *inner,
-            Some(UnitTypeKind::TypeParameter(sym)) => {
-                if let Some(desc) = typed.signatures().type_parameter(*sym)
-                    && let UnitTypeParameterBound::Interface(iface_ty) = desc.bound()
-                {
-                    ty_id = iface_ty;
-                } else {
-                    return;
-                }
-            }
-            Some(UnitTypeKind::Nominal {
-                declaration,
-                arguments,
-            }) => {
-                resolved = Some((*declaration, arguments.as_slice()));
-                break;
-            }
-            _ => return,
-        }
-    }
-    let Some((declaration, arguments)) = resolved else {
-        return;
-    };
-    let declaration = &declaration;
-    let Some(decl) = names
-        .index()
-        .declarations()
-        .iter()
-        .find(|d| d.id() == *declaration)
-    else {
-        return;
-    };
-    let Some(nominal) = typed
-        .signatures()
-        .declaration(*declaration)
-        .and_then(|s| s.nominal())
-    else {
-        return;
-    };
-    add_nominal_instance_members(
-        decl,
-        nominal,
-        arguments,
-        typed,
-        names,
-        parsed_files,
-        caller_unit,
-        cursor_offset,
-        prefix_lower,
-        items,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn add_nominal_instance_members(
-    owner_decl: &UnitDeclaration,
-    nominal: &lang_frontend::type_checking::UnitNominalSignature,
-    type_args: &[UnitTypeId],
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    parsed_files: &[ParsedFile],
-    caller_unit: SourceUnitId,
-    cursor_offset: usize,
-    prefix_lower: &str,
-    items: &mut BTreeMap<String, CompletionItem>,
-) {
-    let inside_owner = is_inside_nominal_decl(parsed_files, owner_decl, caller_unit, cursor_offset);
-    let owner_subst = [nominal_type_substitutions(nominal, type_args)];
-    for field in nominal.fields() {
-        if crate::completion_kernel::member_accessible(inside_owner, field.visibility())
-            && matches_prefix(field.name(), prefix_lower)
-        {
-            insert_item(
-                items,
-                field.name(),
-                CompletionItemKind::FIELD,
-                format_subst_type(field.ty(), typed, names, &owner_subst),
-                "0",
-            );
-        }
-    }
-    for member in nominal.members() {
-        if crate::completion_kernel::member_accessible(inside_owner, member.visibility())
-            && matches_prefix(member.name(), prefix_lower)
-        {
-            insert_item(
-                items,
-                member.name(),
-                CompletionItemKind::METHOD,
-                Some(format_subst_callable(member, typed, names, &owner_subst)),
-                "1",
-            );
-        }
-    }
-    // Inherited interface methods.
-    for &iface_ty in nominal.interfaces() {
-        let Some(UnitTypeKind::Nominal {
-            declaration,
-            arguments: iface_args,
-        }) = typed.types().get(iface_ty)
-        else {
-            continue;
-        };
-        let Some(iface_decl) = names
-            .index()
-            .declarations()
-            .iter()
-            .find(|d| d.id() == *declaration)
-        else {
-            continue;
-        };
-        let Some(iface_nominal) = typed
-            .signatures()
-            .declaration(*declaration)
-            .and_then(|s| s.nominal())
-        else {
-            continue;
-        };
-        let iface_subst = [
-            nominal_type_substitutions(iface_nominal, iface_args),
-            owner_subst[0].clone(),
-        ];
-        let inside_iface =
-            is_inside_nominal_decl(parsed_files, iface_decl, caller_unit, cursor_offset);
-        for member in iface_nominal.members() {
-            if crate::completion_kernel::member_accessible(inside_iface, member.visibility())
-                && matches_prefix(member.name(), prefix_lower)
-            {
-                insert_item(
-                    items,
-                    member.name(),
-                    CompletionItemKind::METHOD,
-                    Some(format_subst_callable(member, typed, names, &iface_subst)),
-                    "2",
-                );
-            }
-        }
-    }
-}
-
 fn scope_completions(
     snapshot: &UnitAnalysisSnapshot,
     source_unit: SourceUnitId,
@@ -951,11 +790,11 @@ fn decl_detail(
     }
 }
 
-fn matches_prefix(name: &str, prefix_lower: &str) -> bool {
+pub(super) fn matches_prefix(name: &str, prefix_lower: &str) -> bool {
     prefix_lower.is_empty() || name.to_ascii_lowercase().starts_with(prefix_lower)
 }
 
-fn insert_item(
+pub(super) fn insert_item(
     items: &mut BTreeMap<String, CompletionItem>,
     name: &str,
     kind: CompletionItemKind,

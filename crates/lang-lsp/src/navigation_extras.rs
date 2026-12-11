@@ -161,6 +161,22 @@ pub(crate) fn collect_assignment_write_spans(
                     }
                 }
             }
+            for recv in typed
+                .container_appends()
+                .iter()
+                .map(|d| d.receiver())
+                .chain(typed.container_clears().iter().map(|d| d.receiver()))
+                .chain(typed.container_remove_ats().iter().map(|d| d.receiver()))
+                .chain(typed.container_remove_lasts().iter().map(|d| d.receiver()))
+                .chain(typed.container_remove_firsts().iter().map(|d| d.receiver()))
+                .chain(typed.container_insert_ats().iter().map(|d| d.receiver()))
+                .chain(typed.map_puts().iter().map(|d| d.receiver()))
+                .chain(typed.map_removes().iter().map(|d| d.receiver()))
+            {
+                if recv.source_unit() == source_unit {
+                    record_write_target(parsed, recv.expression(), &mut writes);
+                }
+            }
         }
     }
     writes
