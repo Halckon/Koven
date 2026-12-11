@@ -434,14 +434,16 @@ int main(int argc, char **argv) {
 
 
 class ConformanceSanitizerTests(unittest.TestCase):
+    def test_registers_every_v1_acceptance_program(self):
+        # V1/V3 require ASan/LSan evidence for all ten acceptance programs, not a subset.
+        programs = {path.name for path in (ROOT / "conformance/programs").iterdir() if path.is_dir()}
+        self.assertEqual(len(programs), 10)
+        self.assertEqual(set(GATE.CONFORMANCE_PROGRAMS), programs)
+
     def test_requires_all_original_program_and_mode_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             export = Path(temporary)
-            for program, method in (
-                ("raii_state_machine", "Session.apply"),
-                ("varint_codec", "Reader.next"),
-                ("word_count", "countWords"),
-            ):
+            for program, method in GATE.CONFORMANCE_PROGRAMS.items():
                 fixture = ROOT / "conformance/programs" / program
                 original = (fixture / "main.ko").read_bytes()
                 for mode, source in (("single", original), ("project", b"package app\n" + original)):
@@ -456,9 +458,8 @@ class ConformanceSanitizerTests(unittest.TestCase):
 
             actual = GATE.conformance_identities(export)
             self.assertEqual({row["case"] for row in actual}, {
-                "raii_state_machine-single", "raii_state_machine-project",
-                "varint_codec-single", "varint_codec-project",
-                "word_count-single", "word_count-project",
+                f"{program}-{mode}" for program in GATE.CONFORMANCE_PROGRAMS
+                for mode in ("single", "project")
             })
             project = next(row for row in actual if row["case"] == "varint_codec-project")
             self.assertEqual(project["project_transform"]["target_relpath"], "src/app/main.ko")
