@@ -43,6 +43,9 @@ impl Builder<'_> {
         at: Span,
     ) -> Result<Option<BorrowId>, String> {
         let inner = self.ungroup(source)?;
+        if let Some(carrier) = self.carrier_source(inner)? {
+            return self.carrier_provider(inner, carrier, at);
+        }
         let root = match self.src.expression(inner)?.payload() {
             Expression::Name | Expression::Member { .. } => self.chain_root(inner)?,
             // 调用与（非 `?:`）二元运算交出新值，由隐藏 owner 承接，不与任何具名值别名。
@@ -76,24 +79,7 @@ impl Builder<'_> {
             }
             Some(Val::Place(local, _)) => {
                 let span = self.chain_span(inner)?;
-                let field = self.first_field(inner)?;
-                let borrow = self.loans.len();
-                self.loans.push(Loan {
-                    symbol: None,
-                    root: local,
-                    parent: None,
-                    scope: self.scopes.len() - 1,
-                    open: true,
-                    field,
-                });
-                let source = Argument {
-                    local,
-                    span,
-                    field,
-                    receiver: false,
-                };
-                self.push(Op::BorrowOpen { borrow, source }, at);
-                Ok(Some(borrow))
+                self.open_provider(local, inner, span, at).map(Some)
             }
             // 借用局部所在块含 `for`，不是直线块，它持有到作用域退出，覆盖整个循环。
             Some(Val::Loan(loan, use_at)) => {
@@ -104,5 +90,68 @@ impl Builder<'_> {
             Some(Val::Borrowed | Val::Other) => Ok(None),
             None => Err("general: loop source shape".into()),
         }
+    }
+
+    /// carrier 调用作 source（`for (x in take(xs, 2))`、`xs.take(2)`）：先求值调用，再在来源字段链的
+    /// 根（或一级字段）上开启覆盖整个循环的隐藏借用；来源是借用局部或派生 View 时沿用其持有。
+    /// 来源不是名称或字段链（嵌套 carrier 等）报告范围外。
+    fn carrier_provider(
+        &mut self,
+        call: ExpressionId,
+        carrier: ExpressionId,
+        at: Span,
+    ) -> Result<Option<BorrowId>, String> {
+        let root = self
+            .chain_root(carrier)?
+            .ok_or("general: carrier source shape")?;
+        self.allowed_borrow_call = Some(call);
+        let read = self.read_expr(call);
+        self.allowed_borrow_call = None;
+        read?;
+        match self.name(root)? {
+            Some(Val::Place(local, _)) => {
+                // 结果在全部实参之后交出：区间取调用末尾，与借用局部的调用初值相同。
+                let end = crate::host::bytes(self.src.expression(call)?.span()).end;
+                let span = Span {
+                    start: end - 1,
+                    end,
+                };
+                self.open_provider(local, carrier, span, at).map(Some)
+            }
+            Some(Val::Loan(loan, use_at)) => {
+                self.push(Op::BorrowUse(loan), use_at);
+                Ok(None)
+            }
+            Some(Val::Borrowed | Val::Other) => Ok(None),
+            None => Err("general: loop source shape".into()),
+        }
+    }
+
+    /// 在跟踪槽 `local`（`chain` 的一级字段）上开启 `for` 的隐藏 source 借用。
+    fn open_provider(
+        &mut self,
+        local: koven_offline_kernel::input::LocalId,
+        chain: ExpressionId,
+        span: Span,
+        at: Span,
+    ) -> Result<BorrowId, String> {
+        let field = self.first_field(chain)?;
+        let borrow = self.loans.len();
+        self.loans.push(Loan {
+            symbol: None,
+            root: local,
+            parent: None,
+            scope: self.scopes.len() - 1,
+            open: true,
+            field,
+        });
+        let source = Argument {
+            local,
+            span,
+            field,
+            receiver: false,
+        };
+        self.push(Op::BorrowOpen { borrow, source }, at);
+        Ok(borrow)
     }
 }
