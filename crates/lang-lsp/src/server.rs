@@ -1,5 +1,6 @@
 //! LSP lifecycle、打开文档状态与诊断发布。
 
+mod capabilities;
 mod ide_p3_requests;
 mod ide_requests;
 mod notifications;
@@ -10,15 +11,10 @@ use lang_frontend::source::SourceId;
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
-    CodeActionKind, CodeActionOptions, CodeActionProviderCapability, CompletionOptions,
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DidSaveTextDocumentParams, FoldingRangeProviderCapability, GotoDefinitionParams,
-    GotoDefinitionResponse, HoverProviderCapability, ImplementationProviderCapability,
-    InitializeParams, InitializeResult, Location, LogMessageParams, MessageType, OneOf,
-    PositionEncodingKind, PublishDiagnosticsParams, RenameOptions, SaveOptions,
-    SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensServerCapabilities,
-    ServerCapabilities, ServerInfo, SignatureHelpOptions, TextDocumentSyncCapability,
-    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TypeDefinitionProviderCapability, Uri,
+    DidSaveTextDocumentParams, GotoDefinitionParams, GotoDefinitionResponse, InitializeParams,
+    InitializeResult, Location, LogMessageParams, MessageType, PublishDiagnosticsParams,
+    ServerInfo, Uri,
     notification::{
         DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
         DidSaveTextDocument, LogMessage, Notification as LspNotification, PublishDiagnostics,
@@ -27,8 +23,8 @@ use lsp_types::{
         CodeActionRequest, Completion, DocumentHighlightRequest, DocumentSymbolRequest,
         FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation, GotoTypeDefinition,
         HoverRequest, InlayHintRequest, PrepareRenameRequest, References, Rename,
-        Request as LspRequest, SemanticTokensFullDeltaRequest, SemanticTokensFullRequest,
-        SignatureHelpRequest, WorkspaceSymbolRequest,
+        Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
+        SemanticTokensFullRequest, SignatureHelpRequest, WorkspaceSymbolRequest,
     },
 };
 
@@ -180,7 +176,10 @@ pub(crate) fn run_with_options(
         None => (SessionState::SingleDocument(BTreeMap::new()), None),
     };
     let initialize_result = InitializeResult {
-        capabilities: capabilities(supports_code_action_literals, options.workspace_manifest),
+        capabilities: capabilities::capabilities(
+            supports_code_action_literals,
+            options.workspace_manifest,
+        ),
         server_info: Some(ServerInfo {
             name: "koven-lsp".to_owned(),
             version: Some(env!("CARGO_PKG_VERSION").to_owned()),
@@ -273,6 +272,9 @@ pub(crate) fn run_with_options(
                     FoldingRangeRequest::METHOD => {
                         dispatch_json!(ide_p3_requests::folding_range_response(params, &state))
                     }
+                    SelectionRangeRequest::METHOD => {
+                        dispatch_json!(ide_p3_requests::selection_range_response(params, &state))
+                    }
                     GotoTypeDefinition::METHOD => {
                         dispatch_json!(ide_p3_requests::type_definition_response(params, &state))
                     }
@@ -320,72 +322,6 @@ pub(crate) fn run_with_options(
         }
     }
     Ok(())
-}
-
-fn capabilities(
-    supports_code_action_literals: bool,
-    workspace_manifest: bool,
-) -> ServerCapabilities {
-    ServerCapabilities {
-        position_encoding: Some(PositionEncodingKind::UTF16),
-        text_document_sync: Some(TextDocumentSyncCapability::Options(
-            TextDocumentSyncOptions {
-                open_close: Some(true),
-                change: Some(crate::server_kernel::text_document_sync_kind(
-                    workspace_manifest,
-                )),
-                will_save: None,
-                will_save_wait_until: None,
-                save: workspace_manifest.then_some(TextDocumentSyncSaveOptions::SaveOptions(
-                    SaveOptions {
-                        include_text: Some(false),
-                    },
-                )),
-            },
-        )),
-        definition_provider: Some(OneOf::Left(true)),
-        references_provider: Some(OneOf::Left(true)),
-        hover_provider: Some(HoverProviderCapability::Simple(true)),
-        inlay_hint_provider: Some(OneOf::Left(true)),
-        completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec![".".to_owned()]),
-            ..CompletionOptions::default()
-        }),
-        signature_help_provider: Some(SignatureHelpOptions {
-            trigger_characters: Some(vec!["(".to_owned(), ",".to_owned()]),
-            ..SignatureHelpOptions::default()
-        }),
-        document_symbol_provider: Some(OneOf::Left(true)),
-        workspace_symbol_provider: Some(OneOf::Left(true)),
-        rename_provider: Some(OneOf::Right(RenameOptions {
-            prepare_provider: Some(true),
-            work_done_progress_options: Default::default(),
-        })),
-        document_formatting_provider: Some(OneOf::Left(true)),
-        document_highlight_provider: Some(OneOf::Left(true)),
-        folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
-        type_definition_provider: Some(TypeDefinitionProviderCapability::Simple(true)),
-        implementation_provider: Some(ImplementationProviderCapability::Simple(true)),
-        code_action_provider: supports_code_action_literals.then(|| {
-            CodeActionProviderCapability::Options(CodeActionOptions {
-                code_action_kinds: Some(vec![
-                    CodeActionKind::QUICKFIX,
-                    CodeActionKind::REFACTOR_REWRITE,
-                    CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
-                ]),
-                ..CodeActionOptions::default()
-            })
-        }),
-        semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
-            SemanticTokensOptions {
-                legend: crate::semantic_tokens::legend(),
-                full: Some(SemanticTokensFullOptions::Delta { delta: Some(true) }),
-                range: None,
-                ..SemanticTokensOptions::default()
-            },
-        )),
-        ..ServerCapabilities::default()
-    }
 }
 
 struct OpenDocument {

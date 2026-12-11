@@ -456,5 +456,55 @@ pub(super) fn intrinsic_member_hover_at(
         }
     }
 
+    if let Some((iface_ref, super_start, super_end)) =
+        parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find_map(|(_, node)| match node.payload() {
+                Expression::SuperMember { interface, .. } => {
+                    let s = node.span();
+                    let super_end = s.start().saturating_add(5);
+                    if s.start() <= offset
+                        && offset <= super_end
+                        && super_end <= s.end()
+                        && sources
+                            .source_text(source_id)
+                            .ok()
+                            .and_then(|t| t.get(s.start()..super_end))
+                            == Some("super")
+                    {
+                        return Some((*interface, s.start(), super_end));
+                    }
+                    None
+                }
+                _ => None,
+            })
+        && let Some(iface_ty) =
+            typed
+                .type_ref_type(lang_frontend::type_checking::UnitTypeRefId::new(
+                    source_unit,
+                    iface_ref,
+                ))
+                .or_else(|| {
+                    typed.signatures().type_ref_type(
+                        lang_frontend::type_checking::UnitTypeRefId::new(source_unit, iface_ref),
+                    )
+                })
+        && let Some(ty_text) = format_unit_type_with_substitutions(iface_ty, typed, names, &[])
+    {
+        let range = lsp_types::Range::new(
+            crate::position_adapter::utf16_position(sources, source_id, super_start)?,
+            crate::position_adapter::utf16_position(sources, source_id, super_end)?,
+        );
+        return Ok(Some(lsp_types::Hover {
+            contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
+                kind: lsp_types::MarkupKind::Markdown,
+                value: format!("```koven\nsuper: {ty_text}\n```"),
+            }),
+            range: Some(range),
+        }));
+    }
+
     Ok(None)
 }

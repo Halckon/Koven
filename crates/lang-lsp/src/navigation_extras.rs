@@ -1,4 +1,6 @@
-//! P3 导航与编辑辅助：`textDocument/documentHighlight`、`textDocument/foldingRange` 与 `textDocument/typeDefinition`。
+//! P3 导航与编辑辅助：`textDocument/documentHighlight`、`textDocument/foldingRange`、`textDocument/selectionRange` 与 `textDocument/typeDefinition`。
+
+pub(crate) mod selection_range;
 
 use std::collections::BTreeSet;
 
@@ -9,7 +11,7 @@ use lang_frontend::{
     source::{SourceId, Span},
     type_checking::{
         CompilationUnitTypes, IntrinsicTypeConstructor, ParameterMode, UnitExpressionId,
-        UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
+        UnitTypeId, UnitTypeKind, UnitTypeParameterBound, UnitTypeRefId,
     },
 };
 use lsp_types::{
@@ -63,6 +65,37 @@ pub(crate) fn document_highlights(
         });
     }
 
+    if out.is_empty()
+        && let Some(parsed) = parsed_file
+        && let Some(this_scope) = this_expression_scope_at(parsed, offset)
+    {
+        for (_, node) in parsed.ast().expressions().iter() {
+            if !matches!(node.payload(), Expression::This) {
+                continue;
+            }
+            let span = node.span();
+            if span.source_id() != source_id
+                || enclosing_this_scope(parsed, span.start()) != Some(this_scope)
+            {
+                continue;
+            }
+            let key = (span.start(), span.end());
+            if !seen.insert(key) {
+                continue;
+            }
+            let range = span_range(sources, span)?;
+            let kind = if write_spans.contains(&key) {
+                DocumentHighlightKind::WRITE
+            } else {
+                DocumentHighlightKind::READ
+            };
+            out.push(DocumentHighlight {
+                range,
+                kind: Some(kind),
+            });
+        }
+    }
+
     out.sort_by(|a, b| {
         (
             a.range.start.line,
@@ -80,6 +113,35 @@ pub(crate) fn document_highlights(
     Ok(out)
 }
 
+fn this_expression_scope_at(parsed: &ParsedFile, offset: usize) -> Option<(usize, usize)> {
+    let on_this = parsed.ast().expressions().iter().any(|(_, node)| {
+        matches!(node.payload(), Expression::This)
+            && node.span().start() <= offset
+            && offset <= node.span().end()
+    });
+    on_this.then(|| enclosing_this_scope(parsed, offset))?
+}
+
+fn enclosing_this_scope(parsed: &ParsedFile, offset: usize) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize)> = None;
+    for (_, node) in parsed.ast().items().iter() {
+        if !matches!(
+            node.payload(),
+            Item::Function { .. } | Item::Deinit { .. } | Item::Classifier(_) | Item::Companion(_)
+        ) {
+            continue;
+        }
+        let s = node.span();
+        if s.start() <= offset && offset <= s.end() {
+            let cand = (s.start(), s.end());
+            if best.is_none_or(|b| cand.1.saturating_sub(cand.0) < b.1.saturating_sub(b.0)) {
+                best = Some(cand);
+            }
+        }
+    }
+    best
+}
+
 fn record_write_target(
     parsed: &ParsedFile,
     mut target: lang_frontend::ast::ExpressionId,
@@ -90,7 +152,7 @@ fn record_write_target(
             Expression::Group { expression } => target = *expression,
             Expression::Index { receiver, .. } => target = *receiver,
             Expression::NonNullAssert { operand, .. } => target = *operand,
-            Expression::Name => {
+            Expression::Name | Expression::This => {
                 let s = target_node.span();
                 writes.insert((s.start(), s.end()));
                 break;
@@ -416,8 +478,38 @@ where
     }
 
     // 2. Prefer substituted expression type at cursor (preserves concrete generic projections like `h.value` -> `Point`).
+    //    When cursor is directly on the `super` keyword of `super<Iface>.member`, resolve to `Iface` instead of the member return type.
     let mut resolved_type: Option<UnitTypeId> = None;
     if let Some(parsed) = parsed_file {
+        for (_, node) in parsed.ast().expressions().iter() {
+            if let Expression::SuperMember { interface, .. } = node.payload() {
+                let s = node.span();
+                let super_end = s.start().saturating_add(5);
+                if s.start() <= offset
+                    && offset <= super_end
+                    && super_end <= s.end()
+                    && sources
+                        .source_text(source_id)
+                        .ok()
+                        .and_then(|t| t.get(s.start()..super_end))
+                        == Some("super")
+                    && let Some(iface_ty) = typed
+                        .type_ref_type(UnitTypeRefId::new(source_unit, *interface))
+                        .or_else(|| {
+                            typed
+                                .signatures()
+                                .type_ref_type(UnitTypeRefId::new(source_unit, *interface))
+                        })
+                {
+                    resolved_type = Some(iface_ty);
+                    break;
+                }
+            }
+        }
+    }
+    if resolved_type.is_none()
+        && let Some(parsed) = parsed_file
+    {
         let mut best: Option<(usize, UnitTypeId)> = None;
         for (expr_id, node) in parsed.ast().expressions().iter() {
             let s = node.span();
