@@ -1673,17 +1673,18 @@
     },
     {
       "id": "S5",
-      "stage": "P3",
+      "stage": "X",
       "area": "control",
-      "priority": "should",
-      "status": "todo",
+      "priority": "v1.x",
+      "status": "deferred",
       "guide": "needed",
       "phases": [
         1,
         2,
         4
       ],
-      "title": "while/for 循环标签"
+      "title": "while/for 循环标签",
+      "note": "三轮评审一致确认现有验收程序与标准库未发现必须跨层跳转且不能合理表达的用例，移出 v1 延后至 v1.x；不在 Guide 06 增加标签语法，若后续出现真实反例再提请复议。"
     },
     {
       "id": "S6",
