@@ -578,3 +578,133 @@ fun nameOf(tag: Tag): String = "n"
         assert!(!stderr.contains("InvalidModel"), "{index}: {built:?}");
     }
 }
+
+/// SPEC-0922：owned Elvis 汇合可写在语句位置 `if`/`else if`/`else`、无 subject 的 `when`
+/// 分支与嵌套 `block { }` 里；分支内条件移动的 own 形参在未走该分支时仍按原路径析构。
+#[test]
+fn nested_owned_elvis_joins_inside_branches_and_blocks() {
+    assert_both_native_entries(
+        r#"
+class Tag(val name: String)
+fun text(flag: Boolean): String? {
+    if (flag) {
+        return "t" + "ext"
+    }
+    return null
+}
+fun tag(flag: Boolean): Tag? {
+    if (flag) {
+        return Tag("ta" + "g")
+    }
+    return null
+}
+fun branch(n: Int) {
+    if (n == 0) {
+        val s = text(true) ?: "zero"
+        println(s)
+    } else if (n == 1) {
+        val s = text(false) ?: "one"
+        println(s)
+    } else {
+        val t = tag(false) ?: Tag("other")
+        println(t.name)
+    }
+}
+fun moved(own o: String?, flag: Boolean) {
+    if (flag) {
+        val s = o ?: "absent"
+        println(s)
+    }
+    println("after")
+}
+fun choose(n: Int) {
+    when {
+        n > 0 -> {
+            val t = tag(true) ?: Tag("w")
+            println(t.name)
+        }
+        else -> {
+            block {
+                val s = text(false) ?: "blk"
+                println(s)
+            }
+        }
+    }
+}
+fun kept(own o: String?, flag: Boolean): String {
+    val p = "k" + "k"
+    if (flag) {
+        return o ?: "x"
+    }
+    println(p)
+    return "tail"
+}
+fun early(flag: Boolean): String {
+    if (flag) {
+        return text(false) ?: "early"
+    }
+    return "late"
+}
+fun main(): Unit {
+    branch(0)
+    branch(1)
+    branch(2)
+    moved("pre" + "sent", true)
+    moved(null, true)
+    moved("kept" + "!", false)
+    choose(1)
+    choose(0)
+    println(early(true))
+    println(early(false))
+    println(kept("a" + "b", true))
+    println(kept(null, true))
+    println(kept("q" + "r", false))
+}
+"#,
+        b"text\none\nother\npresent\nafter\nabsent\nafter\nafter\ntag\nblk\nearly\nlate\nab\nx\nkk\ntail\n",
+    );
+}
+
+/// SPEC-0922：循环体、带 subject 的 `when`、作为取值的 `if` 与 lambda 体仍不在准入位置；
+/// 这些位置的入口状态可能带循环或待定借用，必须退化为 UnsupportedNode 而非 InvalidModel。
+/// 复审：分支内 Elvis 所在路径随后 return、而另一个窄化中的 owned 可空局部在别的路径仍被
+/// 使用时，前端把它的析构挂在 Elvis 分支出口，会在一条边上结束其视图，同样必须拒绝。
+#[test]
+fn nested_owned_elvis_rejects_loops_subject_when_and_value_if() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    let prelude = r#"
+fun s(flag: Boolean): String? {
+    if (flag) { return "v" + "al" }
+    return null
+}
+fun run(body: () -> Unit) { body() }
+"#;
+    for (index, tail) in [
+        "fun g(flag: Boolean): String {\n    var i = 0\n    while (i < 1) {\n        val a = s(flag) ?: \"x\"\n        println(a)\n        i = i + 1\n    }\n    return \"r\"\n}",
+        "fun g(flag: Boolean): String {\n    val n = 1\n    when (n) {\n        1 -> {\n            val a = s(flag) ?: \"x\"\n            println(a)\n        }\n        else -> println(\"e\")\n    }\n    return \"r\"\n}",
+        "fun g(flag: Boolean): String {\n    val x = if (flag) {\n        val a = s(flag) ?: \"x\"\n        println(a)\n        1\n    } else {\n        0\n    }\n    return \"${x}\"\n}",
+        "fun h(own o: String?, c: Boolean, d: Boolean): String {\n    val p: String? = s(c)\n    if (p != null) {\n        if (d) {\n            return o ?: \"x\"\n        }\n    }\n    println(\"mid\")\n    if (p != null) {\n        println(p)\n    }\n    return \"tail\"\n}\nfun g(flag: Boolean): String = h(s(flag), flag, flag)",
+        "fun g(flag: Boolean): String {\n    run {\n        if (flag) {\n            val a = s(flag) ?: \"x\"\n            println(a)\n        }\n        println(\"t\")\n    }\n    return \"r\"\n}",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(
+            &source,
+            format!("{prelude}{tail}\nfun main(): Unit {{ println(g(false)) }}\n"),
+        )
+        .unwrap();
+        let output = directory.join(&format!("case{index}"));
+        let built = run([
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("-o"),
+            output.as_os_str(),
+        ]);
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert_eq!(built.status.code(), Some(2), "{index}: {built:?}");
+        assert!(stderr.contains("UnsupportedNode"), "{index}: {built:?}");
+        assert!(!stderr.contains("InvalidModel"), "{index}: {built:?}");
+    }
+}

@@ -197,6 +197,8 @@
   <path d="M 4748 624 C 4748 656, 4220 656, 4220 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8180 468 C 8180 500, 4220 656, 4220 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13724 156 C 13724 188, 10556 188, 10556 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 13724 156 C 13724 188, 8444 344, 8444 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 10556 294 C 10556 326, 8444 344, 8444 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 7124 92, 7124 257, 13948 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 7296 92, 7296 266, 14292 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1037,6 +1039,10 @@
   <text x="10556" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0921</text>
   <text x="10556" y="261" text-anchor="middle" font-size="13">调用临时值作 Elvis 左</text>
   <text x="10556" y="279" text-anchor="middle" font-size="13">侧的汇合</text>
+  <rect x="8324" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="8444" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0922</text>
+  <text x="8444" y="417" text-anchor="middle" font-size="13">分支与嵌套块内的 owned</text>
+  <text x="8444" y="435" text-anchor="middle" font-size="13"> Elvis 汇合</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，617 份</text>
