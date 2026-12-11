@@ -274,7 +274,13 @@ fn project_declaration(
                     builder.push(Op::Init(local), bytes(parameter.span));
                     builder.exclusive.push(local);
                 }
-                _ => builder.borrowed.push(symbol),
+                // Borrow 形参（含省略模式）绑定调用者的 place，只能共享使用（K0 的 Shared 根）：
+                // 移出由内核报告（L0133），独占借用整根或其字段按可写性判定（L0134）。
+                _ => {
+                    let local = builder.local(symbol, class, false, false);
+                    builder.locals[local].root = Root::Shared;
+                    builder.push(Op::Init(local), bytes(parameter.span));
+                }
             }
         }
         builder.parameters = builder.locals.len();

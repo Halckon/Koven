@@ -126,6 +126,9 @@ fn copyable_bounds_and_borrowed_moves_keep_their_existing_handling() {
     // `T : Copyable` 的值可以重复交付：无跟踪槽，前端接受。
     let source = format!("{PRE}fun <T : Copyable> f(own x: T) {{ eat(x); eat(x) }}\n");
     assert_eq!(project(&source, "f").expect("Copyable 约束").tracked, 0);
-    // 从 Borrow 形参移出（L0133）仍报告范围外。
-    assert!(project(&format!("{PRE}fun <T> f(x: T) {{ eat(x) }}\n"), "f").is_err());
+    // 从 Borrow 形参移出（L0133 "x" @22）由内核拒绝：Borrow 形参是 Shared 根。
+    assert_eq!(
+        judged("fun <T> f(x: T) { eat(x) }"),
+        Some(("MOVE_BORROWED", 22))
+    );
 }

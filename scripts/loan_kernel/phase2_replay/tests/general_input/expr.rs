@@ -774,12 +774,11 @@ impl Builder<'_> {
                 ParameterMode::Borrow => Mode::Shared,
                 ParameterMode::Inout => Mode::Inout,
             };
-            // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1）。
-            // 字段 receiver（`h.p.step()`）首版不投影。
+            // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1），Inout
+            // 字段的可写性由内核按字段的可写规则判定（K2）。字段 receiver（`h.p.step()`）首版不投影。
             if operand.mode != ParameterMode::Value
                 && !operand.receiver
-                && let Some((local, field, mut at)) =
-                    self.field_argument(operand.value, operand.mode == ParameterMode::Inout)?
+                && let Some((local, field, mut at)) = self.field_argument(operand.value)?
             {
                 // 独占借用的诊断位于 `&`，与整根实参相同。
                 if let Some(start) = operand.marker {
@@ -788,7 +787,10 @@ impl Builder<'_> {
                 if mode == Mode::Inout {
                     exclusive_fields.push(local);
                 }
-                parameters.push(Parameter { ty: field.ty, mode });
+                parameters.push(Parameter {
+                    ty: field.field.ty,
+                    mode,
+                });
                 taken.push(Argument {
                     local,
                     span: at,

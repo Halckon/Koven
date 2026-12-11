@@ -3,12 +3,24 @@ use std::collections::BTreeMap;
 
 use super::FlowEvent;
 use super::slots::{Availability, Slots, set_slot};
-use crate::input::{Argument, Local, LocalId, Mode, Parameter, Root, Span};
+use crate::input::{
+    Argument, FieldAccess, FieldPlace, Local, LocalId, Mode, Parameter, Root, Span,
+};
 
 #[derive(Default)]
 struct ActiveLoans {
     first_shared: Option<Span>,
     first_inout: Option<Span>,
+}
+
+/// Inout 实参所落 place 的静态可写性（前端 `is_mutable_place`）：整根看根是否可变；`var` 字段按
+/// 所属类型区分，普通 class 只要求根能力不是 `Shared`，其余类型要求根可变；`val` 字段不可写。
+fn writable(root: &Local, field: Option<FieldPlace>) -> bool {
+    match field.map(|place| place.access) {
+        None | Some(FieldAccess::Inline) => root.mutable,
+        Some(FieldAccess::Payload) => root.root != Root::Shared,
+        Some(FieldAccess::ReadOnly) => false,
+    }
 }
 
 /// 参数个数、类型身份和源码次序已经过结构校验。
@@ -25,7 +37,7 @@ pub(super) fn check_call(
     for (parameter, argument) in parameters.iter().zip(arguments) {
         let mode = parameter.mode;
         let Argument { local, span, field } = *argument;
-        let place = field.map(|field| field.span);
+        let place = field.map(|place| place.field.span);
         let overlapping = active
             .range(
                 (local, None)
@@ -50,7 +62,7 @@ pub(super) fn check_call(
 
         // 逐条查询先求值实参，再检查独占权限。图查询保留原来的首错优先级。
         let available = slots[local] == Availability::Present;
-        let immutable = mode == Mode::Inout && !locals[local].mutable;
+        let immutable = mode == Mode::Inout && !writable(&locals[local], field);
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133），先于可用性判定。
         let borrowed = mode == Mode::Own && locals[local].root != Root::Owned;
         let rejection = if borrowed {

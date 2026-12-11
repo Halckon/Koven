@@ -1,7 +1,7 @@
 //! 通用投影：调用实参的一级字段（字段级 place 提案 K1）。跟踪槽的一级字段作为 Borrow 或 Inout 实参时
-//! 以字段身份交给内核：不同字段不重叠，同一字段与整根重叠（Guide 10）。字段可写性（K2）建模前，
-//! Inout 字段实参只在字段为 `var`、根为可变局部时投影，其余报告范围外。期望值与固定前端
-//! （`analyze_basic_unit_ownership`）逐例对照，注释为前端诊断；偏移从 `fun f` 起算，None 为双方接受。
+//! 以字段身份交给内核：不同字段不重叠，同一字段与整根重叠（Guide 10）。字段的可写性（K2）见
+//! `general_field_writability`。期望值与固定前端（`analyze_basic_unit_ownership`）逐例对照，注释为
+//! 前端诊断；偏移从 `fun f` 起算，None 为双方接受。
 mod general_input;
 #[allow(dead_code)]
 mod host;
@@ -125,22 +125,8 @@ fn an_unavailable_root_under_an_exclusive_field_is_reported_at_the_marker() {
 }
 
 #[test]
-fn exclusive_fields_without_proven_writability_stay_out_of_scope() {
+fn field_receivers_and_reserved_roots_stay_out_of_scope() {
     for (function, reason) in [
-        // L0134：`val` 字段。
-        (
-            "fun f() { $H visit(h.fixed, &h.fixed) }",
-            "general: inout field needs field writability",
-        ),
-        (
-            "fun f() { $H both(&h.left, &h.fixed) }",
-            "general: inout field needs field writability",
-        ),
-        // 前端接受：普通 class 的不可变根上 `var` 字段可写，留待 K2。
-        (
-            "fun f(own h: Holder) { visit(h.left, &h.right) }",
-            "general: inout field needs field writability",
-        ),
         // 前端接受：字段 receiver 与多级字段仍折算为整根共享借用，与同根的字段独占同在一次调用中
         // 会被误判为冲突，报告范围外。
         (

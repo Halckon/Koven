@@ -138,23 +138,23 @@ fn propagation_exits_like_a_return_on_the_error_path() {
 }
 
 #[test]
-fn propagation_shapes_the_projection_cannot_check_stay_out_of_scope() {
-    for (function, reason) in [
-        // 控制表达式臂内的传播（前端接受）。
-        (
-            "fun f(own g: R, c: Boolean): Result<Int, Int> { val k = if (c) num(1)? else 2; take(g); return Result.Ok(k) }",
-            "general: propagation exit",
+fn propagating_a_borrowed_parameter_is_rejected_by_the_kernel() {
+    // L0133 "r" @61（语料工具核对为同一主区间）：Borrow 形参是 Shared 根，`?` 消费它即移出。
+    assert_eq!(
+        judged(
+            "fun f(r: Result<Int, String>): Result<Int, String> { val k = r?; return Result.Ok(k) }"
         ),
-        // 借用形参的传播（前端 L0133）。
-        (
-            "fun f(r: Result<Int, String>): Result<Int, String> { val k = r?; return Result.Ok(k) }",
-            "general: consumes a borrowed parameter",
-        ),
-    ] {
-        let source = format!("{PRE}{function}\n");
-        let error = project_with_standard(&source, "p.ko", "f").err();
-        assert_eq!(error.as_deref(), Some(reason), "{function}");
-    }
+        Some(("MOVE_BORROWED", 61))
+    );
+}
+
+#[test]
+fn propagation_inside_a_control_arm_stays_out_of_scope() {
+    // 控制表达式臂内的传播（前端接受）。
+    let function = "fun f(own g: R, c: Boolean): Result<Int, Int> { val k = if (c) num(1)? else 2; take(g); return Result.Ok(k) }";
+    let source = format!("{PRE}{function}\n");
+    let error = project_with_standard(&source, "p.ko", "f").err();
+    assert_eq!(error.as_deref(), Some("general: propagation exit"));
 }
 
 /// 每条返回路径上 `g`（第 0 个局部）的去向，按路径排序。
