@@ -186,8 +186,11 @@ fn invalid(input: Input) -> bool {
 #[test]
 fn field_arguments_are_validated() {
     use Mode::{Inout, Own, Shared};
-    // Own 实参只能交付整根。
-    assert!(invalid(input(&[], &[(0, Some(LEFT), Own)])));
+    // Own 实参交付整根，带字段时只能复制 Copyable 字段（见 `field_copies`）。
+    assert!(invalid(input(
+        &[],
+        &[(0, Some(Field { ty: 0, ..LEFT }), Own)]
+    )));
     // 字段的所属类型须是根的类型。
     let foreign = Field { owner: 1, ..LEFT };
     assert!(invalid(input(&[], &[(0, Some(foreign), Shared)])));

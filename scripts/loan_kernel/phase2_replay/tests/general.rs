@@ -138,14 +138,15 @@ fn field_borrows_hold_the_root_for_the_whole_call() {
 
 #[test]
 fn diagnostic_spans_follow_the_frontend_conventions() {
-    // 独占借用的主区间从 `&` 开始；读取已移出根的字段时标在字段名上。
+    // 独占借用的主区间从 `&` 开始；复制已移出根的字段时标在字段名上（字段复制与 K4 的复制同码，
+    // 前端 L0131）。
     assert_eq!(
         verdict(IMMUTABLE, "transfer").as_deref(),
         Some("LOAN_IMMUTABLE &original")
     );
     assert_eq!(
         verdict(FIELD_AFTER, "fail").as_deref(),
-        Some("LOAN_UNAVAILABLE second")
+        Some("MOVE_UNAVAILABLE second")
     );
 }
 
@@ -359,7 +360,7 @@ fn moves_the_projection_cannot_express_stay_out_of_scope() {
         format!("{pre}fun run(own r: R): Long {{\n    take(r)\n    return r.id.toLong()\n}}\n");
     assert_eq!(
         verdict(&source, "run").as_deref(),
-        Some("LOAN_UNAVAILABLE id")
+        Some("MOVE_UNAVAILABLE id")
     );
 }
 

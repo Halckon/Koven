@@ -116,10 +116,14 @@ fn validate_call(
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
         let ty = if let Some(FieldPlace { field, .. }) = arg.field {
-            // 一级字段实参：只借用，不交付；字段属于根的类型，形参取字段类型。
-            if borrowed_field.is_some() || param.mode == Mode::Own {
+            // 一级字段实参：Shared/Inout 借用字段，Own 复制 Copyable 字段（不交付）；字段属于根的
+            // 类型，形参取字段类型。
+            if borrowed_field.is_some()
+                || param.mode == Mode::Own
+                    && input.types.get(field.ty) != Some(&TypeClass::Copyable)
+            {
                 return Err(Failure::Invalid(
-                    "only shared or inout call arguments borrow a field",
+                    "a field argument borrows a field or copies a Copyable one",
                 ));
             }
             if field.owner != local.ty {
@@ -377,6 +381,9 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     }
     if crate::ownership::has_writes(input) {
         return Err(Failure::Unsupported("写入只由 check_flow 检查"));
+    }
+    if crate::ownership::has_field_copies(input) {
+        return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
     }
     // 借用根不由本函数析构，清理计划不表达。
     if input.locals.iter().any(|local| local.root != Root::Owned) {
