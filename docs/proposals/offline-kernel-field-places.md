@@ -1,8 +1,10 @@
 # 离线所有权内核的字段级 place
 
-> **性质**：非规范候选设计 · **状态**：未启用，待评审 · **读取时机**：仅在扩展离线所有权内核的调用实参、可变 place 或字段写入时 · **唯一真源**：现行语义仍以 [Guide](../guide/README.md) 为准
+> **性质**：非规范离线工程候选 · **状态**：未启用（不涉及生产接入）；离线内核中 K0–K2 已落地（#783、#784、#788），K3–K5 候选 · **读取时机**：仅在扩展离线所有权内核的调用实参、可变 place 或字段写入时 · **唯一真源**：现行语义仍以 [Guide](../guide/README.md) 为准
 
 本文提出离线所有权内核（`scripts/loan_kernel/rust`）如何从“只认根局部”扩展到字段级 place，使 [Guide 10](../guide/10-ownership-borrowing-drop.md) 的可变 place 封闭规则与冲突矩阵能在控制流检查（`check_flow`）中判定。只涉及离线内核与其测试宿主，不涉及生产接入，也不改变语言语义。
+
+K0–K2 各节已按落地实现改写，实现细节与验收数据以[开发计划](offline-kernel-development-plan.md)的对应各节为准；K3–K5 仍是候选设计，落地时同样以实现为准回写本文。
 
 ## 1. 清单：语料中因此报告范围外的函数
 
@@ -20,7 +22,9 @@
 
 本文覆盖 A、F、B、C，共 18 个函数，其中 A 类中以 Borrow 形参为根的一例预期仍由内核拒绝（L0134）。D、E、G 依赖的规则不同，不在本文范围。
 
-## 2. 现状
+## 2. 提案时的现状
+
+以下是主干 `3da1c9a21`（K0 之前）的状态，保留作为设计的出发点。
 
 - `check_flow` 的局部只能是移动专属类别（`validate_flow_locals` 拒绝 Copyable；该校验经 `validate_flow_input` 也被清理计划、逐条诊断等入口共用）。调用 `Op::CallUnit` 的实参 `Argument { local, span }` 只指向根局部；调用内的活跃借用按根局部记录（`ownership/loan.rs` 的 `ActiveLoans`），可写性只看 `Local.mutable`。
 - `check_flow` 已有带一级字段的 `Op::CallSharedFieldOwn`；宿主把成员上的 shared 实参折算成根上的 Shared 借用（`general_input/expr.rs` 的 `member_root`）。
@@ -29,27 +33,29 @@
 
 ## 3. 设计
 
-按基底能力分为六步（K0–K5），依赖关系见第 4 节。可变性在前端是静态判定（根绑定不是 shared、字段为 `var`），可用性（L0131）与冲突（L0135）另由有序检查给出；本设计保持这一分工，可变性判定不看当前可用性或活跃借用，`check_call` 现有的“不可变优先于不可用”的次序不变。
+按基底能力分为六步（K0–K5），依赖关系与状态见第 4 节。可变性在前端是静态判定（根绑定不是 shared、字段为 `var`），可用性（L0131）与冲突（L0135）另由有序检查给出；本设计保持这一分工，可变性判定不看当前可用性或活跃借用，`check_call` 现有的“不可变优先于不可用”的次序不变。
 
-### K0 根能力
+### K0 根能力（已落地，#783）
 
-`Local.mutable` 不足以区分 shared 根：`val` 局部、Own 形参与 Borrow 形参都不可替换整值，但普通 class 字段的独占访问对前两者合法、对 Borrow 形参非法（前端 `dataflow/places.rs` 与 `receiver.rs` 判断“路径的根绑定不是 shared”，`checker/loan.rs` 判断“根的 parameter_mode 不是 Borrow”）。`Local` 增加根能力 `root: Owned | Exclusive | Shared`：
+`Local.mutable` 不足以区分 shared 根：`val` 局部、Own 形参与 Borrow 形参都不可替换整值，但普通 class 字段的独占访问对前两者合法、对 Borrow 形参非法（前端 `dataflow/places.rs` 与 `receiver.rs` 判断“路径的根绑定不是 shared”，`checker/loan.rs` 判断“根的 parameter_mode 不是 Borrow”）。`Local` 增加根能力 `root: Root::{Owned, Exclusive, Shared}`：
 
-- `Owned`：局部与 Own 形参，现状的全部局部；
-- `Exclusive`：Inout 形参槽，入口已初始化，不析构，可整值替换与独占再借；
-- `Shared`：Borrow 形参槽，入口已初始化，不析构，不能整值替换。
+- `Owned`：局部与 Own 形参；
+- `Exclusive`：Inout 形参槽，须可变，入口已初始化，不析构，可整值替换与独占再借；
+- `Shared`：Borrow 形参槽（含省略模式），须不可变，入口已初始化，不析构，不能整值替换。
 
-`Exclusive` 与 `Shared` 根都不能移出 MoveOnly 值：Guide 10 要求 Inout 退出时调用者的 place 仍完整初始化，Borrow 形参不拥有值（两者前端均报 L0133）。由**内核**拒绝：对这两类根的 `Move`、Own 实参、`Transfer`/`BindOwn`/`ReplaceFrom` 的来源一律报 L0133 对应的拒绝，不再依赖宿主拦截（宿主现有的 Inout 消费拦截保留为第二道防线）。Copyable 值不受此限制：从这两类根复制 Copyable 值（K4）不改变可用性。
+能力与可变性的组合由所有入口共用的结构校验检查。`Exclusive` 与 `Shared` 根都不能移出 MoveOnly 值：Guide 10 要求 Inout 退出时调用者的 place 仍完整初始化，Borrow 形参不拥有值（两者前端均报 L0133）。由**内核**拒绝：对这两类根的 `Move`、Own 实参、`Transfer`/`BindOwn`/`ReplaceFrom` 的来源一律报 `MOVE_BORROWED`，被拒绝的移出视为未发生；清理计划、逐条诊断等其余入口对这两类根报告不支持。宿主把 MoveOnly 的 Inout 形参槽标为 `Exclusive`（原有的移出拦截保留为第二道防线），K2 起把 Borrow 形参跟踪为 `Shared` 根。Copyable 值不受此限制：从这两类根复制 Copyable 值（K4）不改变可用性。
 
-### K1 调用实参的一级字段
+### K1 调用实参的一级字段（已落地，#784）
 
-- 首版只交付一级字段（语料中 A 类全部是一级）：`Argument` 增加 `field: Option<usize>`，指向新增的字段表 `fields: Vec<FieldDecl>`；`None` 表示整个根局部，与现状相同。保持 `Copy`，现有构造点补 `field: None`。字段表沿用 `validate_field_table`（一个声明在同一实例化类型中只占一个下标），因此同一字段不会有两个身份，重叠判定不会因宿主重复建项而失效。
-- 重叠：同一根的整根与任一字段重叠，同一字段与自身重叠，不同字段不重叠（Guide 10：同一 root 下首个不同字段代表可证明不重叠的存储）。调用内活跃借用表改为按 `(local, field)` 记录，查询时检查所有重叠项，冲突矩阵不变。
-- 校验覆盖所有带 `Argument` 的 Op：字段的 owner 等于根的类型，实参类型等于字段类型；Own 实参、`ReplaceFrom`、`Transfer`、`BindOwn` 的来源只能是整根（字段移出由前端以 L0132 拒绝，宿主继续报告范围外）；`BorrowOpen` 带字段时按根记入持有表（见“与持有表的关系”）。
-- `CallSharedFieldOwn` 保留，不在本步并入；K1 稳定后再评估。
+- 首版只交付一级字段（语料中 A 类全部是一级）：`Argument` 增加 `field: Option<FieldPlace>`，`FieldPlace { field: Field { owner, ty, span }, access }`（`access` 见 K2）；`None` 表示整个根局部，与原先相同。`Argument` 保持 `Copy`，现有构造点补 `field: None`。
+- 字段身份随实参携带，不另设 `Input.fields` 表：结构校验收集全部字段实参，按 `validate_field_table`（允许完全相同的行）保证同一声明在同一所属类型中只有一个身份，效果与字段表相同，重叠判定不会因宿主重复建项而失效，也免去改动 `Input` 的全部构造点。
+- 重叠：同一根的整根与任一字段重叠，同一字段与自身重叠，不同字段不重叠（Guide 10：同一 root 下首个不同字段代表可证明不重叠的存储）。调用内活跃借用表按（根, 字段声明区间）记录，查询时检查所有重叠项，冲突矩阵不变。
+- 校验：字段只出现在 `CallUnit` 的 Shared 与 Inout 实参上，所属类型须是根的类型，形参取字段类型；Own 实参、`ReplaceFrom` 来源、`BorrowOpen` 来源与 `CallSharedFieldOwn` 实参带字段一律无效（字段移出由前端以 L0132 拒绝，宿主继续报告范围外）。与原设计不同，`BorrowOpen` 不接收字段：借用局部仍由宿主折算到根（见“与持有表的关系”）。
+- 宿主只对根类型在本文件主构造器中声明的字段投影，其余形状沿用原有处理。Borrow 字段实参的诊断区间从字段名开始，使 L0131 与前端对齐；代价是 L0135 中前端标在整个成员表达式、内核标在字段名，双方都拒绝，主区间差异可见。
+- `CallSharedFieldOwn` 保留，未并入。
 - 多级路径（`h.c.f`）等语料出现时再扩展；在此之前宿主对多级字段报告范围外。
 
-### K2 字段的可写性
+### K2 字段的可写性（已落地，#788）
 
 可写性是静态判定：
 
@@ -57,25 +63,25 @@
 - 字段 `r.f`：`f` 声明为 `var`，并且
   - 根类型是普通 class：根能力不是 `Shared`（不要求根可变：`val node` 可以 `&node.next`）；
   - 根类型是内联 value/enum：根本身可变（`val point` 的 `var` 字段仍不可变）。
-- 类型类别是类型的事实：`Input` 增加与 `types` 平行的 `nominal: Vec<Nominal>`（`Class | Inline | Other`），由宿主按类型事实交付；内核从根的类型推导，不在字段或实参上重复携带。
-- Inout 实参落在非可写 place 上报 `LOAN_IMMUTABLE`（前端 L0134）。`field_reborrow` 保留独立入口供既有测试使用，K2 后可改为调用同一判定。
+- 可写规则随字段交付：`FieldPlace.access` 取 `FieldAccess::{ReadOnly, Payload, Inline}`，分别对应 `val` 字段、普通 class 的 `var` 字段与其余类型的 `var` 字段。原设计中与 `types` 平行的 `Input.nominal` 表没有采用：规则是字段声明及其所属 classifier 的事实，随字段携带即可沿用 `validate_field_table` 的附加标志，校验同一声明在一份输入中只有一种规则，也免去改动 `Input` 的全部构造点。代价是内核不能独立核对类别，由宿主按声明交付。
+- Inout 实参落在非可写 place 上报 `LOAN_IMMUTABLE`（前端 L0134）。Borrow 形参（含省略模式）作为 `Shared` 根接入：移出报 `MOVE_BORROWED`（L0133），整根与字段的独占借用报 `LOAN_IMMUTABLE`。`field_reborrow` 保留独立入口供既有测试使用。
 
-### K3 不可变 handle 上的 Inout receiver
+### K3 不可变 handle 上的 Inout receiver（候选；实现见 #790，审阅中）
 
-Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，callee 修改的是 payload 而非 handle。`Argument` 增加 `receiver: bool`，内核校验它只出现在调用的第一个实参上、形参为 Inout、实参是整根。receiver 的可写性按 K2 的普通 class 规则判定：根类型为 class 且根能力不是 `Shared` 即可，不要求根可变；根类型不是 class 时仍要求 `Local.mutable`。显式的 `&parser`（`receiver: false`）仍按整根可变性判定，不会把 Guide 10 禁止的 `&node` 整 handle 替换放过。字段 receiver（`h.p.step()`）首版报告范围外。
+Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，callee 修改的是 payload 而非 handle。沿用 K2 不设 `nominal` 表的做法，`Argument` 增加 `receiver: bool`，标出**普通 class handle 的 Inout receiver**：类别由宿主按 receiver 表达式（智能转换后）的类型判定后交付（前端 `is_mutable_receiver_place`），内核校验标志只出现在 `CallUnit` 的第一个实参上、形参为 Inout、实参是整根，`ReplaceFrom` 与 `BorrowOpen` 的来源不带标志。带标志时只要求根能力不是 `Shared`，不要求根可变；不带标志的整根仍按 `Local.mutable` 判定，内联 value 的 receiver 与显式的 `&parser` 因此仍不可写，不会把 Guide 10 禁止的 `&node` 整 handle 替换放过。标志只改可写性，可用性与借用冲突不变。字段 receiver（`h.p.step()`）首版报告范围外。
 
-K3 只改 receiver 的可写性，不实现 Guide 10 的两阶段借用：receiver 仍在调用开始时立即独占。因此实参求值期间读取 receiver 根的调用（`list.add(list.size)`、`p.step(p.count)`）依赖预约阶段，首版继续报告范围外（宿主现有的“operand touches a root reserved by the same call”正是这一边界），验收中用这两种调用形态验证。实测（主干 `3da1c9a21` 前端）：`var xs` 上的 `xs.add(xs.size)` 接受，但用户类 `inout fun step(n: Int)` 的 `p.step(p.count)` 报 L0135，与 Guide 10 两阶段规定不一致，单独记录为前端待查问题，不在本提案处理。
+K3 只改 receiver 的可写性，不实现 Guide 10 的两阶段借用：receiver 仍在调用开始时立即独占。实参是读取 receiver 根的调用（`p.skip(p.peek())`，前端接受）时依赖预约阶段，由宿主的“operand touches a root reserved by the same call”报告范围外。实参是 receiver 根的字段（`p.step(p.count)`）时按 K1 的字段实参投影：前端报 L0135，内核报冲突，双方都拒绝，主区间差异即 K1 所记。实测（主干 `3da1c9a21` 前端）：`var xs` 上的 `xs.add(xs.size)` 接受，但用户类 `inout fun step(n: Int)` 的 `p.step(p.count)` 报 L0135，与 Guide 10 两阶段规定不一致，单独记录为前端待查问题，不在本提案处理。
 
-### K4 Copyable 局部
+### K4 Copyable 局部（候选）
 
 - 只在 `check_flow` 接纳 `TypeClass::Copyable`；清理计划、逐条诊断等共用 `validate_flow_input` 的入口继续对 Copyable 局部报告范围外。
-- Copyable 局部初始化后始终可用。按形参模式区分复制与借用：
-  - **复制给 Own 形参**（以及 `Move`、`Transfer` 的来源、实参表达式中的普通读取）是一次**瞬时读取**：Guide 10 规定 `own` 接收独立副本，前端不为它登记 loan。它只与此刻已生效的独占借用冲突，不进入调用内活跃借用表，不阻止之后的 `&n`；
-  - **作为 Borrow 实参交付**是共享借用，按 Shared 计入活跃借用表，持续到调用结束；
-  - 两者都不改变可用性；跨语句的独占访问检查（`borrows::exclusive_accesses`）不把复制当作独占访问。
-- 前端实测（主干 `3da1c9a21`）：`ownin(n, &n)`（`own a: Int, inout b: Int`）接受；`inown(&n, n)` 报 L0135（独占借用之后的复制）；`valin(n, &n)`（Borrow 形参在前）报 L0135；`sh(n, n)` 接受；`borrow val x = n; bumpi(&n)` 报 L0135，`borrow val x = n; take(n)` 接受。
-- 宿主一旦给某个 Copyable 局部建槽，就投影它的**所有**用法：Value 实参、调用实参表达式内的读取、以它为根的借用局部 `BorrowOpen`；遇到无法投影的用法报告范围外。只为出现在独占位置（`&`、赋值目标）的 Copyable 局部建槽，其余 Copyable 值仍不跟踪。
-- 同理，K1 允许 Copyable 字段的复制以 `Shared` 加字段交付：`f(c.n, &c.n)` 前端报 L0135。宿主现在对 Value 形参的 Copyable 字段不发实参，而“operand touches a root reserved by the same call”只挡住先前实参已占用根的情况，挡不住“先复制、后 `&`”；K1 落地时一并把这类复制作为 `Shared` 字段实参发出。
+- Copyable 局部初始化后始终可用。对 Copyable place 的使用只分两种，按形参模式区分，**两者都不改变可用性**：
+  - **复制**：交给 Own 形参（Value 实参），作 `Move`、`Transfer` 的来源，或在实参表达式中被普通读取。Guide 10 规定 `own` 接收独立副本，前端不为它登记 loan，因此复制是一次**瞬时读取**：只与此刻已生效的独占借用冲突，不进入调用内活跃借用表，不阻止之后的 `&n`；
+  - **共享借用**：作为 Borrow 实参交付，或建立借用局部 `borrow val x = n`。在调用内按 Shared 计入活跃借用表，持续到调用结束；借用局部持有到最后一次使用。
+- 跨语句的独占访问检查（`borrows::exclusive_accesses`）不把复制当作独占访问。
+- 前端实测（主干 `3da1c9a21`）与上述区分一致：复制在前 `ownin(n, &n)`（`own a: Int, inout b: Int`）接受，独占借用之后复制 `inown(&n, n)` 报 L0135；共享借用在前 `valin(n, &n)` 报 L0135，两个共享借用 `sh(n, n)` 接受；借用局部持有期间 `bumpi(&n)` 报 L0135，复制 `take(n)` 接受。
+- 宿主一旦给某个 Copyable 局部建槽，就投影它的**所有**用法：复制、共享借用与以它为根的借用局部 `BorrowOpen`；遇到无法投影的用法报告范围外。只为出现在独占位置（`&`、赋值目标）的 Copyable 局部建槽，其余 Copyable 值仍不跟踪。
+- 字段同理。Copyable 字段的共享借用已随 K1 作为 `Shared` 字段实参投影（`valin(c.n, &c.n)` 双方都拒绝）。Copyable 字段的复制目前不发实参：复制在独占借用之前（`ownin(c.n, &c.n)`）双方接受；在同根的独占借用之后，宿主以“operand touches a root reserved by the same call”报告范围外，同一字段（`inown(&c.n, c.n)`，前端 L0135）和不同字段（`inown(&c.n, c.m)`，前端接受）都是如此。K4 把它作为瞬时读取的字段复制发出，按字段判定是否与已生效的独占借用重叠。
 
 ### K5 字段写入
 
@@ -93,39 +99,40 @@ K3 只改 receiver 的可写性，不实现 Guide 10 的两阶段借用：receiv
 
 ## 4. 推进路线与依赖
 
-| 基底 | 依赖 | 覆盖 |
-|---|---|---|
-| K0 根能力 | 无 | Borrow 形参根的前提 |
-| K1 一级字段与重叠 | K0 | A 的冲突部分 |
-| K2 字段可写性 | K0、K1；Copyable 的内联 value 根还依赖 K4 | A 的 L0134 部分 |
-| K3 handle receiver | K0、K2 的可写性判定 | F |
-| K4 Copyable 局部 | 无（字段复制部分依赖 K1） | B |
-| K5 字段写入 | K1、K2；Copyable 写入依赖 K4 | C |
+| 基底 | 依赖 | 覆盖 | 状态 |
+|---|---|---|---|
+| K0 根能力 | 无 | Borrow 形参根的前提 | 已落地（#783） |
+| K1 一级字段与重叠 | K0 | A 的冲突部分 | 已落地（#784） |
+| K2 字段可写性 | K0、K1；Copyable 的内联 value 根还依赖 K4 | A 的 L0134 部分 | 已落地（#788） |
+| K3 handle receiver | K0、K2 的可写性判定 | F | 候选（实现见 #790） |
+| K4 Copyable 局部 | 无（字段复制部分依赖 K1） | B | 候选 |
+| K5 字段写入 | K1、K2；Copyable 写入依赖 K4 | C | 候选 |
 
-每步单独交付：先写失败的内核单元测试与宿主回归，再实现；宿主回归逐例与前端 `analyze_basic_unit_ownership` 核对。
+每步单独交付：先写失败的内核单元测试与宿主回归，再实现；宿主回归逐例与前端 `analyze_basic_unit_ownership` 核对；变异检查与新上下文复审后再合并。
 
 ## 5. 验收
 
-- 内核单元测试：根能力三态；字段表校验（owner 与类型不符、Own/`ReplaceFrom` 带字段被拒）；整根与字段重叠、不同字段不重叠、shared 与 shared 相容；普通 class 与内联 value 的可写性差异；receiver 标志只能在第一个实参；Copyable 复制按 Shared 计入调用内冲突且不改变可用性。
+已落地的 K0–K2 的验收记录（测试、变异、复审与语料数字）见开发计划各节。语料可对照数：K0 前 929（本文统计时）→ K2 后 1519，结论与主区间不一致均为 0。
+
+候选步骤的验收：
+
+- 内核单元测试：receiver 标志只能在第一个整根 Inout 实参上且只放宽普通 class handle（K3）；Copyable 复制只与已生效的独占借用冲突、共享借用持续到调用结束、两者都不改变可用性（K4）；字段写入要求可写、根可用且与持有表无冲突（K5）。
 - 宿主回归（期望值逐例与前端对照）至少包括：
-  - `visit(h.left, &h.right)` 接受；`visit(h.left, &h.left)`、`pk(&h.right, h)`、`pp(h, &h.right)` 报 L0135；
-  - `val point` 的 `&point.x` 报 L0134；`val node` 的 `&node.next` 接受；`own held` 的 `&held.right` 接受；
-  - `relay(borrow held)` 的 `&held.right` 与 `fun relay(borrow p: Parser) { p.step() }` 报 L0134；
-  - `val parser` 的 Inout receiver 接受，`parser` 被移出后报 L0131；`pp(hh, &hh.right)` 报 L0135 而非 L0134；
-  - `val n` 的 `&n` 报 L0134；`inown(&n, n)`、`valin(n, &n)`、`f(c.n, &c.n)`（Borrow 形参）报 L0135；`ownin(n, &n)` 与 `sh(n, n)` 接受；`borrow val x = n; bumpi(&n)` 报 L0135；`borrow val x = n; take(n)` 接受；
-  - Inout 形参与 Borrow 形参根上移出 MoveOnly 值由内核拒绝（L0133），从中复制 Copyable 值接受；
-  - `xs.add(xs.size)`、`p.step(p.count)` 与调用实参内的字段写入报告范围外；
-  - `c.count = 5` 在 `c` 被移出后报 L0131；借用局部持有期间的字段独占访问按根拒绝。
-- 变异检查：重叠改为精确相等、根能力退回布尔、忽略 `nominal`、忽略 `receiver` 校验、Copyable 复制改为空操作、Own 复制改为持续到调用结束的共享借用、Borrow 交付改为瞬时读取、放开 Exclusive 根的 MoveOnly 移出、放开调用实参内的写入，均应被测出。
+  - K3：`val parser` 的 Inout receiver 接受，`parser` 被移出后报 L0131；`fun relay(borrow p: Parser) { p.step() }` 与 `val point` 上的内联 value receiver 报 L0134；`p.skip(p.peek())` 报告范围外，`p.step(p.count)` 双方都拒绝；
+  - K4：`val n` 的 `&n` 报 L0134；`inown(&n, n)`、`valin(n, &n)` 报 L0135；`ownin(n, &n)` 与 `sh(n, n)` 接受；`borrow val x = n; bumpi(&n)` 报 L0135，`borrow val x = n; take(n)` 接受；`inown(&c.n, c.n)` 报 L0135，`inown(&c.n, c.m)` 接受；从 Inout 与 Borrow 形参根复制 Copyable 值接受；
+  - K5：`c.count = 5` 在 `c` 被移出后报 L0131；借用局部持有期间的字段写入按根拒绝；调用实参内的字段写入报告范围外。
+- 变异检查：忽略 `receiver` 校验或放宽到非 class receiver、复制改为空操作、复制改为持续到调用结束的共享借用、共享借用改为瞬时读取、放开调用实参内的写入，均应被测出。
 - 语料：对照数增加，结论不一致与主区间不一致保持 0，没有 panic，两次运行逐字节相同。
-- 形式化：[形式化验证](offline-kernel-formal-verification.md)的 Lean 模型以根局部为单位，K1 之后补充“不同字段的独占借用互不影响、整根与字段重叠”的性质，有界穷举扩展到一级字段。
+- 形式化：[形式化验证](offline-kernel-formal-verification.md)的 Lean 模型以根局部为单位，补充“不同字段的独占借用互不影响、整根与字段重叠”的性质，有界穷举扩展到一级字段（K1 落地后仍待补）。
 
 ## 6. 不做与未决
 
 - 不做元素 place（D）、调用内借用结果与 two-phase（E）、部分移出（G）、多级字段与字段 receiver。
-- 未决：持有表是否随后细化到字段；`field_reborrow` 与 `CallSharedFieldOwn` 是否在 K2 后并入 `check_flow` 的判定。
+- 未决：持有表是否随后细化到字段；`field_reborrow` 与 `CallSharedFieldOwn` 是否并入 `check_flow` 的判定（K2 落地后仍保留独立入口）；前端 `p.step(p.count)` 报 L0135 与 Guide 10 两阶段规定的不一致。
 
 ## 7. 评审记录
+
+以下为提案阶段的评审记录，保留原文；其中“`nominal` 表”与“字段表”两项在落地时改为随字段携带（见 K1、K2），K4 关于复制的处理以第三轮为准。
 
 新上下文评审（只读，对照 Guide 10、Guide 08、内核与前端源码，并用主干 `3da1c9a21` 的 `kovenc` 实测探针）结论为“需修改后合入”，以下各条已在本稿中处理：
 
@@ -150,3 +157,11 @@ K3 只改 receiver 的可写性，不实现 Guide 10 的两阶段借用：receiv
 | K5 的 `Write` 看不到同一外层调用中前面实参的借用 | 宿主先发嵌套操作再发外层 `CallUnit`，属实 | 首版只支持语句级写入，调用实参内的写入报告范围外 |
 
 第一轮评审核实为正确的部分：重叠判定与 Guide 10 一致；Borrow 根上 `&held.right` 报 L0134；普通 class 与内联 value 的可写性区分；持有表按根只会更严；第 1 节的分类与算术自洽（数字未由评审重跑）。
+
+第三轮（K0–K2 落地后的修订）：
+
+| 意见 | 处理 |
+|---|---|
+| 提案仍把独立字段表与 `Input.nominal` 写成实现设计，落地用的是 `FieldPlace` 携带字段与访问规则 | 状态改为“K0–K2 已落地 / K3–K5 候选”；K0–K2 按落地实现改写，K3 改为随标志交付类别 |
+| K4 的复制与共享借用表述不统一：K4 正文区分瞬时读取与共享借用，K1 的字段条目把 Borrow 实参称作“复制”，验收与第一轮记录仍写“复制按 Shared 计入” | K4 统一为“复制（瞬时读取）/共享借用（持续到调用结束）”两类，按形参模式区分；字段条目、验收与变异清单改用同一表述 |
+| K3 预期 `p.step(p.count)` 报告范围外 | 实测按 K1 字段实参投影、双方都拒绝；只有实参为调用（`p.skip(p.peek())`）时报告范围外 |
