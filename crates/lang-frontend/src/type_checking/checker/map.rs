@@ -447,12 +447,11 @@ impl Checker<'_> {
         arguments: &[CallArgument],
         call_span: Span,
     ) -> Result<ExprCheck, TypeCheckingError> {
-        if arguments.len() != 1 {
-            self.emit(
-                self.call_argument_arity_code,
-                "Map.get expects exactly 1 argument",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[(crate::type_checking::ParameterMode::Borrow, key_type)],
+            arguments,
+            call_span,
+        )? {
             return self.check_rejected_map_method_operands(
                 call_expression,
                 receiver,
@@ -563,12 +562,11 @@ impl Checker<'_> {
         arguments: &[CallArgument],
         call_span: Span,
     ) -> Result<ExprCheck, TypeCheckingError> {
-        if arguments.len() != 1 {
-            self.emit(
-                self.call_argument_arity_code,
-                "Map.contains expects exactly 1 argument",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[(crate::type_checking::ParameterMode::Borrow, key_type)],
+            arguments,
+            call_span,
+        )? {
             return self.check_rejected_map_method_operands(
                 call_expression,
                 receiver,
@@ -625,12 +623,14 @@ impl Checker<'_> {
         arguments: &[CallArgument],
         call_span: Span,
     ) -> Result<ExprCheck, TypeCheckingError> {
-        if arguments.len() != 2 {
-            self.emit(
-                self.call_argument_arity_code,
-                "MutableMap.put expects exactly 2 arguments (key, value)",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[
+                (crate::type_checking::ParameterMode::Value, key_type),
+                (crate::type_checking::ParameterMode::Value, value_type),
+            ],
+            arguments,
+            call_span,
+        )? {
             return self.check_rejected_map_method_operands(
                 call_expression,
                 receiver,
@@ -712,12 +712,11 @@ impl Checker<'_> {
         arguments: &[CallArgument],
         call_span: Span,
     ) -> Result<ExprCheck, TypeCheckingError> {
-        if arguments.len() != 1 {
-            self.emit(
-                self.call_argument_arity_code,
-                "MutableMap.remove expects exactly 1 argument",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[(crate::type_checking::ParameterMode::Borrow, key_type)],
+            arguments,
+            call_span,
+        )? {
             return self.check_rejected_map_method_operands(
                 call_expression,
                 receiver,

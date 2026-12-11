@@ -466,7 +466,7 @@ class_member = method_modifiers, function_definition
 deinit_declaration = "deinit", "(", ")", block ;
 interface_member = [ "public" ], [ method_receiver_mode ],
                    function_definition
-                 | declaration_modifiers, companion_block ;
+                 | [ "public" ], companion_block ;
 object_member = method_modifiers, function_definition
               | declaration_modifiers, constant_declaration ;
 enum_member = method_modifiers, function_definition

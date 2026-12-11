@@ -469,7 +469,9 @@ impl BodyChecker<'_> {
         if self.is_error(arg0_result.ty) {
             valid = false;
         }
-        if !self.is_mutable_inout_place(source, arg0.value)? {
+        if self.primitive_field_has_temporary_receiver(source, arg0.value)?
+            || !self.is_mutable_inout_place(source, arg0.value)?
+        {
             self.emit(
                 codes::CALL_ARGUMENT_MODE,
                 "first argument to 'swap' must be a mutable place",
@@ -495,7 +497,9 @@ impl BodyChecker<'_> {
         if self.is_error(arg1_result.ty) {
             valid = false;
         }
-        if !self.is_mutable_inout_place(source, arg1.value)? {
+        if self.primitive_field_has_temporary_receiver(source, arg1.value)?
+            || !self.is_mutable_inout_place(source, arg1.value)?
+        {
             self.emit(
                 codes::CALL_ARGUMENT_MODE,
                 "second argument to 'swap' must be a mutable place",

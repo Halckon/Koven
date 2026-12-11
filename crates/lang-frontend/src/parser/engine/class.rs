@@ -500,7 +500,8 @@ impl Parser<'_> {
         if let Some(visibility) = modifiers.visibility
             && member_visibility_invalid_for_fun(
                 context,
-                self.current_is_keyword(Keyword::Fun),
+                self.current_is_keyword(Keyword::Fun)
+                    || self.current_is_keyword(Keyword::Companion),
                 matches!(
                     visibility,
                     VisibilityModifier::Internal(_) | VisibilityModifier::Private(_)
