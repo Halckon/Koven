@@ -43,6 +43,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [离线所有权内核开发计划](offline-kernel-development-plan.md)：可迁移基线、模块与 crate 边界、分阶段离线验收
 - [离线所有权内核的形式化验证](offline-kernel-formal-verification.md)：待证性质 T1–T6、Lean 模型与 Rust 实现的对应、有界穷举和分阶段验收
 - [离线所有权内核的跨语句借用](offline-kernel-persistent-borrows.md)：借用返回、借用局部与借用式 `for` 的内核持有表、前端实测的终止规则和分阶段验收
+- [离线所有权内核的字段级 place](offline-kernel-field-places.md)：语料中因字段 place 报告范围外的函数清单，字段路径、可变 place、Copyable 局部与字段写入的分步改法（K0–K2 已落地，K3–K5 候选）
 - [路线 S 挂起与生成器试金石（之七 S3/S4）](suspend-generator-litmus.md)：二叉树中序遍历生成器、单线程异步回显服务器与作用域取消（含在途 IO 交接）及五类反例矩阵
 - [路线 X 存在类型试金石与反例矩阵（之三 X2/X3）](existential-visitor-litmus.md)：借用 existential 零分配访问者、事件总线 `MutableList<EventHandler>`、`Result<T, Error>` 单 `?` 转换及五类反例矩阵
 - [借用内核演算（内核 MVP 第 1–3 步）](loan-kernel-calculus.md)：参考检查器原型的语法、规则、用例清单与原型得到的发现
