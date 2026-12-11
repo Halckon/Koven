@@ -140,3 +140,36 @@ fn unprojectable_uses_of_a_tracked_copyable_local_stay_out_of_scope() {
         assert!(error.contains(reason), "{function}: {error}");
     }
 }
+
+#[test]
+fn lambdas_that_borrow_exclusively_or_capture_a_var_local_stay_out_of_scope() {
+    // lambda 体不逐项投影。新上下文复审发现主干上的三处静默丢失：体内只涉及 Copyable 值的借用错误
+    // 被整体跳过；共享捕获 `var` Copyable 局部后在闭包存活期间写入它，宿主看不到捕获。
+    for (function, reason) in [
+        // 前端 L0135 `&`。
+        (
+            "fun f() { val g = { var n = 1; two(&n, &n) }; g() }",
+            "lambda borrows exclusively",
+        ),
+        // 前端 L0134 `&`。
+        (
+            "fun f() { val g = { val n = 1; bump(&n) }; g() }",
+            "lambda borrows exclusively",
+        ),
+        // 前端 L0135 `n`。
+        (
+            "fun f() { var n = 1; val g = { look(n) }; n = 3; g() }",
+            "lambda captures a var local",
+        ),
+    ] {
+        let error = projected(function).expect_err(function);
+        assert!(error.contains(reason), "{function}: {error}");
+    }
+    // 只读取 `val` 局部的 lambda 照常投影（前端接受）。
+    assert_eq!(
+        projected("fun f() { val n = 1; val g = { look(n) }; g() }")
+            .expect("范围内")
+            .0,
+        None
+    );
+}

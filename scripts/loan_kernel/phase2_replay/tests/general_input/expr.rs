@@ -327,6 +327,7 @@ impl Builder<'_> {
                 }) {
                     return Err("general: lambda writes a captured place".into());
                 }
+                self.reject_opaque_lambda(expr)?;
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
             Expression::NonNullAssert { operand, .. } => {
