@@ -18,10 +18,10 @@
 | P2 补齐现有 Guide 能力 | 1 | 8 | 0 | 1 | 0 | 0 | 10 |
 | P3 语言增量 | 15 | 5 | 0 | 6 | 0 | 0 | 26 |
 | P4 文本与 IO | 0 | 5 | 0 | 0 | 0 | 0 | 5 |
-| P5 验收与发布 | 0 | 3 | 2 | 1 | 0 | 0 | 6 |
+| P5 验收与发布 | 1 | 3 | 1 | 1 | 0 | 0 | 6 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 12 | 12 |
 
-v1 范围内 83 项（必做 75，其中已交付 44）；X 阶段只列边界，不计入 v1。
+v1 范围内 83 项（必做 75，其中已交付 45）；X 阶段只列边界，不计入 v1。
 
 ## 最近一次实测
 
@@ -183,7 +183,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 
 | 状态 | ID | 内容 | 优先级 | 领域 | Guide | Phase | Spec / 依据 | 备注 |
 |---|---|---|---|---|---|---|---|---|
-| ▶ 进行中 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | v1 必做 | 验收、发布与文档 | — | 6 | [0567](../specs/active/0567-v1-release-evidence.md) [0857](../specs/active/0857-map-membership.md) [0925](../specs/active/0925-v1-program-sanitizers.md) | 主干双宿主已有 2 / 10 运行证据，八个程序的阻塞与首败阶段见 SPEC-0567。SPEC-0857 的候选补通原始 word_count 的 macOS/Linux 双入口及 Linux 定向 sanitizer；主干 260881ea 的正式 Linux 归档通过前两程序的两种布局，macOS 同次归档待验。 主干 f0ac641a 的双宿主 conformance 10 / 10 程序通过并经离线 --require-complete 对账；SPEC-0925 将 Linux ASan/LSan 门扩展到全部十个程序的 single/project 布局。 |
+| ✅ 已交付 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | v1 必做 | 验收、发布与文档 | — | 6 | [0567](../specs/active/0567-v1-release-evidence.md) [0857](../specs/active/0857-map-membership.md) [0925](../specs/active/0925-v1-program-sanitizers.md) | 主干双宿主已有 2 / 10 运行证据，八个程序的阻塞与首败阶段见 SPEC-0567。SPEC-0857 的候选补通原始 word_count 的 macOS/Linux 双入口及 Linux 定向 sanitizer；主干 260881ea 的正式 Linux 归档通过前两程序的两种布局，macOS 同次归档待验。 主干 f0ac641a 的双宿主 conformance 10 / 10 程序通过并经离线 --require-complete 对账；SPEC-0925 将 Linux ASan/LSan 门扩展到全部十个程序的 single/project 布局，PR #801 的 Linux CI 二十种布局 ASan 与 LSan 全部干净。 |
 | ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | v1 必做 | 验收、发布与文档 | — | 2,3,4 | [0567](../specs/active/0567-v1-release-evidence.md) [0807](../specs/active/0807-conformance-entry-command-evidence.md) [0808](../specs/active/0808-conformance-project-transform-evidence.md) [0809](../specs/active/0809-conformance-abort-oracle.md) [0820](../specs/active/0820-conformance-primary-diagnostic-ranges.md) [0884](../specs/active/0884-v2-feature-probes.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 回归门禁覆盖 Guide 01–13，主干双宿主 148 / 164 能力通过，离线全语料对账见 SPEC-0567。SPEC-0807 为离线回执绑定原布局命令和编译器路径。SPEC-0808 从冻结语料复验项目变换。SPEC-0809 核对预期 Abort 的完整 stderr 与入口源码位置。SPEC-0820 按公开诊断编号和原源码范围核验全部前端拒例。SPEC-0831/0832 的 z07、s02、s03 原样通过本地 macOS 与固定 Linux 双入口，本地合流候选登记 159/164；正式候选 CI 和剩余阻塞以 Conformance Oracle 账本为准。目标期望与未实现登记按 D16 Z9 继续迁移。 SPEC-0884 追加 z11–z19，覆盖 Guide v0.54–v0.60 新能力，语料增至 173 个探针（主干双宿主计数待下一次 CI 测量）。 |
 | ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | v1 必做 | 安全验证 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) [0871](../specs/active/0871-v3-expected-abort-sanitizers.md) [0872](../specs/active/0872-v1-run-ok-probe-batches.md) [0875](../specs/active/0875-v1-run-ok-release-evidence.md) [0812](../specs/active/0812-linux-program-sanitizer-evidence.md) [0850](../specs/active/0850-program-sanitizer-witness-layout.md) [0854](../specs/active/0854-program-sanitizer-export-command.md) [0925](../specs/active/0925-v1-program-sanitizers.md) | 已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。SPEC-0567 和 SPEC-0812 已复核 raii_state_machine、varint_codec 的原始双布局，并在本地接通 word_count 双布局。正常返回探针的候选本地证据为 132/143，覆盖 264/286 布局，含标准库导入与 Result 进程入口。SPEC-0872/0875 记录导出、应用插桩见证与正式归档来源合同。主干 260881ea 的正式 Linux ASan/LSan 归档复核两程序四布局，联合发布证据与整矩阵仍待覆盖。 SPEC-0925 让导出端复用生产入口规划（含用户 Display 的 Result 入口）并授权 koven.concurrent，十个 V1 程序二十种布局全部进入 Linux ASan/LSan 门；整矩阵仍待覆盖。 |
 | ☐ 未开始 | V4 | M4b 随机生成扩展到 E3 之后的通用 lowering | v1 建议 | 安全验证 | — | 4 | [0269](../archive/specs/0269-generated-resource-programs.md) [native-safety-validation](../proposals/native-safety-validation.md) | — |
