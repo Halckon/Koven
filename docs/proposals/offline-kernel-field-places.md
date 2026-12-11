@@ -70,7 +70,7 @@ K0–K5 各节已按落地实现改写，实现细节与验收数据以[开发�
 
 Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，callee 修改的是 payload 而非 handle。沿用 K2 不设 `nominal` 表的做法，`Argument` 增加 `receiver: bool`，标出**普通 class handle 的 Inout receiver**：类别由宿主按 receiver 表达式（智能转换后）的类型判定后交付（前端 `is_mutable_receiver_place`），内核校验标志只出现在 `CallUnit` 的第一个实参上、形参为 Inout、实参是整根，`ReplaceFrom` 与 `BorrowOpen` 的来源不带标志。带标志时只要求根能力不是 `Shared`，不要求根可变；不带标志的整根仍按 `Local.mutable` 判定，内联 value 的 receiver 与显式的 `&parser` 因此仍不可写，不会把 Guide 10 禁止的 `&node` 整 handle 替换放过。标志只改可写性，可用性与借用冲突不变。字段 receiver（`h.p.step()`）首版报告范围外。
 
-K3 只改 receiver 的可写性，不实现 Guide 10 的两阶段借用：receiver 仍在调用开始时立即独占。实参是读取 receiver 根的调用（`p.skip(p.peek())`，前端接受）时依赖预约阶段，由宿主的“operand touches a root reserved by the same call”报告范围外。实参是 receiver 根的字段（`p.step(p.count)`）时按 K1 的字段实参投影：前端报 L0135，内核报冲突，双方都拒绝，主区间差异即 K1 所记。实测（主干 `3da1c9a21` 前端）：`var xs` 上的 `xs.add(xs.size)` 接受，但用户类 `inout fun step(n: Int)` 的 `p.step(p.count)` 报 L0135，与 Guide 10 两阶段规定不一致，单独记录为前端待查问题，不在本提案处理。
+K3 只改 receiver 的可写性，不实现 Guide 10 的两阶段借用：receiver 仍在调用开始时立即独占。实参是读取 receiver 根的调用（`p.skip(p.peek())`，前端接受）时依赖预约阶段，由宿主的“operand touches a root reserved by the same call”报告范围外。实参是 receiver 根的字段（`p.step(p.count)`）时按 K1 的字段实参投影：前端报 L0135，内核报冲突，双方都拒绝，主区间差异即 K1 所记。实测（主干 `3da1c9a21` 前端）：`var xs` 上的 `xs.add(xs.size)` 接受，用户类 `inout fun step(n: Int)` 的 `p.step(p.count)` 报 L0135。后经核实，这里的 `n: Int` 是 Borrow 形参，实参借用持续到被调返回，激活时与 receiver 重叠，报 L0135 符合 Guide 10；“前端不一致”的记录不成立（见[调用结果提案](offline-kernel-call-results.md) §1）。两阶段 receiver 随后落地（开发计划“两阶段 receiver”），`p.skip(p.peek())` 由内核判定。
 
 ### K4 Copyable 局部（已落地，#791）
 
@@ -82,7 +82,7 @@ K3 只改 receiver 的可写性，不实现 Guide 10 的两阶段借用：receiv
 - 前端实测（主干 `3da1c9a21`）与上述区分一致：复制在前 `ownin(n, &n)`（`own a: Int, inout b: Int`）接受，独占借用之后复制 `inown(&n, n)` 报 L0135；共享借用在前 `valin(n, &n)` 报 L0135，两个共享借用 `sh(n, n)` 接受；借用局部持有期间 `bumpi(&n)` 报 L0135，复制 `take(n)` 接受。
 - 宿主一旦给某个 Copyable 局部建槽，就投影它的**所有**用法：复制、共享借用与以它为根的借用局部 `BorrowOpen`；遇到无法投影的用法报告范围外。只为出现在独占位置（带 `&` 的实参、用户方法的 Inout receiver）的 Copyable 局部与形参建槽，赋值目标不单独触发建槽，其余 Copyable 值仍不跟踪；Copyable 跟踪槽允许复合赋值（整值写入）。
 - lambda 体不逐项投影：体内有独占位置，或引用外层 `var` Copyable 局部的 lambda 报告范围外。落地复审发现，这两种 lambda 在主干上会被静默接受：体内只涉及 Copyable 值的借用错误（`{ var n = 1; two(&n, &n) }`）被整体跳过，共享捕获 `var n` 后在闭包存活期间写入 `n` 也看不到。
-- 字段同理。Copyable 字段的共享借用已随 K1 作为 `Shared` 字段实参投影（`valin(c.n, &c.n)` 双方都拒绝）。Copyable 字段的复制目前不发实参：复制在独占借用之前（`ownin(c.n, &c.n)`）双方接受；在同根的独占借用之后，宿主以“operand touches a root reserved by the same call”报告范围外，同一字段（`inown(&c.n, c.n)`，前端 L0135）和不同字段（`inown(&c.n, c.m)`，前端接受）都是如此。K4 首版未实现字段复制；随后落地：Copyable 字段的值实参投影为带字段的 Own 实参，按瞬时读取判定，只与同一调用中已生效、重叠的 Inout 冲突（见开发计划“Copyable 字段的复制”）。同根的 Inout receiver 之后的字段复制仍报告范围外：前端在实参求值之后才激活 receiver（两阶段）。
+- 字段同理。Copyable 字段的共享借用已随 K1 作为 `Shared` 字段实参投影（`valin(c.n, &c.n)` 双方都拒绝）。Copyable 字段的复制目前不发实参：复制在独占借用之前（`ownin(c.n, &c.n)`）双方接受；在同根的独占借用之后，宿主以“operand touches a root reserved by the same call”报告范围外，同一字段（`inown(&c.n, c.n)`，前端 L0135）和不同字段（`inown(&c.n, c.m)`，前端接受）都是如此。K4 首版未实现字段复制；随后落地：Copyable 字段的值实参投影为带字段的 Own 实参，按瞬时读取判定，只与同一调用中已生效、重叠的 Inout 冲突（见开发计划“Copyable 字段的复制”）。同根的 Inout receiver 之后的字段复制（`c.step(c.n)`）随两阶段 receiver 落地由内核判定。
 - 已知可见差异（双方都拒绝）：借用局部持有期间对不可变根 `&n`，前端报 L0134，内核先报借用局部冲突（移动专属值原本如此）；共享成员实参与同一调用中先前的独占借用冲突时，主区间差异同 K1。
 
 ### K5 字段写入（已落地，#793）
@@ -122,8 +122,8 @@ K5 之前，借用局部与借用式 `for` 的持有表按根记录，字段访�
 
 ## 6. 不做与未决
 
-- 不做元素 place（D）、调用内借用结果与 two-phase（E）、部分移出（G）、多级字段与字段 receiver。
-- 未决：`field_reborrow` 与 `CallSharedFieldOwn` 是否并入 `check_flow` 的判定（K2 落地后仍保留独立入口）；前端 `p.step(p.count)` 报 L0135 与 Guide 10 两阶段规定的不一致；receiver 的保留与激活（两阶段，`c.step(c.n)` 前端接受，现报告范围外）；是否为借用局部来源上的 Copyable 局部建槽；移动专属字段的写入（字段级替换）。
+- 不做元素 place（D）、调用内借用结果与 two-phase（E，另见[调用结果提案](offline-kernel-call-results.md)）、部分移出（G）、多级字段与字段 receiver。
+- 未决：`field_reborrow` 与 `CallSharedFieldOwn` 是否并入 `check_flow` 的判定（K2 落地后仍保留独立入口）；是否为借用局部来源上的 Copyable 局部建槽；移动专属字段的写入（字段级替换）。
 
 ## 7. 评审记录
 
