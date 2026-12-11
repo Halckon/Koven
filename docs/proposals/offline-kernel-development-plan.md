@@ -1998,6 +1998,6 @@ carrier 生产者只能来自受信标准源码，回归 `general_carrier_calls`
 
 ### 独占借用局部（闭包捕获 L0）
 
-按[闭包捕获提案](offline-kernel-closure-captures.md) §3 L0 落地，为 mutating closure 绑定到局部（L2）做准备，宿主暂不发出。`BorrowOpen` 增加 `exclusive` 标记：独占持有只借整根，要求来源可用（`LOAN_UNAVAILABLE`）且根可写（同 Inout 实参，`LOAN_IMMUTABLE`）；持有期间，与之重叠的排他访问和共享读取（Shared 实参、Copyable 与字段的复制、Copyable 局部的移交与替换来源、共享借用局部的开启）都报 `LOAN_CONFLICT`，主区间是冲突访问，label 是独占开启；开启独占持有与任何重叠持有冲突。冲突的开启照常建立持有，宿主放置的使用与关闭与之匹配。与借用局部相同，只由 `check_flow` 接纳。
+按[闭包捕获提案](offline-kernel-closure-captures.md) §3 L0 落地，为 mutating closure 绑定到局部（L2）做准备，宿主暂不发出。`BorrowOpen` 增加 `exclusive` 标记：独占持有只借本函数局部（`Root::Owned`）的整根，否则输入无效（Guide 07：mutating closure 只写本函数的局部 `var`，`inout` 形参由宿主报告范围外）；要求根可写（同 Inout 实参，`LOAN_IMMUTABLE`，先于不可用）且来源可用（`LOAN_UNAVAILABLE`）；持有期间，与之重叠的排他访问和共享读取（Shared 实参、Copyable 与字段的复制、Copyable 局部的移交与替换来源、共享借用局部的开启）都报 `LOAN_CONFLICT`，主区间是冲突访问，label 是独占开启；开启独占持有与任何重叠持有冲突。冲突的开启照常建立持有，宿主放置的使用与关闭与之匹配。与借用局部相同，只由 `check_flow` 接纳。
 
-内核单元测试 `exclusive_borrow_locals` 覆盖上述规则；一级字段有界穷举的字母表加入独占持有，参照模型按上述规则扩展，三步以内全部直线序列与内核一致。内核十项变异全部测出（补测 Copyable 移交与替换来源两项）。Lean 一侧未同步。
+内核单元测试 `exclusive_borrow_locals` 覆盖上述规则；一级字段有界穷举的字母表加入独占持有，参照模型按上述规则扩展，三步以内全部直线序列与内核一致。内核十二项变异全部测出（补测 Copyable 移交与替换来源、可写性先于可用性）。新上下文复审没有发现漏报的冲突或共享持有的回归；指出的 `inout` 形参根与诊断优先级两处已按上述规则收紧，文档随之更新。Lean 一侧未同步。

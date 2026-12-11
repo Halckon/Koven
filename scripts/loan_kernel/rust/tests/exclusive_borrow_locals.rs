@@ -9,11 +9,12 @@ use koven_offline_kernel::input::{
 use koven_offline_kernel::ownership::{check_flow, linear_diagnostics};
 
 /// 槽 0 为可变 Copyable 局部 `x`，槽 1 为可变移动专属局部 `h`，槽 2 为不可变 Copyable 局部 `c`，
-/// 槽 3 为可变 Copyable 局部 `y`。
+/// 槽 3 为可变 Copyable 局部 `y`，槽 4 为不可变移动专属局部 `k`。
 const X: usize = 0;
 const H: usize = 1;
 const C: usize = 2;
 const Y: usize = 3;
+const K: usize = 4;
 /// 被调方：0 `read(borrow Int)`、1 `copy(own Int)`、2 `poke(inout Int)`、3 `look(borrow H)`。
 const READ: usize = 0;
 const COPY: usize = 1;
@@ -88,6 +89,7 @@ fn input(blocks: Vec<Block>) -> Input {
             local(1, true),
             local(0, false),
             local(0, true),
+            local(1, false),
         ],
         callees: vec![
             parameter(0, Mode::Shared),
@@ -100,13 +102,14 @@ fn input(blocks: Vec<Block>) -> Input {
     }
 }
 
-/// 四个局部先初始化（区间 1–4），再执行给定操作。
+/// 五个局部先初始化（区间 1–5），再执行给定操作。
 fn initialized(ops: &[(Op, usize)]) -> Vec<(Op, usize)> {
     let mut all = vec![
         (Op::Init(X), 1),
         (Op::Init(H), 2),
         (Op::Init(C), 3),
         (Op::Init(Y), 4),
+        (Op::Init(K), 5),
     ];
     all.extend(ops.iter().cloned());
     all
@@ -216,6 +219,20 @@ fn an_exclusive_hold_needs_a_writable_available_root() {
             conflict: None,
         })
     );
+    // 不可写先于不可用（同 Inout 实参）。
+    assert_eq!(
+        verdict(&[
+            (Op::Move(K), 6),
+            open(0, K, 10, true),
+            (Op::BorrowClose(0), 11)
+        ]),
+        Err(Failure::Reject {
+            code: "LOAN_IMMUTABLE",
+            local: K,
+            span: at(10),
+            conflict: None,
+        })
+    );
     // 已移出的来源：L0131。
     assert_eq!(
         verdict(&[
@@ -247,6 +264,13 @@ fn an_exclusive_hold_is_whole_root_and_only_checked_by_flow() {
         source.field = Some(field);
     }
     assert!(matches!(verdict(&ops), Err(Failure::Invalid(_))));
+    // Guide 07：mutating closure 只写本函数的局部 `var`；`inout` 形参根上的独占持有是宿主错误。
+    let mut inout = input(vec![block(
+        &initialized(&[open(0, X, 10, true), (Op::BorrowClose(0), 11)]),
+        Edge::Return,
+    )]);
+    inout.locals[X].root = Root::Exclusive;
+    assert!(matches!(check_flow(inout), Err(Failure::Invalid(_))));
     // 借用局部只由 `check_flow` 接纳，独占持有同样。
     assert!(matches!(
         linear_diagnostics(&input(vec![block(

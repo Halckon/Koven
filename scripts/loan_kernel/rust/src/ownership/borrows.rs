@@ -1,18 +1,20 @@
-//! 跨语句 shared 借用（借用局部）。终止点由宿主放置，内核只校验开闭序列并检查冲突。
+//! 跨语句借用（借用局部，共享或独占）。终止点由宿主放置，内核只校验开闭序列并检查冲突。
 //!
 //! 持有表与可用性表同构：每个借用局部为 Present（持有）、Empty（未持有）或 Maybe，合流取上界。
 //! 借用局部借整根或根的一级字段。存在持有或可能持有、且与之重叠的借用局部时，排他访问（整根的
 //! 移动、替换、Own 或 Inout 实参与关闭存储，Inout 字段实参与字段写入）报告 `LOAN_CONFLICT`，主区间
 //! 是冲突访问，label 是 BorrowOpen 的区间。整根与任一字段重叠，同一字段（按声明区间）与自身重叠。
 //!
-//! 独占持有（闭包捕获提案 L0）只借整根：持有期间与之重叠的共享读取（Shared 实参、Copyable 与字段的
-//! 复制、共享借用局部的开启）同样冲突；开启独占持有本身是排他访问，并要求根可写（同 Inout 实参）。
+//! 独占持有（闭包捕获提案 L0）只借本函数局部的整根（Guide 07：mutating closure 只写本函数的局部
+//! `var`）：持有期间与之重叠的共享读取（Shared 实参、Copyable 与字段的复制、Copyable 局部的移交与
+//! 替换来源、共享借用局部的开启）同样冲突；开启独占持有本身是排他访问，并要求根可写（同 Inout 实参，
+//! 不可写先于不可用）。
 use super::slots::{Availability, Slots, set_slot};
 use super::{FlowEvent, FlowState};
 use crate::Failure;
-use crate::input::{Argument, BorrowId, Input, LocalId, Mode, Op, Span, Statement};
+use crate::input::{Argument, BorrowId, Input, LocalId, Mode, Op, Root, Span, Statement};
 
-/// 每个借用局部的根、所借字段的声明区间（`None` 为整根）与 BorrowOpen 区间，按编号排列。
+/// 每个借用局部的根、所借字段的声明区间（`None` 为整根）、BorrowOpen 区间与是否独占，按编号排列。
 pub(super) type Roots = std::rc::Rc<[Hold]>;
 
 /// 借用局部所借的 place、开启区间与是否独占。
@@ -57,8 +59,14 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
                 },
                 exclusive,
             } => {
-                if exclusive && field.is_some() {
-                    return Err(Failure::Invalid("独占借用局部只借整根"));
+                if exclusive
+                    && (field.is_some()
+                        || input
+                            .locals
+                            .get(local)
+                            .is_some_and(|root| root.root != Root::Owned))
+                {
+                    return Err(Failure::Invalid("独占借用局部只借本函数局部的整根"));
                 }
                 if local >= input.locals.len()
                     || span.start < statement.span.start
@@ -93,7 +101,8 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
         .collect()
 }
 
-/// 报告语句对持有中借用局部的根所做的排他访问，返回是否有冲突。无借用局部的输入不做额外工作。
+/// 报告语句对持有中借用局部的根所做的冲突访问（排他访问对任一持有，共享读取对独占持有），返回是否
+/// 有冲突。无借用局部的输入不做额外工作。
 pub(super) fn conflicts(
     input: &Input,
     state: &FlowState,
@@ -138,12 +147,12 @@ pub(super) fn transfer(
             source,
             exclusive,
         } => {
-            if values[source.local] != Availability::Present {
-                let rejection = (source.span, source.local, "LOAN_UNAVAILABLE", None);
-                emit(FlowEvent::Rejected(rejection));
-            } else if exclusive && !super::loan::writable(&input.locals[source.local], None, false)
-            {
+            // 与 Inout 实参相同，不可写先于不可用。
+            if exclusive && !super::loan::writable(&input.locals[source.local], None, false) {
                 let rejection = (source.span, source.local, "LOAN_IMMUTABLE", None);
+                emit(FlowEvent::Rejected(rejection));
+            } else if values[source.local] != Availability::Present {
+                let rejection = (source.span, source.local, "LOAN_UNAVAILABLE", None);
                 emit(FlowEvent::Rejected(rejection));
             }
             set_slot(held, borrow, Availability::Present);
