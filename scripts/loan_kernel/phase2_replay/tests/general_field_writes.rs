@@ -149,6 +149,16 @@ fn a_write_needs_an_available_root_and_leaves_it_available() {
 fn a_write_conflicts_with_a_whole_root_borrow_local() {
     for (function, expected) in [
         ("fun f() { $C borrow val x = c; look(x); c.n = 5 }", None),
+        // 借用局部借字段时只与同一字段的写入冲突（持有表按字段记录）：前端接受与 L0135 `c.n`。
+        ("fun f() { $C borrow val x = c.k; c.n = 5; lookn(x) }", None),
+        (
+            "fun f() { $C borrow val x = c.n; c.n = 5; lookn(x) }",
+            Some(("LOAN_CONFLICT", 53)),
+        ),
+        (
+            "fun f() { val l = L(mutableListOf<Int>(), 0); for (x in l.xs) { l.n = x } }",
+            None,
+        ),
         // L0135 `c.n`：整根借用局部的派生。
         (
             "fun f() { $C borrow val x = c; borrow val y = x; c.n = 5; look(y) }",
@@ -194,20 +204,6 @@ fn unprojectable_writes_stay_out_of_scope() {
     for (function, reason) in [
         // 前端接受：移动专属字段的写入须回收旧值。
         ("fun f() { $C c.r = R(2) }", "writes a move-only field"),
-        // 前端接受与 L0135 `c.n`：持有表按根记录，字段来源的借用局部会把其他字段的写入一并拒绝。
-        (
-            "fun f() { $C borrow val x = c.k; c.n = 5; lookn(x) }",
-            "field borrow local",
-        ),
-        (
-            "fun f() { $C borrow val x = c.n; c.n = 5; lookn(x) }",
-            "field borrow local",
-        ),
-        // 前端接受：`for` 的来源借用同样以字段开启。
-        (
-            "fun f() { val l = L(mutableListOf<Int>(), 0); for (x in l.xs) { l.n = x } }",
-            "field borrow local",
-        ),
         // 前端接受：调用实参求值之中的写入。
         (
             "fun f() { $C lookn(if (true) { c.n = 1; 0 } else { 0 }) }",

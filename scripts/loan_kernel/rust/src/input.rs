@@ -136,8 +136,9 @@ pub(crate) fn validate_field_table<F: Copy + Ord>(
 pub struct Argument {
     pub local: LocalId,
     pub span: Span,
-    /// 调用实参借用的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
-    /// Inout 实参上，其余操作数一律交付整根。Inout 字段的可写性按字段的可写规则与根判定。
+    /// 操作数落在的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
+    /// Inout 实参、写入与借用局部的来源上，其余操作数一律交付整根。Inout 字段的可写性按字段的
+    /// 可写规则与根判定。
     pub field: Option<FieldPlace>,
     /// 普通 class handle 的 Inout receiver（Guide 08）：callee 独占的是 payload，只要求根能力不是
     /// `Shared`，不要求根可变。只允许出现在调用的第一个实参上，形参为 Inout，实参为整根；其余
@@ -178,8 +179,9 @@ pub enum Op {
         callee: usize,
         arguments: Vec<Argument>,
     },
-    /// 建立借用局部：对 `source` 根的 shared 借用持续到 BorrowClose。派生借用由宿主折算到同一根。
-    /// 持有期间，对根的移动、替换、Own 或 Inout 实参与关闭存储都与之冲突。
+    /// 建立借用局部：对 `source` 根（或其一级字段）的 shared 借用持续到 BorrowClose。派生借用由宿主
+    /// 折算到同一根与字段。持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
+    /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入。
     BorrowOpen {
         borrow: BorrowId,
         source: Argument,

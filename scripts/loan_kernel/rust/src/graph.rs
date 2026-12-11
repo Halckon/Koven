@@ -183,7 +183,7 @@ fn validate_write(input: &Input, place: Argument, span: Span) -> Result<(), Fail
     Ok(())
 }
 
-/// 调用实参的字段身份：同一声明在同一所属类型中只占一个身份与一种可写规则，重叠判定按身份相等进行。
+/// 调用实参、写入与借用局部来源的字段身份：同一声明在同一所属类型中只占一个身份与一种可写规则，重叠判定按身份相等进行。
 fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
     let fields: Vec<FieldPlace> = input
         .blocks
@@ -191,7 +191,7 @@ fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
         .flat_map(|block| &block.statements)
         .flat_map(|statement| match &statement.op {
             Op::CallUnit { arguments, .. } => arguments.as_slice(),
-            Op::Write(place) => std::slice::from_ref(place),
+            Op::Write(place) | Op::BorrowOpen { source: place, .. } => std::slice::from_ref(place),
             _ => &[],
         })
         .filter_map(|argument| argument.field)
@@ -321,8 +321,26 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     validate_call(input, callee, arguments, statement.span, None)?;
                 }
                 // 借用局部按根记录，由下方的借用局部根表统一校验。
-                Op::BorrowOpen { source, .. } if source.field.is_some() || source.receiver => {
-                    return Err(Failure::Invalid("借用局部的来源只能是整个局部"));
+                Op::BorrowOpen { source, .. } if source.receiver => {
+                    return Err(Failure::Invalid("借用局部的来源不带 receiver 标志"));
+                }
+                // 借用局部可借根的一级字段：字段须属于根的类型。
+                Op::BorrowOpen {
+                    source:
+                        Argument {
+                            local,
+                            field: Some(FieldPlace { field, .. }),
+                            ..
+                        },
+                    ..
+                } if input
+                    .locals
+                    .get(local)
+                    .is_some_and(|root| root.ty != field.owner) =>
+                {
+                    return Err(Failure::Invalid(
+                        "borrowed field belongs to a different owner type",
+                    ));
                 }
                 Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
                 Op::Write(place) => validate_write(input, place, statement.span)?,
