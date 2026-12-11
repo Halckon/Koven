@@ -50,7 +50,8 @@ impl Builder<'_> {
                     };
                     operands.push((mode, local, at));
                 }
-                // 移动专属借用形参的共享捕获只读，调用期间没有可冲突的访问（移出它另行报告范围外）。
+                // 未跟踪的移动专属绑定（`for` 元素绑定及以它为根的借用局部）在体内总是可用；共享捕获
+                // 只读，体内的移出与独占使用已由体内检查报告范围外，调用期间没有可冲突的访问。
                 Val::Borrowed if !capture.exclusive => {}
                 _ => return Err("general: lambda captures an unproven value".into()),
             }
@@ -87,7 +88,10 @@ impl Builder<'_> {
         let span = self.src.expression(lambda)?.span();
         let mut captures: Vec<Capture> = Vec::new();
         let mut targets = Vec::new();
-        for (id, node) in self.src.ast.expressions().iter() {
+        // 首次引用按源码区间取，与前端的捕获候选排序一致（只影响主区间）。
+        let mut nodes: Vec<_> = self.src.ast.expressions().iter().collect();
+        nodes.sort_by_key(|(_, node)| (node.span().start(), node.span().end()));
+        for (id, node) in nodes {
             let inner = node.span();
             if inner.start() < span.start() || span.end() < inner.end() || id == lambda {
                 continue;
@@ -193,8 +197,24 @@ impl Builder<'_> {
             if !copyable && !borrowed.contains(&id) && !self.read_member_receiver(id, &borrowed)? {
                 return Err("general: lambda uses a captured value outside a proven read".into());
             }
+            // Copyable 捕获作方法 receiver 时只接受已证明的 Borrow receiver：内建操作的 Inout receiver
+            // 不在 `exclusive_places` 中，不能依赖它们恰好都是移动专属类型。
+            if copyable && self.method_receiver(id)? && !borrowed.contains(&id) {
+                return Err("general: lambda uses a captured value outside a proven read".into());
+            }
         }
         Ok(())
+    }
+
+    /// 名称是否为方法调用（callee 是以它为 receiver 的成员）的 receiver。
+    fn method_receiver(&self, name: ExpressionId) -> Result<bool, String> {
+        let nodes = self.src.ast.expressions();
+        Ok(nodes.iter().any(|(id, node)| {
+            matches!(node.payload(), Expression::Member { receiver, .. } if *receiver == name)
+                && nodes.iter().any(|(_, call)| {
+                    matches!(call.payload(), Expression::Call { callee, .. } if *callee == id)
+                })
+        }))
     }
 
     /// 区间内一般调用的 Borrow 实参（不带 `&`）与 Borrow receiver 表达式。
