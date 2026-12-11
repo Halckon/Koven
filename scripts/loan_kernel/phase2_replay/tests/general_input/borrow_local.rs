@@ -136,11 +136,15 @@ impl Builder<'_> {
     }
 
     /// 借用调用初值 `from` 位置的实参。carrier 调用（Guide 12 N1a）取合同的唯一来源，含标准库被调方
-    /// 与 receiver 来源（来源事实由前端给出）。其余借用调用取前端借用调用来源的保守子集：被调方是
+    /// 与 receiver 来源（来源事实由前端给出）；Map `requireValue` 取 receiver。其余借用调用取前端借用调用来源的保守子集：被调方是
     /// 源码声明，无 receiver，无 Inout 实参。
     fn borrow_local_call(&self, call: ExpressionId) -> Result<ExpressionId, String> {
         if let Some(source) = self.carrier_source(call)? {
             return Ok(source);
+        }
+        // Map `requireValue`（Guide 12）：来源是 receiver。
+        if let Some(found) = self.src.typed.map_require_value(self.src.id(call)) {
+            return Ok(found.receiver().expression());
         }
         let facts = self
             .src
