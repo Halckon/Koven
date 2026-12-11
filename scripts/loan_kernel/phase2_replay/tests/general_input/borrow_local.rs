@@ -114,7 +114,7 @@ impl Builder<'_> {
             field,
             receiver: false,
         };
-        self.push(Op::BorrowOpen { borrow, source }, span);
+        self.push(Op::BorrowOpen { borrow, source, exclusive: false }, span);
         Ok(())
     }
 

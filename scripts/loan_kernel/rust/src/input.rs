@@ -189,6 +189,9 @@ pub enum Op {
     BorrowOpen {
         borrow: BorrowId,
         source: Argument,
+        /// 独占持有（闭包捕获提案 L0，Guide 07 mutating closure 绑定到局部）：持有期间与之重叠的一切
+        /// 访问都冲突，包括读取、复制与开启借用局部；只借整根，要求根可写（同 Inout 实参）。
+        exclusive: bool,
     },
     /// 读取借用局部，要求其仍被持有；用于发现宿主过早放置的关闭。
     BorrowUse(BorrowId),

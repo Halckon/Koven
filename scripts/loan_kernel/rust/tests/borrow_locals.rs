@@ -35,6 +35,7 @@ fn open(borrow: usize, pos: usize) -> (Op, usize) {
     (
         Op::BorrowOpen {
             borrow,
+            exclusive: false,
             source: arg(H, pos),
         },
         pos,
@@ -216,6 +217,7 @@ fn closing_the_root_storage_while_held_conflicts() {
             (
                 Op::BorrowOpen {
                     borrow: 0,
+                    exclusive: false,
                     source: arg(SCOPED, 10),
                 },
                 10,
@@ -397,6 +399,7 @@ fn malformed_open_close_sequences_are_host_errors() {
             Op::BorrowClose(borrow),
             Op::BorrowOpen {
                 borrow,
+                exclusive: false,
                 source: arg(H, 10),
             },
         ] {
