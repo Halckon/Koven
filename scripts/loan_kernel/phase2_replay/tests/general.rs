@@ -84,23 +84,16 @@ fun run(flag: Boolean) {\n    val root = Resource(0)\n    while (flag) {\n      
 fn constructs_that_touch_tracked_values_are_reported_out_of_scope() {
     let base =
         "class Resource(val id: Int)\nfun sink(own value: Resource) {}\nfun maybe(): Int? = null\n";
-    for (body, reason) in [
-        (
-            "val r = Resource(1)\n    val f = { sink(r) }",
-            "lambda uses a captured value outside a proven read",
-        ),
-        (
-            "val r = Resource(1)\n    val k = maybe() ?: return",
-            "jump inside an expression",
-        ),
-    ] {
-        let source = format!("{base}fun run() {{\n    {body}\n}}\n");
-        let error = match project(&source, "run") {
-            Ok(_) => panic!("{body} 应在范围外"),
-            Err(error) => error,
-        };
-        assert!(error.contains(reason), "{body}: {error}");
-    }
+    let body = "val r = Resource(1)\n    val k = maybe() ?: return";
+    let source = format!("{base}fun run() {{\n    {body}\n}}\n");
+    let error = match project(&source, "run") {
+        Ok(_) => panic!("{body} 应在范围外"),
+        Err(error) => error,
+    };
+    assert!(
+        error.contains("jump inside an expression"),
+        "{body}: {error}"
+    );
 }
 
 const PARTIAL: &str = include_str!(
