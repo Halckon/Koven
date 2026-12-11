@@ -27,6 +27,8 @@ pub(super) struct Loan {
     /// 所借的根的一级字段（字段链取第一级，借用调用取来源实参的链，派生借用沿用父借用）；`None`
     /// 为整根，无法按字段投影的链也按整根。内核按字段判定与其他字段访问的重叠。
     pub(super) field: Option<FieldPlace>,
+    /// 闭包局部的持有（闭包捕获 L2）：按 ASAP 在最后一次提到它的语句之后关闭，不要求直线块。
+    pub(super) closure: bool,
 }
 
 impl Builder<'_> {
@@ -107,6 +109,7 @@ impl Builder<'_> {
             scope: self.scopes.len() - 1,
             open: true,
             field,
+            closure: false,
         });
         let source = Argument {
             local,
@@ -114,7 +117,14 @@ impl Builder<'_> {
             field,
             receiver: false,
         };
-        self.push(Op::BorrowOpen { borrow, source, exclusive: false }, span);
+        self.push(
+            Op::BorrowOpen {
+                borrow,
+                source,
+                exclusive: false,
+            },
+            span,
+        );
         Ok(())
     }
 
@@ -225,6 +235,7 @@ impl Builder<'_> {
             if straight {
                 self.end_last_uses(depth, &elements[index + 1..])?;
             }
+            self.end_closure_uses(depth, &elements[index + 1..])?;
         }
         Ok(())
     }
@@ -260,7 +271,11 @@ impl Builder<'_> {
     }
 
     /// 语句中是否有名称引用 `symbol`。
-    fn mentioned(&self, symbol: UnitSymbolId, rest: &[StatementId]) -> Result<bool, String> {
+    pub(super) fn mentioned(
+        &self,
+        symbol: UnitSymbolId,
+        rest: &[StatementId],
+    ) -> Result<bool, String> {
         for &statement in rest {
             let span = self.src.statement(statement)?.span();
             for (_, node) in self.src.ast.expressions().iter() {

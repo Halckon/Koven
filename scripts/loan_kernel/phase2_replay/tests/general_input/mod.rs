@@ -684,6 +684,10 @@ impl Builder<'_> {
         if matches!(kind, lang_frontend::parser::VariableKind::BorrowVal(_)) {
             return self.declare_borrow(symbol, *initializer, span);
         }
+        let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
+        if self.declare_closure(symbol, mutable, *initializer, span)? {
+            return Ok(());
+        }
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);
         };
@@ -695,7 +699,6 @@ impl Builder<'_> {
             // 如 `val y: R? = x`：内核的移交要求同类型。
             return Err("general: moves into a local of another type".into());
         }
-        let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
         let local = self.open_local(symbol, class, mutable, span);
         match value {
             Val::Place(from, at) => self.push(Op::Transfer { from, to: local }, at),
