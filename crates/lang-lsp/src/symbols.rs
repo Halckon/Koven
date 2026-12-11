@@ -105,14 +105,25 @@ pub(crate) fn document_symbols(
             if let Some(callable) = sig.callable() {
                 detail = Some(format_callable_detail(callable, typed, names));
             } else if let Some(nominal) = sig.nominal() {
+                let ast_members = parsed_file
+                    .map(|p| ast_classifier_members(sources, p, decl.root()))
+                    .unwrap_or_default();
+                let ast_full_span = |sel: Span| -> Span {
+                    ast_members
+                        .iter()
+                        .find_map(|(_, _, full, s)| (*s == sel).then_some(*full))
+                        .unwrap_or(sel)
+                };
                 for field in nominal.fields() {
                     if field.span().source_id() == source_id {
-                        children.push(field_symbol(sources, field, typed, names)?);
+                        let full = ast_full_span(field.span());
+                        children.push(field_symbol(sources, field, full, typed, names)?);
                     }
                 }
                 for case in nominal.enum_cases() {
                     if case.name_span().source_id() == source_id {
-                        let r = span_range(sources, case.name_span())?;
+                        let sel = span_range(sources, case.name_span())?;
+                        let full = span_range(sources, ast_full_span(case.name_span()))?;
                         #[allow(deprecated)]
                         children.push(DocumentSymbol {
                             name: case.name().to_owned(),
@@ -120,8 +131,8 @@ pub(crate) fn document_symbols(
                             kind: SymbolKind::ENUM_MEMBER,
                             tags: None,
                             deprecated: None,
-                            range: r,
-                            selection_range: r,
+                            range: full,
+                            selection_range: sel,
                             children: None,
                         });
                     }
@@ -150,14 +161,12 @@ pub(crate) fn document_symbols(
                         });
                     }
                 }
-                if let Some(parsed) = parsed_file {
+                if parsed_file.is_some() {
                     let unit_names = names
                         .source_units()
                         .iter()
                         .find(|u| u.source_unit() == source_unit);
-                    for (name, kind, full, sel) in
-                        ast_classifier_members(sources, parsed, decl.root())
-                    {
+                    for (name, kind, full, sel) in ast_members {
                         if kind == AstMemberKind::Constant {
                             let r = span_range(sources, full)?;
                             let sr = span_range(sources, sel)?;
@@ -581,10 +590,12 @@ fn matches_query(name: &str, needle_lower: &str) -> bool {
 fn field_symbol(
     sources: &SourceMap,
     field: &UnitFieldSignature,
+    full_span: Span,
     typed: &CompilationUnitTypes,
     names: &lang_frontend::name_resolution::CompilationUnitNames,
 ) -> Result<DocumentSymbol, PositionMappingError> {
-    let range = span_range(sources, field.span())?;
+    let range = span_range(sources, full_span)?;
+    let selection_range = span_range(sources, field.span())?;
     let detail = format_unit_type(field.ty(), typed, names);
     #[allow(deprecated)]
     Ok(DocumentSymbol {
@@ -594,7 +605,7 @@ fn field_symbol(
         tags: None,
         deprecated: None,
         range,
-        selection_range: range,
+        selection_range,
         children: None,
     })
 }

@@ -1,5 +1,7 @@
 //! LSP IDE 语义查询：Hover、Inlay Hints 与 Rename 校验/准备。
 
+mod member_hover;
+
 use std::collections::BTreeMap;
 
 use lang_frontend::{
@@ -57,26 +59,41 @@ pub(crate) fn hover_at(
         let Ok(target_text) = sources.source_text(target_source_id) else {
             continue;
         };
-        let ref_expr_type = if source_unit != target.source_unit || ref_span != target.span {
-            typed.and_then(|t| {
-                let parsed = parsed_files
-                    .iter()
-                    .find(|p| p.source_id() == ref_span.source_id())?;
-                parsed
-                    .ast()
-                    .expressions()
-                    .iter()
-                    .find_map(|(expr_id, node)| {
-                        matches!(
-                            node.payload(),
-                            Expression::Member { name_span, .. } if *name_span == ref_span
-                        )
-                        .then(|| t.expression_type(UnitExpressionId::new(source_unit, expr_id)))
-                        .flatten()
-                    })
-            })
+        let (ref_expr_type, ref_receiver_type) = if source_unit != target.source_unit
+            || ref_span != target.span
+        {
+            typed
+                .and_then(|t| {
+                    let parsed = parsed_files
+                        .iter()
+                        .find(|p| p.source_id() == ref_span.source_id())?;
+                    parsed
+                        .ast()
+                        .expressions()
+                        .iter()
+                        .find_map(|(expr_id, node)| {
+                            let Expression::Member {
+                                receiver,
+                                name_span,
+                                ..
+                            } = node.payload()
+                            else {
+                                return None;
+                            };
+                            (*name_span == ref_span).then(|| {
+                                (
+                                    t.expression_type(UnitExpressionId::new(source_unit, expr_id)),
+                                    t.expression_type(UnitExpressionId::new(
+                                        source_unit,
+                                        *receiver,
+                                    )),
+                                )
+                            })
+                        })
+                })
+                .unwrap_or((None, None))
         } else {
-            None
+            (None, None)
         };
         let (signature, doc_comment) = describe_target(
             names,
@@ -86,6 +103,7 @@ pub(crate) fn hover_at(
             target.span,
             target_text,
             ref_expr_type,
+            ref_receiver_type,
         );
         if let Some(sig) = signature {
             if !signatures.contains(&sig) {
@@ -245,6 +263,7 @@ pub(crate) fn prepare_rename_at(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn describe_target(
     names: &CompilationUnitNames,
     typed: Option<&CompilationUnitTypes>,
@@ -253,6 +272,7 @@ fn describe_target(
     target_span: Span,
     target_text: &str,
     ref_expr_type: Option<UnitTypeId>,
+    ref_receiver_type: Option<UnitTypeId>,
 ) -> (Option<String>, Option<String>) {
     // 1. Top-level or member declaration
     if let Some(decl) = names
@@ -316,7 +336,17 @@ fn describe_target(
                 .iter()
                 .find(|p| p.source_id() == target_span.source_id())
                 .and_then(|p| find_function_item_span(p, target_span));
-            let header = extract_declaration_header(target_text, ast_span, target_span.start());
+            let raw_header = extract_declaration_header(target_text, ast_span, target_span.start());
+            let substituted = typed.zip(ref_receiver_type).and_then(|(t, recv_ty)| {
+                member_hover::format_substituted_member_hover(
+                    t,
+                    names,
+                    target_span,
+                    recv_ty,
+                    &raw_header,
+                )
+            });
+            let header = substituted.unwrap_or(raw_header);
             if !header.is_empty() {
                 let docs = extract_leading_doc_comment(
                     target_text,
