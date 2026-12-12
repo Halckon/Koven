@@ -173,7 +173,7 @@ impl StandardPrimitiveKind {
             Self::CopySlice => (&[B(String), B(Int), B(Int)], B(String)),
             Self::NetTcpOpen => (&[B(Long), B(Long), B(Int)], B(Long)),
             Self::NetAdopt => (&[B(Long)], NetHandle),
-            Self::NetLocalAddr => (&[NetHandle, B(Int)], B(Long)),
+            Self::NetLocalAddr => (&[B(Long), B(Int)], B(Long)),
             Self::NetClose => (&[NetHandle], B(Int)),
         }
     }

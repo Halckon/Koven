@@ -9,6 +9,8 @@ pub(super) struct RuntimeRequirements {
     pub(super) needs_stderr_write: bool,
     /// SPEC-0926：任一 `koven.io.File` 原语。
     pub(super) needs_file: bool,
+    /// SPEC-0927：任一 `koven.net` 原语或 `NetHandle` 析构。
+    pub(super) needs_net: bool,
     pub(super) needs_free: bool,
     /// ADR-0033: an empty String literal points at the shared non-null sentinel.
     pub(super) needs_empty_string: bool,
@@ -35,6 +37,7 @@ impl RuntimeRequirements {
             needs_stdout_write: false,
             needs_stderr_write: false,
             needs_file: false,
+            needs_net: false,
             needs_free: false,
             needs_empty_string: false,
             needs_threads: false,
@@ -205,6 +208,9 @@ impl RuntimeRequirements {
                     Operation::File(_) => {
                         requirements.needs_file = true;
                         requirements.needs_abort = true;
+                    }
+                    Operation::Net(_) => {
+                        requirements.needs_net = true;
                     }
                     Operation::PrintString { .. } => {
                         requirements.needs_print = true;
@@ -425,6 +431,11 @@ impl RuntimeRequirements {
             Some(SsaTypeKind::ChannelEndpoint { .. }) => {
                 self.needs_channels = true;
                 lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::ChannelEndpoint
+            }
+            // SPEC-0927：析构安静关闭描述符。
+            Some(SsaTypeKind::NetHandle) => {
+                self.needs_net = true;
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::NetHandle
             }
             Some(SsaTypeKind::Opaque { .. }) => {
                 lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::Opaque

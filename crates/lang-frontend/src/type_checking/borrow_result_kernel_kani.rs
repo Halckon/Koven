@@ -233,7 +233,10 @@ fn verify_text_primitive_signatures_exhaustive() {
         }
         StandardPrimitiveKind::NetLocalAddr => {
             assert_eq!(params.len(), 2);
-            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(
+                params[0],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
             assert!(matches!(
                 result,
                 PrimitiveOperandType::Builtin(BuiltinType::Long)

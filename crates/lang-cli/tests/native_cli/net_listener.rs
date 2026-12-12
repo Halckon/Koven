@@ -1,0 +1,291 @@
+//! SPEC-0927：`TcpListener` 在真实宿主 socket 上的 bind、失败分类与描述符释放。
+//!
+//! 用户代码今天还不能把 listener 从 `Result` 中按值移出（E3 交接 C7），所以程序只借用
+//! `r.success`，由作用域结束关闭。覆盖：bind 与关闭、`localAddr` 的真实地址、bind 失败时不留下
+//! 描述符、失败分类为 `AddressInUse`/`Unsupported`。描述符泄漏用低 `RLIMIT_NOFILE` 观察：
+//! 若 drop 或失败路径漏关描述符，循环会在几十次内遇到 EMFILE 并报 Other。
+use std::{
+    ffi::OsStr,
+    net::{Ipv6Addr, SocketAddrV6, TcpListener as HostListener},
+    os::unix::process::CommandExt,
+    path::PathBuf,
+    process::{Command, Output},
+};
+
+use super::{TestDirectory, assert_both_native_entries, run};
+
+/// 低于循环次数的描述符上限；stdin/stdout/stderr 之外只够少量同时打开的 socket。
+const DESCRIPTOR_LIMIT: u64 = 32;
+
+/// 构建单文件程序，返回可执行文件路径（目录随返回值存活）。
+fn build(source_text: &str) -> (TestDirectory, PathBuf) {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    std::fs::write(&source, source_text).unwrap();
+    let executable = directory.join("main");
+    let built = run([
+        OsStr::new("build"),
+        source.as_os_str(),
+        OsStr::new("-o"),
+        executable.as_os_str(),
+    ]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    (directory, executable)
+}
+
+/// 构建单文件程序，在 `RLIMIT_NOFILE = DESCRIPTOR_LIMIT` 下运行。
+fn run_with_descriptor_limit(source_text: &str) -> Output {
+    let (_directory, executable) = build(source_text);
+    let mut command = Command::new(&executable);
+    // SAFETY: setrlimit is async-signal-safe and only touches the child process.
+    unsafe {
+        command.pre_exec(|| {
+            let limit = libc::rlimit {
+                rlim_cur: DESCRIPTOR_LIMIT as libc::rlim_t,
+                rlim_max: DESCRIPTOR_LIMIT as libc::rlim_t,
+            };
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    command.output().expect("program must start")
+}
+
+/// 宿主分配一个当前空闲的回环端口；返回后端口立即释放。
+fn free_port() -> u16 {
+    HostListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("host loopback must be available")
+        .port()
+}
+
+#[test]
+fn bind_loopback_and_close_at_scope_end_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+import koven.net.*
+
+fun main(): Unit {
+    val r = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))
+    if (r is Ok) {
+        println("bound")
+    } else {
+        println("bind failed")
+    }
+}
+"#,
+        b"bound\n",
+    );
+}
+
+#[test]
+fn listeners_dropped_at_scope_end_release_their_descriptors() {
+    let output = run_with_descriptor_limit(
+        r#"
+import koven.net.*
+
+fun main(): Unit {
+    var bound = 0
+    var round = 0
+    while (round < 200) {
+        val r = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))
+        if (r is Ok) {
+            bound = bound + 1
+        }
+        round = round + 1
+    }
+    println("${bound}")
+}
+"#,
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"200\n", "{output:?}");
+}
+
+#[test]
+fn bind_to_a_port_in_use_reports_address_in_use_without_leaking() {
+    let port = free_port();
+    let output = run_with_descriptor_limit(&format!(
+        r#"
+import koven.net.*
+
+fun kindName(error: NetError): String = when (error.kind) {{
+    NetErrorKind.AddressInUse -> "in-use"
+    NetErrorKind.Other -> "other"
+    else -> "unexpected"
+}}
+
+fun describe(error: NetError): String = kindName(error) + " | " + "${{error}}"
+
+fun main(): Unit {{
+    val addr = SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), {port}u)
+    val held = TcpListener.bind(addr)
+    if (held is Ok) {{
+        println("held")
+    }}
+    var inUse = 0
+    var round = 0
+    while (round < 100) {{
+        val again = TcpListener.bind(addr)
+        when (again) {{
+            is Ok -> println("unexpected success")
+            is Err -> if (kindName(again.error) == "in-use") {{ inUse = inUse + 1 }}
+        }}
+        round = round + 1
+    }}
+    println("${{inUse}}")
+    val last = TcpListener.bind(addr)
+    when (last) {{
+        is Ok -> println("unexpected success")
+        is Err -> println(describe(last.error))
+    }}
+}}
+"#
+    ));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let expected =
+        format!("held\n100\nin-use | TcpListener.bind 127.0.0.1:{port}: address already in use\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        expected,
+        "{output:?}"
+    );
+}
+
+/// 借用 listener 打印 `localAddr`；`bind` 失败时打印错误分类。
+fn local_addr_program(ip: &str, port: u16) -> String {
+    format!(
+        r#"
+import koven.net.*
+
+fun kindName(error: NetError): String = when (error.kind) {{
+    NetErrorKind.Unsupported -> "unsupported"
+    NetErrorKind.AddressInUse -> "in-use"
+    else -> "other"
+}}
+
+fun show(listener: TcpListener): Unit {{
+    val addr = listener.localAddr()
+    when (addr) {{
+        is Ok -> println(formatAddr(addr.success))
+        is Err -> println("localAddr " + kindName(addr.error))
+    }}
+}}
+
+fun formatAddr(addr: SocketAddr): String = "${{addr}}"
+
+fun main(): Unit {{
+    val r = TcpListener.bind(SocketAddr({ip}, {port}u))
+    when (r) {{
+        is Ok -> show(r.success)
+        is Err -> println("bind " + kindName(r.error))
+    }}
+}}
+"#
+    )
+}
+
+#[test]
+fn local_addr_reports_the_kernel_assigned_ipv4_port() {
+    let program = local_addr_program("IpAddr.V4(127u, 0u, 0u, 1u)", 0);
+    let (_directory, executable) = build(&program);
+    let output = Command::new(&executable).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let port: u16 = text
+        .trim_end()
+        .strip_prefix("127.0.0.1:")
+        .and_then(|port| port.parse().ok())
+        .unwrap_or_else(|| panic!("unexpected localAddr output {text:?}"));
+    assert_ne!(
+        port, 0,
+        "port 0 must be replaced by the kernel-assigned port"
+    );
+
+    let fixed = free_port();
+    let program = local_addr_program("IpAddr.V4(127u, 0u, 0u, 1u)", fixed);
+    assert_both_native_entries(&program, format!("127.0.0.1:{fixed}\n").as_bytes());
+}
+
+/// 宿主有 IPv6 回环时检查真实地址；没有 IPv6 协议族时检查 `Unsupported` 分类
+/// （SPEC-0927 §5 把它记为环境阻塞，不当作 IPv6 通过）。
+#[test]
+fn ipv6_loopback_binds_or_reports_unsupported() {
+    let program = local_addr_program("IpAddr.V6(0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u)", 0);
+    let (_directory, executable) = build(&program);
+    let output = Command::new(&executable).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    match HostListener::bind(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0)) {
+        Ok(_) => {
+            let port: u16 = text
+                .trim_end()
+                .strip_prefix("[::1]:")
+                .and_then(|port| port.parse().ok())
+                .unwrap_or_else(|| panic!("unexpected localAddr output {text:?}"));
+            assert_ne!(port, 0);
+        }
+        Err(error) if error.raw_os_error() == Some(libc::EAFNOSUPPORT) => {
+            eprintln!("environment blocked: host has no IPv6");
+            assert_eq!(text, "bind unsupported\n");
+        }
+        Err(error) => eprintln!("environment blocked: host IPv6 loopback unavailable: {error}"),
+    }
+}
+
+/// 用户源不能命名 token 或原语、不能伪造或拆开 listener、不能读私有描述符副本，
+/// 关闭后再用是 use-after-move（SPEC-0927 §3 的源码边界）。
+#[test]
+fn user_source_cannot_reach_the_token_or_descriptor_copy() {
+    for (name, body, code, snippet) in [
+        (
+            "token type",
+            "fun keep(h: NetHandle): Unit {}\nfun main(): Unit {}",
+            "L0080",
+            "unresolved name",
+        ),
+        (
+            "primitives",
+            "fun main(): Unit { val s = netClose(netAdopt(3L)) }",
+            "L0080",
+            "unresolved name",
+        ),
+        (
+            "forged owner",
+            "fun main(): Unit { val l = TcpListener(0L, 3L) }",
+            "L0084",
+            "does not match",
+        ),
+        (
+            "destructuring",
+            "fun take(l: TcpListener): Unit { val (h, d) = l }\nfun main(): Unit {}",
+            "L0080",
+            "destructuring field",
+        ),
+        (
+            "descriptor copy",
+            "fun fd(l: TcpListener): Long = l.descriptor\nfun main(): Unit {}",
+            "L0080",
+            "private",
+        ),
+        (
+            "close twice",
+            "fun twice(own l: TcpListener): Unit { val a = l.close(); val b = l.close() }\nfun main(): Unit {}",
+            "L0131",
+            "moved",
+        ),
+    ] {
+        let directory = TestDirectory::create();
+        let source = directory.join("main.ko");
+        std::fs::write(&source, format!("import koven.net.*\n{body}\n")).unwrap();
+        let output = run([OsStr::new("check"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {stderr}");
+        assert!(
+            stderr.contains(&format!("error[{code}]")) && stderr.contains(snippet),
+            "{name}: {stderr}"
+        );
+    }
+}

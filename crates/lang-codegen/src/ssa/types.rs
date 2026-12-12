@@ -203,7 +203,8 @@ impl Module {
         match self.type_kind(id)? {
             SsaTypeKind::ScopedOwningCallable
             | SsaTypeKind::Thread { .. }
-            | SsaTypeKind::ChannelEndpoint { .. } => Some(Ownership::MoveOnly),
+            | SsaTypeKind::ChannelEndpoint { .. }
+            | SsaTypeKind::NetHandle => Some(Ownership::MoveOnly),
             SsaTypeKind::Unit
             | SsaTypeKind::Uninhabited
             | SsaTypeKind::Boolean
