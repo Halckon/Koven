@@ -43,7 +43,7 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
     - receiver 为具名 owned 局部或 `Value` 形参；
     - 根为 MoveOnly enum（`box_enum_type`）；
     - receiver 不经 `this` 或借用 case。
-- **refine build**（`build/tagged.rs::take_case_payload`），依次执行：
+- **refine build**（`build/case_payload_take.rs::take_case_payload`，由 `build/tagged.rs::enum_projection` 调用），依次执行：
   - 对同一 owner 重做精确 tag 测试，假边 `Abort(UnmatchedWhen)`。原因：verifier 要求 `TaggedTake` 来自正边，`!is` 提前离开的流事实不直接给出该边。
   - `TaggedTake` 取出 payload 聚合，再用 `AggregateExplode` 拆成各分量。
   - 返回目标分量，其余 MoveOnly 分量当场 `Drop`；Copyable 分量不 drop，否则 verifier 报 DropCopyable。
