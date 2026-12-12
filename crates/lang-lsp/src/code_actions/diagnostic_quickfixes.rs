@@ -1,5 +1,9 @@
 //! 诊断驱动 QuickFix 统一分发器（保持 `code_actions.rs` 精简在千行红线以内）。
 
+mod closure_move_actions;
+mod delegation_actions;
+mod loop_jump_actions;
+
 use lang_frontend::{
     name_resolution::{CompilationUnitNames, SourceUnitId},
     parser::ParsedFile,
@@ -16,7 +20,7 @@ use super::{
     safe_member_actions, top_level_const_actions, when_exhaustive_actions, when_structural_actions,
 };
 
-/// 汇总调用各类诊断驱动 QuickFix（`L0175`/`L0111`/`L0108`-`L0110`/`L0098`/`L0120`/`L0122`/`L0134`/`L0100`/`L0167`/`L0118`/`L0087`）。
+/// 汇总调用各类诊断驱动 QuickFix（`L0175`/`L0111`/`L0108`-`L0110`/`L0098`/`L0120`/`L0122`/`L0134`/`L0100`/`L0167`/`L0118`/`L0087`/`L0103`/`L0137`/`L0142`）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_diagnostic_quickfixes(
     snapshot: &UnitAnalysisSnapshot,
@@ -179,6 +183,44 @@ pub(super) fn add_diagnostic_quickfixes(
         parsed,
         sources,
         source_unit,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    delegation_actions::add_delegation_target_l0103_quickfixes(
+        snapshot,
+        parsed,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    closure_move_actions::add_borrowed_closure_l0137_quickfixes(
+        snapshot,
+        typed,
+        names,
+        parsed,
+        sources,
+        source_unit,
+        source_id,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    loop_jump_actions::add_loop_jump_l0142_quickfixes(
+        snapshot,
+        parsed,
+        sources,
         source_id,
         text,
         uri,
