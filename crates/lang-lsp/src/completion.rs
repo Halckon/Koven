@@ -3,6 +3,7 @@
 mod companion_constants;
 pub(crate) mod intrinsic_members;
 mod member_completions;
+mod override_completion;
 mod snippet_context;
 mod super_interface;
 
@@ -118,6 +119,21 @@ fn compute_completions(
         }
         _ => ("", tokens.as_slice(), clamped),
     };
+
+    // Check if preceded by `override` (or `override fun`) inside an implementing nominal type.
+    if let Some(override_ctx) = override_completion::detect_override_context(before_prefix)
+        && let Some(items) = override_completion::override_completions(
+            snapshot,
+            source_unit,
+            source_id,
+            text,
+            override_ctx,
+            erase_end,
+            prefix,
+        )
+    {
+        return items;
+    }
 
     // Check if preceded by `.` or `?.` -> member / companion / enum / package completion.
     if let Some(dot) = before_prefix.last()

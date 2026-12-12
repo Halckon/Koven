@@ -1,6 +1,8 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
 mod interface_stubs;
+mod mutability_refactor;
+mod null_safety_refactors;
 mod safe_member_actions;
 mod unused_imports;
 
@@ -363,12 +365,41 @@ pub(crate) fn code_actions(
         }
     }
 
-    // 2b. Refactor: Replace unnecessary `?.` with `.` on non-nullable receivers.
+    // 2b. Refactor: Replace unnecessary `?.` with `.` on non-nullable receivers,
+    //     null-safety `if`/`?:`/`?.` conversions (§875), and local `val`/`var` toggle (§876).
     if allow_refactor
         && let Some(typed) = snapshot.typed()
         && let Some(parsed) = parsed_file
     {
         safe_member_actions::add_unnecessary_safe_call_refactors(
+            typed,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        null_safety_refactors::add_null_safety_refactors(
+            snapshot,
+            typed,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        mutability_refactor::add_mutability_toggle_refactors(
+            snapshot,
             typed,
             parsed,
             sources,
@@ -466,7 +497,10 @@ fn is_constructible_classifier(
     }
 }
 
-fn symbol_name_in_unit(names: &CompilationUnitNames, sym: UnitSymbolId) -> Option<String> {
+pub(crate) fn symbol_name_in_unit(
+    names: &CompilationUnitNames,
+    sym: UnitSymbolId,
+) -> Option<String> {
     names
         .source_units()
         .iter()
@@ -482,7 +516,7 @@ fn symbol_name_in_unit(names: &CompilationUnitNames, sym: UnitSymbolId) -> Optio
 
 /// 按当前文件的作用域/导入别名格式化类型文本，确保插入后可准确解析回原声明。
 #[allow(clippy::too_many_arguments)]
-fn format_type_in_scope(
+pub(crate) fn format_type_in_scope(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
