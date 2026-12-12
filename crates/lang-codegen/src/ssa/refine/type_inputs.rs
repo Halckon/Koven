@@ -19,9 +19,9 @@ pub(in crate::ssa) fn prepare_types(
         ) {
             let inner = types.intern(module, inputs.typed, ty, inputs.span)?;
             if let Some(carrier) = proof.edge.inline_carrier.filter(|_| ty == proof.resource) {
-                if !module
+                if module
                     .inline_nullable(carrier)
-                    .is_some_and(|(expected, _)| expected == inner)
+                    .is_none_or(|(expected, _)| expected != inner)
                 {
                     return Err(crate::ssa::lowering_support::error(
                         crate::ssa::lowering_support::LoweringErrorKind::InvalidModel,
