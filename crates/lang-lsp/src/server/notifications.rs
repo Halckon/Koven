@@ -1,15 +1,22 @@
-//! `workspace/didChangeWatchedFiles` 热重载处理（独立拆分以保持 `server.rs` 精简）。
+//! 磁盘工作区的成员选择、文件监听与热重载。
 
 use std::collections::BTreeMap;
 
 use lsp_server::{Connection, Notification};
-use lsp_types::{DidChangeWatchedFilesParams, FileChangeType, InitializeParams};
+use lsp_types::{
+    DidChangeWatchedFilesParams, FileChangeType, InitializeParams, Uri,
+    notification::{DidChangeConfiguration, Notification as _},
+};
+use serde_json::Value;
 
 use super::{
     NotificationError, OpenDocument, ServerOptions, SessionState, publish, publish_document,
     publish_unit,
 };
-use crate::{unit_session::UnitSession, workspace_manifest};
+use crate::{
+    unit_session::UnitSession,
+    workspace_manifest::{self, WorkspaceManifestError},
+};
 
 fn collect_open_overlays(docs: &BTreeMap<String, OpenDocument>) -> BTreeMap<String, (i32, String)> {
     let mut overlays = BTreeMap::new();
@@ -50,121 +57,77 @@ fn is_workspace_reload_event(ev: &lsp_types::FileEvent, state: &SessionState) ->
     false
 }
 
-pub(super) fn handle_watched_files(
+pub(super) fn discover(
+    params: &InitializeParams,
+    member: &Value,
+) -> Result<Option<crate::source_set::SourceSetConfig>, WorkspaceManifestError> {
+    let name = match member {
+        Value::Null => None,
+        Value::String(name) if !name.trim().is_empty() => Some(name.as_str()),
+        _ => {
+            return Err(WorkspaceManifestError::MultiProject(
+                "koven.member must be a non-empty string or null".to_owned(),
+            ));
+        }
+    };
+    workspace_manifest::discover_source_set(params, name)
+}
+
+pub(super) fn report_discovery_error(
+    connection: &Connection,
+    error: WorkspaceManifestError,
+) -> Result<(), super::ServerError> {
+    match error {
+        WorkspaceManifestError::Invalid(message) => super::send_log(
+            connection,
+            format!("workspace project.toml discovery skipped: {message}"),
+        ),
+        error => show_error(connection, error.to_string()),
+    }
+}
+
+fn show_error(connection: &Connection, message: String) -> Result<(), super::ServerError> {
+    super::send_notification(
+        connection,
+        "window/showMessage",
+        serde_json::to_value(lsp_types::ShowMessageParams {
+            typ: lsp_types::MessageType::ERROR,
+            message,
+        })?,
+    )
+}
+
+pub(super) fn handle_workspace(
     connection: &Connection,
     notification: Notification,
     state: &mut SessionState,
     options: ServerOptions,
     initialize_params: &InitializeParams,
+    member: &mut Value,
 ) -> Result<(), NotificationError> {
+    if notification.method == DidChangeConfiguration::METHOD {
+        let Some(candidate) = notification.params.pointer("/settings/koven/member") else {
+            return Ok(());
+        };
+        // 仅在新成员的分析快照就绪后提交选择，失败后文件事件继续使用原成员。
+        match reload(connection, state, options, initialize_params, candidate) {
+            Ok(()) => *member = candidate.clone(),
+            Err(error) => show_error(connection, error.to_string())?,
+        }
+        return Ok(());
+    }
     let params: DidChangeWatchedFilesParams = serde_json::from_value(notification.params)?;
     let needs_full_reload = params
         .changes
         .iter()
         .any(|ev| is_workspace_reload_event(ev, state));
     if needs_full_reload {
-        let discovered = match workspace_manifest::discover_source_set(initialize_params) {
-            Ok(discovered) => discovered,
-            Err(error @ workspace_manifest::WorkspaceManifestError::MultiProject) => {
-                // The old unit has no meaning under the new graph. Withdraw its diagnostics
-                // before closing the session, including separately opened fallback documents.
-                let docs = match state {
-                    SessionState::SingleDocument(docs) => docs,
-                    SessionState::Unit { session, fallback } => {
-                        for uri in session.base_uris() {
-                            publish(
-                                connection,
-                                uri.clone(),
-                                session.open_document_version(uri),
-                                Vec::new(),
-                            )?;
-                        }
-                        fallback
-                    }
-                };
-                for (key, doc) in docs {
-                    let uri = key.parse().map_err(|_| {
-                        super::ServerError::Internal("invalid open document URI".to_owned())
-                    })?;
-                    publish(connection, uri, Some(doc.version()), Vec::new())?;
+        if let Err(error) = reload(connection, state, options, initialize_params, member) {
+            match error {
+                NotificationError::Discovery(error) if !matches!(state, SessionState::Unit { session, .. } if session.is_graph()) => {
+                    report_discovery_error(connection, error)?
                 }
-                super::send_notification(
-                    connection,
-                    "window/showMessage",
-                    serde_json::to_value(lsp_types::ShowMessageParams {
-                        typ: lsp_types::MessageType::ERROR,
-                        message: error.to_string(),
-                    })?,
-                )?;
-                return Err(NotificationError::UnsupportedProjectGraph);
-            }
-            Err(error) => {
-                let _ = super::send_log(
-                    connection,
-                    format!("workspace project.toml reload skipped: {error}"),
-                );
-                return Ok(());
-            }
-        };
-        let Some(new_config) = discovered else {
-            if let SessionState::Unit { session, fallback } = state {
-                let (open_docs, closed_uris) = session.partition_uris();
-                for closed in closed_uris {
-                    publish(connection, closed, None, Vec::new())?;
-                }
-                let mut docs = std::mem::take(fallback);
-                for detached in open_docs {
-                    let doc =
-                        OpenDocument::analyze(&detached.uri, detached.version, &detached.text)?;
-                    publish_document(connection, &detached.uri, &doc, options.diagnostic_context)?;
-                    docs.insert(detached.uri.as_str().to_owned(), doc);
-                }
-                *state = SessionState::SingleDocument(docs);
-            }
-            return Ok(());
-        };
-        match state {
-            SessionState::Unit { session, fallback } => {
-                let extra_overlays = collect_open_overlays(fallback);
-                let outcome = session.rebuild_from_config(
-                    new_config,
-                    extra_overlays,
-                    options.workspace_manifest,
-                )?;
-                let publications = outcome.session.publications()?;
-                for removed in outcome.removed_closed_uris {
-                    publish(connection, removed, None, Vec::new())?;
-                }
-                for p in &publications {
-                    fallback.remove(p.uri.as_str());
-                }
-                publish_unit(connection, &publications)?;
-                for detached in outcome.detached_open_docs {
-                    let doc =
-                        OpenDocument::analyze(&detached.uri, detached.version, &detached.text)?;
-                    publish_document(connection, &detached.uri, &doc, options.diagnostic_context)?;
-                    fallback.insert(detached.uri.as_str().to_owned(), doc);
-                }
-                **session = outcome.session;
-            }
-            SessionState::SingleDocument(docs) => {
-                let initial_overlays = collect_open_overlays(docs);
-                let rebuilt = UnitSession::new_with_overlays(
-                    new_config,
-                    initial_overlays,
-                    options.diagnostic_context,
-                    options.workspace_manifest,
-                )?;
-                let publications = rebuilt.publications()?;
-                publish_unit(connection, &publications)?;
-                let mut fallback = std::mem::take(docs);
-                for p in &publications {
-                    fallback.remove(p.uri.as_str());
-                }
-                *state = SessionState::Unit {
-                    session: Box::new(rebuilt),
-                    fallback,
-                };
+                error => show_error(connection, error.to_string())?,
             }
         }
         return Ok(());
@@ -188,6 +151,96 @@ pub(super) fn handle_watched_files(
         {
             publish_unit(connection, update.publications())?;
             session.commit(update);
+        }
+    }
+    Ok(())
+}
+
+/// 先分析所有脱离成员的打开文档，任何一份失败都保留原会话及其 overlay。
+fn prepare_detached(
+    detached: Vec<crate::unit_session::DetachedOpenDoc>,
+) -> Result<Vec<(Uri, OpenDocument)>, NotificationError> {
+    detached
+        .into_iter()
+        .map(|doc| {
+            let analysis = OpenDocument::analyze(&doc.uri, doc.version, &doc.text)?;
+            Ok((doc.uri, analysis))
+        })
+        .collect()
+}
+
+fn reload(
+    connection: &Connection,
+    state: &mut SessionState,
+    options: ServerOptions,
+    initialize_params: &InitializeParams,
+    member: &Value,
+) -> Result<(), NotificationError> {
+    let discovered = discover(initialize_params, member).map_err(NotificationError::Discovery)?;
+    let Some(new_config) = discovered else {
+        if let SessionState::Unit { session, fallback } = state {
+            let (open_docs, closed_uris) = session.partition_uris();
+            let detached = prepare_detached(open_docs)?;
+            for closed in closed_uris {
+                publish(connection, closed, None, Vec::new())?;
+            }
+            for (uri, doc) in &detached {
+                publish_document(connection, uri, doc, options.diagnostic_context)?;
+            }
+            fallback.extend(
+                detached
+                    .into_iter()
+                    .map(|(uri, doc)| (uri.as_str().to_owned(), doc)),
+            );
+            *state = SessionState::SingleDocument(std::mem::take(fallback));
+        }
+        return Ok(());
+    };
+    match state {
+        SessionState::Unit { session, fallback } => {
+            let extra_overlays = collect_open_overlays(fallback);
+            let outcome = session.rebuild_from_config(
+                new_config,
+                extra_overlays,
+                options.workspace_manifest,
+            )?;
+            let publications = outcome.session.publications()?;
+            let detached = prepare_detached(outcome.detached_open_docs)?;
+            for removed in outcome.removed_closed_uris {
+                publish(connection, removed, None, Vec::new())?;
+            }
+            publish_unit(connection, &publications)?;
+            for (uri, doc) in &detached {
+                publish_document(connection, uri, doc, options.diagnostic_context)?;
+            }
+            for p in &publications {
+                fallback.remove(p.uri.as_str());
+            }
+            fallback.extend(
+                detached
+                    .into_iter()
+                    .map(|(uri, doc)| (uri.as_str().to_owned(), doc)),
+            );
+            **session = outcome.session;
+        }
+        SessionState::SingleDocument(docs) => {
+            let initial_overlays = collect_open_overlays(docs);
+            let rebuilt = UnitSession::new_with_overlays(
+                new_config,
+                initial_overlays,
+                options.diagnostic_context,
+                options.workspace_manifest,
+            )?;
+            let publications = rebuilt.publications()?;
+            publish_unit(connection, &publications)?;
+            let mut fallback = std::mem::take(docs);
+            for p in &publications {
+                fallback.remove(p.uri.as_str());
+            }
+            *state = SessionState::Unit {
+                session: Box::new(rebuilt),
+                fallback,
+            };
         }
     }
     Ok(())

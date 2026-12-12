@@ -16,14 +16,14 @@ use crate::source_set::SourceSetConfig;
 #[derive(Debug)]
 pub(crate) enum WorkspaceManifestError {
     Invalid(String),
-    MultiProject,
+    MultiProject(String),
 }
 
 impl fmt::Display for WorkspaceManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(message) => f.write_str(message),
-            Self::MultiProject => f.write_str("multi-project analysis requires initializationOptions.koven.sourceGraph; use kovenc source-set --project <member/project.toml> --graph"),
+            Self::MultiProject(message) => write!(f, "multi-project discovery: {message}"),
         }
     }
 }
@@ -35,24 +35,50 @@ impl Error for WorkspaceManifestError {}
 /// 目录无 `project.toml` 时返回 `Ok(None)`，由调用方回退到单文档模式。
 pub(crate) fn discover_source_set(
     params: &InitializeParams,
+    member: Option<&str>,
 ) -> Result<Option<SourceSetConfig>, WorkspaceManifestError> {
     let Some(workspace_root) = workspace_root_path(params) else {
-        return Ok(None);
+        return missing_manifest(member);
     };
-    load_from_workspace_root(&workspace_root)
+    discover_at(&workspace_root, member)
 }
 
-pub(crate) fn load_from_workspace_root(
+fn missing_manifest(
+    member: Option<&str>,
+) -> Result<Option<SourceSetConfig>, WorkspaceManifestError> {
+    if member.is_some() {
+        return Err(WorkspaceManifestError::MultiProject(
+            "member selection requires a workspace project.toml".into(),
+        ));
+    }
+    Ok(None)
+}
+
+fn discover_at(
     workspace_root: &Path,
+    member: Option<&str>,
 ) -> Result<Option<SourceSetConfig>, WorkspaceManifestError> {
     let manifest_path = workspace_root.join("project.toml");
-    if !manifest_path.is_file() {
-        return Ok(None);
+    if !manifest_path.exists() {
+        return missing_manifest(member);
     }
     let manifest_text = fs::read_to_string(&manifest_path).map_err(|e| {
         WorkspaceManifestError::Invalid(format!("failed to read project.toml: {e}"))
     })?;
-    let source_roots = parse_minimal_manifest(&manifest_text)?;
+    let table = manifest_text
+        .trim_start_matches('\u{FEFF}')
+        .parse::<toml::Table>()
+        .map_err(|e| WorkspaceManifestError::Invalid(format!("invalid project.toml: {e}")))?;
+    let workspace = table.contains_key("workspace");
+    if member.is_some() && !workspace {
+        return Err(WorkspaceManifestError::MultiProject(
+            "member selection requires [workspace]".into(),
+        ));
+    }
+    if workspace || table.contains_key("dependencies") {
+        return export_graph(&manifest_path, workspace, member).map(Some);
+    }
+    let source_roots = parse_minimal_manifest(&table)?;
     let canonical_workspace = fs::canonicalize(workspace_root).map_err(|e| {
         WorkspaceManifestError::Invalid(format!("failed to canonicalize workspace: {e}"))
     })?;
@@ -127,14 +153,44 @@ fn workspace_root_path(params: &InitializeParams) -> Option<PathBuf> {
     None
 }
 
-fn parse_minimal_manifest(text: &str) -> Result<Vec<String>, WorkspaceManifestError> {
-    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let table = text
-        .parse::<toml::Table>()
-        .map_err(|e| WorkspaceManifestError::Invalid(format!("invalid project.toml: {e}")))?;
-    if table.contains_key("dependencies") || table.contains_key("workspace") {
-        return Err(WorkspaceManifestError::MultiProject);
+/// 仅调用与语言服务器一起安装的编译器；工作区不参与可执行文件查找。
+fn export_graph(
+    manifest: &Path,
+    workspace: bool,
+    member: Option<&str>,
+) -> Result<SourceSetConfig, WorkspaceManifestError> {
+    use WorkspaceManifestError::MultiProject;
+    let executable = std::env::current_exe().map_err(|e| MultiProject(e.to_string()))?;
+    let compiler = executable.with_file_name(format!("kovenc{}", std::env::consts::EXE_SUFFIX));
+    let mut command = std::process::Command::new(&compiler);
+    command
+        .arg("source-set")
+        .arg(if workspace {
+            "--workspace"
+        } else {
+            "--project"
+        })
+        .arg(manifest);
+    if let Some(name) = member {
+        command.arg("--member").arg(name);
     }
+    let output = command
+        .arg("--graph")
+        .output()
+        .map_err(|e| MultiProject(format!("cannot launch {}: {e}", compiler.display())))?;
+    if !output.status.success() {
+        return Err(MultiProject(format!(
+            "kovenc {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    let graph = serde_json::from_slice(&output.stdout)
+        .map_err(|e| MultiProject(format!("invalid kovenc output: {e}")))?;
+    SourceSetConfig::parse_graph(&graph).map_err(|e| MultiProject(e.to_string()))
+}
+
+fn parse_minimal_manifest(table: &toml::Table) -> Result<Vec<String>, WorkspaceManifestError> {
     if table.get("schema").and_then(toml::Value::as_str) != Some("koven.project") {
         return Err(WorkspaceManifestError::Invalid(
             "project.toml schema must be \"koven.project\"".to_owned(),
@@ -296,9 +352,7 @@ mod tests {
         )
         .expect("main");
 
-        let config = load_from_workspace_root(&dir)
-            .expect("load")
-            .expect("some config");
+        let config = discover_at(&dir, None).expect("load").expect("some config");
         assert_eq!(config.sources().len(), 2);
         assert_eq!(config.sources()[0].logical_path(), "demo/main.ko");
         assert_eq!(config.sources()[1].logical_path(), "demo/math.ko");
@@ -308,7 +362,7 @@ mod tests {
     #[test]
     fn returns_none_when_project_toml_is_absent() {
         let dir = temp_dir("none");
-        let config = load_from_workspace_root(&dir).expect("load");
+        let config = discover_at(&dir, None).expect("load");
         assert!(config.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -337,7 +391,7 @@ mod tests {
         fs::write(dir.join("src/main.ko"), "fun main(): Int = 1\n").expect("main");
         fs::write(dir.join("lib/util.ko"), "fun util(): Int = 2\n").expect("util");
 
-        let config = load_from_workspace_root(&dir)
+        let config = discover_at(&dir, None)
             .expect("load multiline manifest")
             .expect("some config");
         assert_eq!(config.sources().len(), 2);
@@ -363,7 +417,7 @@ mod tests {
         fs::write(dir.join("src/main.ko"), "fun main(): Int = 1\n").expect("main");
         fs::write(dir.join("lib/util.ko"), "fun util(): Int = 2\n").expect("util");
 
-        let config = load_from_workspace_root(&dir)
+        let config = discover_at(&dir, None)
             .expect("load single-quoted manifest")
             .expect("some config");
         assert_eq!(config.sources().len(), 2);
@@ -381,7 +435,7 @@ mod tests {
         .expect("manifest");
         fs::write(dir.join("src#generated/main.ko"), "fun main(): Int = 1\n").expect("main");
 
-        let config = load_from_workspace_root(&dir)
+        let config = discover_at(&dir, None)
             .expect("load single-quoted manifest with # in path")
             .expect("some config");
         assert_eq!(config.sources().len(), 1);
@@ -401,7 +455,7 @@ mod tests {
         .expect("manifest");
         fs::write(dir.join("src/main.ko"), "fun main(): Int = 1\n").expect("main");
 
-        let config = load_from_workspace_root(&dir)
+        let config = discover_at(&dir, None)
             .expect("load manifest with leading UTF-8 BOM")
             .expect("some config");
         assert_eq!(config.sources().len(), 1);
@@ -412,10 +466,10 @@ mod tests {
 
 #[cfg(test)]
 mod multi_project_tests {
-    use super::parse_minimal_manifest;
+    use super::*;
 
     #[test]
-    fn rejects_dependency_or_workspace_tables_in_every_toml_spelling() {
+    fn graph_tables_in_every_toml_spelling_require_the_compiler() {
         for graph in [
             "['dependencies']\nlib={path='../lib'}",
             "dependencies.lib.path='../lib'",
@@ -424,11 +478,14 @@ mod multi_project_tests {
             let text = format!(
                 "schema='koven.project'\nversion=1\n{graph}\n[project]\nname='app'\nsource-roots=['src']\n"
             );
+            let dir =
+                std::env::temp_dir().join(format!("koven-graph-invalid-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("project.toml"), text).unwrap();
+            let result = discover_at(&dir, None);
+            fs::remove_dir_all(&dir).unwrap();
             assert!(
-                parse_minimal_manifest(&text)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("multi-project"),
+                result.unwrap_err().to_string().contains("multi-project"),
                 "{graph}"
             );
         }

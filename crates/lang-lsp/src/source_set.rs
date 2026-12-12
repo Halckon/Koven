@@ -43,9 +43,14 @@ impl SourceSetConfig {
                 "koven.sourceSet and koven.sourceGraph cannot both be provided",
             )),
             (Some(source_set), None) => Self::parse(source_set).map(Some),
-            (None, Some(graph)) => graph::parse(graph).map(Some),
+            (None, Some(graph)) => Self::parse_graph(graph).map(Some),
             (None, None) => Ok(None),
         }
+    }
+
+    /// 磁盘发现与显式图共享同一份 wire 校验。
+    pub(crate) fn parse_graph(value: &Value) -> Result<Self, SourceSetConfigError> {
+        graph::parse(value)
     }
 
     /// 直接从已构造的 ADR-0021 JSON 对象解析并验证 source-set。

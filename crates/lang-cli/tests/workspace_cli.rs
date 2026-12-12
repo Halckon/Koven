@@ -161,6 +161,68 @@ fn graph_protocol_preserves_owners_and_unambiguous_roots() {
 }
 
 #[test]
+fn workspace_graph_selects_one_project_and_only_its_dependency_closure() {
+    let w = Workspace::new();
+    w.project("app", "[dependencies]\nlib={path='../lib'}", "");
+    w.project("lib", "", "");
+    w.project("other", "", "");
+    // The first project name sorts last by directory.
+    fs::rename(w.0.join("app"), w.0.join("z")).unwrap();
+    let workspace = "schema='koven.project'\nversion=1\n[workspace]\nmembers=['lib','other','z']\n";
+    fs::write(w.0.join("project.toml"), workspace).unwrap();
+    let default = ["source-set", "--workspace", "project.toml", "--graph"];
+    let project_graph = |manifest: &str| {
+        let result = w.run(&["source-set", "--project", manifest, "--graph"]);
+        assert_code(&result, 0);
+        result.stdout
+    };
+    let graph = w.run(&default);
+    assert_code(&graph, 0);
+    assert_eq!(graph.stdout, project_graph("z/project.toml"));
+
+    fs::create_dir(w.0.join("src")).unwrap();
+    fs::write(
+        w.0.join("project.toml"),
+        format!("{workspace}[project]\nname='root'\nlanguage-version='1'\nsource-roots=['src']\n"),
+    )
+    .unwrap();
+    let graph = w.run(&default);
+    assert_code(&graph, 0);
+    assert_eq!(graph.stdout, project_graph("project.toml"));
+    let selected = |member: &str| {
+        w.run(&[
+            "source-set",
+            "--workspace",
+            "project.toml",
+            "--member",
+            member,
+            "--graph",
+        ])
+    };
+    let graph = selected("lib");
+    assert_code(&graph, 0);
+    assert_eq!(graph.stdout, project_graph("lib/project.toml"));
+    let missing = selected("absent");
+    assert_code(&missing, 2);
+    assert!(missing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("unknown workspace member"));
+    for args in [
+        vec!["source-set", "--workspace", "project.toml"],
+        vec![
+            "source-set",
+            "--workspace",
+            "project.toml",
+            "--member",
+            "app",
+        ],
+    ] {
+        let result = w.run(&args);
+        assert_code(&result, 2);
+        assert!(result.stdout.is_empty());
+    }
+}
+
+#[test]
 fn aggregate_diagnostics_identify_members_with_identical_source_paths() {
     let w = Workspace::new();
     for name in ["app", "lib", "other"] {

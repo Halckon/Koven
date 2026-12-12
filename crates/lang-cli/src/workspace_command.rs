@@ -1,4 +1,4 @@
-//! Select member projects for the existing check/build/run pipelines.
+//! Select member projects for checking, building, running and graph export.
 use std::{ffi::OsString, io::Write, path::Path};
 
 use lang_cli_kernel::subcommand_dispatch::SubcommandRoute;
@@ -19,6 +19,11 @@ pub(super) fn select(
     stderr: &mut dyn Write,
 ) -> Result<Selection, CommandOutput> {
     let usage = || {
+        if route == SubcommandRoute::SourceSet {
+            return CommandOutput::error(String::from(
+                "error: expected `source-set --workspace <project.toml> [--member <name>] --graph`\n",
+            ));
+        }
         CommandOutput::error(String::from(
             "error: expected `check --workspace <project.toml> [--member <name>]` or `build|run --workspace <project.toml> --member <name> --entry ...`\n",
         ))
@@ -29,29 +34,45 @@ pub(super) fn select(
     if manifest.to_string_lossy().starts_with('-') {
         return Err(usage());
     }
-    let selection = match tail {
-        [] if route == SubcommandRoute::Check => None,
-        [flag, name, rest @ ..]
-            if flag == "--member" && (route != SubcommandRoute::Check || rest.is_empty()) =>
-        {
+    let (selection, rest) = match tail {
+        [flag, name, rest @ ..] if flag == "--member" => {
             let name = name
                 .to_str()
                 .filter(|s| !s.is_empty() && !s.starts_with('-'))
                 .ok_or_else(usage)?;
-            Some((name, rest))
+            (Some(name), rest)
         }
+        _ if matches!(route, SubcommandRoute::Check | SubcommandRoute::SourceSet) => (None, tail),
         _ => return Err(usage()),
     };
+    if (route == SubcommandRoute::Check && !rest.is_empty())
+        || (route == SubcommandRoute::SourceSet && !matches!(rest, [flag] if flag == "--graph"))
+    {
+        return Err(usage());
+    }
     let members = project::load_workspace_members(Path::new(manifest))
         .map_err(|e| CommandOutput::error(format!("error: workspace: {e}\n")))?;
-    if let Some((name, rest)) = selection {
-        let (_, manifest) = members
-            .into_iter()
+    let selected = if let Some(name) = selection {
+        let (_, path) = members
+            .iter()
             .find(|(member, _)| member == name)
             .ok_or_else(|| {
                 CommandOutput::error(format!("error: unknown workspace member {name:?}\n"))
             })?;
-        let mut args = vec![OsString::from("--project"), manifest.into_os_string()];
+        Some(path)
+    } else if route == SubcommandRoute::SourceSet {
+        // Mixed workspaces include their manifest. Pure members are sorted by project name.
+        let (_, path) = members
+            .iter()
+            .find(|(_, path)| path == Path::new(manifest))
+            .or_else(|| members.first())
+            .ok_or_else(usage)?;
+        Some(path)
+    } else {
+        None
+    };
+    if let Some(path) = selected {
+        let mut args = vec![OsString::from("--project"), path.as_os_str().to_owned()];
         args.extend_from_slice(rest);
         return Ok(Selection::Project(args));
     }

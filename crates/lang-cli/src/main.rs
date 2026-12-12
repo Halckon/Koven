@@ -42,9 +42,12 @@ commands:
   kovenc run --workspace <project.toml> --member <name> --entry <qualified-name> [-- <program-arg>...]
   kovenc doc <path>
   kovenc source-set --project <project.toml> [--graph]
+  kovenc source-set --workspace <project.toml> [--member <name>] --graph
   kovenc help | --help | -h
 
 `--message-format` selects human diagnostics or JSON Lines on stderr.
+`source-set --workspace` defaults to the root project or, for a pure workspace,
+the first member in ascending project name order.
 `check` runs every frontend check used by `build` without selecting an entry or
 generating code: exit 0 when clean, 1 with diagnostics, 2 on usage or operational errors.
 ";
@@ -90,9 +93,9 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let route = lang_cli_kernel::subcommand_dispatch::classify_subcommand(
         arguments.first().and_then(|command| command.to_str()),
     );
-    use lang_cli_kernel::subcommand_dispatch::SubcommandRoute::{Build, Check, Run};
+    use lang_cli_kernel::subcommand_dispatch::SubcommandRoute::{Build, Check, Run, SourceSet};
     let selected;
-    let rest = if matches!(route, Check | Build | Run)
+    let rest = if matches!(route, Check | Build | Run | SourceSet)
         && rest.first().is_some_and(|s| s == "--workspace")
     {
         match workspace_command::select(route, rest, message_format, stderr) {

@@ -669,7 +669,7 @@
         6
       ],
       "title": "kovenc build/run、本地 project、JSON Lines 诊断、LSP、formatter、TextMate 与 Tree-sitter",
-      "note": "后续本地源码模块由 ECO-V1-M3 / SPEC-0927 推进：Guide v0.76 启用同一 project.toml 的工作区与直接依赖边界，SPEC-0928 接入 LSP 显式源码图，编辑器与用户测试联验仍由 M3 追踪。",
+      "note": "后续本地源码模块由 ECO-V1-M3 / SPEC-0927 推进：Guide v0.76 启用同一 project.toml 的工作区与直接依赖边界，SPEC-0928 接入 LSP 显式源码图，SPEC-0936 支持磁盘发现、热重载和成员切换，编辑器与用户测试联验仍由 M3 追踪。",
       "specs": [
         "0187",
         "0251",

@@ -193,6 +193,7 @@ subgraph Gactive["现行 active"]
   S0927["S0927<br/>工作区与本地源码模块"]
   S0928["S0928<br/>编辑器消费本地模块源码图"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
+  S0936["S0936<br/>磁盘工作区发现、热重载与成员切换"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -382,6 +383,7 @@ S0908 --> S0909
 S0909 --> S0910
 S0912 --> S0913
 S0927 --> S0928
+S0928 --> S0936
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -601,6 +603,7 @@ ARCH --> S0872
 | SPEC-0927 | active | [0927-workspace-local-modules.md](active/0927-workspace-local-modules.md) |
 | SPEC-0928 | active | [0928-lsp-project-source-graph.md](active/0928-lsp-project-source-graph.md) |
 | SPEC-0931 | active | [0931-safe-member.md](active/0931-safe-member.md) |
+| SPEC-0936 | active | [0936-workspace-discovery.md](active/0936-workspace-discovery.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

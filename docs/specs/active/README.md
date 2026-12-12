@@ -290,3 +290,4 @@ actual-main CI [38150175528](https://github.com/Halckon/Koven/actions/runs/38150
 
 [SPEC-0927：工作区与本地源码模块](0927-workspace-local-modules.md)。
 [SPEC-0928：编辑器消费本地模块源码图](0928-lsp-project-source-graph.md)。
+[SPEC-0936：磁盘工作区发现、热重载与成员切换](0936-workspace-discovery.md)。

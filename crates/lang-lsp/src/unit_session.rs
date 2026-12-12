@@ -20,6 +20,7 @@ use lsp_types::{
 };
 
 pub(crate) use self::errors::{UnitDefinitionQueryError, UnitSessionError};
+pub(crate) use self::hot_reload::DetachedOpenDoc;
 
 use crate::{
     definition::UnitDefinitionTarget,
@@ -126,7 +127,7 @@ impl UnitSession {
         })
     }
 
-    /// 显式图的文本与归属都由客户端提供。
+    /// 是否使用项目图进行分析。
     pub(crate) fn is_graph(&self) -> bool {
         self.config.is_graph()
     }
@@ -137,11 +138,6 @@ impl UnitSession {
             .sources()
             .iter()
             .any(|source| source.uri().as_str() == uri.as_str())
-    }
-
-    /// 当前已发布诊断的全部 base URI。退出项目会话时按同一顺序撤回。
-    pub(crate) fn base_uris(&self) -> impl Iterator<Item = &Uri> {
-        self.config.sources().iter().map(|source| source.uri())
     }
 
     /// 判断是否存在以指定目录前缀开头的受管源 URI（用于目录删除时的热重载判定）。

@@ -64,7 +64,7 @@ Member本身的最终类型仍检查，动态receiver及实参不会因该恢复
   raw 错误不伪造执行资格，健康输入仍保真实上游资格，宿主只用既有 builtin 环境；
 - `koven.sourceSet` version 1：初始化 payload 提供 immutable base sources，open/change 形成 overlay，每次候选更新重建共同 compilation-unit snapshot，其名称前缀由 frontend `UnitNameSnapshot` 拥有；另提供显式 opt-in `--workspace-manifest`（未提供显式源码输入时从 `workspaceFolders`/`rootUri` 加载 `project.toml`，source-roots 外单文件回退单文档分析；启用增量 `TextDocumentSyncKind::INCREMENTAL`、`textDocument/didSave` 基线刷新及 `workspace/didChangeWatchedFiles` 外部文件/manifest 热重载）与 `--diagnostic-context`（在诊断首行附加出错短源码片段），无参数启动严格保持既有 ADR-0021 FULL sync 行为。
 
-多模块客户端以所选成员执行 `kovenc source-set --project <manifest> --graph`，把 stdout 的 JSON 对象放入 `initializationOptions.koven.sourceGraph`；会话保留每个文件的项目归属和直接依赖，并以打开文档覆盖图中的文本。显式图与 `sourceSet` 互斥。磁盘发现模式遇到多模块清单会提示改用显式图。`unit_session` 组合唯一名称 owner，后续阶段借其 sources/inputs 与
+多模块客户端以所选成员执行 `kovenc source-set --project <manifest> --graph`，把 stdout 的 JSON 对象放入 `initializationOptions.koven.sourceGraph`；会话保留每个文件的项目归属和直接依赖，并以打开文档覆盖图中的文本。显式图与 `sourceSet` 互斥。在 `--workspace-manifest` 下，磁盘发现遇到工作区或依赖表时调用同目录 kovenc 导出图；客户端通过 `koven.member` 选择成员，通过清单文件事件重载。失败时显示错误并保留上次成功会话。[配置与重载](../specs/active/0936-workspace-discovery.md)`unit_session` 组合唯一名称 owner，后续阶段借其 sources/inputs 与
 validated_names；同次 standard_environments 的 type 半边留宿主。names recovery 保留有效导航，
 typed diagnostics 先由宿主收集，再调用同一 `analyze_basic_unit_ownership`；成功以
 `into_types()` 保存原 typed 而不克隆，NotBasic 取回原 boxed recovery。const（包括仅声明未读）
