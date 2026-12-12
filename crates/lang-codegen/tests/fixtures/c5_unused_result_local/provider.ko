@@ -1,0 +1,10 @@
+class Failure(val code: Int, val text: String)
+fun unit(): Unit {}
+fun run(fail: Boolean): Result<Unit, Failure> {
+    if (fail) {
+        println("err")
+        return Err(Failure(5, "detail"))
+    }
+    println("ok")
+    return Ok(unit())
+}

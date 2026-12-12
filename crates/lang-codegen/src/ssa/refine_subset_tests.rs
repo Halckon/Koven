@@ -15,6 +15,8 @@ use super::{
     unit_lower_test_support::{analyze, declaration, parsed},
 };
 
+mod c5_compatibility_baseline;
+mod c5_unused_result_local;
 mod computed_index_field;
 mod mixed_rc_contract;
 mod mixed_string_when;
