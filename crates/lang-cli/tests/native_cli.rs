@@ -105,6 +105,8 @@ mod math;
 mod propagation_operands;
 #[path = "native_cli/rc_string_operand.rs"]
 mod rc_string_operand;
+#[path = "native_cli/std_errors_display.rs"]
+mod std_errors_display;
 #[path = "native_cli/text_queries.rs"]
 mod text_queries;
 #[path = "native_cli/text_to_char_array.rs"]
