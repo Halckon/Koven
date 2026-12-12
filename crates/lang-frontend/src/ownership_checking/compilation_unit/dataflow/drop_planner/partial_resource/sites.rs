@@ -1,5 +1,16 @@
 //! Candidate control-shape index for conditional resource cleanup.
+mod companion;
 use super::*;
+use crate::ownership_checking::compilation_unit::prepared_partial_resource::{
+    ordinary_move_only_result_error, valid_result_receiver_error,
+};
+use crate::{
+    parser::{LiteralKind, ValueParameter, VariableKind},
+    type_checking::{
+        CallableResultSource, Copyability, ExpressionCategory, NominalKind, UnitCallReceiverOrigin,
+        UnitTypeKind,
+    },
+};
 
 // Recognize once, lazily after the first potentially partial resource split.
 // Dynamic checks, not this index, authenticate roots, effects and completion.
@@ -36,7 +47,7 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
             let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
                 return None;
             };
-            if let Some((control, site)) = result_site(checker, item, parameters.len(), elements) {
+            if let Some((control, site)) = result_site(checker, item, parameters, elements) {
                 return Some((control, site));
             }
             let sequence = match elements.as_slice() {
@@ -164,21 +175,249 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
         .collect()
 }
 
+// Admit only the existing whole-carrier Result handoff, not an arbitrary
+// expression with a resource type. The dynamic split checks the actual roots.
+fn result_root(
+    checker: &Checker<'_>,
+    locals: &[StatementId],
+    parameters: &[ValueParameter],
+) -> Option<ResultRootSite> {
+    let (carrier, owner) = match locals {
+        [carrier, owner] => (Some(*carrier), *owner),
+        [owner] => (None, *owner),
+        _ => return None,
+    };
+    let ast = checker.parsed.ast();
+    let typed = checker.typed;
+    let immutable_local = |statement| {
+        let Statement::LocalVariable { declaration } =
+            ast.statements().get(statement).ok()?.payload()
+        else {
+            return None;
+        };
+        let Item::Variable {
+            kind: VariableKind::Val,
+            name,
+            initializer,
+            ..
+        } = ast.items().get(*declaration).ok()?.payload()
+        else {
+            return None;
+        };
+        Some((
+            *checker.marker_symbol(*name)?,
+            checker.unit_expression(*initializer),
+        ))
+    };
+    let (root, acquisition) = immutable_local(owner)?;
+    let descriptor = typed.result_propagation(acquisition)?;
+    let operand = descriptor.operand();
+    let carrier_type = descriptor.operand_carrier();
+    if operand.source_unit() != checker.source_unit {
+        return None;
+    }
+    let (carrier, factory) = match carrier {
+        Some(carrier) => {
+            let (carrier, factory) = immutable_local(carrier)?;
+            if root == carrier
+                || typed.symbol_type(carrier) != Some(carrier_type)
+                || !matches!(
+                    ast.expressions().get(operand.expression()).ok()?.payload(),
+                    Expression::Name
+                )
+                || !checker
+                    .place(operand.expression())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|place| place.is_root() && place.root() == carrier)
+            {
+                return None;
+            }
+            (ResultRootCarrier::Named(carrier), factory)
+        }
+        None => {
+            if typed.expression_category(operand) != Some(ExpressionCategory::Temporary)
+                || typed.expression_type(operand) != Some(carrier_type)
+            {
+                return None;
+            }
+            (ResultRootCarrier::DirectTemporary, operand)
+        }
+    };
+    let call = typed.call(factory)?;
+    let [parameter] = call.arguments() else {
+        return None;
+    };
+    let Expression::Call {
+        callee,
+        arguments,
+        type_arguments,
+        ..
+    } = ast.expressions().get(factory.expression()).ok()?.payload()
+    else {
+        return None;
+    };
+    let argument = arguments.get(parameter.argument_index())?;
+    if arguments.len() != 1
+        || parameter.parameter_index() != 0
+        || argument.named_prefix.is_some()
+        || argument.mode_marker.is_some()
+    {
+        return None;
+    }
+    let argument = checker.unit_expression(argument.value);
+    let bool_type = typed.types().builtin(BuiltinType::Boolean)?;
+    let argument_is_exact = match ast.expressions().get(argument.expression()).ok()?.payload() {
+        Expression::Literal(LiteralKind::Boolean(_)) => {
+            parameters.len() <= 2 && parameter.category() == ExpressionCategory::Temporary
+        }
+        Expression::Name if parameters.len() == 3 => checker
+            .place(argument.expression())
+            .ok()
+            .flatten()
+            .is_some_and(|place| {
+                place.is_root()
+                    && typed.symbol_type(place.root()) == Some(bool_type)
+                    && parameters.iter().any(|formal| {
+                        formal.mode_marker.is_none()
+                            && checker.marker_symbol(formal.name) == Some(&place.root())
+                    })
+            }),
+        _ => false,
+    };
+    let success = descriptor.success_type();
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(success)
+    else {
+        return None;
+    };
+    let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+    let companion = match call.target() {
+        UnitCallTarget::Declaration(_)
+            if nominal.kind() == NominalKind::Class
+                && matches!(carrier, ResultRootCarrier::Named(_)) =>
+        {
+            if parameter.parameter_type() != bool_type || !argument_is_exact {
+                return None;
+            }
+            false
+        }
+        UnitCallTarget::Symbol(_) if nominal.kind() == NominalKind::ValueClass => {
+            if !type_arguments.is_empty()
+                || !ordinary_move_only_result_error(typed, descriptor.error_type())
+            {
+                return None;
+            }
+            companion::accepts(
+                checker, nominal, *callee, call, *parameter, argument, parameters,
+            )?;
+            true
+        }
+        _ => return None,
+    };
+    if typed.copyability(carrier_type) != Copyability::MoveOnly
+        || typed.symbol_type(root) != Some(success)
+        || typed.expression_type(acquisition) != Some(success)
+        || typed.expression_falls_through(acquisition) != Some(true)
+        || !arguments.is_empty()
+        || typed.is_resource_type(success) != Some(true)
+        || call.expression() != factory
+        || call.receiver().is_some()
+        || call.aborts()
+        || call.result_source() != CallableResultSource::Owned
+        || call.return_type() != carrier_type
+        // The unmarked scalar formal uses Borrow in the typed call contract.
+        || parameter.mode() != ParameterMode::Borrow
+        || parameter.crosses_thread()
+    {
+        return None;
+    }
+    Some(ResultRootSite {
+        companion,
+        carrier,
+        root,
+        factory,
+        argument,
+        acquisition,
+        return_carrier: descriptor.return_carrier(),
+    })
+}
+
+// An ordinary immutable local consumes the Result carrier, not its named Borrow receiver.
+fn member_observation(
+    checker: &Checker<'_>,
+    statement: StatementId,
+    root: ResultRootSite,
+    close: crate::type_checking::UnitResultPropagationDescriptor,
+) -> Option<MemberObservationSite> {
+    let ast = checker.parsed.ast();
+    let Statement::LocalVariable { declaration } = ast.statements().get(statement).ok()?.payload()
+    else {
+        return None;
+    };
+    let Item::Variable {
+        kind: VariableKind::Val,
+        initializer,
+        ..
+    } = ast.items().get(*declaration).ok()?.payload()
+    else {
+        return None;
+    };
+    let propagation = checker.unit_expression(*initializer);
+    let row = checker.typed.result_propagation(propagation)?;
+    let call = row.operand();
+    let owner = checker.typed.symbol_type(root.root)?;
+    let desc = checker.typed.call(call)?;
+    let receiver = desc.receiver()?;
+    let UnitCallReceiverOrigin::Expression(operand) = receiver.origin() else {
+        return None;
+    };
+    let node = ast.expressions().get(operand.expression()).ok()?;
+    let place = checker.place(operand.expression()).ok()??;
+    (call.source_unit() == checker.source_unit
+        && operand.source_unit() == checker.source_unit
+        && matches!(node.payload(), Expression::Name)
+        && place.is_root()
+        && place.root() == root.root
+        && desc.expression() == call
+        && matches!(desc.target(), UnitCallTarget::Symbol(_))
+        && desc.instance().type_arguments().is_empty()
+        && desc.arguments().is_empty()
+        && desc.result_source() == CallableResultSource::Owned
+        && !desc.aborts()
+        && !receiver.is_qualified_super()
+        && receiver.mode() == ParameterMode::Borrow
+        && receiver.ty() == owner
+        && checker.typed.expression_type(operand) == Some(owner)
+        && checker.typed.expression_falls_through(propagation) == Some(true)
+        && desc.return_type() == row.operand_carrier()
+        && row.return_carrier() == close.return_carrier()
+        && row.error_type() == close.error_type()
+        && row.error_case() == close.error_case()
+        && row.error_field() == close.error_field()
+        && checker.typed.copyability(row.success_type()) == Copyability::Copyable
+        && checker.typed.is_resource_type(row.success_type()) == Some(false))
+    .then_some(MemberObservationSite { call, propagation })
+}
+
 // Source shape for the first exact single-owner Result contract. The planner
 // still independently proves actual movement, continuing states, and cleanup.
 fn result_site(
     checker: &Checker<'_>,
     item: crate::ast::ItemId,
-    parameter_count: usize,
+    parameters: &[ValueParameter],
     elements: &[StatementId],
 ) -> Option<(UnitExpressionId, Site)> {
     let (locals, split, returned) = match elements {
-        [locals @ .., split, returned] if matches!(locals.len(), 1 | 2) => {
+        [locals @ .., split, returned] if matches!(locals.len(), 1..=3) => {
             (locals, *split, *returned)
         }
         _ => return None,
     };
-    if !(1..=2).contains(&parameter_count) {
+    let parameter_count = parameters.len();
+    if !(1..=3).contains(&parameter_count) {
         return None;
     }
     let ast = checker.parsed.ast();
@@ -187,25 +426,61 @@ fn result_site(
         _ => None,
     };
     let typed = checker.typed;
-    for &local in locals {
-        let Statement::LocalVariable { declaration } = ast.statements().get(local).ok()?.payload()
-        else {
-            return None;
-        };
-        let Item::Variable { initializer, .. } = ast.items().get(*declaration).ok()?.payload()
-        else {
-            return None;
-        };
-        let construction = typed.construction(checker.unit_expression(*initializer))?;
-        if typed.is_resource_type(construction.result_type()) != Some(true) {
-            return None;
+    let (locals, observation) = match locals {
+        [prefix @ .., observed]
+            if matches!(prefix.len(), 1 | 2) && expression(*observed).is_some() =>
+        {
+            let call = expression(*observed)?;
+            if !matches!(
+                ast.expressions().get(call).ok()?.payload(),
+                Expression::Call { .. }
+            ) {
+                return None;
+            }
+            (prefix, Some(checker.unit_expression(call)))
+        }
+        locals => (locals, None),
+    };
+    let mut derived = result_root(checker, locals, parameters);
+    let mut member_statement = None;
+    let mut locals = locals;
+    if derived.is_none()
+        && observation.is_none()
+        && let [prefix @ .., statement] = locals
+        && let Some(root) = result_root(checker, prefix, parameters).filter(|root| root.companion)
+    {
+        locals = prefix;
+        derived = Some(root);
+        member_statement = Some(*statement);
+    }
+    if locals.len() > 2 {
+        return None;
+    }
+    if (parameter_count == 3 || (observation.is_some() && locals.len() == 2)) && derived.is_none() {
+        return None;
+    }
+    if derived.is_none() {
+        for &local in locals {
+            let Statement::LocalVariable { declaration } =
+                ast.statements().get(local).ok()?.payload()
+            else {
+                return None;
+            };
+            let Item::Variable { initializer, .. } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            let construction = typed.construction(checker.unit_expression(*initializer))?;
+            if typed.is_resource_type(construction.result_type()) != Some(true) {
+                return None;
+            }
         }
     }
     let control = expression(split)?;
     let Expression::If {
         condition,
         then_branch,
-        else_branch: Some(otherwise),
+        else_branch,
         ..
     } = ast.expressions().get(control).ok()?.payload()
     else {
@@ -219,24 +494,48 @@ fn result_site(
     {
         return None;
     }
-    let arms = [
-        arm_expression(checker, *then_branch)?,
-        arm_expression(checker, *otherwise)?,
-    ];
-    let (propagation, descriptor) = match arms.map(|id| typed.result_propagation(id)) {
-        [Some(row), None] if static_output(checker, arms[1].expression()).is_some() => {
-            (arms[0], row)
+    let then = arm_expression(checker, *then_branch)?;
+    let (propagation, descriptor) = match else_branch {
+        Some(otherwise) => {
+            let other = arm_expression(checker, *otherwise)?;
+            match (
+                typed.result_propagation(then),
+                typed.result_propagation(other),
+            ) {
+                (Some(row), None) if static_output(checker, other.expression()).is_some() => {
+                    (then, row)
+                }
+                (None, Some(row)) if static_output(checker, then.expression()).is_some() => {
+                    (other, row)
+                }
+                _ => return None,
+            }
         }
-        [None, Some(row)] if static_output(checker, arms[0].expression()).is_some() => {
-            (arms[1], row)
+        None if observation.is_none() && derived.is_some_and(|root| root.companion) => {
+            (then, typed.result_propagation(then)?)
         }
-        _ => return None,
+        None => return None,
     };
+    let member_observation = match member_statement {
+        Some(statement) => Some(member_observation(
+            checker, statement, derived?, descriptor,
+        )?),
+        None => None,
+    };
+    let error = descriptor.error_type();
+    let one_owner_with_ordinary_error = observation.is_none()
+        && (locals.len() == 1 && derived.is_none() || derived.is_some_and(|root| root.companion))
+        && ordinary_move_only_result_error(typed, error);
     if descriptor.operand_carrier() != descriptor.return_carrier()
         || Some(descriptor.success_type()) != typed.types().builtin(BuiltinType::Unit)
-        || Some(descriptor.error_type()) != typed.types().builtin(BuiltinType::Int)
+        || !(valid_result_receiver_error(typed, error) || one_owner_with_ordinary_error)
+        || (observation.is_some()
+            && Some(descriptor.error_type()) == typed.types().builtin(BuiltinType::Int))
         || typed.expression_falls_through(propagation) != Some(true)
     {
+        return None;
+    }
+    if derived.is_some_and(|root| root.return_carrier != descriptor.return_carrier()) {
         return None;
     }
     let exit = expression(returned)?;
@@ -269,8 +568,11 @@ fn result_site(
             sequential: None,
             result: Some(ResultSite {
                 propagation,
+                derived,
                 call: descriptor.operand(),
                 output: (returned, call, literal),
+                observation,
+                member_observation,
             }),
         },
     ))

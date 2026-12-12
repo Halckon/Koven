@@ -1430,6 +1430,8 @@
   <path d="M 50076 156 C 50076 188, 4404 188, 4404 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50076 156 C 50076 188, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 294 C 4404 326, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 53324 936 C 53324 968, 51476 7364, 51476 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 51476 7314 C 51476 7346, 51476 7364, 51476 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5043,4 +5045,8 @@
   <text x="65732" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0938</text>
   <text x="65732" y="105" text-anchor="middle" font-size="13">标准错误类型实现 Displ</text>
   <text x="65732" y="123" text-anchor="middle" font-size="13">ay</text>
+  <rect x="51356" y="7396" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="51476" y="7419" text-anchor="middle" font-size="13" font-weight="600">SPEC-0943</text>
+  <text x="51476" y="7437" text-anchor="middle" font-size="13">条件消费前的资源获取与可失败</text>
+  <text x="51476" y="7455" text-anchor="middle" font-size="13">借用观察</text>
 </svg>

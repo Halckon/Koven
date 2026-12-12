@@ -8,6 +8,8 @@ mod exit_order;
 use early_exit::{EarlySite, OutputSite, early_exit};
 pub(super) mod fresh_loop;
 mod multi;
+mod observation;
+use observation::MemberObservationSite;
 mod receiver_move;
 use receiver_move::observe_normal_resource_receiver_move;
 mod reinit;
@@ -332,8 +334,28 @@ use std::{cell::OnceCell, collections::BTreeMap};
 #[derive(Clone, Copy)]
 struct ResultSite {
     propagation: UnitExpressionId,
+    derived: Option<ResultRootSite>,
     call: UnitExpressionId,
     output: OutputSite,
+    observation: Option<UnitExpressionId>,
+    member_observation: Option<MemberObservationSite>,
+}
+
+#[derive(Clone, Copy)]
+enum ResultRootCarrier {
+    Named(UnitSymbolId),
+    DirectTemporary,
+}
+
+#[derive(Clone, Copy)]
+struct ResultRootSite {
+    companion: bool,
+    carrier: ResultRootCarrier,
+    root: UnitSymbolId,
+    factory: UnitExpressionId,
+    argument: UnitExpressionId,
+    acquisition: UnitExpressionId,
+    return_carrier: crate::type_checking::UnitTypeId,
 }
 
 #[derive(Clone, Copy)]
@@ -392,6 +414,9 @@ pub(super) struct Preparation {
     pub(super) loop_receipts:
         BTreeMap<UnitExpressionId, crate::ownership_checking::PreparedLoopResource>,
     pending: Option<ReturnCandidate>,
+    observations: BTreeMap<UnitExpressionId, Option<OwnedValue>>,
+    member_returns: BTreeMap<UnitExpressionId, Option<OwnedValue>>,
+    member_error_exits: BTreeMap<UnitExpressionId, Option<(UnitExpressionId, OwnedValue)>>,
     reinit: Option<Box<ReinitWatch>>,
     completed: BTreeMap<UnitExpressionId, super::super::super::PreparedPartialResource>,
 }
@@ -527,7 +552,7 @@ impl Preparation {
         &mut self,
         checker: &Checker<'_>,
         id: ExpressionId,
-        arms: [StatementId; 2],
+        arms: [Option<StatementId>; 2],
         incoming: &ValueState,
         states: &[ValueState],
         (facts_written, branch_facts, receiver_index): (
@@ -538,14 +563,22 @@ impl Preparation {
     ) {
         let [then, otherwise] = states else { return };
         let control = checker.unit_expression(id);
-        if let Some(watch) = self
-            .fresh_loop
-            .as_mut()
-            .filter(|watch| watch.control == control)
+        let explicit = match arms {
+            [Some(then), Some(otherwise)] => Some([then, otherwise]),
+            [Some(_), None] if incoming.values.len() == 1 => None,
+            _ => return,
+        };
+        if let Some(arms) = explicit
+            && let Some(watch) = self
+                .fresh_loop
+                .as_mut()
+                .filter(|watch| watch.control == control)
         {
             watch.observe_split(checker, arms, incoming, states);
         }
-        if let Some(watch) = self.reinit.as_mut().filter(|watch| watch.inner == control) {
+        if let Some(arms) = explicit
+            && let Some(watch) = self.reinit.as_mut().filter(|watch| watch.inner == control)
+        {
             watch.inner_edge = observe_partial_reinit_edge(
                 checker,
                 control,
@@ -556,20 +589,22 @@ impl Preparation {
             );
             return;
         }
-        let reinit = if self
-            .reinit
-            .as_ref()
-            .is_some_and(|watch| watch.outer == control)
+        let reinit = if explicit.is_some()
+            && self
+                .reinit
+                .as_ref()
+                .is_some_and(|watch| watch.outer == control)
         {
             self.reinit.take()
         } else {
             None
         };
-        if let Some(site) = self
-            .sites
-            .get_or_insert_with(|| sites(checker))
-            .get(&control)
-            .copied()
+        if let Some(arms) = explicit
+            && let Some(site) = self
+                .sites
+                .get_or_insert_with(|| sites(checker))
+                .get(&control)
+                .copied()
             && let Some([first, second]) = site.sequential
         {
             self.observe_sequential_columns(
@@ -607,10 +642,20 @@ impl Preparation {
         else {
             return;
         };
+        if explicit.is_none()
+            && (absent != 0
+                || !site.result.is_some_and(|result| {
+                    result.observation.is_none()
+                        && result.derived.is_some_and(|root| root.companion)
+                }))
+        {
+            return;
+        }
         if self.pending.take().is_some() {
             return;
         }
         if site.multiple {
+            let Some(arms) = explicit else { return };
             if reinit.is_some() || site.early.is_some() {
                 return;
             }
@@ -629,7 +674,29 @@ impl Preparation {
         let (call, inner) = if let Some(result) = site.result {
             if !matches!(incoming.values.len(), 1 | 2)
                 || reinit.is_some()
-                || arm_expression(checker, arms[absent]) != Some(result.propagation)
+                || arms[absent].and_then(|arm| arm_expression(checker, arm))
+                    != Some(result.propagation)
+                || result.derived.is_some_and(|derived| {
+                    // Successful propagation installs exactly the payload binding;
+                    // the original carrier is no longer live. The acquisition Err
+                    // already exits through ordinary Result cleanup, before this split.
+                    incoming.values.len() != 1
+                        || root != derived.root
+                        || matches!(derived.carrier, ResultRootCarrier::Named(carrier)
+                            if incoming.position(carrier).is_some())
+                        || !checker.entered_calls.contains(&derived.factory)
+                        || checker.call_dispatch.get(&derived.factory) != Some(&true)
+                        || !checker.completed_arguments.contains(&derived.argument)
+                        || checker
+                            .typed
+                            .result_propagation(derived.acquisition)
+                            .is_none()
+                })
+                || result.observation.is_some_and(|call| {
+                    incoming.values.len() != 1
+                        || self.observations.get(&call).and_then(Option::as_ref) != Some(earlier)
+                })
+                || self.refuses_member_observation(result.member_observation, incoming, earlier)
             {
                 return;
             }
@@ -656,7 +723,7 @@ impl Preparation {
             ) {
                 return;
             }
-            let Some(call) = arm_expression(checker, arms[absent]) else {
+            let Some(call) = arms[absent].and_then(|arm| arm_expression(checker, arm)) else {
                 return;
             };
             (call, None)
@@ -665,7 +732,7 @@ impl Preparation {
         let Some(edge) = partial_edges_with_implicit(
             checker,
             control,
-            (arms.map(Some), incoming, states),
+            (arms, incoming, states),
             call,
             root,
             inner,
