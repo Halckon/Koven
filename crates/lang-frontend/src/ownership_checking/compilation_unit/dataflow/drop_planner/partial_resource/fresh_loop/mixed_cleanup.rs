@@ -73,7 +73,7 @@ impl PendingCleanupPair {
                     self.split.retained.origin,
                     watch.resource,
                 ),
-                move_call: (moved.call, moved.argument, moved.declaration),
+                move_call: (moved.call, moved.argument, moved.free_declaration()?),
                 guard: (guard.control, guard.condition, guard.arm, guard.jump),
                 transfer,
                 points: [self.natural.point, self.explicit.point],

@@ -8,24 +8,29 @@ mod exit_order;
 use early_exit::{EarlySite, OutputSite, early_exit};
 pub(super) mod fresh_loop;
 mod multi;
+mod receiver_move;
+use receiver_move::observe_normal_resource_receiver_move;
+mod reinit;
+use reinit::{PartialResourceReinitEdge, observe_partial_reinit_edge};
 
 use super::{
     Checker, OwnedValue, OwnershipDeferredReason, PlannerDropFact, PlannerDropPoint,
     PlannerDropTarget, UnitExpressionId, UnitOwnershipDeferredFact, UnitSymbolId, ValueState,
+    loan_region::AdmissionIndex,
 };
 use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::DeclarationId,
     ownership_checking::{UnitCallArgumentOwnershipKind, UnitValueDeliveryKind},
     parser::{Expression, Statement, StringPart},
-    type_checking::{BuiltinType, ParameterMode, UnitCallTarget},
+    type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitCallableTarget},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NormalResourceMove {
     pub(super) call: UnitExpressionId,
     pub(super) argument: UnitExpressionId,
-    pub(super) declaration: DeclarationId,
+    pub(super) target: UnitCallableTarget,
     pub(super) root: UnitSymbolId,
 }
 
@@ -92,9 +97,18 @@ pub(super) fn observe_normal_resource_move(
     Some(NormalResourceMove {
         call,
         argument,
-        declaration,
+        target: UnitCallableTarget::Declaration(declaration),
         root,
     })
+}
+
+impl NormalResourceMove {
+    fn free_declaration(self) -> Option<DeclarationId> {
+        match self.target {
+            UnitCallableTarget::Declaration(declaration) => Some(declaration),
+            UnitCallableTarget::Symbol(_) => None,
+        }
+    }
 }
 
 /// Closed ordinary if edges with one missing root. Exact generations of all
@@ -156,6 +170,7 @@ fn partial_edges(
         call,
         root,
         reinit,
+        (None, None),
     )
 }
 
@@ -166,6 +181,7 @@ fn partial_edges_with_implicit(
     call: UnitExpressionId,
     root: UnitSymbolId,
     reinit: Option<PartialResourceReinitEdge>,
+    (receiver_index, propagation): (Option<&OnceCell<AdmissionIndex>>, Option<UnitExpressionId>),
 ) -> Option<PartialResourceEdges> {
     let [then, otherwise] = continuations else {
         return None;
@@ -178,7 +194,13 @@ fn partial_edges_with_implicit(
     if ![incoming, then, otherwise].into_iter().all(settled) {
         return None;
     }
-    let transferred = observe_normal_resource_move(checker, call, root)?;
+    let transferred = if propagation.is_some() {
+        observe_normal_resource_receiver_move(checker, receiver_index?, call, root, propagation)?
+    } else {
+        observe_normal_resource_move(checker, call, root).or_else(|| {
+            observe_normal_resource_receiver_move(checker, receiver_index?, call, root, None)
+        })?
+    };
     let mut roots = incoming
         .values
         .iter()
@@ -196,7 +218,10 @@ fn partial_edges_with_implicit(
         (false, true) => 1,
         _ => return None,
     };
-    if reinit.is_none() && arm_expression(checker, arms[absent_arm]?) != Some(transferred.call) {
+    if reinit.is_none()
+        && arm_expression(checker, arms[absent_arm]?)
+            != Some(propagation.unwrap_or(transferred.call))
+    {
         return None;
     }
     let missing = &continuations[absent_arm].values;
@@ -302,7 +327,14 @@ use crate::{
     parser::{FunctionBody, FunctionForm, Item},
     type_checking::UnitItemId,
 };
-use std::collections::BTreeMap;
+use std::{cell::OnceCell, collections::BTreeMap};
+
+#[derive(Clone, Copy)]
+struct ResultSite {
+    propagation: UnitExpressionId,
+    call: UnitExpressionId,
+    output: OutputSite,
+}
 
 #[derive(Clone, Copy)]
 struct Site {
@@ -312,6 +344,7 @@ struct Site {
     early: Option<EarlySite>,
     multiple: bool,
     sequential: Option<[UnitExpressionId; 2]>,
+    result: Option<ResultSite>,
 }
 
 #[derive(Clone, Debug)]
@@ -368,6 +401,7 @@ pub(super) struct ReturnCandidate {
     edge: PartialResourceEdges,
     frontier: usize,
     early_drop: Option<PlannerDropFact>,
+    propagation_drop: Option<PlannerDropFact>,
 }
 
 impl Preparation {
@@ -496,7 +530,11 @@ impl Preparation {
         arms: [StatementId; 2],
         incoming: &ValueState,
         states: &[ValueState],
-        facts_written: usize,
+        (facts_written, branch_facts, receiver_index): (
+            usize,
+            &[PlannerDropFact],
+            &OnceCell<AdmissionIndex>,
+        ),
     ) {
         let [then, otherwise] = states else { return };
         let control = checker.unit_expression(id);
@@ -547,7 +585,7 @@ impl Preparation {
         let Some(earlier) = incoming.values.first() else {
             return;
         };
-        if !matches!(incoming.values.len(), 2 | 3) {
+        if !matches!(incoming.values.len(), 1..=3) {
             return;
         }
         let root = earlier.symbol;
@@ -584,13 +622,21 @@ impl Preparation {
                 edge,
                 frontier: facts_written,
                 early_drop: None,
+                propagation_drop: None,
             });
             return;
         }
-        if incoming.values.len() != 2 {
+        let (call, inner) = if let Some(result) = site.result {
+            if !matches!(incoming.values.len(), 1 | 2)
+                || reinit.is_some()
+                || arm_expression(checker, arms[absent]) != Some(result.propagation)
+            {
+                return;
+            }
+            (result.call, None)
+        } else if incoming.values.len() != 2 {
             return;
-        }
-        let (call, inner) = if let Some(watch) = reinit {
+        } else if let Some(watch) = reinit {
             let Some(inner) = watch.inner_edge else {
                 return;
             };
@@ -615,21 +661,44 @@ impl Preparation {
             };
             (call, None)
         };
-        let Some(edge) = partial_edges(
+        let allow_receiver = inner.is_none() && site.early.is_none();
+        let Some(edge) = partial_edges_with_implicit(
             checker,
             control,
-            (arms, incoming, states),
+            (arms.map(Some), incoming, states),
             call,
             root,
             inner,
+            (
+                allow_receiver.then_some(receiver_index),
+                site.result.map(|row| row.propagation),
+            ),
         ) else {
             return;
+        };
+        let propagation_drop = if let Some(result) = site.result {
+            let point = PlannerDropPoint::ControlTransfer(result.propagation.expression());
+            let mut observed = branch_facts
+                .iter()
+                .copied()
+                .filter(|fact| fact.point() == point);
+            let expected = edge.unaffected.first().map(|value| {
+                PlannerDropFact::new(point, PlannerDropTarget::Named(value.symbol), value.origin)
+            });
+            let row = observed.next();
+            if row != expected || observed.next().is_some() {
+                return;
+            }
+            row
+        } else {
+            None
         };
         self.pending = Some(ReturnCandidate {
             site,
             edge,
             frontier: facts_written,
             early_drop: None,
+            propagation_drop,
         });
     }
 
@@ -647,6 +716,7 @@ impl Preparation {
             edge,
             frontier,
             early_drop,
+            ..
         } = &candidate;
         if !checker.diagnostics.is_empty() || state.values != edge.unaffected || !settled(state) {
             return None;
@@ -666,6 +736,9 @@ impl Preparation {
             (Some(early), None) if early.returned == returned => (early.early_output, None),
             (Some(early), Some(drop)) if site.returned == returned => {
                 (early.late_output, Some((early.early_output, drop)))
+            }
+            (None, None) if site.returned == returned && site.result.is_some() => {
+                (site.result?.output, None)
             }
             (None, None) if site.returned == returned => (
                 sole_common_exit(
@@ -712,6 +785,7 @@ impl Preparation {
             edge,
             frontier,
             early_drop,
+            propagation_drop,
         } = candidate;
         let (preceding, additional_rank) = {
             let primary = (edge.original_rank, &edge.retained);
@@ -755,6 +829,7 @@ impl Preparation {
                     edge,
                     frontier,
                     early_drop: Some(*row),
+                    propagation_drop,
                 });
             }
             return;
@@ -770,6 +845,33 @@ impl Preparation {
         let root = edge.retained.symbol;
         let Some(resource) = checker.typed.symbol_type(root) else {
             return;
+        };
+        let additional = match (additional_rank, edge.additional) {
+            (Some(rank), Some(column)) => {
+                let Some(callee) = column.transfer.free_declaration() else {
+                    return;
+                };
+                Some(super::super::super::PreparedResourceColumn {
+                    root: column.retained.symbol,
+                    original: column.retained.origin,
+                    resource: column.resource,
+                    call: column.transfer.call,
+                    argument: column.transfer.argument,
+                    callee,
+                    rank,
+                    split: column.split.map(|(control, arm)| {
+                        (
+                            UnitOwnershipDeferredFact::new(
+                                control,
+                                OwnershipDeferredReason::ResourceLifetime,
+                            ),
+                            arm,
+                        )
+                    }),
+                })
+            }
+            (None, None) => None,
+            _ => return,
         };
         self.completed.insert(
             edge.control,
@@ -792,27 +894,10 @@ impl Preparation {
                         formation: inner.formation,
                         replacement: inner.replacement.origin,
                     }),
-                additional: additional_rank.zip(edge.additional).map(|(rank, column)| {
-                    super::super::super::PreparedResourceColumn {
-                        root: column.retained.symbol,
-                        original: column.retained.origin,
-                        resource: column.resource,
-                        call: column.transfer.call,
-                        argument: column.transfer.argument,
-                        callee: column.transfer.declaration,
-                        rank,
-                        split: column.split.map(|(control, arm)| {
-                            (
-                                UnitOwnershipDeferredFact::new(
-                                    control,
-                                    OwnershipDeferredReason::ResourceLifetime,
-                                ),
-                                arm,
-                            )
-                        }),
-                    }
-                }),
+                additional,
                 returned: site.returned,
+                propagation: site.result.map(|row| row.propagation),
+                propagation_drop: propagation_drop.map(|row| row.into_unit(checker.source_unit)),
                 early,
                 absent_arm: edge.absent_arm,
                 root,
@@ -820,7 +905,7 @@ impl Preparation {
                 resource,
                 call: edge.transferred.call,
                 argument: edge.transferred.argument,
-                callee: edge.transferred.declaration,
+                callee: edge.transferred.target,
                 preceding,
                 ordinary: actual
                     .iter()
@@ -835,98 +920,4 @@ impl Preparation {
     ) -> BTreeMap<UnitExpressionId, super::super::super::PreparedPartialResource> {
         self.completed
     }
-}
-/// A proved inner split after the same lexical root has already been moved.
-/// The flat planner may erase this generation at its merge, but it must not
-/// authorize the outer join until the backend consumes both exact controls.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct PartialResourceReinitEdge {
-    pub(super) control: UnitExpressionId,
-    pub(super) replacement_arm: usize,
-    pub(super) assignment: UnitExpressionId,
-    pub(super) formation: UnitExpressionId,
-    pub(super) replacement: OwnedValue,
-}
-
-pub(super) fn observe_partial_reinit_edge(
-    checker: &Checker<'_>,
-    control: UnitExpressionId,
-    arms: [StatementId; 2],
-    before: &ValueState,
-    after: &[ValueState],
-    original: &OwnedValue,
-) -> Option<PartialResourceReinitEdge> {
-    let [then, otherwise] = after else {
-        return None;
-    };
-    let root = original.symbol;
-    if !checker.diagnostics.is_empty()
-        || checker.constant_control
-        || control.source_unit() != checker.source_unit
-        || root.source_unit() != checker.source_unit
-        || before.position(root).is_some()
-        || ![before, then, otherwise].into_iter().all(settled)
-    {
-        return None;
-    }
-    let (replacement_arm, replacement) = match (then.position(root), otherwise.position(root)) {
-        (Some(index), None) => (0, &then.values[index]),
-        (None, Some(index)) => (1, &otherwise.values[index]),
-        _ => return None,
-    };
-    let absent_arm = 1 - replacement_arm;
-    let assignment = arm_expression(checker, arms[replacement_arm])?;
-    let output = arm_expression(checker, arms[absent_arm])?;
-    static_output(checker, output.expression())?;
-    let ast = checker.parsed.ast().expressions();
-    let assignment_node = ast.get(assignment.expression()).ok()?;
-    let Expression::Assignment {
-        target,
-        operator: crate::parser::AssignmentOperator::Assign,
-        value,
-        ..
-    } = assignment_node.payload()
-    else {
-        return None;
-    };
-    let target_id = checker.unit_expression(*target);
-    let formation = checker.unit_expression(*value);
-    let descriptor = checker.typed.assignment(assignment)?;
-    let construction = checker.typed.construction(formation)?;
-    let ty = checker.typed.symbol_type(root)?;
-    let target_place = checker.place(*target).ok()??;
-    if !target_place.is_root()
-        || target_place.root() != root
-        || !matches!(ast.get(*target).ok()?.payload(), Expression::Name)
-        || descriptor.expression() != assignment
-        || descriptor.target() != target_id
-        || descriptor.value() != formation
-        || descriptor.operator() != crate::parser::AssignmentOperator::Assign
-        || descriptor.target_type() != ty
-        || !descriptor.falls_through()
-        || checker.typed.expression_falls_through(formation) != Some(true)
-        || construction.expression() != formation
-        || construction.result_type() != ty
-        || checker.typed.is_resource_type(ty) != Some(true)
-        || replacement.owner.is_some()
-        || replacement.origin != assignment_node.span()
-        || replacement.origin == original.origin
-        || replacement.declaration != original.declaration
-        || replacement.scope_depth != original.scope_depth
-        || after[absent_arm].values != before.values
-        || !after[replacement_arm]
-            .values
-            .iter()
-            .filter(|value| value.symbol != root)
-            .eq(before.values.iter())
-    {
-        return None;
-    }
-    Some(PartialResourceReinitEdge {
-        control,
-        replacement_arm,
-        assignment,
-        formation,
-        replacement: replacement.clone(),
-    })
 }

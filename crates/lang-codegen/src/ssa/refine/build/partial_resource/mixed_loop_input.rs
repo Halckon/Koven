@@ -295,6 +295,8 @@ impl<'proof> MixedLoopInput<'proof> {
                     root,
                     absent_arm,
                     callee,
+                    consumes_receiver: false,
+                    propagation: None,
                     call_span: call_row.span(),
                 },
             },

@@ -36,6 +36,9 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
             let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
                 return None;
             };
+            if let Some((control, site)) = result_site(checker, item, parameters.len(), elements) {
+                return Some((control, site));
+            }
             let sequence = match elements.as_slice() {
                 [_, _, _, first, second, _, _] if parameters.len() == 2 => Some([
                     checker.unit_expression(expression(*first)?),
@@ -151,6 +154,7 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
                     early,
                     multiple: middle.is_some(),
                     sequential: sequence,
+                    result: None,
                 },
             ))
         })
@@ -158,4 +162,116 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
             std::iter::once((control, site)).chain(site.sequential.map(|[first, _]| (first, site)))
         })
         .collect()
+}
+
+// Source shape for the first exact single-owner Result contract. The planner
+// still independently proves actual movement, continuing states, and cleanup.
+fn result_site(
+    checker: &Checker<'_>,
+    item: crate::ast::ItemId,
+    parameter_count: usize,
+    elements: &[StatementId],
+) -> Option<(UnitExpressionId, Site)> {
+    let (locals, split, returned) = match elements {
+        [locals @ .., split, returned] if matches!(locals.len(), 1 | 2) => {
+            (locals, *split, *returned)
+        }
+        _ => return None,
+    };
+    if !(1..=2).contains(&parameter_count) {
+        return None;
+    }
+    let ast = checker.parsed.ast();
+    let expression = |statement| match ast.statements().get(statement).ok()?.payload() {
+        Statement::Expression { expression } => Some(*expression),
+        _ => None,
+    };
+    let typed = checker.typed;
+    for &local in locals {
+        let Statement::LocalVariable { declaration } = ast.statements().get(local).ok()?.payload()
+        else {
+            return None;
+        };
+        let Item::Variable { initializer, .. } = ast.items().get(*declaration).ok()?.payload()
+        else {
+            return None;
+        };
+        let construction = typed.construction(checker.unit_expression(*initializer))?;
+        if typed.is_resource_type(construction.result_type()) != Some(true) {
+            return None;
+        }
+    }
+    let control = expression(split)?;
+    let Expression::If {
+        condition,
+        then_branch,
+        else_branch: Some(otherwise),
+        ..
+    } = ast.expressions().get(control).ok()?.payload()
+    else {
+        return None;
+    };
+    if !matches!(
+        ast.expressions().get(*condition).ok()?.payload(),
+        Expression::Name
+    ) || typed.expression_type(checker.unit_expression(*condition))
+        != typed.types().builtin(BuiltinType::Boolean)
+    {
+        return None;
+    }
+    let arms = [
+        arm_expression(checker, *then_branch)?,
+        arm_expression(checker, *otherwise)?,
+    ];
+    let (propagation, descriptor) = match arms.map(|id| typed.result_propagation(id)) {
+        [Some(row), None] if static_output(checker, arms[1].expression()).is_some() => {
+            (arms[0], row)
+        }
+        [None, Some(row)] if static_output(checker, arms[0].expression()).is_some() => {
+            (arms[1], row)
+        }
+        _ => return None,
+    };
+    if descriptor.operand_carrier() != descriptor.return_carrier()
+        || Some(descriptor.success_type()) != typed.types().builtin(BuiltinType::Unit)
+        || Some(descriptor.error_type()) != typed.types().builtin(BuiltinType::Int)
+        || typed.expression_falls_through(propagation) != Some(true)
+    {
+        return None;
+    }
+    let exit = expression(returned)?;
+    let Expression::Return {
+        value: Some(value), ..
+    } = ast.expressions().get(exit).ok()?.payload()
+    else {
+        return None;
+    };
+    let construction = typed.construction(checker.unit_expression(*value))?;
+    let [operand] = construction.arguments() else {
+        return None;
+    };
+    if construction.result_type() != descriptor.return_carrier()
+        || operand.parameter_symbol() != Some(descriptor.success_field())
+    {
+        return None;
+    }
+    let call = operand.argument().expression();
+    let literal = static_output(checker, call)?;
+    let control = checker.unit_expression(control);
+    Some((
+        control,
+        Site {
+            callable: UnitItemId::new(checker.source_unit, item),
+            returned: checker.unit_expression(exit),
+            parameter_count,
+            early: None,
+            multiple: false,
+            sequential: None,
+            result: Some(ResultSite {
+                propagation,
+                call: descriptor.operand(),
+                output: (returned, call, literal),
+            }),
+        },
+    ))
 }

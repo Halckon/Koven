@@ -44,6 +44,27 @@ impl Builder<'_, '_> {
         // Both successors consume the moved carrier, independently of their exit cleanup.
         self.deliver(operand.expression());
         let exit = UnitDropPoint::ControlTransfer(id);
+        let mut checked_drop = None;
+        if let Some(proof) = self.inputs.partial_resource.filter(|proof| {
+            proof
+                .edge
+                .propagation
+                .is_some_and(|(propagation, _)| propagation == id)
+        }) {
+            match (proof.edge.ordinary, self.collect_drops(exit).as_slice()) {
+                (None, []) => {}
+                (Some((symbol, origin)), [(_, UnitDropTarget::Named(target), actual_origin)])
+                    if symbol == *target && origin == *actual_origin =>
+                {
+                    let slot = *self
+                        .bindings
+                        .get(&symbol)
+                        .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+                    checked_drop = Some((slot, origin));
+                }
+                _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
+            }
+        }
         let pending_receiver_state =
             !self.temporaries.is_empty() || !self.index_receiver_loans.is_empty();
         if self
@@ -80,7 +101,19 @@ impl Builder<'_, '_> {
             self.transfer_result_error(owner, descriptor, operand_carrier, return_carrier, span)?
         };
         self.end_enclosing_index_receiver_loans(span)?;
+        let drop_start = self.body.blocks[failure.0].statements.len();
         self.finish_return_drops(exit, span)?;
+        if let Some((slot, origin)) = checked_drop {
+            let mut drops = self.body.blocks[failure.0].statements[drop_start..]
+                .iter()
+                .filter(|stmt| matches!(stmt.op, ROp::Drop { .. }));
+            if !drops.next().is_some_and(|stmt| {
+                matches!(stmt.op, ROp::Drop { owner } if owner == slot) && stmt.span == origin
+            }) || drops.next().is_some()
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+        }
         self.owner_return(expression, Some(returned), false, span)?;
         self.active_views = continuing_views;
         self.pending_call_loans = continuing_call_loans;

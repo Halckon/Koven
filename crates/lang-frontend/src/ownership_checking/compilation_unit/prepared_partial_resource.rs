@@ -5,7 +5,10 @@ use super::{
 };
 use crate::{
     ownership_checking::OwnershipDeferredReason,
-    type_checking::{NominalKind, ParameterMode, UnitCallTarget, UnitTypeKind},
+    type_checking::{
+        BuiltinType, NominalKind, ParameterMode, UnitCallReceiverOrigin, UnitCallTarget,
+        UnitCallableTarget, UnitTypeKind,
+    },
 };
 
 /// The replacement generation inside one exact nested conditional.
@@ -66,6 +69,8 @@ pub struct PreparedPartialResource {
     pub(super) marker: UnitOwnershipDeferredFact,
     pub(super) reinit: Option<PreparedResourceReinit>,
     pub(super) returned: UnitExpressionId,
+    pub(super) propagation: Option<UnitExpressionId>,
+    pub(super) propagation_drop: Option<UnitDropFact>,
     pub(super) early: Option<(UnitExpressionId, UnitDropFact)>,
     pub(super) absent_arm: usize,
     pub(super) additional: Option<PreparedResourceColumn>,
@@ -74,7 +79,7 @@ pub struct PreparedPartialResource {
     pub(super) resource: UnitTypeId,
     pub(super) call: UnitExpressionId,
     pub(super) argument: UnitExpressionId,
-    pub(super) callee: DeclarationId,
+    pub(super) callee: UnitCallableTarget,
     pub(super) preceding: usize,
     pub(super) ordinary: Vec<UnitDropFact>,
 }
@@ -105,7 +110,7 @@ impl PreparedPartialResource {
         self.call
     }
     /// Resolved consuming declaration.
-    pub fn callee(&self) -> DeclarationId {
+    pub fn callee(&self) -> UnitCallableTarget {
         self.callee
     }
     /// Bounded nested generation: control, branch polarity, assignment, formation.
@@ -128,14 +133,20 @@ impl PreparedPartialResource {
         self.ordinary
             .iter()
             .chain(self.early.iter().map(|(_, row)| row))
+            .chain(self.propagation_drop.iter())
     }
     /// Second independently authenticated resource, when present.
     pub fn additional_column(&self) -> Option<PreparedResourceColumn> {
         self.additional
     }
-    /// First ordinary drop row in the checked exit order.
-    pub fn ordinary(&self) -> UnitDropFact {
-        self.ordinary[0]
+    /// First ordinary drop row in the checked exit order, when present.
+    pub fn ordinary(&self) -> Option<UnitDropFact> {
+        self.ordinary.first().copied()
+    }
+
+    /// Exact postfix Result expression causing the consuming arm's early Err edge.
+    pub fn propagation(&self) -> Option<UnitExpressionId> {
+        self.propagation
     }
 
     pub(super) fn markers(&self) -> impl Iterator<Item = UnitOwnershipDeferredFact> + '_ {
@@ -149,16 +160,33 @@ impl PreparedPartialResource {
 
     pub(super) fn validates(&self, key: UnitExpressionId, typed: &CompilationUnitTypes) -> bool {
         let source = key.source_unit();
-        let [ordinary] = self.ordinary.as_slice() else {
-            return false;
+        let ordinary = match (self.ordinary.as_slice(), self.propagation) {
+            ([ordinary], _) => {
+                let UnitDropTarget::Named(other) = ordinary.target() else {
+                    return false;
+                };
+                if other.source_unit() != source || other == self.root {
+                    return false;
+                }
+                Some(ordinary)
+            }
+            ([], Some(_)) => None,
+            _ => return false,
         };
-        let UnitDropTarget::Named(other) = ordinary.target() else {
+        if !match (self.propagation, self.propagation_drop, ordinary) {
+            (Some(id), Some(err), Some(normal)) => {
+                err.point() == UnitDropPoint::ControlTransfer(id)
+                    && !err.is_conditional_temporary()
+                    && err.target() == normal.target()
+                    && err.value_origin() == normal.value_origin()
+            }
+            (Some(_), None, None) | (None, None, _) => true,
+            _ => false,
+        } {
             return false;
-        };
+        }
+        let other = ordinary.map(|row| row.target());
         let Some(descriptor) = typed.call(self.call) else {
-            return false;
-        };
-        let [parameter] = descriptor.arguments() else {
             return false;
         };
         let Some(UnitTypeKind::Nominal {
@@ -175,11 +203,9 @@ impl PreparedPartialResource {
         self.control == key
             && self.callable.source_unit() == source
             && self.root.source_unit() == source
-            && other.source_unit() == source
-            && other != self.root
             && self.absent_arm < 2
             && match self.additional {
-                None => self.preceding == 1,
+                None => self.preceding == usize::from(ordinary.is_some()),
                 Some(column) => {
                     let nominal = match typed.types().get(column.resource) {
                         Some(UnitTypeKind::Nominal {
@@ -192,7 +218,7 @@ impl PreparedPartialResource {
                         _ => None,
                     };
                     self.preceding == 2 && column.rank == 0 && self.early.is_none() && self.reinit.is_none()
-                        && column.root != other && column.root != self.root && column.root.source_unit() == source
+                        && Some(UnitDropTarget::Named(column.root)) != other && column.root != self.root && column.root.source_unit() == source
                         && column.split.is_none_or(|(marker, arm)| {
                             let control = marker.expression();
                             arm < 2 && marker.reason() == OwnershipDeferredReason::ResourceLifetime
@@ -225,15 +251,61 @@ impl PreparedPartialResource {
             && typed.is_resource_type(self.resource) == Some(true)
             && arguments.is_empty()
             && class.is_some_and(|nominal| nominal.kind() == NominalKind::Class)
-            && descriptor.target() == UnitCallTarget::Declaration(self.callee)
-            && descriptor.receiver().is_none()
             && !descriptor.aborts()
-            && parameter.mode() == ParameterMode::Value
-            && parameter.parameter_type() == self.resource
-            && ordinary.point() == UnitDropPoint::ControlTransfer(self.returned)
-            && !ordinary.is_conditional_temporary()
-            && ordinary.value_origin().source_id() == self.original.source_id()
+            && match self.callee {
+                UnitCallableTarget::Declaration(declaration) => {
+                    self.propagation.is_none()
+                        && descriptor.target() == UnitCallTarget::Declaration(declaration)
+                        && descriptor.receiver().is_none()
+                        && matches!(descriptor.arguments(), [parameter]
+                            if parameter.mode() == ParameterMode::Value
+                                && parameter.parameter_type() == self.resource)
+                }
+                UnitCallableTarget::Symbol(member) => {
+                    self.additional.is_none()
+                        && self.early.is_none()
+                        && self.reinit.is_none()
+                        && descriptor.target() == UnitCallTarget::Symbol(member)
+                        && match self.propagation {
+                            None => {
+                                descriptor.arguments().is_empty()
+                                    && Some(descriptor.return_type())
+                                        == typed.types().builtin(BuiltinType::Unit)
+                            }
+                            Some(id) => {
+                                id.source_unit() == source
+                                    && ![self.call, self.returned, key].contains(&id)
+                                    && typed.result_propagation(id).is_some_and(|propagation| {
+                                        propagation.operand() == self.call
+                                            && propagation.operand_carrier()
+                                                == propagation.return_carrier()
+                                            && propagation.operand_carrier()
+                                                == descriptor.return_type()
+                                            && Some(propagation.success_type())
+                                                == typed.types().builtin(BuiltinType::Unit)
+                                            && Some(propagation.error_type())
+                                                == typed.types().builtin(BuiltinType::Int)
+                                            && valid_result_receiver_argument(typed, descriptor)
+                                    })
+                            }
+                        }
+                        && descriptor.receiver().is_some_and(|receiver| {
+                            receiver.origin() == UnitCallReceiverOrigin::Expression(self.argument)
+                                && receiver.mode() == ParameterMode::Value
+                                && receiver.ty() == self.resource
+                                && !receiver.is_qualified_super()
+                        })
+                }
+            }
+            && ordinary.is_none_or(|ordinary| {
+                ordinary.point() == UnitDropPoint::ControlTransfer(self.returned)
+                    && !ordinary.is_conditional_temporary()
+                    && ordinary.value_origin().source_id() == self.original.source_id()
+            })
             && self.early.is_none_or(|(dispatch, drop)| {
+                let Some(ordinary) = ordinary else {
+                    return false;
+                };
                 let UnitDropPoint::ControlTransfer(early) = drop.point() else {
                     return false;
                 };
@@ -277,5 +349,24 @@ impl PreparedPartialResource {
             })
             && self.marker.expression() == key
             && self.marker.reason() == OwnershipDeferredReason::ResourceLifetime
+    }
+}
+
+pub(super) fn valid_result_receiver_argument(
+    typed: &CompilationUnitTypes,
+    descriptor: &crate::type_checking::UnitCallDescriptor,
+) -> bool {
+    match descriptor.arguments() {
+        [] => true,
+        [argument] => {
+            argument.argument_index() == 0
+                && argument.parameter_index() == 0
+                // Ordinary scalar value parameters are checked in Borrow mode.
+                // Boolean is copyable; neither mode lends a resource owner here.
+                && matches!(argument.mode(), ParameterMode::Borrow | ParameterMode::Value)
+                && !argument.crosses_thread()
+                && Some(argument.parameter_type()) == typed.types().builtin(BuiltinType::Boolean)
+        }
+        _ => false,
     }
 }

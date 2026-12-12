@@ -341,7 +341,7 @@ impl Watch {
             root: self.root,
             call: edge.transferred.call,
             argument: edge.transferred.argument,
-            callee: edge.transferred.declaration,
+            callee: edge.transferred.free_declaration()?,
             absent_arm: edge.absent_arm,
         })
     }

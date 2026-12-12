@@ -13,6 +13,7 @@
   <text x="14332" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="14536" y="186" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="15468" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.44（draft）</text>
+  <path d="M 788 312 C 788 344, 7916 344, 7916 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1316 138 C 1316 170, 2372 188, 2372 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1316 138 C 1316 170, 1316 656, 1316 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2108 120 C 2108 152, 3956 188, 3956 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -141,6 +142,7 @@
   <path d="M 7124 294 C 7124 326, 2108 656, 2108 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 294 C 7124 326, 6068 344, 6068 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 294 C 7124 326, 7124 344, 7124 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 7124 294 C 7124 326, 7916 344, 7916 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6068 120 C 6068 152, 7652 188, 7652 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6068 120 C 6068 152, 6332 344, 6332 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7652 294 C 7652 326, 3164 344, 3164 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1002,6 +1004,10 @@
   <text x="13988" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0931</text>
   <text x="13988" y="105" text-anchor="middle" font-size="13">安全调用 ?.（Copyab</text>
   <text x="13988" y="123" text-anchor="middle" font-size="13">le 结果切片）</text>
+  <rect x="7796" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="7916" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0933</text>
+  <text x="7916" y="417" text-anchor="middle" font-size="13">条件分支消费资源接收者及 R</text>
+  <text x="7916" y="435" text-anchor="middle" font-size="13">esult 错误退出</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，629 份</text>
