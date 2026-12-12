@@ -1,4 +1,5 @@
-//! 标准源专属原语：文本存储、标准流写入（SPEC-0842/0878）、浮点数学（SPEC-0879）与文件读写（SPEC-0926）。
+//! 标准源专属原语：文本存储、标准流写入（SPEC-0842/0878）、浮点数学（SPEC-0879）、文件读写（SPEC-0926）
+//! 与 socket 入口（SPEC-0927）。
 //! 公开算法留在可信 Koven 源码中。文件名与调用描述访问器 `text_primitive()` 保持原名：
 //! 前者是 F6 形式化工作流的路径触发条件，后者遍布 E3 Refine 的准入判定。
 use super::{BuiltinType, ExternalTypeBinding, IntrinsicCallable, TypeEnvironment};
@@ -30,6 +31,15 @@ pub enum StandardPrimitiveKind {
     },
     /// SPEC-0926：`koven.io.File` 的宿主文件原语。
     File(FileOperation),
+    /// SPEC-0927: `netTcpOpen(high, low, familyPort)`：socket + 选项 + bind + listen；`familyPort` 为
+    /// `family << 16 | port`。返回描述符或负状态码，失败时入口内已关闭描述符。
+    NetTcpOpen,
+    /// SPEC-0927: 把 `NetTcpOpen` 刚返回的非负描述符收为 `NetHandle` token。
+    NetAdopt,
+    /// SPEC-0927: 借用 token 读取本端地址的一个 64 位片段，失败返回负状态码。
+    NetLocalAddr,
+    /// SPEC-0927: 消费 token，恰好一次调用宿主 close 并返回状态码。
+    NetClose,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -133,12 +143,14 @@ impl MathOperation {
 pub(crate) enum PrimitiveOperandType {
     Builtin(BuiltinType),
     Bytes,
+    /// SPEC-0927 的 release token。
+    NetHandle,
 }
 
 impl StandardPrimitiveKind {
     pub(crate) fn signature(self) -> (&'static [PrimitiveOperandType], PrimitiveOperandType) {
         use BuiltinType::{Double, Float, Int, Long, String, UByte};
-        use PrimitiveOperandType::{Builtin as B, Bytes};
+        use PrimitiveOperandType::{Builtin as B, Bytes, NetHandle};
         match self {
             Self::Math {
                 operation,
@@ -159,7 +171,16 @@ impl StandardPrimitiveKind {
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
             Self::CopyBytes => (&[Bytes], B(String)),
             Self::CopySlice => (&[B(String), B(Int), B(Int)], B(String)),
+            Self::NetTcpOpen => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetAdopt => (&[B(Long)], NetHandle),
+            Self::NetLocalAddr => (&[NetHandle, B(Int)], B(Long)),
+            Self::NetClose => (&[NetHandle], B(Int)),
         }
+    }
+
+    /// 只有 `NetClose` 消费其 token 形参；其余原语形参全部是共享借用。
+    pub(crate) const fn consumes_operands(self) -> bool {
+        matches!(self, Self::NetClose)
     }
 
     pub(crate) fn is_authorized_source(
@@ -172,6 +193,9 @@ impl StandardPrimitiveKind {
             Self::StderrWrite => environment.primitive_sources.stderr == Some(source),
             Self::Math { .. } => environment.primitive_sources.math == Some(source),
             Self::File(_) => environment.primitive_sources.file == Some(source),
+            Self::NetTcpOpen | Self::NetAdopt | Self::NetLocalAddr | Self::NetClose => {
+                environment.primitive_sources.net == Some(source)
+            }
             _ => environment.is_authorized_text_source(source),
         }
     }

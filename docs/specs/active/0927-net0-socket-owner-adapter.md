@@ -35,10 +35,17 @@ runtime 入口一次性接管的 release token」。条件 close 等缺口属于
   身份机制），只在授权标准源 `koven/net/net.ko` 内可解析；没有构造器。物理表示为描述符整数，
   不进入用户可见类型。drop glue 调用适配层 close 并丢弃结果。
 - **受信任入口**（隐藏原语，只在授权源内可解析，后端凭调用描述符识别，不按名称猜）：
-  - `netTcpListen(family, octets: Array<UByte>, port): Result<NetHandle, Int>`：socket + 选项 + bind +
-    listen；任一步失败时在入口内部关闭描述符，返回状态码。
-  - `netLocalAddr(borrow h: NetHandle, inout octets: Array<UByte>): Int`：成功返回端口与族编码，失败返回状态码。
+  - `netTcpOpen(high: Long, low: Long, familyPort: Int): Long`：socket + 选项 + bind + listen；
+    地址按两个 64 位字装入（IPv4 只用 `low` 的低 32 位），`familyPort = family << 16 | port`（family 为 4 或 6）。成功返回描述符（≥ 0），任一步失败时在入口内部
+    关闭描述符并返回负状态码。
+  - `netAdopt(fd: Long): NetHandle`：把 `netTcpOpen` 刚返回的非负描述符收为 token；之后由 token 唯一负责释放。
+  - `netLocalAddr(borrow h: NetHandle, part: Int): Long`：`part = 0` 返回 `family << 16 | port` 或负状态码，
+    `part = 1`/`2` 返回地址的高、低 64 位字。
   - `netClose(own h: NetHandle): Int`：消费 token，恰好一次调用宿主 close；不对 EINTR 重试。
+  - 形状取舍：全部原语只收发标量与 token，不在后端构造 `Result`、不写 `inout` 数组元素（后者属 E2/E3 缺口
+    C2），失败分支没有活 token，因而不依赖条件 close。描述符只在授权源的 `netTcpOpen`→`netAdopt` 之间以
+    整数存在，用户源无法触达。
+  - `NetHandle` 不可比较、不可跨线程传递（与 `Thread` 相同，NET0 不需要）、不可构造。
 - **公开表面**（`koven/net/net.ko`，Koven 源码）：`IpAddr`、`SocketAddr`、`NetErrorKind`、`NetError`、
   `TcpListener`。`TcpListener` 是持有私有 `NetHandle` 字段的 value class；`own fun close()` 按名解构
   `this` 后把 token 交给 `netClose`，再把状态码映射为 `NetError`。用户无法命名 `NetHandle`，
@@ -82,7 +89,7 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 
 ## 7. 实施计划
 
-1. [ ] 前端名称与类型：`NetHandle`、原语、授权源 → 验证：前端单测与 `standard_environments` 快照
+1. [x] 前端名称与类型：`NetHandle`、原语、授权源 → 验证：前端单测与 `standard_environments` 快照
 2. [x] `net.ko` 值类型（IpAddr、SocketAddr、NetErrorKind、NetError）与 Display，及可空 value class 字段布局 → 验证：`native_cli net_values` 单文件/项目
 3. [ ] SSA 类型、操作、verifier、drop glue 内核门 → 验证：codegen 定向单测与 Kani 枚举
 4. [ ] runtime 适配层（Linux 先行，macOS 布局同批） → 验证：`native_cli net_listener`
@@ -100,14 +107,19 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 ## 9. 未决问题
 
 - 候选条文 §6 三项已按推荐裁定：`IpAddr` 为带 payload 的 enum class；首版无文本解析；backlog 不公开（固定 `SOMAXCONN`）。
-- `netTcpListen` 返回 `Result<NetHandle, Int>` 还是 `NetHandle?` 加状态出参，按 Refine 现有准入选择；
-  选择不改变公开表面。
+- ~~`netTcpListen` 的返回形状~~ 已裁定（2026-12-12）：改为 `netTcpOpen` 返回描述符或负状态码、`netAdopt`
+  收为 token（§3）。实测 Refine 不准入 `Result` 携带 MoveOnly 载荷的 `?`/`.value`（交接清单 C7），且后端
+  构造 `Result` 与 `inout` 数组写元素都会引入额外缺口；选择不改变公开表面。
 
 ## 10. 验证记录
 
 | 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
 |---|---|---|
-| `cargo test -p lang-cli --test native_cli net_values` | 3 passed | — |
+| `cargo test -p lang-frontend`（含 `net_frontend_types` 5 项、`standard_environments` 快照、原语签名内核单测） | 4533 passed（276 个测试目标） | main 1ad8756c5 上 |
+| `cargo test -p lang-lsp` | 291 passed | 补 `NetHandle` 无成员分支 |
+| `cargo check --workspace --tests`；`phase2_replay` `cargo check --tests` | 通过 | — |
+| `borrow_result_kernel_kani` 原语签名证明扩到 30 个原语 | 未运行 | 本机无 Kani，交 CI |
+| `cargo test -p lang-cli --test native_cli net_values` | 3 passed | —
 | `cargo test -p lang-cli --bins standard_sources`／`unit_build::tests` | 16／2 passed | — |
 | `cargo test -p lang-std`；`scripts/loan_kernel/phase2_replay` `--test general_standard` | 1／3 passed | — |
 | net_values 三个程序逐函数路由 | 全部 Refine | 本地插桩（不提交）观察 |

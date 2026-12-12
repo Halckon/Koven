@@ -562,6 +562,13 @@ impl BodyChecker<'_> {
             )?;
             return Ok(self.error_type());
         }
+        // SPEC-0927：无类型实参的内建资源类型直接驻留。
+        if expected_count == 0 {
+            return Ok(self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
+                constructor,
+                arguments,
+            }));
+        }
         if expected_count == 2 {
             let key = arguments[0];
             let val = arguments[1];
@@ -635,7 +642,12 @@ impl BodyChecker<'_> {
                 | IntrinsicTypeConstructor::Receiver,
                 _,
             ) => self.could_be_structurally_storable_type(argument),
-            (IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap, _) => false,
+            (
+                IntrinsicTypeConstructor::Map
+                | IntrinsicTypeConstructor::MutableMap
+                | IntrinsicTypeConstructor::NetHandle,
+                _,
+            ) => false,
         };
         if !valid {
             let (code, message) = if constructor == IntrinsicTypeConstructor::Box {

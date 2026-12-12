@@ -190,8 +190,11 @@ fn authorize(
             types.authorize_text_source(sources, id).map_err(message)?;
             types.authorize_file_source(sources, id).map_err(message)
         }
-        // SPEC-0927：net 值类型不需要源私有授权（NetHandle 原语接通后在此授权）。
-        "koven/net/net.ko" => Ok(()),
+        // SPEC-0927：与 CLI 一致，net 源独占 NetHandle 与 socket 原语。
+        "koven/net/net.ko" => {
+            names.authorize_net_source(sources, id).map_err(message)?;
+            types.authorize_net_source(sources, id).map_err(message)
+        }
         other => Err(format!("unknown standard source {other}")),
     }
 }
