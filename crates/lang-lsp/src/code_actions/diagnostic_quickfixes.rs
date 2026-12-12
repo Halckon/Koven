@@ -1,4 +1,4 @@
-//! 编译器诊断 QuickFix：`L0111` 补全 `when`、`L0100` `override`、`L0122`/`L0134` `inout`、`L0146` `package` 与 `L0167` `const val`。
+//! 编译器诊断 QuickFix：`L0111` 补全 `when`、`L0114` 根枚举类型、`L0100` `override`、`L0122`/`L0134` `inout`、`L0146` `package` 与 `L0167` `const val`。
 
 use std::collections::BTreeSet;
 
@@ -23,6 +23,7 @@ use crate::{
 
 const INVALID_OVERRIDE_CODE: &str = "L0100";
 const NON_EXHAUSTIVE_WHEN_CODE: &str = "L0111";
+const ENUM_CASE_TYPE_POSITION_CODE: &str = "L0114";
 const CALL_ARGUMENT_MODE_CODE: &str = "L0122";
 const IMMUTABLE_INOUT_PLACE_CODE: &str = "L0134";
 const UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE_CODE: &str = "L0167";
@@ -47,6 +48,7 @@ pub(super) fn add_diagnostic_quickfixes(
 ) -> Result<(), PositionMappingError> {
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut handled_when: BTreeSet<usize> = BTreeSet::new();
+    let mut handled_enum_case_type: BTreeSet<usize> = BTreeSet::new();
     let mut handled_override: BTreeSet<usize> = BTreeSet::new();
     let mut handled_arg_mode: BTreeSet<usize> = BTreeSet::new();
     let mut handled_immutable: BTreeSet<usize> = BTreeSet::new();
@@ -71,6 +73,21 @@ pub(super) fn add_diagnostic_quickfixes(
                     source_id,
                     text,
                     nl,
+                    uri,
+                    doc_version,
+                    visible_types,
+                    supports_document_changes,
+                    actions,
+                )?;
+            }
+            ENUM_CASE_TYPE_POSITION_CODE
+                if handled_enum_case_type.insert(diag.primary_span().start()) =>
+            {
+                add_enum_case_type_position_fix(
+                    diag,
+                    names,
+                    sources,
+                    text,
                     uri,
                     doc_version,
                     visible_types,
@@ -748,6 +765,67 @@ fn is_const_eligible_expr(parsed: &ParsedFile, text: &str, expr_id: ExpressionId
         }
         _ => false,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_enum_case_type_position_fix(
+    diag: &lang_frontend::diagnostic::Diagnostic,
+    names: &CompilationUnitNames,
+    sources: &SourceMap,
+    text: &str,
+    uri: &Uri,
+    doc_version: Option<i32>,
+    visible_types: &[(String, DeclarationId)],
+    supports_document_changes: bool,
+    actions: &mut Vec<CodeActionOrCommand>,
+) -> Result<(), PositionMappingError> {
+    let primary = diag.primary_span();
+    let Some(raw) = text.get(primary.start()..primary.end()) else {
+        return Ok(());
+    };
+    let Some(root_span) = diag.details().iter().find_map(|detail| match detail {
+        DiagnosticDetail::Label(label) if label.message() == "root enum declared here" => {
+            Some(label.span())
+        }
+        _ => None,
+    }) else {
+        return Ok(());
+    };
+    let Some(root_decl) = names
+        .index()
+        .declarations()
+        .iter()
+        .find(|decl| decl.namespace() == Namespace::Type && decl.name_span() == root_span)
+    else {
+        return Ok(());
+    };
+    let root_name = resolve_nominal_type_spelling(root_decl.id(), names, visible_types)
+        .unwrap_or_else(|| root_decl.name().to_owned());
+    let suffix = if let Some(lt_idx) = raw.find('<') {
+        &raw[lt_idx..]
+    } else if raw.ends_with('?') {
+        "?"
+    } else {
+        ""
+    };
+    let replacement = format!("{root_name}{suffix}");
+    if replacement == raw {
+        return Ok(());
+    }
+    let edit = build_single_file_edit(
+        uri,
+        doc_version,
+        TextEdit::new(span_range(sources, primary)?, replacement.clone()),
+        supports_document_changes,
+    );
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Replace with root enum type '{replacement}'"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        is_preferred: Some(true),
+        edit: Some(edit),
+        ..CodeAction::default()
+    }));
+    Ok(())
 }
 
 fn line_leading_whitespace(text: &str, byte_offset: usize) -> &str {

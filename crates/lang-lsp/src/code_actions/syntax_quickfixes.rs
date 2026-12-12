@@ -15,6 +15,7 @@ use crate::{
 const EXPECTED_VAL_AFTER_CONST_CODE: &str = "L0022";
 const UNSUPPORTED_TRAILING_COMMA_CODE: &str = "L0026";
 const UNSUPPORTED_PARAMETER_DEFAULT_CODE: &str = "L0027";
+const UNSUPPORTED_ARGUMENT_EMPTY_ELEMENT_CODE: &str = "L0035";
 const UNSUPPORTED_ARGUMENT_TRAILING_COMMA_CODE: &str = "L0036";
 const INVALID_ARGUMENT_MODE_ORDERING_CODE: &str = "L0037";
 const DUPLICATE_ARGUMENT_MODE_CODE: &str = "L0038";
@@ -61,6 +62,42 @@ pub(super) fn add_syntax_quickfixes(
                     );
                     actions.push(CodeActionOrCommand::CodeAction(CodeAction {
                         title: "Remove trailing comma".to_owned(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        is_preferred: Some(true),
+                        edit: Some(edit),
+                        ..CodeAction::default()
+                    }));
+                }
+            }
+            UNSUPPORTED_ARGUMENT_EMPTY_ELEMENT_CODE => {
+                let span = diag.primary_span();
+                if sources.slice(span) == Ok(",") && span.end() <= text.len() {
+                    let bytes = text.as_bytes();
+                    let mut start = span.start();
+                    let mut end = span.end();
+                    let mut trailing = end;
+                    while trailing < bytes.len() && matches!(bytes[trailing], b' ' | b'\t') {
+                        trailing += 1;
+                    }
+                    if trailing > end {
+                        end = trailing;
+                    } else {
+                        while start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
+                            start -= 1;
+                        }
+                    }
+                    let del_range = Range::new(
+                        utf16_position(sources, source_id, start)?,
+                        utf16_position(sources, source_id, end)?,
+                    );
+                    let edit = super::build_single_file_edit(
+                        uri,
+                        doc_version,
+                        TextEdit::new(del_range, String::new()),
+                        supports_document_changes,
+                    );
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title: "Remove empty argument".to_owned(),
                         kind: Some(CodeActionKind::QUICKFIX),
                         is_preferred: Some(true),
                         edit: Some(edit),

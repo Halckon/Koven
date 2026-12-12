@@ -1,9 +1,9 @@
-//! 为多参调用的位置实参补全形参名重构：`Add names to call arguments`（`refactor.rewrite`，SPEC-0392 §867）。
+//! 多参调用实参名补全与移除重构：`Add names to call arguments` / `Remove argument names`（`refactor.rewrite`，SPEC-0392 §867、§869）。
 
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::SourceUnitId,
-    parser::{CallArgument, Expression, ParsedFile},
+    parser::{CallArgument, Expression, ParameterModeMarker, ParsedFile},
     source::{SourceId, SourceMap},
 };
 use lsp_types::{
@@ -35,7 +35,7 @@ pub(super) fn add_named_arguments_refactor_actions(
         let Expression::Call { arguments, .. } = node.payload() else {
             continue;
         };
-        if arguments.len() < 2 {
+        if arguments.is_empty() {
             continue;
         }
         let span = node.span();
@@ -66,23 +66,6 @@ pub(super) fn add_named_arguments_refactor_actions(
     else {
         return Ok(());
     };
-
-    // Require at least one leading positional argument.
-    let positional_args: Vec<&CallArgument> = arguments
-        .iter()
-        .take_while(|a| a.named_prefix.is_none())
-        .collect();
-    if positional_args.is_empty() {
-        return Ok(());
-    }
-
-    // Intrinsics (`replace`/`swap`) reject named arguments.
-    if let Ok(callee_node) = parsed.ast().expressions().get(*callee)
-        && matches!(callee_node.payload(), Expression::Name)
-        && matches!(sources.slice(callee_node.span()), Ok("replace" | "swap"))
-    {
-        return Ok(());
-    }
 
     let search_from = match type_arguments_span {
         Some(ts) => ts.end(),
@@ -116,49 +99,132 @@ pub(super) fn add_named_arguments_refactor_actions(
     let Some(params) = &sig.parameters else {
         return Ok(());
     };
-    if params.len() < positional_args.len() {
-        return Ok(());
-    }
-
-    let mut edits = Vec::with_capacity(positional_args.len());
-    for (idx, arg) in positional_args.iter().enumerate() {
-        if is_lambda_expr(parsed, arg.value) {
-            return Ok(());
-        }
-        let param_name = match &params[idx].label {
+    let param_names: Vec<Option<&str>> = params
+        .iter()
+        .map(|p| match &p.label {
             ParameterLabel::Simple(label) => extract_param_name_from_label(label),
             ParameterLabel::LabelOffsets(_) => None,
-        };
-        let Some(param_name) = param_name else {
-            return Ok(());
-        };
-        if param_name.is_empty() || param_name == "_" {
-            return Ok(());
+        })
+        .collect();
+
+    // 1. Add names to call arguments (SPEC-0392 §867): multi-arg calls with leading positional args.
+    let positional_args: Vec<&CallArgument> = arguments
+        .iter()
+        .take_while(|a| a.named_prefix.is_none())
+        .collect();
+    let is_intrinsic = parsed
+        .ast()
+        .expressions()
+        .get(*callee)
+        .ok()
+        .is_some_and(|n| {
+            matches!(n.payload(), Expression::Name)
+                && matches!(sources.slice(n.span()), Ok("replace" | "swap"))
+        });
+
+    if arguments.len() >= 2
+        && !positional_args.is_empty()
+        && !is_intrinsic
+        && param_names.len() >= positional_args.len()
+    {
+        let mut add_edits = Vec::with_capacity(positional_args.len());
+        let mut valid = true;
+        for (idx, arg) in positional_args.iter().enumerate() {
+            if is_lambda_expr(parsed, arg.value)
+                || arg.span.source_id() != source_id
+                || arg.span.is_empty()
+            {
+                valid = false;
+                break;
+            }
+            let Some(Some(param_name)) = param_names.get(idx) else {
+                valid = false;
+                break;
+            };
+            if param_name.is_empty() || *param_name == "_" {
+                valid = false;
+                break;
+            }
+            let insert_pos = utf16_position(sources, source_id, arg.span.start())?;
+            add_edits.push(TextEdit::new(
+                Range::new(insert_pos, insert_pos),
+                format!("{param_name} = "),
+            ));
         }
-        if arg.span.source_id() != source_id || arg.span.is_empty() {
-            return Ok(());
+        if valid && !add_edits.is_empty() {
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: "Add names to call arguments".to_owned(),
+                kind: Some(CodeActionKind::REFACTOR_REWRITE),
+                edit: Some(build_single_file_edits(
+                    uri,
+                    doc_version,
+                    add_edits,
+                    supports_document_changes,
+                )),
+                ..CodeAction::default()
+            }));
         }
-        let insert_pos = utf16_position(sources, source_id, arg.span.start())?;
-        edits.push(TextEdit::new(
-            Range::new(insert_pos, insert_pos),
-            format!("{param_name} = "),
-        ));
     }
 
-    if edits.is_empty() {
-        return Ok(());
+    // 2. Remove argument names (SPEC-0392 §869): only when named args are in canonical parameter order.
+    let has_named = arguments.iter().any(|a| a.named_prefix.is_some());
+    if has_named && param_names.len() >= arguments.len() {
+        let mut remove_edits = Vec::new();
+        let mut canonical = true;
+        for (idx, arg) in arguments.iter().enumerate() {
+            let Some(prefix) = arg.named_prefix else {
+                continue;
+            };
+            let Some(Some(expected)) = param_names.get(idx) else {
+                canonical = false;
+                break;
+            };
+            if sources.slice(prefix.name_span) != Ok(*expected) {
+                canonical = false;
+                break;
+            }
+            let value_start = match arg.mode_marker {
+                Some(
+                    ParameterModeMarker::Inout(s)
+                    | ParameterModeMarker::Own(s)
+                    | ParameterModeMarker::Borrow(s),
+                ) => s.start(),
+                None => match parsed.ast().expressions().get(arg.value) {
+                    Ok(v) => v.span().start(),
+                    Err(_) => {
+                        canonical = false;
+                        break;
+                    }
+                },
+            };
+            if prefix.name_span.source_id() != source_id
+                || prefix.name_span.start() >= value_start
+                || value_start > text.len()
+            {
+                canonical = false;
+                break;
+            }
+            let del_range = Range::new(
+                utf16_position(sources, source_id, prefix.name_span.start())?,
+                utf16_position(sources, source_id, value_start)?,
+            );
+            remove_edits.push(TextEdit::new(del_range, String::new()));
+        }
+        if canonical && !remove_edits.is_empty() {
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: "Remove argument names".to_owned(),
+                kind: Some(CodeActionKind::REFACTOR_REWRITE),
+                edit: Some(build_single_file_edits(
+                    uri,
+                    doc_version,
+                    remove_edits,
+                    supports_document_changes,
+                )),
+                ..CodeAction::default()
+            }));
+        }
     }
-    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-        title: "Add names to call arguments".to_owned(),
-        kind: Some(CodeActionKind::REFACTOR_REWRITE),
-        edit: Some(build_single_file_edits(
-            uri,
-            doc_version,
-            edits,
-            supports_document_changes,
-        )),
-        ..CodeAction::default()
-    }));
+
     Ok(())
 }
 

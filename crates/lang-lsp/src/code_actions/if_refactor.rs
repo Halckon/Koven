@@ -296,6 +296,179 @@ pub(super) fn add_replace_when_with_if_actions(
     Ok(())
 }
 
+/// 当光标位于无 `else` 的外层 `if` 头部且其 `then` 块仅包含一个无 `else` 的内层 `if` 时，提供合并重构（SPEC-0392 §870）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_merge_nested_if_actions(
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    source_id: SourceId,
+    text: &str,
+    uri: &Uri,
+    doc_version: Option<i32>,
+    requested_range: Range,
+    supports_document_changes: bool,
+    actions: &mut Vec<CodeActionOrCommand>,
+) -> Result<(), PositionMappingError> {
+    let mut best: Option<(
+        usize,
+        lang_frontend::source::Span,
+        ExpressionId,
+        ExpressionId,
+        lang_frontend::source::Span,
+        bool,
+    )> = None;
+
+    for (_, node) in parsed.ast().expressions().iter() {
+        let Expression::If {
+            keyword_span,
+            condition: outer_cond,
+            then_branch: outer_then,
+            else_span: None,
+            else_branch: None,
+        } = *node.payload()
+        else {
+            continue;
+        };
+        let outer_span = node.span();
+        if outer_span.source_id() != source_id || outer_span.end() > text.len() {
+            continue;
+        }
+        let Ok(outer_then_node) = parsed.ast().statements().get(outer_then) else {
+            continue;
+        };
+        let header_range = Range::new(
+            utf16_position(sources, source_id, keyword_span.start())?,
+            utf16_position(sources, source_id, outer_then_node.span().start())?,
+        );
+        if !ranges_overlap(header_range, requested_range) {
+            continue;
+        }
+
+        let (inner_stmt_id, came_from_block) = match outer_then_node.payload() {
+            Statement::Block { elements } | Statement::ControlBody { elements }
+                if elements.len() == 1 =>
+            {
+                (elements[0], true)
+            }
+            Statement::Expression { .. } => (outer_then, false),
+            _ => continue,
+        };
+        let Ok(inner_stmt_node) = parsed.ast().statements().get(inner_stmt_id) else {
+            continue;
+        };
+        let Statement::Expression {
+            expression: inner_expr_id,
+        } = *inner_stmt_node.payload()
+        else {
+            continue;
+        };
+        let Ok(inner_expr_node) = parsed.ast().expressions().get(inner_expr_id) else {
+            continue;
+        };
+        let Expression::If {
+            condition: inner_cond,
+            then_branch: inner_then,
+            else_span: None,
+            else_branch: None,
+            ..
+        } = *inner_expr_node.payload()
+        else {
+            continue;
+        };
+        let Ok(inner_then_node) = parsed.ast().statements().get(inner_then) else {
+            continue;
+        };
+        if matches!(inner_then_node.payload(), Statement::Error)
+            || inner_then_node.span().end() > text.len()
+        {
+            continue;
+        }
+        let len = outer_span.len();
+        if best.is_none_or(|(best_len, ..)| len < best_len) {
+            best = Some((
+                len,
+                outer_span,
+                outer_cond,
+                inner_cond,
+                inner_then_node.span(),
+                came_from_block,
+            ));
+        }
+    }
+
+    let Some((_, outer_span, outer_cond, inner_cond, inner_then_span, came_from_block)) = best
+    else {
+        return Ok(());
+    };
+    let (Some(lhs), Some(rhs)) = (
+        format_cond_for_logical_and(parsed, text, outer_cond),
+        format_cond_for_logical_and(parsed, text, inner_cond),
+    ) else {
+        return Ok(());
+    };
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let raw_body = &text[inner_then_span.start()..inner_then_span.end()];
+    let body = if came_from_block {
+        dedent_continuation_lines(raw_body, nl)
+    } else {
+        raw_body.to_owned()
+    };
+
+    let edit = TextEdit {
+        range: span_range(sources, outer_span)?,
+        new_text: format!("if ({lhs} && {rhs}) {body}"),
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Merge nested 'if'".to_owned(),
+        kind: Some(CodeActionKind::REFACTOR_REWRITE),
+        edit: Some(build_single_file_edits(
+            uri,
+            doc_version,
+            vec![edit],
+            supports_document_changes,
+        )),
+        ..CodeAction::default()
+    }));
+    Ok(())
+}
+
+fn format_cond_for_logical_and(
+    parsed: &ParsedFile,
+    text: &str,
+    expr_id: ExpressionId,
+) -> Option<String> {
+    let node = parsed.ast().expressions().get(expr_id).ok()?;
+    if matches!(node.payload(), Expression::Error) {
+        return None;
+    }
+    let raw = text.get(node.span().start()..node.span().end())?;
+    let mut inner_id = expr_id;
+    let mut unwrapped_group = false;
+    while let Ok(cur) = parsed.ast().expressions().get(inner_id) {
+        if let Expression::Group { expression } = *cur.payload() {
+            inner_id = expression;
+            unwrapped_group = true;
+        } else {
+            break;
+        }
+    }
+    let inner_payload = parsed.ast().expressions().get(inner_id).ok()?.payload();
+    let needs_parens = !unwrapped_group
+        && matches!(
+            inner_payload,
+            Expression::Binary {
+                operator: BinaryOperator::LogicalOr,
+                ..
+            } | Expression::If { .. }
+                | Expression::When { .. }
+        );
+    if needs_parens {
+        Some(format!("({raw})"))
+    } else {
+        Some(raw.to_owned())
+    }
+}
+
 fn is_pure_repeatable_subject(parsed: &ParsedFile, expr_id: ExpressionId, depth: usize) -> bool {
     if depth > 8 {
         return false;

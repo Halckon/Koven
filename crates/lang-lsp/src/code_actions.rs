@@ -403,6 +403,17 @@ pub(crate) fn code_actions(
             supports_document_changes,
             &mut actions,
         )?;
+        if_refactor::add_merge_nested_if_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
         binary_refactor::add_flip_binary_refactor_actions(
             snapshot,
             source_unit,
