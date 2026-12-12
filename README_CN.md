@@ -138,6 +138,24 @@ kovenc build --project project.toml --entry my_package.main -o my_app
 kovenc run --project project.toml --entry my_package.main
 ```
 
+在 `project.toml` 已有的 `[project]` 表中添加 `test-roots = ["tests"]`，让 `tests/` 与生产源码根目录互不嵌套。在 `tests/math.ko` 中写一个顶层函数，函数名以 `test` 开头，紧接 ASCII 大写字母或下划线。
+
+```koven
+import koven.test.assertEquals
+
+fun testAddition(): Unit {
+    assertEquals(4, 2 + 2)
+}
+```
+
+```bash
+kovenc test --project project.toml --list
+kovenc test --project project.toml
+kovenc test --project project.toml --filter Addition
+```
+
+参见[日志审计示例](crates/lang-cli/tests/fixtures/kovenc-test/project.toml)和[测试发现规则与退出码](docs/guide/13-program-runtime-standard-library.md#用户项目测试)。
+
 ### 4. 非破坏性代码格式化器
 
 将排版良好的代码输出至终端，或检查文件是否符合规范：

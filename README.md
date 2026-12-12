@@ -138,6 +138,24 @@ kovenc build --project project.toml --entry my_package.main -o my_app
 kovenc run --project project.toml --entry my_package.main
 ```
 
+To run tests, add `test-roots = ["tests"]` to the existing `[project]` table in `project.toml`. Keep `tests/` separate from production source roots. Create `tests/math.ko` with a top-level function whose name starts with `test` followed by an uppercase ASCII letter or an underscore.
+
+```koven
+import koven.test.assertEquals
+
+fun testAddition(): Unit {
+    assertEquals(4, 2 + 2)
+}
+```
+
+```bash
+kovenc test --project project.toml --list
+kovenc test --project project.toml
+kovenc test --project project.toml --filter Addition
+```
+
+See the [log audit example](crates/lang-cli/tests/fixtures/kovenc-test/project.toml) and [test discovery and exit codes](docs/guide/13-program-runtime-standard-library.md#用户项目测试).
+
 ### 4. Check Without Building
 
 Run every frontend check that `build` runs (names, types, ownership) without selecting an
