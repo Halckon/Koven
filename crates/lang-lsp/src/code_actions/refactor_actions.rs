@@ -2,7 +2,9 @@
 
 mod call_args_refactor;
 mod flip_binary_refactor;
+mod if_to_when_refactor;
 mod invert_if_refactor;
+mod nested_if_refactor;
 
 use lang_frontend::{
     name_resolution::SourceUnitId,
@@ -118,6 +120,28 @@ pub(super) fn add_refactor_actions(
         sources,
         source_unit,
         source_id,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    if_to_when_refactor::add_if_to_when_refactors(
+        parsed,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    nested_if_refactor::add_nested_if_refactors(
+        parsed,
+        sources,
+        source_id,
+        text,
         uri,
         doc_version,
         requested_range,
