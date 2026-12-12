@@ -96,21 +96,32 @@ fn result_success_field_reads_only_the_active_case_in_both_entry_modes() {
 }
 
 #[test]
-fn result_success_field_rejects_inactive_and_move_out_in_both_entry_modes() {
+fn result_success_field_rejects_inactive_and_borrowed_move_out_in_both_entry_modes() {
     let inactive = SUCCESS_MAIN.replace("is Err -> r.error", "is Err -> r.success.code");
-    let consuming = format!(
-        "fun consume(own p: Payload): Int = p.code\n{}",
-        SUCCESS_MAIN.replace("is Ok -> r.success.code", "is Ok -> consume(r.success)")
-    );
+    // SPEC-0935 permits consuming a narrowed owned subject, but not a borrowed one.
+    let consuming = r#"
+fun consume(own p: Payload): Unit {}
+fun read(borrow r: Result<Payload, Int>): Unit {
+    when (r) {
+        is Ok -> consume(r.success)
+        is Err -> {}
+    }
+}
+fun main(): Unit {}
+"#;
     for (fixture, source, diagnostic) in [
-        ("inactive-result-success-field", inactive, "L0165"),
-        ("consume-result-success-payload", consuming, "L0132"),
+        ("inactive-result-success-field", inactive.as_str(), "L0165"),
+        (
+            "consume-borrowed-result-success-payload",
+            consuming,
+            "L0133",
+        ),
     ] {
-        for output in run_both(fixture, SUCCESS_TYPES, &source) {
-            assert!(!output.status.success(), "{output:?}");
-            assert!(output.stdout.is_empty(), "{output:?}");
+        for output in run_both(fixture, SUCCESS_TYPES, source) {
+            assert!(!output.status.success(), "{fixture}: {output:?}");
+            assert!(output.stdout.is_empty(), "{fixture}: {output:?}");
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(stderr.contains(diagnostic), "{stderr}");
+            assert!(stderr.contains(diagnostic), "{fixture}: {stderr}");
         }
     }
 }
