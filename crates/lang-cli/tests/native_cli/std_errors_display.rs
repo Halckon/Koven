@@ -93,16 +93,30 @@ fun main(): Unit {
 
 #[test]
 fn main_result_accepts_io_error_directly() {
-    assert_result_main_err_stderr(
+    let empty_dir = TestDirectory::create();
+    let missing = empty_dir.join("missing.txt");
+    let missing = missing.to_str().expect("UTF-8 test path");
+    let source = format!(
         r#"
+import koven.io.File
 import koven.io.IoError
-import koven.io.IoErrorKind
 
-fun main(): Result<Unit, IoError> {
-    return Err(IoError(IoErrorKind.InvalidInput, "Path.join", "a/b", "child is not a single file name"))
-}
-"#,
-        "error: Path.join: child is not a single file name\n",
+fun done(): Unit {{}}
+
+// 直接对 `File.readText(...)` 用 `?` 在 refine 仍报 UnsupportedNode（main 上既有缺口），
+// 因此经普通函数原样返回真实库结果，再在 main 中用 `?` 传播。
+fun load(path: String): Result<String, IoError> = File.readText(path, 64)
+
+fun main(): Result<Unit, IoError> {{
+    val text = load("{missing}")?
+    println(text)
+    return Ok(done())
+}}
+"#
+    );
+    assert_result_main_err_stderr(
+        &source,
+        "error: File.readText: file or parent directory not found\n",
     );
 }
 
