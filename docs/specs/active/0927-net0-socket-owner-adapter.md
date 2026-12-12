@@ -144,5 +144,7 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 | 显式 close 返回 Ok、关一个留一个、fd 复用对照、`?` 传播 | 未执行 | 用户源还不能把 listener 从 `Result` 移出（交接清单 C7） |
 | `native_sanitizer_tests::conformance::net_listener_program_exports_verified_sanitizer_ir`（单文件/项目两种入口导出 IR；程序含 20 次 bind+drop、`localAddr` 文本、同址重绑的 `AddressInUse` 与 `NetError` 显示） | 1 passed；本机 LLVM 21 clang 按 `check_native_sanitizers.py` 参数构建 ASan（`detect_leaks=0`）与 LSan（`native_lsan_entry.c`） | 两种入口 ASan、LSan 均退出 0、stdout 与 oracle 一致、stderr 为空；`koven.net.tcp_open`／`local_addr`／`close` 均带 `sanitize_address`。尚未接入 CI 脚本 |
 | macOS | 通过 | PR #828 在 44a5f5a 的 `Targeted Tests (macos-15)` 运行 `net_listener` 6 项与 `net_values` 3 项全部通过 |
-| close/EINTR 记录 | 未执行 | 待做 |
+| close/EINTR，Linux 宿主实测（x86_64，内核 6.18，glibc 2.39；3 轮 bind 后作用域结束 drop） | 通过 | strace：每轮 `close(3) = 0`，下一轮 `socket` 复用 fd 3；描述符数字在 close 后才复用 |
+| close/EINTR，Linux 故障注入（`strace -e inject=close:error=EINTR`，只对第 3 次起的 socket close 注入） | 通过 | 注入使系统调用不执行、fd 仍打开：每个 fd 只 close 一次、不重试，程序继续，下一轮 `socket` 取得新号 4、5，退出 0。注入模拟的是“EINTR 且未释放”，与 Linux 实际语义（EINTR 时 fd 已释放）不同，只证明不重试 |
+| close/EINTR，macOS arm64 | 未执行 | 没有 macOS 宿主；CI 只跑通过/失败，不采集 fd 状态 |
 | 本片程序与 `net.ko` 逐函数路由 | 全部 Refine | 本地插桩（不提交）观察 |
