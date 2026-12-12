@@ -9,7 +9,7 @@ mod host;
 #[path = "host/output.rs"]
 mod output_host;
 
-use general_input::project;
+use general_input::{project, project_with_standard};
 use koven_offline_kernel::Failure;
 
 const PRE: &str = "class Res(val n: Int)\n\
@@ -62,5 +62,28 @@ fn bodyless_functions_have_no_ownership_effects() {
         "fun f(r: Res, own q: Res): Res",
     ] {
         assert_eq!(projected(function), Ok(None), "{function}");
+    }
+}
+
+#[test]
+fn bodyless_borrowed_results_stay_out_of_scope() {
+    // 借用返回签名没有体证明来源（前端 L0164），报告范围外（复审）。
+    let function = "fun f(h: Res): borrow Res from h";
+    assert!(projected(function).is_err(), "{function}");
+}
+
+#[test]
+fn resolved_pairs_stay_out_of_scope() {
+    // 带标准源码时 `to` 的结果是已解析的 `Pair`，前端把操作数移入（L0131/L0133），宿主未建模，
+    // 不论结果类型是否待定都报告范围外（复审）。
+    for function in [
+        "fun f() { val a = Res(1); val p = a to 1; look(a) }",
+        "fun f(a: Res) { val p = a to 1 }",
+    ] {
+        let source = format!("{PRE}{function}\n");
+        assert!(
+            project_with_standard(&source, "case.ko", "f").is_err(),
+            "{function}"
+        );
     }
 }

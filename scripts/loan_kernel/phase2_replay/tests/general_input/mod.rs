@@ -275,6 +275,10 @@ fn project_declaration(
             }
             FunctionForm::ImplicitUnitAbsent => (None, None),
         };
+        // 借用返回签名没有体证明来源，前端报 L0164。
+        if body.is_none() && result.is_some() {
+            return Err("general: borrowed result declaration without a body".into());
+        }
         let mut builder = Builder::new(src, source, bytes(node.span()), borrowed_receiver)?;
         if let Some((result, type_ref)) = result {
             let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
@@ -518,17 +522,22 @@ impl Builder<'_> {
         type_class(typed, ty)
     }
 
-    /// 结果类型待最终选择的调用（如待定的 `a to 2`、未解析的成员调用）：前端不把其中的实参当作移动，
-    /// 语义待最终类型；触及跟踪值时报告范围外。
+    /// 结果类型待最终选择的调用（未解析的成员调用等）：前端不把其中的实参当作移动，语义待最终
+    /// 类型；触及跟踪值时报告范围外。`to` 的结果待定时同上，已解析为 `Pair` 时前端把操作数移入，
+    /// 宿主未建模，一律报告范围外。
     pub(super) fn reject_deferred_call(&self, expr: ExpressionId) -> Result<(), String> {
-        let call = matches!(
-            self.src.expression(expr)?.payload(),
-            Expression::Call { .. }
-                | Expression::Binary {
-                    operator: BinaryOperator::To,
-                    ..
-                }
+        let payload = self.src.expression(expr)?.payload();
+        let to = matches!(
+            payload,
+            Expression::Binary {
+                operator: BinaryOperator::To,
+                ..
+            }
         );
+        if to && self.touches(expr)? {
+            return Err("general: `to` touches a tracked value".into());
+        }
+        let call = matches!(payload, Expression::Call { .. });
         let deferred = self
             .src
             .typed
