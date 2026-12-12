@@ -709,9 +709,18 @@ impl Builder<'_> {
                 }
                 (Some(operand(found.receiver(), Value)), Vec::new())
             } else if let Some(found) = typed.integer_operation(id) {
-                // Guide 04：整数转换与按位取反对 Copyable 整数 receiver 求值一次，按值复制；
-                // 字段 receiver 的读取沿用字段名上的诊断位置。
-                (Some(operand(found.receiver(), Value)), Vec::new())
+                // Guide 04：整数操作数求值一次，按值复制；字段的读取沿用字段名上的诊断位置。checked
+                // 运算的另一操作数是实参；`Char(code)` 的被转换值（事实中的 receiver）是语法实参。
+                let receiver = operand(found.receiver(), Value);
+                let argument = found.argument().map(|argument| operand(argument, Value));
+                if arguments
+                    .iter()
+                    .any(|a| a.value == found.receiver().expression())
+                {
+                    (None, std::iter::once(receiver).chain(argument).collect())
+                } else {
+                    (Some(receiver), argument.into_iter().collect())
+                }
             } else if let Some(found) = typed.rc_operation(id) {
                 if found.kind() != RcOperationKind::Share {
                     return Err("general: rc operation other than share".into());
