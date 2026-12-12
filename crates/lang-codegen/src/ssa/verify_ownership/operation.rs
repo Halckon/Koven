@@ -48,9 +48,7 @@ pub(super) fn apply_operation(
         | Operation::File(_) => {
             string::apply(module, function, instruction, aliases, state, errors)
         }
-        Operation::Net(call) => {
-            net::apply(module, function, instruction, *call, aliases, state, errors)
-        }
+        Operation::Net(_) => net::apply(module, function, instruction, aliases, state, errors),
         Operation::DirectCall {
             receiver,
             arguments,

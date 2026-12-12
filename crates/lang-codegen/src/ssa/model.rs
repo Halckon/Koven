@@ -257,9 +257,7 @@ pub(crate) enum SsaTypeKind {
         element: SsaTypeId,
         end: ChannelEnd,
     },
-    /// SPEC-0927 `NetHandle`：宿主 socket 描述符（i64），MoveOnly；析构时安静关闭，消费性
-    /// `Operation::Net(Close)` 取得关闭结果。
-    NetHandle,
+    NetHandle, // SPEC-0927 socket 描述符（i64，MoveOnly）；析构安静关闭，Close 取结果。
     ConcreteClosure {
         name: String,
         signature: CallableSignature,

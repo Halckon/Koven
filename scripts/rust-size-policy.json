@@ -73,11 +73,11 @@
       "review": "SPEC-0368 独立审查核对 1001→1010 的九行接线，并确认其他超限文件仅模块或模型字段增长。超过 1010 行或新增算法职责前重新审阅。"
     },
     "crates/lang-codegen/src/ssa/verify_ownership/operation.rs": {
-      "max_lines": 1009,
-      "reason": "SPEC-0918 把 ThreadSpawn/ThreadJoin 并入既有按值消费分支（Consume/BoxUnbox 同一 consume_value 合同），rustfmt 将一行模式展开为四行；类型合同位于独立 verify_operation/thread.rs，不为三行接线机械切片。 SPEC-0919 再加一个四模式分支把 channel 操作整体转交独立的 verify_ownership/channel.rs（规则不留在本文件）；保留穷尽匹配，不改用守卫分支。 SPEC-0926 在既有 String 借用分支追加 `Operation::File(_)` 一个模式，文件原语的路径与字节借用规则位于 verify_ownership/string.rs。",
+      "max_lines": 1010,
+      "reason": "SPEC-0918 把 ThreadSpawn/ThreadJoin 并入既有按值消费分支（Consume/BoxUnbox 同一 consume_value 合同），rustfmt 将一行模式展开为四行；类型合同位于独立 verify_operation/thread.rs，不为三行接线机械切片。 SPEC-0919 再加一个四模式分支把 channel 操作整体转交独立的 verify_ownership/channel.rs（规则不留在本文件）；保留穷尽匹配，不改用守卫分支。 SPEC-0926 在既有 String 借用分支追加 `Operation::File(_)` 一个模式，文件原语的路径与字节借用规则位于 verify_ownership/string.rs。 SPEC-0927 加一行 `Operation::Net(_)` 分派分支，句柄消费规则位于独立的 verify_ownership/net.rs。",
       "owner": "lang-codegen ownership verifier",
       "split_plan": "后续按操作家族（消费、借用、容器、交换）拆分单指令所有权效果，保留 verifier 错误种类与既有回归。",
-      "review": "SPEC-0918 审查核对 999→1002 只增加两个按值消费的线程操作模式；SPEC-0919 核对 1002→1008 只增加转交 channel 子模块的分派分支；SPEC-0926 核对 1008→1009 只增加一个转交 String 借用子模块的模式。超过 1009 行或新增算法职责前重新审阅。"
+      "review": "SPEC-0918 审查核对 999→1002 只增加两个按值消费的线程操作模式；SPEC-0919 核对 1002→1008 只增加转交 channel 子模块的分派分支；SPEC-0926 核对 1008→1009 只增加一个转交 String 借用子模块的模式。SPEC-0927 核对 1009→1010 只增加一行转交 net 子模块的分派分支。超过 1010 行或新增算法职责前重新审阅。"
     }
   },
   "generated": {}
