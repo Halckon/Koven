@@ -97,7 +97,7 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 1. [x] 前端名称与类型：`NetHandle`、原语、授权源 → 验证：前端单测与 `standard_environments` 快照
 2. [x] `net.ko` 值类型（IpAddr、SocketAddr、NetErrorKind、NetError）与 Display，及可空 value class 字段布局 → 验证：`native_cli net_values` 单文件/项目
 3. [x] SSA 类型、操作、verifier、drop glue 内核门 → 验证：codegen 定向单测与 Kani 枚举
-4. [x] runtime 适配层（Linux 实测；macOS 布局同批写入，未在 macOS 宿主运行） → 验证：`native_cli net_listener`
+4. [x] runtime 适配层（Linux 实测；macOS 由 CI `macos-15` 运行通过） → 验证：`native_cli net_listener`
 5. [ ] 真实 fd、复用对照、sanitizer → 验证：§5 对应条目
 6. [ ] 同步 Spec 验收记录与 Architecture → 验证：`check_docs.py`
 
@@ -142,5 +142,7 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 | └ 用户源编译失败：命名 `NetHandle`/原语（L0080）、伪造 owner（L0084）、解构（L0080）、读描述符副本（L0080 private）、close 后再用（L0131） | 通过 | 活动借用期间 close（L0135）未写 |
 | `cargo test -p lang-cli`（全部目标） | 除 1 项外全过 | `project::tests::unreadable_directory_and_source_report_io_operations` 以 root 运行时恒失败（权限位不生效），与本片无关 |
 | 显式 close 返回 Ok、关一个留一个、fd 复用对照、`?` 传播 | 未执行 | 用户源还不能把 listener 从 `Result` 移出（交接清单 C7） |
-| sanitizer、macOS、close/EINTR 记录 | 未执行 | 本机仅 Linux、无 sanitizer 运行 |
+| `native_sanitizer_tests::conformance::net_listener_program_exports_verified_sanitizer_ir`（单文件/项目两种入口导出 IR；程序含 20 次 bind+drop、`localAddr` 文本、同址重绑的 `AddressInUse` 与 `NetError` 显示） | 1 passed；本机 LLVM 21 clang 按 `check_native_sanitizers.py` 参数构建 ASan（`detect_leaks=0`）与 LSan（`native_lsan_entry.c`） | 两种入口 ASan、LSan 均退出 0、stdout 与 oracle 一致、stderr 为空；`koven.net.tcp_open`／`local_addr`／`close` 均带 `sanitize_address`。尚未接入 CI 脚本 |
+| macOS | 通过 | PR #828 在 44a5f5a 的 `Targeted Tests (macos-15)` 运行 `net_listener` 6 项与 `net_values` 3 项全部通过 |
+| close/EINTR 记录 | 未执行 | 待做 |
 | 本片程序与 `net.ko` 逐函数路由 | 全部 Refine | 本地插桩（不提交）观察 |

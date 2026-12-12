@@ -44,6 +44,8 @@ const MATH_PATH: &str = "koven/math/math.ko";
 const MATH: &str = include_str!("../../../lang-std/koven/math/math.ko");
 const CONCURRENT_PATH: &str = "koven/concurrent/concurrent.ko";
 const CONCURRENT: &str = include_str!("../../../lang-std/koven/concurrent/concurrent.ko");
+const NET_PATH: &str = "koven/net/net.ko";
+const NET: &str = include_str!("../../../lang-std/koven/net/net.ko");
 
 #[derive(Clone, Copy)]
 enum ExportKind {
@@ -57,6 +59,8 @@ enum ExportKind {
     Math,
     /// SPEC-0925：`koven.concurrent`（Thread / Channel）。
     Concurrent,
+    /// SPEC-0927：`koven.net`（NetHandle 与 TcpListener）。
+    Net,
 }
 
 macro_rules! program {
@@ -168,6 +172,81 @@ fn v1_run_ok_probe_batch_exports_verified_ir() {
     }
 }
 
+/// SPEC-0927：真实 socket 程序（loopback bind、scope 结束关闭、localAddr 文本与 AddressInUse
+/// 的 `NetError` 显示）导出 ASan 输入；输出不含随机端口。
+#[test]
+fn net_listener_program_exports_verified_sanitizer_ir() {
+    let temporary = TestDirectory::create();
+    let directory = std::env::var_os("KOVEN_SANITIZER_NET_ARTIFACTS")
+        .map_or_else(|| temporary.join("net"), PathBuf::from);
+    fs::create_dir(&directory).expect("net sanitizer export directory must be new");
+    let source = NET_LISTENER_PROGRAM;
+    let project = format!("package app\n{source}");
+    for (mode, root, path, text) in [
+        ("single", "single", "main.ko", source),
+        ("project", "src", "app/main.ko", project.as_str()),
+    ] {
+        let label = format!("net_listener-{mode}");
+        let case = directory.join(&label);
+        fs::create_dir(&case).unwrap();
+        fs::write(case.join("main.ko"), text).unwrap();
+        fs::write(case.join("expected.txt"), NET_LISTENER_EXPECTED).unwrap();
+        export_unit_ir(&case, &label, root, path, text, ExportKind::Net);
+    }
+}
+
+const NET_LISTENER_EXPECTED: &[u8] = b"20\n127.0.0.1\nin-use\n";
+const NET_LISTENER_PROGRAM: &str = r#"import koven.net.*
+
+fun kindName(error: NetError): String = when (error.kind) {
+    NetErrorKind.AddressInUse -> "in-use"
+    else -> "other"
+}
+
+fun errorText(error: NetError): String = "${error}"
+
+fun hostText(addr: SocketAddr): String = "${addr.ip}"
+
+fun bindAgain(addr: SocketAddr): Unit {
+    val again = TcpListener.bind(addr)
+    when (again) {
+        is Ok -> println("unexpected success")
+        is Err -> if (errorText(again.error) != "") println(kindName(again.error)) else println("empty")
+    }
+}
+
+fun inspect(listener: TcpListener): Unit {
+    val addr = listener.localAddr()
+    when (addr) {
+        is Ok -> println(hostText(addr.success))
+        is Err -> println("localAddr " + kindName(addr.error))
+    }
+    val again = listener.localAddr()
+    when (again) {
+        is Ok -> bindAgain(again.success)
+        is Err -> println("localAddr " + kindName(again.error))
+    }
+}
+
+fun main(): Unit {
+    var bound = 0
+    var round = 0
+    while (round < 20) {
+        val r = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))
+        if (r is Ok) {
+            bound = bound + 1
+        }
+        round = round + 1
+    }
+    println("${bound}")
+    val listener = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))
+    when (listener) {
+        is Ok -> inspect(listener.success)
+        is Err -> println("bind " + kindName(listener.error))
+    }
+}
+"#;
+
 #[test]
 fn v1_abort_probes_export_verified_sanitizer_ir() {
     let temporary = TestDirectory::create();
@@ -231,6 +310,7 @@ fn export_unit_ir(
         ],
         ExportKind::Math => &[(MATH_PATH, MATH, "math.ko")],
         ExportKind::Concurrent => &[(CONCURRENT_PATH, CONCURRENT, "concurrent.ko")],
+        ExportKind::Net => &[(NET_PATH, NET, "net.ko")],
         ExportKind::Ordinary | ExportKind::Abort => &[],
     };
     for &(path, text, artifact) in standard {
@@ -256,6 +336,10 @@ fn export_unit_ir(
             (ExportKind::Concurrent, _) => {
                 names.authorize_concurrent_source(&sources, source).unwrap();
                 types.authorize_concurrent_source(&sources, source).unwrap();
+            }
+            (ExportKind::Net, _) => {
+                names.authorize_net_source(&sources, source).unwrap();
+                types.authorize_net_source(&sources, source).unwrap();
             }
             _ => types.authorize_text_source(&sources, source).unwrap(),
         }
