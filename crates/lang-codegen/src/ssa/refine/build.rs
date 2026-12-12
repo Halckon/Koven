@@ -27,8 +27,6 @@ mod copyable_narrowing;
 mod counter_tail_receipt;
 mod drop_emission;
 mod element_swap;
-#[cfg(feature = "d10-catalog-experiment")]
-mod entry_lifecycle;
 mod expression;
 mod field_assignment;
 mod guarded_capture;
@@ -42,6 +40,7 @@ pub(in crate::ssa) use named_rotation::nullable_recurrence;
 mod previous_pick;
 mod receiver_field_replace;
 mod result_propagation;
+mod safe_member;
 mod shared_wrapper;
 
 // Main's newer receipt protocols still import the pre-fold paths; the folded

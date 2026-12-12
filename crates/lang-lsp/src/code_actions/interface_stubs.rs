@@ -7,7 +7,8 @@ use lang_frontend::{
     parser::{Item, ParsedFile},
     source::SourceId,
     type_checking::{
-        CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
+        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, ParameterMode, UnitTypeId,
+        UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
@@ -326,8 +327,35 @@ pub(super) fn add_missing_interface_member_actions(
                         .collect();
                     format!("<{}> ", tp_names.join(", "))
                 };
+                let ret_clause = match member.result_source() {
+                    CallableResultSource::Borrow(contract) => {
+                        let origin = match contract.origin() {
+                            BorrowReturnOrigin::Receiver => "this".to_owned(),
+                            BorrowReturnOrigin::Parameter(idx) => member
+                                .parameters()
+                                .get(idx)
+                                .and_then(|p| p.name())
+                                .unwrap_or("_")
+                                .to_owned(),
+                        };
+                        format!("borrow {ret} from {origin}")
+                    }
+                    CallableResultSource::Carrier(contract) if contract.from_span().is_some() => {
+                        let origin = match contract.origin() {
+                            BorrowReturnOrigin::Receiver => "this".to_owned(),
+                            BorrowReturnOrigin::Parameter(idx) => member
+                                .parameters()
+                                .get(idx)
+                                .and_then(|p| p.name())
+                                .unwrap_or("_")
+                                .to_owned(),
+                        };
+                        format!("{ret} from {origin}")
+                    }
+                    _ => ret,
+                };
                 stubs.push(format!(
-                    "    public override {receiver_prefix}fun {type_param_prefix}{}({}): {ret} {{ error(\"TODO\") }}",
+                    "    public override {receiver_prefix}fun {type_param_prefix}{}({}): {ret_clause} {{ error(\"TODO\") }}",
                     member.name(),
                     params.join(", ")
                 ));

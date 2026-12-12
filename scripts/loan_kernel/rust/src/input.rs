@@ -183,12 +183,17 @@ pub enum Op {
         /// `Argument::receiver`（不可变 handle 的可写性）独立。
         reserved_receiver: bool,
     },
-    /// 建立借用局部：对 `source` 根（或其一级字段）的 shared 借用持续到 BorrowClose。派生借用由宿主
-    /// 折算到同一根与字段。持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
-    /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入。
+    /// 建立借用局部：对 `source` 根（或其一级字段）的借用持续到 BorrowClose。派生借用由宿主折算到
+    /// 同一根与字段。共享持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
+    /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入；独占持有见
+    /// `exclusive`。
     BorrowOpen {
         borrow: BorrowId,
         source: Argument,
+        /// 独占持有（闭包捕获提案 L0，Guide 07 mutating closure 绑定到局部）：持有期间与之重叠的一切
+        /// 访问都冲突，包括读取、复制与开启借用局部；只借本函数局部（`Root::Owned`）的整根，否则输入
+        /// 无效；要求根可写（同 Inout 实参）。
+        exclusive: bool,
     },
     /// 读取借用局部，要求其仍被持有；用于发现宿主过早放置的关闭。
     BorrowUse(BorrowId),

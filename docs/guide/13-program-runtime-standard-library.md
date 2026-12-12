@@ -1,8 +1,8 @@
-# Koven v0.74：程序入口、Runtime 与标准库
+# Koven v0.76：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -475,6 +475,28 @@ write 的错误使用 `operation = "stdout.write"` 与 `path = null`。失败分
 flush 与宿主句柄合同，目标为进程标准错误。错误使用 `operation = "stderr.write"` 与
 `path = null`，分类与 stdout 表相同。stderr 与 stdout 之间无库缓冲，各次成功写入按调用顺序
 交给宿主；两条流在同一终端或管道中的交错由宿主决定。abort 报告与 `main` 的 Err 报告保持原有行为。
+
+#### 便利文件读写
+
+`koven.io.File` 是显式导入的标准单例，四个函数以 Borrow 读取实参。错误的 `operation` 为函数全名
+（`File.readBytes`、`File.readText`、`File.writeBytes`、`File.writeText`），`path` 独立持有原 path。
+检查按以下顺序，任一失败即返回 Err：
+
+1. path 含 NUL 时返回 InvalidInput，不访问宿主。
+2. 读取的 maxBytes 为负时返回 InvalidInput，不访问宿主。
+3. 宿主打开、读、写或关闭失败时按下表分类。
+4. 读取内容超过 maxBytes 时返回 LimitExceeded，不返回截断结果；等于上限仍合法。
+5. readText 的内容不是严格 UTF-8 时返回 InvalidEncoding。
+
+| 宿主原因 | 分类 |
+|---|---|
+| 不存在或父路径不是目录（ENOENT、ENOTDIR） | NotFound |
+| 权限拒绝（EACCES、EPERM） | PermissionDenied |
+| 文件大小或配额超限（EFBIG、EDQUOT） | LimitExceeded |
+| 目录、设备空间不足、IO 错误及其他失败（如 EISDIR、ENOSPC、EIO） | Other |
+
+EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT | O_TRUNC` 打开，
+新建文件的权限为 0666 并受进程 umask 约束。关闭遵循上文便利文件 API 的关闭规则。
 
 #### 基础数学 `koven.math`
 

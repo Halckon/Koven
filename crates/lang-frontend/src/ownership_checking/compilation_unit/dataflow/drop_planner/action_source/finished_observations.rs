@@ -221,8 +221,6 @@ impl ActionSource {
             })
             .collect();
         vec![crate::ownership_checking::UnitLoanActionObservation {
-            #[cfg(feature = "d10-catalog-experiment")]
-            entry_binding_evidence: self.entry_binding_evidence,
             identity,
             source,
             actions,

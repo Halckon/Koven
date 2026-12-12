@@ -8,6 +8,8 @@ mod null_only_assertion;
 mod nullable_elvis;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
+#[path = "native_cli/safe_member.rs"]
+mod safe_member;
 
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
@@ -87,6 +89,8 @@ mod equality_capability;
 mod float_conversion;
 #[path = "native_cli/guide_box_case.rs"]
 mod guide_box_case;
+#[path = "native_cli/io_file.rs"]
+mod io_file;
 #[path = "native_cli/io_path.rs"]
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]

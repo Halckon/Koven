@@ -25,6 +25,13 @@ CONFORMANCE_PROGRAMS = {
     "raii_state_machine": "Session.apply",
     "varint_codec": "Reader.next",
     "word_count": "countWords",
+    "config_parse": "Cursor.peek",
+    "expr_eval": "Parser.peek",
+    "linked_stack": "Stack.push",
+    "text_log_summary": "parseRecord",
+    "query_pipeline": "countBy",
+    "dag_refcount": "Edge.describe",
+    "worker_pipeline": "runImplicitJoin",
 }
 CASES = {"clean", "user", "runtime", "drop", "leak"}
 

@@ -6,13 +6,14 @@ use super::{
 use crate::source::{SourceId, SourceMap};
 
 /// 宿主实际加载的标准源身份；只有对应源可调用其专属原语
-/// （stdout/stderr 写入见 SPEC-0842、SPEC-0878，浮点数学见 SPEC-0879）。
+/// （stdout/stderr 写入见 SPEC-0842、SPEC-0878，浮点数学见 SPEC-0879，文件读写见 SPEC-0926）。
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct PrimitiveSources {
     pub(super) stdout: Option<SourceId>,
     pub(super) stderr: Option<SourceId>,
     pub(super) math: Option<SourceId>,
     pub(super) concurrent: Option<SourceId>,
+    pub(super) file: Option<SourceId>,
 }
 
 impl TypeEnvironment {
@@ -64,6 +65,25 @@ impl TypeEnvironment {
             self.advance_snapshot();
         }
         Ok(())
+    }
+
+    /// SPEC-0926：只为宿主实际加载的 `koven/io/file.ko` 授权文件原语。
+    pub fn authorize_file_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.file != Some(source) {
+            self.primitive_sources.file = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// 查询实际 SourceId 是否为授权的 `koven/io/file.ko`。
+    pub fn is_authorized_file_source(&self, source: SourceId) -> bool {
+        self.primitive_sources.file == Some(source)
     }
 
     /// SPEC-0879: authorize the floating math primitives for the exact host-loaded source.

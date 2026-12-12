@@ -1,5 +1,17 @@
 # 完成 Specs
 
+- [SPEC-0926](0926-file-io.md)：koven.io.File 便利文件读写，经 PR #810 远端 CI 验收合入 `main@fb2a67834` 归档。
+- [SPEC-0925](0925-v1-program-sanitizers.md)：十个 V1 验收程序的 Linux ASan/LSan 证据，经 PR #801 远端 CI 验收合入 `main@829398f8c` 归档。
+- [SPEC-0924](0924-componentless-destructuring-sources.md)：无分量解构源类型统一报 L0172，经 PR #794 远端 CI 验收合入 `main@6e78cd8f4` 归档。
+- [SPEC-0923](0923-destructuring-nothing-source.md)：解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b），经 PR #792 远端 CI 验收合入 `main@f0ac641a6` 归档。
+- [SPEC-0922](0922-nested-owned-elvis-join.md)：分支与嵌套块内的 owned Elvis 汇合，经 PR #789 远端 CI 验收合入 `main@208a23e6e` 归档。
+- [SPEC-0921](0921-call-temporary-elvis-join.md)：调用临时值作 Elvis 左侧的汇合，经 PR #787 远端 CI 验收合入 `main@09154c0d8` 归档。
+- [SPEC-0920](0920-owned-nullable-elvis-join.md)：具名 owned 可空 MoveOnly 局部的 Elvis 汇合，经 PR #786 远端 CI 验收合入 `main@0dfe5a49a` 归档。
+- [SPEC-0919](0919-channel-lowering.md)：受限 channel lowering（channel、send、clone、receive 与端点析构），经 PR #785 远端 CI 验收合入 `main@ad76b42f2` 归档。
+- [SPEC-0918](0918-thread-lowering.md)：受限线程 lowering（thread、join 与隐式 join），经 PR #776 远端 CI 验收合入 `main@db0e635c5` 归档。
+- [SPEC-0917](0917-channel-frontend.md)：受限线程 channel 前端（Channel、Sender、Receiver），经 PR #772 远端 CI 验收合入 `main@8874f6ff4` 归档。
+- [SPEC-0916](0916-lambda-return-inference.md)：无参 lambda 的 return 参与定型与推导，经 PR #767 远端 CI 验收合入 `main@e5cc50b26` 归档。
+- [SPEC-0915](0915-thread-frontend.md)：受限线程前端（koven.concurrent 的 thread 与 join），经 PR #765 远端 CI 验收合入 `main@85f6db4a5` 归档。
 - [SPEC-0654](0654-f6-codegen-string-ownership-operand-machine-proof.md)：F6 `lang-codegen-kernel/string_ownership_operand` String 视图操作数可用性与独占借用冲突双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
 - [SPEC-0653](0653-f6-codegen-range-view-admission-machine-proof.md)：F6 `lang-codegen-kernel/range_view_admission` `RangeView` 嵌入槽位禁用与源列表准入双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
 - [SPEC-0652](0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md)：F6 `lang-codegen-kernel/ssa_aggregate_union_gate` SSA 聚合与标签联合所有权推导双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。

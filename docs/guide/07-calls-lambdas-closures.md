@@ -1,8 +1,8 @@
-# Koven v0.74：调用、Lambda 与 Closure
+# Koven v0.76：调用、Lambda 与 Closure
 
-> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Closure Capture 与跨线程转移
 
@@ -161,7 +161,7 @@ v1 只为源码具名顶层函数和实例 member 函数实例化 callable 类�
 类型实参 `f<A, B>(...)`，也可以完全省略并从实参推导；不接受部分类型实参、`_` 占位、默认
 类型实参、`where` 约束或把未填项留给返回上下文。普通函数值没有 callable 泛型参数，class
 constructor 遵守[构造规则](11-copyability-layout-construction.md#名义值与-intrinsic-box-构造)，
-跨文件 overload 遵守 compilation-unit 类型规则。顶层函数引用遵守本章的独立选择规则，safe call 仍留待后继。
+跨文件 overload 遵守 compilation-unit 类型规则。顶层函数引用遵守本章的独立选择规则，safe call 见[安全调用](09-nullability-errors.md#安全调用-)。
 
 泛型推导保持单向和局部：只读取本次调用中已经具有确定类型的非 lambda 实参，包括具名
 函数值；不从调用结果的 expected type、赋值后的使用、带参 lambda 的 body、未定型 lambda 参数或

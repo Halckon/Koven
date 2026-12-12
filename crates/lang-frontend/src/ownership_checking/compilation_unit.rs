@@ -541,8 +541,6 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitExpressionId, UnitComputedCalleeCleanup>,
     pub(super) guarded_capture_layouts:
         std::collections::BTreeMap<UnitExpressionId, UnitGuardedCaptureLayout>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    source_collection_ledger: Option<d10_catalog_experiment::SourceCollectionLedger>,
     no_carry: loop_no_carry::CompletedNoCarry,
     pub(super) callable_provenance: super::callable_provenance::UnitCallableFacts,
     pub(super) borrow_results: super::borrow_result::UnitBorrowResults,
@@ -656,9 +654,6 @@ pub use nested_range_binding::NestedRangeBinding;
 
 #[cfg(feature = "loan-observation-test-support")]
 pub(super) mod loan_observation_test_support;
-
-#[cfg(feature = "d10-catalog-experiment")]
-pub mod d10_catalog_experiment;
 
 pub use dataflow::conditional_break::ConditionalBreakInputs;
 

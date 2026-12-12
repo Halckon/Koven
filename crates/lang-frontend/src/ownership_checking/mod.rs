@@ -309,8 +309,6 @@ pub use compilation_unit::SameBackingRangeRetirement;
 mod lowering_facts;
 pub use lowering_facts::UnitLoweringFacts;
 mod preflight;
-#[cfg(feature = "d10-catalog-experiment")]
-pub use compilation_unit::d10_catalog_experiment;
 pub use preflight::ContinuingRangePair;
 pub use preflight::{ClosedRangeJoinControl, NamedRangeLoopReuseControl, UnitPreflightFacts};
 pub use preflight::{DerivedNamedRangeReturn, NamedRangeLoopContinuation};

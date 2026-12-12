@@ -533,7 +533,7 @@ impl DropPlanner<'_, '_> {
             super::super::borrow_call_use::return_argument_probe::record_registration_work(0);
             self.associate_range_outer_loan(loan, state);
             let acquisition = self.iteration_actions.begin(loan.clone());
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             if let Some(probe) = &mut self.origin_probe {
                 probe.push(
                     super::owner_transport::origin_probe::Event::BorrowRegistered(loan.clone()),
@@ -586,7 +586,7 @@ impl DropPlanner<'_, '_> {
             #[cfg(test)]
             super::super::borrow_call_use::return_argument_probe::record_registration_work(1);
             self.iteration_actions.begin_receiver(fact.clone());
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             if let Some(probe) = &mut self.origin_probe {
                 probe.push(
                     super::owner_transport::origin_probe::Event::ReceiverRegistered(fact.clone()),
@@ -616,7 +616,7 @@ impl DropPlanner<'_, '_> {
                         scope.end(point.into_unit(self.checker.source_unit), loan);
                     }
                 }
-                #[cfg(any(test, feature = "d10-catalog-experiment"))]
+                #[cfg(test)]
                 if let Action::EndCallLoan(loan) = &action
                     && let Some(probe) = &mut self.origin_probe
                 {

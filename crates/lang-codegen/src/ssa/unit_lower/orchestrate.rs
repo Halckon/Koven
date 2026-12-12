@@ -405,8 +405,6 @@ fn lower_unit_roots_with_display(
         Ok::<_, LoweringError>(normal)
     };
     let instance_plan = plan_ordinary()?;
-    #[cfg(feature = "d10-catalog-experiment")]
-    let project_audit = crate::d10_project_audit::Pending::capture(&instance_plan, names, entries);
     let indexed_route = indexed
         .map(|(final_types, owned)| {
             instance_plan
@@ -676,10 +674,6 @@ fn lower_unit_roots_with_display(
                 span: None,
             }
         })?;
-    }
-    #[cfg(feature = "d10-catalog-experiment")]
-    if let Some(audit) = project_audit {
-        audit.finish(&program, &function_ids, owned);
     }
     #[cfg(test)]
     branch_publication.commit();

@@ -3,8 +3,6 @@ mod auxiliary;
 mod child;
 pub(super) mod dependency_drop;
 mod distinct;
-#[cfg(feature = "d10-catalog-experiment")]
-mod entry;
 mod observation;
 use super::action_source::ActionHandle;
 use super::{DropPlanner, PlannerDropPoint, ValueState};
@@ -19,8 +17,6 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub(super) struct PendingBindingTransport {
-    #[cfg(feature = "d10-catalog-experiment")]
-    entry: Option<entry::Observation>,
     binding: UnitSymbolId,
     source: UnitLoanFact,
     source_begin: Option<ActionHandle>,
@@ -163,10 +159,6 @@ impl PendingBindingTransport {
     }
 
     pub(super) fn reconcile(&mut self, alternatives: &[Self]) {
-        #[cfg(feature = "d10-catalog-experiment")]
-        {
-            self.entry = None;
-        }
         self.use_set = None;
         // This narrowly linear observation capability never crosses a merge.
         self.auxiliary = None;
@@ -269,8 +261,6 @@ impl DropPlanner<'_, '_> {
         state
             .borrow_binding_transports
             .push(PendingBindingTransport {
-                #[cfg(feature = "d10-catalog-experiment")]
-                entry: self.entry_binding_candidate(&source, binding.binding()),
                 binding: binding.binding(),
                 source,
                 source_begin,
@@ -328,8 +318,6 @@ impl PendingBindingTransport {
         binding_end: ActionHandle,
         indexed_local: bool,
     ) -> (Option<ActionHandle>, Option<ActionHandle>) {
-        #[cfg(feature = "d10-catalog-experiment")]
-        self.publish_entry_retirement(actions, &transaction, &binding_end);
         if indexed_local
             && !self.observable
             && self.auxiliary.is_none()

@@ -19,7 +19,7 @@ use lang_frontend::{
 const ROOT: &str = "koven-std";
 
 /// CLI 追加的标准源码（`display` 由前端 `append_builtin_display` 在 text 之后追加）。
-pub(crate) const SOURCES: [(&str, &str); 9] = [
+pub(crate) const SOURCES: [(&str, &str); 10] = [
     (
         "koven/algorithms/ranges.ko",
         include_str!("../../../../../crates/lang-std/koven/algorithms/ranges.ko"),
@@ -56,6 +56,10 @@ pub(crate) const SOURCES: [(&str, &str); 9] = [
         "koven/concurrent/concurrent.ko",
         include_str!("../../../../../crates/lang-std/koven/concurrent/concurrent.ko"),
     ),
+    (
+        "koven/io/file.ko",
+        include_str!("../../../../../crates/lang-std/koven/io/file.ko"),
+    ),
 ];
 
 /// 由前端 `append_builtin_display` 在 text 之后追加的 display 源码（与前端嵌入的是同一文件）。
@@ -73,9 +77,23 @@ pub(crate) struct StandardUnit {
 
 /// 用户文件加标准源码的名称快照；`file_name` 只用于逻辑路径的文件名部分。
 pub(crate) fn standard_unit(source: &str, file_name: &str) -> Result<StandardUnit, String> {
+    build(source, file_name, SOURCES[0].1)
+}
+
+/// 以 `ranges` 取代 `koven/algorithms/ranges.ko` 并分析它本身：受信的范围源码才能声明 carrier
+/// 生产者（用户源码报 L0164），测试据此构造标准库中没有的 carrier 函数体。
+pub(crate) fn replacing_ranges(ranges: &str) -> Result<StandardUnit, String> {
+    build(ranges, "ranges.ko", ranges)
+}
+
+fn build(source: &str, file_name: &str, ranges: &str) -> Result<StandardUnit, String> {
+    let texts = SOURCES.map(|(path, text)| {
+        let text = if path == SOURCES[0].0 { ranges } else { text };
+        (path, text)
+    });
     let mut sources = SourceMap::new();
     let mut descriptors = Vec::new();
-    let own = SOURCES.iter().position(|(_, text)| *text == source);
+    let own = texts.iter().position(|(_, text)| *text == source);
     let display = source == DISPLAY;
     let mut user = None;
     if own.is_none() && !display {
@@ -87,7 +105,7 @@ pub(crate) fn standard_unit(source: &str, file_name: &str) -> Result<StandardUni
         user = Some(id);
     }
     let (mut names, mut types) = standard_environments();
-    for (index, (path, text)) in SOURCES.iter().enumerate() {
+    for (index, (path, text)) in texts.iter().enumerate() {
         let id = sources
             .add_source(format!("{ROOT}/{path}"), *text)
             .map_err(message)?;
@@ -162,6 +180,11 @@ fn authorize(
             types
                 .authorize_concurrent_source(sources, id)
                 .map_err(message)
+        }
+        // SPEC-0926：与 CLI 一致，file 源同时获文本原语授权。
+        "koven/io/file.ko" => {
+            types.authorize_text_source(sources, id).map_err(message)?;
+            types.authorize_file_source(sources, id).map_err(message)
         }
         other => Err(format!("unknown standard source {other}")),
     }

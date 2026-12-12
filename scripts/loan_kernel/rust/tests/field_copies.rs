@@ -209,6 +209,7 @@ fn a_field_copy_does_not_conflict_with_a_held_borrow_local() {
             Statement {
                 op: Op::BorrowOpen {
                     borrow: 0,
+                    exclusive: false,
                     source: Argument {
                         local: 0,
                         span: Span { start: 3, end: 4 },

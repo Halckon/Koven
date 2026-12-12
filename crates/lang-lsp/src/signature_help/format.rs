@@ -10,9 +10,9 @@ use lang_frontend::{
     },
     parser::ParsedFile,
     type_checking::{
-        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
-        UnitDeclarationSignature, UnitFieldSignature, UnitNominalSignature, UnitTypeId,
-        UnitTypeKind,
+        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind, ParameterMode,
+        UnitCallableSignature, UnitDeclarationSignature, UnitFieldSignature, UnitNominalSignature,
+        UnitTypeId, UnitTypeKind,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureInformation};
@@ -106,6 +106,31 @@ pub(super) fn callable_signature_entry_with_substitutions(
     let ret =
         format_unit_type_with_substitutions(callable.return_type(), typed, names, substitutions)
             .unwrap_or_else(|| "Unit".to_owned());
+    let ret_clause = match callable.result_source() {
+        CallableResultSource::Borrow(contract) => {
+            let origin = match contract.origin() {
+                BorrowReturnOrigin::Receiver => "this",
+                BorrowReturnOrigin::Parameter(i) => callable
+                    .parameters()
+                    .get(i)
+                    .and_then(|p| p.name())
+                    .unwrap_or("_"),
+            };
+            format!("borrow {ret} from {origin}")
+        }
+        CallableResultSource::Carrier(contract) if contract.from_span().is_some() => {
+            let origin = match contract.origin() {
+                BorrowReturnOrigin::Receiver => "this",
+                BorrowReturnOrigin::Parameter(i) => callable
+                    .parameters()
+                    .get(i)
+                    .and_then(|p| p.name())
+                    .unwrap_or("_"),
+            };
+            format!("{ret} from {origin}")
+        }
+        _ => ret,
+    };
     let receiver_prefix = match callable.receiver().map(|r| r.mode()) {
         Some(ParameterMode::Value) => "own ",
         Some(ParameterMode::Inout) => "inout ",
@@ -114,9 +139,43 @@ pub(super) fn callable_signature_entry_with_substitutions(
     SignatureEntry {
         info: SignatureInformation {
             label: format!(
-                "{receiver_prefix}fun {}({}): {ret}",
+                "{receiver_prefix}fun {}({}): {ret_clause}",
                 callable.name(),
                 param_labels.join(", ")
+            ),
+            documentation: None,
+            parameters: Some(params),
+            active_parameter: None,
+        },
+        param_names,
+    }
+}
+
+pub(super) fn intrinsic_signature_entry(
+    spec: &crate::completion::intrinsic_members::IntrinsicMemberSpec,
+) -> SignatureEntry {
+    let mut params = Vec::with_capacity(spec.params.len());
+    let mut param_names = Vec::with_capacity(spec.params.len());
+    for param in &spec.params {
+        let raw_name = param.split(':').next().unwrap_or("").trim();
+        let name = raw_name
+            .strip_prefix("own ")
+            .or_else(|| raw_name.strip_prefix("inout "))
+            .unwrap_or(raw_name)
+            .trim();
+        param_names.push(name.to_owned());
+        params.push(ParameterInformation {
+            label: ParameterLabel::Simple(param.clone()),
+            documentation: None,
+        });
+    }
+    SignatureEntry {
+        info: SignatureInformation {
+            label: format!(
+                "fun {}({}): {}",
+                spec.name,
+                spec.params.join(", "),
+                spec.result_type
             ),
             documentation: None,
             parameters: Some(params),

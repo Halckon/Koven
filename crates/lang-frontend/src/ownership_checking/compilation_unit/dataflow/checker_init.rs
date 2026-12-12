@@ -97,8 +97,6 @@ impl<'a> Checker<'a> {
             source_delivery_base,
             fresh_list_body: Default::default(),
             source_receiver_base,
-            #[cfg(feature = "d10-catalog-experiment")]
-            loan_producers: loan_producers::Collection::new(source_loan_base),
             list_forms: None,
             callable_sources,
             iterations: BTreeMap::new(),
@@ -108,8 +106,6 @@ impl<'a> Checker<'a> {
             call_dispatch: BTreeMap::new(),
             completed_arguments: std::collections::BTreeSet::new(),
             visited_lambdas: std::collections::BTreeSet::new(),
-            #[cfg(feature = "d10-catalog-experiment")]
-            analysis_owner: std::sync::Arc::new(()),
             constant_control: false,
             exact_guard_scope: None,
             short_circuits: BTreeMap::new(),

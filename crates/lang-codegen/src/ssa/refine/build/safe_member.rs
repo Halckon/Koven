@@ -1,0 +1,197 @@
+//! SPEC-0931：`r?.field` 的 Copyable 字段读取。
+//!
+//! receiver 只求值一次；`NullBranch` 的非空 edge 经 view 借用读取字段并包成可空结果，
+//! null edge 交付 null，两边在 join 汇合。receiver 不被消费，也不在此产生 drop。
+//! 不可空 receiver（事实中 receiver 类型即 inner 类型）不分支，按普通字段读取后包成可空。
+use super::*;
+use crate::ssa::model::LoanKind;
+
+impl Builder<'_, '_> {
+    /// 有安全成员事实时 lowering 该表达式；否则返回 `None` 交给普通路径。
+    pub(super) fn safe_member(
+        &mut self,
+        expression: ExpressionId,
+        span: Span,
+    ) -> Result<Option<Lowered>, LoweringError> {
+        let Some(fact) = self.inputs.typed.safe_member(self.unit(expression)) else {
+            return Ok(None);
+        };
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if fact.receiver().source_unit() != self.inputs.source_unit {
+            return Err(invalid());
+        }
+        // 具名 receiver 只被判空与借用，不被移出：直接使用其绑定（与条件判空一致）。
+        let mut receiver = fact.receiver().expression();
+        while let (Expression::Group { expression: inner }, _) = self.node(receiver)? {
+            receiver = inner;
+        }
+        let (Expression::Name, receiver_span) = self.node(receiver)? else {
+            return Err(invalid());
+        };
+        let symbol = self.reference(receiver_span)?;
+        let inner_type = self.c(fact.inner_type());
+        let non_null = self.c(fact.receiver_type()) == inner_type;
+        // owned 局部使用其绑定；借用形参使用其共享 loan：可空时仅限条件判空已支持的普通 class。
+        let owner = match self.bindings.get(&symbol) {
+            Some(owner) => *owner,
+            None if non_null
+                || self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type) =>
+            {
+                *self
+                    .borrowed
+                    .get(&symbol)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+            }
+            None => return Err(error(LoweringErrorKind::MissingFact, span)),
+        };
+        let inner = self.ssa_type(inner_type, span)?;
+        let field = self
+            .types
+            .field_indices
+            .get(&(inner_type, fact.field()))
+            .copied()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let field_value = self.ssa_type(self.c(fact.field_type()), span)?;
+        let nullable = self.ssa_type(self.c(fact.result_type()), span)?;
+
+        if non_null {
+            let value = match self.body.slots[owner.0] {
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    ..
+                } => self.read_field_through(owner, inner, field, field_value, span)?,
+                EntityType::Loan { .. } | EntityType::Place(_) => return Err(invalid()),
+                // owned receiver 只被借用：根 place 上开共享 loan，读完即结束。
+                EntityType::Value(_) => {
+                    let place =
+                        self.value(ROp::RootPlace { owner }, EntityType::Place(inner), span)?;
+                    let loan = self.value(
+                        ROp::BorrowBegin {
+                            place,
+                            kind: LoanKind::Shared,
+                        },
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            target: inner,
+                        },
+                        span,
+                    )?;
+                    let value = self.read_field_through(loan, inner, field, field_value, span)?;
+                    self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+                    value
+                }
+            };
+            let wrapped = self.wrap_safe_result(value, field_value, nullable, span)?;
+            self.receiver_drops(fact.receiver().expression())?;
+            return Ok(Some(Lowered::Value(wrapped)));
+        }
+
+        let result = self.body.slot(EntityType::Value(nullable));
+        let present = self.body.block();
+        let absent = self.body.block();
+        let join = self.body.block();
+        let view = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner,
+        });
+        self.body.blocks[present.0].view = Some(view);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null: absent,
+                when_non_null: present,
+            },
+            span,
+        )?;
+
+        self.enter(present);
+        let value = self.read_field_through(view, inner, field, field_value, span)?;
+        self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
+        let wrapped = self.wrap_safe_result(value, field_value, nullable, span)?;
+        self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
+        self.goto(join, span)?;
+
+        self.enter(absent);
+        let null = self.value(
+            ROp::NullableNull { nullable },
+            EntityType::Value(nullable),
+            span,
+        )?;
+        self.push(ROp::Alias { source: null }, vec![result], span)?;
+        self.goto(join, span)?;
+
+        self.enter(join);
+        self.receiver_drops(fact.receiver().expression())?;
+        Ok(Some(Lowered::Value(result)))
+    }
+
+    /// 经共享 loan 读取 Copyable 字段：普通类为堆 owner，字段借用经堆 payload；值类为内联聚合。
+    fn read_field_through(
+        &mut self,
+        base: Slot,
+        inner: SsaTypeId,
+        field: usize,
+        field_value: SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let heap = matches!(
+            self.types.ssa_types.get(inner.index()),
+            Some(crate::ssa::model::SsaTypeKind::HeapOwner { .. })
+        );
+        let field_loan = if heap {
+            ROp::SharedHeapFieldLoan { base, field }
+        } else {
+            ROp::SharedFieldLoan { base, field }
+        };
+        let loan = self.value(
+            field_loan,
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: field_value,
+            },
+            span,
+        )?;
+        let value = self.value(ROp::ReadLoan { loan }, EntityType::Value(field_value), span)?;
+        self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        Ok(value)
+    }
+
+    /// 字段本身可空时结果即字段值；否则包成可空。
+    fn wrap_safe_result(
+        &mut self,
+        value: Slot,
+        field_value: SsaTypeId,
+        nullable: SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        if field_value == nullable {
+            Ok(value)
+        } else if self.types.map_results.contains_key(&nullable) {
+            self.wrap_map_result(value, nullable, span)
+        } else {
+            self.value(
+                ROp::NullableWrap {
+                    nullable,
+                    owner: value,
+                },
+                EntityType::Value(nullable),
+                span,
+            )
+        }
+    }
+
+    /// receiver 的最后使用落在本表达式时，前端在其后安排 drop；连同外层分组一并发出。
+    fn receiver_drops(&mut self, mut operand: ExpressionId) -> Result<(), LoweringError> {
+        loop {
+            self.drops(
+                lang_frontend::ownership_checking::UnitDropPoint::AfterExpression(
+                    self.unit(operand),
+                ),
+            )?;
+            match self.node(operand)? {
+                (Expression::Group { expression: inner }, _) => operand = inner,
+                _ => return Ok(()),
+            }
+        }
+    }
+}
