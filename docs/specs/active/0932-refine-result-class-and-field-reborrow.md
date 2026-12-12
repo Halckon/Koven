@@ -31,6 +31,6 @@
 | C7 value class 双出口、重复消费与 Refine | `owned_result_value_class_success`（native_cli 与 lang-codegen），载体和成功值均不得重复消费 |
 | C8 资源 value class 直接字段 | `resource_value_receiver_field`（native_cli 与 lang-codegen），核对父子 loan、重复调用及 Own 拒绝 |
 
-以下历史结果仅覆盖原 class 切片；新增 value class 组合须在交付候选上另验。
+当前候选基线 `7ad3f5b` 的 Linux 独立验证通过：4 项 typed SSA 与 8 项原生 CLI 用例，覆盖原 class 和新增 value class 路径，含单文件／项目、重复消费及 Own 拒绝对照。完整双平台合入门禁待完成。下述为历史 class 基线证据。
 
 以 `459bba2bf` 为基线的独立 Linux 候选（不含 C1 与 #816）在普通默认入口通过 4 项原生 CLI 用例（单文件与项目布局）及 2 项 typed SSA 断言。macOS 与合并候选双平台 CI 待验。
