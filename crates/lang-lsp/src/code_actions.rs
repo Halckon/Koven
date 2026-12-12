@@ -1,9 +1,13 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
 mod body_and_nonnull_refactors;
+mod call_mode_actions;
+mod diagnostic_quickfixes;
+mod immutable_place_actions;
 mod interface_stubs;
 mod mutability_refactor;
 mod null_safety_refactors;
+mod override_actions;
 mod safe_member_actions;
 mod unused_imports;
 mod when_exhaustive_actions;
@@ -246,29 +250,16 @@ pub(crate) fn code_actions(
             )?;
         }
 
-        // 1b2. QuickFix: Replace `?.` with `.` for L0175 & add remaining `when` branches for L0111.
+        // 1b2. QuickFix: L0175, L0111, L0122, L0134 & L0100 diagnostic quickfixes.
         if let Some(typed) = snapshot.typed()
             && let Some(parsed) = parsed_file
         {
-            safe_member_actions::add_safe_member_l0175_quickfixes(
-                snapshot,
-                typed,
-                parsed,
-                sources,
-                source_unit,
-                source_id,
-                text,
-                uri,
-                doc_version,
-                requested_range,
-                supports_document_changes,
-                &mut actions,
-            )?;
-            when_exhaustive_actions::add_non_exhaustive_when_quickfixes(
+            diagnostic_quickfixes::add_diagnostic_quickfixes(
                 snapshot,
                 typed,
                 names,
                 parsed,
+                parsed_files,
                 sources,
                 source_unit,
                 source_id,
