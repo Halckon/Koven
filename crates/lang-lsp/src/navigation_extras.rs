@@ -2,6 +2,7 @@
 
 pub(crate) mod call_hierarchy;
 pub(crate) mod selection_range;
+pub(crate) mod type_hierarchy;
 
 use std::collections::BTreeSet;
 

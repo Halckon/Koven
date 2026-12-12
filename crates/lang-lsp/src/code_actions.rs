@@ -3,6 +3,7 @@
 mod body_refactor;
 mod call_and_member_quickfixes;
 mod diagnostic_quickfixes;
+mod if_refactor;
 mod interface_stubs;
 mod organize_imports;
 mod syntax_quickfixes;
@@ -348,9 +349,21 @@ pub(crate) fn code_actions(
         )?;
     }
 
-    // 2a. Refactor: Convert function between expression body and block body (SPEC-0392 §839).
+    // 2a. Refactor: Convert function between expression body and block body (SPEC-0392 §839)
+    //     & Invert 'if' condition (SPEC-0392 §846).
     if allow_refactor && let Some(parsed) = parsed_file {
         body_refactor::add_function_body_refactor_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        if_refactor::add_invert_if_refactor_actions(
             parsed,
             sources,
             source_id,

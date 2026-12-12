@@ -7,7 +7,8 @@ use lsp_types::{
     CodeActionParams, CodeActionResponse, DocumentHighlight, DocumentHighlightParams, FoldingRange,
     FoldingRangeParams, GotoDefinitionResponse, SelectionRange, SelectionRangeParams,
     SemanticTokensDeltaParams, SemanticTokensFullDeltaResult, SemanticTokensParams,
-    SemanticTokensRangeParams, SemanticTokensRangeResult, SemanticTokensResult, Uri,
+    SemanticTokensRangeParams, SemanticTokensRangeResult, SemanticTokensResult, TypeHierarchyItem,
+    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Uri,
     request::{GotoImplementationParams, GotoTypeDefinitionParams},
 };
 
@@ -394,4 +395,93 @@ pub(super) fn call_hierarchy_outgoing_calls_response(
         .map_err(map_position_error)?,
     };
     Ok(Some(calls))
+}
+
+pub(super) fn type_hierarchy_prepare_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<TypeHierarchyItem>>, RequestError> {
+    let params: TypeHierarchyPrepareParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let pos = params.text_document_position_params;
+    let uri = &pos.text_document.uri;
+    let Some(ctx) = resolve_doc_context(state, uri)? else {
+        return Ok(None);
+    };
+    let sources = ctx.snapshot.name_snapshot().sources();
+    let Some(offset) =
+        byte_offset(sources, ctx.source_id, pos.position).map_err(map_position_error)?
+    else {
+        return Ok(None);
+    };
+    match state {
+        SessionState::Unit { session, .. } if session.contains_uri(uri) => {
+            navigation_extras::type_hierarchy::prepare_type_hierarchy(
+                ctx.snapshot,
+                ctx.source_unit,
+                offset,
+                |target_su| session.uri_for_source_unit(target_su),
+            )
+            .map_err(map_position_error)
+        }
+        _ => navigation_extras::type_hierarchy::prepare_type_hierarchy(
+            ctx.snapshot,
+            ctx.source_unit,
+            offset,
+            |target_su| (target_su == ctx.source_unit).then(|| uri.clone()),
+        )
+        .map_err(map_position_error),
+    }
+}
+
+pub(super) fn type_hierarchy_supertypes_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<TypeHierarchyItem>>, RequestError> {
+    let params: TypeHierarchySupertypesParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let uri = &params.item.uri;
+    let Some(ctx) = resolve_doc_context(state, uri)? else {
+        return Ok(None);
+    };
+    let items = match state {
+        SessionState::Unit { session, .. } if session.contains_uri(uri) => {
+            navigation_extras::type_hierarchy::supertypes(ctx.snapshot, &params.item, |target_su| {
+                session.uri_for_source_unit(target_su)
+            })
+            .map_err(map_position_error)?
+        }
+        _ => {
+            navigation_extras::type_hierarchy::supertypes(ctx.snapshot, &params.item, |target_su| {
+                (target_su == ctx.source_unit).then(|| uri.clone())
+            })
+            .map_err(map_position_error)?
+        }
+    };
+    Ok(Some(items))
+}
+
+pub(super) fn type_hierarchy_subtypes_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<TypeHierarchyItem>>, RequestError> {
+    let params: TypeHierarchySubtypesParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let uri = &params.item.uri;
+    let Some(ctx) = resolve_doc_context(state, uri)? else {
+        return Ok(None);
+    };
+    let items = match state {
+        SessionState::Unit { session, .. } if session.contains_uri(uri) => {
+            navigation_extras::type_hierarchy::subtypes(ctx.snapshot, &params.item, |target_su| {
+                session.uri_for_source_unit(target_su)
+            })
+            .map_err(map_position_error)?
+        }
+        _ => navigation_extras::type_hierarchy::subtypes(ctx.snapshot, &params.item, |target_su| {
+            (target_su == ctx.source_unit).then(|| uri.clone())
+        })
+        .map_err(map_position_error)?,
+    };
+    Ok(Some(items))
 }

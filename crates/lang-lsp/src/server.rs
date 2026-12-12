@@ -26,6 +26,7 @@ use lsp_types::{
         HoverRequest, InlayHintRequest, PrepareRenameRequest, References, Rename,
         Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
         SemanticTokensFullRequest, SemanticTokensRangeRequest, SignatureHelpRequest,
+        TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
         WorkspaceSymbolRequest,
     },
 };
@@ -187,7 +188,17 @@ pub(crate) fn run_with_options(
             version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         }),
     };
-    connection.initialize_finish(initialize_id, serde_json::to_value(initialize_result)?)?;
+    let mut initialize_result_value = serde_json::to_value(initialize_result)?;
+    if let Some(caps) = initialize_result_value
+        .get_mut("capabilities")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        caps.insert(
+            "typeHierarchyProvider".to_owned(),
+            serde_json::Value::Bool(true),
+        );
+    }
+    connection.initialize_finish(initialize_id, initialize_result_value)?;
     if let Some(publications) = initial_publications {
         publish_unit(&connection, &publications)
             .map_err(|error| ServerError::Internal(error.to_string()))?;
@@ -294,6 +305,21 @@ pub(crate) fn run_with_options(
                     }
                     CallHierarchyOutgoingCalls::METHOD => {
                         dispatch_json!(ide_p3_requests::call_hierarchy_outgoing_calls_response(
+                            params, &state
+                        ))
+                    }
+                    TypeHierarchyPrepare::METHOD => {
+                        dispatch_json!(ide_p3_requests::type_hierarchy_prepare_response(
+                            params, &state
+                        ))
+                    }
+                    TypeHierarchySupertypes::METHOD => {
+                        dispatch_json!(ide_p3_requests::type_hierarchy_supertypes_response(
+                            params, &state
+                        ))
+                    }
+                    TypeHierarchySubtypes::METHOD => {
+                        dispatch_json!(ide_p3_requests::type_hierarchy_subtypes_response(
                             params, &state
                         ))
                     }
