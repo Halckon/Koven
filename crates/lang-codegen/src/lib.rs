@@ -1,10 +1,5 @@
 //! Koven SSA 与本机代码生成的公共 crate 边界。
 
-#[cfg(feature = "d10-catalog-experiment")]
-pub mod d10_experiment;
-#[cfg(feature = "d10-catalog-experiment")]
-pub use ssa::d10_project_audit;
-
 mod abi;
 
 pub(crate) mod native;

@@ -7,6 +7,7 @@ mod aggregate;
 mod call;
 mod channel;
 mod container;
+mod file;
 mod heap;
 mod numeric_conversion;
 mod place;
@@ -106,6 +107,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::StringByteAt { .. }
             | Operation::Utf8ErrorOffset { .. }
             | Operation::StringEqual { .. } => self.lower_instruction_text(instruction, results)?,
+            Operation::File(call) => self.lower_instruction_file(*call, &results)?,
             Operation::Constant(..)
             | Operation::FloatArithmetic { .. }
             | Operation::Binary { .. }

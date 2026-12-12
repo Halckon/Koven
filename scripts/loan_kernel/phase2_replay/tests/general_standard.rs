@@ -10,7 +10,7 @@ mod output_host;
 
 use general_input::{project, project_with_standard};
 use host::standard::SOURCES;
-use koven_offline_kernel::{Failure, ownership::check_flow};
+use koven_offline_kernel::Failure;
 use std::{fs, path::Path};
 
 const PRE: &str = "import koven.io.Path\n\
@@ -85,7 +85,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let projection = project_with_standard(&source, "case.ko", "f")
         .unwrap_or_else(|e| panic!("{function}: {e}"));
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -124,7 +124,7 @@ fn standard_source_functions_are_projected_in_their_own_unit() {
     let projection = project_with_standard(text, "text.ko", "buildString")
         .unwrap_or_else(|e| panic!("{path}: {e}"));
     assert!(projection.tracked > 0);
-    assert_eq!(check_flow(projection.input), Ok(()));
+    assert_eq!(projection.check(), Ok(()));
     // display 由前端追加，不在清单中；它的内容同样只作为单元里的那一份分析。
     let unit =
         host::standard::standard_unit(host::standard::DISPLAY, "display.ko").expect("display 单元");

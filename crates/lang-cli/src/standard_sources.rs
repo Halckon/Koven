@@ -27,6 +27,8 @@ const MATH_PATH: &str = "koven/math/math.ko";
 const MATH_TEXT: &str = include_str!("../../lang-std/koven/math/math.ko");
 const CONCURRENT_PATH: &str = "koven/concurrent/concurrent.ko";
 const CONCURRENT_TEXT: &str = include_str!("../../lang-std/koven/concurrent/concurrent.ko");
+const FILE_PATH: &str = "koven/io/file.ko";
+const FILE_TEXT: &str = include_str!("../../lang-std/koven/io/file.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
 // CLI caller 必须为 map 中每份既有 source 登记一个 descriptor；后续 single adapter 也须保持。
@@ -106,6 +108,15 @@ pub(crate) fn append_standard_sources(
         CONCURRENT_PATH,
         concurrent,
     ));
+    // SPEC-0926：koven.io.File 追加在末尾；同时授权文本原语以复用 UTF-8 检验与复制。
+    let file = register(sources, descriptors.len(), FILE_PATH, FILE_TEXT)?;
+    types
+        .authorize_text_source(sources, file)
+        .map_err(UnitBuildError::StandardSource)?;
+    types
+        .authorize_file_source(sources, file)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, FILE_PATH, file));
     Ok(())
 }
 
@@ -127,6 +138,7 @@ fn available_standard_root(descriptors: &[UnitSourceDescriptor]) -> String {
                         | STDERR_PATH
                         | MATH_PATH
                         | CONCURRENT_PATH
+                        | FILE_PATH
                 )
             )
         })

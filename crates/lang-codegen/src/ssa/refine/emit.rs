@@ -224,6 +224,10 @@ impl Emitter<'_> {
                 source: loan(self.get(*source, span)?, span)?,
                 index: self.value(*index, span)?,
             },
+            ROp::File(call) => Operation::File(call.try_map(
+                |slot| loan(self.get(slot, span)?, span),
+                |slot| self.value(slot, span),
+            )?),
             ROp::PackScopedOwningCallable { payload } => Operation::PackScopedOwningCallable {
                 payload: self.value(*payload, span)?,
             },

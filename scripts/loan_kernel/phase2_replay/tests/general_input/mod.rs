@@ -7,39 +7,89 @@
 mod borrow_for;
 mod borrow_local;
 mod borrow_return;
+mod closure;
 mod control;
 mod copyable;
 mod expr;
 mod field_arg;
+mod lambda_body;
 mod write;
 
 use crate::host::{
     bytes, function, function_in_source, type_class, with_source, with_standard_source,
 };
 use crate::output_host::Source;
+use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{
     Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
     Statement as Step, TypeClass,
 };
+use koven_offline_kernel::ownership::check_flow;
 use lang_frontend::type_checking::UnitTypeId;
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
-        ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
+        Expression, ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
         ParameterModeMarker, Statement, SyntaxAst,
     },
     source::SourceId,
     type_checking::{
-        CompilationUnitTypes, Copyability, DestructuringMode, UnitDestructuringComponent,
-        UnitStatementId,
+        BuiltinType, CompilationUnitTypes, Copyability, DestructuringMode, ParameterMode,
+        UnitDestructuringComponent, UnitStatementId,
     },
 };
 
-/// 投影结果：内核输入，以及被跟踪的槽数（为 0 时投影不含任何所有权效果）。
+/// 投影结果：函数体的内核输入、各 lambda 体单独的内核输入（闭包捕获 L3），以及被跟踪的槽数
+/// （为 0 时投影不含任何所有权效果）。输入不直接暴露，只经 [`Projection::check`] 合并判定：只检查
+/// 外层会漏掉 lambda 体内的拒绝。
 pub(crate) struct Projection {
-    pub(crate) input: Input,
+    input: Input,
+    lambdas: Vec<Input>,
     pub(crate) tracked: usize,
+}
+
+impl Projection {
+    /// 全部内核输入：外层在前，lambda 体按投影次序在后。
+    fn into_inputs(self) -> impl Iterator<Item = Input> {
+        std::iter::once(self.input).chain(self.lambdas)
+    }
+
+    /// 没有 lambda 体输入时的唯一内核输入；有时报错，调用方须改用 [`Projection::check`]。只有需要
+    /// 轨迹的测试使用。
+    #[allow(dead_code)]
+    pub(crate) fn single(&self) -> Result<&Input, String> {
+        if self.lambdas.is_empty() {
+            Ok(&self.input)
+        } else {
+            Err("general: projection has lambda bodies; use the combined verdict".into())
+        }
+    }
+
+    /// 合并判定：各输入依次检查，任一非拒绝的失败（范围外、输入无效）优先；否则任一拒绝即拒绝，
+    /// 取区间最靠前者（前端按遍历次序报告，近似源码次序）。
+    pub(crate) fn check(&self) -> Result<(), Failure> {
+        let mut first: Option<Failure> = None;
+        for input in std::iter::once(&self.input).chain(&self.lambdas) {
+            match check_flow(input.clone()) {
+                Ok(()) => {}
+                Err(reject @ Failure::Reject { .. }) => {
+                    let earlier = match (&first, &reject) {
+                        (None, _) => true,
+                        (Some(Failure::Reject { span: old, .. }), Failure::Reject { span, .. }) => {
+                            span.start < old.start
+                        }
+                        _ => false,
+                    };
+                    if earlier {
+                        first = Some(reject);
+                    }
+                }
+                Err(other) => return Err(other),
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
 }
 
 /// 名称解析到的值来源。
@@ -85,6 +135,8 @@ struct Builder<'a> {
     /// 每层词法作用域内按声明顺序开放的显式寿命槽；第 0 层是函数根。
     scopes: Vec<Vec<LocalId>>,
     loops: Vec<Loop>,
+    /// lambda 体的投影：形成处是否在外层的循环内（前端按词法判断循环内的借用局部与闭包局部）。
+    enclosing_loop: bool,
     /// 借用返回函数的来源合同；为 None 时返回值整值交付。
     borrow_return: Option<borrow_return::BorrowReturn>,
     /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
@@ -103,6 +155,8 @@ struct Builder<'a> {
     fault: Option<&'static str>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
+    /// 已投影的 lambda 体的内核输入（闭包捕获 L3），含其中嵌套的 lambda 体，各带形成处所在的块。
+    lambdas: Vec<(BlockId, Input)>,
     /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
     /// 离开时，前端认为这些实参已被取走（`continue` 后下一轮 L0131）。
     pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
@@ -220,34 +274,7 @@ fn project_declaration(
                 return Err("general: function without a body".into());
             }
         };
-        let mut builder = Builder {
-            src,
-            text: source,
-            span: bytes(node.span()),
-            types: Vec::new(),
-            type_ids: Vec::new(),
-            locals: Vec::new(),
-            symbols: Vec::new(),
-            parameters: 0,
-            exclusive_copyables: Vec::new(),
-            borrowed: Vec::new(),
-            callees: Vec::new(),
-            blocks: Vec::new(),
-            current: 0,
-            scopes: vec![Vec::new()],
-            loops: Vec::new(),
-            pending: Vec::new(),
-            borrow_return: None,
-            allowed_borrow_call: None,
-            straight: false,
-            inout_parameters: Vec::new(),
-            exclusive: Vec::new(),
-            borrowed_receiver,
-            fault: None,
-            loans: Vec::new(),
-        };
-        builder.straight = builder.straight_function()?;
-        builder.exclusive_copyables = builder.exclusive_names()?;
+        let mut builder = Builder::new(src, source, bytes(node.span()), borrowed_receiver)?;
         if let Some((result, type_ref)) = result {
             let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
             builder.borrow_return = Some(contract);
@@ -258,37 +285,12 @@ fn project_declaration(
                 return Err("general: unnamed parameter".into());
             };
             let symbol = builder.src.symbol_at(name, SymbolKind::ValueParameter)?;
-            if matches!(parameter.mode_marker, Some(ParameterModeMarker::Inout(_))) {
-                builder.inout_parameters.push(symbol);
-            }
-            let copyable = builder.tracked_copyable(symbol)?;
-            let Some(class) = builder.move_only(symbol)?.or(copyable) else {
-                continue;
+            let mode = match parameter.mode_marker {
+                Some(ParameterModeMarker::Own(_)) => ParameterMode::Value,
+                Some(ParameterModeMarker::Inout(_)) => ParameterMode::Inout,
+                _ => ParameterMode::Borrow,
             };
-            match parameter.mode_marker {
-                Some(ParameterModeMarker::Own(_)) => {
-                    let local = builder.local(symbol, class, false, false);
-                    builder.push(Op::Init(local), bytes(parameter.span));
-                }
-                // Inout 形参是调用者已初始化 place 的独占绑定：整值替换、读取与再借用与可变
-                // 局部相同，冲突由内核的借用检查判定。
-                Some(ParameterModeMarker::Inout(_)) => {
-                    let local = builder.local(symbol, class, true, false);
-                    builder.locals[local].root = Root::Exclusive;
-                    builder.push(Op::Init(local), bytes(parameter.span));
-                    // Copyable 值从中复制不是移出。
-                    if copyable.is_none() {
-                        builder.exclusive.push(local);
-                    }
-                }
-                // Borrow 形参（含省略模式）绑定调用者的 place，只能共享使用（K0 的 Shared 根）：
-                // 移出由内核报告（L0133），独占借用整根或其字段按可写性判定（L0134）。
-                _ => {
-                    let local = builder.local(symbol, class, false, false);
-                    builder.locals[local].root = Root::Shared;
-                    builder.push(Op::Init(local), bytes(parameter.span));
-                }
-            }
+            builder.bind_parameter(symbol, mode, bytes(parameter.span))?;
         }
         builder.parameters = builder.locals.len();
         match body {
@@ -302,22 +304,146 @@ fn project_declaration(
             }
         }
         builder.finish(Edge::Return);
-        if let Some(reason) = builder.fault {
+        builder.into_projection()
+    }
+}
+
+impl<'a> Builder<'a> {
+    /// 以 `span` 为 callable 区间的空 Builder（具名函数或 lambda 体）。
+    fn new(
+        src: Source<'a>,
+        text: &'a str,
+        span: Span,
+        borrowed_receiver: bool,
+    ) -> Result<Self, String> {
+        let mut builder = Builder {
+            src,
+            text,
+            span,
+            types: Vec::new(),
+            type_ids: Vec::new(),
+            locals: Vec::new(),
+            symbols: Vec::new(),
+            parameters: 0,
+            exclusive_copyables: Vec::new(),
+            borrowed: Vec::new(),
+            callees: Vec::new(),
+            blocks: Vec::new(),
+            current: 0,
+            scopes: vec![Vec::new()],
+            loops: Vec::new(),
+            enclosing_loop: false,
+            pending: Vec::new(),
+            borrow_return: None,
+            allowed_borrow_call: None,
+            straight: false,
+            inout_parameters: Vec::new(),
+            exclusive: Vec::new(),
+            borrowed_receiver,
+            fault: None,
+            loans: Vec::new(),
+            lambdas: Vec::new(),
+        };
+        builder.straight = builder.straight_function()?;
+        builder.exclusive_copyables = builder.exclusive_names()?;
+        Ok(builder)
+    }
+
+    /// 是否为 Nothing 类型的调用：它不返回，其后的代码不可达，前端不检查。
+    pub(super) fn diverges(&self, expr: ExpressionId) -> Result<bool, String> {
+        let nothing = self.src.builtin(BuiltinType::Nothing)?;
+        Ok(matches!(
+            self.src.expression(expr)?.payload(),
+            Expression::Call { .. }
+        ) && self.src.typed.expression_type(self.src.id(expr)) == Some(nothing))
+    }
+
+    /// 按形参模式给跟踪类型的形参建槽并初始化。
+    fn bind_parameter(
+        &mut self,
+        symbol: UnitSymbolId,
+        mode: ParameterMode,
+        span: Span,
+    ) -> Result<(), String> {
+        if mode == ParameterMode::Inout {
+            self.inout_parameters.push(symbol);
+        }
+        let copyable = self.tracked_copyable(symbol)?;
+        let Some(class) = self.move_only(symbol)?.or(copyable) else {
+            return Ok(());
+        };
+        match mode {
+            ParameterMode::Value => {
+                let local = self.local(symbol, class, false, false);
+                self.push(Op::Init(local), span);
+            }
+            // Inout 形参是调用者已初始化 place 的独占绑定：整值替换、读取与再借用与可变
+            // 局部相同，冲突由内核的借用检查判定。
+            ParameterMode::Inout => {
+                let local = self.local(symbol, class, true, false);
+                self.locals[local].root = Root::Exclusive;
+                self.push(Op::Init(local), span);
+                // Copyable 值从中复制不是移出。
+                if copyable.is_none() {
+                    self.exclusive.push(local);
+                }
+            }
+            // Borrow 形参（含省略模式）绑定调用者的 place，只能共享使用（K0 的 Shared 根）：
+            // 移出由内核报告（L0133），独占借用整根或其字段按可写性判定（L0134）。
+            ParameterMode::Borrow => {
+                let local = self.local(symbol, class, false, false);
+                self.locals[local].root = Root::Shared;
+                self.push(Op::Init(local), span);
+            }
+        }
+        Ok(())
+    }
+
+    /// 已 finish 的 Builder 交出投影结果。
+    fn into_projection(self) -> Result<Projection, String> {
+        if let Some(reason) = self.fault {
             return Err(reason.into());
         }
-        let tracked = builder.locals.len();
+        // 形成处不可达的 lambda 不会被创建，前端也不检查它的体。
+        let reachable = reachable_blocks(&self.blocks);
+        let lambdas: Vec<Input> = self
+            .lambdas
+            .into_iter()
+            .filter(|(block, _)| reachable[*block])
+            .map(|(_, input)| input)
+            .collect();
+        // lambda 体的槽同样是本函数的所有权效果。
+        let tracked = self.locals.len() + lambdas.iter().map(|i| i.locals.len()).sum::<usize>();
         Ok(Projection {
             input: Input {
-                source_len: source.len(),
-                types: builder.types,
-                locals: builder.locals,
-                callees: builder.callees,
+                source_len: self.text.len(),
+                types: self.types,
+                locals: self.locals,
+                callees: self.callees,
                 entry: 0,
-                blocks: builder.blocks,
+                blocks: self.blocks,
             },
+            lambdas,
             tracked,
         })
     }
+}
+
+/// 从入口块（0）可达的块。
+fn reachable_blocks(blocks: &[Block]) -> Vec<bool> {
+    let mut seen = vec![false; blocks.len()];
+    let mut pending = vec![0];
+    while let Some(block) = pending.pop() {
+        if std::mem::replace(&mut seen[block], true) {
+            continue;
+        }
+        match blocks[block].edge {
+            Edge::Return => {}
+            Edge::Goto(next) => pending.push(next),
+            Edge::Branch(left, right) => pending.extend([left, right]),
+        }
+    }
+    seen
 }
 
 impl Builder<'_> {
@@ -360,6 +486,11 @@ impl Builder<'_> {
     /// 以 `edge` 结束当前块，并转入一个新块；跳转之后的语句落在不可达块中。
     fn finish(&mut self, edge: Edge) {
         self.blocks[self.current].edge = edge;
+    }
+
+    /// 是否在循环内，含 lambda 形成处外层的循环。
+    pub(super) fn within_loop(&self) -> bool {
+        self.enclosing_loop || !self.loops.is_empty()
     }
 
     fn jump(&mut self, edge: Edge) {
@@ -683,6 +814,10 @@ impl Builder<'_> {
         if matches!(kind, lang_frontend::parser::VariableKind::BorrowVal(_)) {
             return self.declare_borrow(symbol, *initializer, span);
         }
+        let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
+        if self.declare_closure(symbol, mutable, *initializer, span)? {
+            return Ok(());
+        }
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);
         };
@@ -694,7 +829,6 @@ impl Builder<'_> {
             // 如 `val y: R? = x`：内核的移交要求同类型。
             return Err("general: moves into a local of another type".into());
         }
-        let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
         let local = self.open_local(symbol, class, mutable, span);
         match value {
             Val::Place(from, at) => self.push(Op::Transfer { from, to: local }, at),

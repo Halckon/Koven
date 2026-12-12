@@ -44,7 +44,8 @@ pub(super) fn apply_operation(
         | Operation::StdoutWrite { .. }
         | Operation::StderrWrite { .. }
         | Operation::Utf8ErrorOffset { .. }
-        | Operation::StringCopyBytes { .. } => {
+        | Operation::StringCopyBytes { .. }
+        | Operation::File(_) => {
             string::apply(module, function, instruction, aliases, state, errors)
         }
         Operation::DirectCall {

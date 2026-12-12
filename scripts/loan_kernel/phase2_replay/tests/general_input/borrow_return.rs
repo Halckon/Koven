@@ -3,8 +3,9 @@
 //! 来源合同（L0162/L0164）由前端判定，根级内核不表达。投影只承认前端可证明来源的形状的子集：
 //! 返回值是根恰为 `p` 的字段链，或把这样的字段链交给被调函数 `from` 位置的单层借用调用。
 //! 其余返回值一律报告范围外，不当作读取，否则前端拒绝的来源会被内核接受。
-use super::Builder;
+use super::{Builder, Val};
 use crate::host::bytes;
+use koven_offline_kernel::input::Root;
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
@@ -13,11 +14,21 @@ use lang_frontend::{
         PrefixOperator, Statement, ValueParameter,
     },
     type_checking::{
-        BorrowReturnOrigin, BuiltinType, CallableResultSource, ParameterMode,
+        BorrowReturnOrigin, BuiltinType, CallableResultSource, Copyability, ParameterMode,
         UnitAggregateProjectionKind, UnitCallDescriptor, UnitCallReceiverOrigin, UnitCallTarget,
-        UnitTypeId, UnitTypeRefId,
+        UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
+
+/// 作 Borrow 实参的借用调用（见 `borrow_argument`）。
+pub(super) struct BorrowArgument {
+    pub(super) call: ExpressionId,
+    /// 来源字段链的根名称与字段链本身。
+    pub(super) root: ExpressionId,
+    pub(super) chain: ExpressionId,
+    /// Copyable 结果交给其可空类型的形参：转换时复制，借用随即结束，不保留来源。
+    pub(super) copies: bool,
+}
 
 /// 已解析的借用返回合同：来源形参与声明的结果类型。
 #[derive(Clone, Copy)]
@@ -150,14 +161,15 @@ impl Builder<'_> {
     /// 保留到调用结束（前端 n1、n2）。条件取自前端 `borrow_call_argument` 与
     /// `AdmissionIndex::allows`：函数体为直线（见 `straight_function`）；外层调用结果为 owned、
     /// 无 receiver（调用方判定）；外层调用内没有 `!!`、一元负号或 Nothing 类型的表达式；实参无需
-    /// 类型转换；内层调用指向源码声明，没有 receiver 与 Inout 实参（carrier 调用的 receiver 来源
-    /// 除外）；来源根不是 Inout 形参。
+    /// 类型转换（Copyable 结果交给其可空类型的形参除外：前端 `copies`，转换时复制）；内层调用指向
+    /// 源码声明，没有 receiver 与 Inout 实参（carrier 调用的 receiver 来源除外）；来源根不是 Inout
+    /// 形参。
     pub(super) fn borrow_argument(
         &self,
         expr: ExpressionId,
         outer: ExpressionId,
         parameter: UnitTypeId,
-    ) -> Result<Option<(ExpressionId, ExpressionId, ExpressionId)>, String> {
+    ) -> Result<Option<BorrowArgument>, String> {
         if !self.straight {
             return Ok(None);
         }
@@ -167,7 +179,13 @@ impl Builder<'_> {
         };
         // carrier 调用（Guide 12 N1a）的来源可以是 receiver，被调方可以是标准库声明。
         let carrier = self.carrier_source(call)?;
-        if self.src.typed.expression_type(self.src.id(expr)) != Some(parameter)
+        let actual = self.src.typed.expression_type(self.src.id(expr));
+        let copies = actual.is_some_and(|actual| {
+            self.src.typed.copyability(actual) == Copyability::Copyable
+                && matches!(self.src.typed.types().get(parameter),
+                    Some(UnitTypeKind::Nullable(inner)) if *inner == actual)
+        });
+        if actual != Some(parameter) && !copies
             || carrier.is_none() && inner.receiver().is_some()
             || !matches!(
                 inner.target(),
@@ -196,11 +214,21 @@ impl Builder<'_> {
             .src
             .names
             .references_at(self.src.unit, self.src.expression(root)?.span());
-        let exclusive = refs.iter().any(|reference| {
+        let direct = refs.iter().any(|reference| {
             matches!(reference.target(),
                 UnitReferenceTarget::Symbol(symbol) if self.inout_parameters.contains(symbol))
         });
-        Ok((!exclusive).then_some((call, root, argument)))
+        // 前端先把借用局部换成其规范来源（`canonical_borrow_place`）再判定：借用局部的根槽是 Inout
+        // 形参（独占根）时同样不放行。
+        let through_loan = matches!(self.name(root)?,
+            Some(Val::Loan(loan, _)) if self.locals[self.loans[loan].root].root == Root::Exclusive);
+        let exclusive = direct || through_loan;
+        Ok((!exclusive).then_some(BorrowArgument {
+            call,
+            root,
+            chain: argument,
+            copies,
+        }))
     }
 
     /// 外层调用内是否有 `!!`、一元负号或 Nothing 类型的表达式（前端 `AdmissionIndex` 的阻断）。

@@ -13,8 +13,8 @@ use lang_frontend::{
 pub(super) use term::{RAbort, RTerm};
 
 use crate::ssa::model::{
-    CheckedArithmeticOperator, ComparisonOperator, EntityType, FunctionId, IntegerBitwiseOperator,
-    LoanKind, ScalarConstant, SsaTypeId,
+    CheckedArithmeticOperator, ComparisonOperator, EntityType, FileCall, FunctionId,
+    IntegerBitwiseOperator, LoanKind, ScalarConstant, SsaTypeId,
 };
 
 /// A function-local variable; SSA construction gives it one entity per definition.
@@ -153,6 +153,8 @@ pub(super) enum ROp {
         source: Slot,
         index: Slot,
     },
+    /// SPEC-0926：路径与字节为 shared loan slot，标量为值 slot。
+    File(FileCall<Slot, Slot>),
     PackScopedOwningCallable {
         payload: Slot,
     },
@@ -622,8 +624,6 @@ pub(super) struct RBlock {
 /// Block 0 is the function entry; `parameters` are defined there.
 #[derive(Clone, Debug, Default)]
 pub(super) struct RefinedBody {
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) entry_borrows: Vec<super::entry_borrow_receipt::Pending>,
     pub(super) child_cycle_plans: super::child_cycle_receipt::Plans,
     pub(super) nested_body_plans: super::nested_body_receipt::Plans,
     pub(super) nested_resume_plans: super::nested_resume_receipt::Plans,

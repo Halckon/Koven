@@ -21,6 +21,8 @@ mod tests {
         assert!(stdout.is_file(), "标准 stdout 必须由 Koven 源码声明");
         let stderr = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/io/stderr.ko");
         assert!(stderr.is_file(), "标准 stderr 必须由 Koven 源码声明");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/io/file.ko");
+        assert!(file.is_file(), "koven.io.File 必须由 Koven 源码声明");
         let math = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/math/math.ko");
         assert!(math.is_file(), "koven.math 必须由 Koven 源码声明");
         let concurrent =

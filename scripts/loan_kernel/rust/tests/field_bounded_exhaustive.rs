@@ -8,7 +8,9 @@
 //! 移出、整值替换、字段写入）冲突。同一调用中，先前的 Inout 与之后任何重叠实参冲突，先前的 Shared
 //! 与之后重叠的 Inout 或移出冲突；复制（Copyable 字段的 Own 实参）只与先前重叠的 Inout 冲突，不移出根。
 //! 根须可用；整值替换重新初始化根。方法调用的整根 Inout receiver 是两阶段的（Guide 10）：实参求值期间
-//! Reserved，之后的复制不与之冲突，其余重叠实参照常冲突（激活时仍存活）。
+//! Reserved，之后的复制不与之冲突，其余重叠实参照常冲突（激活时仍存活）。独占持有（闭包捕获提案 L0，
+//! 只借整根）与任何重叠访问冲突：共享读取（Shared 实参、复制、共享借用局部的开启）只与独占持有冲突，
+//! 开启独占持有与任何持有冲突。
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
@@ -40,7 +42,8 @@ enum Access {
 
 #[derive(Clone, Debug)]
 enum Step {
-    Open(usize, Place),
+    /// 借用局部；为真时是独占持有（只借整根）。
+    Open(usize, Place, bool),
     Close(usize),
     /// 实参；为真时第一个实参是两阶段 receiver。
     Call(Vec<(Access, Place)>, bool),
@@ -58,8 +61,9 @@ fn alphabet() -> Vec<Step> {
     let mut steps = Vec::new();
     for borrow in 0..2 {
         for place in [Whole, A, B] {
-            steps.push(Step::Open(borrow, place));
+            steps.push(Step::Open(borrow, place, false));
         }
+        steps.push(Step::Open(borrow, Whole, true));
         steps.push(Step::Close(borrow));
     }
     let arguments = [
@@ -96,16 +100,21 @@ fn alphabet() -> Vec<Step> {
 /// 参照模型：首个被拒绝的语句及其可能的诊断码；全部接受时为 None。只接受开闭配对合法的序列。
 fn reference(steps: &[Step]) -> Option<(usize, Vec<&'static str>)> {
     let mut available = true;
-    let mut held: [Option<Place>; 2] = [None, None];
+    let mut held: [Option<(Place, bool)>; 2] = [None, None];
     for (index, step) in steps.iter().enumerate() {
         let mut codes = Vec::new();
-        let held_overlap = |place: Place| held.iter().flatten().any(|h| overlaps(*h, place));
+        let held_overlap = |place: Place| held.iter().flatten().any(|h| overlaps(h.0, place));
+        let exclusive_overlap =
+            |place: Place| held.iter().flatten().any(|h| h.1 && overlaps(h.0, place));
         match step {
-            Step::Open(borrow, place) => {
+            Step::Open(borrow, place, exclusive) => {
+                if *exclusive && held_overlap(*place) || exclusive_overlap(*place) {
+                    codes.push(CONFLICT);
+                }
                 if !available {
                     codes.push(LOAN_UNAVAILABLE);
                 }
-                held[*borrow] = Some(*place);
+                held[*borrow] = Some((*place, *exclusive));
             }
             Step::Close(borrow) => held[*borrow] = None,
             Step::Write(place) => {
@@ -136,7 +145,7 @@ fn reference(steps: &[Step]) -> Option<(usize, Vec<&'static str>)> {
                 for &(access, place) in arguments {
                     let copy = access == Access::Own && place != Whole;
                     let exclusive = !copy && access != Access::Shared;
-                    if exclusive && held_overlap(place) {
+                    if exclusive && held_overlap(place) || exclusive_overlap(place) {
                         codes.push(CONFLICT);
                     }
                     if !available {
@@ -212,10 +221,11 @@ fn input(steps: &[Step]) -> Input {
     for (index, step) in steps.iter().enumerate() {
         let at = 10 * (index + 1);
         let op = match step {
-            Step::Open(borrow, place) => {
+            Step::Open(borrow, place, exclusive) => {
                 open[*borrow] = true;
                 Op::BorrowOpen {
                     borrow: *borrow,
+                    exclusive: *exclusive,
                     source: argument(*place, at + 1),
                 }
             }
@@ -297,7 +307,7 @@ fn well_paired(steps: &[Step]) -> bool {
     let mut opened = 0;
     let mut open = [false, false];
     steps.iter().all(|step| match step {
-        Step::Open(borrow, _) if *borrow == opened => {
+        Step::Open(borrow, ..) if *borrow == opened => {
             opened += 1;
             open[*borrow] = true;
             true

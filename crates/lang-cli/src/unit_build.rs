@@ -852,7 +852,3 @@ fn codegen_error(
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(all(test, feature = "d10-catalog-experiment"))]
-#[path = "d10_project_scope_tests.rs"]
-mod d10_project_scope_tests;

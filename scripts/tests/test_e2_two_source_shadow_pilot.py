@@ -2042,12 +2042,12 @@ class D10AndScalarManifestParityContracts(unittest.TestCase):
 
     def test_d10_catalog_identity_manifest_matches_real_shell_script_without_faking_ci(self):
         manifest = self.pilot.load_manifest(ROOT / "scripts/d10_catalog_identity_manifest.json")
-        self.assertEqual(manifest["total_configs"], 9)
-        self.assertEqual(manifest["total_entries"], 15)
+        self.assertEqual(manifest["total_configs"], 1)
+        self.assertEqual(manifest["total_entries"], 1)
         clean_env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")}
         report = self.pilot.verify_manifest_against_shell_script(manifest, ROOT, env=clean_env)
-        self.assertEqual(report["verified_entries"], 15)
-        self.assertEqual(report["verified_configs"], 9)
+        self.assertEqual(report["verified_entries"], 1)
+        self.assertEqual(report["verified_configs"], 1)
 
     def test_scalar_owner_entry_manifest_matches_real_shell_script_without_faking_ci(self):
         manifest = self.pilot.load_manifest(ROOT / "scripts/scalar_owner_entry_manifest.json")

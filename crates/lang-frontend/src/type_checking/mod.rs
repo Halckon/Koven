@@ -126,7 +126,7 @@ mod string_length;
 mod text_extension;
 mod text_primitive;
 pub use text_extension::{BoundTextExtensionKind as TextExtensionKind, TextExtensionBinding};
-pub use text_primitive::{MathOperation, StandardPrimitiveKind};
+pub use text_primitive::{FileOperation, MathOperation, StandardPrimitiveKind};
 
 use crate::name_resolution::NameEnvironment;
 
@@ -310,6 +310,19 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         .expect("the Comparable capability name must remain unique");
     // SPEC-0915：koven.concurrent 的隐藏类型与 spawn 原语继续追加在末尾。
     let concurrent = names.register_concurrent_names();
+    // SPEC-0926：koven.io.File 的宿主原语继续追加在末尾，按授权 file 源准入。
+    let file_primitives = FileOperation::ALL
+        .into_iter()
+        .map(|operation| {
+            let symbol = names
+                .declare_function(operation.primitive_name())
+                .expect("file primitive names must remain unique");
+            (
+                symbol,
+                IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
+            )
+        })
+        .collect::<Vec<_>>();
     let mut types = TypeEnvironment::new(&names);
     for (symbol, constructor) in [
         (concurrent.thread, IntrinsicTypeConstructor::Thread),
@@ -353,6 +366,11 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         types
             .bind_intrinsic_callable(symbol, callable)
             .expect("math primitive symbols must match their type environment");
+    }
+    for (symbol, callable) in file_primitives {
+        types
+            .bind_intrinsic_callable(symbol, callable)
+            .expect("file primitive symbols must match their type environment");
     }
     for (symbol, builtin) in builtins {
         types
@@ -512,6 +530,11 @@ mod tests {
             "Sender.send",
             "Sender.clone",
             "Receiver.receive",
+            "fileLoad",
+            "fileLoadedSize",
+            "fileLoadedByte",
+            "fileRelease",
+            "fileWrite",
         ]);
         let actual = first_names
             .symbols()
@@ -608,6 +631,14 @@ mod tests {
             ("textCopySlice", super::StandardPrimitiveKind::CopySlice),
             ("stdOutputWrite", super::StandardPrimitiveKind::StdoutWrite),
             ("stdErrorWrite", super::StandardPrimitiveKind::StderrWrite),
+            (
+                "fileLoad",
+                super::StandardPrimitiveKind::File(super::FileOperation::Load),
+            ),
+            (
+                "fileWrite",
+                super::StandardPrimitiveKind::File(super::FileOperation::Write),
+            ),
         ] {
             assert_eq!(
                 binding(name),

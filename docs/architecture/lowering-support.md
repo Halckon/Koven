@@ -121,4 +121,4 @@ owner；Resource temporary 在 if body 前析构，具名 Resource 的词法清�
 以下写法 `check` 通过、`run` 报 `frontend lowering failed with UnsupportedNode`，与 lambda 的 `return` 无关
 （不含 return 的对照版本同样失败）：lambda body 内再创建 lambda；返回 nullable 的 lambda
 （如 `val f: () -> Int? = { null }`）。无 expected 的无参 lambda 的结果类型由
-[SPEC-0916](../specs/active/0916-lambda-return-inference.md) 修正后，`{ return 5 }` 不再触发 `MissingFact`。
+[SPEC-0916](../archive/specs/0916-lambda-return-inference.md) 修正后，`{ return 5 }` 不再触发 `MissingFact`。

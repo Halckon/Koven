@@ -27,8 +27,6 @@ mod copyable_narrowing;
 mod counter_tail_receipt;
 mod drop_emission;
 mod element_swap;
-#[cfg(feature = "d10-catalog-experiment")]
-mod entry_lifecycle;
 mod expression;
 mod field_assignment;
 mod guarded_capture;

@@ -37,7 +37,7 @@ fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
             .validate()
             .unwrap();
         let read = |policy| {
-            let out = analysis::analyze_inner_with_policy(
+            analysis::analyze_inner_with_policy(
                 &sources,
                 &inputs,
                 names.names(),
@@ -52,15 +52,7 @@ fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
                 },
                 None,
             )
-            .unwrap();
-            #[cfg(not(feature = "d10-catalog-experiment"))]
-            {
-                out
-            }
-            #[cfg(feature = "d10-catalog-experiment")]
-            {
-                out.0
-            }
+            .unwrap()
         };
         let normal = read(TestPolicy::Normal);
         assert_eq!(normal.selected_owned_loops.len(), 1, "rooted={rooted}");
