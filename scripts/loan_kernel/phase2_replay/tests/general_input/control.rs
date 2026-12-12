@@ -192,30 +192,6 @@ impl Builder<'_> {
         }
     }
 
-    /// Elvis `left ?: right`（Guide 09）：左操作数整体被消费（读取位置亦然，Copyable 为复制）；右操作数
-    /// 只在 null 边求值并交出结果，其中的跳转离开当前路径，汇合后右侧的移动是“可能已移动”。
-    pub(super) fn elvis(
-        &mut self,
-        expr: ExpressionId,
-        left: ExpressionId,
-        right: ExpressionId,
-    ) -> Result<(), String> {
-        // 与值位置的 `if`/`when` 相同，臂内的 `?` 传播出口未建模（保守边界：直接写在右侧的 `?` 由
-        // `value` 照常投影，嵌套在控制表达式臂内的形状前端本身报内部错误，无法对照）。借用调用
-        // 结果由调用投影报告范围外。
-        if self.propagates(expr)? {
-            return Err("general: propagation exit".into());
-        }
-        self.consume(left)?;
-        let (null_arm, join) = (self.block(), self.block());
-        self.finish(Edge::Branch(null_arm, join));
-        self.current = null_arm;
-        self.result_value(right)?;
-        self.finish(Edge::Goto(join));
-        self.current = join;
-        Ok(())
-    }
-
     /// `if`/`when` 臂交出的移动专属尾值。跳转仍是跳转；嵌套的控制表达式按自身类型处理臂尾。
     pub(super) fn result_value(&mut self, expr: ExpressionId) -> Result<(), String> {
         match self.src.expression(expr)?.payload() {

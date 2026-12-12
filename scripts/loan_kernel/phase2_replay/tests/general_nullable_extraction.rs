@@ -17,7 +17,14 @@ const PRE: &str = "class Res(val n: Int)\n\
 fun look(r: Res): Unit {}\n\
 fun eat(own r: Res): Unit {}\n\
 fun mk(): Res = Res(1)\n\
-fun run(own r: Res): Res = r\n";
+fun run(own r: Res): Res = r\n\
+fun idr(own r: Res): Res = r\n\
+fun mkn(): Res? = null\n\
+fun idn(own r: Res?): Res? = r\n\
+fun lookn(r: Res?): Boolean = true\n\
+class W(val g: () -> Unit)\n\
+fun nn(): Int? = null\n\
+fun takew(own w: W): Unit {}\n";
 
 /// 内核拒绝时返回码与相对 `fun f` 的偏移；投影报告范围外时返回 Err。
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
@@ -125,13 +132,69 @@ fn elvis_consumes_its_left_operand_and_the_null_arm() {
 }
 
 #[test]
+fn safe_member_results_are_copies() {
+    // 安全成员结果（`x?.n`）是可复制值，Elvis 不移出 `x`（前端接受；再次提取报 L0131 `x`）。
+    verdicts(&[
+        ("fun f(own x: Res?) { val n = x?.n ?: 0; eat(x!!) }", None),
+        (
+            "fun f(own x: Res?) { val n = x?.n ?: 0; eat(x!!); eat(x!!) }",
+            Some(("MOVE_UNAVAILABLE", 54)),
+        ),
+    ]);
+}
+
+#[test]
 fn extraction_from_places_that_cannot_deliver_stays_out_of_scope() {
-    // 容器元素（L0136）不能整体交出，投影报告范围外；基础单元中安全成员结果（`x?.n`，前端接受）的
-    // 可复制性未解析，同样报告范围外。
+    // 容器元素（L0136）不能整体交出，投影报告范围外。
     for function in [
-        "fun f(own x: Res?) { val n = x?.n ?: 0; eat(x!!) }",
         "fun f(own l: MutableList<Res?>) { val y = l[0]!! }",
         "fun f(own l: MutableList<Res?>) { val y = l[0] ?: mk() }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
+fn the_left_owner_moves_only_on_the_non_null_edge() {
+    // Guide 09：null 判别只读取 nullable source，提取只在非空边执行；null 边上左根仍可用（复审）。
+    verdicts(&[
+        ("fun f(own x: Res?) { val a = x ?: idr(x!!) }", None),
+        ("fun f(own x: Res?) { val a = x ?: x!! }", None),
+        (
+            "fun f(own x: Res?, own r: Res) { val a = x ?: if (lookn(x)) r else mk() }",
+            None,
+        ),
+        (
+            "fun f(own x: Res?, own r: Res) { val a = x ?: if (x == null) r else mk() }",
+            None,
+        ),
+    ]);
+}
+
+#[test]
+fn copyable_results_are_judged_whatever_the_left_operand() {
+    // 结果 Copyable 时前端总有选择（复制），右侧读取移动专属根的字段照常判定。
+    verdicts(&[
+        ("fun f(own r: Res) { val n = nn() ?: r.n; eat(r) }", None),
+        (
+            "fun f(own r: Res) { eat(r); val n = nn() ?: r.n }",
+            Some(("LOAN_UNAVAILABLE", 46)),
+        ),
+    ]);
+}
+
+#[test]
+fn elvis_shapes_outside_the_frontend_selection_stay_out_of_scope() {
+    // 前端 `elvis_selection` 只为“移动专属、无闭包存储的具名 nullable 局部”建立移出；其余形状两侧
+    // 都按读取检查（右侧 owner 交给结果后仍可用）。宿主按 Guide 消费右侧会比前端更严，在前端
+    // 补齐之前报告范围外（复审）。
+    for function in [
+        "fun f(own r: Res) { val a = mkn() ?: r; eat(r) }",
+        "fun f(own r: Res) { look(mkn() ?: r) }",
+        "fun f(own x: Res?, own r: Res) { val a = idn(x) ?: r; eat(r) }",
+        "fun f(own x: W?, own y: W) { val a = x ?: y; takew(y) }",
+        // 外层选中、内层（`mkn() ?: ..`）未选中：内层右侧触及移动专属跟踪值。
+        "fun f(own x: Res?) { val a = x ?: mkn() ?: idr(x!!) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
