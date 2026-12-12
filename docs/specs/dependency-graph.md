@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 629 份"))
+ARCH(("已完成<br/>archive 630 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -190,7 +190,6 @@ subgraph Gactive["现行 active"]
   S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
   S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
-  S0930["S0930<br/>用 kovenc test 运行用户项目测试"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -595,7 +594,6 @@ ARCH --> S0872
 | SPEC-0912 | active | [0912-inout-lambda-parameters.md](active/0912-inout-lambda-parameters.md) |
 | SPEC-0913 | active | [0913-string-builder.md](active/0913-string-builder.md) |
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](active/0914-lambda-tail-inference.md) |
-| SPEC-0930 | active | [0930-kovenc-test.md](active/0930-kovenc-test.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -604,4 +602,4 @@ ARCH --> S0872
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（629 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（630 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

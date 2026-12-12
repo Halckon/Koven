@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-0930](0930-kovenc-test.md)：单项目测试发现、原生隔离执行和测试专用标准断言，在 macOS 与 Linux 通过同一组公开 CLI 验收。
 - [SPEC-0926](0926-file-io.md)：koven.io.File 便利文件读写，经 PR #810 远端 CI 验收合入 `main@fb2a67834` 归档。
 - [SPEC-0925](0925-v1-program-sanitizers.md)：十个 V1 验收程序的 Linux ASan/LSan 证据，经 PR #801 远端 CI 验收合入 `main@829398f8c` 归档。
 - [SPEC-0924](0924-componentless-destructuring-sources.md)：无分量解构源类型统一报 L0172，经 PR #794 远端 CI 验收合入 `main@6e78cd8f4` 归档。

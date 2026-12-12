@@ -286,5 +286,3 @@ actual-main CI [38150175528](https://github.com/Halckon/Koven/actions/runs/38150
 - [完成 Spec Archive](../../archive/specs/README.md)：只按需追溯原验收
 
 - [0369 CLI 最终调试产物](../../archive/specs/0369-final-debug-artifacts.md)：实现已合入 main，本机 macOS 定向与真实 LLDB 断点验收通过并归档；部分发布失败例外保留为后续独立议题。
-
-- [SPEC-0930 用户项目测试](0930-kovenc-test.md)。

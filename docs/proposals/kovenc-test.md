@@ -1,6 +1,6 @@
 # 用户项目测试工具 `kovenc test`（M1-S4）
 
-> **性质**：非规范候选设计 · **状态**：设计记录（扩展候选未启用） · **读取时机**：实现或评审用户测试发现、隔离及机器结果时 · **唯一真源**：本页的设计建议，实施验收见 [SPEC-0930](../specs/active/0930-kovenc-test.md)
+> **性质**：非规范候选设计 · **状态**：设计记录（扩展候选未启用） · **读取时机**：实现或评审用户测试发现、隔离及机器结果时 · **唯一真源**：本页的设计建议，实施验收见 [SPEC-0930](../archive/specs/0930-kovenc-test.md)
 
 2026-12-12 本案的单项目合同已获启用，现行条文见 [Guide 13](../guide/13-program-runtime-standard-library.md#用户项目测试)。以下保留评审时点与备选设计。
 
@@ -116,7 +116,7 @@ stdout 在机器模式只含逐行 JSON 对象，每行均有 `schema="koven.tes
 
 ## 基线实验
 
-本节使用 v0.75 已有的普通 project 入口检验设计前提。新命令的验收在 [实施合同](../specs/active/0930-kovenc-test.md) 单独记录。
+本节使用 v0.75 已有的普通 project 入口检验设计前提。新命令的验收在 [实施合同](../archive/specs/0930-kovenc-test.md) 单独记录。
 
 构建命令为 `cargo build --locked --offline -p lang-cli`。输入为 main `2e2f02196`、macOS 26.6.2 arm64、LLVM 21.1.8，debug 二进制 SHA-256 为 `a301ef638cfbd0e46a62d088d95a58f9a2dd227c18e7212f1a9d06ddb438087a`。实验把测试目录显式填入 v0.75 的 source-roots，用 `kovenc run --project project.toml --entry <限定名>`，另用 build 后直接执行观察真实信号。
 

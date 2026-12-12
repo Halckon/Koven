@@ -27,4 +27,4 @@ schema 及整数 version 保持既有值。缺省字段时旧项目继续使用�
 
 ## 接受依据
 
-2026-12-12 用户明确启用 M1-S4 合同。见[启用账本](../../archive/migrations/v0.77-enablement.md)和 [SPEC-0930](../../specs/active/0930-kovenc-test.md)。
+2026-12-12 用户明确启用 M1-S4 合同。见[启用账本](../../archive/migrations/v0.77-enablement.md)和 [SPEC-0930](../../archive/specs/0930-kovenc-test.md)。
