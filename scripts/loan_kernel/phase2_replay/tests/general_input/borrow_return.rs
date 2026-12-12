@@ -40,7 +40,7 @@ pub(super) struct BorrowReturn {
 
 /// 借用返回的来源：具名 Borrow 形参，或（只对 carrier 结果）Borrow receiver `this`。
 #[derive(Clone, Copy)]
-enum ReturnSource {
+pub(super) enum ReturnSource {
     Parameter(UnitSymbolId),
     Receiver,
 }
@@ -117,7 +117,11 @@ impl Builder<'_> {
             Expression::Call { .. }
         );
         let proven = match contract.source {
-            _ if contract.carrier => is_call && self.produces_from(inner, contract.source)?,
+            _ if contract.carrier => {
+                is_call
+                    && self.produces_from(inner, contract.source)?
+                    && self.proven_producer(inner, &mut Vec::new())?
+            }
             ReturnSource::Parameter(source) if is_call => self.forwards_source(inner, source)?,
             ReturnSource::Parameter(source) => self.rooted_at(expr, source)?,
             ReturnSource::Receiver => false,
@@ -182,7 +186,12 @@ impl Builder<'_> {
     /// carrier 函数体的返回调用是否从 `source` 交付新描述符：carrier 调用（含范围构造
     /// `rangeView`，其合同来源同样是第一个形参），来源实参恰为来源形参名称或 `this` 本身。前端
     /// 生产者证明（`range_producer::candidates`）同样只承认名称与 `this`，不承认字段链或括号。
-    fn produces_from(&self, call: ExpressionId, source: ReturnSource) -> Result<bool, String> {
+    /// 被调方本身须是已证明的生产者（见 `proven_producer`）。
+    pub(super) fn produces_from(
+        &self,
+        call: ExpressionId,
+        source: ReturnSource,
+    ) -> Result<bool, String> {
         let Some(argument) = self.carrier_source(call)? else {
             return Ok(false);
         };

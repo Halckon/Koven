@@ -78,6 +78,11 @@ fn carrier_bodies_follow_the_frontend() {
             "fun f(source: List<Res>, c: Boolean): View<Res> from source { while (c) { return rangeView(source, 0, 1) }; return take(source, 1) }",
             None,
         ),
+        // 被调方是唯一末尾返回、转发到已证明生产者的函数（前端接受）。
+        (
+            "fun g(source: List<Res>): View<Res> from source { val n = 1; return take(source, n) }\nfun f(source: List<Res>): View<Res> from source = g(source)",
+            None,
+        ),
         // 前端 L0133：Borrow 来源不可移出。
         (
             "fun f(source: List<Res>): View<Res> from source { eatl(source); return rangeView(source, 0, 1) }",
@@ -104,6 +109,13 @@ fn unproven_carrier_sources_stay_out_of_scope() {
         "fun f(source: List<Res>): View<Res> from source { borrow val v = take(source, 2); return take(v, 1) }",
         // 前端 L0164：条件表达式不是生产者返回。
         "fun f(source: List<Res>, c: Boolean): View<Res> from source = if (c) rangeView(source, 0, 1) else rangeView(source, 1, 2)",
+        // 前端 L0164：被调方不是已证明的生产者（自递归、互递归、多个返回），复审。
+        "fun f(source: List<Res>): View<Res> from source = f(source)",
+        "fun f(source: List<Res>, c: Boolean): View<Res> from source { if (c) { return f(source, false) }; return take(source, 1) }",
+        "fun g(source: List<Res>): View<Res> from source = f(source)\nfun f(source: List<Res>): View<Res> from source = g(source)",
+        "fun g(source: List<Res>, c: Boolean): View<Res> from source { if (c) { return take(source, 1) }; return take(source, 2) }\nfun f(source: List<Res>): View<Res> from source = g(source, true)",
+        "fun g(source: List<Res>, other: List<Res>): View<Res> from source = take(other, 1)\nfun f(source: List<Res>, other: List<Res>): View<Res> from source = g(source, other)",
+        "borrow fun List<Res>.g(c: Boolean): View<Res> from this { if (c) { return take(this, 1) }; return take(this, 2) }\nfun f(source: List<Res>): View<Res> from source = source.g(true)",
     ] {
         assert!(trusted(function).is_err(), "{function}");
     }

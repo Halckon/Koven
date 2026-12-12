@@ -13,6 +13,7 @@ mod copyable;
 mod expr;
 mod field_arg;
 mod lambda_body;
+mod producer;
 mod write;
 
 use crate::host::{
