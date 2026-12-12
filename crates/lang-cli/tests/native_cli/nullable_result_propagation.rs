@@ -467,11 +467,17 @@ fn owned_result_class_propagation_preserves_move_diagnostics() {
         "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"result-move\"\nsource-roots = [\"src\"]\n",
     )
     .unwrap();
-    for (body, diagnostic) in [
-        ("val kept = r?; val again = r?; return Ok(0)", "L0131"),
+    for (mode, body, diagnostic) in [
         (
+            "own",
+            "val kept = r?; val again = r?; return Ok(0)",
+            "L0131",
+        ),
+        (
+            // SPEC-0935 permits consuming a narrowed owned subject, but not a borrowed one.
+            "borrow",
             "when (r) { is Ok -> sink(r.success)\n is Err -> {} }; return Ok(0)",
-            "L0132",
+            "L0133",
         ),
     ] {
         fs::write(
@@ -479,7 +485,7 @@ fn owned_result_class_propagation_preserves_move_diagnostics() {
             format!(
                 r#"class Token(val value: Int)
 fun sink(own token: Token): Unit {{}}
-fun use(own r: Result<Token, String>): Result<Int, String> {{ {body} }}
+fun use({mode} r: Result<Token, String>): Result<Int, String> {{ {body} }}
 fun main(): Unit {{}}
 "#
             ),
@@ -496,8 +502,12 @@ fun main(): Unit {{}}
             OsStr::new("--project"),
             manifest.as_os_str(),
         ]);
-        for checked in [single, project] {
-            assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+        for (entry, checked) in [("single", single), ("project", project)] {
+            assert_eq!(
+                checked.status.code(),
+                Some(1),
+                "{entry}/{mode}: {checked:?}"
+            );
             assert!(checked.stdout.is_empty(), "{checked:?}");
             let stderr = String::from_utf8(checked.stderr).unwrap();
             let reports: Vec<serde_json::Value> = stderr
