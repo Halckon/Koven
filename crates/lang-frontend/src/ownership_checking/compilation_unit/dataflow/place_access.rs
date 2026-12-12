@@ -203,13 +203,7 @@ impl Checker<'_> {
             return Ok(());
         }
         if self.consumes_narrowed_case_subject(place, expression) {
-            // SPEC-0935：移出 owned subject 的 case payload 即整体消费 subject，其余 payload 随之 drop；
-            // 因此冲突检查按整个 root 进行，兄弟 payload 上的 loan 同样阻止本次消费。
-            let root = UnitOwnershipPlace::new(place.root(), Vec::new());
-            if self.access_place(&root, AccessKind::Move, primary, parameter_span, state)? {
-                state.moved.insert(place.root(), primary);
-            }
-            return Ok(());
+            return self.consume_case_subject(place, primary, parameter_span, state);
         }
         if !place.fields().is_empty() || self.symbol_kind(place.root()) == Some(SymbolKind::Field) {
             let field = place.fields().last().copied().unwrap_or(place.root());
@@ -230,6 +224,24 @@ impl Checker<'_> {
             return Ok(());
         }
         state.moved.insert(place.root(), primary);
+        Ok(())
+    }
+
+    /// SPEC-0935：移出 owned subject 的 case payload 即整体消费 subject，其余 payload 随之 drop；
+    /// 因此冲突检查按整个 root 进行，兄弟 payload 上的 loan 同样阻止本次消费。
+    /// 不内联，避免把该分支的临时值计入调用方在所有权递归中的每层栈帧。
+    #[inline(never)]
+    fn consume_case_subject(
+        &mut self,
+        place: &UnitOwnershipPlace,
+        primary: Span,
+        parameter_span: Option<Span>,
+        state: &mut State,
+    ) -> Result<(), OwnershipCheckingError> {
+        let root = UnitOwnershipPlace::new(place.root(), Vec::new());
+        if self.access_place(&root, AccessKind::Move, primary, parameter_span, state)? {
+            state.moved.insert(place.root(), primary);
+        }
         Ok(())
     }
 

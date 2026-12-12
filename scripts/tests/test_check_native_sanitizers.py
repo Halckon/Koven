@@ -220,6 +220,20 @@ class NativeSanitizerGateTests(unittest.TestCase):
                 GATE.run([sys.executable, "-c", "import time; time.sleep(30)"], directory, "timeout", timeout=0.1)
             self.assertIn('"timed_out": true', (directory / "timeout.result.json").read_text())
 
+    def test_directly_executed_test_binaries_get_the_cargo_thread_stack(self):
+        # 导出器测试二进制由脚本直接执行，不经 cargo，读不到 .cargo/config.toml 的
+        # RUST_MIN_STACK；默认 2 MiB 测试线程栈会让较深的 probe 编译溢出（SPEC-0935 CI）。
+        probe = "import os; print(os.environ.get('RUST_MIN_STACK'))"
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("RUST_MIN_STACK", None)
+            directory = Path(temporary)
+            result = GATE.run([sys.executable, "-c", probe], directory, "stack")
+            self.assertEqual(result.stdout.decode().strip(), "8388608")
+            result = GATE.run([sys.executable, "-c", probe], directory, "explicit",
+                              env={"RUST_MIN_STACK": "4096"})
+            self.assertEqual(result.stdout.decode().strip(), "4096")
+
     def test_timeout_terminates_child_processes_too(self):
         import sys
         with tempfile.TemporaryDirectory() as temporary:

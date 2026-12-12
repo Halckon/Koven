@@ -67,4 +67,5 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
 | 原生：资源 payload 其余分量当场析构（`drop b` 先于后续语句） | 同上 | 通过 |
 | 回归 | fmt、clippy `-D warnings`、尺寸护栏、`lang-frontend`/`lang-codegen`/`lang-cli` 全量（合入 main 前） | 通过 |
 | 回归（合入 main 700af36db 后） | 本切片定向测试（前端 6、native 3）；`check_docs`；conformance 门禁 181/182、程序 10/10、regression 0 | 通过 |
+| CI 栈溢出修复 | Linux Targeted Tests 的 run_ok probe sanitizer 导出在 `z06_text_lines_split` 栈溢出。原因有两层：导出器测试二进制由脚本直接执行，读不到 `.cargo/config.toml` 的 8 MiB 测试线程栈，只有默认 2 MiB；本分支在递归的 drop planner 表达式遍历里新增的临时值又增大了 -O0 栈帧。本机实测 z06 所需栈：main 700af36db 在 2048–2080 KiB 之间，本分支修复前超过 2048 KiB 且在 2304 KiB 内，把新增判定拆为 `#[inline(never)]` 的 `takes_narrowed_case_payload` / `consume_case_subject` 后回到与 main 相同的区间。`check_native_sanitizers.run` 默认设置 `RUST_MIN_STACK=8388608`（显式 env 仍可覆盖），新增单测先红后绿；不设外部变量时经 `run()` 导出 CI 的 133 个 probe 共 266 例全部完成 | 通过 |
 | 脚本单测 | `unittest discover scripts/tests`：1194 项 | 1 失败 1 错误，均不涉及本分支改动：`test_ci_disk_usage` 单独运行通过（负载下偶发）；`test_ci_toolchain_image` 断言 sha256 校验输出，本机 macOS 为空，未在 main 复核 |
