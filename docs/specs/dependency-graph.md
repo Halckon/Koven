@@ -192,6 +192,7 @@ subgraph Gactive["现行 active"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
   S0927["S0927<br/>工作区与本地源码模块"]
   S0928["S0928<br/>编辑器消费本地模块源码图"]
+  S0929["S0929<br/>用户程序性能基线首片"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
   S0936["S0936<br/>磁盘工作区发现、热重载与成员切换"]
 end
@@ -602,6 +603,7 @@ ARCH --> S0872
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](active/0914-lambda-tail-inference.md) |
 | SPEC-0927 | active | [0927-workspace-local-modules.md](active/0927-workspace-local-modules.md) |
 | SPEC-0928 | active | [0928-lsp-project-source-graph.md](active/0928-lsp-project-source-graph.md) |
+| SPEC-0929 | active | [0929-program-performance-baseline.md](active/0929-program-performance-baseline.md) |
 | SPEC-0931 | active | [0931-safe-member.md](active/0931-safe-member.md) |
 | SPEC-0936 | active | [0936-workspace-discovery.md](active/0936-workspace-discovery.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
