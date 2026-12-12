@@ -13,10 +13,12 @@ mod copyable;
 mod expr;
 mod field_arg;
 mod lambda_body;
+mod producer;
 mod write;
 
 use crate::host::{
     bytes, function, function_in_source, type_class, with_source, with_standard_source,
+    with_trusted_ranges,
 };
 use crate::output_host::Source;
 use koven_offline_kernel::Failure;
@@ -184,6 +186,19 @@ pub(crate) fn project_with_standard(
     with_standard_source(source, file_name, |ast, names, typed, user| {
         let decl = function_in_source(names, user, function_name)?;
         project_declaration(source, ast, names, typed, decl)
+    })
+}
+
+/// 在取代 `ranges.ko` 的受信源码中按名称投影函数（见 `host::standard::replacing_ranges`）。只有
+/// `general_carrier_results` 使用。
+#[allow(dead_code)]
+pub(crate) fn project_trusted_ranges(
+    ranges: &str,
+    function_name: &str,
+) -> Result<Projection, String> {
+    with_trusted_ranges(ranges, |ast, names, typed, user| {
+        let decl = function_in_source(names, user, function_name)?;
+        project_declaration(ranges, ast, names, typed, decl)
     })
 }
 

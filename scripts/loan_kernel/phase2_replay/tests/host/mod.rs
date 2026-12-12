@@ -116,7 +116,32 @@ pub(super) fn with_standard_source<T>(
         SourceId,
     ) -> Result<T, String>,
 ) -> Result<T, String> {
-    let unit = standard::standard_unit(source, file_name)?;
+    with_unit(standard::standard_unit(source, file_name)?, project)
+}
+
+/// 同 `with_standard_source`，被分析文件是取代 `ranges.ko` 的受信源码（见 `standard::replacing_ranges`）。
+#[allow(dead_code)]
+pub(super) fn with_trusted_ranges<T>(
+    ranges: &str,
+    project: impl FnOnce(
+        &SyntaxAst,
+        &CompilationUnitNames,
+        &CompilationUnitTypes,
+        SourceId,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
+    with_unit(standard::replacing_ranges(ranges)?, project)
+}
+
+fn with_unit<T>(
+    unit: standard::StandardUnit,
+    project: impl FnOnce(
+        &SyntaxAst,
+        &CompilationUnitNames,
+        &CompilationUnitTypes,
+        SourceId,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
     let user = unit.user;
     with_validated_types(unit.snapshot, &unit.types, |snap, typed| {
         let parsed = snap
