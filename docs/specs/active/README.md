@@ -3,6 +3,8 @@
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
 
+[SPEC-0932：MoveOnly Result 传播与借用 class 字段实参的 Refine 支持](0932-refine-result-class-and-field-reborrow.md)。
+
 [0464 Native 接口/委托与接收者测试领域](../../archive/specs/0464-native-interface-and-receiver-test-domains.md)与[0463 Ownership operation/lowering 领域](../../archive/specs/0463-ownership-operation-and-lowering-domains.md)成组本地提交、统一验证后集中push同PR #433，不改断言或准入；adapter 的单体分发函数不在本批机械搬迁范围。
 [SPEC-0567 v1 双宿主验收证据首片](0567-v1-release-evidence.md)在实施。
 [SPEC-0818：静态 companion 函数的原生调用](0818-static-companion-native.md)。

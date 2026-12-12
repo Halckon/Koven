@@ -141,6 +141,7 @@
   <path d="M 7124 294 C 7124 326, 2108 656, 2108 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 294 C 7124 326, 6068 344, 6068 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 294 C 7124 326, 7124 344, 7124 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 7124 294 C 7124 326, 7916 344, 7916 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6068 120 C 6068 152, 7652 188, 7652 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6068 120 C 6068 152, 6332 344, 6332 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7652 294 C 7652 326, 3164 344, 3164 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -218,6 +219,7 @@
   <path d="M 300 92 C 3784 92, 3784 257, 7268 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4180 92, 4180 266, 8060 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4312 92, 4312 257, 8324 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 4048 92, 4048 422, 7796 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -1002,6 +1004,11 @@
   <text x="13988" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0931</text>
   <text x="13988" y="105" text-anchor="middle" font-size="13">安全调用 ?.（Copyab</text>
   <text x="13988" y="123" text-anchor="middle" font-size="13">le 结果切片）</text>
+  <rect x="7796" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="7916" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0932</text>
+  <text x="7916" y="417" text-anchor="middle" font-size="13">MoveOnly Resul</text>
+  <text x="7916" y="435" text-anchor="middle" font-size="13">t 传播与借用 class </text>
+  <text x="7916" y="453" text-anchor="middle" font-size="13">字段实参的 Refine …</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，629 份</text>

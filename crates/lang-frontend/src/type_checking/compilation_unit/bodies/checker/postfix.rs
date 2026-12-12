@@ -257,7 +257,8 @@ impl BodyChecker<'_> {
                         .is_some_and(|nominal| matches!(
                             (nominal.kind(), self.copyability_of(success_type)),
                             (NominalKind::EnumClass, Copyability::Copyable | Copyability::MoveOnly)
-                                | (NominalKind::ValueClass, Copyability::Copyable)
+                                | (NominalKind::ValueClass, Copyability::Copyable | Copyability::MoveOnly)
+                                | (NominalKind::Class, Copyability::MoveOnly)
                         ))
         );
         let closed_sequence_success =

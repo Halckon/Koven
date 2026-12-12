@@ -419,3 +419,96 @@ fun main() {
         b"source\npresent\nleft failed\n",
     );
 }
+
+#[test]
+fn owned_result_class_propagation_drops_the_active_payload_and_live_locals_once() {
+    assert_both_native_entries(
+        r#"class Token(val number: Int, val label: String) {
+    deinit() { println(this.label) }
+}
+fun make(ok: Boolean): Result<Token, String> {
+    println("make")
+    if (ok) { return Ok(Token(42, "drop token")) }
+    return Err("failed")
+}
+fun forward(ok: Boolean): Result<Int, String> {
+    val live = Token(0, "drop live")
+    val carrier = make(ok)
+    val token = carrier?
+    println("continued")
+    return Ok(token.number)
+}
+fun show(own result: Result<Int, String>): Unit {
+    when (result) {
+        is Ok -> println("ok ${result.success}")
+        is Err -> println(result.error)
+    }
+}
+fun main() {
+    show(forward(true))
+    show(forward(false))
+}
+"#,
+        b"make\ncontinued\ndrop token\ndrop live\nok 42\nmake\ndrop live\nfailed\n",
+    );
+}
+
+#[test]
+fn owned_result_class_propagation_preserves_move_diagnostics() {
+    use super::{TestDirectory, run};
+    use std::{ffi::OsStr, fs};
+
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let path = directory.join("src/main.ko");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"result-move\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    for (body, diagnostic) in [
+        ("val kept = r?; val again = r?; return Ok(0)", "L0131"),
+        (
+            "when (r) { is Ok -> sink(r.success)\n is Err -> {} }; return Ok(0)",
+            "L0132",
+        ),
+    ] {
+        fs::write(
+            &path,
+            format!(
+                r#"class Token(val value: Int)
+fun sink(own token: Token): Unit {{}}
+fun use(own r: Result<Token, String>): Result<Int, String> {{ {body} }}
+fun main(): Unit {{}}
+"#
+            ),
+        )
+        .unwrap();
+        let single = run([
+            OsStr::new("--message-format=json"),
+            OsStr::new("check"),
+            path.as_os_str(),
+        ]);
+        let project = run([
+            OsStr::new("--message-format=json"),
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]);
+        for checked in [single, project] {
+            assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+            assert!(checked.stdout.is_empty(), "{checked:?}");
+            let stderr = String::from_utf8(checked.stderr).unwrap();
+            let reports: Vec<serde_json::Value> = stderr
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("structured diagnostic"))
+                .collect();
+            assert!(!reports.is_empty(), "{reports:?}");
+            assert!(
+                reports.iter().all(|report| report["code"] == diagnostic),
+                "expected only {diagnostic}: {reports:?}",
+            );
+        }
+    }
+}

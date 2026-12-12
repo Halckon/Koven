@@ -78,6 +78,17 @@ impl super::super::RefineInputs<'_> {
         root: UnitSymbolId,
         field: UnitSymbolId,
     ) -> bool {
+        self.has_shared_call_place(call, argument, root, &[field])
+    }
+
+    /// Require the loan for this exact checked place and source argument.
+    pub(in crate::ssa::refine) fn has_shared_call_place(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        root: UnitSymbolId,
+        fields: &[UnitSymbolId],
+    ) -> bool {
         let facts = self.owned.loans();
         let exact = self.drop_index.map_or_else(
             || {
@@ -92,7 +103,7 @@ impl super::super::RefineInputs<'_> {
         exact.is_some_and(|loan| {
             loan.kind() == LoanKind::Shared
                 && matches!(loan.target(), UnitLoanTarget::Place(place)
-                    if place.root() == root && place.as_field_path() == Some(&[field]))
+                    if place.root() == root && place.as_field_path() == Some(fields))
         })
     }
 
