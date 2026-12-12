@@ -621,6 +621,9 @@ impl Builder<'_> {
         // 把前端可证明不重叠的访问（`h.left.peek(&h.right)`）判为冲突；多级字段与字段 receiver
         // 建模前报告范围外。
         let mut folded = Vec::new();
+        // 经字段折算的实参在 `taken` 中的位置：按整根保留会与兄弟字段的访问误冲突，被后续操作数触及时
+        // 报告范围外。
+        let mut folded_at = Vec::new();
         let mut exclusive_fields = Vec::new();
         // 第一个实参是跟踪槽的 Inout receiver（Guide 10 两阶段）：实参求值期间 Reserved，由内核按
         // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
@@ -692,6 +695,14 @@ impl Builder<'_> {
                     receiver: false,
                 });
                 folded.push(local);
+                // 根本身的下标（`l[0]`）借元素即保留整个容器，按整根保留是精确的。
+                let inner = self.ungroup(operand.value)?;
+                let direct = matches!(self.src.expression(inner)?.payload(),
+                    Expression::Index { receiver, .. }
+                        if matches!(self.src.expression(self.ungroup(*receiver)?)?.payload(), Expression::Name));
+                if !direct {
+                    folded_at.push(taken.len() - 1);
+                }
                 continue;
             }
             // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。前面对该根
@@ -704,7 +715,9 @@ impl Builder<'_> {
                     if !self.mentions(operand.value, &[argument.local])? {
                         continue;
                     }
-                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0) {
+                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0)
+                        || folded_at.contains(&index)
+                    {
                         return Err(
                             "general: operand touches a root reserved by the same call".into()
                         );

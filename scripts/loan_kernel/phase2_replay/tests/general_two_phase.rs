@@ -39,7 +39,10 @@ fun lenl(xs: MutableList<Int>): Int = 0\n\
 fun eatl(own xs: MutableList<Int>): Int = 0\n\
 class L(var xs: MutableList<Int>, var n: Int)\n\
 fun lr(a: R, n: Int) {}\n\
-fun bumpr(inout r: R): Int = 0\n";
+fun bumpr(inout r: R): Int = 0\n\
+class W2(var h: H, var g: R)\n\
+fun mkw2(): W2 = W2(mk(), R(3))\n\
+class W3(var rs: MutableList<R>, var g: R)\n";
 
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let source = format!("{PRE}{function}\n");
@@ -166,6 +169,19 @@ fn field_receivers_and_non_receiver_inout_stay_out_of_scope() {
             error.contains("operand touches a root reserved by the same call"),
             "{function}: {error}"
         );
+    }
+}
+
+#[test]
+fn folded_member_reservations_stay_out_of_scope() {
+    // 多级成员作 Shared 实参时折算成整根；按整根保留会把兄弟字段的独占借用误判为冲突（前端
+    // 按路径判定不重叠而接受），报告范围外（复审）。
+    for function in [
+        "fun f() { var w = mkw2(); lr(w.h.left, bumpr(&w.g)) }",
+        "fun f(c: Boolean) { var w = mkw2(); lr(w.h.right, if (c) { bumpr(&w.g) } else 0) }",
+        "fun f() { var w = W3(mutableListOf(R(1)), R(2)); lr(w.rs[0], bumpr(&w.g)) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
     }
 }
 
