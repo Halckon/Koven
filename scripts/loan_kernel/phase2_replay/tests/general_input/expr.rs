@@ -1,4 +1,5 @@
 //! 表达式投影：求值次序上的读取、移交与调用；控制流见 `control`。
+use super::control::Rhs;
 use super::{Builder, Val};
 use crate::host::bytes;
 use koven_offline_kernel::input::{Argument, Edge, Mode, Op, Parameter, Span, TypeClass};
@@ -300,6 +301,7 @@ impl Builder<'_> {
             return Ok(val);
         }
         let node = self.src.expression(expr)?;
+        self.reject_deferred_call(expr)?;
         let span = bytes(node.span());
         match node.payload() {
             Expression::Name
@@ -324,7 +326,7 @@ impl Builder<'_> {
                 }
                 self.reject_hidden_borrow_calls(expr)?;
                 // 闭包捕获 L3：体作为独立的 callable 单独投影。
-                self.project_lambda_body(expr)?;
+                self.project_lambda_body(expr, &[])?;
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
             Expression::NonNullAssert { operand, .. } => {
@@ -356,10 +358,13 @@ impl Builder<'_> {
                     return Err("general: non-null or elvis operand moves a tracked value".into());
                 }
                 self.read_expr(left)?;
-                if matches!(
-                    operator,
-                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
-                ) {
+                let and = operator == BinaryOperator::LogicalAnd;
+                let rhs = if and || operator == BinaryOperator::LogicalOr {
+                    self.short_circuit_rhs(expr, left, and)?
+                } else {
+                    Rhs::Always
+                };
+                if rhs == Rhs::Conditional {
                     // 右操作数只在部分路径上求值：投影为条件分支，汇合后由内核合流（前端同样按
                     // 路径合流，右操作数中的移动在汇合后是“可能已移动”）。结果是 Boolean，不跟踪。
                     let (evaluated, join) = (self.block(), self.block());
@@ -368,8 +373,11 @@ impl Builder<'_> {
                     self.read_expr(right)?;
                     self.finish(Edge::Goto(join));
                     self.current = join;
-                } else {
+                } else if rhs == Rhs::Always {
                     self.read_expr(right)?;
+                } else if self.mentions_closure_hold(right)? {
+                    // 不求值的右操作数中提到的闭包局部：前端按实际访问结束持有，宿主按语法提及。
+                    return Err("general: skipped operand mentions a closure local".into());
                 }
             }
             Expression::Member {

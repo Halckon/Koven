@@ -9,7 +9,7 @@ use lang_frontend::{
     parser::SyntaxAst,
     source::{SourceId, SourceMap, Span as SourceSpan},
     type_checking::{
-        CompilationUnitTypes, Copyability, TypeEnvironment, UnitTypeId,
+        CompilationUnitTypes, Copyability, TypeEnvironment, UnitConstantFacts, UnitTypeId,
         check_compilation_unit_types, standard_environments,
     },
 };
@@ -163,8 +163,30 @@ fn with_validated_types<T>(
     if !typed.diagnostics().is_empty() {
         return Err(format!("type diagnostics: {:?}", typed.diagnostics()));
     }
-    let validated = typed
-        .validate()
-        .map_err(|_| "incomplete basic Phase 2 facts")?;
-    project(&snap, validated.types())
+    // 含常量声明或读取的单元不发布基础视图，改走独立的常量能力（前端
+    // `check_compilation_unit_constant_ownership` 判定同一单元）。常量读取每次物化新值，投影中与
+    // 字面量相同。
+    // 投影按 `constant_facts` 判断所走的能力，须与实际通过的验证一致。
+    match typed.validate() {
+        Ok(validated) if constant_facts(validated.types()).is_none() => {
+            project(&snap, validated.types())
+        }
+        Err(typed) => {
+            let constants = (*typed)
+                .validate_constants()
+                .map_err(|_| "incomplete basic Phase 2 facts")?;
+            if constant_facts(constants.types()).is_none() {
+                return Err("constant capability without constant facts".into());
+            }
+            project(&snap, constants.types())
+        }
+        Ok(_) => Err("basic unit with constant facts".into()),
+    }
+}
+
+/// 单元的常量事实；含常量声明或读取时前端走独立的常量能力（`constant_control`），否则为 None。
+pub(crate) fn constant_facts(typed: &CompilationUnitTypes) -> Option<&UnitConstantFacts> {
+    typed
+        .constants()
+        .filter(|c| !c.declarations().is_empty() || !c.uses().is_empty())
 }

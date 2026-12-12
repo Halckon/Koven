@@ -184,6 +184,49 @@ fn nested_lambdas_capture_from_the_enclosing_body() {
 }
 
 #[test]
+fn a_captured_lambda_body_binds_its_captures() {
+    // 闭包捕获 L3b：共享捕获在体内是只读借用（移出即 L0133），move 捕获归体所有。
+    judged(&[
+        ("fun f() { val h = Res(1); run({ look(h) }); eat(h) }", None),
+        (
+            "fun f() { val h = Res(1); run({ val q = Res(2); eat(q); look(h) }); eat(h) }",
+            None,
+        ),
+        (
+            "fun f() { val h = Res(1); run({ eat(h) }) }",
+            Some(("MOVE_BORROWED", 36)),
+        ),
+        (
+            "fun f() { val h = Res(1); run({ val q = h; look(q) }) }",
+            Some(("MOVE_BORROWED", 40)),
+        ),
+        (
+            "fun f() { val h = Res(1); val a = { eat(h) }; a() }",
+            Some(("MOVE_BORROWED", 40)),
+        ),
+        // 体内自己的局部照常判定（L0131）。
+        (
+            "fun f() { val h = Res(1); run({ val q = Res(2); eat(q); eat(q); look(h) }) }",
+            Some(("MOVE_UNAVAILABLE", 60)),
+        ),
+        ("fun f() { val h = Res(1); keepm(move { look(h) }) }", None),
+    ]);
+    // move closure 体内移出移动专属捕获：Guide 未作规定（前端报 L0133，待查），报告范围外；对其他捕获的独占
+    // 使用（前端 L0135）报告范围外。
+    for function in [
+        "fun f() { val h = Res(1); keepm(move { eat(h) }) }",
+        "fun f() { var x = 0; run({ bumpi(&x) }) }",
+        // mutating 捕获只作直接赋值目标，体内对它的独占借用仍是 L0135。
+        "fun f() { var x = 0; run({ x = 1; bumpi(&x) }) }",
+        // move 捕获作内建 Inout receiver：前端接受 `var` 来源（与 Guide 07 move 捕获是快照的说法
+        // 待查），体内按不可变局部建槽会更严，报告范围外（复审 L3b）。
+        "fun f() { var xs = MutableList<Int>(); keepm(move { xs.add(1) }) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
 fn the_first_rejection_across_inputs_is_reported() {
     // 外层与体都拒绝时，前端按源码次序报告，主区间取最靠前者（L0131）。
     judged(&[
