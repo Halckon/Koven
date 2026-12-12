@@ -85,7 +85,8 @@ intrinsic `Box` 时，编译器不得按拼写猜测。intrinsic `Box` 的实参
 局部 `val (a, b) = expression` 的 initializer 只类型
 检查和求值一次。源类型为 `value class` 时按**名称**匹配：每个绑定名必须等于一个主构造器
 字段名，每个字段恰好出现一次，书写顺序不限；未知名称、重复名称与缺少字段分别由 Phase 2 诊断
-（诊断码由实施 Spec 分配）。不支持重命名与部分解构。typed 结果记录稳定的 statement identity、
+（诊断码由实施 Spec 分配）。不支持重命名与部分解构。（**注意**：顺序容器 `for ((a, b) in list)`
+的借用解构首轮按主构造器字段**声明顺序**匹配而非按字段名，详见[循环 binding 与借用式解构](12-collections-destructuring.md#循环-binding-与借用式解构)。）typed 结果记录稳定的 statement identity、
 源类型、每个绑定 symbol 对应的字段与分量类型，以及整次操作是 `Copy` 还是 `Consume`：源类型满足
 `Copyable` 时为 `Copy`，否则为 `Consume`。
 
@@ -95,23 +96,20 @@ intrinsic `Box` 时，编译器不得按拼写猜测。intrinsic `Box` 的实参
 - `Nothing`（initializer 的所有路径都不正常完成，例如每个分支都 `return` 或 abort；v0.73）。这与普通局部
   `val x = <Nothing>` 不同：后者合法且使声明不正常完成。
 - 其余内建类型（整数、浮点、`Boolean`、`Char`、`String`、`Unit`、`Any`、整数 Range）与未定型整数字面量（v0.74）。
-- 可空类型 `T?`，包括可空 `value class`（v0.74）。
+- 可空类型 `T?`，包括可空 `value class`（v0.74；注：无上下文的裸 `null` 字面量先按既有推导规则报 L0083，不级联 L0172）。
 - 函数类型（v0.74）。
 
-内建泛型容器（如 `List`、`Map`、`Array`、`Box`、`Rc`）、类型参数、enum case 与非 `value class` 名义类型的分量
-取决于尚未实施的一般 `componentN()` 选择，继续保留为专用 deferred reason。
+其余内建泛型类型（包括顺序/键值容器 `List`、`MutableList`、`Map`、`MutableMap`、`Array`，封装/共享句柄 `Box`、`Rc`，以及范围/并发类型 `View`、`Thread`、`Sender`、`Receiver`）、类型参数、enum case 与非 `value class` 名义类型当前在局部解构中仍保留为专用 deferred reason（待一般 `componentN()` 选择或后续组件判定收口）。
 
 这里的 `Consume` 只是交给 Phase 3 的原子所有权动作描述；类型检查不判定解构后再次使用、
-字段析构或部分移动。非 `value class` 的 `componentN()` 选择依赖尚未实施的一般 member/call
-选择，继续保留为专用 deferred reason，不猜测结构分量。
+字段析构或部分移动。非 `value class` 的一般 `componentN()` 选择协议在现行版本尚未启用，继续保留为专用 deferred reason，不猜测结构分量。
 
 [局部 `val` 解构语法](12-collections-destructuring.md#局部-val-解构语法)不定义占位、跳过或
 丢弃分量：`val (_, x) = pair` 由 Parser 以 L0042 `unsupported destructuring form` 拒绝；
 类型检查不改变这一语法，
 也不会为 `_` 创建普通绑定或 typed 分量。
 [block 与控制流规则](06-blocks-control-flow.md) 中 `for` binding
-已经解析的 `_` 是仅属于 `for` 的专用 discard 形态；其迭代类型与所有权语义尚未启用，
-不得反向扩展成通用解构占位符。
+的 `_` 是仅属于 `for`（顺序容器与 Range 等已启用 provider，见[循环 binding 与借用式解构](12-collections-destructuring.md#循环-binding-与借用式解构)）的专用 discard 形态，不得反向扩展成局部 `val` 的通用解构占位符。
 
 ### 诊断与阶段边界
 
