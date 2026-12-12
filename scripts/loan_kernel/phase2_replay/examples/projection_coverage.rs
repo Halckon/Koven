@@ -31,6 +31,7 @@ use lang_frontend::{
     },
     diagnostic::Severity,
     lexer::lex,
+    ownership_checking::check_compilation_unit_constant_ownership,
     parser::{Item, NameMarker, parse_file},
     source::{SourceId, SourceMap},
     type_checking::{TypeEnvironment, check_compilation_unit_types, standard_environments},
@@ -218,16 +219,32 @@ fn frontend_rejections(
     if !typed.diagnostics().is_empty() {
         return Ok(None);
     }
-    // 前端内部错误只使该文件不可对照，不中断统计。
-    let Ok(Ok((_, owned))) =
-        analyze_basic_unit_ownership(snapshot.sources(), &inputs, names, &types_env, typed)
+    // 前端内部错误只使该文件不可对照，不中断统计。含常量的单元不发布基础视图，改用独立的常量
+    // 所有权能力判定同一单元（与宿主一致）。
+    let diagnostics =
+        match analyze_basic_unit_ownership(snapshot.sources(), &inputs, names, &types_env, typed)
             .map(|outcome| outcome.into_result())
-    else {
-        return Ok(Some(None));
-    };
+        {
+            Ok(Ok((_, owned))) => owned.diagnostics().to_vec(),
+            Ok(Err(typed)) => {
+                let Ok(typed) = (*typed).validate_constants() else {
+                    return Ok(Some(None));
+                };
+                let Ok(owned) = check_compilation_unit_constant_ownership(
+                    snapshot.sources(),
+                    &inputs,
+                    names,
+                    &types_env,
+                    &typed,
+                ) else {
+                    return Ok(Some(None));
+                };
+                owned.ownership().diagnostics().to_vec()
+            }
+            Err(_) => return Ok(Some(None)),
+        };
     Ok(Some(Some(
-        owned
-            .diagnostics()
+        diagnostics
             .iter()
             .filter(|d| d.severity() == Severity::Error && d.primary_span().source_id() == user)
             .map(|d| {

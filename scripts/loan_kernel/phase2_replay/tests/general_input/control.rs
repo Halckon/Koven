@@ -1,15 +1,74 @@
-//! 控制流投影：`if`/`when` 的建块与臂尾结果（前端 `control_result_usage`）、`?` 的传播出口，以及
-//! 跳转离开时取走外层调用中已求值的 own 实参。
+//! 控制流投影：`if`/`when` 的建块与臂尾结果（前端 `control_result_usage`）、`?` 的传播出口、
+//! `&&`/`||` 右操作数的执行（前端 `short_circuit_plan`），以及跳转离开时取走外层调用中已求值的
+//! own 实参。
 use super::Builder;
 use crate::host::bytes;
+use crate::host::constant_facts;
 use koven_offline_kernel::input::{Argument, Edge, Op};
 use lang_frontend::{
     ast::ExpressionId,
-    parser::{Expression, WhenCondition, WhenEntry},
-    type_checking::Copyability,
+    parser::{Expression, LiteralKind, WhenCondition, WhenEntry},
+    type_checking::{ConstValue, Copyability},
 };
 
+/// `&&`/`||` 右操作数的执行（前端 `UnitShortCircuitRhs`）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rhs {
+    Always,
+    Never,
+    Conditional,
+}
+
 impl Builder<'_> {
+    /// `&&`（`and`）或 `||` 的右操作数如何执行，与前端 `short_circuit_plan` 相同：常量单元只看左操作数
+    /// （可带括号）是否为 Boolean 常量读取或字面量；基础单元按 typed 的普通 Boolean 结果事实。
+    pub(super) fn short_circuit_rhs(
+        &self,
+        expr: ExpressionId,
+        left: ExpressionId,
+        and: bool,
+    ) -> Result<Rhs, String> {
+        let typed = self.src.typed;
+        let Some(constants) = constant_facts(typed) else {
+            let (yes, no) = typed.ordinary_boolean_outcomes(self.src.id(left));
+            let (reaches, skips) = if and { (yes, no) } else { (no, yes) };
+            let id = self.src.id(expr);
+            return Ok(if !reaches || typed.ordinary_rhs_bypassed(id) {
+                Rhs::Never
+            } else if !skips
+                || typed.ordinary_rhs_required(id)
+                || typed.expression_falls_through(id) == Some(false)
+            {
+                Rhs::Always
+            } else {
+                Rhs::Conditional
+            });
+        };
+        let mut operand = left;
+        let known = loop {
+            let id = self.src.id(operand);
+            if let Ok(at) = constants
+                .uses()
+                .binary_search_by_key(&id, |usage| usage.expression())
+            {
+                break match constants.uses()[at].value() {
+                    ConstValue::Boolean(value) => Some(*value),
+                    _ => None,
+                };
+            }
+            match self.src.expression(operand)?.payload() {
+                Expression::Literal(LiteralKind::Boolean(value)) => break Some(*value),
+                Expression::Group { expression } => operand = *expression,
+                _ => break None,
+            }
+        };
+        Ok(match known {
+            Some(value) if value == and => Rhs::Always,
+            Some(_) => Rhs::Never,
+            None => Rhs::Conditional,
+        })
+    }
+
     /// 语句级表达式：控制流在此建立块，其余表达式按读取处理。
     pub(super) fn expression_statement(&mut self, expr: ExpressionId) -> Result<(), String> {
         let node = self.src.expression(expr)?;
