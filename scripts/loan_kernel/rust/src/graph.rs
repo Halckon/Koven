@@ -391,6 +391,12 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     }
                     validate_component(input, place, statement.span)?;
                 }
+                Op::Escape(place) => {
+                    if place.field.is_some() {
+                        return Err(Failure::Invalid("an escape carries a whole local"));
+                    }
+                    validate_component(input, place, statement.span)?;
+                }
             }
         }
         if let Some(reason) = unsupported {

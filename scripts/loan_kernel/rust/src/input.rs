@@ -212,6 +212,11 @@ pub enum Op {
         place: Argument,
         element: bool,
     },
+    /// 携带借用捕获的闭包值（Guide 07 borrowed closure，含捕获它的 move closure）在此离开定义它的
+    /// callable：return 或交给 Value 形参（剩余分组 7）。先要求承载值的整个局部可用（前端同一位置先报
+    /// L0131），再拒绝为 CLOSURE_ESCAPE（L0137）；不改变可用性，之后的交付照常。宿主负责识别借用闭包
+    /// 与逃逸位置。只由 `check_flow` 检查。
+    Escape(Argument),
 }
 
 #[derive(Clone, Debug)]

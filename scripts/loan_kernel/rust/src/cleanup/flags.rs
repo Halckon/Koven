@@ -186,7 +186,8 @@ fn finish_flags(
                 | Op::BorrowUse(_)
                 | Op::BorrowClose(_)
                 | Op::Write(_)
-                | Op::MoveComponent { .. } => {}
+                | Op::MoveComponent { .. }
+                | Op::Escape(_) => {}
             }
         }
     }
