@@ -52,6 +52,7 @@ pub(super) fn capabilities(
             work_done_progress_options: Default::default(),
         })),
         document_formatting_provider: Some(OneOf::Left(true)),
+        document_range_formatting_provider: Some(OneOf::Left(true)),
         document_highlight_provider: Some(OneOf::Left(true)),
         document_link_provider: Some(DocumentLinkOptions {
             resolve_provider: Some(false),
@@ -71,6 +72,7 @@ pub(super) fn capabilities(
                 code_action_kinds: Some(vec![
                     CodeActionKind::QUICKFIX,
                     CodeActionKind::REFACTOR_REWRITE,
+                    CodeActionKind::REFACTOR_INLINE,
                     CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
                 ]),
                 ..CodeActionOptions::default()

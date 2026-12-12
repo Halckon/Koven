@@ -5,6 +5,7 @@ mod body_refactor;
 mod call_and_member_quickfixes;
 mod diagnostic_quickfixes;
 mod if_refactor;
+mod inline_variable_refactor;
 mod interface_stubs;
 mod organize_imports;
 mod syntax_quickfixes;
@@ -64,6 +65,7 @@ pub(crate) fn code_actions(
 
     let allow_quickfix = kind_allowed(only, &CodeActionKind::QUICKFIX);
     let allow_refactor = kind_allowed(only, &CodeActionKind::REFACTOR_REWRITE);
+    let allow_inline = kind_allowed(only, &CodeActionKind::REFACTOR_INLINE);
     let allow_organize = kind_allowed(only, &CodeActionKind::SOURCE_ORGANIZE_IMPORTS);
 
     // 1. QuickFix: Auto-import for L0080 unresolved names overlapping `requested_range`.
@@ -441,6 +443,23 @@ pub(crate) fn code_actions(
     if allow_refactor && let Some(parsed) = parsed_file {
         type_annotation_refactor::add_type_annotation_refactor_actions(
             snapshot,
+            names,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+    }
+
+    // 2c. Refactor (inline): Inline local `val` variable (SPEC-0392 §861).
+    if allow_inline && let Some(parsed) = parsed_file {
+        inline_variable_refactor::add_inline_variable_refactor_actions(
             names,
             parsed,
             sources,

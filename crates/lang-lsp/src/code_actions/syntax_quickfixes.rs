@@ -14,7 +14,10 @@ use crate::{
 
 const EXPECTED_VAL_AFTER_CONST_CODE: &str = "L0022";
 const UNSUPPORTED_TRAILING_COMMA_CODE: &str = "L0026";
+const UNSUPPORTED_PARAMETER_DEFAULT_CODE: &str = "L0027";
 const UNSUPPORTED_ARGUMENT_TRAILING_COMMA_CODE: &str = "L0036";
+const DUPLICATE_ARGUMENT_MODE_CODE: &str = "L0038";
+const DUPLICATE_PARAMETER_MODE_CODE: &str = "L0039";
 const UNSUPPORTED_DESTRUCTURING_TRAILING_COMMA_CODE: &str = "L0044";
 const WILDCARD_IMPORT_ALIAS_CODE: &str = "L0054";
 const UNSUPPORTED_CLASS_FAMILY_FORM_CODE: &str = "L0077";
@@ -245,6 +248,79 @@ pub(super) fn add_syntax_quickfixes(
                     );
                     actions.push(CodeActionOrCommand::CodeAction(CodeAction {
                         title: "Remove legacy 'object' keyword".to_owned(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        is_preferred: Some(true),
+                        edit: Some(edit),
+                        ..CodeAction::default()
+                    }));
+                }
+            }
+            UNSUPPORTED_PARAMETER_DEFAULT_CODE => {
+                let span = diag.primary_span();
+                if span.end() <= text.len() && text[span.start()..span.end()].starts_with('=') {
+                    let bytes = text.as_bytes();
+                    let mut start = span.start();
+                    while start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
+                        start -= 1;
+                    }
+                    let del_range = Range::new(
+                        utf16_position(sources, source_id, start)?,
+                        utf16_position(sources, source_id, span.end())?,
+                    );
+                    let edit = super::build_single_file_edit(
+                        uri,
+                        doc_version,
+                        TextEdit::new(del_range, String::new()),
+                        supports_document_changes,
+                    );
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title: "Remove unsupported parameter default".to_owned(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        is_preferred: Some(true),
+                        edit: Some(edit),
+                        ..CodeAction::default()
+                    }));
+                }
+            }
+            DUPLICATE_ARGUMENT_MODE_CODE | DUPLICATE_PARAMETER_MODE_CODE => {
+                let span = diag.primary_span();
+                if span.end() <= text.len()
+                    && matches!(
+                        &text[span.start()..span.end()],
+                        "own" | "borrow" | "inout" | "&"
+                    )
+                {
+                    let bytes = text.as_bytes();
+                    let mut start = span.start();
+                    let mut end = span.end();
+                    let mut trailing = end;
+                    while trailing < bytes.len() && matches!(bytes[trailing], b' ' | b'\t') {
+                        trailing += 1;
+                    }
+                    if trailing > end {
+                        end = trailing;
+                    } else {
+                        while start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
+                            start -= 1;
+                        }
+                    }
+                    let del_range = Range::new(
+                        utf16_position(sources, source_id, start)?,
+                        utf16_position(sources, source_id, end)?,
+                    );
+                    let edit = super::build_single_file_edit(
+                        uri,
+                        doc_version,
+                        TextEdit::new(del_range, String::new()),
+                        supports_document_changes,
+                    );
+                    let title = if code == DUPLICATE_ARGUMENT_MODE_CODE {
+                        "Remove duplicate argument mode"
+                    } else {
+                        "Remove duplicate parameter mode"
+                    };
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title: title.to_owned(),
                         kind: Some(CodeActionKind::QUICKFIX),
                         is_preferred: Some(true),
                         edit: Some(edit),

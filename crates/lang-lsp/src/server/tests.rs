@@ -282,6 +282,7 @@ mod unit_ide_batch_848;
 mod unit_ide_batch_851;
 mod unit_ide_batch_854;
 mod unit_ide_batch_857;
+mod unit_ide_batch_860;
 mod unit_ide_edge_cases;
 mod unit_ide_navigation_and_symbols;
 mod unit_ide_pr736_review;
