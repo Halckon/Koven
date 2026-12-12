@@ -96,6 +96,9 @@ impl Builder<'_> {
                     Some(operand(found.receiver(), found.receiver_mode())),
                     Vec::new(),
                 )
+            } else if let Some(receiver) = typed.box_unbox_receiver(id) {
+                // Guide 11：`unbox()` 消费 Box 并把载荷所有权交给结果，其后使用原 box 报 L0131。
+                (Some(operand(receiver, Value)), Vec::new())
             } else if let Some(found) = typed.map_consume(id) {
                 // Guide 12：`consume()` 整体移交 owned 本地根，源 binding 之后不可用；形参、
                 // 字段、临时值等其他 receiver 由前端拒绝（L0130、L0132），报告范围外。括号透明

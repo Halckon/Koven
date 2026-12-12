@@ -2185,3 +2185,7 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 ### 带括号的 `consume()` receiver（剩余分组 5：Place 与容器写入）
 
 `(m).consume()` 与 `m.consume()` 相同：按 Guide 10，括号透明。闸门改为按去掉括号后的名称判定是否为 owned 本地根，其余照旧，之后的诊断由前端标在内部名称上，主区间一致。变异测出。回归：`general_grouped_consume`。
+
+### `Box.unbox()` 消费拆箱（剩余分组 5：Place 与容器写入）
+
+Guide 11：`box.unbox()` 消费 `Box<T>`，把载荷所有权交给调用方；之后再用原 box 报 L0131。按前端的 `box_unbox_receiver` 事实，投影为 receiver 按值的一次调用，Borrow 形参的拆箱由内核按 L0133 拒绝。变异测出。回归：`general_box_unbox`。语料可对照 1616 → 1617，不一致 0。
