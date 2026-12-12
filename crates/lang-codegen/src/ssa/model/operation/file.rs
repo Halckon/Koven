@@ -1,0 +1,85 @@
+//! SPEC-0926：`koven.io.File` 宿主原语在 SSA 中的操作数形态。
+//!
+//! `L` 是借用（refine 阶段为 slot，SSA 为 `LoanId`），`V` 是标量值。路径与写入字节
+//! 只以 shared loan 读取；句柄是 Koven `Long`，上限与索引是 Koven `Int`。
+
+/// 一次文件原语调用；每种形态对应 `koven/io/file.ko` 的一个宿主原语。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileCall<L, V> {
+    /// `fileLoad(path, maxBytes)`：读满后返回正句柄，失败返回负分类码。
+    Load { path: L, limit: V },
+    /// `fileLoadedSize(handle)`：已读字节数。
+    LoadedSize { handle: V },
+    /// `fileLoadedByte(handle, index)`：读取一个字节，越界 Abort。
+    LoadedByte { handle: V, index: V },
+    /// `fileRelease(handle)`：释放句柄，返回 0。
+    Release { handle: V },
+    /// `fileWrite(path, bytes)`：创建或截断后写满，返回 0 或负分类码。
+    Write { path: L, bytes: L },
+}
+
+impl<L: Copy, V: Copy> FileCall<L, V> {
+    /// 按借用与值分别转换操作数，保持形态不变。
+    pub(crate) fn try_map<L2, V2, E>(
+        self,
+        mut loan: impl FnMut(L) -> Result<L2, E>,
+        mut value: impl FnMut(V) -> Result<V2, E>,
+    ) -> Result<FileCall<L2, V2>, E> {
+        Ok(match self {
+            Self::Load { path, limit } => FileCall::Load {
+                path: loan(path)?,
+                limit: value(limit)?,
+            },
+            Self::LoadedSize { handle } => FileCall::LoadedSize {
+                handle: value(handle)?,
+            },
+            Self::LoadedByte { handle, index } => FileCall::LoadedByte {
+                handle: value(handle)?,
+                index: value(index)?,
+            },
+            Self::Release { handle } => FileCall::Release {
+                handle: value(handle)?,
+            },
+            Self::Write { path, bytes } => FileCall::Write {
+                path: loan(path)?,
+                bytes: loan(bytes)?,
+            },
+        })
+    }
+
+    /// 被读取的 String 路径借用（若有）。
+    pub(crate) const fn path(self) -> Option<L> {
+        match self {
+            Self::Load { path, .. } | Self::Write { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
+    /// 被读取的 `Array<UByte>` 借用（若有）。
+    pub(crate) const fn bytes(self) -> Option<L> {
+        match self {
+            Self::Write { bytes, .. } => Some(bytes),
+            _ => None,
+        }
+    }
+
+    /// 标量操作数，按源码实参顺序。
+    pub(crate) fn values(self) -> Vec<V> {
+        match self {
+            Self::Load { limit, .. } => vec![limit],
+            Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
+            Self::LoadedByte { handle, index } => vec![handle, index],
+            Self::Write { .. } => Vec::new(),
+        }
+    }
+
+    /// 结果是否为 UByte。
+    pub(crate) const fn returns_byte(self) -> bool {
+        matches!(self, Self::LoadedByte { .. })
+    }
+
+    /// 结果是否为 Long 句柄；除 `returns_byte` 外其余形态返回 Koven `Int`。
+    pub(crate) const fn returns_handle(self) -> bool {
+        matches!(self, Self::Load { .. })
+    }
+}

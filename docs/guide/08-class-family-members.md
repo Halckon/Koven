@@ -1,8 +1,8 @@
-# Koven v0.74：Class Family、成员与 Receiver
+# Koven v0.76：Class Family、成员与 Receiver
 
-> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Value Class
 
@@ -270,9 +270,9 @@ Borrow-only delegate forwarder facts；所有权检查据此建立 receiver loan
 capture facts；lowering 使用既有 Value ABI 或
 [Borrow/Inout pointer ABI](../adr/accepted/0016-interprocedural-borrow-abi.md)，不得在后端重新推导契约。
 
-本节不定义 callable reference/绑定 method value、extension method、safe call、borrow-return、
+本节不定义 callable reference/绑定 method value、extension method、borrow-return、
 动态 interface value、反射或 vtable，也不授权尚未启用的迭代设计。具体集合、IO、thread API
-由各自规范定义，不能按 member 名称硬编码。
+由各自规范定义，不能按 member 名称硬编码。safe call 见[安全调用](09-nullability-errors.md#安全调用-)。
 
 L0152 稳定表示“interface delegation cannot forward a non-Borrow receiver”；
 primary 为 `by`/delegate target，label 指向首个不兼容 interface member。其余 receiver 失败复用

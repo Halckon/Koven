@@ -9,8 +9,6 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<(), LoweringError> {
         self.fresh_source_argument(call, argument, loan, span)?;
-        #[cfg(feature = "d10-catalog-experiment")]
-        self.entry_argument(call, argument, loan);
         if !self.body.binding_plans.has_consumer(call)
             && !self.body.aux_binding_plans.has_consumer(call)
             && !self.body.distinct_aux_plans.has_consumer(call)

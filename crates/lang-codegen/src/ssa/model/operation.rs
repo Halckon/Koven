@@ -56,6 +56,8 @@ pub(crate) enum Operation {
         source: LoanId,
         index: ValueId,
     },
+    /// SPEC-0926: `koven.io.File` host primitive; String/bytes operands are shared loans.
+    File(FileCall<LoanId, ValueId>),
     /// Strictly scan an active shared Array<UByte> loan; -1 means valid UTF-8.
     Utf8ErrorOffset {
         source: LoanId,
@@ -604,6 +606,13 @@ impl Operation {
             Self::StringByteAt { source, index } => {
                 vec![EntityId::Loan(*source), EntityId::Value(*index)]
             }
+            Self::File(call) => call
+                .path()
+                .into_iter()
+                .chain(call.bytes())
+                .map(EntityId::Loan)
+                .chain(call.values().into_iter().map(EntityId::Value))
+                .collect(),
             Self::Binary { left, right, .. }
             | Self::CheckedArithmetic { left, right, .. }
             | Self::IntegerBitwise { left, right, .. }
@@ -879,3 +888,7 @@ pub(crate) enum ScalarConstant {
 #[cfg(test)]
 #[path = "operation/map_with_tests.rs"]
 mod map_with_tests;
+
+#[path = "operation/file.rs"]
+mod file;
+pub(crate) use file::FileCall;

@@ -82,8 +82,6 @@ impl Builder<'_, '_> {
                 self.push(ROp::BorrowEnd { loan: parent }, Vec::new(), *span)?;
                 self.shared_wrapper_parent = None;
             }
-            #[cfg(feature = "d10-catalog-experiment")]
-            self.entry_drop(*index, slot);
             self.counter_drop_emitted(counter, *span)?;
             self.bridge_emitted(bridge, None, *span)?;
             self.bridge_exit_drop_emitted(bridge_exit, *span)?;

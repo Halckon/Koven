@@ -26,11 +26,7 @@ mod composed_prefix;
 #[cfg(test)]
 mod composed_prefix_ci;
 mod counter;
-#[cfg(feature = "d10-catalog-experiment")]
-mod counter_audit;
 mod counter_break;
-#[cfg(feature = "d10-catalog-experiment")]
-mod counter_break_audit;
 #[cfg(test)]
 mod counter_break_ci;
 mod counter_break_validation;
@@ -38,16 +34,12 @@ mod counter_break_validation;
 mod counter_ci;
 mod counter_hooks;
 mod counter_validation;
-#[cfg(feature = "d10-catalog-experiment")]
-mod ordinary_audit;
 mod prefix;
 #[cfg(test)]
 mod prefix_ci;
 mod prefix_fact;
 #[cfg(test)]
 mod publication;
-#[cfg(feature = "d10-catalog-experiment")]
-mod tail_audit;
 mod validation;
 #[cfg(test)]
 pub(in crate::ssa) use publication::{UnitPublication, before_final_verifier};
@@ -602,24 +594,6 @@ impl Emitted {
                 span,
             };
             receipt.validate(function)?;
-            #[cfg(feature = "d10-catalog-experiment")]
-            {
-                if receipt.plan.tail_break.is_some() {
-                    crate::ssa::d10_project_audit::arm_loop_tail_consumption::record(
-                        function, &receipt,
-                    );
-                } else if receipt.plan.counter_break.is_some() {
-                    crate::ssa::d10_project_audit::arm_loop_counter_break_consumption::record(
-                        function, &receipt,
-                    );
-                } else if receipt.plan.counter_fact.is_some() {
-                    crate::ssa::d10_project_audit::arm_loop_counter_consumption::record(
-                        function, &receipt,
-                    );
-                } else {
-                    crate::ssa::d10_project_audit::arm_loop_consumption::record(function, &receipt);
-                }
-            }
             #[cfg(test)]
             publication::record(receipt);
         }

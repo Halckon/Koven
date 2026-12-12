@@ -1,4 +1,4 @@
-//! 标准源专属原语：文本存储、标准流写入（SPEC-0842/0878）与浮点数学（SPEC-0879）。
+//! 标准源专属原语：文本存储、标准流写入（SPEC-0842/0878）、浮点数学（SPEC-0879）与文件读写（SPEC-0926）。
 //! 公开算法留在可信 Koven 源码中。文件名与调用描述访问器 `text_primitive()` 保持原名：
 //! 前者是 F6 形式化工作流的路径触发条件，后者遍布 E3 Refine 的准入判定。
 use super::{BuiltinType, ExternalTypeBinding, IntrinsicCallable, TypeEnvironment};
@@ -28,6 +28,48 @@ pub enum StandardPrimitiveKind {
         /// `true` 为 Double，`false` 为 Float。
         double: bool,
     },
+    /// SPEC-0926：`koven.io.File` 的宿主文件原语。
+    File(FileOperation),
+}
+
+/// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
+///
+/// 读取先由 `Load` 一次读满并交出正 `Long` 句柄（失败为负分类码），再按字节取出后 `Release`；
+/// 写入以借用的字节数组创建或截断目标文件。句柄只在授权的 file 源内流转。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileOperation {
+    /// `fileLoad(path, maxBytes)`：成功返回正句柄，失败返回负分类码。
+    Load,
+    /// `fileLoadedSize(handle)`：已读字节数。
+    LoadedSize,
+    /// `fileLoadedByte(handle, index)`：越界 Abort。
+    LoadedByte,
+    /// `fileRelease(handle)`：释放句柄，返回 0。
+    Release,
+    /// `fileWrite(path, bytes)`：成功返回 0，失败返回负分类码。
+    Write,
+}
+
+impl FileOperation {
+    /// 全部操作，按原语注册顺序。
+    pub const ALL: [Self; 5] = [
+        Self::Load,
+        Self::LoadedSize,
+        Self::LoadedByte,
+        Self::Release,
+        Self::Write,
+    ];
+
+    /// 宿主原语名；只在授权的 file 源内可调用。
+    pub(crate) const fn primitive_name(self) -> &'static str {
+        match self {
+            Self::Load => "fileLoad",
+            Self::LoadedSize => "fileLoadedSize",
+            Self::LoadedByte => "fileLoadedByte",
+            Self::Release => "fileRelease",
+            Self::Write => "fileWrite",
+        }
+    }
 }
 
 /// `koven.math` 浮点原语的运算；语义见 Guide 13 基础数学。
@@ -95,7 +137,7 @@ pub(crate) enum PrimitiveOperandType {
 
 impl StandardPrimitiveKind {
     pub(crate) fn signature(self) -> (&'static [PrimitiveOperandType], PrimitiveOperandType) {
-        use BuiltinType::{Double, Float, Int, String, UByte};
+        use BuiltinType::{Double, Float, Int, Long, String, UByte};
         use PrimitiveOperandType::{Builtin as B, Bytes};
         match self {
             Self::Math {
@@ -107,6 +149,11 @@ impl StandardPrimitiveKind {
                 (&[B(Float), B(Float)], B(Float))
             }
             Self::Math { .. } => (&[B(Float)], B(Float)),
+            // 句柄是宿主指针，放在 Long 中；Koven Int 只有 32 位。
+            Self::File(FileOperation::Load) => (&[B(String), B(Int)], B(Long)),
+            Self::File(FileOperation::LoadedSize | FileOperation::Release) => (&[B(Long)], B(Int)),
+            Self::File(FileOperation::LoadedByte) => (&[B(Long), B(Int)], B(UByte)),
+            Self::File(FileOperation::Write) => (&[B(String), Bytes], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
@@ -124,6 +171,7 @@ impl StandardPrimitiveKind {
             Self::StdoutWrite => environment.primitive_sources.stdout == Some(source),
             Self::StderrWrite => environment.primitive_sources.stderr == Some(source),
             Self::Math { .. } => environment.primitive_sources.math == Some(source),
+            Self::File(_) => environment.primitive_sources.file == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }

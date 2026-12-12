@@ -9,7 +9,6 @@ mod output_host;
 
 use general_input::project;
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
 
 const STRAIGHT: &str = include_str!("../../differential_cases/move-to-local.ko");
 const STRAIGHT_ERR: &str = include_str!("../../differential_cases/use-after-move.ko");
@@ -23,7 +22,7 @@ const CALL: &str = include_str!("../../differential_cases/move-after-shared-call
 fn verdict(source: &str, function: &str) -> Option<String> {
     let projection = project(source, function).expect("投影应在范围内");
     assert!(projection.tracked > 0, "固定样例都含有移动专属槽");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => {
             Some(format!("{code} {}", &source[span.start..span.end]))
@@ -85,27 +84,16 @@ fun run(flag: Boolean) {\n    val root = Resource(0)\n    while (flag) {\n      
 fn constructs_that_touch_tracked_values_are_reported_out_of_scope() {
     let base =
         "class Resource(val id: Int)\nfun sink(own value: Resource) {}\nfun maybe(): Int? = null\n";
-    for (body, reason) in [
-        (
-            "val r = Resource(1)\n    val f = { sink(r) }",
-            "lambda captures",
-        ),
-        (
-            "val r = Resource(1)\n    val f = { var m = 0\n m = m + 1 }",
-            "lambda writes",
-        ),
-        (
-            "val r = Resource(1)\n    val k = maybe() ?: return",
-            "jump inside an expression",
-        ),
-    ] {
-        let source = format!("{base}fun run() {{\n    {body}\n}}\n");
-        let error = match project(&source, "run") {
-            Ok(_) => panic!("{body} 应在范围外"),
-            Err(error) => error,
-        };
-        assert!(error.contains(reason), "{body}: {error}");
-    }
+    let body = "val r = Resource(1)\n    val k = maybe() ?: return";
+    let source = format!("{base}fun run() {{\n    {body}\n}}\n");
+    let error = match project(&source, "run") {
+        Ok(_) => panic!("{body} 应在范围外"),
+        Err(error) => error,
+    };
+    assert!(
+        error.contains("jump inside an expression"),
+        "{body}: {error}"
+    );
 }
 
 const PARTIAL: &str = include_str!(
@@ -502,7 +490,7 @@ fun pick(h: H, own t: R): borrow R from h = h.r\n";
         let source = format!("{pre}{function}\n");
         let base = source.rfind("fun f").expect("测试函数");
         let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
-        let actual = match check_flow(projection.input) {
+        let actual = match projection.check() {
             Ok(()) => None,
             Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
             Err(other) => panic!("{function}: {other:?}"),

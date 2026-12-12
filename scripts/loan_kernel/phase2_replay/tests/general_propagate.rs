@@ -11,7 +11,6 @@ mod output_host;
 use general_input::project_with_standard;
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::cleanup::trace::{self, Disposition};
-use koven_offline_kernel::ownership::check_flow;
 
 // `Result` 来自标准源码，按 CLI 的带标准源码编译单元分析。
 const PRE: &str = "class R(val id: Int)\n\
@@ -30,7 +29,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let projection =
         project_with_standard(&source, "p.ko", "f").unwrap_or_else(|e| panic!("{function}: {e}"));
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -166,7 +165,8 @@ fun twof(own a: F, b: Int) {{}}\n{function}\n"
     );
     let projection =
         project_with_standard(&source, "p.ko", "f").unwrap_or_else(|e| panic!("{function}: {e}"));
-    let paths = trace::all_returns(&projection.input).unwrap_or_else(|e| panic!("{e:?}"));
+    let paths = trace::all_returns(projection.single().unwrap_or_else(|e| panic!("{e}")))
+        .unwrap_or_else(|e| panic!("{e:?}"));
     paths
         .values()
         .map(|events| {

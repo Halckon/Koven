@@ -1,0 +1,134 @@
+//! SPEC-0926：`koven.io.File` 原语到宿主 helper 的调用（见 `runtime/file.rs`）。
+use super::super::*;
+use crate::ssa::model::FileCall;
+
+impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
+    FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources>
+{
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) fn lower_instruction_file(
+        &mut self,
+        call: FileCall<LoanId, ValueId>,
+        results: &[ValueId],
+    ) -> Result<(), LlvmAdapterError> {
+        let [result] = results else {
+            return Err(invalid_result_count("file primitive", 1, results.len()));
+        };
+        let name = value_name(*result);
+        let files = self.dependencies.runtime.files()?;
+        let (helper, arguments): (_, Vec<BasicMetadataValueEnum<'ctx>>) = match call {
+            FileCall::Load { path, limit } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.load,
+                    vec![
+                        view.bytes().into(),
+                        view.length().into(),
+                        self.int_value(limit)?.into(),
+                    ],
+                )
+            }
+            FileCall::LoadedSize { handle } => (files.size, vec![self.int_value(handle)?.into()]),
+            FileCall::LoadedByte { handle, index } => {
+                let handle = self.int_value(handle)?;
+                let index = self.int_value(index)?;
+                let size =
+                    self.call_integer(files.size, &[handle.into()], &format!("{name}.size"))?;
+                // 无符号比较同时拒绝负索引。
+                let invalid = self.builder.build_int_compare(
+                    IntPredicate::UGE,
+                    index,
+                    size,
+                    &format!("{name}.invalid"),
+                )?;
+                self.dependencies.runtime.abort_if(
+                    &self.builder,
+                    self.llvm_function,
+                    invalid,
+                    &name,
+                    crate::llvm::runtime::AbortMessage::Text("index out of bounds"),
+                )?;
+                (files.byte, vec![handle.into(), index.into()])
+            }
+            FileCall::Release { handle } => (files.release, vec![self.int_value(handle)?.into()]),
+            FileCall::Write { path, bytes } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                let (data, length) = self.byte_array_parts(bytes, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.length"),
+                )?;
+                (
+                    files.write,
+                    vec![
+                        view.bytes().into(),
+                        view.length().into(),
+                        data.into(),
+                        length.into(),
+                    ],
+                )
+            }
+        };
+        let value = self.call_integer(helper, &arguments, &name)?;
+        if matches!(call, FileCall::Load { .. } | FileCall::Write { .. }) {
+            self.abort_on_file_allocation_failure(value, &name)?;
+        }
+        self.values.insert(*result, value.into());
+        Ok(())
+    }
+
+    /// 宿主 helper 的分配失败遵循现行 Abort 合同（Guide 13），不成为 IoError。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn abort_on_file_allocation_failure(
+        &self,
+        status: IntValue<'ctx>,
+        name: &str,
+    ) -> Result<(), LlvmAdapterError> {
+        let marker = status
+            .get_type()
+            .const_int(crate::llvm::runtime::FILE_ALLOCATION_FAILED as u64, true);
+        let failed = self.builder.build_int_compare(
+            IntPredicate::EQ,
+            status,
+            marker,
+            &format!("{name}.allocation_failed"),
+        )?;
+        self.dependencies.runtime.abort_if(
+            &self.builder,
+            self.llvm_function,
+            failed,
+            &format!("{name}.oom"),
+            crate::llvm::runtime::AbortMessage::Text("allocation failed"),
+        )
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn lower_instruction_file(
+        &mut self,
+        _: FileCall<LoanId, ValueId>,
+        _: &[ValueId],
+    ) -> Result<(), LlvmAdapterError> {
+        Err(LlvmAdapterError::Unsupported(
+            "file IO requires a supported native host".into(),
+        ))
+    }
+
+    fn call_integer(
+        &self,
+        function: FunctionValue<'ctx>,
+        arguments: &[BasicMetadataValueEnum<'ctx>],
+        name: &str,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        match self
+            .builder
+            .build_call(function, arguments, name)?
+            .try_as_basic_value()
+        {
+            ValueKind::Basic(BasicValueEnum::IntValue(value)) => Ok(value),
+            _ => Err(LlvmAdapterError::Build(format!(
+                "{name} did not return an integer"
+            ))),
+        }
+    }
+}

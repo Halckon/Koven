@@ -7,6 +7,12 @@ impl ROp {
             Self::FloatArithmetic { left, right, .. } => {
                 std::iter::once(*left).chain(*right).collect()
             }
+            Self::File(call) => call
+                .path()
+                .into_iter()
+                .chain(call.bytes())
+                .chain(call.values())
+                .collect(),
             Self::Constant(_)
             | Self::StringLiteral { .. }
             | Self::NullableNull { .. }

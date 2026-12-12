@@ -145,6 +145,7 @@ fn a_write_needs_an_available_root_but_leaves_it_available() {
 fn a_write_conflicts_with_a_held_borrow_local_on_its_root() {
     let open = Op::BorrowOpen {
         borrow: 0,
+        exclusive: false,
         source: Argument {
             local: 0,
             span: Span { start: 11, end: 12 },

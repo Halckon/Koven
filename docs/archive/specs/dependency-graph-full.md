@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，617 份）"]
+subgraph Garchive["已完成（archive，629 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -626,6 +626,18 @@ subgraph Garchive["已完成（archive，617 份）"]
   S0652["S0652<br/>F6 lang-codegen-kernel/ssa_aggregate_union_gate SSA 聚合与标签联合所有权推导双轨证明"]
   S0653["S0653<br/>F6 lang-codegen-kernel/range_view_admission RangeView 嵌入槽位禁用与源列表准入双轨证明"]
   S0654["S0654<br/>F6 lang-codegen-kernel/string_ownership_operand String 视图操作数可用性与独占借用冲突双轨证明"]
+  S0915["S0915<br/>受限线程前端（koven.concurrent 的 thread 与 join）"]
+  S0916["S0916<br/>无参 lambda 的 return 参与定型与推导"]
+  S0917["S0917<br/>受限线程 channel 前端（Channel、Sender、Receiver）"]
+  S0918["S0918<br/>受限线程 lowering（thread、join 与隐式 join）"]
+  S0919["S0919<br/>受限 channel lowering（channel、send、clone、receive 与端点析构）"]
+  S0920["S0920<br/>具名 owned 可空 MoveOnly 局部的 Elvis 汇合"]
+  S0921["S0921<br/>调用临时值作 Elvis 左侧的汇合"]
+  S0922["S0922<br/>分支与嵌套块内的 owned Elvis 汇合"]
+  S0923["S0923<br/>解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）"]
+  S0924["S0924<br/>无分量解构源类型统一报 L0172"]
+  S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
+  S0926["S0926<br/>koven.io.File 便利文件读写"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -808,16 +820,7 @@ subgraph Gactive["现行 active"]
   S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
   S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
-  S0915["S0915<br/>受限线程前端（koven.concurrent 的 thread 与 join）"]
-  S0916["S0916<br/>无参 lambda 的 return 参与定型与推导"]
-  S0917["S0917<br/>受限线程 channel 前端（Channel、Sender、Receiver）"]
-  S0918["S0918<br/>受限线程 lowering（thread、join 与隐式 join）"]
-  S0919["S0919<br/>受限 channel lowering（channel、send、clone、receive 与端点析构）"]
-  S0920["S0920<br/>具名 owned 可空 MoveOnly 局部的 Elvis 汇合"]
-  S0921["S0921<br/>调用临时值作 Elvis 左侧的汇合"]
-  S0922["S0922<br/>分支与嵌套块内的 owned Elvis 汇合"]
-  S0923["S0923<br/>解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）"]
-  S0924["S0924<br/>无分量解构源类型统一报 L0172"]
+  S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2867,6 +2870,18 @@ S0921 --> S0922
 | SPEC-0652 | archive | [0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md](0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md) |
 | SPEC-0653 | archive | [0653-f6-codegen-range-view-admission-machine-proof.md](0653-f6-codegen-range-view-admission-machine-proof.md) |
 | SPEC-0654 | archive | [0654-f6-codegen-string-ownership-operand-machine-proof.md](0654-f6-codegen-string-ownership-operand-machine-proof.md) |
+| SPEC-0915 | archive | [0915-thread-frontend.md](0915-thread-frontend.md) |
+| SPEC-0916 | archive | [0916-lambda-return-inference.md](0916-lambda-return-inference.md) |
+| SPEC-0917 | archive | [0917-channel-frontend.md](0917-channel-frontend.md) |
+| SPEC-0918 | archive | [0918-thread-lowering.md](0918-thread-lowering.md) |
+| SPEC-0919 | archive | [0919-channel-lowering.md](0919-channel-lowering.md) |
+| SPEC-0920 | archive | [0920-owned-nullable-elvis-join.md](0920-owned-nullable-elvis-join.md) |
+| SPEC-0921 | archive | [0921-call-temporary-elvis-join.md](0921-call-temporary-elvis-join.md) |
+| SPEC-0922 | archive | [0922-nested-owned-elvis-join.md](0922-nested-owned-elvis-join.md) |
+| SPEC-0923 | archive | [0923-destructuring-nothing-source.md](0923-destructuring-nothing-source.md) |
+| SPEC-0924 | archive | [0924-componentless-destructuring-sources.md](0924-componentless-destructuring-sources.md) |
+| SPEC-0925 | archive | [0925-v1-program-sanitizers.md](0925-v1-program-sanitizers.md) |
+| SPEC-0926 | archive | [0926-file-io.md](0926-file-io.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -3047,16 +3062,7 @@ S0921 --> S0922
 | SPEC-0912 | active | [0912-inout-lambda-parameters.md](../../specs/active/0912-inout-lambda-parameters.md) |
 | SPEC-0913 | active | [0913-string-builder.md](../../specs/active/0913-string-builder.md) |
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](../../specs/active/0914-lambda-tail-inference.md) |
-| SPEC-0915 | active | [0915-thread-frontend.md](../../specs/active/0915-thread-frontend.md) |
-| SPEC-0916 | active | [0916-lambda-return-inference.md](../../specs/active/0916-lambda-return-inference.md) |
-| SPEC-0917 | active | [0917-channel-frontend.md](../../specs/active/0917-channel-frontend.md) |
-| SPEC-0918 | active | [0918-thread-lowering.md](../../specs/active/0918-thread-lowering.md) |
-| SPEC-0919 | active | [0919-channel-lowering.md](../../specs/active/0919-channel-lowering.md) |
-| SPEC-0920 | active | [0920-owned-nullable-elvis-join.md](../../specs/active/0920-owned-nullable-elvis-join.md) |
-| SPEC-0921 | active | [0921-call-temporary-elvis-join.md](../../specs/active/0921-call-temporary-elvis-join.md) |
-| SPEC-0922 | active | [0922-nested-owned-elvis-join.md](../../specs/active/0922-nested-owned-elvis-join.md) |
-| SPEC-0923 | active | [0923-destructuring-nothing-source.md](../../specs/active/0923-destructuring-nothing-source.md) |
-| SPEC-0924 | active | [0924-componentless-destructuring-sources.md](../../specs/active/0924-componentless-destructuring-sources.md) |
+| SPEC-0931 | active | [0931-safe-member.md](../../specs/active/0931-safe-member.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

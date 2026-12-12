@@ -2,7 +2,9 @@ use super::borrow_result_kernel::{
     ParameterBorrowDecision, ParameterBorrowStep, receiver_allows_borrow_return,
     run_parameter_borrow_return, step_parameter_borrow_return,
 };
-use super::text_primitive::{MathOperation, PrimitiveOperandType, StandardPrimitiveKind};
+use super::text_primitive::{
+    FileOperation, MathOperation, PrimitiveOperandType, StandardPrimitiveKind,
+};
 use super::{BuiltinType, ParameterMode};
 
 fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
@@ -14,7 +16,8 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 21 个原语：7 个文本/流原语，加 `MathOperation::ALL` 的 Double/Float 各 7 个。
+/// 覆盖全部 26 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
+/// 加 SPEC-0926 的 5 个文件原语。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -24,6 +27,7 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         4 => StandardPrimitiveKind::CopySlice,
         5 => StandardPrimitiveKind::StdoutWrite,
         6 => StandardPrimitiveKind::StderrWrite,
+        21..=25 => StandardPrimitiveKind::File(FileOperation::ALL[(tag - 21) as usize]),
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -108,7 +112,7 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(4)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 21);
+    kani::assume(tag < 26);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -191,6 +195,20 @@ fn verify_text_primitive_signatures_exhaustive() {
                 PrimitiveOperandType::Builtin(builtin) if *builtin == width
             )));
             assert!(matches!(result, PrimitiveOperandType::Builtin(builtin) if builtin == width));
+        }
+        StandardPrimitiveKind::File(operation) => {
+            let reads_bytes = params
+                .iter()
+                .any(|param| matches!(param, PrimitiveOperandType::Bytes));
+            assert_eq!(reads_bytes, operation == FileOperation::Write);
+            let expected = match operation {
+                FileOperation::LoadedByte => BuiltinType::UByte,
+                FileOperation::Load => BuiltinType::Long,
+                _ => BuiltinType::Int,
+            };
+            assert!(
+                matches!(result, PrimitiveOperandType::Builtin(builtin) if builtin == expected)
+            );
         }
     }
 }

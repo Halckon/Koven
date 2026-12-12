@@ -1,0 +1,82 @@
+package koven.io
+
+// SPEC-0926：便利文件读写。宿主原语只交换句柄与负分类码；
+// 输入检查、错误分类与 UTF-8 解码都在本源中完成（Guide 13 便利文件读写）。
+// 分类码：-1 NotFound，-2 PermissionDenied，-3 宿主 LimitExceeded，-4 内容超过 maxBytes，其余 Other。
+
+private fun completeFileOperation(): Unit {}
+
+private fun fileHasNul(path: String): Boolean {
+    val length = textByteLength(path)
+    val nul: UByte = 0u
+    var index = 0
+    while (index < length) {
+        if (textByteAt(path, index) == nul) { return true }
+        index = index + 1
+    }
+    return false
+}
+
+private fun fileStatusError(status: Int, own operation: String, path: String): IoError {
+    if (status == -1) {
+        return IoError(IoErrorKind.NotFound, operation, path.clone(), "file or parent directory not found")
+    }
+    if (status == -2) {
+        return IoError(IoErrorKind.PermissionDenied, operation, path.clone(), "permission denied")
+    }
+    if (status == -3) {
+        return IoError(IoErrorKind.LimitExceeded, operation, path.clone(), "host file size or quota limit exceeded")
+    }
+    if (status == -4) {
+        return IoError(IoErrorKind.LimitExceeded, operation, path.clone(), "file is larger than maxBytes")
+    }
+    return IoError(IoErrorKind.Other, operation, path.clone(), "file operation failed")
+}
+
+private fun fileReadAll(path: String, maxBytes: Int, own operation: String): Result<Array<UByte>, IoError> {
+    if (fileHasNul(path)) {
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL"))
+    }
+    if (maxBytes < 0) {
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "maxBytes is negative"))
+    }
+    val handle = fileLoad(path, maxBytes)
+    if (handle < 0) {
+        return Err(fileStatusError(handle.toInt(), operation, path))
+    }
+    val bytes = Array<UByte>(fileLoadedSize(handle), { index -> fileLoadedByte(handle, index) })
+    fileRelease(handle)
+    return Ok(bytes)
+}
+
+private fun fileWriteAll(path: String, bytes: Array<UByte>, own operation: String): Result<Unit, IoError> {
+    if (fileHasNul(path)) {
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL"))
+    }
+    val status = fileWrite(path, bytes)
+    if (status == 0) {
+        return Ok(completeFileOperation())
+    }
+    return Err(fileStatusError(status, operation, path))
+}
+
+public object File {
+    public fun readBytes(path: String, maxBytes: Int): Result<Array<UByte>, IoError> =
+        fileReadAll(path, maxBytes, "File.readBytes")
+
+    public fun readText(path: String, maxBytes: Int): Result<String, IoError> {
+        val bytes = fileReadAll(path, maxBytes, "File.readText")?
+        if (textUtf8ErrorOffset(bytes) >= 0) {
+            return Err(IoError(IoErrorKind.InvalidEncoding, "File.readText", path.clone(), "file is not valid UTF-8"))
+        }
+        return Ok(textCopyBytes(bytes))
+    }
+
+    public fun writeBytes(path: String, bytes: Array<UByte>): Result<Unit, IoError> =
+        fileWriteAll(path, bytes, "File.writeBytes")
+
+    public fun writeText(path: String, text: String): Result<Unit, IoError> {
+        val bytes = Array<UByte>(textByteLength(text), { index -> textByteAt(text, index) })
+        return fileWriteAll(path, bytes, "File.writeText")
+    }
+}

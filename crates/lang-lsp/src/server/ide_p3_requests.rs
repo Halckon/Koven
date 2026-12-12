@@ -3,8 +3,9 @@
 use lang_frontend::{name_resolution::SourceUnitId, source::SourceId};
 use lsp_types::{
     CodeActionParams, CodeActionResponse, DocumentHighlight, DocumentHighlightParams, FoldingRange,
-    FoldingRangeParams, GotoDefinitionResponse, SemanticTokensDeltaParams,
-    SemanticTokensFullDeltaResult, SemanticTokensParams, SemanticTokensResult, Uri,
+    FoldingRangeParams, GotoDefinitionResponse, SelectionRange, SelectionRangeParams,
+    SemanticTokensDeltaParams, SemanticTokensFullDeltaResult, SemanticTokensParams,
+    SemanticTokensResult, Uri,
     request::{GotoImplementationParams, GotoTypeDefinitionParams},
 };
 
@@ -184,6 +185,24 @@ pub(super) fn folding_range_response(
     };
     let ranges = navigation_extras::folding_ranges(ctx.snapshot, ctx.source_id)
         .map_err(map_position_error)?;
+    Ok(Some(ranges))
+}
+
+pub(super) fn selection_range_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<SelectionRange>>, RequestError> {
+    let params: SelectionRangeParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let Some(ctx) = resolve_doc_context(state, &params.text_document.uri)? else {
+        return Ok(None);
+    };
+    let ranges = navigation_extras::selection_range::selection_ranges(
+        ctx.snapshot,
+        ctx.source_id,
+        &params.positions,
+    )
+    .map_err(map_position_error)?;
     Ok(Some(ranges))
 }
 

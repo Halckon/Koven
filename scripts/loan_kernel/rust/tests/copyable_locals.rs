@@ -214,6 +214,7 @@ fn exclusive_borrows_of_copyable_locals_follow_writability() {
 fn a_borrow_local_on_a_copyable_local_blocks_writes_but_not_copies() {
     let open = Op::BorrowOpen {
         borrow: 0,
+        exclusive: false,
         source: argument(0, 11),
     };
     // `borrow val x = n; take(n); m = n; val k = n`：前端接受。

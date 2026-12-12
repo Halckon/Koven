@@ -1,0 +1,174 @@
+//! 闭包捕获 L3（闭包捕获提案 §3）：lambda 体作为独立的 callable 投影成单独的内核输入（Guide 07：
+//! lambda 是 callable，`return` 退出最近的 lambda）。与前端 `check_lambda` 相同，体从空状态开始，
+//! lambda 形参按函数类型的形参模式建槽，末尾的表达式语句是结果值。
+//!
+//! 捕获按绑定建槽（L3b）：共享捕获为不可变的 `Root::Shared`（体内移出即 L0133），mutating 捕获为
+//! 可变局部，move 捕获为体拥有的不可变局部。move closure 体内移出移动专属捕获 Guide 未作规定
+//! （闭包可被多次调用），报告范围外。体内对捕获根的独占使用（mutating 捕获自身的直接赋值除外）与
+//! 对其他 lambda 外符号的写入同样报告范围外（前端 L0135：捕获在 v1 闭包内不可变）。
+use super::{Builder, Source};
+use crate::host::bytes;
+use koven_offline_kernel::input::{Edge, Op, Root};
+use lang_frontend::{
+    ast::ExpressionId,
+    name_resolution::{SymbolKind, UnitSymbolId},
+    parser::{Expression, Statement},
+    source::Span as SourceSpan,
+    type_checking::UnitTypeKind,
+};
+
+/// 捕获在 lambda 体内的绑定（闭包捕获 L3b）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Binding {
+    /// 普通闭包的共享捕获：只读借用外层的 place。
+    Shared,
+    /// mutating 捕获：体内可直接赋值的外层 Copyable `var`。
+    Mutating,
+    /// move 捕获：体拥有的快照或移入的值。
+    Moved,
+}
+
+impl Builder<'_> {
+    /// 投影 lambda 体，把它（及其中嵌套的 lambda 体）的内核输入加入本投影。`captures` 为外层已核实的
+    /// 捕获及其绑定；不捕获跟踪值的 lambda 传空。
+    pub(super) fn project_lambda_body(
+        &mut self,
+        lambda: ExpressionId,
+        captures: &[(UnitSymbolId, Binding)],
+    ) -> Result<(), String> {
+        let node = self.src.expression(lambda)?;
+        let Expression::Lambda {
+            opener_span,
+            parameters,
+            arrow_span,
+            body,
+            ..
+        } = node.payload()
+        else {
+            return Err("general: expected a lambda".into());
+        };
+        let span = node.span();
+        self.reject_body_writes(lambda, span, captures)?;
+        let ty = self
+            .src
+            .typed
+            .expression_type(self.src.id(lambda))
+            .ok_or("general: unresolved lambda type")?;
+        let Some(UnitTypeKind::Function {
+            parameters: types, ..
+        }) = self.src.typed.types().get(ty)
+        else {
+            return Err("general: lambda without a function type".into());
+        };
+        // 无 header 的单形参 lambda 绑定隐式 `it`（锚定在 `{`）。
+        let names = if arrow_span.is_none() && types.len() == 1 {
+            vec![*opener_span]
+        } else {
+            parameters.clone()
+        };
+        if names.len() != types.len() {
+            return Err("general: lambda parameters do not match its type".into());
+        }
+        let Statement::LambdaBody { elements } = self.src.statement(*body)?.payload() else {
+            return Err("general: lambda without a body".into());
+        };
+        let src = Source {
+            ast: self.src.ast,
+            names: self.src.names,
+            typed: self.src.typed,
+            unit: self.src.unit,
+        };
+        let mut inner = Builder::new(src, self.text, bytes(span), self.borrowed_receiver)?;
+        inner.current = inner.block();
+        inner.enclosing_loop = self.within_loop();
+        for (name, parameter) in names.iter().zip(types) {
+            let symbol = inner.src.symbol_at(*name, SymbolKind::LambdaParameter)?;
+            inner.bind_parameter(symbol, parameter.mode(), bytes(*name))?;
+        }
+        for &(symbol, binding) in captures {
+            inner.bind_capture(symbol, binding, bytes(span))?;
+        }
+        inner.parameters = inner.locals.len();
+        inner.statements(elements, true)?;
+        inner.close_loans(0);
+        inner.finish(Edge::Return);
+        let projection = inner.into_projection()?;
+        let block = self.current;
+        self.lambdas
+            .extend(projection.into_inputs().map(|input| (block, input)));
+        Ok(())
+    }
+
+    /// 捕获在体内建槽。未跟踪的类型不建槽（只读的 Copyable 捕获）。
+    fn bind_capture(
+        &mut self,
+        symbol: UnitSymbolId,
+        binding: Binding,
+        span: koven_offline_kernel::input::Span,
+    ) -> Result<(), String> {
+        let copyable = self.tracked_copyable(symbol)?;
+        let Some(class) = self.move_only(symbol)?.or(copyable) else {
+            return Ok(());
+        };
+        let local = self.local(symbol, class, binding == Binding::Mutating, false);
+        if binding == Binding::Shared {
+            self.locals[local].root = Root::Shared;
+        }
+        self.push(Op::Init(local), span);
+        if binding == Binding::Moved && copyable.is_none() {
+            self.owned_captures.push(local);
+        }
+        Ok(())
+    }
+
+    /// 体内的赋值目标与独占位置：体内自己的名称交给体的输入；mutating 捕获只作直接赋值目标；其余
+    /// （对其他捕获或 lambda 外符号的写入与独占借用、字段等非名称目标）前端按捕获规则判定
+    /// （L0134/L0135），体的输入看不到，报告范围外。
+    fn reject_body_writes(
+        &self,
+        lambda: ExpressionId,
+        span: SourceSpan,
+        captures: &[(UnitSymbolId, Binding)],
+    ) -> Result<(), String> {
+        let mut assigned = Vec::new();
+        for (id, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && id != lambda
+                && let Expression::Assignment { target, .. } = node.payload()
+            {
+                assigned.push(*target);
+            }
+        }
+        let exclusive = self.exclusive_places((span.start(), span.end()))?;
+        for &place in assigned.iter().chain(&exclusive) {
+            let allowed = match self.symbol_of(place)? {
+                Some(symbol) if self.declared_within(symbol, span)? => true,
+                Some(symbol) => {
+                    assigned.contains(&place) && captures.contains(&(symbol, Binding::Mutating))
+                }
+                None => false,
+            };
+            if !allowed {
+                return Err("general: lambda writes outside its body".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// 符号的声明是否在区间内。
+    fn declared_within(&self, symbol: UnitSymbolId, span: SourceSpan) -> Result<bool, String> {
+        if symbol.source_unit() != self.src.unit {
+            return Ok(false);
+        }
+        let declared = self.src.names.source_units()[self.src.unit.index()]
+            .resolution()
+            .symbols()
+            .iter()
+            .find(|s| s.id() == symbol.symbol())
+            .ok_or("general: unresolved symbol")?
+            .span();
+        Ok(span.start() <= declared.start() && declared.end() <= span.end())
+    }
+}
