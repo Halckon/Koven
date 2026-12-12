@@ -8,6 +8,7 @@ mod if_refactor;
 mod interface_stubs;
 mod organize_imports;
 mod syntax_quickfixes;
+mod type_annotation_refactor;
 mod unused_imports;
 mod when_else_quickfixes;
 
@@ -19,7 +20,7 @@ use lang_frontend::{
         CompilationUnitNames, DeclarationId, DeclarationVisibility, Namespace, SourceUnitId,
         UnitReferenceTarget, UnitSymbolId,
     },
-    parser::{ClassifierKind, Item, NameMarker, ParsedFile},
+    parser::{ClassifierKind, Item, ParsedFile},
     source::SourceId,
     type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
 };
@@ -401,87 +402,22 @@ pub(crate) fn code_actions(
         )?;
     }
 
-    // 2b. Refactor: Add explicit type annotation `: T` on unannotated `val`/`var` intersecting `requested_range`,
-    //     preserving import aliases or using qualified names when the bare name does not resolve to the target type.
-    if allow_refactor
-        && let Some(typed) = snapshot.typed()
-        && let Some(parsed) = parsed_file
-        && let Some(unit_names) = names
-            .source_units()
-            .iter()
-            .find(|u| u.source_unit() == source_unit)
-    {
-        let visible_types: Vec<(String, DeclarationId)> =
-            visible_declarations(names, Some(parsed), sources, source_unit)
-                .into_iter()
-                .filter(|(_, d)| d.namespace() == Namespace::Type)
-                .map(|(n, d)| (n, d.id()))
-                .collect();
-        let modified_spans: Vec<(lang_frontend::ast::ItemId, lang_frontend::source::Span)> = parsed
-            .ast()
-            .items()
-            .iter()
-            .filter_map(|(_, node)| match node.payload() {
-                Item::Modified { declaration, .. } => Some((*declaration, node.span())),
-                _ => None,
-            })
-            .collect();
-        let mut seen_offsets: BTreeSet<usize> = BTreeSet::new();
-        for (item_id, node) in parsed.ast().items().iter() {
-            let (Item::Variable {
-                name: NameMarker::Present(name_span),
-                type_ref: None,
-                ..
-            }
-            | Item::Constant {
-                name: NameMarker::Present(name_span),
-                type_ref: None,
-                ..
-            }) = node.payload()
-            else {
-                continue;
-            };
-            if name_span.source_id() != source_id || !seen_offsets.insert(name_span.start()) {
-                continue;
-            }
-            let effective_span = modified_spans
-                .iter()
-                .find_map(|&(id, span)| (id == item_id).then_some(span))
-                .unwrap_or_else(|| node.span());
-            let item_range = span_range(sources, effective_span)?;
-            if !ranges_overlap(item_range, requested_range) {
-                continue;
-            }
-            let Some(sym) = unit_names
-                .resolution()
-                .symbols()
-                .iter()
-                .find(|s| s.span() == *name_span)
-            else {
-                continue;
-            };
-            let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(source_unit, sym.id())) else {
-                continue;
-            };
-            let Some(ty_text) =
-                format_type_in_scope(ty_id, typed, names, &visible_types, None, None, false, 0)
-            else {
-                continue;
-            };
-            let name_end = span_range(sources, *name_span)?.end;
-            let edit = build_single_file_edit(
-                uri,
-                doc_version,
-                TextEdit::new(Range::new(name_end, name_end), format!(": {ty_text}")),
-                supports_document_changes,
-            );
-            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                title: format!("Add explicit type ': {ty_text}'"),
-                kind: Some(CodeActionKind::REFACTOR_REWRITE),
-                edit: Some(edit),
-                ..CodeAction::default()
-            }));
-        }
+    // 2b. Refactor: Add or safely remove explicit type annotations `: T` (SPEC-0392 §852).
+    if allow_refactor && let Some(parsed) = parsed_file {
+        type_annotation_refactor::add_type_annotation_refactor_actions(
+            snapshot,
+            names,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
     }
 
     Ok(actions)

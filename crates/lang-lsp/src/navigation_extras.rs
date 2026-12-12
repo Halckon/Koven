@@ -1,7 +1,9 @@
 //! P3 导航与编辑辅助：`textDocument/documentHighlight`、`textDocument/foldingRange`、`textDocument/typeDefinition`、`textDocument/selectionRange` 与 Call Hierarchy。
 
 pub(crate) mod call_hierarchy;
+pub(crate) mod code_lens;
 pub(crate) mod document_links;
+pub(crate) mod linked_editing;
 pub(crate) mod selection_range;
 pub(crate) mod type_hierarchy;
 
