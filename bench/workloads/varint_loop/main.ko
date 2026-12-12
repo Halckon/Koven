@@ -1,0 +1,43 @@
+// 对连续非负整数做 LEB128 往返，每轮只保留一个值的编码。
+fun batch(start: Int): Int {
+    var length = 0
+    var i = start
+    while (i < start + 1000) {
+        var bytes: MutableList<UByte> = mutableListOf()
+        var rest = i
+        while (rest >= 128) {
+            bytes.add(((rest and 127) or 128).toUByte())
+            rest = rest ushr 7
+        }
+        bytes.add(rest.toUByte())
+        var decoded = 0
+        var shift = 0
+        var terminated = false
+        for (b in bytes) {
+            if (terminated) { return -1 }
+            val octet = b.toInt()
+            decoded = decoded or ((octet and 127) shl shift)
+            terminated = (octet and 128) == 0
+            shift = shift + 7
+        }
+        length = length + bytes.size
+        if (!terminated || decoded != i) { return -1 }
+        i = i + 1
+    }
+    return length
+}
+
+fun main(): Unit {
+    var start = 0
+    var length = 0
+    while (start < 4000000) {
+        val bytes = batch(start)
+        if (bytes < 0) {
+            println("roundtrip failed")
+            return
+        }
+        length = length + bytes
+        start = start + 1000
+    }
+    println("${start} ${length}")
+}
