@@ -5,8 +5,10 @@ mod de_morgan_refactor;
 mod flip_binary_refactor;
 mod if_to_when_refactor;
 mod invert_if_refactor;
+mod lift_assignment_refactor;
 mod lift_return_refactor;
 mod nested_if_refactor;
+mod redundant_parens_refactor;
 mod when_to_if_refactor;
 
 use lang_frontend::{
@@ -175,6 +177,28 @@ pub(super) fn add_refactor_actions(
         actions,
     )?;
     de_morgan_refactor::add_de_morgan_refactors(
+        parsed,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    lift_assignment_refactor::add_lift_assignment_refactors(
+        parsed,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    redundant_parens_refactor::add_redundant_parens_refactors(
         parsed,
         sources,
         source_id,
