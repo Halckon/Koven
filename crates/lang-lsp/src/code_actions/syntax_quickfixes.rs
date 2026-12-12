@@ -19,6 +19,8 @@ const UNSUPPORTED_ARGUMENT_TRAILING_COMMA_CODE: &str = "L0036";
 const DUPLICATE_ARGUMENT_MODE_CODE: &str = "L0038";
 const DUPLICATE_PARAMETER_MODE_CODE: &str = "L0039";
 const UNSUPPORTED_DESTRUCTURING_TRAILING_COMMA_CODE: &str = "L0044";
+const MISPLACED_PACKAGE_DIRECTIVE_CODE: &str = "L0051";
+const MISPLACED_IMPORT_DIRECTIVE_CODE: &str = "L0052";
 const WILDCARD_IMPORT_ALIAS_CODE: &str = "L0054";
 const UNSUPPORTED_CLASS_FAMILY_FORM_CODE: &str = "L0077";
 
@@ -328,8 +330,116 @@ pub(super) fn add_syntax_quickfixes(
                     }));
                 }
             }
+            MISPLACED_PACKAGE_DIRECTIVE_CODE | MISPLACED_IMPORT_DIRECTIVE_CODE => {
+                let Some(parsed) = parsed else {
+                    continue;
+                };
+                let diag_span = diag.primary_span();
+                let Some(dir_span) = parsed.roots().iter().find_map(|&root_id| {
+                    let node = parsed.ast().items().get(root_id).ok()?;
+                    (matches!(node.payload(), Item::Error)
+                        && node.span().source_id() == source_id
+                        && node.span().start() == diag_span.start()
+                        && node.span().end() <= text.len())
+                    .then_some(node.span())
+                }) else {
+                    continue;
+                };
+                let directive_text = text[dir_span.start()..dir_span.end()].trim();
+                if directive_text.is_empty() {
+                    continue;
+                }
+                let del_range = line_delete_range(sources, source_id, text, dir_span)?;
+                let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+
+                if code == MISPLACED_PACKAGE_DIRECTIVE_CODE {
+                    let (title, edits) = if parsed.package().is_some() {
+                        (
+                            "Remove duplicate 'package' directive",
+                            vec![TextEdit::new(del_range, String::new())],
+                        )
+                    } else {
+                        let top = lsp_types::Position::new(0, 0);
+                        (
+                            "Move 'package' directive to top of file",
+                            vec![
+                                TextEdit::new(
+                                    Range::new(top, top),
+                                    format!("{directive_text}{nl}{nl}"),
+                                ),
+                                TextEdit::new(del_range, String::new()),
+                            ],
+                        )
+                    };
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title: title.to_owned(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        is_preferred: Some(true),
+                        edit: Some(super::build_single_file_edits(
+                            uri,
+                            doc_version,
+                            edits,
+                            supports_document_changes,
+                        )),
+                        ..CodeAction::default()
+                    }));
+                } else {
+                    let (insert_pos, insert_prefix, insert_suffix) =
+                        super::import_insertion_point(sources, source_id, Some(parsed), text)?;
+                    let edits = vec![
+                        TextEdit::new(
+                            Range::new(insert_pos, insert_pos),
+                            format!("{insert_prefix}{directive_text}{insert_suffix}"),
+                        ),
+                        TextEdit::new(del_range, String::new()),
+                    ];
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title: "Move 'import' directive to file header".to_owned(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        is_preferred: Some(true),
+                        edit: Some(super::build_single_file_edits(
+                            uri,
+                            doc_version,
+                            edits,
+                            supports_document_changes,
+                        )),
+                        ..CodeAction::default()
+                    }));
+                }
+            }
             _ => {}
         }
     }
     Ok(())
+}
+
+fn line_delete_range(
+    sources: &SourceMap,
+    source_id: SourceId,
+    text: &str,
+    span: lang_frontend::source::Span,
+) -> Result<Range, PositionMappingError> {
+    let bytes = text.as_bytes();
+    let line_start = text[..span.start()]
+        .rfind(['\n', '\r'])
+        .map_or(0, |i| i + 1);
+    let only_ws_before = bytes[line_start..span.start()]
+        .iter()
+        .all(|&b| matches!(b, b' ' | b'\t'));
+    let mut after = span.end();
+    while after < bytes.len() && matches!(bytes[after], b' ' | b'\t' | b';') {
+        after += 1;
+    }
+    let end_byte = crate::code_actions_kernel::unused_import_delete_end(bytes, after);
+    let consumed_line_end = end_byte == bytes.len()
+        || (end_byte > span.end() && matches!(bytes[end_byte - 1], b'\n' | b'\r'));
+    let start_byte = if only_ws_before && consumed_line_end {
+        line_start
+    } else {
+        span.start()
+    };
+    Ok(Range::new(
+        utf16_position(sources, source_id, start_byte)?,
+        utf16_position(sources, source_id, end_byte)?,
+    ))
 }
