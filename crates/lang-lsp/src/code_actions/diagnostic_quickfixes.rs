@@ -8,6 +8,8 @@ mod import_hygiene_actions;
 mod loop_jump_actions;
 mod missing_return_actions;
 mod package_path_actions;
+mod syntax_migration_actions;
+mod trailing_comma_actions;
 
 use lang_frontend::{
     name_resolution::{CompilationUnitNames, SourceUnitId},
@@ -57,6 +59,29 @@ pub(super) fn add_diagnostic_quickfixes(
         actions,
     )?;
     import_hygiene_actions::add_import_hygiene_quickfixes(
+        snapshot,
+        parsed,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    trailing_comma_actions::add_trailing_comma_quickfixes(
+        snapshot,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    syntax_migration_actions::add_syntax_migration_quickfixes(
         snapshot,
         parsed,
         sources,

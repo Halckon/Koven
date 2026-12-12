@@ -290,6 +290,7 @@ mod unit_ide_batch_896;
 mod unit_ide_batch_899;
 mod unit_ide_batch_902;
 mod unit_ide_batch_905;
+mod unit_ide_batch_908;
 mod unit_ide_edge_cases;
 mod unit_ide_navigation_and_symbols;
 mod unit_ide_pr736_review;
