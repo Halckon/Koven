@@ -21,7 +21,8 @@ fun idx(own r: Res): Int = 0\n\
 fun lkl(l: MutableList<Res>): Int = 0\n\
 class H(var xs: MutableList<Res>)\n\
 value class VH(var xs: MutableList<Res>, var n: Int)\n\
-fun boom(): Nothing = boom()\n";
+fun boom(): Nothing = boom()\n\
+fun ni(x: Int, y: Int): Int = x\n";
 
 /// 内核拒绝时返回码与相对 `fun f` 的偏移；投影报告范围外时返回 Err。
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
@@ -82,11 +83,6 @@ fn element_assignment_replaces_through_the_receiver() {
             "fun f(xs: MutableList<Int>) { xs[0] = 1 }",
             Some(("LOAN_IMMUTABLE", 30)),
         ),
-        // 可写性在右值之前检查（与 Map 下标赋值不同），右值中的跳转路径不跳过它。
-        (
-            "fun f(xs: MutableList<Int>, c: Boolean) { xs[0] = if (c) return else 1 }",
-            Some(("LOAN_IMMUTABLE", 42)),
-        ),
     ] {
         assert_eq!(projected(function), Ok(expected), "{function}");
     }
@@ -113,6 +109,12 @@ fn unspecified_or_reserved_element_assignments_stay_out_of_scope() {
         "fun f() { var xs = mutableListOf(1); for (y in xs) { xs[return] = 1 } }",
         "fun f() { var xs = mutableListOf(1); for (y in xs) { xs[boom()] += 1 } }",
         "fun f(c: Boolean) { var xs = mutableListOf(1); for (y in xs) { xs[when { c -> return; else -> return }] = 1 } }",
+        // 右值类型不是 Nothing、子表达式却总会离开（复审）。
+        "fun f(c: Boolean) { var xs = mutableListOf(1); for (y in xs) { xs[0] = ni(boom(), 0) } }",
+        "fun f(c: Boolean) { var xs = mutableListOf(1); for (y in xs) { xs[0] = ni(return, 0) } }",
+        "fun f(c: Boolean) { var xs = mutableListOf(1); for (y in xs) { xs[0] += ni(boom(), 0) } }",
+        "fun f(c: Boolean) { var xs = mutableListOf(Res(1)); for (y in xs) { xs[0] = Res(ni(boom(), 0)) } }",
+        "fun f(c: Boolean) { var xs = mutableListOf(Res(1)); borrow val b = xs; xs[0] = Res(ni(return, 0)); look(b[0]) }",
         // 成员实参的下标同理（原有缺口，前端接受）。
         "fun f(own r: Res) { var xs = mutableListOf(Res(1)); look(xs[boom()]); eat(r); eat(r) }",
     ] {

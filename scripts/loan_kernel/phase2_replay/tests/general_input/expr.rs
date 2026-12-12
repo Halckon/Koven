@@ -10,8 +10,8 @@ use lang_frontend::{
     name_resolution::UnitReferenceTarget,
     parser::{AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart},
     type_checking::{
-        BuiltinType, CallableResultSource, Copyability, ParameterMode, UnitCallReceiverOrigin,
-        UnitCallTarget, UnitExpressionId, UnitTypeId,
+        CallableResultSource, Copyability, ParameterMode, UnitCallReceiverOrigin, UnitCallTarget,
+        UnitExpressionId, UnitTypeId,
     },
 };
 
@@ -404,8 +404,7 @@ impl Builder<'_> {
     }
 
     /// 顺序容器元素赋值（含复合赋值），投影为 receiver Inout、index 与右值按值的一次调用。与 Map
-    /// 下标赋值不同，前端在右值之前就检查 receiver 的可写性与可用性（`if (c) return else 1` 的
-    /// return 路径上对 Borrow 形参仍报 L0134），所以 receiver 不晚检查。右值读取 receiver 的形状落在
+    /// 下标赋值不同，前端在右值之前就检查 receiver 的可写性与可用性，所以 receiver 不晚检查。右值读取 receiver 的形状落在
     /// 同一调用保留根的闸门内。在下方两道闸门之后，晚检查与早检查给出相同判定（右值总有正常后继，
     /// 该路径上做完整检查）。
     fn element_assign(
@@ -432,10 +431,9 @@ impl Builder<'_> {
             return Err("general: element assignment through a member receiver".into());
         }
         // 前端在右值之前检查 receiver 的可写性与可用性，与存续借用的冲突却在右值之后（Guide 12 的
-        // 替换顺序）。右值没有正常后继时（Nothing 类型）赋值不发生、冲突不报告，单次 Inout 无法同时
-        // 表达，报告范围外。
-        let nothing = self.src.builtin(BuiltinType::Nothing)?;
-        if self.src.typed.expression_type(self.src.id(value)) == Some(nothing) {
+        // 替换顺序）。右值可能没有正常后继时（含 Nothing 子表达式，如 `ni(boom(), 0)`）赋值不发生、
+        // 冲突不报告，单次 Inout 无法同时表达，保守地报告范围外。
+        if self.has_nothing(value)? {
             return Err("general: element assignment of a diverging value".into());
         }
         // 下标先于右值求值；其中可能离开时（Nothing 子表达式），前端同样不再检查冲突（复审）。
