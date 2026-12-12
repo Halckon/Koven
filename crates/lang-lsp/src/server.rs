@@ -20,14 +20,9 @@ use lsp_types::{
         DidSaveTextDocument, LogMessage, Notification as LspNotification, PublishDiagnostics,
     },
     request::{
-        CallHierarchyIncomingCalls, CallHierarchyOutgoingCalls, CallHierarchyPrepare,
-        CodeActionRequest, Completion, DocumentHighlightRequest, DocumentSymbolRequest,
-        FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation, GotoTypeDefinition,
-        HoverRequest, InlayHintRequest, PrepareRenameRequest, References, Rename,
-        Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
-        SemanticTokensFullRequest, SemanticTokensRangeRequest, SignatureHelpRequest,
-        TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
-        WorkspaceSymbolRequest,
+        Completion, DocumentSymbolRequest, Formatting, GotoDefinition, HoverRequest,
+        InlayHintRequest, PrepareRenameRequest, References, Rename, Request as LspRequest,
+        SignatureHelpRequest, WorkspaceSymbolRequest,
     },
 };
 
@@ -265,87 +260,26 @@ pub(crate) fn run_with_options(
                         supports_document_changes
                     )),
                     Formatting::METHOD => dispatch_json!(formatting_response(params, &state)),
-                    SemanticTokensFullRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::semantic_tokens_full_response(
+                    other => {
+                        if let Some(result) = ide_p3_requests::try_dispatch_p3_request(
+                            other,
                             params,
                             &state,
-                            &mut token_cache
-                        ))
-                    }
-                    SemanticTokensFullDeltaRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::semantic_tokens_full_delta_response(
-                            params,
-                            &state,
-                            &mut token_cache
-                        ))
-                    }
-                    SemanticTokensRangeRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::semantic_tokens_range_response(
-                            params, &state
-                        ))
-                    }
-                    DocumentHighlightRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::document_highlight_response(params, &state))
-                    }
-                    FoldingRangeRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::folding_range_response(params, &state))
-                    }
-                    SelectionRangeRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::selection_range_response(params, &state))
-                    }
-                    CallHierarchyPrepare::METHOD => {
-                        dispatch_json!(ide_p3_requests::call_hierarchy_prepare_response(
-                            params, &state
-                        ))
-                    }
-                    CallHierarchyIncomingCalls::METHOD => {
-                        dispatch_json!(ide_p3_requests::call_hierarchy_incoming_calls_response(
-                            params, &state
-                        ))
-                    }
-                    CallHierarchyOutgoingCalls::METHOD => {
-                        dispatch_json!(ide_p3_requests::call_hierarchy_outgoing_calls_response(
-                            params, &state
-                        ))
-                    }
-                    TypeHierarchyPrepare::METHOD => {
-                        dispatch_json!(ide_p3_requests::type_hierarchy_prepare_response(
-                            params, &state
-                        ))
-                    }
-                    TypeHierarchySupertypes::METHOD => {
-                        dispatch_json!(ide_p3_requests::type_hierarchy_supertypes_response(
-                            params, &state
-                        ))
-                    }
-                    TypeHierarchySubtypes::METHOD => {
-                        dispatch_json!(ide_p3_requests::type_hierarchy_subtypes_response(
-                            params, &state
-                        ))
-                    }
-                    GotoTypeDefinition::METHOD => {
-                        dispatch_json!(ide_p3_requests::type_definition_response(params, &state))
-                    }
-                    GotoImplementation::METHOD => {
-                        dispatch_json!(ide_p3_requests::implementation_response(params, &state))
-                    }
-                    CodeActionRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::code_action_response(
-                            params,
-                            &state,
+                            &mut token_cache,
                             supports_document_changes,
-                            supports_code_action_literals
-                        ))
-                    }
-                    _ => {
-                        send_response(
-                            &connection,
-                            Response::new_err(
-                                id,
-                                ErrorCode::MethodNotFound as i32,
-                                format!("unsupported request method {method:?}"),
-                            ),
-                        )?;
+                            supports_code_action_literals,
+                        ) {
+                            dispatch_json!(result);
+                        } else {
+                            send_response(
+                                &connection,
+                                Response::new_err(
+                                    id,
+                                    ErrorCode::MethodNotFound as i32,
+                                    format!("unsupported request method {method:?}"),
+                                ),
+                            )?;
+                        }
                     }
                 }
             }

@@ -1,5 +1,6 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
+mod binary_refactor;
 mod body_refactor;
 mod call_and_member_quickfixes;
 mod diagnostic_quickfixes;
@@ -364,6 +365,30 @@ pub(crate) fn code_actions(
             &mut actions,
         )?;
         if_refactor::add_invert_if_refactor_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        if_refactor::add_replace_if_with_when_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        binary_refactor::add_flip_binary_refactor_actions(
+            snapshot,
+            source_unit,
             parsed,
             sources,
             source_id,

@@ -1,15 +1,23 @@
-//! P3 IDE 语义请求分发：semanticTokens、documentHighlight、foldingRange、selectionRange、callHierarchy、typeDefinition 与 codeAction。
+//! P3 IDE 语义请求分发：semanticTokens、documentHighlight、documentLink、foldingRange、selectionRange、callHierarchy、typeHierarchy、typeDefinition 与 codeAction。
 
 use lang_frontend::{name_resolution::SourceUnitId, source::SourceId};
 use lsp_types::{
     CallHierarchyIncomingCall, CallHierarchyIncomingCallsParams, CallHierarchyItem,
     CallHierarchyOutgoingCall, CallHierarchyOutgoingCallsParams, CallHierarchyPrepareParams,
-    CodeActionParams, CodeActionResponse, DocumentHighlight, DocumentHighlightParams, FoldingRange,
-    FoldingRangeParams, GotoDefinitionResponse, SelectionRange, SelectionRangeParams,
-    SemanticTokensDeltaParams, SemanticTokensFullDeltaResult, SemanticTokensParams,
-    SemanticTokensRangeParams, SemanticTokensRangeResult, SemanticTokensResult, TypeHierarchyItem,
-    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Uri,
-    request::{GotoImplementationParams, GotoTypeDefinitionParams},
+    CodeActionParams, CodeActionResponse, DocumentHighlight, DocumentHighlightParams, DocumentLink,
+    DocumentLinkParams, FoldingRange, FoldingRangeParams, GotoDefinitionResponse, SelectionRange,
+    SelectionRangeParams, SemanticTokensDeltaParams, SemanticTokensFullDeltaResult,
+    SemanticTokensParams, SemanticTokensRangeParams, SemanticTokensRangeResult,
+    SemanticTokensResult, TypeHierarchyItem, TypeHierarchyPrepareParams,
+    TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Uri,
+    request::{
+        CallHierarchyIncomingCalls, CallHierarchyOutgoingCalls, CallHierarchyPrepare,
+        CodeActionRequest, DocumentHighlightRequest, DocumentLinkRequest, FoldingRangeRequest,
+        GotoImplementation, GotoImplementationParams, GotoTypeDefinition, GotoTypeDefinitionParams,
+        Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
+        SemanticTokensFullRequest, SemanticTokensRangeRequest, TypeHierarchyPrepare,
+        TypeHierarchySubtypes, TypeHierarchySupertypes,
+    },
 };
 
 use super::{OpenDocument, RequestError, SessionState, map_position_error};
@@ -484,4 +492,93 @@ pub(super) fn type_hierarchy_subtypes_response(
         .map_err(map_position_error)?,
     };
     Ok(Some(items))
+}
+
+pub(super) fn document_link_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<DocumentLink>>, RequestError> {
+    let params: DocumentLinkParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let uri = &params.text_document.uri;
+    let Some(ctx) = resolve_doc_context(state, uri)? else {
+        return Ok(None);
+    };
+    let links = match state {
+        SessionState::Unit { session, .. } if session.contains_uri(uri) => {
+            navigation_extras::document_links::document_links(
+                ctx.snapshot,
+                ctx.source_unit,
+                ctx.source_id,
+                |target_su| session.uri_for_source_unit(target_su),
+            )
+            .map_err(map_position_error)?
+        }
+        _ => navigation_extras::document_links::document_links(
+            ctx.snapshot,
+            ctx.source_unit,
+            ctx.source_id,
+            |target_su| (target_su == ctx.source_unit).then(|| uri.clone()),
+        )
+        .map_err(map_position_error)?,
+    };
+    Ok(Some(links))
+}
+
+pub(super) fn try_dispatch_p3_request(
+    method: &str,
+    params: serde_json::Value,
+    state: &SessionState,
+    token_cache: &mut SemanticTokenCache,
+    supports_document_changes: bool,
+    supports_code_action_literals: bool,
+) -> Option<Result<serde_json::Value, RequestError>> {
+    macro_rules! to_json {
+        ($expr:expr) => {
+            ($expr).and_then(|value| {
+                serde_json::to_value(value)
+                    .map_err(|error| RequestError::Internal(error.to_string()))
+            })
+        };
+    }
+    Some(match method {
+        SemanticTokensFullRequest::METHOD => {
+            to_json!(semantic_tokens_full_response(params, state, token_cache))
+        }
+        SemanticTokensFullDeltaRequest::METHOD => {
+            to_json!(semantic_tokens_full_delta_response(
+                params,
+                state,
+                token_cache
+            ))
+        }
+        SemanticTokensRangeRequest::METHOD => {
+            to_json!(semantic_tokens_range_response(params, state))
+        }
+        DocumentHighlightRequest::METHOD => to_json!(document_highlight_response(params, state)),
+        DocumentLinkRequest::METHOD => to_json!(document_link_response(params, state)),
+        FoldingRangeRequest::METHOD => to_json!(folding_range_response(params, state)),
+        SelectionRangeRequest::METHOD => to_json!(selection_range_response(params, state)),
+        CallHierarchyPrepare::METHOD => to_json!(call_hierarchy_prepare_response(params, state)),
+        CallHierarchyIncomingCalls::METHOD => {
+            to_json!(call_hierarchy_incoming_calls_response(params, state))
+        }
+        CallHierarchyOutgoingCalls::METHOD => {
+            to_json!(call_hierarchy_outgoing_calls_response(params, state))
+        }
+        TypeHierarchyPrepare::METHOD => to_json!(type_hierarchy_prepare_response(params, state)),
+        TypeHierarchySupertypes::METHOD => {
+            to_json!(type_hierarchy_supertypes_response(params, state))
+        }
+        TypeHierarchySubtypes::METHOD => to_json!(type_hierarchy_subtypes_response(params, state)),
+        GotoTypeDefinition::METHOD => to_json!(type_definition_response(params, state)),
+        GotoImplementation::METHOD => to_json!(implementation_response(params, state)),
+        CodeActionRequest::METHOD => to_json!(code_action_response(
+            params,
+            state,
+            supports_document_changes,
+            supports_code_action_literals,
+        )),
+        _ => return None,
+    })
 }
