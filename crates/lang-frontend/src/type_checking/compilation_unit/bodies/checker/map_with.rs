@@ -2,7 +2,6 @@
 use super::super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 use crate::{
     ast::ExpressionId,
-    diagnostic::codes,
     name_resolution::SourceUnitId,
     parser::CallArgument,
     source::Span,
@@ -25,12 +24,23 @@ impl BodyChecker<'_> {
         span: Span,
         return_type: UnitTypeId,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
-        if arguments.len() != 2 {
-            self.emit(
-                codes::CALL_ARGUMENT_ARITY,
-                "Map.withValue expects exactly 2 arguments",
-                span,
-            )?;
+        let unit = self.builtin(BuiltinType::Unit);
+        let action_type = self.signatures.types_mut().intern(UnitTypeKind::Function {
+            move_only: false,
+            parameters: vec![UnitFunctionParameterType::new(
+                ParameterMode::Borrow,
+                value_type,
+            )],
+            return_type: unit,
+        });
+        if !self.validate_map_arguments(
+            &[
+                (ParameterMode::Borrow, key_type),
+                (ParameterMode::Borrow, action_type),
+            ],
+            arguments,
+            span,
+        )? {
             return CallOperandFlow::check_rejected_after_receiver(
                 self,
                 source,
@@ -41,15 +51,6 @@ impl BodyChecker<'_> {
                 return_type,
             );
         }
-        let unit = self.builtin(BuiltinType::Unit);
-        let action_type = self.signatures.types_mut().intern(UnitTypeKind::Function {
-            move_only: false,
-            parameters: vec![UnitFunctionParameterType::new(
-                ParameterMode::Borrow,
-                value_type,
-            )],
-            return_type: unit,
-        });
         let mut flow = CallOperandFlow::after_receiver(self, source, receiver, receiver_result)?;
         for (argument, expected) in arguments.iter().zip([key_type, action_type]) {
             let result = flow.check(

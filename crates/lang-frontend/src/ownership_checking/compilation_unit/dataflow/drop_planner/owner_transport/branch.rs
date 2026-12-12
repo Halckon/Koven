@@ -102,6 +102,7 @@ impl DropPlanner<'_, '_> {
         let mut branch_states = Vec::new();
         let mut then_terminated = false;
         let mut else_terminated = false;
+        let branch_fact_start = self.facts.len();
         if reaches_then {
             #[cfg(test)]
             self.origin_branch(id, super::origin_probe::BranchRole::Enter(0));
@@ -421,7 +422,11 @@ impl DropPlanner<'_, '_> {
                 [then_branch, otherwise],
                 state,
                 &branch_states,
-                self.facts.len(),
+                (
+                    self.facts.len(),
+                    &self.facts[branch_fact_start..],
+                    &self.loan_region_index,
+                ),
             );
         }
         self.partial_resource

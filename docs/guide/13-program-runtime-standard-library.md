@@ -1,8 +1,8 @@
-# Koven v0.76：程序入口、Runtime 与标准库
+# Koven v0.78：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.78） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.78 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -23,7 +23,7 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   `koven.concurrent` 提供，须显式 exact 或 wildcard import，不属于内建环境。`join`、`send`、`clone`、
   `receive` 是对应类型的成员，取得值后无需另行 import。
 
-- **创建**：`fun <T> thread(own body: move () -> T): Thread<T>`，要求 `T` 满足 `Transferable`，
+- **创建**：`fun <T : Transferable> thread(own body: move () -> T): Thread<T>`，要求 `T` 满足 `Transferable`，
   body 的全部捕获满足 `Transferable`（判定见[所有权规则](10-ownership-borrowing-drop.md)）。函数类型的
   `move` 前缀表示只接受不含借用捕获的闭包，调用点必须显式使用 `move` closure。创建失败时按
   [Abort 输出合同](09-nullability-errors.md#abort-输出合同) abort。
@@ -37,7 +37,7 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   channel 无容量上限，`send` 不阻塞。
   - `Sender<T>.send(own value: T): Boolean`：接收端已析构时返回 `false` 并析构 `value`；
   - `Sender<T>.clone(): Sender<T>`：显式复制发送端，形成多生产者；
-  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`；
+  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`。当 `T` 本身为可空类型 `U?` 时，结果类型扁平化为 `U?`（不形成非法 `U??`）；若调用方需区分发送的 `null` 与通道关闭，应使用自定义 `enum` 包装载荷；
   - `Receiver<T>` 不可复制。`T` 满足 `Transferable` 时，`Sender<T>` 与 `Receiver<T>` 满足
     `Transferable`；`Thread<T>` 不满足。
   - **端点析构轨道**：`Sender<T>` 与 `Receiver<T>` 端点本身是**非资源 MoveOnly 值**（不归入
@@ -324,9 +324,9 @@ fun <T> replace(inout place: T, own new: T): T
 fun <T> swap(inout a: T, inout b: T): Unit
 ```
 
-- `replace(&place, new)`：在独占借用保护下，原子将 `new` 存入 `place` 并以 owned 值返回原有旧值，完全避免未初始化空洞；
+- `replace(&place, new)`（现行前端仅接受位置实参）：在独占借用保护下，原子将 `new` 存入 `place` 并以 owned 值返回原有旧值，完全避免未初始化空洞；
   返回类型只写 `T`，`own` 是参数模式，不是返回类型修饰符；
-- `swap(&a, &b)`：在两个互不重叠的可变借用之间原子交换值。
+- `swap(&a, &b)`（现行前端仅接受位置实参）：在两个互不重叠的可变借用之间原子交换值。
 
 ### 静态字符串类型的延后边界
 
@@ -368,8 +368,8 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 | `parseLong(text: String): Result<Long, ParseError>` | 十进制 ASCII，可选一个正负号，至少一位；不 trim、不接收分隔符／Unicode 数字；越界返回错误 |
 | `parseInt(text: String): Result<Int, ParseError>`（v0.62） | 词法与错误分类同 `parseLong`，值域为 Int |
 | `text.startsWith(prefix: String): Boolean`、`text.endsWith(suffix: String): Boolean`（v0.62） | 精确 UTF-8 字节前缀／后缀；空模式为 true |
-| `text.contains(other: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
-| `text.indexOfBytes(other: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
+| `text.contains(needle: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
+| `text.indexOfBytes(needle: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
 | `text.trim(): String`、`text.trimStart(): String`、`text.trimEnd(): String`（v0.67） | 去掉两端／开头／结尾连续的空白 scalar，空白集合同 Kotlin `Char.isWhitespace`：U+0009–000D、U+001C–0020、U+00A0、U+1680、U+2000–200A、U+2028、U+2029、U+202F、U+205F、U+3000；返回复制的新 String，源仍有效；全为空白时得空串 |
 | `text.toCharArray(): Array<Char>`（v0.68） | 按 UTF-8 逐个解码为 Unicode scalar，每个 scalar 恰好一个 `Char`（不同于 Kotlin 的 UTF-16 单元）；返回独立复制的数组，改写元素不影响源；空串得空数组 |
 
@@ -388,6 +388,7 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 `ParseError` 为 InvalidDigit(offset)、MissingDigits、OutOfRange。偏移均从 0 开始计字节。
 `InvalidUtf8(offset)` 指向第一个无法完整解码的 UTF-8 序列的起始字节：
 `41 E2 28 A1` 与截断的 `41 E2 82` 均返回 1；孤立 continuation byte 指向自身。
+`TextError` 与 `ParseError` 均实现预声明接口 `Display`（因此可直接作为 `main(): Result<Unit, E>` 的错误类型），`toString()` 分别返回确定性的可读诊断文本（如 `"invalid UTF-8 at byte <offset>"`、`"invalid byte range"`、`"byte offset is not on a scalar boundary"`、`"separator must not be empty"` 及 `"invalid digit at byte <offset>"`、`"missing digits"`、`"integer out of range"`）。
 `parseLong` 先验证完整词法形状，再检查范围：空串及单独 `+`/`-` 为 MissingDigits，
 其他非法字符返回首个 InvalidDigit 的字节偏移；只有词法合法的数字才可能 OutOfRange。
 因此 `9223372036854775808x` 返回 InvalidDigit(19)，`x` 返回 InvalidDigit(0)。
@@ -401,7 +402,7 @@ Long 的十进制格式化复用既有 Display 合同，不新增竞争的格式
 ### String 长度与可恢复连接
 
 所有 live String 的 UTF-8 字节数不超过 Int.MAX_VALUE（2147483647），保留 target usize 内部布局。
-字面量超限是编译诊断；argv 超限是在进入 main 前的 operational failure；有显式上限的 IO
+字面量超限是编译诊断（`L0168`）；argv 超限是在进入 main 前的 operational failure；有显式上限的 IO
 超限返回 LimitExceeded；动态 `+` 超限在发布结果前 Abort。不能仅在 byteLength 处截断或转换。
 `text.checkedPlus(other: String): String?` 以调用期 shared Borrow 各求值一次、保持两输入 owner，
 返回精确拼接的新独立 String owner；仅长度超限返回 null，分配失败仍 Abort，不承诺恢复 OOM。
@@ -431,7 +432,7 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 `koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、
 InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class
 `IoError(kind: IoErrorKind, operation: String, path: String?, description: String)`
-提供同名公开只读字段与普通构造器。它独立持有操作、路径和描述。描述供人阅读，跨平台
+提供同名公开只读字段与普通构造器，并实现预声明接口 `Display`（`toString()` 返回 `"<operation>: <description>"`，可直接作为 `main(): Result<Unit, IoError>` 的错误类型）。它独立持有操作、路径和描述。描述供人阅读，跨平台
 错误合同以稳定分类、操作和适用路径为准。
 #### Path.join 词法拼接
 

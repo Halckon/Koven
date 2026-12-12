@@ -15,6 +15,7 @@ use super::{
     unit_lower_test_support::{analyze, declaration, parsed},
 };
 
+mod borrowed_class_field_argument;
 mod c5_compatibility_baseline;
 mod c5_unused_result_local;
 mod computed_index_field;
@@ -23,6 +24,7 @@ mod mixed_string_when;
 mod nested_indexed_copy;
 mod nullable_when;
 mod owned_string_print;
+mod result_class_propagation;
 mod routing;
 mod scalar;
 
