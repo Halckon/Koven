@@ -1,0 +1,8 @@
+fun peek(borrow s: TcpStream): Int = s.fd()
+fun fieldPeek(borrow s: TcpStream): Int = s.token.fd
+fun main(): Unit {
+    val stream = open(7)
+    if (peek(stream) != 7) { error("wrong call fd") }
+    if (fieldPeek(stream) != 7) { error("wrong field fd") }
+    println("peek ok")
+}

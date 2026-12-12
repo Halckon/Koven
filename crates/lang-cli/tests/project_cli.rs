@@ -24,6 +24,9 @@ mod mutable_list_delivery;
 #[path = "project_cli/final_type_admission.rs"]
 mod final_type_admission;
 
+#[path = "project_cli/c5_unused_result_local.rs"]
+mod c5_unused_result_local;
+
 #[path = "project_cli/relative_output.rs"]
 mod relative_output;
 
@@ -33,6 +36,8 @@ mod runtime_constructor;
 #[path = "project_cli/finite_owned_loop.rs"]
 mod finite_owned_loop;
 
+#[path = "project_cli/c5_compatibility_baseline.rs"]
+mod c5_compatibility_baseline;
 #[path = "project_cli/conditional_resource.rs"]
 mod conditional_resource;
 

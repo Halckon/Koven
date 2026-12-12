@@ -11,6 +11,7 @@ mod expression;
 mod field;
 mod heap;
 mod imported_receiver_route;
+mod imported_resource_receiver;
 mod map;
 mod named_owned_forward;
 pub(super) mod named_route;
@@ -374,6 +375,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             || inputs.loop_resource.is_some()
             || checker.bounded_receiver_route()
             || checker.imported_receiver_route().is_some()
+            || checker.imported_resource_receiver_route().is_some()
             || checker.owned_receiver_sequence_route().is_some()
             || checker.bounded_named_call().is_some()
             || checker.bounded_named_class_call().is_some()
@@ -830,7 +832,7 @@ impl Checker<'_, '_> {
                 true
             }
             Statement::Expression { expression } => self.expression(expression),
-            Statement::LocalVariable { declaration } => self.local_variable(declaration),
+            Statement::LocalVariable { declaration } => self.local_variable(statement, declaration),
             Statement::While {
                 condition, body, ..
             } => self.check_while(condition, body, node.span()),
