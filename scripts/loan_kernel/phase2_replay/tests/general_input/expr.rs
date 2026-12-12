@@ -602,6 +602,8 @@ impl Builder<'_> {
             }
         } else if let Some(found) = self.intrinsic_operands(id, &arguments)? {
             operands = found;
+        } else if let Some(reads) = self.unselected_reads(expr)? {
+            return reads.into_iter().try_for_each(|read| self.read_expr(read));
         } else {
             return Err(format!(
                 "general: call without a selected target {}",

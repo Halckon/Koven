@@ -14,6 +14,7 @@ mod expr;
 mod field_arg;
 mod lambda_body;
 mod producer;
+mod unselected;
 mod write;
 
 use crate::host::{
@@ -558,7 +559,7 @@ impl Builder<'_> {
             .typed
             .expression_type(self.src.id(expr))
             .is_some_and(|ty| self.src.typed.copyability(ty) == Copyability::Unknown);
-        if call && deferred && self.touches(expr)? {
+        if call && deferred && self.touches(expr)? && self.unselected_reads(expr)?.is_none() {
             return Err("general: deferred call touches a tracked value".into());
         }
         Ok(())
