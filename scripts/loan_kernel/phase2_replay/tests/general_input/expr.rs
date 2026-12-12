@@ -2,7 +2,9 @@
 use super::control::Rhs;
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span, TypeClass};
+use koven_offline_kernel::input::{
+    Argument, BorrowId, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
+};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitReferenceTarget,
@@ -366,6 +368,8 @@ impl Builder<'_> {
                     ];
                     // 下标赋值的 receiver 在前端于右值求值之后才检查（`m[1] = return` 接受）。
                     self.call_operands(operands, span, true)?;
+                } else if let Some(place) = self.src.typed.element_place(self.src.id(target)) {
+                    self.element_assign(place.receiver().expression(), place.index(), value, span)?;
                 } else {
                     self.assign(target, operator, value, span)?;
                 }
@@ -396,6 +400,36 @@ impl Builder<'_> {
             Expression::Error => return Err("general: error expression".into()),
         }
         Ok(Val::Other)
+    }
+
+    /// 顺序容器元素赋值（含复合赋值），投影为 receiver Inout、index 与右值按值的一次调用。与 Map
+    /// 下标赋值不同，前端在右值之前就检查 receiver 的可写性（`xs[0] = return` 对 Borrow 形参报
+    /// L0134），所以 receiver 不晚检查。右值读取 receiver 的形状落在同一调用保留根的闸门内。
+    fn element_assign(
+        &mut self,
+        receiver: ExpressionId,
+        index: UnitExpressionId,
+        value: ExpressionId,
+        span: Span,
+    ) -> Result<(), String> {
+        // Guide 10 的 mutable place 只含 `var` 与 Inout 根；前端却接受 `val` 局部的元素赋值，规范
+        // 未对此作规定，报告范围外而不是交给内核一个更严的判定。Borrow 形参（前端 L0134）照常交给内核。
+        if let Some(Val::Place(local, _)) = self.name(receiver)?
+            && self.locals[local].root == Root::Owned
+            && !self.locals[local].mutable
+        {
+            return Err("general: element assignment through an immutable binding".into());
+        }
+        let plain = |value, mode| Operand {
+            value,
+            ..operand(index, mode)
+        };
+        let operands = vec![
+            plain(receiver, ParameterMode::Inout),
+            plain(index.expression(), ParameterMode::Value),
+            plain(value, ParameterMode::Value),
+        ];
+        self.call_operands(operands, span, false)
     }
 
     fn assign(

@@ -2152,3 +2152,13 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 只改宿主。值位置 `if`/`when` 与 Elvis 臂内的 `?` 原先报告范围外：旧的 `abandon_pending` 只取走 own 实参，臂内出口会丢失外层调用其余操作数的检查。跳转改为发出部分调用之后（见“值位置的跳转与 Nothing 调用”），Err 出口与 `return` 一样处理，闸门删除。回归：`general_arm_propagation`（带标准源码，六例逐一经前端核对，结论与主区间一致）；`general_propagate` 中原先报告范围外的一例改为内核判定（前端接受）。语料中“propagation exit”原因清零：`expr_eval` 的 `eval` 推进到同一调用保留折算成员的边界（第 5 组）。至此第 4 组的语料范围外原因全部清零。
 
 这两项的新上下文复审（约 205 个探针，与基线逐例比对）未见静默丢失、内核更严或主区间不同。前端对少数形状本身报内部错误（移动专属 Result 的 `?` 放在控制表达式臂内、`subList`/`withIndex` 作来源），宿主报告范围外。
+
+### 顺序容器元素赋值（剩余分组 5：Place 与容器写入）
+
+`container[i] = value`（含复合赋值）按前端的元素 place 事实投影为一次调用：receiver 为 Inout，index 与右值按值。Map 下标赋值在右值之后才检查 receiver；元素赋值不同，前端在右值之前就检查 receiver 的可写性（`xs[0] = return` 对 Borrow 形参报 L0134），所以 receiver 不晚检查。
+
+有两类形状报告范围外：
+- `val` 局部的元素赋值。Guide 10 的 mutable place 只含 `var` 与 Inout 根，Guide 12 的元素替换没有规定绑定可变性，而前端接受这种写法。规范未定，不交给内核作更严的判定。
+- 下标或右值读取 receiver（如 `xs[0] = xs[1]`）。与 Map 下标赋值相同，落在同一调用保留根的保守闸门内。
+
+四项变异测出。回归：`general_element_writes`。语料可对照 1612 → 1615，不一致 0，“writes into an untracked place”清零。
