@@ -167,6 +167,7 @@ struct CanonicalInput<'parsed> {
     parsed: &'parsed ParsedFile,
     package: PackageIdentity,
     embedded_support: bool,
+    direct_dependencies: Option<&'parsed std::collections::BTreeSet<String>>,
 }
 
 /// 校验并规范化 compilation-unit 输入，建立 package/source/declaration identity。
@@ -213,6 +214,7 @@ pub fn index_compilation_unit(
 
         let (key, package) = match input.key() {
             SourceUnitInputKey::Rooted {
+                project,
                 root_identity,
                 logical_path,
             } => {
@@ -220,7 +222,10 @@ pub fn index_compilation_unit(
                 let package =
                     PackageName::new(logical_path.package_segments().map(str::to_owned).collect());
                 (
-                    SourceUnitKey::new(SourceRootIdentity::new(root_identity), logical_path),
+                    SourceUnitKey::new(
+                        SourceRootIdentity::new(root_identity).in_project(project),
+                        logical_path,
+                    ),
                     PackageIdentity::Named(package),
                 )
             }
@@ -243,6 +248,7 @@ pub fn index_compilation_unit(
             parsed: input.parsed(),
             package,
             embedded_support: input.is_embedded_support(),
+            direct_dependencies: input.direct_dependencies(),
         });
     }
     canonical.sort_by(|left, right| left.key.cmp(&right.key));
@@ -288,6 +294,7 @@ pub fn index_compilation_unit(
             input.key.clone(),
             input.source_id,
             package_id,
+            input.direct_dependencies.cloned().unwrap_or_default(),
         ));
         if let Some(mismatch) = package_mismatch(sources, input, source_unit_id)? {
             mismatches.push(mismatch);
@@ -582,6 +589,38 @@ fn build_index_diagnostics(
     let catalog = codes::catalog()?;
     let declaration_conflict_code = catalog.resolve(codes::PACKAGE_DECLARATION_CONFLICT)?;
     let mut diagnostics = Vec::new();
+    let mut package_owners = BTreeMap::new();
+    let mut contributions = std::collections::BTreeSet::new();
+    for input in inputs {
+        let Some(project) = input.key.root().and_then(SourceRootIdentity::project_name) else {
+            continue;
+        };
+        if !contributions.insert((&input.package, project)) {
+            continue;
+        }
+        let span = match input.parsed.package() {
+            Some(directive) => directive.span,
+            None => sources.span(input.source_id, 0, 0)?,
+        };
+        let (first, first_span) = *package_owners
+            .entry(&input.package)
+            .or_insert((project, span));
+        if project != first {
+            let mut diagnostic = Diagnostic::new(
+                sources,
+                Severity::Error,
+                catalog.resolve(codes::PROJECT_PACKAGE_CONFLICT)?,
+                format!("package is contributed by both projects {first:?} and {project:?}"),
+                span,
+            )?;
+            diagnostic.add_label(
+                sources,
+                first_span,
+                "first project contributes this package here",
+            )?;
+            diagnostics.push(diagnostic);
+        }
+    }
 
     for mismatch in mismatches {
         diagnostics.push(package_path_mismatch_diagnostic(

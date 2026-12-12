@@ -198,6 +198,9 @@ pub mod codes {
     /// SPEC-0931：`?.` 读取 MoveOnly 字段需要条件借用结果，v1 未启用。
     pub(crate) const SAFE_MEMBER_MOVE_ONLY_FIELD: &str = "L0175";
 
+    pub(crate) const PROJECT_PACKAGE_CONFLICT: &str = "L0173";
+    pub(crate) const INDIRECT_PROJECT_REFERENCE: &str = "L0174";
+
     /// 已发布的生产错误码。
     pub const ALL: &[&str] = &[
         UNEXPECTED_CHARACTER,
@@ -372,6 +375,8 @@ pub mod codes {
         UNSUPPORTED_LEGACY_RECEIVER,
         DISCARDED_RESULT,
         DESTRUCTURING_WITHOUT_COMPONENTS,
+        PROJECT_PACKAGE_CONFLICT,
+        INDIRECT_PROJECT_REFERENCE,
         SAFE_MEMBER_MOVE_ONLY_FIELD,
     ];
 

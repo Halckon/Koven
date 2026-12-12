@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use lang_frontend::{
-    name_resolution::{CompilationUnitNames, UnitDeclaration, UnitSymbolId},
+    name_resolution::{
+        CompilationUnitNames, DeclarationVisibility, SourceUnitId, UnitDeclaration, UnitSymbolId,
+    },
     parser::{ClassifierKind, Item, NameMarker, ParsedFile, VisibilityModifier},
     type_checking::CompilationUnitTypes,
 };
@@ -12,11 +14,13 @@ use lsp_types::{CompletionItem, CompletionItemKind};
 use super::{insert_item, matches_prefix};
 use crate::ide_features::format_unit_type;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn add_companion_constant_completions(
     decl: &UnitDeclaration,
     parsed_files: &[ParsedFile],
     names: &CompilationUnitNames,
     typed: &CompilationUnitTypes,
+    caller: SourceUnitId,
     inside_decl: bool,
     prefix_lower: &str,
     items: &mut BTreeMap<String, CompletionItem>,
@@ -64,6 +68,7 @@ pub(super) fn add_companion_constant_completions(
                 resolution,
                 names,
                 typed,
+                caller,
                 inside_decl,
                 prefix_lower,
                 items,
@@ -92,6 +97,7 @@ pub(super) fn add_companion_constant_completions(
                 resolution,
                 names,
                 typed,
+                caller,
                 inside_decl,
                 prefix_lower,
                 items,
@@ -108,16 +114,21 @@ fn push_constant_item(
     resolution: Option<&lang_frontend::name_resolution::NameResolution>,
     names: &CompilationUnitNames,
     typed: &CompilationUnitTypes,
+    caller: SourceUnitId,
     inside_decl: bool,
     prefix_lower: &str,
     items: &mut BTreeMap<String, CompletionItem>,
 ) {
-    let (is_private, inner_payload) = match payload {
+    let (visibility, inner_payload) = match payload {
         Item::Modified {
             modifiers,
             declaration,
         } => (
-            matches!(modifiers.visibility, Some(VisibilityModifier::Private(_))),
+            match modifiers.visibility {
+                Some(VisibilityModifier::Private(_)) => DeclarationVisibility::Private,
+                Some(VisibilityModifier::Internal(_)) => DeclarationVisibility::Internal,
+                _ => DeclarationVisibility::Public,
+            },
             parsed
                 .ast()
                 .items()
@@ -125,9 +136,9 @@ fn push_constant_item(
                 .ok()
                 .map(|n| n.payload()),
         ),
-        other => (false, Some(other)),
+        other => (DeclarationVisibility::Public, Some(other)),
     };
-    if is_private && !inside_decl {
+    if !crate::scope_query::member_accessible(names, caller, decl, visibility, inside_decl) {
         return;
     }
     if let Some(Item::Constant {

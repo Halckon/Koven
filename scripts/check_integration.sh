@@ -10,6 +10,8 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux ]]; then
   trap 'kill "$disk_monitor" 2>/dev/null || true; wait "$disk_monitor" 2>/dev/null || true' EXIT
 fi
 bash scripts/check_core.sh
+# Both integration crates have just built their public binaries in this target.
+python3 scripts/check_lsp_source_graph.py "${CARGO_TARGET_DIR:-target}/debug/kovenc" "${CARGO_TARGET_DIR:-target}/debug/lang-lsp"
 cargo test --locked -p lang-frontend --test ownership_iteration
 cargo test --locked -p lang-frontend --test unit_iteration_nested_capture_scope
 cargo test --locked -p lang-frontend --test unit_iteration_sources

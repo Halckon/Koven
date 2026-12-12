@@ -20,6 +20,7 @@ use lsp_types::{
 };
 
 pub(crate) use self::errors::{UnitDefinitionQueryError, UnitSessionError};
+pub(crate) use self::hot_reload::DetachedOpenDoc;
 
 use crate::{
     definition::UnitDefinitionTarget,
@@ -104,9 +105,16 @@ impl UnitSession {
             .sources()
             .iter()
             .filter(|source| {
-                workspace_manifest
-                    || workspace_manifest::file_uri_to_path(source.uri())
-                        .is_some_and(|path| path.exists())
+                if config.is_graph() {
+                    source
+                        .uri()
+                        .scheme()
+                        .is_some_and(|scheme| scheme.as_str().eq_ignore_ascii_case("file"))
+                } else {
+                    workspace_manifest
+                        || workspace_manifest::file_uri_to_path(source.uri())
+                            .is_some_and(|path| path.exists())
+                }
             })
             .map(|source| source.uri().as_str().to_owned())
             .collect();
@@ -117,6 +125,11 @@ impl UnitSession {
             enrich_diagnostics,
             disk_backed_uris,
         })
+    }
+
+    /// 是否使用项目图进行分析。
+    pub(crate) fn is_graph(&self) -> bool {
+        self.config.is_graph()
     }
 
     /// 判断 URI 是否属于当前 source-set base。
@@ -499,11 +512,12 @@ impl UnitSnapshot {
                 .get(source.uri().as_str())
                 .map_or(source.text(), |overlay| overlay.text.as_str());
             let source_id = sources.add_source(source.uri().as_str(), text)?;
-            descriptors.push(UnitSourceDescriptor::new(
-                source.root(),
-                source.logical_path(),
-                source_id,
-            ));
+            let mut descriptor =
+                UnitSourceDescriptor::new(source.root(), source.logical_path(), source_id);
+            if let Some((owner, dependencies)) = config.project_for_uri(source.uri().as_str()) {
+                descriptor = descriptor.with_project(owner, dependencies);
+            }
+            descriptors.push(descriptor);
             source_ids.push(source_id);
         }
         let (mut name_environment, type_environment) = standard_environments();
@@ -846,8 +860,7 @@ impl UnitSnapshot {
                 source_id: sid,
                 source_unit: su,
                 name: source.uri().as_str(),
-                root: Some(source.root()),
-                logical_path: Some(source.logical_path()),
+                descriptor: &self.analysis.name_snapshot().descriptors()[su.index()],
                 text,
             });
         }

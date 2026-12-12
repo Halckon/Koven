@@ -422,3 +422,6 @@ v0.76 继承 v0.75，定义[安全调用 `?.`](09-nullability-errors.md#安全�
 名义 receiver 的 `Copyable` 字段定型与 MoveOnly 字段的 L0175；Phase 4/5 接入具名 owned 局部与共享 Borrow
 形参作 receiver 读取 `Copyable` 存储字段（可空形参限普通 `class`；含作为 Elvis 左操作数）。临时 receiver、
 智能窄化后的 receiver、方法调用 `?.` 与链式 `?.` 的定型或 native 接线仍待后继 Spec。
+
+本版启用[项目可见性](02-names-files-packages.md#跨文件可见性)和[本地项目模式](13-program-runtime-standard-library.md)。
+Phase 2 消费显式依赖边与源码归属，Phase 3–5 沿用一次 validated unit 到单 object 的流程。

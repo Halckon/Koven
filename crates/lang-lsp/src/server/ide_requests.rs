@@ -281,8 +281,7 @@ fn single_document_rename(
         source_id: document.source_id,
         source_unit,
         name: uri.as_str(),
-        root: None,
-        logical_path: None,
+        descriptor: &document.analysis.name_snapshot().descriptors()[source_unit.index()],
         text,
     }];
     verify_rename_preserves_bindings(

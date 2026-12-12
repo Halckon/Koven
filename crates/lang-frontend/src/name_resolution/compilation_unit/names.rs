@@ -17,10 +17,9 @@ use crate::{
 };
 
 use super::{
-    CompilationUnitIndex, CompilationUnitNameError, CompilationUnitNames, DeclarationId,
-    DeclarationVisibility, PackageId, SourceUnitId, SourceUnitInput, SourceUnitNames,
-    UnitNameReference, UnitReferenceTarget, UnitSymbolId, index_compilation_unit,
-    ordered_unit_diagnostics,
+    CompilationUnitIndex, CompilationUnitNameError, CompilationUnitNames, DeclarationId, PackageId,
+    SourceUnitId, SourceUnitInput, SourceUnitNames, UnitNameReference, UnitReferenceTarget,
+    UnitSymbolId, index_compilation_unit, ordered_unit_diagnostics,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,11 +260,39 @@ impl<'a> UnitResolver<'a> {
                 .copied()
                 .filter(|id| {
                     let declaration = &self.index.declarations()[id.index()];
-                    declaration.visibility() != DeclarationVisibility::Private
-                        || declaration.source_unit() == source
+                    let units = self.index.source_units();
+                    units[source.index()].can_access(
+                        &units[declaration.source_unit().index()],
+                        declaration.visibility(),
+                        declaration.source_unit() == source,
+                    )
                 })
                 .collect(),
         )
+    }
+
+    fn inaccessible_declaration_code(
+        &self,
+        source: SourceUnitId,
+        ids: impl Iterator<Item = DeclarationId>,
+    ) -> &'static str {
+        let units = self.index.source_units();
+        let caller = &units[source.index()];
+        for id in ids {
+            let target = self.index.declarations()[id.index()].source_unit();
+            if caller.can_name_project(&units[target.index()]) {
+                return codes::INVISIBLE_IMPORT_TARGET;
+            }
+        }
+        codes::INDIRECT_PROJECT_REFERENCE
+    }
+
+    fn inaccessible_declaration_label(&self, id: DeclarationId) -> &'static str {
+        match self.index.declarations()[id.index()].visibility() {
+            super::DeclarationVisibility::Private => "private declaration is here",
+            super::DeclarationVisibility::Internal => "internal declaration is here",
+            super::DeclarationVisibility::Public => "declaration is here",
+        }
     }
 
     fn resolve_imports(&mut self) -> Result<(), CompilationUnitNameError> {
@@ -291,6 +318,34 @@ impl<'a> UnitResolver<'a> {
         Ok(())
     }
 
+    fn reject_indirect_package(
+        &mut self,
+        source: SourceUnitId,
+        package: PackageId,
+        span: Span,
+    ) -> Result<bool, CompilationUnitNameError> {
+        let caller = &self.index.source_units()[source.index()];
+        if caller.project_name().is_none() {
+            return Ok(false);
+        }
+        let mut owners = self
+            .index
+            .source_units()
+            .iter()
+            .filter(|unit| unit.package() == package);
+        if let Some(owner) = owners.next()
+            && !caller.can_name_project(owner)
+            && !owners.any(|unit| caller.can_name_project(unit))
+            && let Some(name) = owner.project_name()
+        {
+            let message =
+                format!("project {name:?} is not a direct dependency; add it to [dependencies]");
+            self.push_diagnostic(codes::INDIRECT_PROJECT_REFERENCE, &message, span)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     fn resolve_wildcard_import(
         &mut self,
         source: SourceUnitId,
@@ -305,6 +360,13 @@ impl<'a> UnitResolver<'a> {
             )?;
             return Ok(());
         };
+        if self.reject_indirect_package(
+            source,
+            package,
+            import.segments.last().expect("non-empty import").span,
+        )? {
+            return Ok(());
+        }
         for segment in &import.segments {
             self.references.push(UnitNameReference::new(
                 source,
@@ -416,11 +478,20 @@ impl<'a> UnitResolver<'a> {
                 terminal_span,
             )?;
         } else if !any_visible {
-            let mut diagnostic = self.new_diagnostic(
-                codes::INVISIBLE_IMPORT_TARGET,
-                "import target is not visible",
-                terminal_span,
-            )?;
+            let ids = [Namespace::Type, Namespace::Value]
+                .into_iter()
+                .filter_map(|namespace| {
+                    self.declarations
+                        .get(&(package, namespace_rank(namespace), terminal.clone()))
+                })
+                .flat_map(|binding| binding.0.iter().copied());
+            let code = self.inaccessible_declaration_code(source, ids);
+            let message = if code == codes::INDIRECT_PROJECT_REFERENCE {
+                "import target belongs to a project that is not a direct dependency; add it to [dependencies]"
+            } else {
+                "import target is not visible"
+            };
+            let mut diagnostic = self.new_diagnostic(code, message, terminal_span)?;
             for namespace in [Namespace::Type, Namespace::Value] {
                 if let Some(binding) =
                     self.declarations
@@ -431,7 +502,7 @@ impl<'a> UnitResolver<'a> {
                             .add_label(
                                 self.sources,
                                 self.index.declarations()[id.index()].name_span(),
-                                "private declaration is here",
+                                self.inaccessible_declaration_label(*id),
                             )
                             .map_err(CompilationUnitNameError::from)?;
                     }
