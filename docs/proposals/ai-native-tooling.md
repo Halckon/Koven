@@ -1,0 +1,87 @@
+# 面向 Agent 的 Koven 工具链 · RFC v0.3
+
+> **性质**：非规范工具链候选 · **状态**：未启用生产扩展，单文件试点 · **读取时机**：评审 Agent 开发工具、复跑诊断实验时 · **唯一真源**：本页记录候选方案，语言规则见 Guide，机器诊断见 ADR-0014
+
+**建议把设计、公开校准和实验工具放在 Koven 仓库内。** Agent 现在即可用 `kovenc check` 判断一次编辑是否通过前端，用 LSP 查找符号，用 `kovenc run` 检验行为。当前最值得验证的增量，是把一条真实诊断和它标注的源码放在一起。先以单文件实验提供这个视图，依据配对实测决定是否值得增加生产命令。
+
+## v0.2 评审与修订
+
+输入为《Koven 借鉴 MoonBit 的 AI Native 工具链提案》v0.2（2026-12-05）。其[固定提交](https://github.com/Halckon/Koven/commit/52e0ff1edaf440456c257fc5b4d05f2bae73019f)使用 Guide v0.47。本轮在 [2e2f0219](https://github.com/Halckon/Koven/commit/2e2f02196b294d6320e14efc1285523d7315e70d)、[Guide v0.75](../guide/README.md) 重做试点。借鉴 MoonBit 让脚本能定位语义对象与查询规则的用法，Koven 每个答案仍由对应的前端、LSP 或执行入口产生。[MoonBit Agent IDE](https://docs.moonbitlang.com/en/stable/toolchain/moonide/index.html)
+
+| 影响判断的发现 | 本版修订 |
+|---|---|
+| 原比较低估现有产品。`lang-lsp --diagnostic-context` 已能在消息中附上合适的短单行主片段，关联标签已有消息、URI 和范围 | 两组都可用该模式；只把原始有序记录与主、关联片段的同轮配对计为新增呈现。[LSP 适配](../../crates/lang-lsp/src/diagnostic_adapter.rs) |
+| 同一 `L0162` 可由 parser 和所有权检查发出。包装调用位置也比实际错误的实参更宽 | 给出三个可重放输入，保留原位置及标签；禁止按错误码或消息推断角色、根因链或可自动应用的编辑。[parser](../../crates/lang-frontend/src/parser/engine/borrow_result.rs) · [所有权生产者](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/borrow_result.rs) |
+| v0.2 的“快照版本”容易被误用。依赖文件变化时，消费者自己的文档版本可保持相同 | 实验视图仅消费同次检查的单文件字节。项目导航沿用 source-set 和 overlay 协议；跨轮实例失效时重新检查。默认单文档允许相同或倒退版本，显式 source-set 对已打开文档严格递增。[ADR-0021](../adr/accepted/0021-lsp-explicit-source-set-protocol.md) |
+| 公开测试已给出正确修复，单看编译通过会奖励改写签名 | 公开材料用于检验工具和评分器。对 Agent 的独立评测另备未展示的输入；用签名、返回行为、源码修改范围分别评分。[既有正负例](../../crates/lang-frontend/tests/ownership_borrow_origins.rs) |
+
+## Agent 现在怎样判断一次编辑
+
+| 开发问题 | 已有入口 | 如何使用结果 |
+|---|---|---|
+| 单文件或整个项目能否通过前端？ | `kovenc --message-format=json check file.ko` 或 `kovenc --message-format=json check --project project.toml` | 退出 0 为通过，1 为前端诊断，2 为用法或运行故障。stderr 上的 v1 JSONL 保留生产者的消息、区间与细节顺序。原生执行另验。[CLI](../../crates/lang-cli/src/check_command.rs) · [ADR-0014](../adr/accepted/0014-versioned-machine-diagnostics.md) |
+| 定义在哪里、谁在引用、推断出的类型是什么？ | stdio `lang-lsp` 的 definition / references / hover；`kovenc source-set --project project.toml` | 把 source-set 命令输出的对象放进 LSP 的 `initializationOptions.koven.sourceSet`，可跨文件导航。查询未保存编辑时使用同一会话的 overlay。CLI 的 UTF-8 半开字节、1 基 Unicode 标量行列和 LSP 的 0 基 UTF-16 行列分别处理。[工具架构](../architecture/tooling.md) |
+| 修改是否动了调用方依赖的签名？ | `kovenc doc file.ko` 的 `functions[].signature` 和参数模式 | 只读顶层普通函数的语法声明。该版本输出的 `guideVersion` 固定为 `0.45`，不能作为当前 Guide 身份或来源验证。前端检查负责判定函数体。[声明导出](../../crates/lang-cli/src/doc.rs) |
+| 格式是否满足要求、返回的是哪个值？ | `kovenc format --check file.ko`；`kovenc run file.ko --entry entry` | 分别使用格式检查和有可区分输入的运行样本。仅根据返回值无法测出复制或分配。 |
+
+### 一条错误能说明什么
+
+```koven
+fun view(source: String, other: String): borrow String from source = other
+```
+
+任务要求保留公开签名，让调用者借用 `source`。直接负例的主位置是函数体里的 `other`，关联标签指向第一个形参声明里的 `source`。改函数体为 `source` 后检查通过。只改为 `from other` 也能通过，却改变了调用者获得的合同。
+
+具名包装负例中，主位置覆盖整个 `view(source = other, aux = source)`，标签指向包装函数的来源形参。已选调用的实参与形参映射由前端持有，JSON 没有给出内部派生链。省掉 `from source` 时 parser 也可发出 `L0162`，主位置是空区间，没有来源标签。[Guide 的普通借用结果](../guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定) · [位置与事实断言](../../crates/lang-frontend/tests/ownership_borrow_origins.rs)
+
+所有权检查失败后会撤回派生的返回来源。另一个闭包捕获循环局部变量的 `L0135` 用例有两个真实源码位置，验证失败且 loan/drop 为空。工具可以展示这些位置；回答“没有活跃借用”、推断析构路径或给程序打上形式化证明标签均为验收失败。LSP 恢复快照、最终前端准入、SSA verifier 和原生执行各自提供独立证据。[L0135 负控](../../crates/lang-frontend/src/ownership_checking/compilation_unit/formed_tests/iteration_local_replay.rs) · [Unit 发布边界](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow.rs)
+
+## 分期实施与命令取舍
+
+| 阶段 | 交付与入口 | 进入下一阶段的依据 |
+|---|---|---|
+| 0 · 现有能力 A | 用本提交构建的 CLI 重放真实错误、正确修复、同码多例、签名假修复和原生行为。校准脚本在下文 | 评分器能在 CLI 返回 0 时单独拒绝合同变更；负例精确到具体实例、文件和字节区间 |
+| 1 · 单文件呈现 B | 本仓库 Python 实验适配。Agent 能在命令行取得同次的原始诊断和片段，不需要安装编辑器。诊断实例只在当轮有效 | 先验证片段与原记录一致，再按下文做配对。正确性持平而无可重复收益则继续用 A；若收益来自少一次查源码，保留脚本即可 |
+| 2 · 有证据后才设计生产 CLI | 若 B 对多个消费者有稳定收益，优先评审 `check` 的显式呈现选项。在 renderer 用当轮 SourceMap 切片。若瓶颈是多次符号导航，再单独评审 `ide definition/references` 等薄客户端，由 LSP 完成解析 | 为具体命令立 Spec，约定输入、坐标、项目与 overlay、输出流、退出码、协议兼容和双宿主测试。类别说明命令只能回答规则问题；实例解释需绑定同次输入 |
+| 3 · 按生产者补语义事实 C | 若同一种失败在 A/B 均重复，且定位到编译器实际拥有、用户看不到的关系，再由具体诊断分支提供有类型的角色与出处 | 覆盖适用形态、失败撤回、旧消费者及无该事实的反例；涉及协议破坏走 ADR，新语言语义先启用 Guide |
+
+跨模块公共摘要要先有依赖方误判的真实样例，核对 `doc` 已有声明后再设计。只有准备时间实测成为瓶颈才试增量缓存，并测源码、依赖、配置变化的失效。用户程序证明要单列性质、支持子集、信任假设和“未知”；MCP、标准库、ABI 与多后端沿各自需求立项。
+
+### 仓库边界与验证成本
+
+本仓库拥有诊断生产者、渲染器、LSP 与原生 fixture。在同一个 revision 验证四者，变更可以原子评审，独立仓库目前只会增加版本对照和 fixture 同步成本。公开试点使用标准库脚本，编译器各 crate 延续现有依赖方向。
+
+当需要接入多种 Agent 宿主、模型账户或独立发布客户端时，可把宿主适配、隐藏题库与评测编排放在独立工具仓库，锁定受测 `kovenc` 版本、二进制摘要和协议版本。语义生产者与协议回归继续随编译器交付；外部工具只经公开 CLI/LSP 访问。公开确定性回归可按改动路径进既有测试；付费模型实验按需运行，原始转录与隐藏答案由评测方保存。
+
+## 可复跑的校准与配对
+
+在仓库根目录构建并运行公开校准（LLVM 21.1.x 环境）。CI 的 Python 单测发现会运行协议测试；双宿主[集成脚本](../../scripts/check_integration.sh)使用同一轮构建的 `kovenc` 执行公开校准。模型配对实验单独按需运行。
+
+```sh
+cargo build --locked -p lang-cli -p lang-lsp
+python3 -m unittest -v scripts.tests.test_agent_check
+python3 scripts/check_agent_pilot.py --cli target/debug/kovenc
+# 在仓库外生成一份可复现的负例
+pilot_dir=$(mktemp -d)
+printf '%s\n' 'fun view(source: String, other: String): borrow String from source = other' > "$pilot_dir/view.ko"
+python3 scripts/agent_check.py --cli target/debug/kovenc "$pilot_dir/view.ko"
+```
+
+最后一条是单文件 B。此例预期退出 1，第一条记录的主片段为 `other`，第一个标签的片段为 `source`。stdout 供消费派生视图，stderr 保留底层检查的原始记录；多个同码按当轮原始行序对应。输入读取一次，在私有临时目录以同名文件检查。只有本次保存的字节可用于呈现，其他源的位置保留缺失状态。临时目录会增加物理路径长度；在本机 macOS 上，一个可由原生 CLI 检查的 949 字节绝对路径在镜像时超过宿主上限，B 返回运行故障 2。此时可直接使用 A。项目 manifest、依赖编辑或未保存 overlay 请用表中的生产入口。
+
+### 2026-12-12 本地结果与决定
+
+本地校准在 macOS arm64 上运行，使用 Rust 1.96.0、LLVM 21.1.8 和 debug 构建；Linux 与远端 CI 未运行。受测 `kovenc` 的 SHA-256 为 `b06c1550d494c869bb5f197f5e2764a3db88dd2242283a0dcf4d2c676c65b3ac`。
+
+| 检查 | 观察结果 |
+|---|---|
+| 公开校准 | 4 个负例产生 5 条诊断。A/B 退出状态和原始 stderr 字节一致，全部主位置与有序标签对应正确。两种函数体修复通过且签名一致；改写 `from` 的对照也编译通过，评分器以签名变化拒绝。两个已有原生 fixture 均输出 `other / kept / kept` 三行。 |
+| LSP 实际 stdio 会话 | `--diagnostic-context`、显式 source-set、同一行含中文与非 BMP 字符。版本 5 的 `L0162` 主位置 UTF-16 列区间为 [80,85)，形参标签为 [20,26)。发送版本 4 的修正后未发布，版本 6 的修正发布空诊断。 |
+| 两题可行性试验 | 两个新输入分别含两处同码、具名实参换位。每题 A/B 各一个独立会话，相同工具权限和单次提交预算，B 额外获得片段视图。两题均同成（A 2/2，B 2/2，独胜各 0）。每组首次给出的源码相同，逐题用 `doc`、`check` 及附加调用方的原生运行核验，输出分别为 `two / one`、`two`。一场路径拼写对照未对齐的预跑未计入，统一路径后重跑。 |
+| 命令开销 | 具名包装题本机先预热 1 对，再交错采集 8 对新进程。A 端到端中位数 404 ms（315–457），B 为 465 ms（393–863）。这是协议校验修订后的两条完整命令耗时；样本小、区间重叠，只用于记录量级。未采集冷文件缓存、分阶段耗时、token、峰值 RSS 或分配次数。 |
+
+本轮决定采用 A 作为日常入口，B 保留为可复跑实验。两题均一次完成，没有观察到值得扩展生产 CLI 的差异。可行性试验只限制会话可读材料，未对题库实施操作系统级隔离；每题仅一对，不能据此推断总体修复率。下一次复议以真实开发任务中重复出现的定位或检索失败为触发条件。
+
+**正式评测登记。** 第一批建议 6 个保留任务（直接返回、具名包装、同码多实例各两个），每题每组用 3 个独立新会话，合计 18 对。运行前冻结模型标识、工具链摘要、任务版本和工具预算（每会话至多 8 次调用、3 次修复、5 分钟），交错 A/B 顺序。两组都可查相同源码、Guide、CLI 和 LSP，仅 B 多片段呈现。公开示例用于调试；隐藏输入由控制端生成，隔离其他会话、评分器和答案。
+
+首先按题报告 A 独胜、B 独胜、同成、同败及失败原因。通过须同时满足原签名、预期来源和返回行为；零复制只按明确的源码改动范围、前端事实或有界 allocation/SSA 观测分别说明。另记错选实例数、修复轮次、token、耗时，工具成本拆出冷启动、准备、呈现和峰值 RSS。任何串错实例、擅改合同、无依据的语义说明或协议回归都阻止生产发布。B 至少在两个独立保留任务上重复减少定位错误或修复轮次，且正确性无回退、各项成本在预登记预算内，才进入生产接口评审。样本不足保留为实验。

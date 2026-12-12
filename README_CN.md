@@ -149,11 +149,14 @@ kovenc format --check path/to/file.ko
 
 ### 5. IDE 与机器诊断输出
 
-输出机器可读的结构化 JSON Lines 诊断，方便编辑器集成：
+编辑源码后，可以用 `check` 运行名称、类型和所有权检查。退出 0 表示通过，1 表示有前端诊断，2 表示用法或运行故障。JSON Lines 诊断写入 stderr，每条记录给出源文件名、主位置和关联标签的 UTF-8 半开字节区间。
 
 ```bash
-kovenc --message-format=json build main.ko -o my_app
+kovenc --message-format=json check main.ko
+kovenc --message-format=json check --project project.toml
 ```
+
+`kovenc doc main.ko` 可查看顶层函数的语法签名。跨文件查询定义与引用时，把 `kovenc source-set --project project.toml` 输出的 JSON 对象放入 `lang-lsp` 标准输入输出会话的 `initializationOptions.koven.sourceSet`。[机器诊断协议](docs/adr/accepted/0014-versioned-machine-diagnostics.md) · [LSP 源文件集协议](docs/adr/accepted/0021-lsp-explicit-source-set-protocol.md)
 
 ---
 
