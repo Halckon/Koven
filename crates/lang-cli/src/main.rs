@@ -18,13 +18,14 @@ mod project_command;
 mod run_control;
 mod source_set;
 mod standard_sources;
+mod test_command;
 mod unit_build;
 
 use std::{ffi::OsString, io::Write, process::ExitCode};
 
 use format::CommandOutput;
 
-const GLOBAL_USAGE: &str = "usage: kovenc [--message-format=human|json] <format|check|build|run|doc|source-set|help> ...\n";
+const GLOBAL_USAGE: &str = "usage: kovenc [--message-format=human|json] <format|check|build|run|test|doc|source-set|help> ...\n";
 const HELP: &str = "\
 usage: kovenc [--message-format=human|json] <command> ...
 
@@ -36,11 +37,13 @@ commands:
   kovenc build --project <project.toml> --entry <qualified-name> -o <executable>
   kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]
   kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>...]
+  kovenc test --project <project.toml> [--filter <text>] [--list] [--test-timeout <seconds>]
   kovenc doc <path>
   kovenc source-set --project <project.toml>
   kovenc help | --help | -h
 
 `--message-format` selects human diagnostics or JSON Lines on stderr.
+For test, json also writes test events and a summary to stdout.
 `check` runs every frontend check used by `build` without selecting an entry or
 generating code: exit 0 when clean, 1 with diagnostics, 2 on usage or operational errors.
 ";
@@ -117,19 +120,22 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             }
             response
         }
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Test => {
+            return test_command::execute(rest, message_format, stdout, stderr);
+        }
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Unknown => global_usage(format!(
-            "unknown command {}; expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help`",
+            "unknown command {}; expected `format`, `check`, `build`, `run`, `test`, `doc`, `source-set` or `help`",
             arguments[0].to_string_lossy()
         )),
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Missing => {
             if let Some(command) = arguments.first() {
                 global_usage(format!(
-                    "unknown command {}; expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help`",
+                    "unknown command {}; expected `format`, `check`, `build`, `run`, `test`, `doc`, `source-set` or `help`",
                     command.to_string_lossy()
                 ))
             } else {
                 global_usage(
-                    "expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help` command",
+                    "expected `format`, `check`, `build`, `run`, `test`, `doc`, `source-set` or `help` command",
                 )
             }
         }
@@ -254,8 +260,8 @@ mod tests {
         assert!(stdout.is_empty());
         assert_eq!(
             String::from_utf8(stderr).expect("UTF-8 stderr"),
-            "error: expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help` command\n\
-             usage: kovenc [--message-format=human|json] <format|check|build|run|doc|source-set|help> ...\n"
+            "error: expected `format`, `check`, `build`, `run`, `test`, `doc`, `source-set` or `help` command\n\
+             usage: kovenc [--message-format=human|json] <format|check|build|run|test|doc|source-set|help> ...\n"
         );
 
         let mut stdout = Vec::new();

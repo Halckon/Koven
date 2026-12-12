@@ -224,3 +224,34 @@ fn parsed(sources: &mut SourceMap, name: &str, text: &str) -> (SourceId, ParsedF
 fn segments(selector: &str) -> Vec<String> {
     selector.split('.').map(str::to_owned).collect()
 }
+
+#[test]
+fn discovered_declaration_cannot_be_reused_against_an_identical_second_load() {
+    use crate::project_build::PreparedProjectUnit;
+    use lang_frontend::analysis::{UnitSourceDescriptor, analyze_unit_names};
+    use std::collections::HashSet;
+
+    let prepare = || {
+        let mut sources = SourceMap::new();
+        let source = sources
+            .add_source("tests/Exact.ko", "fun testExact(): Unit {}\n")
+            .unwrap();
+        let descriptor = UnitSourceDescriptor::new("tests", "Exact.ko", source);
+        let (names, types) = standard_environments();
+        PreparedProjectUnit {
+            snapshot: analyze_unit_names(sources, vec![descriptor], names).unwrap(),
+            types,
+            test_sources: HashSet::from([source]),
+            user_pair: None,
+        }
+    };
+    let first = prepare();
+    let tests = super::discover_tests(&first).unwrap();
+    assert_eq!(tests.len(), 1);
+    let second = prepare();
+    let checked = super::check_unit_frontend(&second.snapshot, &second.types).unwrap();
+    assert!(matches!(
+        tests[0].resolve(checked.names, checked.types()),
+        Err(UnitBuildError::TestEntry(_))
+    ));
+}

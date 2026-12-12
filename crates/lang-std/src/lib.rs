@@ -31,6 +31,11 @@ mod tests {
             concurrent.is_file(),
             "koven.concurrent 必须由 Koven 源码声明"
         );
+        let assertions = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/test/assert.ko");
+        assert!(
+            assertions.is_file(),
+            "测试模式的断言必须由标准库 Koven 源码实现"
+        );
         let pair = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/pair.ko");
         assert!(pair.is_file(), "内建环境 Pair 必须由标准库 Koven 源码声明");
         let result = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/result.ko");

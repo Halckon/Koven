@@ -8,6 +8,7 @@ use super::error::{ProjectLoadError, SourceRootError};
 pub(super) struct ProjectManifest {
     pub(super) name: String,
     pub(super) source_roots: Vec<String>,
+    pub(super) test_roots: Vec<String>,
     /// ADR-0044：manifest 是否显式写出 `project.language-version`（缺失时按 v1 处理）。
     pub(super) language_version_declared: bool,
 }
@@ -43,7 +44,7 @@ pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest,
     reject_unknown_fields(
         "project",
         &project,
-        &["name", "source-roots", "language-version"],
+        &["name", "source-roots", "test-roots", "language-version"],
     )?;
     let language_version_declared = project.contains_key("language-version");
     if language_version_declared {
@@ -62,11 +63,30 @@ pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest,
         return Err(ProjectLoadError::EmptySourceRoots);
     }
 
+    let source_roots = parse_roots(roots, "project.source-roots[]")?;
+    let test_roots = if project.contains_key("test-roots") {
+        parse_roots(
+            take_array(&mut project, "test-roots", "project.test-roots")?,
+            "project.test-roots[]",
+        )?
+    } else {
+        Vec::new()
+    };
+
+    Ok(ProjectManifest {
+        name,
+        source_roots,
+        test_roots,
+        language_version_declared,
+    })
+}
+
+fn parse_roots(roots: Vec<Value>, field: &'static str) -> Result<Vec<String>, ProjectLoadError> {
     let mut source_roots = Vec::with_capacity(roots.len());
     for value in roots {
         let Value::String(root) = value else {
             return Err(ProjectLoadError::InvalidFieldType {
-                field: "project.source-roots[]",
+                field,
                 expected: "a string",
             });
         };
@@ -82,11 +102,7 @@ pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest,
         });
     }
 
-    Ok(ProjectManifest {
-        name,
-        source_roots,
-        language_version_declared,
-    })
+    Ok(source_roots)
 }
 
 fn reject_unknown_fields(

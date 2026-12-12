@@ -161,3 +161,23 @@ fn paths_outside_source_set_v1_fail_before_publishing() {
         assert!(!output.stderr.is_empty());
     }
 }
+
+#[test]
+fn source_set_with_test_roots_only_exports_production_sources() {
+    let p = Project::new();
+    p.manifest(&["src"]);
+    let manifest = p.0.join("project.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        format!("{text}test-roots = [\"tests\", \"missing\"]\n"),
+    )
+    .unwrap();
+    fs::create_dir(p.0.join("tests")).unwrap();
+    fs::write(p.0.join("tests/Unreadable.ko"), [0xff]).unwrap();
+    fs::write(p.0.join("src/App.ko"), "fun app(): Unit {}").unwrap();
+    let snapshot = p.snapshot();
+    assert_eq!(snapshot["roots"], json!(["src"]));
+    assert_eq!(snapshot["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["sources"][0]["logicalPath"], "App.ko");
+}

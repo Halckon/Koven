@@ -193,3 +193,40 @@ fn standard_source_key_avoidance_does_not_repair_duplicate_user_keys() {
         Err(UnitNameAnalysisError::Input(CompilationUnitInputError::DuplicateSourceKey { root, logical_path }))
         if root == "koven-std" && logical_path == RESULT_PATH));
 }
+
+#[test]
+fn embedded_assertions_move_away_from_the_user_key_without_authorizing_either_file() {
+    let mut sources = SourceMap::new();
+    let user = sources
+        .add_source(
+            "koven-std/koven/test/assert.ko",
+            "package koven.test\nfun probe(): Unit { stdOutputWrite(\"forbidden\") }",
+        )
+        .unwrap();
+    let mut descriptors = vec![UnitSourceDescriptor::new(STANDARD_ROOT, ASSERT_PATH, user)];
+    let (mut names, mut types) = standard_environments();
+    append_project_standard_sources(
+        &mut sources,
+        &mut descriptors,
+        &mut names,
+        &mut types,
+        ProjectMode::Test,
+    )
+    .unwrap();
+    let embedded = descriptors.last().unwrap();
+    assert_eq!(embedded.logical_path(), Some(ASSERT_PATH));
+    assert_eq!(embedded.root_identity(), Some("koven-std-1"));
+    assert_eq!(
+        sources.source_text(embedded.source_id()).unwrap(),
+        ASSERT_TEXT
+    );
+    for source in [user, embedded.source_id()] {
+        assert!(!types.is_authorized_text_source(source));
+    }
+    let unit = analyze_unit_names(sources, descriptors, names).unwrap();
+    let [unresolved] = unit.names().diagnostics() else {
+        panic!("only user intrinsic is unresolved")
+    };
+    assert_eq!(unresolved.code().to_string(), "L0080");
+    assert_eq!(unresolved.primary_span().source_id(), user);
+}
