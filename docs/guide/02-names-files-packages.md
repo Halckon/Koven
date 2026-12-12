@@ -1,8 +1,8 @@
-# Koven v0.75：名称、文件、Package 与 Import
+# Koven v0.76：名称、文件、Package 与 Import
 
-> **性质**：规范性语言规范 · **状态**：current（v0.75） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
 
-本页是现行 Koven v0.75 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 单文件输入与共同名称解析
 
@@ -166,11 +166,14 @@ package 名称阶段负责。文件内查询的
 
 ### 跨文件可见性
 
-- 顶层 `public` 声明可被同一 compilation unit 的其他 package 通过 exact/wildcard import 或
-  绝对限定名引用，并作为未来依赖项目的可导出表面。
-- 顶层 `internal` 声明对同一 compilation unit 内所有 package 可见；跨 package 使用时仍须
-  显式 import 或限定。它不向未来的依赖 compilation unit 导出。source set/依赖图尚未发布
-  时，`internal` 的边界就是 driver 本次显式交付的 compilation unit。
+- 项目模式中，一个 project 是一个源码模块。本次选中项目和它的本地依赖闭包合为一个 compilation unit。
+  driver 显式提供每个用户源的项目、root、logical path 和项目的直接依赖。标准源由宿主注入，仍按真实源身份授权。
+- 同一模块的多个 root 可贡献同一 package。不同用户模块在同一闭包中声明同一 package（含默认包）
+  是 L0173；位置按稳定源码键选择，无 package 指令时用文件起点。
+- 顶层 `public` 对本模块及显式直接依赖它的模块可见。`internal` 限声明模块。单文件与无图输入保留
+  原单元范围。exact、alias、wildcard、绝对限定类型/表达式和成员选择均遵守使用点的模块边界。
+  直接依赖中不可见的顶层目标沿用 L0149；显式引用闭包中非直接依赖的顶层声明或导入该包使用 L0174。
+  推断得到的值可以传递；对其成员的引用仍按声明归属检查。workspace 的成员关系不授予访问权。
 - 顶层 `private` 声明只在其 source unit 内可见，不能由同 package 的其他文件导入或限定。
   member `private` 继续是 declaring classifier 内可见，不因多文件而扩大。
 - 默认可见性继续遵守既有声明规则；本节不新增 package-private 修饰符，也不让 import
@@ -216,7 +219,7 @@ L0146–L0151 分别表示 package 与逻辑路径不匹配、同 package 跨文
 未解析、目标不可见、exact import 绑定冲突、wildcard 实际使用歧义。诊断必须包含发生使用或
 声明冲突的主 `Span`，并在可用时附带目标/冲突声明位置；排序由稳定 source-unit key、字节
 位置和错误码决定。省略 package 但文件不在 source root 根目录时，L0146 的 primary 是文件
-起始处的空 Span；无效逻辑路径、重复 `(root identity, logical path)` 属于 driver/unit 输入错误，
+起始处的空 Span；无效逻辑路径、重复的项目内 `(root identity, logical path)` 属于 driver/unit 输入错误，
 不是可归因于 Koven 源码的 L-code。
 
 import 诊断按固定优先级选择：完整 exact endpoint 没有可导入的顶层目标使用 L0148；顶层目标

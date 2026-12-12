@@ -1,13 +1,20 @@
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use toml::{Table, Value};
 
 use super::error::{ProjectLoadError, SourceRootError};
 
 #[derive(Debug)]
+pub(super) struct ManifestFile {
+    pub(super) project: Option<ProjectManifest>,
+    pub(super) members: Option<Vec<String>>,
+}
+
+#[derive(Debug)]
 pub(super) struct ProjectManifest {
     pub(super) name: String,
     pub(super) source_roots: Vec<String>,
+    pub(super) dependencies: BTreeMap<String, String>,
     /// ADR-0044：manifest 是否显式写出 `project.language-version`（缺失时按 v1 处理）。
     pub(super) language_version_declared: bool,
 }
@@ -15,14 +22,25 @@ pub(super) struct ProjectManifest {
 /// ADR-0044：本编译器支持的全部语言版本取值。
 pub(super) const SUPPORTED_LANGUAGE_VERSIONS: &[&str] = &["1"];
 
+#[cfg(test)]
 pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest, ProjectLoadError> {
+    parse_file(path, text)?
+        .project
+        .ok_or(ProjectLoadError::MissingField { field: "project" })
+}
+
+pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, ProjectLoadError> {
     let mut table = text
         .parse::<Table>()
         .map_err(|error| ProjectLoadError::InvalidToml {
             path: path.to_path_buf(),
             detail: error.to_string(),
         })?;
-    reject_unknown_fields("manifest", &table, &["schema", "version", "project"])?;
+    reject_unknown_fields(
+        "manifest",
+        &table,
+        &["schema", "version", "project", "dependencies", "workspace"],
+    )?;
 
     let schema = take_string(&mut table, "schema", "schema")?;
     if lang_cli_kernel::manifest_header::validate_manifest_header(
@@ -38,6 +56,51 @@ pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest,
         == lang_cli_kernel::manifest_header::ManifestHeaderCheck::UnsupportedVersion
     {
         return Err(ProjectLoadError::UnsupportedVersion { found: version });
+    }
+    let members = if table.contains_key("workspace") {
+        let mut workspace = take_table(&mut table, "workspace", "workspace")?;
+        reject_unknown_fields("workspace", &workspace, &["members"])?;
+        let mut members = Vec::new();
+        for value in take_array(&mut workspace, "members", "workspace.members")? {
+            let member = value.as_str().ok_or(ProjectLoadError::InvalidFieldType {
+                field: "workspace.members[]",
+                expected: "a string",
+            })?;
+            if lang_cli_kernel::project_manifest::validate_source_root_bytes(member.as_bytes())
+                .is_err()
+            {
+                return Err(ProjectLoadError::Graph(format!(
+                    "invalid workspace member path {member:?}"
+                )));
+            }
+            members.push(member.to_owned());
+        }
+        members.sort();
+        if let Some(pair) = members.windows(2).find(|pair| pair[0] == pair[1]) {
+            return Err(ProjectLoadError::Graph(format!(
+                "duplicate workspace member {:?}",
+                pair[0]
+            )));
+        }
+        Some(members)
+    } else {
+        None
+    };
+    if !table.contains_key("project") && members.is_some() {
+        if members.as_ref().is_some_and(Vec::is_empty) {
+            return Err(ProjectLoadError::Graph(
+                "pure workspace has an empty members list".to_owned(),
+            ));
+        }
+        if table.contains_key("dependencies") {
+            return Err(ProjectLoadError::Graph(
+                "workspace dependencies require a root project".to_owned(),
+            ));
+        }
+        return Ok(ManifestFile {
+            project: None,
+            members,
+        });
     }
     let mut project = take_table(&mut table, "project", "project")?;
     reject_unknown_fields(
@@ -82,10 +145,44 @@ pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest,
         });
     }
 
-    Ok(ProjectManifest {
-        name,
-        source_roots,
-        language_version_declared,
+    let mut dependencies = BTreeMap::new();
+    if table.contains_key("dependencies") {
+        for (key, value) in take_table(&mut table, "dependencies", "dependencies")? {
+            if !valid_project_name(&key) {
+                return Err(ProjectLoadError::Graph(format!(
+                    "invalid dependency name {key:?}"
+                )));
+            }
+            let Value::Table(mut dep) = value else {
+                return Err(ProjectLoadError::Graph(format!(
+                    "dependency {key:?} must be a table with a path"
+                )));
+            };
+            reject_unknown_fields("dependency", &dep, &["path"])?;
+            let path = take_string(&mut dep, "path", "dependency.path")?;
+            // Dependency paths alone permit parent segments. Reuse the portable segment rules.
+            if path.split('/').any(|segment| {
+                segment != ".."
+                    && lang_cli_kernel::project_manifest::validate_source_root_bytes(
+                        segment.as_bytes(),
+                    )
+                    .is_err()
+            }) {
+                return Err(ProjectLoadError::Graph(format!(
+                    "invalid path {path:?} for dependency {key:?}"
+                )));
+            }
+            dependencies.insert(key, path);
+        }
+    }
+    Ok(ManifestFile {
+        project: Some(ProjectManifest {
+            name,
+            source_roots,
+            dependencies,
+            language_version_declared,
+        }),
+        members,
     })
 }
 

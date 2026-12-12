@@ -65,6 +65,39 @@ pub(super) fn handle_watched_files(
     if needs_full_reload {
         let discovered = match workspace_manifest::discover_source_set(initialize_params) {
             Ok(discovered) => discovered,
+            Err(error @ workspace_manifest::WorkspaceManifestError::MultiProject) => {
+                // The old unit has no meaning under the new graph. Withdraw its diagnostics
+                // before closing the session, including separately opened fallback documents.
+                let docs = match state {
+                    SessionState::SingleDocument(docs) => docs,
+                    SessionState::Unit { session, fallback } => {
+                        for uri in session.base_uris() {
+                            publish(
+                                connection,
+                                uri.clone(),
+                                session.open_document_version(uri),
+                                Vec::new(),
+                            )?;
+                        }
+                        fallback
+                    }
+                };
+                for (key, doc) in docs {
+                    let uri = key.parse().map_err(|_| {
+                        super::ServerError::Internal("invalid open document URI".to_owned())
+                    })?;
+                    publish(connection, uri, Some(doc.version()), Vec::new())?;
+                }
+                super::send_notification(
+                    connection,
+                    "window/showMessage",
+                    serde_json::to_value(lsp_types::ShowMessageParams {
+                        typ: lsp_types::MessageType::ERROR,
+                        message: error.to_string(),
+                    })?,
+                )?;
+                return Err(NotificationError::UnsupportedProjectGraph);
+            }
             Err(error) => {
                 let _ = super::send_log(
                     connection,

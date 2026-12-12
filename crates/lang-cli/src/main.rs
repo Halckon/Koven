@@ -19,6 +19,7 @@ mod run_control;
 mod source_set;
 mod standard_sources;
 mod unit_build;
+mod workspace_command;
 
 use std::{ffi::OsString, io::Write, process::ExitCode};
 
@@ -32,12 +33,15 @@ commands:
   kovenc format [--check] <path>
   kovenc check <source.ko> [--source-root <dir>]
   kovenc check --project <project.toml>
+  kovenc check --workspace <project.toml> [--member <name>]
   kovenc build <source.ko> [--source-root <dir>] [--entry <name>] -o <executable>
   kovenc build --project <project.toml> --entry <qualified-name> -o <executable>
+  kovenc build --workspace <project.toml> --member <name> --entry <qualified-name> -o <executable>
   kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]
   kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>...]
+  kovenc run --workspace <project.toml> --member <name> --entry <qualified-name> [-- <program-arg>...]
   kovenc doc <path>
-  kovenc source-set --project <project.toml>
+  kovenc source-set --project <project.toml> [--graph]
   kovenc help | --help | -h
 
 `--message-format` selects human diagnostics or JSON Lines on stderr.
@@ -86,6 +90,23 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let route = lang_cli_kernel::subcommand_dispatch::classify_subcommand(
         arguments.first().and_then(|command| command.to_str()),
     );
+    use lang_cli_kernel::subcommand_dispatch::SubcommandRoute::{Build, Check, Run};
+    let selected;
+    let rest = if matches!(route, Check | Build | Run)
+        && rest.first().is_some_and(|s| s == "--workspace")
+    {
+        match workspace_command::select(route, rest, message_format, stderr) {
+            Ok(workspace_command::Selection::Project(args)) => {
+                selected = args;
+                &selected
+            }
+            Ok(workspace_command::Selection::Checked(output)) | Err(output) => {
+                return write_output(output, stdout, stderr);
+            }
+        }
+    } else {
+        rest
+    };
     warn_missing_language_version(route, message_format, rest, stderr);
     let output = match route {
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Help => {

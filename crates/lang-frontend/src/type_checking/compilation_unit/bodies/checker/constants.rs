@@ -39,12 +39,19 @@ impl BodyChecker<'_> {
             return Ok(None);
         };
         if let Some((owner, visibility)) = self.signatures.constant_declaration(target)
-            && visibility == DeclarationVisibility::Private
-            && self.current_owner != Some(owner)
+            && let Some((code, message)) = self.member_access_error(source, owner, visibility)
         {
             self.emit(
-                codes::INVISIBLE_ASSOCIATED_CONSTANT,
-                "associated constant is private to its declaring classifier",
+                if visibility == DeclarationVisibility::Private {
+                    codes::INVISIBLE_ASSOCIATED_CONSTANT
+                } else {
+                    code
+                },
+                if visibility == DeclarationVisibility::Private {
+                    "associated constant is private to its declaring classifier"
+                } else {
+                    message
+                },
                 name_span,
             )?;
             return Ok(Some(self.error_type()));

@@ -31,6 +31,7 @@ fn entry_resolver_filters_visibility_body_generics_and_process_shape() {
         "root/tools/Entries.ko",
         "package tools\ninternal fun argv(args: Array<String>): Unit {}\n",
     );
+    let root_sources = [root_source, tools_source];
     let inputs = [
         SourceUnitInput::new("root", "Root.ko", root_source, &root),
         SourceUnitInput::new("root", "tools/Entries.ko", tools_source, &tools),
@@ -46,42 +47,51 @@ fn entry_resolver_filters_visibility_body_generics_and_process_shape() {
         .validate()
         .expect("validated types");
 
+    let select = |name: &str| {
+        select_project_entry(
+            &segments(name),
+            &root_sources,
+            &inputs,
+            &names,
+            typed.types(),
+        )
+    };
     assert!(matches!(
-        select_project_entry(&segments("defaultEntry"), &inputs, &names, typed.types()),
+        select("defaultEntry"),
         Ok(NativeUnitEntry::NoArguments(_))
     ));
     assert!(matches!(
-        select_project_entry(&segments("tools.argv"), &inputs, &names, typed.types()),
+        select("tools.argv"),
         Ok(NativeUnitEntry::BorrowedArguments(_))
     ));
     assert!(matches!(
-        select_project_entry(&segments("mixed"), &inputs, &names, typed.types()),
+        select("mixed"),
         Ok(NativeUnitEntry::NoArguments(_))
     ));
     assert!(matches!(
-        select_project_entry(&segments("secret"), &inputs, &names, typed.types()),
+        select("secret"),
         Err(UnitBuildError::ProjectEntry(
             ProjectEntryError::Inaccessible(_)
         ))
     ));
     for selector in ["absent", "invalid", "generic", "notFunction"] {
         assert!(matches!(
-            select_project_entry(&segments(selector), &inputs, &names, typed.types()),
+            select(selector),
             Err(UnitBuildError::ProjectEntry(
                 ProjectEntryError::InvalidShape(_)
             ))
         ));
     }
     assert!(matches!(
-        select_project_entry(&segments("missing"), &inputs, &names, typed.types()),
+        select("missing"),
         Err(UnitBuildError::ProjectEntry(ProjectEntryError::Missing(_)))
     ));
     assert!(matches!(
-        select_project_entry(&segments("unknown.missing"), &inputs, &names, typed.types()),
+        select("unknown.missing"),
         Err(UnitBuildError::ProjectEntry(ProjectEntryError::Missing(_)))
     ));
     assert!(matches!(
-        select_project_entry(&segments("ambiguous"), &inputs, &names, typed.types()),
+        select("ambiguous"),
         Err(UnitBuildError::ProjectEntry(ProjectEntryError::Ambiguous {
             count: 2,
             ..

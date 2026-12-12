@@ -1,9 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 
 /// 从 version 1 manifest 加载的不可变本地项目 source-set snapshot。
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ProjectSourceSet {
     name: String,
+    dependencies: BTreeMap<String, BTreeSet<String>>,
+    manifests: Vec<(String, PathBuf)>,
     roots: Vec<ProjectSourceRoot>,
     sources: Vec<ProjectSource>,
 }
@@ -11,28 +16,44 @@ pub(crate) struct ProjectSourceSet {
 impl ProjectSourceSet {
     pub(super) fn new(
         name: String,
+        dependencies: BTreeMap<String, BTreeSet<String>>,
+        manifests: Vec<(String, PathBuf)>,
         roots: Vec<ProjectSourceRoot>,
         sources: Vec<ProjectSource>,
     ) -> Self {
         Self {
             name,
+            dependencies,
+            manifests,
             roots,
             sources,
         }
     }
 
     /// 返回 manifest 中的展示名称；它不参与 Koven package identity。
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
-    /// 返回按 root identity 排序的 source roots。
+    pub(crate) fn direct_dependencies(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        &self.dependencies
+    }
+
+    /// Dependencies precede consumers; names break ties in each topological layer.
+    pub(crate) fn project_manifests(&self) -> &[(String, PathBuf)] {
+        &self.manifests
+    }
+
+    pub(crate) fn manifest_paths(&self) -> impl ExactSizeIterator<Item = &Path> {
+        self.manifests.iter().map(|(_, path)| path.as_path())
+    }
+
+    /// 返回按项目名和 root identity 排序的 source roots。
     pub(crate) fn roots(&self) -> &[ProjectSourceRoot] {
         &self.roots
     }
 
-    /// 返回按 `(root identity, logical path)` 排序的源码输入。
+    /// 返回按 `(project, root identity, logical path)` 排序的源码输入。
     pub(crate) fn sources(&self) -> &[ProjectSource] {
         &self.sources
     }
@@ -41,20 +62,25 @@ impl ProjectSourceSet {
 /// 一个 manifest-relative source root。
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ProjectSourceRoot {
+    owner: String,
     identity: String,
     presentation_path: PathBuf,
 }
 
 impl ProjectSourceRoot {
-    pub(super) fn new(identity: String, presentation_path: PathBuf) -> Self {
+    pub(super) fn new(owner: String, identity: String, presentation_path: PathBuf) -> Self {
         Self {
+            owner,
             identity,
             presentation_path,
         }
     }
 
-    /// 返回可直接交给 compilation-unit Stage 1 的稳定 root identity。
-    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// 返回所属项目中原始的 root identity。
     pub(crate) fn identity(&self) -> &str {
         &self.identity
     }
@@ -68,6 +94,7 @@ impl ProjectSourceRoot {
 /// 一份已经读取且通过 UTF-8 校验的 Koven 源码输入。
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ProjectSource {
+    owner: String,
     root_identity: String,
     logical_path: String,
     presentation_path: PathBuf,
@@ -76,12 +103,14 @@ pub(crate) struct ProjectSource {
 
 impl ProjectSource {
     pub(super) fn new(
+        owner: String,
         root_identity: String,
         logical_path: String,
         presentation_path: PathBuf,
         text: String,
     ) -> Self {
         Self {
+            owner,
             root_identity,
             logical_path,
             presentation_path,
@@ -89,7 +118,11 @@ impl ProjectSource {
         }
     }
 
-    /// 返回可直接交给 compilation-unit Stage 1 的稳定 root identity。
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// 返回所属项目中原始的 root identity。
     pub(crate) fn root_identity(&self) -> &str {
         &self.root_identity
     }

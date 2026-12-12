@@ -311,3 +311,87 @@ fn p4_watched_files_does_not_override_explicit_source_set() {
         .expect("clean exit");
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+/// A workspace graph cannot be represented by the legacy source-set protocol.
+#[test]
+fn graph_manifest_rejects_initialize_and_withdraws_previous_unit_on_reload() {
+    let dir = std::env::temp_dir().join(format!(
+        "koven-lsp-unsupported-graph-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let dir = std::fs::canonicalize(dir).unwrap();
+    let manifest = dir.join("project.toml");
+    let solo = "schema='koven.project'\nversion=1\n[project]\nname='app'\nsource-roots=['src']\n";
+    let graph = format!("{solo}['dependencies']\nlib={{path='../lib'}}\n");
+    std::fs::write(dir.join("src/App.ko"), "fun problem(): Int = absent\n").unwrap();
+    let source_uri: lsp_types::Uri = format!("file://{}/src/App.ko", dir.display())
+        .parse()
+        .unwrap();
+    for reload in [false, true] {
+        std::fs::write(&manifest, if reload { solo } else { &graph }).unwrap();
+        let (server, client) = Connection::memory();
+        let worker = thread::spawn(|| {
+            super::super::run_with_options(
+                server,
+                super::super::ServerOptions {
+                    workspace_manifest: true,
+                    diagnostic_context: false,
+                },
+            )
+        });
+        send_request(
+            &client,
+            RequestId::from(1),
+            Initialize::METHOD,
+            serde_json::json!({"capabilities": {}, "workspaceFolders": [{"uri": format!("file://{}", dir.display()), "name":"app"}]}),
+        );
+        let response = receive_response(&client);
+        if reload {
+            assert!(response.response_result.is_ok());
+            send_notification(&client, Initialized::METHOD, serde_json::json!({}));
+            let old = receive_diagnostics(&client);
+            assert_eq!(old.uri, source_uri);
+            assert!(!old.diagnostics.is_empty());
+            std::fs::write(&manifest, &graph).unwrap();
+            send_notification(
+                &client,
+                DidChangeWatchedFiles::METHOD,
+                serde_json::json!({"changes": [
+                    {"uri": format!("file://{}", manifest.display()), "type": 2}
+                ]}),
+            );
+            let cleared = receive_diagnostics(&client);
+            assert_eq!(cleared.uri, source_uri);
+            assert!(cleared.diagnostics.is_empty());
+            let Message::Notification(n) = client.receiver.recv_timeout(TIMEOUT).unwrap() else {
+                panic!("expected user-visible graph error");
+            };
+            assert_eq!(n.method, "window/showMessage");
+            assert_eq!(n.params["type"], 1);
+            assert!(
+                n.params["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("multi-project")
+            );
+            send_request(
+                &client,
+                RequestId::from(3),
+                GotoDefinition::METHOD,
+                serde_json::json!({"textDocument":{"uri":source_uri},"position":{"line":0,"character":1}}),
+            );
+            assert_eq!(
+                receive_response(&client).response_result.unwrap_err().code,
+                ErrorCode::RequestFailed as i32
+            );
+            shutdown(&client);
+        } else {
+            let err = response.response_result.unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidParams as i32);
+            assert!(err.message.contains("multi-project"));
+        }
+        worker.join().unwrap().unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
