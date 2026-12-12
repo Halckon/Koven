@@ -185,4 +185,4 @@ frontend 只消费宿主明确提供的输入，不隐式读取文件系统。
 
 ### 普通类字段返回和插值
 
-[SPEC-0934](../specs/active/0934-ordinary-class-return-and-string-interpolation.md) 复用普通 Unit 的字段投影和清理事实。标量字段返回只有精确匹配原 owner 的已发布清理时才作为 Refine 路由触发；直接 String 字段在插值片段追加完成之后结束临时投影借用，不结束来自调用方的父借用。
+[SPEC-0934](../specs/active/0934-ordinary-class-return-and-string-interpolation.md) 复用普通 Unit 的字段投影和清理事实。标量字段在两条路都可达的 `if` 分支内提前返回、且精确匹配原 owner 的已发布清理时才触发 Refine；直接 String 字段在插值片段追加完成之后结束临时投影借用，不结束来自调用方的父借用。

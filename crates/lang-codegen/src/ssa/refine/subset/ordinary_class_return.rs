@@ -5,8 +5,9 @@ use super::{Checker, ExpressionId};
 
 impl Checker<'_, '_> {
     /// An existing ordinary field read followed by retirement of its local class
-    /// owner is a Refine trigger. The common body, drop, and SSA checks still
-    /// govern every path; this does not manufacture or move a drop.
+    /// owner is a Refine trigger only on a reached conditional arm. Straight
+    /// returns keep their existing route. The common body, drop, and SSA checks
+    /// still govern every path; this does not manufacture or move a drop.
     pub(super) fn return_retires_closed_class(
         &self,
         returned: ExpressionId,
@@ -18,7 +19,11 @@ impl Checker<'_, '_> {
         };
 
         let inputs = self.inputs;
-        if self.migrated || inputs.function_item.is_none() || !self.scalar(inputs.return_type) {
+        if self.migrated
+            || !self.in_runtime_if_arm
+            || inputs.function_item.is_none()
+            || !self.scalar(inputs.return_type)
+        {
             return false;
         }
         let value = self.id(self.ungrouped(value));

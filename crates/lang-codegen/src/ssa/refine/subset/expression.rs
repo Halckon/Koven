@@ -454,6 +454,8 @@ impl Checker<'_, '_> {
                 };
                 self.view_symbols.extend(when_true);
                 let (reaches_then, reaches_else) = self.condition_outcomes(condition);
+                let outer_runtime_if_arm = self.in_runtime_if_arm;
+                self.in_runtime_if_arm |= reaches_then && reaches_else;
                 let then_ok = !reaches_then || self.statement(then_branch);
                 let then_views = self.view_symbols.clone();
                 self.view_symbols = saved.clone();
@@ -461,6 +463,7 @@ impl Checker<'_, '_> {
                 self.view_symbols.extend(when_false);
                 let else_ok =
                     !reaches_else || else_branch.is_none_or(|branch| self.statement(branch));
+                self.in_runtime_if_arm = outer_runtime_if_arm;
                 let else_views = self.view_symbols.clone();
                 let then_continues = reaches_then && self.statement_may_continue(then_branch);
                 let else_continues = reaches_else
