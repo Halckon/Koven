@@ -11,11 +11,12 @@ use lsp_types::{CodeActionOrCommand, Range, Uri};
 use crate::{position_adapter::PositionMappingError, unit_analysis_snapshot::UnitAnalysisSnapshot};
 
 use super::{
-    call_mode_actions, immutable_place_actions, override_actions, safe_member_actions,
-    when_exhaustive_actions,
+    call_mode_actions, concrete_member_body_actions, immutable_place_actions,
+    named_argument_actions, override_actions, safe_member_actions, when_exhaustive_actions,
+    when_structural_actions,
 };
 
-/// 汇总调用 `L0175`、`L0111`、`L0122`、`L0134` 与 `L0100` 诊断 QuickFix。
+/// 汇总调用 `L0175`、`L0111`、`L0108`/`L0109`/`L0110`、`L0098`、`L0120`、`L0122`、`L0134` 与 `L0100` 诊断 QuickFix。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_diagnostic_quickfixes(
     snapshot: &UnitAnalysisSnapshot,
@@ -48,6 +49,47 @@ pub(super) fn add_diagnostic_quickfixes(
         actions,
     )?;
     when_exhaustive_actions::add_non_exhaustive_when_quickfixes(
+        snapshot,
+        typed,
+        names,
+        parsed,
+        sources,
+        source_unit,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    when_structural_actions::add_when_structural_quickfixes(
+        snapshot,
+        parsed,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    concrete_member_body_actions::add_concrete_member_body_l0098_quickfixes(
+        snapshot,
+        typed,
+        parsed,
+        sources,
+        source_unit,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    named_argument_actions::add_invalid_named_argument_l0120_quickfixes(
         snapshot,
         typed,
         names,
