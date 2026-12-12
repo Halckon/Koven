@@ -196,6 +196,9 @@ pub mod codes {
     pub(crate) const DISCARDED_RESULT: &str = "L0171";
     pub(crate) const DESTRUCTURING_WITHOUT_COMPONENTS: &str = "L0172";
 
+    pub(crate) const PROJECT_PACKAGE_CONFLICT: &str = "L0173";
+    pub(crate) const INDIRECT_PROJECT_REFERENCE: &str = "L0174";
+
     /// 已发布的生产错误码。
     pub const ALL: &[&str] = &[
         UNEXPECTED_CHARACTER,
@@ -370,6 +373,8 @@ pub mod codes {
         UNSUPPORTED_LEGACY_RECEIVER,
         DISCARDED_RESULT,
         DESTRUCTURING_WITHOUT_COMPONENTS,
+        PROJECT_PACKAGE_CONFLICT,
+        INDIRECT_PROJECT_REFERENCE,
     ];
 
     /// 由集中定义创建生产错误码目录。

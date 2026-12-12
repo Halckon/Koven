@@ -1,0 +1,7 @@
+schema = "koven.project"
+version = 1
+
+[project]
+name = "textkit"
+language-version = "1"
+source-roots = ["src"]

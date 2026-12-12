@@ -213,6 +213,7 @@ impl UnitResolver<'_> {
             .slice(spans[1])
             .map_err(NameResolutionError::from)?;
         let targets = self.static_members(
+            source,
             root,
             member,
             Namespace::Value,
@@ -519,7 +520,7 @@ impl UnitResolver<'_> {
                 && root_declaration.is_some_and(|declaration| self.is_object(declaration));
             if namespace == Namespace::Value && index + 1 < spans.len() {
                 let value_members = target.map_or_else(Vec::new, |root| {
-                    self.static_members(root, member, Namespace::Value, allow_direct, false)
+                    self.static_members(source, root, member, Namespace::Value, allow_direct, false)
                 });
                 if let [symbol] = value_members.as_slice()
                     && matches!(
@@ -539,7 +540,7 @@ impl UnitResolver<'_> {
                 }
             }
             let resolved = target.map_or_else(Vec::new, |root| {
-                self.static_members(root, member, member_namespace, allow_direct, false)
+                self.static_members(source, root, member, member_namespace, allow_direct, false)
             });
             if resolved.is_empty() || (index + 1 < spans.len() && resolved.len() != 1) {
                 if resolved.is_empty() {
@@ -553,7 +554,14 @@ impl UnitResolver<'_> {
                         return Ok(true);
                     }
                     let private_members = target.map_or_else(Vec::new, |root| {
-                        self.static_members(root, member, member_namespace, allow_direct, true)
+                        self.static_members(
+                            source,
+                            root,
+                            member,
+                            member_namespace,
+                            allow_direct,
+                            true,
+                        )
                     });
                     if !private_members.is_empty() {
                         self.replace_qualified_root_with_private_member(
@@ -586,6 +594,7 @@ impl UnitResolver<'_> {
 
     fn static_members(
         &self,
+        caller: SourceUnitId,
         root: UnitSymbolId,
         name: &str,
         namespace: Namespace,
@@ -652,20 +661,30 @@ impl UnitResolver<'_> {
                     && symbol.name() == name
             })
             .map(|symbol| UnitSymbolId::new(root.source_unit(), symbol.id()))
-            .filter(|symbol| include_private || self.static_symbol_visible(*symbol))
+            .filter(|symbol| include_private || self.static_symbol_visible(caller, *symbol))
             .collect()
     }
 
-    fn static_symbol_visible(&self, symbol: UnitSymbolId) -> bool {
+    fn static_symbol_visible(&self, caller: SourceUnitId, symbol: UnitSymbolId) -> bool {
+        match self.static_visibility(symbol) {
+            Some(VisibilityModifier::Internal(_)) => {
+                let units = self.index.source_units();
+                units[caller.index()].project_name()
+                    == units[symbol.source_unit().index()].project_name()
+            }
+            // The established private associated constant diagnostic belongs to Phase 2 (L0154).
+            Some(VisibilityModifier::Private(_)) => {
+                self.local[symbol.source_unit().index()].symbols()[symbol.symbol().index()].kind()
+                    == crate::name_resolution::SymbolKind::Constant
+            }
+            _ => true,
+        }
+    }
+
+    fn static_visibility(&self, symbol: UnitSymbolId) -> Option<VisibilityModifier> {
         let source_unit = symbol.source_unit();
         let resolution = &self.local[source_unit.index()];
-        let Some(symbol) = resolution.symbols().get(symbol.symbol().index()) else {
-            return false;
-        };
-        // Constants are selected here, but their classifier visibility belongs to Phase 2 (L0154).
-        if symbol.kind() == crate::name_resolution::SymbolKind::Constant {
-            return true;
-        }
+        let symbol = resolution.symbols().get(symbol.symbol().index())?;
         let ast = self.inputs[source_unit.index()].ast();
         for (_, node) in ast.items().iter() {
             let Item::Modified {
@@ -679,10 +698,10 @@ impl UnitResolver<'_> {
                 continue;
             };
             if item_name_span(item.payload()) == Some(symbol.span()) {
-                return !matches!(modifiers.visibility, Some(VisibilityModifier::Private(_)));
+                return modifiers.visibility;
             }
         }
-        true
+        None
     }
 
     fn object_classifier(
@@ -731,16 +750,18 @@ impl UnitResolver<'_> {
             None,
             UnitReferenceTarget::Unresolved,
         ));
-        let mut diagnostic = self.new_diagnostic(
-            codes::INVISIBLE_IMPORT_TARGET,
-            "qualified target is not visible",
-            spans[failed],
-        )?;
+        let code = self.inaccessible_declaration_code(source, binding.0.iter().copied());
+        let message = if code == codes::INDIRECT_PROJECT_REFERENCE {
+            "qualified target belongs to a project that is not a direct dependency; add it to [dependencies]"
+        } else {
+            "qualified target is not visible"
+        };
+        let mut diagnostic = self.new_diagnostic(code, message, spans[failed])?;
         for declaration in &binding.0 {
             diagnostic.add_label(
                 self.sources,
                 self.index.declarations()[declaration.index()].name_span(),
-                "private declaration is here",
+                self.inaccessible_declaration_label(*declaration),
             )?;
         }
         self.diagnostics.push(diagnostic);
@@ -761,15 +782,30 @@ impl UnitResolver<'_> {
             None,
             UnitReferenceTarget::Unresolved,
         ));
-        let mut diagnostic = self.new_diagnostic(
-            codes::UNRESOLVED_NAME,
-            "member is private to its declaring classifier",
-            spans[failed],
-        )?;
+        let internal = members.iter().any(|member| {
+            matches!(
+                self.static_visibility(*member),
+                Some(VisibilityModifier::Internal(_))
+            )
+        });
+        let (code, message, label) = if internal {
+            (
+                codes::INVISIBLE_IMPORT_TARGET,
+                "member is internal to its declaring project",
+                "member declared here",
+            )
+        } else {
+            (
+                codes::UNRESOLVED_NAME,
+                "member is private to its declaring classifier",
+                "private member declared here",
+            )
+        };
+        let mut diagnostic = self.new_diagnostic(code, message, spans[failed])?;
         for member in members {
             let span =
                 self.local[member.source_unit().index()].symbols()[member.symbol().index()].span();
-            diagnostic.add_label(self.sources, span, "private member declared here")?;
+            diagnostic.add_label(self.sources, span, label)?;
         }
         self.diagnostics.push(diagnostic);
         Ok(())

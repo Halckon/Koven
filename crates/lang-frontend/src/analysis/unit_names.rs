@@ -1,4 +1,4 @@
-use std::{error::Error, fmt};
+use std::{collections::BTreeSet, error::Error, fmt};
 
 use crate::{
     lexer::{LexerInternalError, lex},
@@ -17,6 +17,7 @@ pub struct UnitSourceDescriptor {
     key: UnitSourceDescriptorKey,
     source_id: SourceId,
     embedded_support: bool,
+    project: Option<(String, BTreeSet<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +44,7 @@ impl UnitSourceDescriptor {
             },
             source_id,
             embedded_support: false,
+            project: None,
         }
     }
 
@@ -53,7 +55,15 @@ impl UnitSourceDescriptor {
             key: UnitSourceDescriptorKey::MemoryDocument,
             source_id,
             embedded_support: false,
+            project: None,
         }
+    }
+
+    /// 将 rooted source 归入宿主解析的项目；直接依赖集合不受清单书写顺序影响。
+    #[must_use]
+    pub fn with_project(mut self, project: &str, direct_dependencies: &BTreeSet<String>) -> Self {
+        self.project = Some((project.to_owned(), direct_dependencies.clone()));
+        self
     }
 
     pub(super) fn embedded(root: String, path: &str, source: SourceId) -> Self {
@@ -70,6 +80,7 @@ impl UnitSourceDescriptor {
                 root_identity,
                 logical_path,
             } => SourceUnitInputKey::Rooted {
+                project: self.project.as_ref().map(|(name, _)| name.as_str()),
                 root_identity,
                 logical_path,
             },
@@ -84,10 +95,15 @@ impl UnitSourceDescriptor {
             SourceUnitInputKey::Rooted {
                 root_identity,
                 logical_path,
+                ..
             } => SourceUnitInput::new(root_identity, logical_path, self.source_id, parsed),
             SourceUnitInputKey::MemoryDocument => {
                 SourceUnitInput::memory_document(self.source_id, parsed)
             }
+        };
+        let input = match &self.project {
+            Some((owner, dependencies)) => input.with_project(owner, dependencies),
+            None => input,
         };
         if self.embedded_support {
             input.with_embedded_support()

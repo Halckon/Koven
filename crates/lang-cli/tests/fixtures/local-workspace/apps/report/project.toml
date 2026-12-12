@@ -1,0 +1,10 @@
+schema = "koven.project"
+version = 1
+
+[project]
+name = "report"
+language-version = "1"
+source-roots = ["src"]
+
+[dependencies]
+textkit = { path = "../../libs/textkit" }

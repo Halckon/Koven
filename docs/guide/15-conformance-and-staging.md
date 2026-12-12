@@ -1,8 +1,8 @@
-# Koven v0.75：一致性、Phase 与实施边界
+# Koven v0.76：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.75） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.75 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -415,3 +415,8 @@ v0.75 继承 v0.74，为[便利文件读写](13-program-runtime-standard-library
 `operation` 为函数全名、`path` 持有原路径，检查顺序为 NUL、负上限、宿主失败、内容超限与非法 UTF-8；
 宿主 errno 按表分类，EINTR 重试。Phase 2 覆盖标准源授权，Phase 4/5 覆盖 native 读写。`Directory.list`
 仍待实现。
+
+## v0.76 启用边界
+
+本版启用[项目可见性](02-names-files-packages.md#跨文件可见性)和[本地项目模式](13-program-runtime-standard-library.md)。
+Phase 2 消费显式依赖边与源码归属，Phase 3–5 沿用一次 validated unit 到单 object 的流程。
