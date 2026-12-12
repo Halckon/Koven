@@ -374,6 +374,9 @@ impl Builder<'_> {
                     self.current = join;
                 } else if rhs == Rhs::Always {
                     self.read_expr(right)?;
+                } else if self.mentions_closure_hold(right)? {
+                    // 不求值的右操作数中提到的闭包局部：前端按实际访问结束持有，宿主按语法提及。
+                    return Err("general: skipped operand mentions a closure local".into());
                 }
             }
             Expression::Member {

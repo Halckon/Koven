@@ -20,7 +20,7 @@ pub(super) enum Rhs {
 }
 
 impl Builder<'_> {
-    /// `&&`（`and`）或 `||` 的右操作数如何执行，与前端 `short_circuit_plan` 相同：常量单元只看左操作数
+    /// `&&`（`and` 为真）或 `||` 的右操作数如何执行，与前端 `short_circuit_plan` 相同：常量单元只看左操作数
     /// （可带括号）是否为 Boolean 常量读取或字面量；基础单元按 typed 的普通 Boolean 结果事实。
     pub(super) fn short_circuit_rhs(
         &self,

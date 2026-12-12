@@ -19,7 +19,8 @@ fun eat(own r: Res): Unit {}\n\
 fun eatb(own r: Res): Boolean = true\n\
 fun takes(own s: String): Unit {}\n\
 fun views(s: String): Unit {}\n\
-fun run(f: () -> Unit): Unit { f() }\n";
+fun run(f: () -> Unit): Unit { f() }\n\
+fun lookb(r: Res): Boolean = true\n";
 
 const CONSTANTS: &str = "const val N = 3\n\
 const val T = \"hi\"\n\
@@ -151,5 +152,31 @@ fn ordinary_short_circuits_follow_the_frontend_plan() {
                 Some(("LOAN_UNAVAILABLE", 63)),
             ),
         ],
+    );
+}
+
+#[test]
+fn skipped_operands_mentioning_open_locals_stay_out_of_scope() {
+    // 不求值的右操作数中提到仍持有的闭包局部：前端按实际访问结束其持有（ASAP），宿主按语法提及
+    // 关闭，报告范围外（复审）。
+    for (prelude, function) in [
+        (
+            CONSTANTS,
+            "fun f() { val r = Res(1); val h = { lookb(r) }; eat(r); val b = OFF && h() }",
+        ),
+        (
+            "",
+            "fun f() { val r = Res(1); val h = { lookb(r) }; eat(r); val b = false && h() }",
+        ),
+    ] {
+        assert!(projected(prelude, function).is_err(), "{function}");
+    }
+    // 借用局部按词法提及持有，不求值的提及同样算（前端 L0135）。
+    judged(
+        "",
+        &[(
+            "fun f() { val r = Res(1); borrow val v = r; eat(r); val b = false && lookb(v) }",
+            Some(("LOAN_CONFLICT", 48)),
+        )],
     );
 }
