@@ -196,11 +196,11 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 | [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | 20 | 18 | 2 | 0 | 0 | 20 / 20 |
 | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 10 | 9 | 1 | 0 | 0 | 10 / 10 |
 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | 18 | 17 | 1 | 0 | 0 | 18 / 18 |
-| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 18 | 14 | 2 | 1 | 1 | 17 / 18 |
+| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 18 | 15 | 2 | 1 | 0 | 18 / 18 |
 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 10 | 7 | 3 | 0 | 0 | 10 / 10 |
 | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 7 | 6 | 1 | 0 | 0 | 7 / 7 |
 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 48 | 47 | 1 | 0 | 0 | 48 / 48 |
 | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 11 | 9 | 1 | 0 | 1 | 10 / 11 |
-| **合计** | **182** | **155** | **21** | **4** | **2** | **180 / 182** |
+| **合计** | **182** | **156** | **21** | **4** | **1** | **181 / 182** |
 
 

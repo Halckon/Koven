@@ -186,3 +186,21 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
 - 非 nullable operand 继续使用 L0085；move/partial-move/loan 失败使用上述
   L0131–L0133/L0135/L0136 稳定分类，不把 L0134 的 mutable-place 含义挪作 extraction。
   本规范不分配 L0153，也不把 codegen 尚未接线伪装成新的源码错误。
+
+### 安全调用 `?.`
+
+- `r?.m` 的 receiver 为 `r : T?` 或 `r : T`。`r` 精确求值一次；为 null 时整个表达式结果为 null，
+  否则结果等同 `r.m` 作用于非空 inner。结果类型为 `M?`；成员类型 `M` 本身已可空时结果仍为 `M`，
+  不叠加。receiver 类型不可空时与 Kotlin 一致地准入：不会短路，结果类型仍为 `M?`；本版不定义
+  “不必要的安全调用”警告。
+- 每个 `?.` 只短路自身这一环：`a?.b.c` 中 `.c` 作用于 `a?.b` 的可空结果，按普通成员访问规则
+  拒绝；需要逐环短路时写 `a?.b?.c`。
+- 具名 receiver 按普通 `.` 的规则只被借用，表达式之后仍可用；临时 receiver 在表达式结束时 drop。
+- 结果只能是 `Copyable` 值（如 `u?.age`），或方法返回的新 owned 值（如 `u?.greet()`）。读取
+  MoveOnly 字段（如 `String` 字段 `u?.name`）会形成条件借用结果，本版不定义，Phase 2 以 L0175
+  拒绝（primary 为该表达式）；需要时先显式判空，再在非空 view 上读取。
+- 需要 `inout` 或可变 receiver 的方法不能经 `?.` 调用。
+
+| 代码 | 含义 | 定位 |
+|---|---|---|
+| L0175 | 安全成员访问读取 MoveOnly 字段 | primary 为 `?.` 表达式 |

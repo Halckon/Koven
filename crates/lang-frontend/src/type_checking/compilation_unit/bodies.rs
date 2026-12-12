@@ -39,6 +39,7 @@ mod ownership_primitive;
 mod projection;
 mod rc;
 mod result_propagation;
+mod safe_member;
 pub use result_propagation::UnitResultPropagationDescriptor;
 mod recovery;
 mod string;
@@ -56,7 +57,7 @@ pub use nullable_when::*;
 pub use ownership_primitive::*;
 pub use {
     assignment::*, container::*, map::*, non_null_assertion::*, nullable::*, projection::*, rc::*,
-    string::*,
+    safe_member::*, string::*,
 };
 
 /// Source call identities confirmed by the selected ownership capability.

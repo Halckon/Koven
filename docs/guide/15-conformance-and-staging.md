@@ -117,7 +117,7 @@ ADR-0017 已支持、且由 owned whole-root/temporary 承载的普通 class、`
 nullable。pointer-like Borrow/Inout/field/element subject 的 proof lowering 等待 nullable-place/
 loan branch ADR，不能交给 owner-only `NullableBranch`；这不反向否定其 frontend 合法性。
 scalar/value/enum/String/顺序容器等 inline/tagged nullable 在独立 SSA/LLVM ABI ADR 接受后由后继 Spec 接入；
-Elvis、safe call、`as?`、nullable function value、条件借用结果和跨 nullable 的 place-return
+Elvis、safe call（[v0.76 启用边界](#v076-启用边界)另列已接入部分）、`as?`、nullable function value、条件借用结果和跨 nullable 的 place-return
 也继续延后。普通确定借用 nullable 存储与条件借用结果不同；普通借用结果合同见
 [普通借用结果与显式局部绑定](10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)，阶段接线依照 [ADR-0029](../adr/accepted/0029-ordinary-borrow-result-continuation.md)。
 这些规定不允许后端凭表示猜测接线。
@@ -415,6 +415,13 @@ v0.75 继承 v0.74，为[便利文件读写](13-program-runtime-standard-library
 `operation` 为函数全名、`path` 持有原路径，检查顺序为 NUL、负上限、宿主失败、内容超限与非法 UTF-8；
 宿主 errno 按表分类，EINTR 重试。Phase 2 覆盖标准源授权，Phase 4/5 覆盖 native 读写。`Directory.list`
 仍待实现。
+
+## v0.76 启用边界
+
+v0.76 继承 v0.75，定义[安全调用 `?.`](09-nullability-errors.md#安全调用-)并新增 L0175。Phase 2 覆盖可空与不可空
+名义 receiver 的 `Copyable` 字段定型与 MoveOnly 字段的 L0175；Phase 4/5 接入具名 owned 局部与共享 Borrow
+形参作 receiver 读取 `Copyable` 存储字段（可空形参限普通 `class`；含作为 Elvis 左操作数）。临时 receiver、
+智能窄化后的 receiver、方法调用 `?.` 与链式 `?.` 的定型或 native 接线仍待后继 Spec。
 
 ## v0.77 启用边界
 
