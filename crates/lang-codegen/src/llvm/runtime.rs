@@ -11,6 +11,10 @@ mod narrow_tests;
 mod stdout_write;
 pub(in crate::llvm) use stdout_write::StandardStream;
 mod channel;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod file;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(in crate::llvm) use file::ALLOCATION_FAILED as FILE_ALLOCATION_FAILED;
 pub(crate) mod string;
 mod thread;
 
@@ -58,6 +62,9 @@ pub(super) struct RuntimeAbi<'ctx> {
     thread_entries: BTreeMap<SsaTypeId, thread::ThreadEntry<'ctx>>,
     /// SPEC-0919：channel 共享状态布局与内部辅助函数。
     channels: Option<channel::ChannelRuntime<'ctx>>,
+    /// SPEC-0926：`koven.io.File` 的宿主 helper。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    files: Option<file::FileRuntime<'ctx>>,
 }
 
 impl<'ctx> RuntimeAbi<'ctx> {
@@ -91,7 +98,8 @@ impl<'ctx> RuntimeAbi<'ctx> {
         let write = (requirements.needs_print
             || requirements.needs_abort
             || requirements.needs_stdout_write
-            || requirements.needs_stderr_write)
+            || requirements.needs_stderr_write
+            || requirements.needs_file)
             .then(|| {
                 llvm.add_function(
                     "write",
@@ -126,6 +134,28 @@ impl<'ctx> RuntimeAbi<'ctx> {
                 None,
             )
         });
+        // 在 malloc/free 声明之后定义，helper 复用同名声明而不另建符号。
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let files = requirements
+            .needs_file
+            .then(|| {
+                let write = write.ok_or_else(|| LlvmAdapterError::Build("write 未声明".into()))?;
+                let descriptor_write = stdout_write::define(
+                    context,
+                    llvm,
+                    size_type,
+                    write,
+                    StandardStream::Descriptor,
+                )?;
+                file::FileRuntime::define(context, llvm, size_type, descriptor_write)
+            })
+            .transpose()?;
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        if requirements.needs_file {
+            return Err(LlvmAdapterError::Unsupported(
+                "file IO requires a supported native host".into(),
+            ));
+        }
         let zst_sentinel = if requirements.container_allocations.is_empty()
             && !requirements.needs_allocation
             && !requirements.needs_empty_string
@@ -225,12 +255,22 @@ impl<'ctx> RuntimeAbi<'ctx> {
             threads,
             thread_entries,
             channels,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            files,
         };
         Ok(runtime)
     }
 
     pub(super) fn free(&self) -> Option<FunctionValue<'ctx>> {
         self.free
+    }
+
+    /// SPEC-0926：已定义的文件 helper；缺失表示 requirements 与 SSA 不一致。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(in crate::llvm) fn files(&self) -> Result<&file::FileRuntime<'ctx>, LlvmAdapterError> {
+        self.files
+            .as_ref()
+            .ok_or_else(|| LlvmAdapterError::Build("file helpers not defined".into()))
     }
 
     pub(super) fn heap_payload_size(&self, owner: SsaTypeId) -> Result<u64, LlvmAdapterError> {

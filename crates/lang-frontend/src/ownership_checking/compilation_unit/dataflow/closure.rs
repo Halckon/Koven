@@ -353,8 +353,6 @@ impl Checker<'_> {
                 }
                 _ => None,
             });
-        #[cfg(feature = "d10-catalog-experiment")]
-        let previous_producer = self.loan_producers.enter_lambda(lambda_id);
         let body_result = if let Some(ty) = result_type
             && self.typed.types().get(ty)
                 != Some(&crate::type_checking::UnitTypeKind::Builtin(
@@ -373,8 +371,6 @@ impl Checker<'_> {
         } else {
             self.check_statement(body, body_state)
         };
-        #[cfg(feature = "d10-catalog-experiment")]
-        self.loan_producers.restore(previous_producer);
         body_result?;
         if self.diagnostics.len() != diagnostic_count {
             return Ok(Flows::next(entry_state));

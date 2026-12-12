@@ -1,8 +1,8 @@
-# Koven v0.74：调用、Lambda 与 Closure
+# Koven v0.75：调用、Lambda 与 Closure
 
-> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.75） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.75 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Closure Capture 与跨线程转移
 
@@ -360,8 +360,8 @@ receiver.consume(1) { item -> item }
   `(...)` 时，把 lambda 追加为同一个 call 的最后一个普通 `CallArgument`，并把 call span 扩到
   lambda 的 `}`。不得把 `f() {}` 表示成“先调用 `f()`、再调用其结果”的第二个 call。
 - 尾 lambda 的 `CallArgument` 没有 name 或显式 mode；需要命名或 `&` 标注时仍写在
-  圆括号内。每个 call 最多接受一个尾 lambda（同行或已闭合 `(...)` 后跨行），第二个 `{ ... }`
-  继续形成语法错误，而不是隐式调用前一个 call 的结果。
+  圆括号内。每个 call 最多接受一个尾 lambda（同行无括号或已闭合 `(...)` 后跨行，见[Postfix 唯一附着文法](04-expressions-operators.md#postfix调用索引与函数引用)），`f() {}` 只有唯一推导；第二个 `{ ... }`
+  结束 postfix 链并触发语法错误（如独立表达式/声明入口报 `L0013`），而不是隐式调用前一个 call 的结果。
 - typed/member/chained callee 复用同一规则；失败的 `<...>` call-type-argument 试探仍必须零状态
   回退，不能仅因后方存在 `{` 就把比较表达式重解释为 typed call。
 - 尾 lambda 本身不增加新的 lambda body 语义；下一节为全部无显式 header lambda 定义隐式

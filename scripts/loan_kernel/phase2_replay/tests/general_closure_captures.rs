@@ -1,0 +1,293 @@
+//! 通用投影：闭包捕获 L1（闭包捕获提案 §3）。有捕获的普通 lambda 直接作 Borrow 实参时，每个捕获是
+//! 本次调用的一个操作数：共享捕获为根上的 Shared 实参，mutating 捕获（体内直接赋值的本函数
+//! Copyable 可变局部）为 Inout 实参，调用返回后不保留。move lambda 在形成处复制 Copyable 捕获、
+//! 移出移动专属捕获，闭包值没有 loan。闭包捕获 L2：`val a = { .. }` 在形成处对每个捕获的根开启持有
+//! （共享或独占），`a()` 与 Borrow 实参是使用，按 Guide 07 的 ASAP 在最后一次提到 `a` 的语句之后
+//! 关闭，循环内使用时即离开循环之后。期望值与同一单元上的前端 `analyze_basic_unit_ownership`
+//! 逐例对照，注释为前端诊断；偏移从 `fun f` 起算，None 为双方接受。
+mod general_input;
+#[allow(dead_code)]
+mod host;
+#[allow(dead_code)]
+#[path = "host/output.rs"]
+mod output_host;
+
+use general_input::project;
+use koven_offline_kernel::Failure;
+
+const PRE: &str = "class Res(val n: Int)\n\
+class Box2(var a: Res, var n: Int)\n\
+fun look(r: Res): Unit {}\n\
+fun eat(own r: Res): Unit {}\n\
+fun bump(inout r: Res): Unit {}\n\
+fun pi(x: Int): Unit {}\n\
+fun bumpi(inout x: Int): Unit {}\n\
+fun run(f: () -> Unit): Unit { f() }\n\
+fun runm(f: move () -> Unit): Unit { f() }\n\
+fun keep(own f: () -> Unit): Unit {}\n\
+fun keepm(own f: move () -> Unit): Unit {}\n\
+fun apply(f: (Int) -> Unit, x: Int): Unit { f(x) }\n\
+fun two(f: () -> Unit, g: () -> Unit): Unit { f(); g() }\n\
+fun withr(f: () -> Unit, r: Res): Unit { f() }\n\
+fun withe(f: () -> Unit, own r: Res): Unit { f() }\n\
+fun withi(f: () -> Unit, inout r: Res): Unit { f() }\n";
+
+const H: &str = "val h = Res(1);";
+
+fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
+    let source = format!("{PRE}{}\n", function.replace("$H", H));
+    let base = source.rfind("fun f").expect("测试函数");
+    let projection = project(&source, "f")?;
+    assert!(projection.tracked > 0, "{function}");
+    match projection.check() {
+        Ok(()) => Ok(None),
+        Err(Failure::Reject { code, span, .. }) => Ok(Some((code, span.start - base))),
+        Err(other) => panic!("{function}: {other:?}"),
+    }
+}
+
+fn judged(cases: &[(&str, Option<(&'static str, usize)>)]) {
+    for (function, expected) in cases {
+        assert_eq!(projected(function), Ok(*expected), "{function}");
+    }
+}
+
+#[test]
+fn a_shared_capture_is_held_for_the_call() {
+    judged(&[
+        ("fun f() { $H run({ look(h) }); eat(h) }", None),
+        ("fun f() { $H run { look(h) }; eat(h) }", None),
+        ("fun f() { $H run({ look(h) }); run({ look(h) }) }", None),
+        ("fun f() { $H withr({ look(h) }, h); eat(h) }", None),
+        ("fun f() { $H withe({ look(h) }, Res(3)); eat(h) }", None),
+        (
+            "fun f() { $H for (i in 0..2) { run({ look(h) }) }; eat(h) }",
+            None,
+        ),
+        ("fun f(inout r: Res) { run({ look(r) }) }", None),
+        (
+            "fun f() { val b = Box2(Res(1), 2); run({ look(b.a) }) }",
+            None,
+        ),
+        // L0135：同一调用中移出或独占捕获的根，主区间在后一个实参。
+        (
+            "fun f() { $H withe({ look(h) }, h) }",
+            Some(("LOAN_CONFLICT", 45)),
+        ),
+        (
+            "fun f() { var h = Res(1); withi({ look(h) }, &h) }",
+            Some(("LOAN_CONFLICT", 45)),
+        ),
+        (
+            "fun f(own r: Res) { withe({ look(r) }, r) }",
+            Some(("LOAN_CONFLICT", 39)),
+        ),
+        // L0131：捕获已移出的值。
+        (
+            "fun f() { $H eat(h); run({ look(h) }) }",
+            Some(("LOAN_UNAVAILABLE", 45)),
+        ),
+        (
+            "fun f(c: Boolean) { $H if (c) { eat(h) }; run({ look(h) }) }",
+            Some(("LOAN_UNAVAILABLE", 66)),
+        ),
+    ]);
+}
+
+#[test]
+fn a_mutating_capture_is_exclusive_for_the_call() {
+    judged(&[
+        ("fun f() { var x = 0; run({ x = x + 1 }); pi(x) }", None),
+        (
+            "fun f() { var x = 0; run({ x = x + 1; x = x + 2 }); pi(x) }",
+            None,
+        ),
+        (
+            "fun f() { var x = 0; for (i in 0..2) { run({ x = x + i }) }; pi(x) }",
+            None,
+        ),
+        ("fun f() { var x = 0; run({ pi(x) }); x = 2 }", None),
+        // L0135 `x`：同一调用中再读或再写被独占捕获的局部。
+        (
+            "fun f() { var x = 0; apply({ v -> x = x + v }, x) }",
+            Some(("LOAN_CONFLICT", 47)),
+        ),
+        (
+            "fun f() { var x = 0; two({ x = x + 1 }, { x = x + 2 }) }",
+            Some(("LOAN_CONFLICT", 42)),
+        ),
+        (
+            "fun f() { var x = 0; two({ x = x + 1 }, { pi(x) }) }",
+            Some(("LOAN_CONFLICT", 45)),
+        ),
+    ]);
+}
+
+#[test]
+fn a_move_lambda_copies_or_moves_its_captures_when_formed() {
+    judged(&[
+        ("fun f(own r: Res) { keep(move { look(r) }) }", None),
+        ("fun f(own r: Res): () -> Unit = move { look(r) }", None),
+        ("fun f() { $H runm(move { look(h) }) }", None),
+        (
+            "fun f() { var n = 3; val a = move { pi(n) }; n = 4; a() }",
+            None,
+        ),
+        // L0131：移入闭包之后再用源。
+        (
+            "fun f() { $H runm(move { look(h) }); look(h) }",
+            Some(("LOAN_UNAVAILABLE", 55)),
+        ),
+        (
+            "fun f() { $H keepm(move { look(h) }); eat(h) }",
+            Some(("MOVE_UNAVAILABLE", 55)),
+        ),
+        (
+            "fun f() { $H for (i in 0..2) { runm(move { look(h) }) } }",
+            Some(("MOVE_UNAVAILABLE", 61)),
+        ),
+        // L0138：从 Borrow 形参移入闭包。
+        (
+            "fun f(r: Res) { val a = move { look(r) }; a() }",
+            Some(("MOVE_BORROWED", 36)),
+        ),
+    ]);
+}
+
+#[test]
+fn unproven_captures_stay_out_of_scope() {
+    // 逃逸（L0137）、体内移出或独占使用捕获（L0133/L0134/L0135）、对 `inout` 形参
+    // 或字段的 mutating 捕获（L0135）、捕获借用局部（L0164）与嵌套 lambda 报告范围外。
+    for function in [
+        "fun f() { $H keep({ look(h) }) }",
+        "fun f() { $H run({ eat(h) }) }",
+        "fun f() { $H run({ val q = h; look(q) }) }",
+        "fun f() { var h = Res(1); run({ bump(&h) }) }",
+        "fun f(inout x: Int) { run({ x = x + 1 }) }",
+        "fun f() { var b = Box2(Res(1), 2); run({ b.n = 3 }) }",
+        "fun f() { $H borrow val t = h; run({ look(t) }) }",
+        "fun f() { $H run({ run({ look(h) }) }); eat(h) }",
+        // 体内对 Copyable 捕获的独占借用（L0135）、给不可变局部赋值（L0134）、move 闭包捕获借用局部
+        // （L0138/L0164）。
+        "fun f() { var x = 0; run({ bumpi(&x) }) }",
+        "fun f() { val x = 0; run({ x = 1 }) }",
+        "fun f() { $H borrow val t = h; keep(move { look(t) }) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
+fn a_closure_local_holds_its_captures_until_its_last_use() {
+    judged(&[
+        ("fun f() { $H val a = { look(h) }; a(); eat(h) }", None),
+        ("fun f() { $H val a = { look(h) }; eat(h) }", None),
+        ("fun f() { $H val a = { look(h) }; look(h); a() }", None),
+        ("fun f() { $H val a = { look(h) }; run(a); eat(h) }", None),
+        // Borrow 形参的共享捕获不开启持有，其余捕获照常。
+        ("fun f(r: Res) { val a = { look(r) }; a() }", None),
+        (
+            "fun f(r: Res) { val g = Res(2); val a = { look(r); look(g) }; a(); eat(g) }",
+            None,
+        ),
+        (
+            "fun f() { $H if (true) { val a = { look(h) }; a() }; eat(h) }",
+            None,
+        ),
+        // 声明之前的提前返回与闭包无关。
+        (
+            "fun f(c: Boolean) { $H if (c) { look(h); return }; val a = { look(h) }; a(); eat(h) }",
+            None,
+        ),
+        // `return` 按借用局部在出口关闭。
+        (
+            "fun f(c: Boolean) { $H val a = { look(h) }; if (c) { return }; a(); eat(h) }",
+            None,
+        ),
+        // L0135：持有期间移出或独占借用共享捕获的根，主区间在外部访问。
+        (
+            "fun f() { $H val a = { look(h) }; eat(h); a() }",
+            Some(("LOAN_CONFLICT", 51)),
+        ),
+        (
+            "fun f(c: Boolean) { $H val a = { look(h) }; if (c) { eat(h) }; a() }",
+            Some(("LOAN_CONFLICT", 70)),
+        ),
+        (
+            "fun f(inout r: Res) { val a = { look(r) }; bump(&r); a() }",
+            Some(("LOAN_CONFLICT", 48)),
+        ),
+    ]);
+}
+
+#[test]
+fn a_mutating_closure_local_is_exclusive_until_its_last_use() {
+    judged(&[
+        (
+            "fun f() { var x = 0; val a = { x = x + 1 }; a(); x = 5 }",
+            None,
+        ),
+        // 提前返回之前的访问在每条路径上都先于 `a` 的使用：L0135。
+        (
+            "fun f(c: Boolean) { var x = 0; val a = { x = x + 1 }; pi(x); if (c) { return }; a() }",
+            Some(("LOAN_CONFLICT", 57)),
+        ),
+        (
+            "fun f() { var x = 0; val a = { x = x + 1 }; a(); a(); pi(x) }",
+            None,
+        ),
+        (
+            "fun f() { var x = 0; val a = { x = x + 1 }; run(a); pi(x) }",
+            None,
+        ),
+        // 循环内使用：离开循环的边结束（Guide 10 ASAP）。
+        (
+            "fun f() { var x = 0; val a = { x = x + 1 }; for (i in 0..2) { a() }; pi(x) }",
+            None,
+        ),
+        // L0135：持有期间读、写或另一闭包形成；move 闭包形成时复制捕获也是读取。
+        (
+            "fun f() { var x = 0; val a = { x = x + 1 }; x = 5; a() }",
+            Some(("LOAN_CONFLICT", 44)),
+        ),
+        (
+            "fun f() { var x = 0; val a = { x = x + 1 }; pi(x); a() }",
+            Some(("LOAN_CONFLICT", 47)),
+        ),
+        (
+            "fun f() { var x = 0; val a = { x = x + 1 }; val b = { pi(x) }; a(); b() }",
+            Some(("LOAN_CONFLICT", 57)),
+        ),
+        (
+            "fun f() { var x = 0; val a = { x = x + 1 }; val b = move { pi(x) }; a(); b() }",
+            Some(("LOAN_CONFLICT", 62)),
+        ),
+    ]);
+}
+
+#[test]
+fn unproven_closure_locals_stay_out_of_scope() {
+    for function in [
+        // 复制闭包值、逃逸（L0137）、`var` 闭包。
+        "fun f() { $H val a = { look(h) }; val b = a; b(); eat(h) }",
+        "fun f() { $H val a = { look(h) }; keep(a) }",
+        "fun f() { $H var a = { look(h) }; a() }",
+        // 派生借用只能跟住第一个捕获的持有：前端 L0135，接受即静默丢失。
+        "fun f() { $H val g = Res(2); val a = { look(h); look(g) }; borrow val b = a; eat(g); b() }",
+        // 共享闭包在循环内使用：前端持有到作用域结束，比 Guide 严（提案 §2）。
+        "fun f() { $H val a = { look(h) }; for (i in 0..2) { a() }; eat(h) }",
+        // 前端按路径、按表达式放置 ASAP 关闭点，比按语句放置的关闭更早：最后一次使用所在的语句又
+        // 访问捕获的根（分支、同一调用、循环的出口路径），或提前返回的路径上访问。前三例前端接受，
+        // `while` 条件一例前端 L0135，同样归入范围外。
+        "fun f(c: Boolean) { var x = 0; val a = { x = x + 1 }; if (c) { a() } else { pi(x) }; pi(x) }",
+        "fun f() { $H val a = { look(h) }; withr(a, h) }",
+        "fun f(c: Boolean) { var x = 0; val a = { x = x + 1 }; while (c) { a(); pi(x); break } }",
+        "fun f() { var x = 0; val a = { x = x + 1 }; while (x < 3) { a() } }",
+        "fun f(c: Boolean) { $H val a = { look(h) }; if (c) { eat(h); return }; a() }",
+        // 被另一闭包捕获（嵌套闭包持有到作用域结束，Guide 10）、循环内声明。
+        "fun f() { $H val a = { look(h) }; run({ a() }); eat(h) }",
+        "fun f() { var x = 0; for (i in 0..2) { val a = { x = x + 1 }; a() }; pi(x) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}

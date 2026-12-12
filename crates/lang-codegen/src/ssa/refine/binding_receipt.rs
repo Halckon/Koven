@@ -285,8 +285,6 @@ mod emitted {
     pub(in crate::ssa::refine) struct Emitted {
         receipts: Vec<Receipt>,
         blocks: Vec<Option<BlockId>>,
-        #[cfg(feature = "d10-catalog-experiment")]
-        literals: Vec<(InstructionId, Vec<u8>, EntityId)>,
     }
     impl Emitted {
         pub(in crate::ssa::refine) fn new(
@@ -325,26 +323,7 @@ mod emitted {
             Ok(Self {
                 blocks: vec![None; receipts.len()],
                 receipts,
-                #[cfg(feature = "d10-catalog-experiment")]
-                literals: Vec::new(),
             })
-        }
-        #[cfg(feature = "d10-catalog-experiment")]
-        pub(in crate::ssa::refine) fn literal(
-            &mut self,
-            statement: &super::super::body::RStmt,
-            instruction: InstructionId,
-            current: &BTreeMap<Slot, EntityId>,
-        ) {
-            if self.receipts.is_empty() {
-                return;
-            }
-            if let ROp::StringLiteral { bytes, .. } = &statement.op
-                && let [slot] = statement.results.as_slice()
-                && let Some(entity) = current.get(slot)
-            {
-                self.literals.push((instruction, bytes.clone(), *entity));
-            }
         }
         fn frozen(
             p: &Plan,
@@ -446,15 +425,6 @@ mod emitted {
                     return Err(invalid(span));
                 }
             }
-            #[cfg(feature = "d10-catalog-experiment")]
-            for receipt in &self.receipts {
-                crate::ssa::d10_project_audit::binding_consumption::record(
-                    plans,
-                    function,
-                    receipt,
-                    &self.literals,
-                );
-            }
             #[cfg(test)]
             ci_tests::record(plans, function, &self.receipts, span);
             #[cfg(test)]
@@ -466,68 +436,6 @@ mod emitted {
             Ok(())
         }
     }
-    impl Receipt {
-        #[cfg(feature = "d10-catalog-experiment")]
-        pub(crate) fn validate(
-            &self,
-            plans: &Plans,
-            function: &Function,
-            span: Span,
-        ) -> Result<(), LoweringError> {
-            let [p] = plans.entries.as_slice() else {
-                return Err(invalid(span));
-            };
-            if p.stage != 7
-                || !p.completed
-                || !p.retired
-                || !p.committed
-                || !p.consumer_authorized
-                || !p.drop_authorized
-                || !p.activated
-                || !p.source_authorized
-                || self.ids != p.ids
-                || self.callable != p.callable
-                || self.caller != function.id
-                || self.binding != p.binding
-                || self.root != p.root
-                || self.source_call != p.source_call
-                || self.consumer_call != p.consumer_call
-                || self.entry_statement != p.entry_statement
-                || self.completion_statement != p.completion_statement
-                || self.instructions.len() != 7
-                || self.entities.len() != 4
-            {
-                return Err(invalid(span));
-            }
-            let slots = [p.owner, p.place, p.source, p.result];
-            let entity = |slot: Option<Slot>| {
-                let matches: Vec<_> = slots
-                    .iter()
-                    .zip(&self.entities)
-                    .filter(|(s, _)| s.is_some() && **s == slot)
-                    .map(|(_, e)| *e)
-                    .collect();
-                match matches.as_slice() {
-                    [e] => Ok(*e),
-                    _ => Err(invalid(span)),
-                }
-            };
-            for (index, id) in self.instructions.iter().enumerate() {
-                let data = function.instruction(*id).ok_or_else(|| invalid(span))?;
-                let produced = validate_operation(p, self, index as u8, data, &entity, span)?;
-                let expected = match index {
-                    0 => &self.entities[..2],
-                    1 => &self.entities[2..3],
-                    2 => &self.entities[3..4],
-                    _ => &[],
-                };
-                if produced != expected {
-                    return Err(invalid(span));
-                }
-            }
-            Ok(())
-        }
-    }
 }
 use super::body::{BlockRef, ROp, Slot};
 use crate::ssa::{
@@ -535,8 +443,6 @@ use crate::ssa::{
     model::{FunctionId, LoanKind},
 };
 pub(super) use emitted::Emitted;
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) use emitted::Receipt;
 use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{BorrowSourceLoan, UnitDropPoint, UnitDropTarget, UnitLoanActionId},
@@ -873,13 +779,7 @@ fn invalid(span: Span) -> LoweringError {
 }
 #[cfg(test)]
 thread_local! { static RECEIPTS: std::cell::RefCell<Option<Vec<emitted::Receipt>>> = const { std::cell::RefCell::new(None) }; }
-#[cfg(all(
-    test,
-    any(
-        feature = "loan-observation-test-support",
-        feature = "d10-catalog-experiment"
-    )
-))]
+#[cfg(all(test, feature = "loan-observation-test-support"))]
 pub(crate) fn observe<T>(lower: impl FnOnce() -> T) -> (T, Vec<emitted::Receipt>) {
     RECEIPTS.with(|r| {
         assert!(r.borrow().is_none());

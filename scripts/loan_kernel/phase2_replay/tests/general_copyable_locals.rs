@@ -12,7 +12,6 @@ mod output_host;
 
 use general_input::project;
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
 
 const PRE: &str = "value class V(var a: Int) {\n    inout fun shift() {}\n}\n\
 fun bump(inout n: Int) {}\n\
@@ -30,7 +29,7 @@ fn projected(function: &str) -> Result<Projected, String> {
     let source = format!("{PRE}{function}\n");
     let base = source.rfind("fun f").expect("测试函数");
     let projection = project(&source, "f")?;
-    let verdict = match check_flow(projection.input) {
+    let verdict = match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -125,10 +124,10 @@ fn a_borrow_local_on_a_tracked_copyable_local_blocks_exclusive_borrows() {
 fn unprojectable_uses_of_a_tracked_copyable_local_stay_out_of_scope() {
     for (function, reason) in [
         // 前端 L0135 `&`。Copyable 值原先不跟踪，lambda 体内的 `&n` 未经检查、被宿主接受；建槽后
-        // 按跟踪值的捕获报告范围外。
+        // 按体内的独占借用报告范围外（闭包捕获 L2）。
         (
             "fun f() { var n = 1; val g = { bump(&n) }; g() }",
-            "lambda captures a tracked value",
+            "lambda borrows exclusively",
         ),
         // 前端 L0135 `n`：实参表达式读取同一调用已独占的根。
         (
@@ -146,26 +145,21 @@ fn lambdas_that_borrow_exclusively_or_capture_a_var_local_stay_out_of_scope() {
     // lambda 体不逐项投影。新上下文复审发现主干上的三处静默丢失：体内只涉及 Copyable 值的借用错误
     // 被整体跳过；共享捕获 `var` Copyable 局部后在闭包存活期间写入它，宿主看不到捕获（写入是赋值
     // 目标，K5 起该局部建槽，按跟踪值的捕获报告范围外）。
-    for (function, reason) in [
-        // 前端 L0135 `&`。
-        (
-            "fun f() { val g = { var n = 1; two(&n, &n) }; g() }",
-            "lambda borrows exclusively",
-        ),
-        // 前端 L0134 `&`。
-        (
-            "fun f() { val g = { val n = 1; bump(&n) }; g() }",
-            "lambda borrows exclusively",
-        ),
-        // 前端 L0135 `n`。
-        (
-            "fun f() { var n = 1; val g = { look(n) }; n = 3; g() }",
-            "lambda captures a tracked value",
-        ),
-    ] {
-        let error = projected(function).expect_err(function);
-        assert!(error.contains(reason), "{function}: {error}");
-    }
+    // 闭包捕获 L3 起 lambda 体单独投影，体内只涉及自身局部的借用错误由体的输入判定：前端 L0135、
+    // L0134 `&`。
+    assert_eq!(
+        judged("fun f() { val g = { var n = 1; two(&n, &n) }; g() }"),
+        Some(("LOAN_CONFLICT", 39))
+    );
+    assert_eq!(
+        judged("fun f() { val g = { val n = 1; bump(&n) }; g() }"),
+        Some(("LOAN_IMMUTABLE", 36))
+    );
+    // 前端 L0135 `n`：闭包捕获 L2 起闭包局部持有共享捕获，写入与之冲突。
+    assert_eq!(
+        judged("fun f() { var n = 1; val g = { look(n) }; n = 3; g() }"),
+        Some(("LOAN_CONFLICT", 42))
+    );
     // 只读取 `val` 局部的 lambda 照常投影（前端接受）。
     assert_eq!(
         projected("fun f() { val n = 1; val g = { look(n) }; g() }")

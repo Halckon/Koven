@@ -190,6 +190,7 @@ fn only_call_arguments_carry_the_receiver_flag() {
             vec![
                 Op::BorrowOpen {
                     borrow: 0,
+                    exclusive: false,
                     source: argument(22, receiver),
                 },
                 Op::BorrowClose(0),

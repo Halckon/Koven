@@ -1,15 +1,17 @@
 //! LSP IDE 语义查询：Hover、Inlay Hints 与 Rename 校验/准备。
 
+mod member_hover;
+
 use std::collections::BTreeMap;
 
 use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitSymbolId},
-    parser::{Expression, Item, NameMarker, ParsedFile, VariableKind},
+    parser::{Item, NameMarker, ParsedFile, VariableKind},
     source::{SourceId, SourceMap, Span},
     type_checking::{
-        BuiltinType, CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitNominalSignature,
-        UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
+        BuiltinType, CompilationUnitTypes, ParameterMode, UnitNominalSignature, UnitTypeId,
+        UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::{
@@ -30,10 +32,10 @@ pub(crate) fn hover_at(
     offset: usize,
 ) -> Result<Option<Hover>, PositionMappingError> {
     let Some((ref_span, targets)) = snapshot.definitions().entry_at(source_unit, offset) else {
-        return Ok(None);
+        return member_hover::intrinsic_member_hover_at(snapshot, source_unit, offset);
     };
     if targets.is_empty() {
-        return Ok(None);
+        return member_hover::intrinsic_member_hover_at(snapshot, source_unit, offset);
     }
     let sources = snapshot.name_snapshot().sources();
     let names = snapshot.name_snapshot().names();
@@ -57,43 +59,13 @@ pub(crate) fn hover_at(
         let Ok(target_text) = sources.source_text(target_source_id) else {
             continue;
         };
-        let ref_expr_type = if source_unit != target.source_unit || ref_span != target.span {
-            typed.and_then(|t| {
-                let parsed = parsed_files
-                    .iter()
-                    .find(|p| p.source_id() == ref_span.source_id())?;
-                let exprs = parsed.ast().expressions();
-                exprs
-                    .iter()
-                    .find_map(|(expr_id, node)| {
-                        matches!(
-                            node.payload(),
-                            Expression::Member { name_span, .. } if *name_span == ref_span
-                        )
-                        .then(|| t.expression_type(UnitExpressionId::new(source_unit, expr_id)))
-                        .flatten()
-                    })
-                    .or_else(|| {
-                        exprs.iter().find_map(|(expr_id, node)| {
-                            let Expression::Call { callee, .. } = node.payload() else {
-                                return None;
-                            };
-                            let callee_node = exprs.get(*callee).ok()?;
-                            let matches_ref = match callee_node.payload() {
-                                Expression::Member { name_span, .. } => *name_span == ref_span,
-                                Expression::Name => callee_node.span() == ref_span,
-                                _ => false,
-                            };
-                            matches_ref
-                                .then(|| {
-                                    t.expression_type(UnitExpressionId::new(source_unit, expr_id))
-                                })
-                                .flatten()
-                        })
-                    })
-            })
+        let (ref_expr_type, ref_receiver_type, ref_call_type_args) = if source_unit
+            != target.source_unit
+            || ref_span != target.span
+        {
+            member_hover::hover_ref_type_context(names, typed, parsed_files, source_unit, ref_span)
         } else {
-            None
+            (None, None, None)
         };
         let (signature, doc_comment) = describe_target(
             names,
@@ -103,6 +75,8 @@ pub(crate) fn hover_at(
             target.span,
             target_text,
             ref_expr_type,
+            ref_receiver_type,
+            ref_call_type_args,
         );
         if let Some(sig) = signature {
             if !signatures.contains(&sig) {
@@ -264,6 +238,7 @@ pub(crate) fn prepare_rename_at(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn describe_target(
     names: &CompilationUnitNames,
     typed: Option<&CompilationUnitTypes>,
@@ -272,6 +247,8 @@ fn describe_target(
     target_span: Span,
     target_text: &str,
     ref_expr_type: Option<UnitTypeId>,
+    ref_receiver_type: Option<UnitTypeId>,
+    ref_call_type_args: Option<&[UnitTypeId]>,
 ) -> (Option<String>, Option<String>) {
     // 1. Top-level or member declaration
     if let Some(decl) = names
@@ -287,6 +264,34 @@ fn describe_target(
             .and_then(|p| p.ast().items().get(decl.root()).ok())
             .map(|item| item.span());
         let mut header = extract_declaration_header(target_text, ast_span, target_span.start());
+        if decl.kind() == SymbolKind::Function
+            && let (Some(t), Some(call_args)) = (typed, ref_call_type_args)
+            && let Some(callable) = t
+                .signatures()
+                .declaration(decl.id())
+                .and_then(|s| s.callable())
+            && let Some(substituted) = member_hover::format_substituted_top_level_call_hover(
+                t, names, callable, call_args, &header,
+            )
+        {
+            header = substituted;
+        } else if let (Some(t), Some(call_args)) = (typed, ref_call_type_args)
+            && let Some(nominal) = t
+                .signatures()
+                .declaration(decl.id())
+                .and_then(|s| s.nominal())
+            && let Some(substituted) = member_hover::format_substituted_nominal_construction_hover(
+                t,
+                names,
+                decl.name(),
+                nominal,
+                call_args,
+                &header,
+                parsed_for_decl.map(|p| (p, decl.root())),
+            )
+        {
+            header = substituted;
+        }
         if matches!(decl.kind(), SymbolKind::Variable | SymbolKind::Constant)
             && let Some(parsed) = parsed_for_decl
             && let Some(span) = ast_span
@@ -335,7 +340,18 @@ fn describe_target(
                 .iter()
                 .find(|p| p.source_id() == target_span.source_id())
                 .and_then(|p| find_function_item_span(p, target_span));
-            let header = extract_declaration_header(target_text, ast_span, target_span.start());
+            let raw_header = extract_declaration_header(target_text, ast_span, target_span.start());
+            let substituted = typed.and_then(|t| {
+                member_hover::format_substituted_member_hover(
+                    t,
+                    names,
+                    target_span,
+                    ref_receiver_type,
+                    ref_call_type_args,
+                    &raw_header,
+                )
+            });
+            let header = substituted.unwrap_or(raw_header);
             if !header.is_empty() {
                 let docs = extract_leading_doc_comment(
                     target_text,

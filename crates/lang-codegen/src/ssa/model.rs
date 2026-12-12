@@ -434,7 +434,7 @@ mod error;
 pub(crate) use error::ModelError;
 #[path = "model/operation.rs"]
 mod operation;
-pub(crate) use operation::{Operation, ScalarConstant, ScopedOwningBody};
+pub(crate) use operation::{FileCall, Operation, ScalarConstant, ScopedOwningBody};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Instruction {

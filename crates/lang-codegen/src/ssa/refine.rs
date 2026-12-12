@@ -42,8 +42,6 @@ mod emit;
 mod field_operand;
 pub(crate) mod forward_receipt;
 pub(crate) mod fresh_loop_receipt;
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) mod identity_return;
 mod indexed_member;
 mod inline_range;
 mod inout_field;
@@ -370,32 +368,6 @@ pub(in crate::ssa) fn lower_routed(
             inputs.span,
         ));
     }
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::identity_return::expect(inputs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::forward_consumption::expect(inputs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::binding_consumption::expect(inputs);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::loop_consumption::expect(inputs, types);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::fresh_loop_consumption::expect(inputs, types);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::arm_loop_consumption::expect(inputs, types);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::arm_loop_tail_consumption::expect(inputs, types);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::arm_loop_counter_consumption::expect(inputs, types);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::arm_loop_counter_break_consumption::expect(inputs, types);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::aux_binding_consumption::expect(inputs, types);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::distinct_aux_consumption::expect(inputs, types);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::later_aux_consumption::expect(inputs, types);
-    #[cfg(feature = "d10-catalog-experiment")]
-    crate::ssa::d10_project_audit::interleaved_aux_consumption::expect(inputs, types);
     let pending_owned_formal = if let Some(key) = inputs.source_plan.source(inputs.source_token)
         && inputs.source_plan.is_pending_owned_instance(key)
     {
@@ -477,12 +449,6 @@ pub(in crate::ssa) fn lower_routed(
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);
     emit::emit(&body, function, entry, parameters, inputs.span)?;
-    #[cfg(feature = "d10-catalog-experiment")]
-    if let Some(receipt) = identity_return::certify(inputs, function, types) {
-        crate::ssa::d10_project_audit::identity_return::record(receipt);
-    }
-    #[cfg(all(test, feature = "d10-catalog-experiment"))]
-    identity_return::test_record(inputs, function, types);
     #[cfg(test)]
     ROUTED.with(|routed| {
         if let Some(routed) = routed.borrow_mut().as_mut() {
@@ -537,11 +503,6 @@ mod statements;
 
 #[cfg(test)]
 pub(in crate::ssa::refine) mod temporary_ci_tests;
-
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) mod entry_borrow_receipt;
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) mod entry_lifecycle;
 
 #[cfg(test)]
 pub(in crate::ssa) mod two_receiver_plan_test_support;

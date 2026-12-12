@@ -305,7 +305,7 @@ pub(crate) fn is_abstract_interface_method(
 }
 
 /// 返回在 `offset` 处拥有有效实例接收者（排除顶层与 `companion` 块）的最内层名义类型声明。
-fn enclosing_instance_nominal_decl<'a>(
+pub(crate) fn enclosing_instance_nominal_decl<'a>(
     names: &'a CompilationUnitNames,
     parsed: &ParsedFile,
     source_unit: SourceUnitId,

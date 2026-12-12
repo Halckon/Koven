@@ -127,27 +127,6 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 子树中是否有名称引用移动专属类型的符号（不论是否被跟踪）。
-    fn names_move_only(&self, expr: ExpressionId) -> Result<bool, String> {
-        let span = self.src.expression(expr)?.span();
-        for (_, node) in self.src.ast.expressions().iter() {
-            let inner = node.span();
-            if span.start() <= inner.start()
-                && inner.end() <= span.end()
-                && matches!(node.payload(), Expression::Name)
-            {
-                for reference in self.src.names.references_at(self.src.unit, inner) {
-                    if let UnitReferenceTarget::Symbol(symbol) = reference.target()
-                        && self.move_only(*symbol)?.is_some()
-                    {
-                        return Ok(true);
-                    }
-                }
-            }
-        }
-        Ok(false)
-    }
-
     /// 子树中是否出现对给定跟踪槽的名称引用。
     fn mentions(&self, expr: ExpressionId, locals: &[usize]) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
@@ -187,9 +166,12 @@ impl Builder<'_> {
                     if self.touches(*index)? {
                         return Err("general: index touches a tracked value".into());
                     }
-                    // 下标不逐项投影，其中的跳转会被忽略。
+                    // 下标不逐项投影，其中的跳转与 lambda 体会被忽略。
                     if self.has_jump(*index)? {
                         return Err("general: jump inside an index".into());
+                    }
+                    if self.has_lambda(*index)? {
+                        return Err("general: lambda inside an index".into());
                     }
                     current = *receiver;
                 }
@@ -265,6 +247,17 @@ impl Builder<'_> {
         }))
     }
 
+    /// 表达式子树中是否有 lambda。
+    fn has_lambda(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        Ok(self.src.ast.expressions().iter().any(|(_, node)| {
+            let inner = node.span();
+            span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(node.payload(), Expression::Lambda { .. })
+        }))
+    }
+
     /// 未解析调用的被调形状，仅用于归类范围外原因。
     fn callee_kind(&self, callee: ExpressionId) -> Result<&'static str, String> {
         Ok(match self.src.expression(callee)?.payload() {
@@ -322,26 +315,16 @@ impl Builder<'_> {
                     }
                 }
             }
+            Expression::Lambda {
+                move_span: Some(_), ..
+            } if self.touches(expr)? => return self.form_move_lambda(expr).map(|()| Val::Other),
             Expression::Lambda { .. } => {
                 if self.touches(expr)? {
                     return Err("general: lambda captures a tracked value".into());
                 }
                 self.reject_hidden_borrow_calls(expr)?;
-                // lambda 不逐项投影：体内自己的局部或形参若是移动专属值，其所有权错误会被整体跳过。
-                if self.names_move_only(expr)? {
-                    return Err("general: lambda owns move-only values".into());
-                }
-                // 可变捕获与同一调用中其他实参的别名冲突未建模；体内有写入的 lambda 一律范围外。
-                let span = self.src.expression(expr)?.span();
-                if self.src.ast.expressions().iter().any(|(_, node)| {
-                    let inner = node.span();
-                    span.start() <= inner.start()
-                        && inner.end() <= span.end()
-                        && matches!(node.payload(), Expression::Assignment { .. })
-                }) {
-                    return Err("general: lambda writes a captured place".into());
-                }
-                self.reject_opaque_lambda(expr)?;
+                // 闭包捕获 L3：体作为独立的 callable 单独投影。
+                self.project_lambda_body(expr)?;
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
             Expression::NonNullAssert { operand, .. } => {
@@ -440,6 +423,10 @@ impl Builder<'_> {
                     self.assign(target, operator, value, span)?;
                 }
             }
+            // 表达式内的 Nothing 调用与表达式内的跳转相同，未建模。
+            Expression::Call { .. } if self.diverges(expr)? => {
+                return Err("general: call of type Nothing inside an expression".into());
+            }
             Expression::Call { .. } => self.call(expr, span)?,
             Expression::Return { .. } | Expression::Break { .. } | Expression::Continue { .. } => {
                 return Err("general: jump inside an expression".into());
@@ -532,7 +519,7 @@ impl Builder<'_> {
     }
 
     /// 已解析调用或构造：先按源码次序求值非名称实参，再以一次 `CallUnit` 取得各名称实参的权限。
-    fn call(&mut self, expr: ExpressionId, span: Span) -> Result<(), String> {
+    pub(super) fn call(&mut self, expr: ExpressionId, span: Span) -> Result<(), String> {
         let Expression::Call {
             callee, arguments, ..
         } = self.src.expression(expr)?.payload()
@@ -649,6 +636,16 @@ impl Builder<'_> {
                 let rest = vec![operand(found.key(), Value), operand(found.value(), Value)];
                 (Some(operand(found.receiver(), Inout)), rest)
             } else if let Some(found) = typed.map_get(id) {
+                (
+                    Some(operand(found.receiver(), Borrow)),
+                    vec![operand(found.key(), Borrow)],
+                )
+            } else if let Some(found) = typed.map_require_value(id) {
+                // Guide 12：`requireValue(key): borrow V from this` 交出借用结果，只在其延续已投影的
+                // 位置（借用局部初值）放行；其余延续由前端以 L0163/L0164 限制，报告范围外。
+                if self.allowed_borrow_call != Some(found.expression().expression()) {
+                    return Err("general: borrowed call result outside a proven return".into());
+                }
                 (
                     Some(operand(found.receiver(), Borrow)),
                     vec![operand(found.key(), Borrow)],
@@ -795,6 +792,11 @@ impl Builder<'_> {
         let mut reserved_receiver = false;
         for operand in operands {
             self.verify_shared_reuse(shared_check.take())?;
+            if operand.mode == ParameterMode::Borrow
+                && self.immediate_lambda(operand.value, &mut parameters, &mut taken)?
+            {
+                continue;
+            }
             let mode = match operand.mode {
                 ParameterMode::Value => Mode::Own,
                 ParameterMode::Borrow => Mode::Shared,
@@ -888,18 +890,21 @@ impl Builder<'_> {
             }
             if operand.mode == ParameterMode::Borrow
                 && let Some((outer, parameter)) = operand.borrow_argument
-                && let Some((call, root, chain)) =
-                    self.borrow_argument(operand.value, outer, parameter)?
+                && let Some(found) = self.borrow_argument(operand.value, outer, parameter)?
             {
                 // 借用调用的结果作为 Borrow 实参：先求值该调用，再把来源根作为本次调用的共享借用
                 // 保留到调用结束，与字段实参相同。
-                self.allowed_borrow_call = Some(call);
+                self.allowed_borrow_call = Some(found.call);
                 let inner = self.value(operand.value);
                 self.allowed_borrow_call = None;
                 inner?;
-                if let Some(Val::Place(local, at)) = self.name(root)? {
+                // 可空转换在实参处复制，借用随即结束（前端 `copies`），外层调用不保留来源。
+                if found.copies {
+                    continue;
+                }
+                if let Some(Val::Place(local, at)) = self.name(found.root)? {
                     // 按来源链的一级字段保留，与借用局部、`for` 的持有粒度一致。
-                    let field = self.first_field(chain)?;
+                    let field = self.first_field(found.chain)?;
                     parameters.push(Parameter {
                         ty: field.map_or(self.locals[local].ty, |place| place.field.ty),
                         mode,

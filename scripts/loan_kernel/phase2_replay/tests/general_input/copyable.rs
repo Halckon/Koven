@@ -14,7 +14,10 @@ use lang_frontend::{
 impl Builder<'_> {
     /// 区间内出现在独占位置的表达式：带 `&` 的调用实参、用户方法的 Inout receiver、赋值目标，以及
     /// 字段赋值目标 `r.f = v` 的根 `r`（K5 写入）。
-    fn exclusive_places(&self, (start, end): (usize, usize)) -> Result<Vec<ExpressionId>, String> {
+    pub(super) fn exclusive_places(
+        &self,
+        (start, end): (usize, usize),
+    ) -> Result<Vec<ExpressionId>, String> {
         let mut places = Vec::new();
         for (id, node) in self.src.ast.expressions().iter() {
             let span = node.span();
@@ -52,7 +55,7 @@ impl Builder<'_> {
     }
 
     /// 名称表达式所指的符号。
-    fn symbol_of(&self, expr: ExpressionId) -> Result<Option<UnitSymbolId>, String> {
+    pub(super) fn symbol_of(&self, expr: ExpressionId) -> Result<Option<UnitSymbolId>, String> {
         let node = self.src.expression(expr)?;
         if !matches!(node.payload(), Expression::Name) {
             return Ok(None);
@@ -80,20 +83,6 @@ impl Builder<'_> {
             }
         }
         Ok(found)
-    }
-
-    /// lambda 体不逐项投影（`value`）：体内有独占位置时，只涉及 Copyable 值的可写性与别名错误
-    /// （L0134、L0135）会被整体跳过，报告范围外。外层 Copyable 局部在闭包存活期间被写入时，写入
-    /// 是赋值目标，局部已建槽，由跟踪值的捕获检查报告范围外。
-    pub(super) fn reject_opaque_lambda(&self, lambda: ExpressionId) -> Result<(), String> {
-        let span = self.src.expression(lambda)?.span();
-        if !self
-            .exclusive_places((span.start(), span.end()))?
-            .is_empty()
-        {
-            return Err("general: lambda borrows exclusively".into());
-        }
-        Ok(())
     }
 
     /// 出现在独占位置的 Copyable 符号：返回其类型与类别，供建跟踪槽；其余返回 None。
