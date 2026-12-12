@@ -2,6 +2,7 @@
 
 mod closure_move_actions;
 mod delegation_actions;
+mod immutable_container_actions;
 mod loop_jump_actions;
 
 use lang_frontend::{
@@ -221,6 +222,21 @@ pub(super) fn add_diagnostic_quickfixes(
         snapshot,
         parsed,
         sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    immutable_container_actions::add_immutable_container_l0129_quickfixes(
+        snapshot,
+        typed,
+        names,
+        parsed,
+        sources,
+        source_unit,
         source_id,
         text,
         uri,
