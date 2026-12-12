@@ -203,8 +203,12 @@ impl Checker<'_> {
             return Ok(());
         }
         if self.consumes_narrowed_case_subject(place, expression) {
-            // SPEC-0935：移出 owned subject 的 case payload 即整体消费 subject，其余 payload 随之 drop。
-            state.moved.insert(place.root(), primary);
+            // SPEC-0935：移出 owned subject 的 case payload 即整体消费 subject，其余 payload 随之 drop；
+            // 因此冲突检查按整个 root 进行，兄弟 payload 上的 loan 同样阻止本次消费。
+            let root = UnitOwnershipPlace::new(place.root(), Vec::new());
+            if self.access_place(&root, AccessKind::Move, primary, parameter_span, state)? {
+                state.moved.insert(place.root(), primary);
+            }
             return Ok(());
         }
         if !place.fields().is_empty() || self.symbol_kind(place.root()) == Some(SymbolKind::Field) {

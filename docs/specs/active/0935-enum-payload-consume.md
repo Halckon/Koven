@@ -35,7 +35,7 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
 
 - **所有权**：`dataflow/place_access.rs::consumes_narrowed_case_subject`。
   - 条件：单层字段 place；根为局部或形参；投影的 receiver 类型为 `EnumCase`。
-  - 满足时把 root 记为 moved，不报 L0132。
+  - 满足时按整个 root 做 Move 冲突检查（兄弟 payload 上的 loan 同样阻止），再把 root 记为 moved，不报 L0132。
   - 非 owned 根在此之前已被 L0133 拒绝，`this` 根仍走 L0132。
 - **drop 计划**：`drop_planner/expression.rs` 对同一形态的 MoveOnly 消费执行 `take_named`，subject 不再在该路径上另行 drop。
 - **refine subset**（`subset/tagged.rs::enum_projection`）：
@@ -61,6 +61,7 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
 | 前端：owned 形参/局部、`if`/`when` 各分支取出 | `lang-frontend/tests/ownership_structural/enum_payload_consume.rs` | 实现前 L0132（红），实现后通过 |
 | 前端：`when` 后 maybe-moved L0131；同 case 二次取出 L0131 | 同上 | 通过 |
 | 前端：Copyable payload 读取不消费；借用形参仍 L0133 | 同上 | 通过 |
+| 前端：兄弟 payload 仍被 `borrow val` 借用时取出报 L0135（冲突按整个 root 检查） | 同上 | 自审发现，修复前无诊断（红），修复后通过 |
 | 原生：`when` 分支取出与未消费分支释放 | `lang-cli/tests/native_cli/enum_payload_consume.rs`（单文件 + 项目） | 实现前 L0132（红），实现后通过 |
 | 原生：`if (is)`、`!is` 提前返回、Copyable 先读 | 同上 | 通过 |
 | 原生：资源 payload 其余分量当场析构（`drop b` 先于后续语句） | 同上 | 通过 |

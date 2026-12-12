@@ -109,3 +109,17 @@ fn borrowed_subject_payload_move_stays_rejected() {
         &[("L0133", "body")],
     );
 }
+
+/// 整体消费会析构其余 payload，因此仍借用着其余 payload 时取出必须报 loan 冲突。
+#[test]
+fn taking_a_payload_conflicts_with_a_live_loan_on_a_sibling_payload() {
+    check(
+        "fun look2(r: Resource): Unit {}\n\
+         fun sibling(own m: Msg): Unit = when (m) {\n\
+             is Msg.Pair2 -> { borrow val b: Resource = m.b; take(m.a); look2(b) }\n\
+             is Msg.Text -> {}\n\
+             is Msg.Quit -> {}\n\
+         }",
+        &[("L0135", "a")],
+    );
+}
