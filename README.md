@@ -162,11 +162,14 @@ kovenc format --check path/to/file.ko
 
 ### 6. IDE & Machine Diagnostics
 
-Export structured, machine-readable compiler diagnostics as JSON Lines:
+For an edit/check loop, read frontend diagnostics as JSON Lines on stderr. Each record carries the source name and half-open UTF-8 byte ranges for the primary location and its labels.
 
 ```bash
-kovenc --message-format=json build main.ko -o my_app
+kovenc --message-format=json check main.ko
+kovenc --message-format=json check --project project.toml
 ```
+
+Use `kovenc doc main.ko` to inspect the syntax of top-level function signatures. For cross-file definitions and references, pass the JSON object from `kovenc source-set --project project.toml` as `initializationOptions.koven.sourceSet` when starting a `lang-lsp` stdio session. [Machine diagnostics](docs/adr/accepted/0014-versioned-machine-diagnostics.md) · [LSP source-set protocol](docs/adr/accepted/0021-lsp-explicit-source-set-protocol.md)
 
 ---
 
