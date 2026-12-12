@@ -90,22 +90,7 @@ impl Builder<'_, '_> {
                     Err(error(LoweringErrorKind::InvalidModel, span))
                 };
             };
-            let place = self.value(
-                ROp::ContainerElementPlace { owner, index },
-                EntityType::Place(target),
-                begin,
-            )?;
-            let loan = self.value(
-                ROp::BorrowBegin {
-                    place,
-                    kind: LoanKind::Exclusive,
-                },
-                EntityType::Loan {
-                    kind: LoanKind::Exclusive,
-                    target,
-                },
-                begin,
-            )?;
+            let loan = self.borrow_exclusive_element(owner, index, target, begin)?;
             self.pending_call_loans.push(loan);
         }
         let [left, right] = self.pending_call_loans[boundary..] else {
@@ -126,6 +111,31 @@ impl Builder<'_, '_> {
         )?;
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Unit)
+    }
+
+    pub(super) fn borrow_exclusive_element(
+        &mut self,
+        owner: Slot,
+        index: Slot,
+        target: SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let place = self.value(
+            ROp::ContainerElementPlace { owner, index },
+            EntityType::Place(target),
+            span,
+        )?;
+        self.value(
+            ROp::BorrowBegin {
+                place,
+                kind: LoanKind::Exclusive,
+            },
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                target,
+            },
+            span,
+        )
     }
 
     fn begin_inout_root(

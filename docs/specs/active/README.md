@@ -65,6 +65,7 @@
 [SPEC-0924：无分量解构源类型统一报 L0172](0924-componentless-destructuring-sources.md)。
 [SPEC-0925：十个 V1 验收程序的 Linux ASan/LSan 证据](0925-v1-program-sanitizers.md)。
 [SPEC-0926：koven.io.File 便利文件读写](0926-file-io.md)。
+[SPEC-0928：借入数组写入与活动 Result 字段的 Refine 支持](0928-refine-array-write-result-field.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。

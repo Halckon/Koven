@@ -6,7 +6,10 @@ use lang_frontend::{
     ownership_checking::{LoanKind, UnitLoanTarget},
     parser::{CallArgument, Expression},
     source::Span,
-    type_checking::{OwnershipPrimitiveKind, ParameterMode, UnitExpressionId, UnitTypeId},
+    type_checking::{
+        BuiltinType, IntrinsicTypeConstructor, OwnershipPrimitiveKind, ParameterMode,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
+    },
 };
 
 pub(super) struct ElementOperand {
@@ -57,6 +60,44 @@ impl RefineInputs<'_> {
             .iter()
             .zip(&self.modes)
             .any(|(parameter, mode)| *parameter == symbol && *mode == ParameterMode::Inout)
+    }
+
+    /// A simple Array element write can project through the exact Inout formal.
+    /// The Unit checker has already checked the receiver/index/value and the
+    /// final mutation separately; this identifies that formal, not a new loan.
+    pub(super) fn inout_array_assignment(&self, target: UnitExpressionId) -> Option<UnitSymbolId> {
+        let element = self.typed.element_place(target)?;
+        let receiver = element.receiver();
+        if target.source_unit() != self.source_unit
+            || element.expression() != target
+            || receiver.source_unit() != self.source_unit
+            || element.index().source_unit() != self.source_unit
+            || !element.is_mutable()
+        {
+            return None;
+        }
+        let owner = self.argument_root(receiver.expression())?;
+        if !self.is_inout_parameter(owner) || self.typed.non_null_use(receiver).is_some() {
+            return None;
+        }
+        let container = self.concrete(self.typed.symbol_type(owner)?)?;
+        if self.concrete(self.typed.expression_type(receiver)?)? != container {
+            return None;
+        }
+        let element = self.concrete(element.element_type())?;
+        let UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::Array,
+            arguments,
+        } = self.typed.types().get(container)?
+        else {
+            return None;
+        };
+        (arguments.as_slice() == [element]
+            && matches!(
+                self.typed.types().get(element)?,
+                UnitTypeKind::Builtin(BuiltinType::Int | BuiltinType::UByte)
+            ))
+        .then_some(owner)
     }
 
     pub(super) fn borrowed_replace(

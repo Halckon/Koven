@@ -16,11 +16,13 @@ use super::{
 };
 
 mod computed_index_field;
+mod inout_array_assignment;
 mod mixed_rc_contract;
 mod mixed_string_when;
 mod nested_indexed_copy;
 mod nullable_when;
 mod owned_string_print;
+mod result_error_field;
 mod routing;
 mod scalar;
 

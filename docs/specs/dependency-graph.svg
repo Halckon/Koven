@@ -101,6 +101,7 @@
   <path d="M 1844 606 C 1844 638, 3956 656, 3956 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1844 762 C 1844 794, 1316 812, 1316 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 606 C 2372 638, 2372 656, 2372 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2372 606 C 2372 638, 4484 656, 4484 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2108 762 C 2108 794, 1844 812, 1844 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 762 C 2372 794, 1580 812, 1580 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 762 C 2372 794, 1052 968, 1052 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -229,6 +230,7 @@
   <path d="M 300 92 C 3784 92, 3784 257, 7268 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4180 92, 4180 266, 8060 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4312 92, 4312 257, 8324 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 2332 92, 2332 734, 4364 734" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -1061,6 +1063,11 @@
   <text x="14780" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0926</text>
   <text x="14780" y="105" text-anchor="middle" font-size="13">koven.io.File </text>
   <text x="14780" y="123" text-anchor="middle" font-size="13">便利文件读写</text>
+  <rect x="4364" y="688" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="4484" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0928</text>
+  <text x="4484" y="729" text-anchor="middle" font-size="13">借入数组写入与活动 Resu</text>
+  <text x="4484" y="747" text-anchor="middle" font-size="13">lt 字段的 Refine </text>
+  <text x="4484" y="765" text-anchor="middle" font-size="13">支持</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，617 份</text>

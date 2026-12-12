@@ -688,16 +688,27 @@ impl Builder<'_, '_> {
             .element_place(self.unit(root_target))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
-            &[],
-            IndexReceiver::Other,
-        )?
+        let inout_array = if let Some(parent) = self.inout_loan(symbol) {
+            if self.inputs.inout_array_assignment(self.unit(root_target)) != Some(symbol) {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            Some(parent)
+        } else {
+            None
+        };
+        let index_expr = descriptor.index().expression();
+        let Some(index) = self.lower_index_with_receiver(index_expr, &[], IndexReceiver::Other)?
         else {
             let replaced =
                 self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
             self.finish_drops(&replaced);
             return Ok(Lowered::Diverged);
+        };
+        let index = if inout_array.is_some() {
+            // Capture a named index before any RHS call can update that binding.
+            self.snapshot_binding_if_name(index_expr, index)?
+        } else {
+            index
         };
         let Some(replacement) = self.required(value)? else {
             let replaced =
@@ -708,19 +719,35 @@ impl Builder<'_, '_> {
         let element_ty = self.c(descriptor.element_type());
         let replacement = self.adapt(replacement, value, element_ty)?;
         self.deliver(value);
-        let owner = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.push(
-            ROp::ContainerReplace {
-                owner,
-                index,
-                value: replacement,
-            },
-            Vec::new(),
-            span,
-        )?;
+        if let Some(parent) = inout_array {
+            // Receiver and index were evaluated first. Start the child loan only
+            // when both operands complete; a terminal operand cannot write.
+            let target = self.ssa_type(element_ty, span)?;
+            let loan = self.borrow_exclusive_element(parent, index, target, span)?;
+            self.push(
+                ROp::LoanMutate {
+                    loan,
+                    value: replacement,
+                },
+                Vec::new(),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        } else {
+            let owner = *self
+                .bindings
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            self.push(
+                ROp::ContainerReplace {
+                    owner,
+                    index,
+                    value: replacement,
+                },
+                Vec::new(),
+                span,
+            )?;
+        }
         let replaced = self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
         self.finish_drops(&replaced);
         Ok(Lowered::Unit)

@@ -1092,6 +1092,7 @@
   <path d="M 1236 450 C 1236 482, 972 500, 972 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 413 C 25828 413, 25828 578, 50036 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 413 C 26224 413, 26224 569, 50828 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11916 101 C 32032 101, 32032 1202, 52148 1202" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 12444 110 C 32428 110, 32428 257, 52412 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13236 101 C 33352 101, 33352 248, 53468 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13644 120 C 13644 152, 2820 188, 2820 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1328,6 +1329,7 @@
   <path d="M 50420 606 C 50420 638, 50684 656, 50684 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 762 C 50156 794, 50684 812, 50684 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51212 1074 C 51212 1106, 51476 1124, 51476 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 51212 1074 C 51212 1106, 52268 1124, 52268 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51212 1230 C 51212 1262, 51212 1280, 51212 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51476 1230 C 51476 1262, 50684 1280, 50684 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51476 1230 C 51476 1262, 50948 1280, 50948 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5011,4 +5013,9 @@
   <text x="64412" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0926</text>
   <text x="64412" y="105" text-anchor="middle" font-size="13">koven.io.File </text>
   <text x="64412" y="123" text-anchor="middle" font-size="13">便利文件读写</text>
+  <rect x="52148" y="1156" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="52268" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-0928</text>
+  <text x="52268" y="1197" text-anchor="middle" font-size="13">借入数组写入与活动 Resu</text>
+  <text x="52268" y="1215" text-anchor="middle" font-size="13">lt 字段的 Refine </text>
+  <text x="52268" y="1233" text-anchor="middle" font-size="13">支持</text>
 </svg>

@@ -1,6 +1,7 @@
 //! Shared Display receiver and layout queries for refine admission and construction.
 
 use lang_frontend::{
+    name_resolution::UnitSymbolId,
     ownership_checking::{
         OwnershipBindingKind, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
         UnitReceiverOwnershipTarget,
@@ -256,6 +257,40 @@ impl RefineInputs<'_> {
         operand: UnitExpressionId,
         ty: UnitTypeId,
     ) -> Option<UnitAggregateProjectionDescriptor> {
+        self.owned_result_error_payload(operand, ty)
+            .map(|(projection, _)| projection)
+    }
+
+    /// An active class payload in a named owned local, read without moving it.
+    pub(super) fn owned_local_result_error_class(
+        &self,
+        operand: UnitExpressionId,
+        ty: UnitTypeId,
+    ) -> Option<UnitAggregateProjectionDescriptor> {
+        let (projection, symbol) = self.owned_result_error_payload(operand, ty)?;
+        let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(ty)? else {
+            return None;
+        };
+        (self
+            .owned
+            .formed_owned_locals()
+            .binary_search(&symbol)
+            .is_ok()
+            && self
+                .typed
+                .signatures()
+                .declaration(*declaration)?
+                .nominal()?
+                .kind()
+                == NominalKind::Class)
+            .then_some(projection)
+    }
+
+    fn owned_result_error_payload(
+        &self,
+        operand: UnitExpressionId,
+        ty: UnitTypeId,
+    ) -> Option<(UnitAggregateProjectionDescriptor, UnitSymbolId)> {
         let types = self.typed.types();
         if operand.source_unit() != self.source_unit
             || !matches!(types.get(ty), Some(UnitTypeKind::Nominal { .. }))
@@ -322,7 +357,7 @@ impl RefineInputs<'_> {
                     .formed_owned_locals()
                     .binary_search(&symbol)
                     .is_ok()))
-        .then_some(projection)
+        .then_some((projection, symbol))
     }
 
     /// An active field using the existing Copyable enum projection path.
