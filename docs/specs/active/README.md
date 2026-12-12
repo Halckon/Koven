@@ -55,6 +55,7 @@
 [SPEC-0929 用户程序性能基线首片](0929-program-performance-baseline.md)。
 [SPEC-0914：无参 lambda 尾值参与泛型推导](0914-lambda-tail-inference.md)。
 [SPEC-0931：安全调用 `?.`（Copyable 结果切片）](0931-safe-member.md)。
+[SPEC-0937：tour 补齐安全调用、文件读写与线程 channel](0937-tour-refresh.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。

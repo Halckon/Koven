@@ -1802,8 +1802,8 @@
       "stage": "P4",
       "area": "stdlib",
       "priority": "must",
-      "status": "partial",
-      "guide": "needed",
+      "status": "done",
+      "guide": "enabled",
       "phases": [
         2,
         3,
@@ -1822,7 +1822,7 @@
         "0918",
         "0919"
       ],
-      "note": "依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide v0.64（SPEC-0889）已把 Guide 07 的 thread 参数类型统一为 move () -> T，与 Guide 13 一致。SPEC-0895（Guide v0.65）：受限线程 API 归入标准 package koven.concurrent，须显式 import。SPEC-0915（Guide v0.71）：前端接通 koven.concurrent 的 thread/Thread/join（Thread 为内建类型构造器、资源类型）；SPEC-0916（Guide v0.72）：无参 lambda 的 return 参与定型，线程体可以 return 结尾。SPEC-0917：channel 前端（Sender/Receiver 内建类型、send/clone/receive），worker_pipeline 前端通过；SPEC-0918：线程 lowering（POSIX 策略、单态启动包、隐式 join）；SPEC-0919：channel lowering（共享状态 + 与 T 无关的辅助函数，节点与排空按元素单态化）；SPEC-0920 接通可空 String Elvis 后 worker_pipeline 原程序原样通过（conformance run_ok）。"
+      "note": "依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide v0.64（SPEC-0889）已把 Guide 07 的 thread 参数类型统一为 move () -> T，与 Guide 13 一致。SPEC-0895（Guide v0.65）：受限线程 API 归入标准 package koven.concurrent，须显式 import。SPEC-0915（Guide v0.71）：前端接通 koven.concurrent 的 thread/Thread/join（Thread 为内建类型构造器、资源类型）；SPEC-0916（Guide v0.72）：无参 lambda 的 return 参与定型，线程体可以 return 结尾。SPEC-0917：channel 前端（Sender/Receiver 内建类型、send/clone/receive），worker_pipeline 前端通过；SPEC-0918：线程 lowering（POSIX 策略、单态启动包、隐式 join）；SPEC-0919：channel lowering（共享状态 + 与 T 无关的辅助函数，节点与排空按元素单态化）；SPEC-0920 接通可空 String Elvis 后 worker_pipeline 原程序原样通过（conformance run_ok）。2026-12-12 收口：标题各项均有原生证据（lang-cli thread_native：join、作用域末尾与提前 return 的隐式 join、跨函数句柄、worker abort 即进程 abort；channel_native 与 worker_pipeline：多生产者 channel、String 跨线程移交），SPEC-0937 的 tour thread-channel 提供公开 CLI 输出合同。"
     },
     {
       "id": "L6b",
@@ -1938,7 +1938,7 @@
       "guide": "none",
       "phases": [],
       "title": "README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子",
-      "note": "README 与 tour 已于 10-15 按实测改写。SPEC-0902、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。 SPEC-0888 新增 tour numbers-and-text（v0.54–v0.62 数值与文本能力）并按实测校正 README 的 Result/文本描述。 SPEC-0899 新增 tour equatable-bound（v0.66 Equatable 上界）并说明 language-version。",
+      "note": "README 与 tour 已于 10-15 按实测改写。SPEC-0902、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。 SPEC-0888 新增 tour numbers-and-text（v0.54–v0.62 数值与文本能力）并按实测校正 README 的 Result/文本描述。 SPEC-0899 新增 tour equatable-bound（v0.66 Equatable 上界）并说明 language-version。SPEC-0937 新增 tour safe-call、file-io、thread-channel，删除过时的 planned-thread（线程已原生可运行），页头改链现行 Guide。",
       "specs": [
         "0902",
         "0691",
@@ -1946,7 +1946,8 @@
         "0737",
         "0741",
         "0816",
-        "0888"
+        "0888",
+        "0937"
       ]
     },
     {
