@@ -13,7 +13,6 @@ mod output_host;
 
 use general_input::project_with_standard;
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
 
 const PRE: &str = "import koven.algorithms.take\n\
 import koven.algorithms.drop\n\
@@ -37,7 +36,7 @@ fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let base = source.rfind("fun f").expect("测试函数");
     let projection = project_with_standard(&source, "case.ko", "f")?;
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => Ok(None),
         Err(Failure::Reject { code, span, .. }) => Ok(Some((code, span.start - base))),
         Err(other) => panic!("{function}: {other:?}"),

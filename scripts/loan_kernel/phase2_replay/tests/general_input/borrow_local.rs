@@ -54,7 +54,7 @@ impl Builder<'_> {
         span: Span,
     ) -> Result<(), String> {
         // 前端对循环体内的借用局部报告 L0164。
-        if !self.loops.is_empty() {
+        if self.within_loop() {
             return Err("general: borrow local inside a loop".into());
         }
         let typed = self.src.typed;

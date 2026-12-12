@@ -1,10 +1,10 @@
 # SPEC-0922：分支与嵌套块内的 owned Elvis 汇合
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 refine 层 owned Elvis 汇合的位置准入 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 refine 层 owned Elvis 汇合的位置准入 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 4 |
 | 语言规范 | [Guide 09 Elvis](../../guide/09-nullability-errors.md) |
 | 路线图 | N03 |

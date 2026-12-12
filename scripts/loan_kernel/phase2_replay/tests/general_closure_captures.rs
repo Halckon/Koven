@@ -14,7 +14,6 @@ mod output_host;
 
 use general_input::project;
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
 
 const PRE: &str = "class Res(val n: Int)\n\
 class Box2(var a: Res, var n: Int)\n\
@@ -40,7 +39,7 @@ fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let base = source.rfind("fun f").expect("测试函数");
     let projection = project(&source, "f")?;
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => Ok(None),
         Err(Failure::Reject { code, span, .. }) => Ok(Some((code, span.start - base))),
         Err(other) => panic!("{function}: {other:?}"),

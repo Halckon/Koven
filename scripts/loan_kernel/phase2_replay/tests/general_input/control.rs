@@ -1,6 +1,7 @@
 //! 控制流投影：`if`/`when` 的建块与臂尾结果（前端 `control_result_usage`）、`?` 的传播出口，以及
 //! 跳转离开时取走外层调用中已求值的 own 实参。
 use super::Builder;
+use crate::host::bytes;
 use koven_offline_kernel::input::{Argument, Edge, Op};
 use lang_frontend::{
     ast::ExpressionId,
@@ -12,6 +13,14 @@ impl Builder<'_> {
     /// 语句级表达式：控制流在此建立块，其余表达式按读取处理。
     pub(super) fn expression_statement(&mut self, expr: ExpressionId) -> Result<(), String> {
         let node = self.src.expression(expr)?;
+        if self.diverges(expr)? {
+            // 语句级的 Nothing 调用照常求值，此后与 `return` 相同地离开（其后的代码不可达）。
+            self.call(expr, bytes(node.span()))?;
+            self.close_loans(0);
+            self.close_storage_to(0);
+            self.jump(Edge::Return);
+            return Ok(());
+        }
         match node.payload().clone() {
             Expression::If {
                 condition,

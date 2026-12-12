@@ -1,10 +1,10 @@
 # SPEC-0917：受限线程 channel 前端（Channel、Sender、Receiver）
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `koven.concurrent` 的 channel 名称、`Sender<T>`/`Receiver<T>` 类型身份或 `send`/`clone`/`receive` 的前端检查 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `koven.concurrent` 的 channel 名称、`Sender<T>`/`Receiver<T>` 类型身份或 `send`/`clone`/`receive` 的前端检查 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 2–3 |
 | 语言规范 | [Guide 13 受限线程](../../guide/13-program-runtime-standard-library.md#线程channel-与-move-closure) |
 | 架构决策 | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md) 实施切片 3 的前端部分 |
