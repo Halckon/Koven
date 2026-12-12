@@ -144,10 +144,21 @@ def calibrate(cli, path):
     # Both records share code and spelling. Unicode before both locations makes byte
     # offsets differ from scalar columns, and the emoji also distinguishes UTF-16.
     prefix = "/* 中文😀 */ "
-    two = "\n".join(prefix + signature + "other" for signature in (DIRECT, WRAPPER))
+    declarations = (DIRECT, WRAPPER)
+    two = "\n".join(prefix + signature + "other" for signature in declarations)
     records = rejected(cli, path, two, 2)
-    for line, (record, signature) in enumerate(zip(records, (DIRECT, WRAPPER)), 1):
+    for line, (record, signature) in enumerate(zip(records, declarations), 1):
         check_mismatch(path, two, record, line, prefix, signature, "other")
+
+    # Repair either occurrence in the original snapshot. The survivor becomes
+    # record 1 and its byte offsets must reflect the new, longer expression.
+    content = two.encode()
+    for selected, remaining in ((0, 1), (1, 0)):
+        span = records[selected]["primary"]
+        edited = content[:span["byte_start"]] + b"source" + content[span["byte_end"]:]
+        text = edited.decode()
+        survivor, = rejected(cli, path, text, 1)
+        check_mismatch(path, text, survivor, remaining + 1, prefix, declarations[remaining], "other")
 
     missing_from = "fun view(source: String): borrow String "
     source = missing_from + "= source"
@@ -172,7 +183,7 @@ def main():
     except (OSError, ValueError) as error:
         parser.exit(1, f"agent pilot calibration failed: {error}\n")
     print("Public A/B calibration passed: raw JSONL and snippets, direct and named repairs, "
-          "repeated Unicode diagnostics, missing from, changed-signature control, and two native runs.")
+          "selective Unicode repairs, missing from, changed-signature control, and two native runs.")
 
 
 if __name__ == "__main__":
