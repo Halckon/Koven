@@ -11,6 +11,7 @@ mod mutability_refactor;
 mod named_argument_actions;
 mod null_safety_refactors;
 mod override_actions;
+mod refactor_actions;
 mod return_shape_actions;
 mod safe_member_actions;
 mod top_level_const_actions;
@@ -379,54 +380,13 @@ pub(crate) fn code_actions(
         }
     }
 
-    // 2b. Refactor: Replace unnecessary `?.` with `.` on non-nullable receivers,
-    //     null-safety `if`/`?:`/`?.` conversions (§875), and local `val`/`var` toggle (§876).
+    // 2b. Refactor: Unified REFACTOR_REWRITE dispatcher.
     if allow_refactor
         && let Some(typed) = snapshot.typed()
         && let Some(parsed) = parsed_file
     {
-        safe_member_actions::add_unnecessary_safe_call_refactors(
-            typed,
-            parsed,
-            sources,
-            source_unit,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
-        null_safety_refactors::add_null_safety_refactors(
+        refactor_actions::add_refactor_actions(
             snapshot,
-            typed,
-            parsed,
-            sources,
-            source_unit,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
-        mutability_refactor::add_mutability_toggle_refactors(
-            snapshot,
-            typed,
-            parsed,
-            sources,
-            source_unit,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
-        body_and_nonnull_refactors::add_body_and_nonnull_refactors(
             typed,
             parsed,
             sources,
