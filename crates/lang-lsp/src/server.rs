@@ -20,11 +20,13 @@ use lsp_types::{
         DidSaveTextDocument, LogMessage, Notification as LspNotification, PublishDiagnostics,
     },
     request::{
+        CallHierarchyIncomingCalls, CallHierarchyOutgoingCalls, CallHierarchyPrepare,
         CodeActionRequest, Completion, DocumentHighlightRequest, DocumentSymbolRequest,
         FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation, GotoTypeDefinition,
         HoverRequest, InlayHintRequest, PrepareRenameRequest, References, Rename,
-        Request as LspRequest, SemanticTokensFullDeltaRequest, SemanticTokensFullRequest,
-        SignatureHelpRequest, WorkspaceSymbolRequest,
+        Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
+        SemanticTokensFullRequest, SemanticTokensRangeRequest, SignatureHelpRequest,
+        WorkspaceSymbolRequest,
     },
 };
 
@@ -266,11 +268,34 @@ pub(crate) fn run_with_options(
                             &mut token_cache
                         ))
                     }
+                    SemanticTokensRangeRequest::METHOD => {
+                        dispatch_json!(ide_p3_requests::semantic_tokens_range_response(
+                            params, &state
+                        ))
+                    }
                     DocumentHighlightRequest::METHOD => {
                         dispatch_json!(ide_p3_requests::document_highlight_response(params, &state))
                     }
                     FoldingRangeRequest::METHOD => {
                         dispatch_json!(ide_p3_requests::folding_range_response(params, &state))
+                    }
+                    SelectionRangeRequest::METHOD => {
+                        dispatch_json!(ide_p3_requests::selection_range_response(params, &state))
+                    }
+                    CallHierarchyPrepare::METHOD => {
+                        dispatch_json!(ide_p3_requests::call_hierarchy_prepare_response(
+                            params, &state
+                        ))
+                    }
+                    CallHierarchyIncomingCalls::METHOD => {
+                        dispatch_json!(ide_p3_requests::call_hierarchy_incoming_calls_response(
+                            params, &state
+                        ))
+                    }
+                    CallHierarchyOutgoingCalls::METHOD => {
+                        dispatch_json!(ide_p3_requests::call_hierarchy_outgoing_calls_response(
+                            params, &state
+                        ))
                     }
                     GotoTypeDefinition::METHOD => {
                         dispatch_json!(ide_p3_requests::type_definition_response(params, &state))

@@ -8,13 +8,13 @@ use lang_frontend::{
         Namespace, SourceUnitId, SymbolKind as FrontSymbolKind, UnitDeclaration,
         UnitReferenceTarget,
     },
-    parser::{ClassifierKind, Item, NameMarker, ParsedFile, VariableKind},
+    parser::{ClassifierKind, Expression, Item, NameMarker, ParsedFile, VariableKind},
     source::{SourceId, Span},
     type_checking::{CompilationUnitTypes, NominalKind},
 };
 use lsp_types::{
-    SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensDelta,
-    SemanticTokensEdit, SemanticTokensFullDeltaResult, SemanticTokensLegend,
+    Range, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
+    SemanticTokensDelta, SemanticTokensEdit, SemanticTokensFullDeltaResult, SemanticTokensLegend,
 };
 
 use crate::{
@@ -32,6 +32,7 @@ const TT_TYPE_PARAMETER: u32 = 5;
 const TT_FUNCTION: u32 = 6;
 const TT_METHOD: u32 = 7;
 const TT_PROPERTY: u32 = 8;
+const TT_PARAMETER: u32 = 9;
 const TT_VARIABLE: u32 = 10;
 const TT_TYPE: u32 = 11;
 
@@ -42,6 +43,7 @@ const MOD_STATIC: u32 = 1 << 3;
 const MOD_DEFAULT_LIBRARY: u32 = 1 << 4;
 
 type TargetKey = (SourceUnitId, usize, usize);
+type RawSemanticTokens = BTreeMap<(u32, u32), (u32, u32, u32)>;
 
 /// 返回 `ServerCapabilities` 中声明的语义高亮图例。
 pub(crate) fn legend() -> SemanticTokensLegend {
@@ -76,6 +78,36 @@ pub(crate) fn semantic_tokens_full(
     source_unit: SourceUnitId,
     source_id: SourceId,
 ) -> Result<SemanticTokens, PositionMappingError> {
+    let raw = collect_raw_semantic_tokens(snapshot, source_unit, source_id)?;
+    Ok(encode_raw_semantic_tokens(raw))
+}
+
+/// 为单个源码文件的指定视口范围构造 `textDocument/semanticTokens/range` 数据。
+pub(crate) fn semantic_tokens_range(
+    snapshot: &UnitAnalysisSnapshot,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    range: Range,
+) -> Result<SemanticTokens, PositionMappingError> {
+    let raw = collect_raw_semantic_tokens(snapshot, source_unit, source_id)?;
+    let filtered = raw
+        .into_iter()
+        .filter(|&((line, col), (len, _, _))| {
+            let token_start = (line, col);
+            let token_end = (line, col.saturating_add(len));
+            let req_start = (range.start.line, range.start.character);
+            let req_end = (range.end.line, range.end.character);
+            token_end > req_start && token_start < req_end
+        })
+        .collect();
+    Ok(encode_raw_semantic_tokens(filtered))
+}
+
+fn collect_raw_semantic_tokens(
+    snapshot: &UnitAnalysisSnapshot,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+) -> Result<RawSemanticTokens, PositionMappingError> {
     let sources = snapshot.name_snapshot().sources();
     let names = snapshot.name_snapshot().names();
     let typed = snapshot.typed();
@@ -296,7 +328,24 @@ pub(crate) fn semantic_tokens_full(
         }
     }
 
-    // 6. Delta-encode in strictly increasing `(line, col)` order, dropping any overlapping spans.
+    // 5b. Named call argument labels (`name = value`) -> PARAMETER.
+    if let Some(parsed) = parsed_file {
+        for (_, expr_node) in parsed.ast().expressions().iter() {
+            if let Expression::Call { arguments, .. } = expr_node.payload() {
+                for arg in arguments {
+                    if let Some(prefix) = arg.named_prefix {
+                        record_span(sources, prefix.name_span, TT_PARAMETER, 0, &mut raw)?;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(raw)
+}
+
+fn encode_raw_semantic_tokens(raw: RawSemanticTokens) -> SemanticTokens {
+    // Delta-encode in strictly increasing `(line, col)` order, dropping any overlapping spans.
     let mut data = Vec::with_capacity(raw.len());
     let mut prev = None;
     for ((line, col), (length, token_type, token_modifiers_bitset)) in raw {
@@ -315,10 +364,10 @@ pub(crate) fn semantic_tokens_full(
         prev = Some(next_prev);
     }
 
-    Ok(SemanticTokens {
+    SemanticTokens {
         result_id: None,
         data,
-    })
+    }
 }
 
 /// 按文档 URI 缓存最近一次 `SemanticTokens` 结果以支持 `textDocument/semanticTokens/full/delta`。

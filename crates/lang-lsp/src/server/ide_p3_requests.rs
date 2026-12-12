@@ -1,10 +1,13 @@
-//! P3 IDE 语义请求分发：semanticTokens/full、documentHighlight、foldingRange、typeDefinition 与 codeAction。
+//! P3 IDE 语义请求分发：semanticTokens、documentHighlight、foldingRange、selectionRange、callHierarchy、typeDefinition 与 codeAction。
 
 use lang_frontend::{name_resolution::SourceUnitId, source::SourceId};
 use lsp_types::{
+    CallHierarchyIncomingCall, CallHierarchyIncomingCallsParams, CallHierarchyItem,
+    CallHierarchyOutgoingCall, CallHierarchyOutgoingCallsParams, CallHierarchyPrepareParams,
     CodeActionParams, CodeActionResponse, DocumentHighlight, DocumentHighlightParams, FoldingRange,
-    FoldingRangeParams, GotoDefinitionResponse, SemanticTokensDeltaParams,
-    SemanticTokensFullDeltaResult, SemanticTokensParams, SemanticTokensResult, Uri,
+    FoldingRangeParams, GotoDefinitionResponse, SelectionRange, SelectionRangeParams,
+    SemanticTokensDeltaParams, SemanticTokensFullDeltaResult, SemanticTokensParams,
+    SemanticTokensRangeParams, SemanticTokensRangeResult, SemanticTokensResult, Uri,
     request::{GotoImplementationParams, GotoTypeDefinitionParams},
 };
 
@@ -259,4 +262,136 @@ pub(super) fn code_action_response(
     )
     .map_err(map_position_error)?;
     Ok(Some(actions))
+}
+
+pub(super) fn semantic_tokens_range_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<SemanticTokensRangeResult>, RequestError> {
+    let params: SemanticTokensRangeParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let Some(ctx) = resolve_doc_context(state, &params.text_document.uri)? else {
+        return Ok(None);
+    };
+    let tokens = semantic_tokens::semantic_tokens_range(
+        ctx.snapshot,
+        ctx.source_unit,
+        ctx.source_id,
+        params.range,
+    )
+    .map_err(map_position_error)?;
+    Ok(Some(SemanticTokensRangeResult::Tokens(tokens)))
+}
+
+pub(super) fn selection_range_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<SelectionRange>>, RequestError> {
+    let params: SelectionRangeParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let Some(ctx) = resolve_doc_context(state, &params.text_document.uri)? else {
+        return Ok(None);
+    };
+    let ranges = navigation_extras::selection_range::selection_ranges(
+        ctx.snapshot,
+        ctx.source_id,
+        &params.positions,
+    )
+    .map_err(map_position_error)?;
+    Ok(Some(ranges))
+}
+
+pub(super) fn call_hierarchy_prepare_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<CallHierarchyItem>>, RequestError> {
+    let params: CallHierarchyPrepareParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let pos = params.text_document_position_params;
+    let uri = &pos.text_document.uri;
+    let Some(ctx) = resolve_doc_context(state, uri)? else {
+        return Ok(None);
+    };
+    let sources = ctx.snapshot.name_snapshot().sources();
+    let Some(offset) =
+        byte_offset(sources, ctx.source_id, pos.position).map_err(map_position_error)?
+    else {
+        return Ok(None);
+    };
+    match state {
+        SessionState::Unit { session, .. } if session.contains_uri(uri) => {
+            navigation_extras::call_hierarchy::prepare_call_hierarchy(
+                ctx.snapshot,
+                ctx.source_unit,
+                offset,
+                |target_su| session.uri_for_source_unit(target_su),
+            )
+            .map_err(map_position_error)
+        }
+        _ => navigation_extras::call_hierarchy::prepare_call_hierarchy(
+            ctx.snapshot,
+            ctx.source_unit,
+            offset,
+            |target_su| (target_su == ctx.source_unit).then(|| uri.clone()),
+        )
+        .map_err(map_position_error),
+    }
+}
+
+pub(super) fn call_hierarchy_incoming_calls_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<CallHierarchyIncomingCall>>, RequestError> {
+    let params: CallHierarchyIncomingCallsParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let uri = &params.item.uri;
+    let Some(ctx) = resolve_doc_context(state, uri)? else {
+        return Ok(None);
+    };
+    let calls = match state {
+        SessionState::Unit { session, .. } if session.contains_uri(uri) => {
+            navigation_extras::call_hierarchy::incoming_calls(
+                ctx.snapshot,
+                &params.item,
+                |target_su| session.uri_for_source_unit(target_su),
+            )
+            .map_err(map_position_error)?
+        }
+        _ => navigation_extras::call_hierarchy::incoming_calls(
+            ctx.snapshot,
+            &params.item,
+            |target_su| (target_su == ctx.source_unit).then(|| uri.clone()),
+        )
+        .map_err(map_position_error)?,
+    };
+    Ok(Some(calls))
+}
+
+pub(super) fn call_hierarchy_outgoing_calls_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<CallHierarchyOutgoingCall>>, RequestError> {
+    let params: CallHierarchyOutgoingCallsParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let uri = &params.item.uri;
+    let Some(ctx) = resolve_doc_context(state, uri)? else {
+        return Ok(None);
+    };
+    let calls = match state {
+        SessionState::Unit { session, .. } if session.contains_uri(uri) => {
+            navigation_extras::call_hierarchy::outgoing_calls(
+                ctx.snapshot,
+                &params.item,
+                |target_su| session.uri_for_source_unit(target_su),
+            )
+            .map_err(map_position_error)?
+        }
+        _ => navigation_extras::call_hierarchy::outgoing_calls(
+            ctx.snapshot,
+            &params.item,
+            |target_su| (target_su == ctx.source_unit).then(|| uri.clone()),
+        )
+        .map_err(map_position_error)?,
+    };
+    Ok(Some(calls))
 }

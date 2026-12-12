@@ -1,4 +1,7 @@
-//! P3 导航与编辑辅助：`textDocument/documentHighlight`、`textDocument/foldingRange` 与 `textDocument/typeDefinition`。
+//! P3 导航与编辑辅助：`textDocument/documentHighlight`、`textDocument/foldingRange`、`textDocument/typeDefinition`、`textDocument/selectionRange` 与 Call Hierarchy。
+
+pub(crate) mod call_hierarchy;
+pub(crate) mod selection_range;
 
 use std::collections::BTreeSet;
 
