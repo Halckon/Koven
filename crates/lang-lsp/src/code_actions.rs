@@ -422,6 +422,19 @@ pub(crate) fn code_actions(
             supports_document_changes,
             &mut actions,
         )?;
+        binary_refactor::add_string_concat_to_interpolation_actions(
+            snapshot,
+            source_unit,
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
     }
 
     // 2b. Refactor: Add or safely remove explicit type annotations `: T` (SPEC-0392 §852).

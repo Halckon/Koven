@@ -1,12 +1,13 @@
-//! 编译器诊断 QuickFix：`L0111` 补全 `when` 分支、`L0100` 添加/移除 `override` 与 `L0122` 修正 `inout` 实参。
+//! 编译器诊断 QuickFix：`L0111` 补全 `when`、`L0100` `override`、`L0122`/`L0134` `inout`、`L0146` `package` 与 `L0167` `const val`。
 
 use std::collections::BTreeSet;
 
 use lang_frontend::{
+    ast::ExpressionId,
     diagnostic::DiagnosticDetail,
     name_resolution::{CompilationUnitNames, DeclarationId, Namespace, SourceUnitId},
     parser::{
-        Expression, Item, NameMarker, ParameterModeMarker, ParsedFile, VariableKind,
+        Expression, Item, NameMarker, ParameterModeMarker, ParsedFile, StringPart, VariableKind,
         VisibilityModifier,
     },
     source::{SourceId, SourceMap, Span},
@@ -24,6 +25,7 @@ const INVALID_OVERRIDE_CODE: &str = "L0100";
 const NON_EXHAUSTIVE_WHEN_CODE: &str = "L0111";
 const CALL_ARGUMENT_MODE_CODE: &str = "L0122";
 const IMMUTABLE_INOUT_PLACE_CODE: &str = "L0134";
+const UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE_CODE: &str = "L0167";
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_diagnostic_quickfixes(
@@ -48,6 +50,7 @@ pub(super) fn add_diagnostic_quickfixes(
     let mut handled_override: BTreeSet<usize> = BTreeSet::new();
     let mut handled_arg_mode: BTreeSet<usize> = BTreeSet::new();
     let mut handled_immutable: BTreeSet<usize> = BTreeSet::new();
+    let mut handled_top_const: BTreeSet<usize> = BTreeSet::new();
 
     for diag in snapshot.diagnostics() {
         if diag.primary_span().source_id() != source_id {
@@ -112,6 +115,20 @@ pub(super) fn add_diagnostic_quickfixes(
                     sources,
                     source_unit,
                     source_id,
+                    text,
+                    uri,
+                    doc_version,
+                    supports_document_changes,
+                    actions,
+                )?;
+            }
+            UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE_CODE
+                if handled_top_const.insert(diag.primary_span().start()) =>
+            {
+                add_top_level_const_val_fix(
+                    diag,
+                    parsed,
+                    sources,
                     text,
                     uri,
                     doc_version,
@@ -654,6 +671,82 @@ const fn mode_marker_span(marker: ParameterModeMarker) -> Span {
         ParameterModeMarker::Own(span)
         | ParameterModeMarker::Borrow(span)
         | ParameterModeMarker::Inout(span) => span,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_top_level_const_val_fix(
+    diag: &lang_frontend::diagnostic::Diagnostic,
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    text: &str,
+    uri: &Uri,
+    doc_version: Option<i32>,
+    supports_document_changes: bool,
+    actions: &mut Vec<CodeActionOrCommand>,
+) -> Result<(), PositionMappingError> {
+    let primary = diag.primary_span();
+    if !matches!(
+        text.get(primary.start()..primary.end()),
+        Some("val" | "var")
+    ) {
+        return Ok(());
+    }
+    let items = parsed.ast().items();
+    for &root_id in parsed.roots() {
+        let Ok(root_node) = items.get(root_id) else {
+            continue;
+        };
+        let var_node = match root_node.payload() {
+            Item::Modified { declaration, .. } => match items.get(*declaration) {
+                Ok(inner) => inner,
+                Err(_) => continue,
+            },
+            _ => root_node,
+        };
+        let Item::Variable { initializer, .. } = *var_node.payload() else {
+            continue;
+        };
+        if !(var_node.span().start() <= primary.start() && primary.end() <= var_node.span().end()) {
+            continue;
+        }
+        if !is_const_eligible_expr(parsed, text, initializer) {
+            return Ok(());
+        }
+        let edit = build_single_file_edit(
+            uri,
+            doc_version,
+            TextEdit::new(span_range(sources, primary)?, "const val".to_owned()),
+            supports_document_changes,
+        );
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: "Change to 'const val'".to_owned(),
+            kind: Some(CodeActionKind::QUICKFIX),
+            is_preferred: Some(true),
+            edit: Some(edit),
+            ..CodeAction::default()
+        }));
+        return Ok(());
+    }
+    Ok(())
+}
+
+fn is_const_eligible_expr(parsed: &ParsedFile, text: &str, expr_id: ExpressionId) -> bool {
+    let Ok(node) = parsed.ast().expressions().get(expr_id) else {
+        return false;
+    };
+    match node.payload() {
+        Expression::Literal(_) => text.get(node.span().start()..node.span().end()) != Some("null"),
+        Expression::String { parts } => !parts
+            .iter()
+            .any(|p| matches!(p, StringPart::Interpolation { .. } | StringPart::Error(_))),
+        Expression::Group { expression } => is_const_eligible_expr(parsed, text, *expression),
+        Expression::Prefix { operand, .. } => is_const_eligible_expr(parsed, text, *operand),
+        Expression::Binary { left, right, .. } => {
+            is_const_eligible_expr(parsed, text, *left)
+                && is_const_eligible_expr(parsed, text, *right)
+        }
+        _ => false,
     }
 }
 
