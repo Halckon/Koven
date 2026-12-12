@@ -65,4 +65,6 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
 | 原生：`when` 分支取出与未消费分支释放 | `lang-cli/tests/native_cli/enum_payload_consume.rs`（单文件 + 项目） | 实现前 L0132（红），实现后通过 |
 | 原生：`if (is)`、`!is` 提前返回、Copyable 先读 | 同上 | 通过 |
 | 原生：资源 payload 其余分量当场析构（`drop b` 先于后续语句） | 同上 | 通过 |
-| 回归 | fmt、clippy、尺寸、前端/codegen/CLI 全量 | 见本轮门禁 |
+| 回归 | fmt、clippy `-D warnings`、尺寸护栏、`lang-frontend`/`lang-codegen`/`lang-cli` 全量（合入 main 前） | 通过 |
+| 回归（合入 main 700af36db 后） | 本切片定向测试（前端 6、native 3）；`check_docs`；conformance 门禁 181/182、程序 10/10、regression 0 | 通过 |
+| 脚本单测 | `unittest discover scripts/tests`：1194 项 | 1 失败 1 错误，均不涉及本分支改动：`test_ci_disk_usage` 单独运行通过（负载下偶发）；`test_ci_toolchain_image` 断言 sha256 校验输出，本机 macOS 为空，未在 main 复核 |
