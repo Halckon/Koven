@@ -1,10 +1,13 @@
 //! `REFACTOR_REWRITE` 统一分发器（保持 `code_actions.rs` 精简在千行红线以内）。
 
 mod call_args_refactor;
+mod de_morgan_refactor;
 mod flip_binary_refactor;
 mod if_to_when_refactor;
 mod invert_if_refactor;
+mod lift_return_refactor;
 mod nested_if_refactor;
+mod when_to_if_refactor;
 
 use lang_frontend::{
     name_resolution::SourceUnitId,
@@ -138,6 +141,40 @@ pub(super) fn add_refactor_actions(
         actions,
     )?;
     nested_if_refactor::add_nested_if_refactors(
+        parsed,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    when_to_if_refactor::add_when_to_if_refactors(
+        parsed,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    lift_return_refactor::add_lift_return_refactors(
+        snapshot,
+        parsed,
+        sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    de_morgan_refactor::add_de_morgan_refactors(
         parsed,
         sources,
         source_id,
