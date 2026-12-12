@@ -9,6 +9,7 @@ mod lift_assignment_refactor;
 mod lift_return_refactor;
 mod nested_if_refactor;
 mod redundant_parens_refactor;
+mod simplify_boolean_refactor;
 mod when_to_if_refactor;
 
 use lang_frontend::{
@@ -201,6 +202,19 @@ pub(super) fn add_refactor_actions(
     redundant_parens_refactor::add_redundant_parens_refactors(
         parsed,
         sources,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    simplify_boolean_refactor::add_simplify_boolean_refactors(
+        typed,
+        parsed,
+        sources,
+        source_unit,
         source_id,
         text,
         uri,
