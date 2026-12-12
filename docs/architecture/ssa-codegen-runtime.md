@@ -6,7 +6,7 @@
 
 `lang-codegen::ssa` 自有 typed SSA，不把 LLVM 类型当作 frontend 或中间语义。`Program` 包含 module、
 function、block、entity、type 和 operation；控制流通过 block parameters 与显式 edge operands 传值。
-每个 entity 保留类型、定义位置、ownership 和 source origin；[root 原子置换](root-ownership-primitives.md)记录 replace / swap 的 commit、verifier 与 native 边界。[一级字段 replace](direct-field-replace.md)使用独立 field facts 与交换操作，已有有界本地和双平台验收。完整 `ModelError` 与 Display/Error impl 位于私有 `model/error.rs`，根直接 re-export；ProgramOwner、atomic、typed ID 仍唯一留根。
+每个 entity 保留类型、定义位置、ownership 和 source origin；[root 原子置换](root-ownership-primitives.md)记录 replace / swap 的 commit、verifier 与 native 边界。[一级字段 replace](direct-field-replace.md)使用独立 field facts 与交换操作，已有有界本地和双平台验收。完整 `ModelError` 与 Display/Error impl 位于私有 `model/error.rs`，根直接 re-export；ProgramOwner、atomic、typed ID 仍唯一留根。 [SPEC-0932](../specs/active/0932-refine-result-class-and-field-reborrow.md) 记录整值 Result 传播及父子字段重借的有界候选。
 
 验证分三层执行。私有 `verify/dominance.rs` 按可达块逆后序迭代支配集合。存储构造/投影位于 `verify_operation/storage.rs`，ownership 单指令效果位于 `verify_ownership/operation.rs`：
 

@@ -1099,6 +1099,7 @@
   <path d="M 52268 138 C 52268 170, 52004 1124, 52004 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14292 110 C 34540 110, 34540 248, 54788 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14556 110 C 32956 110, 32956 6029, 51356 6029" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 16932 110 C 35068 110, 35068 890, 53204 890" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53060 120 C 53060 152, 53060 188, 53060 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 34764 138 C 34764 170, 3084 188, 3084 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3084 294 C 3084 326, 1764 344, 1764 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1368,6 +1369,7 @@
   <path d="M 52532 762 C 52532 794, 52532 1124, 52532 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 762 C 52532 794, 52796 812, 52796 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 762 C 52532 794, 53060 812, 53060 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52532 762 C 52532 794, 53324 812, 53324 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 57020 120 C 57020 152, 55436 188, 55436 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 57020 120 C 57020 152, 54116 344, 54116 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 55436 294 C 55436 326, 52532 344, 52532 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5011,4 +5013,9 @@
   <text x="51132" y="87" text-anchor="middle" font-size="13">SPEC-0926</text>
   <text x="51132" y="105" text-anchor="middle" font-size="13">koven.io.File </text>
   <text x="51132" y="123" text-anchor="middle" font-size="13">便利文件读写</text>
+  <rect x="53204" y="844" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="53324" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-0932</text>
+  <text x="53324" y="885" text-anchor="middle" font-size="13">MoveOnly Resul</text>
+  <text x="53324" y="903" text-anchor="middle" font-size="13">t 传播与借用 class </text>
+  <text x="53324" y="921" text-anchor="middle" font-size="13">字段实参的 Refine …</text>
 </svg>

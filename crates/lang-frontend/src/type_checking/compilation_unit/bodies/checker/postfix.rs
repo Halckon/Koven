@@ -258,6 +258,7 @@ impl BodyChecker<'_> {
                             (nominal.kind(), self.copyability_of(success_type)),
                             (NominalKind::EnumClass, Copyability::Copyable | Copyability::MoveOnly)
                                 | (NominalKind::ValueClass, Copyability::Copyable)
+                                | (NominalKind::Class, Copyability::MoveOnly)
                         ))
         );
         let closed_sequence_success =

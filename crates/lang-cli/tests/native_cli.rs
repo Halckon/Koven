@@ -12,6 +12,8 @@ mod nullable_text_presence;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
 
+#[path = "native_cli/borrowed_class_field_argument.rs"]
+mod borrowed_class_field_argument;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
 

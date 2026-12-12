@@ -53,6 +53,7 @@
 [SPEC-0912：lambda 与 callable view 的 inout 参数](0912-inout-lambda-parameters.md)。
 [SPEC-0913：koven.text StringBuilder 与 buildString](0913-string-builder.md)。
 [SPEC-0914：无参 lambda 尾值参与泛型推导](0914-lambda-tail-inference.md)。
+[SPEC-0932：MoveOnly Result 传播与借用 class 字段实参的 Refine 支持](0932-refine-result-class-and-field-reborrow.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。
