@@ -107,6 +107,9 @@ def run(command, directory, name, *, timeout=30, env=None, limits=None):
     environment = os.environ.copy()
     for variable in ("ASAN_OPTIONS", "LSAN_OPTIONS", "UBSAN_OPTIONS", "ASAN_SYMBOLIZER_PATH"):
         environment.pop(variable, None)
+    # 导出器测试二进制在此直接执行，不经 cargo，读不到 .cargo/config.toml 的 8 MiB 测试线程栈；
+    # 默认 2 MiB 会让较深的 probe 编译溢出。非 Rust 进程忽略该变量，显式 env 仍可覆盖。
+    environment.setdefault("RUST_MIN_STACK", "8388608")
     environment.update(env or {})
     (directory / f"{name}.command.json").write_text(json.dumps(
         dict(argv=command, cwd=str(ROOT), timeout_seconds=timeout, env=env or {}, limits=limits), indent=2) + "\n")

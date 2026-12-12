@@ -14,9 +14,9 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 1 | 0 | 3 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
-| Phase 2 名称/类型 | 31 | 17 | 3 | 7 | 0 | 0 | 58 |
-| Phase 3 所有权 | 19 | 9 | 4 | 6 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 23 | 19 | 4 | 5 | 0 | 0 | 51 |
+| Phase 2 名称/类型 | 32 | 17 | 3 | 6 | 0 | 0 | 58 |
+| Phase 3 所有权 | 20 | 9 | 4 | 5 | 0 | 0 | 38 |
+| Phase 4 SSA/native | 24 | 19 | 4 | 4 | 0 | 0 | 51 |
 | Phase 5 标准库 | 2 | 7 | 1 | 2 | 0 | 0 | 12 |
 | Phase 6 工具 | 9 | 1 | 2 | 0 | 0 | 0 | 12 |
 
@@ -73,7 +73,7 @@
 | ✅ 已交付 | L3 | 八种整数之间的 checked 转换（越界 Abort） | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | P3 | 需新增 |  |  | ● |  | ● |  |  |
 | ✅ 已交付 | L4 | IntRange/LongRange 可存储 Copyable 值、in / not in、升序基本 for | P3 | 已定义 |  |  | ● | ● | ● |  |  |
-| ☐ 未开始 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | P3 | 需新增 |  |  | ● | ● | ● |  |  |
+| ✅ 已交付 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | P3 | 需新增 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 | 需新增 |  |  | ● |  |  |  |  |
 | ✅ 已交付 | L9a | 封闭 if/when 结果 join：不再合并到 Any（D3） | P3 | 已定义 |  |  | ● |  |  |  |  |
 | ✅ 已交付 | L9b | 简单变量普通赋值的类型、Unit 结果与收窄事实失效 | P3 | 已定义 |  |  | ● |  |  |  |  |

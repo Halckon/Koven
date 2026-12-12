@@ -61,5 +61,6 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.74 v0.74：无分量解构源类型统一报 L0172 启用账本](migrations/v0.74-enablement.md)
 - [v0.75：便利文件读写错误分类启用账本](migrations/v0.75-enablement.md)
 - [v0.76：安全调用 `?.` 启用账本](migrations/v0.76-enablement.md)
+- [v0.77：enum payload 消费式匹配启用账本](migrations/v0.77-enablement.md)
 - [v0.49 Result 异载体传播启用账本](migrations/v0.49-enablement.md)
 - [v0.48 Map 中缀求值顺序启用账本](migrations/v0.48-enablement.md)

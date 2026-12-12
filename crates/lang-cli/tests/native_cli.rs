@@ -151,6 +151,8 @@ mod resource_scope_drop;
 mod channel_frontend;
 #[path = "native_cli/channel_native.rs"]
 mod channel_native;
+#[path = "native_cli/enum_payload_consume.rs"]
+mod enum_payload_consume;
 #[path = "native_cli/lambda_return_inference.rs"]
 mod lambda_return_inference;
 #[path = "native_cli/thread_frontend.rs"]

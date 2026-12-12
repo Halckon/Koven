@@ -1,6 +1,8 @@
 //! Source-qualified unit expression drop planning in evaluation order.
 use super::*;
-use crate::{source::Span, type_checking::UnitInterpolationPart};
+use crate::{
+    ownership_checking::UnitOwnershipPlace, source::Span, type_checking::UnitInterpolationPart,
+};
 
 impl<'a, 'checker> DropPlanner<'a, 'checker> {
     fn explicit_function_callee(
@@ -430,7 +432,10 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     Ok(true)
                 } else if let Some(place) = self.checker.place(id)? {
                     let root = place.root();
-                    if usage == DropExpressionUse::Consume && place.is_root() {
+                    // SPEC-0935：取出收窄 case 的 MoveOnly payload 同样整体取走 subject。
+                    if usage == DropExpressionUse::Consume
+                        && (place.is_root() || self.takes_narrowed_case_payload(id, &place)?)
+                    {
                         let _ = self.take_named(id, root, state);
                     } else if usage != DropExpressionUse::Place
                         && !self.liveness.expression_after[id.index()].contains(&root)
@@ -900,5 +905,25 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 }
             }
         }
+    }
+
+    /// SPEC-0935：MoveOnly payload 投影整体取走收窄的 case subject。
+    /// 独立且不内联：本文件的表达式遍历逐层递归，-O0 下分支内的临时值会累加到每层栈帧。
+    #[inline(never)]
+    fn takes_narrowed_case_payload(
+        &self,
+        id: ExpressionId,
+        place: &UnitOwnershipPlace,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let ty = self
+            .checker
+            .typed
+            .expression_type(self.checker.unit_expression(id))
+            .ok_or(OwnershipCheckingError::InvalidUnitArgumentPlace {
+                source_unit: self.checker.source_unit.index(),
+                expression: id.index(),
+            })?;
+        Ok(self.checker.typed.copyability(ty) == Copyability::MoveOnly
+            && self.checker.consumes_narrowed_case_subject(place, id))
     }
 }

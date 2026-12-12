@@ -16,12 +16,12 @@
 | P0 止血 | 8 | 0 | 2 | 0 | 0 | 0 | 10 |
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
 | P2 补齐现有 Guide 能力 | 1 | 8 | 0 | 1 | 0 | 0 | 10 |
-| P3 语言增量 | 15 | 5 | 0 | 6 | 0 | 0 | 26 |
+| P3 语言增量 | 16 | 5 | 0 | 5 | 0 | 0 | 26 |
 | P4 文本与 IO | 0 | 5 | 0 | 0 | 0 | 0 | 5 |
 | P5 验收与发布 | 1 | 3 | 2 | 1 | 0 | 0 | 7 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 12 | 12 |
 
-v1 范围内 84 项（必做 75，其中已交付 45）；X 阶段只列边界，不计入 v1。
+v1 范围内 84 项（必做 75，其中已交付 46）；X 阶段只列边界，不计入 v1。
 
 ## 最近一次实测
 
@@ -143,7 +143,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ✅ 已交付 | L3 | 八种整数之间的 checked 转换（越界 Abort） | v1 必做 | 类型、泛型与声明 | 已定义 | 2,3,4 | [0327](../archive/specs/0327-checked-integer-conversions.md) | — |
 | ◐ 部分 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | v1 必做 | 类型、泛型与声明 | 需新增 | 2,4 | [0817](../specs/active/0817-integer-convert-or-null.md) [0882](../specs/active/0882-float-integer-conversions.md) [0883](../specs/active/0883-char-code-points.md) | Guide 04 已启用八整数的 OrNull 转换，SPEC-0817 接通八种整数的 64 组组合，定向验收覆盖越界空值及既有 checked 转换。Guide v0.59 启用浮点与整数之间的显式转换（SPEC-0882）；Guide v0.60 启用 Char 码点 `code`、`Char(code)` 与 `toCharOrNull`（SPEC-0883）。 |
 | ✅ 已交付 | L4 | IntRange/LongRange 可存储 Copyable 值、in / not in、升序基本 for | v1 必做 | 集合与迭代 | 已定义 | 2,3,4 | [0328](../archive/specs/0328-integer-range-values.md) [0329](../archive/specs/0329-integer-range-iteration.md) | 一般 Range? 参数/局部 null 等边界仍由作者跟踪。 |
-| ☐ 未开始 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | v1 必做 | 控制流 | 需新增 | 2,3,4 | — | — |
+| ✅ 已交付 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | v1 必做 | 控制流 | 需新增 | 2,3,4 | [0935](../specs/active/0935-enum-payload-consume.md) | Guide v0.77 定义整体消费：owned 局部或 own 形参被 is 收窄后移出单层 MoveOnly payload 即消费整个 subject，其余 MoveOnly payload 当场析构，之后使用报 L0131；借用 subject 仍 L0133，this/多层路径仍 L0132。SPEC-0935 交付所有权、drop 计划与 refine 的 TaggedTake/AggregateExplode 取出；分支内移动资源类型 owner 沿用既有 ResourceLifetime deferred。 |
 | ✅ 已交付 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | v1 必做 | 标准库与运行时 | 需新增 | 2 | [0681](../specs/active/0681-box-value-place.md) [0685](../specs/active/0685-box-native-payload.md) [0887](../specs/active/0887-guide-box-case-sync.md) | N07 的规范前置。已有前端投影和自有 Box 的只读原生切片分别见 SPEC-0681、SPEC-0685。 SPEC-0887（Guide v0.63）写明只读投影 place 与消费拆箱，删除实现进度注记。 |
 | ✅ 已交付 | L9a | 封闭 if/when 结果 join：不再合并到 Any（D3） | v1 必做 | 控制流 | 已定义 | 2 | [0326](../archive/specs/0326-closed-control-branch-join.md) | — |
 | ✅ 已交付 | L9b | 简单变量普通赋值的类型、Unit 结果与收窄事实失效 | v1 必做 | 类型、泛型与声明 | 已定义 | 2 | [0325](../archive/specs/0325-simple-variable-assignment-types.md) | — |

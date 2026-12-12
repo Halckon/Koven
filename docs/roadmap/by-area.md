@@ -12,7 +12,7 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 词法与语法 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 | 类型、泛型与声明 | 8 | 3 | 0 | 1 | 0 | 0 | 12 |
-| 控制流 | 3 | 1 | 0 | 1 | 0 | 0 | 5 |
+| 控制流 | 4 | 1 | 0 | 0 | 0 | 0 | 5 |
 | 类、接口与成员 | 2 | 1 | 0 | 0 | 0 | 0 | 3 |
 | 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
 | 所有权、借用与析构 | 5 | 1 | 0 | 3 | 0 | 0 | 9 |
@@ -56,7 +56,7 @@
 |---|---|---|---|---|---|---|---|
 | ✅ 已交付 | E1b | 声明/函数终止性：val 初始化全分支 return 与 L0088 入口一致 | P0 止血 | v1 必做 | 已定义 | 2 | [0326](../archive/specs/0326-closed-control-branch-join.md) [0923](../archive/specs/0923-destructuring-nothing-source.md) [0924](../archive/specs/0924-componentless-destructuring-sources.md) |
 | ◐ 部分 | N02 | when：Int/String/Char/MoveOnly enum subject、enum 方法内 when (this)、project 模式 enum case 条件 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0241](../archive/specs/0241-return-control-operands.md) [0320](../archive/specs/0320-enum-case-borrow-categories.md) [0326](../archive/specs/0326-closed-control-branch-join.md) [0356](../archive/specs/0356-refine-when-family.md) [0360](../specs/active/0360-string-when-refinement.md) [0379](../archive/specs/0379-refine-reassignment-and-move-enum-when.md) [0893](../specs/active/0893-char-when.md) |
-| ☐ 未开始 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | P3 语言增量 | v1 必做 | 需新增 | 2,3,4 | — |
+| ✅ 已交付 | L7 | MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定 | P3 语言增量 | v1 必做 | 需新增 | 2,3,4 | [0935](../specs/active/0935-enum-payload-consume.md) |
 | ✅ 已交付 | L9a | 封闭 if/when 结果 join：不再合并到 Any（D3） | P3 语言增量 | v1 必做 | 已定义 | 2 | [0326](../archive/specs/0326-closed-control-branch-join.md) |
 | ✅ 已交付 | L15 | while 保守流事实：条件为真的 body 事实与写入/回边/break 失效 | P3 语言增量 | v1 必做 | 已定义 | 2 | [0330](../archive/specs/0330-while-conservative-flow.md) |
 | ⏸ 延后 | S5 | while/for 循环标签 | X v1 之外 | v1.x | 需新增 | 1,2,4 | — |
