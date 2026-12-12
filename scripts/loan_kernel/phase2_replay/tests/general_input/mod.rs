@@ -157,6 +157,8 @@ struct Builder<'a> {
     loans: Vec<borrow_local::Loan>,
     /// 已投影的 lambda 体的内核输入（闭包捕获 L3），含其中嵌套的 lambda 体，各带形成处所在的块。
     lambdas: Vec<(BlockId, Input)>,
+    /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
+    owned_captures: Vec<LocalId>,
     /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
     /// 离开时，前端认为这些实参已被取走（`continue` 后下一轮 L0131）。
     pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
@@ -343,6 +345,7 @@ impl<'a> Builder<'a> {
             fault: None,
             loans: Vec::new(),
             lambdas: Vec::new(),
+            owned_captures: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
         builder.exclusive_copyables = builder.exclusive_names()?;
@@ -479,6 +482,12 @@ impl Builder<'_> {
         };
         if consumed.iter().any(|local| self.exclusive.contains(local)) {
             self.fault = Some("general: moves out of an inout parameter");
+        }
+        if consumed
+            .iter()
+            .any(|local| self.owned_captures.contains(local))
+        {
+            self.fault = Some("general: lambda moves out of an owned capture");
         }
         self.blocks[self.current].statements.push(Step { op, span });
     }
