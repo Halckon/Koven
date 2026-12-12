@@ -2157,8 +2157,15 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 
 `container[i] = value`（含复合赋值）按前端的元素 place 事实投影为一次调用：receiver 为 Inout，index 与右值按值。Map 下标赋值在右值之后才检查 receiver；元素赋值不同，前端在右值之前就检查 receiver 的可写性（`xs[0] = return` 对 Borrow 形参报 L0134），所以 receiver 不晚检查。
 
-有两类形状报告范围外：
+以下形状报告范围外：
 - `val` 局部的元素赋值。Guide 10 的 mutable place 只含 `var` 与 Inout 根，Guide 12 的元素替换没有规定绑定可变性，而前端接受这种写法。规范未定，不交给内核作更严的判定。
 - 下标或右值读取 receiver（如 `xs[0] = xs[1]`）。与 Map 下标赋值相同，落在同一调用保留根的保守闸门内。
 
-四项变异测出。回归：`general_element_writes`。语料可对照 1612 → 1615，不一致 0，“writes into an untracked place”清零。
+新上下文复审（约 218 个探针，与父提交逐例比对）确认三处，均已收紧为范围外：
+- value class 字段作 receiver（`h.xs[0] = r`，根不可变）：前端接受，内核按字段可写规则报 LOAN_IMMUTABLE，属于内核更严。
+- 普通 class 字段 receiver 的冲突：前端标在整个元素 place 的起点，与字段实参的区间规则不同，属于主区间不同。
+- 右值没有正常后继（`for (y in xs) { xs[0] = return }`）：前端在右值之后才检查与存续借用的冲突，因此接受；单次 Inout 立即判冲突，属于内核更严。
+
+现在只投影 receiver 为名称的元素赋值，并对 Nothing 类型的右值报告范围外。在这两道闸门之下，receiver 的早检查与晚检查判定相同：右值总有正常后继，该路径上会做完整检查。早晚检查的变异因此是等价变异。其余三项变异测出。
+
+回归：`general_element_writes`。语料可对照 1612 → 1615，不一致 0，“writes into an untracked place”清零。

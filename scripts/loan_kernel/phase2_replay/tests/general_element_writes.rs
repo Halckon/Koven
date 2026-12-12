@@ -18,7 +18,9 @@ fun look(r: Res): Unit {}\n\
 fun eat(own r: Res): Unit {}\n\
 fun eatl(own l: MutableList<Res>): Unit {}\n\
 fun idx(own r: Res): Int = 0\n\
-fun lkl(l: MutableList<Res>): Int = 0\n";
+fun lkl(l: MutableList<Res>): Int = 0\n\
+class H(var xs: MutableList<Res>)\n\
+value class VH(var xs: MutableList<Res>, var n: Int)\n";
 
 /// 内核拒绝时返回码与相对 `fun f` 的偏移；投影报告范围外时返回 Err。
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
@@ -44,10 +46,6 @@ fn element_assignment_replaces_through_the_receiver() {
         ),
         (
             "fun f(own r: Res) { var xs = mutableListOf(Res(1)); xs[0] = r; look(xs[0]) }",
-            None,
-        ),
-        (
-            "fun f(own r: Res) { var xs = mutableListOf(Res(1)); xs[0] = return }",
             None,
         ),
         ("fun f(inout xs: MutableList<Int>) { xs[0] = 1 }", None),
@@ -83,10 +81,10 @@ fn element_assignment_replaces_through_the_receiver() {
             "fun f(xs: MutableList<Int>) { xs[0] = 1 }",
             Some(("LOAN_IMMUTABLE", 30)),
         ),
-        // 可写性在右值之前检查（与 Map 下标赋值不同），跳转的右值不跳过它。
+        // 可写性在右值之前检查（与 Map 下标赋值不同），右值中的跳转路径不跳过它。
         (
-            "fun f(xs: MutableList<Int>) { xs[0] = return }",
-            Some(("LOAN_IMMUTABLE", 30)),
+            "fun f(xs: MutableList<Int>, c: Boolean) { xs[0] = if (c) return else 1 }",
+            Some(("LOAN_IMMUTABLE", 42)),
         ),
     ] {
         assert_eq!(projected(function), Ok(expected), "{function}");
@@ -102,6 +100,13 @@ fn unspecified_or_reserved_element_assignments_stay_out_of_scope() {
         "fun f() { val a = Array<Int>(3, { _i -> 0 }); a[0] = 1 }",
         // 下标读取 receiver（前端接受）：与 Map 下标赋值相同，落在同一调用保留根的保守闸门内。
         "fun f(own r: Res) { var xs = mutableListOf(Res(1)); xs[lkl(xs)] = r }",
+        // 字段 receiver：前端放宽 value class 不可变根的可写性，冲突又标在元素 place 起点（复审）。
+        "fun f(own h: VH, own r: Res) { h.xs[0] = r }",
+        "fun f(own h: H, own r: Res) { for (x in h.xs) { h.xs[0] = Res(2) } }",
+        // 右值没有正常后继：前端在右值之后才检查冲突，于是接受（复审）。
+        "fun f() { var xs = mutableListOf(1); for (y in xs) { xs[0] = return } }",
+        "fun f(c: Boolean) { var xs = mutableListOf(1); for (y in xs) { xs[0] = if (c) { return } else { return } } }",
+        "fun f(xs: MutableList<Int>) { xs[0] = return }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
