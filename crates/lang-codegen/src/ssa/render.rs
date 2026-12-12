@@ -341,6 +341,7 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 FileCall::LoadedByte { .. } => "file.loaded_byte ",
                 FileCall::Release { .. } => "file.release ",
                 FileCall::Write { .. } => "file.write ",
+                FileCall::ReadLine { .. } => "file.read_line ",
             })?;
             write_entity_ids(output, &operation.entities())
         }

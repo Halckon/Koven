@@ -16,6 +16,8 @@ use inkwell::{
 use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 
+mod read_line;
+
 const NOT_FOUND: i32 = -1;
 const PERMISSION_DENIED: i32 = -2;
 const HOST_LIMIT: i32 = -3;
@@ -36,6 +38,8 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) byte: FunctionValue<'ctx>,
     pub(in crate::llvm) release: FunctionValue<'ctx>,
     pub(in crate::llvm) write: FunctionValue<'ctx>,
+    /// SPEC-0942：`stdin.readLine` 读一行到同布局句柄。
+    pub(in crate::llvm) read_line: FunctionValue<'ctx>,
 }
 
 /// 构造 helper 时共享的类型与 libc 声明。
@@ -108,6 +112,7 @@ impl<'ctx> FileRuntime<'ctx> {
             byte: natives.define_byte(llvm)?,
             release: natives.define_release(llvm)?,
             write: natives.define_write(llvm, descriptor_write)?,
+            read_line: natives.define_read_line(llvm)?,
         })
     }
 }

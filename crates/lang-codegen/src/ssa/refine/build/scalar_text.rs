@@ -506,6 +506,9 @@ impl Builder<'_, '_> {
                 path: *path,
                 bytes: *bytes,
             },
+            (FileOperation::ReadLine, [limit]) => FileCall::ReadLine {
+                limit: self.text_index_slot(*limit, span)?,
+            },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }

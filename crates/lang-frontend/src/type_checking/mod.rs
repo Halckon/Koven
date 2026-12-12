@@ -535,6 +535,7 @@ mod tests {
             "fileLoadedByte",
             "fileRelease",
             "fileWrite",
+            "stdinReadLine",
         ]);
         let actual = first_names
             .symbols()

@@ -16,8 +16,8 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 26 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
-/// 加 SPEC-0926 的 5 个文件原语。
+/// 覆盖全部 27 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
+/// 加 SPEC-0926 的 5 个文件原语与 SPEC-0942 的 `stdinReadLine`。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -27,7 +27,7 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         4 => StandardPrimitiveKind::CopySlice,
         5 => StandardPrimitiveKind::StdoutWrite,
         6 => StandardPrimitiveKind::StderrWrite,
-        21..=25 => StandardPrimitiveKind::File(FileOperation::ALL[(tag - 21) as usize]),
+        21..=26 => StandardPrimitiveKind::File(FileOperation::ALL[(tag - 21) as usize]),
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -112,7 +112,7 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(4)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 26);
+    kani::assume(tag < 27);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -203,7 +203,7 @@ fn verify_text_primitive_signatures_exhaustive() {
             assert_eq!(reads_bytes, operation == FileOperation::Write);
             let expected = match operation {
                 FileOperation::LoadedByte => BuiltinType::UByte,
-                FileOperation::Load => BuiltinType::Long,
+                FileOperation::Load | FileOperation::ReadLine => BuiltinType::Long,
                 _ => BuiltinType::Int,
             };
             assert!(

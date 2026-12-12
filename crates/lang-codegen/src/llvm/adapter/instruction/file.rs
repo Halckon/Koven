@@ -28,6 +28,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     ],
                 )
             }
+            FileCall::ReadLine { limit } => (files.read_line, vec![self.int_value(limit)?.into()]),
             FileCall::LoadedSize { handle } => (files.size, vec![self.int_value(handle)?.into()]),
             FileCall::LoadedByte { handle, index } => {
                 let handle = self.int_value(handle)?;
@@ -71,7 +72,10 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             }
         };
         let value = self.call_integer(helper, &arguments, &name)?;
-        if matches!(call, FileCall::Load { .. } | FileCall::Write { .. }) {
+        if matches!(
+            call,
+            FileCall::Load { .. } | FileCall::Write { .. } | FileCall::ReadLine { .. }
+        ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }
         self.values.insert(*result, value.into());

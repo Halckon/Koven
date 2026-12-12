@@ -48,16 +48,20 @@ pub enum FileOperation {
     Release,
     /// `fileWrite(path, bytes)`：成功返回 0，失败返回负分类码。
     Write,
+    /// SPEC-0942：`stdinReadLine(maxBytes)` 读一行（去终止符）到与 `Load` 相同的句柄；
+    /// 失败或 EOF 前无字节时返回负码。
+    ReadLine,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
         Self::Release,
         Self::Write,
+        Self::ReadLine,
     ];
 
     /// 宿主原语名；只在授权的 file 源内可调用。
@@ -68,6 +72,7 @@ impl FileOperation {
             Self::LoadedByte => "fileLoadedByte",
             Self::Release => "fileRelease",
             Self::Write => "fileWrite",
+            Self::ReadLine => "stdinReadLine",
         }
     }
 }
@@ -154,6 +159,7 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::LoadedSize | FileOperation::Release) => (&[B(Long)], B(Int)),
             Self::File(FileOperation::LoadedByte) => (&[B(Long), B(Int)], B(UByte)),
             Self::File(FileOperation::Write) => (&[B(String), Bytes], B(Int)),
+            Self::File(FileOperation::ReadLine) => (&[B(Int)], B(Long)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
