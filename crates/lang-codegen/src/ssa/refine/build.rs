@@ -40,6 +40,7 @@ pub(in crate::ssa) use named_rotation::nullable_recurrence;
 mod previous_pick;
 mod receiver_field_replace;
 mod result_propagation;
+mod safe_member;
 mod shared_wrapper;
 
 // Main's newer receipt protocols still import the pre-fold paths; the folded
