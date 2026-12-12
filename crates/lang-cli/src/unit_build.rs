@@ -78,6 +78,7 @@ pub(crate) enum SingleEntrySelection<'a> {
 pub(crate) enum UnitEntrySelection<'a> {
     Project {
         selector: &'a [String],
+        root_sources: &'a [SourceId],
         user_pair: Option<[SourceId; 2]>,
     },
     Single {
@@ -635,9 +636,11 @@ fn select_unit_entry(
     typed: &CompilationUnitTypes,
 ) -> Result<NativeUnitEntry, UnitBuildError> {
     match selection {
-        UnitEntrySelection::Project { selector, .. } => {
-            select_project_entry(selector, inputs, names, typed)
-        }
+        UnitEntrySelection::Project {
+            selector,
+            root_sources,
+            ..
+        } => select_project_entry(selector, root_sources, inputs, names, typed),
         UnitEntrySelection::Single { source, selection } => {
             select_single_entry(source, selection, names, typed)
         }
@@ -710,6 +713,7 @@ fn select_single_entry(
 
 fn select_project_entry(
     selector: &[String],
+    root_sources: &[SourceId],
     inputs: &[SourceUnitInput<'_>],
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
@@ -741,7 +745,12 @@ fn select_project_entry(
     let candidates = index
         .declarations()
         .iter()
-        .filter(|declaration| declaration.package() == package.id() && declaration.name() == name)
+        .filter(|declaration| {
+            declaration.package() == package.id()
+                && declaration.name() == name
+                && root_sources
+                    .contains(&index.source_units()[declaration.source_unit().index()].source_id())
+        })
         .collect::<Vec<_>>();
     if candidates.is_empty() {
         return Err(UnitBuildError::ProjectEntry(ProjectEntryError::Missing(

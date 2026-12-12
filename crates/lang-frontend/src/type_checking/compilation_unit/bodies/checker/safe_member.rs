@@ -49,8 +49,11 @@ impl BodyChecker<'_> {
         else {
             return Ok(None);
         };
-        if self.private_field_inaccessible(owner.declaration(), &field) {
-            return Ok(None);
+        if let Some((code, message)) =
+            self.member_access_error(source, owner.declaration(), field.visibility())
+        {
+            self.emit_member_access_error(code, message, name_span, field.span())?;
+            return Ok(Some(self.error_type()));
         }
         let substitutions = owner
             .type_parameters()

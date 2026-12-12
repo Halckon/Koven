@@ -3,6 +3,8 @@ use std::{error::Error, fmt, io, path::PathBuf};
 /// project manifest 或 filesystem provider 的失败。
 #[derive(Debug)]
 pub(crate) enum ProjectLoadError {
+    /// A local dependency or workspace membership violates the graph contract.
+    Graph(String),
     /// 调用方没有显式提供文件名为 `project.toml` 的 manifest。
     InvalidManifestFileName { path: PathBuf },
     /// manifest 或 source 内容不是 UTF-8。
@@ -109,6 +111,7 @@ impl ProjectLoadError {
 impl fmt::Display for ProjectLoadError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Graph(detail) => formatter.write_str(detail),
             Self::InvalidManifestFileName { path } => write!(
                 formatter,
                 "project manifest path must end with project.toml: {}",

@@ -103,8 +103,7 @@ pub(crate) struct RenameSourceInput<'a> {
     pub(crate) source_id: SourceId,
     pub(crate) source_unit: SourceUnitId,
     pub(crate) name: &'a str,
-    pub(crate) root: Option<&'a str>,
-    pub(crate) logical_path: Option<&'a str>,
+    pub(crate) descriptor: &'a UnitSourceDescriptor,
     pub(crate) text: &'a str,
 }
 
@@ -227,10 +226,7 @@ pub(crate) fn verify_rename_preserves_bindings(
             .add_source(input.name, rewritten)
             .map_err(|e| RenameError::Internal(e.to_string()))?;
         source_id_by_unit.insert(input.source_unit, source_id);
-        descriptors.push(match (input.root, input.logical_path) {
-            (Some(root), Some(path)) => UnitSourceDescriptor::new(root, path, source_id),
-            _ => UnitSourceDescriptor::memory_document(source_id),
-        });
+        descriptors.push(input.descriptor.user_source_with_id(source_id));
         for &(old_start, old_end) in unit_edits {
             let new_range = mapping
                 .get(&(old_start, old_end))

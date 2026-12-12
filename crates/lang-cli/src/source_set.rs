@@ -1,5 +1,5 @@
 //! Export the existing project loader's immutable base without invoking language analysis.
-use std::{ffi::OsString, fs, path::Path};
+use std::{collections::BTreeMap, ffi::OsString, fs, path::Path};
 
 use fluent_uri::enc::{EString, encoder::PathEncoder};
 use lang_frontend::name_resolution::validate_logical_path;
@@ -7,10 +7,16 @@ use serde_json::json;
 
 use crate::{format::CommandOutput, project::load_project_source_set};
 
-const USAGE: &str = "usage: kovenc source-set --project <project.toml>\n";
+const USAGE: &str = "usage: kovenc source-set --project <project.toml> [--graph]\n";
 
 /// Publish one complete ADR-0021 object only after all loader and URI conversions succeed.
 pub(super) fn execute(arguments: &[OsString]) -> CommandOutput {
+    let graph = arguments.last().is_some_and(|arg| arg == "--graph");
+    let arguments = if graph {
+        &arguments[..arguments.len() - 1]
+    } else {
+        arguments
+    };
     let manifest = if lang_cli_kernel::doc_and_source_set::classify_source_set_args(
         arguments.len(),
         arguments.first().is_some_and(|flag| flag == "--project"),
@@ -25,7 +31,7 @@ pub(super) fn execute(arguments: &[OsString]) -> CommandOutput {
             "error: expected explicit project manifest\n{USAGE}"
         ));
     };
-    match export(manifest) {
+    match export(manifest, graph) {
         Ok(bytes) => CommandOutput::success(bytes),
         Err(error) => CommandOutput {
             status: 1,
@@ -35,9 +41,11 @@ pub(super) fn execute(arguments: &[OsString]) -> CommandOutput {
     }
 }
 
-fn export(manifest: &Path) -> Result<Vec<u8>, String> {
+fn export(manifest: &Path, graph: bool) -> Result<Vec<u8>, String> {
     let project = load_project_source_set(manifest).map_err(|error| error.to_string())?;
-    let roots: Vec<_> = project.roots().iter().map(|root| root.identity()).collect();
+    if !graph && project.project_manifests().len() > 1 {
+        return Err("source-set v1 cannot represent project dependencies; use --graph".to_owned());
+    }
     let mut sources = Vec::with_capacity(project.sources().len());
     for source in project.sources() {
         validate_logical_path(source.logical_path()).map_err(|error| error.to_string())?;
@@ -50,16 +58,40 @@ fn export(manifest: &Path) -> Result<Vec<u8>, String> {
                 source.logical_path()
             ));
         }
-        sources.push(json!({
+        let mut item = json!({
             "root": source.root_identity(),
             "logicalPath": source.logical_path(),
             "uri": file_uri(source.presentation_path())?,
             "text": source.text(),
-        }));
+        });
+        if graph {
+            item["project"] = json!(source.owner());
+            item["root"] = json!({"project": source.owner(), "path": source.root_identity()});
+        }
+        sources.push(item);
     }
-    let snapshot = json!({
-        "schema": "koven.lsp.source-set", "version": 1, "roots": roots, "sources": sources,
-    });
+    let snapshot = if graph {
+        let mut roots_by_owner: BTreeMap<&str, Vec<_>> = BTreeMap::new();
+        for root in project.roots() {
+            roots_by_owner.entry(root.owner()).or_default().push(json!({
+                "project": root.owner(), "path": root.identity()
+            }));
+        }
+        let mut projects = Vec::new();
+        for (name, manifest_path) in project.project_manifests() {
+            let roots = roots_by_owner.remove(name.as_str()).unwrap_or_default();
+            projects.push(json!({
+                "name": name, "manifestUri": file_uri(manifest_path)?, "roots": roots,
+                "dependencies": project.direct_dependencies()[name]
+            }));
+        }
+        json!({"schema": "koven.project.source-graph", "version": 1, "rootProject": project.name(), "projects": projects, "sources": sources})
+    } else {
+        let roots: Vec<_> = project.roots().iter().map(|root| root.identity()).collect();
+        json!({
+            "schema": "koven.lsp.source-set", "version": 1, "roots": roots, "sources": sources,
+        })
+    };
     let mut output = serde_json::to_vec(&snapshot).map_err(|error| error.to_string())?;
     output.push(b'\n');
     Ok(output)

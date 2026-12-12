@@ -37,6 +37,6 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
-- 当前规范版本为 **v0.76**：完整继承 v0.75，定义安全调用 `?.` 并新增 L0175；参见[v0.76 启用账本](../archive/migrations/v0.76-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v076-启用边界)。
+- 当前规范版本为 **v0.76**：完整继承 v0.75，定义安全调用 `?.` 并新增 L0175，同时启用本地源码模块与项目可见性；参见[v0.76 启用账本](../archive/migrations/v0.76-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v076-启用边界)。
 - v0.71 之前（v0.34–v0.71）的逐版增量记录、历史快照与启用账本均已冻结归档，请从[历史规范索引](../archive/guides/README.md)与 [Archive](../archive/README.md) 追溯；规范启用不等于全部实现或验收完成。
 - 未获批准的条件借用结果、v2 动态分发 / `Shareable`、v3 协程及其他候选设计仍不得作为实现依据。

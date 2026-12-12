@@ -4,10 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     ast::{ExpressionId, TypeRefId},
-    name_resolution::{
-        DeclarationId, DeclarationVisibility, Namespace, SourceUnitId, UnitReferenceTarget,
-        UnitSymbolId,
-    },
+    name_resolution::{DeclarationId, Namespace, SourceUnitId, UnitReferenceTarget, UnitSymbolId},
     source::Span,
     type_checking::{
         BuiltinType, Capability, CompilationUnitTypeError, IntrinsicTypeConstructor, NominalKind,
@@ -92,6 +89,12 @@ impl BodyChecker<'_> {
                 .iter()
                 .filter(|callable| callable.name() == name && callable.has_body())
             {
+                if self
+                    .member_access_error(source, owner.declaration(), callable.visibility())
+                    .is_some()
+                {
+                    continue;
+                }
                 let mut candidate = self.source_member_candidate(callable, instance.clone())?;
                 if let Some((mode, _)) = candidate.receiver {
                     candidate.receiver = Some((mode, receiver));
@@ -106,6 +109,7 @@ impl BodyChecker<'_> {
 
     pub(super) fn symbol_candidate(
         &mut self,
+        source: SourceUnitId,
         symbol: UnitSymbolId,
         allow_implicit_receiver: bool,
     ) -> Result<Option<CallCandidate>, CompilationUnitTypeError> {
@@ -118,7 +122,10 @@ impl BodyChecker<'_> {
                 .companion_members()
                 .iter()
                 .find(|callable| callable.target() == UnitCallableTarget::Symbol(symbol))
-                .filter(|callable| self.member_visible(callable, nominal.declaration()))
+                .filter(|callable| {
+                    self.member_access_error(source, nominal.declaration(), callable.visibility())
+                        .is_none()
+                })
             {
                 return Ok(Some(CallCandidate::from_source(
                     UnitCallTarget::Symbol(symbol),
@@ -132,7 +139,10 @@ impl BodyChecker<'_> {
                 .members()
                 .iter()
                 .find(|callable| callable.target() == UnitCallableTarget::Symbol(symbol))
-                .filter(|callable| self.member_visible(callable, nominal.declaration()))
+                .filter(|callable| {
+                    self.member_access_error(source, nominal.declaration(), callable.visibility())
+                        .is_none()
+                })
                 .cloned()
             else {
                 continue;
@@ -253,7 +263,10 @@ impl BodyChecker<'_> {
                 .companion_members()
                 .iter()
                 .filter(|callable| callable.name() == name)
-                .filter(|callable| self.member_visible(callable, owner.declaration()))
+                .filter(|callable| {
+                    self.member_access_error(source, owner.declaration(), callable.visibility())
+                        .is_none()
+                })
                 .map(|callable| {
                     let UnitCallableTarget::Symbol(symbol) = callable.target() else {
                         unreachable!("companion callable signatures use source symbols")
@@ -276,7 +289,10 @@ impl BodyChecker<'_> {
                 .members()
                 .iter()
                 .filter(|callable| callable.name() == name)
-                .filter(|callable| self.member_visible(callable, nominal.declaration()))
+                .filter(|callable| {
+                    self.member_access_error(source, nominal.declaration(), callable.visibility())
+                        .is_none()
+                })
                 .cloned()
                 .collect::<Vec<_>>();
             let call_receiver_type = match self.signatures.types().get(receiver_type) {
@@ -402,10 +418,6 @@ impl BodyChecker<'_> {
             });
         self.signatures.types_mut().discard_after(checkpoint);
         result
-    }
-
-    fn member_visible(&self, callable: &UnitCallableSignature, owner: DeclarationId) -> bool {
-        callable.visibility() != DeclarationVisibility::Private || self.current_owner == Some(owner)
     }
 
     fn member_call_shape(&self, candidate: &CallCandidate) -> (usize, Vec<MemberCallShapeType>) {
