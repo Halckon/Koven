@@ -178,8 +178,8 @@ impl Builder<'_> {
     /// （`continue` 后下一轮 L0131）。只发出 own 实参会丢失其余检查（复审）。
     ///
     /// 帧由内向外处理：每帧先结束本帧为当前操作数开启的隐藏借用，再发出本帧的部分调用，内层部分
-    /// 调用因此仍与外层的保留冲突。部分调用不激活两阶段 receiver（前端只在调用时检查激活冲突），
-    /// receiver 单独作为不保留的 Inout 实参检查可用性与可写性；下标赋值晚检查的 receiver 只检查
+    /// 调用因此仍与外层的保留冲突。部分调用不激活两阶段 receiver（前端只在调用时检查激活冲突）：
+    /// receiver 单独作为不保留的 Inout 实参检查可用性与可写性，再以 Shared 保留留在其余实参中；下标赋值晚检查的 receiver 只检查
     /// 可用性（前端在跳转前报 L0131，可写性 L0134 在右值之后）。
     ///
     /// 返回在跳转路径上提前结束的隐藏借用；借用的开闭标记不分路径，跳转之后须由调用方经
@@ -215,9 +215,11 @@ impl Builder<'_> {
             );
             self.release_reserved(held);
             if receiver && !arguments.is_empty() {
-                let rest = (parameters.split_off(1), arguments.split_off(1));
-                self.partial_call(parameters, arguments, span);
-                (parameters, arguments) = rest;
+                // receiver 先单独检查可用性与可写性，再作为 Shared 保留留在其余实参中：与同根的
+                // Own/Inout 实参冲突（前端求值实参时即检查），与 Shared 实参不冲突，也不激活。
+                self.partial_call(vec![parameters[0]], vec![arguments[0]], span);
+                parameters[0].mode = Mode::Shared;
+                arguments[0].receiver = false;
             }
             self.partial_call(parameters, arguments, span);
         }

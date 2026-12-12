@@ -2131,4 +2131,6 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 - 部分调用带着两阶段 receiver 交给内核，内核做了激活检查（内核更严，`q.st3(q.n, return)`）。现在 receiver 单独作为不保留的 Inout 实参检查。
 - 下标赋值晚检查的 receiver 原先整个被跳过，可用性检查也随之丢失（静默丢失，`val k = m; m[2] = return`）。现在 receiver 以 Shared 留在部分调用中。
 
-修复后四项变异测出。复跑复审的全部探针批次后，与前端不一致的只剩几例循环中与两阶段 receiver 的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
+第三轮确认复审（新增 52 个探针）指出，receiver 拆成独立部分调用后，它与同根 Own/Inout 实参的保留冲突丢失（静默丢失，`x.sto(x, return)`）。现在 receiver 单独检查之后，仍以 Shared 保留留在其余实参中：Own/Inout 实参冲突，Shared 实参不冲突（`x.stb(x, return)` 前端接受）。复审者先在临时工作树上验证了这一改法，302 例中除这两例外输出逐字不变。
+
+修复后五项变异测出。复跑复审的全部探针批次后，与前端不一致的只剩几例循环中与两阶段 receiver 的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。

@@ -14,6 +14,9 @@ use koven_offline_kernel::Failure;
 
 const PRE: &str = "class Res(val n: Int) {\n\
     inout fun step(b: Int) {}\n\
+    inout fun sto(own a: Res, b: Int) {}\n\
+    inout fun stio(inout a: Res, b: Int) {}\n\
+    inout fun stb(a: Res, b: Int) {}\n\
 }\n\
 fun look(r: Res): Unit {}\n\
 fun eat(own r: Res): Unit {}\n\
@@ -178,6 +181,16 @@ fn partial_calls_keep_outer_reservations_and_do_not_activate_receivers() {
             "fun f(own r: Res, c: Boolean) { var q = Q(1); q.st3(q.n, return) }",
             None,
         ),
+        // 两阶段 receiver 在实参求值期间保留：同根的 Own/Inout 实参冲突（前端 L0135），Shared 实参不冲突。
+        (
+            "fun f(own r: Res) { var x = r; x.sto(x, return) }",
+            Some(("LOAN_CONFLICT", 37)),
+        ),
+        (
+            "fun f(own r: Res) { var x = r; x.stio(&x, return) }",
+            Some(("LOAN_CONFLICT", 38)),
+        ),
+        ("fun f(own r: Res) { var x = r; x.stb(x, return) }", None),
         (
             "fun f(own r: Res) { var m = mutableMapOf<Int, Res>(); m[1] = r; val k = m; m[2] = return }",
             Some(("LOAN_UNAVAILABLE", 75)),
