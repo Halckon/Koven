@@ -343,7 +343,8 @@ impl SourceUnit {
         self.key.root().and_then(SourceRootIdentity::project_name)
     }
     /// 检查导出声明所属项目是否在当前源的直接可见域内。
-    pub(crate) fn can_name_project(&self, target: &Self) -> bool {
+    #[must_use]
+    pub fn can_name_project(&self, target: &Self) -> bool {
         match (self.project_name(), target.project_name()) {
             (Some(caller), Some(owner)) => {
                 caller == owner || self.direct_dependencies.contains(owner)
@@ -352,7 +353,8 @@ impl SourceUnit {
         }
     }
     /// 项目边界与 private 的词法条件分别检查。
-    pub(crate) fn can_access(
+    #[must_use]
+    pub fn can_access(
         &self,
         target: &Self,
         visibility: DeclarationVisibility,

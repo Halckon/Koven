@@ -203,6 +203,7 @@ subgraph Gactive["现行 active"]
   S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
   S0926["S0926<br/>koven.io.File 便利文件读写"]
   S0927["S0927<br/>工作区与本地源码模块"]
+  S0928["S0928<br/>编辑器消费本地模块源码图"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -402,6 +403,7 @@ S0918 --> S0919
 S0920 --> S0921
 S0920 --> S0922
 S0921 --> S0922
+S0927 --> S0928
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -631,6 +633,7 @@ ARCH --> S0872
 | SPEC-0925 | active | [0925-v1-program-sanitizers.md](active/0925-v1-program-sanitizers.md) |
 | SPEC-0926 | active | [0926-file-io.md](active/0926-file-io.md) |
 | SPEC-0927 | active | [0927-workspace-local-modules.md](active/0927-workspace-local-modules.md) |
+| SPEC-0928 | active | [0928-lsp-project-source-graph.md](active/0928-lsp-project-source-graph.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

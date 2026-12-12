@@ -130,6 +130,16 @@ impl UnitSourceDescriptor {
         }
     }
 
+    /// 使用重分析时新登记的 SourceId，保留原 source key、项目与直接依赖。
+    #[must_use]
+    pub fn user_source_with_id(&self, source_id: SourceId) -> Self {
+        Self {
+            source_id,
+            embedded_support: false,
+            ..self.clone()
+        }
+    }
+
     /// 返回原 SourceMap 中的源码身份。
     #[must_use]
     pub const fn source_id(&self) -> SourceId {

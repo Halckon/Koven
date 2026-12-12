@@ -23,7 +23,7 @@ impl fmt::Display for WorkspaceManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(message) => f.write_str(message),
-            Self::MultiProject => f.write_str("multi-project analysis is not supported by --workspace-manifest; use kovenc check --project or --workspace"),
+            Self::MultiProject => f.write_str("multi-project analysis requires initializationOptions.koven.sourceGraph; use kovenc source-set --project <member/project.toml> --graph"),
         }
     }
 }

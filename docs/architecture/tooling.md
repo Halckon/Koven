@@ -57,14 +57,14 @@ Member本身的最终类型仍检查，动态receiver及实参不会因该恢复
 
 `lang-lsp` 是标准 stdio server，声明 UTF-16 坐标、实时诊断及完整 IDE 语义能力（`definition`、`typeDefinition`、`implementation`、`references`、`documentHighlight`、`hover`、`documentSymbol`、`workspace/symbol`、`completion` 含 `.` 恢复/自动导入/Snippet、`signatureHelp`、`inlayHint`、`prepareRename`/`rename`、`codeAction` 含自动导入/`L0101` 接口实现/未使用导入清理/显式类型标注、`foldingRange`、`semanticTokens/full` 与 `full/delta` 及 `formatting`）。
 
-它有两种明确模式：
+语言服务器支持单文档及编译单元会话。
 
 - 默认单文档：每个 URI 以原 SourceId 与 `MemoryDocument` 进入共同 Unit names/raw types/ownership，
   URI 只作展示，不充当 root/path；同轮完整诊断与导航交 `UnitAnalysisSnapshot`，无旧 checker fallback；
   raw 错误不伪造执行资格，健康输入仍保真实上游资格，宿主只用既有 builtin 环境；
-- `koven.sourceSet` version 1：初始化 payload 提供 immutable base sources，open/change 形成 overlay，每次候选更新重建共同 compilation-unit snapshot，其名称前缀由 frontend `UnitNameSnapshot` 拥有；另提供显式 opt-in `--workspace-manifest`（未提供 `koven.sourceSet` 时从 `workspaceFolders`/`rootUri` 加载 `project.toml`，source-roots 外单文件回退单文档分析；启用增量 `TextDocumentSyncKind::INCREMENTAL`、`textDocument/didSave` 基线刷新及 `workspace/didChangeWatchedFiles` 外部文件/manifest 热重载）与 `--diagnostic-context`（在诊断首行附加出错短源码片段），无参数启动严格保持既有 ADR-0021 FULL sync 行为。
+- `koven.sourceSet` version 1：初始化 payload 提供 immutable base sources，open/change 形成 overlay，每次候选更新重建共同 compilation-unit snapshot，其名称前缀由 frontend `UnitNameSnapshot` 拥有；另提供显式 opt-in `--workspace-manifest`（未提供显式源码输入时从 `workspaceFolders`/`rootUri` 加载 `project.toml`，source-roots 外单文件回退单文档分析；启用增量 `TextDocumentSyncKind::INCREMENTAL`、`textDocument/didSave` 基线刷新及 `workspace/didChangeWatchedFiles` 外部文件/manifest 热重载）与 `--diagnostic-context`（在诊断首行附加出错短源码片段），无参数启动严格保持既有 ADR-0021 FULL sync 行为。
 
-显式 workspace-manifest 模式遇到依赖或 workspace 配置会报告不支持，热重载时会撤回原诊断并要求重新初始化。source-set 模式不读取磁盘。`unit_session` 组合唯一名称 owner，后续阶段借其 sources/inputs 与
+多模块客户端以所选成员执行 `kovenc source-set --project <manifest> --graph`，把 stdout 的 JSON 对象放入 `initializationOptions.koven.sourceGraph`；会话保留每个文件的项目归属和直接依赖，并以打开文档覆盖图中的文本。显式图与 `sourceSet` 互斥。磁盘发现模式遇到多模块清单会提示改用显式图。`unit_session` 组合唯一名称 owner，后续阶段借其 sources/inputs 与
 validated_names；同次 standard_environments 的 type 半边留宿主。names recovery 保留有效导航，
 typed diagnostics 先由宿主收集，再调用同一 `analyze_basic_unit_ownership`；成功以
 `into_types()` 保存原 typed 而不克隆，NotBasic 取回原 boxed recovery。const（包括仅声明未读）

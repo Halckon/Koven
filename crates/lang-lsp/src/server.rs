@@ -607,6 +607,9 @@ fn handle_unit_notification_with_options(
         DidSaveTextDocument::METHOD => {
             let params: DidSaveTextDocumentParams = serde_json::from_value(notification.params)?;
             let uri = &params.text_document.uri;
+            if session.is_graph() {
+                return Ok(());
+            }
             let saved_text = params
                 .text
                 .or_else(|| session.overlay_text(uri).map(str::to_owned))

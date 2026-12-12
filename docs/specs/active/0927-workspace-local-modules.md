@@ -30,7 +30,7 @@
 | 1B 编译边界 | 前端独立于磁盘，以有归属的源和直接边检查 package、顶层与成员可见性 | 同项目 internal 可用；跨项目拒绝；A→B→C 的传递引用和直接边变化可区分 |
 | 1C 工具入口 | workspace 成员调度、专用图导出、旧 LSP 模式识别 | `check` 可遍历或限定成员，`run/build` 明确选择一个成员，旧协议结构保持 |
 | 2 编译整合 | 汇合 1A/B/C，一个成员、一个闭包、一个 object | 两个应用独立 build/run，共享库只改一处即可看到新结果；库 entry 与库 root 内的新 .ko 输出被拒 |
-| 3 编辑器与生态 | 后继 Spec 根据同一图支持有归属的编辑器会话、依赖变更与 overlay 刷新；对接 M1-S4 | CLI/IDE 诊断、定义与用户测试结果一致，双宿主执行；另记交付证据 |
+| 3 编辑器与生态 | [SPEC-0928](0928-lsp-project-source-graph.md) 接入所选项目的源码图及文档 overlay；后续接入清单变更与 M1-S4 | CLI/IDE 诊断、定义与用户测试结果一致，双宿主执行；另记交付证据 |
 
 可运行样例采用 [workspace 根清单](../../../crates/lang-cli/tests/fixtures/local-workspace/project.toml)、[report](../../../crates/lang-cli/tests/fixtures/local-workspace/apps/report/project.toml)、[audit](../../../crates/lang-cli/tests/fixtures/local-workspace/apps/audit/project.toml) 和 [textkit](../../../crates/lang-cli/tests/fixtures/local-workspace/libs/textkit/project.toml)。两个应用分别以 Int 和 Boolean 调用同一公开泛型函数；库通过自己的 internal 函数返回修订文本。在样例根目录执行：
 

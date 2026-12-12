@@ -42,7 +42,10 @@ pub(super) fn add_missing_interface_member_actions(
 ) -> Result<(), PositionMappingError> {
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut handled_decls: BTreeSet<DeclarationId> = BTreeSet::new();
-    for diag in snapshot.diagnostics() {
+    let graph = names.index().source_units()[source_unit.index()]
+        .project_name()
+        .is_some();
+    'diagnostic: for diag in snapshot.diagnostics() {
         let diag_code = diag.code().to_string();
         if (diag_code != MISSING_INTERFACE_MEMBER_CODE
             && diag_code != CONFLICTING_INTERFACE_DEFAULT_CODE)
@@ -257,20 +260,26 @@ pub(super) fn add_missing_interface_member_actions(
                     }
                 }
                 let renamed_opt = (!renamed_tps.is_empty()).then_some(&renamed_tps);
-                let mut params = Vec::with_capacity(member.parameters().len());
-                for p in member.parameters() {
-                    let pname = p.name().unwrap_or("_");
-                    let pty = format_type_in_scope(
-                        p.ty(),
+                let mut complete_signature = true;
+                let mut spell_type = |ty| {
+                    let spelling = format_type_in_scope(
+                        ty,
                         typed,
                         names,
+                        source_unit,
                         visible_types,
                         Some(&substitutions),
                         renamed_opt,
                         true,
                         0,
-                    )
-                    .unwrap_or_else(|| "Any".to_owned());
+                    );
+                    complete_signature &= spelling.is_some();
+                    spelling
+                };
+                let mut params = Vec::with_capacity(member.parameters().len());
+                for p in member.parameters() {
+                    let pname = p.name().unwrap_or("_");
+                    let pty = spell_type(p.ty()).unwrap_or_else(|| "Any".to_owned());
                     let mode_prefix = match p.mode() {
                         ParameterMode::Value => "own ",
                         ParameterMode::Borrow => "",
@@ -278,17 +287,7 @@ pub(super) fn add_missing_interface_member_actions(
                     };
                     params.push(format!("{mode_prefix}{pname}: {pty}"));
                 }
-                let ret = format_type_in_scope(
-                    member.return_type(),
-                    typed,
-                    names,
-                    visible_types,
-                    Some(&substitutions),
-                    renamed_opt,
-                    true,
-                    0,
-                )
-                .unwrap_or_else(|| "Unit".to_owned());
+                let ret = spell_type(member.return_type()).unwrap_or_else(|| "Unit".to_owned());
                 let receiver_prefix = match member.receiver().map(|r| r.mode()) {
                     Some(ParameterMode::Value) => "own ",
                     Some(ParameterMode::Inout) => "inout ",
@@ -307,17 +306,11 @@ pub(super) fn add_missing_interface_member_actions(
                                 .or_else(|| symbol_name_in_unit(names, tp_sym))
                                 .unwrap_or_else(|| "T".to_owned());
                             match typed.signatures().type_parameter(tp_sym).map(|d| d.bound()) {
-                                Some(UnitTypeParameterBound::Interface(b)) => format_type_in_scope(
-                                    b,
-                                    typed,
-                                    names,
-                                    visible_types,
-                                    Some(&substitutions),
-                                    renamed_opt,
-                                    true,
-                                    0,
-                                )
-                                .map_or_else(|| tp_name.clone(), |s| format!("{tp_name} : {s}")),
+                                Some(UnitTypeParameterBound::Interface(b)) => spell_type(b)
+                                    .map_or_else(
+                                        || tp_name.clone(),
+                                        |s| format!("{tp_name} : {s}"),
+                                    ),
                                 Some(UnitTypeParameterBound::Capability(c)) => {
                                     format!("{tp_name} : {c:?}")
                                 }
@@ -327,6 +320,10 @@ pub(super) fn add_missing_interface_member_actions(
                         .collect();
                     format!("<{}> ", tp_names.join(", "))
                 };
+                // A graph edit must be able to name every type in the contract, including bounds.
+                if graph && !complete_signature {
+                    continue 'diagnostic;
+                }
                 let ret_clause = match member.result_source() {
                     CallableResultSource::Borrow(contract) => {
                         let origin = match contract.origin() {
