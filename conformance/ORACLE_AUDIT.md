@@ -300,14 +300,14 @@
 | 路线图条目 ID | 路线图条目标题 | 状态 | 关联 Probe 总数 | 阻塞的 Probe 列表 |
 |---|---|---|---:|---|
 | `N04` | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | `partial` | 1 | `p27_thread` |
-| `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `partial` | 1 | `p27_thread` |
+| `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `done` | 1 | `p27_thread` |
 
 ### 3.1 路线图阻塞项解封收益分析（单阻塞独立解封 vs 联合阻塞与 P2 门槛贡献，2 Blockers）
 
 | 路线图条目 | 阶段 | 状态 | 独立解封 Probe (`sole_probes`) | 联合阻塞 Probe (`co_probes`) | P2 A 组贡献数 | 关联 V1 验收程序 |
 |---|---|---|---|---|---:|---|
 | `N04` | `P2` | `partial` | 0 | 1 (`p27_thread`) | 1 | - |
-| `T1` | `P4` | `partial` | 0 | 1 (`p27_thread`) | 1 | - |
+| `T1` | `P4` | `done` | 0 | 1 (`p27_thread`) | 1 | - |
 
 ### 3.2 路线图阶段（`P2` → `P3` → `P4`）递进解封与里程碑投射矩阵
 

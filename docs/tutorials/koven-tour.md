@@ -2,8 +2,8 @@
 
 > **性质**：当前教程 · **状态**：current · **读取时机**：运行最小示例时 · **唯一真源**：本页源码，Guide 定义语义
 
-本页依据现行 [Guide v0.66](../guide/README.md)，展示已验的能力组合。每个具名 Koven fence 都已在库存登记。
-可执行与诊断示例有输出合同；`planned-thread` 仅登记状态和原因，尚无输出合同，不计通过。
+本页依据现行 [Guide](../guide/README.md)，展示已验的能力组合。每个具名 Koven fence 都已在库存登记。
+可执行与诊断示例都有输出合同。
 单文件例使用 `kovenc build source.ko -o program`，运行生成产物，再使用 `kovenc run source.ko`。
 输出合同见 `examples.json`；尚未执行的恢复验收不会标为通过。
 
@@ -540,6 +540,93 @@ fun main(): Unit {
 }
 ```
 
+## safe-call
+
+`p?.x` 在 receiver 为 null 时整体得 null，不为 null 时读取字段；结果类型为可空，常与 Elvis
+`?:` 一起给出缺省值。当前 native 覆盖读取 `Copyable` 存储字段（Guide 09；MoveOnly 字段报 L0175）。
+
+```koven safe-call
+class Point(val x: Int, val y: Int)
+
+fun describe(p: Point?): String {
+    val x = p?.x ?: -1
+    return "x=${x}"
+}
+
+fun main(): Unit {
+    val some: Point? = Point(3, 4)
+    println(describe(some))
+    println(describe(null))
+}
+```
+
+## file-io
+
+`koven.io.File` 的便利读写返回 `Result`，失败时 `IoError` 携带种类、操作名与原路径（Guide 13）。
+`readText` 的第二个参数是字节上限，超出时报 `LimitExceeded` 而不是截断。相对路径相对于进程当前目录。
+
+```koven file-io
+import koven.io.File
+import koven.io.IoError
+import koven.io.IoErrorKind
+
+fun save(path: String, text: String): String {
+    val result = File.writeText(path, text)
+    return when (result) {
+        is Ok -> "saved"
+        is Err -> "save failed"
+    }
+}
+
+fun reason(error: IoError): String {
+    if (error.kind == IoErrorKind.NotFound) { return "not found" }
+    return "read failed"
+}
+
+fun load(path: String): String {
+    val result = File.readText(path, 64)
+    return when (result) {
+        is Ok -> "read: " + result.success
+        is Err -> reason(result.error)
+    }
+}
+
+fun main(): Unit {
+    println(save("note.txt", "hello file"))
+    println(load("note.txt"))
+    println(load("missing.txt"))
+}
+```
+
+## thread-channel
+
+受限线程与 channel 位于 `koven.concurrent`，须显式 import（Guide 13）。`thread(move { })`
+把捕获的发送端所有权移入线程；`join()` 取回线程结果。`receive()` 返回可空值，全部发送端
+释放且队列为空时得 null。`Thread` 是资源类型，未显式 `join()` 时在作用域末尾隐式 join。
+
+```koven thread-channel
+import koven.concurrent.*
+
+fun main(): Unit {
+    val (sender, receiver) = channel<String>()
+    val worker: Thread<Int> = thread(move {
+        sender.send("one")
+        sender.send("two")
+        return 2
+    })
+    val sent = worker.join()
+    var i = 0
+    while (i < sent) {
+        val item = receiver.receive()
+        if (item != null) { println(item) }
+        i = i + 1
+    }
+    println("sent ${sent}")
+    val rest = receiver.receive()
+    if (rest == null) { println("closed") }
+}
+```
+
 ## parse-setting
 
 `parseSetting` 对外返回 `Result<Long, SettingError>`。解析失败时，`when` 将原始
@@ -668,14 +755,6 @@ fun moves(own resource: Resource): Unit {
 fun main(): Unit {}
 fun invalid(): Int = 1
 ```
-
-## planned-thread
-
-```koven planned-thread
-fun main(): Unit { thread(move { println("thread") }).join() }
-```
-
-本例属于 planned，不宣称当前 CLI 可执行。
 
 ## gap-scope-branch
 

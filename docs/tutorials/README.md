@@ -2,17 +2,17 @@
 
 > **性质**：教程入口 · **状态**：current · **读取时机**：学习可执行的 Koven 示例时 · **唯一真源**：本目录
 
-[当前 Koven tour](koven-tour.md)依据 [Guide v0.63](../guide/README.md)，以可执行示例展示已验的能力组合。教程具名示例的源码存放在 Markdown。
+[当前 Koven tour](koven-tour.md)依据[现行 Guide](../guide/README.md)，以可执行示例展示已验的能力组合。教程具名示例的源码存放在 Markdown。
 `examples.json` 保存这些示例的完整输出合同，`scripts/check_tutorial.py` 使用真实 CLI 验收。
 跨文件合同按路径引用本页 fence ID，自动生成现行 project manifest；源码不在 JSON 重复。
-定向验收可重复传入 `--example ID`。CI 默认选择 24 个正例和 5 个负例，共 40 组执行合同（第 23 项 `numbers-and-text` 见 SPEC-0888，第 24 项 `equatable-bound` 见 SPEC-0899）。
+定向验收可重复传入 `--example ID`。CI 默认选择 27 个正例和 5 个负例，共 43 组执行合同（第 23 项 `numbers-and-text` 见 SPEC-0888，第 24 项 `equatable-bound` 见 SPEC-0899，第 25–27 项 `safe-call`、`file-io`、`thread-channel` 见 SPEC-0937）。
 `parameter-report` 的四组 argv 共用一份三文件源码，每组执行 build、直接运行产物和 run。
 `argv-word-frequency` 共九组，第九组核对 32 种词的增长、覆盖与首次顺序。原 17 项由 0262/0268 提供双宿主证据。
 原新增5项及当时22项完整选集的双宿主实际证据见 [SPEC-0271](../archive/specs/0271-tour-combination-coverage.md)；PR49实现head已通过双宿主CI。第23项及本轮23项完整选集已在PR50实现head通过双宿主CI，验收见0273。
 argv词频及decimal/非法UTF-8边界已在PR52实现head通过双宿主各37条真实命令；
 完整字节账本见[0274验收](../archive/specs/0274-argv-word-frequency.md#9-双宿主实际验收与归档2026-10-05)。
 Map 两遍改写及新增增长病例已由 [SPEC-0295](../archive/specs/0295-map-argv-word-frequency.md) 的 PR74 实现 head 双宿主各40命令验收，保留原37命令合同；原始字节与最终交付状态见[账本](https://github.com/Halckon/Koven/blob/8c6907c238cc0e040bed4541203e450a5f53552b/docs/development/evidence/map-word-frequency-0295/delivery.json)。
-仅线程native仍为planned，不计通过；`gap-scope-branch`由 [SPEC-0273](../archive/specs/0273-control-body-resource-cleanup.md) 修复并进入实际执行合同。
+原 `planned-thread` 已由 SPEC-0937 改为可执行的 `thread-channel`，当前没有 planned 示例；`gap-scope-branch`由 [SPEC-0273](../archive/specs/0273-control-body-resource-cleanup.md) 修复并进入实际执行合同。
 编排mock测试本身不作为实际CLI证据。
 历史教程保留在 archive，不代表当前实现。planned 示例不计入通过。
 

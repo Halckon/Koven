@@ -24,7 +24,7 @@ class TutorialContracts(unittest.TestCase):
     def test_fixed_branch_resource_case_executes_full_public_cli_contract(self):
         examples = {row['id']: row for row, _ in TUTORIAL.load_examples()}
         self.assertEqual(examples['gap-scope-branch']['status'], 'executable')
-        self.assertEqual(examples['planned-thread']['status'], 'planned')
+        self.assertEqual(examples['thread-channel']['status'], 'executable')
         calls = []
 
         def record(command, expected, directory):
@@ -35,7 +35,7 @@ class TutorialContracts(unittest.TestCase):
             calls.append((command, expected, directory))
 
         with mock.patch.object(TUTORIAL, 'assert_output', side_effect=record):
-            TUTORIAL.check(Path('/test-cli'), ['planned-thread', 'gap-scope-branch'])
+            TUTORIAL.check(Path('/test-cli'), ['gap-scope-branch'])
         self.assertEqual(len(calls), 3, 'the repaired case must build, execute artifact, and run')
         self.assertEqual(calls[0][0], ['/test-cli', 'build', 'source.ko', '-o', 'program'])
         self.assertEqual(calls[0][1], {'exit': 0, 'stdout': '', 'stderr': ''})
