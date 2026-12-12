@@ -3,19 +3,110 @@
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{
-        LoanKind, UnitIterationOwnershipPlan, UnitIterationSourceAccess, UnitLoanTarget,
-        UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+        LoanKind, OwnershipBindingKind, UnitIterationOwnershipPlan, UnitIterationSourceAccess,
+        UnitLoanTarget, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
     parser::Expression,
     type_checking::{
-        UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
-        UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitExpressionId, UnitTypeKind,
+        BuiltinType, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallReceiverOrigin,
+        UnitExpressionId, UnitTypeKind,
     },
 };
 
 use super::RefineInputs;
 
 impl RefineInputs<'_> {
+    /// An evaluated String fragment borrowing one field from a class place.
+    /// Temporary/nullable receivers, arbitrary projection chains, and Inout are
+    /// not covered by this specific interpolation admission.
+    pub(super) fn interpolated_class_string_field(&self, operand: UnitExpressionId) -> bool {
+        self.interpolated_class_string_field_inner(operand)
+            .is_some()
+    }
+
+    fn interpolated_class_string_field_inner(&self, operand: UnitExpressionId) -> Option<()> {
+        if operand.source_unit() != self.source_unit
+            || self.owned.interpolation_operand_completes(operand) != Some(true)
+        {
+            return None;
+        }
+        let ungroup = |expression| {
+            crate::ssa::borrow_result_support::ungroup(self.parsed, expression, self.span).ok()
+        };
+        let arg = UnitExpressionId::new(self.source_unit, ungroup(operand.expression())?);
+        let projection = self.typed.aggregate_projection(arg)?;
+        let ty = self.concrete(projection.ty())?;
+        if projection.expression() != arg
+            || projection.kind() != UnitAggregateProjectionKind::Field
+            || self.concrete(self.typed.expression_type(arg)?) != Some(ty)
+            || self.typed.types().get(ty) != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+        {
+            return None;
+        }
+        let parent = match projection.receiver() {
+            UnitAggregateProjectionReceiver::This(declaration) => {
+                self.receiver
+                    .filter(|receiver| {
+                        receiver.owner == declaration && receiver.mode == ParameterMode::Borrow
+                    })?
+                    .ty
+            }
+            UnitAggregateProjectionReceiver::Expression(receiver) => {
+                if receiver.source_unit() != self.source_unit {
+                    return None;
+                }
+                let root = ungroup(receiver.expression())?;
+                let root_id = UnitExpressionId::new(self.source_unit, root);
+                if self.typed.non_null_use(receiver).is_some()
+                    || self.typed.non_null_use(root_id).is_some()
+                {
+                    return None;
+                }
+                let ty = self.concrete(self.typed.expression_type(receiver)?)?;
+                let node = self.parsed.ast().expressions().get(root).ok()?;
+                match node.payload() {
+                    Expression::This => {
+                        self.receiver.filter(|receiver| {
+                            receiver.mode == ParameterMode::Borrow && receiver.ty == ty
+                        })?;
+                    }
+                    Expression::Name => {
+                        let span = node.span();
+                        let symbol = *self.references.get(&(span.start(), span.end()))?;
+                        if self.concrete(self.typed.symbol_type(symbol)?) != Some(ty)
+                            || !(self.owned.binding_kind(symbol)
+                                == Some(OwnershipBindingKind::Shared)
+                                || self
+                                    .owned
+                                    .formed_owned_locals()
+                                    .binary_search(&symbol)
+                                    .is_ok())
+                        {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+                ty
+            }
+        };
+        let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(parent)? else {
+            return None;
+        };
+        let class = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?;
+        (class.kind() == NominalKind::Class
+            && class
+                .fields()
+                .iter()
+                .any(|field| field.symbol() == projection.field()))
+        .then_some(())
+    }
+
     /// Matches a sequential provider against a single field of a named, owned Result.Ok.
     pub(super) fn result_success_iteration_field(
         &self,

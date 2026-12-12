@@ -15,6 +15,7 @@ mod map;
 mod named_owned_forward;
 pub(super) mod named_route;
 mod nullable_when;
+mod ordinary_class_return;
 mod owned_receiver_sequence_route;
 mod pending_callback_exit;
 mod range_borrow;

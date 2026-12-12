@@ -190,6 +190,7 @@ subgraph Gactive["现行 active"]
   S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
   S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
+  S0934["S0934<br/>普通 class 的字段返回清理与 String 插值借用"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -203,8 +204,10 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
+S0341 --> S0934
 S0368 --> S0731
 S0368 --> S0785
+S0368 --> S0934
 S0392 --> S0788
 S0567 --> S0805
 S0567 --> S0807
@@ -594,6 +597,7 @@ ARCH --> S0872
 | SPEC-0912 | active | [0912-inout-lambda-parameters.md](active/0912-inout-lambda-parameters.md) |
 | SPEC-0913 | active | [0913-string-builder.md](active/0913-string-builder.md) |
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](active/0914-lambda-tail-inference.md) |
+| SPEC-0934 | active | [0934-ordinary-class-return-and-string-interpolation.md](active/0934-ordinary-class-return-and-string-interpolation.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

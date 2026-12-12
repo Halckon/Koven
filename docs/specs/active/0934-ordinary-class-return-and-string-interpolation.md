@@ -1,0 +1,26 @@
+# SPEC-0934：普通 class 的字段返回清理与 String 插值借用
+
+> **性质**：实现合同与验收账本 · **状态**：in-progress · **读取时机**：维护普通 Unit 字段读取与 Refine 路由时 · **唯一真源**：本实现切片
+
+| 字段 | 值 |
+|---|---|
+| 状态 | in-progress |
+| 所属 Phase | 4（Unit → typed SSA Refine） |
+| 语言规范 | [Guide 所有权](../../guide/10-ownership-borrowing-drop.md)、[Guide 表达式](../../guide/04-expressions-operators.md) |
+| 前置 Spec | [SPEC-0341](0341-shared-lowering-core.md)、[SPEC-0368](0368-text-byte-foundation.md) |
+| 语言语义变更 | 否 |
+
+## 范围
+
+- 已通过普通 subset 的标量 class 字段返回，只有同源、已形成并为当前 callable 所知的普通非资源类局部 owner，且核对该字段读取结束或本次 return 的唯一真实 Named drop 时，才可作为 Refine 路由触发。复用现有返回和清理 lowering，不制造析构，也不据初始化历史断言跨路径存活。
+- 普通 class 的直接 String 字段插值按统一字段投影借用和现有文本拼接流程处理。接收者仅限已形成的同源自有局部、共享 Borrow 形参、Borrow `this`；核对字段符号、类型及读取和形成事实。片段按来源顺序求值，仅在追加到 builder 后结束临时的字段借用，不结束从调用方收到的父借用。
+
+不覆盖资源字段提前返回、临时/可空/链式接收者、Inout 接收者或一般插值扩张。不改 Guide、Socket、IO2 或 ABI。
+
+## 验收
+
+- `cargo test -p lang-codegen --lib ordinary_class_early_return`：单文件、跨文件和内存输入均查询真实函数 Refine 路由与 SSA verifier；两条返回边先读后清理，并核对真实原生分配/回收身份和输出。
+- `cargo test -p lang-codegen --lib interpolation_class_string`：插值只关闭临时字段贷款，继续保持传入父借用。
+- `cargo test -p lang-cli --test project_cli interpolation_class_string`：默认单文件和真实项目入口，核对自有局部、Borrow 形参、显式/隐式 Borrow `this` 的输出和片段副作用顺序。
+
+独立 Linux 候选的上述 3 项定向回归已通过，不含 #816、#823 或 #824。待当前 PR 合并候选的双平台 CI 与评审。

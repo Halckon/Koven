@@ -13,6 +13,8 @@ mod enum_case_borrow;
 mod checked_integer_conversion;
 #[path = "project_cli/integer_range.rs"]
 mod integer_range;
+#[path = "project_cli/interpolation_class_string.rs"]
+mod interpolation_class_string;
 #[path = "project_cli/numeric_iteration.rs"]
 mod numeric_iteration;
 #[path = "project_cli/while_flow.rs"]

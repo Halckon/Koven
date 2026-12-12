@@ -589,9 +589,12 @@ impl Checker<'_, '_> {
                     value.is_some_and(|value| self.carrier_return_body(expression, value))
                 } else {
                     value.is_none_or(|value| {
-                        self.expression(value)
-                            || self.returned_nullable_owner(value)
-                            || self.returned_result_case(value)
+                        if self.expression(value) {
+                            self.migrated |= self.return_retires_closed_class(expression, value);
+                            true
+                        } else {
+                            self.returned_nullable_owner(value) || self.returned_result_case(value)
+                        }
                     })
                 }
             }
@@ -674,6 +677,9 @@ impl Checker<'_, '_> {
         let admitted = match self.inputs.builtin_display(target, ty) {
             Some(BuiltinType::String) => {
                 self.borrowed_string_name(expression)
+                    || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
+                        && self.inputs.interpolated_class_string_field(operand)
+                        && self.field_loan_receiver(expression, true) == Some(ty))
                     || (self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
                         && self
                             .inputs
