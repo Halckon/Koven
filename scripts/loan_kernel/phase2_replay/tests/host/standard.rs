@@ -19,7 +19,7 @@ use lang_frontend::{
 const ROOT: &str = "koven-std";
 
 /// CLI 追加的标准源码（`display` 由前端 `append_builtin_display` 在 text 之后追加）。
-pub(crate) const SOURCES: [(&str, &str); 10] = [
+pub(crate) const SOURCES: [(&str, &str); 11] = [
     (
         "koven/algorithms/ranges.ko",
         include_str!("../../../../../crates/lang-std/koven/algorithms/ranges.ko"),
@@ -59,6 +59,10 @@ pub(crate) const SOURCES: [(&str, &str); 10] = [
     (
         "koven/io/file.ko",
         include_str!("../../../../../crates/lang-std/koven/io/file.ko"),
+    ),
+    (
+        "koven/net/net.ko",
+        include_str!("../../../../../crates/lang-std/koven/net/net.ko"),
     ),
 ];
 
@@ -185,6 +189,11 @@ fn authorize(
         "koven/io/file.ko" => {
             types.authorize_text_source(sources, id).map_err(message)?;
             types.authorize_file_source(sources, id).map_err(message)
+        }
+        // SPEC-0927：与 CLI 一致，net 源独占 NetHandle 与 socket 原语。
+        "koven/net/net.ko" => {
+            names.authorize_net_source(sources, id).map_err(message)?;
+            types.authorize_net_source(sources, id).map_err(message)
         }
         other => Err(format!("unknown standard source {other}")),
     }

@@ -167,6 +167,15 @@ impl Checker<'_, '_> {
                     || self.map_kv_seen(ty, active).is_some()
                     || self.thread_type_seen(ty, active)
                     || self.channel_endpoint_type_seen(ty, active)
+                    // SPEC-0927：宿主 socket token，只在授权标准源中出现。
+                    || matches!(
+                        self.kind(ty),
+                        Some(UnitTypeKind::Intrinsic {
+                            constructor:
+                                lang_frontend::type_checking::IntrinsicTypeConstructor::NetHandle,
+                            ..
+                        })
+                    )
             }
         }
     }

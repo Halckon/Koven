@@ -15,6 +15,8 @@ mod channel;
 mod file;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::llvm) use file::ALLOCATION_FAILED as FILE_ALLOCATION_FAILED;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod net;
 pub(crate) mod string;
 mod thread;
 
@@ -65,6 +67,9 @@ pub(super) struct RuntimeAbi<'ctx> {
     /// SPEC-0926：`koven.io.File` 的宿主 helper。
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     files: Option<file::FileRuntime<'ctx>>,
+    /// SPEC-0927：`koven.net` 的宿主 socket helper。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    nets: Option<net::NetRuntime<'ctx>>,
 }
 
 impl<'ctx> RuntimeAbi<'ctx> {
@@ -150,6 +155,17 @@ impl<'ctx> RuntimeAbi<'ctx> {
                 file::FileRuntime::define(context, llvm, size_type, descriptor_write)
             })
             .transpose()?;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let nets = requirements
+            .needs_net
+            .then(|| net::NetRuntime::define(context, llvm, size_type))
+            .transpose()?;
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        if requirements.needs_net {
+            return Err(LlvmAdapterError::Unsupported(
+                "networking requires a supported native host".into(),
+            ));
+        }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         if requirements.needs_file {
             return Err(LlvmAdapterError::Unsupported(
@@ -257,6 +273,8 @@ impl<'ctx> RuntimeAbi<'ctx> {
             channels,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             files,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            nets,
         };
         Ok(runtime)
     }
@@ -271,6 +289,14 @@ impl<'ctx> RuntimeAbi<'ctx> {
         self.files
             .as_ref()
             .ok_or_else(|| LlvmAdapterError::Build("file helpers not defined".into()))
+    }
+
+    /// SPEC-0927：已定义的网络 helper；缺失表示 requirements 与 SSA 不一致。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(in crate::llvm) fn nets(&self) -> Result<&net::NetRuntime<'ctx>, LlvmAdapterError> {
+        self.nets
+            .as_ref()
+            .ok_or_else(|| LlvmAdapterError::Build("net helpers not defined".into()))
     }
 
     pub(super) fn heap_payload_size(&self, owner: SsaTypeId) -> Result<u64, LlvmAdapterError> {
@@ -769,6 +795,15 @@ impl<'ctx> RuntimeAbi<'ctx> {
                 Some(SsaTypeKind::ChannelEndpoint { element, end }) => {
                     self.define_channel_endpoint_drop(
                         module, types, &builder, *function, *element, *end, value,
+                    )?;
+                }
+                // SPEC-0927：作用域结束时尽力关闭描述符，丢弃结果，不 abort、不输出。
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                Some(SsaTypeKind::NetHandle) => {
+                    builder.build_call(
+                        self.nets()?.close,
+                        &[BasicMetadataValueEnum::from(value)],
+                        "net.drop.close",
                     )?;
                 }
                 Some(SsaTypeKind::ZeroSized { .. } | SsaTypeKind::FunctionPointer { .. }) => {}

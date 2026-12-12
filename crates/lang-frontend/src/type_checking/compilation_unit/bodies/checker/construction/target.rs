@@ -81,14 +81,16 @@ impl BodyChecker<'_> {
                     Some(ExternalTypeBinding::Intrinsic(IntrinsicTypeConstructor::Rc)) => {
                         Some(Target::Rc)
                     }
-                    // SPEC-0915：`Thread` 只能由 `thread` 创建，不提供构造器。
+                    // SPEC-0915：`Thread` 只能由 `thread` 创建，不提供构造器；
+                    // SPEC-0927：`NetHandle` 只由授权网络原语产生。
                     Some(
                         ExternalTypeBinding::Builtin(_)
                         | ExternalTypeBinding::Capability(_)
                         | ExternalTypeBinding::Intrinsic(
                             IntrinsicTypeConstructor::Thread
                             | IntrinsicTypeConstructor::Sender
-                            | IntrinsicTypeConstructor::Receiver,
+                            | IntrinsicTypeConstructor::Receiver
+                            | IntrinsicTypeConstructor::NetHandle,
                         ),
                     ) => Some(Target::Invalid),
                     _ => None,

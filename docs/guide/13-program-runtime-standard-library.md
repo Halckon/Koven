@@ -1,8 +1,8 @@
-# Koven v0.76：程序入口、Runtime 与标准库
+# Koven v0.77：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.77） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.77 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -53,7 +53,8 @@ v1 提供受限线程：只转移所有权，没有共享内存。
 
 ## IO 与网络
 
-v1 的文件与网络 IO 采用同步阻塞模型；本版仅启用下文标准同步 IO 表面，不定义网络 API、异步 IO 或协程。
+v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner 的最小表面](#网络-owner-与-kovennet)，
+不定义 TCP 连接、读写、UDP、主机名解析、异步 IO 或协程。
 文件读取必须显式传入上限并处理 Result；标准库调用遵守普通名称、类型及所有权规则。
 
 ## 程序入口与共享所有权
@@ -529,3 +530,32 @@ DirectoryEntry 有 owned name、kind（File／Directory／Symlink／Other）、`
 size 只对普通文件存在，无法表示的宿主大小返回错误。读取元信息不跟随链接；条目消失、
 不可读或不可表示的文件名使整个调用失败，已创建 entry owner 正常释放，不输出部分成功。
 列表不是目录原子快照；入口目录及文件打开仍遵循宿主符号链接行为，不能宣称禁止跟随所有链接。
+
+#### 网络 owner 与 `koven.net`
+
+`koven.net` 由显式导入的标准源提供（exact 或 wildcard import），不进入全局查找。本版只启用下列表面；
+TCP 连接、accept、读写、半关闭、超时与 UDP 随后续版本另行启用。网络调用同步阻塞，不隐式创建线程。
+
+| 公开接口 | 合同 |
+|---|---|
+| `enum class IpAddr { V4(a: UByte, b: UByte, c: UByte, d: UByte), V6(s0: UShort, …, s7: UShort) }` | 数字地址；按 enum 规则自动满足 `Equatable`；实现 `Display`：IPv4 点分十进制，IPv6 按 RFC 5952 小写压缩 |
+| `value class SocketAddr(val ip: IpAddr, val port: UShort)` | 端口以 `UShort` 表示 0–65535；自动满足 `Equatable`；`Display` 中 IPv6 写作 `[addr]:port` |
+| `TcpListener.bind(addr: SocketAddr): Result<TcpListener, NetError>` | companion 函数；端口 0 由宿主分配；IPv6 监听显式设为仅 IPv6，不依赖宿主默认；失败时不留下描述符 |
+| `TcpListener.localAddr(): Result<SocketAddr, NetError>` | 借用接收者；返回宿主实际绑定的地址与端口；宿主给出带 scope 的 IPv6 地址时报 Unsupported，不静默丢弃 |
+| `TcpListener.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
+
+`TcpListener` 是 MoveOnly 资源类型，按[词法作用域析构](10-ownership-borrowing-drop.md)与资源聚合规则
+清理，不采用最后使用点关闭。用户源码不能构造它，也取不到底层描述符；标准库以编译器内建、不可伪造的
+释放凭据持有描述符，显式 close 与析构共享这一凭据，宿主 close 至多调用一次。
+
+- `close()` 的 Ok 与 Err 都消费接收者；之后的使用与再次 close 在编译期拒绝（L0131），活动借用期间
+  close 同样拒绝（L0135）。Result 来自宿主实际关闭；失败不交回描述符，也不重试（描述符数字可能已被复用）。
+- 未显式 close 的 owner 在作用域结束时尽力关闭并丢弃错误，不 abort、不输出。字段、可空值与容器中的
+  owner 沿用现有资源聚合清理；本版不承诺从字段移出后单独取得关闭结果。
+- 创建过程中任一步失败时，尚未发布的描述符在返回 Err 之前关闭；Err 不携带描述符。
+
+`koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开六个 case：InvalidInput、AddressInUse、
+AddressNotAvailable、PermissionDenied、Unsupported 与 Other。普通 MoveOnly class
+`NetError(kind: NetErrorKind, operation: String, endpoint: SocketAddr?, description: String)` 提供同名公开只读字段、
+普通构造器与 `Display`。未归类的宿主错误为 Other；原始 errno 与描述文本不是分支合同，后续版本按两宿主
+证据追加 case。

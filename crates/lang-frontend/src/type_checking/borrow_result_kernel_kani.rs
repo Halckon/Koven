@@ -16,8 +16,8 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 26 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
-/// 加 SPEC-0926 的 5 个文件原语。
+/// 覆盖全部 30 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
+/// 加 SPEC-0926 的 5 个文件原语与 SPEC-0927 的 4 个 socket 原语。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -28,6 +28,10 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         5 => StandardPrimitiveKind::StdoutWrite,
         6 => StandardPrimitiveKind::StderrWrite,
         21..=25 => StandardPrimitiveKind::File(FileOperation::ALL[(tag - 21) as usize]),
+        26 => StandardPrimitiveKind::NetTcpOpen,
+        27 => StandardPrimitiveKind::NetAdopt,
+        28 => StandardPrimitiveKind::NetLocalAddr,
+        29 => StandardPrimitiveKind::NetClose,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -112,7 +116,7 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(4)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 26);
+    kani::assume(tag < 30);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -209,6 +213,44 @@ fn verify_text_primitive_signatures_exhaustive() {
             assert!(
                 matches!(result, PrimitiveOperandType::Builtin(builtin) if builtin == expected)
             );
+        }
+        StandardPrimitiveKind::NetTcpOpen => {
+            assert_eq!(params.len(), 3);
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+        }
+        StandardPrimitiveKind::NetAdopt => {
+            assert_eq!(params.len(), 1);
+            assert!(matches!(result, PrimitiveOperandType::NetHandle));
+            assert!(!kind.consumes_operands());
+        }
+        StandardPrimitiveKind::NetLocalAddr => {
+            assert_eq!(params.len(), 2);
+            assert!(matches!(
+                params[0],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+        }
+        StandardPrimitiveKind::NetClose => {
+            assert_eq!(params.len(), 1);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(kind.consumes_operands());
         }
     }
 }

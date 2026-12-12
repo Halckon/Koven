@@ -221,6 +221,8 @@ mod nullable_operation_tests;
 #[allow(unused_imports)]
 pub(in crate::ssa) use type_tests::shared_owner_operation_tests;
 #[cfg(test)]
+mod net_operation_tests;
+#[cfg(test)]
 mod string_operation_tests;
 
 #[cfg(test)]

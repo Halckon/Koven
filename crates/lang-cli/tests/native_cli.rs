@@ -101,6 +101,10 @@ mod io_stdout;
 mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
+#[path = "native_cli/net_listener.rs"]
+mod net_listener;
+#[path = "native_cli/net_values.rs"]
+mod net_values;
 #[path = "native_cli/propagation_operands.rs"]
 mod propagation_operands;
 #[path = "native_cli/rc_string_operand.rs"]

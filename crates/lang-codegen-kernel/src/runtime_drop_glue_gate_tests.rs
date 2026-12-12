@@ -41,4 +41,10 @@ fn drop_glue_classification_covers_all_categories() {
         classify_drop_glue_action(DropGlueTypeKind::ChannelEndpoint),
         DropGlueAction::FreeAndRecurse
     );
+    // SPEC-0927: a socket handle closes its descriptor; nothing to free or recurse into.
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::NetHandle),
+        DropGlueAction::NoOp
+    );
+    assert!(!drop_glue_needs_free(DropGlueTypeKind::NetHandle));
 }

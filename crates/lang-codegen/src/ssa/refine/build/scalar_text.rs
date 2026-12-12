@@ -15,7 +15,10 @@ use lang_frontend::{
 use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{CheckedArithmeticOperator, EntityType, FileCall, LoanKind, ScalarConstant, SsaTypeId},
+    model::{
+        CheckedArithmeticOperator, EntityType, FileCall, LoanKind, NetCall, ScalarConstant,
+        SsaTypeId,
+    },
     refine::body::{RAbort, ROp, RTerm, Slot},
 };
 
@@ -457,6 +460,26 @@ impl Builder<'_, '_> {
             // SPEC-0926：String 与字节数组保持 shared loan，标量实参读出为值。
             (StandardPrimitiveKind::File(operation), operands) => {
                 ROp::File(self.file_call(operation, operands, span)?)
+            }
+            // SPEC-0927：标量实参读出为值；`netClose` 的句柄是按值交付的 owned slot。
+            (StandardPrimitiveKind::NetTcpOpen, [high, low, family_port]) => {
+                ROp::Net(NetCall::TcpOpen {
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetAdopt, [descriptor]) => ROp::Net(NetCall::Adopt {
+                descriptor: self.text_index_slot(*descriptor, span)?,
+            }),
+            (StandardPrimitiveKind::NetLocalAddr, [descriptor, part]) => {
+                ROp::Net(NetCall::LocalAddr {
+                    descriptor: self.text_index_slot(*descriptor, span)?,
+                    part: self.text_index_slot(*part, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetClose, [handle]) => {
+                ROp::Net(NetCall::Close { handle: *handle })
             }
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {

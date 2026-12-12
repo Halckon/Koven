@@ -14,6 +14,7 @@ pub(super) struct PrimitiveSources {
     pub(super) math: Option<SourceId>,
     pub(super) concurrent: Option<SourceId>,
     pub(super) file: Option<SourceId>,
+    pub(super) net: Option<SourceId>,
 }
 
 impl TypeEnvironment {
@@ -113,6 +114,25 @@ impl TypeEnvironment {
             self.advance_snapshot();
         }
         Ok(())
+    }
+
+    /// SPEC-0927：授权实际的 `koven/net/net.ko`；只有该源可调用 socket 原语。
+    pub fn authorize_net_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.net != Some(source) {
+            self.primitive_sources.net = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// 查询实际 SourceId 是否为授权的 `koven/net/net.ko`。
+    pub fn is_authorized_net_source(&self, source: SourceId) -> bool {
+        self.primitive_sources.net == Some(source)
     }
 
     /// 查询实际 SourceId 是否为授权的 `koven.concurrent` 源。

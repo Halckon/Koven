@@ -1,3 +1,5 @@
+mod net;
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
@@ -139,6 +141,8 @@ pub struct NameEnvironment {
     concurrent_exports: Vec<ExternalSymbolId>,
     concurrent_spawn_primitive: Option<ExternalSymbolId>,
     concurrent_channel_primitive: Option<ExternalSymbolId>,
+    net_source: Option<SourceId>,
+    net_private: Vec<ExternalSymbolId>,
 }
 
 /// 外部环境声明冲突。

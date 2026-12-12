@@ -501,6 +501,14 @@ pub(in crate::ssa::unit_plan) mod deinit {
         if !contains_resource(typed, ty, &mut BTreeSet::new(), span)? || !visited.insert(ty) {
             return Ok(());
         }
+        // SPEC-0927：`NetHandle` 的析构是宿主 close helper，没有要调度的源码 drop 体。
+        if let Some(UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::NetHandle,
+            ..
+        }) = typed.types().get(ty)
+        {
+            return Ok(());
+        }
         // Existing nullable class handles own the same inner resource conditionally.
         if let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty)
             && let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(*inner)
