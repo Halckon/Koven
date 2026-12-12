@@ -4,9 +4,33 @@ use crate::{
     ast::ExpressionId,
     parser::CallArgument,
     source::Span,
-    type_checking::{TypeCheckingError, TypeId},
+    type_checking::{ParameterMode, TypeCheckingError, TypeId, argument_mapping::MappedParameter},
 };
 impl Checker<'_> {
+    pub(super) fn validate_map_arguments(
+        &mut self,
+        expected: &[(ParameterMode, TypeId)],
+        arguments: &[CallArgument],
+        call_span: Span,
+    ) -> Result<bool, TypeCheckingError> {
+        let parameters: Vec<_> = expected
+            .iter()
+            .map(|&(mode, ty)| MappedParameter {
+                name: None,
+                mode,
+                ty,
+                span: None,
+            })
+            .collect();
+        match self.map_arguments(&parameters, arguments, call_span)? {
+            Ok(_) => Ok(true),
+            Err(error) => {
+                self.emit_mapping_error(error)?;
+                Ok(false)
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_map_require_call(
         &mut self,
@@ -20,12 +44,11 @@ impl Checker<'_> {
         marker_span: Span,
         source_span: Span,
     ) -> Result<ExprCheck, TypeCheckingError> {
-        if arguments.len() != 1 {
-            self.emit(
-                self.call_argument_arity_code,
-                "Map.requireValue expects exactly 1 argument",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[(ParameterMode::Borrow, key_type)],
+            arguments,
+            call_span,
+        )? {
             return self.check_rejected_map_method_operands(
                 call_expression,
                 receiver,

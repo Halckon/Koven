@@ -392,7 +392,8 @@ impl Checker<'_> {
         let mut reachable = true;
         let arg0_result =
             self.check_operand_flow(arg0.value, None, None, &mut ordinary, &mut reachable)?;
-        if self.expression_categories[arg0.value.index()] != ExpressionCategory::Place
+        if self.primitive_field_has_temporary_receiver(arg0.value)?
+            || self.expression_categories[arg0.value.index()] != ExpressionCategory::Place
             || self.is_mutable_element_place(arg0.value) == Some(false)
             || self.is_read_only_container_size(arg0.value)?
         {
@@ -416,7 +417,8 @@ impl Checker<'_> {
         let arg1_result =
             self.check_operand_flow(arg1.value, None, None, &mut ordinary, &mut reachable)?;
         self.note_pending_exit(expression, reachable);
-        if self.expression_categories[arg1.value.index()] != ExpressionCategory::Place
+        if self.primitive_field_has_temporary_receiver(arg1.value)?
+            || self.expression_categories[arg1.value.index()] != ExpressionCategory::Place
             || self.is_mutable_element_place(arg1.value) == Some(false)
             || self.is_read_only_container_size(arg1.value)?
         {

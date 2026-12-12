@@ -219,7 +219,7 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
    - 容器自身唯一拥有其底层哈希表与条目存储，因此不满足 `Copyable`；
    - 两者均预声明只读属性 `size: Int`；
    - 预声明工厂函数：`mapOf()`、`mutableMapOf()`。
-3. **查询语义与借用访问 (对齐 M2B 合同)**：
+3. **查询语义与借用访问 (对齐 M2B 合同)**（现行 `Map` / `MutableMap` 成员方法仅接受位置实参，不接受具名实参标签或 `&` 实参标记）：
    - 下标查询 `map[key]` 自动按 `Borrow` 模式借用 `key`，不消费调用者的键；
    - 当 `V` 满足 `Copyable` 时，返回复制的 `V?`（若键不存在则返回 `null`）；
    - `get(key)` 与下标始终是 Copyable 按值查询，不随 `V` 的能力静默改成借用；MoveOnly V 拒绝此按值形式；
