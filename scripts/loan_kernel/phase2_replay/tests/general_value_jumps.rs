@@ -23,7 +23,13 @@ fun stop(): Nothing = stop()\n\
 fun stopr(own r: Res): Nothing = stop()\n\
 fun io2(inout a: Res, b: Int): Unit {}\n\
 fun stopi(inout r: Res): Nothing = stop()\n\
-fun num(own r: Res): Int = 1\n";
+fun num(own r: Res): Int = 1\n\
+fun numi(own a: Res, b: Int): Int = 1\n\
+fun numl(a: Res, b: Int): Int = 1\n\
+fun numo(inout a: Res, b: Int): Int = 1\n\
+class Q(var n: Int) {\n\
+    inout fun st3(a: Int, b: Int) {}\n\
+}\n";
 
 /// 内核拒绝时返回码与相对 `fun f` 的偏移；投影报告范围外时返回 Err。
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
@@ -133,6 +139,48 @@ fn operands_evaluated_before_a_jump_are_still_checked() {
         (
             "fun f(own r: Res, c: Boolean) { lk2(r, if (c) { return } else 1); eat(r) }",
             None,
+        ),
+    ] {
+        assert_eq!(projected(function), Ok(expected), "{function}");
+    }
+}
+
+#[test]
+fn partial_calls_keep_outer_reservations_and_do_not_activate_receivers() {
+    // 复审：帧由内向外处理，内层部分调用仍与外层的保留冲突（前端 L0135）；部分调用不激活两阶段
+    // receiver（前端只在调用时检查激活冲突）；下标赋值晚检查的 receiver 在跳转前仍检查可用性。
+    for (function, expected) in [
+        (
+            "fun f(own r: Res) { lk2(r, numi(r, return)) }",
+            Some(("LOAN_CONFLICT", 32)),
+        ),
+        (
+            "fun f(own r: Res) { lk2(r, numi(r, stop())) }",
+            Some(("LOAN_CONFLICT", 32)),
+        ),
+        (
+            "fun f(own r: Res, c: Boolean) { while (c) { lk2(r, numi(r, break)) } }",
+            Some(("LOAN_CONFLICT", 56)),
+        ),
+        (
+            "fun f(own r: Res) { lk2(r, numl(r, numi(r, return))) }",
+            Some(("LOAN_CONFLICT", 40)),
+        ),
+        (
+            "fun f(own r: Res) { var x = r; x.step(numi(x, return)) }",
+            Some(("LOAN_CONFLICT", 43)),
+        ),
+        (
+            "fun f(own r: Res) { var x = r; x.step(numo(&x, return)) }",
+            Some(("LOAN_CONFLICT", 43)),
+        ),
+        (
+            "fun f(own r: Res, c: Boolean) { var q = Q(1); q.st3(q.n, return) }",
+            None,
+        ),
+        (
+            "fun f(own r: Res) { var m = mutableMapOf<Int, Res>(); m[1] = r; val k = m; m[2] = return }",
+            Some(("LOAN_UNAVAILABLE", 75)),
         ),
     ] {
         assert_eq!(projected(function), Ok(expected), "{function}");

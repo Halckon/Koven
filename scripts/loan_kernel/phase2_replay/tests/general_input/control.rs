@@ -4,7 +4,7 @@
 use super::Builder;
 use crate::host::bytes;
 use crate::host::constant_facts;
-use koven_offline_kernel::input::{BorrowId, Edge, Op};
+use koven_offline_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span};
 use lang_frontend::{
     ast::ExpressionId,
     parser::{Expression, LiteralKind, WhenCondition, WhenEntry},
@@ -174,8 +174,14 @@ impl Builder<'_> {
     }
 
     /// 跳转离开循环层数不少于 `loops` 的调用（`return` 传 0，全部）：外层调用节点不再可达，把各调用
-    /// 已求值的操作数按源码次序（由外向内）作为部分调用交给内核，借用、可写性与保留冲突照常检查，
-    /// own 实参被取走（`continue` 后下一轮 L0131）。只发出 own 实参会丢失其余检查（复审）。
+    /// 已求值的操作数作为部分调用交给内核，借用、可写性与保留冲突照常检查，own 实参被取走
+    /// （`continue` 后下一轮 L0131）。只发出 own 实参会丢失其余检查（复审）。
+    ///
+    /// 帧由内向外处理：每帧先结束本帧为当前操作数开启的隐藏借用，再发出本帧的部分调用，内层部分
+    /// 调用因此仍与外层的保留冲突。部分调用不激活两阶段 receiver（前端只在调用时检查激活冲突），
+    /// receiver 单独作为不保留的 Inout 实参检查可用性与可写性；下标赋值晚检查的 receiver 只检查
+    /// 可用性（前端在跳转前报 L0131，可写性 L0134 在右值之后）。
+    ///
     /// 返回在跳转路径上提前结束的隐藏借用；借用的开闭标记不分路径，跳转之后须由调用方经
     /// [`Self::reopen`] 恢复，其余路径照常关闭它们。
     fn abandon_pending(&mut self, loops: usize) -> Vec<BorrowId> {
@@ -185,40 +191,54 @@ impl Builder<'_> {
             .iter()
             .filter(|frame| frame.loops >= loops)
             .map(|frame| {
-                // 晚检查的 receiver 不在部分调用中（前端在跳转前不检查它）。
-                let skip = frame.skip;
+                let mut parameters = frame.parameters.clone();
+                let mut arguments = frame.arguments.clone();
+                if frame.skip > 0 {
+                    parameters[0].mode = Mode::Shared;
+                    arguments[0].receiver = false;
+                }
+                let receiver = frame.skip == 0 && frame.reserved_receiver;
                 (
-                    frame.parameters[skip..].to_vec(),
-                    frame.arguments[skip..].to_vec(),
-                    frame.reserved_receiver && skip == 0,
+                    parameters,
+                    arguments,
+                    receiver,
                     frame.span,
                     frame.held.clone(),
                 )
             })
             .collect();
-        for (parameters, arguments, reserved_receiver, span, held) in frames {
-            // 同一调用为本操作数开启的隐藏借用只覆盖操作数求值，部分调用不与之冲突。
+        for (mut parameters, mut arguments, receiver, span, held) in frames.into_iter().rev() {
             closed.extend(
                 held.iter()
                     .copied()
                     .filter(|borrow| self.loans[*borrow].open),
             );
             self.release_reserved(held);
-            if arguments.is_empty() {
-                continue;
+            if receiver && !arguments.is_empty() {
+                let rest = (parameters.split_off(1), arguments.split_off(1));
+                self.partial_call(parameters, arguments, span);
+                (parameters, arguments) = rest;
             }
-            self.callees.push(parameters);
-            let callee = self.callees.len() - 1;
-            self.push(
-                Op::CallUnit {
-                    callee,
-                    arguments,
-                    reserved_receiver,
-                },
-                span,
-            );
+            self.partial_call(parameters, arguments, span);
         }
         closed
+    }
+
+    /// 发出一次不激活两阶段 receiver 的部分调用；没有跟踪操作数时不发出。
+    fn partial_call(&mut self, parameters: Vec<Parameter>, arguments: Vec<Argument>, span: Span) {
+        if arguments.is_empty() {
+            return;
+        }
+        self.callees.push(parameters);
+        let callee = self.callees.len() - 1;
+        self.push(
+            Op::CallUnit {
+                callee,
+                arguments,
+                reserved_receiver: false,
+            },
+            span,
+        );
     }
 
     /// 恢复 [`Self::abandon_pending`] 在跳转路径上提前关闭的隐藏借用的开启标记。

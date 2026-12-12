@@ -2126,4 +2126,9 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 - 返回值在外层调用的已求值操作数仍被保留时求值（`lk2(r, return num(r))` 前端 L0135）。
 - 下标赋值 `m[k] = v` 的 receiver 在右值之后才检查（`m[1] = return` 前端接受），部分调用不含它；`m.put(k, v)` 则先检查 receiver。
 
-修复后复跑复审的四批探针，与前端不一致的只剩两例循环中的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
+第二轮聚焦复审（新增 99 个探针，与前两个基线逐例比对）又确认三处，均已修复：
+- 帧原先由外向内处理，外层的隐藏借用先于内层部分调用结束，内层实参与外层保留的冲突丢失（静默丢失，`lk2(r, numi(r, return))`）。现在由内向外处理。
+- 部分调用带着两阶段 receiver 交给内核，内核做了激活检查（内核更严，`q.st3(q.n, return)`）。现在 receiver 单独作为不保留的 Inout 实参检查。
+- 下标赋值晚检查的 receiver 原先整个被跳过，可用性检查也随之丢失（静默丢失，`val k = m; m[2] = return`）。现在 receiver 以 Shared 留在部分调用中。
+
+修复后四项变异测出。复跑复审的全部探针批次后，与前端不一致的只剩几例循环中与两阶段 receiver 的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
