@@ -20,6 +20,7 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 
 ### Active
 
+- [SPEC-0930 用户项目测试](active/0930-kovenc-test.md)。
 - [SPEC-0567 v1 双宿主验收证据首片](active/0567-v1-release-evidence.md)在实施。
 - [SPEC-0818：静态 companion 函数的原生调用](active/0818-static-companion-native.md)。
 - [SPEC-0858：L21 的 Unit 结果载荷](active/0858-unit-result-carrier.md)。
@@ -230,6 +231,7 @@ A/B/C三个核心缺陷仅按各自合同有界闭合，不表示整份review或
 - 0297/0300/0299/0298 首片均已合入并通过各自 actual-main CI：[PR78](https://github.com/Halckon/Koven/pull/78) / [38228159089](https://github.com/Halckon/Koven/actions/runs/38228159089)、[PR79](https://github.com/Halckon/Koven/pull/79) / [38259510177](https://github.com/Halckon/Koven/actions/runs/38259510177)、[PR80](https://github.com/Halckon/Koven/pull/80) / [38275520368](https://github.com/Halckon/Koven/actions/runs/38275520368)、[PR81](https://github.com/Halckon/Koven/pull/81) / [38327500616](https://github.com/Halckon/Koven/actions/runs/38327500616)。广义范围未随首片关闭。
 
 ### 候选与导航
+
 
 - [v0.43 广义后继](drafts/v0.43/README.md#0298首片之外的开放后继)：0298 更广表达式/控制流/循环仍为候选；0292 consume 保持原 draft。
 - [v0.44 候选](drafts/v0.44/README.md)：0291 已重基为 active，版本目录只保留阶段路由；[Proposals](../proposals/README.md) 不自动批准实施，P2 预算继续延期。

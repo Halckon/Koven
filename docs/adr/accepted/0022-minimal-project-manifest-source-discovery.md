@@ -127,3 +127,5 @@ selector 与 process shape；它们都不是“从磁盘产生 base snapshot”�
   [ADR-0021](./0021-lsp-explicit-source-set-protocol.md)
 - 取代的 ADR：无
 - 被以下 ADR 取代：无
+
+局部扩展：[ADR-0047](0047-project-test-roots.md) 为单项目声明独立的测试根。

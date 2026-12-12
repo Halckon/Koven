@@ -62,3 +62,5 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.75：便利文件读写错误分类启用账本](migrations/v0.75-enablement.md)
 - [v0.49 Result 异载体传播启用账本](migrations/v0.49-enablement.md)
 - [v0.48 Map 中缀求值顺序启用账本](migrations/v0.48-enablement.md)
+
+- [v0.77 用户项目测试启用账本](migrations/v0.77-enablement.md)

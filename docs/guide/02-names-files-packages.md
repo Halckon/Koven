@@ -1,8 +1,8 @@
-# Koven v0.75：名称、文件、Package 与 Import
+# Koven v0.77：名称、文件、Package 与 Import
 
-> **性质**：规范性语言规范 · **状态**：current（v0.75） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.77） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
 
-本页是现行 Koven v0.75 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.77 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 单文件输入与共同名称解析
 
@@ -38,6 +38,7 @@ frontend 仍不得自行推根或读取文件系统。
 
 | Package | 标准源码 | 名称可见性 |
 |---|---|---|
+| `koven.test` | `crates/lang-std/koven/test/assert.ko` | [项目测试模式](13-program-runtime-standard-library.md#用户项目测试)显式 import 断言 |
 | `koven.algorithms` | `crates/lang-std/koven/algorithms/ranges.ko` | 按本页 import/可见性规则使用 List/View `take`、`drop`、`dropLast` |
 | `koven.text` | 标准文本源；具体资产路径由实施 Spec 冻结 | 显式 import 文本函数、错误类型与 String 扩展，不自动进入内建环境 |
 | `koven.io` | 标准同步 IO 源；具体资产路径由实施 Spec 冻结 | 显式 import File、Directory、Path、标准流及其错误／条目类型 |
