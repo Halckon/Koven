@@ -421,15 +421,17 @@ impl Builder<'_> {
                 if operator != AssignmentOperator::Assign {
                     return Err("general: compound assignment to a tracked value".into());
                 }
-                // 内核只替换可变局部，且移交要求同类型；其余情形（前端多报 L0134 或接受可空
-                // 目标）报告范围外，而不是交给内核一个非法输入。
+                // 内核只替换可变局部（前端多报 L0134 的情形报告范围外）。移交要求同类型：他型
+                // 来源（如可空目标）按源移出、目标替换为新值投影。
                 if !self.locals[to].mutable {
                     return Err("general: assigns to an immutable binding".into());
                 }
-                if let Val::Place(local, _) = rhs
+                let mut rhs = rhs;
+                if let Val::Place(local, at) = rhs
                     && self.locals[local].ty != self.locals[to].ty
                 {
-                    return Err("general: moves into a local of another type".into());
+                    self.push(Op::Move(local), at);
+                    rhs = Val::Other;
                 }
                 match rhs {
                     Val::Place(local, at) => self.push(

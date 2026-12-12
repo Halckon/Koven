@@ -2189,3 +2189,7 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 ### `Box.unbox()` 消费拆箱（剩余分组 5：Place 与容器写入）
 
 Guide 11：`box.unbox()` 消费 `Box<T>`，把载荷所有权交给调用方；之后再用原 box 报 L0131。按前端的 `box_unbox_receiver` 事实，投影为 receiver 按值的一次调用，Borrow 形参的拆箱由内核按 L0133 拒绝。变异测出。回归：`general_box_unbox`。语料可对照 1616 → 1617，不一致 0。
+
+### 移入他型局部（剩余分组 5：Place 与容器写入）
+
+`val y: R? = r` 或 `y = r`（目标为可空等他型）：源整体移出，目标以转换后的新值初始化或替换（前端之后对 `r` 报 L0131）。内核的 Transfer 要求同类型，所以投影为源的 Move 加目标的 Init 或 ReplaceFresh。声明与赋值两处的变异都测出。回归：`general_retyped_moves`。`general_callee` 中原先报告范围外的两例（含泛型来源）改由内核判定。语料可对照 1617，不一致 0，“moves into a local of another type”清零。

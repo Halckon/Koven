@@ -914,12 +914,13 @@ impl Builder<'_> {
             return self.effects(*initializer);
         };
         self.reject_component_move(*initializer)?;
-        let value = self.value(*initializer)?;
-        if let Val::Place(from, _) = value
+        let mut value = self.value(*initializer)?;
+        if let Val::Place(from, at) = value
             && self.type_ids[self.locals[from].ty] != class.0
         {
-            // 如 `val y: R? = x`：内核的移交要求同类型。
-            return Err("general: moves into a local of another type".into());
+            // 如 `val y: R? = x`：源整体移出，目标以转换后的新值初始化；内核的 Transfer 要求同类型。
+            self.push(Op::Move(from), at);
+            value = Val::Other;
         }
         let local = self.open_local(symbol, class, mutable, span);
         match value {
