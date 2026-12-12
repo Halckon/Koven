@@ -98,8 +98,9 @@ impl Builder<'_> {
                 )
             } else if let Some(found) = typed.map_consume(id) {
                 // Guide 12：`consume()` 整体移交 owned 本地根，源 binding 之后不可用；形参、
-                // 字段、临时值等其他 receiver 由前端拒绝（L0130、L0132），报告范围外。
-                let receiver = found.receiver().expression();
+                // 字段、临时值等其他 receiver 由前端拒绝（L0130、L0132），报告范围外。括号透明
+                // （Guide 10），按内部名称判定。
+                let receiver = self.ungroup(found.receiver().expression())?;
                 if !matches!(self.name(receiver)?,
                     Some(Val::Place(local, _)) if local >= self.parameters)
                 {

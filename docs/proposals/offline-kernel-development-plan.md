@@ -2181,3 +2181,7 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 - 下标触及跟踪值或含跳转：沿用成员实参的原有闸门。
 
 为控制 `expr.rs` 行数，元素赋值与元素借用的投影移到 `general_input/element.rs`。五项变异测出。回归：`general_element_borrows`。复审（122 个探针）确认的 Nothing 下标问题由上一节的 `has_nothing` 闸门一并覆盖。语料可对照 1615，不一致 0，“exclusive borrow of an untracked place”清零。
+
+### 带括号的 `consume()` receiver（剩余分组 5：Place 与容器写入）
+
+`(m).consume()` 与 `m.consume()` 相同：按 Guide 10，括号透明。闸门改为按去掉括号后的名称判定是否为 owned 本地根，其余照旧，之后的诊断由前端标在内部名称上，主区间一致。变异测出。回归：`general_grouped_consume`。
