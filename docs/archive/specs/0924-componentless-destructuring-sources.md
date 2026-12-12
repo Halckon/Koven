@@ -1,10 +1,10 @@
 # SPEC-0924：无分量解构源类型统一报 L0172
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护局部解构源类型检查时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护局部解构源类型检查时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 2 |
 | 语言规范 | [Guide 11 局部结构化解构](../../guide/11-copyability-layout-construction.md#局部结构化解构)（v0.74） |
 | 路线图 | E1b（后继） |
@@ -43,4 +43,4 @@ SPEC-0923（Guide v0.73）只对 `Nothing` 源类型报 L0172。`val (a, b) = 5`
   `kovenc check` 报两条 L0172 且不含 L0165。
 - 既有推迟断言（`type_checking.rs` 中 class `this` 解构、`multifile_type_checking/destructuring.rs` 中 `Ref` 解构）
   保持不变并通过。
-- Guide v0.74：v0.73 快照与[启用账本](../../archive/migrations/v0.74-enablement.md)。
+- Guide v0.74：v0.73 快照与[启用账本](../migrations/v0.74-enablement.md)。

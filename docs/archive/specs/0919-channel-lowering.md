@@ -1,10 +1,10 @@
 # SPEC-0919：受限 channel lowering（channel、send、clone、receive 与端点析构）
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `Sender<T>`/`Receiver<T>` 的 SSA 类型、channel 操作、共享状态运行时或端点析构 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `Sender<T>`/`Receiver<T>` 的 SSA 类型、channel 操作、共享状态运行时或端点析构 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 4–5 |
 | 语言规范 | [Guide 13 受限线程](../../guide/13-program-runtime-standard-library.md#线程channel-与-move-closure) |
 | 架构决策 | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md) 实施切片 3 |

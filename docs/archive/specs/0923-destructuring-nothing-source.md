@@ -1,14 +1,14 @@
 # SPEC-0923：解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护局部解构源类型检查或声明初始化终止性时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护局部解构源类型检查或声明初始化终止性时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 2 |
 | 语言规范 | [Guide 11 局部结构化解构](../../guide/11-copyability-layout-construction.md#局部结构化解构)（v0.73） |
 | 路线图 | E1b |
-| 前置 | [SPEC-0326 §5](../../archive/specs/0326-closed-control-branch-join.md#5-已认领的后继终止性待办)、[SPEC-0392](0392-compiler-layered-review.md) §26 |
+| 前置 | [SPEC-0326 §5](0326-closed-control-branch-join.md#5-已认领的后继终止性待办)、[SPEC-0392](../../specs/active/0392-compiler-layered-review.md) §26 |
 
 ## 背景
 
@@ -52,4 +52,4 @@ E1b 跟踪 SPEC-0326 §5 记录的终止性缺口：`fun test(flag: Boolean): In
 - `crates/lang-cli/tests/check_cli.rs`：`destructuring_a_nothing_initializer_reports_l0172_instead_of_l0165`，
   `kovenc check` 以 `error[L0172]` 开头且不含 L0165；原见证文件退出码 0、无输出。
 - `crates/lang-frontend/tests/diagnostic_model.rs` 生产错误码目录快照追加 L0172。
-- Guide v0.73：v0.72 快照与启用账本见 [v0.73 启用账本](../../archive/migrations/v0.73-enablement.md)。
+- Guide v0.73：v0.72 快照与启用账本见 [v0.73 启用账本](../migrations/v0.73-enablement.md)。
