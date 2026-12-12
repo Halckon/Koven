@@ -1,13 +1,13 @@
 # SPEC-0925：十个 V1 验收程序的 Linux ASan/LSan 证据
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 V1 程序 sanitizer 导出或复核 V1/V3 发布证据时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 V1 程序 sanitizer 导出或复核 V1/V3 发布证据时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 4（sanitizer 证据），6（发布证据对账） |
 | 路线图 | [V1、V3](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 | [SPEC-0567](0567-v1-release-evidence.md)、[SPEC-0812](0812-linux-program-sanitizer-evidence.md)、[SPEC-0857](0857-map-membership.md) |
+| 前置 | [SPEC-0567](../../specs/active/0567-v1-release-evidence.md)、[SPEC-0812](../../specs/active/0812-linux-program-sanitizer-evidence.md)、[SPEC-0857](../../specs/active/0857-map-membership.md) |
 | 语言语义变更 | 无 |
 
 ## 背景

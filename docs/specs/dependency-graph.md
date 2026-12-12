@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 617 份"))
+ARCH(("已完成<br/>archive 629 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -190,18 +190,6 @@ subgraph Gactive["现行 active"]
   S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
   S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
-  S0915["S0915<br/>受限线程前端（koven.concurrent 的 thread 与 join）"]
-  S0916["S0916<br/>无参 lambda 的 return 参与定型与推导"]
-  S0917["S0917<br/>受限线程 channel 前端（Channel、Sender、Receiver）"]
-  S0918["S0918<br/>受限线程 lowering（thread、join 与隐式 join）"]
-  S0919["S0919<br/>受限 channel lowering（channel、send、clone、receive 与端点析构）"]
-  S0920["S0920<br/>具名 owned 可空 MoveOnly 局部的 Elvis 汇合"]
-  S0921["S0921<br/>调用临时值作 Elvis 左侧的汇合"]
-  S0922["S0922<br/>分支与嵌套块内的 owned Elvis 汇合"]
-  S0923["S0923<br/>解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）"]
-  S0924["S0924<br/>无分量解构源类型统一报 L0172"]
-  S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
-  S0926["S0926<br/>koven.io.File 便利文件读写"]
   S0927["S0927<br/>工作区与本地源码模块"]
   S0928["S0928<br/>编辑器消费本地模块源码图"]
 end
@@ -392,17 +380,6 @@ S0906 --> S0907
 S0908 --> S0909
 S0909 --> S0910
 S0912 --> S0913
-S0914 --> S0915
-S0914 --> S0916
-S0915 --> S0916
-S0915 --> S0917
-S0915 --> S0918
-S0916 --> S0917
-S0917 --> S0919
-S0918 --> S0919
-S0920 --> S0921
-S0920 --> S0922
-S0921 --> S0922
 S0927 --> S0928
 ARCH --> S0292
 ARCH --> S0333
@@ -620,18 +597,6 @@ ARCH --> S0872
 | SPEC-0912 | active | [0912-inout-lambda-parameters.md](active/0912-inout-lambda-parameters.md) |
 | SPEC-0913 | active | [0913-string-builder.md](active/0913-string-builder.md) |
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](active/0914-lambda-tail-inference.md) |
-| SPEC-0915 | active | [0915-thread-frontend.md](active/0915-thread-frontend.md) |
-| SPEC-0916 | active | [0916-lambda-return-inference.md](active/0916-lambda-return-inference.md) |
-| SPEC-0917 | active | [0917-channel-frontend.md](active/0917-channel-frontend.md) |
-| SPEC-0918 | active | [0918-thread-lowering.md](active/0918-thread-lowering.md) |
-| SPEC-0919 | active | [0919-channel-lowering.md](active/0919-channel-lowering.md) |
-| SPEC-0920 | active | [0920-owned-nullable-elvis-join.md](active/0920-owned-nullable-elvis-join.md) |
-| SPEC-0921 | active | [0921-call-temporary-elvis-join.md](active/0921-call-temporary-elvis-join.md) |
-| SPEC-0922 | active | [0922-nested-owned-elvis-join.md](active/0922-nested-owned-elvis-join.md) |
-| SPEC-0923 | active | [0923-destructuring-nothing-source.md](active/0923-destructuring-nothing-source.md) |
-| SPEC-0924 | active | [0924-componentless-destructuring-sources.md](active/0924-componentless-destructuring-sources.md) |
-| SPEC-0925 | active | [0925-v1-program-sanitizers.md](active/0925-v1-program-sanitizers.md) |
-| SPEC-0926 | active | [0926-file-io.md](active/0926-file-io.md) |
 | SPEC-0927 | active | [0927-workspace-local-modules.md](active/0927-workspace-local-modules.md) |
 | SPEC-0928 | active | [0928-lsp-project-source-graph.md](active/0928-lsp-project-source-graph.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
@@ -642,4 +607,4 @@ ARCH --> S0872
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（617 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（629 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

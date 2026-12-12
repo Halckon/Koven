@@ -1,15 +1,15 @@
 # SPEC-0926：koven.io.File 便利文件读写
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `koven.io.File`、文件原语或其宿主 helper 时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `koven.io.File`、文件原语或其宿主 helper 时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 2（标准源授权）、4/5（native 读写） |
 | 语言规范 | [Guide 13 便利文件读写](../../guide/13-program-runtime-standard-library.md#便利文件读写)（v0.75） |
-| 启用账本 | [v0.75](../../archive/migrations/v0.75-enablement.md) |
+| 启用账本 | [v0.75](../migrations/v0.75-enablement.md) |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
-| 前置 | [SPEC-0842](0842-unbuffered-stdout.md)、[SPEC-0878](0878-unbuffered-stderr.md) |
+| 前置 | [SPEC-0842](../../specs/active/0842-unbuffered-stdout.md)、[SPEC-0878](../../specs/active/0878-unbuffered-stderr.md) |
 
 ## 背景
 

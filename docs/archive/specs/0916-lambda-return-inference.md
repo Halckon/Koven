@@ -1,15 +1,15 @@
 # SPEC-0916：无参 lambda 的 return 参与定型与推导
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护无 expected 的无参 lambda 定型、lambda 内 `return` 或泛型推导中的 lambda 实参 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护无 expected 的无参 lambda 定型、lambda 内 `return` 或泛型推导中的 lambda 实参 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 2–4 |
-| 启用账本 | [v0.72](../../archive/migrations/v0.72-enablement.md) |
+| 启用账本 | [v0.72](../migrations/v0.72-enablement.md) |
 | 语言规范 | [Guide 03 lambda 定型](../../guide/03-types-generics.md)、[Guide 07 泛型推导](../../guide/07-calls-lambdas-closures.md#泛型-callable-实例化与-overload-lambda-隔离) |
 | 路线图 | T1、N04 |
-| 前置 Spec | [SPEC-0914](0914-lambda-tail-inference.md)、[SPEC-0915](0915-thread-frontend.md) |
+| 前置 Spec | [SPEC-0914](../../specs/active/0914-lambda-tail-inference.md)、[SPEC-0915](0915-thread-frontend.md) |
 
 ## 问题
 

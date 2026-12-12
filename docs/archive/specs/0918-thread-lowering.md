@@ -1,10 +1,10 @@
 # SPEC-0918：受限线程 lowering（thread、join 与隐式 join）
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `Thread<T>` 的 SSA 类型、`ThreadSpawn`/`ThreadJoin` 操作、线程入口生成或 POSIX 线程策略 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `Thread<T>` 的 SSA 类型、`ThreadSpawn`/`ThreadJoin` 操作、线程入口生成或 POSIX 线程策略 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 4–5 |
 | 语言规范 | [Guide 13 受限线程](../../guide/13-program-runtime-standard-library.md#线程channel-与-move-closure) |
 | 架构决策 | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md) 实施切片 2 |
