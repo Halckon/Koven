@@ -52,20 +52,8 @@
 [SPEC-0910：V1 验收程序源对齐现行 Guide](0910-v1-program-source-alignment.md)。
 [SPEC-0912：lambda 与 callable view 的 inout 参数](0912-inout-lambda-parameters.md)。
 [SPEC-0913：koven.text StringBuilder 与 buildString](0913-string-builder.md)。
-[SPEC-0914：无参 lambda 尾值参与泛型推导](0914-lambda-tail-inference.md)。
-[SPEC-0915：受限线程前端（koven.concurrent 的 thread 与 join）](0915-thread-frontend.md)。
-[SPEC-0916：无参 lambda 的 return 参与定型与推导](0916-lambda-return-inference.md)。
-[SPEC-0917：受限线程 channel 前端（Channel、Sender、Receiver）](0917-channel-frontend.md)。
-[SPEC-0918：受限线程 lowering（thread、join 与隐式 join）](0918-thread-lowering.md)。
-[SPEC-0919：受限 channel lowering（channel、send、clone、receive 与端点析构）](0919-channel-lowering.md)。
-[SPEC-0920：具名 owned 可空 MoveOnly 局部的 Elvis 汇合](0920-owned-nullable-elvis-join.md)。
-[SPEC-0921：调用临时值作 Elvis 左侧的汇合](0921-call-temporary-elvis-join.md)。
-[SPEC-0922：分支与嵌套块内的 owned Elvis 汇合](0922-nested-owned-elvis-join.md)。
-[SPEC-0923：解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）](0923-destructuring-nothing-source.md)。
-[SPEC-0924：无分量解构源类型统一报 L0172](0924-componentless-destructuring-sources.md)。
-[SPEC-0925：十个 V1 验收程序的 Linux ASan/LSan 证据](0925-v1-program-sanitizers.md)。
 [SPEC-0929 用户程序性能基线首片](0929-program-performance-baseline.md)。
-[SPEC-0926：koven.io.File 便利文件读写](0926-file-io.md)。
+[SPEC-0914：无参 lambda 尾值参与泛型推导](0914-lambda-tail-inference.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。

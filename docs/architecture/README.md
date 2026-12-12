@@ -28,7 +28,7 @@ CLI 编排构建/链接/运行并复用无 LLVM 的 `lang-cli-kernel` 纯内核�
 | 名称与类型 | 单文件及 compilation-unit package/import、名义/泛型/interface、call/member/container 等事实已接入 |
 | 所有权 | move/loan/drop/capture、结构移动、容器 element place、跨文件所有权与 validated gate 已接入 |
 | SSA / LLVM | owner-aware typed SSA、标量/聚合/容器/closure/String/Rc/nullable/receiver 与多文件 native 路径已接入；宿主支持 AArch64 macOS 和 x86_64 Linux + glibc |
-| 标准库 | Koven prelude、`error`、`println(String)`、`Pair`、内建 `Result`/`Ok`/`Err`（`koven/core/result.ko`）、String 与 Rc 核心路径、[`koven.io.File`](../specs/active/0926-file-io.md) 便利读写已接入；[范围 carrier](range-carrier.md) 的 List/View 顶层及可信 receiver take/drop/dropLast 已接通 |
+| 标准库 | Koven prelude、`error`、`println(String)`、`Pair`、内建 `Result`/`Ok`/`Err`（`koven/core/result.ko`）、String 与 Rc 核心路径、[`koven.io.File`](../archive/specs/0926-file-io.md) 便利读写已接入；[范围 carrier](range-carrier.md) 的 List/View 顶层及可信 receiver take/drop/dropLast 已接通 |
 | 工具 | 单文件/本地 project build/run、JSON Lines 诊断、LSP、formatter、TextMate 与 Tree-sitter 已接入 |
 
 CI 的四处 LLVM setup 调用有10分钟总时限；Linux下载采用有限网络重试，APT索引更新错误直接失败。见 [SPEC-0351](../archive/specs/0351-llvm-install-bounds.md) 的边界与验收。

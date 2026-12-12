@@ -1,16 +1,16 @@
 # SPEC-0915：受限线程前端（koven.concurrent 的 thread 与 join）
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `koven.concurrent` 名称、`Thread<T>` 类型身份或 `thread`/`join` 的前端检查 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `koven.concurrent` 名称、`Thread<T>` 类型身份或 `thread`/`join` 的前端检查 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 2–3 |
-| 启用账本 | [v0.71](../../archive/migrations/v0.71-enablement.md) |
+| 启用账本 | [v0.71](../migrations/v0.71-enablement.md) |
 | 语言规范 | [Guide 13 受限线程](../../guide/13-program-runtime-standard-library.md#线程channel-与-move-closure)、[Guide 07 Transferable 与跨线程 Effect](../../guide/07-calls-lambdas-closures.md#transferable-与跨线程-effect) |
 | 架构决策 | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md) 实施切片 1 的线程部分 |
 | 路线图 | T1 |
-| 前置 Spec | [SPEC-0914](0914-lambda-tail-inference.md)（无参 lambda 尾值推导） |
+| 前置 Spec | [SPEC-0914](../../specs/active/0914-lambda-tail-inference.md)（无参 lambda 尾值推导） |
 
 ## 目标
 

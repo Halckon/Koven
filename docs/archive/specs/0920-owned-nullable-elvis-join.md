@@ -1,10 +1,10 @@
 # SPEC-0920：具名 owned 可空 MoveOnly 局部的 Elvis 汇合
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 refine 层具名 owned 可空操作数的 Elvis 准入与汇合 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 refine 层具名 owned 可空操作数的 Elvis 准入与汇合 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 4 |
 | 语言规范 | [Guide 09 Elvis](../../guide/09-nullability-errors.md) |
 | 路线图 | N03（顺带解除 T1 验收程序 worker_pipeline 的最后一处缺口） |
