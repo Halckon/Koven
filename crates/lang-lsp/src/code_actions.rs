@@ -257,13 +257,11 @@ pub(crate) fn code_actions(
             )?;
         }
 
-        // 1b2. QuickFix: L0175, L0111, L0122, L0134 & L0100 diagnostic quickfixes.
-        if let Some(typed) = snapshot.typed()
-            && let Some(parsed) = parsed_file
-        {
+        // 1b2. QuickFix: Diagnostic-driven quickfixes (Stage-1/syntax + typed/ownership).
+        if let Some(parsed) = parsed_file {
             diagnostic_quickfixes::add_diagnostic_quickfixes(
                 snapshot,
-                typed,
+                snapshot.typed(),
                 names,
                 parsed,
                 parsed_files,
