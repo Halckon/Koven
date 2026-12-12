@@ -50,6 +50,7 @@ Guide v0.74 评审（#806，`D-NEW-1`）建议标准错误类型实现 `Display`
 | 项 | 证据 | 结果 |
 |---|---|---|
 | 刷新基线 | 合入 main（含 #800）；`d10_project_scope_tests.rs` 保持删除，无 D10 内容 | 完成 |
-| `<T : Display>` 泛型格式化与三类错误文本 | `lang-cli/tests/native_cli/std_errors_display.rs`（单文件 + 项目） | 本机未能判定：本机每个新生成的可执行文件首次启动需约 10 秒系统安全检查（clang 编译的 C hello 同样如此），超出测试 10 秒上限；以 CI 为准 |
-| 真实库调用经 `?` 传播到 main | 同上 `main_result_accepts_io_error_directly`：空目录中 `File.readText` 读不存在的文件，断言退出码 1、stdout 为空、stderr 精确为 `error: File.readText: file or parent directory not found` | 本机通过（单线程） |
-| `TextError`/`ParseError` 经 `?` 到 main | 同上 | 本机通过（单线程） |
+| `<T : Display>` 泛型格式化与三类错误文本 | `lang-cli/tests/native_cli/std_errors_display.rs`（单文件 + 项目） | 通过（本机，单文件 + 项目） |
+| 真实库调用经 `?` 传播到 main | 同上 `main_result_accepts_io_error_directly`：空目录中 `File.readText` 读不存在的文件，断言退出码 1、stdout 为空、stderr 精确为 `error: File.readText: file or parent directory not found` | 通过（本机，单文件 + 项目） |
+| `TextError`/`ParseError` 经 `?` 到 main | 同上 | 通过（本机，单文件 + 项目） |
+| 整组 | `cargo test -p lang-cli --test native_cli std_errors_display` | 4 项通过（本机已为终端开启开发者工具豁免，排除首启扫描造成的超时） |
