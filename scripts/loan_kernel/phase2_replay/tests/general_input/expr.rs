@@ -301,6 +301,7 @@ impl Builder<'_> {
             return Ok(val);
         }
         let node = self.src.expression(expr)?;
+        self.reject_deferred_call(expr)?;
         let span = bytes(node.span());
         match node.payload() {
             Expression::Name
