@@ -37,7 +37,9 @@ fun lookl(xs: MutableList<Int>) {}\n\
 fun addl(inout xs: MutableList<Int>): Int = 0\n\
 fun lenl(xs: MutableList<Int>): Int = 0\n\
 fun eatl(own xs: MutableList<Int>): Int = 0\n\
-class L(var xs: MutableList<Int>, var n: Int)\n";
+class L(var xs: MutableList<Int>, var n: Int)\n\
+fun lr(a: R, n: Int) {}\n\
+fun bumpr(inout r: R): Int = 0\n";
 
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let source = format!("{PRE}{function}\n");
@@ -117,16 +119,42 @@ fn an_activated_receiver_conflicts_with_live_argument_loans() {
 }
 
 #[test]
-fn writes_and_moves_of_a_reserved_receiver_root_stay_out_of_scope() {
-    // 前端在嵌套处报 L0135；宿主先发出嵌套操作，内核会在 receiver 处报不可用，主区间不同。分支操作数
-    // 与字段 receiver 同样报告范围外。
+fn writes_and_moves_of_a_reserved_receiver_root_conflict_where_the_frontend_reports() {
+    // 实参求值期间以隐藏共享借用保持 receiver 的保留：嵌套处的移出与独占借用由内核判定，与前端
+    // L0135 同处；分支操作数中的读取照常接受。
+    for (function, expected) in [
+        (
+            "fun f() { var h = mk(); h.step(take(h)) }",
+            Some(("LOAN_CONFLICT", 36)),
+        ),
+        (
+            "fun f() { var h = mk(); h.step(bump(&h)) }",
+            Some(("LOAN_CONFLICT", 36)),
+        ),
+        (
+            "fun f() { var h = mk(); h.step(two(h.n, &h.left)) }",
+            Some(("LOAN_CONFLICT", 40)),
+        ),
+        (
+            "fun f() { var xs = mutableListOf<Int>(); xs.add(addl(&xs)) }",
+            Some(("LOAN_CONFLICT", 53)),
+        ),
+        (
+            "fun f() { var xs = mutableListOf<Int>(); xs.add(eatl(xs)) }",
+            Some(("LOAN_CONFLICT", 53)),
+        ),
+        (
+            "fun f() { var h = mk(); h.step(if (lookh(h) > 0) { 1 } else { 2 }) }",
+            None,
+        ),
+    ] {
+        assert_eq!(projected(function), Ok(expected), "{function}");
+    }
+}
+
+#[test]
+fn field_receivers_and_non_receiver_inout_stay_out_of_scope() {
     for function in [
-        "fun f() { var h = mk(); h.step(take(h)) }",
-        "fun f() { var h = mk(); h.step(bump(&h)) }",
-        "fun f() { var h = mk(); h.step(two(h.n, &h.left)) }",
-        "fun f() { var xs = mutableListOf<Int>(); xs.add(addl(&xs)) }",
-        "fun f() { var xs = mutableListOf<Int>(); xs.add(eatl(xs)) }",
-        "fun f() { var h = mk(); h.step(if (lookh(h) > 0) { 1 } else { 2 }) }",
         "fun f() { var l = L(mutableListOf<Int>(), 0); l.xs.add(l.xs.size) }",
         // 普通实参位置的 Inout 不推迟激活：之后读取其根前端 L0135 `g`。
         "fun f() { var h = mk(); var g = mk(); h.step2(&g.left, lookh(g)) }",
@@ -138,5 +166,22 @@ fn writes_and_moves_of_a_reserved_receiver_root_stay_out_of_scope() {
             error.contains("operand touches a root reserved by the same call"),
             "{function}: {error}"
         );
+    }
+}
+
+#[test]
+fn a_reserved_field_conflicts_only_with_its_own_field() {
+    // 字段实参的保留按一级字段持有：之后独占借用兄弟字段前端接受，借用同一字段报 L0135 `&`。
+    for (function, expected) in [
+        (
+            "fun f() { var h = mk(); lr(h.left, bumpr(&h.right)) }",
+            None,
+        ),
+        (
+            "fun f() { var h = mk(); lr(h.left, bumpr(&h.left)) }",
+            Some(("LOAN_CONFLICT", 41)),
+        ),
+    ] {
+        assert_eq!(projected(function), Ok(expected), "{function}");
     }
 }

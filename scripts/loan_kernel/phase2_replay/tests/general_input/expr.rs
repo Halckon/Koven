@@ -2,7 +2,7 @@
 use super::control::Rhs;
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, Edge, Mode, Op, Parameter, Span, TypeClass};
+use koven_offline_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span, TypeClass};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitReferenceTarget,
@@ -12,14 +12,6 @@ use lang_frontend::{
         UnitExpressionId, UnitTypeId,
     },
 };
-
-/// 已共享保留的根被后续操作数再次触及：该操作数求值前的块位置与涉及的根。
-struct SharedReuse {
-    block: usize,
-    blocks: usize,
-    from: usize,
-    roots: Vec<usize>,
-}
 
 /// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
 /// 由 Phase 2 表达式与模式构造无调用点标记的操作数。
@@ -613,47 +605,6 @@ impl Builder<'_> {
         self.call_operands(operands, span)
     }
 
-    /// 后续操作数求值期间发出的操作对已共享保留的根只能是 Shared 实参；控制流分块或其他访问
-    /// （移出、Inout、借用局部建立等）会因求值顺序调换而改变判定，报告范围外。
-    fn verify_shared_reuse(&self, check: Option<SharedReuse>) -> Result<(), String> {
-        let Some(check) = check else {
-            return Ok(());
-        };
-        let reserved = "general: operand touches a root reserved by the same call";
-        // 只扫描当前块；分支块里的访问看不到，所以操作数内部分块一律报告范围外（承重检查）。
-        if self.current != check.block || self.blocks.len() != check.blocks {
-            return Err(reserved.into());
-        }
-        for step in &self.blocks[check.block].statements[check.from..] {
-            let shared_only = match &step.op {
-                // 字段复制（带字段的 Own 实参）也是只读访问。
-                Op::CallUnit {
-                    callee, arguments, ..
-                } => arguments
-                    .iter()
-                    .zip(&self.callees[*callee])
-                    .all(|(argument, parameter)| {
-                        !check.roots.contains(&argument.local)
-                            || parameter.mode == Mode::Shared
-                            || parameter.mode == Mode::Own && argument.field.is_some()
-                    }),
-                Op::BorrowUse(_) => true,
-                // 以下两臂对根的放行与拒绝是防御性的：现有投影在这些操作触及根之前已由其他规则
-                // 报告范围外（构造、赋值、lambda），尚无可构造的源码到达这里。
-                Op::StorageLive(local)
-                | Op::StorageDead(local)
-                | Op::Init(local)
-                | Op::ReplaceFresh(local)
-                | Op::Move(local) => !check.roots.contains(local),
-                _ => false,
-            };
-            if !shared_only {
-                return Err(reserved.into());
-            }
-        }
-        Ok(())
-    }
-
     /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
     fn call_operands(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
         self.pending.push((self.loops.len(), Vec::new()));
@@ -665,7 +616,7 @@ impl Builder<'_> {
     fn call_operands_in_frame(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
         let mut parameters: Vec<Parameter> = Vec::new();
         let mut taken: Vec<Argument> = Vec::new();
-        let mut shared_check: Option<SharedReuse> = None;
+        let mut held: Vec<BorrowId> = Vec::new();
         // 成员折算成整根共享借用的根，以及按字段独占借用的根。两者同在一个根上时，折算会让内核
         // 把前端可证明不重叠的访问（`h.left.peek(&h.right)`）判为冲突；多级字段与字段 receiver
         // 建模前报告范围外。
@@ -675,7 +626,7 @@ impl Builder<'_> {
         // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
         let mut reserved_receiver = false;
         for operand in operands {
-            self.verify_shared_reuse(shared_check.take())?;
+            self.release_reserved(std::mem::take(&mut held));
             if operand.mode == ParameterMode::Borrow
                 && self.immediate_lambda(operand.value, &mut parameters, &mut taken)?
             {
@@ -743,12 +694,11 @@ impl Builder<'_> {
                 folded.push(local);
                 continue;
             }
-            // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。
-            // 后续操作数再触及这些根时求值顺序会被调换。只有前面对该根的保留都是 Shared、且该操作数
-            // 对它只作 Shared 实参时（`observe(view(s), view(s))`），调换不改变任何判定，照常投影；
-            // 其余报告为范围外。
+            // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。前面对该根
+            // 的保留都是 Shared（或两阶段 receiver）时，以隐藏共享借用覆盖本操作数的求值（见
+            // `reservation`）；Own/Inout 保留之后再触及该根报告范围外。
             if self.name(operand.value)?.is_none() {
-                let mut roots = Vec::new();
+                let mut reserved: Vec<Argument> = Vec::new();
                 // 先查每个被触及的保留的模式，再去重：同一根先 Shared、后 Own/Inout 保留时也要拒绝。
                 for (index, (parameter, argument)) in parameters.iter().zip(&taken).enumerate() {
                     if !self.mentions(operand.value, &[argument.local])? {
@@ -759,18 +709,11 @@ impl Builder<'_> {
                             "general: operand touches a root reserved by the same call".into()
                         );
                     }
-                    if !roots.contains(&argument.local) {
-                        roots.push(argument.local);
-                    }
+                    // 同一根的重复保留各开一笔共享借用，互不冲突。
+                    reserved.push(*argument);
                 }
-                if !roots.is_empty() {
-                    shared_check = Some(SharedReuse {
-                        block: self.current,
-                        blocks: self.blocks.len(),
-                        from: self.blocks[self.current].statements.len(),
-                        roots,
-                    });
-                }
+                let at = bytes(self.src.expression(operand.value)?.span());
+                held = self.hold_reserved(&reserved, at);
             }
             if operand.mode == ParameterMode::Borrow
                 && let Some((outer, parameter)) = operand.borrow_argument
@@ -847,7 +790,7 @@ impl Builder<'_> {
                 Val::Borrowed | Val::Other => {}
             }
         }
-        self.verify_shared_reuse(shared_check)?;
+        self.release_reserved(held);
         if folded.iter().any(|root| exclusive_fields.contains(root)) {
             return Err("general: folded member and exclusive field on one root".into());
         }
