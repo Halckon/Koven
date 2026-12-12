@@ -4,6 +4,7 @@ mod borrowed_param_actions;
 mod closure_move_actions;
 mod delegation_actions;
 mod immutable_container_actions;
+mod import_hygiene_actions;
 mod loop_jump_actions;
 mod missing_return_actions;
 mod package_path_actions;
@@ -47,6 +48,18 @@ pub(super) fn add_diagnostic_quickfixes(
         parsed,
         sources,
         source_unit,
+        source_id,
+        text,
+        uri,
+        doc_version,
+        requested_range,
+        supports_document_changes,
+        actions,
+    )?;
+    import_hygiene_actions::add_import_hygiene_quickfixes(
+        snapshot,
+        parsed,
+        sources,
         source_id,
         text,
         uri,
