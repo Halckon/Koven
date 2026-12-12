@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="67416" height="22084" viewBox="0 0 67416 22084" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="67760" height="22084" viewBox="0 0 67760 22084" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="67416" height="22084" fill="#ffffff"/>
+  <rect width="67760" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="51232" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="25656" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，629 份）</text>
   <rect x="51336" y="30" width="13744" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -13,6 +13,8 @@
   <text x="65284" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="65488" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="66420" y="362" text-anchor="middle" font-size="13" fill="#64748b">v0.44（draft）</text>
+  <rect x="67416" y="30" width="280" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="67556" y="50" text-anchor="middle" font-size="13" fill="#64748b">v0.77（draft）</text>
   <path d="M 180 138 C 180 170, 180 188, 180 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 138 C 180 170, 444 344, 444 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 138 C 180 170, 180 500, 180 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5011,6 +5013,11 @@
   <text x="51132" y="87" text-anchor="middle" font-size="13">SPEC-0926</text>
   <text x="51132" y="105" text-anchor="middle" font-size="13">koven.io.File </text>
   <text x="51132" y="123" text-anchor="middle" font-size="13">便利文件读写</text>
+  <rect x="67436" y="64" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="67556" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0927</text>
+  <text x="67556" y="105" text-anchor="middle" font-size="13">NET0 socket ow</text>
+  <text x="67556" y="123" text-anchor="middle" font-size="13">ner、release to</text>
+  <text x="67556" y="141" text-anchor="middle" font-size="13">ken 与平台适配层</text>
   <rect x="64556" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="64676" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0929</text>
   <text x="64676" y="105" text-anchor="middle" font-size="13">用户程序性能基线首片</text>
