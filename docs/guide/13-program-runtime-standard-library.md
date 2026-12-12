@@ -37,7 +37,7 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   channel 无容量上限，`send` 不阻塞。
   - `Sender<T>.send(own value: T): Boolean`：接收端已析构时返回 `false` 并析构 `value`；
   - `Sender<T>.clone(): Sender<T>`：显式复制发送端，形成多生产者；
-  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`；
+  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`。当 `T` 本身为可空类型 `U?` 时，结果类型扁平化为 `U?`（不形成非法 `U??`）；若调用方需区分发送的 `null` 与通道关闭，应使用自定义 `enum` 包装载荷；
   - `Receiver<T>` 不可复制。`T` 满足 `Transferable` 时，`Sender<T>` 与 `Receiver<T>` 满足
     `Transferable`；`Thread<T>` 不满足。
   - **端点析构轨道**：`Sender<T>` 与 `Receiver<T>` 端点本身是**非资源 MoveOnly 值**（不归入

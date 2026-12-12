@@ -165,6 +165,69 @@ fn sent_value_must_have_the_element_type() {
 }
 
 #[test]
+fn nullable_element_channel_receive_yields_same_nullable_type_and_rejects_non_matching() {
+    let origin = origin();
+    let build = |use_same_nullable: bool| -> Program {
+        let mut program = Program::default();
+        let module_id = program.add_module("nullable_channels");
+        let module = program.module_mut(module_id).expect("module must exist");
+        let integer = module.intern_type(SsaTypeKind::Integer {
+            bits: 32,
+            signed: true,
+        });
+        let nullable = module
+            .add_inline_nullable_type(integer)
+            .expect("nullable must be valid");
+        let receiver = module.intern_type(SsaTypeKind::ChannelEndpoint {
+            element: nullable,
+            end: ChannelEnd::Receiver,
+        });
+        let result_ty = if use_same_nullable { nullable } else { integer };
+        let id = module
+            .add_function("poll", Vec::new(), origin.clone())
+            .expect("function");
+        let function = module.function_mut(id).expect("function");
+        let entry = function
+            .add_block(vec![EntityType::Value(receiver)], origin.clone())
+            .expect("entry");
+        let parameters = function.block(entry).expect("entry").parameters.clone();
+        let [EntityId::Value(rx)] = parameters.as_slice() else {
+            panic!("rx must be value");
+        };
+        let rx = *rx;
+        function
+            .append_instruction(
+                entry,
+                Operation::ChannelReceive {
+                    receiver: EntityId::Value(rx),
+                },
+                vec![EntityType::Value(result_ty)],
+                origin.clone(),
+            )
+            .expect("receive");
+        function
+            .append_instruction(
+                entry,
+                Operation::Drop { owner: rx },
+                Vec::new(),
+                origin.clone(),
+            )
+            .expect("drop rx");
+        function
+            .set_terminator(
+                entry,
+                TerminatorKind::Return { values: Vec::new() },
+                origin.clone(),
+            )
+            .expect("return");
+        program
+    };
+
+    verify_program(&build(true)).expect("ChannelReceive on Receiver<Int?> must produce flat Int?");
+    assert!(operation_contract_rejected(&build(false)));
+}
+
+#[test]
 fn receive_must_yield_the_nullable_element() {
     assert!(operation_contract_rejected(&program(Shape {
         nullable_result: false,
