@@ -51,4 +51,4 @@ kovenc run --workspace project.toml --member audit --entry audit.main
 - 版本迁移的 16 个 v0.75 归档页面与基线逐页对照，仅调整相对链接。文档治理 41 项测试通过。
 - 远端双宿主 CI 以草稿 PR 的最终提交状态为准，IDE 全图语义与 M1-S4 联验留在阶段 3。
 - macOS 前端 8 个定向套件共 406 项通过，覆盖默认包、间接类型推断、继承方法、关联成员以及既有多文件行为。
-- CLI 单元 92 项、check 17 项、workspace 3 项通过。真实的 report 和 audit 经 workspace 选择各输出 first；同一库改为 second 后，两个应用的直接构建、执行和 run 结果也通过。项目套件高并发运行时有 5 个既有 while-flow 用例触发 10 秒期限；单独运行的 retest 输出符合原 oracle。
+- CLI 单元 92 项、check 17 项、workspace 3 项通过。真实的 report 和 audit 经 workspace 选择各输出 first；同一库改为 second 后，两个应用的直接构建、执行和 run 结果也通过。项目套件高并发运行时有 5 个既有 while-flow 用例触发 10 秒期限；原阈值下以 3 个测试线程重跑完整 project_cli，60/60 通过，workspace_cli 3/3 通过。重新构建的 CLI 对同一间接包的 missing/present 端点分别报 L0148/L0174。CLI/LSP 全 target Clippy 和 `cargo build --locked -p lang-cli` 通过。
