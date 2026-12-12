@@ -1,0 +1,122 @@
+package koven.net
+
+// SPEC-0927：Guide v0.77 的 koven.net 最小网络表面（NET0）。
+// 本版只公开地址值、错误类型与 TcpListener（bind/localAddr/close）；连接、读写与 UDP 另行启用。
+
+public enum class IpAddr : Display {
+    V4(a: UByte, b: UByte, c: UByte, d: UByte),
+    V6(s0: UShort, s1: UShort, s2: UShort, s3: UShort, s4: UShort, s5: UShort, s6: UShort, s7: UShort);
+
+    override fun toString(): String = netIpText(this)
+}
+
+public value class SocketAddr(public val ip: IpAddr, public val port: UShort) : Display {
+    override fun toString(): String = netSocketText(this)
+}
+
+public enum class NetErrorKind {
+    InvalidInput,
+    AddressInUse,
+    AddressNotAvailable,
+    PermissionDenied,
+    Unsupported,
+    Other
+}
+
+public class NetError(
+    public val kind: NetErrorKind,
+    public val operation: String,
+    public val endpoint: SocketAddr?,
+    public val description: String
+) : Display {
+    // 字符串字段以拼接读出：借用接收者上的 String 字段插值仍走 Compatibility（E3 交接 C6）。
+    // 本文件不插值、也不显式调用用户 Display 值的 toString：标准源位于每个 unit，Display 重细化的
+    // 插值会让 unit 内的条件资源证明（prepared partial resource）整体失效，而借用接收者上的
+    // toString 调用走 Compatibility。地址文本一律经私有函数拼出（SPEC-0927 §3）。
+    override fun toString(): String {
+        val at = this.endpoint
+        if (at == null) {
+            return this.operation + ": " + this.description
+        }
+        return this.operation + " " + netSocketText(at) + ": " + this.description
+    }
+}
+
+// 地址文本由私有函数拼出；Display 实现只转调它们（见 NetError 上方的说明）。
+private fun netIpText(ip: IpAddr): String = when (ip) {
+    is IpAddr.V4 -> "${ip.a}.${ip.b}.${ip.c}.${ip.d}"
+    is IpAddr.V6 -> formatIpv6(arrayOf(ip.s0.toInt(), ip.s1.toInt(), ip.s2.toInt(), ip.s3.toInt(), ip.s4.toInt(), ip.s5.toInt(), ip.s6.toInt(), ip.s7.toInt()))
+}
+
+private fun netSocketText(addr: SocketAddr): String = when (addr.ip) {
+    is IpAddr.V4 -> netIpText(addr.ip) + ":" + "${addr.port}"
+    is IpAddr.V6 -> "[" + netIpText(addr.ip) + "]:" + "${addr.port}"
+}
+
+private fun hexDigit(d: Int): String = when (d) {
+    0 -> "0"
+    1 -> "1"
+    2 -> "2"
+    3 -> "3"
+    4 -> "4"
+    5 -> "5"
+    6 -> "6"
+    7 -> "7"
+    8 -> "8"
+    9 -> "9"
+    10 -> "a"
+    11 -> "b"
+    12 -> "c"
+    13 -> "d"
+    14 -> "e"
+    else -> "f"
+}
+
+private fun hexGroup(value: Int): String {
+    var out = ""
+    var started = false
+    var shift = 12
+    while (shift >= 0) {
+        val digit = (value shr shift) and 15
+        if (started || digit != 0 || shift == 0) {
+            out = out + hexDigit(digit)
+            started = true
+        }
+        shift = shift - 4
+    }
+    return out
+}
+
+// RFC 5952：最长（并列取最先）且至少两组的零段压缩为 ::，其余组小写、去前导零。
+private fun formatIpv6(groups: Array<Int>): String {
+    var bestStart = -1
+    var bestLength = 0
+    var index = 0
+    while (index < 8) {
+        if (groups[index] == 0) {
+            var end = index
+            while (end < 8 && groups[end] == 0) { end = end + 1 }
+            if (end - index > bestLength) {
+                bestStart = index
+                bestLength = end - index
+            }
+            index = end
+        } else {
+            index = index + 1
+        }
+    }
+    if (bestLength < 2) { bestStart = -1 }
+    var out = ""
+    var group = 0
+    while (group < 8) {
+        if (group == bestStart) {
+            out = out + "::"
+            group = group + bestLength
+        } else {
+            if (group > 0 && group != bestStart + bestLength) { out = out + ":" }
+            out = out + hexGroup(groups[group])
+            group = group + 1
+        }
+    }
+    return out
+}

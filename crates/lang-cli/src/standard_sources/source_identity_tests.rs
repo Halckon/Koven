@@ -20,6 +20,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (MATH_PATH, "koven.math"),
         (CONCURRENT_PATH, "koven.concurrent"),
         (FILE_PATH, "koven.io"),
+        (NET_PATH, "koven.net"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -53,9 +54,9 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert!(types.is_authorized_range_source(descriptors[1].source_id()));
         assert!(types.is_authorized_range_extension_source(descriptors[1].source_id()));
         assert!(types.is_authorized_text_source(descriptors[3].source_id()));
-        let [_, io, pair, stdout, stderr, math, concurrent, file] = &descriptors[4..] else {
+        let [_, io, pair, stdout, stderr, math, concurrent, file, net] = &descriptors[4..] else {
             panic!(
-                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent and file sources"
+                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file and net sources"
             );
         };
         // SPEC-0926：同键用户源不取得 file 原语或文本原语授权。
@@ -65,6 +66,10 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert!(types.is_authorized_file_source(file.source_id()));
         assert!(!types.is_authorized_file_source(user));
         assert!(types.is_authorized_text_source(file.source_id()));
+        assert_eq!(net.logical_path(), Some(NET_PATH));
+        assert_ne!(net.source_id(), user);
+        assert_eq!(sources.source_text(net.source_id()).unwrap(), NET_TEXT);
+        assert!(!types.is_authorized_text_source(net.source_id()));
         assert_eq!(concurrent.logical_path(), Some(CONCURRENT_PATH));
         assert_ne!(concurrent.source_id(), user);
         assert_eq!(

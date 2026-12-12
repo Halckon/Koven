@@ -157,6 +157,7 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
                 "koven-std/koven/io/stderr.ko",
                 "koven-std/koven/io/stdout.ko",
                 "koven-std/koven/math/math.ko",
+                "koven-std/koven/net/net.ko",
                 "koven-std/koven/text/text.ko",
                 "User.ko",
             ]

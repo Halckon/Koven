@@ -45,8 +45,11 @@ runtime 入口一次性接管的 release token」。条件 close 等缺口属于
   私有字段不可解构，因此无法伪造或取出 token。
 - **平台适配层**：`lang-codegen/src/llvm/runtime/net.rs`（含 Linux/macOS 的 sockaddr 布局、errno 访问与
   errno → 状态码映射）。按 Z3，socket 相关的系统接口只在该模块声明；每个入口写平台无关的合同注释。
+- **布局前置**：`NetError.endpoint: SocketAddr?` 需要非泛型 ordinary class 中可空的非泛型 value class
+  字段。`unit_plan/runtime_layout.rs` 的顶层 nullable 字段门禁在原有 String、direct owner parameter、
+  非泛型 class 之外放行非泛型 value class；可空 enum class 字段仍保持门禁（读取会落到 Compatibility）。
 - **标准源写法约束**：`net.ko` 只用今天能走 Refine 的形状（无条件 close、无带活 owner 的 `if` 内
-  提前 return、不读 `r.error.field`）。验收时逐函数确认路由不是 Compatibility。
+  提前 return、不读 `r.error.field`；借用接收者的 String 字段用拼接而非插值读出）。验收时逐函数确认路由不是 Compatibility。
 
 ## 4. 非目标
 
@@ -80,7 +83,7 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 ## 7. 实施计划
 
 1. [ ] 前端名称与类型：`NetHandle`、原语、授权源 → 验证：前端单测与 `standard_environments` 快照
-2. [ ] `net.ko` 值类型（IpAddr、SocketAddr、NetErrorKind、NetError）与 Display → 验证：`kovenc run` 单文件/项目
+2. [x] `net.ko` 值类型（IpAddr、SocketAddr、NetErrorKind、NetError）与 Display，及可空 value class 字段布局 → 验证：`native_cli net_values` 单文件/项目
 3. [ ] SSA 类型、操作、verifier、drop glue 内核门 → 验证：codegen 定向单测与 Kani 枚举
 4. [ ] runtime 适配层（Linux 先行，macOS 布局同批） → 验证：`native_cli net_listener`
 5. [ ] 真实 fd、复用对照、sanitizer → 验证：§5 对应条目
@@ -104,4 +107,8 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 
 | 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
 |---|---|---|
-| 全部 | 未执行 | 实施中 |
+| `cargo test -p lang-cli --test native_cli net_values` | 3 passed | — |
+| `cargo test -p lang-cli --bins standard_sources`／`unit_build::tests` | 16／2 passed | — |
+| `cargo test -p lang-std`；`scripts/loan_kernel/phase2_replay` `--test general_standard` | 1／3 passed | — |
+| net_values 三个程序逐函数路由 | 全部 Refine | 本地插桩（不提交）观察 |
+| 其余验收项 | 未执行 | 实施中 |

@@ -351,10 +351,6 @@ fn field_replace_single_nullable_layout_keeps_nonclass_and_generic_boundaries() 
         ),
         ("class Holder(val state: Int?)", "Holder"),
         (
-            "value class Inline(val id: Int)\nclass Holder(val state: Inline?)",
-            "Holder",
-        ),
-        (
             "enum class Choice { Empty }\nclass Holder(val state: Choice?)",
             "Holder",
         ),
@@ -390,6 +386,12 @@ fn field_replace_single_nullable_layout_keeps_nonclass_and_generic_boundaries() 
             if module.type_kind(*inner) == Some(&SsaTypeKind::StringOwner)
     )));
     render_verified_program(&program).expect("direct nullable String field layout reaches LLVM");
+
+    // SPEC-0927：非泛型 class 中可空的非泛型 value class 字段（`NetError.endpoint: SocketAddr?`）。
+    let source = "value class Inline(val id: Int)\nclass Holder(val state: Inline?)\nfun test(own input: Holder): Unit {}";
+    let program = lower_field(&analyze_field(source))
+        .unwrap_or_else(|error| panic!("nullable value class field layout: {error:?}"));
+    render_verified_program(&program).expect("nullable value class field layout reaches LLVM");
 
     // SPEC-0350 / ADR-0033: a concrete scalar or String type parameter uses inline nullable storage.
     for owner in ["Holder<Int>", "Holder<String>"] {
