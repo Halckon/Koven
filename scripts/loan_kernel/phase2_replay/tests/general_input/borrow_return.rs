@@ -30,16 +30,24 @@ pub(super) struct BorrowArgument {
     pub(super) copies: bool,
 }
 
-/// 已解析的借用返回合同：来源形参与声明的结果类型。
+/// 已解析的借用返回合同：来源、声明的结果类型，以及是否为新 carrier 结果（`View<T> from source`）。
 #[derive(Clone, Copy)]
 pub(super) struct BorrowReturn {
-    source: UnitSymbolId,
+    source: ReturnSource,
     ty: UnitTypeId,
+    carrier: bool,
+}
+
+/// 借用返回的来源：具名 Borrow 形参，或（只对 carrier 结果）Borrow receiver `this`。
+#[derive(Clone, Copy)]
+enum ReturnSource {
+    Parameter(UnitSymbolId),
+    Receiver,
 }
 
 impl Builder<'_> {
-    /// 解析 `borrow T from p`。只接受 Borrow 模式的具名形参；receiver、Inout/Own 来源与
-    /// 新 carrier 结果报告范围外。
+    /// 解析 `borrow T from p` 与 carrier 结果 `T from p`。只接受 Borrow 模式的具名形参，carrier
+    /// 结果另接受 Borrow receiver（`from this`）；其余 receiver 与 Inout/Own 来源报告范围外。
     pub(super) fn borrow_return_contract(
         &self,
         result: FunctionResultSource,
@@ -47,11 +55,26 @@ impl Builder<'_> {
         parameters: &[ValueParameter],
         text: &str,
     ) -> Result<BorrowReturn, String> {
-        let FunctionResultSource::Borrow(syntax) = result else {
-            return Err("general: function with a carrier result".into());
+        let (declared, carrier) = match result {
+            FunctionResultSource::Borrow(syntax) => (syntax.source, false),
+            FunctionResultSource::Carrier(syntax) => (syntax.source, true),
         };
-        let BorrowReturnSource::Parameter(NameMarker::Present(name)) = syntax.source else {
-            return Err("general: borrowed result from the receiver".into());
+        let ty = self
+            .src
+            .typed
+            .type_ref_type(UnitTypeRefId::new(self.src.unit, type_ref))
+            .ok_or("general: unresolved borrowed result type")?;
+        let name = match declared {
+            BorrowReturnSource::Parameter(NameMarker::Present(name)) => name,
+            // 扩展函数的 receiver 已核对为 `borrow`（见 `project_declaration`）。
+            BorrowReturnSource::Receiver(_) if carrier && self.borrowed_receiver => {
+                return Ok(BorrowReturn {
+                    source: ReturnSource::Receiver,
+                    ty,
+                    carrier,
+                });
+            }
+            _ => return Err("general: borrowed result from the receiver".into()),
         };
         // 与前端一致，按源码拼写把 `from` 名称对应到形参。
         let text = |span| {
@@ -72,12 +95,11 @@ impl Builder<'_> {
             unreachable!("上面只匹配具名形参");
         };
         let source = self.src.symbol_at(at, SymbolKind::ValueParameter)?;
-        let ty = self
-            .src
-            .typed
-            .type_ref_type(UnitTypeRefId::new(self.src.unit, type_ref))
-            .ok_or("general: unresolved borrowed result type")?;
-        Ok(BorrowReturn { source, ty })
+        Ok(BorrowReturn {
+            source: ReturnSource::Parameter(source),
+            ty,
+            carrier,
+        })
     }
 
     /// 投影一个返回值：普通函数整值交付，借用返回函数只读取已证明的来源。
@@ -94,10 +116,11 @@ impl Builder<'_> {
             self.src.expression(inner)?.payload(),
             Expression::Call { .. }
         );
-        let proven = if is_call {
-            self.forwards_source(inner, contract)?
-        } else {
-            self.rooted_at(expr, contract.source)?
+        let proven = match contract.source {
+            _ if contract.carrier => is_call && self.produces_from(inner, contract.source)?,
+            ReturnSource::Parameter(source) if is_call => self.forwards_source(inner, source)?,
+            ReturnSource::Parameter(source) => self.rooted_at(expr, source)?,
+            ReturnSource::Receiver => false,
         };
         if !proven {
             return Err("general: borrowed result without a proven source".into());
@@ -149,11 +172,29 @@ impl Builder<'_> {
     }
 
     /// 借用调用是否把根为 `source` 的字段链原样交给被调函数 `from` 位置的形参。
-    fn forwards_source(&self, call: ExpressionId, contract: BorrowReturn) -> Result<bool, String> {
+    fn forwards_source(&self, call: ExpressionId, source: UnitSymbolId) -> Result<bool, String> {
         match self.borrow_call_source(call)? {
-            Some(argument) => self.rooted_at(argument, contract.source),
+            Some(argument) => self.rooted_at(argument, source),
             None => Ok(false),
         }
+    }
+
+    /// carrier 函数体的返回调用是否从 `source` 交付新描述符：carrier 调用（含范围构造
+    /// `rangeView`，其合同来源同样是第一个形参），来源实参恰为来源形参名称或 `this` 本身。前端
+    /// 生产者证明（`range_producer::candidates`）同样只承认名称与 `this`，不承认字段链或括号。
+    fn produces_from(&self, call: ExpressionId, source: ReturnSource) -> Result<bool, String> {
+        let Some(argument) = self.carrier_source(call)? else {
+            return Ok(false);
+        };
+        let node = self.src.expression(argument)?;
+        Ok(match (source, node.payload()) {
+            (ReturnSource::Receiver, Expression::This) => true,
+            (ReturnSource::Parameter(symbol), Expression::Name) => matches!(
+                self.src.names.references_at(self.src.unit, node.span()),
+                [reference] if reference.target() == &UnitReferenceTarget::Symbol(symbol)
+            ),
+            _ => false,
+        })
     }
 
     /// 作为一般调用 `outer` 的 Borrow 实参（形参类型 `parameter`）的借用调用：满足前端准入条件的
