@@ -385,7 +385,10 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 }
                 Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
                 Op::Write(place) => validate_write(input, place, statement.span)?,
-                Op::MoveComponent { place, .. } => {
+                Op::MoveComponent { place, element } => {
+                    if element && place.field.is_some() {
+                        return Err(Failure::Invalid("a moved element has no field"));
+                    }
                     validate_component(input, place, statement.span)?;
                 }
             }
@@ -420,7 +423,7 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
     if crate::ownership::has_writes(input) {
-        return Err(Failure::Unsupported("写入只由 check_flow 检查"));
+        return Err(Failure::Unsupported("写入与分量移出只由 check_flow 检查"));
     }
     if crate::ownership::has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));

@@ -188,3 +188,11 @@ fn a_component_of_another_owner_type_is_invalid() {
         Err(Failure::Invalid(_))
     ));
 }
+
+#[test]
+fn a_moved_element_has_no_field() {
+    assert!(matches!(
+        check_flow(input(Root::Owned, vec![component(Some(place()), true, 11)])),
+        Err(Failure::Invalid(_))
+    ));
+}

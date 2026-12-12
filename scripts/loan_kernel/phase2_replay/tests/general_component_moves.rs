@@ -208,11 +208,30 @@ fn other_component_shapes_stay_out_of_scope() {
         // 下标读取跟踪值（前端 L0131 在下标内的 `r`）或含 Nothing（前端接受）：下标不逐项投影。
         "fun f(own xs: MutableList<R>, own r: R) { eat(r); eat(xs[pick(r)]) }",
         "fun f(own xs: MutableList<R>) { eat(xs[boom()]) }",
+        // 括号根的元素链：根不可用时前端标在根名（L0131 @48 "xs"），其余标在整个下标表达式。
+        "fun f(own xs: MutableList<R>) { eatx(xs); eat((xs)[0]) }",
     ] {
         let source = format!("{PRE}{function}\n");
         assert_eq!(
             project(&source, "f").err().as_deref(),
             Some("general: moves a component of a value"),
+            "{function}"
+        );
+    }
+}
+
+#[test]
+fn component_moves_inside_loops_stay_out_of_scope() {
+    // 前端在循环体首轮已有诊断时不报回边移出：`while (c) { eat(x); eat(h.r) }` 前端 L0132 @66 "r"，
+    // 内核按流报回边上的 `x`（@56）。
+    for function in [
+        "fun f(own h: H, own x: R, c: Boolean) { while (c) { eat(x); eat(h.r) } }",
+        "fun f(own h: H, c: Boolean) { while (c) { eat(h.r) } }",
+    ] {
+        let source = format!("{PRE}{function}\n");
+        assert_eq!(
+            project(&source, "f").err().as_deref(),
+            Some("general: moves a component inside a loop"),
             "{function}"
         );
     }

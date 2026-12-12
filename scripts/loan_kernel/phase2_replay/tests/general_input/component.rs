@@ -17,6 +17,11 @@ impl Builder<'_> {
         if !self.component(current)? {
             return Ok(false);
         }
+        // 前端在循环体首轮已有诊断时不再报回边上的移出，内核总按流报区间更靠前者；分量移出可达即
+        // 拒绝，二者在循环内的主区间可能不同。
+        if self.within_loop() {
+            return Err("general: moves a component inside a loop".into());
+        }
         let Some((place, element)) = self.component_place(current)? else {
             return Err("general: moves a component of a value".into());
         };
@@ -49,6 +54,8 @@ impl Builder<'_> {
             _ => (true, bytes(node.span())),
         };
         let mut current = expr;
+        // 元素链的根带括号时，前端把 L0131 标在根名、L0136 标在整个下标表达式，起点不同。
+        let mut grouped_root = false;
         loop {
             current = match self.src.expression(current)?.payload() {
                 Expression::Member { receiver, .. }
@@ -64,11 +71,16 @@ impl Builder<'_> {
                 Expression::Index { receiver, index }
                     if element && !self.touches(*index)? && !self.has_nothing(*index)? =>
                 {
-                    self.ungroup(*receiver)?
+                    let next = self.ungroup(*receiver)?;
+                    grouped_root = next != *receiver;
+                    next
                 }
                 Expression::Name => break,
                 _ => return Ok(None),
             };
+        }
+        if grouped_root {
+            return Ok(None);
         }
         let Some(Val::Place(local, _)) = self.name(current)? else {
             return Ok(None);
