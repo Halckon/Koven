@@ -324,7 +324,7 @@ impl Builder<'_> {
                 }
                 self.reject_hidden_borrow_calls(expr)?;
                 // 闭包捕获 L3：体作为独立的 callable 单独投影。
-                self.project_lambda_body(expr)?;
+                self.project_lambda_body(expr, &[])?;
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
             Expression::NonNullAssert { operand, .. } => {

@@ -95,7 +95,7 @@ Guide 07 把 lambda 作为 callable：捕获是它的绑定，`return` 退出最
 | L0 独占借用局部 | 无 | 内核单元测试与有界穷举 | `BorrowOpen` 独占标记（已落地，见开发计划“独占借用局部”） |
 | L2 闭包局部 | L0、L1 | L 2–3 | 无（已落地，见开发计划“闭包局部”） |
 | L3a 不捕获跟踪值的 lambda 体 | L1、L2 | Y 3 | 无（单独的 Input；已落地，见开发计划“lambda 体”） |
-| L3b 捕获跟踪值的 lambda 体 | L3a | 取代 L1、L2 的体内试投影 | 无 |
+| L3b 捕获跟踪值的 lambda 体 | L3a | 取代 L1、L2 的体内试投影 | 无（已落地，见开发计划“捕获的 lambda 体”） |
 
 “覆盖上限”指这些函数不再因 lambda 报告范围外；其中较大的函数（如 `query_pipeline`、`worker_pipeline` 的 `main`）可能仍有其他原因。M 类的两个 L0138 视借用形参移出的处理而定，可能保持范围外。
 

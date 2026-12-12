@@ -1,8 +1,9 @@
 //! 闭包捕获 L1（闭包捕获提案 §3）：lambda 直接作 Borrow 实参时，每个捕获在 lambda 的实参位置投影为
 //! 本次调用的操作数（共享捕获为根上的 Shared 实参，mutating 捕获为 Inout 实参），调用返回后不保留；
-//! move lambda 在形成处对 Copyable 捕获读取、对移动专属捕获移出。lambda 体不投影到外层的 Input，
-//! 只检查体内对捕获的使用都落在已证明的只读位置，其余写法报告范围外（前端 L0133/L0134/L0135）。
+//! move lambda 在形成处对 Copyable 捕获读取、对移动专属捕获移出。lambda 体按捕获的绑定单独投影
+//! （L3b，见 `lambda_body`），体内对捕获的移出与独占使用由体的输入或写入闸门判定。
 use super::borrow_local::{ClosureHold, Loan};
+use super::lambda_body::Binding;
 use super::{Builder, Val};
 use koven_offline_kernel::input::{Argument, Mode, Op, Parameter, Root, Span, TypeClass};
 use lang_frontend::{
@@ -24,7 +25,7 @@ impl Builder<'_> {
     /// 返回 true；不是有捕获的普通 lambda 时返回 false（无捕获的 lambda 仍走原有处理）。借用形参的
     /// 共享捕获不产生操作数。
     pub(super) fn immediate_lambda(
-        &self,
+        &mut self,
         expr: ExpressionId,
         parameters: &mut Vec<Parameter>,
         arguments: &mut Vec<Argument>,
@@ -40,7 +41,8 @@ impl Builder<'_> {
         if captures.is_empty() {
             return Ok(false);
         }
-        self.check_lambda_body(expr, &captures)?;
+        self.check_lambda_body(expr, &captures, false)?;
+        self.project_lambda_body(expr, &bindings(&captures))?;
         let mut operands = Vec::new();
         for capture in captures {
             match capture.value {
@@ -53,7 +55,7 @@ impl Builder<'_> {
                     operands.push((mode, local, at));
                 }
                 // 未跟踪的移动专属绑定（`for` 元素绑定及以它为根的借用局部）在体内总是可用；共享捕获
-                // 只读，体内的移出与独占使用已由体内检查报告范围外，调用期间没有可冲突的访问。
+                // 只读，体内的移出与独占使用由体的输入与写入闸门判定，调用期间没有可冲突的访问。
                 Val::Borrowed if !capture.exclusive => {}
                 _ => return Err("general: lambda captures an unproven value".into()),
             }
@@ -80,7 +82,12 @@ impl Builder<'_> {
         if captures.iter().any(|capture| capture.exclusive) {
             return Err("general: move lambda writes a captured place".into());
         }
-        self.check_lambda_body(expr, &captures)?;
+        self.check_lambda_body(expr, &captures, true)?;
+        let moved: Vec<_> = captures
+            .iter()
+            .map(|capture| (capture.symbol, Binding::Moved))
+            .collect();
+        self.project_lambda_body(expr, &moved)?;
         for capture in captures {
             match capture.value {
                 Val::Place(local, at)
@@ -164,29 +171,20 @@ impl Builder<'_> {
         Ok(captures)
     }
 
-    /// 体内对捕获的使用都要落在已证明的位置，否则前端的 L0133（移出捕获）、L0134/L0135（对共享捕获的
-    /// 独占使用）会被静默跳过：
-    /// - 独占位置只允许 mutating 捕获自身的直接赋值目标；
-    /// - 移动专属捕获只能作一般调用的 Borrow 实参或 Borrow receiver、Copyable 字段读取的 receiver，
-    ///   或作 Borrow 实参的字段的 receiver；
-    /// - 体内自己的移动专属值与借用调用沿用原有的范围外处理。
-    fn check_lambda_body(&self, lambda: ExpressionId, captures: &[Capture]) -> Result<(), String> {
+    /// 体的输入看不到的两类写法报告范围外：体内的借用调用结果（沿用外层的闸门），以及 Copyable
+    /// 捕获作内建操作的 receiver——内建的 Inout receiver 不在 `exclusive_places` 中，体的输入又不跟踪
+    /// 只读的 Copyable 捕获，只接受已证明的 Borrow receiver（前端对捕获的独占使用报 L0135）。目前没有
+    /// 带 Inout receiver 内建操作的 Copyable 类型，后者实测不可达，作为防线保留。move lambda 的捕获
+    /// 同理：前端接受 `var` 来源的 move 捕获作内建 Inout receiver（与 Guide 07“move 捕获是快照”
+    /// 待查），体内按不可变局部建槽会更严。
+    fn check_lambda_body(
+        &self,
+        lambda: ExpressionId,
+        captures: &[Capture],
+        moved: bool,
+    ) -> Result<(), String> {
         let span = self.src.expression(lambda)?.span();
         self.reject_hidden_borrow_calls(lambda)?;
-        let captured = |symbol: Option<UnitSymbolId>| {
-            captures
-                .iter()
-                .find(|capture| Some(capture.symbol) == symbol)
-        };
-        for place in self.exclusive_places((span.start(), span.end()))? {
-            let symbol = self.symbol_of(place)?;
-            let assigned = self.src.ast.expressions().iter().any(|(_, node)| {
-                matches!(node.payload(), Expression::Assignment { target, .. } if *target == place)
-            });
-            if !(assigned && captured(symbol).is_some_and(|capture| capture.exclusive)) {
-                return Err("general: lambda borrows exclusively".into());
-            }
-        }
         let borrowed = self.borrow_positions((span.start(), span.end()))?;
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();
@@ -197,23 +195,14 @@ impl Builder<'_> {
                 continue;
             }
             let symbol = self.symbol_of(id)?;
-            let Some(symbol) = symbol else { continue };
-            let Some(capture) = captured(Some(symbol)) else {
-                if self.move_only(symbol)?.is_some() {
-                    return Err("general: lambda owns move-only values".into());
-                }
+            let Some(capture) = captures.iter().find(|c| Some(c.symbol) == symbol) else {
                 continue;
             };
             let copyable = match capture.value {
                 Val::Place(local, _) => self.types[self.locals[local].ty] == TypeClass::Copyable,
                 _ => false,
             };
-            if !copyable && !borrowed.contains(&id) && !self.read_member_receiver(id, &borrowed)? {
-                return Err("general: lambda uses a captured value outside a proven read".into());
-            }
-            // Copyable 捕获作方法 receiver 时只接受已证明的 Borrow receiver：内建操作的 Inout receiver
-            // 不在 `exclusive_places` 中，不能依赖它们恰好都是移动专属类型。
-            if copyable && self.method_receiver(id)? && !borrowed.contains(&id) {
+            if (copyable || moved) && self.method_receiver(id)? && !borrowed.contains(&id) {
                 return Err("general: lambda uses a captured value outside a proven read".into());
             }
         }
@@ -264,42 +253,6 @@ impl Builder<'_> {
         }
         Ok(found)
     }
-
-    /// 名称是否为字段读取的 receiver：字段是 Copyable（读取即复制），或字段本身作 Borrow 实参。
-    /// 方法调用的 callee 不算。
-    fn read_member_receiver(
-        &self,
-        name: ExpressionId,
-        borrowed: &[ExpressionId],
-    ) -> Result<bool, String> {
-        for (id, node) in self.src.ast.expressions().iter() {
-            let Expression::Member { receiver, .. } = node.payload() else {
-                continue;
-            };
-            if *receiver != name {
-                continue;
-            }
-            let callee = self.src.ast.expressions().iter().any(|(_, node)| {
-                matches!(node.payload(), Expression::Call { callee, .. } if *callee == id)
-            });
-            if callee {
-                return Ok(false);
-            }
-            if borrowed.contains(&id) {
-                return Ok(true);
-            }
-            let copyable = self
-                .src
-                .typed
-                .expression_type(self.src.id(id))
-                .is_some_and(|ty| {
-                    self.src.typed.copyability(ty)
-                        == lang_frontend::type_checking::Copyability::Copyable
-                });
-            return Ok(copyable);
-        }
-        Ok(false)
-    }
 }
 
 /// 闭包捕获 L2：闭包局部。
@@ -326,7 +279,8 @@ impl Builder<'_> {
             return Err("general: closure local inside a loop".into());
         }
         let captures = self.captures(lambda)?;
-        self.check_lambda_body(lambda, &captures)?;
+        self.check_lambda_body(lambda, &captures, false)?;
+        self.project_lambda_body(lambda, &bindings(&captures))?;
         let roots: Vec<UnitSymbolId> = captures.iter().map(|capture| capture.symbol).collect();
         let shared = captures.iter().any(|capture| !capture.exclusive);
         self.check_closure_uses(symbol, shared)?;
@@ -485,4 +439,19 @@ impl Builder<'_> {
                 && inner.end() <= span.end()
         }))
     }
+}
+
+/// 普通闭包的捕获在体内的绑定：mutating 捕获可写，其余共享。
+fn bindings(captures: &[Capture]) -> Vec<(UnitSymbolId, Binding)> {
+    captures
+        .iter()
+        .map(|capture| {
+            let binding = if capture.exclusive {
+                Binding::Mutating
+            } else {
+                Binding::Shared
+            };
+            (capture.symbol, binding)
+        })
+        .collect()
 }
