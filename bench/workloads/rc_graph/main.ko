@@ -1,0 +1,35 @@
+// 每次遍历临时增加两条指向同一节点的边。最后一个引用释放时输出一次析构见证。
+class Resource(val weight: Int) {
+    deinit() { println("drop ${this.weight}") }
+}
+value class Node(val resource: Resource)
+class Edge(val target: Rc<Node>) {
+    fun weight(): Int = this.target.value.resource.weight
+}
+
+fun visit(root: Rc<Node>): Int {
+    val left = Edge(root.share())
+    val right = Edge(root.share())
+    return left.weight() + right.weight()
+}
+
+fun batch(root: Rc<Node>): Int {
+    var total = 0
+    var i = 0
+    while (i < 1000) {
+        total = total + visit(root)
+        i = i + 1
+    }
+    return total
+}
+
+fun main(): Unit {
+    val root = Rc(Node(Resource(3)))
+    var total = 0
+    var i = 0
+    while (i < 5000) {
+        total = total + batch(root)
+        i = i + 1
+    }
+    println("${total}")
+}

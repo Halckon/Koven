@@ -12,6 +12,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [文本输入与 IO（M1B-b）](text-input-and-io.md)
 - [集合剩余 API 与迭代](collection-api-followups.md)
 - [检测扩展与定向外审（M4）](native-safety-validation.md)
+- [用户程序性能基线（M5a 修订案）](performance-baseline.md)
 - [测量、分发与未接受P2预算（M5）](measurement-distribution.md)
 - [线程所有权转移（M6）](thread-transfer.md)
 - [通用借用访问结果（M2B）](general-borrow-access-results.md)
