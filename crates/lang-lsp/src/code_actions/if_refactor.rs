@@ -1,8 +1,11 @@
-//! `Invert 'if' condition` 重构动作（SPEC-0392 §846）。
+//! `if`/`when` 控制流重构：`Invert 'if' condition`（§846）、`Replace 'if' with 'when'`（§850）与 `Replace 'when' with 'if'`（§854）。
 
 use lang_frontend::{
     ast::ExpressionId,
-    parser::{BinaryOperator, Expression, LiteralKind, ParsedFile, PrefixOperator, Statement},
+    parser::{
+        BinaryOperator, Expression, LiteralKind, ParsedFile, PrefixOperator, Statement,
+        WhenCondition, WhenEntry,
+    },
     source::{SourceId, SourceMap},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
@@ -221,6 +224,230 @@ pub(super) fn add_replace_if_with_when_actions(
     Ok(())
 }
 
+/// 当光标位于 `when` 头部时提供将其转换为 `if / else if / else` 链的重构（SPEC-0392 §854）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_replace_when_with_if_actions(
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    source_id: SourceId,
+    text: &str,
+    uri: &Uri,
+    doc_version: Option<i32>,
+    requested_range: Range,
+    supports_document_changes: bool,
+    actions: &mut Vec<CodeActionOrCommand>,
+) -> Result<(), PositionMappingError> {
+    let mut best: Option<(
+        usize,
+        lang_frontend::source::Span,
+        Option<ExpressionId>,
+        &[WhenEntry],
+    )> = None;
+    for (_, node) in parsed.ast().expressions().iter() {
+        let Expression::When {
+            keyword_span,
+            subject,
+            entries,
+        } = node.payload()
+        else {
+            continue;
+        };
+        let when_span = node.span();
+        if when_span.source_id() != source_id || when_span.end() > text.len() || entries.is_empty()
+        {
+            continue;
+        }
+        let header_end = entries[0].span.start().min(when_span.end());
+        let header_range = Range::new(
+            utf16_position(sources, source_id, keyword_span.start())?,
+            utf16_position(sources, source_id, header_end)?,
+        );
+        if !ranges_overlap(header_range, requested_range) {
+            continue;
+        }
+        let len = when_span.len();
+        if best.is_none_or(|(best_len, ..)| len < best_len) {
+            best = Some((len, when_span, *subject, entries.as_slice()));
+        }
+    }
+
+    let Some((_, when_span, subject, entries)) = best else {
+        return Ok(());
+    };
+    let Some(new_text) = render_when_as_if(parsed, text, subject, entries) else {
+        return Ok(());
+    };
+
+    let edit = TextEdit {
+        range: span_range(sources, when_span)?,
+        new_text,
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Replace 'when' with 'if'".to_owned(),
+        kind: Some(CodeActionKind::REFACTOR_REWRITE),
+        edit: Some(build_single_file_edits(
+            uri,
+            doc_version,
+            vec![edit],
+            supports_document_changes,
+        )),
+        ..CodeAction::default()
+    }));
+    Ok(())
+}
+
+fn is_pure_repeatable_subject(parsed: &ParsedFile, expr_id: ExpressionId, depth: usize) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let Ok(node) = parsed.ast().expressions().get(expr_id) else {
+        return false;
+    };
+    match *node.payload() {
+        Expression::Name | Expression::This | Expression::Literal(_) => true,
+        Expression::Group { expression } => {
+            is_pure_repeatable_subject(parsed, expression, depth + 1)
+        }
+        Expression::Member {
+            receiver,
+            safe: false,
+            ..
+        } => is_pure_repeatable_subject(parsed, receiver, depth + 1),
+        _ => false,
+    }
+}
+
+fn render_when_as_if(
+    parsed: &ParsedFile,
+    text: &str,
+    subject: Option<ExpressionId>,
+    entries: &[WhenEntry],
+) -> Option<String> {
+    let subject_text = match subject {
+        Some(subj_id) => {
+            if !is_pure_repeatable_subject(parsed, subj_id, 0) {
+                return None;
+            }
+            let subj_node = parsed.ast().expressions().get(subj_id).ok()?;
+            Some(text.get(subj_node.span().start()..subj_node.span().end())?)
+        }
+        None => None,
+    };
+
+    if entries.is_empty() || entries[0].else_span.is_some() {
+        return None;
+    }
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = String::new();
+
+    for (idx, entry) in entries.iter().enumerate() {
+        let body_node = parsed.ast().statements().get(entry.body).ok()?;
+        if matches!(body_node.payload(), Statement::Error) {
+            return None;
+        }
+        let raw_body = text.get(body_node.span().start()..body_node.span().end())?;
+        let body = dedent_continuation_lines(raw_body, nl);
+
+        if entry.else_span.is_some() {
+            if idx + 1 != entries.len() {
+                return None;
+            }
+            out.push_str(&format!(" else {body}"));
+        } else {
+            if entry.conditions.is_empty() {
+                return None;
+            }
+            let mut parts = Vec::with_capacity(entry.conditions.len());
+            for cond in &entry.conditions {
+                parts.push(render_when_condition(parsed, text, subject_text, cond)?);
+            }
+            let joined = parts.join(" || ");
+            if idx == 0 {
+                out.push_str(&format!("if ({joined}) {body}"));
+            } else {
+                out.push_str(&format!(" else if ({joined}) {body}"));
+            }
+        }
+    }
+
+    Some(out)
+}
+
+fn render_when_condition(
+    parsed: &ParsedFile,
+    text: &str,
+    subject_text: Option<&str>,
+    cond: &WhenCondition,
+) -> Option<String> {
+    match *cond {
+        WhenCondition::Expression(expr_id) => {
+            let node = parsed.ast().expressions().get(expr_id).ok()?;
+            if matches!(node.payload(), Expression::Error) {
+                return None;
+            }
+            let raw = text.get(node.span().start()..node.span().end())?;
+            match subject_text {
+                Some(subj) => {
+                    let needs_parens = matches!(
+                        node.payload(),
+                        Expression::Binary {
+                            operator: BinaryOperator::LogicalOr | BinaryOperator::LogicalAnd,
+                            ..
+                        }
+                    );
+                    if needs_parens {
+                        Some(format!("{subj} == ({raw})"))
+                    } else {
+                        Some(format!("{subj} == {raw}"))
+                    }
+                }
+                None => Some(raw.to_owned()),
+            }
+        }
+        WhenCondition::TypeTest {
+            negated, type_ref, ..
+        } => {
+            let subj = subject_text?;
+            let ty_node = parsed.ast().type_refs().get(type_ref).ok()?;
+            let ty_text = text.get(ty_node.span().start()..ty_node.span().end())?;
+            let op = if negated { "!is" } else { "is" };
+            Some(format!("{subj} {op} {ty_text}"))
+        }
+        WhenCondition::Contains {
+            negated,
+            expression,
+            ..
+        } => {
+            let subj = subject_text?;
+            let expr_node = parsed.ast().expressions().get(expression).ok()?;
+            if matches!(expr_node.payload(), Expression::Error) {
+                return None;
+            }
+            let expr_text = text.get(expr_node.span().start()..expr_node.span().end())?;
+            let op = if negated { "!in" } else { "in" };
+            Some(format!("{subj} {op} {expr_text}"))
+        }
+    }
+}
+
+fn dedent_continuation_lines(body: &str, nl: &str) -> String {
+    let mut lines = body.split('\n');
+    let Some(first) = lines.next() else {
+        return String::new();
+    };
+    let mut out = first.trim_end_matches('\r').to_owned();
+    for line in lines {
+        let clean = line.trim_end_matches('\r');
+        out.push_str(nl);
+        if let Some(stripped) = clean.strip_prefix("    ") {
+            out.push_str(stripped);
+        } else {
+            out.push_str(clean);
+        }
+    }
+    out
+}
+
 fn render_if_chain_as_when(
     parsed: &ParsedFile,
     text: &str,
@@ -317,7 +544,7 @@ fn reindent_continuation_lines(body: &str, extra_indent: &str, nl: &str) -> Stri
     out
 }
 
-fn invert_condition(parsed: &ParsedFile, text: &str, expr_id: ExpressionId) -> String {
+pub(super) fn invert_condition(parsed: &ParsedFile, text: &str, expr_id: ExpressionId) -> String {
     let Ok(node) = parsed.ast().expressions().get(expr_id) else {
         return String::new();
     };

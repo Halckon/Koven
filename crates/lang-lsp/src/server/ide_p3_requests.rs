@@ -14,10 +14,11 @@ use lsp_types::{
     request::{
         CallHierarchyIncomingCalls, CallHierarchyOutgoingCalls, CallHierarchyPrepare,
         CodeActionRequest, CodeLensRequest, DocumentHighlightRequest, DocumentLinkRequest,
-        FoldingRangeRequest, GotoImplementation, GotoImplementationParams, GotoTypeDefinition,
-        GotoTypeDefinitionParams, LinkedEditingRange, Request as LspRequest, SelectionRangeRequest,
-        SemanticTokensFullDeltaRequest, SemanticTokensFullRequest, SemanticTokensRangeRequest,
-        TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
+        FoldingRangeRequest, GotoDeclaration, GotoDeclarationParams, GotoImplementation,
+        GotoImplementationParams, GotoTypeDefinition, GotoTypeDefinitionParams, LinkedEditingRange,
+        Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
+        SemanticTokensFullRequest, SemanticTokensRangeRequest, TypeHierarchyPrepare,
+        TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
 };
 
@@ -584,6 +585,43 @@ pub(super) fn linked_editing_range_response(
     .map_err(map_position_error)
 }
 
+pub(super) fn declaration_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<GotoDefinitionResponse>, RequestError> {
+    let params: GotoDeclarationParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let pos = params.text_document_position_params;
+    let uri = &pos.text_document.uri;
+    let Some(ctx) = resolve_doc_context(state, uri)? else {
+        return Ok(None);
+    };
+    let sources = ctx.snapshot.name_snapshot().sources();
+    let Some(offset) =
+        byte_offset(sources, ctx.source_id, pos.position).map_err(map_position_error)?
+    else {
+        return Ok(None);
+    };
+    match state {
+        SessionState::Unit { session, .. } if session.contains_uri(uri) => {
+            navigation_extras::declaration::declaration(
+                ctx.snapshot,
+                ctx.source_unit,
+                offset,
+                |target_su| session.uri_for_source_unit(target_su),
+            )
+            .map_err(map_position_error)
+        }
+        _ => navigation_extras::declaration::declaration(
+            ctx.snapshot,
+            ctx.source_unit,
+            offset,
+            |target_su| (target_su == ctx.source_unit).then(|| uri.clone()),
+        )
+        .map_err(map_position_error),
+    }
+}
+
 pub(super) fn try_dispatch_p3_request(
     method: &str,
     params: serde_json::Value,
@@ -632,6 +670,7 @@ pub(super) fn try_dispatch_p3_request(
             to_json!(type_hierarchy_supertypes_response(params, state))
         }
         TypeHierarchySubtypes::METHOD => to_json!(type_hierarchy_subtypes_response(params, state)),
+        GotoDeclaration::METHOD => to_json!(declaration_response(params, state)),
         GotoTypeDefinition::METHOD => to_json!(type_definition_response(params, state)),
         GotoImplementation::METHOD => to_json!(implementation_response(params, state)),
         CodeActionRequest::METHOD => to_json!(code_action_response(

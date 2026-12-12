@@ -2,6 +2,7 @@
 
 pub(crate) mod call_hierarchy;
 pub(crate) mod code_lens;
+pub(crate) mod declaration;
 pub(crate) mod document_links;
 pub(crate) mod linked_editing;
 pub(crate) mod selection_range;
