@@ -1,8 +1,8 @@
-# Koven v0.75：Class Family、成员与 Receiver
+# Koven v0.76：Class Family、成员与 Receiver
 
-> **性质**：规范性语言规范 · **状态**：current（v0.75） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.75 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Value Class
 
@@ -366,7 +366,7 @@ member_separator = trivia_with_line_break | trivia*, ";", trivia* ;
   不能捕获 enclosing 类型参数，关联泛型函数必须自行声明类型参数。
 - `public` / `internal` / `private` 可作为顶层声明、class-family、构造器字段、普通成员与
   companion 成员的单一 visibility；省略精确表示 `public`。Phase 1 保存显式 token 与缺省
-  的差异，文件私有、package 可见和成员访问检查属于 Phase 2。
+  的差异，文件私有、项目可见和成员访问检查属于 Phase 2。字段、方法和关联常量均遵守[项目可见性](02-names-files-packages.md#跨文件可见性)。
 - 修饰符顺序固定为 visibility 后接可选 `override` 及实例方法可选 receiver mode（`borrow`/`inout`/`own`，见下文[Receiver Grammar](#receiver-grammar)）。`override` 只接受在 class/value/enum/
   object 的实例成员函数上；interface 成员只允许省略 visibility 或显式 `public`。顶层
   `override`、重复/逆序 visibility、`extern`、`operator`、`unsafe`、`nocopy`、除[声明语法](05-declarations-callables.md#声明语法)受限标准库 `borrow` 扩展（如 `borrow fun String.byteLength()`）外出现在非实例方法位置的 receiver marker 及其他

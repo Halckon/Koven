@@ -127,6 +127,11 @@ impl UnitSession {
             .any(|source| source.uri().as_str() == uri.as_str())
     }
 
+    /// 当前已发布诊断的全部 base URI。退出项目会话时按同一顺序撤回。
+    pub(crate) fn base_uris(&self) -> impl Iterator<Item = &Uri> {
+        self.config.sources().iter().map(|source| source.uri())
+    }
+
     /// 判断是否存在以指定目录前缀开头的受管源 URI（用于目录删除时的热重载判定）。
     pub(crate) fn contains_uri_prefix(&self, prefix: &str) -> bool {
         self.config

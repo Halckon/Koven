@@ -1,0 +1,10 @@
+package report
+
+import textkit.identity
+import textkit.message
+
+fun main(): Unit {
+    if (identity(7) == 7) {
+        println(message())
+    }
+}

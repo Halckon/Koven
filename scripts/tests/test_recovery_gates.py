@@ -105,13 +105,13 @@ class CompositionContracts(unittest.TestCase):
         added_targets = ("multifile_type_signatures", "parser_interface_delegation",
                          "parser_index_recovery", "unit_iteration_nested_capture_scope",
                          "unit_iteration_sources", "unit_map_iteration_sources",
-                         "builtin_result")
+                         "builtin_result", "local_project_visibility")
         for target in added_targets:
             self.assertEqual(1, other_targets.count(target))
         retained_targets = [target for target in other_targets
                             if target not in added_targets]
         self.assertEqual(151, len(retained_targets))
-        self.assertEqual(158, len(other_targets))
+        self.assertEqual(159, len(other_targets))
         self.assertEqual(1, retained_targets.count("formatting"))
         self.assertEqual(1, targets.count("ownership_value_api"))
         self.assertEqual(1, other_targets.count("type_text_extension"))

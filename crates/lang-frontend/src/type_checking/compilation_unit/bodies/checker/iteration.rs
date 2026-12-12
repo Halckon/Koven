@@ -301,10 +301,13 @@ impl BodyChecker<'_> {
                     else {
                         return Ok((None, IterationTypeStatus::Ready));
                     };
-                    if symbol.is_some() && self.private_field_inaccessible(declaration, field) {
+                    if symbol.is_some()
+                        && let Some((code, message)) =
+                            self.member_access_error(source, declaration, field.visibility())
+                    {
                         self.emit_iteration_error(
-                            codes::INVALID_ITERATION_PATTERN,
-                            "for destructuring cannot bind a private field outside its declaring classifier",
+                            if code == codes::UNRESOLVED_NAME { codes::INVALID_ITERATION_PATTERN } else { code },
+                            if code == codes::UNRESOLVED_NAME { "for destructuring cannot bind a private field outside its declaring classifier" } else { message },
                             pattern,
                             element,
                         )?;
