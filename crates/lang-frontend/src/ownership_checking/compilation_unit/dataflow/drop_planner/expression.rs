@@ -430,7 +430,20 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     Ok(true)
                 } else if let Some(place) = self.checker.place(id)? {
                     let root = place.root();
-                    if usage == DropExpressionUse::Consume && place.is_root() {
+                    // SPEC-0935：取出收窄 case 的 MoveOnly payload 同样整体取走 subject。
+                    if usage == DropExpressionUse::Consume
+                        && (place.is_root()
+                            || (self.checker.typed.copyability(
+                                self.checker
+                                    .typed
+                                    .expression_type(self.checker.unit_expression(id))
+                                    .ok_or(OwnershipCheckingError::InvalidUnitArgumentPlace {
+                                        source_unit: self.checker.source_unit.index(),
+                                        expression: id.index(),
+                                    })?,
+                            ) == Copyability::MoveOnly
+                                && self.checker.consumes_narrowed_case_subject(&place, id)))
+                    {
                         let _ = self.take_named(id, root, state);
                     } else if usage != DropExpressionUse::Place
                         && !self.liveness.expression_after[id.index()].contains(&root)

@@ -1350,14 +1350,18 @@
       "stage": "P3",
       "area": "control",
       "priority": "must",
-      "status": "todo",
+      "status": "done",
       "guide": "needed",
       "phases": [
         2,
         3,
         4
       ],
-      "title": "MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定"
+      "title": "MoveOnly enum 的消费式匹配：owned subject 分支获得 payload owned 绑定",
+      "specs": [
+        "0935"
+      ],
+      "note": "Guide v0.77 定义整体消费：owned 局部或 own 形参被 is 收窄后移出单层 MoveOnly payload 即消费整个 subject，其余 MoveOnly payload 当场析构，之后使用报 L0131；借用 subject 仍 L0133，this/多层路径仍 L0132。SPEC-0935 交付所有权、drop 计划与 refine 的 TaggedTake/AggregateExplode 取出；分支内移动资源类型 owner 沿用既有 ResourceLifetime deferred。"
     },
     {
       "id": "L8",

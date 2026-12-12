@@ -161,6 +161,21 @@ fun <T> swap(inout a: T, inout b: T): Unit
 下首个不同字段代表可证明不重叠的存储。普通字段仍不得部分移动，但不同字段可以同时建立
 不冲突的 loan。无法形成稳定 root/path 的表达式不是可借用 place。
 
+### enum payload 的消费式匹配
+
+enum case payload 是上述“普通字段不得部分移动”的唯一例外，不引入新语法：
+
+- 当 `is` 流事实（subjectful `when`、`if`、`!is` 提前离开等）把 owned 局部 `val` / `var` 或
+  `own` 形参收窄为某个 case，并以消费方式使用该 case 的单层 `MoveOnly` payload（`m.field`）
+  时，整个 subject 被消费：该 payload 交付给消费者，同一 case 的其余 `MoveOnly` payload
+  失去 owner，在该消费点立即析构（先于后续语句，资源类型也不例外）。`Copyable` payload
+  的读取仍是复制，不消费 subject。
+- 消费之后 subject 为 moved：同一路径再读取任何 payload 或使用 subject 都报 L0131。各分支
+  独立判定；合流后的使用若可从任一消费路径到达，按 maybe-moved 报 L0131，未消费的路径
+  按普通 liveness 析构 subject。
+- `Borrow` / `Inout` 形参、非拥有绑定与闭包环境中的 subject 只能借用读取 payload，移出仍报
+  L0133；`this`、普通字段、index element 或多层 payload 路径上的移出仍报 L0132。
+
 index place 的逻辑索引证明、容器重分配冲突与 element replacement 由顺序容器 element-place
 所有权规则封闭。无法形成稳定 element identity 的 index loan 必须保持明确 deferred，不能按
 内存地址或常量折叠自行接受。

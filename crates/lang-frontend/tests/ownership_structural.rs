@@ -27,6 +27,9 @@ use lang_frontend::{
 #[path = "ownership_structural/component_partial_move.rs"]
 mod component_partial_move;
 
+#[path = "ownership_structural/enum_payload_consume.rs"]
+mod enum_payload_consume;
+
 #[path = "support/parser_test_assertions.rs"]
 mod parser_test_assertions;
 

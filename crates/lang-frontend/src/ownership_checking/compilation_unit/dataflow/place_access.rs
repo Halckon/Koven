@@ -1,6 +1,8 @@
 //! Unit name use, place consumption, availability and access diagnostics.
 use super::*;
-use crate::type_checking::UnitAggregateProjectionKind;
+use crate::type_checking::{
+    UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitTypeKind,
+};
 
 impl Checker<'_> {
     pub(super) fn use_name(
@@ -200,6 +202,11 @@ impl Checker<'_> {
             self.diagnostics.push(diagnostic);
             return Ok(());
         }
+        if self.consumes_narrowed_case_subject(place, expression) {
+            // SPEC-0935：移出 owned subject 的 case payload 即整体消费 subject，其余 payload 随之 drop。
+            state.moved.insert(place.root(), primary);
+            return Ok(());
+        }
         if !place.fields().is_empty() || self.symbol_kind(place.root()) == Some(SymbolKind::Field) {
             let field = place.fields().last().copied().unwrap_or(place.root());
             let mut diagnostic = Diagnostic::new(
@@ -220,6 +227,38 @@ impl Checker<'_> {
         }
         state.moved.insert(place.root(), primary);
         Ok(())
+    }
+
+    /// 被流事实收窄为 enum case 的局部/形参上的单层 payload 投影。调用点之前已用 L0133 拒绝
+    /// 非 owned 根（借用形参、非拥有绑定、闭包环境），因此到达这里的根都是 owned。
+    pub(super) fn consumes_narrowed_case_subject(
+        &self,
+        place: &UnitOwnershipPlace,
+        expression: ExpressionId,
+    ) -> bool {
+        if place.fields().len() != 1
+            || place.element().is_some()
+            || self.symbol_kind(place.root()) == Some(SymbolKind::Field)
+        {
+            return false;
+        }
+        let Some(projection) = self
+            .typed
+            .aggregate_projection(self.unit_expression(expression))
+        else {
+            return false;
+        };
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return false;
+        };
+        projection.kind() == UnitAggregateProjectionKind::Field
+            && projection.field() == place.fields()[0]
+            && matches!(
+                self.typed
+                    .expression_type(receiver)
+                    .and_then(|ty| self.typed.types().get(ty)),
+                Some(UnitTypeKind::EnumCase { .. })
+            )
     }
 
     pub(super) fn ensure_available(
