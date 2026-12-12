@@ -1,5 +1,4 @@
-//! A plain class live across an if: prove ordinary Refine and cleanup on both returns.
-//! The class has no deinit and no resource field, so this is not lexical-resource transport.
+//! Plain and lexical-resource owners live across an if: ordinary Refine and exact returns.
 use lang_frontend::name_resolution::SymbolKind;
 
 use super::{
@@ -11,7 +10,9 @@ use crate::{
         assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
     },
     ssa::{
-        model::{Function, Operation, Program, TerminatorKind},
+        model::{
+            Edge, EntityId, Function, LoanId, Operation, PlaceId, Program, TerminatorKind, ValueId,
+        },
         verify::verify_program,
     },
 };
@@ -32,7 +33,45 @@ fun entry(): Unit {
 }
 "#;
 
-fn assert_ordinary_returns(program: &Program, routes: &[String]) {
+#[derive(Clone, Copy, Default)]
+struct ReturnTrace {
+    owner: Option<ValueId>,
+    place: Option<PlaceId>,
+    loan: Option<LoanId>,
+    read: Option<ValueId>,
+    dropped: bool,
+    field: Option<usize>,
+}
+
+impl ReturnTrace {
+    fn on_edge(mut self, function: &Function, edge: &Edge) -> Self {
+        assert!(self.loan.is_none(), "the field loan is local to its read");
+        self.place = None;
+        let target = function.block(edge.target).expect("actual edge target");
+        assert_eq!(edge.arguments.len(), target.parameters.len());
+        let rebind = |value| {
+            let mut destinations =
+                edge.arguments
+                    .iter()
+                    .zip(&target.parameters)
+                    .filter_map(|(arg, parameter)| {
+                        (*arg == EntityId::Value(value)).then_some(*parameter)
+                    });
+            let Some(EntityId::Value(mapped)) = destinations.next() else {
+                panic!("tracked SSA value must be transported into the actual successor");
+            };
+            assert!(destinations.next().is_none(), "no duplicated edge value");
+            mapped
+        };
+        if !self.dropped {
+            self.owner = self.owner.map(rebind);
+        }
+        self.read = self.read.map(rebind);
+        self
+    }
+}
+
+fn assert_ordinary_returns(program: &Program, routes: &[String], inline: bool) {
     verify_program(program).expect("no use after drop, duplicate drop, or leaked owner");
     let choose: &Function = program.modules[0]
         .functions
@@ -40,37 +79,82 @@ fn assert_ordinary_returns(program: &Program, routes: &[String]) {
         .find(|function| function.name.contains(".choose.d"))
         .expect("the selected ordinary choose function");
     assert!(routes.contains(&choose.name), "{routes:?}");
-    // The one allocation must be live at the split. Each reachable path must
-    // read the selected field before dropping its owner and returning.
-    let mut pending = vec![(choose.blocks[0].id, false, false, false)];
-    let mut returned = 0;
+    let mut pending = vec![(choose.blocks[0].id, ReturnTrace::default())];
+    let mut returns = [0, 0];
     let mut visits = 0;
-    while let Some((block, mut allocated, mut read, mut dropped)) = pending.pop() {
+    while let Some((block, mut trace)) = pending.pop() {
         visits += 1;
         assert!(visits <= 32, "bounded branch-only fixture");
         let block = choose.block(block).expect("block");
         for id in &block.instructions {
-            match choose.instruction(*id).expect("instruction").operation {
-                Operation::HeapAllocate { .. } => {
-                    assert!(!allocated && !read && !dropped);
-                    allocated = true;
+            let instruction = choose.instruction(*id).expect("instruction");
+            let result = || {
+                let [result] = instruction.results.as_slice() else {
+                    panic!("expected one result: {instruction:?}");
+                };
+                *result
+            };
+            match &instruction.operation {
+                Operation::HeapAllocate { .. } if !inline => {
+                    let EntityId::Value(owner) = result() else {
+                        panic!("heap owner")
+                    };
+                    assert!(trace.owner.replace(owner).is_none());
                 }
-                Operation::HeapFieldRead { field: 0 | 1, .. } => {
-                    assert!(allocated && !read && !dropped);
-                    read = true;
+                Operation::AggregateConstruct { fields, .. } if inline && fields.len() == 3 => {
+                    let EntityId::Value(owner) = result() else {
+                        panic!("inline owner")
+                    };
+                    assert!(trace.owner.replace(owner).is_none());
                 }
-                Operation::Drop { .. } => {
-                    assert!(allocated && read && !dropped);
-                    dropped = true;
+                Operation::RootPlace { owner } if trace.owner == Some(*owner) => {
+                    let EntityId::Place(place) = result() else {
+                        panic!("exact owner root place")
+                    };
+                    trace.place = Some(place);
+                }
+                Operation::BorrowBegin { place, .. } if trace.place == Some(*place) => {
+                    let EntityId::Loan(loan) = result() else {
+                        panic!("exact owner root loan")
+                    };
+                    trace.loan = Some(loan);
+                }
+                Operation::HeapFieldRead { receiver, field } => {
+                    assert!(!inline && trace.loan == Some(*receiver));
+                    assert_eq!(trace.field, Some(*field));
+                    let EntityId::Value(read) = result() else {
+                        panic!("scalar field read")
+                    };
+                    assert!(!trace.dropped && trace.read.replace(read).is_none());
+                }
+                Operation::AggregateProject { aggregate, field } if inline => {
+                    assert_eq!(trace.owner, Some(*aggregate));
+                    assert_eq!(trace.field, Some(*field));
+                    let EntityId::Value(read) = result() else {
+                        panic!("scalar field read")
+                    };
+                    assert!(!trace.dropped && trace.read.replace(read).is_none());
+                }
+                Operation::BorrowEnd { loan } if trace.loan == Some(*loan) => {
+                    trace.loan = None;
+                }
+                Operation::Drop { owner } => {
+                    assert_eq!(trace.owner, Some(*owner));
+                    assert!(trace.read.is_some() && trace.loan.is_none() && !trace.dropped);
+                    trace.dropped = true;
                 }
                 _ => {}
             }
         }
         match &block.terminator.as_ref().expect("terminator").kind {
             TerminatorKind::Return { values } => {
-                assert!(allocated && read && dropped);
-                assert_eq!(values.len(), 1);
-                returned += 1;
+                assert!(trace.dropped);
+                assert_eq!(
+                    values.as_slice(),
+                    &[trace.read.expect("returned field read")]
+                );
+                let field = trace.field.expect("selected path");
+                returns[field - usize::from(inline)] += 1;
             }
             TerminatorKind::Conditional {
                 when_true,
@@ -78,40 +162,77 @@ fn assert_ordinary_returns(program: &Program, routes: &[String]) {
                 ..
             } => {
                 assert!(
-                    allocated && !read && !dropped,
-                    "live owner at the if: allocated={allocated} read={read} dropped={dropped}"
+                    trace.owner.is_some()
+                        && trace.read.is_none()
+                        && !trace.dropped
+                        && trace.field.is_none(),
+                    "exact owner live before split"
                 );
-                for edge in [when_true, when_false] {
-                    pending.push((edge.target, allocated, read, dropped));
+                for (index, edge) in [when_true, when_false].into_iter().enumerate() {
+                    let mut next = trace.on_edge(choose, edge);
+                    next.field = Some(index + usize::from(inline));
+                    pending.push((edge.target, next));
                 }
             }
             TerminatorKind::Branch(edge) => {
-                pending.push((edge.target, allocated, read, dropped));
+                pending.push((edge.target, trace.on_edge(choose, edge)))
             }
             other => panic!("unexpected terminal shape: {other:?}"),
         }
     }
-    assert_eq!(returned, 2, "check both actual CFG histories");
+    assert_eq!(returns, [1, 1], "check both actual CFG histories");
+}
+
+fn assert_source_layouts(choose: &str, inline: bool) {
+    let file = format!("{choose}{ENTRY}");
+    let (program, routes) = routes_from_entry(&file, "entry");
+    assert_ordinary_returns(
+        &program.expect("ordinary rooted single source"),
+        &routes,
+        inline,
+    );
+
+    let caller = format!("import q.choose\n{ENTRY}");
+    let (program, routes) = routes_with_sibling(&caller, choose, false);
+    assert_ordinary_returns(
+        &program.expect("ordinary cross-file source set"),
+        &routes,
+        inline,
+    );
 }
 
 #[test]
 fn ordinary_class_early_return_refines_and_retires_the_owner_on_both_paths() {
+    assert_source_layouts(CHOOSE, false);
     let file = format!("{CHOOSE}{ENTRY}");
-    let (program, routes) = routes_from_entry(&file, "entry");
-    assert_ordinary_returns(&program.expect("ordinary rooted single source"), &routes);
-
-    let caller = format!("import q.choose\n{ENTRY}");
-    let (program, routes) = routes_with_sibling(&caller, CHOOSE, false);
-    assert_ordinary_returns(&program.expect("ordinary cross-file source set"), &routes);
-
     let unit = UnitSource::analyze("ordinary-class-return.ko", &file).unwrap();
     unit.assert_frontend_clean();
     let (lowered, routes) =
         observe_routing(|| unit.lower_entry(unit.declaration("entry", SymbolKind::Function)));
     let (program, entry) = lowered.expect("ordinary in-memory entry");
-    assert_ordinary_returns(&program, &routes);
+    assert_ordinary_returns(&program, &routes, false);
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     // The literal payload needs no allocation and the class has no deinit.
     let output = run_counted_allocations_in_order(&llvm, &[0, 1]);
     assert_success(&output, b"early\nnormal\n");
+}
+
+#[test]
+fn lexical_resource_scalar_early_return_refines_with_exact_owner_on_both_edges() {
+    let ordinary = CHOOSE
+        .replace(
+            "class Packet(val first: Int, val second: Int, val label: String)",
+            r#"class Packet(val first: Int, val second: Int) { deinit() { println("release") } }"#,
+        )
+        .replace(r#"Packet(7, 11, "plain")"#, "Packet(7, 11)");
+    assert_source_layouts(&ordinary, false);
+
+    let inline = CHOOSE
+        .replace(
+            "class Packet(val first: Int, val second: Int, val label: String)",
+            r#"class Guard() { deinit() { println("release") } }
+value class Packet(private val guard: Guard, val first: Int, val second: Int)"#,
+        )
+        .replace(r#"Packet(7, 11, "plain")"#, "Packet(Guard(), 7, 11)");
+    assert_source_layouts(&inline, true);
 }

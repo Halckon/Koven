@@ -359,6 +359,26 @@ impl Builder<'_> {
         Ok(())
     }
 
+    /// 表达式中是否提到仍持有的闭包局部。
+    pub(super) fn mentions_closure_hold(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        for (id, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(node.payload(), Expression::Name)
+                && let Some(symbol) = self.symbol_of(id)?
+                && self
+                    .loans
+                    .iter()
+                    .any(|loan| loan.open && loan.closure.is_some() && loan.symbol == Some(symbol))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// 区间是否落在某个循环语句内。
     fn inside_loop(&self, inner: lang_frontend::source::Span) -> Result<bool, String> {
         Ok(self.src.ast.statements().iter().any(|(_, node)| {

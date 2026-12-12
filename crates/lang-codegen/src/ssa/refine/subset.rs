@@ -21,6 +21,7 @@ mod pending_callback_exit;
 mod range_borrow;
 #[cfg(test)]
 mod reference_scaling_probe;
+mod safe_member;
 mod scalar_text;
 mod selected_string_output;
 mod when_control;
