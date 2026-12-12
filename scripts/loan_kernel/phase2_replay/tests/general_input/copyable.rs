@@ -85,20 +85,6 @@ impl Builder<'_> {
         Ok(found)
     }
 
-    /// lambda 体不逐项投影（`value`）：体内有独占位置时，只涉及 Copyable 值的可写性与别名错误
-    /// （L0134、L0135）会被整体跳过，报告范围外。外层 Copyable 局部在闭包存活期间被写入时，写入
-    /// 是赋值目标，局部已建槽，由跟踪值的捕获检查报告范围外。
-    pub(super) fn reject_opaque_lambda(&self, lambda: ExpressionId) -> Result<(), String> {
-        let span = self.src.expression(lambda)?.span();
-        if !self
-            .exclusive_places((span.start(), span.end()))?
-            .is_empty()
-        {
-            return Err("general: lambda borrows exclusively".into());
-        }
-        Ok(())
-    }
-
     /// 出现在独占位置的 Copyable 符号：返回其类型与类别，供建跟踪槽；其余返回 None。
     pub(super) fn tracked_copyable(
         &self,

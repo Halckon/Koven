@@ -10,7 +10,6 @@ mod output_host;
 
 use general_input::{project, project_with_standard};
 use host::standard::SOURCES;
-use koven_offline_kernel::ownership::check_flow;
 
 const TEXT: &str = SOURCES[2].1;
 
@@ -38,7 +37,7 @@ fn standard_string_extensions_project_with_a_borrowed_receiver() {
         let projection =
             project_with_standard(TEXT, "text.ko", name).unwrap_or_else(|e| panic!("{name}: {e}"));
         tracked += projection.tracked;
-        assert_eq!(check_flow(projection.input), Ok(()), "{name}");
+        assert_eq!(projection.check(), Ok(()), "{name}");
     }
     // 这些扩展只有移动专属的 Borrow 形参（Shared 根，只被共享使用），与前端同为接受。
     assert_eq!(tracked, 6);

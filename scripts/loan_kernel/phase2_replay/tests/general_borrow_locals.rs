@@ -11,7 +11,6 @@ mod output_host;
 
 use general_input::project;
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
 
 const PRE: &str = "class R(val id: Int)\nclass H(val r: R)\nfun takeh(own h: H) {}\n\
 fun look(r: R) {}\nfun lookh(h: H) {}\nfun view(h: H): borrow R from h = h.r\n\
@@ -25,7 +24,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
     // 每例都有被跟踪的 owned 根，判定来自内核而非“无槽即接受”。
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -324,17 +323,30 @@ fn borrow_locals_the_kernel_cannot_check_stay_out_of_scope() {
         "fun f(own h: H) { borrow val x: R? = view(h); takeh(h) }",
         // L0164：lambda 捕获借用局部（前端不支持的捕获，否则会被内核静默接受）。
         "fun run(g: () -> Int): Int = g()\nfun f(own h: H) { borrow val x = view(h); val k = run { x.id } }",
-        // lambda 体内的局部所有权（前端 L0135、L0131）：lambda 不逐项投影，体内出现移动专属值
-        // 即报告范围外，否则体内错误被整体跳过（复审发现，主干已有的缺口）。
-        "fun run(g: () -> Int): Int = g()\nfun mk(): H = H(R(1))\n\
-fun f(own h: H) { val k = run { val g = mk(); borrow val x = g.r; takeh(g); look(x); 1 }; takeh(h) }",
-        "fun run(g: () -> Int): Int = g()\nfun mk(): H = H(R(1))\n\
-fun f(own h: H) { val k = run { val g = mk(); takeh(g); takeh(g); 1 }; takeh(h) }",
     ] {
         assert!(
             project(&format!("{PRE}{function}\n"), "f").is_err(),
             "{function}"
         );
+    }
+}
+
+#[test]
+fn borrow_locals_inside_a_lambda_body_are_judged_by_its_own_input() {
+    // 闭包捕获 L3：lambda 体单独投影，体内的局部所有权由体的输入判定（前端 L0135、L0131）。此前
+    // 体内出现移动专属值即报告范围外（复审发现的缺口：否则体内错误被整体跳过）。
+    let lib = "fun run(g: () -> Int): Int = g()\nfun mk(): H = H(R(1))\n";
+    for (function, expected) in [
+        (
+            "fun f(own h: H) { val k = run { val g = mk(); borrow val x = g.r; takeh(g); look(x); 1 }; takeh(h) }",
+            Some(("LOAN_CONFLICT", 72)),
+        ),
+        (
+            "fun f(own h: H) { val k = run { val g = mk(); takeh(g); takeh(g); 1 }; takeh(h) }",
+            Some(("MOVE_UNAVAILABLE", 62)),
+        ),
+    ] {
+        assert_eq!(judged(&format!("{lib}{function}")), expected, "{function}");
     }
 }
 
@@ -356,5 +368,5 @@ fn borrow_locals_of_borrowed_parameters_are_shared_loans() {
     let source = format!("{PRE}fun f(h: H) {{ borrow val x = view(h); look(x) }}\n");
     let projection = project(&source, "f").expect("在范围内");
     assert_eq!(projection.tracked, 1);
-    assert_eq!(check_flow(projection.input), Ok(()));
+    assert_eq!(projection.check(), Ok(()));
 }

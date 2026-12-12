@@ -272,12 +272,12 @@ fn failure_name(failure: &Failure) -> String {
 }
 
 fn verdict(input: Input) -> String {
-    verdict_at(input).0
+    verdict_at(check_flow(input)).0
 }
 
 /// 可用性内核的结论；拒绝时另给主区间起点。
-fn verdict_at(input: Input) -> (String, Option<usize>) {
-    match check_flow(input) {
+fn verdict_at(verdict: Result<(), Failure>) -> (String, Option<usize>) {
+    match verdict {
         Ok(()) => ("accept".into(), None),
         Err(failure) => {
             let at = match failure {
@@ -359,7 +359,7 @@ fn run() -> Result<(), String> {
                     }
                 }
                 Ok(Ok(projection)) => {
-                    let (kernel, at) = verdict_at(projection.input);
+                    let (kernel, at) = verdict_at(projection.check());
                     let inside: Option<Vec<bool>> = frontend.as_ref().map(|spans| {
                         spans
                             .iter()

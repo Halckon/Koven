@@ -12,7 +12,6 @@ mod output_host;
 
 use general_input::project;
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
 
 const PRE: &str = "class R(val id: Int)\n\
 class H(val r: R, val l: List<R>)\n\
@@ -34,7 +33,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
     // 每例都有被跟踪的 owned 值，判定来自内核而非“无槽即接受”。
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),

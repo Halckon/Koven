@@ -77,7 +77,15 @@ Guide 07 规定闭包 loan“持续到该 closure 值的 ASAP drop point”，�
 
 ### lambda 体（L3）
 
-Guide 07 把 lambda 作为 callable：捕获是它的绑定，共享捕获相当于 Borrow 绑定，mutating 捕获相当于可写的局部，move 捕获是它拥有的值。因此 lambda 体应作为独立的被调方投影成单独的 Input，捕获按上述绑定建槽，而不是在外层逐项展开；这也取代 L1、L2 中对体内捕获使用的试投影。Y 类由此覆盖。细节（体内的 `return`、嵌套 lambda 的环境链）在 L1、L2 落地后单独补充到本文。
+Guide 07 把 lambda 作为 callable：捕获是它的绑定，`return` 退出最近的 lambda。前端也这样检查（`checker/closure.rs::check_lambda`）：外层只处理捕获的形成与 loan，lambda 体从空状态起按独立的 callable 检查一次；lambda 形参按函数类型的形参模式建立，共享捕获登记为不可拥有（体内移出报 L0133），全部捕获登记为不可变捕获（体内对捕获根的独占使用报 L0135）。L3 对齐这一结构：lambda 体投影成单独的 Input，外层 Input 保持 L1、L2 的投影不变。
+
+- **判定的合并**：一个函数的结论是外层与各 lambda 体 Input 的合并：任一范围外则整个函数范围外；否则任一拒绝即拒绝，主区间取最靠前者（前端按源码次序报告，实测一致）。宿主的 `Projection` 不再直接暴露单个 Input，只经合并判定取用，避免调用方只检查外层而漏掉体内的拒绝。
+- **体内 Input**：lambda 形参按函数类型的形参模式建槽（与具名函数形参相同，含隐式 `it`），末尾的表达式语句是结果值，`return` 是普通的返回边。体内的嵌套 lambda 在体的 Builder 中按 L1、L2 处理，自然得到“从紧邻的外层环境捕获”（Guide 07）。
+
+分两步：
+
+- **L3a**：不捕获跟踪值的 lambda（外层看不到任何跟踪槽）。体内自己的局部与形参由体的 Input 判定，取代原先“体内有移动专属值或写入即范围外”的处理；对 lambda 外符号的赋值与独占借用、字段等其他形状的赋值目标报告范围外。
+- **L3b**：捕获跟踪值的 lambda。捕获按绑定建槽：共享捕获为不可变 `Root::Shared`，mutating 捕获为可变 Copyable `Root::Owned`，move 捕获为不可变 `Root::Owned`；取代 L1、L2 对体内捕获使用的试投影。体内对捕获根的独占使用（除 mutating 捕获自身的直接赋值）前端一律报 L0135，内核对 mutating 捕获的 `&x` 会接受，因此保留 L1 的独占位置闸门，只针对捕获根。move closure 体内移出移动专属捕获：Guide 只规定 borrowed closure 不能移出捕获，对 move closure（可被多次调用）未作规定，前端接受；按规范未定义报告范围外，记为待查项。
 
 ## 4. 推进路线与依赖
 
@@ -86,7 +94,8 @@ Guide 07 把 lambda 作为 callable：捕获是它的绑定，共享捕获相当
 | L1 立即实参与 move 闭包 | 无 | I 6，M 4–6 | 无（已落地，见开发计划“闭包捕获的立即实参与 move 闭包”） |
 | L0 独占借用局部 | 无 | 内核单元测试与有界穷举 | `BorrowOpen` 独占标记（已落地，见开发计划“独占借用局部”） |
 | L2 闭包局部 | L0、L1 | L 2–3 | 无（已落地，见开发计划“闭包局部”） |
-| L3 lambda 体 | L1、L2 | Y 3 | 无（单独的 Input） |
+| L3a 不捕获跟踪值的 lambda 体 | L1、L2 | Y 3 | 无（单独的 Input；已落地，见开发计划“lambda 体”） |
+| L3b 捕获跟踪值的 lambda 体 | L3a | 取代 L1、L2 的体内试投影 | 无 |
 
 “覆盖上限”指这些函数不再因 lambda 报告范围外；其中较大的函数（如 `query_pipeline`、`worker_pipeline` 的 `main`）可能仍有其他原因。M 类的两个 L0138 视借用形参移出的处理而定，可能保持范围外。
 
