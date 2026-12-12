@@ -103,7 +103,12 @@ impl Builder<'_> {
             }
             // 未跟踪的 Copyable 根：任何写入或独占借用都会让它建跟踪槽（见 `copyable`），所以借用
             // 存续期间没有可冲突的访问。借用局部同样是未跟踪的 Copyable 值，读取与按值传递都是复制。
-            Some(Val::Other) if self.copyable_expr(root)? => return Ok(()),
+            // 只接受本函数的局部与形参（常量不是可借用的 place，前端 L0162）；登记符号，使 lambda
+            // 捕获它时报告范围外（前端 L0164）。
+            Some(Val::Other) if self.copyable_expr(root)? && self.local_name(root)? => {
+                self.copyable_borrows.push(symbol);
+                return Ok(());
+            }
             _ => return Err("general: borrow local of an untracked value".into()),
         };
         // 借用调用的结果按来源实参的 place 持有（`pickr(h.left)` 之后 `&h.right` 前端接受）。

@@ -136,6 +136,8 @@ struct Builder<'a> {
     /// 出现在独占位置的符号；其中的 Copyable 局部与形参建跟踪槽（K4，见 `copyable`）。
     exclusive_copyables: Vec<UnitSymbolId>,
     borrowed: Vec<UnitSymbolId>,
+    /// 以未跟踪的 Copyable 值为根的借用局部（见 `borrow_local`）。
+    copyable_borrows: Vec<UnitSymbolId>,
     callees: Vec<Vec<Parameter>>,
     blocks: Vec<Block>,
     current: BlockId,
@@ -368,6 +370,7 @@ impl<'a> Builder<'a> {
             parameters: 0,
             exclusive_copyables: Vec::new(),
             borrowed: Vec::new(),
+            copyable_borrows: Vec::new(),
             callees: Vec::new(),
             blocks: Vec::new(),
             current: 0,
