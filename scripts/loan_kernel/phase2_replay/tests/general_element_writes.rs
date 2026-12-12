@@ -20,7 +20,8 @@ fun eatl(own l: MutableList<Res>): Unit {}\n\
 fun idx(own r: Res): Int = 0\n\
 fun lkl(l: MutableList<Res>): Int = 0\n\
 class H(var xs: MutableList<Res>)\n\
-value class VH(var xs: MutableList<Res>, var n: Int)\n";
+value class VH(var xs: MutableList<Res>, var n: Int)\n\
+fun boom(): Nothing = boom()\n";
 
 /// 内核拒绝时返回码与相对 `fun f` 的偏移；投影报告范围外时返回 Err。
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
@@ -107,6 +108,13 @@ fn unspecified_or_reserved_element_assignments_stay_out_of_scope() {
         "fun f() { var xs = mutableListOf(1); for (y in xs) { xs[0] = return } }",
         "fun f(c: Boolean) { var xs = mutableListOf(1); for (y in xs) { xs[0] = if (c) { return } else { return } } }",
         "fun f(xs: MutableList<Int>) { xs[0] = return }",
+        // 下标没有正常后继：同样不检查冲突（复审）。
+        "fun f() { var xs = mutableListOf(1); for (y in xs) { xs[boom()] = 1 } }",
+        "fun f() { var xs = mutableListOf(1); for (y in xs) { xs[return] = 1 } }",
+        "fun f() { var xs = mutableListOf(1); for (y in xs) { xs[boom()] += 1 } }",
+        "fun f(c: Boolean) { var xs = mutableListOf(1); for (y in xs) { xs[when { c -> return; else -> return }] = 1 } }",
+        // 成员实参的下标同理（原有缺口，前端接受）。
+        "fun f(own r: Res) { var xs = mutableListOf(Res(1)); look(xs[boom()]); eat(r); eat(r) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }

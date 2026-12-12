@@ -130,7 +130,8 @@ impl Builder<'_> {
                         return Err("general: index touches a tracked value".into());
                     }
                     // 下标不逐项投影，其中的跳转与 lambda 体会被忽略。
-                    if self.has_jump(*index)? {
+                    // 语法跳转之外，Nothing 调用与各臂都跳转的控制表达式同样让下标离开（复审）。
+                    if self.has_jump(*index)? || self.has_nothing(*index)? {
                         return Err("general: jump inside an index".into());
                     }
                     if self.has_lambda(*index)? {
@@ -436,6 +437,10 @@ impl Builder<'_> {
         let nothing = self.src.builtin(BuiltinType::Nothing)?;
         if self.src.typed.expression_type(self.src.id(value)) == Some(nothing) {
             return Err("general: element assignment of a diverging value".into());
+        }
+        // 下标先于右值求值；其中可能离开时（Nothing 子表达式），前端同样不再检查冲突（复审）。
+        if self.has_nothing(index.expression())? {
+            return Err("general: element assignment with a diverging index".into());
         }
         let plain = |value, mode| Operand {
             value,
