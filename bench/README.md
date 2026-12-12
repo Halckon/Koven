@@ -1,0 +1,27 @@
+# 运行 Koven 性能基准
+
+从仓库根目录运行。需要 Python 3、当前仓库的 Rust/LLVM 工具链以及 Linux 或 macOS。默认语料来自 [conformance](../conformance/programs/)。要测运行负载，可重复传 `--program`，可选 `varint_loop`、`map_wordfreq` 和 `rc_graph`。各负载在固定批次内产生可校验结果；词频测四个热键，共享引用测固定扇出的构造、访问和释放。
+
+## 本地试采
+
+下例适用于编译器源码与 Cargo 配置均对应 HEAD 的 checkout。Rust/LLVM 版本参数描述构建该二进制使用的工具链。第一次可选一个程序和两轮，核对输出与耗时。
+
+```sh
+cargo build --locked --release -p lang-cli --bin kovenc
+python3 scripts/bench_run.py \
+  --head target/release/kovenc --head-revision "$(git rev-parse HEAD)" \
+  --profile release --rustc "$(rustc --version)" \
+  --llvm "$("$LLVM_SYS_211_PREFIX/bin/llvm-config" --version)" \
+  --program word_count --rounds 2 --warm-runs 1 \
+  --output .local-artifacts/perf/raw.json
+python3 scripts/bench_compare.py .local-artifacts/perf/raw.json
+python3 scripts/bench_compare.py .local-artifacts/perf/raw.json --json
+```
+
+对照两个提交时，在各自的 checkout 和独立 Cargo target 中构建，再给同一次采样添加 `--base /path/to/other/kovenc --base-revision <完整提交号>`，使用偶数轮。两侧须使用相同的 profile、rustc 与 LLVM。校准 A/A 时，两侧传同一个二进制和同一个提交号。即使提交号不同，只要两侧二进制 SHA-256 相同，报告也会把差值标为校准数据。文件缓存不受控；每次发起编译的开销计入墙钟时间。采样器保存程序输入哈希、两侧编译器文件哈希、宿主信息与各次调用的状态。采样失败时返回非零，已生成的 raw 仍可用相同命令查看。
+
+## 手动 CI 与读数
+
+在 **Performance A/B** 中指定本仓两份完整提交 SHA，选一个宿主及 conformance 或 runtime 组。两侧共用发起工作流的 checkout 中的语料和预期结果。作业结束后看 summary，或下载保留 30 天的 artifact。正式归档时将原始证据移入约定的长期存储，并用显式 PR 登记摘要及来源。
+
+原始格式为 `koven-bench-raw/1`，摘要为 `koven-bench-summary/1`。报告按程序列出每个指标的中位数、MAD、最小值、最大值和样本数。`--rounds` 是每侧每程序正式构建次数，`--warm-runs` 是每次构建在首启之后的热跑次数。预热轮从统计中排除。RSS 单位为 KiB，产物大小单位为字节，仅包含可执行文件本体；另行生成的调试文件不计入。任何一轮失败都会暂停该程序的方向判读。校准与双宿主验收条件见 [SPEC-0929](../docs/specs/active/0929-program-performance-baseline.md)。
