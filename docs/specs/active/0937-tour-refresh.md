@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 所属 Phase | 无语言语义变化（教程与发布材料） |
 | 语言规范 | 不变；示例依据现行 Guide 09（`?.`）、13（`koven.io.File`、`koven.concurrent`） |
-| 路线图 | V5 |
+| 路线图 | V5；T1 收口 |
 
 ## 目标
 
@@ -25,6 +25,7 @@ Guide v0.66。本切片用真实 CLI 输出合同取代这些过时说法。
 - `test_api_examples` 的负例原用 planned 示例证明“非可执行示例不能绑定”，改用 diagnostic 示例 `reject-typed`，覆盖意图不变。
 - tour 与教程索引的页头不再写死 Guide 版本，改为链接现行 Guide。
 - README 中英版的 tour 索引表新增一行。
+- 路线图 T1 置 done、`guide` 置 enabled（Guide v0.71 已启用）。标题各项都有原生证据（`thread_native`、`channel_native`、worker_pipeline），本切片的 `thread-channel` 补上公开 CLI 输出合同；ORACLE_AUDIT 随之同步。
 
 ## 非目标
 
