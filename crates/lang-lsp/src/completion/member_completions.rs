@@ -117,8 +117,13 @@ pub(super) fn add_nominal_instance_members(
     let inside_owner = is_inside_nominal_decl(parsed_files, owner_decl, caller_unit, cursor_offset);
     let owner_subst = [nominal_type_substitutions(nominal, type_args)];
     for field in nominal.fields() {
-        if crate::completion_kernel::member_accessible(inside_owner, field.visibility())
-            && matches_prefix(field.name(), prefix_lower)
+        if crate::scope_query::member_accessible(
+            names,
+            caller_unit,
+            owner_decl,
+            field.visibility(),
+            inside_owner,
+        ) && matches_prefix(field.name(), prefix_lower)
         {
             insert_item(
                 items,
@@ -130,8 +135,13 @@ pub(super) fn add_nominal_instance_members(
         }
     }
     for member in nominal.members() {
-        if crate::completion_kernel::member_accessible(inside_owner, member.visibility())
-            && matches_prefix(member.name(), prefix_lower)
+        if crate::scope_query::member_accessible(
+            names,
+            caller_unit,
+            owner_decl,
+            member.visibility(),
+            inside_owner,
+        ) && matches_prefix(member.name(), prefix_lower)
         {
             insert_item(
                 items,
@@ -173,8 +183,13 @@ pub(super) fn add_nominal_instance_members(
         let inside_iface =
             is_inside_nominal_decl(parsed_files, iface_decl, caller_unit, cursor_offset);
         for member in iface_nominal.members() {
-            if crate::completion_kernel::member_accessible(inside_iface, member.visibility())
-                && matches_prefix(member.name(), prefix_lower)
+            if crate::scope_query::member_accessible(
+                names,
+                caller_unit,
+                iface_decl,
+                member.visibility(),
+                inside_iface,
+            ) && matches_prefix(member.name(), prefix_lower)
             {
                 insert_item(
                     items,

@@ -4,9 +4,7 @@ use std::collections::BTreeMap;
 
 use lang_frontend::{
     lexer::Lexeme,
-    name_resolution::{
-        CompilationUnitNames, DeclarationId, DeclarationVisibility, SourceUnitId, UnitSymbolId,
-    },
+    name_resolution::{CompilationUnitNames, DeclarationId, SourceUnitId, UnitSymbolId},
     parser::ParsedFile,
     source::SourceId,
     type_checking::{
@@ -84,7 +82,13 @@ pub(super) fn push_enclosing_instance_signatures(
             let iface_subst = [nominal_type_substitutions(iface_nominal, iface_args)];
             for member in iface_nominal.members() {
                 if member.name() == callee_name
-                    && member.visibility() != DeclarationVisibility::Private
+                    && crate::scope_query::member_accessible(
+                        names,
+                        source_unit,
+                        &names.index().declarations()[iface_decl_id.index()],
+                        member.visibility(),
+                        false,
+                    )
                 {
                     let key = callable_signature_key(member, typed, names, &iface_subst);
                     if !seen_sigs.contains(&key) {
@@ -227,7 +231,13 @@ pub(super) fn push_type_method_signatures(
     let mut seen_sigs: Vec<CallableSignatureKey> = Vec::new();
     for field in nominal.fields() {
         if field.name() == callee_name
-            && (inside_owner || field.visibility() != DeclarationVisibility::Private)
+            && crate::scope_query::member_accessible(
+                names,
+                caller_unit,
+                owner_decl,
+                field.visibility(),
+                inside_owner,
+            )
             && let Some(entry) =
                 function_type_signature_entry(field.name(), field.ty(), typed, names, &owner_subst)
         {
@@ -236,7 +246,13 @@ pub(super) fn push_type_method_signatures(
     }
     for member in nominal.members() {
         if member.name() == callee_name
-            && (inside_owner || member.visibility() != DeclarationVisibility::Private)
+            && crate::scope_query::member_accessible(
+                names,
+                caller_unit,
+                owner_decl,
+                member.visibility(),
+                inside_owner,
+            )
         {
             seen_sigs.push(callable_signature_key(member, typed, names, &owner_subst));
             entries.push(callable_signature_entry_with_substitutions(
@@ -270,7 +286,13 @@ pub(super) fn push_type_method_signatures(
                 is_inside_nominal_decl(parsed_files, iface_decl, caller_unit, cursor_offset);
             for member in iface_nominal.members() {
                 if member.name() == callee_name
-                    && (inside_iface || member.visibility() != DeclarationVisibility::Private)
+                    && crate::scope_query::member_accessible(
+                        names,
+                        caller_unit,
+                        iface_decl,
+                        member.visibility(),
+                        inside_iface,
+                    )
                 {
                     let key = callable_signature_key(member, typed, names, &iface_subst);
                     if !seen_sigs.contains(&key) {

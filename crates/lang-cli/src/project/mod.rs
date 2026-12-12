@@ -2,12 +2,14 @@
 
 mod discovery;
 mod error;
+mod graph;
 mod manifest;
 mod model;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) use graph::load_workspace_members;
 use std::{ffi::OsStr, fs, path::Path};
 
 pub(crate) use error::ProjectLoadError;
@@ -19,7 +21,7 @@ pub(crate) use model::ProjectSourceSet;
 /// 读取或解析失败时返回 `None`，错误由实际命令按原路径报告；本函数只用于人类可读输出。
 pub(crate) fn missing_language_version_warning(manifest_path: &Path) -> Option<String> {
     let text = fs::read_to_string(manifest_path).ok()?;
-    let manifest = manifest::parse_manifest(manifest_path, &text).ok()?;
+    let manifest = manifest::parse_file(manifest_path, &text).ok()?.project?;
     (!manifest.language_version_declared).then(|| {
         "warning: project.toml does not declare project.language-version; assuming \"1\" \
          (add `language-version = \"1\"` under [project])\n"
@@ -33,6 +35,16 @@ pub(crate) fn missing_language_version_warning(manifest_path: &Path) -> Option<S
 pub(crate) fn load_project_source_set(
     manifest_path: &Path,
 ) -> Result<ProjectSourceSet, ProjectLoadError> {
+    discovery::discover_graph(graph::load_graph(manifest_path)?)
+}
+
+fn manifest_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+fn read_manifest(manifest_path: &Path) -> Result<manifest::ManifestFile, ProjectLoadError> {
     if manifest_path.file_name() != Some(OsStr::new("project.toml")) {
         return Err(ProjectLoadError::InvalidManifestFileName {
             path: manifest_path.to_path_buf(),
@@ -49,10 +61,5 @@ pub(crate) fn load_project_source_set(
         subject: Utf8Subject::Manifest,
         path: manifest_path.to_path_buf(),
     })?;
-    let manifest = manifest::parse_manifest(manifest_path, &text)?;
-    let manifest_dir = manifest_path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    discovery::discover_project(manifest_dir, manifest)
+    manifest::parse_file(manifest_path, &text)
 }

@@ -124,6 +124,17 @@ pub(crate) fn run_with_options(
         None if options.workspace_manifest => {
             match workspace_manifest::discover_source_set(&initialize_params) {
                 Ok(discovered) => discovered,
+                Err(e @ workspace_manifest::WorkspaceManifestError::MultiProject) => {
+                    send_response(
+                        &connection,
+                        Response::new_err(
+                            initialize_id,
+                            ErrorCode::InvalidParams as i32,
+                            e.to_string(),
+                        ),
+                    )?;
+                    return Ok(());
+                }
                 Err(error) => {
                     let _ = send_log(
                         &connection,
@@ -315,10 +326,39 @@ pub(crate) fn run_with_options(
                     &initialize_params,
                     explicit_source_set,
                 ) {
+                    if let NotificationError::UnsupportedProjectGraph = error {
+                        drop(state);
+                        drop(token_cache);
+                        return finish_unsupported_workspace(&connection);
+                    }
                     send_log(&connection, error.to_string())?;
                 }
             }
             Message::Response(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// After withdrawing a graph we cannot analyze, honor the normal client shutdown handshake.
+fn finish_unsupported_workspace(connection: &Connection) -> Result<(), ServerError> {
+    for message in &connection.receiver {
+        match message {
+            Message::Request(request) => {
+                if connection.handle_shutdown(&request)? {
+                    break;
+                }
+                send_response(
+                    connection,
+                    Response::new_err(
+                        request.id,
+                        ErrorCode::RequestFailed as i32,
+                        workspace_manifest::WorkspaceManifestError::MultiProject.to_string(),
+                    ),
+                )?;
+            }
+            Message::Notification(n) if n.method == "exit" => break,
+            _ => {}
         }
     }
     Ok(())
@@ -567,6 +607,9 @@ fn handle_unit_notification_with_options(
         DidSaveTextDocument::METHOD => {
             let params: DidSaveTextDocumentParams = serde_json::from_value(notification.params)?;
             let uri = &params.text_document.uri;
+            if session.is_graph() {
+                return Ok(());
+            }
             let saved_text = params
                 .text
                 .or_else(|| session.overlay_text(uri).map(str::to_owned))
@@ -895,6 +938,7 @@ enum NotificationError {
     Unit(UnitSessionError),
     Server(ServerError),
     ExpectedSingleFullChange,
+    UnsupportedProjectGraph,
 }
 
 impl fmt::Display for NotificationError {
@@ -906,6 +950,9 @@ impl fmt::Display for NotificationError {
             Self::Position(error) => error.fmt(formatter),
             Self::Unit(error) => write!(formatter, "source-set update failed: {error}"),
             Self::Server(error) => write!(formatter, "diagnostic publication failed: {error}"),
+            Self::UnsupportedProjectGraph => {
+                workspace_manifest::WorkspaceManifestError::MultiProject.fmt(formatter)
+            }
             Self::ExpectedSingleFullChange => {
                 formatter.write_str("didChange must contain exactly one full-document change")
             }

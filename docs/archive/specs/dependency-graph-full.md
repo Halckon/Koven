@@ -820,6 +820,8 @@ subgraph Gactive["现行 active"]
   S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
   S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
+  S0927["S0927<br/>工作区与本地源码模块"]
+  S0928["S0928<br/>编辑器消费本地模块源码图"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2246,6 +2248,7 @@ S0918 --> S0919
 S0920 --> S0921
 S0920 --> S0922
 S0921 --> S0922
+S0927 --> S0928
 ```
 
 ## 节点链接
@@ -3061,6 +3064,8 @@ S0921 --> S0922
 | SPEC-0912 | active | [0912-inout-lambda-parameters.md](../../specs/active/0912-inout-lambda-parameters.md) |
 | SPEC-0913 | active | [0913-string-builder.md](../../specs/active/0913-string-builder.md) |
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](../../specs/active/0914-lambda-tail-inference.md) |
+| SPEC-0927 | active | [0927-workspace-local-modules.md](../../specs/active/0927-workspace-local-modules.md) |
+| SPEC-0928 | active | [0928-lsp-project-source-graph.md](../../specs/active/0928-lsp-project-source-graph.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

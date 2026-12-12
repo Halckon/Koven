@@ -1,4 +1,6 @@
-//! ADR-0021 version 1 source-set 初始化输入的严格解析与规范化。
+//! 显式 source-set 与项目图初始化输入的严格解析与规范化。
+
+mod graph;
 
 use std::{collections::BTreeSet, error::Error, fmt};
 
@@ -15,12 +17,18 @@ const SOURCE_FIELDS: [&str; 4] = ["root", "logicalPath", "uri", "text"];
 /// 已验证并按稳定源码键排序的 source-set base snapshot。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceSetConfig {
-    roots: Vec<String>,
+    membership: SourceSetMembership,
     sources: Vec<BaseSource>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SourceSetMembership {
+    Roots(BTreeSet<String>),
+    Graph(graph::ProjectGraph),
+}
+
 impl SourceSetConfig {
-    /// 从可选 initialization options 中提取 `koven.sourceSet`；缺席时保留 legacy 模式。
+    /// 从初始化选项中选择唯一显式输入，两项均缺席时保留 legacy 模式。
     pub(crate) fn from_initialization_options(
         options: Option<&Value>,
     ) -> Result<Option<Self>, SourceSetConfigError> {
@@ -30,10 +38,14 @@ impl SourceSetConfig {
         let Some(Value::Object(koven)) = options.get("koven") else {
             return Ok(None);
         };
-        let Some(source_set) = koven.get("sourceSet") else {
-            return Ok(None);
-        };
-        Self::parse(source_set).map(Some)
+        match (koven.get("sourceSet"), koven.get("sourceGraph")) {
+            (Some(_), Some(_)) => Err(SourceSetConfigError::new(
+                "koven.sourceSet and koven.sourceGraph cannot both be provided",
+            )),
+            (Some(source_set), None) => Self::parse(source_set).map(Some),
+            (None, Some(graph)) => graph::parse(graph).map(Some),
+            (None, None) => Ok(None),
+        }
     }
 
     /// 直接从已构造的 ADR-0021 JSON 对象解析并验证 source-set。
@@ -101,44 +113,42 @@ impl SourceSetConfig {
                     "{context}.root references unknown root {root:?}"
                 )));
             }
-            let logical_path = string_field(source, "logicalPath", &context)?;
-            validate_logical_path(logical_path, &context)?;
-            let key = (root.to_owned(), logical_path.to_owned());
-            if !source_keys.insert(key.clone()) {
+            let base = BaseSource::parse(source, root, &context)?;
+            if !source_keys.insert((base.root.clone(), base.logical_path.clone())) {
                 return Err(SourceSetConfigError::new(format!(
-                    "duplicate source key ({root:?}, {logical_path:?})"
+                    "duplicate source key ({root:?}, {:?})",
+                    base.logical_path
                 )));
             }
-            let uri_text = string_field(source, "uri", &context)?;
-            let uri: Uri = uri_text.parse().map_err(|error| {
-                SourceSetConfigError::new(format!("{context}.uri is invalid: {error}"))
-            })?;
-            if uri.scheme().is_none() {
-                return Err(SourceSetConfigError::new(format!(
-                    "{context}.uri must be absolute"
-                )));
-            }
-            if !uris.insert(uri.as_str().to_owned()) {
+            if !uris.insert(base.uri.as_str().to_owned()) {
                 return Err(SourceSetConfigError::new(format!(
                     "duplicate source URI {:?}",
-                    uri.as_str()
+                    base.uri.as_str()
                 )));
             }
-            sources.push(BaseSource {
-                root: key.0,
-                logical_path: key.1,
-                uri,
-                text: string_field(source, "text", &context)?.to_owned(),
-            });
+            sources.push(base);
         }
         sources.sort_by(|left, right| left.key().cmp(&right.key()));
         Ok(Self {
-            roots: roots.into_iter().collect(),
+            membership: SourceSetMembership::Roots(roots),
             sources,
         })
     }
 
-    /// 返回按 `(root, logicalPath)` 规范排序的 base sources。
+    /// 图会话即使没有源码也保持显式输入模式。
+    pub(crate) fn is_graph(&self) -> bool {
+        matches!(self.membership, SourceSetMembership::Graph(_))
+    }
+
+    /// 按文档找到所属项目及其直接依赖；传统 source-set 没有项目归属。
+    pub(crate) fn project_for_uri(&self, uri: &str) -> Option<(&str, &BTreeSet<String>)> {
+        match &self.membership {
+            SourceSetMembership::Graph(graph) => graph.project_for_uri(uri),
+            SourceSetMembership::Roots(_) => None,
+        }
+    }
+
+    /// 返回按项目（若有）、root、logicalPath 规范排序的 base sources。
     pub(crate) fn sources(&self) -> &[BaseSource] {
         &self.sources
     }
@@ -168,6 +178,21 @@ pub(crate) struct BaseSource {
 }
 
 impl BaseSource {
+    fn parse(
+        item: &Map<String, Value>,
+        root: &str,
+        context: &str,
+    ) -> Result<Self, SourceSetConfigError> {
+        let path = string_field(item, "logicalPath", context)?;
+        validate_logical_path(path, context)?;
+        Ok(Self {
+            root: root.to_owned(),
+            logical_path: path.to_owned(),
+            uri: absolute_uri(item, "uri", context)?,
+            text: string_field(item, "text", context)?.to_owned(),
+        })
+    }
+
     fn key(&self) -> (&str, &str) {
         (&self.root, &self.logical_path)
     }
@@ -191,6 +216,24 @@ impl BaseSource {
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
+}
+
+fn absolute_uri(
+    item: &Map<String, Value>,
+    field: &str,
+    context: &str,
+) -> Result<Uri, SourceSetConfigError> {
+    let uri: Uri = string_field(item, field, context)?
+        .parse()
+        .map_err(|error| {
+            SourceSetConfigError::new(format!("{context}.{field} is invalid: {error}"))
+        })?;
+    if uri.scheme().is_none() {
+        return Err(SourceSetConfigError::new(format!(
+            "{context}.{field} must be absolute"
+        )));
+    }
+    Ok(uri)
 }
 
 fn validate_logical_path(path: &str, context: &str) -> Result<(), SourceSetConfigError> {
@@ -274,7 +317,7 @@ fn array_field<'a>(
         .ok_or_else(|| SourceSetConfigError::new(format!("{context}.{field} must be an array")))
 }
 
-/// source-set initialization options 不满足 ADR-0021 version 1 wire。
+/// 初始化时的显式源码输入不符合其 wire 合同。
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SourceSetConfigError(String);
 
@@ -329,7 +372,16 @@ mod tests {
         let config = SourceSetConfig::from_initialization_options(Some(&options))
             .expect("valid source set")
             .expect("source-set mode");
-        assert_eq!(config.roots, ["generated", "main"]);
+        assert_eq!(
+            config.membership,
+            super::SourceSetMembership::Roots(["generated".to_owned(), "main".to_owned()].into())
+        );
+        assert!(!config.is_graph());
+        assert!(
+            config
+                .project_for_uri(config.sources[0].uri.as_str())
+                .is_none()
+        );
         assert_eq!(config.sources[0].root, "generated");
         assert_eq!(config.sources[0].logical_path, "p/api.ko");
         assert_eq!(config.sources[0].text, "package p");
@@ -468,3 +520,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "source_set/graph_tests.rs"]
+mod graph_tests;

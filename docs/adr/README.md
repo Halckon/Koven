@@ -17,6 +17,8 @@
 
 [0044 project 语言版本字段](accepted/0044-project-language-version.md)按 2026-12-07 用户明确裁定接受，局部扩展 0022；实施/验收由 0898 维护。
 
+[0046 本地源码模块与工作区](accepted/0046-local-source-modules.md)扩展 0022 的本地 manifest 与构建图。
+
 [0045 受限线程的单态化入口契约](accepted/0045-thread-entry-contract.md)按 2026-12-09 用户明确确认接受，局部扩展 0034：T1 按具体闭包单态化入口，C ABI/POSIX 只是平台层策略，不做运行时类型擦除。
 
 [0028 前端泛型body类型归一化](accepted/0028-frontend-generic-body-type-normalization.md)已按站立授权及独立准备审阅接受；实施/验收由0276维护。
