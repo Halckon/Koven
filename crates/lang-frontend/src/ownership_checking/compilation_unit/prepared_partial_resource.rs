@@ -6,8 +6,8 @@ use super::{
 use crate::{
     ownership_checking::OwnershipDeferredReason,
     type_checking::{
-        BuiltinType, NominalKind, ParameterMode, UnitCallReceiverOrigin, UnitCallTarget,
-        UnitCallableTarget, UnitTypeKind,
+        BuiltinType, Copyability, NominalKind, ParameterMode, UnitCallReceiverOrigin,
+        UnitCallTarget, UnitCallableTarget, UnitTypeKind,
     },
 };
 
@@ -250,7 +250,23 @@ impl PreparedPartialResource {
             && typed.expression_type(self.argument) == Some(self.resource)
             && typed.is_resource_type(self.resource) == Some(true)
             && arguments.is_empty()
-            && class.is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+            && class.is_some_and(|nominal| {
+                nominal.kind() == NominalKind::Class
+                    || (nominal.kind() == NominalKind::ValueClass
+                        && nominal.type_parameters().is_empty()
+                        && ordinary.is_none()
+                        && self.reinit.is_none()
+                        && self.additional.is_none()
+                        && self.early.is_none()
+                        && matches!(self.callee, UnitCallableTarget::Symbol(_))
+                        && self
+                            .propagation
+                            .and_then(|id| typed.result_propagation(id))
+                            .is_some_and(|row| {
+                                Some(row.error_type()) == typed.types().builtin(BuiltinType::Int)
+                                    || ordinary_move_only_result_error(typed, row.error_type())
+                            }))
+            })
             && !descriptor.aborts()
             && match self.callee {
                 UnitCallableTarget::Declaration(declaration) => {
@@ -283,8 +299,14 @@ impl PreparedPartialResource {
                                                 == descriptor.return_type()
                                             && Some(propagation.success_type())
                                                 == typed.types().builtin(BuiltinType::Unit)
-                                            && Some(propagation.error_type())
-                                                == typed.types().builtin(BuiltinType::Int)
+                                            && (valid_result_receiver_error(
+                                                typed,
+                                                propagation.error_type(),
+                                            ) || (ordinary.is_none()
+                                                && ordinary_move_only_result_error(
+                                                    typed,
+                                                    propagation.error_type(),
+                                                )))
                                             && valid_result_receiver_argument(typed, descriptor)
                                     })
                             }
@@ -350,6 +372,55 @@ impl PreparedPartialResource {
             && self.marker.expression() == key
             && self.marker.reason() == OwnershipDeferredReason::ResourceLifetime
     }
+}
+
+// The error edge returns the identical carrier; this admission does not
+// extract the error, form a new Result, or widen the move-only payload lane.
+pub(super) fn valid_result_receiver_error(typed: &CompilationUnitTypes, error: UnitTypeId) -> bool {
+    if Some(error) == typed.types().builtin(BuiltinType::Int) {
+        return true;
+    }
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(error)
+    else {
+        return false;
+    };
+    arguments.is_empty()
+        && typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|signature| signature.nominal())
+            .is_some_and(|nominal| {
+                nominal.kind() == NominalKind::EnumClass && nominal.type_parameters().is_empty()
+            })
+        && typed.copyability(error) == Copyability::Copyable
+}
+
+// The same trusted Result carrier transfers an ordinary heap error owner.
+// Lexical resources remain out of this contract.
+pub(super) fn ordinary_move_only_result_error(
+    typed: &CompilationUnitTypes,
+    error: UnitTypeId,
+) -> bool {
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(error)
+    else {
+        return false;
+    };
+    arguments.is_empty()
+        && typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|signature| signature.nominal())
+            .is_some_and(|nominal| {
+                nominal.kind() == NominalKind::Class && nominal.type_parameters().is_empty()
+            })
+        && typed.copyability(error) == Copyability::MoveOnly
+        && typed.is_resource_type(error) == Some(false)
 }
 
 pub(super) fn valid_result_receiver_argument(

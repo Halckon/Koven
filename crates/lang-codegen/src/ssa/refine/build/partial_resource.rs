@@ -7,7 +7,7 @@ use lang_frontend::{
 
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{EntityType, FunctionId, SsaTypeId, SsaTypeKind},
+    model::{EntityType, FunctionId, Ownership, SsaTypeId, SsaTypeKind},
     refine::body::{BlockRef, ROp, RStmt, RTerm, Slot},
 };
 
@@ -48,6 +48,7 @@ pub(in crate::ssa) struct PartialResourceEdgeContract {
     pub(in crate::ssa) propagation: Option<(lang_frontend::type_checking::UnitExpressionId, Span)>,
     pub(in crate::ssa) call_span: Span,
     pub(in crate::ssa) point: UnitDropPoint,
+    pub(in crate::ssa) inline_carrier: Option<SsaTypeId>,
     pub(in crate::ssa) ordinary: Option<(UnitSymbolId, Span)>,
 }
 
@@ -190,8 +191,14 @@ impl Builder<'_, '_> {
         {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
-        let slot =
-            self.form_checked_resource_join_slot(proof.move_edge(), entries, exits, join, span)?;
+        let slot = self.form_checked_resource_join_slot(
+            proof.move_edge(),
+            proof.inline_carrier,
+            entries,
+            exits,
+            join,
+            span,
+        )?;
         Ok(PartialResourceCarrier {
             slot,
             first_drop: None,
@@ -205,6 +212,7 @@ impl Builder<'_, '_> {
     pub(super) fn form_checked_resource_join_slot(
         &mut self,
         proof: ResourceMoveEdge,
+        inline_carrier: Option<SsaTypeId>,
         entries: [BlockRef; 2],
         exits: &[BlockRef],
         join: BlockRef,
@@ -230,7 +238,31 @@ impl Builder<'_, '_> {
         {
             return Err(invalid());
         }
-        let (_, nullable) = self.partial_resource_types(owner, span)?;
+        let nullable = match inline_carrier {
+            None => self.partial_resource_types(owner, span)?.1,
+            Some(nullable) => {
+                let Some(SsaTypeKind::InlineNullable { inner, .. }) =
+                    self.types.ssa_types.get(nullable.index())
+                else {
+                    return Err(invalid());
+                };
+                if !proof.consumes_receiver
+                    || proof.propagation.is_none()
+                    || inner.module() != nullable.module()
+                    || self.body.slots.get(owner.0) != Some(&EntityType::Value(*inner))
+                    || !matches!(
+                        self.types.ssa_types.get(inner.index()),
+                        Some(SsaTypeKind::Aggregate {
+                            ownership: Ownership::MoveOnly,
+                            ..
+                        })
+                    )
+                {
+                    return Err(invalid());
+                }
+                nullable
+            }
+        };
         for &block in exits {
             let edge = self.body.blocks.get(block.0).ok_or_else(invalid)?;
             if !matches!(&edge.terminator, Some((RTerm::Goto(target), _)) if *target == join) {
@@ -757,7 +789,7 @@ impl Builder<'_, '_> {
             return Err(invalid());
         }
         let carrier =
-            self.form_checked_resource_join_slot(proof.edge, entries, exits, join, span)?;
+            self.form_checked_resource_join_slot(proof.edge, None, entries, exits, join, span)?;
         self.loop_resource = LoopResourcePhase::Joined {
             header,
             original,

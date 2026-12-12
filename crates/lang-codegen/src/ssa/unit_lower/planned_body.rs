@@ -290,6 +290,20 @@ impl PlannedBodyContext<'_> {
                     let call_span = parsed.ast().expressions().get(proof.call().expression())
                         .map_err(|_| fail())?.span();
                     let ordinary = proof.ordinary();
+                    let inner = types.intern(module, typed, proof.resource(), call_span)?;
+                    let inline_carrier = match module.type_kind(inner) {
+                        Some(crate::ssa::model::SsaTypeKind::HeapOwner { .. }) => None,
+                        Some(crate::ssa::model::SsaTypeKind::Aggregate {
+                            ownership: crate::ssa::model::Ownership::MoveOnly, ..
+                        }) if proof.propagation().is_some()
+                            && ordinary.is_none() && proof.additional_column().is_none()
+                            && proof.nested_reinit().is_none() && proof.early_exit().is_none()
+                            && matches!(proof.callee(), UnitCallableTarget::Symbol(_)) =>
+                        {
+                            Some(module.add_inline_nullable_type(inner).map_err(|_| fail())?)
+                        }
+                        _ => return Err(fail()),
+                    };
                     let named_ordinary = ordinary.map(|row| {
                         let lang_frontend::ownership_checking::UnitDropTarget::Named(other) = row.target()
                             else { return Err(fail()); };
@@ -340,7 +354,7 @@ impl PlannedBodyContext<'_> {
                             root: column.root(), absent_arm: column.separate_split().map_or(proof.absent_arm(), |(_, arm)| arm), callee, call_span,
                             consumes_receiver: false,
                             propagation: None,
-                            point: ordinary.point(), ordinary: named_ordinary,
+                            point: ordinary.point(), inline_carrier: None, ordinary: named_ordinary,
                         }))
                     }).transpose()?;
                     Ok(crate::ssa::refine::PartialResourceInput {
@@ -353,7 +367,7 @@ impl PlannedBodyContext<'_> {
                             consumes_receiver: matches!(proof.callee(), UnitCallableTarget::Symbol(_)),
                             propagation,
                             point: lang_frontend::ownership_checking::UnitDropPoint::ControlTransfer(proof.returned()),
-                            ordinary: named_ordinary,
+                            inline_carrier, ordinary: named_ordinary,
                         },
                     })
                 }).transpose()?,

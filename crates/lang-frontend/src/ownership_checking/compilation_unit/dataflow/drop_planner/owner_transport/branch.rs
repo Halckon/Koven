@@ -410,16 +410,11 @@ impl DropPlanner<'_, '_> {
             reaches_then && reaches_else && !then_terminated && !else_terminated,
             &self.facts,
         );
-        if reaches_then
-            && reaches_else
-            && !then_terminated
-            && !else_terminated
-            && let Some(otherwise) = else_branch
-        {
+        if reaches_then && reaches_else && !then_terminated && !else_terminated {
             self.partial_resource.observe_if(
                 self.checker,
                 id,
-                [then_branch, otherwise],
+                [Some(then_branch), else_branch],
                 state,
                 &branch_states,
                 (
