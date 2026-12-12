@@ -125,10 +125,10 @@ fn a_borrow_local_on_a_tracked_copyable_local_blocks_exclusive_borrows() {
 fn unprojectable_uses_of_a_tracked_copyable_local_stay_out_of_scope() {
     for (function, reason) in [
         // 前端 L0135 `&`。Copyable 值原先不跟踪，lambda 体内的 `&n` 未经检查、被宿主接受；建槽后
-        // 按跟踪值的捕获报告范围外。
+        // 按体内的独占借用报告范围外（闭包捕获 L2）。
         (
             "fun f() { var n = 1; val g = { bump(&n) }; g() }",
-            "lambda captures a tracked value",
+            "lambda borrows exclusively",
         ),
         // 前端 L0135 `n`：实参表达式读取同一调用已独占的根。
         (
@@ -157,15 +157,15 @@ fn lambdas_that_borrow_exclusively_or_capture_a_var_local_stay_out_of_scope() {
             "fun f() { val g = { val n = 1; bump(&n) }; g() }",
             "lambda borrows exclusively",
         ),
-        // 前端 L0135 `n`。
-        (
-            "fun f() { var n = 1; val g = { look(n) }; n = 3; g() }",
-            "lambda captures a tracked value",
-        ),
     ] {
         let error = projected(function).expect_err(function);
         assert!(error.contains(reason), "{function}: {error}");
     }
+    // 前端 L0135 `n`：闭包捕获 L2 起闭包局部持有共享捕获，写入与之冲突。
+    assert_eq!(
+        judged("fun f() { var n = 1; val g = { look(n) }; n = 3; g() }"),
+        Some(("LOAN_CONFLICT", 42))
+    );
     // 只读取 `val` 局部的 lambda 照常投影（前端接受）。
     assert_eq!(
         projected("fun f() { val n = 1; val g = { look(n) }; g() }")

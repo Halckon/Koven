@@ -144,6 +144,7 @@ impl Builder<'_> {
             scope: self.scopes.len() - 1,
             open: true,
             field,
+            closure: None,
         });
         let source = Argument {
             local,
@@ -151,7 +152,14 @@ impl Builder<'_> {
             field,
             receiver: false,
         };
-        self.push(Op::BorrowOpen { borrow, source, exclusive: false }, at);
+        self.push(
+            Op::BorrowOpen {
+                borrow,
+                source,
+                exclusive: false,
+            },
+            at,
+        );
         Ok(borrow)
     }
 }
