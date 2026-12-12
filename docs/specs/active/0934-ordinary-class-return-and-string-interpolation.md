@@ -24,4 +24,4 @@
 - `cargo test -p lang-codegen --lib interpolation_class_string`：插值只关闭临时字段贷款，继续保持传入父借用。
 - `cargo test -p lang-cli --test project_cli interpolation_class_string`：默认单文件和真实项目入口，核对自有局部、Borrow 形参、显式/隐式 Borrow `this` 的输出和片段副作用顺序。
 
-原独立 Linux 候选的非资源返回与两项插值回归已通过，不含 #816、#823 或 #824。新增资源回归与其余三项均待刷新候选的双平台 CI 与评审。
+当前 `7ad3f5b` 独立候选（不含 #816、#823 或 #824）的 3 项 SSA 与 1 项插值 CLI 用例在 Linux 通过。另以同一原生二进制验证带析构的 class 与资源 value class 早退／普通边，单文件和项目共 4 项，输出验证每次恰释放一次。资源部分是既有清理的测试，不增加生产 lowering。合入前的双平台 CI 和评审仍需完成。
