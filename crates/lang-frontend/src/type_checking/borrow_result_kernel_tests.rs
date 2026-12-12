@@ -86,7 +86,7 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
 }
 
 /// SPEC-0927：socket 原语只交换标量与 `NetHandle` token；只有 `netAdopt` 产出 token，
-/// 只有 `netLocalAddr`/`netClose` 取 token，且只有 `netClose` 消费形参。
+/// 只有 `netClose` 取 token 并消费形参；`netLocalAddr` 读描述符副本（C8 前的过渡）。
 #[test]
 fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
     use super::BuiltinType::{Int, Long};
@@ -105,13 +105,7 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
                 .any(|param| matches!(param, PrimitiveOperandType::Bytes))
         );
         let takes_token = params.iter().any(|param| matches!(param, NetHandle));
-        assert_eq!(
-            takes_token,
-            matches!(
-                kind,
-                StandardPrimitiveKind::NetLocalAddr | StandardPrimitiveKind::NetClose
-            )
-        );
+        assert_eq!(takes_token, kind == StandardPrimitiveKind::NetClose);
         assert_eq!(
             matches!(result, NetHandle),
             kind == StandardPrimitiveKind::NetAdopt

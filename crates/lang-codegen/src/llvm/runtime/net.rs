@@ -1,0 +1,656 @@
+//! SPEC-0927：`koven.net` 的宿主 socket 适配层（Guide 13 网络 owner）。
+//!
+//! 按 Z3，socket 相关的系统接口只在本模块声明。三个 helper 只收发标量：
+//! - `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`：family 为 4 或 6，端口取低 16 位；
+//!   socket、`SO_REUSEADDR`、IPv6 时 `IPV6_V6ONLY`、bind、`listen(SOMAXCONN)`。成功返回描述符；
+//!   任一步失败时先关闭已创建的描述符，再返回负状态码。
+//! - `i64 koven.net.local_addr(i64 fd, i32 part)`：一次 getsockname；part 0 为 `family << 16 | port`
+//!   或负状态码，part 1/2 为地址高/低 64 位字（IPv4 只用低字的低 32 位）。宿主给出非零 IPv6
+//!   scope id 时返回 Unsupported，不静默丢弃。
+//! - `i32 koven.net.close(i64 fd)`：恰好一次宿主 close，不对 EINTR 重试（描述符数字可能已被复用）；
+//!   `NetHandle` 的 drop glue 调用它并丢弃结果。
+//!
+//! 负状态码与 `koven/net/net.ko` 的 `NetErrorKind` 顺序一致；未列出的 errno 均为 Other，
+//! 原始 errno 不是分支合同。
+
+use inkwell::{
+    types::{ArrayType, FunctionType},
+    values::IntValue,
+};
+
+use super::stdout_write::{ERRNO_ACCESSOR, declare};
+use super::*;
+
+const INVALID_INPUT: i32 = -1;
+const ADDRESS_IN_USE: i32 = -2;
+const ADDRESS_NOT_AVAILABLE: i32 = -3;
+const PERMISSION_DENIED: i32 = -4;
+const UNSUPPORTED: i32 = -5;
+const OTHER: i32 = -6;
+
+/// `sockaddr_storage` 的大小；两宿主均为 128 字节，足以容纳 `sockaddr_in6`。
+const STORAGE_SIZE: u32 = 128;
+const IPV4_SIZE: u64 = 16;
+const IPV6_SIZE: u64 = 28;
+
+/// 已定义的网络 helper；adapter 与 drop glue 只经由这些函数访问宿主。
+pub(in crate::llvm) struct NetRuntime<'ctx> {
+    pub(in crate::llvm) tcp_open: FunctionValue<'ctx>,
+    pub(in crate::llvm) local_addr: FunctionValue<'ctx>,
+    pub(in crate::llvm) close: FunctionValue<'ctx>,
+}
+
+struct Natives<'ctx> {
+    context: &'ctx Context,
+    int: IntType<'ctx>,
+    long: IntType<'ctx>,
+    byte: IntType<'ctx>,
+    storage: ArrayType<'ctx>,
+    socket: FunctionValue<'ctx>,
+    setsockopt: FunctionValue<'ctx>,
+    bind: FunctionValue<'ctx>,
+    listen: FunctionValue<'ctx>,
+    getsockname: FunctionValue<'ctx>,
+    close: FunctionValue<'ctx>,
+    #[cfg(target_os = "macos")]
+    fcntl: FunctionValue<'ctx>,
+    errno: FunctionValue<'ctx>,
+}
+
+impl<'ctx> NetRuntime<'ctx> {
+    pub(in crate::llvm) fn define(
+        context: &'ctx Context,
+        llvm: &LlvmModule<'ctx>,
+        size: IntType<'ctx>,
+    ) -> Result<Self, LlvmAdapterError> {
+        if size.get_bit_width() != 64 {
+            return Err(LlvmAdapterError::Unsupported(
+                "networking requires a supported 64-bit native target".into(),
+            ));
+        }
+        let int = context.i32_type();
+        let pointer = context.ptr_type(AddressSpace::default());
+        let natives = Natives {
+            context,
+            int,
+            long: context.i64_type(),
+            byte: context.i8_type(),
+            storage: context.i8_type().array_type(STORAGE_SIZE),
+            socket: declare(
+                llvm,
+                "socket",
+                int.fn_type(&[int.into(), int.into(), int.into()], false),
+            )?,
+            setsockopt: declare(
+                llvm,
+                "setsockopt",
+                int.fn_type(
+                    &[
+                        int.into(),
+                        int.into(),
+                        int.into(),
+                        pointer.into(),
+                        int.into(),
+                    ],
+                    false,
+                ),
+            )?,
+            bind: declare(
+                llvm,
+                "bind",
+                int.fn_type(&[int.into(), pointer.into(), int.into()], false),
+            )?,
+            listen: declare(
+                llvm,
+                "listen",
+                int.fn_type(&[int.into(), int.into()], false),
+            )?,
+            getsockname: declare(
+                llvm,
+                "getsockname",
+                int.fn_type(&[int.into(), pointer.into(), pointer.into()], false),
+            )?,
+            close: declare(llvm, "close", int.fn_type(&[int.into()], false))?,
+            // fcntl 是变参函数；macOS 没有 SOCK_CLOEXEC，创建后再设置 FD_CLOEXEC。
+            #[cfg(target_os = "macos")]
+            fcntl: declare(llvm, "fcntl", int.fn_type(&[int.into(), int.into()], true))?,
+            errno: declare(llvm, ERRNO_ACCESSOR, pointer.fn_type(&[], false))?,
+        };
+        Ok(Self {
+            tcp_open: natives.define_tcp_open(llvm)?,
+            local_addr: natives.define_local_addr(llvm)?,
+            close: natives.define_close(llvm)?,
+        })
+    }
+}
+
+impl<'ctx> Natives<'ctx> {
+    fn function(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+        name: &str,
+        ty: FunctionType<'ctx>,
+    ) -> FunctionValue<'ctx> {
+        llvm.add_function(name, ty, Some(Linkage::Internal))
+    }
+
+    fn constant(&self, value: i32) -> IntValue<'ctx> {
+        self.int.const_int(value as u64, true)
+    }
+
+    fn call(
+        &self,
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        arguments: &[BasicMetadataValueEnum<'ctx>],
+        name: &str,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        match b
+            .build_call(function, arguments, name)?
+            .try_as_basic_value()
+        {
+            ValueKind::Basic(BasicValueEnum::IntValue(value)) => Ok(value),
+            _ => Err(LlvmAdapterError::Build(format!(
+                "{name} did not return an integer"
+            ))),
+        }
+    }
+
+    /// 读取 errno 并映射为负状态码。
+    fn status_from_errno(&self, b: &Builder<'ctx>) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let address = match b
+            .build_call(self.errno, &[], "errno_address")?
+            .try_as_basic_value()
+        {
+            ValueKind::Basic(value) => value.into_pointer_value(),
+            _ => {
+                return Err(LlvmAdapterError::Build(
+                    "errno accessor returned no value".into(),
+                ));
+            }
+        };
+        let errno = b.build_load(self.int, address, "errno")?.into_int_value();
+        // 后列的分类覆盖先列的；每个 errno 至多属于一类。
+        let table: [(&[i32], i32); 5] = [
+            (&[libc::EINVAL], INVALID_INPUT),
+            (&[libc::EADDRINUSE], ADDRESS_IN_USE),
+            (&[libc::EADDRNOTAVAIL], ADDRESS_NOT_AVAILABLE),
+            (&[libc::EACCES, libc::EPERM], PERMISSION_DENIED),
+            (
+                &[libc::EAFNOSUPPORT, libc::EPROTONOSUPPORT, libc::EOPNOTSUPP],
+                UNSUPPORTED,
+            ),
+        ];
+        let mut status = self.constant(OTHER);
+        for (codes, kind) in table {
+            for code in codes {
+                let hit =
+                    b.build_int_compare(IntPredicate::EQ, errno, self.constant(*code), "errno_is")?;
+                status = b
+                    .build_select(hit, self.constant(kind), status, "status")?
+                    .into_int_value();
+            }
+        }
+        Ok(status)
+    }
+
+    /// 在 `pointer + offset` 处按网络字节序写入 `value` 的低 `bytes` 字节。
+    fn store_big_endian(
+        &self,
+        b: &Builder<'ctx>,
+        base: PointerValue<'ctx>,
+        offset: u64,
+        value: IntValue<'ctx>,
+        bytes: u64,
+    ) -> Result<(), LlvmAdapterError> {
+        for index in 0..bytes {
+            let shift = (bytes - 1 - index) * 8;
+            let shifted = b.build_right_shift(
+                value,
+                value.get_type().const_int(shift, false),
+                false,
+                "byte_shift",
+            )?;
+            let byte = b.build_int_truncate(shifted, self.byte, "byte")?;
+            let slot = self.byte_slot(b, base, offset + index)?;
+            b.build_store(slot, byte)?;
+        }
+        Ok(())
+    }
+
+    /// 从 `pointer + offset` 读取 `bytes` 个网络字节序字节为 i64。
+    fn load_big_endian(
+        &self,
+        b: &Builder<'ctx>,
+        base: PointerValue<'ctx>,
+        offset: u64,
+        bytes: u64,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let mut value = self.long.const_zero();
+        for index in 0..bytes {
+            let slot = self.byte_slot(b, base, offset + index)?;
+            let byte = b.build_load(self.byte, slot, "byte")?.into_int_value();
+            let wide = b.build_int_z_extend(byte, self.long, "byte_wide")?;
+            let moved = b.build_left_shift(value, self.long.const_int(8, false), "shifted")?;
+            value = b.build_or(moved, wide, "word")?;
+        }
+        Ok(value)
+    }
+
+    fn byte_slot(
+        &self,
+        b: &Builder<'ctx>,
+        base: PointerValue<'ctx>,
+        offset: u64,
+    ) -> Result<PointerValue<'ctx>, LlvmAdapterError> {
+        // SAFETY: every offset used by this module is below STORAGE_SIZE, inside the alloca.
+        Ok(unsafe {
+            b.build_in_bounds_gep(
+                self.byte,
+                base,
+                &[self.long.const_int(offset, false)],
+                "sockaddr_byte",
+            )?
+        })
+    }
+
+    /// 写入地址族头：Linux 为 16 位 family；BSD 系为 `sa_len` 与 8 位 family。
+    fn store_family(
+        &self,
+        b: &Builder<'ctx>,
+        storage: PointerValue<'ctx>,
+        family: i32,
+        length: u64,
+    ) -> Result<(), LlvmAdapterError> {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = length;
+            let slot = self.byte_slot(b, storage, 0)?;
+            b.build_store(
+                slot,
+                self.context.i16_type().const_int(family as u64, false),
+            )?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            b.build_store(
+                self.byte_slot(b, storage, 0)?,
+                self.byte.const_int(length, false),
+            )?;
+            b.build_store(
+                self.byte_slot(b, storage, 1)?,
+                self.byte.const_int(family as u64, false),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// 读回地址族；返回宿主 `AF_*` 值。
+    fn load_family(
+        &self,
+        b: &Builder<'ctx>,
+        storage: PointerValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        #[cfg(target_os = "linux")]
+        let family = {
+            let raw = b
+                .build_load(
+                    self.context.i16_type(),
+                    self.byte_slot(b, storage, 0)?,
+                    "family",
+                )?
+                .into_int_value();
+            b.build_int_z_extend(raw, self.int, "family_int")?
+        };
+        #[cfg(target_os = "macos")]
+        let family = {
+            let raw = b
+                .build_load(self.byte, self.byte_slot(b, storage, 1)?, "family")?
+                .into_int_value();
+            b.build_int_z_extend(raw, self.int, "family_int")?
+        };
+        Ok(family)
+    }
+
+    fn set_option(
+        &self,
+        b: &Builder<'ctx>,
+        descriptor: IntValue<'ctx>,
+        level: i32,
+        option: i32,
+        flag: PointerValue<'ctx>,
+        name: &str,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        self.call(
+            b,
+            self.setsockopt,
+            &[
+                descriptor.into(),
+                self.constant(level).into(),
+                self.constant(option).into(),
+                flag.into(),
+                self.constant(4).into(),
+            ],
+            name,
+        )
+    }
+
+    /// `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`。
+    fn define_tcp_open(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long) = (self.int, self.long);
+        let function = self.function(
+            llvm,
+            "koven.net.tcp_open",
+            long.fn_type(&[long.into(), long.into(), int.into()], false),
+        );
+        let high = function.get_nth_param(0).expect("high").into_int_value();
+        let low = function.get_nth_param(1).expect("low").into_int_value();
+        let family_port = function
+            .get_nth_param(2)
+            .expect("family_port")
+            .into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let invalid = block("invalid_family");
+        let v4 = block("ipv4");
+        let v6 = block("ipv6");
+        let create = block("create");
+        let socket_failed = block("socket_failed");
+        let created = block("created");
+        let failed = block("failed_close");
+        let v6only = block("v6only");
+        let do_bind = block("bind");
+        let do_listen = block("listen");
+        let listening = block("listening");
+
+        b.position_at_end(entry);
+        let storage = b.build_alloca(self.storage, "sockaddr")?;
+        b.build_store(storage, self.storage.const_zero())?;
+        let flag = b.build_alloca(int, "option_flag")?;
+        b.build_store(flag, self.constant(1))?;
+        let family = b.build_right_shift(family_port, self.constant(16), false, "family")?;
+        let port = b.build_and(family_port, self.constant(0xffff), "port")?;
+        let is_v4 = b.build_int_compare(IntPredicate::EQ, family, self.constant(4), "is_v4")?;
+        let is_v6 = b.build_int_compare(IntPredicate::EQ, family, self.constant(6), "is_v6")?;
+        let not_v4 = block("not_v4");
+        b.build_conditional_branch(is_v4, v4, not_v4)?;
+        b.position_at_end(not_v4);
+        b.build_conditional_branch(is_v6, v6, invalid)?;
+
+        b.position_at_end(invalid);
+        b.build_return(Some(&long.const_int(INVALID_INPUT as u64, true)))?;
+
+        // sockaddr_in：端口在偏移 2，地址在偏移 4。
+        b.position_at_end(v4);
+        self.store_family(b, storage, libc::AF_INET, IPV4_SIZE)?;
+        self.store_big_endian(b, storage, 2, port, 2)?;
+        self.store_big_endian(b, storage, 4, low, 4)?;
+        b.build_unconditional_branch(create)?;
+
+        // sockaddr_in6：端口在偏移 2，地址在偏移 8；flowinfo 与 scope id 保持 0。
+        b.position_at_end(v6);
+        self.store_family(b, storage, libc::AF_INET6, IPV6_SIZE)?;
+        self.store_big_endian(b, storage, 2, port, 2)?;
+        self.store_big_endian(b, storage, 8, high, 8)?;
+        self.store_big_endian(b, storage, 16, low, 8)?;
+        b.build_unconditional_branch(create)?;
+
+        b.position_at_end(create);
+        let domain = b.build_phi(int, "domain")?;
+        domain.add_incoming(&[
+            (&self.constant(libc::AF_INET), v4),
+            (&self.constant(libc::AF_INET6), v6),
+        ]);
+        let length = b.build_phi(int, "sockaddr_length")?;
+        length.add_incoming(&[
+            (&int.const_int(IPV4_SIZE, false), v4),
+            (&int.const_int(IPV6_SIZE, false), v6),
+        ]);
+        #[cfg(target_os = "linux")]
+        let socket_type = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
+        #[cfg(target_os = "macos")]
+        let socket_type = libc::SOCK_STREAM;
+        let descriptor = self.call(
+            b,
+            self.socket,
+            &[
+                domain.as_basic_value().into(),
+                self.constant(socket_type).into(),
+                self.constant(0).into(),
+            ],
+            "descriptor",
+        )?;
+        let negative = b.build_int_compare(
+            IntPredicate::SLT,
+            descriptor,
+            self.constant(0),
+            "socket_error",
+        )?;
+        b.build_conditional_branch(negative, socket_failed, created)?;
+
+        b.position_at_end(socket_failed);
+        let status = self.status_from_errno(b)?;
+        b.build_return(Some(&b.build_int_s_extend(status, long, "status")?))?;
+
+        // 失败路径：先取 errno，再关闭描述符（close 可能改写 errno）。
+        b.position_at_end(failed);
+        let status = self.status_from_errno(b)?;
+        self.call(b, self.close, &[descriptor.into()], "close_failed")?;
+        b.build_return(Some(&b.build_int_s_extend(status, long, "status")?))?;
+
+        b.position_at_end(created);
+        #[cfg(target_os = "macos")]
+        {
+            let set = self.call(
+                b,
+                self.fcntl,
+                &[
+                    descriptor.into(),
+                    self.constant(libc::F_SETFD).into(),
+                    self.constant(libc::FD_CLOEXEC).into(),
+                ],
+                "cloexec",
+            )?;
+            let cloexec_ok = block("cloexec_ok");
+            let error =
+                b.build_int_compare(IntPredicate::SLT, set, self.constant(0), "fcntl_error")?;
+            b.build_conditional_branch(error, failed, cloexec_ok)?;
+            b.position_at_end(cloexec_ok);
+        }
+        let reuse = self.set_option(
+            b,
+            descriptor,
+            libc::SOL_SOCKET,
+            libc::SO_REUSEADDR,
+            flag,
+            "reuseaddr",
+        )?;
+        let reuse_ok = block("reuse_ok");
+        let error =
+            b.build_int_compare(IntPredicate::SLT, reuse, self.constant(0), "reuse_error")?;
+        b.build_conditional_branch(error, failed, reuse_ok)?;
+        b.position_at_end(reuse_ok);
+        b.build_conditional_branch(is_v6, v6only, do_bind)?;
+
+        // IPv6 监听显式设为仅 IPv6，不依赖宿主默认。
+        b.position_at_end(v6only);
+        let only = self.set_option(
+            b,
+            descriptor,
+            libc::IPPROTO_IPV6,
+            libc::IPV6_V6ONLY,
+            flag,
+            "v6only",
+        )?;
+        let error =
+            b.build_int_compare(IntPredicate::SLT, only, self.constant(0), "v6only_error")?;
+        b.build_conditional_branch(error, failed, do_bind)?;
+
+        b.position_at_end(do_bind);
+        let bound = self.call(
+            b,
+            self.bind,
+            &[
+                descriptor.into(),
+                storage.into(),
+                length.as_basic_value().into(),
+            ],
+            "bound",
+        )?;
+        let error =
+            b.build_int_compare(IntPredicate::SLT, bound, self.constant(0), "bind_error")?;
+        b.build_conditional_branch(error, failed, do_listen)?;
+
+        b.position_at_end(do_listen);
+        let listened = self.call(
+            b,
+            self.listen,
+            &[descriptor.into(), self.constant(libc::SOMAXCONN).into()],
+            "listened",
+        )?;
+        let error = b.build_int_compare(
+            IntPredicate::SLT,
+            listened,
+            self.constant(0),
+            "listen_error",
+        )?;
+        b.build_conditional_branch(error, failed, listening)?;
+
+        b.position_at_end(listening);
+        b.build_return(Some(&b.build_int_s_extend(descriptor, long, "fd")?))?;
+        Ok(function)
+    }
+
+    /// `i64 koven.net.local_addr(i64 fd, i32 part)`。
+    fn define_local_addr(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long) = (self.int, self.long);
+        let function = self.function(
+            llvm,
+            "koven.net.local_addr",
+            long.fn_type(&[long.into(), int.into()], false),
+        );
+        let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
+        let part = function.get_nth_param(1).expect("part").into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let failed = block("failed");
+        let named = block("named");
+        let v4 = block("ipv4");
+        let not_v4 = block("not_v4");
+        let v6 = block("ipv6");
+        let unscoped = block("unscoped");
+        let unsupported = block("unsupported");
+
+        b.position_at_end(entry);
+        let storage = b.build_alloca(self.storage, "sockaddr")?;
+        b.build_store(storage, self.storage.const_zero())?;
+        let length = b.build_alloca(int, "sockaddr_length")?;
+        b.build_store(length, int.const_int(STORAGE_SIZE as u64, false))?;
+        let fd = b.build_int_truncate(descriptor, int, "fd")?;
+        let result = self.call(
+            b,
+            self.getsockname,
+            &[fd.into(), storage.into(), length.into()],
+            "named",
+        )?;
+        let error = b.build_int_compare(IntPredicate::SLT, result, self.constant(0), "error")?;
+        b.build_conditional_branch(error, failed, named)?;
+
+        b.position_at_end(failed);
+        let status = self.status_from_errno(b)?;
+        b.build_return(Some(&b.build_int_s_extend(status, long, "status")?))?;
+
+        b.position_at_end(unsupported);
+        b.build_return(Some(&long.const_int(UNSUPPORTED as u64, true)))?;
+
+        b.position_at_end(named);
+        let family = self.load_family(b, storage)?;
+        let port = self.load_big_endian(b, storage, 2, 2)?;
+        let is_v4 = b.build_int_compare(
+            IntPredicate::EQ,
+            family,
+            self.constant(libc::AF_INET),
+            "is_v4",
+        )?;
+        b.build_conditional_branch(is_v4, v4, not_v4)?;
+        b.position_at_end(not_v4);
+        let is_v6 = b.build_int_compare(
+            IntPredicate::EQ,
+            family,
+            self.constant(libc::AF_INET6),
+            "is_v6",
+        )?;
+        b.build_conditional_branch(is_v6, v6, unsupported)?;
+
+        let select_part = |b: &Builder<'ctx>,
+                           version: u64,
+                           high: IntValue<'ctx>,
+                           low: IntValue<'ctx>|
+         -> Result<(), LlvmAdapterError> {
+            let header = b.build_or(long.const_int(version << 16, false), port, "family_port")?;
+            let is_high =
+                b.build_int_compare(IntPredicate::EQ, part, self.constant(1), "part_high")?;
+            let is_low =
+                b.build_int_compare(IntPredicate::EQ, part, self.constant(2), "part_low")?;
+            let word = b
+                .build_select(is_low, low, header, "word")?
+                .into_int_value();
+            let word = b
+                .build_select(is_high, high, word, "word")?
+                .into_int_value();
+            b.build_return(Some(&word))?;
+            Ok(())
+        };
+
+        b.position_at_end(v4);
+        let address = self.load_big_endian(b, storage, 4, 4)?;
+        select_part(b, 4, long.const_zero(), address)?;
+
+        // sockaddr_in6 的 scope id 在偏移 24，按宿主字节序存放；非零即带 scope。
+        b.position_at_end(v6);
+        let scope_slot = self.byte_slot(b, storage, 24)?;
+        let scope = b.build_load(int, scope_slot, "scope")?.into_int_value();
+        let has_scope =
+            b.build_int_compare(IntPredicate::NE, scope, self.constant(0), "has_scope")?;
+        b.build_conditional_branch(has_scope, unsupported, unscoped)?;
+        b.position_at_end(unscoped);
+        let high = self.load_big_endian(b, storage, 8, 8)?;
+        let low = self.load_big_endian(b, storage, 16, 8)?;
+        select_part(b, 6, high, low)?;
+        Ok(function)
+    }
+
+    /// `i32 koven.net.close(i64 fd)`：恰好一次 close；失败按 errno 分类，不重试。
+    fn define_close(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long) = (self.int, self.long);
+        let function = self.function(llvm, "koven.net.close", int.fn_type(&[long.into()], false));
+        let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let failed = block("failed");
+        let closed = block("closed");
+        b.position_at_end(entry);
+        let fd = b.build_int_truncate(descriptor, int, "fd")?;
+        let result = self.call(b, self.close, &[fd.into()], "closed")?;
+        let error = b.build_int_compare(IntPredicate::SLT, result, self.constant(0), "error")?;
+        b.build_conditional_branch(error, failed, closed)?;
+        b.position_at_end(failed);
+        let status = self.status_from_errno(b)?;
+        b.build_return(Some(&status))?;
+        b.position_at_end(closed);
+        b.build_return(Some(&self.constant(0)))?;
+        Ok(function)
+    }
+}

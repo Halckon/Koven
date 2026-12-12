@@ -12,12 +12,12 @@ use lang_frontend::{
 
 /// 最小授权源：只用 §3 的四个原语与 value class 包装，不依赖真实 `net.ko` 的公开表面。
 const NET_FIXTURE: &str = "package koven.net\n\
-public value class Listener(private val handle: NetHandle) {\n\
-    public fun port(): Long {\n        return netLocalAddr(this.handle, 0)\n    }\n\
-    public own fun close(): Int {\n        val (handle) = this\n        return netClose(handle)\n    }\n\
+public value class Listener(private val handle: NetHandle, private val fd: Long) {\n\
+    public fun port(): Long {\n        return netLocalAddr(this.fd, 0)\n    }\n\
+    public own fun close(): Int {\n        val (handle, fd) = this\n        return netClose(handle)\n    }\n\
 }\n\
 public fun openFd(): Long {\n    return netTcpOpen(0L, 2130706433L, 262144)\n}\n\
-public fun adopt(fd: Long): Listener {\n    return Listener(netAdopt(fd))\n}\n";
+public fun adopt(fd: Long): Listener {\n    return Listener(netAdopt(fd), fd)\n}\n";
 
 const USER_OK: &str = "import koven.net.*\n\
 fun main(): Unit {\n    val listener = adopt(openFd())\n    val port = listener.port()\n    val status = listener.close()\n}\n";
@@ -151,12 +151,21 @@ fn token_is_move_only_and_not_constructible() {
     assert!(!codes.is_empty(), "constructing NetHandle must be rejected");
 }
 
-/// 借用 token 的原语不消费它；`netClose` 以外的入口都不改变所有权。
+/// `netLocalAddr` 读描述符副本，不取 token（C8 前的过渡）；只有 `netClose` 改变 token 所有权。
 #[test]
-fn borrowed_token_stays_usable() {
+fn local_addr_reads_descriptor_copy_not_token() {
     let reuse = format!(
-        "{NET_FIXTURE}\nfun reuse(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val a = netLocalAddr(h, 0)\n    val b = netLocalAddr(h, 1)\n    val s = netClose(h)\n    return a + b\n}}\n"
+        "{NET_FIXTURE}\nfun reuse(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val a = netLocalAddr(fd, 0)\n    val b = netLocalAddr(fd, 1)\n    val s = netClose(h)\n    return a + b\n}}\n"
     );
     let (codes, _) = unit("fun main(): Unit {}\n", &reuse, true);
     assert!(codes.is_empty(), "{codes:?}");
+
+    let token = format!(
+        "{NET_FIXTURE}\nfun viaToken(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val a = netLocalAddr(h, 0)\n    val s = netClose(h)\n    return a\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &token, true);
+    assert!(
+        !codes.is_empty(),
+        "netLocalAddr must not accept a NetHandle"
+    );
 }

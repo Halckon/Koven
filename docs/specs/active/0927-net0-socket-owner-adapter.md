@@ -39,16 +39,18 @@ runtime 入口一次性接管的 release token」。条件 close 等缺口属于
     地址按两个 64 位字装入（IPv4 只用 `low` 的低 32 位），`familyPort = family << 16 | port`（family 为 4 或 6）。成功返回描述符（≥ 0），任一步失败时在入口内部
     关闭描述符并返回负状态码。
   - `netAdopt(fd: Long): NetHandle`：把 `netTcpOpen` 刚返回的非负描述符收为 token；之后由 token 唯一负责释放。
-  - `netLocalAddr(borrow h: NetHandle, part: Int): Long`：`part = 0` 返回 `family << 16 | port` 或负状态码，
-    `part = 1`/`2` 返回地址的高、低 64 位字。
+  - `netLocalAddr(fd: Long, part: Int): Long`：读 owner 私有的只读描述符副本（见下）；`part = 0` 返回
+    `family << 16 | port` 或负状态码（IPv6 非零 scope id 返回 Unsupported），`part = 1`/`2` 返回地址的高、低
+    64 位字。过渡形状：交接清单 C8（借出被借用形参或 `this` 的 MoveOnly 字段）落地后改回借用 token。
   - `netClose(own h: NetHandle): Int`：消费 token，恰好一次调用宿主 close；不对 EINTR 重试。
   - 形状取舍：全部原语只收发标量与 token，不在后端构造 `Result`、不写 `inout` 数组元素（后者属 E2/E3 缺口
-    C2），失败分支没有活 token，因而不依赖条件 close。描述符只在授权源的 `netTcpOpen`→`netAdopt` 之间以
-    整数存在，用户源无法触达。
+    C2），失败分支没有活 token，因而不依赖条件 close。描述符以整数存在于授权源的 `netTcpOpen`→`netAdopt`
+    之间，另有一份由 `TcpListener` 私有只读字段持有的副本，只供 `netLocalAddr` 读取；关闭权只在 token，
+    `close` 消费整个 owner，副本随之不可达。两者用户源都无法触达。
   - `NetHandle` 不可比较、不可跨线程传递（与 `Thread` 相同，NET0 不需要）、不可构造。
 - **公开表面**（`koven/net/net.ko`，Koven 源码）：`IpAddr`、`SocketAddr`、`NetErrorKind`、`NetError`、
-  `TcpListener`。`TcpListener` 是持有私有 `NetHandle` 字段的 value class；`own fun close()` 按名解构
-  `this` 后把 token 交给 `netClose`，再把状态码映射为 `NetError`。用户无法命名 `NetHandle`，
+  `TcpListener`。`TcpListener` 是持有私有 `NetHandle` 字段与私有描述符副本的 value class；`own fun close()`
+  解构 `this` 后把 token 交给 `netClose`，再把状态码映射为 `NetError`。用户无法命名 `NetHandle`，
   私有字段不可解构，因此无法伪造或取出 token。
 - **平台适配层**：`lang-codegen/src/llvm/runtime/net.rs`（含 Linux/macOS 的 sockaddr 布局、errno 访问与
   errno → 状态码映射）。按 Z3，socket 相关的系统接口只在该模块声明；每个入口写平台无关的合同注释。
@@ -56,7 +58,10 @@ runtime 入口一次性接管的 release token」。条件 close 等缺口属于
   字段。`unit_plan/runtime_layout.rs` 的顶层 nullable 字段门禁在原有 String、direct owner parameter、
   非泛型 class 之外放行非泛型 value class；可空 enum class 字段仍保持门禁（读取会落到 Compatibility）。
 - **标准源写法约束**：`net.ko` 只用今天能走 Refine 的形状（无条件 close、无带活 owner 的 `if` 内
-  提前 return、不读 `r.error.field`；借用接收者的 String 字段用拼接而非插值读出）。验收时逐函数确认路由不是 Compatibility。
+  提前 return、不读 `r.error.field`；借用接收者的 String 字段用拼接而非插值读出；不插值、也不在借用接收者上
+  显式调用用户 Display 值的 `toString`，地址文本由私有函数拼出）。标准源位于每个 unit：Display 重细化的插值会让
+  unit 内任何条件资源证明（prepared partial resource）失效，曾使 12 个既有条件资源 CLI 用例失败。验收时逐函数确认
+  路由不是 Compatibility。
 
 ## 4. 非目标
 
@@ -72,18 +77,18 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 - [ ] 错误路径：重复 bind 同一端口得到 `AddressInUse`；IPv6 在宿主不可用时记录为环境阻塞，不算通过。
 - [ ] compile-fail：close 后再用（L0131）、活动借用期间 close（L0135）、用户源码命名 `NetHandle` 或调用
       `netClose`（L0080）、构造 `TcpListener(...)` 或按名解构其私有字段（可见性诊断）。
-- [ ] `lang-codegen` verifier 单测：`NetHandle` 操作的所有权效果；drop glue 内核门新增分类，Kani 枚举同步。
+- [x] `lang-codegen` verifier 单测：`NetHandle` 操作的所有权效果；drop glue 内核门新增分类，Kani 枚举同步。
 - [ ] `net.ko` 全部函数路由为 Refine（插桩或 codegen 单测证明）。
 - [ ] Linux：ASan/LSan 下上述程序无报告；macOS arm64：`leaks --atExit` 0 泄漏。两宿主结论分开记录。
 - [ ] close/EINTR：Linux glibc 与 macOS 各自记录宿主行为（故障注入与宿主实测分开），不混用结论。
-- [ ] Architecture（`ssa-codegen-runtime.md`）与 Guide 覆盖账本同步。
+- [ ] Architecture（`ssa-codegen-runtime.md`）与 Guide 覆盖账本同步。（Architecture 已同步；Guide 覆盖账本待 NET0 收口）
 
 ## 6. 技术方案与边界
 
 - frontend：`register_net_names`（仿 `register_concurrent_names`）登记 `NetHandle` 与原语，授权绑定
   `koven/net/net.ko` 的实际 `SourceId`；`NetHandle` 归类为资源。
-- codegen：SSA 新增 `NetHandle` 类型（MoveOnly、first-class）与三个操作；refine 的 build/subset 各增一个
-  模块；兼容路径不接。
+- codegen：SSA 新增 `NetHandle` 类型（MoveOnly、first-class）与单一 `Operation::Net`（四种形态）；refine 在
+  标量原语 build 与 heap subset 中接入；兼容路径不接。
 - runtime：`net.rs` 生成 `koven.net.*` 内部 helper，调用宿主 `socket/setsockopt/bind/listen/getsockname/close`。
 - std：`koven/net/net.ko` 登记到 `lang-std` 与标准源身份表。
 
@@ -91,8 +96,8 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 
 1. [x] 前端名称与类型：`NetHandle`、原语、授权源 → 验证：前端单测与 `standard_environments` 快照
 2. [x] `net.ko` 值类型（IpAddr、SocketAddr、NetErrorKind、NetError）与 Display，及可空 value class 字段布局 → 验证：`native_cli net_values` 单文件/项目
-3. [ ] SSA 类型、操作、verifier、drop glue 内核门 → 验证：codegen 定向单测与 Kani 枚举
-4. [ ] runtime 适配层（Linux 先行，macOS 布局同批） → 验证：`native_cli net_listener`
+3. [x] SSA 类型、操作、verifier、drop glue 内核门 → 验证：codegen 定向单测与 Kani 枚举
+4. [x] runtime 适配层（Linux 实测；macOS 布局同批写入，未在 macOS 宿主运行） → 验证：`native_cli net_listener`
 5. [ ] 真实 fd、复用对照、sanitizer → 验证：§5 对应条目
 6. [ ] 同步 Spec 验收记录与 Architecture → 验证：`check_docs.py`
 
@@ -110,6 +115,9 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 - ~~`netTcpListen` 的返回形状~~ 已裁定（2026-12-12）：改为 `netTcpOpen` 返回描述符或负状态码、`netAdopt`
   收为 token（§3）。实测 Refine 不准入 `Result` 携带 MoveOnly 载荷的 `?`/`.value`（交接清单 C7），且后端
   构造 `Result` 与 `inout` 数组写元素都会引入额外缺口；选择不改变公开表面。
+- ~~`localAddr` 借用 token~~ 已裁定（用户 2026-12-12 选 2）：`TcpListener` 私有存一份只读描述符副本，
+  `netLocalAddr` 收 `Long`（§3）。原因：借出被借用 `this` 的 MoveOnly 字段走 Compatibility（交接清单 C8），
+  而兼容路径不接 net 原语。C8 落地后改回 `netLocalAddr(borrow h: NetHandle, part)`。
 
 ## 10. 验证记录
 
@@ -123,4 +131,16 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 | `cargo test -p lang-cli --bins standard_sources`／`unit_build::tests` | 16／2 passed | — |
 | `cargo test -p lang-std`；`scripts/loan_kernel/phase2_replay` `--test general_standard` | 1／3 passed | — |
 | net_values 三个程序逐函数路由 | 全部 Refine | 本地插桩（不提交）观察 |
-| 其余验收项 | 未执行 | 实施中 |
+| `cargo test -p lang-codegen`（含 `net_operation_tests` 3 项：类型合同 5 种破坏、close 消费 token、渲染确定） | lib 4109 passed，其余目标全过 | — |
+| `cargo test -p lang-codegen-kernel` | 51 passed | drop glue 门 `NetHandle → NoOp`；Kani 枚举 `% 21` 未运行（本机无 Kani） |
+| `cargo test -p lang-cli --test native_cli net_`（`net_values` 3、`net_listener` 6） | 9 passed | Linux x86_64 |
+| ├ bind `127.0.0.1:0` 与作用域结束关闭（单文件/项目入口） | 通过 | strace 见 socket(SOCK_CLOEXEC)、SO_REUSEADDR、bind、listen(4096)、作用域结束 close |
+| ├ `RLIMIT_NOFILE=32` 下 200 次 bind+drop 全成功 | 通过 | 证明 drop 释放描述符 |
+| ├ 同端口重复 bind 100 次均为 `AddressInUse`，且同一 rlimit 下不泄漏 | 通过 | 证明失败路径内部关闭 |
+| ├ `localAddr` 返回内核分配端口；固定端口回读一致 | 通过 | getsockname |
+| ├ `[::1]:0` | 环境阻塞 | 本机无 IPv6（EAFNOSUPPORT）；测试改为断言 `Unsupported` 分类 |
+| └ 用户源编译失败：命名 `NetHandle`/原语（L0080）、伪造 owner（L0084）、解构（L0080）、读描述符副本（L0080 private）、close 后再用（L0131） | 通过 | 活动借用期间 close（L0135）未写 |
+| `cargo test -p lang-cli`（全部目标） | 除 1 项外全过 | `project::tests::unreadable_directory_and_source_report_io_operations` 以 root 运行时恒失败（权限位不生效），与本片无关 |
+| 显式 close 返回 Ok、关一个留一个、fd 复用对照、`?` 传播 | 未执行 | 用户源还不能把 listener 从 `Result` 移出（交接清单 C7） |
+| sanitizer、macOS、close/EINTR 记录 | 未执行 | 本机仅 Linux、无 sanitizer 运行 |
+| 本片程序与 `net.ko` 逐函数路由 | 全部 Refine | 本地插桩（不提交）观察 |

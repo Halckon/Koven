@@ -120,3 +120,92 @@ private fun formatIpv6(groups: Array<Int>): String {
     }
     return out
 }
+
+// 宿主状态码，与 runtime/net.rs 一致：-1 InvalidInput，-2 AddressInUse，-3 AddressNotAvailable，
+// -4 PermissionDenied，-5 Unsupported，其余 Other。原始 errno 不是分支合同。
+private fun netStatusError(status: Int, own operation: String, endpoint: SocketAddr?): NetError {
+    if (status == -1) {
+        return NetError(NetErrorKind.InvalidInput, operation, endpoint, "invalid argument")
+    }
+    if (status == -2) {
+        return NetError(NetErrorKind.AddressInUse, operation, endpoint, "address already in use")
+    }
+    if (status == -3) {
+        return NetError(NetErrorKind.AddressNotAvailable, operation, endpoint, "address not available")
+    }
+    if (status == -4) {
+        return NetError(NetErrorKind.PermissionDenied, operation, endpoint, "permission denied")
+    }
+    if (status == -5) {
+        return NetError(NetErrorKind.Unsupported, operation, endpoint, "unsupported address or protocol")
+    }
+    return NetError(NetErrorKind.Other, operation, endpoint, "network operation failed")
+}
+
+// 地址按两个 64 位字交给宿主：IPv4 只用低字的低 32 位，IPv6 为高、低各 4 组。
+private fun netHighWord(ip: IpAddr): Long = when (ip) {
+    is IpAddr.V4 -> 0L
+    is IpAddr.V6 -> (ip.s0.toLong() shl 48L) or (ip.s1.toLong() shl 32L) or (ip.s2.toLong() shl 16L) or ip.s3.toLong()
+}
+
+private fun netLowWord(ip: IpAddr): Long = when (ip) {
+    is IpAddr.V4 -> (ip.a.toLong() shl 24L) or (ip.b.toLong() shl 16L) or (ip.c.toLong() shl 8L) or ip.d.toLong()
+    is IpAddr.V6 -> (ip.s4.toLong() shl 48L) or (ip.s5.toLong() shl 32L) or (ip.s6.toLong() shl 16L) or ip.s7.toLong()
+}
+
+private fun netFamily(ip: IpAddr): Int = when (ip) {
+    is IpAddr.V4 -> 4
+    is IpAddr.V6 -> 6
+}
+
+private fun netGroup(word: Long, shift: Long): UShort = ((word shr shift) and 65535L).toUShort()
+
+private fun netOctet(word: Long, shift: Long): UByte = ((word shr shift) and 255L).toUByte()
+
+private fun netDecodeAddr(header: Long, high: Long, low: Long): SocketAddr {
+    val port = (header and 65535L).toUShort()
+    if ((header shr 16L) == 4L) {
+        return SocketAddr(IpAddr.V4(netOctet(low, 24L), netOctet(low, 16L), netOctet(low, 8L), netOctet(low, 0L)), port)
+    }
+    val ip = IpAddr.V6(
+        netGroup(high, 48L), netGroup(high, 32L), netGroup(high, 16L), netGroup(high, 0L),
+        netGroup(low, 48L), netGroup(low, 32L), netGroup(low, 16L), netGroup(low, 0L)
+    )
+    return SocketAddr(ip, port)
+}
+
+private fun netClosed(): Unit {}
+
+// TCP 监听 owner。关闭权只由私有 release token 持有：用户源无法命名 NetHandle，
+// 也不能构造或解构本类型（私有字段）；显式 close 与析构共享同一 token，宿主 close 至多一次。
+// `descriptor` 是同一描述符的私有只读副本，只供 netLocalAddr 读取（SPEC-0927 §3，C8 前的
+// 过渡）；close 消费整个 owner，副本随之不可达。
+public value class TcpListener(private val handle: NetHandle, private val descriptor: Long) {
+    companion {
+        public fun bind(addr: SocketAddr): Result<TcpListener, NetError> {
+            val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
+            val fd = netTcpOpen(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+            if (fd < 0L) {
+                return Err(netStatusError(fd.toInt(), "TcpListener.bind", addr))
+            }
+            return Ok(TcpListener(netAdopt(fd), fd))
+        }
+    }
+
+    public fun localAddr(): Result<SocketAddr, NetError> {
+        val header = netLocalAddr(this.descriptor, 0)
+        if (header < 0L) {
+            return Err(netStatusError(header.toInt(), "TcpListener.localAddr", null))
+        }
+        return Ok(netDecodeAddr(header, netLocalAddr(this.descriptor, 1), netLocalAddr(this.descriptor, 2)))
+    }
+
+    public own fun close(): Result<Unit, NetError> {
+        val (handle, descriptor) = this
+        val status = netClose(handle)
+        if (status < 0) {
+            return Err(netStatusError(status, "TcpListener.close", null))
+        }
+        return Ok(netClosed())
+    }
+}
