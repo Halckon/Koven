@@ -2,15 +2,18 @@
 
 mod body_and_nonnull_refactors;
 mod call_mode_actions;
+mod concrete_member_body_actions;
 mod diagnostic_quickfixes;
 mod immutable_place_actions;
 mod interface_stubs;
 mod mutability_refactor;
+mod named_argument_actions;
 mod null_safety_refactors;
 mod override_actions;
 mod safe_member_actions;
 mod unused_imports;
 mod when_exhaustive_actions;
+mod when_structural_actions;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
