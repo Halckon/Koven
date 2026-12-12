@@ -16,10 +16,12 @@ use super::{
 };
 
 mod computed_index_field;
+mod interpolation_class_string;
 mod mixed_rc_contract;
 mod mixed_string_when;
 mod nested_indexed_copy;
 mod nullable_when;
+mod ordinary_class_return;
 mod owned_string_print;
 mod routing;
 mod scalar;
