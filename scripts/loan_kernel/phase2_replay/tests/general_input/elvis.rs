@@ -19,12 +19,7 @@ impl Builder<'_> {
         left: ExpressionId,
         right: ExpressionId,
     ) -> Result<(), String> {
-        // 与值位置的 `if`/`when` 相同，臂内的 `?` 传播出口未建模（保守边界：直接写在右侧的 `?` 由
-        // `value` 照常投影，嵌套在控制表达式臂内的形状前端本身报内部错误，无法对照）。借用调用
-        // 结果由调用投影报告范围外。
-        if self.propagates(expr)? {
-            return Err("general: propagation exit".into());
-        }
+        // 借用调用结果由调用投影报告范围外；`?` 传播出口由 `abandon_pending` 处理。
         if !self.selected_elvis(expr, left)?
             && (self.touches_moved(left)? || self.touches_moved(right)?)
         {
