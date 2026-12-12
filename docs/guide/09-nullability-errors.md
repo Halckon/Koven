@@ -1,8 +1,8 @@
-# Koven v0.75：空安全与错误值
+# Koven v0.76：空安全与错误值
 
-> **性质**：规范性语言规范 · **状态**：current（v0.75） · **读取时机**：实现或评审 nullable、Nothing、Result、error 与 postfix ? 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审 nullable、Nothing、Result、error 与 postfix ? 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.75 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 错误模型
 
@@ -194,3 +194,21 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
   - 当 `left` 为非 `Nothing` 的 `T?` 时，以非空 `T` 作为 `right` 的 expected type 检查 `right`（兼容 `T` 或发散 `Nothing`，不兼容报 `L0084`），整体结果为 `T`。
 - **流事实**：若 `left` 是稳定可追踪 place 且 `right` 发散不正常完成（例如 `val x = opt ?: return` 或 `opt ?: error("missing")`），Elvis 之后的正常后继路径保留 `left : T` 的非空证明事实。
 - **所有权与 extraction**：与 `!!` 和 nullable `when` 共享本节[共同求值、证明与 owner 原则](#共同求值证明与-owner-原则)。`T : Copyable` 时非空分支复制 inner，原可空 binding 仍可用；`T` 为 `MoveOnly` 时非空分支执行整体 Value extraction（消费合法 owned root 或 temporary），不得对 Borrow/Inout binding、普通字段或容器元素执行部分移动（沿用 `L0131`–`L0133`、`L0135`、`L0136`）。Phase 4 现行切片覆盖范围见[Nullable 的阶段交接](15-conformance-and-staging.md#nullable-的阶段交接)。
+
+### 安全调用 `?.`
+
+- `r?.m` 的 receiver 为 `r : T?` 或 `r : T`。`r` 精确求值一次；为 null 时整个表达式结果为 null，
+  否则结果等同 `r.m` 作用于非空 inner。结果类型为 `M?`；成员类型 `M` 本身已可空时结果仍为 `M`，
+  不叠加。receiver 类型不可空时与 Kotlin 一致地准入：不会短路，结果类型仍为 `M?`；本版不定义
+  “不必要的安全调用”警告。
+- 每个 `?.` 只短路自身这一环：`a?.b.c` 中 `.c` 作用于 `a?.b` 的可空结果，按普通成员访问规则
+  拒绝；需要逐环短路时写 `a?.b?.c`。
+- 具名 receiver 按普通 `.` 的规则只被借用，表达式之后仍可用；临时 receiver 在表达式结束时 drop。
+- 结果只能是 `Copyable` 值（如 `u?.age`），或方法返回的新 owned 值（如 `u?.greet()`）。读取
+  MoveOnly 字段（如 `String` 字段 `u?.name`）会形成条件借用结果，本版不定义，Phase 2 以 L0175
+  拒绝（primary 为该表达式）；需要时先显式判空，再在非空 view 上读取。
+- 需要 `inout` 或可变 receiver 的方法不能经 `?.` 调用。
+
+| 代码 | 含义 | 定位 |
+|---|---|---|
+| L0175 | 安全成员访问读取 MoveOnly 字段 | primary 为 `?.` 表达式 |
