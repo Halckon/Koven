@@ -308,6 +308,17 @@ impl BodyChecker<'_> {
         let receiver_pending = self.has_pending_storage_value_since(deferred)
             || self.storage_value_is_pending(receiver_id)
             || self.replacement_value_pending(receiver_id, receiver_result.ty, deferred);
+        // SPEC-0931：nominal receiver（可空或不可空）的 `?.` 字段读取。
+        if safe
+            && !receiver_pending
+            && let Some(ty) =
+                self.check_safe_field(source, expression, receiver, receiver_result.ty, name_span)?
+        {
+            return Ok(ExpressionCheck {
+                ty,
+                falls_through: receiver_result.falls_through,
+            });
+        }
         if let Some(ty) = self.box_value_type(
             UnitExpressionId::new(source, expression),
             receiver_id,
@@ -556,7 +567,10 @@ impl BodyChecker<'_> {
         Ok(Some(ty))
     }
 
-    fn nominal_instance(&self, ty: UnitTypeId) -> Option<(UnitNominalSignature, Vec<UnitTypeId>)> {
+    pub(super) fn nominal_instance(
+        &self,
+        ty: UnitTypeId,
+    ) -> Option<(UnitNominalSignature, Vec<UnitTypeId>)> {
         let UnitTypeKind::Nominal {
             declaration,
             arguments,

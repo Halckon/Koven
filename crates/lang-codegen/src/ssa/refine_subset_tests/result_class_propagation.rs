@@ -17,13 +17,35 @@ fun f(ok: Boolean): Result<Int, String> {
     return Ok(t.value)
 }
 "#;
+    assert_owned_result_refine(SOURCE);
+}
+
+#[test]
+fn owned_result_value_class_success_refines_both_move_only_payloads() {
+    const SOURCE: &str = r#"
+package p
+class Guard(val code: Int)
+class Failure(val code: Int)
+fun done(): Unit {}
+value class Lease(private val guard: Guard) {
+    own fun finish(): Result<Unit, Failure> { return Ok(done()) }
+}
+fun f(own carrier: Result<Lease, Failure>): Result<Unit, Failure> {
+    val lease = carrier?
+    return lease.finish()
+}
+"#;
+    assert_owned_result_refine(SOURCE);
+}
+
+fn assert_owned_result_refine(source: &str) {
     let mut sources = SourceMap::new();
     let (result_id, std_result) = parsed(
         &mut sources,
         "result.ko",
         include_str!("../../../../lang-std/koven/core/result.ko"),
     );
-    let (source_id, file) = parsed(&mut sources, "p/main.ko", SOURCE);
+    let (source_id, file) = parsed(&mut sources, "p/main.ko", source);
     let inputs = [
         SourceUnitInput::new("std", "koven/core/result.ko", result_id, &std_result),
         SourceUnitInput::new("root", "p/main.ko", source_id, &file),

@@ -65,3 +65,64 @@ fun entry(c: C): Int { viaParam(c); return c.viaThis() }
         ));
     }
 }
+
+#[test]
+fn ordinary_resource_value_receiver_field_closes_only_the_child() {
+    let (result, routes) = routes_from_entry(
+        r#"class Guard(val id: Int) {
+    deinit() { println("drop") }
+}
+value class Lease(val guard: Guard) {
+    fun inspect(): Int = observe(this.guard)
+}
+fun observe(guard: Guard): Int = 3
+fun entry(lease: Lease): Int = lease.inspect()
+"#,
+        "entry",
+    );
+    let program = result.expect("ordinary Unit lowers the inline borrowed receiver");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = &program.modules[0];
+    let observe = module
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".observe.d"))
+        .unwrap()
+        .id;
+    let method = module
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".Lease.inspect.s"))
+        .expect("reachable borrowed method");
+    assert!(routes.contains(&method.name), "{routes:?}");
+    let [EntityId::Loan(parent)] = method
+        .block(method.entry_block().unwrap())
+        .unwrap()
+        .parameters
+        .as_slice()
+    else {
+        panic!("the receiver must be the imported loan");
+    };
+    let relevant: Vec<_> = method
+        .instructions
+        .iter()
+        .filter(|instruction| !matches!(instruction.operation, Operation::Constant(_)))
+        .collect();
+    let [projection, call, end] = relevant.as_slice() else {
+        panic!("unexpected reborrow shape: {relevant:?}");
+    };
+    let (Operation::SharedFieldLoan { base, field: 0 }, [EntityId::Loan(child)]) =
+        (&projection.operation, projection.results.as_slice())
+    else {
+        panic!("expected a child loan of the inline field");
+    };
+    assert_eq!(base, parent);
+    assert_ne!(child, parent);
+    assert!(matches!(
+        &call.operation,
+        Operation::DirectCall { callee, receiver: None, arguments }
+            if *callee == observe && arguments == &[EntityId::Loan(*child)]
+    ));
+    assert!(matches!(end.operation, Operation::BorrowEnd { loan } if loan == *child));
+}

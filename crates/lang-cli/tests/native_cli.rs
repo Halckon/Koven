@@ -8,6 +8,8 @@ mod null_only_assertion;
 mod nullable_elvis;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
+#[path = "native_cli/safe_member.rs"]
+mod safe_member;
 
 #[path = "support/build_outputs.rs"]
 mod build_outputs;

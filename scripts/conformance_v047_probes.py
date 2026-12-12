@@ -168,12 +168,11 @@ POST_BASELINE_PROBES: dict[str, dict[str, Any]] = {
         "oracle_derivation": "Guide 07 / S1 synchronous non-escaping mutating closure invoked twice via higher-order runTwice updates x to 2 and prints 'mut-loop'",
     },
     "z27_safe_call": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["FE:L0165"],
-        "target_stdout": "safe-call\n",
+        "kind": "run_ok",
+        "stdout": "safe-call\n",
         "guide_chapter": "09-nullability-errors.md",
-        "roadmap_blockers": ["N03"],
-        "oracle_derivation": "Guide 09 / N03 safe call `n?.v` yields 5 for N(5) and null for null, printing 'safe-call' (blocked by N03)",
+        "spec_refs": ["SPEC-0931"],
+        "oracle_derivation": "Guide 09 v0.76 and SPEC-0931: safe call `n?.v` through a borrowed nullable parameter yields 5 for N(5) and null for null, printing 'safe-call'",
     },
     "z28_box_unbox": {
         "kind": "run_ok",

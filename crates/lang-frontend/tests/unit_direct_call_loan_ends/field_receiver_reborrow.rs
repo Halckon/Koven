@@ -571,9 +571,7 @@ fn conditional_field_call_keeps_mutually_exclusive_normal_and_prefix_points() {
 }
 
 fn assert_unformed_field_source(text: &str, operand: &str, type_rejected: bool) {
-    use lang_frontend::{
-        ownership_checking::OwnershipCheckingError, type_checking::FinalTypeAdmissionError,
-    };
+    use lang_frontend::ownership_checking::OwnershipCheckingError;
     let mut sources = SourceMap::new();
     let source = sources.add_source("call_ends.ko", text).unwrap();
     let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
@@ -596,19 +594,20 @@ fn assert_unformed_field_source(text: &str, operand: &str, type_rejected: bool) 
             .validate()
             .unwrap();
         let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
-        assert!(typed.diagnostics().is_empty());
-        let completion = complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed);
         if type_rejected {
-            let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) = completion else {
-                panic!("safe field member has no final type")
-            };
+            // SPEC-0931（Guide 09 安全调用）：`?.` 读取 MoveOnly 字段在 Phase 2 以 L0175
+            // 拒绝，不再推迟为最终准入的 L0165；该 operand 仍不会形成 place。
+            let diagnostics = typed.diagnostics();
             assert_eq!(diagnostics.len(), 1);
-            assert_eq!(diagnostics[0].code().to_string(), "L0165");
+            assert_eq!(diagnostics[0].code().to_string(), "L0175");
             assert_eq!(
                 sources.slice(diagnostics[0].primary_span()).unwrap(),
                 operand
             );
         } else {
+            assert!(typed.diagnostics().is_empty());
+            let completion =
+                complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed);
             completion.unwrap();
             let typed = typed.validate().unwrap();
             let result =
@@ -636,7 +635,7 @@ fn temporary_field_receiver_keeps_its_existing_unformed_place_error() {
 }
 
 #[test]
-fn safe_field_receiver_keeps_its_existing_final_type_rejection() {
+fn safe_field_receiver_is_rejected_by_l0175_before_place_formation() {
     for next in ["0", "return"] {
         assert_unformed_field_source(
             &format!(

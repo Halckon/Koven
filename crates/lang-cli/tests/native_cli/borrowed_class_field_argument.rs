@@ -38,3 +38,47 @@ fn borrowed_class_field_argument_still_cannot_supply_an_own_formal() {
         "{output:?}"
     );
 }
+
+#[test]
+fn resource_value_receiver_field_is_reborrowed_until_each_call_returns() {
+    assert_both_native_entries(
+        r#"class Guard(val name: String) {
+    deinit() { println("drop " + this.name) }
+}
+value class Lease(val guard: Guard) {
+    fun inspect(): Unit { emit(this.guard); emit(this.guard) }
+}
+fun emit(guard: Guard): Unit { println(guard.name) }
+fun main(): Unit {
+    val lease = Lease(Guard("lease"))
+    lease.inspect()
+    println("done")
+}
+"#,
+        b"lease\nlease\ndone\ndrop lease\n",
+    );
+}
+
+#[test]
+fn resource_value_receiver_field_cannot_be_moved_to_an_own_formal() {
+    let dir = TestDirectory::create();
+    let source = dir.join("main.ko");
+    fs::write(
+        &source,
+        r#"class Guard(val id: Int) { deinit() { println("drop") } }
+value class Lease(val guard: Guard) {
+    fun reject(): Unit { take(this.guard) }
+}
+fun take(own guard: Guard): Unit {}
+fun main(): Unit { Lease(Guard(1)).reject() }
+"#,
+    )
+    .unwrap();
+    let output = run([OsStr::new("check"), source.as_os_str()]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("L0133") || stderr.contains("L0132"),
+        "{output:?}"
+    );
+}

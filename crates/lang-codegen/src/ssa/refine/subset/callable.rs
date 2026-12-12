@@ -391,12 +391,12 @@ impl Checker<'_, '_> {
             );
             let value_field = !multi_hop && self.borrowed_value_class_field(call, value, parameter);
             let class_field = self.field_loan_receiver(root, !multi_hop) == Some(parameter);
-            let imported_class_field = class_field
+            let imported_field = !multi_hop
                 && !has_control_transfer
-                && self.has_imported_class_field_argument(call, value, projection);
+                && self.has_imported_field_argument(call, value, projection, class_field);
             (
-                class_field || value_field,
-                imported_class_field || value_field,
+                class_field || value_field || imported_field,
+                imported_field || value_field,
             )
         };
         let owned = self.inputs.owned;

@@ -15,13 +15,14 @@ use lang_frontend::{
 use super::{Checker, Owner, RefineBody};
 
 impl Checker<'_, '_> {
-    /// Route a direct field of an imported shared class loan through the same
-    /// projection builder as other field arguments. Only the child is call-scoped.
-    pub(super) fn has_imported_class_field_argument(
+    /// Route a direct field of an imported shared receiver through the existing
+    /// projection builder. Only the child is call-scoped.
+    pub(super) fn has_imported_field_argument(
         &self,
         call: ExpressionId,
         argument: ExpressionId,
         projection: UnitAggregateProjectionDescriptor,
+        heap_field_supported: bool,
     ) -> bool {
         let typed = self.inputs.typed;
         let call = self.id(call);
@@ -49,8 +50,9 @@ impl Checker<'_, '_> {
         let shares_this = |declaration: Option<DeclarationId>| {
             self.inputs.receiver.is_some_and(|current| {
                 current.mode == ParameterMode::Borrow
-                    && self.class(current.ty)
                     && declaration.is_none_or(|owner| current.owner == owner)
+                    && (heap_field_supported && self.class(current.ty)
+                        || self.resource_value_receiver_field(current.ty, projection))
             }) && has_loan(field, &[])
         };
         match projection.receiver() {
@@ -65,7 +67,8 @@ impl Checker<'_, '_> {
                 match node.payload() {
                     Expression::This => shares_this(None),
                     Expression::Name => self.reference(root).is_some_and(|symbol| {
-                        self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                        heap_field_supported
+                            && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
                             && self.inputs.parameters.contains(&symbol)
                             && self.inputs.owned.binding_kind(symbol)
                                 == Some(OwnershipBindingKind::Shared)
@@ -77,6 +80,25 @@ impl Checker<'_, '_> {
             }
             _ => false,
         }
+    }
+
+    fn resource_value_receiver_field(
+        &self,
+        receiver: UnitTypeId,
+        projection: UnitAggregateProjectionDescriptor,
+    ) -> bool {
+        self.inputs.typed.is_resource_type(receiver) == Some(true)
+            && self.move_value_class(receiver)
+            && self
+                .value_signature(receiver)
+                .is_some_and(|(nominal, arguments)| {
+                    arguments.is_empty()
+                        && nominal.type_parameters().is_empty()
+                        && nominal.fields().iter().any(|field| {
+                            field.symbol() == projection.field()
+                                && self.c(field.ty()) == self.c(projection.ty())
+                        })
+                })
     }
 
     pub(super) fn has_owned_generic_list_field_argument(
