@@ -18,6 +18,9 @@ use crate::{
 
 use super::{BodyChecker, copyability::UnitTransferability};
 
+#[path = "type_refs_map_arguments.rs"]
+mod map_arguments;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BodyTypeUse {
     Runtime,
@@ -562,51 +565,13 @@ impl BodyChecker<'_> {
             )?;
             return Ok(self.error_type());
         }
-        // SPEC-0927：无类型实参的内建资源类型直接驻留。
-        if expected_count == 0 {
-            return Ok(self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
-                constructor,
-                arguments,
-            }));
+        if expected_count == 2
+            && !self.map_type_arguments_valid(source, segment, arguments[0], arguments[1])?
+        {
+            return Ok(self.error_type());
         }
-        if expected_count == 2 {
-            let key = arguments[0];
-            let val = arguments[1];
-            if self.is_error(key) || self.is_error(val) {
-                return Ok(self.error_type());
-            }
-            if !self.is_hashable_type(key)
-                && !self.unbound_intrinsic_argument_head(source, Some(segment.arguments[0]), key)?
-            {
-                let primary = self
-                    .file(source)
-                    .ast()
-                    .type_refs()
-                    .get(segment.arguments[0])
-                    .map_err(TypeCheckingError::from)?
-                    .span();
-                self.emit(
-                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                    "Map key type must be Hashable",
-                    primary,
-                )?;
-                return Ok(self.error_type());
-            }
-            if !self.could_be_structurally_storable_type(val) {
-                let primary = self
-                    .file(source)
-                    .ast()
-                    .type_refs()
-                    .get(segment.arguments[1])
-                    .map_err(TypeCheckingError::from)?
-                    .span();
-                self.emit(
-                    codes::INVALID_CONTAINER_ELEMENT,
-                    "container value type is not structurally storable",
-                    primary,
-                )?;
-                return Ok(self.error_type());
-            }
+        // SPEC-0927：无类型实参的内建资源类型（NetHandle）与已校验的 Map 直接驻留。
+        if expected_count != 1 {
             return Ok(self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
                 constructor,
                 arguments,
