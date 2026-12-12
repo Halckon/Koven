@@ -20,6 +20,7 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 
 ### Active
 
+- [SPEC-0933：条件分支消费资源接收者及 Result 错误退出](active/0933-conditional-resource-result-propagation.md)。
 - [SPEC-0929 用户程序性能基线首片](active/0929-program-performance-baseline.md)。
 
 - [SPEC-0567 v1 双宿主验收证据首片](active/0567-v1-release-evidence.md)在实施。

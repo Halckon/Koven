@@ -192,6 +192,7 @@ subgraph Gactive["现行 active"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
   S0929["S0929<br/>用户程序性能基线首片"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
+  S0933["S0933<br/>条件分支消费资源接收者及 Result 错误退出"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
   S0937["S0937<br/>tour 补齐安全调用、文件读写与线程 channel"]
   S0938["S0938<br/>标准错误类型实现 Display"]
@@ -208,6 +209,7 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
+S0341 --> S0933
 S0368 --> S0731
 S0368 --> S0785
 S0392 --> S0788
@@ -336,6 +338,7 @@ S0862 --> S0822
 S0862 --> S0825
 S0862 --> S0866
 S0862 --> S0905
+S0862 --> S0933
 S0863 --> S0865
 S0863 --> S0868
 S0865 --> S0760
@@ -601,6 +604,7 @@ ARCH --> S0872
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](active/0914-lambda-tail-inference.md) |
 | SPEC-0929 | active | [0929-program-performance-baseline.md](active/0929-program-performance-baseline.md) |
 | SPEC-0931 | active | [0931-safe-member.md](active/0931-safe-member.md) |
+| SPEC-0933 | active | [0933-conditional-resource-result-propagation.md](active/0933-conditional-resource-result-propagation.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](active/0935-enum-payload-consume.md) |
 | SPEC-0937 | active | [0937-tour-refresh.md](active/0937-tour-refresh.md) |
 | SPEC-0938 | active | [0938-std-errors-display.md](active/0938-std-errors-display.md) |
