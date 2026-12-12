@@ -125,6 +125,7 @@ impl Preparation {
                 edge,
                 frontier: facts_written,
                 early_drop: None,
+                propagation_drop: None,
             });
             return;
         }

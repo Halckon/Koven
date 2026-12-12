@@ -67,10 +67,15 @@ fun run(flag: Boolean): Unit {{
                 assert_eq!(proof.root, root);
                 assert_ne!(root, other);
                 assert!(observe_normal_resource_move(checker, call, other).is_none());
+                let crate::type_checking::UnitCallableTarget::Declaration(declaration) =
+                    proof.target
+                else {
+                    panic!("expected a free own-call declaration");
+                };
                 let origin = checker
                     .typed
                     .signatures()
-                    .declaration(proof.declaration)
+                    .declaration(declaration)
                     .unwrap()
                     .callable()
                     .unwrap()

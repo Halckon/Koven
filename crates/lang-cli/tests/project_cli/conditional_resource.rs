@@ -88,3 +88,220 @@ fun harmless(): Unit {}
         "{rejected:?}"
     );
 }
+
+#[test]
+fn conditional_own_receiver_keeps_exact_resource_cleanup_on_both_arms() {
+    let project = TestProject::create("conditional-own-receiver");
+    let manifest = project.manifest(&["src"]);
+    let resource = r#"
+class Guard(val label: String) { deinit() { println(this.label) } }
+class Wrapper(val guard: Guard) {
+    own fun consume(): Unit { println("consume") }
+}
+"#;
+    let caller = r#"
+fun work(flag: Boolean): Unit {
+    val original = Wrapper(Guard("original"))
+    val unrelated = Guard("unrelated")
+    if (flag) { original.consume() } else { println("retain") }
+    println("join")
+    return
+}
+fun main(): Unit {
+    work(false)
+    work(true)
+}
+"#;
+    let single = project.join("single.ko");
+    project.write("single.ko", &format!("{resource}{caller}"));
+    project.write("src/app/Resource.ko", &format!("package app\n{resource}"));
+    project.write("src/app/Caller.ko", &format!("package app\n{caller}"));
+
+    let expected = b"retain\njoin\nunrelated\noriginal\nconsume\noriginal\njoin\nunrelated\n";
+    for output in [
+        run([OsStr::new("run"), single.as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]),
+    ] {
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(output.stdout, expected);
+    }
+
+    let moved = caller.replace("println(\"join\")", "original.consume()");
+    project.write("single.ko", &format!("{resource}{moved}"));
+    project.write("src/app/Caller.ko", &format!("package app\n{moved}"));
+    for output in [
+        run([OsStr::new("check"), single.as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+    ] {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("L0131"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn conditional_own_result_propagates_err_after_exactly_one_owner_drop() {
+    let project = TestProject::create("conditional-own-result");
+    let manifest = project.manifest(&["src"]);
+    let resource = r#"
+class Guard(val label: String) { deinit() { println(this.label) } }
+class Wrapper(val guard: Guard) {
+    own fun consume(fail: Boolean): Result<Unit, Int> {
+        if (fail) { return Err(7) }
+        return Ok(println("consume"))
+    }
+}
+"#;
+    let caller = r#"
+fun work(flag: Boolean, fail: Boolean): Result<Unit, Int> {
+    val original = Wrapper(Guard("release"))
+    if (flag) { original.consume(fail)? } else { println("retain") }
+    return Ok(println("join"))
+}
+fun show(outcome: Result<Unit, Int>): Unit {
+    when (outcome) {
+        is Ok -> println("ok")
+        is Err -> println("err ${outcome.error}")
+    }
+}
+fun main(): Unit {
+    show(work(false, false))
+    show(work(true, false))
+    show(work(true, true))
+}
+"#;
+    let single = project.join("single.ko");
+    project.write("single.ko", &format!("{resource}{caller}"));
+    project.write("src/app/Resource.ko", &format!("package app\n{resource}"));
+    project.write("src/app/Caller.ko", &format!("package app\n{caller}"));
+    for output in [
+        run([OsStr::new("run"), single.as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]),
+    ] {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(
+            output.stdout,
+            b"retain\njoin\nrelease\nok\nconsume\nrelease\njoin\nok\nrelease\nerr 7\n",
+            "{output:?}"
+        );
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+
+    // Even if the call continues on Ok, that edge no longer owns the receiver.
+    let moved = caller.replace(
+        "return Ok(println(\"join\"))",
+        "return original.consume(fail)",
+    );
+    project.write("single.ko", &format!("{resource}{moved}"));
+    project.write("src/app/Caller.ko", &format!("package app\n{moved}"));
+    for output in [
+        run([OsStr::new("check"), single.as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+    ] {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("L0131"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn conditional_own_result_drops_unrelated_owner_on_err_and_normal_exits() {
+    let project = TestProject::create("conditional-own-result-survivor");
+    let manifest = project.manifest(&["src"]);
+    let resource = r#"
+class Guard(val label: String) { deinit() { println(this.label) } }
+class Wrapper(val guard: Guard) {
+    own fun consume(fail: Boolean): Result<Unit, Int> {
+        if (fail) { return Err(7) }
+        return Ok(println("consume"))
+    }
+}
+"#;
+    let caller = r#"
+fun work(flag: Boolean, fail: Boolean): Result<Unit, Int> {
+    val original = Wrapper(Guard("release"))
+    val survivor = Wrapper(Guard("survivor-drop"))
+    if (flag) { original.consume(fail)? } else { println("retain") }
+    return Ok(println("join"))
+}
+fun show(outcome: Result<Unit, Int>): Unit {
+    when (outcome) {
+        is Ok -> println("ok")
+        is Err -> println("err ${outcome.error}")
+    }
+}
+fun main(): Unit {
+    show(work(false, false))
+    show(work(true, false))
+    show(work(true, true))
+}
+"#;
+    let single = project.join("single.ko");
+    project.write("single.ko", &format!("{resource}{caller}"));
+    project.write("src/app/Resource.ko", &format!("package app\n{resource}"));
+    project.write("src/app/Caller.ko", &format!("package app\n{caller}"));
+    for output in [
+        run([OsStr::new("run"), single.as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]),
+    ] {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(
+            output.stdout, b"retain\njoin\nsurvivor-drop\nrelease\nok\nconsume\nrelease\njoin\nsurvivor-drop\nok\nrelease\nsurvivor-drop\nerr 7\n",
+            "{output:?}"
+        );
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+
+    // Even if the call continues on Ok, that edge no longer owns the receiver.
+    let moved = caller.replace(
+        "return Ok(println(\"join\"))",
+        "return original.consume(fail)",
+    );
+    project.write("single.ko", &format!("{resource}{moved}"));
+    project.write("src/app/Caller.ko", &format!("package app\n{moved}"));
+    for output in [
+        run([OsStr::new("check"), single.as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+    ] {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("L0131"),
+            "{output:?}"
+        );
+    }
+}
