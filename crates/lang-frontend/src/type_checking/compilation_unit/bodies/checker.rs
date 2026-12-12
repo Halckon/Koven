@@ -74,6 +74,7 @@ mod range_carrier;
 mod range_construction;
 mod rc;
 mod receiver_recovery;
+mod safe_member;
 mod string;
 mod thread;
 mod top_level;

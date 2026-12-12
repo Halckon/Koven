@@ -351,6 +351,9 @@ impl Checker<'_, '_> {
         if self.inputs.typed.non_null_assertion(id).is_some() {
             return self.non_null_assertion(expression);
         }
+        if self.inputs.typed.safe_member(id).is_some() {
+            return self.safe_member(expression);
+        }
         match node.payload().clone() {
             Expression::Group { expression } => self.expression(expression),
             Expression::Literal(LiteralKind::Integer(_)) => self.integer_type(ty),
