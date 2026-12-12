@@ -20,6 +20,8 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 
 ### Active
 
+- [SPEC-0929 用户程序性能基线首片](active/0929-program-performance-baseline.md)。
+
 - [SPEC-0567 v1 双宿主验收证据首片](active/0567-v1-release-evidence.md)在实施。
 - [SPEC-0818：静态 companion 函数的原生调用](active/0818-static-companion-native.md)。
 - [SPEC-0858：L21 的 Unit 结果载荷](active/0858-unit-result-carrier.md)。

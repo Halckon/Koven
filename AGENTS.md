@@ -22,6 +22,7 @@
 | `docs/specs/`、`docs/adr/` | 一次变更的合同；guide 留白处的长期决策记录 |
 | `docs/proposals/`、`docs/archive/` | 未启用候选设计与只读历史；默认不读取 |
 | `editors/` | tree-sitter / textmate 编辑器支持 |
+| `bench/` | [用户程序性能基准](bench/README.md)、运行负载与预期输出；验收程序复用 conformance |
 | `scripts/` | `check_docs.py` 文档结构门禁及其测试 |
 
 每个 crate 目录都有自己的 `AGENTS.md`（按任务读取路由 + 边界规则）；crate 依赖保持
