@@ -92,6 +92,7 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
                     panic!("此整值重放桥不编码借用局部")
                 }
                 Op::Write(_) => panic!("此整值重放桥不编码写入"),
+                Op::MoveComponent { .. } => panic!("此整值重放桥不编码分量移出"),
                 Op::CallUnit {
                     callee, arguments, ..
                 } => {

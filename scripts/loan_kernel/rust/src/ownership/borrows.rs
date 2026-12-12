@@ -200,7 +200,7 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
         Op::CallUnit {
             callee, arguments, ..
         } => call(*callee, arguments),
-        Op::Write(place) => vec![(
+        Op::Write(place) | Op::MoveComponent { place, .. } => vec![(
             place.local,
             place.field.map(|place| place.field.span),
             place.span,
