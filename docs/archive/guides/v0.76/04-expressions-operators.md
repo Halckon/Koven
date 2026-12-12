@@ -96,29 +96,35 @@ Borrow 方式调用 `toString()`，与字面文本按顺序拼接成新的 owned
 ## Postfix、调用、索引与函数引用
 
 ```ebnf
-postfix_expression = primary_expression, { postfix_suffix } ;
+postfix_expression  = primary_expression, { non_call_suffix },
+                      [ call_suffix,
+                        { chained_call_suffix
+                        | non_call_suffix, { non_call_suffix }, call_suffix },
+                        { non_call_suffix } ] ;
 
-postfix_suffix = ".", Identifier
-               | "?.", Identifier
-               | typed_call_suffix
-               | call_suffix
-               | index_suffix
-               | "!!"
-               | "?"
-               | "::", Identifier ;
+non_call_suffix     = ".", Identifier
+                    | "?.", Identifier
+                    | index_suffix
+                    | "!!"
+                    | "?"
+                    | "::", Identifier ;
 
-call_suffix       = "(", [ call_argument,
-                            { ",", call_argument } ], ")" ;
-typed_call_suffix = call_type_arguments, ( call_suffix | trailing_lambda ) ;
-trailing_lambda   = "{", lambda_body, "}" ;
+call_suffix         = chained_call_suffix
+                    | trailing_lambda ;
+chained_call_suffix = typed_call_suffix
+                    | paren_call_suffix ;
+paren_call_suffix   = "(", [ call_argument,
+                             { ",", call_argument } ], ")", [ trailing_lambda ] ;
+typed_call_suffix   = call_type_arguments, ( paren_call_suffix | trailing_lambda ) ;
+trailing_lambda     = "{", lambda_body, "}" ;
 call_type_arguments = "<", type_ref, { ",", type_ref }, ">" ;
-index_suffix      = "[", expression, "]" ;
+index_suffix        = "[", expression, "]" ;
 ```
 
 所有 suffix 同属最高优先级，从左到右逐个包裹 receiver；例如 `a!!.b(c)[i]::ref!!` 是一条
 确定的左结合链，`!!` 与 `?` 均可重复。`.`、`?.` 和有 receiver 的 `::` 后必须是普通
 `Identifier`，不能用硬关键字或 reserved-word token 冒充名称。无 receiver 的 `::name`
-属于 primary，有 receiver 的 `value::name` 属于 postfix。两类引用在此阶段只产生 AST，名称
+属于 primary，有 receiver 的 `value::name` 属于 postfix（注：v1 仅启用无 receiver 的顶层非泛型函数引用，有 receiver 的 `value::name` 与 `as`/`as?` 属于语法保留、Phase 2 拒绝）。尾随 lambda 遵循单一附着规则：四种合法调用形态（无括号 `f { ... }` / `f<T> { ... }`、带圆括号 `f(1) { ... }` / `f() { ... }`、成员调用 `r.f(1) { ... }` 与泛型圆括号 `f<T>() { ... }`）均有唯一推导（`f() {}` 只作为单次 `paren_call_suffix` 附着，不拆分为二次调用）；裸 `trailing_lambda` 不得直接跟在已有 call 之后，第二个尾随 `{ ... }` 结束 postfix 链并在独立表达式/声明等位置报 `L0013`（无圆括号形式须同行，带闭合 `(...)` 形式允许跨行；需要 `move` 捕获的闭包须写作圆括号内实参 `f(move { ... })`，见[尾 lambda 调用糖](07-calls-lambdas-closures.md#尾-lambda-调用糖)）。两类引用在此阶段只产生 AST，名称
 解析、可见性与 callable 类型均属后续阶段，见[顶层函数引用](07-calls-lambdas-closures.md#顶层函数引用)。`e!!` 的既有语义不变，仍等价于 `e ?: error("null assertion failed")`（失败输出见
 [Abort 输出合同](09-nullability-errors.md#abort-输出合同)）。`e?` 建立 `Propagate { value, question_span }`，
 其 `Result<T, E>` 与最近 callable 约束见[空安全与错误值规则](09-nullability-errors.md)；Phase 1 不做类型或上下文拒绝。
@@ -253,7 +259,7 @@ unsupported operator，不能把它们接受为两次 prefix / binary 或 range 
 ## 整数 Range 与显式整数转换
 
 - `a..b` 与 `a..<b` 要求两个已定型端点同为 Int 或同为 Long，分别产生 IntRange 或
-  LongRange；沿既有字面量定型，不隐式转换已定型数值。端点从左到右各求值一次。
+  LongRange；沿既有单侧字面量默认/期望定型（不含跨端点对侧定型），不隐式转换已定型数值。端点从左到右各求值一次。
   类型不匹配沿用 L0085。闭区间包含两端，半开区间不含右端；反向区间为空，相等端点时
   闭区间含一个值而半开区间为空。Range 不同于借用容器的 View，也不是切片下标。
 - `x in range`、`x !in range` 要求 x 与 range 端点的整数类型相同，返回 Boolean；
