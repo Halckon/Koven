@@ -1,6 +1,6 @@
 # `value class` 解构语义统一候选提案（`val` vs `for`）
 
-> **性质**：非规范候选设计 · **状态**：proposed（未启用） · **读取时机**：评估并裁决局部 `val` 解构与顺序容器 `for` 解构语义统一（Guide v0.74 评审 `D-NEW-2`）时 · **唯一真源**：本文件（不修改现行 Guide v0.74；正式启用须形成新 Guide 版本与独立 Spec）
+> **性质**：非规范候选设计 · **状态**：proposed（未启用） · **读取时机**：评估并裁决局部 `val` 解构与顺序容器 `for` 解构语义统一（Guide v0.74 评审 `D-NEW-2`）时 · **唯一真源**：本文件（不修改现行 Guide；正式启用须形成新 Guide 版本与独立 Spec）
 
 ---
 
@@ -26,7 +26,7 @@
    - 如 `for ((_, flag) in xs)`、`for ((value, _) in listOf(Pair(20, 22)))`、`for ((a, b) in pairs)`（`Pair` 字段名为 `first`/`second`），分散在 `lang-frontend/tests/type_iteration_unit.rs`、`multifile_type_checking/iteration.rs`、`final_type_admission/complete.rs`、`lang-codegen/src/native_sequential_for_tests.rs`、`native/unit_owned_null_cleanup_tests.rs`、`lang-cli/tests/fixtures/while-flow-0330/local-destructuring.ko` 等约 20–30 处测试。
 2. **既有 V1 验收程序与 Guide v0.46 依赖局部 `val` 的按名匹配**：
    - `conformance/programs/worker_pipeline/main.ko` 使用 `val (sender, receiver) = channel<Int>()`（字段名 `sender`, `receiver`，且与声明顺序一致）；
-   - `conformance/programs/query_pipeline/main.ko` 使用 `val` 按名解构 `value class`；
+   - `conformance/programs/query_pipeline/main.ko` 第 80 行 `val (tier, region) = MetricKey("us", 1)` 按名解构，而 `MetricKey` 的声明顺序是 `(val region: String, val tier: Int)`，绑定顺序与声明顺序**相反**（见 §3.1 兼容性反例）；
    - Guide 11/12 明确写出 `val (second, first) = pair` 合法。
 3. **`_` 丢弃与按名匹配存在天然张力**：
    - 按位置匹配天然支持 `(_, flag)`（第 0 个位置跳过，第 1 个位置绑定）；
@@ -66,9 +66,25 @@
 - **优点**：同时支持重命名、字段顺序无关与 `_` 跳过，完全消除歧义。
 - **缺点**：引入新语法形式，需同步调整 Parser、Formatter、LSP、tree-sitter 与 F5 门禁，v1 冻结前成本最高。
 
+### 3.1 兼容性对比与反例
+
+| 方案 | 冻结 V1 程序 | 既有 `for` 测试 | 新语法 | 主要风险 |
+|---|---|---|---|---|
+| A 统一按名 | 不受影响 | 约 20–30 处 `for ((_, x) in ...)` / `for ((a, b) in pairs)` 需改写或依赖 A2 新语法 | A1 无；A2 需要 | `for` 中 `_` 能力倒退（A1） |
+| B 统一按位置 | **query_pipeline 被破坏**（见下） | 不受影响 | 无 | 旧圆括号写法被静默重解释 |
+| C 显式区分 | 不受影响（圆括号保留旧含义） | 不受影响 | 需要 | Parser/Formatter/LSP/tree-sitter/F5 成本 |
+
+**方案 B 的反例**：`query_pipeline` 第 80 行 `val (tier, region) = MetricKey("us", 1)`。现行按名规则下 `tier == 1`、`region == "us"`。若把旧圆括号重解释为按位置绑定，`tier` 会绑定第一个字段 `region: String`，`region` 会绑定第二个字段 `tier: Int`：两个局部变量的**类型互换**，后续 `MetricKey(region.clone(), tier)` 与插值 `t${tier}` 不再是原程序的含义。冻结验收程序的源码与 oracle 不得为适配新语义而修改；任何会改变它们含义的方案都必须以这一反例作为否决或迁移依据。
+
 ---
 
 ## 4. 评审建议与待决问题
+
+- **初审建议（#806–#809 评审汇总，非多人共识）**：v1 保留旧圆括号写法的现有含义（局部 `val` 按名，`for` 按位置），不做静默重解释；若需要在 `val` 中按位置绑定，另行讨论**显式新语法**（方案 C 方向），并走新 Guide 版本与独立 Spec。
+- **分项验收**：以下三项各自独立形成验收条目，不与绑定模型的选择捆绑，也不得靠修改冻结程序来证明：
+  1. `_` 丢弃（`val` 中是否允许、`for` 中的现行行为）；
+  2. `Map` 双元 `(key, value)` 解构（保持固定位置语义）；
+  3. MoveOnly 分量的清理（未绑定或 `_` 丢弃的 MoveOnly 分量的 drop 时机与次数）。
 
 - **当前状态**：Batch 1（PR #806）已在 Guide 11 与 Guide 12 双向补加显式警示，先消除文档隐蔽性。
 - **待多方评审裁决**：
