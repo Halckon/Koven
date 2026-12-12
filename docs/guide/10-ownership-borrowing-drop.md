@@ -15,12 +15,13 @@
   （`Shareable`，类似 Rust `Sync`）要等到共享 / 引用计数式跨线程原语被设计出来才有意义。
   `Shareable` 的具体规则与跨线程共享原语一并推迟到 v2；v1 只定义并检查
   `Transferable`。
-- **`Transferable` 是编译器结构化递归推导的能力**，规则与 [`Copyable`](11-copyability-layout-construction.md)
-  平行：
-  - 数值类型、`Boolean`、`Char`、`Unit`、`String` 满足 `Transferable`；
+- **`Transferable` 是编译器结构化递归推导的能力**（本节为类型级 `Transferable` 判定的唯一规范清单；与 [`Copyable`](11-copyability-layout-construction.md) 共享四态查询：满足、不满足、`Unknown`、`Error`，但两种能力互不蕴含）：
+  - 数值类型、`Boolean`、`Char`、`Unit`、`String`、`Nothing` 满足 `Transferable`；
   - [整数 Range 内建身份](03-types-generics.md#简单变量赋值与整数-range-身份) `IntRange` /
     `LongRange` 满足 `Transferable`；该能力本身不启用线程 API。
+  - `T?` 当且仅当 `T` 满足 `Transferable`；
   - `value class` 当且仅当其全部字段类型都满足 `Transferable` 时满足 `Transferable`；
+  - 有限 `enum class` 当且仅当其全部变体的全部 payload 类型都满足 `Transferable` 时满足 `Transferable`；
   - 普通 `class` 满足 `Transferable`，当且仅当其全部字段类型都满足 `Transferable`——转移
     一个 `class` 实例的唯一所有权本身是安全的（所有权检查已经保证原绑定不再可用），真正
     的风险只在于它内部是否持有不适合跨线程移动的资源；
@@ -28,13 +29,11 @@
   - **`Rc<T>` 恒不满足 `Transferable`**，不论 `T` 是什么：`Rc<T>` 依赖非原子引用计数，移动
     一个 `Rc` 到另一线程后，原线程完全可能仍持有其他指向同一 refcount 的 `Rc` 句柄，两个
     线程同时触碰非原子计数即是数据竞争。这条规则直接对齐 Rust `Rc<T>: !Send` 的结论；
-  - `Array<T>` / `List<T>` / `MutableList<T>` 满足 `Transferable` 当且仅当 `T` 满足
-    `Transferable`（容器本身独占所有权，规则随元素递归）。
-  - `Sender<T>`、`Receiver<T>` 满足 `Transferable` 当且仅当 `T` 满足；`Thread<T>` 与
+  - `Array<T>` / `List<T>` / `MutableList<T>` 当且仅当 `T` 满足 `Transferable`；`Map<K, V>` / `MutableMap<K, V>` 当且仅当 `K` 与 `V` 均满足 `Transferable`（容器本身独占所有权，规则随键值/元素递归）。
+  - `Sender<T>`、`Receiver<T>` 满足 `Transferable` 当且仅当 `T` 满足；`Thread<T>`、`View<T>`、具名 `object`、`Any`、静态函数类型（在泛型上界 `<T : Transferable>` 中，即使带 `move` 前缀也无法仅靠静态类型证明环境可转移；闭包 provenance 规则见[Transferable 与跨线程 Effect](07-calls-lambdas-closures.md#transferable-与跨线程-effect)）以及
     [mutating closure](07-calls-lambdas-closures.md#mutating-closure) 恒不满足（线程 API 见
     [受限线程](13-program-runtime-standard-library.md#线程channel-与-move-closure)）。
-  - 与 `Copyable` 一样，`Transferable` 由编译器内部标识识别，可用作泛型上界
-    （`<T : Transferable>`），v1 不提供用户手动实现、否定或覆盖的语法。
+  - 裸 interface / capability 与 Error 类型为 `Error`，deferred 为 `Unknown`。与 `Copyable` 一样，`Transferable` 由编译器内部标识识别，可用作泛型上界（`<T : Transferable>`；`Copyable` 上界不自动构成证明），v1 不提供用户手动实现、否定或覆盖的语法。
 - v1 的跨线程数据竞争防护只使用编译器绑定的 `Transferable` 能力；`Shareable` 不属于
   现行语言。
 
@@ -79,6 +78,10 @@ v1 有 owned value、调用期 loan 与下节的受限普通借用结果，不�
    - 作为 `Borrow` 实参交付目标 callee 的 shared loan 则按上节持续到该 callee 返回，
      不因实参求值完成而结束。激活时它们不得与 receiver 的 exclusive loan 重叠；
      如 `receiver.update(receiver)` 将同一对象作为 Borrow 实参时，仍报告 `L0135`。
+     特别地，即使实参是 `Copyable` 字段（如 `counter.step(counter.value)`），只要形参契约是默认
+     `Borrow`，它仍建立覆盖调用期的 shared loan 并与 `inout` receiver 激活冲突（报 `L0135`）；
+     而将形参声明为 `own`（如 `list.add(...)`）、或先以临时值/局部变量读出该 `Copyable` 值
+     （如 `val v = counter.value; counter.step(v)` 或 `list.add(list.size)`）则不产生重叠 loan，因而合法。
      只有不存在存活的重叠 loan 时，callee 才取得 receiver 的完整独占变异能力。
 3. **适用边界**：
    Two-Phase Borrows 仅适用于具名方法调用的 instance receiver 位置；普通实参位置的 `Inout` 借用（如 `foo(&x, x.size)`）仍严格遵循“先求值的实参立即独占生效”规则，不推迟激活。
@@ -145,12 +148,12 @@ fun <T> replace(inout place: T, own new: T): T
 fun <T> swap(inout a: T, inout b: T): Unit
 ```
 
-1. **`replace(&place, new)`**：
+1. **`replace(&place, new)`**（现行前端仅接受位置实参，不接受具名实参标签）：
    - 必须通过 `&` 传入可变借用 `place`，以及一个拥有所有权的 `new` 值；
    - 在 exclusive loan 的保护下，原子地将 `new` 存入 `place`，并将 `place` 中原有的旧值作为拥有所有权的返回值返回；
    - 在整个操作过程中，`place` 始终处于完全初始化状态，不存在任何可观测到未初始化内存或双重释放的空洞，因此合法豁免 `L0133`（从借用中移出）限制；
    - 允许写出如 `val old = replace(&this.state, State.Closed)` 等经典所有权流转代码。
-2. **`swap(&a, &b)`**：
+2. **`swap(&a, &b)`**（现行前端仅接受位置实参，不接受具名实参标签）：
    - 接受两个 `Inout` 目标；两个目标经由 Place 重叠检查判定为不重叠时合法；若 `a` 与 `b` 产生重叠借用，报告 `L0135` 冲突；
    - 原子交换 `a` 与 `b` 处的值，不产生任何临时未初始化状态。
 
@@ -186,8 +189,7 @@ index place 的逻辑索引证明、容器重分配冲突与 element replacement
 或内联 value/enum receiver path 自身递归满足 mutable place，才是 mutable field place。因此
 `val node: Node` 不允许 `&node` 替换 handle，但在 `Node` 是普通 class 且 `next` 为 `var` 时允许
 `&node.next`；`val point: Point` 的内联 `var` 字段仍不可变，必须由 `var point` 或 `Inout Point`
-投影。group 透明继承内部类别；temporary、`this` 与尚未封闭的 receiver/index 不由本规则
-猜测为 mutable。
+投影。group 透明继承内部类别；temporary、`this` 整值本身（不可重新绑定）与尚未封闭的 index 不为 mutable place；`this` 上 `var` 字段的可变性按[Instance Receiver 规则](08-class-family-members.md#调用顺序this-与所有权能力)的 `Inout` receiver 权限判定。
 
 对同一或重叠 place，调用者侧的冲突规则只有以下一套：
 
@@ -209,7 +211,7 @@ Koven 采用兼顾高吞吐堆内存回收与确定性资源清理的**双轨析
 
 1. **类型分类**：
    - **资源类型（Resource Types）**：显式声明了 `deinit(): Unit` 析构成员的普通 `class`（见[class-family 与成员规则](08-class-family-members.md)）、编译器拥有的线程句柄 `Thread<T>`（v0.71，其析构隐式 join，见[受限线程](13-program-runtime-standard-library.md#线程channel-与-move-closure)），以及递归包含资源类型的复合类型。“包含”覆盖字段、enum payload、可空包裹，以及 `Box<T>`、`Array<T>`、`List<T>`、`MutableList<T>`、`Map<K, V>`、`MutableMap<K, V>`、`Rc<T>` 等标准内建拥有型容器的类型实参：`Box<File>`、`List<File>`、`MutableList<File>`、`Map<String, File>`、`File?` 在 `File` 是资源类型时也是资源类型（只读范围描述符 `View<T>` 不拥有元素，不构成资源类型）；
-   - **纯内存类型（Pure Memory Types）**：不属于资源类型的类型，即未声明 `deinit` 且不递归包含资源类型的普通 `class`、`value class`、`enum class` 与标准内建容器。`Sender<T>` 与 `Receiver<T>` 端点本身不是资源类型（不归入 `Thread<T>` 的词法资源轨道，按普通 MoveOnly 值在最后一次使用后关闭，避免同作用域 `receive()` 循环因发送端延迟关闭而死锁；队列中尚未消费的元素在接收端析构时仍按各自元素类型的析构规则清理，详见[受限线程](13-program-runtime-standard-library.md#线程channel-与-move-closure)）。尚未实例化的类型参数等无法证明为纯内存的类型按资源类型处理：在词法作用域结束时析构，不得提前析构。
+   - **纯内存类型（Pure Memory Types）**：不属于资源类型的类型，即未声明 `deinit` 且不递归包含资源类型的普通 `class`、`value class`、`enum class` 与标准内建容器。`Sender<T>` 与 `Receiver<T>` 端点本身不是资源类型（不归入 `Thread<T>` 的词法资源轨道，按普通 MoveOnly 值在最后一次使用后关闭，避免同作用域 `receive()` 循环因发送端延迟关闭而死锁；队列中尚未消费的元素在接收端析构时仍按各自元素类型的析构规则清理，详见[受限线程](13-program-runtime-standard-library.md#线程channel-与-move-closure)）。尚未实例化的类型参数以及可能捕获资源的 `move` 闭包类型等无法证明为纯内存的类型按资源类型处理：在词法作用域结束时析构，不得提前析构。
 2. **纯内存类型：ASAP 激进析构**：
    - 维持既有的 ASAP 规则：在保持所有未来合法读取、借用、移动和赋值不变的前提下，于 owner 不再 live 的最早边界析构仍 `Available` 的 `MoveOnly` 值。如果 owner 从未使用，则在 initializer 完成且绑定建立后立即析构，尽早归还堆内存。
 3. **资源类型：词法作用域逆序析构（Lexical Scope Drop）**：

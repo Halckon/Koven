@@ -39,10 +39,10 @@ frontend 仍不得自行推根或读取文件系统。
 | Package | 标准源码 | 名称可见性 |
 |---|---|---|
 | `koven.algorithms` | `crates/lang-std/koven/algorithms/ranges.ko` | 按本页 import/可见性规则使用 List/View `take`、`drop`、`dropLast` |
-| `koven.text` | 标准文本源；具体资产路径由实施 Spec 冻结 | 显式 import 文本函数、错误类型与 String 扩展，不自动进入内建环境 |
-| `koven.io` | 标准同步 IO 源；具体资产路径由实施 Spec 冻结 | 显式 import File、Directory、Path、标准流及其错误／条目类型 |
+| `koven.text` | `crates/lang-std/koven/text/text.ko` | 显式 import 文本函数、错误类型与 String 扩展，不自动进入内建环境 |
+| `koven.io` | `crates/lang-std/koven/io/{file,path,stdout,stderr}.ko`（目录/`stdin` 按实施 Spec 续增） | 显式 import File、Path、标准流及错误类型（Directory、DirectoryEntry、`stdin` 待对应实施 Spec 落地） |
 | `koven.math` | `crates/lang-std/koven/math/math.ko` | 显式 import [基础数学](13-program-runtime-standard-library.md#基础数学-kovenmath) 的 `abs`、`checkedAbs`、`min`、`max`、`sqrt`、`floor`、`ceil`、`round`，不自动进入内建环境 |
-| `koven.concurrent` | 受限线程标准源；具体资产路径由 T1 实施 Spec 冻结（v0.65） | 显式 import `thread`、`channel`、`Thread`、`Channel`、`Sender`、`Receiver`，不自动进入内建环境 |
+| `koven.concurrent` | `crates/lang-std/koven/concurrent/concurrent.ko` | 显式 import `thread`、`channel`、`Thread`、`Channel`、`Sender`、`Receiver`，不自动进入内建环境 |
 | `koven.core` | `crates/lang-std/koven/core/result.ko` | 声明内建环境的 `Result<T, E>`、`Ok`、`Err`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/display.ko` | 声明 [Guide03](03-types-generics.md) 的预声明接口 `Display`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/pair.ko` | 声明 [Pair](#标准-pair)，按下文内建环境规则无需 import |
@@ -242,12 +242,7 @@ process entry。
 ## 完整文件与声明分隔
 
 ```ebnf
-source_file = trivia*,
-              [ simple_declaration,
-                { declaration_separator, simple_declaration },
-                [ trivia*, ";" ] ],
-              trivia*, EOF ;
-
+/* 完整 source_file（含可选 package / import 文件头与声明列表）唯一权威产生式见下节「Package 与 Import 文件头」 */
 declaration_separator = trivia_with_line_break
                       | trivia*, ";", trivia* ;
 ```
@@ -296,12 +291,16 @@ block statement separator，也不改变独立声明入口。
 
 ```ebnf
 source_file = trivia*,
-              [ package_directive ],
-              { import_directive },
-              [ simple_declaration,
-                { declaration_separator, simple_declaration },
-                [ trivia*, ";" ] ],
-              trivia*, EOF ;
+              [ package_directive,
+                ( file_header_separator, file_after_package | trivia*, ";" ) ]
+            | trivia*, file_after_package ;
+
+file_after_package = { import_directive, file_header_separator },
+                     ( import_directive, [ trivia*, ";" ]
+                     | [ simple_declaration,
+                         { declaration_separator, simple_declaration },
+                         [ trivia*, ";" ] ] ),
+                     trivia*, EOF ;
 
 package_directive = "package", trivia+, qualified_name ;
 
