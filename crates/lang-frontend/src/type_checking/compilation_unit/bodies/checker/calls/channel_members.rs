@@ -39,10 +39,13 @@ impl BodyChecker<'_> {
                 (IntrinsicCallable::SenderClone, Vec::new(), receiver_type)
             }
             (IntrinsicTypeConstructor::Receiver, "receive") => {
-                let nullable = self
-                    .signatures
-                    .types_mut()
-                    .intern(UnitTypeKind::Nullable(*element));
+                let nullable = match self.signatures.types().get(*element) {
+                    Some(UnitTypeKind::Nullable(_)) => *element,
+                    _ => self
+                        .signatures
+                        .types_mut()
+                        .intern(UnitTypeKind::Nullable(*element)),
+                };
                 (IntrinsicCallable::ChannelReceive, Vec::new(), nullable)
             }
             _ => return Ok(Some(Vec::new())),

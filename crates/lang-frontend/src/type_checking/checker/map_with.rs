@@ -21,19 +21,6 @@ impl Checker<'_> {
         arguments: &[CallArgument],
         span: Span,
     ) -> Result<ExprCheck, TypeCheckingError> {
-        if arguments.len() != 2 {
-            self.emit(
-                self.call_argument_arity_code,
-                "Map.withValue expects exactly 2 arguments",
-                span,
-            )?;
-            return self.check_rejected_map_method_operands(
-                expression,
-                receiver,
-                receiver_falls_through,
-                arguments,
-            );
-        }
         let unit = self.builtin(BuiltinType::Unit);
         let action_type = self.types.intern(TypeKind::Function {
             move_only: false,
@@ -43,6 +30,21 @@ impl Checker<'_> {
             }],
             return_type: unit,
         });
+        if !self.validate_map_arguments(
+            &[
+                (ParameterMode::Borrow, key_type),
+                (ParameterMode::Borrow, action_type),
+            ],
+            arguments,
+            span,
+        )? {
+            return self.check_rejected_map_method_operands(
+                expression,
+                receiver,
+                receiver_falls_through,
+                arguments,
+            );
+        }
         let mut ordinary = receiver_falls_through;
         let mut reachable = self.pending_expression_exit(receiver, receiver_falls_through);
         for (argument, expected) in arguments.iter().zip([key_type, action_type]) {

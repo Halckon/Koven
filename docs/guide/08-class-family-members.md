@@ -1,8 +1,8 @@
-# Koven v0.76：Class Family、成员与 Receiver
+# Koven v0.79：Class Family、成员与 Receiver
 
-> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.79） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.79 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Value Class
 
@@ -463,7 +463,7 @@ value_class_member = method_modifiers, function_definition
 deinit_declaration = "deinit", "(", ")", block ;
 interface_member = [ "public" ], [ method_receiver_mode ],
                    function_definition
-                 | declaration_modifiers, companion_block ;
+                 | [ "public" ], companion_block ;
 object_member = method_modifiers, function_definition
               | declaration_modifiers, constant_declaration ;
 enum_member = method_modifiers, function_definition

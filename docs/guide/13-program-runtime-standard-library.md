@@ -1,8 +1,8 @@
-# Koven v0.76：程序入口、Runtime 与标准库
+# Koven v0.79：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.79） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.79 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -37,7 +37,7 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   channel 无容量上限，`send` 不阻塞。
   - `Sender<T>.send(own value: T): Boolean`：接收端已析构时返回 `false` 并析构 `value`；
   - `Sender<T>.clone(): Sender<T>`：显式复制发送端，形成多生产者；
-  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`；
+  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`。当 `T` 本身为可空类型 `U?` 时，结果类型扁平化为 `U?`（不形成非法 `U??`）；若调用方需区分发送的 `null` 与通道关闭，应使用自定义 `enum` 包装载荷；
   - `Receiver<T>` 不可复制。`T` 满足 `Transferable` 时，`Sender<T>` 与 `Receiver<T>` 满足
     `Transferable`；`Thread<T>` 不满足。
   - **端点析构轨道**：`Sender<T>` 与 `Receiver<T>` 端点本身是**非资源 MoveOnly 值**（不归入
@@ -388,6 +388,7 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 `ParseError` 为 InvalidDigit(offset)、MissingDigits、OutOfRange。偏移均从 0 开始计字节。
 `InvalidUtf8(offset)` 指向第一个无法完整解码的 UTF-8 序列的起始字节：
 `41 E2 28 A1` 与截断的 `41 E2 82` 均返回 1；孤立 continuation byte 指向自身。
+`TextError` 与 `ParseError` 均实现预声明接口 `Display`（因此可直接作为 `main(): Result<Unit, E>` 的错误类型），`toString()` 分别返回确定性的可读诊断文本（如 `"invalid UTF-8 at byte <offset>"`、`"invalid byte range"`、`"byte offset is not on a scalar boundary"`、`"separator must not be empty"` 及 `"invalid digit at byte <offset>"`、`"missing digits"`、`"integer out of range"`）。
 `parseLong` 先验证完整词法形状，再检查范围：空串及单独 `+`/`-` 为 MissingDigits，
 其他非法字符返回首个 InvalidDigit 的字节偏移；只有词法合法的数字才可能 OutOfRange。
 因此 `9223372036854775808x` 返回 InvalidDigit(19)，`x` 返回 InvalidDigit(0)。
@@ -431,7 +432,7 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 `koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、
 InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class
 `IoError(kind: IoErrorKind, operation: String, path: String?, description: String)`
-提供同名公开只读字段与普通构造器。它独立持有操作、路径和描述。描述供人阅读，跨平台
+提供同名公开只读字段与普通构造器，并实现预声明接口 `Display`（`toString()` 返回 `"<operation>: <description>"`，可直接作为 `main(): Result<Unit, IoError>` 的错误类型）。它独立持有操作、路径和描述。描述供人阅读，跨平台
 错误合同以稳定分类、操作和适用路径为准。
 #### Path.join 词法拼接
 
@@ -518,6 +519,10 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 #### 标准流与便利文件
 
 readLine 上限按终止符之前的原始字节计；超额／编码错误后 stdin 状态未恢复，不保证下一次调用续行。
+readLine 的错误使用 `operation = "stdin.readLine"` 与 `path = null`，检查按以下顺序：maxBytes 为负时返回
+InvalidInput，不读取 stdin；宿主读取失败按[便利文件读写](#便利文件读写)的宿主原因表分类；终止符之前的字节
+超过 maxBytes 时返回 LimitExceeded，不返回截断行，等于上限仍合法；行内容不是严格 UTF-8 时返回 InvalidEncoding。
+EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，只消费到所返回行的终止符为止。
 宿主 EINTR 在无进展时重试，已读写部分保留进度；无法重试的中断才返回 Interrupted。
 
 便利文件 API 在所有正常返回路径关闭自己打开的句柄；先操作失败再关闭失败时保留操作错误，

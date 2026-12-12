@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2（标准源授权）、4/5（native 读取） |
-| 语言规范 | [Guide 13 标准流与便利文件](../../guide/13-program-runtime-standard-library.md#标准流与便利文件)；错误归类为新合同，随下一个空闲 Guide 版本启用（升版待前序版本进入 main） |
+| 语言规范 | [Guide v0.79 标准流与便利文件](../../guide/13-program-runtime-standard-library.md#标准流与便利文件)，[启用账本](../../archive/migrations/v0.79-enablement.md) |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
 | 前置 | [SPEC-0926](../../archive/specs/0926-file-io.md) |
 
@@ -18,7 +18,7 @@ Guide 13 已列出 `stdin.readLine(maxBytes: Int): Result<String?, IoError>`，�
 
 ## 用户决定（2026-12-12）
 
-错误归类按推荐方案，随 Guide 升版写入 Guide 13：
+错误归类按推荐方案，随 Guide v0.79 写入 Guide 13（v0.78 由 SPEC-0938 #808 占用并先合入）：
 
 - maxBytes 为负报 InvalidInput，不读取 stdin。
 - 终止符之前的原始字节超过 maxBytes 报 LimitExceeded，不返回截断行。
@@ -57,3 +57,4 @@ Guide 13 已列出 `stdin.readLine(maxBytes: Int): Result<String?, IoError>`，�
 | 负上限 InvalidInput 且不消费输入；非法 UTF-8 为 InvalidEncoding；错误 path 为 null | 同上 | 通过 |
 | 原语登记、签名与 Kani 枚举 | `type_checking` 单测与 `borrow_result_kernel_kani.rs`（27 个原语；Kani 本机未运行） | 单测通过 |
 | 回归（main 23b10a286 上） | fmt、clippy `-D warnings`、尺寸护栏、`lang-frontend`/`lang-codegen` 全量、`lang-cli` 全量（含 native_cli 391 项）、`check_docs` | 通过 |
+| 合入 main（v0.78）并升 v0.79 后 | `check_docs`、check_docs 单测 41 项、conformance 门禁 181/182 程序 10/10 regression 0、`native_cli io_` 18 项 | 通过 |

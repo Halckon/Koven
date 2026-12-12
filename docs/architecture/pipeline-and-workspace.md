@@ -182,3 +182,7 @@ frontend 只消费宿主明确提供的输入，不隐式读取文件系统。
 - 稳定输出按逻辑身份排序，不依赖 source 加载顺序或随机哈希迭代。
 - frontend 只发布语义事实；codegen 不重新执行名称选择或类型推断。
 - CLI/LSP 负责 IO 和协议适配；库层不直接打印用户诊断。
+
+### 条件资源接收者和 Result 错误退出
+
+普通 Unit 路径按 [SPEC-0933](../specs/active/0933-conditional-resource-result-propagation.md) 校验条件分支的消费式接收者。Unit 认证精确调用、根绑定和 Move 事实；Refine 将同一错误载体的返回与其普通清理事实绑定，同时保留正常合流处的 owner carrier。此处不定义 Socket runtime 或新的进程入口合同。
