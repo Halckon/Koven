@@ -131,7 +131,7 @@ jobs:
       - name: Set up LLVM on macOS
         if: inputs.host == 'macos'
         uses: ./.github/actions/setup-llvm
-        timeout-minutes: 15
+        timeout-minutes: 10
 
       - name: Set up Rust on macOS
         if: inputs.host == 'macos'
