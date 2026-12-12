@@ -1,6 +1,6 @@
 # Conformance 种子集
 
-本目录是 Koven v1 的固定 conformance 语料：173 个 probe（含冻结于 PR #120 的 154 个历史基线种子与 19 个后基线 `z` 批次探针）与 10 个 V1 验收程序的源码。
+本目录是 Koven v1 的固定 conformance 语料：182 个 probe（含冻结于 PR #120 的 154 个历史基线种子与 28 个后基线 `z` 批次探针）与 10 个 V1 验收程序的源码。
 它承担两件事：
 
 - **回归基准**：每次 review 或管线改动都在同一套 probe 上运行，结果与已记录的基线逐行比较；
@@ -18,8 +18,8 @@ Display、stderr、`koven.math`、构造 expected-first、浮点常量、浮点�
 
 | 路径 | 内容 |
 |---|---|
-| `probes/*.ko` | 173 个独立小程序（含 154 个历史基线种子与 19 个后基线 `z` 批次探针），成功时打印明确输出 |
-| `expectations.json` | 173 个 probe 与 10 个验收程序的机器可读期望（强 oracle、`oracle_origin` 溯源标注、`all_diagnostics` 多诊断码列表、源文件 SHA-256 与 `v046_baseline_exempt` 历史基线豁免标注） |
+| `probes/*.ko` | 182 个独立小程序（含 154 个历史基线种子与 28 个后基线 `z` 批次探针），成功时打印明确输出 |
+| `expectations.json` | 182 个 probe 与 10 个验收程序的机器可读期望（强 oracle、`oracle_origin` 溯源标注、`all_diagnostics` 多诊断码列表、源文件 SHA-256 与 `v046_baseline_exempt` 历史基线豁免标注） |
 | `baseline-aef3f4f8.tsv` | 154 个历史种子 probe 在 PR #120 head `aef3f4f8` 上的冻结结果（来源见下文） |
 | `programs/<name>/main.ko` | 10 个验收程序（V1 目标） |
 | `programs/<name>/expected.txt` | 对应程序 stdout 的精确期望 |

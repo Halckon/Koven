@@ -109,16 +109,9 @@ move closure 只用于必须把捕获值所有权搬离当前位置的场合：�
 
 ### `Transferable` 与跨线程 Effect
 
-`Transferable` 使用与 `Copyable` 相同的四态查询（满足、不满足、Unknown、Error），但两种
-能力互不蕴含。数值、`Boolean`、`Char`、`Unit`、`String`、`Nothing` 满足；nullable、value
-class、有限 enum、普通 class、`Box<T>` 与三种顺序容器按实际字段/payload/元素递归满足。
-`Rc<T>`、具名 object、`Any` 和带 capture 的 borrowed closure 不满足；裸 interface/capability
-与 Error 类型为 Error，deferred 为 Unknown。类型参数只在具有编译器绑定的
-`Transferable` 上界时满足；`Copyable` 上界不自动构成证明。
+类型级 `Transferable` 判定的唯一规范清单见[所有权、借用与析构规则](10-ownership-borrowing-drop.md#transferable)（含四态查询：满足、不满足、`Unknown`、`Error`，以及全部内建/容器/名义类型边界）。
 
-无捕获函数引用/闭包满足 `Transferable`。move closure 当且仅当每个 owned capture 都满足。
-仅有 `move (...) -> T` 静态函数类型但 provenance 不可查询的普通函数值不能证明其环境满足；
-v1 跨线程入口只接受编译器可查询 capture facts 的 move lambda 或已知无捕获函数值。
+关于闭包与函数值的跨线程证明：无捕获函数引用/闭包满足 `Transferable`；`move` closure 当且仅当每个 owned capture 都满足 `Transferable`；普通 borrowed closure 与 mutating closure 恒不满足。仅有 `move (...) -> T` 静态函数类型但 provenance 不可查询的普通函数值不能证明其环境满足（因此在泛型上界 `<T : Transferable>` 中，静态函数类型本身均不满足 `Transferable`）；v1 跨线程入口只接受编译器可查询 capture facts 的 `move` lambda 或已知无捕获函数值。
 
 跨线程转移不是从函数名或 `move` 函数类型推测的效果。typed callable target 必须携带由
 `TypeEnvironment` 绑定的封闭 cross-thread effect；受信任标准源 `koven.concurrent` 中 `thread(task)` 的 task
@@ -262,9 +255,7 @@ lambda_body        = [ lambda_header ], { lambda_element } ;
 lambda_header      = [ lambda_parameter,
                        { ",", lambda_parameter } ], "->" ;
 lambda_parameter   = Identifier ;
-lambda_element     = local_variable_statement
-                   | expression_statement
-                   | nested_block_statement ;
+lambda_element     = block_element ;
 ```
 
 Lambda 是 expression primary，可以继续接受 call、member、index 等 postfix。expression 已经
@@ -292,7 +283,7 @@ trivia token 起严格匹配完整前缀 `[ Identifier { "," Identifier } ] "->"
 误判为 lambda 参数，`{ x y -> z }` 也不是可恢复 header，而是带非法 body token 的零参数
 lambda。严格前缀的 DFA 与共享索引见[Parser 工程合同](../compiler-specs/parser-algorithms.md#lambda-header-试探-dfa)。
 
-Body 复用[block 与控制流规则](06-blocks-control-flow.md)的三种 element 和最大 element / 显式 stop 规则，但使用独立 lambda-body
+Body 复用[block 与控制流规则](06-blocks-control-flow.md)的全部 `block_element` 形态（含局部 `val`/`var`/`borrow val`/解构、expression、`block { ... }` 及 `while`/`for`/`loop`）和最大 element / 显式 stop 规则，但使用独立 lambda-body
 payload，不能复用静态类型固定为 `Unit` 的 `Statement::Block`。若最后一个 element 是
 expression statement，该 expression 是 lambda 的尾值；空 body 或最后一项为局部声明 / nested
 block 时尾值为 `Unit`。Body 内部各 element 遵循 block 的换行与分号 `;` 分隔契约：普通 expression-start
@@ -369,8 +360,8 @@ receiver.consume(1) { item -> item }
   `(...)` 时，把 lambda 追加为同一个 call 的最后一个普通 `CallArgument`，并把 call span 扩到
   lambda 的 `}`。不得把 `f() {}` 表示成“先调用 `f()`、再调用其结果”的第二个 call。
 - 尾 lambda 的 `CallArgument` 没有 name 或显式 mode；需要命名或 `&` 标注时仍写在
-  圆括号内。每个 call 最多接受一个尾 lambda（同行或已闭合 `(...)` 后跨行），第二个 `{ ... }`
-  继续形成语法错误，而不是隐式调用前一个 call 的结果。
+  圆括号内。每个 call 最多接受一个尾 lambda（同行无括号或已闭合 `(...)` 后跨行，见[Postfix 唯一附着文法](04-expressions-operators.md#postfix调用索引与函数引用)），`f() {}` 只有唯一推导；第二个 `{ ... }`
+  结束 postfix 链并触发语法错误（如独立表达式/声明入口报 `L0013`），而不是隐式调用前一个 call 的结果。
 - typed/member/chained callee 复用同一规则；失败的 `<...>` call-type-argument 试探仍必须零状态
   回退，不能仅因后方存在 `{` 就把比较表达式重解释为 typed call。
 - 尾 lambda 本身不增加新的 lambda body 语义；下一节为全部无显式 header lambda 定义隐式
@@ -487,14 +478,14 @@ Phase 2 先按源码顺序解析每个 argument 的类型和表达式类别，�
 
 | API 形状 | 有序参数契约 |
 |---|---|
-| `error(message)`、`println(value)` | 唯一参数为无标记 `Borrow`；`println` 可有多个具体类型重载，但契约相同 |
+| `error(message)`、`println(value: String)` | 唯一参数为无标记 `Borrow String`（`println` 为单态签名，不提供多类型重载） |
 | `Box<T>(value)` | `Value T`，声明等价于 `own value: T` |
 | `arrayOf(...)` / `listOf(...)` / `mutableListOf(...)` | 每个元素位置都是内部重复的 `Value T`，等价于重复 `own` |
 | `Array<T>(size, initializer)` / `List<T>(size, initializer)` | 两个参数均为 `Borrow`；类型依次为 `Int`、`(Int) -> T`，后者的无标记 `Int` 参数同样是 `Borrow` |
-| `MutableList<T>.add(value)` | `Value T`，声明端 `own` |
-| `thread(task)` | `Value (move () -> T)`，声明端 `own`；`T` 须 `Transferable`，结果由 `join(): T` 交付（v0.64） |
-| `channel<T>()`、`join()`、`receive()` | 无参数 |
-| `Sender<T>.send(value)` | `Value T`，声明端 `own` |
+| `MutableList<T>.add(value)` | `inout` receiver + `Value T` 参数（声明端 `own`） |
+| `thread(task)` | `Value (move () -> T)`，声明端 `own`；`T` 须 `Transferable`，结果由 `own` receiver 的 `join(): T` 交付（v0.64） |
+| `channel<T>()`、`Thread<T>.join()`、`Receiver<T>.receive()` | 无显式参数（`join` 为 `own` receiver，`receive` 为 `Borrow` receiver） |
+| `Sender<T>.send(value)` | `Borrow` receiver + `Value T` 参数（声明端 `own`） |
 
 其中 `(Int) -> T` 的 `Int` 参数无 marker，因此是 `Borrow`；表格中的“声明端 `own`”只解释
 规范签名，不是调用点语法。上表所有 `Value` 与 `Borrow` 参数在调用点都不写 marker。
@@ -531,7 +522,7 @@ Span 不变。错误 operand 只覆盖实际消费区域，或在 call / 调用�
 `L0034 expected argument separator`、`L0035 unsupported argument empty element`、
 `L0036 unsupported argument trailing comma`、`L0037 invalid argument mode ordering` 与
 `L0038 duplicate argument mode`；固定消息就是各英文类别拼写，主 `Span` 按下表。参数声明 /
-函数类型的 `L0039 duplicate parameter mode` 由上节定义。这六类诊断的触发条件与恢复语义
+函数类型的 `L0039 duplicate parameter mode` 由[AST `Span` 与恢复一致性](15-conformance-and-staging.md#ast-span-与恢复一致性)与[声明语法](05-declarations-callables.md#最小诊断与局部恢复)定义。这六类诊断的触发条件与恢复语义
 继续按下表应用唯一的 `&` marker：`f(& &x)` 是 `duplicate argument mode`，
 `f(&name = x)` 是 `invalid argument mode ordering`；`&x` 单独出现不算“重复”。`f(&&x)` 不落入这一类别——lexer 按
 最长匹配把 `&&` 识别为单一 token（logical-and 的固定符号），不是两个相邻的 `&`，因此

@@ -73,6 +73,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [Parser 分阶段形式化验证计划](parser-formal-verification-plan.md)：Phase 1，待评审
 - [v2 内核形式化验证提案](v2-kernel-formal-verification-plan.md)：设计期 KB1–KB5 小演算机证、实现期原生双轨与生产边界映射审计清单（含 U0 别名/失败安全机检）
 - [Origin / IO 讨论审计与候选基线](origin-io-candidate-baseline.md)：安全不变量、六项验收矩阵与未决实施门槛，非完整定稿
+- [`value class` 解构语义统一候选提案（`val` vs `for`）](destructuring-unification.md)：Guide v0.74 评审 `D-NEW-2`，对比按名统一、按位置统一与语法区分三种方案及仓库实证影响，未启用
 
 ## 候选依赖与推进顺序
 
