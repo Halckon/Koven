@@ -1,0 +1,269 @@
+name: Performance A/B
+run-name: Performance A/B ${{ inputs.host }} ${{ inputs.base_sha }}..${{ inputs.head_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Full commit SHA for the base kovenc
+        required: true
+        type: string
+      head_sha:
+        description: Full commit SHA for the head kovenc
+        required: true
+        type: string
+      host:
+        description: Single host used for both builds and measurements
+        required: true
+        type: choice
+        options:
+          - linux
+          - macos
+      load_group:
+        description: Workload set sampled by the shared harness
+        required: true
+        default: conformance
+        type: choice
+        options:
+          - conformance
+          - runtime
+      rounds:
+        description: Number of measured rounds (must be even)
+        required: true
+        default: '10'
+        type: string
+      warm_runs:
+        description: Timed warm runs after each build
+        required: true
+        default: '20'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-ab-${{ inputs.host }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Same-host performance A/B (${{ inputs.host }})
+    runs-on: ${{ inputs.host == 'linux' && 'ubuntu-26.04' || 'macos-15' }}
+    container: ${{ inputs.host == 'linux' && fromJSON('{"image":"ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e","options":"--user 1001:1001"}') || '' }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: '1'
+    steps:
+      - name: Verify unprivileged Linux container mounts
+        if: inputs.host == 'linux'
+        run: |
+          set -euo pipefail
+          [[ "$(id -u)" == 1001 ]]
+          for directory in "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+            [[ -d "$directory" && -w "$directory" && -x "$directory" ]]
+          done
+          [[ -f "$GITHUB_ENV" && -w "$GITHUB_ENV" ]]
+          mkdir -p "$HOME/.cargo"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+
+      - name: Check requested commit identities
+        id: refs
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          ROUNDS: ${{ inputs.rounds }}
+          WARM_RUNS: ${{ inputs.warm_runs }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ROUNDS" =~ ^[0-9]{1,3}$ ]]
+          [[ "$WARM_RUNS" =~ ^[0-9]{1,3}$ ]]
+          rounds=$((10#$ROUNDS))
+          warm_runs=$((10#$WARM_RUNS))
+          (( rounds >= 2 && rounds <= 10 && rounds % 2 == 0 ))
+          (( warm_runs >= 1 && warm_runs <= 20 ))
+          {
+            echo "base_sha=$BASE_SHA"
+            echo "head_sha=$HEAD_SHA"
+            echo "same_sha=$([[ "$BASE_SHA" == "$HEAD_SHA" ]] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+
+      # This checkout is the single source of benchmark fixtures and harness.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out base compiler source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.refs.outputs.base_sha }}
+          path: .bench-base
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out head compiler source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.refs.outputs.head_sha }}
+          path: .bench-head
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify source identities
+        run: |
+          set -euo pipefail
+          [[ "$(git -C .bench-base rev-parse HEAD)" == "${{ steps.refs.outputs.base_sha }}" ]]
+          [[ "$(git -C .bench-head rev-parse HEAD)" == "${{ steps.refs.outputs.head_sha }}" ]]
+
+      - name: Verify pinned Linux toolchain image
+        if: inputs.host == 'linux'
+        run: |
+          set -euo pipefail
+          bash scripts/verify_ci_toolchain_image.sh
+
+      - name: Set up LLVM on macOS
+        if: inputs.host == 'macos'
+        uses: ./.github/actions/setup-llvm
+        timeout-minutes: 15
+
+      - name: Set up Rust on macOS
+        if: inputs.host == 'macos'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.96.0'
+
+      - name: Build base kovenc in release mode
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/bench-target-base
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path .bench-base/Cargo.toml -p lang-cli --bin kovenc
+          cp "$CARGO_TARGET_DIR/release/kovenc" "$RUNNER_TEMP/kovenc-base"
+
+      - name: Build head kovenc in release mode
+        if: steps.refs.outputs.same_sha != 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/bench-target-head
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path .bench-head/Cargo.toml -p lang-cli --bin kovenc
+          cp "$CARGO_TARGET_DIR/release/kovenc" "$RUNNER_TEMP/kovenc-head"
+
+      - name: Reuse A build for A/A calibration
+        if: steps.refs.outputs.same_sha == 'true'
+        run: cp "$RUNNER_TEMP/kovenc-base" "$RUNNER_TEMP/kovenc-head"
+
+      - name: Record build and host identity
+        if: always()
+        env:
+          BASE_SHA: ${{ steps.refs.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
+          HOST: ${{ inputs.host }}
+          LOAD_GROUP: ${{ inputs.load_group }}
+          ROUNDS: ${{ inputs.rounds }}
+          WARM_RUNS: ${{ inputs.warm_runs }}
+          IMAGE: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/koven-bench"
+          {
+            echo "workflow_sha=$GITHUB_SHA"
+            echo "base_sha=$BASE_SHA"
+            echo "head_sha=$HEAD_SHA"
+            echo "host=$HOST"
+            echo "runner_os=$RUNNER_OS"
+            echo "runner_arch=$RUNNER_ARCH"
+            echo "runner_name=$RUNNER_NAME"
+            echo "hosted_image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+            echo "load_group=$LOAD_GROUP"
+            echo "rounds=$ROUNDS"
+            echo "warm_runs=$WARM_RUNS"
+            echo "image=$([[ "$HOST" == linux ]] && echo "$IMAGE" || echo macos-15-hosted)"
+            echo "profile=release"
+            echo "rustc=$(rustc --version 2>&1 || true)"
+            echo "llvm=$($LLVM_SYS_211_PREFIX/bin/llvm-config --version 2>&1 || true)"
+            echo "clang=$($LLVM_SYS_211_PREFIX/bin/clang --version 2>&1 | head -n 1 || true)"
+            echo "kernel=$(uname -a)"
+            echo "available_disk_kib=$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+            echo "collected_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$RUNNER_TEMP/koven-bench/identity.txt"
+
+      - name: Run same-host A/B sampler
+        id: sample
+        env:
+          BASE_SHA: ${{ steps.refs.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
+          ROUNDS: ${{ inputs.rounds }}
+          WARM_RUNS: ${{ inputs.warm_runs }}
+          HOST: ${{ inputs.host }}
+          TOOLCHAIN_IMAGE: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
+          LOAD_GROUP: ${{ inputs.load_group }}
+        run: |
+          set -u
+          image="$TOOLCHAIN_IMAGE"
+          if [[ "$HOST" == macos ]]; then image="macos-15-hosted/${ImageOS:-unknown}/${ImageVersion:-unknown}"; fi
+          sampler=(
+            python3 scripts/bench_run.py
+            --base "$RUNNER_TEMP/kovenc-base"
+            --head "$RUNNER_TEMP/kovenc-head"
+            --base-revision "$BASE_SHA"
+            --head-revision "$HEAD_SHA"
+            --rounds "$ROUNDS"
+            --warm-runs "$WARM_RUNS"
+            --output "$RUNNER_TEMP/koven-bench/raw.json"
+            --profile release
+            --rustc "$(rustc --version)"
+            --llvm "$($LLVM_SYS_211_PREFIX/bin/llvm-config --version)"
+            --runner "$RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH)"
+            --image "$image"
+          )
+          if [[ "$LOAD_GROUP" == runtime ]]; then
+            sampler+=(--program varint_loop --program map_wordfreq --program rc_graph)
+          fi
+          set +e
+          "${sampler[@]}"
+          status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Render comparison in job summary
+        if: always()
+        env:
+          SAMPLE_STATUS: ${{ steps.sample.outputs.status }}
+        run: |
+          set -uo pipefail
+          compare_status=0
+          if [[ -f "$RUNNER_TEMP/koven-bench/raw.json" ]]; then
+            python3 scripts/bench_compare.py "$RUNNER_TEMP/koven-bench/raw.json" > "$RUNNER_TEMP/koven-bench/report.md" 2>&1 || compare_status=$?
+            if ! python3 scripts/bench_compare.py "$RUNNER_TEMP/koven-bench/raw.json" --json > "$RUNNER_TEMP/koven-bench/summary.json" 2> "$RUNNER_TEMP/koven-bench/summary-error.txt"; then
+              compare_status=1
+              printf '{"schema":"koven-bench-summary/1","status":"failed","reason":"comparison failed; see report.md and summary-error.txt"}\n' > "$RUNNER_TEMP/koven-bench/summary.json"
+            fi
+          else
+            echo '# Koven 性能采样失败' > "$RUNNER_TEMP/koven-bench/report.md"
+            echo >> "$RUNNER_TEMP/koven-bench/report.md"
+            echo 'Sampler did not produce a raw result file.' >> "$RUNNER_TEMP/koven-bench/report.md"
+            printf '{"schema":"koven-bench-summary/1","status":"failed","reason":"sampler produced no raw result"}\n' > "$RUNNER_TEMP/koven-bench/summary.json"
+            compare_status=1
+          fi
+          cat "$RUNNER_TEMP/koven-bench/report.md" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "Sampler exit status: ${SAMPLE_STATUS:-not-started}" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${SAMPLE_STATUS:-1}" != 0 ]]; then exit 1; fi
+          exit "$compare_status"
+
+      - name: Preserve raw samples, comparison, and build identity
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-ab-${{ inputs.host }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/koven-bench
+          if-no-files-found: warn
+          retention-days: 30

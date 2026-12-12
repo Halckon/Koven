@@ -1984,6 +1984,21 @@
       ]
     },
     {
+      "id": "V7",
+      "stage": "P5",
+      "area": "release",
+      "priority": "should",
+      "status": "active",
+      "guide": "none",
+      "phases": [
+        6
+      ],
+      "title": "用户程序编译与运行成本基线（手动报告）",
+      "specs": [
+        "0929"
+      ]
+    },
+    {
       "id": "X02",
       "stage": "X",
       "area": "safety",
@@ -2003,7 +2018,7 @@
       "status": "deferred",
       "guide": "none",
       "phases": [],
-      "title": "性能基线与正式分发（M5 其余）",
+      "title": "正式分发及 M5 其余测量",
       "links": [
         "proposals/measurement-distribution.md"
       ]

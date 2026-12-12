@@ -18,10 +18,10 @@
 | P2 补齐现有 Guide 能力 | 1 | 8 | 0 | 1 | 0 | 0 | 10 |
 | P3 语言增量 | 15 | 5 | 0 | 6 | 0 | 0 | 26 |
 | P4 文本与 IO | 0 | 5 | 0 | 0 | 0 | 0 | 5 |
-| P5 验收与发布 | 1 | 3 | 1 | 1 | 0 | 0 | 6 |
+| P5 验收与发布 | 1 | 3 | 2 | 1 | 0 | 0 | 7 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 12 | 12 |
 
-v1 范围内 83 项（必做 75，其中已交付 45）；X 阶段只列边界，不计入 v1。
+v1 范围内 84 项（必做 75，其中已交付 45）；X 阶段只列边界，不计入 v1。
 
 ## 最近一次实测
 
@@ -189,6 +189,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ☐ 未开始 | V4 | M4b 随机生成扩展到 E3 之后的通用 lowering | v1 建议 | 安全验证 | — | 4 | [0269](../archive/specs/0269-generated-resource-programs.md) [native-safety-validation](../proposals/native-safety-validation.md) | — |
 | ◐ 部分 | V5 | README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子 | v1 必做 | 验收、发布与文档 | — | — | [0902](../specs/active/0902-range-tour-cli-import.md) [0691](../specs/active/0691-box-payload-tour.md) [0700](../specs/active/0700-parse-setting-tour.md) [0737](../specs/active/0737-text-records-tour.md) [0741](../specs/active/0741-result-must-use-tour.md) [0816](../specs/active/0816-result-propagation-tour.md) [0888](../specs/active/0888-tour-numbers-text.md) | README 与 tour 已于 10-15 按实测改写。SPEC-0902、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。 SPEC-0888 新增 tour numbers-and-text（v0.54–v0.62 数值与文本能力）并按实测校正 README 的 Result/文本描述。 SPEC-0899 新增 tour equatable-bound（v0.66 Equatable 上界）并说明 language-version。 |
 | ◐ 部分 | V6 | v1.0 发行：双宿主安装包、使用材料与已知限制 | v1 必做 | 验收、发布与文档 | — | 6 | [0272](../archive/specs/0272-preview-candidate-package.md) [0722](../specs/active/0722-preview-uninstall-consistency.md) [0733](../specs/active/0733-preview-manager-initialization.md) [0745](../specs/active/0745-preview-management-lifecycle-evidence.md) [0750](../specs/active/0750-formal-release-lifecycle-gate.md) [0766](../specs/active/0766-preview-archive-snapshot-path.md) [0770](../specs/active/0770-preview-malformed-package-diagnostics.md) [0805](../specs/active/0805-preview-offline-verification.md) [0811](../specs/active/0811-offline-release-evidence.md) [0812](../specs/active/0812-linux-program-sanitizer-evidence.md) [0813](../specs/active/0813-actions-release-provenance.md) [0850](../specs/active/0850-program-sanitizer-witness-layout.md) [0851](../specs/active/0851-preview-archive-file-parent.md) [0853](../specs/active/0853-preview-command-environment-evidence.md) [0854](../specs/active/0854-program-sanitizer-export-command.md) [0856](../specs/active/0856-preview-bootstrap-platform-admission.md) [measurement-distribution](../proposals/measurement-distribution.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | SPEC-0898/ADR-0044：project.toml 增加 language-version（v1 只接受 "1"）。 |
+| ▶ 进行中 | V7 | 用户程序编译与运行成本基线（手动报告） | v1 建议 | 验收、发布与文档 | — | 6 | [0929](../specs/active/0929-program-performance-baseline.md) | — |
 
 ## X v1 之外
 
@@ -198,7 +199,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 |---|---|---|---|---|---|---|---|---|
 | ⏸ 延后 | S5 | while/for 循环标签 | v1.x | 控制流 | 需新增 | 1,2,4 | — | 三轮评审一致确认现有验收程序与标准库未发现必须跨层跳转且不能合理表达的用例，移出 v1 延后至 v1.x；不在 Guide 06 增加标签语法，若后续出现真实反例再提请复议。 |
 | ⏸ 延后 | X02 | macOS 动态检测、UBSan、外部审计（M4 其余） | v1.x | 安全验证 | — | 4 | — | — |
-| ⏸ 延后 | X03 | 性能基线与正式分发（M5 其余） | v1.x | 验收、发布与文档 | — | — | [measurement-distribution](../proposals/measurement-distribution.md) | — |
+| ⏸ 延后 | X03 | 正式分发及 M5 其余测量 | v1.x | 验收、发布与文档 | — | — | [measurement-distribution](../proposals/measurement-distribution.md) | — |
 | ⏸ 延后 | X04 | N1b、filter 视图、consume 链；step/downTo 与反向迭代 | v1.x | 集合与迭代 | 需新增 | 2,3,4 | [0292](../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) | — |
 | ⏸ 延后 | X05 | Weak<T> 与 Rc 环处理；Copyable 显式 opt-in/opt-out | v1.x | 标准库与运行时 | 需新增 | 2,5 | — | — |
 | ⏸ 延后 | X06 | 静态不可变存储（顶层 static val，G2） | v1.x | 类型、泛型与声明 | 需新增 | 2,3,4 | [global-and-static-state](../proposals/global-and-static-state.md) | — |

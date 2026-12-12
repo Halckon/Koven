@@ -23,7 +23,7 @@
 | 编译器结构 | 4 | 0 | 3 | 0 | 0 | 0 | 7 |
 | 工具链 | 2 | 0 | 2 | 0 | 0 | 0 | 4 |
 | 安全验证 | 1 | 1 | 0 | 1 | 0 | 0 | 3 |
-| 验收、发布与文档 | 7 | 2 | 1 | 0 | 0 | 0 | 10 |
+| 验收、发布与文档 | 7 | 2 | 2 | 0 | 0 | 0 | 11 |
 
 ## 词法与语法
 
@@ -188,4 +188,5 @@
 | ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | P5 验收与发布 | v1 必做 | — | 2,3,4 | [0567](../specs/active/0567-v1-release-evidence.md) [0807](../specs/active/0807-conformance-entry-command-evidence.md) [0808](../specs/active/0808-conformance-project-transform-evidence.md) [0809](../specs/active/0809-conformance-abort-oracle.md) [0820](../specs/active/0820-conformance-primary-diagnostic-ranges.md) [0884](../specs/active/0884-v2-feature-probes.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ◐ 部分 | V5 | README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子 | P5 验收与发布 | v1 必做 | — | — | [0902](../specs/active/0902-range-tour-cli-import.md) [0691](../specs/active/0691-box-payload-tour.md) [0700](../specs/active/0700-parse-setting-tour.md) [0737](../specs/active/0737-text-records-tour.md) [0741](../specs/active/0741-result-must-use-tour.md) [0816](../specs/active/0816-result-propagation-tour.md) [0888](../specs/active/0888-tour-numbers-text.md) |
 | ◐ 部分 | V6 | v1.0 发行：双宿主安装包、使用材料与已知限制 | P5 验收与发布 | v1 必做 | — | 6 | [0272](../archive/specs/0272-preview-candidate-package.md) [0722](../specs/active/0722-preview-uninstall-consistency.md) [0733](../specs/active/0733-preview-manager-initialization.md) [0745](../specs/active/0745-preview-management-lifecycle-evidence.md) [0750](../specs/active/0750-formal-release-lifecycle-gate.md) [0766](../specs/active/0766-preview-archive-snapshot-path.md) [0770](../specs/active/0770-preview-malformed-package-diagnostics.md) [0805](../specs/active/0805-preview-offline-verification.md) [0811](../specs/active/0811-offline-release-evidence.md) [0812](../specs/active/0812-linux-program-sanitizer-evidence.md) [0813](../specs/active/0813-actions-release-provenance.md) [0850](../specs/active/0850-program-sanitizer-witness-layout.md) [0851](../specs/active/0851-preview-archive-file-parent.md) [0853](../specs/active/0853-preview-command-environment-evidence.md) [0854](../specs/active/0854-program-sanitizer-export-command.md) [0856](../specs/active/0856-preview-bootstrap-platform-admission.md) [measurement-distribution](../proposals/measurement-distribution.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
-| ⏸ 延后 | X03 | 性能基线与正式分发（M5 其余） | X v1 之外 | v1.x | — | — | [measurement-distribution](../proposals/measurement-distribution.md) |
+| ▶ 进行中 | V7 | 用户程序编译与运行成本基线（手动报告） | P5 验收与发布 | v1 建议 | — | 6 | [0929](../specs/active/0929-program-performance-baseline.md) |
+| ⏸ 延后 | X03 | 正式分发及 M5 其余测量 | X v1 之外 | v1.x | — | — | [measurement-distribution](../proposals/measurement-distribution.md) |
