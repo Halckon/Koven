@@ -16,7 +16,9 @@ use super::{
 };
 
 mod computed_index_field;
+mod inout_array_actual;
 mod inout_array_assignment;
+mod inout_array_replace;
 mod mixed_rc_contract;
 mod mixed_string_when;
 mod nested_indexed_copy;

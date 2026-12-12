@@ -1,4 +1,4 @@
-//! Narrowed owned Result Err payloads use the same checked loan chain as class fields.
+//! Narrowed owned Result class payloads use the same checked loan chain as class fields.
 use super::*;
 use crate::ssa::model::{EntityId, LoanKind, PlaceAccess};
 
@@ -18,13 +18,36 @@ fun f(ok: Boolean): Int {
     }
 }
 "#;
+    assert_result_class_field_loan(SOURCE, 1);
+}
+
+#[test]
+fn result_success_field_refines_and_ends_inner_loan_first() {
+    const SOURCE: &str = r#"
+class Payload(val code: Int)
+fun result(ok: Boolean): Result<Payload, Int> {
+    if (ok) { return Ok(Payload(42)) }
+    return Err(17)
+}
+fun f(ok: Boolean): Int {
+    val r = result(ok)
+    return when (r) {
+        is Ok -> r.success.code
+        is Err -> r.error
+    }
+}
+"#;
+    assert_result_class_field_loan(SOURCE, 0);
+}
+
+fn lower_refined_result(source: &str) -> Program {
     let mut sources = SourceMap::new();
     let (result_id, std_result) = parsed(
         &mut sources,
         "result.ko",
         include_str!("../../../../lang-std/koven/core/result.ko"),
     );
-    let (source_id, file) = parsed(&mut sources, "p/main.ko", &format!("package p\n{SOURCE}"));
+    let (source_id, file) = parsed(&mut sources, "p/main.ko", &format!("package p\n{source}"));
     let inputs = [
         SourceUnitInput::new("std", "koven/core/result.ko", result_id, &std_result),
         SourceUnitInput::new("root", "p/main.ko", source_id, &file),
@@ -50,9 +73,14 @@ fun f(ok: Boolean): Int {
         routed.iter().any(|name| name.starts_with("koven.p.f.d")),
         "ordinary Unit must select Refine: {routed:?}"
     );
-    let (program, _) = result.expect("active Err projection lowers");
+    let (program, _) = result.expect("active Result projection lowers");
     crate::ssa::verify::verify_program(&program).expect("loans and tagged ownership verify");
     crate::llvm::render_verified_program(&program).expect("program lowers to LLVM");
+    program
+}
+
+fn assert_result_class_field_loan(source: &str, expected_variant: usize) {
+    let program = lower_refined_result(source);
     let function = program.modules[0]
         .functions
         .iter()
@@ -83,18 +111,18 @@ fun f(ok: Boolean): Int {
         kind: LoanKind::Shared,
     } = definition(EntityId::Loan(payload)).operation
     else {
-        panic!("field child borrows the Err payload loan")
+        panic!("field child borrows the active payload loan")
     };
     let Operation::FieldPlace {
         base: active_payload,
         ..
     } = definition(EntityId::Place(place)).operation
     else {
-        panic!("Err is borrowed through its actual field place")
+        panic!("the active payload is borrowed through its exact field place")
     };
     assert!(matches!(
         definition(EntityId::Place(active_payload)).operation,
-        Operation::TaggedPayloadPlace { .. }
+        Operation::TaggedPayloadPlace { variant, .. } if variant == expected_variant
     ));
     let pos = |operation| {
         instructions
@@ -109,5 +137,71 @@ fun f(ok: Boolean): Int {
     );
     assert!(
         pos(Operation::BorrowEnd { loan: *field }) < pos(Operation::BorrowEnd { loan: payload })
+    );
+}
+
+#[test]
+fn result_success_value_class_direct_field_copies_active_payload_then_projects() {
+    const SOURCE: &str = r#"
+value class Payload(val code: Int)
+fun result(ok: Boolean): Result<Payload, Int> {
+    if (ok) { return Ok(Payload(42)) }
+    return Err(17)
+}
+fun f(ok: Boolean): Int {
+    val r = result(ok)
+    return when (r) {
+        is Ok -> r.success.code
+        is Err -> r.error
+    }
+}
+"#;
+    let program = lower_refined_result(SOURCE);
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .expect("f");
+    let instructions = &function.instructions;
+    let [read] = instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::AggregateProject { .. }))
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("one outer inline field projection");
+    let Operation::AggregateProject {
+        aggregate,
+        field: 0,
+    } = read.operation
+    else {
+        panic!("value class field index")
+    };
+    let definition = |result| {
+        instructions
+            .iter()
+            .find(|i| i.results.as_slice() == [result])
+            .expect("SSA definition")
+    };
+    let Operation::Read {
+        source: PlaceAccess::Place(field),
+    } = definition(EntityId::Value(aggregate)).operation
+    else {
+        panic!("payload was copied, not moved")
+    };
+    let Operation::FieldPlace {
+        base: payload,
+        field: 0,
+    } = definition(EntityId::Place(field)).operation
+    else {
+        panic!("copy reads the declared Result payload field")
+    };
+    assert!(matches!(
+        definition(EntityId::Place(payload)).operation,
+        Operation::TaggedPayloadPlace { variant: 0, .. }
+    ));
+    assert!(
+        !instructions
+            .iter()
+            .any(|i| matches!(i.operation, Operation::TaggedTake { .. }))
     );
 }

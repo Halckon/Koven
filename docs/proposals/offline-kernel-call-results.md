@@ -73,7 +73,7 @@
 
 ### W 与 O（暂不做）
 
-- W：12 个函数都是标准库 `ranges.ko` 的包装，函数体只转发 `take(this, count)` 或内建范围操作，前端全部接受，语料中没有负例。投影它们需要把返回 carrier 的来源证明接入现有的借用返回路径，验证价值低，排在 C 之后再评估。
+- W：12 个函数都是标准库 `ranges.ko` 的包装，函数体只转发 `take(this, count)` 或内建范围操作，前端全部接受，语料中没有负例。投影它们需要把返回 carrier 的来源证明接入现有的借用返回路径，验证价值低，排在 C 之后再评估。已落地（剩余分组 2）：见开发计划“carrier 结果函数体”。
 - O：6 个前端负例是返回借用的来源证明（Guide 10 返回 origin），不是控制流冲突；其中两个（`wrapper-origin-wrong-leaf`、`wrapper-origin-wrong-branch`）已由独立的 `return_origin` 投影与 `origins` 测试覆盖。并入 `check_flow` 需要新的返回来源操作，另行设计。
 - U：前端以 L0164 报告未支持，宿主报告范围外即与前端一致，不做。
 

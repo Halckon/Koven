@@ -1,10 +1,10 @@
-# Conformance 强 Oracle 语义推导与 Guide v0.75 章节覆盖对账账本
+# Conformance 强 Oracle 语义推导与 Guide v0.76 章节覆盖对账账本
 
 > 本文件由 `python3 scripts/conformance_gate.py --init-expectations` 从 `conformance/expectations.json` 确定性生成，并由 `scripts/check_docs.py`（`DocsChecker.check_conformance_corpus`）与 `scripts/tests/test_conformance_gate.py` 自动校验同步。
 
-## 1. Guide v0.75 章节覆盖与正/负向极性汇总（182 Probes）
+## 1. Guide v0.76 章节覆盖与正/负向极性汇总（182 Probes）
 
-| Guide v0.75 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
+| Guide v0.76 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
 |---|---:|---:|---:|---:|---:|---:|---|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 6 | 5 | 1 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
@@ -14,12 +14,12 @@
 | [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | 20 | 18 | 2 | 0 | 0 | 20 / 20 | `both_positive_and_negative` |
 | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 10 | 9 | 1 | 0 | 0 | 10 / 10 | `both_positive_and_negative` |
 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | 18 | 17 | 1 | 0 | 0 | 18 / 18 | `both_positive_and_negative` |
-| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 18 | 14 | 2 | 1 | 1 | 17 / 18 | `both_positive_and_negative` |
+| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 18 | 15 | 2 | 1 | 0 | 18 / 18 | `both_positive_and_negative` |
 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 10 | 7 | 3 | 0 | 0 | 10 / 10 | `both_positive_and_negative` |
 | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 7 | 6 | 1 | 0 | 0 | 7 / 7 | `both_positive_and_negative` |
 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 48 | 47 | 1 | 0 | 0 | 48 / 48 | `both_positive_and_negative` |
 | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 11 | 9 | 1 | 0 | 1 | 10 / 11 | `both_positive_and_negative` |
-| **合计** | **182** | **155** | **21** | **4** | **2** | **180 / 182** | **13 双极性 / 0 仅正向** |
+| **合计** | **182** | **156** | **21** | **4** | **1** | **181 / 182** | **13 双极性 / 0 仅正向** |
 
 - **正/负向双极性覆盖章节（13 / 13）**：`01-lexical.md`, `02-names-files-packages.md`, `03-types-generics.md`, `04-expressions-operators.md`, `05-declarations-callables.md`, `06-blocks-control-flow.md`, `07-calls-lambdas-closures.md`, `08-class-family-members.md`, `09-nullability-errors.md`, `10-ownership-borrowing-drop.md`, `11-copyability-layout-construction.md`, `12-collections-destructuring.md`, `13-program-runtime-standard-library.md`（同时具备 `run_ok` 正向运行探针与 `compile_fail` / `runtime_abort` 负向拒绝或中止探针）。
 - **仅正向覆盖章节（0 / 13，待后续补充独立负向诊断探针）**：（当前语料库内仅有 `run_ok` 与 `known_unimplemented` 探针，尚无独立 `compile_fail` / `runtime_abort` 探针）。
@@ -105,7 +105,7 @@
 | `v046_spec_contract` | Guide v0.46 语法/语义变更或 `baseline-aef3f4f8.tsv` 之后合入的 Spec 合同覆盖（`V046_PROBE_OVERRIDES`） | 54 | 0 | `compile_fail`: 1, `run_ok`: 50, `runtime_abort`: 3 |
 | `baseline_diagnostic_audited` | 前端负向诊断码契约确认（`error[Lxxxx]` + `diagnostic.rs::codes` 符号匹配） | 11 | 0 | `compile_fail`: 11 |
 | `baseline_unimplemented_audited` | 已知未实现特性边界确认（绑定 `target_stdout` 与 `v1.json` 路线图阻塞项） | 1 | 0 | `known_unimplemented`: 1 |
-| `post_baseline_audited` | 后基线新增 Guide v0.46/v0.47 与 V2 负向探针（`z` 批次，不改写冻结 `baseline-aef3f4f8.tsv`） | 28 | 0 | `compile_fail`: 9, `known_unimplemented`: 1, `run_ok`: 17, `runtime_abort`: 1 |
+| `post_baseline_audited` | 后基线新增 Guide v0.46/v0.47 与 V2 负向探针（`z` 批次，不改写冻结 `baseline-aef3f4f8.tsv`） | 28 | 0 | `compile_fail`: 9, `run_ok`: 18, `runtime_abort`: 1 |
 | `expected_txt_file` | V1 验收程序独立 `expected.txt` 黄金标准输出文件绑定（SHA-256 + 行数/字节数校验） | 0 | 10 | `run_ok`: 10 |
 
 ### 1.5 标准输出规模与多行形态分布矩阵（`expected_lines` / `expected_bytes`）
@@ -131,9 +131,9 @@
 | `w` | Map/MutableMap：遍历顺序、覆盖与删除、遍历中的跳转与借用 | 19 | 18 | 1 | 0 | 0 | 19 / 19 | `all_passed` |
 | `x` | nullable class、String nullable 返回与条件中的借用实参复测 | 3 | 3 | 0 | 0 | 0 | 3 / 3 | `all_passed` |
 | `y` | `koven.algorithms` 的 `take` 与 N1a 范围借用 | 6 | 5 | 1 | 0 | 0 | 6 / 6 | `all_passed` |
-| `z` | Guide v0.46/v0.47 增量与 V2 负向覆盖补齐（后基线新增） | 28 | 17 | 9 | 1 | 1 | 27 / 28 | `partial` |
+| `z` | Guide v0.46/v0.47 增量与 V2 负向覆盖补齐（后基线新增） | 28 | 18 | 9 | 1 | 0 | 28 / 28 | `all_passed` |
 | `e` | enum subject `when` 在 compilation-unit 管线中的回退（E2 门槛） | 4 | 4 | 0 | 0 | 0 | 4 / 4 | `all_passed` |
-| **合计** | **12 个演进批次** | **182** | **155** | **21** | **4** | **2** | **180 / 182** | **10 全通过 / 2 部分通过** |
+| **合计** | **12 个演进批次** | **182** | **156** | **21** | **4** | **1** | **181 / 182** | **11 全通过 / 1 部分通过** |
 
 ### 1.7 未实现允许记号（`allowed_markers`）与编译阶段分布矩阵（9 Markers）
 
@@ -144,7 +144,7 @@
 | `FE:L0085` | Phase 2 运算符类型 | 前端操作数或协议约束尚未接入（`INVALID_OPERAND_TYPES`） | 0 | 0 | 0 |
 | `FE:L0148` | Phase 2 导入解析 | 前端标准库包路径或导入目标尚未实现（`UNRESOLVED_IMPORT_TARGET`） | 0 | 0 | 0 |
 | `FE:L0161` | Phase 2 值语义约束 | 前端自动推导 `Hashable` 等值语义协议约束尚未接入（`HASHABLE_TYPE_ARGUMENT_BOUND`） | 0 | 0 | 0 |
-| `FE:L0165` | Phase 2 最终类型准入 | 前端最终类型消费准入显式拦截（`FINAL_TYPE_ANALYSIS_INCOMPLETE`） | 0 | 1 | 0 |
+| `FE:L0165` | Phase 2 最终类型准入 | 前端最终类型消费准入显式拦截（`FINAL_TYPE_ANALYSIS_INCOMPLETE`） | 0 | 0 | 0 |
 | `BE:UnsupportedNode` | Phase 4 SSA Lowering | 后端 SSA 构建阶段尚未支持的语法或语义节点 | 0 | 1 | 0 |
 | `BE:UnsupportedSource` | Phase 4 Native Object | 后端原生目标文件生成阶段尚未支持的调用来源 | 0 | 0 | 0 |
 | `BE:MissingFact` | Phase 3/4 事实交接 | 前端到后端 lowering 所需的所有权或类型事实尚未完备 | 0 | 1 | 0 |
@@ -169,7 +169,7 @@
 | [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | Block 与控制流 | 18 | 2 (`FE:L0112`, `FE:L0089`) | 0 | - | - | `v2_probe_ready` |
 | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 调用、Lambda 与 Closure | 9 | 1 (`FE:L0138`) | 0 | - | `query_pipeline` | `v2_probe_ready` |
 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | Class Family、成员与 Receiver | 17 | 1 (`FE:L0117`) | 0 | - | `raii_state_machine` | `v2_probe_ready` |
-| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 空安全与错误值 | 14 | 3 (`abort:boom`, `FE:L0085`, `FE:L0171`) | 1 (`z27_safe_call`) | `N03` | `config_parse` | `blocked_by_roadmap` |
+| [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 空安全与错误值 | 15 | 3 (`abort:boom`, `FE:L0085`, `FE:L0171`) | 0 | - | `config_parse` | `v2_probe_ready` |
 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 所有权、借用与析构 | 7 | 3 (`FE:L0133`, `FE:L0132`, `FE:L0164`, `FE:L0162`) | 0 | - | `dag_refcount`, `linked_stack` | `v2_probe_ready` |
 | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | Copyable、布局、构造与结构移动 | 6 | 1 (`FE:L0042`) | 0 | - | `expr_eval` | `v2_probe_ready` |
 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 集合、索引与解构 | 47 | 1 (`FE:L0135`) | 0 | - | `word_count` | `v2_probe_ready` |
@@ -203,7 +203,7 @@
 
 ### 1.12 语料库源码规模、LF 尾换行卫生契约与章节源码分布汇总
 
-| Guide v0.75 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
+| Guide v0.76 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
 |---|---|---:|---:|---|---:|---:|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 词法 | 6 | 23 行 / 623 B | - | 0 行 / 0 B | 23 行 / 623 B |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 名称、文件、Package 与 Import | 6 | 8 行 / 584 B | - | 0 行 / 0 B | 8 行 / 584 B |
@@ -243,7 +243,7 @@
 | **控制流** | 2 | [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | block/block element 与 `if`/`when`/`while`/`for`/`loop`/jump | 20 / 20 | `all_passed` |
 | **调用与 Lambda** | 4 | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | lambda literal、尾 lambda、隐式 `it` 与自动 Borrow/`&` 调用实参 | 10 / 10 | `all_passed` |
 | **类型声明** | 3 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | class/value/interface/enum/object/companion、receiver marker 与 `by` 委托 | 18 / 18 | `all_passed` |
-| **空安全与错误** | 2 | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | `?:`/`!!`/nullable/`error()` 与 postfix `?`/`Result<T, E>` | 17 / 18 | `partial` |
+| **空安全与错误** | 2 | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | `?:`/`!!`/nullable/`error()` 与 postfix `?`/`Result<T, E>` | 18 / 18 | `all_passed` |
 | **所有权** | 1 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | Value/Borrow/Inout、loan 与调用期借用/ASAP 析构 | 10 / 10 | `all_passed` |
 | **普通借用结果** | 1 | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `: borrow T from source` 与 `borrow val` 显式局部绑定 | 10 / 10 | `all_passed` |
 | **构造** | 1 | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | class/value/enum 名义值与 Intrinsic `Box` 构造 | 7 / 7 | `all_passed` |
@@ -256,7 +256,7 @@
 
 | 双模式变换分组 (`cohort`) | 分组语义与文件头特征 | 条目数量 | 双模式能力通过 (`capability_passed`) | 关联条目 / 代表性样本 |
 |---|---|---:|---:|---|
-| `probes_default_prelude` | 无显式 `import` 探针（默认内建环境） | 173 | 171 / 173 | `p01_int_print`..`x03_if_call_borrow_arg`, `y02_take_no_import` (FE:L0080) |
+| `probes_default_prelude` | 无显式 `import` 探针（默认内建环境） | 173 | 172 / 173 | `p01_int_print`..`x03_if_call_borrow_arg`, `y02_take_no_import` (FE:L0080) |
 | `probes_explicit_import` | 含显式 `import koven.algorithms.take` 探针 | 9 | 9 / 9 | `y01_import_take_for_sum`, `y03_method_take_for`, `y04_take_for_println`, `y05_take_borrow_val_call`, `y06_take_borrow_val_for`, `z06_text_lines_split`, `z07_io_path_join`, `z12_stderr_write`, `z13_math_basics` |
 | `acceptance_programs` | V1 多函数/多类型验收程序（`programs/<name>/main.ko`） | 10 | 10 / 10 | `config_parse`, `dag_refcount`, `expr_eval`, `linked_stack`, `query_pipeline`, `raii_state_machine`, `text_log_summary`, `varint_codec`, `word_count`, `worker_pipeline` |
 
@@ -295,19 +295,17 @@
 | `word_count` | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 8 / 8 | `p02_interp`, `p15_elvis`, `p19_mutablelist`, `p31_string_ops`, `q08_enum_string_payload`, `w01_map_for_sum`, `w02_map_for_order`, `w11_word_count` |  |  |
 | `worker_pipeline` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 4 / 5 | `p02_interp`, `p18_move_closure`, `p31_string_ops`, `z09_named_destructure` | `p27_thread` |  |
 
-## 3. 2 个 `known_unimplemented` Probe 按路线图阻塞项（`v1.json`）归类对账
+## 3. 1 个 `known_unimplemented` Probe 按路线图阻塞项（`v1.json`）归类对账
 
 | 路线图条目 ID | 路线图条目标题 | 状态 | 关联 Probe 总数 | 阻塞的 Probe 列表 |
 |---|---|---|---:|---|
-| `N03` | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | `partial` | 1 | `z27_safe_call` |
 | `N04` | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | `partial` | 1 | `p27_thread` |
 | `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `partial` | 1 | `p27_thread` |
 
-### 3.1 路线图阻塞项解封收益分析（单阻塞独立解封 vs 联合阻塞与 P2 门槛贡献，3 Blockers）
+### 3.1 路线图阻塞项解封收益分析（单阻塞独立解封 vs 联合阻塞与 P2 门槛贡献，2 Blockers）
 
 | 路线图条目 | 阶段 | 状态 | 独立解封 Probe (`sole_probes`) | 联合阻塞 Probe (`co_probes`) | P2 A 组贡献数 | 关联 V1 验收程序 |
 |---|---|---|---|---|---:|---|
-| `N03` | `P2` | `partial` | 1 (`z27_safe_call`) | 0 | 0 | - |
 | `N04` | `P2` | `partial` | 0 | 1 (`p27_thread`) | 1 | - |
 | `T1` | `P4` | `partial` | 0 | 1 (`p27_thread`) | 1 | - |
 
@@ -315,7 +313,7 @@
 
 | 阶段里程碑 | 阶段核心目标 | 本阶段清零阻塞项 | 本阶段新增解封 Probe | 累计能力通过 (`capability_passed`) | P2 A 组可运行 (`≥ 70 / 74`) | V1 验收程序就绪 |
 |---|---|---|---|---:|---:|---:|
-| **P2 完成** | Native 后端能力补齐（泛型、可空/Result `?`、闭包、浮点/字符与接口分派） | `N03`, `N04` | +1 (`z27_safe_call`) | **181 / 182** | **72 / 74** | **10 / 10** |
+| **P2 完成** | Native 后端能力补齐（泛型、可空/Result `?`、闭包、浮点/字符与接口分派） | `N04` | 0 | **181 / 182** | **72 / 74** | **10 / 10** |
 | **P3 完成** | 语言糖、协议与标准库收口（闭包可变捕获、Equatable/Display 插值、位运算、多载荷 enum 与 Pair/to） | - | 0 | **181 / 182** | **72 / 74** | **10 / 10** |
 | **P4 完成** | 并发与扩展（原生线程 thread 与 JoinHandle） | `T1` | +1 (`p27_thread`) | **182 / 182** | **73 / 74** | **10 / 10** |
 
@@ -327,27 +325,26 @@
 | `control` | 多载荷与递归 enum 构造及 `when` 解构分派 (`L7`, `N02`) |  |  | 0 | 0 |
 | `closures` | 函数引用 `::fn` 与移动闭包调用 (`N04`) | `Phase 2`, `Phase 3`, `Phase 4` | `N04` | 1 | 0 |
 | `classes` | 泛型 Interface 上界分派与匿名 `companion` 关联调用 (`N06`) |  |  | 0 | 0 |
-| `errors` | 可空链式访问、Elvis `?:` 与 `Result` `?` 传播 (`N03`, `N08`) | `Phase 2`, `Phase 3`, `Phase 4` | `N03` | 1 | 0 |
+| `errors` | 可空链式访问、Elvis `?:` 与 `Result` `?` 传播 (`N03`, `N08`) |  |  | 0 | 0 |
 | `ownership` | 嵌套泛型 class 字段借用、可变写入与所有权证明 (`N01`) |  |  | 0 | 0 |
 | `collections` | 内建 `Pair` 构造与中缀 `to` 糖 (`S6`) |  |  | 0 | 0 |
 | `text-io` | `Display` 协议与字符串插值求值 (`L2`) |  |  | 0 | 0 |
 | `stdlib` | 递归堆分配容器 `Box<T>` 与原生线程 `thread`/`JoinHandle` (`N07`, `T1`) | `Phase 2`, `Phase 3`, `Phase 4`, `Phase 5` | `T1` | 1 | 0 |
 
-### 3.4 2 个 `known_unimplemented` Probe 晋升契约与目标输出（`target_stdout`）对账表
+### 3.4 1 个 `known_unimplemented` Probe 晋升契约与目标输出（`target_stdout`）对账表
 
 | Probe | Guide 章节 | P2 分组 | 基线记号 | 允许记号 (`allowed_markers`) | 路线图阻塞项 | 目标输出 (`target_stdout`) | 规模 |
 |---|---|:---:|---|---|---|---|---:|
 | `p27_thread` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | `A` | `FE:L0080` | `FE:L0080`, `BE:UnsupportedNode`, `BE:MissingFact` | `T1`, `N04` | `thread\n` | 1L / 7B |
-| `z27_safe_call` | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | `-` | `POST_BASELINE` | `FE:L0165` | `N03` | `safe-call\n` | 1L / 10B |
 
 ### 3.5 编译器阶段（`Phase 2` – `Phase 5`）负向契约与未实现阻塞全景矩阵
 
 | 编译器阶段 | 阶段职责范围 | 已生效负向 Probe 数 | 覆盖负向契约 (`FE:Lxxxx` / `abort`) | 关联路线图阻塞项 | 阻塞 Probe 数 | 阻塞 Program 数 |
 |---|---|---:|---|---|---:|---:|
 | **Phase 1 词法与语法解析** | Lexer 词法扫描、Parser AST 构建与恢复契约 (`crates/lang-frontend/src/{lexer,parser}`) | 2 | `FE:L0008`, `FE:L0042` | - | 0 | 0 |
-| **Phase 2 前端名称与类型** | 名称解析、类型检查、运算符/协议约束与最终类型准入 (`crates/lang-frontend/src/type_checking`) | 15 | `FE:L0084`, `FE:L0167`, `FE:L0112`, `FE:L0080`, `FE:L0085`, `FE:L0089`, `FE:L0117`, `FE:L0150`, `FE:L0171`, `FE:L0088`, `FE:L0162` | `N03`, `N04`, `T1` | 2 | 0 |
-| **Phase 3 所有权与析构** | 借用冲突、部分移动、生命周期证明与逆序 `deinit` 调度 (`crates/lang-frontend/src/ownership`) | 4 | `FE:L0133`, `FE:L0132`, `FE:L0164`, `FE:L0135`, `FE:L0138` | `N03`, `N04`, `T1` | 2 | 0 |
-| **Phase 4 SSA / LLVM / Runtime** | SSA 构建、所有权校验、LLVM IR 生成、原生链接与 `abort` 合同 (`crates/lang-codegen`) | 4 | `abort:integer overflow in +`, `abort:boom`, `abort:value out of range for ULong`, `abort:value out of range for Int` | `N03`, `N04`, `T1` | 2 | 0 |
+| **Phase 2 前端名称与类型** | 名称解析、类型检查、运算符/协议约束与最终类型准入 (`crates/lang-frontend/src/type_checking`) | 15 | `FE:L0084`, `FE:L0167`, `FE:L0112`, `FE:L0080`, `FE:L0085`, `FE:L0089`, `FE:L0117`, `FE:L0150`, `FE:L0171`, `FE:L0088`, `FE:L0162` | `N04`, `T1` | 1 | 0 |
+| **Phase 3 所有权与析构** | 借用冲突、部分移动、生命周期证明与逆序 `deinit` 调度 (`crates/lang-frontend/src/ownership`) | 4 | `FE:L0133`, `FE:L0132`, `FE:L0164`, `FE:L0135`, `FE:L0138` | `N04`, `T1` | 1 | 0 |
+| **Phase 4 SSA / LLVM / Runtime** | SSA 构建、所有权校验、LLVM IR 生成、原生链接与 `abort` 合同 (`crates/lang-codegen`) | 4 | `abort:integer overflow in +`, `abort:boom`, `abort:value out of range for ULong`, `abort:value out of range for Int` | `N04`, `T1` | 1 | 0 |
 | **Phase 5 标准库与并发** | 内建容器、文本/数值协议、`Box`/`Rc` 与原生线程运行时 (`crates/lang-std`) | 0 | - | `T1` | 1 | 0 |
 
 ## 4. 154 个 Probe 逐项强 Oracle 与语义推导账本
@@ -534,5 +531,5 @@
 | `z24_interp_scalar_display` | [01-lexical.md](../docs/guide/01-lexical.md) | `run_ok` | `post_baseline_audited` | `interp-scalar\n` | Guide 01/04 / L2 scalar Display interpolation formats Int, Double, and Boolean into '42:1.5:true' and prints 'interp-scalar' |
 | `z25_float_arith` | [03-types-generics.md](../docs/guide/03-types-generics.md) | `run_ok` | `post_baseline_audited` | `float\n` | Guide 03 / N05 32-bit Float arithmetic 1.5f + 2.5f == 4.0f holds and prints 'float' |
 | `z26_mut_capture_multi_call` | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | `run_ok` | `post_baseline_audited` | `mut-loop\n` | Guide 07 / S1 synchronous non-escaping mutating closure invoked twice via higher-order runTwice updates x to 2 and prints 'mut-loop' |
-| `z27_safe_call` | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | `known_unimplemented` | `post_baseline_audited` | `FE:L0165` → target `safe-call\n` | Guide 09 / N03 safe call `n?.v` yields 5 for N(5) and null for null, printing 'safe-call' (blocked by N03) |
+| `z27_safe_call` | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | `run_ok` | `post_baseline_audited` | `safe-call\n` | Guide 09 v0.76 and SPEC-0931: safe call `n?.v` through a borrowed nullable parameter yields 5 for N(5) and null for null, printing 'safe-call' |
 | `z28_box_unbox` | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | `run_ok` | `post_baseline_audited` | `unbox\n` | Guide 11 / L8 `Box(V(7)).unbox().n == 7` moves the boxed value out and prints 'unbox' |

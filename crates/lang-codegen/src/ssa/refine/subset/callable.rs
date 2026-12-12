@@ -569,7 +569,7 @@ impl Checker<'_, '_> {
             return active.then_some(field_ty);
         }
         if allow_local_root
-            && self.inputs.owned_local_result_error_class(id, field_ty) == Some(projection)
+            && self.inputs.owned_local_result_class_payload(id, field_ty) == Some(projection)
             && self.borrowed_enum_payload(projection) == Some(true)
         {
             self.migrated = true;

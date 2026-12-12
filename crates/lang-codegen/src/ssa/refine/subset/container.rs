@@ -392,7 +392,7 @@ impl Checker<'_, '_> {
         let element_ty = self.c(place_desc.element_type());
         let inout_array = self
             .inputs
-            .inout_array_assignment(target_id)
+            .inout_array_element_formal(target_id)
             .is_some_and(|owner| self.known.contains(&owner));
         if !place_desc.is_mutable()
             || place_desc.receiver().source_unit() != self.inputs.source_unit
@@ -661,7 +661,7 @@ impl Checker<'_, '_> {
         mode_ok.then_some(symbol)
     }
 
-    fn named_container_binding(
+    pub(super) fn named_container_binding(
         &self,
         expression: ExpressionId,
         container_ty: UnitTypeId,

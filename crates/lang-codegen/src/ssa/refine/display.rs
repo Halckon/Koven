@@ -17,6 +17,12 @@ use lang_frontend::{
 
 use super::RefineInputs;
 
+enum ResultCaseScope {
+    Err,
+    Ok,
+    Both,
+}
+
 impl RefineInputs<'_> {
     pub(super) fn shared_display_receiver(
         &self,
@@ -257,17 +263,18 @@ impl RefineInputs<'_> {
         operand: UnitExpressionId,
         ty: UnitTypeId,
     ) -> Option<UnitAggregateProjectionDescriptor> {
-        self.owned_result_error_payload(operand, ty)
+        self.owned_result_payload(operand, ty, Copyability::MoveOnly, ResultCaseScope::Err)
             .map(|(projection, _)| projection)
     }
 
     /// An active class payload in a named owned local, read without moving it.
-    pub(super) fn owned_local_result_error_class(
+    pub(super) fn owned_local_result_class_payload(
         &self,
         operand: UnitExpressionId,
         ty: UnitTypeId,
     ) -> Option<UnitAggregateProjectionDescriptor> {
-        let (projection, symbol) = self.owned_result_error_payload(operand, ty)?;
+        let (projection, symbol) =
+            self.owned_result_payload(operand, ty, Copyability::MoveOnly, ResultCaseScope::Both)?;
         let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(ty)? else {
             return None;
         };
@@ -286,15 +293,49 @@ impl RefineInputs<'_> {
             .then_some(projection)
     }
 
-    fn owned_result_error_payload(
+    /// A Copyable Result.Ok contains one concrete inline value-class snapshot.
+    pub(super) fn owned_local_result_success_value_class(
         &self,
         operand: UnitExpressionId,
         ty: UnitTypeId,
+    ) -> bool {
+        let Some((_, symbol)) =
+            self.owned_result_payload(operand, ty, Copyability::Copyable, ResultCaseScope::Ok)
+        else {
+            return false;
+        };
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = self.typed.types().get(ty)
+        else {
+            return false;
+        };
+        arguments.is_empty()
+            && self
+                .owned
+                .formed_owned_locals()
+                .binary_search(&symbol)
+                .is_ok()
+            && self
+                .typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|nominal| nominal.kind() == NominalKind::ValueClass)
+    }
+
+    fn owned_result_payload(
+        &self,
+        operand: UnitExpressionId,
+        ty: UnitTypeId,
+        copyability: Copyability,
+        cases: ResultCaseScope,
     ) -> Option<(UnitAggregateProjectionDescriptor, UnitSymbolId)> {
         let types = self.typed.types();
         if operand.source_unit() != self.source_unit
             || !matches!(types.get(ty), Some(UnitTypeKind::Nominal { .. }))
-            || self.typed.copyability(ty) != Copyability::MoveOnly
+            || self.typed.copyability(ty) != copyability
         {
             return None;
         }
@@ -322,21 +363,32 @@ impl RefineInputs<'_> {
         else {
             return None;
         };
-        let [_, error] = arguments.as_slice() else {
+        let [success, error] = arguments.as_slice() else {
             return None;
         };
-        if Some(*declaration) != self.names.builtin_result_declaration() || *error != ty {
+        if Some(*declaration) != self.names.builtin_result_declaration()
+            || (copyability == Copyability::Copyable
+                && self.typed.copyability(carrier) != Copyability::Copyable)
+        {
             return None;
         }
-        let err = self
+        let variant = self
             .typed
             .signatures()
             .declaration(*declaration)?
             .nominal()?
             .enum_cases()
             .iter()
-            .find(|variant| variant.type_symbol() == *case && variant.name() == "Err")?;
-        let [field] = err.payloads() else {
+            .find(|variant| variant.type_symbol() == *case)?;
+        let selected = match (variant.name(), cases) {
+            ("Ok", ResultCaseScope::Ok | ResultCaseScope::Both) => *success,
+            ("Err", ResultCaseScope::Err | ResultCaseScope::Both) => *error,
+            _ => return None,
+        };
+        if selected != ty {
+            return None;
+        }
+        let [field] = variant.payloads() else {
             return None;
         };
         let owner = crate::ssa::borrow_result_support::ungroup(

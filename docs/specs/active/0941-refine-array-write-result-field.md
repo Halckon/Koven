@@ -1,4 +1,4 @@
-# SPEC-0931：借入数组写入与活动 Result 字段的 Refine 支持
+# SPEC-0941：借入数组写入与活动 Result 字段的 Refine 支持
 
 > **性质**：实现合同与验收账本 · **状态**：in-progress · **读取时机**：维护 Unit SSA 的顺序容器写入与 Result 活动载荷字段路径时 · **唯一真源**：本实现切片
 

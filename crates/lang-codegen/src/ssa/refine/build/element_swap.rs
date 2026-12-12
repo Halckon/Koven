@@ -4,7 +4,7 @@ use crate::ssa::{
     model::{EntityType, LoanKind, SsaTypeId},
     refine::{
         body::{ROp, Slot},
-        element_swap::{BorrowedReplace, SwapOperand},
+        element_swap::{BorrowedReplace, ElementOperand, SwapOperand},
     },
 };
 use lang_frontend::{
@@ -79,20 +79,9 @@ impl Builder<'_, '_> {
                 }
                 SwapOperand::Element(element) => element,
             };
-            // Evaluate the receiver before the index, as for an ordinary element place.
-            let owner = self
-                .inout_loan(operand.owner)
-                .or_else(|| self.bindings.get(&operand.owner).copied())
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            let index = self.lower_index_with_receiver(operand.index, &[], IndexReceiver::Other)?;
-            let (Some(index), Some(begin)) = (index, operand.begin) else {
-                return if index.is_none() && operand.begin.is_none() {
-                    Ok(Lowered::Diverged)
-                } else {
-                    Err(error(LoweringErrorKind::InvalidModel, span))
-                };
+            let Some(loan) = self.borrow_exclusive_container_element(operand, target, span)? else {
+                return Ok(Lowered::Diverged);
             };
-            let loan = self.borrow_exclusive_element(owner, index, target, begin)?;
             self.pending_call_loans.push(loan);
         }
         let [left, right] = self.pending_call_loans[boundary..] else {
@@ -115,6 +104,63 @@ impl Builder<'_, '_> {
         Ok(Lowered::Unit)
     }
 
+    // Evaluate the receiver before the index, as for an ordinary element place.
+    // Both swap and ordinary calls use this checked child-loan materializer.
+    pub(super) fn borrow_exclusive_container_element(
+        &mut self,
+        operand: ElementOperand,
+        target: SsaTypeId,
+        span: Span,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let owner = self
+            .inout_loan(operand.owner)
+            .or_else(|| self.bindings.get(&operand.owner).copied())
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let index = self.lower_index_with_receiver(operand.index, &[], IndexReceiver::Other)?;
+        let (Some(index), Some(begin)) = (index, operand.begin) else {
+            return if index.is_none() && operand.begin.is_none() {
+                Ok(None)
+            } else {
+                Err(error(LoweringErrorKind::InvalidModel, span))
+            };
+        };
+        Ok(Some(
+            self.borrow_exclusive_element(owner, index, target, begin)?,
+        ))
+    }
+
+    pub(super) fn replace_inout_array_element(
+        &mut self,
+        id: UnitExpressionId,
+        operand: ElementOperand,
+        replacement: ExpressionId,
+        value_ty: UnitTypeId,
+        target: SsaTypeId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let boundary = self.pending_call_loans.len();
+        let Some(loan) = self.borrow_exclusive_container_element(operand, target, span)? else {
+            return Ok(Lowered::Diverged);
+        };
+        // The first call operand already protects this exact place. A terminal
+        // RHS releases the same child through normal pending-call cleanup.
+        self.pending_call_loans.push(loan);
+        let Some(value) = self.required(replacement)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let value = self.adapt(value, replacement, value_ty)?;
+        self.deliver(replacement);
+        if self.pending_call_loans.get(boundary..) != Some(&[loan]) {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        let old = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
+        self.push(ROp::LoanMutate { loan, value }, Vec::new(), span)?;
+        self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        self.pending_call_loans.truncate(boundary);
+        self.drops(UnitDropPoint::CallReturn(id))?;
+        Ok(Lowered::Value(old))
+    }
+
     pub(super) fn element_assignment(
         &mut self,
         assignment: ExpressionId,
@@ -133,7 +179,11 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
         let inout_array = if let Some(parent) = self.inout_loan(symbol) {
-            if self.inputs.inout_array_assignment(self.unit(root_target)) != Some(symbol) {
+            if self
+                .inputs
+                .inout_array_element_formal(self.unit(root_target))
+                != Some(symbol)
+            {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             Some(parent)

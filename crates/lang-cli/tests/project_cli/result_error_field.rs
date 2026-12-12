@@ -1,4 +1,4 @@
-//! Ordinary single-file and project Result.Err nominal field reads.
+//! Ordinary single-file and project reads of a nominal Result payload field.
 use super::{OsStr, TestProject, run};
 
 const TYPES: &str = r#"
@@ -24,11 +24,11 @@ fun main(): Unit {
 }
 "#;
 
-fn run_both(name: &str, source: &str) -> [std::process::Output; 2] {
+fn run_both(name: &str, types: &str, source: &str) -> [std::process::Output; 2] {
     let project = TestProject::create(name);
     let manifest = project.manifest(&["src"]);
-    project.write("single.ko", &format!("{TYPES}\n{source}"));
-    project.write("src/app/ResultSource.ko", &format!("package app\n{TYPES}"));
+    project.write("single.ko", &format!("{types}\n{source}"));
+    project.write("src/app/ResultSource.ko", &format!("package app\n{types}"));
     project.write("src/app/Main.ko", &format!("package app\n{source}"));
     let single = project.join("single.ko");
     [
@@ -45,7 +45,7 @@ fn run_both(name: &str, source: &str) -> [std::process::Output; 2] {
 
 #[test]
 fn result_error_field_reads_only_the_active_case_in_both_entry_modes() {
-    for output in run_both("active-result-error-field", MAIN) {
+    for output in run_both("active-result-error-field", TYPES, MAIN) {
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert_eq!(output.stdout, b"ok\n");
         assert!(output.stderr.is_empty(), "{output:?}");
@@ -55,7 +55,85 @@ fn result_error_field_reads_only_the_active_case_in_both_entry_modes() {
 #[test]
 fn result_error_field_is_rejected_in_the_ok_case_in_both_entry_modes() {
     let wrong = MAIN.replace("is Ok -> r.success", "is Ok -> r.error.code");
-    for output in run_both("inactive-result-error-field", &wrong) {
+    for output in run_both("inactive-result-error-field", TYPES, &wrong) {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("L0165"), "{stderr}");
+    }
+}
+
+const SUCCESS_TYPES: &str = r#"
+class Payload(val code: Int)
+fun result(ok: Boolean): Result<Payload, Int> {
+    if (ok) { return Ok(Payload(42)) }
+    return Err(17)
+}
+"#;
+const SUCCESS_MAIN: &str = r#"
+fun read(ok: Boolean): Int {
+    val r = result(ok)
+    return when (r) {
+        is Ok -> r.success.code
+        is Err -> r.error
+    }
+}
+fun main(): Unit {
+    val good = read(true)
+    val bad = read(false)
+    if (good != 42 || bad != 17) { error("wrong active Result payload") }
+    println("ok")
+}
+"#;
+
+#[test]
+fn result_success_field_reads_only_the_active_case_in_both_entry_modes() {
+    for output in run_both("active-result-success-field", SUCCESS_TYPES, SUCCESS_MAIN) {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, b"ok\n");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
+fn result_success_field_rejects_inactive_and_move_out_in_both_entry_modes() {
+    let inactive = SUCCESS_MAIN.replace("is Err -> r.error", "is Err -> r.success.code");
+    let consuming = format!(
+        "fun consume(own p: Payload): Int = p.code\n{}",
+        SUCCESS_MAIN.replace("is Ok -> r.success.code", "is Ok -> consume(r.success)")
+    );
+    for (fixture, source, diagnostic) in [
+        ("inactive-result-success-field", inactive, "L0165"),
+        ("consume-result-success-payload", consuming, "L0132"),
+    ] {
+        for output in run_both(fixture, SUCCESS_TYPES, &source) {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(diagnostic), "{stderr}");
+        }
+    }
+}
+
+#[test]
+fn result_success_value_class_direct_and_snapshot_fields_agree_in_both_entry_modes() {
+    let types = SUCCESS_TYPES.replace("class Payload", "value class Payload");
+    let snapshot = SUCCESS_MAIN.replace(
+        "is Ok -> r.success.code",
+        "is Ok -> { val active = r.success; active.code }",
+    );
+    for (fixture, source) in [
+        ("result-value-class-direct-field", SUCCESS_MAIN),
+        ("result-value-class-snapshot-field", &snapshot),
+    ] {
+        for output in run_both(fixture, &types, source) {
+            assert_eq!(output.status.code(), Some(0), "{output:?}");
+            assert_eq!(output.stdout, b"ok\n");
+            assert!(output.stderr.is_empty(), "{output:?}");
+        }
+    }
+    let inactive = SUCCESS_MAIN.replace("is Err -> r.error", "is Err -> r.success.code");
+    for output in run_both("result-value-class-inactive-field", &types, &inactive) {
         assert!(!output.status.success(), "{output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);

@@ -13,10 +13,12 @@ mod copyable;
 mod expr;
 mod field_arg;
 mod lambda_body;
+mod producer;
 mod write;
 
 use crate::host::{
     bytes, function, function_in_source, type_class, with_source, with_standard_source,
+    with_trusted_ranges,
 };
 use crate::output_host::Source;
 use koven_offline_kernel::Failure;
@@ -30,8 +32,8 @@ use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
-        Expression, ForBinding, FunctionBody, FunctionForm, FunctionResultSource, Item, NameMarker,
-        ParameterModeMarker, Statement, SyntaxAst,
+        BinaryOperator, Expression, ForBinding, FunctionBody, FunctionForm, FunctionResultSource,
+        Item, NameMarker, ParameterModeMarker, Statement, SyntaxAst,
     },
     source::SourceId,
     type_checking::{
@@ -187,6 +189,19 @@ pub(crate) fn project_with_standard(
     })
 }
 
+/// 在取代 `ranges.ko` 的受信源码中按名称投影函数（见 `host::standard::replacing_ranges`）。只有
+/// `general_carrier_results` 使用。
+#[allow(dead_code)]
+pub(crate) fn project_trusted_ranges(
+    ranges: &str,
+    function_name: &str,
+) -> Result<Projection, String> {
+    with_trusted_ranges(ranges, |ast, names, typed, user| {
+        let decl = function_in_source(names, user, function_name)?;
+        project_declaration(ranges, ast, names, typed, decl)
+    })
+}
+
 /// 按源码区间 `[start, end)` 选择顶层函数并投影：重载的同名函数按位置区分。`file_name` 为
 /// Some 时在带标准源码的单元中分析（见 `host::standard`）。只有语料统计与 `general_overloads`
 /// 使用。
@@ -256,9 +271,10 @@ fn project_declaration(
         if borrowed_receiver && !receiver_is_borrow(ast, decl.root())? {
             return Err("general: extension receiver without `borrow`".into());
         }
-        // 表达式体 `= expression` 等价于只含 `return expression` 的块。
+        // 表达式体 `= expression` 等价于只含 `return expression` 的块；只有声明、没有体的函数没有
+        // 可检查的所有权效果（前端接受），形参建槽后直接返回。
         let (body, result): (_, Option<(FunctionResultSource, _)>) = match form {
-            FunctionForm::ImplicitUnitBlock(block) => (Ok(*block), None),
+            FunctionForm::ImplicitUnitBlock(block) => (Some(Ok(*block)), None),
             FunctionForm::Explicit {
                 result_source,
                 type_ref,
@@ -266,16 +282,18 @@ fn project_declaration(
                 ..
             } => {
                 let body = match body {
-                    FunctionBody::Block(block) => Ok(*block),
-                    FunctionBody::Expression { expression, .. } => Err(*expression),
-                    FunctionBody::Absent => return Err("general: function without a body".into()),
+                    FunctionBody::Block(block) => Some(Ok(*block)),
+                    FunctionBody::Expression { expression, .. } => Some(Err(*expression)),
+                    FunctionBody::Absent => None,
                 };
                 (body, result_source.map(|result| (result, *type_ref)))
             }
-            FunctionForm::ImplicitUnitAbsent => {
-                return Err("general: function without a body".into());
-            }
+            FunctionForm::ImplicitUnitAbsent => (None, None),
         };
+        // 借用返回签名没有体证明来源，前端报 L0164。
+        if body.is_none() && result.is_some() {
+            return Err("general: borrowed result declaration without a body".into());
+        }
         let mut builder = Builder::new(src, source, bytes(node.span()), borrowed_receiver)?;
         if let Some((result, type_ref)) = result {
             let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
@@ -296,14 +314,15 @@ fn project_declaration(
         }
         builder.parameters = builder.locals.len();
         match body {
-            Ok(block) => {
+            Some(Ok(block)) => {
                 builder.statements(builder.src.block(block)?, false)?;
                 builder.close_loans(0);
             }
-            Err(expression) => {
+            Some(Err(expression)) => {
                 builder.returned(expression)?;
                 builder.close_to(0);
             }
+            None => {}
         }
         builder.finish(Edge::Return);
         builder.into_projection()
@@ -518,13 +537,44 @@ impl Builder<'_> {
         type_class(typed, ty)
     }
 
-    /// 符号类型为移动专属时返回其类型与类别；Copyable 返回 None。
+    /// 结果类型待最终选择的调用（未解析的成员调用等）：前端不把其中的实参当作移动，语义待最终
+    /// 类型；触及跟踪值时报告范围外。`to` 的结果待定时同上，已解析为 `Pair` 时前端把操作数移入，
+    /// 宿主未建模，一律报告范围外。
+    pub(super) fn reject_deferred_call(&self, expr: ExpressionId) -> Result<(), String> {
+        let payload = self.src.expression(expr)?.payload();
+        let to = matches!(
+            payload,
+            Expression::Binary {
+                operator: BinaryOperator::To,
+                ..
+            }
+        );
+        if to && self.touches(expr)? {
+            return Err("general: `to` touches a tracked value".into());
+        }
+        let call = matches!(payload, Expression::Call { .. });
+        let deferred = self
+            .src
+            .typed
+            .expression_type(self.src.id(expr))
+            .is_some_and(|ty| self.src.typed.copyability(ty) == Copyability::Unknown);
+        if call && deferred && self.touches(expr)? {
+            return Err("general: deferred call touches a tracked value".into());
+        }
+        Ok(())
+    }
+
+    /// 符号类型为移动专属时返回其类型与类别；Copyable 返回 None。类型待最终选择（Unknown）的符号
+    /// 同样不建槽：前端只在交付这类值时报内部错误（不可对照），单纯绑定与成员读取不检查。
     fn move_only(&self, symbol: UnitSymbolId) -> Result<Option<(UnitTypeId, TypeClass)>, String> {
         let ty = self
             .src
             .typed
             .symbol_type(symbol)
             .ok_or("general: unresolved symbol type")?;
+        if self.src.typed.copyability(ty) == Copyability::Unknown {
+            return Ok(None);
+        }
         match self.class_of(ty)? {
             TypeClass::Copyable => Ok(None),
             class => Ok(Some((ty, class))),

@@ -14,6 +14,12 @@ mod result_error_field;
 
 #[path = "project_cli/checked_integer_conversion.rs"]
 mod checked_integer_conversion;
+#[path = "project_cli/inout_array_actual.rs"]
+mod inout_array_actual;
+
+#[path = "project_cli/inout_array_replace.rs"]
+mod inout_array_replace;
+
 #[path = "project_cli/integer_range.rs"]
 mod integer_range;
 #[path = "project_cli/numeric_iteration.rs"]

@@ -2803,16 +2803,13 @@
       "expected_bytes": 9
     },
     "z27_safe_call": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "FE:L0165"
-      ],
-      "target_stdout": "safe-call\n",
+      "kind": "run_ok",
+      "stdout": "safe-call\n",
       "guide_chapter": "09-nullability-errors.md",
-      "roadmap_blockers": [
-        "N03"
+      "spec_refs": [
+        "SPEC-0931"
       ],
-      "oracle_derivation": "Guide 09 / N03 safe call `n?.v` yields 5 for N(5) and null for null, printing 'safe-call' (blocked by N03)",
+      "oracle_derivation": "Guide 09 v0.76 and SPEC-0931: safe call `n?.v` through a borrowed nullable parameter yields 5 for N(5) and null for null, printing 'safe-call'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "fc787bfea896d2e8c01d9f5f999480701ce082f2fef79dfb539641bbf49da147",
       "baseline_marker": "POST_BASELINE",
