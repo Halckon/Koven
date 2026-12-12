@@ -115,7 +115,7 @@ impl Builder<'_> {
     }
 
     /// 子树中是否出现移动专属的跟踪槽、借用形参或借用局部（Copyable 跟踪槽的移出是复制）。
-    fn touches_moved(&self, expr: ExpressionId) -> Result<bool, String> {
+    pub(super) fn touches_moved(&self, expr: ExpressionId) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();
