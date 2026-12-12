@@ -1,8 +1,8 @@
 # 面向 Agent 的 Koven 工具链 · RFC v0.3
 
-> **性质**：非规范工具链候选 · **状态**：未启用生产扩展，单文件试点 · **读取时机**：评审 Agent 开发工具、复跑诊断实验时 · **唯一真源**：本页记录候选方案，语言规则见 Guide，机器诊断见 ADR-0014
+> **性质**：非规范工具链候选 · **状态**：未启用生产扩展，单文件试点结束，跨文件导航校准中 · **读取时机**：评审 Agent 开发工具、复跑诊断实验时 · **唯一真源**：本页记录候选方案，语言规则见 Guide，机器诊断见 ADR-0014
 
-**建议把设计、公开校准和实验工具放在 Koven 仓库内。** Agent 现在即可用 `kovenc check` 判断一次编辑是否通过前端，用 LSP 查找符号，用 `kovenc run` 检验行为。当前最值得验证的增量，是把一条真实诊断和它标注的源码放在一起。先以单文件实验提供这个视图，依据配对实测决定是否值得增加生产命令。
+**建议把设计、公开校准和实验工具放在 Koven 仓库内。** Agent 现在即可用 `kovenc check` 判断一次编辑是否通过前端，用 LSP 查找符号，用 `kovenc run` 检验行为。单文件片段视图在 18 对指定诊断任务中未带来额外命中。日常开发沿用现有命令，下一步验证项目导航在依赖编辑后的准确性。
 
 ## v0.2 评审与修订
 
@@ -61,6 +61,7 @@ fun view(source: String, other: String): borrow String from source = other
 cargo build --locked -p lang-cli -p lang-lsp
 python3 -m unittest -v scripts.tests.test_agent_check
 python3 scripts/check_agent_pilot.py --cli target/debug/kovenc
+python3 scripts/check_agent_navigation.py
 # 在仓库外生成一份可复现的负例
 pilot_dir=$(mktemp -d)
 printf '%s\n' 'fun view(source: String, other: String): borrow String from source = other' > "$pilot_dir/view.ko"
@@ -71,7 +72,7 @@ python3 scripts/agent_check.py --cli target/debug/kovenc "$pilot_dir/view.ko"
 
 ### 2026-12-12 本地结果与决定
 
-本地校准在 macOS arm64 上运行，使用 Rust 1.96.0、LLVM 21.1.8 和 debug 构建；Linux 与远端 CI 未运行。受测 `kovenc` 的 SHA-256 为 `b06c1550d494c869bb5f197f5e2764a3db88dd2242283a0dcf4d2c676c65b3ac`。
+本地校准在 macOS arm64 上运行，使用 Rust 1.96.0、LLVM 21.1.8 和 debug 构建；下表只记录本地测量。受测 `kovenc` 的 SHA-256 为 `b06c1550d494c869bb5f197f5e2764a3db88dd2242283a0dcf4d2c676c65b3ac`。
 
 | 检查 | 观察结果 |
 |---|---|
@@ -103,3 +104,11 @@ python3 scripts/agent_check.py --cli target/debug/kovenc "$pilot_dir/view.ko"
 **阶段决定。** 两组首次定位与修复均为 18/18，未出现 B 独胜。至此结束这组单文件借用返回试点，日常检查沿用现有命令。保留 B 和公开回归，生产呈现选项与新增语义角色均未达到立项条件。若后续开发反复遇到跨文件导航问题，先以真实项目的 `source-set` 和 LSP 调用作对照。
 
 这批任务预先提供完整诊断并指定记录序号，只衡量定位与局部编辑。会话按指令隔离，工具预算按提示给出；未独立审计每次用量，也未采集单会话 token、时延、RSS 或复制次数。单次提交无法比较多轮纠错成本。三个重复使用相同输入，独立题目数为六。结果不外推到搜索目标诊断、项目级开发或其他模型。
+
+### 跨文件导航基线
+
+[导航校准](../../scripts/check_agent_navigation.py)在含空格的临时目录建立两个包，由真实 `kovenc source-set --project` 导出项目，再把完整结果交给同一轮构建的 `lang-lsp`。消费者通过别名调用函数，调用前含中文、重音字符和非 BMP 字符。查询位置按 UTF-16 计算，消费者始终不变。
+
+依次检查磁盘快照、打开依赖（版本 5）、未保存编辑（版本 7）、迟到的替换（版本 6）、关闭依赖。定义的零基行号应依次为 1、2、3、3、1。每次引用查询都必须精确包含当前定义、导入名、别名及调用点，不能残留上轮的定义。该检查接入双宿主集成脚本，复用已有构建。
+
+这项检查覆盖固定项目的协议衔接。它没有测量 Agent 能否自主找到目标或使用 LSP 的成本。后续采集真实失败时，先区分项目导出缺源、会话版本过期、位置编码错误和符号解析缺失，再决定需要改进哪一层。

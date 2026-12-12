@@ -73,7 +73,8 @@ class DependencyContracts(unittest.TestCase):
 
 
 class CompositionContracts(unittest.TestCase):
-    python_steps = ("check_tutorial", "check_kovenlings", "check_api_examples", "check_agent_pilot")
+    python_steps = ("check_tutorial", "check_kovenlings", "check_api_examples", "check_agent_pilot",
+                    "check_agent_navigation")
 
     def invoke(self, fail=""):
         with tempfile.TemporaryDirectory() as temporary:
