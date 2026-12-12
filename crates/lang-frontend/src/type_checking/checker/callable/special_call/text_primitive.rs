@@ -71,7 +71,11 @@ impl Checker<'_> {
             .iter()
             .map(|shape| MappedParameter {
                 name: None,
-                mode: ParameterMode::Borrow,
+                mode: if kind.consumes_operands() {
+                    ParameterMode::Value
+                } else {
+                    ParameterMode::Borrow
+                },
                 ty: self.text_operand_type(*shape),
                 span: None,
             })
@@ -133,6 +137,10 @@ impl Checker<'_> {
                     arguments: vec![element],
                 })
             }
+            PrimitiveOperandType::NetHandle => self.types.intern(TypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::NetHandle,
+                arguments: Vec::new(),
+            }),
         }
     }
 }

@@ -573,11 +573,20 @@ impl<'a> UnitResolver<'a> {
                             .slice(reference.span())
                             .map_err(NameResolutionError::from)?;
                         let mut namespace = reference.namespace();
-                        if namespace == Namespace::Value
-                            && let Some(primitive) = self
-                                .environment
+                        let source_private = if namespace == Namespace::Value {
+                            self.environment
                                 .stream_write_primitive(reference.span().source_id(), name)
-                        {
+                        } else {
+                            None
+                        }
+                        .or_else(|| {
+                            self.environment.net_private_symbol(
+                                reference.span().source_id(),
+                                namespace,
+                                name,
+                            )
+                        });
+                        if let Some(primitive) = source_private {
                             self.suppressed_unresolved[source_index]
                                 .insert(span_key(reference.span()));
                             self.references.push(UnitNameReference::new(

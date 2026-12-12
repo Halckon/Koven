@@ -119,8 +119,15 @@ pub(crate) fn append_standard_sources(
         .authorize_file_source(sources, file)
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, FILE_PATH, file));
-    // SPEC-0927：koven.net 追加在末尾，既有标准 descriptor 位置不变。
+    // SPEC-0927：koven.net 追加在末尾，既有标准 descriptor 位置不变；token 类型与 socket 原语
+    // 只在该实际源内可解析、可调用。
     let net = register(sources, descriptors.len(), NET_PATH, NET_TEXT)?;
+    names
+        .authorize_net_source(sources, net)
+        .map_err(UnitBuildError::Source)?;
+    types
+        .authorize_net_source(sources, net)
+        .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, NET_PATH, net));
     Ok(())
 }

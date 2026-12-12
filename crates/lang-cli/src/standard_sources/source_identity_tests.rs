@@ -70,6 +70,9 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert_ne!(net.source_id(), user);
         assert_eq!(sources.source_text(net.source_id()).unwrap(), NET_TEXT);
         assert!(!types.is_authorized_text_source(net.source_id()));
+        // SPEC-0927：同键用户源不取得 socket 原语授权。
+        assert!(types.is_authorized_net_source(net.source_id()));
+        assert!(!types.is_authorized_net_source(user));
         assert_eq!(concurrent.logical_path(), Some(CONCURRENT_PATH));
         assert_ne!(concurrent.source_id(), user);
         assert_eq!(

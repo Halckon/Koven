@@ -1,0 +1,70 @@
+//! SPEC-0927：`koven.net` 的 release token 与 socket 原语名。全部是源私有符号：
+//! 不进入全局查找，也不经授权源所在 package 的 import 导出，只在授权源内按名解析。
+use super::{ExternalSymbolId, ExternalSymbolKind, NameEnvironment, Namespace};
+use crate::source::{SourceError, SourceId, SourceMap};
+
+/// 由标准环境绑定到 `NetHandle` 内建类型与四个原语的编译器符号。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NetSymbols {
+    pub(crate) handle: ExternalSymbolId,
+    pub(crate) tcp_open: ExternalSymbolId,
+    pub(crate) adopt: ExternalSymbolId,
+    pub(crate) local_addr: ExternalSymbolId,
+    pub(crate) close: ExternalSymbolId,
+}
+
+impl NameEnvironment {
+    /// 登记 token 类型与原语；调用方必须把它们追加在既有标准符号之后。
+    pub(crate) fn register_net_names(&mut self) -> NetSymbols {
+        let handle = self.register_hidden("NetHandle", ExternalSymbolKind::Type);
+        let symbols = NetSymbols {
+            handle,
+            tcp_open: self.register_hidden("netTcpOpen", ExternalSymbolKind::Function),
+            adopt: self.register_hidden("netAdopt", ExternalSymbolKind::Function),
+            local_addr: self.register_hidden("netLocalAddr", ExternalSymbolKind::Function),
+            close: self.register_hidden("netClose", ExternalSymbolKind::Function),
+        };
+        self.net_private.extend([
+            symbols.handle,
+            symbols.tcp_open,
+            symbols.adopt,
+            symbols.local_addr,
+            symbols.close,
+        ]);
+        symbols
+    }
+
+    /// 授权宿主加载的实际 `koven/net/net.ko`；包名相同的用户源不获得授权。
+    pub fn authorize_net_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), SourceError> {
+        sources.source_text(source)?;
+        self.net_source = Some(source);
+        Ok(())
+    }
+
+    /// 只在授权源内按名与命名空间解析 token 类型或原语。
+    pub(in crate::name_resolution) fn net_private_symbol(
+        &self,
+        source: SourceId,
+        namespace: Namespace,
+        name: &str,
+    ) -> Option<ExternalSymbolId> {
+        if self.net_source != Some(source) {
+            return None;
+        }
+        self.net_private.iter().copied().find(|id| {
+            self.symbol(*id).is_some_and(|symbol| {
+                symbol.name() == name
+                    && match symbol.kind() {
+                        ExternalSymbolKind::Type => namespace == Namespace::Type,
+                        ExternalSymbolKind::Function | ExternalSymbolKind::Value => {
+                            namespace == Namespace::Value
+                        }
+                    }
+            })
+        })
+    }
+}

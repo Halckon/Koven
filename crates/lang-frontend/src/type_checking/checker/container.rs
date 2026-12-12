@@ -457,7 +457,8 @@ impl Checker<'_> {
             | IntrinsicTypeConstructor::View
             | IntrinsicTypeConstructor::Thread
             | IntrinsicTypeConstructor::Sender
-            | IntrinsicTypeConstructor::Receiver => None,
+            | IntrinsicTypeConstructor::Receiver
+            | IntrinsicTypeConstructor::NetHandle => None,
         }
     }
 
