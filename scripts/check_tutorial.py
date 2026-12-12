@@ -58,12 +58,12 @@ def load_examples(root=ROOT):
     examples = parse_examples((root / TUTORIAL_MARKDOWN).read_text(encoding="utf-8"),
                               (root / TUTORIAL_EXAMPLES).read_text(encoding="utf-8"))
     statuses = [row["status"] for row, _ in examples]
-    if statuses.count("executable") != 24:
-        raise ValueError("expected twenty-four executable contracts")
+    if statuses.count("executable") != 27:
+        raise ValueError("expected twenty-seven executable contracts")
     if statuses.count("diagnostic") != 5:
         raise ValueError("expected five diagnostic contracts")
-    if statuses.count("planned") != 1:
-        raise ValueError("expected one explicit planned example")
+    if statuses.count("planned") != 0:
+        raise ValueError("expected no planned examples")
     if set(statuses) - {"executable", "diagnostic", "planned"}:
         raise ValueError("unknown tutorial status")
     return examples

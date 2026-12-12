@@ -1,8 +1,8 @@
-# Koven v0.76：一致性、Phase 与实施边界
+# Koven v0.77：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.77） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.77 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -18,7 +18,7 @@ N1a 只按[范围 carrier 合同](12-collections-destructuring.md#n1a-单来源�
 
 v1 也不提供 Kotlin/Java 风格的匿名内部类或 `object : Interface { ... }` object expression。
 lambda 只实现函数类型这一个 callable 行为，不伪装成任意接口实例；单回调 API 应直接接受
-函数类型，多方法或有字段的实现使用具名 class，简单包装优先使用上一节的接口委托。
+函数类型，多方法或有字段的实现使用具名 class，简单包装优先使用[接口委托](08-class-family-members.md#接口委托边界)。
 匿名对象必须等 `dyn`、隐藏捕获布局、对象身份与逃逸所有权规则一并在 v2 设计后才能加入。
 
 ## AST `Span` 与恢复一致性
@@ -117,8 +117,8 @@ ADR-0017 已支持、且由 owned whole-root/temporary 承载的普通 class、`
 nullable。pointer-like Borrow/Inout/field/element subject 的 proof lowering 等待 nullable-place/
 loan branch ADR，不能交给 owner-only `NullableBranch`；这不反向否定其 frontend 合法性。
 scalar/value/enum/String/顺序容器等 inline/tagged nullable 在独立 SSA/LLVM ABI ADR 接受后由后继 Spec 接入；
-Elvis、safe call（[v0.76 启用边界](#v076-启用边界)另列已接入部分）、`as?`、nullable function value、条件借用结果和跨 nullable 的 place-return
-也继续延后。普通确定借用 nullable 存储与条件借用结果不同；普通借用结果合同见
+Elvis（`?:`）的语言规则见 [Elvis 运算符 `?:`](09-nullability-errors.md#elvis-运算符-)，其 Phase 4 lowering 当前已按 SPEC-0920/0921/0922 覆盖顶层/块/语句 `if`/无 subject `when` 内的 owned `String?` 与无参普通 `class?` 汇合，循环体/lambda/带 subject `when`/值位 `if`/资源负载等位置继续分批接入。safe call（[v0.76 启用边界](#v076-启用边界)另列已接入部分）、`as?`、nullable function value、条件借用结果和跨 nullable 的 place-return
+继续延后。普通确定借用 nullable 存储与条件借用结果不同；普通借用结果合同见
 [普通借用结果与显式局部绑定](10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)，阶段接线依照 [ADR-0029](../adr/accepted/0029-ordinary-borrow-result-continuation.md)。
 这些规定不允许后端凭表示猜测接线。
 
@@ -132,7 +132,7 @@ Elvis、safe call（[v0.76 启用边界](#v076-启用边界)另列已接入部�
 
 ### Litmus 1: 基础函数与局部变量
 
-演示包声明、导入、表达式体与块级函数、不可变/可变局部变量及基本类型运算：
+演示包声明、表达式体与块级函数、不可变/可变局部变量及基本类型运算：
 
 ```kotlin
 package demo.basic
@@ -255,7 +255,7 @@ fun <T> identity(own value: T): T = value
 
 ### Litmus 7: 线性所有权与移动语义
 
-演示默认移动语义、`Box<T>` 堆分配与确定性作用域析构（ASAP drop）：
+演示普通 `class` 的默认移动语义、参数模式标注（`own`）与确定性作用域析构（ASAP drop）：
 
 ```kotlin
 package demo.ownership
@@ -315,7 +315,7 @@ fun process(own name: String?): Int {
 
 ### Litmus 10: 函数类型与闭包捕获
 
-演示带有借用模式标注的高阶函数、尾随 lambda 语法与闭包环境：
+演示带有借用模式标注的高阶函数、lambda 表达式与闭包环境：
 
 ```kotlin
 package demo.functional
@@ -333,7 +333,7 @@ fun testClosure(): Int {
 
 ### Litmus 11: 顺序集合遍历与结构解构
 
-演示顺序容器迭代 `for`、借用遍历与解构绑定：
+演示顺序容器迭代 `for` 与借用遍历绑定（顺序容器解构绑定及局部 `val` 解构见[集合、索引与解构规则](12-collections-destructuring.md)）：
 
 ```kotlin
 package demo.iteration
@@ -406,7 +406,7 @@ Phase 2 以 L0172 拒绝，不再推迟为最终准入的 L0165。Phase 2 覆盖
 ## v0.74 启用边界
 
 v0.74 继承 v0.73，[局部结构化解构](11-copyability-layout-construction.md#局部结构化解构)的 L0172 从 `Nothing` 扩展到
-其余内建类型、未定型整数字面量、可空类型与函数类型；内建泛型容器、类型参数、enum case 与非 `value class`
+其余内建类型、未定型整数字面量、可空类型与函数类型；其余内建泛型类型（容器、`Box`/`Rc`、`View`/`Thread`/`Sender`/`Receiver`）、类型参数、enum case 与非 `value class`
 名义类型仍保留 deferred。Phase 2 覆盖 compilation-unit 两入口与旧单文件入口。
 
 ## v0.75 启用边界
@@ -422,3 +422,10 @@ v0.76 继承 v0.75，定义[安全调用 `?.`](09-nullability-errors.md#安全�
 名义 receiver 的 `Copyable` 字段定型与 MoveOnly 字段的 L0175；Phase 4/5 接入具名 owned 局部与共享 Borrow
 形参作 receiver 读取 `Copyable` 存储字段（可空形参限普通 `class`；含作为 Elvis 左操作数）。临时 receiver、
 智能窄化后的 receiver、方法调用 `?.` 与链式 `?.` 的定型或 native 接线仍待后继 Spec。
+
+## v0.77 启用边界
+
+v0.77 继承 v0.76，定义 [enum payload 的消费式匹配](10-ownership-borrowing-drop.md#enum-payload-的消费式匹配)，不新增语法与诊断码。
+Phase 3 覆盖 owned 局部与 `own` 形参 subject 在 `is` 窄化后读取 MoveOnly payload 时整体消费 subject（兄弟 payload 上的
+loan 同样冲突，`when` 之后 maybe-moved 报 L0131）；Phase 4/5 接入同一形态的 native 取出，其余 MoveOnly payload 当场
+drop。多层 payload 路径与 `this` subject 的移出仍报 L0132；分支内移动资源类型 owner 仍受既有资源生命周期边界限制。

@@ -308,11 +308,6 @@
       }
     },
     {
-      "id": "planned-thread",
-      "status": "planned",
-      "reason": "线程 native 不在本教程已验收范围"
-    },
-    {
       "id": "parameter-report",
       "status": "executable",
       "files": {
@@ -765,6 +760,66 @@
       "run": {
         "exit": 0,
         "stdout": "true false true\n2\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "safe-call",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "x=3\nx=-1\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "x=3\nx=-1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "file-io",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "saved\nread: hello file\nnot found\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "saved\nread: hello file\nnot found\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "thread-channel",
+      "status": "executable",
+      "args": [],
+      "build": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "artifact": {
+        "exit": 0,
+        "stdout": "one\ntwo\nsent 2\nclosed\n",
+        "stderr": ""
+      },
+      "run": {
+        "exit": 0,
+        "stdout": "one\ntwo\nsent 2\nclosed\n",
         "stderr": ""
       }
     },
