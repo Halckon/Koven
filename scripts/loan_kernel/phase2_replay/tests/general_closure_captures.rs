@@ -156,12 +156,10 @@ fn a_move_lambda_copies_or_moves_its_captures_when_formed() {
 
 #[test]
 fn unproven_captures_stay_out_of_scope() {
-    // 逃逸（L0137）、体内移出或独占使用捕获（L0133/L0134/L0135）、对 `inout` 形参
-    // 或字段的 mutating 捕获（L0135）、捕获借用局部（L0164）与嵌套 lambda 报告范围外。
+    // 逃逸（L0137）、体内独占使用捕获（L0134/L0135）、对 `inout` 形参或字段的 mutating 捕获
+    // （L0135）、捕获借用局部（L0164）与嵌套 lambda 报告范围外。
     for function in [
         "fun f() { $H keep({ look(h) }) }",
-        "fun f() { $H run({ eat(h) }) }",
-        "fun f() { $H run({ val q = h; look(q) }) }",
         "fun f() { var h = Res(1); run({ bump(&h) }) }",
         "fun f(inout x: Int) { run({ x = x + 1 }) }",
         "fun f() { var b = Box2(Res(1), 2); run({ b.n = 3 }) }",

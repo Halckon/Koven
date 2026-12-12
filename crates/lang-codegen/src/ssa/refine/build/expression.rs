@@ -235,7 +235,7 @@ impl Builder<'_, '_> {
         if typed.non_null_assertion(id).is_some() {
             return self.non_null_assertion(expression, span).map(Some);
         }
-        Ok(None)
+        self.safe_member(expression, span)
     }
 
     fn build_expression(&mut self, expression: ExpressionId) -> Result<Lowered, LoweringError> {
