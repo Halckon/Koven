@@ -14,7 +14,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [用户程序性能基线（M5a 修订案）](performance-baseline.md)
 - [测量、分发与未接受P2预算（M5）](measurement-distribution.md)
 - [线程所有权转移（M6）](thread-transfer.md)
-- [同步 Socket 的 Guide 13 候选条文（koven.net，NET0 切片）](sync-socket-net.md)
+- [同步 Socket 的 Guide 13 候选条文（koven.net，NET0 切片）](sync-socket-net.md)：§2–§4 已由 Guide v0.77 启用
 - [通用借用访问结果（M2B）](general-borrow-access-results.md)
 - [借用结果声明与类型合同比较](borrow-access-contract-comparison.md)
 - [Map / MutableMap 所有权候选](map-ownership.md)

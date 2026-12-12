@@ -1,20 +1,20 @@
 # SPEC-0927：NET0 socket owner、release token 与平台适配层
 
-> **性质**：draft Spec · **状态**：draft · **读取时机**：评审同步 socket NET0 的实现切片时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `koven.net`、`NetHandle`、socket 原语或平台适配层时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | draft |
+| 状态 | in-progress |
 | Goal ID | `KOV-P5-NET0` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 候选 [同步 Socket 的 Guide 13 条文](../../../proposals/sync-socket-net.md) §2–§4（未启用） |
-| 批准依据 | 待填写 |
+| 语言规范 | [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.77） |
+| 批准依据 | 用户 2026-12-11 确认（[v0.77 启用账本](../../archive/migrations/v0.77-enablement.md)），含 IO2 前置依赖裁剪例外 |
 | 前置 Spec | 无 |
 | 前置 ADR | 无 |
-| 关联 ADR | [ADR-0045](../../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例） |
-| 阻塞项 | ① Guide v0.77 启用 `koven.net` NET0 条文；② 用户确认收敛稿 §1 的 IO2 前置依赖裁剪例外 |
+| 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例） |
+| 阻塞项 | 无 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-codegen-kernel`、`lang-cli`、`lang-std` |
-| 语言语义变更 | 是（依赖 v0.77 启用） |
+| 语言语义变更 | 是（Guide v0.77） |
 
 ## 1. Goal
 
@@ -96,8 +96,7 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 
 ## 9. 未决问题
 
-- 阻塞项 ①②。
-- 见候选条文 §6 的三项（IpAddr 形状、IPv6 解析、backlog）。
+- 候选条文 §6 三项已按推荐裁定：`IpAddr` 为带 payload 的 enum class；首版无文本解析；backlog 不公开（固定 `SOMAXCONN`）。
 - `netTcpListen` 返回 `Result<NetHandle, Int>` 还是 `NetHandle?` 加状态出参，按 Refine 现有准入选择；
   选择不改变公开表面。
 
@@ -105,4 +104,4 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 
 | 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
 |---|---|---|
-| 全部 | 未执行 | draft，阻塞项未解除 |
+| 全部 | 未执行 | 实施中 |

@@ -1,11 +1,10 @@
 # 同步 Socket 的 Guide 13 候选条文（koven.net，NET0 切片）
 
-> **性质**：非规范候选 · **状态**：未启用 · **读取时机**：评审是否以 Guide v0.77 启用 `koven.net` 时 · **唯一真源**：本 proposal 正文
+> **性质**：非规范候选 · **状态**：§2–§4 已由 Guide v0.77 启用（以 Guide 正文为准），其余未启用 · **读取时机**：追溯 `koven.net` 启用来由时 · **唯一真源**：本 proposal 正文
 
 本文把《Koven v1 基础同步 Socket》收敛稿（待批准稿，Feick 2026-12-11）里 NET0 需要的部分写成 Guide 13
 候选条文，供用户决定是否启用。它不修改现行 Guide，不批准任何 Spec，也不代表 NET1/NET2 已排期。
-启用前，[Guide 13「IO 与网络」](../guide/13-program-runtime-standard-library.md#io-与网络)
-「本版不定义网络 API」仍然有效。
+用户于 2026-12-11 按 §1 建议启用 §2–§4，现行规则见 [Guide 13 网络 owner 与 koven.net](../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)；启用时端口改用 `UShort` 表示，与本文 §3 的「0–65535 端口」等价。
 
 ## 1. 建议的启用范围
 

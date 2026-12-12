@@ -245,7 +245,6 @@ A/B/C三个核心缺陷仅按各自合同有界闭合，不表示整份review或
 - [v0.43 首片与后继合同](drafts/v0.43/README.md)
 - [v0.44 候选合同](drafts/v0.44/README.md)
 - [v0.46 候选合同](drafts/v0.46/README.md)
-- [v0.77 候选合同](drafts/v0.77/README.md)（语义前置未启用）
 
 - [v0.40](drafts/v0.40/README.md)：v0.40 已继承的三项规则实施入口；v0.41引入并由现行版本继承的 move literal 澄清由 SPEC-0279 验收
 - [v0.36](drafts/v0.36/README.md)：常量 Phase 2/3/4 已完成
