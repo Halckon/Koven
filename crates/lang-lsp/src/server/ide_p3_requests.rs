@@ -5,18 +5,19 @@ use lsp_types::{
     CallHierarchyIncomingCall, CallHierarchyIncomingCallsParams, CallHierarchyItem,
     CallHierarchyOutgoingCall, CallHierarchyOutgoingCallsParams, CallHierarchyPrepareParams,
     CodeActionParams, CodeActionResponse, CodeLens, CodeLensParams, DocumentHighlight,
-    DocumentHighlightParams, DocumentLink, DocumentLinkParams, DocumentRangeFormattingParams,
-    FoldingRange, FoldingRangeParams, GotoDefinitionResponse, LinkedEditingRangeParams,
-    LinkedEditingRanges, SelectionRange, SelectionRangeParams, SemanticTokensDeltaParams,
-    SemanticTokensFullDeltaResult, SemanticTokensParams, SemanticTokensRangeParams,
-    SemanticTokensRangeResult, SemanticTokensResult, TextEdit, TypeHierarchyItem,
-    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Uri,
+    DocumentHighlightParams, DocumentLink, DocumentLinkParams, DocumentOnTypeFormattingParams,
+    DocumentRangeFormattingParams, FoldingRange, FoldingRangeParams, GotoDefinitionResponse,
+    LinkedEditingRangeParams, LinkedEditingRanges, SelectionRange, SelectionRangeParams,
+    SemanticTokensDeltaParams, SemanticTokensFullDeltaResult, SemanticTokensParams,
+    SemanticTokensRangeParams, SemanticTokensRangeResult, SemanticTokensResult, TextEdit,
+    TypeHierarchyItem, TypeHierarchyPrepareParams, TypeHierarchySubtypesParams,
+    TypeHierarchySupertypesParams, Uri,
     request::{
         CallHierarchyIncomingCalls, CallHierarchyOutgoingCalls, CallHierarchyPrepare,
         CodeActionRequest, CodeLensRequest, DocumentHighlightRequest, DocumentLinkRequest,
         FoldingRangeRequest, GotoDeclaration, GotoDeclarationParams, GotoImplementation,
         GotoImplementationParams, GotoTypeDefinition, GotoTypeDefinitionParams, LinkedEditingRange,
-        RangeFormatting, Request as LspRequest, SelectionRangeRequest,
+        OnTypeFormatting, RangeFormatting, Request as LspRequest, SelectionRangeRequest,
         SemanticTokensFullDeltaRequest, SemanticTokensFullRequest, SemanticTokensRangeRequest,
         TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
@@ -642,6 +643,27 @@ pub(super) fn range_formatting_response(
         .map_err(RequestError::Internal)
 }
 
+pub(super) fn on_type_formatting_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<TextEdit>>, RequestError> {
+    let params: DocumentOnTypeFormattingParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let pos = params.text_document_position;
+    let Some(ctx) = resolve_doc_context(state, &pos.text_document.uri)? else {
+        return Ok(None);
+    };
+    let sources = ctx.snapshot.name_snapshot().sources();
+    let parsed = ctx
+        .snapshot
+        .name_snapshot()
+        .parsed_files()
+        .iter()
+        .find(|p| p.source_id() == ctx.source_id);
+    crate::formatting::on_type_edits(sources, ctx.source_id, parsed, pos.position, &params.ch)
+        .map_err(RequestError::Internal)
+}
+
 pub(super) fn try_dispatch_p3_request(
     method: &str,
     params: serde_json::Value,
@@ -694,6 +716,7 @@ pub(super) fn try_dispatch_p3_request(
         GotoTypeDefinition::METHOD => to_json!(type_definition_response(params, state)),
         GotoImplementation::METHOD => to_json!(implementation_response(params, state)),
         RangeFormatting::METHOD => to_json!(range_formatting_response(params, state)),
+        OnTypeFormatting::METHOD => to_json!(on_type_formatting_response(params, state)),
         CodeActionRequest::METHOD => to_json!(code_action_response(
             params,
             state,

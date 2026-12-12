@@ -145,6 +145,32 @@ pub(crate) fn range_edits(
     Ok(Some(out))
 }
 
+/// 响应 `textDocument/onTypeFormatting`（`}` 格式化闭合声明，`;` 格式化当前语句；SPEC-0392 §866）。
+pub(crate) fn on_type_edits(
+    sources: &SourceMap,
+    source_id: SourceId,
+    orig_parsed: Option<&ParsedFile>,
+    position: lsp_types::Position,
+    ch: &str,
+) -> Result<Option<Vec<TextEdit>>, String> {
+    let trigger_range = if ch == "}"
+        && let Some(parsed) = orig_parsed
+        && let Some(root_range) = parsed.roots().iter().find_map(|&root_id| {
+            let node = parsed.ast().items().get(root_id).ok()?;
+            let r =
+                byte_span_range(sources, source_id, node.span().start(), node.span().end()).ok()?;
+            (position_le(r.start, position) && position_le(position, r.end)).then_some(r)
+        }) {
+        root_range
+    } else {
+        Range::new(
+            lsp_types::Position::new(position.line, position.character.saturating_sub(1)),
+            position,
+        )
+    };
+    range_edits(sources, source_id, orig_parsed, trigger_range)
+}
+
 fn collect_item_block_groups(
     orig: &ParsedFile,
     fmt: &ParsedFile,

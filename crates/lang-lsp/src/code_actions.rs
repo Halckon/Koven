@@ -8,6 +8,7 @@ mod extract_variable_refactor;
 mod if_refactor;
 mod inline_variable_refactor;
 mod interface_stubs;
+mod named_args_refactor;
 mod organize_imports;
 mod syntax_quickfixes;
 mod type_annotation_refactor;
@@ -431,6 +432,19 @@ pub(crate) fn code_actions(
             source_unit,
             parsed,
             sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        named_args_refactor::add_named_arguments_refactor_actions(
+            snapshot,
+            parsed,
+            sources,
+            source_unit,
             source_id,
             text,
             uri,
