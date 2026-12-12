@@ -380,13 +380,12 @@ impl Builder<'_> {
                     self.assign(target, operator, value, span)?;
                 }
             }
-            // 表达式内的 Nothing 调用与表达式内的跳转相同，未建模。
-            Expression::Call { .. } if self.diverges(expr)? => {
-                return Err("general: call of type Nothing inside an expression".into());
-            }
+            // Guide 06：值位置的跳转与 Nothing 调用没有正常后继，按语句级处理（外层调用已求值的
+            // own 实参被取走）；此后的求值落在不可达块中。
+            Expression::Call { .. } if self.diverges(expr)? => self.expression_statement(expr)?,
             Expression::Call { .. } => self.call(expr, span)?,
             Expression::Return { .. } | Expression::Break { .. } | Expression::Continue { .. } => {
-                return Err("general: jump inside an expression".into());
+                self.expression_statement(expr)?
             }
             Expression::If { .. } | Expression::When { .. } => {
                 // 值位置的跳转在外层调用只求值了部分实参时离开，由 `abandon_pending` 取走已求值的

@@ -2113,4 +2113,12 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 
 新上下文复审（约 160 个探针）未见静默丢失，确认两类内核更严并已修复：一是左操作数原先在分支之前无条件移出，null 边上左根被误判为已移出（`x ?: idr(x!!)`）；二是前端未建立选择的形状（`mkn() ?: r`、带闭包存储的类型）右侧原先被消费。修复后补充的变异全部测出；左局部的 Copyable 判定与结果 Copyable 的判定重复，已删去。
 
+修复后的聚焦复审（复跑 15 个分歧例，另加 74 个对抗探针，覆盖非空边与 null 边汇合、循环、同调用保留、借用、嵌套 `?:`、泛型与函数字段）未见分歧。
+
 回归：`general_nullable_extraction`；原先报告范围外的 17 例（`general`、`general_field_writes`、`general_short_circuit`）改为内核判定，逐例经前端核对，结论与主区间全部一致。四项变异测出。语料可对照 1606 → 1610，不一致 0。基础单元中安全成员结果（`x?.n ?: 0`）的可复制性未解析，仍报告范围外。
+
+### 值位置的跳转与 Nothing 调用（剩余分组 4：可空与控制流）
+
+只改宿主。Guide 06 规定 `return`、`break`、`continue` 是 `Nothing` 类型的跳转表达式，可以出现在值位置；Nothing 调用同样没有正常后继。原先投影只在 `if`/`when` 的臂中处理跳转，直接写在值位置的跳转（`two(r, return)`、`if (return) ..`）和表达式内的 Nothing 调用（`stop() == 1`、表达式体 `= stop()`、`x ?: error(..)`）都报告范围外。现在两者都交给语句级处理：跳转沿用 `abandon_pending` 取走外层调用已求值的 own 实参（`break` 后循环外再用，前端 L0131）；Nothing 调用照常求值实参后离开。此后的求值落在不可达块中。
+
+起初也在 Nothing 路径上取走外层调用的 own 实参。变异显示这一步等价（其后不可达，函数随即结束），已删除。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）。两项变异测出。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
