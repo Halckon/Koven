@@ -1,5 +1,7 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
+mod body_refactor;
+mod call_and_member_quickfixes;
 mod diagnostic_quickfixes;
 mod interface_stubs;
 mod organize_imports;
@@ -301,6 +303,19 @@ pub(crate) fn code_actions(
                 supports_document_changes,
                 &mut actions,
             )?;
+            call_and_member_quickfixes::add_call_and_member_quickfixes(
+                snapshot,
+                parsed,
+                sources,
+                source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                supports_document_changes,
+                &mut actions,
+            )?;
         }
         // 1d. Syntax-level QuickFixes (work even when type checking is skipped after parse recovery).
         syntax_quickfixes::add_syntax_quickfixes(
@@ -333,8 +348,23 @@ pub(crate) fn code_actions(
         )?;
     }
 
-    // 2. Refactor: Add explicit type annotation `: T` on unannotated `val`/`var` intersecting `requested_range`,
-    //    preserving import aliases or using qualified names when the bare name does not resolve to the target type.
+    // 2a. Refactor: Convert function between expression body and block body (SPEC-0392 §839).
+    if allow_refactor && let Some(parsed) = parsed_file {
+        body_refactor::add_function_body_refactor_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+    }
+
+    // 2b. Refactor: Add explicit type annotation `: T` on unannotated `val`/`var` intersecting `requested_range`,
+    //     preserving import aliases or using qualified names when the bare name does not resolve to the target type.
     if allow_refactor
         && let Some(typed) = snapshot.typed()
         && let Some(parsed) = parsed_file
