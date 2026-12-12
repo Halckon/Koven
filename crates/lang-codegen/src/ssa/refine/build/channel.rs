@@ -1,8 +1,11 @@
 //! SPEC-0919：受信 channel 原语（`concurrentChannelOpen`、`send`、`clone`、`receive`）的 refine 构建。
 //! 调用描述符的 `channel_primitive()` 选择操作；端点接收者只被借用，`send` 的实参按值移入。
 use lang_frontend::{
-    ast::ExpressionId, ownership_checking::UnitDropPoint, parser::Expression, source::Span,
-    type_checking::IntrinsicCallable,
+    ast::ExpressionId,
+    ownership_checking::UnitDropPoint,
+    parser::Expression,
+    source::Span,
+    type_checking::{IntrinsicCallable, IntrinsicTypeConstructor, UnitTypeKind},
 };
 
 use super::{Builder, Lowered};
@@ -56,9 +59,22 @@ impl Builder<'_, '_> {
                     .first()
                     .map(|argument| argument.value)
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let receiver_ty = self.expression_type(receiver)?;
+                let Some(UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::Sender,
+                    arguments: endpoint_args,
+                }) = self.inputs.typed.types().get(receiver_ty)
+                else {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                };
+                let [expected_element] = endpoint_args.as_slice() else {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                };
+                let expected_element = *expected_element;
                 let Some(value) = self.required(argument)? else {
                     return Ok(Some(Lowered::Diverged));
                 };
+                let value = self.adapt(value, argument, expected_element)?;
                 self.deliver(argument);
                 Some(value)
             }

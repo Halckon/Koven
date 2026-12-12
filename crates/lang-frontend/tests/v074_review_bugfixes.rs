@@ -183,6 +183,19 @@ fn bug2_map_methods_reject_named_arguments_and_inout_markers() {
             "unit failed for: {source}"
         );
     }
+
+    let valid_trailing_lambda = r#"
+fun f(): Boolean {
+    val m: MutableMap<String, Int> = mutableMapOf()
+    return m.withValue("a") { v ->
+        val x: Int = v
+    }
+}
+"#;
+    assert_eq!(
+        check_unit_codes(valid_trailing_lambda),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

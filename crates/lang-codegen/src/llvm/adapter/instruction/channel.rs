@@ -53,7 +53,13 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     types,
                     element,
                     state,
-                    |value| self.wrap_present(nullable, value),
+                    |value| {
+                        if element == nullable {
+                            Ok(value)
+                        } else {
+                            self.wrap_present(nullable, value)
+                        }
+                    },
                     null,
                     &name,
                 )?

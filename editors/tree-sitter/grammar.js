@@ -254,7 +254,10 @@ module.exports = grammar({
       classBody($, choice($.method_declaration, $.companion_object)),
 
     interface_body: ($) =>
-      classBody($, choice($.interface_method_declaration, $.companion_object)),
+      classBody(
+        $,
+        choice($.interface_method_declaration, $.interface_companion_object),
+      ),
 
     object_body: ($) =>
       classBody($, choice($.method_declaration, $._object_constant_declaration)),
@@ -276,6 +279,13 @@ module.exports = grammar({
     companion_object: ($) =>
       seq(
         optional($.visibility_modifier),
+        "companion",
+        $.companion_body,
+      ),
+
+    interface_companion_object: ($) =>
+      seq(
+        optional("public"),
         "companion",
         $.companion_body,
       ),

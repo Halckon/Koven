@@ -316,6 +316,21 @@ class EditorContractTests(unittest.TestCase):
         self.assertIsNotNone(outer)
         self.assertIsNotNone(outer.find("expression[@field='right']/binary_expression/to_operator"))
 
+    def test_interface_companion_accepts_only_default_or_public_visibility(self):
+        for valid in (
+            "interface A { companion { const val X: Int = 1 } }\n",
+            "interface B { public companion { const val X: Int = 1 } }\n",
+        ):
+            with self.subTest(valid=valid):
+                tree = self.parse(valid)
+                self.assertEqual(len(list(tree.iter("interface_companion_object"))), 1)
+        for invalid in (
+            "interface C { private companion { const val X: Int = 1 } }\n",
+            "interface D { internal companion { const val X: Int = 1 } }\n",
+        ):
+            with self.subTest(invalid=invalid):
+                self.parse(invalid, valid=False)
+
 
 if __name__ == "__main__":
     unittest.main()

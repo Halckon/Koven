@@ -83,7 +83,7 @@ pub(super) fn sender_clone_contract(
     })
 }
 
-/// 借用接收端，结果是元素类型的可空值。
+/// 借用接收端，结果是元素类型的可空值；元素本身已可空时结果扁平化为同一可空类型。
 pub(super) fn channel_receive_contract(
     module: &Module,
     function: &Function,
@@ -93,5 +93,11 @@ pub(super) fn channel_receive_contract(
     let Some(element) = endpoint_element(module, function, receiver, ChannelEnd::Receiver) else {
         return false;
     };
-    single_value_result(results).is_some_and(|ty| module.nullable_inner(ty) == Some(element))
+    single_value_result(results).is_some_and(|ty| {
+        if module.nullable_inner(element).is_some() {
+            ty == element
+        } else {
+            module.nullable_inner(ty) == Some(element)
+        }
+    })
 }

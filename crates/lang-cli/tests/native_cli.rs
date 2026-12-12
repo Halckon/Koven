@@ -65,6 +65,8 @@ mod recursive_class_refine;
 
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
+#[path = "native_cli/nullable_channel.rs"]
+mod nullable_channel;
 #[path = "native_cli/nullable_integer_equality.rs"]
 mod nullable_integer_equality;
 #[path = "native_cli/nullable_map_values.rs"]
