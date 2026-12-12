@@ -6,6 +6,7 @@ mod member_completions;
 mod override_completion;
 mod snippet_context;
 mod super_interface;
+mod type_check_completion;
 
 use std::collections::BTreeMap;
 
@@ -128,6 +129,21 @@ fn compute_completions(
             source_id,
             text,
             override_ctx,
+            erase_end,
+            prefix,
+        )
+    {
+        return items;
+    }
+
+    // Check if preceded by `is` or `!is` -> smart enum case / interface implementor completion.
+    if let Some(tc_ctx) = type_check_completion::detect_type_check_context(before_prefix)
+        && let Some(items) = type_check_completion::type_check_completions(
+            snapshot,
+            source_unit,
+            source_id,
+            text,
+            tc_ctx,
             erase_end,
             prefix,
         )

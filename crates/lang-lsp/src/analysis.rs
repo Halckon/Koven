@@ -9,7 +9,7 @@ use lang_frontend::{
     },
     name_resolution::UnitDiagnosticOrderError,
     source::{SourceError, SourceId, SourceMap},
-    type_checking::standard_environments,
+    type_checking::{check_compilation_unit_types, standard_environments},
 };
 
 use crate::{
@@ -37,16 +37,44 @@ pub(crate) fn analyze(
     .map_err(AnalysisError::Source)?;
     let names =
         analyze_unit_names(sources, descriptors, name_environment).map_err(AnalysisError::Names)?;
-    let (typed, owned) =
-        analyze_unit_recovery(&names, &type_environment).map_err(AnalysisError::Recovery)?;
+    let (typed, owned) = match analyze_unit_recovery(&names, &type_environment) {
+        Ok((typed, owned)) => (typed, Some(owned)),
+        Err(UnitRecoveryAnalysisError::Ownership(ownership_err)) => {
+            let Some(validated) = names.validated_names() else {
+                return Err(AnalysisError::Recovery(
+                    UnitRecoveryAnalysisError::Ownership(ownership_err),
+                ));
+            };
+            let inputs = names.inputs();
+            let typed = check_compilation_unit_types(
+                names.sources(),
+                &inputs,
+                validated,
+                &type_environment,
+            )
+            .map_err(UnitRecoveryAnalysisError::Type)
+            .map_err(AnalysisError::Recovery)?;
+            if typed.diagnostics().is_empty() {
+                return Err(AnalysisError::Recovery(
+                    UnitRecoveryAnalysisError::Ownership(ownership_err),
+                ));
+            }
+            (typed, None)
+        }
+        Err(error) => return Err(AnalysisError::Recovery(error)),
+    };
     // names 已聚合 lexer/parser/index/import/name；每个阶段仅加入一次。
     let mut diagnostics = names.names().diagnostics().to_vec();
     diagnostics.extend_from_slice(typed.diagnostics());
-    diagnostics.extend_from_slice(owned.diagnostics());
-    let snapshot = UnitAnalysisSnapshot::finish(names, Some(typed), Some(owned), diagnostics)
-        .map_err(|error| match error {
-            UnitAnalysisSnapshotError::Diagnostic(error) => AnalysisError::Diagnostic(error),
-            UnitAnalysisSnapshotError::Definition(error) => AnalysisError::Definition(error),
+    if let Some(owned) = &owned {
+        diagnostics.extend_from_slice(owned.diagnostics());
+    }
+    let snapshot =
+        UnitAnalysisSnapshot::finish(names, Some(typed), owned, diagnostics).map_err(|error| {
+            match error {
+                UnitAnalysisSnapshotError::Diagnostic(error) => AnalysisError::Diagnostic(error),
+                UnitAnalysisSnapshotError::Definition(error) => AnalysisError::Definition(error),
+            }
         })?;
     Ok((source, snapshot))
 }
