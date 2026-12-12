@@ -214,6 +214,9 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
+subgraph Gdrafts_v079["v0.79（draft）"]
+  S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
+end
 S0341 --> S0933
 S0341 --> S0934
 S0341 --> S0940
@@ -636,4 +639,5 @@ ARCH --> S0941
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
+| SPEC-0927 | drafts/v0.79 | [0927-net0-socket-owner-adapter.md](drafts/v0.79/0927-net0-socket-owner-adapter.md) |
 | 已完成 Spec（629 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
