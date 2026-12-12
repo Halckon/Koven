@@ -8,6 +8,7 @@ mod borrow_for;
 mod borrow_local;
 mod borrow_return;
 mod closure;
+mod component;
 mod control;
 mod copyable;
 mod element;
@@ -916,8 +917,11 @@ impl Builder<'_> {
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);
         };
-        self.reject_component_move(*initializer)?;
-        let mut value = self.value(*initializer)?;
+        let mut value = if self.reject_component_move(*initializer)? {
+            Val::Other
+        } else {
+            self.value(*initializer)?
+        };
         if let Val::Place(from, at) = value
             && self.type_ids[self.locals[from].ty] != class.0
         {

@@ -25,8 +25,11 @@ impl Builder<'_> {
         {
             return Err("general: elvis outside the frontend's selection".into());
         }
-        self.reject_component_move(left)?;
-        let selected = self.value(left)?;
+        let selected = if self.reject_component_move(left)? {
+            Val::Other
+        } else {
+            self.value(left)?
+        };
         let (non_null, null, join) = (self.block(), self.block(), self.block());
         self.finish(Edge::Branch(non_null, null));
         self.current = non_null;
