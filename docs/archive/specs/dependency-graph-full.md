@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，629 份）"]
+subgraph Garchive["已完成（archive，630 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -638,6 +638,7 @@ subgraph Garchive["已完成（archive，629 份）"]
   S0924["S0924<br/>无分量解构源类型统一报 L0172"]
   S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
   S0926["S0926<br/>koven.io.File 便利文件读写"]
+  S0930["S0930<br/>用 kovenc test 运行用户项目测试"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2883,6 +2884,7 @@ S0921 --> S0922
 | SPEC-0924 | archive | [0924-componentless-destructuring-sources.md](0924-componentless-destructuring-sources.md) |
 | SPEC-0925 | archive | [0925-v1-program-sanitizers.md](0925-v1-program-sanitizers.md) |
 | SPEC-0926 | archive | [0926-file-io.md](0926-file-io.md) |
+| SPEC-0930 | archive | [0930-kovenc-test.md](0930-kovenc-test.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

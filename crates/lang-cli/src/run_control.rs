@@ -1,12 +1,15 @@
 //! Scoped cancellation for a single CLI run and its private child process group.
 
+mod pipes;
+mod test_output;
+
 use std::{
     ffi::OsString,
     io::{self, Read},
     mem::MaybeUninit,
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, Command, Output, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, TryRecvError},
@@ -40,6 +43,16 @@ pub(super) struct RunControl {
 pub(super) enum RunOutcome {
     CancelledBeforeStart(i32),
     Completed(Output),
+}
+
+pub(super) enum TestRunOutcome {
+    Cancelled(i32),
+    Completed {
+        output: Output,
+        timed_out: bool,
+        stdout_truncated: bool,
+        stderr_truncated: bool,
+    },
 }
 
 impl RunControl {
@@ -127,13 +140,7 @@ impl RunControl {
         if let Some(signal) = self.cancelled() {
             return Ok(RunOutcome::CancelledBeforeStart(signal));
         }
-        let mut child = Command::new(executable)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()?;
+        let mut child = spawn_captured(Command::new(executable).args(args))?;
         let readers = start_readers(&mut child);
         let (stdout, stderr) = match readers {
             Ok(readers) => readers,
@@ -166,36 +173,20 @@ impl RunControl {
     fn collect(&self, child: &mut Child, stdout: &Reader, stderr: &Reader) -> io::Result<Output> {
         let mut out = None;
         let mut err = None;
-        let mut forwarded = None;
-        let mut killed = false;
+        let mut cancellation = GroupCancellation::default();
         loop {
             stdout.receive(&mut out)?;
             stderr.receive(&mut err)?;
             if let Some(signal) = self.cancelled() {
-                if forwarded.is_none() {
-                    signal_group(child, signal)?;
-                    forwarded = Some(Instant::now());
-                }
-                let repeated = lang_cli_kernel::run_control::is_repeated_signal(
-                    SIGNAL.load(Ordering::Relaxed),
-                );
-                let grace_elapsed = forwarded.is_some_and(|start| start.elapsed() >= GRACE);
-                if lang_cli_kernel::run_control::should_escalate_sigkill(
-                    killed,
-                    repeated,
-                    grace_elapsed,
-                ) {
-                    signal_group(child, libc::SIGKILL)?;
-                    killed = true;
-                }
+                cancellation.forward(child, signal)?;
             }
             // Do not reap while descendants may still hold pipes. The unreaped
             // leader reserves the process-group ID until the last possible kill.
             if lang_cli_kernel::run_control::can_reap_child(
                 out.is_some(),
                 err.is_some(),
-                forwarded.is_some(),
-                killed,
+                cancellation.forwarded.is_some(),
+                cancellation.killed,
             ) {
                 match child.try_wait() {
                     Ok(Some(status)) => {
@@ -212,6 +203,42 @@ impl RunControl {
             }
             thread::sleep(POLL);
         }
+    }
+}
+
+fn spawn_captured(command: &mut Command) -> io::Result<Child> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+}
+
+#[derive(Default)]
+struct GroupCancellation {
+    forwarded: Option<Instant>,
+    killed: bool,
+}
+
+impl GroupCancellation {
+    fn forward(&mut self, child: &Child, signal: i32) -> io::Result<()> {
+        if self.forwarded.is_none() {
+            signal_group(child, signal)?;
+            self.forwarded = Some(Instant::now());
+        }
+        let repeated =
+            lang_cli_kernel::run_control::is_repeated_signal(SIGNAL.load(Ordering::Relaxed));
+        let grace_elapsed = self.forwarded.is_some_and(|start| start.elapsed() >= GRACE);
+        if lang_cli_kernel::run_control::should_escalate_sigkill(
+            self.killed,
+            repeated,
+            grace_elapsed,
+        ) {
+            signal_group(child, libc::SIGKILL)?;
+            self.killed = true;
+        }
+        Ok(())
     }
 }
 
@@ -347,14 +374,18 @@ fn terminate_and_reap(child: &mut Child) -> io::Result<()> {
         // A group-control error must still attempt to terminate the direct child.
         let _ = child.kill();
     }
-    let reaped = loop {
-        match child.wait() {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            result => break result,
-        }
-    };
+    let reaped = wait_child(child);
     signal?;
     reaped.map(|_| ())
+}
+
+fn wait_child(child: &mut Child) -> io::Result<ExitStatus> {
+    loop {
+        match child.wait() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => return result,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -500,6 +531,22 @@ pub(super) mod tests {
 mod closed_pipe_tests {
     use super::*;
 
+    pub(super) fn descendant_still_live(pid: i32) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let state = Command::new("ps")
+                .args(["-p", &pid.to_string(), "-o", "stat="])
+                .output()
+                .unwrap();
+            let status = String::from_utf8_lossy(&state.stdout);
+            let live = !status.trim().is_empty() && !status.trim().starts_with('Z');
+            if !live || Instant::now() >= deadline {
+                return live;
+            }
+            thread::sleep(POLL);
+        }
+    }
+
     #[test]
     fn closed_pipes_do_not_allow_cancelled_descendant_to_survive() {
         let _serial = super::tests::SIGNAL_TEST.lock().unwrap();
@@ -513,20 +560,7 @@ mod closed_pipe_tests {
             RunOutcome::CancelledBeforeStart(_) => panic!("child must start"),
         };
         let pid: i32 = String::from_utf8(output.stdout).unwrap().parse().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let mut live;
-        loop {
-            let state = Command::new("ps")
-                .args(["-p", &pid.to_string(), "-o", "stat="])
-                .output()
-                .unwrap();
-            let status = String::from_utf8_lossy(&state.stdout);
-            live = !status.trim().is_empty() && !status.trim().starts_with('Z');
-            if !live || Instant::now() >= deadline {
-                break;
-            }
-            thread::sleep(POLL);
-        }
+        let live = descendant_still_live(pid);
         if live {
             // SAFETY: the controlled fixture ignores TERM and stays alive until
             // this cleanup; its PID was returned by its still-running shell.
@@ -546,3 +580,6 @@ mod closed_pipe_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod test_output_tests;

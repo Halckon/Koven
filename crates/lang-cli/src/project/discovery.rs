@@ -28,6 +28,7 @@ enum PhysicalFileIdentity {
 pub(super) fn discover_project(
     manifest_dir: &Path,
     manifest: ProjectManifest,
+    mode: super::ProjectMode,
 ) -> Result<ProjectSourceSet, ProjectLoadError> {
     let project_directory = fs::canonicalize(manifest_dir).map_err(|error| {
         ProjectLoadError::io(
@@ -36,14 +37,31 @@ pub(super) fn discover_project(
             error,
         )
     })?;
-    reject_logical_root_overlap(&manifest.source_roots)?;
+    let mut identities: Vec<_> = manifest
+        .source_roots
+        .iter()
+        .chain(&manifest.test_roots)
+        .collect();
+    identities.sort();
+    reject_logical_root_overlap(&identities)?;
 
-    let mut roots = Vec::with_capacity(manifest.source_roots.len());
-    for identity in manifest.source_roots {
+    // 即使本次只读生产源，发布 .ko 时仍须保护清单声明的测试根。
+    let test_roots = manifest
+        .test_roots
+        .iter()
+        .map(|root| ProjectSourceRoot::new(root.clone(), project_directory.join(root)))
+        .collect();
+    let mut roots = Vec::new();
+    for identity in identities {
+        if mode == super::ProjectMode::Production
+            && manifest.test_roots.binary_search(identity).is_ok()
+        {
+            continue;
+        }
         roots.push(canonicalize_root(
             manifest_dir,
             &project_directory,
-            identity,
+            identity.clone(),
         )?);
     }
     reject_physical_root_overlap(&roots)?;
@@ -67,7 +85,12 @@ pub(super) fn discover_project(
         .into_iter()
         .map(|root| ProjectSourceRoot::new(root.identity, root.presentation_path))
         .collect();
-    Ok(ProjectSourceSet::new(manifest.name, roots, sources))
+    Ok(ProjectSourceSet::new(
+        manifest.name,
+        roots,
+        sources,
+        test_roots,
+    ))
 }
 
 fn canonicalize_root(
@@ -139,7 +162,7 @@ fn canonicalize_root(
     })
 }
 
-fn reject_logical_root_overlap(roots: &[String]) -> Result<(), ProjectLoadError> {
+fn reject_logical_root_overlap(roots: &[&String]) -> Result<(), ProjectLoadError> {
     for (index, left) in roots.iter().enumerate() {
         for right in &roots[index + 1..] {
             if lang_cli_kernel::root_overlap::roots_logically_overlap_bytes(
@@ -147,8 +170,8 @@ fn reject_logical_root_overlap(roots: &[String]) -> Result<(), ProjectLoadError>
                 right.as_bytes(),
             ) {
                 return Err(ProjectLoadError::OverlappingSourceRoots {
-                    first: left.clone(),
-                    second: right.clone(),
+                    first: (*left).clone(),
+                    second: (*right).clone(),
                 });
             }
         }

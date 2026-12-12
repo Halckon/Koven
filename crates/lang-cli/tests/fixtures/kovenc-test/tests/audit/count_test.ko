@@ -1,0 +1,17 @@
+package audit
+
+import koven.io.File
+import koven.test.assertEquals
+import koven.test.fail
+
+fun testEmptyLog(): Unit {
+    assertEquals(0, countErrors(""))
+}
+
+fun testLogFile(): Unit {
+    val result = File.readText("data/server.txt", 1024)
+    when (result) {
+        is Ok -> assertEquals(2, countErrors(result.success))
+        is Err -> fail("could not read data/server.txt")
+    }
+}

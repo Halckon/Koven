@@ -1,0 +1,41 @@
+package koven.test
+
+public fun fail(message: String): Nothing = error("assertion failed: ${message}")
+
+public fun assertEquals(expected: Int, actual: Int): Unit {
+    if (expected != actual) { fail("expected ${expected}, actual ${actual}") }
+}
+
+public fun assertEquals(expected: String, actual: String): Unit {
+    if (expected != actual) { fail("expected ${expected}, actual ${actual}") }
+}
+
+public fun assertEquals(expected: Long, actual: Long): Unit {
+    if (expected != actual) { fail("expected ${expected}, actual ${actual}") }
+}
+
+public fun assertEquals(expected: Boolean, actual: Boolean): Unit {
+    if (expected != actual) {
+        if (expected) { fail("expected true, actual false") } else { fail("expected false, actual true") }
+    }
+}
+
+public fun assertEquals(expected: Char, actual: Char): Unit {
+    if (expected != actual) { fail("expected ${expected}, actual ${actual}") }
+}
+
+public fun assertTrue(condition: Boolean, message: String): Unit {
+    if (!condition) { fail(message) }
+}
+
+public fun assertFalse(condition: Boolean, message: String): Unit {
+    if (condition) { fail(message) }
+}
+
+public fun <T : Equatable> assertEqualValues(expected: T, actual: T, message: String): Unit {
+    if (expected != actual) { fail(message) }
+}
+
+public fun <T : Display> assertDisplayEquals(expected: String, actual: T): Unit {
+    assertEquals(expected, "${actual}")
+}

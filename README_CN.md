@@ -8,7 +8,7 @@
 
 **Koven** 是一门编译型系统编程语言，采用 Kotlin 风格语法、无垃圾回收（No-GC）的显式所有权模型与 LLVM 原生代码生成。编译器通过调用期借用检查器（borrow checker）验证所有权与借用，无需手动标注生命周期，直接编译为 AArch64 macOS 与 x86_64 Linux 本机可执行文件。
 
-当前规范为 [Guide v0.76](docs/guide/README.md)，可执行入门示例见[当前教程](docs/tutorials/README.md)。当前原生子集包括顺序集合、Map 查询/更新/删除及有界借用遍历、普通借用返回，以及带有界局部控制流的 List/View 范围借用。这些是具体组合的支持，不代表任意集合 API 或控制流均已实现；使用方式和限制见[tour 当前能力说明](docs/tutorials/koven-tour.md#collections-and-borrow-results)、[Spec索引](docs/specs/README.md)与[架构快照](docs/architecture/README.md)。
+当前规范为 [Guide v0.77](docs/guide/README.md)，可执行入门示例见[当前教程](docs/tutorials/README.md)。当前原生子集包括顺序集合、Map 查询/更新/删除及有界借用遍历、普通借用返回，以及带有界局部控制流的 List/View 范围借用。这些是具体组合的支持，不代表任意集合 API 或控制流均已实现；使用方式和限制见[tour 当前能力说明](docs/tutorials/koven-tour.md#collections-and-borrow-results)、[Spec索引](docs/specs/README.md)与[架构快照](docs/architecture/README.md)。
 
 运行时不使用追踪式垃圾回收。内存与资源按已验证的所有权事实确定性清理：纯内存类型使用 ASAP，资源类型采用词法作用域清理。当前实现和原生支持是有界的，不将语言设计目标视为全部功能或内存安全已完成验证。性能/成本验收仍延期，不作比较性能承诺。
 
@@ -137,6 +137,24 @@ kovenc run main.ko --entry customEntry -- arg1 arg2
 kovenc build --project project.toml --entry my_package.main -o my_app
 kovenc run --project project.toml --entry my_package.main
 ```
+
+在 `project.toml` 已有的 `[project]` 表中添加 `test-roots = ["tests"]`，让 `tests/` 与生产源码根目录互不嵌套。在 `tests/math.ko` 中写一个顶层函数，函数名以 `test` 开头，紧接 ASCII 大写字母或下划线。
+
+```koven
+import koven.test.assertEquals
+
+fun testAddition(): Unit {
+    assertEquals(4, 2 + 2)
+}
+```
+
+```bash
+kovenc test --project project.toml --list
+kovenc test --project project.toml
+kovenc test --project project.toml --filter Addition
+```
+
+参见[日志审计示例](crates/lang-cli/tests/fixtures/kovenc-test/project.toml)和[测试发现规则与退出码](docs/guide/13-program-runtime-standard-library.md#用户项目测试)。
 
 ### 4. 非破坏性代码格式化器
 

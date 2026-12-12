@@ -8,7 +8,7 @@
 
 **Koven** is a compiled systems programming language with Kotlin-inspired syntax, explicit ownership without a garbage collector, and LLVM native code generation. Programs are checked by a borrow checker with call-site loans — no lifetime annotations — and compiled to native executables for AArch64 macOS and x86_64 Linux.
 
-The current specification is [Guide v0.76](docs/guide/README.md); start with the [executable tutorial](docs/tutorials/README.md). The native subset includes sequential collections, Map lookup/update/removal and bounded borrowed iteration, ordinary borrow results, and borrowed List/View ranges with bounded local control flow. These are specific supported combinations, not a promise of arbitrary collection APIs or control flow. See the [current tour notes](docs/tutorials/koven-tour.md#collections-and-borrow-results), [Spec index](docs/specs/README.md), and [architecture](docs/architecture/README.md) for the boundaries.
+The current specification is [Guide v0.77](docs/guide/README.md); start with the [executable tutorial](docs/tutorials/README.md). The native subset includes sequential collections, Map lookup/update/removal and bounded borrowed iteration, ordinary borrow results, and borrowed List/View ranges with bounded local control flow. These are specific supported combinations, not a promise of arbitrary collection APIs or control flow. See the [current tour notes](docs/tutorials/koven-tour.md#collections-and-borrow-results), [Spec index](docs/specs/README.md), and [architecture](docs/architecture/README.md) for the boundaries.
 
 The runtime uses no tracing garbage collector. Memory and resources follow checked ownership facts: pure-memory values use ASAP drop, while resource values use lexical cleanup. Implementation and native support are bounded; design goals are not claims that every feature or memory-safety property has been verified. Performance and cost acceptance remains deferred.
 
@@ -138,6 +138,24 @@ kovenc build --project project.toml --entry my_package.main -o my_app
 kovenc run --project project.toml --entry my_package.main
 ```
 
+To run tests, add `test-roots = ["tests"]` to the existing `[project]` table in `project.toml`. Keep `tests/` separate from production source roots. Create `tests/math.ko` with a top-level function whose name starts with `test` followed by an uppercase ASCII letter or an underscore.
+
+```koven
+import koven.test.assertEquals
+
+fun testAddition(): Unit {
+    assertEquals(4, 2 + 2)
+}
+```
+
+```bash
+kovenc test --project project.toml --list
+kovenc test --project project.toml
+kovenc test --project project.toml --filter Addition
+```
+
+See the [log audit example](crates/lang-cli/tests/fixtures/kovenc-test/project.toml) and [test discovery and exit codes](docs/guide/13-program-runtime-standard-library.md#用户项目测试).
+
 ### 4. Check Without Building
 
 Run every frontend check that `build` runs (names, types, ownership) without selecting an
@@ -234,7 +252,7 @@ The repository contains comprehensive documentation organized under [`docs/`](do
 
 - [**Current executable tutorial**](docs/tutorials/README.md): Markdown source authority and real CLI contracts.
 - [**Specs and evolution status**](docs/specs/README.md): Bounded contracts, archive relationships, and capability gaps.
-- [**Language Specification (v0.76)**](docs/guide/README.md): The normative source of truth for Koven syntax, semantics, type rules, and ownership mechanics.
+- [**Language Specification (v0.77)**](docs/guide/README.md): The normative source of truth for Koven syntax, semantics, type rules, and ownership mechanics.
 - [**Compiler Architecture**](docs/architecture/README.md): Detailed snapshots of the compilation pipeline, typed SSA design, and codegen.
 - [**Development & Testing Guide**](docs/development/README.md): Guidelines for testing, layered verification, and code invariants.
 - [**Architecture Decision Records (ADRs)**](docs/adr/README.md): Records of long-term architectural designs and technical rationales.

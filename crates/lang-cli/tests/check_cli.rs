@@ -551,10 +551,9 @@ fn help_prints_full_usage_to_stdout() {
     }
     let unknown = kovenc([OsStr::new("unknown")]);
     assert_eq!(unknown.status.code(), Some(2));
-    assert!(
-        String::from_utf8_lossy(&unknown.stderr)
-            .contains("expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help`")
-    );
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains(
+        "expected `format`, `check`, `build`, `run`, `test`, `doc`, `source-set` or `help`"
+    ));
 }
 
 #[test]

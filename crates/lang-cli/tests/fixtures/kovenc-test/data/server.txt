@@ -1,0 +1,4 @@
+INFO listening on port 8000
+ERROR failed to open archive
+WARN retrying after ERROR response
+ERROR request timed out

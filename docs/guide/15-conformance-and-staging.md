@@ -1,8 +1,8 @@
-# Koven v0.76：一致性、Phase 与实施边界
+# Koven v0.77：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.77） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.77 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -422,3 +422,7 @@ v0.76 继承 v0.75，定义[安全调用 `?.`](09-nullability-errors.md#安全�
 名义 receiver 的 `Copyable` 字段定型与 MoveOnly 字段的 L0175；Phase 4/5 接入具名 owned 局部与共享 Borrow
 形参作 receiver 读取 `Copyable` 存储字段（可空形参限普通 `class`；含作为 Elvis 左操作数）。临时 receiver、
 智能窄化后的 receiver、方法调用 `?.` 与链式 `?.` 的定型或 native 接线仍待后继 Spec。
+
+## v0.77 启用边界
+
+Phase 5 提供测试模式标准源，Phase 6 提供[用户项目测试](13-program-runtime-standard-library.md#用户项目测试)。沿用已授权的名称、类型、所有权和原生入口合同。

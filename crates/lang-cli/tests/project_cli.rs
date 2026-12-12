@@ -24,6 +24,9 @@ mod mutable_list_delivery;
 #[path = "project_cli/final_type_admission.rs"]
 mod final_type_admission;
 
+#[path = "project_cli/test_roots.rs"]
+mod test_roots;
+
 #[path = "project_cli/relative_output.rs"]
 mod relative_output;
 
