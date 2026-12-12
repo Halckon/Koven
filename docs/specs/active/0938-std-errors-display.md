@@ -5,9 +5,9 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | in-progress |
-| 启用 | 用户 2026-12-12 确认启用；Guide 版本取当时无人占用的 v0.78，待 v0.77 合入 main 后以其为底升版 |
+| 启用 | 用户 2026-12-12 确认启用；v0.77（SPEC-0935）合入 main 后以其为底升为 v0.78 |
 | 所属 Phase | 2（标准源 `Display` 准入）、4/5（native 格式化与 Result 进程入口） |
-| 语言规范 | 新合同，Guide v0.78 启用（升版待 v0.77 进入 main） |
+| 语言规范 | [Guide v0.78](../../guide/13-program-runtime-standard-library.md)，[启用账本](../../archive/migrations/v0.78-enablement.md) |
 | 路线图 | L1（`Display`）、L21（main 返回 `Result<Unit, E>`） |
 | PR | #808 |
 

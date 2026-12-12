@@ -67,6 +67,8 @@ mod recursive_class_refine;
 
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
+#[path = "native_cli/nullable_channel.rs"]
+mod nullable_channel;
 #[path = "native_cli/nullable_integer_equality.rs"]
 mod nullable_integer_equality;
 #[path = "native_cli/nullable_map_values.rs"]
@@ -153,6 +155,8 @@ mod resource_scope_drop;
 mod channel_frontend;
 #[path = "native_cli/channel_native.rs"]
 mod channel_native;
+#[path = "native_cli/enum_payload_consume.rs"]
+mod enum_payload_consume;
 #[path = "native_cli/lambda_return_inference.rs"]
 mod lambda_return_inference;
 #[path = "native_cli/thread_frontend.rs"]
