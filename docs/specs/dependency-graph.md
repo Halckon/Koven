@@ -192,6 +192,7 @@ subgraph Gactive["现行 active"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
   S0929["S0929<br/>用户程序性能基线首片"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
+  S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -293,6 +294,7 @@ S0821 --> S0833
 S0821 --> S0848
 S0823 --> S0827
 S0824 --> S0826
+S0824 --> S0941
 S0825 --> S0830
 S0826 --> S0828
 S0826 --> S0829
@@ -410,6 +412,7 @@ ARCH --> S0862
 ARCH --> S0864
 ARCH --> S0871
 ARCH --> S0872
+ARCH --> S0941
 ```
 
 ## 节点链接
@@ -598,6 +601,7 @@ ARCH --> S0872
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](active/0914-lambda-tail-inference.md) |
 | SPEC-0929 | active | [0929-program-performance-baseline.md](active/0929-program-performance-baseline.md) |
 | SPEC-0931 | active | [0931-safe-member.md](active/0931-safe-member.md) |
+| SPEC-0941 | active | [0941-refine-array-write-result-field.md](active/0941-refine-array-write-result-field.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

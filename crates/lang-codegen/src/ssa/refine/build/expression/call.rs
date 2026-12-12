@@ -224,6 +224,21 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Inout {
+                if let Some(element) =
+                    self.inputs
+                        .inout_array_element_argument(call, value_expression, parameter_type)
+                {
+                    let target = self.ssa_type(self.c(parameter_type), call_arg_span)?;
+                    let Some(loan) =
+                        self.borrow_exclusive_container_element(element, target, call_arg_span)?
+                    else {
+                        return Ok(Lowered::Diverged);
+                    };
+                    lowered_slots[param_slot] = Some(loan);
+                    loans.push(loan);
+                    self.pending_call_loans.push(loan);
+                    continue;
+                }
                 let field = self
                     .inputs
                     .inout_field(call, value_expression, parameter_type);

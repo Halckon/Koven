@@ -710,6 +710,16 @@ pub(in crate::ssa::refine::build) mod inout {
             if let Some(operands) = self.inputs.projected_swap(id, &arguments) {
                 return self.swap_projected(id, operands, value_ty, target, span);
             }
+            if let Some(element) = self.inputs.inout_array_element_replace(id, &arguments) {
+                return self.replace_inout_array_element(
+                    id,
+                    element,
+                    arguments[1].value,
+                    value_ty,
+                    target,
+                    span,
+                );
+            }
             if let Some(place) = self.inputs.borrowed_replace(id, &arguments) {
                 return self.replace_borrowed(id, place, &arguments[1], value_ty, target, span);
             }

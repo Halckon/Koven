@@ -3,10 +3,13 @@ use super::{RefineInputs, inout_field::InoutField, receiver_field_replace::Recei
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
-    ownership_checking::{LoanKind, UnitLoanTarget},
+    ownership_checking::{LoanKind, UnitLoanTarget, UnitValueDeliveryKind},
     parser::{CallArgument, Expression},
     source::Span,
-    type_checking::{OwnershipPrimitiveKind, ParameterMode, UnitExpressionId, UnitTypeId},
+    type_checking::{
+        BuiltinType, IntrinsicTypeConstructor, OwnershipPrimitiveKind, ParameterMode,
+        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+    },
 };
 
 pub(super) struct ElementOperand {
@@ -57,6 +60,46 @@ impl RefineInputs<'_> {
             .iter()
             .zip(&self.modes)
             .any(|(parameter, mode)| *parameter == symbol && *mode == ParameterMode::Inout)
+    }
+
+    /// Find the exact Inout formal for a supported fixed Array element place.
+    /// The caller separately requires the checked mutation or call loan facts.
+    pub(super) fn inout_array_element_formal(
+        &self,
+        target: UnitExpressionId,
+    ) -> Option<UnitSymbolId> {
+        let element = self.typed.element_place(target)?;
+        let receiver = element.receiver();
+        if target.source_unit() != self.source_unit
+            || element.expression() != target
+            || receiver.source_unit() != self.source_unit
+            || element.index().source_unit() != self.source_unit
+            || !element.is_mutable()
+        {
+            return None;
+        }
+        let owner = self.argument_root(receiver.expression())?;
+        if !self.is_inout_parameter(owner) || self.typed.non_null_use(receiver).is_some() {
+            return None;
+        }
+        let container = self.concrete(self.typed.symbol_type(owner)?)?;
+        if self.concrete(self.typed.expression_type(receiver)?)? != container {
+            return None;
+        }
+        let element = self.concrete(element.element_type())?;
+        let UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::Array,
+            arguments,
+        } = self.typed.types().get(container)?
+        else {
+            return None;
+        };
+        (arguments.as_slice() == [element]
+            && matches!(
+                self.typed.types().get(element)?,
+                UnitTypeKind::Builtin(BuiltinType::Int | BuiltinType::UByte)
+            ))
+        .then_some(owner)
     }
 
     pub(super) fn borrowed_replace(
@@ -181,7 +224,7 @@ impl RefineInputs<'_> {
                 .loans()
                 .iter()
                 .filter(|fact| fact.call() == call && fact.argument() == id(arg.value));
-            let Some(element) = self.typed.element_place(expression) else {
+            if self.typed.element_place(expression).is_none() {
                 let name = nodes.get(expression.expression()).ok()?;
                 if !matches!(name.payload(), Expression::Name)
                     || self.typed.expression_type(id(arg.value))? != primitive.value_type()
@@ -207,54 +250,180 @@ impl RefineInputs<'_> {
                     begin: fact.begin_span(),
                 });
                 continue;
-            };
-            let receiver = element.receiver();
-            let index = element.index();
-            if element.expression() != expression
-                || !element.is_mutable()
-                || element.element_type() != primitive.value_type()
-                || receiver.source_unit() != self.source_unit
-                || index.source_unit() != self.source_unit
-            {
-                return None;
             }
-            let name = nodes.get(ungroup(receiver.expression())?).ok()?;
-            if !matches!(name.payload(), Expression::Name) {
-                return None;
-            }
-            let owner = *self
-                .references
-                .get(&(name.span().start(), name.span().end()))?;
-            let container = self.concrete(self.typed.expression_type(receiver)?)?;
-            let begin = if self.typed.expression_falls_through(index) == Some(false) {
-                if facts.next().is_some() {
-                    return None;
-                }
-                None
-            } else {
-                let fact = facts.next()?;
-                if facts.next().is_some()
-                    || fact.kind() != LoanKind::Exclusive
-                    || fact.end_span() != span
-                    || !matches!(fact.target(), UnitLoanTarget::Place(place)
-                        if place.root() == owner
-                            && place.as_terminal_element_path().is_some_and(|(fields, _)| fields.is_empty()))
-                {
-                    return None;
-                }
-                Some(fact.begin_span())
-            };
-            operands.push(SwapOperand::Element(ElementOperand {
-                owner,
-                receiver: receiver.expression(),
-                container,
-                index: index.expression(),
-                begin,
-            }));
+            let operand = self.checked_element_operand(call, arg.value, primitive.value_type())?;
+            let begin = operand.begin;
+            operands.push(SwapOperand::Element(operand));
             if begin.is_none() {
                 break;
             }
         }
         Some(operands)
+    }
+
+    /// Ordinary Unit call with a single Copyable fixed-Array element reborrow.
+    /// The checker publishes the same precise call-site place receipt as swap.
+    pub(super) fn inout_array_element_argument(
+        &self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> Option<ElementOperand> {
+        let descriptor = self.typed.call(call)?;
+        let [mapping] = descriptor.arguments() else {
+            return None;
+        };
+        if !matches!(descriptor.target(), UnitCallTarget::Declaration(_))
+            || descriptor.receiver().is_some()
+            || mapping.mode() != ParameterMode::Inout
+            || self.concrete(mapping.parameter_type())? != self.concrete(parameter)?
+            || self
+                .typed
+                .types()
+                .get(self.concrete(descriptor.return_type())?)
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || !matches!(
+                self.typed.types().get(self.concrete(parameter)?),
+                Some(UnitTypeKind::Builtin(BuiltinType::Int | BuiltinType::UByte))
+            )
+        {
+            return None;
+        }
+
+        self.checked_inout_array_element(call, argument, mapping.parameter_type())
+    }
+
+    /// Reuse normal call-site place and value-delivery facts; indexed places
+    /// deliberately do not publish a root or field replacement transport plan.
+    pub(super) fn inout_array_element_replace(
+        &self,
+        call: UnitExpressionId,
+        arguments: &[CallArgument],
+    ) -> Option<ElementOperand> {
+        let [place, replacement] = arguments else {
+            return None;
+        };
+        let id = |expression| UnitExpressionId::new(self.source_unit, expression);
+        let primitive = self.typed.ownership_primitive(call)?;
+        if call.source_unit() != self.source_unit
+            || primitive.kind() != OwnershipPrimitiveKind::Replace
+            || primitive.operands() != [id(place.value), id(replacement.value)]
+        {
+            return None;
+        }
+        let operand =
+            self.checked_inout_array_element(call, place.value, primitive.value_type())?;
+        let replacement = id(replacement.value);
+        let dispatches = operand.begin.is_some()
+            && self.typed.expression_falls_through(replacement) != Some(false);
+        if self.owned.call_may_dispatch(call) != Some(dispatches) {
+            return None;
+        }
+        let mut deliveries = self
+            .owned
+            .value_deliveries()
+            .iter()
+            .filter(|delivery| delivery.call() == call && delivery.argument() == replacement);
+        match (dispatches, deliveries.next(), deliveries.next()) {
+            (true, Some(delivery), None)
+                if matches!(
+                    delivery.kind(),
+                    UnitValueDeliveryKind::Copy | UnitValueDeliveryKind::Temporary
+                ) =>
+            {
+                Some(operand)
+            }
+            (false, None, None) => Some(operand),
+            _ => None,
+        }
+    }
+
+    fn checked_inout_array_element(
+        &self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        value_type: UnitTypeId,
+    ) -> Option<ElementOperand> {
+        let operand = self.checked_element_operand(call, argument, value_type)?;
+        let mut target = argument;
+        let nodes = self.parsed.ast().expressions();
+        while let Expression::Group { expression: child } = nodes.get(target).ok()?.payload() {
+            target = *child;
+        }
+        if self.inout_array_element_formal(UnitExpressionId::new(self.source_unit, target))
+            != Some(operand.owner)
+        {
+            return None;
+        }
+        Some(operand)
+    }
+
+    fn checked_element_operand(
+        &self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        value_type: UnitTypeId,
+    ) -> Option<ElementOperand> {
+        let nodes = self.parsed.ast().expressions();
+        let id = |expr| UnitExpressionId::new(self.source_unit, expr);
+        let ungroup = |mut expression| {
+            while let Expression::Group { expression: child } =
+                nodes.get(expression).ok()?.payload()
+            {
+                expression = *child;
+            }
+            Some(expression)
+        };
+        let span = nodes.get(call.expression()).ok()?.span();
+        let expression = id(ungroup(argument)?);
+        let element = self.typed.element_place(expression)?;
+        let mut facts = self
+            .owned
+            .loans()
+            .iter()
+            .filter(|fact| fact.call() == call && fact.argument() == id(argument));
+        let receiver = element.receiver();
+        let index = element.index();
+        if element.expression() != expression
+            || !element.is_mutable()
+            || element.element_type() != value_type
+            || receiver.source_unit() != self.source_unit
+            || index.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        let name = nodes.get(ungroup(receiver.expression())?).ok()?;
+        if !matches!(name.payload(), Expression::Name) {
+            return None;
+        }
+        let owner = *self
+            .references
+            .get(&(name.span().start(), name.span().end()))?;
+        let container = self.concrete(self.typed.expression_type(receiver)?)?;
+        let begin = if self.typed.expression_falls_through(index) == Some(false) {
+            if facts.next().is_some() {
+                return None;
+            }
+            None
+        } else {
+            let fact = facts.next()?;
+            if facts.next().is_some()
+                || fact.kind() != LoanKind::Exclusive
+                || fact.end_span() != span
+                || !matches!(fact.target(), UnitLoanTarget::Place(place)
+                    if place.root() == owner
+                        && place.as_terminal_element_path().is_some_and(|(fields, _)| fields.is_empty()))
+            {
+                return None;
+            }
+            Some(fact.begin_span())
+        };
+        Some(ElementOperand {
+            owner,
+            receiver: receiver.expression(),
+            container,
+            index: index.expression(),
+            begin,
+        })
     }
 }

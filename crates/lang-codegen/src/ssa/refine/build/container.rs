@@ -671,61 +671,6 @@ impl Builder<'_, '_> {
         self.inputs.typed.element_place(self.unit(root)).is_some()
     }
 
-    pub(super) fn element_assignment(
-        &mut self,
-        assignment: ExpressionId,
-        target: ExpressionId,
-        value: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let mut root_target = target;
-        while let (Expression::Group { expression: inner }, _) = self.node(root_target)? {
-            root_target = inner;
-        }
-        let descriptor = self
-            .inputs
-            .typed
-            .element_place(self.unit(root_target))
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
-            &[],
-            IndexReceiver::Other,
-        )?
-        else {
-            let replaced =
-                self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
-            self.finish_drops(&replaced);
-            return Ok(Lowered::Diverged);
-        };
-        let Some(replacement) = self.required(value)? else {
-            let replaced =
-                self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
-            self.finish_drops(&replaced);
-            return Ok(Lowered::Diverged);
-        };
-        let element_ty = self.c(descriptor.element_type());
-        let replacement = self.adapt(replacement, value, element_ty)?;
-        self.deliver(value);
-        let owner = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.push(
-            ROp::ContainerReplace {
-                owner,
-                index,
-                value: replacement,
-            },
-            Vec::new(),
-            span,
-        )?;
-        let replaced = self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
-        self.finish_drops(&replaced);
-        Ok(Lowered::Unit)
-    }
-
     fn container_append(
         &mut self,
         expression: ExpressionId,

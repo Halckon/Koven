@@ -195,64 +195,82 @@ impl Builder<'_, '_> {
         if self.inputs.borrowed_case_field(id).is_some() {
             return self.field_projection_loan(root, span).map(Some);
         }
-        if let lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
-            projection.receiver()
-            && let Some(lang_frontend::type_checking::UnitTypeKind::EnumCase { case, root }) = self
-                .inputs
-                .typed
-                .expression_type(receiver)
-                .and_then(|ty| self.inputs.typed.types().get(ty))
-                .cloned()
+        if let Some(loan) =
+            self.named_tagged_payload_loan(projection, parameter, self.span(expression), span)?
         {
-            if receiver.source_unit() != self.inputs.source_unit {
-                return Err(error(LoweringErrorKind::MissingFact, span));
-            }
-            let root_ty = self.c(root);
-            let receiver_expr = receiver.expression();
-            let receiver_root = self.ungrouped_expr(receiver_expr)?;
-            let (Expression::Name, receiver_span) = self.node(receiver_root)? else {
-                return Err(error(LoweringErrorKind::UnsupportedNode, span));
-            };
-            let symbol = self.reference(receiver_span)?;
-            let owner = *self
-                .bindings
-                .get(&symbol)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, receiver_span))?;
-            let (_, variant, payload_agg) = self.variant(root_ty, case, span)?;
-            let field = self
-                .types
-                .field_indices
-                .get(&(root_ty, projection.field()))
-                .copied()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            let target = self.ssa_type(parameter, span)?;
-            let arg_span = self.span(expression);
-            let base = self.value(
-                ROp::TaggedPayloadPlace { owner, variant },
-                EntityType::Place(payload_agg),
-                arg_span,
-            )?;
-            let place = self.value(
-                ROp::FieldPlace { base, field },
-                EntityType::Place(target),
-                arg_span,
-            )?;
-            let field_loan = self.value(
-                ROp::BorrowBegin {
-                    place,
-                    kind: LoanKind::Shared,
-                },
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target,
-                },
-                arg_span,
-            )?;
-            return Ok(Some((field_loan, vec![field_loan], vec![receiver_expr])));
+            return Ok(Some(loan));
         }
         Ok(Some(
             self.field_projection_loan(root, self.span(expression))?,
         ))
+    }
+
+    /// Borrows the active field of a checked, named tagged owner without moving it.
+    fn named_tagged_payload_loan(
+        &mut self,
+        projection: lang_frontend::type_checking::UnitAggregateProjectionDescriptor,
+        parameter: UnitTypeId,
+        arg_span: Span,
+        span: Span,
+    ) -> Result<Option<ProjectionLoan>, LoweringError> {
+        let lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
+            projection.receiver()
+        else {
+            return Ok(None);
+        };
+        let Some(lang_frontend::type_checking::UnitTypeKind::EnumCase { case, root }) = self
+            .inputs
+            .typed
+            .expression_type(receiver)
+            .and_then(|ty| self.inputs.typed.types().get(ty))
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        if receiver.source_unit() != self.inputs.source_unit {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        let root_ty = self.c(root);
+        let receiver_expr = receiver.expression();
+        let receiver_root = self.ungrouped_expr(receiver_expr)?;
+        let (Expression::Name, receiver_span) = self.node(receiver_root)? else {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        };
+        let symbol = self.reference(receiver_span)?;
+        let owner = *self
+            .bindings
+            .get(&symbol)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, receiver_span))?;
+        let (_, variant, payload_agg) = self.variant(root_ty, case, span)?;
+        let field = self
+            .types
+            .field_indices
+            .get(&(root_ty, projection.field()))
+            .copied()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let target = self.ssa_type(parameter, span)?;
+        let base = self.value(
+            ROp::TaggedPayloadPlace { owner, variant },
+            EntityType::Place(payload_agg),
+            arg_span,
+        )?;
+        let place = self.value(
+            ROp::FieldPlace { base, field },
+            EntityType::Place(target),
+            arg_span,
+        )?;
+        let field_loan = self.value(
+            ROp::BorrowBegin {
+                place,
+                kind: LoanKind::Shared,
+            },
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            },
+            arg_span,
+        )?;
+        Ok(Some((field_loan, vec![field_loan], vec![receiver_expr])))
     }
 
     /// Resolves a single- or multi-hop class field projection `r.f1.f2...` into a leaf
@@ -296,6 +314,12 @@ impl Builder<'_, '_> {
                 }
             };
             return Ok((loan, vec![loan], reads));
+        }
+        let field_type = self.c(projection.ty());
+        if self.inputs.owned_local_result_class_payload(id, field_type) == Some(projection) {
+            return self
+                .named_tagged_payload_loan(projection, field_type, self.span(root), span)?
+                .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span));
         }
         if let Some(result) = self.shared_current_heap_field(projection, span)? {
             return Ok(result);

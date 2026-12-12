@@ -1092,6 +1092,7 @@
   <path d="M 1236 450 C 1236 482, 972 500, 972 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 413 C 26488 413, 26488 578, 51356 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 413 C 26884 413, 26884 569, 52148 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11916 101 C 32692 101, 32692 1202, 53468 1202" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 12444 110 C 33088 110, 33088 257, 53732 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13236 101 C 34012 101, 34012 248, 54788 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13644 120 C 13644 152, 2820 188, 2820 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1328,6 +1329,7 @@
   <path d="M 51740 606 C 51740 638, 52004 656, 52004 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51476 762 C 51476 794, 52004 812, 52004 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 1074 C 52532 1106, 52796 1124, 52796 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52532 1074 C 52532 1106, 53588 1124, 53588 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 1230 C 52532 1262, 52532 1280, 52532 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 1230 C 52796 1262, 52004 1280, 52004 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 1230 C 52796 1262, 52268 1280, 52268 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5018,4 +5020,9 @@
   <text x="64940" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0931</text>
   <text x="64940" y="105" text-anchor="middle" font-size="13">安全调用 ?.（Copyab</text>
   <text x="64940" y="123" text-anchor="middle" font-size="13">le 结果切片）</text>
+  <rect x="53468" y="1156" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="53588" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-0941</text>
+  <text x="53588" y="1197" text-anchor="middle" font-size="13">借入数组写入与活动 Resu</text>
+  <text x="53588" y="1215" text-anchor="middle" font-size="13">lt 字段的 Refine </text>
+  <text x="53588" y="1233" text-anchor="middle" font-size="13">支持</text>
 </svg>

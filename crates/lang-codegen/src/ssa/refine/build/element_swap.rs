@@ -4,12 +4,14 @@ use crate::ssa::{
     model::{EntityType, LoanKind, SsaTypeId},
     refine::{
         body::{ROp, Slot},
-        element_swap::{BorrowedReplace, SwapOperand},
+        element_swap::{BorrowedReplace, ElementOperand, SwapOperand},
     },
 };
 use lang_frontend::{
+    ast::ExpressionId,
     name_resolution::UnitSymbolId,
     ownership_checking::UnitDropPoint,
+    parser::Expression,
     source::Span,
     type_checking::{UnitExpressionId, UnitTypeId},
 };
@@ -77,35 +79,9 @@ impl Builder<'_, '_> {
                 }
                 SwapOperand::Element(element) => element,
             };
-            // Evaluate the receiver before the index, as for an ordinary element place.
-            let owner = self
-                .inout_loan(operand.owner)
-                .or_else(|| self.bindings.get(&operand.owner).copied())
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            let index = self.lower_index_with_receiver(operand.index, &[], IndexReceiver::Other)?;
-            let (Some(index), Some(begin)) = (index, operand.begin) else {
-                return if index.is_none() && operand.begin.is_none() {
-                    Ok(Lowered::Diverged)
-                } else {
-                    Err(error(LoweringErrorKind::InvalidModel, span))
-                };
+            let Some(loan) = self.borrow_exclusive_container_element(operand, target, span)? else {
+                return Ok(Lowered::Diverged);
             };
-            let place = self.value(
-                ROp::ContainerElementPlace { owner, index },
-                EntityType::Place(target),
-                begin,
-            )?;
-            let loan = self.value(
-                ROp::BorrowBegin {
-                    place,
-                    kind: LoanKind::Exclusive,
-                },
-                EntityType::Loan {
-                    kind: LoanKind::Exclusive,
-                    target,
-                },
-                begin,
-            )?;
             self.pending_call_loans.push(loan);
         }
         let [left, right] = self.pending_call_loans[boundary..] else {
@@ -126,6 +102,174 @@ impl Builder<'_, '_> {
         )?;
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Unit)
+    }
+
+    // Evaluate the receiver before the index, as for an ordinary element place.
+    // Both swap and ordinary calls use this checked child-loan materializer.
+    pub(super) fn borrow_exclusive_container_element(
+        &mut self,
+        operand: ElementOperand,
+        target: SsaTypeId,
+        span: Span,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let owner = self
+            .inout_loan(operand.owner)
+            .or_else(|| self.bindings.get(&operand.owner).copied())
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let index = self.lower_index_with_receiver(operand.index, &[], IndexReceiver::Other)?;
+        let (Some(index), Some(begin)) = (index, operand.begin) else {
+            return if index.is_none() && operand.begin.is_none() {
+                Ok(None)
+            } else {
+                Err(error(LoweringErrorKind::InvalidModel, span))
+            };
+        };
+        Ok(Some(
+            self.borrow_exclusive_element(owner, index, target, begin)?,
+        ))
+    }
+
+    pub(super) fn replace_inout_array_element(
+        &mut self,
+        id: UnitExpressionId,
+        operand: ElementOperand,
+        replacement: ExpressionId,
+        value_ty: UnitTypeId,
+        target: SsaTypeId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let boundary = self.pending_call_loans.len();
+        let Some(loan) = self.borrow_exclusive_container_element(operand, target, span)? else {
+            return Ok(Lowered::Diverged);
+        };
+        // The first call operand already protects this exact place. A terminal
+        // RHS releases the same child through normal pending-call cleanup.
+        self.pending_call_loans.push(loan);
+        let Some(value) = self.required(replacement)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let value = self.adapt(value, replacement, value_ty)?;
+        self.deliver(replacement);
+        if self.pending_call_loans.get(boundary..) != Some(&[loan]) {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        let old = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
+        self.push(ROp::LoanMutate { loan, value }, Vec::new(), span)?;
+        self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        self.pending_call_loans.truncate(boundary);
+        self.drops(UnitDropPoint::CallReturn(id))?;
+        Ok(Lowered::Value(old))
+    }
+
+    pub(super) fn element_assignment(
+        &mut self,
+        assignment: ExpressionId,
+        target: ExpressionId,
+        value: ExpressionId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let mut root_target = target;
+        while let (Expression::Group { expression: inner }, _) = self.node(root_target)? {
+            root_target = inner;
+        }
+        let descriptor = self
+            .inputs
+            .typed
+            .element_place(self.unit(root_target))
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        let inout_array = if let Some(parent) = self.inout_loan(symbol) {
+            if self
+                .inputs
+                .inout_array_element_formal(self.unit(root_target))
+                != Some(symbol)
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            Some(parent)
+        } else {
+            None
+        };
+        let index_expr = descriptor.index().expression();
+        let Some(index) = self.lower_index_with_receiver(index_expr, &[], IndexReceiver::Other)?
+        else {
+            let replaced =
+                self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
+            self.finish_drops(&replaced);
+            return Ok(Lowered::Diverged);
+        };
+        let index = if inout_array.is_some() {
+            // Capture a named index before any RHS call can update that binding.
+            self.snapshot_binding_if_name(index_expr, index)?
+        } else {
+            index
+        };
+        let Some(replacement) = self.required(value)? else {
+            let replaced =
+                self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
+            self.finish_drops(&replaced);
+            return Ok(Lowered::Diverged);
+        };
+        let element_ty = self.c(descriptor.element_type());
+        let replacement = self.adapt(replacement, value, element_ty)?;
+        self.deliver(value);
+        if let Some(parent) = inout_array {
+            // Receiver and index were evaluated first. Start the child loan only
+            // when both operands complete; a terminal operand cannot write.
+            let target = self.ssa_type(element_ty, span)?;
+            let loan = self.borrow_exclusive_element(parent, index, target, span)?;
+            self.push(
+                ROp::LoanMutate {
+                    loan,
+                    value: replacement,
+                },
+                Vec::new(),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        } else {
+            let owner = *self
+                .bindings
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            self.push(
+                ROp::ContainerReplace {
+                    owner,
+                    index,
+                    value: replacement,
+                },
+                Vec::new(),
+                span,
+            )?;
+        }
+        let replaced = self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
+        self.finish_drops(&replaced);
+        Ok(Lowered::Unit)
+    }
+
+    pub(super) fn borrow_exclusive_element(
+        &mut self,
+        owner: Slot,
+        index: Slot,
+        target: SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let place = self.value(
+            ROp::ContainerElementPlace { owner, index },
+            EntityType::Place(target),
+            span,
+        )?;
+        self.value(
+            ROp::BorrowBegin {
+                place,
+                kind: LoanKind::Exclusive,
+            },
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                target,
+            },
+            span,
+        )
     }
 
     fn begin_inout_root(

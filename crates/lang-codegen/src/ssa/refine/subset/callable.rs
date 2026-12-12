@@ -568,6 +568,13 @@ impl Checker<'_, '_> {
             self.migrated |= active;
             return active.then_some(field_ty);
         }
+        if allow_local_root
+            && self.inputs.owned_local_result_class_payload(id, field_ty) == Some(projection)
+            && self.borrowed_enum_payload(projection) == Some(true)
+        {
+            self.migrated = true;
+            return Some(field_ty);
+        }
         let parent_ty = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(declaration) => {
                 self.owner_type(Owner::This(declaration), ParameterMode::Borrow)?
