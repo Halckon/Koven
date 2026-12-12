@@ -126,9 +126,13 @@ fn compute_completions(
             LexemeKind::Token(TokenKind::Symbol(Symbol::Dot | Symbol::QuestionDot))
         )
     {
+        let is_safe_call = matches!(
+            dot.kind(),
+            LexemeKind::Token(TokenKind::Symbol(Symbol::QuestionDot))
+        );
         let receiver_tokens = &before_prefix[..before_prefix.len() - 1];
         if snapshot.typed().is_some() {
-            return dot_completions(
+            let items = dot_completions(
                 snapshot,
                 source_unit,
                 source_id,
@@ -136,7 +140,11 @@ fn compute_completions(
                 receiver_tokens,
                 clamped,
                 prefix,
+                is_safe_call,
             );
+            if !items.is_empty() {
+                return items;
+            }
         }
         // Pass 1: erase only `.<prefix>` so value receivers (`origin`, `obj.field`, `factory()`)
         // remain intact expressions and preserve their exact inferred `UnitTypeId`.
@@ -152,6 +160,7 @@ fn compute_completions(
                 receiver_tokens,
                 clamped,
                 prefix,
+                is_safe_call,
             );
         }
         // Pass 2: fallback for type/package receivers (`Color.`, `MyGreeter.`, `a.b.MyGreeter.`)
@@ -170,6 +179,7 @@ fn compute_completions(
                 receiver_tokens,
                 clamped,
                 prefix,
+                is_safe_call,
             );
         }
         return dot_completions(
@@ -180,6 +190,7 @@ fn compute_completions(
             receiver_tokens,
             clamped,
             prefix,
+            is_safe_call,
         );
     }
 
@@ -205,6 +216,7 @@ fn dot_completions(
     receiver_tokens: &[Lexeme],
     cursor_offset: usize,
     prefix: &str,
+    is_safe_call: bool,
 ) -> Vec<CompletionItem> {
     let Some(recv_tok) = receiver_tokens.last() else {
         return Vec::new();
@@ -216,7 +228,7 @@ fn dot_completions(
 
     // 1. Multi-segment package qualifier completion (e.g. `a.shared.`).
     let qualifier = collect_qualifier_segments(text, receiver_tokens);
-    if !qualifier.is_empty() {
+    if !is_safe_call && !qualifier.is_empty() {
         for pkg in names.index().packages() {
             let Some(pkg_name) = pkg.name() else {
                 continue;
@@ -279,17 +291,19 @@ fn dot_completions(
 
     // 1b. Qualified `super<Interface>.` completion -> default-implemented interface methods
     // (including inherited super-interface defaults not shadowed by abstract redeclarations).
-    if let Some((iface_decl, iface_nominal, iface_args)) = resolve_super_interface(
-        names,
-        typed,
-        parsed_files,
-        parsed_file,
-        snapshot.name_snapshot().sources(),
-        source_unit,
-        cursor_offset,
-        text,
-        receiver_tokens,
-    ) {
+    if !is_safe_call
+        && let Some((iface_decl, iface_nominal, iface_args)) = resolve_super_interface(
+            names,
+            typed,
+            parsed_files,
+            parsed_file,
+            snapshot.name_snapshot().sources(),
+            source_unit,
+            cursor_offset,
+            text,
+            receiver_tokens,
+        )
+    {
         super_interface::add_super_interface_completions(
             iface_decl,
             iface_nominal,
@@ -306,9 +320,10 @@ fn dot_completions(
     }
 
     // 2. If `recv_tok` resolves via definition index to a nominal type, emit static/companion/enum/object members.
-    if let Some((_, targets)) = snapshot
-        .definitions()
-        .entry_at(source_unit, recv_tok.span().start())
+    if !is_safe_call
+        && let Some((_, targets)) = snapshot
+            .definitions()
+            .entry_at(source_unit, recv_tok.span().start())
         && let Some(target) = targets.first().copied()
         && names.index().declarations().iter().any(|d| {
             d.source_unit() == target.source_unit
@@ -325,6 +340,7 @@ fn dot_completions(
             target.source_unit,
             target.span,
             &prefix_lower,
+            false,
             &mut items,
         );
         return items.into_values().collect();
@@ -348,6 +364,7 @@ fn dot_completions(
             source_unit,
             cursor_offset,
             &prefix_lower,
+            is_safe_call,
             &mut items,
         );
         return items.into_values().collect();
@@ -368,13 +385,14 @@ fn dot_completions(
             target.source_unit,
             target.span,
             &prefix_lower,
+            is_safe_call,
             &mut items,
         );
         return items.into_values().collect();
     }
 
     // 5. Package-qualified nominal type receiver (e.g. `a.b.MyGreeter.` recovered via Pass 2).
-    if qualifier.len() >= 2 {
+    if !is_safe_call && qualifier.len() >= 2 {
         let (pkg_segs, type_name) = (
             &qualifier[..qualifier.len() - 1],
             qualifier[qualifier.len() - 1],
@@ -410,6 +428,7 @@ fn dot_completions(
                     decl.source_unit(),
                     decl.name_span(),
                     &prefix_lower,
+                    false,
                     &mut items,
                 );
             }
@@ -438,29 +457,33 @@ fn dot_completions(
             source_unit,
             cursor_offset,
             &prefix_lower,
+            is_safe_call,
             &mut items,
         );
         return items.into_values().collect();
     }
 
-    for (visible_name, decl) in visible_declarations(
-        names,
-        parsed_file,
-        snapshot.name_snapshot().sources(),
-        source_unit,
-    ) {
-        if visible_name == recv_name {
-            add_target_dot_completions(
-                names,
-                typed,
-                parsed_files,
-                source_unit,
-                cursor_offset,
-                decl.source_unit(),
-                decl.name_span(),
-                &prefix_lower,
-                &mut items,
-            );
+    if !is_safe_call {
+        for (visible_name, decl) in visible_declarations(
+            names,
+            parsed_file,
+            snapshot.name_snapshot().sources(),
+            source_unit,
+        ) {
+            if visible_name == recv_name {
+                add_target_dot_completions(
+                    names,
+                    typed,
+                    parsed_files,
+                    source_unit,
+                    cursor_offset,
+                    decl.source_unit(),
+                    decl.name_span(),
+                    &prefix_lower,
+                    false,
+                    &mut items,
+                );
+            }
         }
     }
 
@@ -477,14 +500,17 @@ fn add_target_dot_completions(
     target_unit: SourceUnitId,
     target_span: lang_frontend::source::Span,
     prefix_lower: &str,
+    is_safe_call: bool,
     items: &mut BTreeMap<String, CompletionItem>,
 ) {
     // Case A: target is a nominal type declaration (static companion / constants / enum cases).
-    if let Some(decl) = names.index().declarations().iter().find(|d| {
-        d.source_unit() == target_unit
-            && d.name_span() == target_span
-            && d.namespace() == Namespace::Type
-    }) && let Some(sig) = typed.signatures().declaration(decl.id())
+    if !is_safe_call
+        && let Some(decl) = names.index().declarations().iter().find(|d| {
+            d.source_unit() == target_unit
+                && d.name_span() == target_span
+                && d.namespace() == Namespace::Type
+        })
+        && let Some(sig) = typed.signatures().declaration(decl.id())
         && let Some(nominal) = sig.nominal()
     {
         let inside_decl = is_inside_nominal_decl(parsed_files, decl, caller_unit, cursor_offset);
@@ -541,6 +567,7 @@ fn add_target_dot_completions(
                 caller_unit,
                 cursor_offset,
                 prefix_lower,
+                false,
                 items,
             );
         }
@@ -566,6 +593,7 @@ fn add_target_dot_completions(
             caller_unit,
             cursor_offset,
             prefix_lower,
+            is_safe_call,
             items,
         );
     }

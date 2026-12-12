@@ -29,6 +29,7 @@ pub(super) fn add_type_member_completions(
     caller_unit: SourceUnitId,
     cursor_offset: usize,
     prefix_lower: &str,
+    is_safe_call: bool,
     items: &mut BTreeMap<String, CompletionItem>,
 ) {
     let mut resolved = None;
@@ -56,13 +57,15 @@ pub(super) fn add_type_member_completions(
                 break;
             }
             Some(UnitTypeKind::Builtin(BuiltinType::String) | UnitTypeKind::Intrinsic { .. }) => {
-                intrinsic_members::add_intrinsic_member_completions(
-                    ty_id,
-                    typed,
-                    names,
-                    prefix_lower,
-                    items,
-                );
+                if !is_safe_call {
+                    intrinsic_members::add_intrinsic_member_completions(
+                        ty_id,
+                        typed,
+                        names,
+                        prefix_lower,
+                        items,
+                    );
+                }
                 return;
             }
             _ => return,
@@ -97,6 +100,7 @@ pub(super) fn add_type_member_completions(
         caller_unit,
         cursor_offset,
         prefix_lower,
+        is_safe_call,
         items,
     );
 }
@@ -112,6 +116,7 @@ pub(super) fn add_nominal_instance_members(
     caller_unit: SourceUnitId,
     cursor_offset: usize,
     prefix_lower: &str,
+    is_safe_call: bool,
     items: &mut BTreeMap<String, CompletionItem>,
 ) {
     let inside_owner = is_inside_nominal_decl(parsed_files, owner_decl, caller_unit, cursor_offset);
@@ -119,15 +124,25 @@ pub(super) fn add_nominal_instance_members(
     for field in nominal.fields() {
         if crate::completion_kernel::member_accessible(inside_owner, field.visibility())
             && matches_prefix(field.name(), prefix_lower)
+            && (!is_safe_call
+                || intrinsic_members::is_copyable_type_with_subst(
+                    field.ty(),
+                    typed,
+                    &owner_subst[0],
+                ))
         {
-            insert_item(
-                items,
-                field.name(),
-                CompletionItemKind::FIELD,
-                format_subst_type(field.ty(), typed, names, &owner_subst),
-                "0",
-            );
+            let detail = format_subst_type(field.ty(), typed, names, &owner_subst).map(|ty| {
+                if is_safe_call && !ty.ends_with('?') {
+                    format!("{ty}?")
+                } else {
+                    ty
+                }
+            });
+            insert_item(items, field.name(), CompletionItemKind::FIELD, detail, "0");
         }
+    }
+    if is_safe_call {
+        return;
     }
     for member in nominal.members() {
         if crate::completion_kernel::member_accessible(inside_owner, member.visibility())

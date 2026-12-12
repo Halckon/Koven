@@ -634,7 +634,8 @@ fn recover_expression_type_ignoring_error(
             .aggregate_projections()
             .iter()
             .find(|p| p.expression() == key)
-            .and_then(|p| typed.symbol_type(p.field())),
+            .and_then(|p| typed.symbol_type(p.field()))
+            .or_else(|| typed.safe_member(key).map(|s| s.result_type())),
         Expression::Index { receiver, .. } => {
             let mut cur = recover_expression_type_ignoring_error(
                 typed,

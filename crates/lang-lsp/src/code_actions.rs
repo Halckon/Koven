@@ -1,6 +1,7 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
 mod interface_stubs;
+mod safe_member_actions;
 mod unused_imports;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -241,6 +242,26 @@ pub(crate) fn code_actions(
             )?;
         }
 
+        // 1b2. QuickFix: Replace `?.` with `.` for L0175 on non-nullable receivers.
+        if let Some(typed) = snapshot.typed()
+            && let Some(parsed) = parsed_file
+        {
+            safe_member_actions::add_safe_member_l0175_quickfixes(
+                snapshot,
+                typed,
+                parsed,
+                sources,
+                source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                supports_document_changes,
+                &mut actions,
+            )?;
+        }
+
         // 1c. QuickFix: Remove unused exact imports intersecting `requested_range`.
         if let Some(parsed) = parsed_file {
             unused_imports::add_unused_import_actions(
@@ -340,6 +361,26 @@ pub(crate) fn code_actions(
                 ..CodeAction::default()
             }));
         }
+    }
+
+    // 2b. Refactor: Replace unnecessary `?.` with `.` on non-nullable receivers.
+    if allow_refactor
+        && let Some(typed) = snapshot.typed()
+        && let Some(parsed) = parsed_file
+    {
+        safe_member_actions::add_unnecessary_safe_call_refactors(
+            typed,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
     }
 
     // 3. Source: Organize imports (drop unused/duplicate exact imports, sort deterministically).

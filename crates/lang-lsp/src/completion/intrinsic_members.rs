@@ -282,6 +282,15 @@ fn is_copyable_type(ty_id: UnitTypeId, typed: &CompilationUnitTypes) -> bool {
     is_copyable_with(ty_id, typed, &BTreeMap::new(), &mut BTreeSet::new(), 0)
 }
 
+/// 在给定名义类型参数替换表下判定类型是否为 `Copyable`（供安全调用 `?.` 成员补全过滤复用）。
+pub(crate) fn is_copyable_type_with_subst(
+    ty_id: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    subst: &BTreeMap<UnitSymbolId, UnitTypeId>,
+) -> bool {
+    is_copyable_with(ty_id, typed, subst, &mut BTreeSet::new(), 0)
+}
+
 fn is_copyable_with(
     ty_id: UnitTypeId,
     typed: &CompilationUnitTypes,
