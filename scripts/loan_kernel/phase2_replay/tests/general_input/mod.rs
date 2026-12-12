@@ -12,6 +12,7 @@ mod control;
 mod copyable;
 mod expr;
 mod field_arg;
+mod intrinsic;
 mod lambda_body;
 mod producer;
 mod unselected;
