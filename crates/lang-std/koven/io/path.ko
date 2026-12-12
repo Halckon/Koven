@@ -15,7 +15,12 @@ public class IoError(
     public val operation: String,
     public val path: String?,
     public val description: String
-) {}
+) : Display {
+    public override fun toString(): String {
+        val prefix = this.operation + ": "
+        return prefix + this.description
+    }
+}
 
 private fun containsNul(text: String, length: Int): Boolean {
     val nul: UByte = 0u

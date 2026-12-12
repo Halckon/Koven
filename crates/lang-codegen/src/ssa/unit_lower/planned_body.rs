@@ -283,15 +283,23 @@ impl PlannedBodyContext<'_> {
                     let fail = || lowering_error(LoweringErrorKind::InvalidModel, plan.instance.span());
                     let key = source_plan.call_site(plan.instance.source_token(), proof.call())
                         .and_then(|call| call.dispatch_key()).ok_or_else(fail)?;
-                    if key.target() != UnitCallableTarget::Declaration(proof.callee()) {
+                    if key.target() != proof.callee() {
                         return Err(fail());
                     }
                     let callee = function_ids.get(key).copied().ok_or_else(fail)?;
                     let call_span = parsed.ast().expressions().get(proof.call().expression())
                         .map_err(|_| fail())?.span();
                     let ordinary = proof.ordinary();
-                    let lang_frontend::ownership_checking::UnitDropTarget::Named(other) = ordinary.target()
-                        else { return Err(fail()); };
+                    let named_ordinary = ordinary.map(|row| {
+                        let lang_frontend::ownership_checking::UnitDropTarget::Named(other) = row.target()
+                            else { return Err(fail()); };
+                        Ok((other, row.value_origin()))
+                    }).transpose()?;
+                    let propagation = proof.propagation().map(|id| {
+                        if id.source_unit() != item.source_unit() { return Err(fail()); }
+                        Ok((id, parsed.ast().expressions().get(id.expression())
+                            .map_err(|_| fail())?.span()))
+                    }).transpose()?;
                         let reinit = proof.nested_reinit().map(|(control, replacement_arm, assignment, formation)| {
                             let arena = parsed.ast().expressions();
                             if ![control, assignment, formation].into_iter().all(|id| id.source_unit() == item.source_unit()) {
@@ -304,6 +312,7 @@ impl PlannedBodyContext<'_> {
                             })
                         }).transpose()?;
                     let early = proof.early_exit().map(|(control, drop)| {
+                        let ordinary = ordinary.ok_or_else(fail)?;
                         if control.source_unit() != item.source_unit()
                             || reinit.is_some_and(|nested| nested.control == control)
                             || drop.target() != ordinary.target()
@@ -316,6 +325,7 @@ impl PlannedBodyContext<'_> {
                     }).transpose()?;
                     let additional_control = proof.additional_column().and_then(|column| column.separate_split().map(|(control, _)| control));
                     let additional = proof.additional_column().map(|column| {
+                        let ordinary = ordinary.ok_or_else(fail)?;
                         let key = source_plan.call_site(plan.instance.source_token(), column.call())
                             .and_then(|row| row.dispatch_key()).ok_or_else(fail)?;
                         if column.rank() != 0 || column.root() == proof.root()
@@ -328,7 +338,9 @@ impl PlannedBodyContext<'_> {
                             .map_err(|_| fail())?.span();
                         Ok((column.resource(), crate::ssa::refine::build::partial_resource::PartialResourceEdgeContract {
                             root: column.root(), absent_arm: column.separate_split().map_or(proof.absent_arm(), |(_, arm)| arm), callee, call_span,
-                            point: ordinary.point(), ordinary: other, ordinary_origin: ordinary.value_origin(),
+                            consumes_receiver: false,
+                            propagation: None,
+                            point: ordinary.point(), ordinary: named_ordinary,
                         }))
                     }).transpose()?;
                     Ok(crate::ssa::refine::PartialResourceInput {
@@ -338,8 +350,10 @@ impl PlannedBodyContext<'_> {
                         early,
                         edge: crate::ssa::refine::build::partial_resource::PartialResourceEdgeContract {
                             root: proof.root(), absent_arm: proof.absent_arm(), callee, call_span,
+                            consumes_receiver: matches!(proof.callee(), UnitCallableTarget::Symbol(_)),
+                            propagation,
                             point: lang_frontend::ownership_checking::UnitDropPoint::ControlTransfer(proof.returned()),
-                            ordinary: other, ordinary_origin: ordinary.value_origin(),
+                            ordinary: named_ordinary,
                         },
                     })
                 }).transpose()?,
@@ -363,6 +377,8 @@ impl PlannedBodyContext<'_> {
                         formation_span: span(proof.formed())?, resource: proof.resource(),
                         edge: ResourceMoveEdge {
                             root: proof.root(), absent_arm: proof.absent_arm(), callee, call_span: span(proof.call())?,
+                            consumes_receiver: false,
+                            propagation: None,
                         },
                     })
                 }).transpose()?,

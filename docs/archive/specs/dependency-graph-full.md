@@ -822,6 +822,11 @@ subgraph Gactive["现行 active"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
   S0929["S0929<br/>用户程序性能基线首片"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
+  S0932["S0932<br/>MoveOnly Result 传播与借用 class 字段实参的 Refine 支持"]
+  S0933["S0933<br/>条件分支消费资源接收者及 Result 错误退出"]
+  S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
+  S0937["S0937<br/>tour 补齐安全调用、文件读写与线程 channel"]
+  S0938["S0938<br/>标准错误类型实现 Display"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
@@ -1902,6 +1907,7 @@ S0331 --> S0338
 S0331 --> S0339
 S0331 --> S0340
 S0331 --> S0341
+S0341 --> S0933
 S0342 --> S0343
 S0343 --> S0354
 S0343 --> S0355
@@ -1923,6 +1929,7 @@ S0368 --> S0731
 S0368 --> S0785
 S0370 --> S0837
 S0371 --> S0746
+S0380 --> S0932
 S0392 --> S0788
 S0451 --> S0456
 S0456 --> S0457
@@ -2193,6 +2200,8 @@ S0862 --> S0822
 S0862 --> S0825
 S0862 --> S0866
 S0862 --> S0905
+S0862 --> S0932
+S0862 --> S0933
 S0863 --> S0865
 S0863 --> S0868
 S0865 --> S0760
@@ -3068,6 +3077,11 @@ S0921 --> S0922
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](../../specs/active/0914-lambda-tail-inference.md) |
 | SPEC-0929 | active | [0929-program-performance-baseline.md](../../specs/active/0929-program-performance-baseline.md) |
 | SPEC-0931 | active | [0931-safe-member.md](../../specs/active/0931-safe-member.md) |
+| SPEC-0932 | active | [0932-refine-result-class-and-field-reborrow.md](../../specs/active/0932-refine-result-class-and-field-reborrow.md) |
+| SPEC-0933 | active | [0933-conditional-resource-result-propagation.md](../../specs/active/0933-conditional-resource-result-propagation.md) |
+| SPEC-0935 | active | [0935-enum-payload-consume.md](../../specs/active/0935-enum-payload-consume.md) |
+| SPEC-0937 | active | [0937-tour-refresh.md](../../specs/active/0937-tour-refresh.md) |
+| SPEC-0938 | active | [0938-std-errors-display.md](../../specs/active/0938-std-errors-display.md) |
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](../../specs/active/0941-refine-array-write-result-field.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
