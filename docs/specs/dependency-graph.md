@@ -190,6 +190,7 @@ subgraph Gactive["现行 active"]
   S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
   S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
+  S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0929["S0929<br/>用户程序性能基线首片"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
   S0932["S0932<br/>MoveOnly Result 传播与借用 class 字段实参的 Refine 支持"]
@@ -213,9 +214,6 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0338["S0338<br/>Never 条件的普通求值与 provider 不获取"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
-end
-subgraph Gdrafts_v079["v0.79（draft）"]
-  S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
 end
 S0341 --> S0933
 S0341 --> S0934
@@ -620,6 +618,7 @@ ARCH --> S0941
 | SPEC-0912 | active | [0912-inout-lambda-parameters.md](active/0912-inout-lambda-parameters.md) |
 | SPEC-0913 | active | [0913-string-builder.md](active/0913-string-builder.md) |
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](active/0914-lambda-tail-inference.md) |
+| SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](active/0927-net0-socket-owner-adapter.md) |
 | SPEC-0929 | active | [0929-program-performance-baseline.md](active/0929-program-performance-baseline.md) |
 | SPEC-0931 | active | [0931-safe-member.md](active/0931-safe-member.md) |
 | SPEC-0932 | active | [0932-refine-result-class-and-field-reborrow.md](active/0932-refine-result-class-and-field-reborrow.md) |
@@ -639,5 +638,4 @@ ARCH --> S0941
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| SPEC-0927 | drafts/v0.79 | [0927-net0-socket-owner-adapter.md](drafts/v0.79/0927-net0-socket-owner-adapter.md) |
 | 已完成 Spec（629 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
