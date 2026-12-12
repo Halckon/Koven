@@ -89,7 +89,7 @@
 | 窄化 receiver | `if (u != null) u?.age`（owned 局部与借用形参） | 明确 UnsupportedNode，不再 InvalidModel |
 | conformance | `z27_safe_call` 由 known_unimplemented（FE:L0165）晋级 run_ok；`conformance_gate.py` | 181/182，regression 0；剩余 known_unimplemented 为 p27_thread |
 | 独立审查 | 新上下文只读审查 diff | 无确认缺陷；疑似的 Map 查询结果 receiver 实测正确并补测试 |
-| 回归 | fmt、clippy、尺寸、前端/codegen/CLI 全量 | 见本轮门禁 |
+| 回归 | fmt、clippy、尺寸、前端/codegen/CLI 全量 | 本地通过：fmt、clippy、尺寸护栏、codegen/frontend 全量无失败；CLI 全量（native 387 通过）；conformance 181/182、regression 0 |
 
 ## 计划
 
