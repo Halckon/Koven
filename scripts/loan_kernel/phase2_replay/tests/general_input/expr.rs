@@ -796,8 +796,13 @@ impl Builder<'_> {
                 Val::Borrowed if operand.mode == ParameterMode::Value => {
                     return Err("general: consumes a borrowed parameter".into());
                 }
-                // 借用局部已在整个持有期保留根，作为 Borrow 实参只是一次使用（前端 L0133 另行处理移出）。
-                Val::Loan(loan, at) if operand.mode == ParameterMode::Borrow => {
+                // 借用局部已在整个持有期保留根，作为 Borrow 实参只是一次使用（前端 L0133 另行处理移出）；
+                // Copyable 借用局部按值传递是复制，同样只是一次使用。
+                Val::Loan(loan, at)
+                    if operand.mode == ParameterMode::Borrow
+                        || operand.mode == ParameterMode::Value
+                            && self.copyable_expr(operand.value)? =>
+                {
                     self.push(Op::BorrowUse(loan), at);
                 }
                 Val::Loan(..) => return Err("general: consumes a borrow local".into()),
