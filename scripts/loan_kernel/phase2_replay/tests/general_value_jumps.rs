@@ -12,13 +12,18 @@ mod output_host;
 use general_input::project;
 use koven_offline_kernel::Failure;
 
-const PRE: &str = "class Res(val n: Int)\n\
+const PRE: &str = "class Res(val n: Int) {\n\
+    inout fun step(b: Int) {}\n\
+}\n\
 fun look(r: Res): Unit {}\n\
 fun eat(own r: Res): Unit {}\n\
 fun two(own a: Res, b: Int): Unit {}\n\
 fun lk2(a: Res, b: Int): Unit {}\n\
 fun stop(): Nothing = stop()\n\
-fun stopr(own r: Res): Nothing = stop()\n";
+fun stopr(own r: Res): Nothing = stop()\n\
+fun io2(inout a: Res, b: Int): Unit {}\n\
+fun stopi(inout r: Res): Nothing = stop()\n\
+fun num(own r: Res): Int = 1\n";
 
 /// 内核拒绝时返回码与相对 `fun f` 的偏移；投影报告范围外时返回 Err。
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
@@ -72,6 +77,62 @@ fn jumps_in_value_positions_take_the_pending_arguments() {
         (
             "fun f(own r: Res): Int { while (true) { two(r, break) }; eat(r); return 1 }",
             Some(("MOVE_UNAVAILABLE", 61)),
+        ),
+    ] {
+        assert_eq!(projected(function), Ok(expected), "{function}");
+    }
+}
+
+#[test]
+fn operands_evaluated_before_a_jump_are_still_checked() {
+    // 跳转或 Nothing 调用离开时外层调用节点不再可达；此前已求值的 Borrow、Inout 与保留操作数仍须
+    // 检查（前端逐个实参求值即检查）。原先只取走 own 实参，以下各例静默接受（复审）。
+    for (function, expected) in [
+        (
+            "fun f(own r: Res) { eat(r); lk2(r, return) }",
+            Some(("LOAN_UNAVAILABLE", 32)),
+        ),
+        (
+            "fun f(own r: Res) { eat(r); lk2(r, stop()) }",
+            Some(("LOAN_UNAVAILABLE", 32)),
+        ),
+        (
+            "fun f(own r: Res, c: Boolean) { while (c) { eat(r); lk2(r, break) } }",
+            Some(("LOAN_UNAVAILABLE", 56)),
+        ),
+        // 两臂都跳转的控制表达式（基线已有的同一缺口）。
+        (
+            "fun f(own r: Res) { eat(r); lk2(r, if (true) return else return) }",
+            Some(("LOAN_UNAVAILABLE", 32)),
+        ),
+        // 前端 L0134：不可变根作 Inout 实参。
+        (
+            "fun f(own r: Res) { io2(&r, return) }",
+            Some(("LOAN_IMMUTABLE", 24)),
+        ),
+        // 返回值在外层调用的已求值操作数仍被保留时求值（前端 L0135）。
+        (
+            "fun f(own r: Res): Int { lk2(r, return num(r)) }",
+            Some(("LOAN_CONFLICT", 43)),
+        ),
+        // 本操作数的隐藏借用先于部分调用结束：冲突仍标在操作数内的 `&x`（前端 L0135）。
+        (
+            "fun f(own r: Res) { var x = r; x.step(stopi(&x)) }",
+            Some(("LOAN_CONFLICT", 44)),
+        ),
+        // 下标赋值的 receiver 在右值之后才检查；`put` 调用则先检查 receiver（前端 L0134）。
+        (
+            "fun f(own r: Res) { val m = mutableMapOf<Int, Res>(); m[1] = return; eat(r) }",
+            None,
+        ),
+        (
+            "fun f(own r: Res) { val m = mutableMapOf<Int, Res>(); m.put(1, return) }",
+            Some(("LOAN_IMMUTABLE", 54)),
+        ),
+        // 一条路径上提前结束的隐藏借用在其余路径照常关闭。
+        (
+            "fun f(own r: Res, c: Boolean) { lk2(r, if (c) { return } else 1); eat(r) }",
+            None,
         ),
     ] {
         assert_eq!(projected(function), Ok(expected), "{function}");
