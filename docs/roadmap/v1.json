@@ -1938,7 +1938,7 @@
       "guide": "none",
       "phases": [],
       "title": "README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子",
-      "note": "README 与 tour 已于 10-15 按实测改写。SPEC-0902、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。 SPEC-0888 新增 tour numbers-and-text（v0.54–v0.62 数值与文本能力）并按实测校正 README 的 Result/文本描述。 SPEC-0899 新增 tour equatable-bound（v0.66 Equatable 上界）并说明 language-version。",
+      "note": "README 与 tour 已于 10-15 按实测改写。SPEC-0902、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。 SPEC-0888 新增 tour numbers-and-text（v0.54–v0.62 数值与文本能力）并按实测校正 README 的 Result/文本描述。 SPEC-0899 新增 tour equatable-bound（v0.66 Equatable 上界）并说明 language-version。SPEC-0937 新增 tour safe-call、file-io、thread-channel，删除过时的 planned-thread（线程已原生可运行），页头改链现行 Guide。",
       "specs": [
         "0902",
         "0691",
@@ -1946,7 +1946,8 @@
         "0737",
         "0741",
         "0816",
-        "0888"
+        "0888",
+        "0937"
       ]
     },
     {

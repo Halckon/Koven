@@ -12,7 +12,7 @@ import check_api_examples as api
 class ApiExamples(unittest.TestCase):
     def test_inventory_rejects_empty_duplicate_planned_and_missing_sources(self):
         good = {'example': 'function', 'file': 'source.ko', 'function': 'greeting'}
-        for rows in ([], [good, good], [{'example': 'planned-thread', 'file': 'source.ko', 'function': 'main'}],
+        for rows in ([], [good, good], [{'example': 'reject-typed', 'file': 'source.ko', 'function': 'main'}],
                      [{**good, 'file': '../absent.ko'}], [{**good, 'function': ''}]):
             with self.subTest(rows=rows), tempfile.TemporaryDirectory() as temp:
                 path = Path(temp) / 'inventory.json'
