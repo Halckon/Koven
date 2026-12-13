@@ -65,10 +65,20 @@ fn workspace_commands_select_independent_compilation_roots() {
     let w = Workspace::new();
     w.project(
         "app",
-        "[dependencies]\nlib={path='../lib'}",
+        "test-roots=['tests']\n[dependencies]\nlib={path='../lib'}",
         "import lib.word\nfun main(): Unit { println(word()) }",
     );
-    w.project("lib", "", "public fun word(): String = \"shared\"");
+    w.project(
+        "lib",
+        "test-roots=['tests']",
+        "public fun word(): String = \"shared\"",
+    );
+    // Reading either test root would fail before production compilation or graph export.
+    for member in ["app", "lib"] {
+        let tests = w.0.join(member).join("tests");
+        fs::create_dir(&tests).unwrap();
+        fs::write(tests.join("Bad.ko"), [0xff]).unwrap();
+    }
     w.project(
         "other",
         "",
@@ -76,6 +86,17 @@ fn workspace_commands_select_independent_compilation_roots() {
     );
 
     assert_code(&w.run(&["check", "--workspace", "project.toml"]), 1);
+    let graph = w.run(&[
+        "source-set",
+        "--workspace",
+        "project.toml",
+        "--member",
+        "app",
+        "--graph",
+    ]);
+    assert_code(&graph, 0);
+    let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
+    assert_eq!(graph["sources"].as_array().unwrap().len(), 2);
     assert_code(
         &w.run(&["check", "--workspace", "project.toml", "--member", "app"]),
         0,
@@ -122,6 +143,19 @@ fn workspace_commands_select_independent_compilation_roots() {
         0,
     );
     assert!(w.0.join(Path::new("program")).is_file());
+    let blocked = w.run(&[
+        "build",
+        "--workspace",
+        "project.toml",
+        "--member",
+        "app",
+        "--entry",
+        "app.main",
+        "-o",
+        "lib/tests/Generated.ko",
+    ]);
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("next source discovery"));
+    assert!(!blocked.status.success() && !w.0.join("lib/tests/Generated.ko").exists());
 }
 
 #[test]

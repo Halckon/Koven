@@ -102,10 +102,25 @@ fn dependency_matches(expected: &str, actual: &str, path: &Path) -> Result<(), P
     )))
 }
 
-pub(super) fn load_graph(path: &Path) -> Result<ProjectGraph, ProjectLoadError> {
-    let project = read_manifest(path)?
-        .project
-        .ok_or_else(|| project_required(path))?;
+pub(super) fn load_graph(
+    path: &Path,
+    mode: super::ProjectMode,
+) -> Result<ProjectGraph, ProjectLoadError> {
+    let manifest = read_manifest(path)?;
+    // ADR-0047 限定单项目测试，连空表也须在遍历依赖和枚举源码前拒绝。
+    if mode == super::ProjectMode::Test {
+        if manifest.members.is_some() {
+            return Err(ProjectLoadError::Graph(
+                "kovenc test does not support [workspace]".to_owned(),
+            ));
+        }
+        if manifest.dependencies_declared {
+            return Err(ProjectLoadError::Graph(
+                "kovenc test does not support [dependencies]".to_owned(),
+            ));
+        }
+    }
+    let project = manifest.project.ok_or_else(|| project_required(path))?;
     let root_name = project.name.clone();
     let mut physical_names =
         BTreeMap::from([(canonical(manifest_directory(path))?, root_name.clone())]);

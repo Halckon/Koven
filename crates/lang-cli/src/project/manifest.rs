@@ -7,6 +7,7 @@ use super::error::{ProjectLoadError, SourceRootError};
 #[derive(Debug)]
 pub(super) struct ManifestFile {
     pub(super) project: Option<ProjectManifest>,
+    pub(super) dependencies_declared: bool,
     pub(super) members: Option<Vec<String>>,
 }
 
@@ -15,6 +16,7 @@ pub(super) struct ProjectManifest {
     pub(super) name: String,
     pub(super) source_roots: Vec<String>,
     pub(super) dependencies: BTreeMap<String, String>,
+    pub(super) test_roots: Vec<String>,
     /// ADR-0044：manifest 是否显式写出 `project.language-version`（缺失时按 v1 处理）。
     pub(super) language_version_declared: bool,
 }
@@ -99,6 +101,7 @@ pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, Projec
         }
         return Ok(ManifestFile {
             project: None,
+            dependencies_declared: false,
             members,
         });
     }
@@ -106,7 +109,7 @@ pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, Projec
     reject_unknown_fields(
         "project",
         &project,
-        &["name", "source-roots", "language-version"],
+        &["name", "source-roots", "test-roots", "language-version"],
     )?;
     let language_version_declared = project.contains_key("language-version");
     if language_version_declared {
@@ -125,28 +128,19 @@ pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, Projec
         return Err(ProjectLoadError::EmptySourceRoots);
     }
 
-    let mut source_roots = Vec::with_capacity(roots.len());
-    for value in roots {
-        let Value::String(root) = value else {
-            return Err(ProjectLoadError::InvalidFieldType {
-                field: "project.source-roots[]",
-                expected: "a string",
-            });
-        };
-        source_roots.push(root);
-    }
-    source_roots.sort();
-    for root in &source_roots {
-        validate_source_root(root)?;
-    }
-    if let Some(duplicate) = source_roots.windows(2).find(|pair| pair[0] == pair[1]) {
-        return Err(ProjectLoadError::DuplicateSourceRoot {
-            root: duplicate[0].clone(),
-        });
-    }
+    let source_roots = parse_roots(roots, "project.source-roots[]")?;
+    let test_roots = if project.contains_key("test-roots") {
+        parse_roots(
+            take_array(&mut project, "test-roots", "project.test-roots")?,
+            "project.test-roots[]",
+        )?
+    } else {
+        Vec::new()
+    };
 
     let mut dependencies = BTreeMap::new();
-    if table.contains_key("dependencies") {
+    let dependencies_declared = table.contains_key("dependencies");
+    if dependencies_declared {
         for (key, value) in take_table(&mut table, "dependencies", "dependencies")? {
             if !valid_project_name(&key) {
                 return Err(ProjectLoadError::Graph(format!(
@@ -180,10 +174,36 @@ pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, Projec
             name,
             source_roots,
             dependencies,
+            test_roots,
             language_version_declared,
         }),
         members,
+        dependencies_declared,
     })
+}
+
+fn parse_roots(roots: Vec<Value>, field: &'static str) -> Result<Vec<String>, ProjectLoadError> {
+    let mut source_roots = Vec::with_capacity(roots.len());
+    for value in roots {
+        let Value::String(root) = value else {
+            return Err(ProjectLoadError::InvalidFieldType {
+                field,
+                expected: "a string",
+            });
+        };
+        source_roots.push(root);
+    }
+    source_roots.sort();
+    for root in &source_roots {
+        validate_source_root(root)?;
+    }
+    if let Some(duplicate) = source_roots.windows(2).find(|pair| pair[0] == pair[1]) {
+        return Err(ProjectLoadError::DuplicateSourceRoot {
+            root: duplicate[0].clone(),
+        });
+    }
+
+    Ok(source_roots)
 }
 
 fn reject_unknown_fields(

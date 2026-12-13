@@ -4,7 +4,7 @@
 use super::Builder;
 use crate::host::bytes;
 use crate::host::constant_facts;
-use koven_offline_kernel::input::{Argument, Edge, Op};
+use koven_offline_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span};
 use lang_frontend::{
     ast::ExpressionId,
     parser::{Expression, LiteralKind, WhenCondition, WhenEntry},
@@ -75,9 +75,12 @@ impl Builder<'_> {
         if self.diverges(expr)? {
             // 语句级的 Nothing 调用照常求值，此后与 `return` 相同地离开（其后的代码不可达）。
             self.call(expr, bytes(node.span()))?;
+            // 值位置的 Nothing 调用离开时，外层调用已求值的操作数照常检查。
+            let closed = self.abandon_pending(0);
             self.close_loans(0);
             self.close_storage_to(0);
             self.jump(Edge::Return);
+            self.reopen(closed);
             return Ok(());
         }
         match node.payload().clone() {
@@ -117,14 +120,17 @@ impl Builder<'_> {
                 self.when(&entries, result)
             }
             Expression::Return { value, .. } => {
-                self.abandon_pending(0);
+                // 返回值在外层调用的已求值操作数仍被保留时求值（前端 `lk2(r, return num(r))` 报
+                // L0135），之后才交出这些操作数。
                 if let Some(value) = value {
                     self.returned(value)?;
                 }
+                let closed = self.abandon_pending(0);
                 // 借用局部（含函数根作用域的）在返回值交付之后结束。
                 self.close_loans(0);
                 self.close_storage_to(0);
                 self.jump(Edge::Return);
+                self.reopen(closed);
                 Ok(())
             }
             Expression::Break { .. } | Expression::Continue { .. } => {
@@ -133,7 +139,7 @@ impl Builder<'_> {
                 if inside == 0 {
                     return Err("general: jump outside a loop".into());
                 }
-                self.abandon_pending(inside);
+                let closed = self.abandon_pending(inside);
                 let target = self.loops.last().ok_or("general: jump outside a loop")?;
                 let (to, depth, provider) = (
                     if is_break { target.exit } else { target.header },
@@ -146,6 +152,7 @@ impl Builder<'_> {
                     self.push(Op::BorrowClose(provider), self.span);
                 }
                 self.jump(Edge::Goto(to));
+                self.reopen(closed);
                 Ok(())
             }
             _ => self.read_expr(expr),
@@ -158,23 +165,88 @@ impl Builder<'_> {
         let (error, ok) = (self.block(), self.block());
         self.finish(Edge::Branch(error, ok));
         self.current = error;
-        self.abandon_pending(0);
+        let closed = self.abandon_pending(0);
         self.close_loans(0);
         self.close_storage_to(0);
         self.finish(Edge::Return);
+        self.reopen(closed);
         self.current = ok;
     }
 
-    /// 跳转离开时，循环层数不少于 `loops` 的调用中已求值的 own 实参被取走（`return` 传 0，取走全部）。
-    fn abandon_pending(&mut self, loops: usize) {
-        let taken: Vec<Argument> = self
+    /// 跳转离开循环层数不少于 `loops` 的调用（`return` 传 0，全部）：外层调用节点不再可达，把各调用
+    /// 已求值的操作数作为部分调用交给内核，借用、可写性与保留冲突照常检查，own 实参被取走
+    /// （`continue` 后下一轮 L0131）。只发出 own 实参会丢失其余检查（复审）。
+    ///
+    /// 帧由内向外处理：每帧先结束本帧为当前操作数开启的隐藏借用，再发出本帧的部分调用，内层部分
+    /// 调用因此仍与外层的保留冲突。部分调用不激活两阶段 receiver（前端只在调用时检查激活冲突）：
+    /// receiver 单独作为不保留的 Inout 实参检查可用性与可写性，再以 Shared 保留留在其余实参中；下标赋值晚检查的 receiver 只检查
+    /// 可用性（前端在跳转前报 L0131，可写性 L0134 在右值之后）。
+    ///
+    /// 返回在跳转路径上提前结束的隐藏借用；借用的开闭标记不分路径，跳转之后须由调用方经
+    /// [`Self::reopen`] 恢复，其余路径照常关闭它们。
+    fn abandon_pending(&mut self, loops: usize) -> Vec<BorrowId> {
+        let mut closed = Vec::new();
+        let frames: Vec<_> = self
             .pending
             .iter()
-            .filter(|(depth, _)| *depth >= loops)
-            .flat_map(|(_, owned)| owned.iter().copied())
+            .filter(|frame| frame.loops >= loops)
+            .map(|frame| {
+                let mut parameters = frame.parameters.clone();
+                let mut arguments = frame.arguments.clone();
+                if frame.skip > 0 {
+                    parameters[0].mode = Mode::Shared;
+                    arguments[0].receiver = false;
+                }
+                let receiver = frame.skip == 0 && frame.reserved_receiver;
+                (
+                    parameters,
+                    arguments,
+                    receiver,
+                    frame.span,
+                    frame.held.clone(),
+                )
+            })
             .collect();
-        for argument in taken {
-            self.push(Op::Move(argument.local), argument.span);
+        for (mut parameters, mut arguments, receiver, span, held) in frames.into_iter().rev() {
+            closed.extend(
+                held.iter()
+                    .copied()
+                    .filter(|borrow| self.loans[*borrow].open),
+            );
+            self.release_reserved(held);
+            if receiver && !arguments.is_empty() {
+                // receiver 先单独检查可用性与可写性，再作为 Shared 保留留在其余实参中：与同根的
+                // Own/Inout 实参冲突（前端求值实参时即检查），与 Shared 实参不冲突，也不激活。
+                self.partial_call(vec![parameters[0]], vec![arguments[0]], span);
+                parameters[0].mode = Mode::Shared;
+                arguments[0].receiver = false;
+            }
+            self.partial_call(parameters, arguments, span);
+        }
+        closed
+    }
+
+    /// 发出一次不激活两阶段 receiver 的部分调用；没有跟踪操作数时不发出。
+    fn partial_call(&mut self, parameters: Vec<Parameter>, arguments: Vec<Argument>, span: Span) {
+        if arguments.is_empty() {
+            return;
+        }
+        self.callees.push(parameters);
+        let callee = self.callees.len() - 1;
+        self.push(
+            Op::CallUnit {
+                callee,
+                arguments,
+                reserved_receiver: false,
+            },
+            span,
+        );
+    }
+
+    /// 恢复 [`Self::abandon_pending`] 在跳转路径上提前关闭的隐藏借用的开启标记。
+    fn reopen(&mut self, closed: Vec<BorrowId>) {
+        for borrow in closed {
+            self.loans[borrow].open = true;
         }
     }
 

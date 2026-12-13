@@ -41,6 +41,9 @@ mod local_library;
 #[path = "project_cli/c5_unused_result_local.rs"]
 mod c5_unused_result_local;
 
+#[path = "project_cli/test_roots.rs"]
+mod test_roots;
+
 #[path = "project_cli/relative_output.rs"]
 mod relative_output;
 

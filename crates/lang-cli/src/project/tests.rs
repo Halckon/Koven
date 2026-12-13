@@ -1,3 +1,5 @@
+mod test_roots;
+
 use std::{
     fs, io,
     path::{Path, PathBuf},

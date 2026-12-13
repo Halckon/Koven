@@ -35,7 +35,20 @@ pub(crate) fn missing_language_version_warning(manifest_path: &Path) -> Option<S
 pub(crate) fn load_project_source_set(
     manifest_path: &Path,
 ) -> Result<ProjectSourceSet, ProjectLoadError> {
-    discovery::discover_graph(graph::load_graph(manifest_path)?)
+    load_project_sources(manifest_path, ProjectMode::Production)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProjectMode {
+    Production,
+    Test,
+}
+
+pub(crate) fn load_project_sources(
+    manifest_path: &Path,
+    mode: ProjectMode,
+) -> Result<ProjectSourceSet, ProjectLoadError> {
+    discovery::discover_graph(graph::load_graph(manifest_path, mode)?, mode)
 }
 
 fn manifest_directory(path: &Path) -> &Path {

@@ -11,6 +11,7 @@ pub(crate) struct ProjectSourceSet {
     manifests: Vec<(String, PathBuf)>,
     roots: Vec<ProjectSourceRoot>,
     sources: Vec<ProjectSource>,
+    test_roots: Vec<ProjectSourceRoot>,
 }
 
 impl ProjectSourceSet {
@@ -20,6 +21,7 @@ impl ProjectSourceSet {
         manifests: Vec<(String, PathBuf)>,
         roots: Vec<ProjectSourceRoot>,
         sources: Vec<ProjectSource>,
+        test_roots: Vec<ProjectSourceRoot>,
     ) -> Self {
         Self {
             name,
@@ -27,6 +29,7 @@ impl ProjectSourceSet {
             manifests,
             roots,
             sources,
+            test_roots,
         }
     }
 
@@ -51,6 +54,11 @@ impl ProjectSourceSet {
     /// 返回按项目名和 root identity 排序的 source roots。
     pub(crate) fn roots(&self) -> &[ProjectSourceRoot] {
         &self.roots
+    }
+
+    /// 返回清单声明的测试根，包括生产模式未枚举的根。
+    pub(crate) fn test_roots(&self) -> &[ProjectSourceRoot] {
+        &self.test_roots
     }
 
     /// 返回按 `(project, root identity, logical path)` 排序的源码输入。

@@ -61,6 +61,7 @@ pub(crate) enum UnitBuildError {
     InvalidAst(AstError),
     ProjectEntry(ProjectEntryError),
     SingleEntry(SingleEntryError),
+    TestEntry(String),
     MissingSingleSource,
     UnresolvedPackageIdentity,
     Codegen(NativeObjectError),
@@ -84,6 +85,10 @@ pub(crate) enum UnitEntrySelection<'a> {
     Single {
         source: SourceId,
         selection: SingleEntrySelection<'a>,
+    },
+    Test {
+        entry: &'a TestEntry,
+        user_pair: Option<[SourceId; 2]>,
     },
 }
 
@@ -173,6 +178,7 @@ impl fmt::Display for UnitBuildError {
             Self::InvalidAst(error) => write!(formatter, "entry AST is invalid: {error}"),
             Self::ProjectEntry(error) => error.fmt(formatter),
             Self::SingleEntry(error) => error.fmt(formatter),
+            Self::TestEntry(detail) => formatter.write_str(detail),
             Self::UnresolvedPackageIdentity => {
                 formatter.write_str("validated unit contains an unresolved package identity")
             }
@@ -231,6 +237,18 @@ enum CheckedProducts {
     },
 }
 
+impl CheckedUnit<'_> {
+    fn types(&self) -> &CompilationUnitTypes {
+        match &self.products {
+            CheckedProducts::Constant { typed, .. } => typed.types(),
+            CheckedProducts::Basic { typed, .. }
+            | CheckedProducts::PreparedResource { typed, .. }
+            | CheckedProducts::PreparedLoopResource { typed, .. }
+            | CheckedProducts::PreparedMixedLoop { typed, .. } => typed.types(),
+        }
+    }
+}
+
 /// 继续原名称 snapshot，执行 names、types、final type admission、ownership 与 validation；
 /// 类型环境必须与建立该 snapshot 的标准环境同轮配对。不选择入口、不生成 object。
 pub(crate) fn check_unit_frontend<'a>(
@@ -264,6 +282,8 @@ pub(crate) fn check_project_unit_frontend<'a>(
 mod process_display;
 mod resource_intake;
 use resource_intake::ResourceIntake;
+mod test_discovery;
+pub(crate) use test_discovery::{TestEntry, discover_tests, emit_test_object};
 
 fn check_unit_frontend_for<'a>(
     snapshot: &'a UnitNameSnapshot,
@@ -533,7 +553,8 @@ pub(crate) fn emit_unit_object(
 ) -> Result<(), UnitBuildError> {
     let checked = match selection {
         UnitEntrySelection::Single { .. } => check_single_unit_frontend(snapshot, type_environment),
-        UnitEntrySelection::Project { user_pair, .. } => {
+        UnitEntrySelection::Project { user_pair, .. }
+        | UnitEntrySelection::Test { user_pair, .. } => {
             check_project_unit_frontend(snapshot, type_environment, user_pair)
         }
     }?;
@@ -644,6 +665,7 @@ fn select_unit_entry(
         UnitEntrySelection::Single { source, selection } => {
             select_single_entry(source, selection, names, typed)
         }
+        UnitEntrySelection::Test { entry, .. } => entry.resolve(names, typed),
     }
 }
 
@@ -769,11 +791,12 @@ fn select_project_entry(
     let mut valid = Vec::new();
     for declaration in visible {
         if declaration.kind() != SymbolKind::Function
-            || !declaration_has_body(
+            || function_with_body(
                 inputs,
                 declaration.source_unit().index(),
                 declaration.root(),
             )?
+            .is_none()
         {
             continue;
         }
@@ -793,11 +816,11 @@ fn select_project_entry(
     }
 }
 
-fn declaration_has_body(
-    inputs: &[SourceUnitInput<'_>],
+fn function_with_body<'a>(
+    inputs: &[SourceUnitInput<'a>],
     source_unit: usize,
     root: lang_frontend::ast::ItemId,
-) -> Result<bool, UnitBuildError> {
+) -> Result<Option<&'a Item>, UnitBuildError> {
     let parsed = inputs
         .get(source_unit)
         .expect("validated declaration source unit exists")
@@ -828,7 +851,8 @@ fn declaration_has_body(
             },
             ..
         }
-    ))
+    )
+    .then_some(item))
 }
 
 fn frontend_diagnostics(
