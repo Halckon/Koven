@@ -18,6 +18,8 @@ mod build_outputs;
 mod borrowed_class_field_argument;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/resource_member_observation.rs"]
+mod resource_member_observation;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;

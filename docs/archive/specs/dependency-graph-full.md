@@ -828,6 +828,7 @@ subgraph Gactive["现行 active"]
   S0937["S0937<br/>tour 补齐安全调用、文件读写与线程 channel"]
   S0938["S0938<br/>标准错误类型实现 Display"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
+  S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2260,6 +2261,8 @@ S0918 --> S0919
 S0920 --> S0921
 S0920 --> S0922
 S0921 --> S0922
+S0932 --> S0943
+S0933 --> S0943
 ```
 
 ## 节点链接
@@ -3083,6 +3086,7 @@ S0921 --> S0922
 | SPEC-0937 | active | [0937-tour-refresh.md](../../specs/active/0937-tour-refresh.md) |
 | SPEC-0938 | active | [0938-std-errors-display.md](../../specs/active/0938-std-errors-display.md) |
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](../../specs/active/0941-refine-array-write-result-field.md) |
+| SPEC-0943 | active | [0943-conditional-resource-observation.md](../../specs/active/0943-conditional-resource-observation.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

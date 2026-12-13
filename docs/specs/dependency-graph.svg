@@ -192,6 +192,8 @@
   <path d="M 12668 138 C 12668 170, 9764 188, 9764 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9764 294 C 9764 326, 7652 344, 7652 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13196 156 C 13196 188, 10028 188, 10028 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 7916 468 C 7916 500, 4748 500, 4748 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 8180 450 C 8180 482, 4748 500, 4748 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 7652 92, 7652 257, 15004 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 7824 92, 7824 266, 15348 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1034,6 +1036,10 @@
   <text x="4220" y="729" text-anchor="middle" font-size="13">借入数组写入与活动 Resu</text>
   <text x="4220" y="747" text-anchor="middle" font-size="13">lt 字段的 Refine </text>
   <text x="4220" y="765" text-anchor="middle" font-size="13">支持</text>
+  <rect x="4628" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="4748" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0943</text>
+  <text x="4748" y="573" text-anchor="middle" font-size="13">条件消费前的资源获取与可失败</text>
+  <text x="4748" y="591" text-anchor="middle" font-size="13">借用观察</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，629 份</text>

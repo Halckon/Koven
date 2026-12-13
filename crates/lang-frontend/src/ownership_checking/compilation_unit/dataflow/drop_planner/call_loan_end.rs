@@ -416,6 +416,11 @@ impl DropPlanner<'_, '_> {
                     &state.borrow_binding_transports,
                 );
             }
+            if let Action::EndCallLoan(loan) = &action {
+                let _ =
+                    self.partial_resource
+                        .record_resource_observation(self.checker, loan, state);
+            }
             self.iteration_actions
                 .push((PlannerDropPoint::CallReturn(call), action));
         }
