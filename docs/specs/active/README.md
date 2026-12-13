@@ -1,5 +1,6 @@
 # Active Specs
 
+[SPEC-0953：Linux ASan/LSan 覆盖全部 run_ok probe](0953-sanitizer-all-run-ok.md)。
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 

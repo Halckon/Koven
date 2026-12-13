@@ -43,15 +43,19 @@ STANDARD_PROBE_INPUTS = {
     "ranges.ko": (RANGE_SOURCE, RANGE_PROBES),
     "text.ko": (TEXT_SOURCE, frozenset({TEXT_SEGMENTATION_PROBE})),
     # SPEC-0884：v0.55/v0.56 标准库探针，输入与 CLI 授权的同一份源码。
-    "path.ko": ("crates/lang-std/koven/io/path.ko", frozenset({"z12_stderr_write"})),
+    "path.ko": ("crates/lang-std/koven/io/path.ko", frozenset({"z07_io_path_join", "z12_stderr_write"})),
     "stderr.ko": ("crates/lang-std/koven/io/stderr.ko", frozenset({"z12_stderr_write"})),
     "math.ko": ("crates/lang-std/koven/math/math.ko", frozenset({"z13_math_basics"})),
+    # SPEC-0953：内建 Pair 的标准源，与 CLI 授权的同一份源码。
+    "pair.ko": ("crates/lang-std/koven/core/pair.ko", frozenset({"s02_pair_builtin", "s03_to_pair"})),
 }
 STANDARD_INPUT_SOURCES = tuple(path for path, _ in STANDARD_PROBE_INPUTS.values())
 FIXED_STACK_PROBES = frozenset({
+    # SPEC-0953 增补 p03b、s02、s03、z16、z18、z25：本机 LLVM 21.1.8 试跑确认其用户 ASan 见证只落在固定栈槽。
     "e02_enum_when_stmt_println",
     "e03_enum_when_bool_val",
     "p03_long_uint",
+    "p03b_byte_literal_cmp",
     "p05_double",
     "p06_char",
     "p07_while_var",
@@ -71,6 +75,8 @@ FIXED_STACK_PROBES = frozenset({
     "q16_interface_static",
     "q18_value_class_generic",
     "s01_result_builtin",
+    "s02_pair_builtin",
+    "s03_to_pair",
     "t07_short_circuit_plain",
     "v01_assign_unit_value",
     "v05_range_in",
@@ -85,7 +91,9 @@ FIXED_STACK_PROBES = frozenset({
     "v23_nested_range_break",
     "z09_named_destructure",
     "z10_main_result_ok",
-    TEXT_SEGMENTATION_PROBE,
+    "z16_float_integer_conversion",
+    "z18_char_code_points",
+    "z25_float_arith",
 })
 DEFINITION_ATTRIBUTE_REF = re.compile(r" #(\d+)(?=(?: !dbg !\d+)? \{$)")
 STACK_INSTRUCTION_DEBUG = re.compile(r", !dbg ![0-9]+(?=(?:, !prof ![0-9]+)?$)", re.M)

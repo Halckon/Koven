@@ -107,6 +107,22 @@ class RunOkProbeSanitizers(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source differs"):
                 producer.verify_exports(export, probes)
 
+    def test_all_run_ok_selects_every_live_oracle_so_new_probes_cannot_be_skipped(self):
+        # SPEC-0953：手写清单曾漏掉 22 个 run_ok probe；门禁必须按 oracle 全集选择。
+        expectations = json.loads((producer.ROOT / "conformance/expectations.json").read_text())["probes"]
+        live = sorted(name for name, spec in expectations.items() if spec["kind"] == "run_ok")
+        self.assertEqual(sorted(producer.select_all_run_ok()), live)
+        self.assertIn("s02_pair_builtin", live)
+        self.assertNotIn("p27_thread", producer.select_all_run_ok())
+
+    def test_standard_sources_of_pair_and_path_probes_are_bound_sidecars(self):
+        # SPEC-0953：Pair 与独立 import Path 的 probe 需要随导出一起核对的标准源输入。
+        inputs = release.STANDARD_PROBE_INPUTS
+        self.assertEqual(inputs["pair.ko"], ("crates/lang-std/koven/core/pair.ko",
+                                             frozenset({"s02_pair_builtin", "s03_to_pair"})))
+        self.assertIn("z07_io_path_join", inputs["path.ko"][1])
+        self.assertIn("z12_stderr_write", inputs["path.ko"][1])
+
     def test_debug_functions_retain_exact_asan_attributes_and_attachment(self):
         raw = "define void @probe() !dbg !3 {\n  ret void\n}\n"
         marked = raw.replace("!dbg", "#0 !dbg", 1) + "attributes #0 = { sanitize_address }\n"

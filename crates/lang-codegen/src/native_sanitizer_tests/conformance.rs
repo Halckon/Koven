@@ -42,6 +42,8 @@ const STDERR_PATH: &str = "koven/io/stderr.ko";
 const STDERR: &str = include_str!("../../../lang-std/koven/io/stderr.ko");
 const MATH_PATH: &str = "koven/math/math.ko";
 const MATH: &str = include_str!("../../../lang-std/koven/math/math.ko");
+const PAIR_PATH: &str = "koven/core/pair.ko";
+const PAIR: &str = include_str!("../../../lang-std/koven/core/pair.ko");
 const CONCURRENT_PATH: &str = "koven/concurrent/concurrent.ko";
 const CONCURRENT: &str = include_str!("../../../lang-std/koven/concurrent/concurrent.ko");
 const NET_PATH: &str = "koven/net/net.ko";
@@ -57,6 +59,10 @@ enum ExportKind {
     Stderr,
     /// SPEC-0884：`koven.math`。
     Math,
+    /// SPEC-0953：独立 `import koven.io.Path`（只需 `koven/io/path.ko`）。
+    Path,
+    /// SPEC-0953：内建 `Pair` 与 `to`（`koven/core/pair.ko`，仅名称授权）。
+    Pair,
     /// SPEC-0925：`koven.concurrent`（Thread / Channel）。
     Concurrent,
     /// SPEC-0927：`koven.net`（NetHandle 与 TcpListener）。
@@ -157,6 +163,8 @@ fn v1_run_ok_probe_batch_exports_verified_ir() {
             "z06_text_lines_split" => ExportKind::Text,
             "z12_stderr_write" => ExportKind::Stderr,
             "z13_math_basics" => ExportKind::Math,
+            "z07_io_path_join" => ExportKind::Path,
+            "s02_pair_builtin" | "s03_to_pair" => ExportKind::Pair,
             _ => ExportKind::Ordinary,
         };
         for (mode, root, path, text) in [
@@ -309,6 +317,8 @@ fn export_unit_ir(
             (STDERR_PATH, STDERR, "stderr.ko"),
         ],
         ExportKind::Math => &[(MATH_PATH, MATH, "math.ko")],
+        ExportKind::Path => &[(IO_PATH_PATH, IO_PATH, "path.ko")],
+        ExportKind::Pair => &[(PAIR_PATH, PAIR, "pair.ko")],
         ExportKind::Concurrent => &[(CONCURRENT_PATH, CONCURRENT, "concurrent.ko")],
         ExportKind::Net => &[(NET_PATH, NET, "net.ko")],
         ExportKind::Ordinary | ExportKind::Abort => &[],
@@ -324,7 +334,7 @@ fn export_unit_ir(
                     .authorize_range_extension_source(&sources, source)
                     .unwrap();
             }
-            (ExportKind::Stderr, IO_PATH_PATH) => {
+            (ExportKind::Stderr | ExportKind::Path, IO_PATH_PATH) => {
                 names.authorize_path_text_source(&sources, source).unwrap();
                 types.authorize_text_source(&sources, source).unwrap();
             }
@@ -333,6 +343,7 @@ fn export_unit_ir(
                 types.authorize_stderr_source(&sources, source).unwrap();
             }
             (ExportKind::Math, _) => types.authorize_math_source(&sources, source).unwrap(),
+            (ExportKind::Pair, _) => names.authorize_pair_source(&sources, source).unwrap(),
             (ExportKind::Concurrent, _) => {
                 names.authorize_concurrent_source(&sources, source).unwrap();
                 types.authorize_concurrent_source(&sources, source).unwrap();

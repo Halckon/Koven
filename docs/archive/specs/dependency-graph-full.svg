@@ -1399,6 +1399,7 @@
   <path d="M 54644 450 C 54644 482, 52268 500, 52268 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 58076 138 C 58076 170, 56228 188, 56228 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52268 5442 C 52268 5474, 52004 5492, 52004 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52268 5442 C 52268 5474, 52268 5492, 52268 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 58340 138 C 58340 170, 52004 188, 52004 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 58340 138 C 58340 170, 56492 188, 56492 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 58340 138 C 58340 170, 56756 188, 56756 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1436,6 +1437,7 @@
   <path d="M 50076 156 C 50076 188, 4404 188, 4404 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50076 156 C 50076 188, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 294 C 4404 326, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50988 110 C 51568 110, 51568 5570, 52148 5570" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4668 188, 4668 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53852 936 C 53852 968, 52004 7364, 52004 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52004 7314 C 52004 7346, 52004 7364, 52004 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5084,4 +5086,9 @@
   <text x="4668" y="243" text-anchor="middle" font-size="13">SPEC-0948</text>
   <text x="4668" y="261" text-anchor="middle" font-size="13">隔离 Linux 运行峰值采</text>
   <text x="4668" y="279" text-anchor="middle" font-size="13">样并定位计时噪声</text>
+  <rect x="52148" y="5524" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="52268" y="5547" text-anchor="middle" font-size="13" font-weight="600">SPEC-0953</text>
+  <text x="52268" y="5565" text-anchor="middle" font-size="13">Linux ASan/LSa</text>
+  <text x="52268" y="5583" text-anchor="middle" font-size="13">n 覆盖全部 run_ok </text>
+  <text x="52268" y="5601" text-anchor="middle" font-size="13">probe</text>
 </svg>
