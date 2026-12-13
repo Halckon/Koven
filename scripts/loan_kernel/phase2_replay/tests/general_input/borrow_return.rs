@@ -105,7 +105,7 @@ impl Builder<'_> {
     /// 投影一个返回值：普通函数整值交付，借用返回函数只读取已证明的来源。
     pub(super) fn returned(&mut self, expr: ExpressionId) -> Result<(), String> {
         let Some(contract) = self.borrow_return else {
-            if self.escape(expr)? {
+            if self.escape(expr, false)? {
                 return Ok(());
             }
             return self.consume(expr);

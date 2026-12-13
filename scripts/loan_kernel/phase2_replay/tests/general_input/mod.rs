@@ -321,6 +321,7 @@ fn project_declaration(
             return Err("general: borrowed result declaration without a body".into());
         }
         let mut builder = Builder::new(src, source, bytes(node.span()), borrowed_receiver)?;
+        builder.reject_lambda_results(node.span())?;
         if let Some((result, type_ref)) = result {
             let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
             builder.borrow_return = Some(contract);
@@ -927,6 +928,8 @@ impl Builder<'_> {
                 return Err("general: var holding a borrowed closure".into());
             }
             self.borrowed_closures.push(symbol);
+        } else if self.hides_borrowed_closure(*initializer)? {
+            return Err("general: borrowed closure through a control expression".into());
         }
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);

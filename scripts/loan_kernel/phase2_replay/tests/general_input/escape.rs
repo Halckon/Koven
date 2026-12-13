@@ -4,7 +4,10 @@
 use super::{Builder, Val};
 use crate::host::bytes;
 use koven_offline_kernel::input::{Argument, Local, Op, Root, TypeClass};
-use lang_frontend::{ast::ExpressionId, name_resolution::SymbolKind, parser::Expression};
+use lang_frontend::{
+    ast::ExpressionId, name_resolution::SymbolKind, parser::Expression, source::Span as SourceSpan,
+    type_checking::UnitTypeKind,
+};
 
 impl Builder<'_> {
     /// 值交付到逃逸位置（return、Value 实参）之前调用：值若携带借用捕获，发出逃逸检查点。闭包
@@ -12,10 +15,17 @@ impl Builder<'_> {
     /// 捕获读取）。能存放函数值的其余表达式（控制表达式、构造等）中提到携带借用的闭包、或闭包局部
     /// 没有跟踪槽时报告范围外。
     /// 返回 true 时（立即 lambda，或没有跟踪槽的闭包局部借用）调用方不再求值该表达式。
-    pub(super) fn escape(&mut self, expr: ExpressionId) -> Result<bool, String> {
+    /// `argument` 为 true 时是 Value 实参：前端把逃逸标在含括号的整个实参上；return 标在去括号后
+    /// 的值上。
+    pub(super) fn escape(&mut self, expr: ExpressionId, argument: bool) -> Result<bool, String> {
         let inner = self.ungroup(expr)?;
         let node = self.src.expression(inner)?;
         let span = bytes(node.span());
+        let at = bytes(
+            self.src
+                .expression(if argument { expr } else { inner })?
+                .span(),
+        );
         match node.payload() {
             Expression::Lambda { .. } if self.carries_borrow(inner)? => {
                 let ty = self
@@ -32,22 +42,19 @@ impl Builder<'_> {
                 });
                 let local = self.locals.len() - 1;
                 self.push(Op::Init(local), span);
-                self.push(Op::Escape(whole(local, span)), span);
+                self.push(Op::Escape(whole(local, at)), at);
                 // 临时槽随交付移出，循环内再次形成时槽为空。
                 self.push(Op::Move(local), span);
                 // 逃逸在 lambda 起点必然拒绝（前端先于捕获读取报告），捕获与体不再投影。
                 return Ok(true);
             }
-            // 前端把名称的逃逸标在含括号的整个实参上。
             Expression::Name if self.carries_borrow(inner)? => match self.name(inner)? {
                 Some(Val::Place(local, _)) => {
-                    let at = bytes(self.src.expression(expr)?.span());
                     self.push(Op::Escape(whole(local, at)), at);
                 }
                 // 捕获跟踪值的闭包局部只表现为对捕获根的借用：先使用借用，再在根上检查逃逸（持有
                 // 期间根的移动都与之冲突，根总是可用）。被拒绝的交付视为未发生。
                 Some(Val::Loan(loan, _)) => {
-                    let at = bytes(self.src.expression(expr)?.span());
                     self.push(Op::BorrowUse(loan), at);
                     let root = self.loans[loan].root;
                     self.push(Op::Escape(whole(root, at)), at);
@@ -55,20 +62,58 @@ impl Builder<'_> {
                 }
                 _ => return Err("general: escape of an untracked borrowed closure".into()),
             },
-            Expression::Lambda { .. } | Expression::Name => {}
-            // 其余形状只在值的类型能存放函数值时可能交出闭包（同前端 `type_has_closure_storage`）。
-            _ if self
-                .src
-                .typed
-                .expression_type(self.src.id(inner))
-                .is_some_and(|ty| self.closure_storage(ty))
-                && self.mentions_borrowed_closure(inner)? =>
-            {
+            _ if self.hides_borrowed_closure(inner)? => {
                 return Err("general: borrowed closure through a control expression".into());
             }
             _ => {}
         }
         Ok(false)
+    }
+
+    /// 值不是 lambda 或名称（控制表达式、构造等），类型能存放函数值（同前端
+    /// `type_has_closure_storage`），且其中提到携带借用的闭包：交付、绑定或赋值都报告范围外。
+    pub(super) fn hides_borrowed_closure(&self, expr: ExpressionId) -> Result<bool, String> {
+        let expr = self.ungroup(expr)?;
+        if matches!(
+            self.src.expression(expr)?.payload(),
+            Expression::Lambda { .. } | Expression::Name
+        ) {
+            return Ok(false);
+        }
+        Ok(self
+            .src
+            .typed
+            .expression_type(self.src.id(expr))
+            .is_some_and(|ty| self.closure_storage(ty))
+            && self.mentions_borrowed_closure(expr)?)
+    }
+
+    /// 函数区间内以函数值为结果、自身不携带借用的 lambda，体内含有有捕获的普通 lambda 时报告
+    /// 范围外：体的结果是逃逸位置（L0137），宿主不投影无捕获 lambda 的体。
+    pub(super) fn reject_lambda_results(&self, function: SourceSpan) -> Result<(), String> {
+        for (id, node) in self.src.ast.expressions().iter() {
+            let span = node.span();
+            if span.start() < function.start() || function.end() < span.end() {
+                continue;
+            }
+            let Expression::Lambda { move_span, .. } = node.payload() else {
+                continue;
+            };
+            if move_span.is_none() && self.captures_anything(id)? {
+                continue;
+            }
+            let Some(ty) = self.src.typed.expression_type(self.src.id(id)) else {
+                continue;
+            };
+            let Some(UnitTypeKind::Function { return_type, .. }) = self.src.typed.types().get(ty)
+            else {
+                continue;
+            };
+            if self.closure_storage(*return_type) && self.mentions_borrowed_closure(id)? {
+                return Err("general: lambda result holds a borrowed closure".into());
+            }
+        }
+        Ok(())
     }
 
     /// 表达式（括号透明）的值是否携带借用：有捕获的普通 lambda、捕获携带借用的局部的 move

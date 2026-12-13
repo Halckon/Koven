@@ -22,7 +22,9 @@ fun runf(g: () -> Int): Int = g()\n\
 fun keepi(own g: (Int) -> Int) {}\n\
 fun runk(g: () -> Unit) {}\n\
 fun two(own g: () -> Int, n: Int) {}\n\
-fun keepr(r: R): borrow R from r = r\n";
+fun keepr(r: R): borrow R from r = r\n\
+fun runfi(g: (Int) -> () -> Int) {}\n\
+fun keepff(own g: () -> () -> Int) {}\n";
 
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let source = format!("{PRE}{function}\n");
@@ -41,6 +43,17 @@ fn borrowed_closures_do_not_escape() {
         ("fun f(n: Int): () -> Int = { n }", 27),
         ("fun f(n: Int) { keepf({ n }) }", 22),
         ("fun f(n: Int): () -> Int = (({ n }))", 29),
+        // 括号：Value 实参标在含括号的整个实参，return 标在去括号后的值。
+        ("fun f(n: Int) { keepf(({ n })) }", 22),
+        ("fun f(n: Int) { keepf((((({ n }))))) }", 22),
+        // 有捕获的 lambda 以借用闭包为结果：外层自身在形成处先报告。
+        ("fun f(n: Int): () -> () -> Int = { ({ n }) }", 33),
+        ("fun f(n: Int) { keepff({ ({ n }) }) }", 23),
+        ("fun f(n: Int): () -> Int { val g = { n }; return (g) }", 50),
+        (
+            "fun f(n: Int): () -> Int { val g = { n }; return ((g)) }",
+            51,
+        ),
         // 循环内每轮形成一个新闭包（for 绑定是捕获）。
         (
             "fun f(xs: List<Int>) { for (x in xs) { keepf({ x }) } }",
@@ -227,6 +240,15 @@ fn other_escape_shapes_stay_out_of_scope() {
         // 可重新赋值的闭包局部，以及把借用闭包赋给局部（前端 L0137 在之后交出的 `x`）。
         "fun f(n: Int) { var g = { n }; keepf(g) }",
         "fun f(n: Int) { val g = { n }; var x: () -> Int = { 1 }; x = g; keepf(x) }",
+        // 控制表达式初始化的局部（前端 L0137 在之后交出的 `k`）。
+        "fun f(n: Int, c: Boolean) { val g = { n }; val h = { 1 }; val k = if (c) g else h; keepf(k) }",
+        "fun f(n: Int, c: Boolean) { val k = if (c) ({ n }) else ({ 1 }); keepf(k) }",
+        "fun f(n: Int, c: Boolean) { val g = { n }; var x: () -> Int = { 1 }; x = if (c) g else g; keepf(x) }",
+        "fun f(n: Int, c: Boolean): () -> Int { val g = { n }; val h = { 1 }; val k = if (c) g else h; return k }",
+        // 无捕获的 lambda 以借用闭包为结果（前端 L0137 在体内的结果）。
+        "fun f(): (Int) -> () -> Int = { x -> ({ x }) }",
+        "fun f() { runfi({ x -> ({ x + 1 }) }) }",
+        "fun f() { val h: (Int) -> () -> Int = { x -> val k = ({ x }); k } }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
