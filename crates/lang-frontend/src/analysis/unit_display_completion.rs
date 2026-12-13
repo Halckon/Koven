@@ -37,17 +37,7 @@ pub fn complete_process_display_types(
     owned: &CompilationUnitOwnership,
     entry: DeclarationId,
 ) -> Result<Option<CompilationUnitTypes>, CompilationUnitTypeError> {
-    let Some(callable) = typed
-        .signatures()
-        .declaration(entry)
-        .and_then(|entry| entry.callable())
-    else {
-        return Ok(None);
-    };
-    let Some(result) = typed.process_result_display(names, callable.return_type()) else {
-        return Ok(None);
-    };
-    let Some(requirement) = typed.direct_process_display_requirement(result) else {
+    let Some(root) = process_root(names, typed, entry) else {
         return Ok(None);
     };
     complete_display_types_with_root(
@@ -57,7 +47,47 @@ pub fn complete_process_display_types(
         environment,
         typed,
         owned,
-        Some((result.error, requirement, callable.name_span())),
+        Some(root),
+    )
+}
+
+fn process_root(
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    entry: DeclarationId,
+) -> Option<(UnitTypeId, UnitCallableTarget, Span)> {
+    let callable = typed.signatures().declaration(entry)?.callable()?;
+    let result = typed.process_result_display(names, callable.return_type())?;
+    let requirement = typed.direct_process_display_requirement(result)?;
+    Some((result.error, requirement, callable.name_span()))
+}
+
+/// Complete only the selected process formatter on a sealed resource view.
+/// The new types must pass fresh ownership and resource admission before use.
+pub fn complete_resource_process_display_types(
+    view: &crate::ownership_checking::PreparedResourceRefineView<'_, '_>,
+    environment: &TypeEnvironment,
+    entry: DeclarationId,
+) -> Result<Option<CompilationUnitTypes>, CompilationUnitTypeError> {
+    let Some(root) = process_root(view.names(), view.types(), entry) else {
+        return Ok(None);
+    };
+    if !view.types().is_compatible_with_raw(
+        view.sources(),
+        view.inputs(),
+        view.names().names(),
+        environment,
+    ) {
+        return Err(CompilationUnitTypeError::MismatchedSignatures);
+    }
+    recheck_display_roots(
+        view.sources(),
+        view.inputs(),
+        view.names().names(),
+        environment,
+        view.types(),
+        view.ownership(),
+        Some(root),
     )
 }
 
@@ -96,6 +126,26 @@ fn complete_display_types_with_root(
     ) {
         return Ok(None);
     }
+    recheck_display_roots(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        owned,
+        process_display,
+    )
+}
+
+fn recheck_display_roots(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &CompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &CompilationUnitTypes,
+    owned: &CompilationUnitOwnership,
+    process_display: Option<(UnitTypeId, UnitCallableTarget, Span)>,
+) -> Result<Option<CompilationUnitTypes>, CompilationUnitTypeError> {
     let display = owned
         .interpolation_evaluations()
         .iter()

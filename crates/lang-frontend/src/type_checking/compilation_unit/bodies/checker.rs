@@ -326,39 +326,31 @@ impl<'a> BodyChecker<'a> {
             })
             .sum();
         self.precheck_constant_dependencies()?;
-        let declarations = self.names.index().declarations().to_vec();
-        for declaration in declarations {
-            let signature = self.signatures.declaration(declaration.id()).cloned();
-            let callable = signature
-                .as_ref()
-                .and_then(|signature| signature.callable())
-                .cloned();
-            let nominal = signature
-                .as_ref()
-                .and_then(|signature| signature.nominal())
-                .cloned();
+        for declaration in self.names.index().declarations() {
             let file = self.files[declaration.source_unit().index()];
-            let item = unwrapped_item(file, declaration.root())?.clone();
+            let item = unwrapped_item(file, declaration.root())?;
             if matches!(item, Item::Variable { .. } | Item::Constant { .. }) {
                 let item_span = unwrapped_item_span(file, declaration.root())?;
                 self.check_top_level_initializer(
                     declaration.id(),
                     declaration.source_unit(),
-                    &item,
+                    item,
                     item_span,
                 )?;
                 continue;
             }
-            if let Some(callable) = callable {
+            // 只有递归检查主体时需要独立于可变 checker 的签名。
+            let signature = self.signatures.declaration(declaration.id());
+            if let Some(callable) = signature.and_then(|s| s.callable()).cloned() {
                 let Item::Function { form, .. } = item else {
                     return Err(CompilationUnitTypeError::UnsupportedBody(
                         callable.name_span(),
                     ));
                 };
-                self.check_function(declaration.source_unit(), form, &callable)?;
+                self.check_function(declaration.source_unit(), *form, &callable)?;
                 continue;
             }
-            if let Some(nominal) = nominal {
+            if let Some(nominal) = signature.and_then(|s| s.nominal()).cloned() {
                 let Item::Classifier(classifier) = item else {
                     return Err(CompilationUnitTypeError::UnsupportedBody(
                         file.ast()
@@ -368,10 +360,10 @@ impl<'a> BodyChecker<'a> {
                             .span(),
                     ));
                 };
-                self.check_classifier_members(declaration.source_unit(), &classifier, &nominal)?;
+                self.check_classifier_members(declaration.source_unit(), classifier, &nominal)?;
                 continue;
             }
-            if item_requires_body_check(&item) {
+            if item_requires_body_check(item) {
                 return Err(CompilationUnitTypeError::UnsupportedBody(
                     file.ast()
                         .items()

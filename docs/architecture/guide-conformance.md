@@ -71,6 +71,15 @@ native验证。SPEC-0242已修复三个旧call-argument失败；五个multifile 
 已由SPEC-0247闭合，PR37两宿主各107项实际通过。旧失败原值保留在[演进账本](../specs/evolution-status.md#已知独立基线失败)，不再列为当前待修。历史门禁见[SPEC-0238](../archive/specs/0238-guide-litmus-gate.md)，增量范围与验收见
 [SPEC-0240](../archive/specs/0240-integer-bitwise-execution.md)、SPEC-0241/0242。
 
+## 用户项目测试
+
+[Guide 13 的测试合同](../guide/13-program-runtime-standard-library.md#用户项目测试)通过公开 CLI 验证。
+[日志审计项目](../../crates/lang-cli/tests/fixtures/kovenc-test/project.toml)从项目外启动，
+[示例测试](../../crates/lang-cli/tests/test_cli/example.rs)核对发现顺序、声明位置、筛选和实际文件读取。
+[进程与报告测试](../../crates/lang-cli/tests/test_cli.rs)在第一例覆盖生产源码后验证下一例仍使用发现时的快照，
+并检查用户输出不改变退出判定、两个流分别在 65,536 和 65,537 字节时的截断标记。
+[项目根测试](../../crates/lang-cli/tests/project_cli/test_roots.rs)覆盖生产隔离、标准源身份与断言重载。
+
 ## Return 控制表达式与 Litmus4 的 native 边界
 
 SPEC-0241 的 native 测试直接提取 Guide15 Litmus4，原 `Shape`/`area` 函数不改写；仅追加

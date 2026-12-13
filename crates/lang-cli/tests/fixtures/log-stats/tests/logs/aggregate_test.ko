@@ -1,0 +1,20 @@
+package logs
+
+import koven.test.assertEquals
+import koven.test.fail
+
+fun testAggregate(): Unit {
+    val report = aggregate("WARN INFO message\nINFO 中文\nWARN retry\n")
+    when (report) {
+        is Ok -> assertEquals("INFO 1\nWARN 2\nERROR 0", report.success)
+        is Err -> fail("valid lines rejected")
+    }
+}
+
+fun testUnknownLevel(): Unit {
+    val report = aggregate("INFO ready\nDEBUG trace")
+    when (report) {
+        is Ok -> fail("unknown level accepted")
+        is Err -> assertEquals("invalid level at line 2", report.error)
+    }
+}
