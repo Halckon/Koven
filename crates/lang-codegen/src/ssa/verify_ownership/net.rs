@@ -1,4 +1,5 @@
-//! SPEC-0927：`Operation::Net` 的所有权效果——`Close` 消费句柄，其余操作数是标量。
+//! SPEC-0927：`Operation::Net` 的所有权效果——`Close` 消费句柄，`LocalAddr` 的两个 loan 在调用时
+//! 必须活跃，其余操作数是标量。
 use super::*;
 use crate::ssa::model::Instruction;
 
@@ -15,6 +16,16 @@ pub(super) fn apply(
     };
     let location = VerifyLocation::Instruction(instruction.id);
     let origin = &instruction.origin;
+    // `LocalAddr`：token 共享借用与地址数组独占借用在调用时都必须仍活跃。
+    for loan in call.loans() {
+        if !state.loans.contains(&loan) {
+            errors.push(error(
+                VerifyErrorKind::LoanInactive { loan },
+                location.clone(),
+                origin,
+            ));
+        }
+    }
     if let Some(handle) = call.consumed_handle() {
         consume_value(
             module,
