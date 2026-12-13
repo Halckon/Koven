@@ -405,8 +405,19 @@ pub(in crate::ssa::unit_plan) mod deinit {
                 roots.push((receiver.ty(), receiver.declaration_span()));
             }
         }
+        // SPEC-0951：companion 限定名（如泛型 `Box2.of` 的 `Box2`）只是类型名，其模板类型
+        // 可含外层类型参数；与 runtime layout 规划一致，不把它当作需析构的值根。
+        let companion_shells = super::super::static_calls::static_call_callees_within(
+            parsed,
+            template.source_unit,
+            template.span,
+            typed,
+            false,
+        )?;
         for (&expression, &ty) in typed.expression_types() {
-            if expression.source_unit() != template.source_unit {
+            if expression.source_unit() != template.source_unit
+                || companion_shells.contains(&expression)
+            {
                 continue;
             }
             let span = parsed
