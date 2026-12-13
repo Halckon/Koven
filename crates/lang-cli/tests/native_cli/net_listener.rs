@@ -235,10 +235,60 @@ fn ipv6_loopback_binds_or_reports_unsupported() {
     }
 }
 
-/// 用户源不能命名 token 或原语、不能伪造或拆开 listener、不能读私有描述符副本，
+/// C8：`localAddr` 只把 token 共享借给受信任入口。借用参数里连读两次后，调用方仍能再读、
+/// 显式关闭并在同一端口重新 bind；低描述符上限下重复 64 轮，泄漏会以 Other 失败。
+#[test]
+fn local_addr_borrow_ends_and_the_listener_stays_usable() {
+    let output = run_with_descriptor_limit(
+        r#"
+import koven.net.*
+
+fun done(): Unit {}
+
+fun same(l: TcpListener): Boolean {
+    val a = l.localAddr()
+    val b = l.localAddr()
+    if (a is Ok && b is Ok) {
+        return a.success == b.success
+    }
+    return false
+}
+
+fun round(): Result<Boolean, NetError> {
+    val l = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))?
+    val stable = same(l)
+    val addr = l.localAddr()?
+    l.close()?
+    val again = TcpListener.bind(addr)?
+    return Ok(stable && again.localAddr()? == addr)
+}
+
+fun main(): Unit {
+    var index = 0
+    var ok = 0
+    while (index < 64) {
+        val r = round()
+        if (r is Ok && r.success) {
+            ok = ok + 1
+        }
+        index = index + 1
+    }
+    println("${ok}")
+}
+"#,
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "64\n",
+        "{output:?}"
+    );
+}
+
+/// 用户源不能命名 token 或原语、不能伪造或拆开 listener、不能读私有 token 字段，
 /// 关闭后再用是 use-after-move（SPEC-0927 §3 的源码边界）。
 #[test]
-fn user_source_cannot_reach_the_token_or_descriptor_copy() {
+fn user_source_cannot_reach_the_token() {
     for (name, body, code, snippet) in [
         (
             "token type",
@@ -254,19 +304,19 @@ fn user_source_cannot_reach_the_token_or_descriptor_copy() {
         ),
         (
             "forged owner",
-            "fun main(): Unit { val l = TcpListener(0L, 3L) }",
+            "fun main(): Unit { val l = TcpListener(0L) }",
             "L0084",
             "does not match",
         ),
         (
             "destructuring",
-            "fun take(l: TcpListener): Unit { val (h, d) = l }\nfun main(): Unit {}",
+            "fun take(l: TcpListener): Unit { val (h) = l }\nfun main(): Unit {}",
             "L0080",
             "destructuring field",
         ),
         (
-            "descriptor copy",
-            "fun fd(l: TcpListener): Long = l.descriptor\nfun main(): Unit {}",
+            "token field",
+            "fun token(l: TcpListener): Unit { val h = l.handle }\nfun main(): Unit {}",
             "L0080",
             "private",
         ),

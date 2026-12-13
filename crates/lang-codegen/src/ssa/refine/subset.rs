@@ -308,6 +308,15 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                                         || checker.nullable_storage(ty)
                                         // SPEC-0919：端点方法只借用接收者。
                                         || checker.channel_endpoint(ty)
+                                        // SPEC-0927 C8：`NetHandle` 只能在授权的 net 源中命名；其借用
+                                        // 形参只转借给受信任原语，前端已拒绝消费、返回或存入它。
+                                        || matches!(
+                                            checker.kind(ty),
+                                            Some(UnitTypeKind::Intrinsic {
+                                                constructor: lang_frontend::type_checking::IntrinsicTypeConstructor::NetHandle,
+                                                ..
+                                            })
+                                        )
                                 }
                                 ParameterMode::Inout => true,
                             }

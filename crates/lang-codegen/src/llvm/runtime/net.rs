@@ -1,12 +1,13 @@
 //! SPEC-0927：`koven.net` 的宿主 socket 适配层（Guide 13 网络 owner）。
 //!
-//! 按 Z3，socket 相关的系统接口只在本模块声明。三个 helper 只收发标量：
+//! 按 Z3，socket 相关的系统接口只在本模块声明。三个 helper 除 `local_addr` 的借用数组外只收发标量：
 //! - `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`：family 为 4 或 6，端口取低 16 位；
 //!   socket、`SO_REUSEADDR`、IPv6 时 `IPV6_V6ONLY`、bind、`listen(SOMAXCONN)`。成功返回描述符；
 //!   任一步失败时先关闭已创建的描述符，再返回负状态码。
-//! - `i64 koven.net.local_addr(i64 fd, i32 part)`：一次 getsockname；part 0 为 `family << 16 | port`
-//!   或负状态码，part 1/2 为地址高/低 64 位字（IPv4 只用低字的低 32 位）。宿主给出非零 IPv6
-//!   scope id 时返回 Unsupported，不静默丢弃。
+//! - `i32 koven.net.local_addr(i64 fd, ptr raw, i64 length)`：一次 getsockname，把完整本端地址写入
+//!   调用方独占借用的字节数组：`raw[0]` 为 4 或 6，`raw[1..3]` 为网络序端口，其后为网络序地址
+//!   （IPv4 4 字节、IPv6 16 字节）。成功返回 0，失败返回负状态码；数组短于 19 字节时不做系统调用
+//!   并返回 InvalidInput。宿主给出非零 IPv6 scope id 时返回 Unsupported，不静默丢弃。不保留指针。
 //! - `i32 koven.net.close(i64 fd)`：恰好一次宿主 close，不对 EINTR 重试（描述符数字可能已被复用）；
 //!   `NetHandle` 的 drop glue 调用它并丢弃结果。
 //!
@@ -32,6 +33,8 @@ const OTHER: i32 = -6;
 const STORAGE_SIZE: u32 = 128;
 const IPV4_SIZE: u64 = 16;
 const IPV6_SIZE: u64 = 28;
+/// `netLocalAddr` 地址数组的最小长度：family、2 字节端口、16 字节 IPv6 地址。
+const LOCAL_ADDR_SIZE: u64 = 19;
 
 /// 已定义的网络 helper；adapter 与 drop glue 只经由这些函数访问宿主。
 pub(in crate::llvm) struct NetRuntime<'ctx> {
@@ -218,32 +221,14 @@ impl<'ctx> Natives<'ctx> {
         Ok(())
     }
 
-    /// 从 `pointer + offset` 读取 `bytes` 个网络字节序字节为 i64。
-    fn load_big_endian(
-        &self,
-        b: &Builder<'ctx>,
-        base: PointerValue<'ctx>,
-        offset: u64,
-        bytes: u64,
-    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
-        let mut value = self.long.const_zero();
-        for index in 0..bytes {
-            let slot = self.byte_slot(b, base, offset + index)?;
-            let byte = b.build_load(self.byte, slot, "byte")?.into_int_value();
-            let wide = b.build_int_z_extend(byte, self.long, "byte_wide")?;
-            let moved = b.build_left_shift(value, self.long.const_int(8, false), "shifted")?;
-            value = b.build_or(moved, wide, "word")?;
-        }
-        Ok(value)
-    }
-
     fn byte_slot(
         &self,
         b: &Builder<'ctx>,
         base: PointerValue<'ctx>,
         offset: u64,
     ) -> Result<PointerValue<'ctx>, LlvmAdapterError> {
-        // SAFETY: every offset used by this module is below STORAGE_SIZE, inside the alloca.
+        // SAFETY: every offset used by this module is below STORAGE_SIZE, inside the alloca, or
+        // below LOCAL_ADDR_SIZE inside a caller array whose length was checked first.
         Ok(unsafe {
             b.build_in_bounds_gep(
                 self.byte,
@@ -525,22 +510,27 @@ impl<'ctx> Natives<'ctx> {
         Ok(function)
     }
 
-    /// `i64 koven.net.local_addr(i64 fd, i32 part)`。
+    /// `i32 koven.net.local_addr(i64 fd, ptr raw, i64 length)`：一次 getsockname，把完整本端地址
+    /// 写入调用方独占的字节数组前缀并返回 0；失败返回负状态码。
     fn define_local_addr(
         &self,
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
+        let pointer = self.context.ptr_type(AddressSpace::default());
         let function = self.function(
             llvm,
             "koven.net.local_addr",
-            long.fn_type(&[long.into(), int.into()], false),
+            int.fn_type(&[long.into(), pointer.into(), long.into()], false),
         );
         let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
-        let part = function.get_nth_param(1).expect("part").into_int_value();
+        let raw = function.get_nth_param(1).expect("raw").into_pointer_value();
+        let length = function.get_nth_param(2).expect("length").into_int_value();
         let b = &self.context.create_builder();
         let block = |name| self.context.append_basic_block(function, name);
         let entry = block("entry");
+        let query = block("query");
+        let short = block("short");
         let failed = block("failed");
         let named = block("named");
         let v4 = block("ipv4");
@@ -549,16 +539,28 @@ impl<'ctx> Natives<'ctx> {
         let unscoped = block("unscoped");
         let unsupported = block("unsupported");
 
+        // 数组不足 LOCAL_ADDR_SIZE 时不做系统调用、不写数组。
         b.position_at_end(entry);
+        let too_short = b.build_int_compare(
+            IntPredicate::SLT,
+            length,
+            long.const_int(LOCAL_ADDR_SIZE, false),
+            "too_short",
+        )?;
+        b.build_conditional_branch(too_short, short, query)?;
+        b.position_at_end(short);
+        b.build_return(Some(&self.constant(INVALID_INPUT)))?;
+
+        b.position_at_end(query);
         let storage = b.build_alloca(self.storage, "sockaddr")?;
         b.build_store(storage, self.storage.const_zero())?;
-        let length = b.build_alloca(int, "sockaddr_length")?;
-        b.build_store(length, int.const_int(STORAGE_SIZE as u64, false))?;
+        let size = b.build_alloca(int, "sockaddr_length")?;
+        b.build_store(size, int.const_int(STORAGE_SIZE as u64, false))?;
         let fd = b.build_int_truncate(descriptor, int, "fd")?;
         let result = self.call(
             b,
             self.getsockname,
-            &[fd.into(), storage.into(), length.into()],
+            &[fd.into(), storage.into(), size.into()],
             "named",
         )?;
         let error = b.build_int_compare(IntPredicate::SLT, result, self.constant(0), "error")?;
@@ -566,14 +568,13 @@ impl<'ctx> Natives<'ctx> {
 
         b.position_at_end(failed);
         let status = self.status_from_errno(b)?;
-        b.build_return(Some(&b.build_int_s_extend(status, long, "status")?))?;
+        b.build_return(Some(&status))?;
 
         b.position_at_end(unsupported);
-        b.build_return(Some(&long.const_int(UNSUPPORTED as u64, true)))?;
+        b.build_return(Some(&self.constant(UNSUPPORTED)))?;
 
         b.position_at_end(named);
         let family = self.load_family(b, storage)?;
-        let port = self.load_big_endian(b, storage, 2, 2)?;
         let is_v4 = b.build_int_compare(
             IntPredicate::EQ,
             family,
@@ -590,29 +591,32 @@ impl<'ctx> Natives<'ctx> {
         )?;
         b.build_conditional_branch(is_v6, v6, unsupported)?;
 
-        let select_part = |b: &Builder<'ctx>,
-                           version: u64,
-                           high: IntValue<'ctx>,
-                           low: IntValue<'ctx>|
-         -> Result<(), LlvmAdapterError> {
-            let header = b.build_or(long.const_int(version << 16, false), port, "family_port")?;
-            let is_high =
-                b.build_int_compare(IntPredicate::EQ, part, self.constant(1), "part_high")?;
-            let is_low =
-                b.build_int_compare(IntPredicate::EQ, part, self.constant(2), "part_low")?;
-            let word = b
-                .build_select(is_low, low, header, "word")?
-                .into_int_value();
-            let word = b
-                .build_select(is_high, high, word, "word")?
-                .into_int_value();
-            b.build_return(Some(&word))?;
-            Ok(())
+        // raw[0] 为 4 或 6，raw[1..3] 为网络序端口，raw[3..] 为网络序地址；sockaddr 的端口在
+        // 偏移 2，IPv4 地址在偏移 4，IPv6 地址在偏移 8。
+        let fill = |b: &Builder<'ctx>, version: u64, from: u64, bytes: u64| {
+            b.build_store(raw, self.byte.const_int(version, false))?;
+            let port = self.byte_slot(b, raw, 1)?;
+            b.build_memcpy(
+                port,
+                1,
+                self.byte_slot(b, storage, 2)?,
+                1,
+                long.const_int(2, false),
+            )?;
+            let address = self.byte_slot(b, raw, 3)?;
+            b.build_memcpy(
+                address,
+                1,
+                self.byte_slot(b, storage, from)?,
+                1,
+                long.const_int(bytes, false),
+            )?;
+            b.build_return(Some(&self.constant(0)))?;
+            Ok::<_, LlvmAdapterError>(())
         };
 
         b.position_at_end(v4);
-        let address = self.load_big_endian(b, storage, 4, 4)?;
-        select_part(b, 4, long.const_zero(), address)?;
+        fill(b, 4, 4, 4)?;
 
         // sockaddr_in6 的 scope id 在偏移 24，按宿主字节序存放；非零即带 scope。
         b.position_at_end(v6);
@@ -622,9 +626,7 @@ impl<'ctx> Natives<'ctx> {
             b.build_int_compare(IntPredicate::NE, scope, self.constant(0), "has_scope")?;
         b.build_conditional_branch(has_scope, unsupported, unscoped)?;
         b.position_at_end(unscoped);
-        let high = self.load_big_endian(b, storage, 8, 8)?;
-        let low = self.load_big_endian(b, storage, 16, 8)?;
-        select_part(b, 6, high, low)?;
+        fill(b, 6, 8, 16)?;
         Ok(function)
     }
 
