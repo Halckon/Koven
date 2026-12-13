@@ -20,6 +20,24 @@ python3 scripts/bench_compare.py .local-artifacts/perf/raw.json --json
 
 对照两个提交时，在各自的 checkout 和独立 Cargo target 中构建，再给同一次采样添加 `--base /path/to/other/kovenc --base-revision <完整提交号>`，使用偶数轮。两侧须使用相同的 profile、rustc 与 LLVM。校准 A/A 时，两侧传同一个二进制和同一个提交号。即使提交号不同，只要两侧二进制 SHA-256 相同，报告也会把差值标为校准数据。文件缓存不受控；每次发起编译的开销计入墙钟时间。采样器保存程序输入哈希、两侧编译器文件哈希、宿主信息与各次调用的状态。采样失败时返回非零，已生成的 raw 仍可用相同命令查看。
 
+## 单独测量 check
+
+排查短时检查成本时，在前面的本地命令中用 `--check-only` 替换 `--warm-runs 1`，并单独指定输出文件。例如已按上述方式构建 release 编译器时，可先做同版本校准。
+
+```sh
+python3 scripts/bench_run.py --check-only \
+  --head target/release/kovenc --head-revision "$(git rev-parse HEAD)" \
+  --base target/release/kovenc --base-revision "$(git rev-parse HEAD)" \
+  --profile release --rustc "$(rustc --version)" \
+  --llvm "$("$LLVM_SYS_211_PREFIX/bin/llvm-config" --version)" \
+  --program word_count --rounds 10 --output .local-artifacts/perf/check-aa.json
+python3 scripts/bench_compare.py .local-artifacts/perf/check-aa.json
+```
+
+此模式每轮只执行单文件 check，核验退出码与空标准流。原始记录和摘要分别为 `koven-bench-check-raw/1`、`koven-bench-check-summary/1`，协议为 `check-v1`。只列 check 墙时和 CPU 时间。它与完整采样的进程间隔不同，跨模式不比较绝对耗时。手动 CI 和托管证据转存仍使用完整流程。
+
+当两个不同二进制的 check 墙时落在正式调查线内时，报告可附加 `paired_observation` 提示。要求每侧至少十轮、工具链已知、没有失败，墙时和 CPU 时间均不过噪声线。墙时中位差的绝对值须大于 base 中位数的 10% 和双方 MAD 之和，且每一轮的墙时差与 CPU 差都跟中位差同向。任一轮平局或反向就不提示。该提示供人工复查，不改变正式状态或退出码。A/A 只用于校准。
+
 ## 手动 CI 与读数
 
 在 **Performance A/B** 中指定本仓两份完整提交 SHA，选一个宿主及 conformance 或 runtime 组。两侧共用发起工作流的 checkout 中的语料和预期结果。作业结束后看 summary，或下载 artifact。工作流申请保留 30 天，实际到期时间以 GitHub 返回的 expires_at 为准。正式归档时将原始证据移入约定的长期存储，并用显式 PR 登记摘要及来源。
