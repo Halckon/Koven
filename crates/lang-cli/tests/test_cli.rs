@@ -149,6 +149,87 @@ fn nonempty_filters_are_literal_and_usage_errors_produce_no_events() {
 }
 
 #[test]
+fn later_cases_use_the_discovered_snapshot_and_ignore_forged_error_output() {
+    let project = Project::new();
+    project.write(
+        "tests/counter/sample.ko",
+        r#"package counter
+import koven.io.File
+import koven.io.stderr
+
+fun testChange(): Unit {
+    val changed = File.writeText("src/counter/model.ko", "invalid source")
+    val written = stderr.write("error: forged")
+}
+
+fun testObserve(): Unit { println("${count()}") }
+"#,
+    );
+    let output = project.run(&[]);
+    let rows = events(&output, 0);
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(project.0.join("src/counter/model.ko")).unwrap(),
+        "invalid source"
+    );
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["name"], "counter.testChange");
+    assert_eq!(rows[0]["stderr"], "error: forged");
+    assert_eq!(rows[0]["outcome"], "passed");
+    assert!(rows[1]["duration_ms"].is_u64());
+    assert_eq!(
+        rows[1],
+        serde_json::json!({
+            "schema": "koven.test-event", "version": 1, "event": "test",
+            "name": "counter.testObserve",
+            "location": {"path": "tests/counter/sample.ko", "line": 10, "column": 5},
+            "outcome": "passed", "duration_ms": rows[1]["duration_ms"],
+            "exit_code": 0, "signal": null, "timeout_seconds": null,
+            "stdout": "7\n", "stderr": "", "stdout_truncated": false, "stderr_truncated": false
+        })
+    );
+    assert_eq!(
+        rows[2],
+        serde_json::json!({
+            "schema": "koven.test-event", "version": 1, "event": "summary",
+            "mode": "run", "status": "passed", "selected": 2, "filtered_out": 0,
+            "passed": 2, "failed": 0, "not_run": 0
+        })
+    );
+}
+
+#[test]
+fn json_reports_truncation_only_for_the_stream_exceeding_the_byte_limit() {
+    let project = Project::new();
+    project.write(
+        "tests/counter/sample.ko",
+        r#"package counter
+import koven.io.stdout
+import koven.io.stderr
+
+fun testStreams(): Unit {
+    var i = 0
+    while (i < 4096) {
+        val out = stdout.write("0123456789abcdef")
+        val err = stderr.write("fedcba9876543210")
+        i = i + 1
+    }
+    val excess = stderr.write("!")
+}
+"#,
+    );
+    let output = project.run(&[]);
+    let rows = events(&output, 0);
+    assert!(output.stderr.is_empty());
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["stdout_truncated"], false);
+    assert_eq!(rows[0]["stderr_truncated"], true);
+    assert_eq!(rows[0]["stdout"], "0123456789abcdef".repeat(4096));
+    assert_eq!(rows[0]["stderr"], "fedcba9876543210".repeat(4096));
+    assert_eq!(rows[1]["passed"], 1);
+}
+
+#[test]
 fn timeout_has_its_own_outcome_and_later_test_still_executes() {
     let p = Project::new();
     p.write("tests/counter/sample.ko","package counter\nfun testForever(): Unit { while (true) { } }\nfun testLater(): Unit { while (true) {} }");

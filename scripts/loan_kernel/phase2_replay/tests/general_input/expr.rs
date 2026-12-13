@@ -114,17 +114,6 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 子树中是否出现 `?` 传播。
-    pub(super) fn propagates(&self, expr: ExpressionId) -> Result<bool, String> {
-        let span = self.src.expression(expr)?.span();
-        Ok(self.src.ast.expressions().iter().any(|(_, node)| {
-            let inner = node.span();
-            span.start() <= inner.start()
-                && inner.end() <= span.end()
-                && matches!(node.payload(), Expression::Propagate { .. })
-        }))
-    }
-
     /// 成员与下标链 `a.b[i].c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
     fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
         let span = bytes(self.src.expression(expr)?.span());
@@ -389,11 +378,8 @@ impl Builder<'_> {
                 self.expression_statement(expr)?
             }
             Expression::If { .. } | Expression::When { .. } => {
-                // 值位置的跳转在外层调用只求值了部分实参时离开，由 `abandon_pending` 取走已求值的
-                // own 实参；臂内的 `?` 传播出口仍未建模。
-                if self.propagates(expr)? {
-                    return Err("general: propagation exit".into());
-                }
+                // 值位置的跳转与臂内的 `?` 传播出口在外层调用只求值了部分实参时离开，由
+                // `abandon_pending` 把已求值的操作数作为部分调用交给内核。
                 // 控制表达式的值若来自借用调用，前端按其用途报 L0163/L0164，投影无法核对。
                 self.reject_hidden_borrow_calls(expr)?;
                 self.expression_statement(expr)?;
