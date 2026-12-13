@@ -97,6 +97,7 @@
   <path d="M 5012 120 C 5012 152, 5540 188, 5540 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5540 276 C 5540 308, 2900 344, 2900 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5540 276 C 5540 308, 3956 344, 3956 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5804 294 C 5804 326, 9236 344, 9236 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3956 450 C 3956 482, 4220 500, 4220 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1844 606 C 1844 638, 1844 656, 1844 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1844 606 C 1844 638, 1316 812, 1316 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1068,6 +1069,11 @@
   <rect x="14924" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="15044" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0944</text>
   <text x="15044" y="105" text-anchor="middle" font-size="13">工作区与本地源码模块</text>
+  <rect x="9116" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="9236" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0951</text>
+  <text x="9236" y="417" text-anchor="middle" font-size="13">泛型 class 的 com</text>
+  <text x="9236" y="435" text-anchor="middle" font-size="13">panion 泛型工厂原生构</text>
+  <text x="9236" y="453" text-anchor="middle" font-size="13">建</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，636 份</text>
