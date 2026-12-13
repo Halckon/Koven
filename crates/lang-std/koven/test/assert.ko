@@ -37,5 +37,5 @@ public fun <T : Equatable> assertEqualValues(expected: T, actual: T, message: St
 }
 
 public fun <T : Display> assertDisplayEquals(expected: String, actual: T): Unit {
-    assertEquals(expected, "${actual}")
+    assertEquals(expected, actual.toString())
 }
