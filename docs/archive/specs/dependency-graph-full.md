@@ -827,6 +827,7 @@ subgraph Gactive["现行 active"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
   S0937["S0937<br/>tour 补齐安全调用、文件读写与线程 channel"]
   S0938["S0938<br/>标准错误类型实现 Display"]
+  S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
@@ -1921,6 +1922,7 @@ S0349 --> S0862
 S0354 --> S0349
 S0355 --> S0809
 S0355 --> S0864
+S0358 --> S0941
 S0361 --> S0814
 S0364 --> S0837
 S0366 --> S0367
@@ -2158,6 +2160,7 @@ S0821 --> S0833
 S0821 --> S0848
 S0823 --> S0827
 S0824 --> S0826
+S0824 --> S0941
 S0825 --> S0830
 S0826 --> S0828
 S0826 --> S0829
@@ -3082,6 +3085,7 @@ S0933 --> S0943
 | SPEC-0935 | active | [0935-enum-payload-consume.md](../../specs/active/0935-enum-payload-consume.md) |
 | SPEC-0937 | active | [0937-tour-refresh.md](../../specs/active/0937-tour-refresh.md) |
 | SPEC-0938 | active | [0938-std-errors-display.md](../../specs/active/0938-std-errors-display.md) |
+| SPEC-0941 | active | [0941-refine-array-write-result-field.md](../../specs/active/0941-refine-array-write-result-field.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](../../specs/active/0943-conditional-resource-observation.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |

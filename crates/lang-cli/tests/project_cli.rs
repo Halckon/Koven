@@ -9,8 +9,17 @@ mod build_outputs;
 #[path = "project_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
 
+#[path = "project_cli/result_error_field.rs"]
+mod result_error_field;
+
 #[path = "project_cli/checked_integer_conversion.rs"]
 mod checked_integer_conversion;
+#[path = "project_cli/inout_array_actual.rs"]
+mod inout_array_actual;
+
+#[path = "project_cli/inout_array_replace.rs"]
+mod inout_array_replace;
+
 #[path = "project_cli/integer_range.rs"]
 mod integer_range;
 #[path = "project_cli/numeric_iteration.rs"]
@@ -38,6 +47,9 @@ mod conditional_resource;
 
 #[path = "project_cli/indexed_borrow_return.rs"]
 mod indexed_borrow_return;
+#[cfg(unix)]
+#[path = "project_cli/inout_array_assignment.rs"]
+mod inout_array_assignment;
 
 #[path = "project_cli/mixed_loop_cleanup.rs"]
 mod mixed_loop_cleanup;

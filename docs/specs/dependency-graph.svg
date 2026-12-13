@@ -102,6 +102,7 @@
   <path d="M 1844 606 C 1844 638, 3956 656, 3956 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1844 762 C 1844 794, 1316 812, 1316 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 606 C 2372 638, 2372 656, 2372 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2372 606 C 2372 638, 4220 656, 4220 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2108 762 C 2108 794, 1844 812, 1844 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 762 C 2372 794, 1580 812, 1580 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 762 C 2372 794, 1052 968, 1052 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -224,6 +225,7 @@
   <path d="M 300 92 C 4180 92, 4180 266, 8060 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4312 92, 4312 257, 8324 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4048 92, 4048 422, 7796 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 2200 92, 2200 734, 4100 734" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -1029,6 +1031,11 @@
   <text x="14780" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0938</text>
   <text x="14780" y="105" text-anchor="middle" font-size="13">标准错误类型实现 Displ</text>
   <text x="14780" y="123" text-anchor="middle" font-size="13">ay</text>
+  <rect x="4100" y="688" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="4220" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0941</text>
+  <text x="4220" y="729" text-anchor="middle" font-size="13">借入数组写入与活动 Resu</text>
+  <text x="4220" y="747" text-anchor="middle" font-size="13">lt 字段的 Refine </text>
+  <text x="4220" y="765" text-anchor="middle" font-size="13">支持</text>
   <rect x="4628" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="4748" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0943</text>
   <text x="4748" y="573" text-anchor="middle" font-size="13">条件消费前的资源获取与可失败</text>

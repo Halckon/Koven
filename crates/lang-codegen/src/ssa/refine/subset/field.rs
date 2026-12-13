@@ -910,10 +910,18 @@ impl Checker<'_, '_> {
                     let Some(owner_type) = self.expression_type(inner) else {
                         return false;
                     };
-                    if inline_nullable
-                        || !self.value_class(owner_type)
-                        || !self.value_projection(inner)
-                    {
+                    if inline_nullable || !self.value_class(owner_type) {
+                        return false;
+                    }
+                    // Copy the exact active inline payload using the same enum
+                    // projection as an explicit local snapshot. The outer field
+                    // read continues through ordinary aggregate projection.
+                    let copies_result_payload = self.scalar(field_type)
+                        && self
+                            .inputs
+                            .owned_local_result_success_value_class(self.id(inner), owner_type)
+                        && self.enum_projection(inner);
+                    if !copies_result_payload && !self.value_projection(inner) {
                         return false;
                     }
                     self.migrated = true;
