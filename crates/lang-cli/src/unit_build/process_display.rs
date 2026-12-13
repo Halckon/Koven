@@ -37,6 +37,7 @@ pub(super) fn complete_selected<'a>(
             environment,
             completed,
             ResourceIntake::Disabled,
+            None,
         )?;
         return Ok((checked, entry));
     }

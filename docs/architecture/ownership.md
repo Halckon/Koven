@@ -156,6 +156,10 @@ return 和离开调用前缀所在循环的 break/continue 先清理后建 local
 return cleanup。专用 unit native 已消费新增 pending Value operand，按这些事实清理
 未提交 owner；实际 SSA/LLVM 与 native 计数证据见常量交付验收。临时 capture 收尾见 [move literal 前端事实](expected-move-literals.md)。
 
+## 所有权内核影子对照
+
+[ADR-0046](../adr/accepted/0046-lang-frontend-kernel-ownership-shadow.md)：`ownership_checking::kernel_projection` 把已通过名称与类型检查的顶层函数投影为 `lang-frontend-kernel` 的输入，无法证明的形态返回范围外原因；`kernel_projection::shadow` 在前端所有权检查取走 typed 产物之前算出内核结果，再与前端已产出的诊断按函数对照（一致、静默丢失、内核更严、区间不同、范围外、前端不支持）。前端仍是唯一判定者：对照结果不产生诊断。CLI 仅在 `KOVEN_OWNERSHIP_SHADOW=1` 时运行对照，在 stderr 输出报告；常量单元、未走到普通所有权检查的单元报告为未对照。离线语料对照 `scripts/loan_kernel/phase2_replay` 复用同一投影。
+
 ## 实现与测试位置
 
 单文件实现位于 `crates/lang-frontend/src/ownership_checking/`，unit 实现位于其

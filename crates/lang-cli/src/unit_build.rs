@@ -264,10 +264,30 @@ mod process_display;
 mod resource_intake;
 use resource_intake::ResourceIntake;
 
+/// 打开影子对照（`KOVEN_OWNERSHIP_SHADOW=1`）时在检查结束后向 stderr 输出一次对照报告，
+/// 不论检查成功与否；检查结果与诊断不变。
 fn check_unit_frontend_for<'a>(
     snapshot: &'a UnitNameSnapshot,
     type_environment: &TypeEnvironment,
     intake: ResourceIntake,
+) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    if !crate::ownership_shadow::enabled() {
+        return check_unit_frontend_with(snapshot, type_environment, intake, None);
+    }
+    let mut slot = None;
+    let result = check_unit_frontend_with(snapshot, type_environment, intake, Some(&mut slot));
+    eprint!(
+        "{}",
+        crate::ownership_shadow::render(snapshot.sources(), &slot)
+    );
+    result
+}
+
+fn check_unit_frontend_with<'a>(
+    snapshot: &'a UnitNameSnapshot,
+    type_environment: &TypeEnvironment,
+    intake: ResourceIntake,
+    mut shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
@@ -291,7 +311,14 @@ fn check_unit_frontend_for<'a>(
     };
     let typed = check_compilation_unit_types(sources, &inputs, names, type_environment)
         .map_err(UnitBuildError::Type)?;
-    let checked = check_typed_unit(snapshot, names, type_environment, typed, intake)?;
+    let checked = check_typed_unit(
+        snapshot,
+        names,
+        type_environment,
+        typed,
+        intake,
+        shadow.as_deref_mut(),
+    )?;
     let product_kind = match &checked.products {
         CheckedProducts::Basic { .. } => {
             lang_cli_kernel::unit_intake_gate::CheckedProductKind::Basic
@@ -325,7 +352,7 @@ fn check_unit_frontend_for<'a>(
         complete_unit_display_types(sources, &inputs, names, type_environment, typed, owned)
             .map_err(UnitBuildError::Type)?
     {
-        return check_typed_unit(snapshot, names, type_environment, completed, intake);
+        return check_typed_unit(snapshot, names, type_environment, completed, intake, shadow);
     }
     Ok(checked)
 }
@@ -336,6 +363,7 @@ fn check_typed_unit<'a>(
     type_environment: &TypeEnvironment,
     typed: lang_frontend::type_checking::CompilationUnitTypes,
     intake: ResourceIntake,
+    shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
@@ -377,6 +405,19 @@ fn check_typed_unit<'a>(
                 return Err(UnitBuildError::TypeAdmission(error));
             }
         };
+    // 影子对照须在所有权检查取走 typed 之前借用它算出内核结果。
+    let shadow = shadow.map(|slot| {
+        let user = crate::ownership_shadow::user_sources(sources, &inputs);
+        let verdicts =
+            lang_frontend::ownership_checking::kernel_projection::shadow::kernel_verdicts(
+                sources,
+                &inputs,
+                names.names(),
+                &typed,
+                &user,
+            );
+        (verdicts, slot)
+    });
     let outcome = analyze_final_basic_unit_ownership(
         sources,
         &inputs,
@@ -394,12 +435,15 @@ fn check_typed_unit<'a>(
         final_types,
         outcome,
         intake,
+        shadow,
     )
 }
 
 // Keep the mutually exclusive validation and product construction out of
 // the frame that calls the ordinary ownership traversal.
 #[inline(never)]
+// 各参数是互相独立的阶段产物，影子对照的内核结果须随所有权结果一起到达（SPEC-0944）。
+#[allow(clippy::too_many_arguments)]
 fn finish_checked_unit<'a>(
     sources: &SourceMap,
     inputs: &[SourceUnitInput<'_>],
@@ -408,14 +452,22 @@ fn finish_checked_unit<'a>(
     final_types: UnitFinalTypeReceipt,
     outcome: (BasicOwnershipOutcome, Option<MixedLoopCleanupProof>),
     intake: ResourceIntake,
+    shadow: Option<(
+        lang_frontend::ownership_checking::kernel_projection::shadow::KernelVerdicts,
+        &mut crate::ownership_shadow::ShadowSlot,
+    )>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
     let (outcome, mixed_loop) = outcome;
     let (typed, owned) = match outcome.into_result() {
         Ok(products) => products,
+        // 常量单元走独立的常量所有权检查，不作对照（报告为未对照）。
         Err(typed) => {
             return check_constant_typed_unit(sources, inputs, names, type_environment, *typed);
         }
     };
+    if let Some((verdicts, slot)) = shadow {
+        *slot = Some(verdicts.compare(owned.diagnostics()));
+    }
     if !owned.diagnostics().is_empty() {
         return Err(frontend_diagnostics(
             sources,

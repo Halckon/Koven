@@ -1,0 +1,185 @@
+//! SPEC-0944 所有权内核影子对照的真实进程验收：开关只增加 stderr 报告，不改变诊断、stdout 与
+//! 退出码；关闭时输出逐字节不变。影子模式的价值在于"零行为变化地收集分歧"，任何行为变化都会让
+//! 它不能在真实项目上默认试用。
+
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+struct TestDirectory(PathBuf);
+
+impl TestDirectory {
+    fn create() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "koven ownership shadow cli test-{}-{}",
+            std::process::id(),
+            NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).expect("test directory must be creatable");
+        Self(path)
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).expect("owned test directory must be removable");
+    }
+}
+
+const SHADOW: &str = "KOVEN_OWNERSHIP_SHADOW";
+
+/// 写入单文件并分别在开关关闭与打开时运行 `kovenc check`。
+fn check_both(text: &str) -> (Output, Output) {
+    let directory = TestDirectory::create();
+    let file = directory.0.join("main.ko");
+    fs::write(&file, text).expect("source must be writable");
+    let run = |shadow: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kovenc"));
+        command.arg("check").arg(&file).env_remove(SHADOW);
+        if shadow {
+            command.env(SHADOW, "1");
+        }
+        command.output().expect("kovenc process must start")
+    };
+    (run(false), run(true))
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).expect("stderr must be UTF-8")
+}
+
+/// 开关打开时 stderr = 影子报告 + 关闭时的原样 stderr；stdout 与退出码相同。
+fn assert_only_report_added(off: &Output, on: &Output) -> String {
+    assert!(
+        !stderr(off).contains("ownership-shadow"),
+        "switch off must not run the shadow"
+    );
+    assert_eq!(
+        on.status.code(),
+        off.status.code(),
+        "exit code must not change"
+    );
+    assert_eq!(on.stdout, off.stdout, "stdout must not change");
+    let on_err = stderr(on);
+    let report: String = on_err
+        .lines()
+        .filter(|line| line.starts_with("ownership-shadow: "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(
+        on_err.strip_prefix(&report),
+        Some(stderr(off).as_str()),
+        "the report must precede the unchanged diagnostics"
+    );
+    report
+}
+
+const PREAMBLE: &str = "class R(val n: Int)\nfun eat(own r: R) {}\n";
+
+#[test]
+fn accepted_program_reports_agreement_without_changing_the_check() {
+    let (off, on) = check_both(&format!(
+        "{PREAMBLE}fun pass(own r: R) {{ eat(r) }}\nfun main() {{ pass(R(1)) }}\n"
+    ));
+    assert!(off.status.success());
+    let report = assert_only_report_added(&off, &on);
+    assert_eq!(
+        report,
+        "ownership-shadow: functions=3 agree=3 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
+
+#[test]
+fn rejected_program_keeps_its_diagnostic_and_exit_code() {
+    let (off, on) = check_both(&format!(
+        "{PREAMBLE}fun twice(own r: R) {{ eat(r); eat(r) }}\nfun main() {{}}\n"
+    ));
+    assert!(!off.status.success());
+    assert!(stderr(&off).contains("L0131"));
+    let report = assert_only_report_added(&off, &on);
+    // 前端与内核在同一位置拒绝：计为一致，而非分歧。
+    assert!(
+        report.starts_with("ownership-shadow: functions=3 agree=3 divergences=0"),
+        "{report}"
+    );
+}
+
+#[test]
+fn type_errors_stop_before_the_comparison() {
+    let (off, on) = check_both("fun main() { val x: Int = \"s\" }\n");
+    assert!(!off.status.success());
+    let report = assert_only_report_added(&off, &on);
+    assert_eq!(
+        report,
+        "ownership-shadow: not compared (no ordinary ownership check ran)\n"
+    );
+}
+
+#[test]
+fn only_the_exact_value_one_enables_the_shadow() {
+    let directory = TestDirectory::create();
+    let file = directory.0.join("main.ko");
+    fs::write(&file, "fun main() {}\n").expect("source must be writable");
+    for value in ["0", "true", ""] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kovenc"))
+            .arg("check")
+            .arg(&file)
+            .env(SHADOW, value)
+            .output()
+            .expect("kovenc process must start");
+        assert!(
+            !stderr(&output).contains("ownership-shadow"),
+            "value {value:?} must not enable the shadow"
+        );
+    }
+}
+
+#[test]
+fn report_lists_out_of_scope_functions_in_source_order_deterministically() {
+    // 名字逆字母序排列：报告须按源码位置而非名字或哈希顺序列出，才能跨运行逐行比较。
+    let walk = |name: &str| {
+        format!(
+            "fun {name}(head: Node?): Int {{\n    var total = 0\n    var cur = head\n    \
+             while (cur != null) {{ total = total + cur.v; cur = cur.next }}\n    return total\n}}\n"
+        )
+    };
+    let text = format!(
+        "class Node(val v: Int, val next: Node?)\n{}{}fun main(): Unit {{}}\n",
+        walk("zeta"),
+        walk("alpha")
+    );
+    let (off, on) = check_both(&text);
+    // 前端拒绝这两处循环内的组件移动；投影不能证明，只报告范围外，不计为分歧。
+    assert!(!off.status.success());
+    let report = assert_only_report_added(&off, &on);
+    let reason = "out-of-scope general: moves a component inside a loop";
+    let expected = format!(
+        "ownership-shadow: functions=3 agree=1 divergences=0 out_of_scope=2 frontend_unsupported=0\n\
+         ownership-shadow: {path}:2:1 zeta {reason}\n\
+         ownership-shadow: {path}:8:1 alpha {reason}\n",
+        path = "main.ko"
+    );
+    // 报告带临时目录的绝对路径；只比较文件名之后的部分。
+    let normalize = |report: &str| -> String {
+        report
+            .lines()
+            .map(|line| match line.find("main.ko") {
+                Some(at) => format!("ownership-shadow: {}\n", &line[at..]),
+                None => format!("{line}\n"),
+            })
+            .collect()
+    };
+    let normalized = normalize(&report);
+    assert_eq!(normalized, expected);
+    // 再次运行得到逐字相同的报告。
+    let (off_again, on_again) = check_both(&text);
+    assert_eq!(
+        normalize(&assert_only_report_added(&off_again, &on_again)),
+        expected
+    );
+}

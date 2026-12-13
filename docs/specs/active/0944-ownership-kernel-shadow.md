@@ -42,7 +42,7 @@
      - 范围外（附原因）；
    - 前端侧只取它已产出的所有权诊断，不重新判定。
 4. **CLI**：
-   - `kovenc check` 与 `build` 增加隐藏开关，开启时在 stderr 渲染报告摘要与每条分歧；
+   - `kovenc check` 与 `build` 增加隐藏开关（环境变量 `KOVEN_OWNERSHIP_SHADOW=1`，不进入命令行帮助），开启时在 stderr 渲染报告摘要与每条分歧；
    - 不改变退出码与其他输出；
    - 默认关闭时不运行内核。
 5. **离线宿主**：
@@ -87,10 +87,10 @@ analyze_final_basic_unit_ownership 的输入（ast、names、typed，validate �
 
 ## 7. 实施计划
 
-1. [ ] 迁移内核为 `crates/lang-frontend-kernel`，更新门禁，`phase2_replay` 改依赖 → 验证：内核测试、宿主测试、依赖门禁、语料对照不退化。
-2. [ ] 投影迁入 `lang-frontend`，宿主改用生产投影 → 验证：宿主测试与语料对照不退化；新模块定向测试。
-3. [ ] 影子入口与对照报告 → 验证：`lang-frontend` 定向测试。
-4. [ ] CLI 隐藏开关 → 验证：CLI 集成测试；`conformance/` 全量影子运行。
+1. [x] 迁移内核为 `crates/lang-frontend-kernel`，更新门禁，`phase2_replay` 改依赖 → 验证：内核测试、宿主测试、依赖门禁、语料对照不退化。
+2. [x] 投影迁入 `lang-frontend`，宿主改用生产投影 → 验证：宿主测试与语料对照不退化；新模块定向测试。
+3. [x] 影子入口与对照报告 → 验证：`lang-frontend` 定向测试。
+4. [x] CLI 隐藏开关 → 验证：CLI 集成测试；`conformance/` 全量影子运行。
 5. [ ] 同步 Architecture 与本 Spec 验收记录 → 验证：`python3 scripts/check_docs.py`。
 
 ## 8. 提交计划
@@ -99,8 +99,7 @@ analyze_final_basic_unit_ownership 的输入（ast、names、typed，validate �
 |---|---|---|
 | 0 | ADR-0046 与本 Spec | `docs(spec-0944): 所有权内核影子接入的 ADR 与 Spec (SPEC-0944)` |
 | 1 | 内核迁移与门禁 | `feat(frontend-kernel): 离线所有权内核迁入 lang-frontend-kernel (SPEC-0944)` |
-| 2 | 投影迁入 frontend | `feat(frontend): 所有权内核投影进入生产 (SPEC-0944)` |
-| 3 | 影子入口与报告 | `feat(frontend): 所有权内核影子对照报告 (SPEC-0944)` |
+| 2–3 | 投影迁入 frontend、影子入口与报告（实际合为一次提交） | `feat(frontend): 所有权内核投影进入生产并提供影子对照 (SPEC-0944)` |
 | 4 | CLI 开关、Architecture 与验收 | `feat(cli): 所有权内核影子开关 (SPEC-0944)` |
 
 ## 9. 未决问题
