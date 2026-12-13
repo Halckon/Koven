@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
@@ -79,11 +80,28 @@ def schedule(programs: list[str], sides: list[str], rounds: int):
                 yield r, program, side
 
 
-def invoke(argv: list[str], cwd: Path, timeout: float, stdout: bytes, stderr: bytes = b"") -> dict:
+def linux_launcher(scratch: Path) -> Path:
+    """Compile once outside the measured cycles, using the native linker toolchain."""
+    launcher = scratch / "bench-linux"
+    subprocess.run(["/usr/bin/cc", "-std=c11", "-O2", str(ROOT / "scripts/bench_linux.c"),
+                    "-o", str(launcher)], check=True)
+    return launcher
+
+
+def invoke(argv: list[str], cwd: Path, timeout: float, stdout: bytes, stderr: bytes = b"",
+           launcher: Path | None = None) -> dict:
     """Use a blocking wait4: polling would round short native launches up to the poll interval."""
     result = dict(ok=False, exit_code=None, timed_out=False, wall_ms=None, cpu_ms=None,
                   peak_rss_kib=None)
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+    with ExitStack() as files:
+        out = files.enter_context(tempfile.TemporaryFile())
+        err = files.enter_context(tempfile.TemporaryFile())
+        pass_fds = ()
+        if launcher:
+            receipt = files.enter_context(tempfile.TemporaryFile())
+            pass_fds = (receipt.fileno(),)
+            argv = [str(launcher), str(receipt.fileno()), *argv]
+
         def timed_out(_signal, _frame):
             result["timed_out"] = True
             try:
@@ -94,7 +112,7 @@ def invoke(argv: list[str], cwd: Path, timeout: float, stdout: bytes, stderr: by
         started = time.perf_counter_ns()
         try:
             child = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
-                                     stderr=err, start_new_session=True)
+                                     stderr=err, start_new_session=True, pass_fds=pass_fds)
         except OSError as exc:
             return dict(result, error=str(exc))
         previous = signal.signal(signal.SIGALRM, timed_out)
@@ -117,7 +135,20 @@ def invoke(argv: list[str], cwd: Path, timeout: float, stdout: bytes, stderr: by
         result.update(exit_code=child.returncode, wall_ms=elapsed / 1e6,
                       cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000,
                       peak_rss_kib=rusage_maxrss_bytes(usage.ru_maxrss) / 1024)
-        result["ok"] = child.returncode == 0 and not result["timed_out"]
+        if launcher:
+            # Never attribute the outer interpreter/launcher usage to the program.
+            result.update(cpu_ms=None, peak_rss_kib=None)
+            if child.returncode == 0 and not result["timed_out"]:
+                receipt.seek(0)
+                try:
+                    status, ns, us, rss = map(int, receipt.read().split())
+                    result.update(exit_code=os.waitstatus_to_exitcode(status), wall_ms=ns / 1e6,
+                                  cpu_ms=us / 1000, peak_rss_kib=rss)
+                except ValueError:
+                    return dict(result, error="invalid Linux wait4 receipt")
+            elif not result["timed_out"]:
+                result["error"] = "Linux measurement launcher failed"
+        result["ok"] = result["exit_code"] == 0 and not result["timed_out"]
         for name, handle, expected in [("stdout", out, stdout), ("stderr", err, stderr)]:
             length = os.fstat(handle.fileno()).st_size
             handle.seek(0)
@@ -129,13 +160,16 @@ def invoke(argv: list[str], cwd: Path, timeout: float, stdout: bytes, stderr: by
     return result
 
 
-def measure_cycle(compiler: Path, program: Program, scratch: Path, hot: int, timeout: float):
+def measure_cycle(compiler: Path, program: Program, scratch: Path, hot: int, timeout: float,
+                  launcher: Path | None = None, *, check_only: bool = False):
     """A private directory ties all launches to this build, including failure paths."""
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         work = Path(tmp)
         (work / "main.ko").write_bytes(program.source)
         exe = work / "program"
         check = invoke([str(compiler), "check", "main.ko"], work, timeout, b"")
+        if check_only:
+            return dict(ok=check["ok"], check=check)
         sample = dict(ok=False, check=check, build=None, artifact_bytes=None,
                       first_run=None, warm_runs=[])
         if not check["ok"]:
@@ -149,7 +183,7 @@ def measure_cycle(compiler: Path, program: Program, scratch: Path, hot: int, tim
             return sample
         sample["artifact_bytes"] = exe.stat().st_size
         for i in range(hot + 1):
-            run = invoke([str(exe)], work, timeout, program.stdout, program.stderr)
+            run = invoke([str(exe)], work, timeout, program.stdout, program.stderr, launcher)
             if i == 0:
                 sample["first_run"] = run
             else:
@@ -208,9 +242,17 @@ def collect(args) -> dict:
         "programs": {name: p.identity for name, p in programs.items()}, "samples": [],
     }
     with tempfile.TemporaryDirectory(prefix="koven-bench-") as temp:
+        launcher = None
+        if args.check_only:
+            raw.update(schema="koven-bench-check-raw/1", protocol="check-v1")
+            del raw["config"]["warm_runs"]
+        else:
+            if sys.platform == "linux":
+                launcher = linux_launcher(Path(temp))
+            raw["config"]["runtime_measurement"] = "linux-fork-wait4" if launcher else "direct-wait4"
         for r, name, side in schedule(list(programs), list(paths), args.rounds):
             cycle = measure_cycle(paths[side].resolve(), programs[name], Path(temp),
-                                  args.warm_runs if r else 0, args.timeout)
+                                  args.warm_runs if r else 0, args.timeout, launcher, check_only=args.check_only)
             raw["samples"].append(dict(round=r, program=name, side=side, **cycle))
     for side, exe in paths.items():
         if sha256_file(exe) != identities[side]["sha256"]:
@@ -224,8 +266,10 @@ def main() -> int:
         parser.add_argument("--" + side, type=Path, required=side == "head", metavar="KOVENC")
         parser.add_argument("--" + side + "-revision", required=side == "head", metavar="FULL_SHA")
     parser.add_argument("--program", action="append", default=[], metavar="NAME")
-    parser.add_argument("--rounds", type=int, default=10, help="measured builds per side and program")
-    parser.add_argument("--warm-runs", type=int, default=20, help="hot launches per measured build")
+    parser.add_argument("--rounds", type=int, default=10, help="measured rounds per side and program")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-only", action="store_true", help="measure check without building or running")
+    mode.add_argument("--warm-runs", type=int, help="hot launches per measured build (default: 20)")
     parser.add_argument("--timeout", type=float, default=60, help="seconds per command")
     for name in ("profile", "rustc", "llvm"):
         parser.add_argument("--" + name, default="unknown", help="declared compiler build metadata")
@@ -233,6 +277,9 @@ def main() -> int:
     parser.add_argument("--image", default="unknown")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    # Older argparse versions can miss a conflict when the explicit value is the default.
+    if args.warm_runs is None:
+        args.warm_runs = 20
     if sys.platform not in {"darwin", "linux"}:
         parser.error("supported hosts are macOS and Linux")
     if args.rounds < 1 or args.warm_runs < 1 or not math.isfinite(args.timeout) or args.timeout <= 0:
@@ -245,7 +292,7 @@ def main() -> int:
     try:
         result = collect(args)
         write_json_atomic(args.output, result)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(2, f"bench_run: {exc}\n")
     return int(any(not row["ok"] for row in result["samples"]))
 

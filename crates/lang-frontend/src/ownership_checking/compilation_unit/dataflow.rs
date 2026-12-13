@@ -234,6 +234,8 @@ pub(super) fn analyze(
     let field_kinds = traversal::collect_field_mutability(inputs, names)?;
     let range_producers =
         crate::ownership_checking::range_producer::collect_unit(sources, inputs, names, typed)?;
+    // 整个数据流分析只借用同一份类型产物。诊断和 deferred 仍在各发布点重新判断。
+    let type_facts_valid = typed.has_valid_type_facts();
     let mut parsed_sources = std::collections::HashMap::new();
     for input in inputs {
         parsed_sources
@@ -307,7 +309,7 @@ pub(super) fn analyze(
         if probe_indexed_local {
             checker.indexed_publication_obligations = Some(Vec::new());
         }
-        let mut drop_analysis = checker.run()?;
+        let mut drop_analysis = checker.run_with_type_validity(type_facts_valid)?;
         if let Some(pending) = checker.indexed_publication_obligations.take() {
             indexed_publication_obligations.extend(pending);
         }
@@ -526,12 +528,9 @@ pub(super) fn analyze(
     let rotation = rotation.finish(typed, &mut diagnostics, &deferred);
     let named_direct = named_direct.finish(typed, &mut diagnostics, &deferred);
     let conditional_break_pending = conditional_break_pending.and_then(|pending| {
-        pending.veto_or_keep(
-            &mut diagnostics,
-            deferred.is_empty() && typed.has_valid_type_facts(),
-        )
+        pending.veto_or_keep(&mut diagnostics, deferred.is_empty() && type_facts_valid)
     });
-    if !diagnostics.is_empty() || !deferred.is_empty() || !typed.has_valid_type_facts() {
+    if !diagnostics.is_empty() || !deferred.is_empty() || !type_facts_valid {
         same_backing_ranges.clear();
     }
     let diagnostics: Vec<Diagnostic> =
@@ -542,7 +541,7 @@ pub(super) fn analyze(
     if !deferred.is_empty() {
         conditional_receiver_deliveries.clear();
     }
-    if !deferred.is_empty() || !diagnostics.is_empty() || !typed.has_valid_type_facts() {
+    if !deferred.is_empty() || !diagnostics.is_empty() || !type_facts_valid {
         indexed_copy_reads.clear();
     }
     field_replacements.sort_by_key(|plan| plan.descriptor().expression());
@@ -603,7 +602,7 @@ pub(super) fn analyze(
                         if formed_owned_locals.contains(&root))
                 }))
     });
-    let callable_provenance = if diagnostics.is_empty() && typed.has_valid_type_facts() {
+    let callable_provenance = if diagnostics.is_empty() && type_facts_valid {
         callable_provenance::finish(
             &callable_sources,
             typed,
@@ -651,7 +650,7 @@ pub(super) fn analyze(
             plan.fresh_local_borrow = None;
         }
     }
-    if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
+    if !diagnostics.is_empty() || !type_facts_valid || !deferred.is_empty() {
         common_backing_choices.clear();
         replacement_choices.clear();
         previous_picks.clear();
@@ -667,7 +666,7 @@ pub(super) fn analyze(
     // projection, but no sealed loop/B capability may survive global rejection.
     owner_observations = super::owner_transport::publish_observations(
         owner_observations,
-        diagnostics.is_empty() && typed.has_valid_type_facts(),
+        diagnostics.is_empty() && type_facts_valid,
         deferred.is_empty(),
     );
     nullable_whens.sort_by_key(|plan| plan.descriptor().expression());
@@ -702,11 +701,9 @@ pub(super) fn analyze(
         guarded_capture_inputs,
         no_carry,
         indexed_borrow_preparation,
-        checked_indexed_local: (diagnostics.is_empty()
-            && deferred.is_empty()
-            && typed.has_valid_type_facts())
-        .then_some(checked_indexed_local)
-        .flatten(),
+        checked_indexed_local: (diagnostics.is_empty() && deferred.is_empty() && type_facts_valid)
+            .then_some(checked_indexed_local)
+            .flatten(),
         borrow_results,
         box_shared_arguments,
         nested_ranges,

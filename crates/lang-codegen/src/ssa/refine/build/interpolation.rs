@@ -128,6 +128,8 @@ impl Builder<'_, '_> {
             // Use the ordinary value path for scalar reads and Copyable enum payloads.
             None
         } else if (!string_receiver
+            || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
+                && self.inputs.interpolated_class_string_field(operand))
             || (self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
                 && self.inputs.borrowed_case_field(self.unit(root)).is_some()))
             && self

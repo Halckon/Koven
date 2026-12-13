@@ -54,6 +54,8 @@ scope 逃逸修复由 0363 维护，闭包家族实施由 0364 维护。
 [0043 新增 lang-codegen-kernel 零 LLVM 纯内核成员](accepted/0043-lang-codegen-kernel-workspace-member.md)
 于 2026-12-05 经用户确认接受，局部扩展 0002 与 0042，由 SPEC-0634–0636 起实施。
 
+[0047 项目测试源根](accepted/0047-project-test-roots.md) 定义单项目 manifest 的测试根与生产源码隔离。
+
 ## Proposed
 
 [0025 递归 closure 环境句柄](proposed/0025-recursive-closure-environment-handles.md)仍为
