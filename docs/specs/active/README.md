@@ -61,7 +61,6 @@
 [SPEC-0910：V1 验收程序源对齐现行 Guide](0910-v1-program-source-alignment.md)。
 [SPEC-0912：lambda 与 callable view 的 inout 参数](0912-inout-lambda-parameters.md)。
 [SPEC-0913：koven.text StringBuilder 与 buildString](0913-string-builder.md)。
-[SPEC-0929 用户程序性能基线首片](0929-program-performance-baseline.md)。
 [SPEC-0941：借入数组写入与活动 Result 字段的 Refine 支持](0941-refine-array-write-result-field.md)。
 [SPEC-0914：无参 lambda 尾值参与泛型推导](0914-lambda-tail-inference.md)。
 [SPEC-0927：NET0 socket owner、release token 与平台适配层](0927-net0-socket-owner-adapter.md)。
