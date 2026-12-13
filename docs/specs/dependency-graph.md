@@ -201,6 +201,7 @@ subgraph Gactive["现行 active"]
   S0940["S0940<br/>普通借用接收者与具名 Result 清理的 Refine 路由"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
+  S0954["S0954<br/>可空标量主体的 when 与调用临时值的 ?. 接收者"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -386,6 +387,7 @@ S0891 --> S0758
 S0891 --> S0760
 S0891 --> S0904
 S0892 --> S0719
+S0893 --> S0954
 S0895 --> S0896
 S0896 --> S0897
 S0903 --> S0839
@@ -397,6 +399,7 @@ S0906 --> S0907
 S0908 --> S0909
 S0909 --> S0910
 S0912 --> S0913
+S0931 --> S0954
 S0932 --> S0943
 S0933 --> S0943
 ARCH --> S0292
@@ -431,6 +434,7 @@ ARCH --> S0871
 ARCH --> S0872
 ARCH --> S0932
 ARCH --> S0941
+ARCH --> S0954
 ```
 
 ## 节点链接
@@ -628,6 +632,7 @@ ARCH --> S0941
 | SPEC-0940 | active | [0940-ordinary-receiver-and-result-cleanup-refine.md](active/0940-ordinary-receiver-and-result-cleanup-refine.md) |
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](active/0941-refine-array-write-result-field.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](active/0943-conditional-resource-observation.md) |
+| SPEC-0954 | active | [0954-nullable-when-and-temporary-safe-member.md](active/0954-nullable-when-and-temporary-safe-member.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

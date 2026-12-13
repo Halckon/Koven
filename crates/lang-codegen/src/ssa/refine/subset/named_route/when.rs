@@ -294,7 +294,12 @@ impl Checker<'_, '_> {
         let tagged = copy_enum || move_enum;
         let string = self.string(subject_type);
         let character = self.kind(subject_type) == Some(&UnitTypeKind::Builtin(BuiltinType::Char));
-        let nullable_boolean = self.inputs.nullable_boolean_inner(subject).is_some();
+        // SPEC-0954：可空 Copyable 标量主体按存在位分支，null 与等值 selector 共用同一 CFG。
+        let nullable_inner = self.inputs.nullable_scalar_inner(subject);
+        let nullable_scalar = nullable_inner.is_some();
+        let nullable_boolean = nullable_inner.is_some_and(|inner| {
+            self.kind(inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+        });
         let control = self.id(control);
         let closed_after = self.inputs.typed.when_closed_after(control);
         let Some(entries) = entries.get(..closed_after.unwrap_or(entries.len())) else {
@@ -310,7 +315,7 @@ impl Checker<'_, '_> {
         } else if move_enum {
             self.move_enum_when_subject(control, subject, subject_type, entries)
         } else {
-            (self.scalar(subject_type) || character || copy_enum || nullable_boolean)
+            (self.scalar(subject_type) || character || copy_enum || nullable_scalar)
                 && self.expression(subject)
         };
         let has_else = entries.iter().any(|entry| entry.else_span.is_some());
@@ -352,8 +357,10 @@ impl Checker<'_, '_> {
                             WhenCondition::Expression(condition) if tagged => {
                                 copy_enum && self.case_value_condition(*condition, subject_type)
                             }
-                            WhenCondition::Expression(condition) if nullable_boolean => {
+                            WhenCondition::Expression(condition) if nullable_scalar => {
                                 self.inputs.copyable_when_selector(*condition).is_some()
+                                    || self.expression_type(*condition) == nullable_inner
+                                        && self.expression(*condition)
                             }
                             WhenCondition::Expression(condition) => {
                                 self.expression_type(*condition) == Some(subject_type)
@@ -362,7 +369,7 @@ impl Checker<'_, '_> {
                             WhenCondition::Contains { expression, .. } => {
                                 !tagged
                                     && !string
-                                    && !nullable_boolean
+                                    && !nullable_scalar
                                     && self.range_condition(*expression, subject_type)
                             }
                             WhenCondition::TypeTest { type_ref, .. } => {

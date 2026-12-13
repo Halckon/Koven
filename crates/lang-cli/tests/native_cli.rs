@@ -6,6 +6,8 @@ mod bounded_iteration_run;
 mod null_only_assertion;
 #[path = "native_cli/nullable_elvis.rs"]
 mod nullable_elvis;
+#[path = "native_cli/nullable_subject_join.rs"]
+mod nullable_subject_join;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
 #[path = "native_cli/safe_member.rs"]
