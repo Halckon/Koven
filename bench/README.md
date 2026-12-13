@@ -26,6 +26,12 @@ python3 scripts/bench_compare.py .local-artifacts/perf/raw.json --json
 
 原始格式为 `koven-bench-raw/1`，摘要为 `koven-bench-summary/1`。报告按程序列出每个指标的中位数、MAD、最小值、最大值和样本数。`--rounds` 是每侧每程序正式构建次数，`--warm-runs` 是每次构建在首启之后的热跑次数。预热轮从统计中排除。RSS 单位为 KiB，产物大小单位为字节，仅包含可执行文件本体；另行生成的调试文件不计入。任何一轮失败都会暂停该程序的方向判读。校准与双宿主验收条件见 [SPEC-0929](../docs/archive/specs/0929-program-performance-baseline.md)。
 
+## 核查测量质量
+
+- 手动作业在采样前先执行基准工具自测。Linux 需要 `/usr/bin/cc`，采样器在首次预热前构建一次[小型启动器](../scripts/bench_linux.c)。启动器在独立会话内 fork 并执行目标，记录从 fork 前到 wait4 返回的墙时、子进程 CPU 和峰值 RSS。超时覆盖整个会话。check 和 build 仍由 Python 直接启动。
+- `config.runtime_measurement` 标识首启和热跑的方式。Linux 使用 `linux-fork-wait4`，macOS 使用 `direct-wait4`。旧回执缺少该字段，按直接启动读取。不同方式的启动开销不同，不能直接比较运行时间。旧 Linux 数据可能包含 Python 启动前的内存高水位，新测量仍受小型启动器和系统记账精度限制。旧 Linux 运行 RSS 或含零值的 Linux 热跑 RSS 标为 `rss_unreliable`，保留数值，暂停方向判断。
+- 报告的 `noise_details` 按侧列出 MAD、极差或产物大小漂移的触发原因。时间指标还给出极值首次出现的正式轮次、热跑序号（均从 1 开始）和该次 CPU 时间。墙时尖峰与 CPU 时间的差异可辅助排查调度和等待，无法单独确定原因。报告仍保留所有有效样本。
+
 ## 首份托管基线
 
 [Linux x86_64](baselines/linux-x86_64.json) 与 [macOS arm64](baselines/macos-arm64.json) 分别记录主干 `9c411ee18` 的手动试采。每个宿主分两组运行，各做一次 A/A 和一次 A/B。每侧每程序有 10 次正式构建，每次首启后热跑 2 次。两组的作业与机器身份分别记录在 `receipts` 中。
