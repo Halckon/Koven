@@ -51,3 +51,4 @@ fun show(): Result<Unit, IoError> { val t = File.readText(path, 64)?; println(t)
 | native CLI 全量 | `cargo test -p lang-cli --test native_cli` | macOS 421/422；`while_flow::map_with_value_ends_pending_loans_when_an_argument_exits` 在并行负载下超 10 秒被杀，单独重跑 1/1 通过 |
 | conformance | `python3 scripts/conformance_gate.py` | 首次 regression=0、internal_error=1（`u01_enum_case_borrow_arg` 单文件模式负载下超时，单独运行正常）；复跑 exit 0：181/182、regression=0、internal_error=0、known_unimplemented=1 |
 | 主干合并候选的双平台 CI | GitHub Actions | 待跑 |
+| 已知限制页同步 | 合入含 SPEC-0944 的 main 后删除 `try-on-library-call` 条目；`scripts/check_known_limitations.py` | 原限制源码经本分支 `kovenc run` 输出 `err` 并退出 0；其余 3 条照常复现 |
