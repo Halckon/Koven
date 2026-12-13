@@ -3,7 +3,7 @@
 use std::{error::Error, fmt, path::Path};
 
 use lang_codegen::{
-    NativeObjectError, NativeUnitEntry, emit_native_const_owned_unit_object,
+    NativeObjectError, NativeUnitEntry, ResourceEntry, emit_native_const_owned_unit_object,
     emit_native_owned_unit_object, emit_native_prepared_loop_resource_unit_object,
     emit_native_prepared_mixed_loop_unit_object, emit_native_prepared_resource_unit_object,
 };
@@ -579,6 +579,10 @@ pub(crate) fn emit_unit_object(
                 .map_err(|error| codegen_error(sources, source_units, error))
         }
         CheckedProducts::PreparedResource { typed, owned } => {
+            let entry = match selection {
+                UnitEntrySelection::Test { .. } => ResourceEntry::Test(entry.declaration()),
+                _ => ResourceEntry::Process(entry),
+            };
             emit_native_prepared_resource_unit_object(
                 sources,
                 &inputs,

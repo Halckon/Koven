@@ -1,8 +1,8 @@
-# Koven v0.81：一致性、Phase 与实施边界
+# Koven v0.82：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.81） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.82） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.81 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.82 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -450,6 +450,11 @@ socket 系统调用只经 runtime 平台适配层，不开放用户 FFI。TCP �
 Phase 5 提供测试模式标准源，Phase 6 提供[用户项目测试](13-program-runtime-standard-library.md#用户项目测试)。沿用已授权的名称、类型、所有权和原生入口合同。
 
 ## v0.81 启用边界
+
+v0.81 继承 v0.80。Phase 5 仅在[测试模式断言](13-program-runtime-standard-library.md#测试模式断言)
+中增加可空值与内建 Result 的状态检查，沿用现行借用和析构规则。
+
+## v0.82 启用边界
 
 本版启用[项目可见性](02-names-files-packages.md#跨文件可见性)和[本地项目模式](13-program-runtime-standard-library.md)。
 Phase 2 消费显式依赖边与源码归属，Phase 3–5 沿用一次 validated unit 到单 object 的流程。

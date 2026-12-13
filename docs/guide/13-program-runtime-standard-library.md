@@ -1,8 +1,8 @@
-# Koven v0.81：程序入口、Runtime 与标准库
+# Koven v0.82：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.81） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.82） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.81 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.82 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -585,6 +585,13 @@ kovenc [--message-format=human|json] test --project <project.toml> [--filter <te
 | `assertEquals(expected: T, actual: T): Unit` | Int、Long、Boolean、Char、String 各一具体重载；不等时显示 expected 与 actual |
 | `fun <T : Equatable> assertEqualValues(expected: T, actual: T, message: String): Unit` | 值不等时以给定消息失败 |
 | `fun <T : Display> assertDisplayEquals(expected: String, actual: T): Unit` | 比较显示文本，失配时显示期望文本与实际文本 |
+| `fun <T> assertNull(actual: T?): Unit` | 非空时调用 `fail("expected null")` |
+| `fun <T> assertNotNull(actual: T?): Unit` | 为空时调用 `fail("expected non-null")` |
+| `fun <T, E> assertOk(actual: Result<T, E>): Unit` | 为 Err 时调用 `fail("expected Ok")` |
+| `fun <T, E> assertErr(actual: Result<T, E>): Unit` | 为 Ok 时调用 `fail("expected Err")` |
+
+后四个断言只观察可空值是否为 null 或内建 Result 的分支，不抽取、比较或显示载荷。
+断言成功后调用方可继续使用原值。
 
 ### 测试进程与报告
 
