@@ -42,6 +42,25 @@ class Comparison(unittest.TestCase):
     def metrics(self, raw):
         return summarize(raw)['programs']['example']['metrics']
 
+    def test_linux_runtime_rss_requires_isolated_measurement(self):
+        raw = session()
+        for s in raw['samples']:
+            for run in s['warm_runs']:
+                run['peak_rss_kib'] = 8192 if s['side'] == 'base' else 16384
+        row = self.metrics(raw)['run_peak_rss_kib']
+        self.assertEqual(row['status'], 'rss_unreliable')
+        self.assertEqual(row['head']['median'], 16384)
+        self.assertIn('RSS 不可判读', markdown(summarize(raw)))
+        raw['config']['runtime_measurement'] = 'linux-fork-wait4'
+        self.assertEqual(self.metrics(raw)['run_peak_rss_kib']['status'], 'increase')
+        raw['samples'][2]['warm_runs'][0]['peak_rss_kib'] = 0
+        self.assertEqual(self.metrics(raw)['run_peak_rss_kib']['status'], 'rss_unreliable')
+        raw['samples'][2]['ok'] = False
+        self.assertEqual(self.metrics(raw)['run_peak_rss_kib']['status'], 'failed')
+        raw['host']['os'] = 'macos'
+        with self.assertRaises(ValueError):
+            self.metrics(raw)
+
     def test_formal_statistics_distinguish_first_and_warm_and_ignore_warmup(self):
         raw = session()
         raw['samples'][0]['check']['wall_ms'] = 99999
@@ -61,6 +80,46 @@ class Comparison(unittest.TestCase):
         self.assertEqual(metrics['build_peak_rss_kib']['status'], 'within_threshold')
         raw['samples'][-1]['check']['wall_ms'] = 5000
         self.assertEqual(self.metrics(raw)['check_wall_ms']['status'], 'noisy')
+
+    def test_noise_explains_range_and_ties_with_exact_formal_hot_run(self):
+        raw = session()
+        for cycle in raw['samples']:
+            if cycle['side'] != 'head' or cycle['round'] == 0:
+                continue
+            if cycle['round'] == 1:
+                cycle['ok'] = False  # The first usable tied minimum occurs in round two.
+            if cycle['round'] == 8:
+                cycle['warm_runs'][1].update(wall_ms=100, cpu_ms=7)
+            if cycle['round'] == 2:
+                del cycle['warm_runs'][0]['cpu_ms']
+        summary = summarize(raw)
+        row = summary['programs']['example']['metrics']['run_wall_ms']
+        self.assertEqual(row['status'], 'failed')
+        self.assertEqual(row['noisy_sides'], ['head'])
+        detail = row['noise_details']['head']
+        self.assertEqual(detail['rules'], ['range'])
+        self.assertEqual(detail['min'], dict(round=2, warm_run=1, cpu_ms=None))
+        self.assertEqual(detail['max'], dict(round=8, warm_run=2, cpu_ms=7))
+        report = markdown(summary)
+        self.assertIn('range', report)
+        self.assertIn('第8轮热跑2', report)
+        self.assertIn('CPU 7 ms', report)
+
+    def test_noise_reports_both_rules_and_handles_resource_units(self):
+        raw = session()
+        for cycle in raw['samples']:
+            if cycle['side'] == 'base':
+                high = cycle['round'] % 2
+                cycle['build'].update(wall_ms=150 if high else 50, cpu_ms=77 if high else 20,
+                                      peak_rss_kib=5000 if high else 3000)
+                cycle['artifact_bytes'] += high
+        metrics = self.metrics(raw)
+        self.assertEqual(metrics['build_wall_ms']['noise_details']['base'], {
+            'rules': ['mad', 'range'], 'min': {'round': 2, 'cpu_ms': 20},
+            'max': {'round': 1, 'cpu_ms': 77}})
+        self.assertEqual(metrics['build_cpu_ms']['noise_details']['base']['max'], {'round': 1, 'cpu_ms': 77})
+        self.assertEqual(metrics['build_peak_rss_kib']['noise_details']['base'], {'rules': ['mad', 'range']})
+        self.assertEqual(metrics['artifact_bytes']['noise_details']['base'], {'rules': ['size_changed']})
 
     def test_difference_must_exceed_sum_of_mads_even_when_above_absolute_and_relative_lines(self):
         raw = session()
