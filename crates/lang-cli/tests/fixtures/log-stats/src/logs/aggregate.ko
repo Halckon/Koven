@@ -1,0 +1,25 @@
+package logs
+
+import koven.text.lines
+import koven.text.startsWith
+
+internal fun aggregate(log: String): Result<String, String> {
+    var info = 0L
+    var warnings = 0L
+    var errors = 0L
+    var number = 0
+    val rows = log.lines()
+    for (line in rows) {
+        number = number + 1
+        if (line.startsWith("INFO ")) {
+            info = info + 1L
+        } else if (line.startsWith("WARN ")) {
+            warnings = warnings + 1L
+        } else if (line.startsWith("ERROR ")) {
+            errors = errors + 1L
+        } else {
+            return Err("invalid level at line ${number}")
+        }
+    }
+    return Ok("INFO ${info}\nWARN ${warnings}\nERROR ${errors}")
+}
