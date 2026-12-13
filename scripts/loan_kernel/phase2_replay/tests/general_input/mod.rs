@@ -10,6 +10,7 @@ mod borrow_return;
 mod closure;
 mod control;
 mod copyable;
+mod element;
 mod elvis;
 mod expr;
 mod field_arg;
