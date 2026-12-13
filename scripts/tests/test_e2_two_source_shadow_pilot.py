@@ -1935,6 +1935,18 @@ class Pr465MergedReviewP2RegressionContracts(unittest.TestCase):
         with self.assertRaises(AssertionError):
             ShadowWorkflowStaticContracts.assert_formal_ci_e2_steps(tampered_unit)
 
+    def test_metrics_read_historical_and_tier_markers_without_conflating_them(self):
+        identity = f"PR12 {'a'*40} {'b'*40} {'c'*40} {'d'*64}"
+        legacy = f"Code CI Evidence v1 {identity}"
+        tier = f"Code CI Evidence v2 {identity}"
+        self.assertEqual(self.pilot.CI_EVIDENCE_MARKER_RE.fullmatch(legacy).group(2), "c"*40)
+        for mode in ("linux", "dual"):
+            marker = self.pilot.CI_TIER_MARKER_RE.fullmatch(f"{tier} p1-{mode}")
+            self.assertEqual(marker.group(2), "c"*40)
+        for invalid in (tier, tier + " p1-unknown", legacy + " p1-dual"):
+            self.assertIsNone(self.pilot.CI_EVIDENCE_MARKER_RE.fullmatch(invalid))
+            self.assertIsNone(self.pilot.CI_TIER_MARKER_RE.fullmatch(invalid))
+
     def test_pr466_p2_1_formal_ci_reference_prefers_dedicated_e2_job_and_omits_core_job(self):
         head_sha = "d" * 40
         step_name = "Experimental E2 replay faults (CI only)"
@@ -2005,6 +2017,23 @@ class Pr465MergedReviewP2RegressionContracts(unittest.TestCase):
         self.assertEqual(row["job_name"], "Targeted Tests E2 (ubuntu-26.04)")
         self.assertEqual(row["e2_step_reference_seconds"], 210.0)
         self.assertNotIn("composition/D10", res_split["warning"])
+
+        # macOS bundles D10 and E2, not the ordinary composition job.
+        mac = dict(split_jobs[1], name="Targeted Tests D10 & E2 (macos-15)")
+        ordinary = dict(split_jobs[1], name="Targeted Tests (macos-15)")
+        mixed = self.pilot.fetch_workflow_metrics(
+            repo="Halckon/Koven", shadow_run_id=500, token="dummy", head_sha=head_sha,
+            checked_out_sha=head_sha, reference_ci_run_id=600, formal_step_name=step_name,
+            api_get_fn=make_api([*split_jobs, ordinary, mac]),
+        )
+        linux, bundled = mixed["formal_ci_reference"]
+        self.assertTrue(linux["dedicated_e2_job"])
+        self.assertEqual(bundled["job_name"], mac["name"])
+        self.assertFalse(bundled["dedicated_e2_job"])
+        self.assertTrue(bundled["reference_only_prewarmed_shared_target"])
+        self.assertEqual(bundled["e2_step_reference_seconds"], 210.0)
+        self.assertEqual(bundled["job_wall_seconds"], 660.0)
+        self.assertIn("shared target", mixed["warning"])
 
         # Legacy single-job workflow: Targeted Tests (<host>) contains the E2 step
         legacy_jobs = [

@@ -118,7 +118,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         ))
     }
 
-    fn call_integer(
+    pub(super) fn call_integer(
         &self,
         function: FunctionValue<'ctx>,
         arguments: &[BasicMetadataValueEnum<'ctx>],

@@ -431,6 +431,11 @@ impl DropPlanner<'_, '_> {
         {
             if let Action::EndReceiverLoan(receiver) = &action {
                 on_removed_receiver(receiver);
+                let _ = self.partial_resource.record_member_return(
+                    self.checker,
+                    receiver,
+                    &state.values,
+                );
             }
             #[cfg(test)]
             if let Action::EndReceiverLoan(receiver) = &action

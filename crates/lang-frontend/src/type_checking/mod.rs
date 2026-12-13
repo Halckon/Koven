@@ -311,8 +311,10 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     // SPEC-0915：koven.concurrent 的隐藏类型与 spawn 原语继续追加在末尾。
     let concurrent = names.register_concurrent_names();
     // SPEC-0926：koven.io.File 的宿主原语继续追加在末尾，按授权 file 源准入。
-    let file_primitives = FileOperation::ALL
+    // SPEC-0942 的 ReadLine 在 net 之后登记，见下文。
+    let mut file_primitives = FileOperation::ALL
         .into_iter()
+        .filter(|operation| *operation != FileOperation::ReadLine)
         .map(|operation| {
             let symbol = names
                 .declare_function(operation.primitive_name())
@@ -323,6 +325,16 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
             )
         })
         .collect::<Vec<_>>();
+    // SPEC-0927：koven.net 的 release token 与 socket 原语继续追加在末尾。
+    let net = names.register_net_names();
+    // SPEC-0942：stdinReadLine 继续追加在末尾，保持 net 符号编号不变。
+    let read_line = names
+        .declare_function(FileOperation::ReadLine.primitive_name())
+        .expect("file primitive names must remain unique");
+    file_primitives.push((
+        read_line,
+        IntrinsicCallable::Primitive(StandardPrimitiveKind::File(FileOperation::ReadLine)),
+    ));
     let mut types = TypeEnvironment::new(&names);
     for (symbol, constructor) in [
         (concurrent.thread, IntrinsicTypeConstructor::Thread),
@@ -343,6 +355,19 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         types
             .bind_intrinsic_callable(symbol, callable)
             .expect("koven.concurrent callable symbols must match their type environment");
+    }
+    types
+        .bind_intrinsic(net.handle, IntrinsicTypeConstructor::NetHandle)
+        .expect("the koven.net token symbol must match its type environment");
+    for (symbol, kind) in [
+        (net.tcp_open, StandardPrimitiveKind::NetTcpOpen),
+        (net.adopt, StandardPrimitiveKind::NetAdopt),
+        (net.local_addr, StandardPrimitiveKind::NetLocalAddr),
+        (net.close, StandardPrimitiveKind::NetClose),
+    ] {
+        types
+            .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
+            .expect("koven.net primitive symbols must match their type environment");
     }
     types
         .bind_capability(equatable, Capability::Equatable)
@@ -535,6 +560,11 @@ mod tests {
             "fileLoadedByte",
             "fileRelease",
             "fileWrite",
+            "NetHandle",
+            "netTcpOpen",
+            "netAdopt",
+            "netLocalAddr",
+            "netClose",
             "stdinReadLine",
         ]);
         let actual = first_names
@@ -649,6 +679,32 @@ mod tests {
         assert!(
             first_names
                 .lookup(crate::name_resolution::Namespace::Value, "stdOutputWrite")
+                .is_none()
+        );
+        // SPEC-0927：NetHandle 与 socket 原语有编译器绑定，但都不进入全局查找。
+        assert_eq!(
+            binding("NetHandle"),
+            &ExternalTypeBinding::Intrinsic(IntrinsicTypeConstructor::NetHandle)
+        );
+        for (name, kind) in [
+            ("netTcpOpen", super::StandardPrimitiveKind::NetTcpOpen),
+            ("netAdopt", super::StandardPrimitiveKind::NetAdopt),
+            ("netLocalAddr", super::StandardPrimitiveKind::NetLocalAddr),
+            ("netClose", super::StandardPrimitiveKind::NetClose),
+        ] {
+            assert_eq!(
+                binding(name),
+                &ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::Primitive(kind))
+            );
+            assert!(
+                first_names
+                    .lookup(crate::name_resolution::Namespace::Value, name)
+                    .is_none()
+            );
+        }
+        assert!(
+            first_names
+                .lookup(crate::name_resolution::Namespace::Type, "NetHandle")
                 .is_none()
         );
         // SPEC-0915：Thread 与 spawn 原语有编译器绑定，但都不进入全局查找。

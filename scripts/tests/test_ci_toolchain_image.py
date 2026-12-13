@@ -100,8 +100,8 @@ tar() { echo EXTRACTED; return 99; }
                    conclusion='success', run_attempt=2, html_url='https://github.com/example/run/17')
         names = ('Workspace Check & Clippy (macos-15)', 'Workspace Check & Clippy (ubuntu-26.04)',
                  'Targeted Tests (macos-15)', 'Targeted Tests (ubuntu-26.04)',
-                 'Targeted Tests D10 & Receipts (macos-15)', 'Targeted Tests D10 & Receipts (ubuntu-26.04)',
-                 'Targeted Tests E2 (macos-15)', 'Targeted Tests E2 (ubuntu-26.04)',
+                 'Targeted Tests D10 & E2 (macos-15)',
+                 'Targeted Tests D10 & Receipts (ubuntu-26.04)', 'Targeted Tests E2 (ubuntu-26.04)',
                  'Preview Producer (macos-15)', 'Preview Independent Consumer (macos-15)',
                  'Preview Producer (ubuntu-24.04)', 'Preview Independent Consumer (ubuntu-24.04)',
                  'CI Passed')
@@ -124,7 +124,9 @@ tar() { echo EXTRACTED; return 99; }
             exec(compile(code, '<publisher-main-ci-check>', 'exec'), {})
 
     def test_publisher_requires_exact_real_main_ci(self):
-        self.main_ci_probe()
+        for event in ('push', 'schedule', 'workflow_dispatch'):
+            with self.subTest(event=event):
+                self.main_ci_probe(lambda run, jobs: run.update(event=event))
         mutations = (
             lambda run, jobs: run.update(head_sha='b' * 40),
             lambda run, jobs: run.update(head_branch='feature/untrusted'),
@@ -196,7 +198,7 @@ tar() { echo EXTRACTED; return 99; }
         self.assertEqual(4, len(images))
         self.assertEqual(1, len(set(images)))
         for name, following in (('clippy', 'test'), ('test', 'test-d10'),
-                                ('test-d10', 'test-e2'), ('test-e2', 'preview-macos-produce')):
+                                ('test-d10', 'test-e2'), ('test-e2', 'test-macos-d10-e2')):
             job = workflow.split('\n  ' + name + ':\n', 1)[1].split('\n  ' + following + ':\n', 1)[0]
             self.assertIn('          - os: ubuntu-26.04\n            container:\n', job)
             self.assertIn('              options: --user 1001:1001', job)
@@ -207,7 +209,11 @@ tar() { echo EXTRACTED; return 99; }
             self.assertIn("${{ matrix.container.image && format('-image-{0}-{1}', matrix.container.image,", job)
             self.assertIn("hashFiles('scripts/verify_ci_toolchain_image.sh')) || '' }}", job)
             self.assertIn("'scripts/verify_ci_toolchain_image.sh'", job)
-            self.assertIn("${{ steps.llvm.outputs.version || '21.1.8' }}", job)
+            if name in ('clippy', 'test'):
+                self.assertIn("${{ steps.llvm.outputs.version || '21.1.8' }}", job)
+            else:
+                self.assertIn('llvm-21.1.8', job)
+                self.assertNotIn('steps.llvm.outputs.version', job)
             for step in job.split('\n      - ')[1:]:
                 if 'uses: ./.github/actions/setup-llvm' in step or 'uses: dtolnay/rust-toolchain' in step:
                     self.assertIn("if: runner.os == 'macOS'", step)
@@ -217,7 +223,8 @@ tar() { echo EXTRACTED; return 99; }
         preview = workflow.split('\n  preview-macos-produce:\n', 1)[1]
         self.assertNotIn('container:', preview)
         self.assertNotIn('ghcr.io/', preview)
-        self.assertEqual(4, workflow.count('os: [macos-15, ubuntu-26.04]'))
+        self.assertEqual(2, workflow.count("os: ${{ fromJSON(needs.changes.outputs.macos == 'true'"))
+        self.assertEqual(2, workflow.count('os: [ubuntu-26.04]'))
         self.assertEqual(2, workflow.count('runs-on: ubuntu-24.04'))
         for group, following in (('docs', 'rust'), ('rust', 'editors'), ('preview', 'frontend')):
             block = workflow.split('            ' + group + ':\n', 1)[1].split('            ' + following + ':\n', 1)[0]

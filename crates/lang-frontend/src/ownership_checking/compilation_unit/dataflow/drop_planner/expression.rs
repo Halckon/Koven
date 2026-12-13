@@ -332,7 +332,14 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     // Only Err exits. The Ok continuation keeps its lexical owners.
                     let mut exiting = state.clone();
                     self.finish_return_iterations(id, &mut exiting);
+                    let before = self.facts.len();
                     self.drop_all(PlannerDropPoint::ControlTransfer(id), &mut exiting);
+                    let _ = self.partial_resource.record_member_error_exit(
+                        self.checker,
+                        id,
+                        state,
+                        &self.facts[before..],
+                    );
                 }
                 let completes = self
                     .checker

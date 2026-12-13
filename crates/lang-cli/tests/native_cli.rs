@@ -14,8 +14,12 @@ mod safe_member;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
 
+#[path = "native_cli/borrowed_class_field_argument.rs"]
+mod borrowed_class_field_argument;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/resource_member_observation.rs"]
+mod resource_member_observation;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;
@@ -105,6 +109,10 @@ mod io_stdout;
 mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
+#[path = "native_cli/net_listener.rs"]
+mod net_listener;
+#[path = "native_cli/net_values.rs"]
+mod net_values;
 #[path = "native_cli/propagation_operands.rs"]
 mod propagation_operands;
 #[path = "native_cli/rc_string_operand.rs"]
