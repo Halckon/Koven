@@ -1,0 +1,7 @@
+class Token(val fd: Int) {
+    deinit() { println("release fd ${this.fd}") }
+}
+class TcpStream(val token: Token) {
+    fun fd(): Int = this.token.fd
+}
+fun open(fd: Int): TcpStream = TcpStream(Token(fd))
