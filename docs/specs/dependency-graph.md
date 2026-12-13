@@ -203,8 +203,9 @@ subgraph Gactive["现行 active"]
   S0940["S0940<br/>普通借用接收者与具名 Result 清理的 Refine 路由"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
-  S0944["S0944<br/>工作区与本地源码模块"]
+  S0944["S0944<br/>可实测的已知限制页"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
+  S0957["S0957<br/>工作区与本地源码模块"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -405,7 +406,7 @@ S0912 --> S0913
 S0928 --> S0936
 S0932 --> S0943
 S0933 --> S0943
-S0944 --> S0928
+S0957 --> S0928
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -637,8 +638,9 @@ ARCH --> S0941
 | SPEC-0940 | active | [0940-ordinary-receiver-and-result-cleanup-refine.md](active/0940-ordinary-receiver-and-result-cleanup-refine.md) |
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](active/0941-refine-array-write-result-field.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](active/0943-conditional-resource-observation.md) |
-| SPEC-0944 | active | [0944-workspace-local-modules.md](active/0944-workspace-local-modules.md) |
+| SPEC-0944 | active | [0944-known-limitations.md](active/0944-known-limitations.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](active/0951-generic-companion-factory.md) |
+| SPEC-0957 | active | [0957-workspace-local-modules.md](active/0957-workspace-local-modules.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

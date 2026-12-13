@@ -70,6 +70,7 @@
 [SPEC-0935：MoveOnly enum 的消费式匹配](0935-enum-payload-consume.md)。
 [SPEC-0937：tour 补齐安全调用、文件读写与线程 channel](0937-tour-refresh.md)。
 [SPEC-0938：标准错误类型实现 Display](0938-std-errors-display.md)。
+[SPEC-0944：可实测的已知限制页](0944-known-limitations.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。
@@ -304,6 +305,6 @@ actual-main CI [38150175528](https://github.com/Halckon/Koven/actions/runs/38150
 
 - [0369 CLI 最终调试产物](../../archive/specs/0369-final-debug-artifacts.md)：实现已合入 main，本机 macOS 定向与真实 LLDB 断点验收通过并归档；部分发布失败例外保留为后续独立议题。
 
-[SPEC-0944：工作区与本地源码模块](0944-workspace-local-modules.md)。
+[SPEC-0957：工作区与本地源码模块](0957-workspace-local-modules.md)。
 [SPEC-0928：编辑器消费本地模块源码图](0928-lsp-project-source-graph.md)。
 [SPEC-0936：磁盘工作区发现、热重载与成员切换](0936-workspace-discovery.md)。
