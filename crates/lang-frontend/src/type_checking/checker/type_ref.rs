@@ -269,7 +269,12 @@ impl Checker<'_> {
                 | IntrinsicTypeConstructor::Receiver,
                 _,
             ) => self.is_structurally_storable_type(argument),
-            (IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap, _) => false,
+            (
+                IntrinsicTypeConstructor::Map
+                | IntrinsicTypeConstructor::MutableMap
+                | IntrinsicTypeConstructor::NetHandle,
+                _,
+            ) => false,
         };
         if !valid {
             let (code, message) = if constructor == IntrinsicTypeConstructor::Box {

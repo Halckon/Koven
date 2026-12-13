@@ -423,7 +423,8 @@ impl CapabilityQuery<'_> {
                 constructor:
                     crate::type_checking::IntrinsicTypeConstructor::Rc
                     | crate::type_checking::IntrinsicTypeConstructor::View
-                    | crate::type_checking::IntrinsicTypeConstructor::Thread,
+                    | crate::type_checking::IntrinsicTypeConstructor::Thread
+                    | crate::type_checking::IntrinsicTypeConstructor::NetHandle,
                 ..
             }) => UnitTransferability::NotTransferable,
             Some(UnitTypeKind::Intrinsic { arguments, .. }) => {
