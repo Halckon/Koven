@@ -1,8 +1,8 @@
-# Koven v0.76：程序入口、Runtime 与标准库
+# Koven v0.80：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.80） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.80 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -23,7 +23,7 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   `koven.concurrent` 提供，须显式 exact 或 wildcard import，不属于内建环境。`join`、`send`、`clone`、
   `receive` 是对应类型的成员，取得值后无需另行 import。
 
-- **创建**：`fun <T> thread(own body: move () -> T): Thread<T>`，要求 `T` 满足 `Transferable`，
+- **创建**：`fun <T : Transferable> thread(own body: move () -> T): Thread<T>`，要求 `T` 满足 `Transferable`，
   body 的全部捕获满足 `Transferable`（判定见[所有权规则](10-ownership-borrowing-drop.md)）。函数类型的
   `move` 前缀表示只接受不含借用捕获的闭包，调用点必须显式使用 `move` closure。创建失败时按
   [Abort 输出合同](09-nullability-errors.md#abort-输出合同) abort。
@@ -37,7 +37,7 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   channel 无容量上限，`send` 不阻塞。
   - `Sender<T>.send(own value: T): Boolean`：接收端已析构时返回 `false` 并析构 `value`；
   - `Sender<T>.clone(): Sender<T>`：显式复制发送端，形成多生产者；
-  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`；
+  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`。当 `T` 本身为可空类型 `U?` 时，结果类型扁平化为 `U?`（不形成非法 `U??`）；若调用方需区分发送的 `null` 与通道关闭，应使用自定义 `enum` 包装载荷；
   - `Receiver<T>` 不可复制。`T` 满足 `Transferable` 时，`Sender<T>` 与 `Receiver<T>` 满足
     `Transferable`；`Thread<T>` 不满足。
   - **端点析构轨道**：`Sender<T>` 与 `Receiver<T>` 端点本身是**非资源 MoveOnly 值**（不归入
@@ -53,7 +53,8 @@ v1 提供受限线程：只转移所有权，没有共享内存。
 
 ## IO 与网络
 
-v1 的文件与网络 IO 采用同步阻塞模型；本版仅启用下文标准同步 IO 表面，不定义网络 API、异步 IO 或协程。
+v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner 的最小表面](#网络-owner-与-kovennet)，
+不定义 TCP 连接、读写、UDP、主机名解析、异步 IO 或协程。
 文件读取必须显式传入上限并处理 Result；标准库调用遵守普通名称、类型及所有权规则。
 
 ## 程序入口与共享所有权
@@ -323,9 +324,9 @@ fun <T> replace(inout place: T, own new: T): T
 fun <T> swap(inout a: T, inout b: T): Unit
 ```
 
-- `replace(&place, new)`：在独占借用保护下，原子将 `new` 存入 `place` 并以 owned 值返回原有旧值，完全避免未初始化空洞；
+- `replace(&place, new)`（现行前端仅接受位置实参）：在独占借用保护下，原子将 `new` 存入 `place` 并以 owned 值返回原有旧值，完全避免未初始化空洞；
   返回类型只写 `T`，`own` 是参数模式，不是返回类型修饰符；
-- `swap(&a, &b)`：在两个互不重叠的可变借用之间原子交换值。
+- `swap(&a, &b)`（现行前端仅接受位置实参）：在两个互不重叠的可变借用之间原子交换值。
 
 ### 静态字符串类型的延后边界
 
@@ -367,8 +368,8 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 | `parseLong(text: String): Result<Long, ParseError>` | 十进制 ASCII，可选一个正负号，至少一位；不 trim、不接收分隔符／Unicode 数字；越界返回错误 |
 | `parseInt(text: String): Result<Int, ParseError>`（v0.62） | 词法与错误分类同 `parseLong`，值域为 Int |
 | `text.startsWith(prefix: String): Boolean`、`text.endsWith(suffix: String): Boolean`（v0.62） | 精确 UTF-8 字节前缀／后缀；空模式为 true |
-| `text.contains(other: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
-| `text.indexOfBytes(other: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
+| `text.contains(needle: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
+| `text.indexOfBytes(needle: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
 | `text.trim(): String`、`text.trimStart(): String`、`text.trimEnd(): String`（v0.67） | 去掉两端／开头／结尾连续的空白 scalar，空白集合同 Kotlin `Char.isWhitespace`：U+0009–000D、U+001C–0020、U+00A0、U+1680、U+2000–200A、U+2028、U+2029、U+202F、U+205F、U+3000；返回复制的新 String，源仍有效；全为空白时得空串 |
 | `text.toCharArray(): Array<Char>`（v0.68） | 按 UTF-8 逐个解码为 Unicode scalar，每个 scalar 恰好一个 `Char`（不同于 Kotlin 的 UTF-16 单元）；返回独立复制的数组，改写元素不影响源；空串得空数组 |
 
@@ -387,6 +388,7 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 `ParseError` 为 InvalidDigit(offset)、MissingDigits、OutOfRange。偏移均从 0 开始计字节。
 `InvalidUtf8(offset)` 指向第一个无法完整解码的 UTF-8 序列的起始字节：
 `41 E2 28 A1` 与截断的 `41 E2 82` 均返回 1；孤立 continuation byte 指向自身。
+`TextError` 与 `ParseError` 均实现预声明接口 `Display`（因此可直接作为 `main(): Result<Unit, E>` 的错误类型），`toString()` 分别返回确定性的可读诊断文本（如 `"invalid UTF-8 at byte <offset>"`、`"invalid byte range"`、`"byte offset is not on a scalar boundary"`、`"separator must not be empty"` 及 `"invalid digit at byte <offset>"`、`"missing digits"`、`"integer out of range"`）。
 `parseLong` 先验证完整词法形状，再检查范围：空串及单独 `+`/`-` 为 MissingDigits，
 其他非法字符返回首个 InvalidDigit 的字节偏移；只有词法合法的数字才可能 OutOfRange。
 因此 `9223372036854775808x` 返回 InvalidDigit(19)，`x` 返回 InvalidDigit(0)。
@@ -400,7 +402,7 @@ Long 的十进制格式化复用既有 Display 合同，不新增竞争的格式
 ### String 长度与可恢复连接
 
 所有 live String 的 UTF-8 字节数不超过 Int.MAX_VALUE（2147483647），保留 target usize 内部布局。
-字面量超限是编译诊断；argv 超限是在进入 main 前的 operational failure；有显式上限的 IO
+字面量超限是编译诊断（`L0168`）；argv 超限是在进入 main 前的 operational failure；有显式上限的 IO
 超限返回 LimitExceeded；动态 `+` 超限在发布结果前 Abort。不能仅在 byteLength 处截断或转换。
 `text.checkedPlus(other: String): String?` 以调用期 shared Borrow 各求值一次、保持两输入 owner，
 返回精确拼接的新独立 String owner；仅长度超限返回 null，分配失败仍 Abort，不承诺恢复 OOM。
@@ -430,7 +432,7 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 `koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、
 InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class
 `IoError(kind: IoErrorKind, operation: String, path: String?, description: String)`
-提供同名公开只读字段与普通构造器。它独立持有操作、路径和描述。描述供人阅读，跨平台
+提供同名公开只读字段与普通构造器，并实现预声明接口 `Display`（`toString()` 返回 `"<operation>: <description>"`，可直接作为 `main(): Result<Unit, IoError>` 的错误类型）。它独立持有操作、路径和描述。描述供人阅读，跨平台
 错误合同以稳定分类、操作和适用路径为准。
 #### Path.join 词法拼接
 
@@ -528,3 +530,32 @@ DirectoryEntry 有 owned name、kind（File／Directory／Symlink／Other）、`
 size 只对普通文件存在，无法表示的宿主大小返回错误。读取元信息不跟随链接；条目消失、
 不可读或不可表示的文件名使整个调用失败，已创建 entry owner 正常释放，不输出部分成功。
 列表不是目录原子快照；入口目录及文件打开仍遵循宿主符号链接行为，不能宣称禁止跟随所有链接。
+
+#### 网络 owner 与 `koven.net`
+
+`koven.net` 由显式导入的标准源提供（exact 或 wildcard import），不进入全局查找。本版只启用下列表面；
+TCP 连接、accept、读写、半关闭、超时与 UDP 随后续版本另行启用。网络调用同步阻塞，不隐式创建线程。
+
+| 公开接口 | 合同 |
+|---|---|
+| `enum class IpAddr { V4(a: UByte, b: UByte, c: UByte, d: UByte), V6(s0: UShort, …, s7: UShort) }` | 数字地址；按 enum 规则自动满足 `Equatable`；实现 `Display`：IPv4 点分十进制，IPv6 按 RFC 5952 小写压缩 |
+| `value class SocketAddr(val ip: IpAddr, val port: UShort)` | 端口以 `UShort` 表示 0–65535；自动满足 `Equatable`；`Display` 中 IPv6 写作 `[addr]:port` |
+| `TcpListener.bind(addr: SocketAddr): Result<TcpListener, NetError>` | companion 函数；端口 0 由宿主分配；IPv6 监听显式设为仅 IPv6，不依赖宿主默认；失败时不留下描述符 |
+| `TcpListener.localAddr(): Result<SocketAddr, NetError>` | 借用接收者；返回宿主实际绑定的地址与端口；宿主给出带 scope 的 IPv6 地址时报 Unsupported，不静默丢弃 |
+| `TcpListener.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
+
+`TcpListener` 是 MoveOnly 资源类型，按[词法作用域析构](10-ownership-borrowing-drop.md)与资源聚合规则
+清理，不采用最后使用点关闭。用户源码不能构造它，也取不到底层描述符；标准库以编译器内建、不可伪造的
+释放凭据持有描述符，显式 close 与析构共享这一凭据，宿主 close 至多调用一次。
+
+- `close()` 的 Ok 与 Err 都消费接收者；之后的使用与再次 close 在编译期拒绝（L0131），活动借用期间
+  close 同样拒绝（L0135）。Result 来自宿主实际关闭；失败不交回描述符，也不重试（描述符数字可能已被复用）。
+- 未显式 close 的 owner 在作用域结束时尽力关闭并丢弃错误，不 abort、不输出。字段、可空值与容器中的
+  owner 沿用现有资源聚合清理；本版不承诺从字段移出后单独取得关闭结果。
+- 创建过程中任一步失败时，尚未发布的描述符在返回 Err 之前关闭；Err 不携带描述符。
+
+`koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开六个 case：InvalidInput、AddressInUse、
+AddressNotAvailable、PermissionDenied、Unsupported 与 Other。普通 MoveOnly class
+`NetError(kind: NetErrorKind, operation: String, endpoint: SocketAddr?, description: String)` 提供同名公开只读字段、
+普通构造器与 `Display`。未归类的宿主错误为 Other；原始 errno 与描述文本不是分支合同，后续版本按两宿主
+证据追加 case。

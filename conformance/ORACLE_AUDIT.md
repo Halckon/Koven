@@ -1,10 +1,10 @@
-# Conformance 强 Oracle 语义推导与 Guide v0.76 章节覆盖对账账本
+# Conformance 强 Oracle 语义推导与 Guide v0.80 章节覆盖对账账本
 
 > 本文件由 `python3 scripts/conformance_gate.py --init-expectations` 从 `conformance/expectations.json` 确定性生成，并由 `scripts/check_docs.py`（`DocsChecker.check_conformance_corpus`）与 `scripts/tests/test_conformance_gate.py` 自动校验同步。
 
-## 1. Guide v0.76 章节覆盖与正/负向极性汇总（182 Probes）
+## 1. Guide v0.80 章节覆盖与正/负向极性汇总（182 Probes）
 
-| Guide v0.76 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
+| Guide v0.80 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
 |---|---:|---:|---:|---:|---:|---:|---|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 6 | 5 | 1 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
@@ -203,7 +203,7 @@
 
 ### 1.12 语料库源码规模、LF 尾换行卫生契约与章节源码分布汇总
 
-| Guide v0.76 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
+| Guide v0.80 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
 |---|---|---:|---:|---|---:|---:|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 词法 | 6 | 23 行 / 623 B | - | 0 行 / 0 B | 23 行 / 623 B |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 名称、文件、Package 与 Import | 6 | 8 行 / 584 B | - | 0 行 / 0 B | 8 行 / 584 B |
@@ -300,14 +300,14 @@
 | 路线图条目 ID | 路线图条目标题 | 状态 | 关联 Probe 总数 | 阻塞的 Probe 列表 |
 |---|---|---|---:|---|
 | `N04` | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | `partial` | 1 | `p27_thread` |
-| `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `partial` | 1 | `p27_thread` |
+| `T1` | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权 | `done` | 1 | `p27_thread` |
 
 ### 3.1 路线图阻塞项解封收益分析（单阻塞独立解封 vs 联合阻塞与 P2 门槛贡献，2 Blockers）
 
 | 路线图条目 | 阶段 | 状态 | 独立解封 Probe (`sole_probes`) | 联合阻塞 Probe (`co_probes`) | P2 A 组贡献数 | 关联 V1 验收程序 |
 |---|---|---|---|---|---:|---|
 | `N04` | `P2` | `partial` | 0 | 1 (`p27_thread`) | 1 | - |
-| `T1` | `P4` | `partial` | 0 | 1 (`p27_thread`) | 1 | - |
+| `T1` | `P4` | `done` | 0 | 1 (`p27_thread`) | 1 | - |
 
 ### 3.2 路线图阶段（`P2` → `P3` → `P4`）递进解封与里程碑投射矩阵
 

@@ -35,7 +35,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
     }
 
-    fn enum_signature(
+    pub(super) fn enum_signature(
         &self,
         root: UnitTypeId,
         span: Span,
@@ -466,6 +466,11 @@ impl Builder<'_, '_> {
         }
         let (_, variant, payload) = self.variant(root, case, span)?;
         let result_ty = self.expression_type(expression)?;
+        if self.move_only(result_ty) {
+            return self
+                .take_case_payload(owner, (root, case), (variant, payload), field, span)
+                .map(Lowered::Value);
+        }
         if self.is_unit(result_ty) {
             // The typed projection and receiver cleanup above still apply to a zero-sized field.
             return Ok(Lowered::Unit);
@@ -709,6 +714,16 @@ pub(in crate::ssa::refine::build) mod inout {
             let target = self.ssa_type(value_ty, span)?;
             if let Some(operands) = self.inputs.projected_swap(id, &arguments) {
                 return self.swap_projected(id, operands, value_ty, target, span);
+            }
+            if let Some(element) = self.inputs.inout_array_element_replace(id, &arguments) {
+                return self.replace_inout_array_element(
+                    id,
+                    element,
+                    arguments[1].value,
+                    value_ty,
+                    target,
+                    span,
+                );
             }
             if let Some(place) = self.inputs.borrowed_replace(id, &arguments) {
                 return self.replace_borrowed(id, place, &arguments[1], value_ty, target, span);

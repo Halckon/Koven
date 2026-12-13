@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | LSP 工具层，复用 Phase 2 名称与类型分析 |
-| 前置 Spec | SPEC-0927；[本地源码模块决策](../../adr/accepted/0046-local-source-modules.md) |
+| 前置 Spec | SPEC-0944；[本地源码模块决策](../../adr/accepted/0046-local-source-modules.md) |
 | 生态归属 | [M3 单项目多模块](../../development/ecosystem/M3.md)，阶段 3A |
 
 ## 客户端接入

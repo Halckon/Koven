@@ -26,10 +26,11 @@ class CiDebugProfileTests(unittest.TestCase):
         self.test_jobs = {
             'test': self.job,
             'test-d10': self.workflow.split('\n  test-d10:\n', 1)[1].split('\n  test-e2:\n', 1)[0],
-            'test-e2': self.workflow.split('\n  test-e2:\n', 1)[1].split('\n  preview-', 1)[0],
+            'test-e2': self.workflow.split('\n  test-e2:\n', 1)[1].split('\n  test-macos-d10-e2:', 1)[0],
+            'mac': self.workflow.split('\n  test-macos-d10-e2:\n', 1)[1].split('\n  preview-', 1)[0],
         }
 
-    def test_only_original_two_host_matrix(self):
+    def test_risk_gated_hosts(self):
         expected_names = {
             'test': 'name: Targeted Tests (${{ matrix.os }})\n',
             'test-d10': 'name: Targeted Tests D10 & Receipts (${{ matrix.os }})\n',
@@ -37,18 +38,67 @@ class CiDebugProfileTests(unittest.TestCase):
         }
         for job_id, body in self.test_jobs.items():
             with self.subTest(job_id=job_id):
-                self.assertIn('os: [macos-15, ubuntu-26.04]', body)
+                self.assertNotIn('continue-on-error', body)
+                if job_id == 'mac':
+                    self.assertIn('name: Targeted Tests D10 & E2 (macos-15)', body)
+                    self.assertIn('runs-on: macos-15', body)
+                    self.assertIn("needs.changes.outputs.macos == 'true'", body)
+                    self.assertIn("needs.changes.outputs.reuse != 'true'", body)
+                    continue
+                if job_id == 'test':
+                    self.assertIn('''os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && '["ubuntu-26.04","macos-15"]' || '["ubuntu-26.04"]') }}''', body)
+                else:
+                    self.assertIn('os: [ubuntu-26.04]', body)
                 matrix = body.split('      matrix:\n', 1)[1].split('    runs-on:', 1)[0]
                 self.assertEqual(1, matrix.count('          - os: '))
                 self.assertIn('          - os: ubuntu-26.04\n            container:', matrix)
                 self.assertIn('              options: --user 1001:1001', matrix)
                 self.assertNotIn('matrix.debug', body)
                 self.assertIn(expected_names[job_id], body)
-                self.assertNotIn('continue-on-error', body)
+
+    def test_mac_suites_match_linux_and_fail_closed(self):
+        mac = self.test_jobs['mac']
+        for suite, start, count in [('d10', 'Experimental Unit', 9), ('e2', 'Experimental E2', 2)]:
+            linux = self.test_jobs['test-' + suite].split('      - name: ' + start, 1)[1]
+            parts = (start + linux).strip().split('      - name: ')
+            self.assertEqual(count, len(parts))
+            ids = []
+            for part in parts:
+                name, cmd = part.rstrip().split('\n', 1)
+                block = mac.split('      - name: ' + name + '\n', 1)[1].split('\n      - ', 1)[0]
+                ident, _, body = block.partition('\n')
+                self.assertRegex(ident, r'^        id: [a-z]+$')
+                ids.append(ident.split(': ')[1])
+                if suite == 'e2':
+                    guard, _, body = body.partition('\n')
+                    self.assertEqual(guard, "        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}")
+                self.assertEqual(cmd, body.split('\n      #', 1)[0].rstrip())
+            self.assertIn(suite + ': ${{ steps.suites.outputs.' + suite + ' }}', mac)
+            expression = mac.split('          ' + suite.upper() + ': >-', 1)[1].split('}}', 1)[0]
+            expected = ' && '.join("steps." + key + ".outcome == 'success'" for key in ids)
+            self.assertEqual(' '.join(expression.split()), "${{ " + expected + " && 'success' || 'failure'")
+        self.assertIn('id: suites\n        if: always()', mac)
+        check = mac.split('id: suites', 1)[1].split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'outputs'
+            for d10 in ('success', 'failure'):
+                for e2 in ('success', 'failure'):
+                    output.write_text('')
+                    status = subprocess.run(['bash', '-eo', 'pipefail', '-c', check],
+                                            env=dict(os.environ, D10=d10, E2=e2, GITHUB_OUTPUT=str(output)))
+                    self.assertEqual(status.returncode == 0, d10 == e2 == 'success')
+                    self.assertEqual(output.read_text(), f'd10={d10}\ne2={e2}\n')
+
+        for suite in ('D10', 'E2'):
+            upload = mac.split('Preserve macOS ' + suite + ' evidence separately\n', 1)[1].split('\n      - ', 1)[0]
+            self.assertIn("!cancelled() && steps.cache.outcome == 'success'", upload)
+            self.assertIn('uses: actions/upload-artifact@v7', upload)
+            self.assertIn('name: ' + suite.lower() + '-macos-${{ github.run_id }}-${{ github.run_attempt }}', upload)
+            self.assertIn('if-no-files-found: error', upload)
 
     def test_profile_is_dual_host_limited_debug_and_scoped_to_tests(self):
         for key in ('CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG'):
-            self.assertEqual(self.workflow.count(key), 3)
+            self.assertEqual(self.workflow.count(key), 4)
             for job_id, body in self.test_jobs.items():
                 with self.subTest(key=key, job_id=job_id):
                     self.assertIn(key + ": '1'", body)
@@ -60,7 +110,8 @@ class CiDebugProfileTests(unittest.TestCase):
             with self.subTest(job_id=job_id):
                 self.assertIn('prefix-key: v1-test-debug1\n', body)
                 self.assertNotIn('v0-rust', body)
-                self.assertNotIn('github.run_id', body)
+                cache = body.split('uses: Swatinem/rust-cache@v2', 1)[1].split('\n      - ', 1)[0]
+                self.assertNotIn('github.run_id', cache)
                 self.assertNotIn('save-if:', body)
                 self.assertNotIn('restore-keys:', body)
 

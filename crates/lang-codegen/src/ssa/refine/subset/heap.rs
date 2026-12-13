@@ -167,6 +167,15 @@ impl Checker<'_, '_> {
                     || self.map_kv_seen(ty, active).is_some()
                     || self.thread_type_seen(ty, active)
                     || self.channel_endpoint_type_seen(ty, active)
+                    // SPEC-0927：宿主 socket token，只在授权标准源中出现。
+                    || matches!(
+                        self.kind(ty),
+                        Some(UnitTypeKind::Intrinsic {
+                            constructor:
+                                lang_frontend::type_checking::IntrinsicTypeConstructor::NetHandle,
+                            ..
+                        })
+                    )
             }
         }
     }
@@ -536,6 +545,15 @@ impl Checker<'_, '_> {
         parameter: UnitTypeId,
     ) -> bool {
         self.migrated = true;
+        if let Some(element) =
+            self.inputs
+                .inout_array_element_argument(self.id(call), value, parameter)
+        {
+            return self.named_container_binding(element.receiver, element.container)
+                == Some(element.owner)
+                && self.is_int_index(element.index)
+                && self.expression(element.index);
+        }
         if let Some(field) = self.inputs.inout_field(self.id(call), value, parameter) {
             return self.known.contains(&field.owner)
                 && self.parameter_mode(field.owner).is_none()
@@ -641,6 +659,15 @@ impl Checker<'_, '_> {
         }
         if let Some(operands) = self.inputs.projected_swap(id, arguments) {
             return self.swap_projected(&operands, value_ty);
+        }
+        if let Some(element) = self.inputs.inout_array_element_replace(id, arguments) {
+            let supported = self.named_container_binding(element.receiver, element.container)
+                == Some(element.owner)
+                && self.is_int_index(element.index)
+                && self.expression(element.index)
+                && (element.begin.is_none() || self.expression(arguments[1].value));
+            self.migrated |= supported;
+            return supported;
         }
         if self.inputs.borrowed_replace(id, arguments).is_some() {
             let supported = self.expression(arguments[1].value);

@@ -2,6 +2,7 @@
 
 mod channel;
 mod container;
+mod net;
 mod scalar;
 mod storage;
 mod text;
@@ -153,6 +154,7 @@ pub(super) fn verify_operation(
                 })
         }
         Operation::File(call) => file_call_contract(module, function, *call, &results),
+        Operation::Net(call) => net::net_call_contract(module, function, *call, &results),
         Operation::Utf8ErrorOffset { source } => {
             integer::shared_byte_array(module, function, *source)
                 && single_value_result(&results).is_some_and(|ty| is_koven_int(module, ty))
@@ -837,6 +839,8 @@ pub(super) fn is_first_class(module: &Module, ty: SsaTypeId) -> bool {
                 | SsaTypeKind::Thread { .. }
                 // SPEC-0919: an owned pointer to shared channel state.
                 | SsaTypeKind::ChannelEndpoint { .. }
+                // SPEC-0927: an owned host socket descriptor.
+                | SsaTypeKind::NetHandle
                 // Admitted only as a shared loan target; entity rules reject view values.
                 | SsaTypeKind::CallableView { .. }
         )

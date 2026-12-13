@@ -283,13 +283,12 @@ fun run(own k: String, own v: String) {\n    ";
         let source = format!("{head}{body}\n}}\n");
         assert_eq!(verdict(&source, "run").as_deref(), expected, "{body}");
     }
-    // 元素借用之后的实参再修改同一容器，两阶段求值未建模，报告范围外。
+    // 元素借用之后的实参再修改同一容器：元素借用在后续实参求值期间保持保留，前端 L0135 `l`。
     let source = format!(
         "{head}var l = mutableListOf(k, v)\n    f(l[0], l.removeAt(0))\n}}\n\
 fun f(borrow s: String, own t: String): Unit {{}}\n"
     );
-    let error = project(&source, "run").err().expect("应在范围外");
-    assert!(error.contains("reserved by the same call"), "{error}");
+    assert_eq!(verdict(&source, "run").as_deref(), Some("LOAN_CONFLICT l"));
 }
 
 #[test]

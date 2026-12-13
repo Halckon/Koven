@@ -228,6 +228,7 @@ impl Emitter<'_> {
                 |slot| loan(self.get(slot, span)?, span),
                 |slot| self.value(slot, span),
             )?),
+            ROp::Net(call) => Operation::Net(call.try_map(|slot| self.value(slot, span))?),
             ROp::PackScopedOwningCallable { payload } => Operation::PackScopedOwningCallable {
                 payload: self.value(*payload, span)?,
             },

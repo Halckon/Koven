@@ -355,14 +355,19 @@ impl Checker<'_, '_> {
             return false;
         };
         let field_ty = self.c(projection.ty());
+        // SPEC-0935：MoveOnly payload 只能从 owned subject 整体取出（前端已把 subject 记为已移动）。
+        let take = self.copyability_of(field_ty) == Copyability::MoveOnly;
         if projection.kind() != UnitAggregateProjectionKind::Field
             || self.expression_type_of(id) != Some(field_ty)
             || !(self.unit(field_ty) || self.storage_type(field_ty))
-            || self.copyability_of(field_ty) != Copyability::Copyable
+            || !(take || self.copyability_of(field_ty) == Copyability::Copyable)
         {
             return false;
         }
         if let Some(field) = self.inputs.borrowed_case_field(id) {
+            if take {
+                return false;
+            }
             self.migrated = true;
             return self.borrowed_cases.contains(&field.case);
         }
@@ -371,7 +376,7 @@ impl Checker<'_, '_> {
                 let Some(receiver) = self.inputs.receiver else {
                     return false;
                 };
-                if receiver.owner != owner || !self.enum_type(receiver.ty) {
+                if take || receiver.owner != owner || !self.enum_type(receiver.ty) {
                     return false;
                 }
                 receiver.ty
@@ -404,13 +409,23 @@ impl Checker<'_, '_> {
                     return false;
                 };
                 let place = match node.payload() {
-                    Expression::This => self
-                        .inputs
-                        .receiver
-                        .is_some_and(|this| this.ty == root && self.enum_type(root)),
+                    Expression::This => {
+                        !take
+                            && self
+                                .inputs
+                                .receiver
+                                .is_some_and(|this| this.ty == root && self.enum_type(root))
+                    }
                     Expression::Name => {
                         self.reference(receiver.expression()).is_some_and(|symbol| {
-                            self.known.contains(&symbol) && self.symbol_type(symbol) == Some(root)
+                            self.known.contains(&symbol)
+                                && self.symbol_type(symbol) == Some(root)
+                                && (!take
+                                    || (self.box_enum_type(root)
+                                        && matches!(
+                                            self.parameter_mode(symbol),
+                                            None | Some(ParameterMode::Value)
+                                        )))
                         })
                     }
                     _ => false,
