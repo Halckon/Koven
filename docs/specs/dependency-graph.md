@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 629 份"))
+ARCH(("已完成<br/>archive 630 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -191,7 +191,6 @@ subgraph Gactive["现行 active"]
   S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
-  S0929["S0929<br/>用户程序性能基线首片"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
   S0932["S0932<br/>MoveOnly Result 传播与借用 class 字段实参的 Refine 支持"]
   S0933["S0933<br/>条件分支消费资源接收者及 Result 错误退出"]
@@ -619,7 +618,6 @@ ARCH --> S0941
 | SPEC-0913 | active | [0913-string-builder.md](active/0913-string-builder.md) |
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](active/0914-lambda-tail-inference.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](active/0927-net0-socket-owner-adapter.md) |
-| SPEC-0929 | active | [0929-program-performance-baseline.md](active/0929-program-performance-baseline.md) |
 | SPEC-0931 | active | [0931-safe-member.md](active/0931-safe-member.md) |
 | SPEC-0932 | active | [0932-refine-result-class-and-field-reborrow.md](active/0932-refine-result-class-and-field-reborrow.md) |
 | SPEC-0933 | active | [0933-conditional-resource-result-propagation.md](active/0933-conditional-resource-result-propagation.md) |
@@ -638,4 +636,4 @@ ARCH --> S0941
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（629 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（630 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

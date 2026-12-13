@@ -27,7 +27,6 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 ### Active
 
 - [SPEC-0933：条件分支消费资源接收者及 Result 错误退出](active/0933-conditional-resource-result-propagation.md)。
-- [SPEC-0929 用户程序性能基线首片](active/0929-program-performance-baseline.md)。
 
 - [SPEC-0567 v1 双宿主验收证据首片](active/0567-v1-release-evidence.md)在实施。
 - [SPEC-0818：静态 companion 函数的原生调用](active/0818-static-companion-native.md)。
@@ -256,7 +255,7 @@ A/B/C三个核心缺陷仅按各自合同有界闭合，不表示整份review或
 - [v0.40](drafts/v0.40/README.md)：v0.40 已继承的三项规则实施入口；v0.41引入并由现行版本继承的 move literal 澄清由 SPEC-0279 验收
 - [v0.36](drafts/v0.36/README.md)：常量 Phase 2/3/4 已完成
 - [v0.37](drafts/v0.37/README.md)：0179/0211/0212 已归档；0182本机补强证据按需从archive追溯
-- [完成 Spec Archive](../archive/specs/README.md)：595 份 `done`/`superseded`，只在追溯时读取
+- [完成 Spec Archive](../archive/specs/README.md)：630 份 `done`/`superseded`，只在追溯时读取
 - [Proposals](../proposals/README.md)：尚未启用的候选，不因本批归档取得规范地位
 
 ## PR439 有界收口
