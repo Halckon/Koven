@@ -65,16 +65,26 @@ def source_set(cli, manifest):
 
 
 def session(lsp, root, unit, requests, last_id):
-    options = {"koven": {"sourceSet": unit}}
-    frames = [frame("initialize", {"capabilities": {}, "initializationOptions": options}, 1),
+    command = [lsp, "--diagnostic-context"]
+    init = {"capabilities": {}}
+    if unit is None:
+        command.append("--workspace-manifest")
+        init["workspaceFolders"] = [{"uri": root.resolve().as_uri(), "name": "agent"}]
+    else:
+        init["initializationOptions"] = {"koven": {"sourceSet": unit}}
+    frames = [frame("initialize", init, 1),
               frame("initialized", {})]
     frames.extend(requests)
     frames.extend([frame("shutdown", None, 99), frame("exit", None)])
-    output = subprocess.check_output([lsp, "--diagnostic-context"], input=b"".join(frames),
-                                     cwd=root, timeout=COMMAND_TIMEOUT)
+    # A working-directory fallback must not mask missing workspaceFolders discovery.
+    cwd = root.parent if unit is None else root
+    output = subprocess.check_output(command, input=b"".join(frames),
+                                     cwd=cwd, timeout=COMMAND_TIMEOUT)
     replies, batches = results(output)
     if set(replies) != {99, *range(1, last_id + 1)} or replies[99] is not None:
         raise ValueError(f"unexpected response sequence: {list(replies)}")
+    if unit is None and replies[1]["capabilities"]["textDocumentSync"]["change"] != 2:
+        raise ValueError("workspace manifest did not enable incremental sync")
     return replies, batches
 
 
@@ -154,7 +164,20 @@ def check_batches(batches, expected):
             raise ValueError(f"unexpected diagnostics before reply {key}: {batches[key]!r}")
 
 
-def independent_versions(lsp, root, unit, uris, calls, errors):
+def line_changes(document, version, before, after, lines):
+    """Replace distinct lines without their newlines. LSP columns count UTF-16 units."""
+    old, new = before.splitlines(), after.splitlines()
+    changes = []
+    for line in lines:
+        end = len(old[line].encode("utf-16-le")) // 2
+        span = {"start": {"line": line, "character": 0}, "end": {"line": line, "character": end}}
+        changes.append({"range": span, "text": new[line]})
+    return frame("textDocument/didChange", {
+        "textDocument": {**document, "version": version}, "contentChanges": changes,
+    })
+
+
+def independent_versions(lsp, root, unit, uris, calls, errors, *, incremental):
     """Only the contract changes. All definition and reference positions stay fixed."""
     app = {"uri": uris["app/Wrap.ko"]}
     lib = {"uri": uris["lib/Leaf.ko"]}
@@ -165,14 +188,19 @@ def independent_versions(lsp, root, unit, uris, calls, errors):
     changed = provider.replace("from spare = spare", "from selected = selected")
     repaired = caller.replace("spare = source, selected = second", "spare = second, selected = source")
 
+    def edit(document, version, before, after, lines):
+        if incremental:
+            return line_changes(document, version, before, after, lines)
+        return change(document, version, after)
+
     # Versions are scoped to the document. Caller v8 must be accepted after library v9.
     states = [
         (b"", None, None, []),
         (opened(app, 7, caller), 7, None, []),
         (opened(lib, 7, provider), 7, 7, []),
-        (change(lib, 9, changed), 7, 9, errors),
-        (change(lib, 9, provider), 7, 9, None),  # Duplicate version: no publication.
-        (change(app, 8, repaired), 8, 9, []),
+        (edit(lib, 9, provider, changed, [1]), 7, 9, errors),
+        (edit(lib, 9, changed, provider, [1]), 7, 9, None),  # Duplicate version: no publication.
+        (edit(app, 8, caller, repaired, [3, 4]), 8, 9, []),
         (frame("textDocument/didClose", {"textDocument": app}), None, 9, errors),
         (frame("textDocument/didClose", {"textDocument": lib}), None, None, []),
     ]
@@ -189,7 +217,7 @@ def independent_versions(lsp, root, unit, uris, calls, errors):
                 {**other, "version": None, "diagnostics": []},
             ]
 
-    replies, batches = session(lsp, root, unit, frames, 1 + 3 * len(states))
+    replies, batches = session(lsp, root, None if incremental else unit, frames, 1 + 3 * len(states))
     target = location(lib, 1, 4)
     refs = [target, location(app, 1, 11), location(app, 1, 19), *calls]
     for index in range(len(states)):
@@ -270,7 +298,8 @@ def import_overlay(cli, lsp, manifest, source, expression):
         ]
     check_batches(batches, expected)
 
-    independent_versions(lsp, manifest.parent, unit, uris, calls, errors)
+    for incremental in (False, True):
+        independent_versions(lsp, manifest.parent, unit, uris, calls, errors, incremental=incremental)
 
 
 def project_repairs(cli, lsp, root, *, named=False, twin=False):
@@ -406,7 +435,7 @@ def main():
     print("Agent navigation passed: source-set, alias, UTF-16, edit, stale version, "
           "close and project repairs. Same-signature alias isolation passed."
           " Import overlay passed. Two-document invalidation passed."
-          " Per-document versions passed.")
+          " Per-document versions passed. Incremental workspace passed.")
 
 
 if __name__ == "__main__":
