@@ -381,6 +381,10 @@ impl Builder<'_> {
         value: ExpressionId,
         span: Span,
     ) -> Result<(), String> {
+        // 携带借用的闭包值赋给局部或字段（字段写入是逃逸，L0137）都不跟踪。
+        if self.carries_borrow(value)? {
+            return Err("general: assigns a borrowed closure".into());
+        }
         let rhs = if self.reject_component_move(value)? {
             Val::Other
         } else {
@@ -623,6 +627,7 @@ impl Builder<'_> {
                 continue;
             }
             if operand.mode == ParameterMode::Value {
+                self.escape(operand.value)?;
                 if self.reject_component_move(operand.value)? {
                     continue;
                 }

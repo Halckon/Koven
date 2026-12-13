@@ -13,6 +13,7 @@ mod control;
 mod copyable;
 mod element;
 mod elvis;
+mod escape;
 mod expr;
 mod field_arg;
 mod intrinsic;
@@ -139,6 +140,8 @@ struct Builder<'a> {
     borrowed: Vec<UnitSymbolId>,
     /// 以未跟踪的 Copyable 值为根的借用局部（见 `borrow_local`）。
     copyable_borrows: Vec<UnitSymbolId>,
+    /// 值携带借用捕获的局部（Guide 07 borrowed closure 及捕获它的 move closure，见 `escape`）。
+    borrowed_closures: Vec<UnitSymbolId>,
     callees: Vec<Vec<Parameter>>,
     blocks: Vec<Block>,
     current: BlockId,
@@ -372,6 +375,7 @@ impl<'a> Builder<'a> {
             exclusive_copyables: Vec::new(),
             borrowed: Vec::new(),
             copyable_borrows: Vec::new(),
+            borrowed_closures: Vec::new(),
             callees: Vec::new(),
             blocks: Vec::new(),
             current: 0,
@@ -916,6 +920,13 @@ impl Builder<'_> {
         let mutable = matches!(kind, lang_frontend::parser::VariableKind::Var);
         if self.declare_closure(symbol, mutable, *initializer, span)? {
             return Ok(());
+        }
+        // 携带借用的闭包值登记到局部，之后的逃逸由 `escape` 检查；可重新赋值的不跟踪。
+        if self.carries_borrow(*initializer)? {
+            if mutable {
+                return Err("general: var holding a borrowed closure".into());
+            }
+            self.borrowed_closures.push(symbol);
         }
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);
