@@ -31,6 +31,7 @@ mod ordinary_class_return;
 mod owned_string_print;
 mod result_class_propagation;
 mod result_error_field;
+mod result_nullable_string_payload;
 mod routing;
 mod scalar;
 

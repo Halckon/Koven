@@ -1309,6 +1309,7 @@
   <path d="M 52532 1074 C 52532 1106, 52532 1124, 52532 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 1074 C 52532 1106, 52796 1124, 52796 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 1230 C 52532 1262, 52268 1280, 52268 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52268 1404 C 52268 1436, 52532 1436, 52532 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 6846 C 52532 6878, 52004 6896, 52004 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 6846 C 52532 6878, 52796 6896, 52796 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 6846 C 52532 6878, 53060 6896, 53060 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1438,6 +1439,7 @@
   <path d="M 4404 294 C 4404 326, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4668 188, 4668 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53852 936 C 53852 968, 52004 7364, 52004 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 53852 936 C 53852 968, 52532 1436, 52532 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52004 7314 C 52004 7346, 52004 7364, 52004 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
@@ -5080,6 +5082,10 @@
   <text x="52004" y="7419" text-anchor="middle" font-size="13" font-weight="600">SPEC-0943</text>
   <text x="52004" y="7437" text-anchor="middle" font-size="13">条件消费前的资源获取与可失败</text>
   <text x="52004" y="7455" text-anchor="middle" font-size="13">借用观察</text>
+  <rect x="52412" y="1468" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="52532" y="1491" text-anchor="middle" font-size="13" font-weight="600">SPEC-0945</text>
+  <text x="52532" y="1509" text-anchor="middle" font-size="13">Result 活动 Stri</text>
+  <text x="52532" y="1527" text-anchor="middle" font-size="13">ng? 载荷的直接判空</text>
   <rect x="4548" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="4668" y="243" text-anchor="middle" font-size="13">SPEC-0948</text>
   <text x="4668" y="261" text-anchor="middle" font-size="13">隔离 Linux 运行峰值采</text>
