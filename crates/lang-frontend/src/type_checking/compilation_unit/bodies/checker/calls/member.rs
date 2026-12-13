@@ -105,12 +105,11 @@ impl BodyChecker<'_> {
     }
 
     pub(super) fn symbol_candidate(
-        &mut self,
+        &self,
         symbol: UnitSymbolId,
         allow_implicit_receiver: bool,
     ) -> Result<Option<CallCandidate>, CompilationUnitTypeError> {
-        let declarations = self.signatures.declarations().to_vec();
-        for declaration in declarations {
+        for declaration in self.signatures.declarations() {
             let Some(nominal) = declaration.nominal() else {
                 continue;
             };
@@ -133,7 +132,6 @@ impl BodyChecker<'_> {
                 .iter()
                 .find(|callable| callable.target() == UnitCallableTarget::Symbol(symbol))
                 .filter(|callable| self.member_visible(callable, nominal.declaration()))
-                .cloned()
             else {
                 continue;
             };
@@ -150,7 +148,7 @@ impl BodyChecker<'_> {
                         .collect()
                 });
             let mut candidate = self.source_member_candidate(
-                &callable,
+                callable,
                 MemberOwner::Direct {
                     declaration: nominal.declaration(),
                     arguments: owner_arguments,
