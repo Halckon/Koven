@@ -156,7 +156,7 @@ pub(super) enum ROp {
     /// SPEC-0926：路径与字节为 shared loan slot，标量为值 slot。
     File(FileCall<Slot, Slot>),
     /// SPEC-0927：借用的 `NetHandle` 为 shared loan slot，其余为值 slot（`Close` 消费句柄）。
-    Net(NetCall<Slot>),
+    Net(NetCall<Slot, Slot>),
     PackScopedOwningCallable {
         payload: Slot,
     },

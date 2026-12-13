@@ -2,7 +2,9 @@
 use super::control::Rhs;
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span, TypeClass};
+use koven_offline_kernel::input::{
+    Argument, BorrowId, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
+};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitReferenceTarget,
@@ -114,19 +116,8 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 子树中是否出现 `?` 传播。
-    pub(super) fn propagates(&self, expr: ExpressionId) -> Result<bool, String> {
-        let span = self.src.expression(expr)?.span();
-        Ok(self.src.ast.expressions().iter().any(|(_, node)| {
-            let inner = node.span();
-            span.start() <= inner.start()
-                && inner.end() <= span.end()
-                && matches!(node.payload(), Expression::Propagate { .. })
-        }))
-    }
-
     /// 成员与下标链 `a.b[i].c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
-    fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
+    pub(super) fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
         let span = bytes(self.src.expression(expr)?.span());
         let mut current = expr;
         loop {
@@ -139,7 +130,8 @@ impl Builder<'_> {
                         return Err("general: index touches a tracked value".into());
                     }
                     // 下标不逐项投影，其中的跳转与 lambda 体会被忽略。
-                    if self.has_jump(*index)? {
+                    // 语法跳转之外，Nothing 调用与各臂都跳转的控制表达式同样让下标离开（复审）。
+                    if self.has_jump(*index)? || self.has_nothing(*index)? {
                         return Err("general: jump inside an index".into());
                     }
                     if self.has_lambda(*index)? {
@@ -377,6 +369,8 @@ impl Builder<'_> {
                     ];
                     // 下标赋值的 receiver 在前端于右值求值之后才检查（`m[1] = return` 接受）。
                     self.call_operands(operands, span, true)?;
+                } else if let Some(place) = self.src.typed.element_place(self.src.id(target)) {
+                    self.element_assign(place.receiver().expression(), place.index(), value, span)?;
                 } else {
                     self.assign(target, operator, value, span)?;
                 }
@@ -389,11 +383,8 @@ impl Builder<'_> {
                 self.expression_statement(expr)?
             }
             Expression::If { .. } | Expression::When { .. } => {
-                // 值位置的跳转在外层调用只求值了部分实参时离开，由 `abandon_pending` 取走已求值的
-                // own 实参；臂内的 `?` 传播出口仍未建模。
-                if self.propagates(expr)? {
-                    return Err("general: propagation exit".into());
-                }
+                // 值位置的跳转与臂内的 `?` 传播出口在外层调用只求值了部分实参时离开，由
+                // `abandon_pending` 把已求值的操作数作为部分调用交给内核。
                 // 控制表达式的值若来自借用调用，前端按其用途报 L0163/L0164，投影无法核对。
                 self.reject_hidden_borrow_calls(expr)?;
                 self.expression_statement(expr)?;
@@ -564,7 +555,7 @@ impl Builder<'_> {
 
     /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
     /// `late_receiver`：首个操作数（receiver）在全部实参之后才检查，实参中跳转离开时不检查它。
-    fn call_operands(
+    pub(super) fn call_operands(
         &mut self,
         operands: Vec<Operand>,
         span: Span,
@@ -596,6 +587,8 @@ impl Builder<'_> {
         // 经字段折算的实参在 `taken` 中的位置：按整根保留会与兄弟字段的访问误冲突，被后续操作数触及时
         // 报告范围外。
         let mut folded_at = Vec::new();
+        // 以元素独占借用取得的根：同一调用中之后的成员或元素实参按逻辑索引区分，根级模型无法表达。
+        let mut element_roots = Vec::new();
         let mut exclusive_fields = Vec::new();
         // 第一个实参是跟踪槽的 Inout receiver（Guide 10 两阶段）：实参求值期间 Reserved，由内核按
         // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
@@ -658,10 +651,41 @@ impl Builder<'_> {
             } else if operand.mode == ParameterMode::Inout
                 && !matches!(self.name(operand.value)?, Some(Val::Place(..)))
             {
-                // 跟踪槽以外的独占借用（字段、借用形参、Copyable 值）需要可变性与别名冲突检查，
-                // 根级模型未表达。
-                return Err("general: exclusive borrow of an untracked place".into());
+                // 根的元素独占借用（`&xs[i]`）投影成容器根的 Inout 借用（Guide 12）；诊断位于 `&`，
+                // 与整根实参相同。其余跟踪槽以外的独占借用（字段、借用形参、Copyable 值）需要可变性
+                // 与别名冲突检查，根级模型未表达。
+                let Some((local, mut at)) = self.element_root(operand.value)? else {
+                    return Err("general: exclusive borrow of an untracked place".into());
+                };
+                // 前端接受 `val` 局部的元素独占借用，而 Guide 10 的 mutable place 只含 `var` 与
+                // Inout 根；同一调用中同根的其他实参按逻辑索引区分元素。两者根级模型都无法表达。
+                if self.locals[local].root == Root::Owned && !self.locals[local].mutable {
+                    return Err("general: element borrow through an immutable binding".into());
+                }
+                if taken.iter().any(|argument| argument.local == local) {
+                    return Err("general: element borrow of a root used by the same call".into());
+                }
+                if let Some(start) = operand.marker {
+                    at.start = start;
+                }
+                parameters.push(Parameter {
+                    ty: self.locals[local].ty,
+                    mode,
+                });
+                taken.push(Argument {
+                    local,
+                    span: at,
+                    field: None,
+                    receiver: false,
+                });
+                // 之后触及该根的实参同样报告范围外（成员实参见下，其余见保留检查）。
+                folded_at.push(taken.len() - 1);
+                element_roots.push(local);
+                continue;
             } else if let Some((local, at)) = self.member_root(operand.value)? {
+                if element_roots.contains(&local) {
+                    return Err("general: element borrow of a root used by the same call".into());
+                }
                 // 字段与下标链不逐项投影，下标中的借用调用须单独排除。
                 self.reject_hidden_borrow_calls(operand.value)?;
                 // 成员的共享借用投影成根的 Shared 借用：仍要求根可用，并与同一调用中

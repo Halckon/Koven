@@ -161,13 +161,15 @@ def invoke(argv: list[str], cwd: Path, timeout: float, stdout: bytes, stderr: by
 
 
 def measure_cycle(compiler: Path, program: Program, scratch: Path, hot: int, timeout: float,
-                  launcher: Path | None = None):
+                  launcher: Path | None = None, *, check_only: bool = False):
     """A private directory ties all launches to this build, including failure paths."""
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         work = Path(tmp)
         (work / "main.ko").write_bytes(program.source)
         exe = work / "program"
         check = invoke([str(compiler), "check", "main.ko"], work, timeout, b"")
+        if check_only:
+            return dict(ok=check["ok"], check=check)
         sample = dict(ok=False, check=check, build=None, artifact_bytes=None,
                       first_run=None, warm_runs=[])
         if not check["ok"]:
@@ -240,11 +242,17 @@ def collect(args) -> dict:
         "programs": {name: p.identity for name, p in programs.items()}, "samples": [],
     }
     with tempfile.TemporaryDirectory(prefix="koven-bench-") as temp:
-        launcher = linux_launcher(Path(temp)) if sys.platform == "linux" else None
-        raw["config"]["runtime_measurement"] = "linux-fork-wait4" if launcher else "direct-wait4"
+        launcher = None
+        if args.check_only:
+            raw.update(schema="koven-bench-check-raw/1", protocol="check-v1")
+            del raw["config"]["warm_runs"]
+        else:
+            if sys.platform == "linux":
+                launcher = linux_launcher(Path(temp))
+            raw["config"]["runtime_measurement"] = "linux-fork-wait4" if launcher else "direct-wait4"
         for r, name, side in schedule(list(programs), list(paths), args.rounds):
             cycle = measure_cycle(paths[side].resolve(), programs[name], Path(temp),
-                                  args.warm_runs if r else 0, args.timeout, launcher)
+                                  args.warm_runs if r else 0, args.timeout, launcher, check_only=args.check_only)
             raw["samples"].append(dict(round=r, program=name, side=side, **cycle))
     for side, exe in paths.items():
         if sha256_file(exe) != identities[side]["sha256"]:
@@ -258,8 +266,10 @@ def main() -> int:
         parser.add_argument("--" + side, type=Path, required=side == "head", metavar="KOVENC")
         parser.add_argument("--" + side + "-revision", required=side == "head", metavar="FULL_SHA")
     parser.add_argument("--program", action="append", default=[], metavar="NAME")
-    parser.add_argument("--rounds", type=int, default=10, help="measured builds per side and program")
-    parser.add_argument("--warm-runs", type=int, default=20, help="hot launches per measured build")
+    parser.add_argument("--rounds", type=int, default=10, help="measured rounds per side and program")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-only", action="store_true", help="measure check without building or running")
+    mode.add_argument("--warm-runs", type=int, help="hot launches per measured build (default: 20)")
     parser.add_argument("--timeout", type=float, default=60, help="seconds per command")
     for name in ("profile", "rustc", "llvm"):
         parser.add_argument("--" + name, default="unknown", help="declared compiler build metadata")
@@ -267,6 +277,9 @@ def main() -> int:
     parser.add_argument("--image", default="unknown")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    # Older argparse versions can miss a conflict when the explicit value is the default.
+    if args.warm_runs is None:
+        args.warm_runs = 20
     if sys.platform not in {"darwin", "linux"}:
         parser.error("supported hosts are macOS and Linux")
     if args.rounds < 1 or args.warm_runs < 1 or not math.isfinite(args.timeout) or args.timeout <= 0:

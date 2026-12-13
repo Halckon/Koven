@@ -39,17 +39,22 @@ runtime 入口一次性接管的 release token」。条件 close 等缺口属于
     地址按两个 64 位字装入（IPv4 只用 `low` 的低 32 位），`familyPort = family << 16 | port`（family 为 4 或 6）。成功返回描述符（≥ 0），任一步失败时在入口内部
     关闭描述符并返回负状态码。
   - `netAdopt(fd: Long): NetHandle`：把 `netTcpOpen` 刚返回的非负描述符收为 token；之后由 token 唯一负责释放。
-  - `netLocalAddr(fd: Long, part: Int): Long`：读 owner 私有的只读描述符副本（见下）；`part = 0` 返回
-    `family << 16 | port` 或负状态码（IPv6 非零 scope id 返回 Unsupported），`part = 1`/`2` 返回地址的高、低
-    64 位字。过渡形状：交接清单 C8（借出被借用形参或 `this` 的 MoveOnly 字段）落地后改回借用 token。
+  - `netLocalAddr(h: NetHandle, inout raw: Array<UByte>): Int`：共享借用 token、独占借用调用方的地址数组，
+    一次 getsockname 读出完整本端地址；返回 0 或负状态码（IPv6 非零 scope id 返回 Unsupported），状态与地址
+    数据分开交回。成功时 `raw[0]` 为 4 或 6，`raw[1..3)` 为网络序端口，其后为网络序地址（IPv4 4 字节、IPv6
+    16 字节）；数组短于 19 字节时不做系统调用、不写数组并返回 InvalidInput。入口不保留任一借用。
   - `netClose(own h: NetHandle): Int`：消费 token，恰好一次调用宿主 close；不对 EINTR 重试。
-  - 形状取舍：全部原语只收发标量与 token，不在后端构造 `Result`、不写 `inout` 数组元素（后者属 E2/E3 缺口
-    C2），失败分支没有活 token，因而不依赖条件 close。描述符以整数存在于授权源的 `netTcpOpen`→`netAdopt`
-    之间，另有一份由 `TcpListener` 私有只读字段持有的副本，只供 `netLocalAddr` 读取；关闭权只在 token，
-    `close` 消费整个 owner，副本随之不可达。两者用户源都无法触达。
+  - 形状取舍：原语只收发标量、token 与 `netLocalAddr` 的独占地址数组，不在后端构造 `Result`；源码不逐元素
+    写 `inout` 数组（E2/E3 缺口 C2），地址字节由受信任入口一次写入。失败分支没有活 token，因而不依赖条件
+    close。描述符只以整数存在于授权源的 `netTcpOpen`→`netAdopt` 之间，之后关闭权与读取都经 token；用户源
+    无法触达。
+  - 借用边界（C8）：`TcpListener.localAddr()` 只把 `this.handle` 共享借给授权源私有函数
+    `netReadLocalAddr(handle: NetHandle)`，后者再把同一借用与局部数组交给 `netLocalAddr`。子借用在调用结束时
+    归还，父 owner 之后可再借、显式 close；借来的 token 不能被消费、返回、装进新 owner（L0133），非 own
+    方法不能取走字段（L0132）。Refine 准入只为 `NetHandle` 的 Borrow 形参新增一类，用户源无法命名该类型。
   - `NetHandle` 不可比较、不可跨线程传递（与 `Thread` 相同，NET0 不需要）、不可构造。
 - **公开表面**（`koven/net/net.ko`，Koven 源码）：`IpAddr`、`SocketAddr`、`NetErrorKind`、`NetError`、
-  `TcpListener`。`TcpListener` 是持有私有 `NetHandle` 字段与私有描述符副本的 value class；`own fun close()`
+  `TcpListener`。`TcpListener` 是只持有私有 `NetHandle` 字段的 value class；`own fun close()`
   解构 `this` 后把 token 交给 `netClose`，再把状态码映射为 `NetError`。用户无法命名 `NetHandle`，
   私有字段不可解构，因此无法伪造或取出 token。
 - **平台适配层**：`lang-codegen/src/llvm/runtime/net.rs`（含 Linux/macOS 的 sockaddr 布局、errno 访问与
@@ -115,9 +120,9 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 - ~~`netTcpListen` 的返回形状~~ 已裁定（2026-12-12）：改为 `netTcpOpen` 返回描述符或负状态码、`netAdopt`
   收为 token（§3）。实测 Refine 不准入 `Result` 携带 MoveOnly 载荷的 `?`/`.value`（交接清单 C7），且后端
   构造 `Result` 与 `inout` 数组写元素都会引入额外缺口；选择不改变公开表面。
-- ~~`localAddr` 借用 token~~ 已裁定（用户 2026-12-12 选 2）：`TcpListener` 私有存一份只读描述符副本，
-  `netLocalAddr` 收 `Long`（§3）。原因：借出被借用 `this` 的 MoveOnly 字段走 Compatibility（交接清单 C8），
-  而兼容路径不接 net 原语。C8 落地后改回 `netLocalAddr(borrow h: NetHandle, part)`。
+- ~~`localAddr` 借用 token~~ 已裁定并落地：用户 2026-12-12 选 2，先用私有只读描述符副本过渡；C8（SPEC-0932）
+  合入后，用户 2026-12-13 决定 Socket 线改为借用 `NetHandle` 的受信任入口并去掉副本，`localAddr()` 一次读取
+  完整地址、状态与数据分开返回，放开准入前验证子借用结束、父借用仍有效、不能转成 own（§3）。
 
 ## 10. 验证记录
 
@@ -148,3 +153,8 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 | close/EINTR，Linux 故障注入（`strace -e inject=close:error=EINTR`，只对第 3 次起的 socket close 注入） | 通过 | 注入使系统调用不执行、fd 仍打开：每个 fd 只 close 一次、不重试，程序继续，下一轮 `socket` 取得新号 4、5，退出 0。注入模拟的是“EINTR 且未释放”，与 Linux 实际语义（EINTR 时 fd 已释放）不同，只证明不重试 |
 | close/EINTR，macOS arm64 | 未执行 | 没有 macOS 宿主；CI 只跑通过/失败，不采集 fd 状态 |
 | 本片程序与 `net.ko` 逐函数路由 | 全部 Refine | 本地插桩（不提交）观察 |
+| C8（2026-12-13，main aa33e311c 上）：`cargo test -p lang-frontend --test net_frontend_types` | 7 passed | 子借用结束后父 owner 可再借再关；借来 token 被消费、返回、重包装为 L0133，非 own 方法取字段为 L0132，关闭后再借为 L0131 |
+| C8：`cargo test -p lang-codegen --lib net_` | 4 passed | `LocalAddr` 的 token loan 已归还时 LoanInactive；借用未归还就 close 为 OwnerLoanConflict；共享数组、独占 token、Long 结果为合同错误 |
+| C8：`cargo test -p lang-cli --test native_cli net_` | 10 passed | 新增 `local_addr_borrow_ends_and_the_listener_stays_usable`：借用形参内连读两次、调用方再读、显式 close、同端口重绑，`RLIMIT_NOFILE=32` 下 64 轮全成功 |
+| C8：`cargo test -p lang-frontend`；`-p lang-codegen --lib`；`-p lang-lsp -p lang-std -p lang-codegen-kernel` | 4549／4126／343 passed | — |
+| C8：验收程序逐函数路由 | 23 个函数全部 Refine | 本地插桩（不提交）观察 |

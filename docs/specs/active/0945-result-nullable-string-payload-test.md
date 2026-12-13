@@ -47,4 +47,6 @@ Refine 的 `nullable_equality_binary` 对 nullable String 字段投影走借用�
 | 实现后绿（CLI） | 同上 | 2/2；单文件与 `package app` 项目两入口，`k=0` 输出 `eof`、`k=1` 输出 `line`，`!= null` 与 `Err` 侧同类形态输出正确 |
 | 实现后绿（Refine） | 同上 | 1/1；`== null`、`!= null`、`Err` 侧均经 Refine 路由，借用活动载荷位置，无 `NullableTake` |
 
+合入含 SPEC-0944 的 main 后，删除[已知限制页](../../tutorials/known-limitations.md)的 `nullable-string-payload-test` 条目及清单行。该条原限制源码经本分支 `kovenc run` 输出 `eof` 并退出 0；`scripts/check_known_limitations.py` 用本分支 kovenc 复现其余 3 条。
+
 交付候选的 Linux / macOS CI 结果另记于 PR。

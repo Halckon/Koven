@@ -2,7 +2,7 @@
 
 > **性质**：教程入口 · **状态**：current · **读取时机**：学习可执行的 Koven 示例时 · **唯一真源**：本目录
 
-[当前 Koven tour](koven-tour.md)依据[现行 Guide](../guide/README.md)，以可执行示例展示已验的能力组合。教程具名示例的源码存放在 Markdown。
+[当前 Koven tour](koven-tour.md)依据[现行 Guide](../guide/README.md)，以可执行示例展示已验的能力组合。符合 Guide 但原生后端尚不能编译的写法及绕行方式见[已知限制](known-limitations.md)，由 `scripts/check_known_limitations.py` 逐条实测。教程具名示例的源码存放在 Markdown。
 `examples.json` 保存这些示例的完整输出合同，`scripts/check_tutorial.py` 使用真实 CLI 验收。
 跨文件合同按路径引用本页 fence ID，自动生成现行 project manifest；源码不在 JSON 重复。
 定向验收可重复传入 `--example ID`。CI 默认选择 27 个正例和 5 个负例，共 43 组执行合同（第 23 项 `numbers-and-text` 见 SPEC-0888，第 24 项 `equatable-bound` 见 SPEC-0899，第 25–27 项 `safe-call`、`file-io`、`thread-channel` 见 SPEC-0937）。

@@ -472,15 +472,14 @@ impl Builder<'_, '_> {
             (StandardPrimitiveKind::NetAdopt, [descriptor]) => ROp::Net(NetCall::Adopt {
                 descriptor: self.text_index_slot(*descriptor, span)?,
             }),
-            (StandardPrimitiveKind::NetLocalAddr, [descriptor, part]) => {
-                ROp::Net(NetCall::LocalAddr {
-                    descriptor: self.text_index_slot(*descriptor, span)?,
-                    part: self.text_index_slot(*part, span)?,
-                })
-            }
             (StandardPrimitiveKind::NetClose, [handle]) => {
                 ROp::Net(NetCall::Close { handle: *handle })
             }
+            // token 与地址数组都以 loan 交付，不读出为值。
+            (StandardPrimitiveKind::NetLocalAddr, [handle, raw]) => ROp::Net(NetCall::LocalAddr {
+                handle: *handle,
+                raw: *raw,
+            }),
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);
