@@ -50,6 +50,8 @@ fn assert_stream_write_contract(stream: StandardStream) {
         channels: None,
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         files: None,
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        nets: None,
     };
     let wrapper = llvm.add_function(
         "koven_test_stdout_write",

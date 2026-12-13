@@ -390,9 +390,13 @@ impl Checker<'_, '_> {
                             .is_some()
             );
             let value_field = !multi_hop && self.borrowed_value_class_field(call, value, parameter);
+            let class_field = self.field_loan_receiver(root, !multi_hop) == Some(parameter);
+            let imported_field = !multi_hop
+                && !has_control_transfer
+                && self.has_imported_field_argument(call, value, projection, class_field);
             (
-                self.field_loan_receiver(root, !multi_hop) == Some(parameter) || value_field,
-                value_field,
+                class_field || value_field || imported_field,
+                imported_field || value_field,
             )
         };
         let owned = self.inputs.owned;
@@ -567,6 +571,13 @@ impl Checker<'_, '_> {
             let active = self.borrowed_cases.contains(&field.case);
             self.migrated |= active;
             return active.then_some(field_ty);
+        }
+        if allow_local_root
+            && self.inputs.owned_local_result_class_payload(id, field_ty) == Some(projection)
+            && self.borrowed_enum_payload(projection) == Some(true)
+        {
+            self.migrated = true;
+            return Some(field_ty);
         }
         let parent_ty = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(declaration) => {

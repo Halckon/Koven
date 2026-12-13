@@ -244,6 +244,8 @@ fn members_for_intrinsic(
                 format_nullable(&elem),
             )]
         }
+        // SPEC-0927：release token 只在授权 net 源内可见，没有成员。
+        IntrinsicTypeConstructor::NetHandle => Vec::new(),
     }
 }
 

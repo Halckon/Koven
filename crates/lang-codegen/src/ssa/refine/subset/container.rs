@@ -370,7 +370,7 @@ impl Checker<'_, '_> {
         self.inputs.typed.element_place(self.id(root)).is_some()
     }
 
-    /// `xs[i] = v` on an owned local mutable container (`Array<T>` or `MutableList<T>`).
+    /// `xs[i] = v` on an owned mutable container or a supported Inout Array formal.
     pub(super) fn element_assignment(
         &mut self,
         assignment: ExpressionId,
@@ -390,14 +390,19 @@ impl Checker<'_, '_> {
             return false;
         };
         let element_ty = self.c(place_desc.element_type());
+        let inout_array = self
+            .inputs
+            .inout_array_element_formal(target_id)
+            .is_some_and(|owner| self.known.contains(&owner));
         if !place_desc.is_mutable()
             || place_desc.receiver().source_unit() != self.inputs.source_unit
             || place_desc.index().source_unit() != self.inputs.source_unit
             || self.unit(element_ty)
             || self.container_element(container_ty) != Some(element_ty)
-            || self
-                .named_container_owner(place_desc.receiver().expression(), container_ty, false)
-                .is_none()
+            || (!inout_array
+                && self
+                    .named_container_owner(place_desc.receiver().expression(), container_ty, false)
+                    .is_none())
         {
             return false;
         }
@@ -417,13 +422,25 @@ impl Checker<'_, '_> {
             facts.is_empty()
         };
         let index = place_desc.index().expression();
-        if !drop_ok
-            || !self.is_int_index(index)
-            || !self.expression(index)
-            || !self.adaptable_element(value, element_ty)
-            || !self.expression(value)
-        {
+        if !drop_ok || !self.is_int_index(index) || !self.expression(index) {
             return false;
+        }
+        // The ordinary builder evaluates the index first and exits before
+        // demanding an RHS value. The unreachable RHS may have no call facts.
+        let exits_before_replacement = inout_array
+            && self.inputs.typed.expression_falls_through(self.id(index)) == Some(false);
+        if !exits_before_replacement {
+            let replacement_supported = self.adaptable_element(value, element_ty)
+                || (inout_array
+                    && self.expression_type(value).is_some_and(|ty| {
+                        matches!(
+                            self.kind(ty),
+                            Some(UnitTypeKind::Builtin(BuiltinType::Nothing))
+                        )
+                    }));
+            if !replacement_supported || !self.expression(value) {
+                return false;
+            }
         }
         self.element_replacements.insert(assignment_id);
         self.migrated = true;
@@ -644,7 +661,7 @@ impl Checker<'_, '_> {
         mode_ok.then_some(symbol)
     }
 
-    fn named_container_binding(
+    pub(super) fn named_container_binding(
         &self,
         expression: ExpressionId,
         container_ty: UnitTypeId,

@@ -69,9 +69,16 @@ impl Checker<'_> {
         let (parameters, result) = kind.signature();
         let parameters = parameters
             .iter()
-            .map(|shape| MappedParameter {
+            .enumerate()
+            .map(|(index, shape)| MappedParameter {
                 name: None,
-                mode: ParameterMode::Borrow,
+                mode: if kind.consumes_operands() {
+                    ParameterMode::Value
+                } else if kind.exclusive_operand(index) {
+                    ParameterMode::Inout
+                } else {
+                    ParameterMode::Borrow
+                },
                 ty: self.text_operand_type(*shape),
                 span: None,
             })
@@ -133,6 +140,10 @@ impl Checker<'_> {
                     arguments: vec![element],
                 })
             }
+            PrimitiveOperandType::NetHandle => self.types.intern(TypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::NetHandle,
+                arguments: Vec::new(),
+            }),
         }
     }
 }

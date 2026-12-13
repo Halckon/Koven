@@ -12,9 +12,15 @@ def check_results(needs, event, ref, reuse_verified=False):
     if changes.get("result") != "success":
         return ["changes must succeed before any skipped gate can be accepted"]
     outputs = changes.get("outputs", {})
-    for name in ("docs", "rust", "editors", "preview"):
+    for name in ("docs", "rust", "editors", "preview", "macos"):
         if outputs.get(name) not in ("true", "false"):
             errors.append(f"changes.{name} is missing or invalid")
+    if outputs.get("host_policy_version") != "1":
+        errors.append("changes.host_policy_version is missing or unsupported")
+    manual_or_scheduled = event in ("workflow_dispatch", "schedule")
+    macos = outputs.get("macos") == "true"
+    if manual_or_scheduled and not macos:
+        errors.append("full regression requires macOS")
     if errors:
         return errors
     reuse = outputs.get("reuse", "false")
@@ -23,14 +29,16 @@ def check_results(needs, event, ref, reuse_verified=False):
     if reuse == "true" and (event != "pull_request" or not reuse_verified):
         return ["code CI reuse requires independently verified same-PR evidence"]
     reused = reuse == "true"
-    force = ref == "refs/heads/main" or event == "workflow_dispatch"
+    force = ref == "refs/heads/main" or manual_or_scheduled
     rust = outputs["rust"] == "true" or outputs["preview"] == "true" or force
-    full = rust and (event in ("pull_request", "workflow_dispatch") or ref == "refs/heads/main")
+    full = rust and (event == "pull_request" or force)
     preview = (outputs["preview"] == "true" or force) and full
     required = {"rust-size": True, "dependencies": True, "docs": outputs["docs"] == "true" or force or event == "pull_request", "fmt": rust,
                 "clippy": full, "test": full, "test-d10": full, "test-e2": full, "editors": outputs["editors"] == "true" or force}
-    required.update(dict.fromkeys(("preview-macos-produce", "preview-linux-produce",
-                                   "preview-macos-consume", "preview-linux-consume"), preview))
+    required["test-macos-d10-e2"] = full and macos
+    for phase in ("produce", "consume"):
+        required[f"preview-linux-{phase}"] = preview
+        required[f"preview-macos-{phase}"] = preview and macos
     if reused:
         for name in required:
             if name not in ("docs", "rust-size", "dependencies"):
@@ -40,6 +48,11 @@ def check_results(needs, event, ref, reuse_verified=False):
         actual = needs.get(name, {}).get("result")
         if actual != expected:
             errors.append(f"{name}: expected {expected}, got {actual}")
+    if required["test-macos-d10-e2"]:
+        suites = needs.get("test-macos-d10-e2", {}).get("outputs", {})
+        for suite in ("d10", "e2"):
+            if suites.get(suite) != "success":
+                errors.append(f"test-macos-d10-e2.{suite}: expected success")
     return errors
 
 

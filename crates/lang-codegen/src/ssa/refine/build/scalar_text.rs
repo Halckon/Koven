@@ -15,7 +15,10 @@ use lang_frontend::{
 use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{CheckedArithmeticOperator, EntityType, FileCall, LoanKind, ScalarConstant, SsaTypeId},
+    model::{
+        CheckedArithmeticOperator, EntityType, FileCall, LoanKind, NetCall, ScalarConstant,
+        SsaTypeId,
+    },
     refine::body::{RAbort, ROp, RTerm, Slot},
 };
 
@@ -458,6 +461,25 @@ impl Builder<'_, '_> {
             (StandardPrimitiveKind::File(operation), operands) => {
                 ROp::File(self.file_call(operation, operands, span)?)
             }
+            // SPEC-0927：标量实参读出为值；`netClose` 的句柄是按值交付的 owned slot。
+            (StandardPrimitiveKind::NetTcpOpen, [high, low, family_port]) => {
+                ROp::Net(NetCall::TcpOpen {
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetAdopt, [descriptor]) => ROp::Net(NetCall::Adopt {
+                descriptor: self.text_index_slot(*descriptor, span)?,
+            }),
+            (StandardPrimitiveKind::NetClose, [handle]) => {
+                ROp::Net(NetCall::Close { handle: *handle })
+            }
+            // token 与地址数组都以 loan 交付，不读出为值。
+            (StandardPrimitiveKind::NetLocalAddr, [handle, raw]) => ROp::Net(NetCall::LocalAddr {
+                handle: *handle,
+                raw: *raw,
+            }),
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);

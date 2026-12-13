@@ -84,3 +84,49 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
         assert!(matches!(result, B(builtin) if builtin == expected));
     }
 }
+
+/// SPEC-0927：socket 原语只交换标量、`NetHandle` token 与 `netLocalAddr` 的地址数组；只有
+/// `netAdopt` 产出 token，只有 `netClose` 消费 token；`netLocalAddr` 共享借用 token、独占借用
+/// 地址数组，只返回状态码。
+#[test]
+fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
+    use super::BuiltinType::{Int, Long};
+    use PrimitiveOperandType::{Builtin as B, Bytes, NetHandle};
+    for kind in [
+        StandardPrimitiveKind::NetTcpOpen,
+        StandardPrimitiveKind::NetAdopt,
+        StandardPrimitiveKind::NetLocalAddr,
+        StandardPrimitiveKind::NetClose,
+    ] {
+        let (params, result) = kind.signature();
+        assert!(!params.is_empty() && params.len() <= 3);
+        let local_addr = kind == StandardPrimitiveKind::NetLocalAddr;
+        assert_eq!(
+            params.iter().any(|param| matches!(param, Bytes)),
+            local_addr
+        );
+        assert_eq!(kind.exclusive_operand(1), local_addr);
+        assert!(!kind.exclusive_operand(0));
+        let takes_token = params.iter().any(|param| matches!(param, NetHandle));
+        assert_eq!(
+            takes_token,
+            matches!(
+                kind,
+                StandardPrimitiveKind::NetClose | StandardPrimitiveKind::NetLocalAddr
+            )
+        );
+        assert_eq!(
+            matches!(result, NetHandle),
+            kind == StandardPrimitiveKind::NetAdopt
+        );
+        assert_eq!(
+            kind.consumes_operands(),
+            kind == StandardPrimitiveKind::NetClose
+        );
+        if kind == StandardPrimitiveKind::NetClose || local_addr {
+            assert!(matches!(result, B(Int)));
+        } else if kind != StandardPrimitiveKind::NetAdopt {
+            assert!(matches!(result, B(Long)));
+        }
+    }
+}

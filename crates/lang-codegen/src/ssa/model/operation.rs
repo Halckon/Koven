@@ -58,6 +58,9 @@ pub(crate) enum Operation {
     },
     /// SPEC-0926: `koven.io.File` host primitive; String/bytes operands are shared loans.
     File(FileCall<LoanId, ValueId>),
+    /// SPEC-0927: `koven.net` host primitive; a borrowed `NetHandle` is a shared loan,
+    /// `Close` consumes its handle value.
+    Net(NetCall<LoanId, ValueId>),
     /// Strictly scan an active shared Array<UByte> loan; -1 means valid UTF-8.
     Utf8ErrorOffset {
         source: LoanId,
@@ -613,6 +616,12 @@ impl Operation {
                 .map(EntityId::Loan)
                 .chain(call.values().into_iter().map(EntityId::Value))
                 .collect(),
+            Self::Net(call) => call
+                .loans()
+                .into_iter()
+                .map(EntityId::Loan)
+                .chain(call.values().into_iter().map(EntityId::Value))
+                .collect(),
             Self::Binary { left, right, .. }
             | Self::CheckedArithmetic { left, right, .. }
             | Self::IntegerBitwise { left, right, .. }
@@ -892,3 +901,7 @@ mod map_with_tests;
 #[path = "operation/file.rs"]
 mod file;
 pub(crate) use file::FileCall;
+
+#[path = "operation/net.rs"]
+mod net;
+pub(crate) use net::NetCall;

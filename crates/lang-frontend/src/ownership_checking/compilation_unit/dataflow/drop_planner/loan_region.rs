@@ -10,6 +10,113 @@ pub(super) struct AdmissionIndex {
     pub(super) loans: BTreeMap<UnitExpressionId, Vec<usize>>,
 }
 
+impl AdmissionIndex {
+    // Planner holds a shared reference to the checked source. Fact appends and
+    // rollback finish before this snapshot; replay planners share the same cell.
+    pub(super) fn get<'cell>(
+        cell: &'cell std::cell::OnceCell<Self>,
+        checker: &Checker<'_>,
+    ) -> &'cell Self {
+        cell.get_or_init(|| {
+            let mut calls = BTreeMap::new();
+            for &item in checker.parsed.roots() {
+                let Ok(node) = checker.parsed.ast().items().get(item) else {
+                    continue;
+                };
+                let Item::Function { name, form, .. } = node.payload() else {
+                    continue;
+                };
+                if checker.receiver_context(*name).is_some() {
+                    continue;
+                }
+                let expressions = match form {
+                    FunctionForm::Explicit {
+                        body: FunctionBody::Expression { expression, .. },
+                        ..
+                    } => Some(vec![*expression]),
+                    FunctionForm::ImplicitUnitBlock(body)
+                    | FunctionForm::Explicit {
+                        body: FunctionBody::Block(body),
+                        ..
+                    } => checker
+                        .parsed
+                        .ast()
+                        .statements()
+                        .get(*body)
+                        .ok()
+                        .and_then(|node| {
+                            let Statement::Block { elements } = node.payload() else {
+                                return None;
+                            };
+                            elements
+                                .iter()
+                                .map(|id| {
+                                    let node = checker.parsed.ast().statements().get(*id).ok()?;
+                                    if let Statement::Expression { expression } = node.payload() {
+                                        Some(*expression)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect::<Option<Vec<_>>>()
+                        }),
+                    _ => None,
+                };
+                let Some(expressions) = expressions else {
+                    continue;
+                };
+                if expressions.iter().all(|id| {
+                    checker
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(*id)
+                        .is_ok_and(|node| matches!(node.payload(), Expression::Call { .. }))
+                }) {
+                    for id in expressions {
+                        calls.insert(id.index(), UnitItemId::new(checker.source_unit, item));
+                    }
+                }
+            }
+            let loan_base = checker.source_loan_base;
+            let receiver_base = checker.source_receiver_base;
+            let source_loans = checker
+                .loans
+                .get(loan_base..)
+                .expect("loan rollback must preserve the preceding source prefix");
+            let source_receivers = checker
+                .receiver_facts
+                .get(receiver_base..)
+                .expect("receiver rollback must preserve the preceding source prefix");
+            let mut loans = BTreeMap::<_, Vec<_>>::new();
+            // The admission users still dereference global aggregate
+            // ordinals, not an index into these current-source slices.
+            for (offset, loan) in source_loans.iter().enumerate() {
+                #[cfg(test)]
+                source_index_work::visit(0);
+                loans
+                    .entry(loan.call())
+                    .or_default()
+                    .push(loan_base + offset);
+            }
+            let mut receivers = BTreeMap::<_, Vec<_>>::new();
+            for (offset, receiver) in source_receivers.iter().enumerate() {
+                #[cfg(test)]
+                source_index_work::visit(1);
+                receivers
+                    .entry(receiver.call())
+                    .or_default()
+                    .push(receiver_base + offset);
+            }
+            AdmissionIndex {
+                receivers,
+                callables: calls,
+                loans,
+            }
+        })
+    }
+}
+
 impl DropPlanner<'_, '_> {
     pub(super) fn enter_loan_region(&mut self, call: ExpressionId, state: &ValueState) -> usize {
         let mut callable = self
@@ -53,107 +160,7 @@ impl DropPlanner<'_, '_> {
     }
 
     pub(super) fn loan_region_index(&self) -> &AdmissionIndex {
-        self.loan_region_index.get_or_init(|| {
-            let mut calls = BTreeMap::new();
-            for &item in self.checker.parsed.roots() {
-                let Ok(node) = self.checker.parsed.ast().items().get(item) else {
-                    continue;
-                };
-                let Item::Function { name, form, .. } = node.payload() else {
-                    continue;
-                };
-                if self.checker.receiver_context(*name).is_some() {
-                    continue;
-                }
-                let expressions = match form {
-                    FunctionForm::Explicit {
-                        body: FunctionBody::Expression { expression, .. },
-                        ..
-                    } => Some(vec![*expression]),
-                    FunctionForm::ImplicitUnitBlock(body)
-                    | FunctionForm::Explicit {
-                        body: FunctionBody::Block(body),
-                        ..
-                    } => self
-                        .checker
-                        .parsed
-                        .ast()
-                        .statements()
-                        .get(*body)
-                        .ok()
-                        .and_then(|node| {
-                            let Statement::Block { elements } = node.payload() else {
-                                return None;
-                            };
-                            elements
-                                .iter()
-                                .map(|id| {
-                                    let node =
-                                        self.checker.parsed.ast().statements().get(*id).ok()?;
-                                    if let Statement::Expression { expression } = node.payload() {
-                                        Some(*expression)
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .collect::<Option<Vec<_>>>()
-                        }),
-                    _ => None,
-                };
-                let Some(expressions) = expressions else {
-                    continue;
-                };
-                if expressions.iter().all(|id| {
-                    self.checker
-                        .parsed
-                        .ast()
-                        .expressions()
-                        .get(*id)
-                        .is_ok_and(|node| matches!(node.payload(), Expression::Call { .. }))
-                }) {
-                    for id in expressions {
-                        calls.insert(id.index(), UnitItemId::new(self.checker.source_unit, item));
-                    }
-                }
-            }
-            let loan_base = self.checker.source_loan_base;
-            let receiver_base = self.checker.source_receiver_base;
-            let source_loans = self
-                .checker
-                .loans
-                .get(loan_base..)
-                .expect("loan rollback must preserve the preceding source prefix");
-            let source_receivers = self
-                .checker
-                .receiver_facts
-                .get(receiver_base..)
-                .expect("receiver rollback must preserve the preceding source prefix");
-            let mut loans = BTreeMap::<_, Vec<_>>::new();
-            // The admission users still dereference global aggregate
-            // ordinals, not an index into these current-source slices.
-            for (offset, loan) in source_loans.iter().enumerate() {
-                #[cfg(test)]
-                source_index_work::visit(0);
-                loans
-                    .entry(loan.call())
-                    .or_default()
-                    .push(loan_base + offset);
-            }
-            let mut receivers = BTreeMap::<_, Vec<_>>::new();
-            for (offset, receiver) in source_receivers.iter().enumerate() {
-                #[cfg(test)]
-                source_index_work::visit(1);
-                receivers
-                    .entry(receiver.call())
-                    .or_default()
-                    .push(receiver_base + offset);
-            }
-            AdmissionIndex {
-                receivers,
-                callables: calls,
-                loans,
-            }
-        })
+        AdmissionIndex::get(&self.loan_region_index, self.checker)
     }
 
     fn loan_region_expected(

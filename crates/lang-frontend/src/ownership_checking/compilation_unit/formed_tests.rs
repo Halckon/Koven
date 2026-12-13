@@ -496,3 +496,22 @@ mod read_only_environment;
 mod read_only_environment_transfer;
 
 pub(super) mod nested_list_range;
+
+#[test]
+fn ordinary_sources_do_not_increase_unit_fact_checks() {
+    let a = format!("package a\n{BODY}");
+    let b = format!("package b\n{BODY}");
+    let checks = |texts: &[(&str, &str)]| {
+        let fixture = Fixture::new(texts);
+        let before = CompilationUnitTypes::fact_check_count();
+        fixture.shared().validate().unwrap();
+        CompilationUnitTypes::fact_check_count() - before
+    };
+    let single = checks(&[("a/a.ko", &a)]);
+    let pair = checks(&[("a/a.ko", &a), ("b/b.ko", &b)]);
+    assert!(single > 0);
+    assert_eq!(
+        single, pair,
+        "extra sources must not rescan unit type facts"
+    );
+}
