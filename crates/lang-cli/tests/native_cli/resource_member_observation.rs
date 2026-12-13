@@ -102,3 +102,60 @@ fn conditional_resource_fallible_member_observation_does_not_permit_reuse_after_
         );
     }
 }
+
+#[test]
+fn conditional_resource_nested_request_preserves_release_and_excludes_effectful_inputs() {
+    let nested = PROGRAM
+        .replace(
+            "value class Request(",
+            "enum class Shape { V4(a: UByte, b: UByte) }\nvalue class Request(val origin: Shape, ",
+        )
+        .replace("work(request: Request", "work(request: Boolean")
+        .replace(
+            "Lease.acquire(request)",
+            "Lease.acquire(Request(Shape.V4(1u, 2u), request))",
+        )
+        .replace("work(Request(true)", "work(true")
+        .replace("work(Request(false)", "work(false");
+    for output in ordinary_entries(&nested, "run") {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, b"release\nerr 11\nretain\njoin\nrelease\nok\nclose\nrelease\njoin\nok\nrelease\nerr 7\n", "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+    let effect = nested
+        .replace(
+            "fun work(",
+            "fun side(): UByte { println(\"side\"); return 1u }\nfun work(",
+        )
+        .replace("Shape.V4(1u,", "Shape.V4(side(),");
+    for output in ordinary_entries(&effect, "check") {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn conditional_resource_user_source_named_like_standard_is_not_trusted() {
+    let dir = TestDirectory::create();
+    fs::create_dir_all(dir.join("koven-std/koven/net/demo")).unwrap();
+    let source = dir.join("koven-std/koven/net/demo/net.ko");
+    let program = PROGRAM.replace("Lease", "TcpListener");
+    fs::write(&source, format!("package koven.net.demo\n{program}")).unwrap();
+    let manifest = dir.join("project.toml");
+    fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"not-standard\"\nsource-roots = [\"koven-std\"]\n").unwrap();
+    let single = run([OsStr::new("check"), source.as_os_str()]);
+    assert!(single.status.success(), "{single:?}");
+    let project = run([
+        OsStr::new("check"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+    ]);
+    assert_eq!(project.status.code(), Some(2), "{project:?}");
+    assert!(
+        String::from_utf8_lossy(&project.stderr).contains("deferred codegen facts"),
+        "{project:?}"
+    );
+}
