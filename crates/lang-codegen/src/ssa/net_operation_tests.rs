@@ -1,10 +1,12 @@
-//! SPEC-0927：`Operation::Net` 的类型合同、`NetHandle` 的 MoveOnly 所有权与渲染。
+//! SPEC-0927：`Operation::Net` 的类型合同、`NetHandle` 的 MoveOnly 所有权、`LocalAddr` 的
+//! loan 边界与渲染。
 use lang_frontend::source::SourceMap;
 
 use super::{
     model::{
-        BlockId, EntityId, EntityType, Function, NetCall, Operation, Origin, Program,
-        ScalarConstant, SsaTypeId, SsaTypeKind, TerminatorKind, ValueId,
+        BlockId, EntityId, EntityType, Function, LoanId, LoanKind, NetCall, Operation, Origin,
+        Program, ScalarConstant, SequentialContainerKind, SsaTypeId, SsaTypeKind, TerminatorKind,
+        ValueId,
     },
     render::render_program,
     verify::{VerifyErrorKind, verify_program},
@@ -39,18 +41,62 @@ fn value(entity: EntityId) -> ValueId {
     value
 }
 
+/// 借出 `owner` 的根位置；`ended` 时随即归还。
+fn borrow(
+    function: &mut Function,
+    block: BlockId,
+    owner: ValueId,
+    (target, kind): (SsaTypeId, LoanKind),
+    origin: &Origin,
+) -> LoanId {
+    let EntityId::Place(place) = append(
+        function,
+        block,
+        Operation::RootPlace { owner },
+        vec![EntityType::Place(target)],
+        origin,
+    )[0] else {
+        panic!("expected place")
+    };
+    let EntityId::Loan(loan) = append(
+        function,
+        block,
+        Operation::BorrowBegin { place, kind },
+        vec![EntityType::Loan { kind, target }],
+        origin,
+    )[0] else {
+        panic!("expected loan")
+    };
+    loan
+}
+
+fn end(function: &mut Function, block: BlockId, loan: LoanId, origin: &Origin) {
+    append(
+        function,
+        block,
+        Operation::BorrowEnd { loan },
+        vec![],
+        origin,
+    );
+}
+
 struct Types {
     long: SsaTypeId,
     int: SsaTypeId,
     handle: SsaTypeId,
+    bytes: SsaTypeId,
 }
 
-/// 一段 open → adopt → localAddr → close 的函数；`shape` 指定一处破坏。
+/// 一段 open → adopt → localAddr（借 token 与数组）→ 归还 → close 的函数；`shape` 指定一处破坏。
 fn net_program(shape: &str) -> Program {
     let origin = origin();
     let mut program = Program::default();
     let id = program.add_module("net");
     let module = program.module_mut(id).unwrap();
+    let byte = module.intern_type(SsaTypeKind::Integer {
+        bits: 8,
+        signed: false,
+    });
     let types = Types {
         long: module.intern_type(SsaTypeKind::Integer {
             bits: 64,
@@ -61,6 +107,10 @@ fn net_program(shape: &str) -> Program {
             signed: true,
         }),
         handle: module.intern_type(SsaTypeKind::NetHandle),
+        bytes: module.intern_type(SsaTypeKind::SequentialContainer {
+            kind: SequentialContainerKind::Array,
+            element: byte,
+        }),
     };
     let id = module
         .add_function("main", Vec::new(), origin.clone())
@@ -89,15 +139,6 @@ fn net_program(shape: &str) -> Program {
         },
         4 << 16,
     );
-    let part = constant(
-        function,
-        if shape == "local-long-part" {
-            types.long
-        } else {
-            types.int
-        },
-        0,
-    );
     let fd = value(
         append(
             function,
@@ -124,14 +165,72 @@ fn net_program(shape: &str) -> Program {
             &origin,
         )[0],
     );
+    let raw = value(
+        append(
+            function,
+            entry,
+            Operation::ContainerConstruct {
+                container: types.bytes,
+                elements: vec![],
+            },
+            vec![EntityType::Value(types.bytes)],
+            &origin,
+        )[0],
+    );
+    let token = borrow(
+        function,
+        entry,
+        handle,
+        (
+            types.handle,
+            if shape == "local-exclusive-handle" {
+                LoanKind::Exclusive
+            } else {
+                LoanKind::Shared
+            },
+        ),
+        &origin,
+    );
+    let buffer = borrow(
+        function,
+        entry,
+        raw,
+        (
+            types.bytes,
+            if shape == "local-shared-raw" {
+                LoanKind::Shared
+            } else {
+                LoanKind::Exclusive
+            },
+        ),
+        &origin,
+    );
+    if shape == "local-ended" {
+        end(function, entry, token, &origin);
+    }
     append(
         function,
         entry,
         Operation::Net(NetCall::LocalAddr {
-            descriptor: if shape == "local-handle" { handle } else { fd },
-            part,
+            handle: token,
+            raw: buffer,
         }),
-        vec![EntityType::Value(types.long)],
+        vec![EntityType::Value(if shape == "local-long-result" {
+            types.long
+        } else {
+            types.int
+        })],
+        &origin,
+    );
+    end(function, entry, buffer, &origin);
+    if shape != "local-ended" && shape != "close-while-borrowed" {
+        end(function, entry, token, &origin);
+    }
+    append(
+        function,
+        entry,
+        Operation::Drop { owner: raw },
+        vec![],
         &origin,
     );
     match shape {
@@ -203,8 +302,9 @@ fn net_operation_contract_rejects_wrong_scalar_and_token_types() {
     for shape in [
         "open-long-port",
         "adopt-long",
-        "local-long-part",
-        "local-handle",
+        "local-shared-raw",
+        "local-exclusive-handle",
+        "local-long-result",
         "close-descriptor",
     ] {
         let errors = verify_program(&net_program(shape)).expect_err(shape);
@@ -226,6 +326,29 @@ fn net_close_consumes_the_move_only_token() {
             .errors
             .iter()
             .any(|error| matches!(error.kind, VerifyErrorKind::ValueUnavailable { .. })),
+        "{errors:?}"
+    );
+}
+
+/// C8：`LocalAddr` 只在 token 借用活跃时可调用；借用未归还时 token 不能被 `Close` 消费，
+/// 归还后父 owner 仍可关闭（`net_operations_verify_and_render_deterministically` 的正例）。
+#[test]
+fn net_local_addr_loans_end_before_the_token_is_consumed() {
+    let errors = verify_program(&net_program("local-ended")).expect_err("ended token loan");
+    assert_diagnostic!(
+        errors
+            .errors
+            .iter()
+            .any(|error| matches!(error.kind, VerifyErrorKind::LoanInactive { .. })),
+        "{errors:?}"
+    );
+    let errors =
+        verify_program(&net_program("close-while-borrowed")).expect_err("close while borrowed");
+    assert_diagnostic!(
+        errors
+            .errors
+            .iter()
+            .any(|error| matches!(error.kind, VerifyErrorKind::OwnerLoanConflict { .. })),
         "{errors:?}"
     );
 }

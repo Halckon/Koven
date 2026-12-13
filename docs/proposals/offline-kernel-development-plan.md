@@ -2134,3 +2134,21 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 第三轮确认复审（新增 52 个探针）指出，receiver 拆成独立部分调用后，它与同根 Own/Inout 实参的保留冲突丢失（静默丢失，`x.sto(x, return)`）。现在 receiver 单独检查之后，仍以 Shared 保留留在其余实参中：Own/Inout 实参冲突，Shared 实参不冲突（`x.stb(x, return)` 前端接受）。复审者先在临时工作树上验证了这一改法，302 例中除这两例外输出逐字不变。
 
 修复后五项变异测出。复跑复审的全部探针批次后，与前端不一致的只剩几例循环中与两阶段 receiver 的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
+
+修复后四项变异测出。复跑复审的全部探针批次后，与前端不一致的只剩几例循环中与两阶段 receiver 的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
+
+修复后复跑复审的四批探针，与前端不一致的只剩两例循环中的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
+
+### 控制表达式作 `for` 来源（剩余分组 4：可空与控制流）
+
+只改宿主。Guide 12 规定 temporary source 由隐藏 owner 承接，没有别名，只需求值。`if`/`when` 作来源且不触及移动专属跟踪值时（各臂交出调用、字面量或跳转），与调用来源一样处理。
+
+臂中触及移动专属跟踪值的形状仍报告范围外：前端把这类来源当作在回边上重新求值，例如 `if (c) { eatl(l); mkl() } else mkl()` 在臂内报 L0131，`if (c) l else m` 在循环后再用 `l` 时在臂上多报一处。这与“来源只求值一次”的 Guide 不符，属于前端缺口。
+
+回归：`general_control_sources`（带标准源码）。闸门变异测出。语料中“loop source shape”原因清零（两个函数均无跟踪槽）；可对照 1612，不一致 0。
+
+### 臂内的 `?` 传播（剩余分组 4：可空与控制流）
+
+只改宿主。值位置 `if`/`when` 与 Elvis 臂内的 `?` 原先报告范围外：旧的 `abandon_pending` 只取走 own 实参，臂内出口会丢失外层调用其余操作数的检查。跳转改为发出部分调用之后（见“值位置的跳转与 Nothing 调用”），Err 出口与 `return` 一样处理，闸门删除。回归：`general_arm_propagation`（带标准源码，六例逐一经前端核对，结论与主区间一致）；`general_propagate` 中原先报告范围外的一例改为内核判定（前端接受）。语料中“propagation exit”原因清零：`expr_eval` 的 `eval` 推进到同一调用保留折算成员的边界（第 5 组）。至此第 4 组的语料范围外原因全部清零。
+
+这两项的新上下文复审（约 205 个探针，与基线逐例比对）未见静默丢失、内核更严或主区间不同。前端对少数形状本身报内部错误（移动专属 Result 的 `?` 放在控制表达式臂内、`subList`/`withIndex` 作来源），宿主报告范围外。

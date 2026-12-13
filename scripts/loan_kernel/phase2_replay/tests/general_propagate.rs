@@ -148,12 +148,14 @@ fn propagating_a_borrowed_parameter_is_rejected_by_the_kernel() {
 }
 
 #[test]
-fn propagation_inside_a_control_arm_stays_out_of_scope() {
-    // 控制表达式臂内的传播（前端接受）。
-    let function = "fun f(own g: R, c: Boolean): Result<Int, Int> { val k = if (c) num(1)? else 2; take(g); return Result.Ok(k) }";
-    let source = format!("{PRE}{function}\n");
-    let error = project_with_standard(&source, "p.ko", "f").err();
-    assert_eq!(error.as_deref(), Some("general: propagation exit"));
+fn propagation_inside_a_control_arm_is_an_exit_of_the_arm() {
+    // 控制表达式臂内的传播（前端接受）：Err 出口与 `return` 相同（剩余分组 4）。
+    assert_eq!(
+        judged(
+            "fun f(own g: R, c: Boolean): Result<Int, Int> { val k = if (c) num(1)? else 2; take(g); return Result.Ok(k) }"
+        ),
+        None
+    );
 }
 
 /// 每条返回路径上 `g`（第 0 个局部）的去向，按路径排序。
