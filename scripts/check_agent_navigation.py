@@ -25,6 +25,8 @@ def frame(method, params, request_id=None):
 
 def results(stream):
     replies = {}
+    batches = {}
+    pending = []
     while stream:
         header, stream = stream.split(b"\r\n\r\n", 1)
         fields = dict(line.split(b":", 1) for line in header.lower().split(b"\r\n"))
@@ -38,7 +40,16 @@ def results(stream):
             if key in replies or "result" not in message or "error" in message:
                 raise ValueError(f"unexpected LSP reply: {message!r}")
             replies[key] = message["result"]
-    return replies
+            if pending:
+                batches[key] = pending
+                pending = []
+        elif message.get("method") == "textDocument/publishDiagnostics":
+            params = message["params"]
+            pending.append({"uri": params["uri"], "version": params.get("version"),
+                            "diagnostics": params["diagnostics"]})
+    if pending:
+        raise ValueError("unexpected diagnostics after shutdown")
+    return replies, batches
 
 
 def location(document, line, column):
@@ -61,10 +72,10 @@ def session(lsp, root, unit, requests, last_id):
     frames.extend([frame("shutdown", None, 99), frame("exit", None)])
     output = subprocess.check_output([lsp, "--diagnostic-context"], input=b"".join(frames),
                                      cwd=root, timeout=COMMAND_TIMEOUT)
-    replies = results(output)
+    replies, batches = results(output)
     if set(replies) != {99, *range(1, last_id + 1)} or replies[99] is not None:
         raise ValueError(f"unexpected response sequence: {list(replies)}")
-    return replies
+    return replies, batches
 
 
 def check_references(state, refs, expected):
@@ -106,7 +117,7 @@ def calibrate(cli, lsp, root):
         frames.extend([event, frame("textDocument/definition", query, index * 2),
                        frame("textDocument/references", {**query, "context": {
                            "includeDeclaration": True}}, index * 2 + 1)])
-    replies = session(lsp, root, unit, frames, 2 * len(states) + 1)
+    replies, _ = session(lsp, root, unit, frames, 2 * len(states) + 1)
     for index, (state, _, line) in enumerate(states, 1):
         definition = location(lib, line, 4)
         if replies[index * 2] != definition:
@@ -117,10 +128,77 @@ def calibrate(cli, lsp, root):
         check_references(state, replies[index * 2 + 1], expected)
 
 
+def definition(call, request_id):
+    query = {"textDocument": {"uri": call["uri"]}, "position": call["range"]["start"]}
+    return frame("textDocument/definition", query, request_id)
+
+
 def references(document, request_id):
     query = {"textDocument": document, "position": {"line": 1, "character": 4},
              "context": {"includeDeclaration": True}}
     return frame("textDocument/references", query, request_id)
+
+
+def import_overlay(cli, lsp, manifest, source, expression):
+    """An import-only edit moves both calls without changing their spelling."""
+    unit, uris = source_set(cli, manifest)
+    app = {"uri": uris["app/Wrap.ko"]}
+    lib = {"uri": uris["lib/Leaf.ko"]}
+    other = {"uri": uris["other/Helper.ko"]}
+    switched = source.replace("import lib.leaf", "import other.leaf")
+    opened = {"textDocument": {**app, "languageId": "koven", "version": 5, "text": source}}
+
+    def change(version, text):
+        return frame("textDocument/didChange", {
+            "textDocument": {**app, "version": version}, "contentChanges": [{"text": text}],
+        })
+
+    states = [
+        ("disk", b"", False),
+        ("open", frame("textDocument/didOpen", opened), False),
+        ("rebind", change(7, switched), True),
+        ("stale", change(6, source), True),
+        ("close", frame("textDocument/didClose", {"textDocument": app}), False),
+    ]
+    calls = [location(app, 3, 23), location(app, 4, 11)]
+    frames = []
+    for index, (_, event, _) in enumerate(states):
+        first = 2 + index * 4
+        frames.append(event)
+        for offset, call in enumerate(calls):
+            frames.append(definition(call, first + offset))
+        frames.extend([references(lib, first + 2), references(other, first + 3)])
+
+    replies, batches = session(lsp, manifest.parent, unit, frames, 1 + 4 * len(states))
+    for index, (state, _, rebound) in enumerate(states):
+        first = 2 + index * 4
+        target = location(other if rebound else lib, 1, 4)
+        if any(replies[first + offset] != target for offset in range(2)):
+            raise ValueError(f"{state}: alias resolved to the wrong definition")
+        column = 13 if rebound else 11
+        uses = [location(app, 1, column), location(app, 1, column + 8), *calls]
+        check_references(state + " lib", replies[first + 2],
+                         [location(lib, 1, 4)] + ([] if rebound else uses))
+        check_references(state + " other", replies[first + 3],
+                         [location(other, 1, 4), location(other, 2, 77)] + (uses if rebound else []))
+
+    # ADR-0021: only accepted edits publish. Close restores unversioned base diagnostics.
+    errors = []
+    for call in calls:
+        start = call["range"]["start"]
+        end = {**start, "character": start["character"] + len(expression)}
+        errors.append({"code": "L0162", "range": {"start": start, "end": end}})
+    # The synchronous server publishes before the next query reply. Key each batch
+    # by that reply so a stale publication cannot compensate for a missing reset.
+    expected = {}
+    for first, version in [(2, None), (6, 5), (10, 7), (18, None)]:
+        expected[first] = [
+            {**app, "version": version, "diagnostics": errors if version == 7 else []},
+            {**lib, "version": None, "diagnostics": []},
+            {**other, "version": None, "diagnostics": []},
+        ]
+    if batches.keys() != expected.keys() or not matches_fields(batches, expected):
+        raise ValueError(f"unexpected import overlay diagnostics: {batches!r}")
 
 
 def project_repairs(cli, lsp, root, *, named=False, twin=False):
@@ -176,22 +254,27 @@ fun main(): Unit {{ val left = "left".clone()
         raise ValueError(f"incomplete project comparison: {list(uris)}")
     lib = {"uri": uris["lib/Leaf.ko"]}
     app = {"uri": uris["app/Wrap.ko"]}
+    calls = [location(app, 3, 23), location(app, 4, 11)]
     requests = [references(lib, 2)]
     if twin:
         other = {"uri": uris["other/Helper.ko"]}
         api = {"uri": uris["vendor/Api.ko"]}
-        requests.append(references(api, 3))
-    replies = session(lsp, root, unit, requests, len(requests) + 1)
-    expected = [location(lib, 1, 4), location(app, 1, 11),
-                location(app, 3, 23), location(app, 4, 11)]
+        independent = location(other, 2, 72)
+        requests.extend([references(api, 3), definition(calls[0], 4), definition(calls[1], 5),
+                         definition(independent, 6)])
+    replies, _ = session(lsp, root, unit, requests, len(requests) + 1)
+    expected = [location(lib, 1, 4), location(app, 1, 11), *calls]
     if named:
         expected.append(location(app, 1, 19))
     check_references("broken project", replies[2], expected)
     if twin:
         check_references("vendor", replies[3], [
             location(api, 1, 4), location(other, 1, 14), location(other, 1, 22),
-            location(other, 2, 72),
+            independent,
         ])
+        targets = [location(lib, 1, 4), location(lib, 1, 4), location(api, 1, 4)]
+        if [replies[4], replies[5], replies[6]] != targets:
+            raise ValueError("same-alias calls resolved to the wrong definitions")
 
     # Repair one branch at a time. The other call must remain independently visible.
     for lines in ((4, 5), (5,)):
@@ -219,6 +302,8 @@ fun main(): Unit {{ val left = "left".clone()
     check_output([cli, "run", "--project", manifest, "--entry", "app.main"],
                  root, b"left\nright\n")
 
+    if named and not twin:
+        import_overlay(cli, lsp, manifest, source, right)
     if twin:
         # Replacing all three identical expressions breaks the independent caller.
         if unrelated.read_bytes() != (helper + wrong + "\n").encode():
@@ -247,7 +332,8 @@ def main():
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f"agent navigation failed: {error}\n")
     print("Agent navigation passed: source-set, alias, UTF-16, edit, stale version, "
-          "close and project repairs. Same-signature alias isolation passed.")
+          "close and project repairs. Same-signature alias isolation passed."
+          " Import overlay passed.")
 
 
 if __name__ == "__main__":

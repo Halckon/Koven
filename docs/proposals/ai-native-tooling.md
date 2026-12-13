@@ -128,3 +128,9 @@ python3 scripts/agent_check.py --cli target/debug/kovenc "$pilot_dir/view.ko"
 四包项目中，`lib.leaf` 和 `vendor.leaf` 的签名及返回来源完全一致，两个调用文件都把导入命名为 `pick`。三处调用文本相同。`app.nameOf` 必须从 `source` 返回，两处分支都要修复；`other.copyOf` 必须从 `second` 返回，原调用合法。独立会话利用源码、导入关系和项目检查选对了两处，没有使用 LSP。这个样本说明全局替换有风险，不能据此断定新增 CLI 的收益。
 
 双宿主[导航校准](../../scripts/check_agent_navigation.py)在同一会话分别查询两个定义的引用，精确核对 5 处和 4 处位置（含定义、导入名和别名）。再按 CLI 当轮主区间逐条修复，核对签名、未选调用文件 `other/Helper.ko` 的字节和原生输出。最后模拟全局替换，要求只在 `other/Helper.ko` 的调用处出现一条 `L0162`。复跑命令仍为 `python3 scripts/check_agent_navigation.py`。
+
+### 未保存的导入变更
+
+四包校准还从三处调用反查定义，前两处必须指向 `lib.leaf`，第三处必须指向 `vendor.leaf`。两个定义具有相同签名、返回来源和文件内坐标，因此要同时比较 URI 和区间。
+
+另用已修复的三包具名调用项目检验导入变化。磁盘版本导入 `lib.leaf as pick`，版本 5 打开调用文件，版本 7 只把导入改成 `other.leaf as pick`。两处调用文本未变，但新函数返回值借自第二个参数。定义和引用应一起转移，调用文件收到两条精确覆盖调用表达式的 `L0162`。随后发送版本 6 的旧内容，导航结果须保持，三份文件都不得额外发布诊断。关闭调用文件后，定义和引用回到磁盘版本，各文件发布无版本号的空诊断。此实验使用显式 source-set 和全文同步，未覆盖文件监视或增量编辑。
