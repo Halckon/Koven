@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-0956](0956-project-test-compatibility.md)：用户项目测试兼容性、日志统计首片、规模采样与借用式状态断言。
+
 - [SPEC-0950](0950-check-only.md)：单独采样单文件 check。
 
 - [SPEC-0949](0949-bench-evidence.md)：性能采样证据转存与离线核验。

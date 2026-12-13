@@ -136,7 +136,7 @@ stdout 在机器模式只含逐行 JSON 对象，每行均有 `schema="koven.tes
 ## 单项目之后的演进设计（2026-12-13）
 
 基线 main 4b5f32d23 的项目读取器未提供成员图。工作区发现、模块可见性、测试选择是三个不同问题。
-保留主仓实现，按 [SPEC-0956](../specs/active/0956-project-test-compatibility.md) 先交付能独立验收的单项目增量。
+保留主仓实现，按 [SPEC-0956](../archive/specs/0956-project-test-compatibility.md) 先交付能独立验收的单项目增量。
 
 ### A 的成员扩展前置
 
