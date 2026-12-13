@@ -93,6 +93,8 @@ pub(super) fn add_if_to_when_refactors(
     Ok(())
 }
 
+const MAX_IF_TO_WHEN_BRANCHES: usize = 64;
+
 fn render_if_chain_as_when(
     parsed: &ParsedFile,
     root_if: ExpressionId,
@@ -102,8 +104,9 @@ fn render_if_chain_as_when(
     let mut branches: Vec<(ExpressionId, StatementId)> = Vec::new();
     let mut final_else: Option<StatementId> = None;
     let mut current = root_if;
+    let mut completed = false;
 
-    for _ in 0..64 {
+    for _ in 0..MAX_IF_TO_WHEN_BRANCHES {
         let Expression::If {
             condition,
             then_branch,
@@ -115,18 +118,22 @@ fn render_if_chain_as_when(
         };
         branches.push((condition, then_branch));
         match else_branch {
-            None => break,
+            None => {
+                completed = true;
+                break;
+            }
             Some(else_stmt) => {
                 if let Some(next_if) = unwrap_unbraced_else_if(parsed, else_stmt, text) {
                     current = next_if;
                 } else {
                     final_else = Some(else_stmt);
+                    completed = true;
                     break;
                 }
             }
         }
     }
-    if branches.len() < 2 {
+    if !completed || branches.len() < 2 {
         return None;
     }
 
