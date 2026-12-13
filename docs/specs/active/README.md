@@ -1,7 +1,5 @@
 # Active Specs
 
-[SPEC-0955：消除单次前端检查中的重复校验与复制](0955-frontend-check.md)。
-
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 

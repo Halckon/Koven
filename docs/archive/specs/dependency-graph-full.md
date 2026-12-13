@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，634 份）"]
+subgraph Garchive["已完成（archive，635 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -643,6 +643,7 @@ subgraph Garchive["已完成（archive，634 份）"]
   S0948["S0948<br/>隔离 Linux 运行峰值采样并定位计时噪声"]
   S0949["S0949<br/>性能采样证据转存与离线核验"]
   S0950["S0950<br/>单独采样单文件 check"]
+  S0955["S0955<br/>消除单次前端检查中的重复校验与复制"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -836,7 +837,6 @@ subgraph Gactive["现行 active"]
   S0940["S0940<br/>普通借用接收者与具名 Result 清理的 Refine 路由"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
-  S0955["S0955<br/>消除单次前端检查中的重复校验与复制"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2920,6 +2920,7 @@ S0950 --> S0955
 | SPEC-0948 | archive | [0948-bench-measurement.md](0948-bench-measurement.md) |
 | SPEC-0949 | archive | [0949-bench-evidence.md](0949-bench-evidence.md) |
 | SPEC-0950 | archive | [0950-check-only.md](0950-check-only.md) |
+| SPEC-0955 | archive | [0955-frontend-check.md](0955-frontend-check.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -3111,7 +3112,6 @@ S0950 --> S0955
 | SPEC-0940 | active | [0940-ordinary-receiver-and-result-cleanup-refine.md](../../specs/active/0940-ordinary-receiver-and-result-cleanup-refine.md) |
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](../../specs/active/0941-refine-array-write-result-field.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](../../specs/active/0943-conditional-resource-observation.md) |
-| SPEC-0955 | active | [0955-frontend-check.md](../../specs/active/0955-frontend-check.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
