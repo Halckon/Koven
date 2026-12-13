@@ -198,6 +198,7 @@ subgraph Gactive["现行 active"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
   S0937["S0937<br/>tour 补齐安全调用、文件读写与线程 channel"]
   S0938["S0938<br/>标准错误类型实现 Display"]
+  S0940["S0940<br/>普通借用接收者与具名 Result 清理的 Refine 路由"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
 end
@@ -215,6 +216,7 @@ subgraph Gdrafts_v044["v0.44（draft）"]
 end
 S0341 --> S0933
 S0341 --> S0934
+S0341 --> S0940
 S0368 --> S0731
 S0368 --> S0785
 S0368 --> S0934
@@ -347,6 +349,7 @@ S0862 --> S0866
 S0862 --> S0905
 S0862 --> S0932
 S0862 --> S0933
+S0862 --> S0940
 S0863 --> S0865
 S0863 --> S0868
 S0865 --> S0760
@@ -622,6 +625,7 @@ ARCH --> S0941
 | SPEC-0935 | active | [0935-enum-payload-consume.md](active/0935-enum-payload-consume.md) |
 | SPEC-0937 | active | [0937-tour-refresh.md](active/0937-tour-refresh.md) |
 | SPEC-0938 | active | [0938-std-errors-display.md](active/0938-std-errors-display.md) |
+| SPEC-0940 | active | [0940-ordinary-receiver-and-result-cleanup-refine.md](active/0940-ordinary-receiver-and-result-cleanup-refine.md) |
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](active/0941-refine-array-write-result-field.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](active/0943-conditional-resource-observation.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |

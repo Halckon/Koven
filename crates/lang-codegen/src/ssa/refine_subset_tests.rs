@@ -16,6 +16,8 @@ use super::{
 };
 
 mod borrowed_class_field_argument;
+mod c5_compatibility_baseline;
+mod c5_unused_result_local;
 mod computed_index_field;
 mod inout_array_actual;
 mod inout_array_assignment;

@@ -15,6 +15,7 @@
   <text x="16260" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.44（draft）</text>
   <path d="M 788 312 C 788 344, 8180 344, 8180 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 788 312 C 788 344, 8444 344, 8444 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 788 312 C 788 344, 8708 344, 8708 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1316 138 C 1316 170, 2372 188, 2372 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1316 138 C 1316 170, 1316 656, 1316 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1316 138 C 1316 170, 8444 344, 8444 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -147,6 +148,7 @@
   <path d="M 7124 294 C 7124 326, 7124 344, 7124 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 294 C 7124 326, 7916 344, 7916 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 294 C 7124 326, 8180 344, 8180 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 7124 294 C 7124 326, 8708 344, 8708 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6068 120 C 6068 152, 7652 188, 7652 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6068 120 C 6068 152, 6332 344, 6332 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7652 294 C 7652 326, 3164 344, 3164 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1038,6 +1040,11 @@
   <text x="14780" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0938</text>
   <text x="14780" y="105" text-anchor="middle" font-size="13">标准错误类型实现 Displ</text>
   <text x="14780" y="123" text-anchor="middle" font-size="13">ay</text>
+  <rect x="8588" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="8708" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0940</text>
+  <text x="8708" y="417" text-anchor="middle" font-size="13">普通借用接收者与具名 Res</text>
+  <text x="8708" y="435" text-anchor="middle" font-size="13">ult 清理的 Refine</text>
+  <text x="8708" y="453" text-anchor="middle" font-size="13"> 路由</text>
   <rect x="4100" y="688" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="4220" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0941</text>
   <text x="4220" y="729" text-anchor="middle" font-size="13">借入数组写入与活动 Resu</text>

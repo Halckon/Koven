@@ -1,0 +1,4 @@
+fun main(): Unit {
+    val first = run(false)
+    val second = run(true)
+}
