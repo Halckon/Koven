@@ -42,4 +42,5 @@ SPEC-0872 的门禁按 CI 里手写的探针名清单选择 run_ok probe。主�
 |---|---|---|
 | 全集选择与 oracle 一致、Pair/Path 回执登记 | `python3 -m unittest scripts.tests.test_v1_run_ok_probe_sanitizers` | 实现前 2 项红（新增），实现后 10/10 通过 |
 | 全部 156 个 run_ok probe 的导出、插桩与见证（本机 macOS 试跑，不执行） | `select_all_run_ok` → 导出器 → `batch_asan_command` → `verify_batch_ir` | 312 布局导出成功；新增 22 个 probe 的 44 布局全部有用户 ASan 见证。`z06`、`z10` 依赖 Linux IR 形状的专用判定，在 macOS 上不成立，二者早已在 CI 清单内，以 Linux 结果为准 |
-| Linux ASan/LSan 执行 | CI `Linux V1 run_ok probe sanitizers` | 待 CI |
+| Linux ASan/LSan 执行（首轮，head 25405d93d） | CI `Linux V1 run_ok probe sanitizers` | 310/312 通过；z06 两布局失败：整理固定栈登记表时误删了以常量登记的 `TEXT_SEGMENTATION_PROBE`，插桩失去固定栈参数。已恢复并加回归单测，用 CI 导出物在本机重新插桩得到用户 ASan 见证 |
+| Linux ASan/LSan 执行（修复后） | 同上 | 待 CI |

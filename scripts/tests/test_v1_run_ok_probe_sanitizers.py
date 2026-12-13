@@ -123,6 +123,13 @@ class RunOkProbeSanitizers(unittest.TestCase):
         self.assertIn("z07_io_path_join", inputs["path.ko"][1])
         self.assertIn("z12_stderr_write", inputs["path.ko"][1])
 
+    def test_fixed_stack_registry_keeps_every_previously_registered_probe(self):
+        # SPEC-0953 回归：增补固定栈登记时曾误删 z06，导致其应用访存在 Linux 上失去 ASan 见证。
+        for probe in ("z06_text_lines_split", "z10_main_result_ok", "p03b_byte_literal_cmp",
+                      "s02_pair_builtin", "s03_to_pair", "z16_float_integer_conversion",
+                      "z18_char_code_points", "z25_float_arith"):
+            self.assertIn(probe, release.FIXED_STACK_PROBES)
+
     def test_debug_functions_retain_exact_asan_attributes_and_attachment(self):
         raw = "define void @probe() !dbg !3 {\n  ret void\n}\n"
         marked = raw.replace("!dbg", "#0 !dbg", 1) + "attributes #0 = { sanitize_address }\n"

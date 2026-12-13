@@ -94,6 +94,7 @@ FIXED_STACK_PROBES = frozenset({
     "z16_float_integer_conversion",
     "z18_char_code_points",
     "z25_float_arith",
+    TEXT_SEGMENTATION_PROBE,
 })
 DEFINITION_ATTRIBUTE_REF = re.compile(r" #(\d+)(?=(?: !dbg !\d+)? \{$)")
 STACK_INSTRUCTION_DEBUG = re.compile(r", !dbg ![0-9]+(?=(?:, !prof ![0-9]+)?$)", re.M)
