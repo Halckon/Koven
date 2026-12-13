@@ -20,7 +20,9 @@ fun eat(own r: R) {}\n\
 fun keepf(own g: () -> Int) {}\n\
 fun runf(g: () -> Int): Int = g()\n\
 fun keepi(own g: (Int) -> Int) {}\n\
-fun runk(g: () -> Unit) {}\n";
+fun runk(g: () -> Unit) {}\n\
+fun two(own g: () -> Int, n: Int) {}\n\
+fun keepr(r: R): borrow R from r = r\n";
 
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let source = format!("{PRE}{function}\n");
@@ -68,6 +70,89 @@ fn borrowed_closures_do_not_escape() {
             Ok(Some(("CLOSURE_ESCAPE", expected))),
             "{function}"
         );
+    }
+}
+
+#[test]
+fn closures_capturing_tracked_values_do_not_escape() {
+    for (function, expected) in [
+        // L0137：闭包局部只表现为对捕获根的借用，逃逸位置先使用借用再检查。
+        (
+            "fun f(own r: R) { val g = { r.n }; keepf(g) }",
+            ("CLOSURE_ESCAPE", 41),
+        ),
+        (
+            "fun f(own r: R): () -> Int { val g = { r.n }; return g }",
+            ("CLOSURE_ESCAPE", 53),
+        ),
+        (
+            "fun f(own r: R) { val g = { r.n }; keepf((g)) }",
+            ("CLOSURE_ESCAPE", 41),
+        ),
+        (
+            "fun f(own r: R) { val g = { r.n }; keepf(g); keepf(g) }",
+            ("CLOSURE_ESCAPE", 41),
+        ),
+        (
+            "fun f(own r: R, c: Boolean) { val g = { r.n }; if (c) { keepf(g) } }",
+            ("CLOSURE_ESCAPE", 62),
+        ),
+        (
+            "fun f(own r: R) { val g = { r.n }; runf(g); keepf(g) }",
+            ("CLOSURE_ESCAPE", 50),
+        ),
+        (
+            "fun f(own r: R) { val g = { r.n }; two(g, 1) }",
+            ("CLOSURE_ESCAPE", 39),
+        ),
+        (
+            "fun f(own r: R, own s: R) { val g = { r.n + s.n }; keepf(g) }",
+            ("CLOSURE_ESCAPE", 57),
+        ),
+        (
+            "fun f(own r: R) { var x = 0; val g = { x = r.n; 1 }; keepf(g) }",
+            ("CLOSURE_ESCAPE", 59),
+        ),
+        // L0135 `r` 先于逃逸：持有期间移出捕获根。
+        (
+            "fun f(own r: R) { val g = { r.n }; eat(r); keepf(g) }",
+            ("LOAN_CONFLICT", 39),
+        ),
+        // L0137：立即 lambda 在形成处报告，先于捕获读取与体内诊断（L0131、L0133、L0164）。
+        ("fun f(own r: R) { keepf({ r.n }) }", ("CLOSURE_ESCAPE", 24)),
+        (
+            "fun f(own r: R): () -> Int = { r.n }",
+            ("CLOSURE_ESCAPE", 29),
+        ),
+        (
+            "fun f(own r: R) { eat(r); keepf({ r.n }) }",
+            ("CLOSURE_ESCAPE", 32),
+        ),
+        (
+            "fun f(n: Int) { var x = 0; keepf({ x = n; 1 }) }",
+            ("CLOSURE_ESCAPE", 33),
+        ),
+        (
+            "fun f(own r: R) { borrow val b = keepr(r); keepf({ b.n }) }",
+            ("CLOSURE_ESCAPE", 49),
+        ),
+        (
+            "fun f(own r: R) { keepf({ eat(r); 1 }) }",
+            ("CLOSURE_ESCAPE", 24),
+        ),
+        (
+            "fun f(own r: R, own s: R) { eat(s); two({ r.n }, 1); eat(s) }",
+            ("CLOSURE_ESCAPE", 40),
+        ),
+    ] {
+        assert_eq!(projected(function), Ok(Some(expected)), "{function}");
+    }
+    // 前端接受：闭包局部只作 Borrow 实参，结束后移出捕获根。
+    for function in [
+        "fun f(own r: R) { val g = { r.n }; runf(g); eat(r) }",
+        "fun f(own r: R) { runf({ r.n }); keepf({ 1 }) }",
+    ] {
+        assert_eq!(projected(function), Ok(None), "{function}");
     }
 }
 

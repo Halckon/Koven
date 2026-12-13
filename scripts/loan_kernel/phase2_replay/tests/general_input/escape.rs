@@ -11,7 +11,8 @@ impl Builder<'_> {
     /// 局部取其跟踪槽；立即 lambda 新建临时槽，在 lambda 处初始化后检查（前端在形成处即报告，先于
     /// 捕获读取）。能存放函数值的其余表达式（控制表达式、构造等）中提到携带借用的闭包、或闭包局部
     /// 没有跟踪槽时报告范围外。
-    pub(super) fn escape(&mut self, expr: ExpressionId) -> Result<(), String> {
+    /// 返回 true 时（立即 lambda，或没有跟踪槽的闭包局部借用）调用方不再求值该表达式。
+    pub(super) fn escape(&mut self, expr: ExpressionId) -> Result<bool, String> {
         let inner = self.ungroup(expr)?;
         let node = self.src.expression(inner)?;
         let span = bytes(node.span());
@@ -34,12 +35,23 @@ impl Builder<'_> {
                 self.push(Op::Escape(whole(local, span)), span);
                 // 临时槽随交付移出，循环内再次形成时槽为空。
                 self.push(Op::Move(local), span);
+                // 逃逸在 lambda 起点必然拒绝（前端先于捕获读取报告），捕获与体不再投影。
+                return Ok(true);
             }
             // 前端把名称的逃逸标在含括号的整个实参上。
             Expression::Name if self.carries_borrow(inner)? => match self.name(inner)? {
                 Some(Val::Place(local, _)) => {
                     let at = bytes(self.src.expression(expr)?.span());
                     self.push(Op::Escape(whole(local, at)), at);
+                }
+                // 捕获跟踪值的闭包局部只表现为对捕获根的借用：先使用借用，再在根上检查逃逸（持有
+                // 期间根的移动都与之冲突，根总是可用）。被拒绝的交付视为未发生。
+                Some(Val::Loan(loan, _)) => {
+                    let at = bytes(self.src.expression(expr)?.span());
+                    self.push(Op::BorrowUse(loan), at);
+                    let root = self.loans[loan].root;
+                    self.push(Op::Escape(whole(root, at)), at);
+                    return Ok(true);
                 }
                 _ => return Err("general: escape of an untracked borrowed closure".into()),
             },
@@ -56,7 +68,7 @@ impl Builder<'_> {
             }
             _ => {}
         }
-        Ok(())
+        Ok(false)
     }
 
     /// 表达式（括号透明）的值是否携带借用：有捕获的普通 lambda、捕获携带借用的局部的 move

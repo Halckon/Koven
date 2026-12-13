@@ -627,7 +627,9 @@ impl Builder<'_> {
                 continue;
             }
             if operand.mode == ParameterMode::Value {
-                self.escape(operand.value)?;
+                if self.escape(operand.value)? {
+                    continue;
+                }
                 if self.reject_component_move(operand.value)? {
                     continue;
                 }
