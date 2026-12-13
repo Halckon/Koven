@@ -838,6 +838,7 @@ subgraph Gactive["现行 active"]
   S0940["S0940<br/>普通借用接收者与具名 Result 清理的 Refine 路由"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
+  S0947["S0947<br/>object 成员调用与后缀 ? 同处一个函数的 Refine 支持"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
@@ -2264,6 +2265,7 @@ S0905 --> S0797
 S0906 --> S0907
 S0908 --> S0909
 S0909 --> S0910
+S0909 --> S0947
 S0912 --> S0913
 S0914 --> S0915
 S0914 --> S0916
@@ -2276,6 +2278,7 @@ S0918 --> S0919
 S0920 --> S0921
 S0920 --> S0922
 S0921 --> S0922
+S0926 --> S0947
 S0929 --> S0948
 S0929 --> S0949
 S0930 --> S0956
@@ -3117,6 +3120,7 @@ S0950 --> S0955
 | SPEC-0940 | active | [0940-ordinary-receiver-and-result-cleanup-refine.md](../../specs/active/0940-ordinary-receiver-and-result-cleanup-refine.md) |
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](../../specs/active/0941-refine-array-write-result-field.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](../../specs/active/0943-conditional-resource-observation.md) |
+| SPEC-0947 | active | [0947-try-on-object-member-call.md](../../specs/active/0947-try-on-object-member-call.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
