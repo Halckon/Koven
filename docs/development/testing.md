@@ -191,7 +191,7 @@ base 取本轮测试的 GitHub 合成 merge 的第一父提交，同时核对第
 一致性，允许复用旧代码执行结果。复用不会为本轮生成新的 conformance 报告。
 证据不可用保守重跑，docs 每次 PR 运行，跳过不表示本 head 再次执行或生成新 preview 包。
 复用 required jobs 与 workflow 实际名称、OS 矩阵由 `test_pr_ci_reuse.py` 覆盖全部八组
-路径开关组合；拒绝日志标明 run、attempt 及缺失或未成功 job，摘要保留首个候选拒绝原因。
+路径开关组合与宿主策略；拒绝日志标明 run、attempt 及缺失或未成功 job，摘要保留首个候选拒绝原因。
 修复后的 [PR #325 首轮完整 CI](https://github.com/Halckon/Koven/actions/runs/42170934428)
 在 head `9a53c7cdfb4d8b21c7baad063eebbf578d9bdae1`、base
 `c4ba670a76a567e1475deee47378fa791d25f419` 实际通过全部 16 个 job，含 editor、双平台
@@ -200,11 +200,10 @@ Rust、Preview producer/consumer 与物理证据。后续普通文档追加仍�
 active/archive 的编号真源为 [Spec 冻结库存](../specs/inventory.md)；纯归档同步声明、正文与索引，
 不再为编号修改 checker。严格解析器与生命周期检查仍在每次 PR 的 docs 门禁执行；无效声明使
 docs 和最终汇总失败。parser/脚本、base 或其他代码输入变化仍按原证据规则保守重跑。
-main 与 workflow_dispatch 强制执行全部配置，feature/fix push 保持
-仅文档/fmt 的现有成本策略；完整矩阵在 PR 执行。最终汇总拒绝 changes 失败或必需 job 跳过。
-通过路径、文档和格式检查后，双宿主 Check/Clippy、测试与 Preview producer 并行。
-独立 consumer 仍等待对应 producer 并验证本次产物。最终汇总等待全部必需任务；
-任一支失败均会阻止汇总通过。
+普通 PR 及主干推送按[宿主策略](ci-host-policy.md)决定是否需要 macOS；定时和手动运行完整双宿主。
+feature/fix push 保留快速检查。最终汇总拒绝分类失败、必需 job 缺失或跳过、错误策略版本，
+及合并 macOS D10/E2 作业中任一套未成功。独立 Preview consumer 等待对应 producer 并核验本次产物。
+Linux sanitizer 不替换，Linux-only 也不能当作正式发布的双宿主证据。
 
 独立的[手写 Rust 尺寸护栏](rust-size-policy.md)在所有上述事件运行，包含policy测试和基于
 明确Git base的增长检查；纯文档PR也不能跳过它。其失败/取消/缺失/跳过均使汇总失败。
