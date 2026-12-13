@@ -45,9 +45,8 @@ impl BodyChecker<'_> {
                 _ => None,
             }
         });
-        let declarations = self.signatures.declarations().to_vec();
         let mut payloads = Vec::new();
-        for declaration in declarations {
+        for declaration in self.signatures.declarations() {
             let Some(nominal) = declaration.nominal() else {
                 continue;
             };
@@ -57,7 +56,7 @@ impl BodyChecker<'_> {
                     .iter()
                     .filter(|field| symbols.contains(&field.symbol()))
                 {
-                    payloads.push((nominal.clone(), case.clone(), field.clone()));
+                    payloads.push((nominal, case, field));
                 }
             }
         }
@@ -68,7 +67,6 @@ impl BodyChecker<'_> {
             && let Some((owner, _, field)) = payloads
                 .iter()
                 .find(|(_, case, _)| case.type_symbol() == active_case)
-                .cloned()
         {
             let arguments = match self.signatures.types().get(root) {
                 Some(UnitTypeKind::Nominal { arguments, .. }) => arguments.clone(),
@@ -80,13 +78,15 @@ impl BodyChecker<'_> {
                 .copied()
                 .zip(arguments)
                 .collect::<BTreeMap<_, _>>();
+            let owner = owner.declaration();
+            let symbol = field.symbol();
             let ty = self.substitute_type(field.ty(), &substitutions)?;
             self.parts
                 .aggregate_projections
                 .push(UnitAggregateProjectionDescriptor::new(
                     UnitExpressionId::new(source, expression),
-                    UnitAggregateProjectionReceiver::This(owner.declaration()),
-                    field.symbol(),
+                    UnitAggregateProjectionReceiver::This(owner),
+                    symbol,
                     ty,
                     UnitAggregateProjectionKind::Field,
                 ));

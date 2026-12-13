@@ -172,3 +172,25 @@ fn member_calls_publish_receiver_contracts_in_both_unit_entries() {
         );
     }
 }
+
+#[test]
+fn ambiguous_bare_payload_labels_follow_case_declaration_order() {
+    use lang_frontend::diagnostic::DiagnosticDetail;
+
+    let (sources, _, entries) = checked_entries(
+        "enum class Choice { Zebra(item: Int), Alpha(item: Int); fun bad(): Int = item }",
+    );
+    for (_, _, typed) in entries {
+        let [error] = typed.body_diagnostics() else {
+            panic!("expected one ambiguous bare payload diagnostic");
+        };
+        assert_eq!(error.code().to_string(), "L0113");
+        assert_eq!(sources.slice(error.primary_span()), Ok("item"));
+        let labels = error.details().iter().filter_map(|detail| match detail {
+            DiagnosticDetail::Label(label) => Some(sources.slice(label.span()).unwrap()),
+            _ => None,
+        });
+        assert_eq!(labels.collect::<Vec<_>>(), ["Zebra", "Alpha"]);
+        assert!(typed.aggregate_projections().is_empty());
+    }
+}

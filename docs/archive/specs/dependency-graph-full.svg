@@ -6,7 +6,7 @@
   </defs>
   <rect width="69000" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="51760" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="25920" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，634 份）</text>
+  <text x="25920" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，635 份）</text>
   <rect x="51864" y="30" width="14800" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="59264" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="66728" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1444,6 +1444,7 @@
   <path d="M 66524 120 C 66524 152, 58076 188, 58076 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 294 C 4668 326, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4932 276 C 4932 308, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3348 432 C 3348 464, 2028 500, 2028 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5105,4 +5106,8 @@
   <rect x="3228" y="376" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="3348" y="399" text-anchor="middle" font-size="13">SPEC-0950</text>
   <text x="3348" y="417" text-anchor="middle" font-size="13">单独采样单文件 check</text>
+  <rect x="1908" y="532" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="555" text-anchor="middle" font-size="13">SPEC-0955</text>
+  <text x="2028" y="573" text-anchor="middle" font-size="13">消除单次前端检查中的重复校验</text>
+  <text x="2028" y="591" text-anchor="middle" font-size="13">与复制</text>
 </svg>
