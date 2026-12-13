@@ -117,7 +117,7 @@ impl Builder<'_> {
     }
 
     /// 成员与下标链 `a.b[i].c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
-    fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
+    pub(super) fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
         let span = bytes(self.src.expression(expr)?.span());
         let mut current = expr;
         loop {
@@ -403,55 +403,6 @@ impl Builder<'_> {
         Ok(Val::Other)
     }
 
-    /// 顺序容器元素赋值（含复合赋值），投影为 receiver Inout、index 与右值按值的一次调用。与 Map
-    /// 下标赋值不同，前端在右值之前就检查 receiver 的可写性与可用性，所以 receiver 不晚检查。右值读取 receiver 的形状落在
-    /// 同一调用保留根的闸门内。在下方两道闸门之后，晚检查与早检查给出相同判定（右值总有正常后继，
-    /// 该路径上做完整检查）。
-    fn element_assign(
-        &mut self,
-        receiver: ExpressionId,
-        index: UnitExpressionId,
-        value: ExpressionId,
-        span: Span,
-    ) -> Result<(), String> {
-        // Guide 10 的 mutable place 只含 `var` 与 Inout 根；前端却接受 `val` 局部的元素赋值，规范
-        // 未对此作规定，报告范围外而不是交给内核一个更严的判定。Borrow 形参（前端 L0134）照常交给内核。
-        if let Some(Val::Place(local, _)) = self.name(receiver)?
-            && self.locals[local].root == Root::Owned
-            && !self.locals[local].mutable
-        {
-            return Err("general: element assignment through an immutable binding".into());
-        }
-        // 字段 receiver（`h.xs[0] = v`）：前端同样放宽 value class 不可变根的可写性，冲突诊断又标在
-        // 整个元素 place 的起点，与字段实参的区间规则不同。只投影直接作用于名称的元素赋值。
-        if !matches!(
-            self.src.expression(self.ungroup(receiver)?)?.payload(),
-            Expression::Name
-        ) {
-            return Err("general: element assignment through a member receiver".into());
-        }
-        // 前端在右值之前检查 receiver 的可写性与可用性，与存续借用的冲突却在右值之后（Guide 12 的
-        // 替换顺序）。右值可能没有正常后继时（含 Nothing 子表达式，如 `ni(boom(), 0)`）赋值不发生、
-        // 冲突不报告，单次 Inout 无法同时表达，保守地报告范围外。
-        if self.has_nothing(value)? {
-            return Err("general: element assignment of a diverging value".into());
-        }
-        // 下标先于右值求值；其中可能离开时（Nothing 子表达式），前端同样不再检查冲突（复审）。
-        if self.has_nothing(index.expression())? {
-            return Err("general: element assignment with a diverging index".into());
-        }
-        let plain = |value, mode| Operand {
-            value,
-            ..operand(index, mode)
-        };
-        let operands = vec![
-            plain(receiver, ParameterMode::Inout),
-            plain(index.expression(), ParameterMode::Value),
-            plain(value, ParameterMode::Value),
-        ];
-        self.call_operands(operands, span, false)
-    }
-
     fn assign(
         &mut self,
         target: ExpressionId,
@@ -604,7 +555,7 @@ impl Builder<'_> {
 
     /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
     /// `late_receiver`：首个操作数（receiver）在全部实参之后才检查，实参中跳转离开时不检查它。
-    fn call_operands(
+    pub(super) fn call_operands(
         &mut self,
         operands: Vec<Operand>,
         span: Span,
@@ -636,6 +587,8 @@ impl Builder<'_> {
         // 经字段折算的实参在 `taken` 中的位置：按整根保留会与兄弟字段的访问误冲突，被后续操作数触及时
         // 报告范围外。
         let mut folded_at = Vec::new();
+        // 以元素独占借用取得的根：同一调用中之后的成员或元素实参按逻辑索引区分，根级模型无法表达。
+        let mut element_roots = Vec::new();
         let mut exclusive_fields = Vec::new();
         // 第一个实参是跟踪槽的 Inout receiver（Guide 10 两阶段）：实参求值期间 Reserved，由内核按
         // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
@@ -698,10 +651,41 @@ impl Builder<'_> {
             } else if operand.mode == ParameterMode::Inout
                 && !matches!(self.name(operand.value)?, Some(Val::Place(..)))
             {
-                // 跟踪槽以外的独占借用（字段、借用形参、Copyable 值）需要可变性与别名冲突检查，
-                // 根级模型未表达。
-                return Err("general: exclusive borrow of an untracked place".into());
+                // 根的元素独占借用（`&xs[i]`）投影成容器根的 Inout 借用（Guide 12）；诊断位于 `&`，
+                // 与整根实参相同。其余跟踪槽以外的独占借用（字段、借用形参、Copyable 值）需要可变性
+                // 与别名冲突检查，根级模型未表达。
+                let Some((local, mut at)) = self.element_root(operand.value)? else {
+                    return Err("general: exclusive borrow of an untracked place".into());
+                };
+                // 前端接受 `val` 局部的元素独占借用，而 Guide 10 的 mutable place 只含 `var` 与
+                // Inout 根；同一调用中同根的其他实参按逻辑索引区分元素。两者根级模型都无法表达。
+                if self.locals[local].root == Root::Owned && !self.locals[local].mutable {
+                    return Err("general: element borrow through an immutable binding".into());
+                }
+                if taken.iter().any(|argument| argument.local == local) {
+                    return Err("general: element borrow of a root used by the same call".into());
+                }
+                if let Some(start) = operand.marker {
+                    at.start = start;
+                }
+                parameters.push(Parameter {
+                    ty: self.locals[local].ty,
+                    mode,
+                });
+                taken.push(Argument {
+                    local,
+                    span: at,
+                    field: None,
+                    receiver: false,
+                });
+                // 之后触及该根的实参同样报告范围外（成员实参见下，其余见保留检查）。
+                folded_at.push(taken.len() - 1);
+                element_roots.push(local);
+                continue;
             } else if let Some((local, at)) = self.member_root(operand.value)? {
+                if element_roots.contains(&local) {
+                    return Err("general: element borrow of a root used by the same call".into());
+                }
                 // 字段与下标链不逐项投影，下标中的借用调用须单独排除。
                 self.reject_hidden_borrow_calls(operand.value)?;
                 // 成员的共享借用投影成根的 Shared 借用：仍要求根可用，并与同一调用中
