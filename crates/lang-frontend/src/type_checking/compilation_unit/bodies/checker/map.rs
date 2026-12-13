@@ -348,12 +348,11 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
         deferred: usize,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
-        if arguments.len() != 1 {
-            self.emit(
-                codes::CALL_ARGUMENT_ARITY,
-                "Map.get expects exactly 1 argument",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[(crate::type_checking::ParameterMode::Borrow, key_type)],
+            arguments,
+            call_span,
+        )? {
             return CallOperandFlow::check_rejected_after_receiver(
                 self,
                 source,
@@ -466,12 +465,11 @@ impl BodyChecker<'_> {
         call_span: Span,
         return_type: UnitTypeId,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
-        if arguments.len() != 1 {
-            self.emit(
-                codes::CALL_ARGUMENT_ARITY,
-                "Map.contains expects exactly 1 argument",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[(crate::type_checking::ParameterMode::Borrow, key_type)],
+            arguments,
+            call_span,
+        )? {
             return CallOperandFlow::check_rejected_after_receiver(
                 self,
                 source,
@@ -533,12 +531,14 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
         deferred: usize,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
-        if arguments.len() != 2 {
-            self.emit(
-                codes::CALL_ARGUMENT_ARITY,
-                "MutableMap.put expects exactly 2 arguments (key, value)",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[
+                (crate::type_checking::ParameterMode::Value, key_type),
+                (crate::type_checking::ParameterMode::Value, value_type),
+            ],
+            arguments,
+            call_span,
+        )? {
             return CallOperandFlow::check_rejected_after_receiver(
                 self,
                 source,
@@ -642,12 +642,11 @@ impl BodyChecker<'_> {
         call_span: Span,
         return_type: UnitTypeId,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
-        if arguments.len() != 1 {
-            self.emit(
-                codes::CALL_ARGUMENT_ARITY,
-                "MutableMap.remove expects exactly 1 argument",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[(crate::type_checking::ParameterMode::Borrow, key_type)],
+            arguments,
+            call_span,
+        )? {
             return CallOperandFlow::check_rejected_after_receiver(
                 self,
                 source,

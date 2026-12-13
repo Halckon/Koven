@@ -155,3 +155,82 @@ fn canonical_result_does_not_use_generic_enum_success_admission() {
         }
     }
 }
+
+const OWNED_VALUE_CLASS_RESULT: &str = r#"
+class Failure(val marker: String) { deinit() { println(this.marker) } }
+class Guard(val marker: String) { deinit() { println(this.marker) } }
+value class Lease(private val guard: Guard) {
+    own fun finish(): Result<Unit, Failure> { return Ok(println("finish")) }
+}
+fun acquire(fail: Boolean): Result<Lease, Failure> {
+    println("acquire")
+    if (fail) { return Err(Failure("original error released")) }
+    return Ok(Lease(Guard("lease released")))
+}
+fun work(fail: Boolean): Result<Unit, Failure> {
+    val cleanup = Guard("work cleanup")
+    val carrier = acquire(fail)
+    val lease = carrier?
+    return lease.finish()
+}
+fun main(): Unit {
+    val ok = work(false)
+    println("after success")
+    val err = work(true)
+    println("after error")
+}
+"#;
+
+#[test]
+fn owned_result_value_class_success_moves_both_payloads_once() {
+    assert_both_native_entries(
+        OWNED_VALUE_CLASS_RESULT,
+        b"acquire\nfinish\nlease released\nwork cleanup\nafter success\nacquire\nwork cleanup\nafter error\noriginal error released\n",
+    );
+}
+
+#[test]
+fn owned_result_value_class_success_does_not_leave_a_second_owner() {
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let source = directory.join("src/main.ko");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"result-value-move\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+
+    for replacement in [
+        "val duplicate = carrier?; return lease.finish()",
+        "val first = lease.finish(); return lease.finish()",
+    ] {
+        let fixture = OWNED_VALUE_CLASS_RESULT.replace("return lease.finish()", replacement);
+        fs::write(&source, fixture).unwrap();
+        for checked in [
+            run([
+                OsStr::new("--message-format=json"),
+                OsStr::new("check"),
+                source.as_os_str(),
+            ]),
+            run([
+                OsStr::new("--message-format=json"),
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+        ] {
+            assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+            assert!(checked.stdout.is_empty(), "{checked:?}");
+            let stderr = String::from_utf8(checked.stderr).unwrap();
+            let reports: Vec<serde_json::Value> = stderr
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert!(
+                !reports.is_empty() && reports.iter().all(|row| row["code"] == "L0131"),
+                "{stderr}"
+            );
+        }
+    }
+}
