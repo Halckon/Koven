@@ -148,12 +148,14 @@ fn propagating_a_borrowed_parameter_is_rejected_by_the_kernel() {
 }
 
 #[test]
-fn propagation_inside_a_control_arm_stays_out_of_scope() {
-    // 控制表达式臂内的传播（前端接受）。
-    let function = "fun f(own g: R, c: Boolean): Result<Int, Int> { val k = if (c) num(1)? else 2; take(g); return Result.Ok(k) }";
-    let source = format!("{PRE}{function}\n");
-    let error = project_with_standard(&source, "p.ko", "f").err();
-    assert_eq!(error.as_deref(), Some("general: propagation exit"));
+fn propagation_inside_a_control_arm_is_an_exit_of_the_arm() {
+    // 控制表达式臂内的传播（前端接受）：Err 出口与 `return` 相同（剩余分组 4）。
+    assert_eq!(
+        judged(
+            "fun f(own g: R, c: Boolean): Result<Int, Int> { val k = if (c) num(1)? else 2; take(g); return Result.Ok(k) }"
+        ),
+        None
+    );
 }
 
 /// 每条返回路径上 `g`（第 0 个局部）的去向，按路径排序。
@@ -194,14 +196,15 @@ fn the_error_exit_is_a_separate_return_path() {
             vec![Disposition::Return]
         ]
     );
-    // 外层调用已求值的 own 实参在 Err 出口已交给该调用的实参，与其他跳转相同，不再作为局部回收。
+    // 外层调用已求值的 own 实参在 Err 出口已交给该调用的实参（部分调用，见 `abandon_pending`），与
+    // 其他跳转相同，不再作为局部回收。
     let mut paths =
         dispositions("fun f(own g: F): Result<Int, Int> { twof(g, num(1)?); return Result.Ok(1) }");
     paths.sort_by_key(|events| format!("{events:?}"));
     assert_eq!(
         paths,
         vec![
-            vec![Disposition::Move],
+            vec![Disposition::Own { argument: 0 }],
             vec![Disposition::Own { argument: 0 }]
         ]
     );

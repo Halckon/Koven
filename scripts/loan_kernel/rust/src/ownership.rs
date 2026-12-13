@@ -76,7 +76,10 @@ impl FlowState {
             Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
-            Op::BorrowOpen { source, .. } | Op::Write(source) => open(source.local),
+            Op::BorrowOpen { source, .. }
+            | Op::Write(source)
+            | Op::MoveComponent { place: source, .. }
+            | Op::Escape(source) => open(source.local),
             Op::BorrowUse(_) | Op::BorrowClose(_) => true,
         };
         if !valid {
@@ -171,6 +174,30 @@ fn visit_block(
         if borrows::conflicts(input, state, stmt, &mut emit)
             && !matches!(stmt.op, Op::StorageDead(_) | Op::BorrowOpen { .. })
         {
+            continue;
+        }
+        // 分量移出在冲突之后先要求根可用，再按分量与根的种类拒绝；被拒绝的移出视为未发生。
+        if let Op::MoveComponent { place, element } = stmt.op {
+            let code = if state.values[place.local] != Availability::Present {
+                "MOVE_UNAVAILABLE"
+            } else if element {
+                "MOVE_ELEMENT"
+            } else if input.locals[place.local].root != Root::Owned {
+                "MOVE_BORROWED"
+            } else {
+                "MOVE_COMPONENT"
+            };
+            emit(Rejected((place.span, place.local, code, None)));
+            continue;
+        }
+        // 逃逸先要求整个局部可用，再拒绝；被拒绝的交付视为未发生（Guide 07 L0137）。
+        if let Op::Escape(place) = stmt.op {
+            let code = if state.values[place.local] != Availability::Present {
+                "MOVE_UNAVAILABLE"
+            } else {
+                "CLOSURE_ESCAPE"
+            };
+            emit(Rejected((place.span, place.local, code, None)));
             continue;
         }
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133）；被拒绝的移出视为未发生。
@@ -283,6 +310,8 @@ fn visit_block(
                     set_slot(slots, *from, Availability::Empty);
                 }
             }
+            // 已在上方判定并跳过。
+            Op::MoveComponent { .. } | Op::Escape(_) => {}
             Op::Write(place) => {
                 if slots[place.local] != Availability::Present {
                     emit(Rejected((
@@ -416,7 +445,7 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
     if has_writes(input) {
-        return Err(Failure::Unsupported("写入只由 check_flow 检查"));
+        return Err(Failure::Unsupported("写入、分量移出与逃逸只由 check_flow 检查"));
     }
     if has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
@@ -445,11 +474,12 @@ fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Spa
 
 /// 输入是否含写入（K5）。只有 `check_flow` 支持，其余分析入口报告范围外。
 pub(crate) fn has_writes(input: &Input) -> bool {
-    input
-        .blocks
-        .iter()
-        .flat_map(|b| &b.statements)
-        .any(|s| matches!(s.op, Op::Write(_)))
+    input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+        matches!(
+            s.op,
+            Op::Write(_) | Op::MoveComponent { .. } | Op::Escape(_)
+        )
+    })
 }
 
 /// 输入是否含字段复制（带字段的 Own 实参）。只有 `check_flow` 支持，其余分析入口报告范围外。

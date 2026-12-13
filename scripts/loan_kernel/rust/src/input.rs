@@ -203,6 +203,20 @@ pub enum Op {
     /// 与持有中的借用局部无冲突、根可用，不改变可用性。字段的可写性同 Inout 字段实参；整值按根
     /// 是否可变。不带 receiver 标志。只由 `check_flow` 检查。
     Write(Argument),
+    /// 从移动专属聚合中移出分量（字段或元素）的尝试（剩余分组 6）。Guide 08、12 禁止部分移动：先判定
+    /// 与持有中借用局部的冲突（前端 L0135），再要求根可用（L0131），最后拒绝：元素报 MOVE_ELEMENT
+    /// （L0136，不论根），Inout 与 Borrow 根的字段报 MOVE_BORROWED（L0133），拥有根的字段报
+    /// MOVE_COMPONENT（L0132）。被拒绝的移出视为未发生，不改变可用性。`place.field` 只标出一级字段的
+    /// 身份供冲突判定，未逐项投影的成员链按整根给出。只由 `check_flow` 检查。
+    MoveComponent {
+        place: Argument,
+        element: bool,
+    },
+    /// 携带借用捕获的闭包值（Guide 07 borrowed closure，含捕获它的 move closure）在此离开定义它的
+    /// callable：return 或交给 Value 形参（剩余分组 7）。先要求承载值的整个局部可用（前端同一位置先报
+    /// L0131），再拒绝为 CLOSURE_ESCAPE（L0137）；不改变可用性，之后的交付照常。宿主负责识别借用闭包
+    /// 与逃逸位置。只由 `check_flow` 检查。
+    Escape(Argument),
 }
 
 #[derive(Clone, Debug)]

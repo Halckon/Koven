@@ -19,19 +19,17 @@ impl Builder<'_> {
         left: ExpressionId,
         right: ExpressionId,
     ) -> Result<(), String> {
-        // 与值位置的 `if`/`when` 相同，臂内的 `?` 传播出口未建模（保守边界：直接写在右侧的 `?` 由
-        // `value` 照常投影，嵌套在控制表达式臂内的形状前端本身报内部错误，无法对照）。借用调用
-        // 结果由调用投影报告范围外。
-        if self.propagates(expr)? {
-            return Err("general: propagation exit".into());
-        }
+        // 借用调用结果由调用投影报告范围外；`?` 传播出口由 `abandon_pending` 处理。
         if !self.selected_elvis(expr, left)?
             && (self.touches_moved(left)? || self.touches_moved(right)?)
         {
             return Err("general: elvis outside the frontend's selection".into());
         }
-        self.reject_component_move(left)?;
-        let selected = self.value(left)?;
+        let selected = if self.reject_component_move(left)? {
+            Val::Other
+        } else {
+            self.value(left)?
+        };
         let (non_null, null, join) = (self.block(), self.block(), self.block());
         self.finish(Edge::Branch(non_null, null));
         self.current = non_null;
@@ -74,7 +72,7 @@ impl Builder<'_> {
     }
 
     /// 类型（含 nullable、泛型实参、字段与枚举载荷）中是否存放函数值；同前端 `type_has_closure_storage`。
-    fn closure_storage(&self, root: UnitTypeId) -> bool {
+    pub(super) fn closure_storage(&self, root: UnitTypeId) -> bool {
         let typed = self.src.typed;
         let mut pending = vec![root];
         let mut visited = std::collections::BTreeSet::new();
@@ -115,7 +113,7 @@ impl Builder<'_> {
     }
 
     /// 子树中是否出现移动专属的跟踪槽、借用形参或借用局部（Copyable 跟踪槽的移出是复制）。
-    fn touches_moved(&self, expr: ExpressionId) -> Result<bool, String> {
+    pub(super) fn touches_moved(&self, expr: ExpressionId) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();

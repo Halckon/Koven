@@ -8,9 +8,12 @@ mod borrow_for;
 mod borrow_local;
 mod borrow_return;
 mod closure;
+mod component;
 mod control;
 mod copyable;
+mod element;
 mod elvis;
+mod escape;
 mod expr;
 mod field_arg;
 mod intrinsic;
@@ -135,6 +138,10 @@ struct Builder<'a> {
     /// 出现在独占位置的符号；其中的 Copyable 局部与形参建跟踪槽（K4，见 `copyable`）。
     exclusive_copyables: Vec<UnitSymbolId>,
     borrowed: Vec<UnitSymbolId>,
+    /// 以未跟踪的 Copyable 值为根的借用局部（见 `borrow_local`）。
+    copyable_borrows: Vec<UnitSymbolId>,
+    /// 值携带借用捕获的局部（Guide 07 borrowed closure 及捕获它的 move closure，见 `escape`）。
+    borrowed_closures: Vec<UnitSymbolId>,
     callees: Vec<Vec<Parameter>>,
     blocks: Vec<Block>,
     current: BlockId,
@@ -165,9 +172,24 @@ struct Builder<'a> {
     lambdas: Vec<(BlockId, Input)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
     owned_captures: Vec<LocalId>,
-    /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
-    /// 离开时，前端认为这些实参已被取走（`continue` 后下一轮 L0131）。
-    pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
+    /// 正在求值实参的调用（由外向内）。实参中的跳转离开时，已求值的操作数照常交给内核检查
+    /// （见 `abandon_pending`）。
+    pending: Vec<PendingCall>,
+}
+
+/// 正在求值实参的调用：创建时的循环层数、调用区间，以及已求值的跟踪操作数（同 `CallUnit`）。
+struct PendingCall {
+    loops: usize,
+    span: Span,
+    /// receiver 在全部实参之后才检查（下标赋值）。
+    late_receiver: bool,
+    /// 晚检查的 receiver 产生的操作数个数（0 或 1），跳转时不在部分调用中。
+    skip: usize,
+    /// 当前操作数求值期间开启的隐藏共享借用。
+    held: Vec<koven_offline_kernel::input::BorrowId>,
+    parameters: Vec<Parameter>,
+    arguments: Vec<koven_offline_kernel::input::Argument>,
+    reserved_receiver: bool,
 }
 
 // 语料统计改用 `project_range`；按名称选择只供集成测试使用。
@@ -299,6 +321,7 @@ fn project_declaration(
             return Err("general: borrowed result declaration without a body".into());
         }
         let mut builder = Builder::new(src, source, bytes(node.span()), borrowed_receiver)?;
+        builder.reject_lambda_results(node.span())?;
         if let Some((result, type_ref)) = result {
             let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
             builder.borrow_return = Some(contract);
@@ -352,6 +375,8 @@ impl<'a> Builder<'a> {
             parameters: 0,
             exclusive_copyables: Vec::new(),
             borrowed: Vec::new(),
+            copyable_borrows: Vec::new(),
+            borrowed_closures: Vec::new(),
             callees: Vec::new(),
             blocks: Vec::new(),
             current: 0,
@@ -373,6 +398,19 @@ impl<'a> Builder<'a> {
         builder.straight = builder.straight_function()?;
         builder.exclusive_copyables = builder.exclusive_names()?;
         Ok(builder)
+    }
+
+    /// 表达式内（含自身）是否有 Nothing 类型的子表达式：其中的跳转或 Nothing 调用可能让整个表达式
+    /// 离开，前端随后不再检查所在调用或赋值。
+    pub(super) fn has_nothing(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        let nothing = self.src.builtin(BuiltinType::Nothing)?;
+        Ok(self.src.ast.expressions().iter().any(|(id, node)| {
+            let inner = node.span();
+            span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && self.src.typed.expression_type(self.src.id(id)) == Some(nothing)
+        }))
     }
 
     /// 是否为 Nothing 类型的调用：它不返回，其后的代码不可达，前端不检查。
@@ -724,7 +762,10 @@ impl Builder<'_> {
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
+                // 条件每轮都求值，属于循环内（分量移出等闸门据此报告范围外）。
+                let outer = std::mem::replace(&mut self.enclosing_loop, true);
                 self.read_expr(*condition)?;
+                self.enclosing_loop = outer;
                 self.looped(header, *body, None)
             }
             Statement::For {
@@ -881,16 +922,29 @@ impl Builder<'_> {
         if self.declare_closure(symbol, mutable, *initializer, span)? {
             return Ok(());
         }
+        // 携带借用的闭包值登记到局部，之后的逃逸由 `escape` 检查；可重新赋值的不跟踪。
+        if self.carries_borrow(*initializer)? {
+            if mutable {
+                return Err("general: var holding a borrowed closure".into());
+            }
+            self.borrowed_closures.push(symbol);
+        } else if self.hides_borrowed_closure(*initializer)? {
+            return Err("general: borrowed closure through a control expression".into());
+        }
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);
         };
-        self.reject_component_move(*initializer)?;
-        let value = self.value(*initializer)?;
-        if let Val::Place(from, _) = value
+        let mut value = if self.reject_component_move(*initializer)? {
+            Val::Other
+        } else {
+            self.value(*initializer)?
+        };
+        if let Val::Place(from, at) = value
             && self.type_ids[self.locals[from].ty] != class.0
         {
-            // 如 `val y: R? = x`：内核的移交要求同类型。
-            return Err("general: moves into a local of another type".into());
+            // 如 `val y: R? = x`：源整体移出，目标以转换后的新值初始化；内核的 Transfer 要求同类型。
+            self.push(Op::Move(from), at);
+            value = Val::Other;
         }
         let local = self.open_local(symbol, class, mutable, span);
         match value {

@@ -6,7 +6,7 @@
 //! 初值只承认字段链与满足来源条件的借用调用；循环体内的声明、类型转换与其余初值报告范围外。
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span};
+use koven_offline_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span, TypeClass};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
@@ -99,6 +99,14 @@ impl Builder<'_> {
             Some(Val::Borrowed) => {
                 // 以 Borrow 形参为根：根不可移动，借用局部与形参同样处理。
                 self.borrowed.push(symbol);
+                return Ok(());
+            }
+            // 未跟踪的 Copyable 根：任何写入或独占借用都会让它建跟踪槽（见 `copyable`），所以借用
+            // 存续期间没有可冲突的访问。借用局部同样是未跟踪的 Copyable 值，读取与按值传递都是复制。
+            // 只接受本函数的局部与形参（常量不是可借用的 place，前端 L0162）；登记符号，使 lambda
+            // 捕获它时报告范围外（前端 L0164）。
+            Some(Val::Other) if self.copyable_expr(root)? && self.local_name(root)? => {
+                self.copyable_borrows.push(symbol);
                 return Ok(());
             }
             _ => return Err("general: borrow local of an untracked value".into()),
@@ -393,5 +401,15 @@ impl Builder<'_> {
             }
         }
         Ok(true)
+    }
+
+    /// 表达式的类型是否满足 Copyable。
+    pub(super) fn copyable_expr(&self, expr: ExpressionId) -> Result<bool, String> {
+        let ty = self
+            .src
+            .typed
+            .expression_type(self.src.id(expr))
+            .ok_or("general: unresolved borrow root type")?;
+        Ok(self.class_of(ty)? == TypeClass::Copyable)
     }
 }
