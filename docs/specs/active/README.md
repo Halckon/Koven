@@ -64,6 +64,7 @@
 [SPEC-0929 用户程序性能基线首片](0929-program-performance-baseline.md)。
 [SPEC-0941：借入数组写入与活动 Result 字段的 Refine 支持](0941-refine-array-write-result-field.md)。
 [SPEC-0914：无参 lambda 尾值参与泛型推导](0914-lambda-tail-inference.md)。
+[SPEC-0927：NET0 socket owner、release token 与平台适配层](0927-net0-socket-owner-adapter.md)。
 [SPEC-0931：安全调用 `?.`（Copyable 结果切片）](0931-safe-member.md)。
 [SPEC-0935：MoveOnly enum 的消费式匹配](0935-enum-payload-consume.md)。
 [SPEC-0937：tour 补齐安全调用、文件读写与线程 channel](0937-tour-refresh.md)。
