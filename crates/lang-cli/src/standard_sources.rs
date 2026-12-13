@@ -29,6 +29,8 @@ const CONCURRENT_PATH: &str = "koven/concurrent/concurrent.ko";
 const CONCURRENT_TEXT: &str = include_str!("../../lang-std/koven/concurrent/concurrent.ko");
 const FILE_PATH: &str = "koven/io/file.ko";
 const FILE_TEXT: &str = include_str!("../../lang-std/koven/io/file.ko");
+const NET_PATH: &str = "koven/net/net.ko";
+const NET_TEXT: &str = include_str!("../../lang-std/koven/net/net.ko");
 const ASSERT_PATH: &str = "koven/test/assert.ko";
 const ASSERT_TEXT: &str = include_str!("../../lang-std/koven/test/assert.ko");
 const STANDARD_ROOT: &str = "koven-std";
@@ -129,6 +131,16 @@ pub(crate) fn append_project_standard_sources(
         .authorize_file_source(sources, file)
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, FILE_PATH, file));
+    // SPEC-0927：koven.net 追加在末尾，既有标准 descriptor 位置不变；token 类型与 socket 原语
+    // 只在该实际源内可解析、可调用。
+    let net = register(sources, descriptors.len(), NET_PATH, NET_TEXT)?;
+    names
+        .authorize_net_source(sources, net)
+        .map_err(UnitBuildError::Source)?;
+    types
+        .authorize_net_source(sources, net)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, NET_PATH, net));
     if mode == ProjectMode::Test {
         let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;
         descriptors.push(UnitSourceDescriptor::new(&root, ASSERT_PATH, assertions));
@@ -155,6 +167,7 @@ fn available_standard_root(descriptors: &[UnitSourceDescriptor], mode: ProjectMo
                         | MATH_PATH
                         | CONCURRENT_PATH
                         | FILE_PATH
+                        | NET_PATH
                 )
             ) || (mode == ProjectMode::Test && source.logical_path() == Some(ASSERT_PATH))
         })

@@ -12,9 +12,7 @@ block 是 statement 的顺序容器，复用声明、表达式和本页控制流
 standalone_block          = trivia*, block, trivia*, EOF ;
 standalone_declaration    = trivia*, simple_declaration, trivia*, EOF ;
 
-simple_declaration        = variable_declaration
-                          | constant_declaration
-                          | function_declaration ;
+/* simple_declaration 的完整顶层产生式见 08-class-family-members.md（基础形式见 05-declarations-callables.md） */
 
 block                     = "{", { block_element }, "}" ;
 block_element             = local_variable_statement
@@ -25,6 +23,7 @@ block_element             = local_variable_statement
                           | loop_statement ;
 
 local_variable_statement  = ordinary_local_variable_statement
+                          | local_borrow
                           | local_destructuring_statement ;
 ordinary_local_variable_statement
                           = ( "val" | "var" ), Identifier,
@@ -49,21 +48,21 @@ implicit_unit_body        = /* empty */
 
 这里的 `/* empty */` 是 EBNF 记号，不是要求源码包含注释。独立 block 入口一次只解析一个
 block 并要求 EOF；函数 block body 由本节完整 `standalone_declaration` 入口解析，并复用
-声明子结构。`local_destructuring_statement` 的唯一产生式见[集合、索引与解构规则](12-collections-destructuring.md)。
+声明子结构。`local_destructuring_statement` 的唯一产生式见[集合、索引与解构规则](12-collections-destructuring.md)，`local_borrow` 的唯一产生式见[声明语法](05-declarations-callables.md#声明语法)。
 两种独立入口都不组合完整文件，也不以换行寻找下一
 顶层声明。函数后缀使用互斥产生式，而不是两个独立 optional 字段，以免误接受省略返回标注
 的表达式体。
 
 ### Block Element、结构边界与值语义
 
-- block element 精确包括局部 `val` / `var`、expression（含 `if` / `when` / jump / `super`）、
+- block element 精确包括局部 `val` / `var` / `borrow val` / 解构 `val (...)`、expression（含 `if` / `when` / jump / `super`）、
   嵌套 block 和 `while` / `for` / `loop`。`const val`、局部 `fun` 与 class-family 声明不是
   block element；parser 必须定向拒绝，不能保存为 opaque token 或当作 identifier expression。
 - block element 之间使用**显式分号 `;`** 或**语法换行（LF / CRLF）**进行分隔。换行默认作为
   当前 element 的终止边界，并允许下一个 expression-start token 开启新的 expression statement。
   因此，分属不同行的 `println(a)` 与 `println(b)` 是两条合法、连续的 expression statement。
 - **续行规则（Line Continuation）**：换行在以下情形中被视为连续 trivia，不终止当前表达式或声明：
-  1. 行末停在未完成的二元运算符（如 `+`、`-`、`*`、`/`、`%`、`&&`、`||`、`to`、`and`、`or`、`xor`、
+  1. 行末停在未完成的二元运算符（如 `+`、`-`、`*`、`/`、`%`、`==`、`!=`、`<`、`>`、`<=`、`>=`、`?:`、`&&`、`||`、`to`、`and`、`or`、`xor`、
      `shl`、`shr`、`ushr`、`as`、`as?`、`is`、`!is`、`in`、`!in`、`..`、`..<`）、复合赋值操作符、
      赋值号 `=`、逗号 `,`、类型标注前缀 `:` 或未闭合的分隔符（`(`、`[`、`${`）；
   2. 下一行首个非 trivia token 只能作为中缀/后缀延续当前表达式（例如 `.`、`?.`、`?:`、`else`、
@@ -71,7 +70,7 @@ block 并要求 EOF；函数 block body 由本节完整 `standalone_declaration`
   在满足上述续行条件时，表达式跨多行完整解析；不满足续行条件时，行末换行结束当前 element。
 - `;` 在块内是合法的显式语句分隔符。同一行内书写多条语句时必须用 `;` 分隔（如 `{ val x = 1; val y = 2 }`
   或 `{ foo(); bar() }`）；行末的 `;` 也是合法的可选终止符。若同一行内连续出现两个普通
-  expression-start token 且中间既无换行也无分号（如 `{ x y }`），parser 报告缺少语句分隔符诊断，
+  expression-start token 且中间既无换行也无分号（如 `{ x y }`），parser 报告缺少语句分隔符诊断（`L0169`），
   而不是无说明地当作尾随未知 token。
 - parser 先按适用产生式消费当前 element。当前 block owner 的 `}` 始终是 hard stop；
   在没有续行的情况下，换行、`;`、`val`、`var`、同行 `block {` 以及循环引导关键字均作为当前 element 的边界，
@@ -256,6 +255,7 @@ control_element = block_element ;
 - `return expression` 的 expression 必须与当前 callable 返回类型兼容；裸 `return` 返回
   `Unit`。换行结束一个无值 `return`，因此跨行返回值必须显式分组。`return`、`break`、
   `continue` 都是 `Nothing` 类型的 jump expression，可出现在 Elvis 等 value context。
+- **终止性（`falls_through`）传播**：`return`、`break`、`continue`、类型为 `Nothing` 的表达式语句、initializer 为 `Nothing` 的普通局部 `val`/`var` 声明（如全分支返回/终止的 `if`/`when`，v0.73），以及不含可达 `break` 的 `loop { ... }` 均不正常到达后续位置，使所在 block 结尾不可达（不触发 `L0088`）。局部解构 `val (a, b) = <Nothing>` 则由 Phase 2 以 `L0172` 拒绝（见[局部结构化解构](11-copyability-layout-construction.md#局部结构化解构)）。
 - v1 不定义 `label@`、`return@label`、隐式调用名标签或 inline 函数的非局部返回例外；这些
   拼写必须按现有非法/尾随 token 规则拒绝，不得从 Kotlin 经验补齐。Phase 1 只保存 jump 与
   可选值；目标解析和返回类型检查属于 Phase 2。
@@ -352,7 +352,7 @@ AST 形状提前伪造结论。
   expression 的嵌套位置都是 value context。value-context `when` 必须有 `else` 或被有限域
   证明穷尽，否则 L0111；statement element 位置允许非穷尽，结果固定为 `Unit`。
 - checker 必须从 AST owner 显式传递 `ExpressionUse::{Value,Statement}`（或等价封闭状态）：
-  普通 block 中非尾 expression element 是 statement use；control/lambda body 的尾 expression、
+  普通 block 中的**全部** expression element 以及 control/lambda body 中的非尾 expression element 都是 statement use；control/lambda body 的尾 expression、
   initializer 与表达式 body 是 value use。`expected == None` 同时可能表示推导和值被丢弃，
   禁止用它推断上下文。
 - if/when 的 value-context 分支先接受外部 expected type，不匹配使用 L0084。无 expected

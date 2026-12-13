@@ -731,3 +731,25 @@ fn single_entry_rejects_componentless_destructuring_sources() {
         ["L0172", "L0172", "L0172"]
     );
 }
+
+#[test]
+fn single_entry_rejects_map_named_or_inout_args_and_swap_temporary_field_receivers() {
+    assert_eq!(
+        single_diagnostic_codes(
+            "fun f(): Int? { val m: MutableMap<String, Int> = mutableMapOf(); return m.get(key = \"a\") }\n"
+        ),
+        ["L0120"]
+    );
+    assert_eq!(
+        single_diagnostic_codes(
+            "fun f(): Unit { var k = \"a\"; var m: MutableMap<String, Int> = mutableMapOf(); m.put(&k, 1) }\n"
+        ),
+        ["L0122"]
+    );
+    assert_eq!(
+        single_diagnostic_codes(
+            "class Cell(var value: Int)\nfun mk(): Cell = Cell(1)\nfun f() { var x = 2; swap(&mk().value, &x); swap(&x, &mk().value) }\n"
+        ),
+        ["L0122", "L0122"]
+    );
+}

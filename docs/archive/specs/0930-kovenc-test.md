@@ -7,7 +7,7 @@
 | 状态 | done |
 | Goal ID | ECO-V1-M1-S4 |
 | 所属 Phase | Phase 5 标准库与 Phase 6 原生 CLI，复用现有名称、类型和所有权阶段 |
-| 规范依据 | [Guide v0.77 用户项目测试](../../guide/13-program-runtime-standard-library.md#用户项目测试) |
+| 规范依据 | [Guide v0.80 用户项目测试](../../guide/13-program-runtime-standard-library.md#用户项目测试) |
 | 前置 ADR | [ADR-0047](../../adr/accepted/0047-project-test-roots.md) 已接受 |
 | 批准依据及阻塞项 | 2026-12-12 用户明确启用，T0 至 T5 的本地验收结果见下文 |
 | 影响范围 | lang-cli、lang-cli-kernel、lang-std、CLI 形式化、工具文档 |

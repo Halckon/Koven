@@ -1337,7 +1337,7 @@
                   },
                   {
                     "type": "SYMBOL",
-                    "name": "companion_object"
+                    "name": "interface_companion_object"
                   }
                 ]
               }
@@ -1496,6 +1496,31 @@
             {
               "type": "SYMBOL",
               "name": "visibility_modifier"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "companion"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "companion_body"
+        }
+      ]
+    },
+    "interface_companion_object": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "public"
             },
             {
               "type": "BLANK"

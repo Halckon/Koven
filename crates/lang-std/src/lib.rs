@@ -31,6 +31,8 @@ mod tests {
             concurrent.is_file(),
             "koven.concurrent 必须由 Koven 源码声明"
         );
+        let net = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/net/net.ko");
+        assert!(net.is_file(), "koven.net 必须由 Koven 源码声明");
         let assertions = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/test/assert.ko");
         assert!(
             assertions.is_file(),

@@ -590,3 +590,47 @@ val rejected = consume(borrow x)
               (identifier)))
           (ERROR
             (identifier)))))))
+
+==================
+Interface companion visibility
+==================
+
+interface A {
+  companion { const val X: Int = 1 }
+}
+
+interface B {
+  public companion { const val Y: Int = 2 }
+}
+
+---
+
+(source_file
+  (classifier_declaration
+    (interface_declaration
+      (identifier)
+      (interface_body
+        (interface_companion_object
+          (companion_body
+            (constant_declaration
+              (identifier)
+              (type_annotation
+                (qualified_type
+                  (qualified_name
+                    (identifier))))
+              (expression
+                (integer_literal))))))))
+  (classifier_declaration
+    (interface_declaration
+      (identifier)
+      (interface_body
+        (interface_companion_object
+          (companion_body
+            (constant_declaration
+              (identifier)
+              (type_annotation
+                (qualified_type
+                  (qualified_name
+                    (identifier))))
+              (expression
+                (integer_literal)))))))))

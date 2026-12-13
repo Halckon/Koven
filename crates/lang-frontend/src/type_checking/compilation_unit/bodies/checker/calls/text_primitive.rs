@@ -78,11 +78,16 @@ impl BodyChecker<'_> {
             }));
         }
         let (parameters, result) = kind.signature();
+        let mode = if kind.consumes_operands() {
+            ParameterMode::Value
+        } else {
+            ParameterMode::Borrow
+        };
         let parameters = parameters
             .iter()
             .map(|shape| MappedParameter {
                 name: None,
-                mode: ParameterMode::Borrow,
+                mode,
                 ty: self.text_operand_type(*shape),
                 span: None,
             })
@@ -153,6 +158,12 @@ impl BodyChecker<'_> {
                 self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
                     constructor: IntrinsicTypeConstructor::Array,
                     arguments: vec![element],
+                })
+            }
+            PrimitiveOperandType::NetHandle => {
+                self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::NetHandle,
+                    arguments: Vec::new(),
                 })
             }
         }

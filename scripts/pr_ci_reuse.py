@@ -9,7 +9,7 @@ import subprocess
 import urllib.request
 
 SHA = r'[0-9a-f]{40}'
-MARKER = re.compile(rf'Code CI Evidence v1 PR([1-9][0-9]*) ({SHA}) ({SHA}) ({SHA}) ([0-9a-f]{{64}})')
+MARKER = re.compile(rf'Code CI Evidence v2 PR([1-9][0-9]*) ({SHA}) ({SHA}) ({SHA}) ([0-9a-f]{{64}}) p1-(linux|dual)')
 WORKFLOW = '.github/workflows/ci.yml'
 DOC_ROOTS = ('docs/specs/', 'docs/archive/', 'docs/architecture/', 'docs/development/',
              'docs/adr/', 'docs/proposals/')
@@ -65,36 +65,49 @@ def merge_base(head, merge):
     return parents[1]
 
 
-def fingerprint(head, merge, base):
+def fingerprint(head, merge, base, flags):
     """Bind historical evidence to both checkout trees and the exact tested base."""
     if merge_base(head, merge) != base:
         raise ReuseUnavailable('checkout does not match the recorded merge base')
-    return input_fingerprint(head, merge, base)
+    return input_fingerprint(head, merge, base, flags)
 
 
-def input_fingerprint(head, merge, base):
-    digest = hashlib.sha256(b'koven-pr-ci-v1\0' + base.encode() + b'\0')
+def input_fingerprint(head, merge, base, flags):
+    digest = hashlib.sha256(b'koven-pr-ci-v2\0' + base.encode() + b'\0')
+    # Bind both the policy and the exact physical work, not just the code.
+    contract = [flags['host_policy_version'], flags['macos'], sorted(required_job_names(flags))]
+    digest.update(json.dumps(contract, separators=(',', ':')).encode() + b'\0')
     for sha in (head, merge):
         digest.update(hashlib.sha256(tree_inputs(sha)).digest())
     return digest.hexdigest()
 
 
-def marker_name(context):
-    return (f"Code CI Evidence v1 PR{context['number']} " + ' '.join(context[key]
-            for key in ('base', 'head', 'merge', 'fingerprint')))
+def host_tier(flags):
+    return 'dual' if flags['macos'] == 'true' else 'linux'
+
+
+def marker_name(context, flags):
+    return (f"Code CI Evidence v2 PR{context['number']} " + ' '.join(context[key]
+            for key in ('base', 'head', 'merge', 'fingerprint')) + f' p1-{host_tier(flags)}')
 
 
 def required_job_names(flags):
+    if (flags.get('host_policy_version') != '1'
+            or any(flags.get(key) not in ('true', 'false') for key in ('rust', 'preview', 'editors', 'macos'))):
+        raise ReuseUnavailable('missing or invalid host policy or path outputs')
+    macos = flags['macos'] == 'true'
     names = set()
     if flags['rust'] == 'true' or flags['preview'] == 'true':
         names.add('Rust Code Formatting')
-        for host in ('macos-15', 'ubuntu-26.04'):
+        for host in (('ubuntu-26.04', 'macos-15') if macos else ('ubuntu-26.04',)):
             names.add(f'Workspace Check & Clippy ({host})')
             names.add(f'Targeted Tests ({host})')
-            names.add(f'Targeted Tests D10 & Receipts ({host})')
-            names.add(f'Targeted Tests E2 ({host})')
+        names.add('Targeted Tests D10 & Receipts (ubuntu-26.04)')
+        names.add('Targeted Tests E2 (ubuntu-26.04)')
+        if macos:
+            names.add('Targeted Tests D10 & E2 (macos-15)')
     if flags['preview'] == 'true':
-        for host in ('macos-15', 'ubuntu-24.04'):
+        for host in (('ubuntu-24.04', 'macos-15') if macos else ('ubuntu-24.04',)):
             names.add(f'Preview Producer ({host})')
             names.add(f'Preview Independent Consumer ({host})')
     if flags['editors'] == 'true':
@@ -130,11 +143,16 @@ def evidence_rejection(run, jobs, context, flags, fingerprint_fn=None):
     markers = [(name, match) for name, match in markers if match]
     if len(markers) != 1:
         return f'expected one evidence marker, found {len(markers)}'
-    required_names = required_job_names(flags)
+    try:
+        required_names = required_job_names(flags)
+    except ReuseUnavailable as error:
+        return str(error)
     if not required_names:
         return 'no physical code jobs required by current path flags'
     name, match = markers[0]
-    number, base, head, merge, digest = match.groups()
+    number, base, head, merge, digest, tier = match.groups()
+    if tier != host_tier(flags):
+        return 'evidence host tier does not match'
     if (int(number) != context['number'] or base != context['base'] or digest != context['fingerprint']
             or run.get('head_sha') not in (head, merge)):
         return 'evidence marker PR, base, fingerprint, or head does not match'
@@ -149,7 +167,7 @@ def evidence_rejection(run, jobs, context, flags, fingerprint_fn=None):
             unsuccessful.append(f"{required} (status={job.get('status')}, conclusion={job.get('conclusion')})")
     if unsuccessful:
         return 'required jobs have not succeeded: ' + ', '.join(unsuccessful)
-    if (fingerprint_fn or fingerprint)(head, merge, base) != context['fingerprint']:
+    if (fingerprint_fn or fingerprint)(head, merge, base, flags) != context['fingerprint']:
         return 'reconstructed head/merge Git inputs do not match'
     return None
 
@@ -178,7 +196,7 @@ class Actions:
         return result['jobs']
 
 
-def current_context(api, event):
+def current_context(api, event, flags):
     pr = event['pull_request']
     context = dict(repository=os.environ['GITHUB_REPOSITORY'],
                    head_repository=pr['head']['repo']['full_name'], number=pr['number'],
@@ -191,7 +209,7 @@ def current_context(api, event):
             or os.environ['GITHUB_REF'] != f"refs/pull/{pr['number']}/merge"):
         raise ReuseUnavailable('current workflow/PR merge identity unavailable')
     context['base'] = merge_base(context['head'], context['merge'])
-    context['fingerprint'] = input_fingerprint(context['head'], context['merge'], context['base'])
+    context['fingerprint'] = input_fingerprint(context['head'], context['merge'], context['base'], flags)
     return context
 
 
@@ -239,7 +257,7 @@ def verify_selected(outputs):
     if os.environ['GITHUB_EVENT_NAME'] != 'pull_request':
         return False
     api = Actions(os.environ['GITHUB_REPOSITORY'])
-    context = current_context(api, json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()))
+    context = current_context(api, json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()), outputs)
     if outputs.get('fingerprint') != context['fingerprint']:
         return False
     run, _ = find_evidence(api, context, outputs, int(outputs['reuse_run']))
@@ -252,12 +270,11 @@ def main():
     context = {}
     if os.environ['GITHUB_EVENT_NAME'] == 'pull_request':
         try:
-            flags = {key: os.environ[f'CI_{key.upper()}'] for key in ('rust', 'preview', 'editors')}
-            if any(value not in ('true', 'false') for value in flags.values()):
-                raise ValueError('invalid path outputs')
+            flags = {key: os.environ[f'CI_{key.upper()}'] for key in ('rust', 'preview', 'editors', 'macos', 'host_policy_version')}
+            required_job_names(flags)
             api = Actions(os.environ['GITHUB_REPOSITORY'])
-            context = current_context(api, json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()))
-            outputs.update(fingerprint=context['fingerprint'], marker=marker_name(context))
+            context = current_context(api, json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()), flags)
+            outputs.update(fingerprint=context['fingerprint'], marker=marker_name(context, flags))
             run, reason = find_evidence(api, context, flags)
             if run:
                 outputs.update(reuse='true', reuse_run=str(run['id']), reuse_attempt=str(run['run_attempt']))

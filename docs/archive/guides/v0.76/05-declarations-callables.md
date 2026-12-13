@@ -81,11 +81,13 @@ body item Span 到 block 终。本页不改变 lambda、函数类型或构造器
 独立声明入口一次解析一个简单声明，并复用现行 `expression`、`type_ref` 与 `block`：
 
 ```ebnf
+/* 完整顶层 simple_declaration（含可见性修饰符与 class-family）见 08-class-family-members.md；
+   本节定义基础值/常量/函数声明产生式： */
 standalone_declaration = trivia*, simple_declaration, trivia*, EOF ;
 
-simple_declaration = variable_declaration
-                   | constant_declaration
-                   | function_declaration ;
+basic_declaration = variable_declaration
+                  | constant_declaration
+                  | function_declaration ;
 
 variable_declaration = ( "val" | "var" ), Identifier,
                        [ type_annotation ], "=", expression ;
@@ -101,7 +103,7 @@ function_definition  = "fun", [ type_parameter_list ], function_head,
                        [ "=", expression | block ] ;
 borrow_return       = "borrow", type_ref, "from", ( Identifier | "this" ) ;
 carrier_return      = type_ref, "from", ( Identifier | "this" ) ;
-function_head       = Identifier | type_ref, ".", Identifier ;
+function_head       = Identifier | qualified_type, [ "?" ], ".", Identifier ;
 receiver_mode       = "borrow" ;
 local_borrow        = "borrow", "val", Identifier, [ type_annotation ], "=", expression ;
 
@@ -115,16 +117,16 @@ type_parameter       = Identifier, [ ":", type_ref ] ;
 
 若函数使用 `= expression`，返回类型标注必须存在；无体或 block body 函数可省略标注，省略时
 精确返回 `Unit`。这些形态共用上面唯一一套 `function_declaration`，不另设历史兼容产生式。
-`borrow_return` 仅属于具名函数的显式结果契约；`local_borrow` 仅属于 block/lambda 的局部声明。
+`borrow_return` 仅属于具名函数的显式结果契约（返回指向既有存储的直接共享借用，因此须写 `borrow`）；`local_borrow` 仅属于 block/lambda 的局部声明（已接入 [Block 产生式](06-blocks-control-flow.md#block-与函数-body)）。
 二者不成为 `type_ref` 的新一等类型，不接受条件 marker 或 inout 结果／局部。
 唯一来源、非逃逸及权限恢复由[普通借用结果合同](10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)定义。
-`carrier_return` 只交付 [N1a 连续范围描述符](12-collections-destructuring.md#n1a-单来源连续范围-carrier)，
+`carrier_return` 只交付 [N1a 连续范围描述符](12-collections-destructuring.md#n1a-单来源连续范围-carrier)（按值交付携根 loan 的新内联描述符，因此不写 `borrow`），
 不能用于普通对象 owned 返回。显式 receiver 仅用于该节 N1a 和
 [Guide13 文本表面](13-program-runtime-standard-library.md#文本字节与严格解析)已发布清单中的可信标准 String Borrow 扩展。
 这些 String 扩展返回普通 owned 值，不得使用 carrier/from 或交付指向 receiver 存储的借用结果；既有 clone intrinsic
 不因此改成一般扩展，其显式 import 规则不变。
 `receiver_mode` 在这些受限标准扩展声明中仅允许 `borrow`，位于 `fun` 前；普通 Identifier
-函数头不能带该前缀，也不开放 `inout`/`own` 扩展。缺少来源/选择事实时仍明确拒绝，
+函数头不能带该前缀，也不开放 `inout`/`own` 扩展（现行实现中 `inout` 扩展在 Phase 1 报 L0076，`own` 扩展在 Phase 2 报 L0164）。缺少来源/选择事实时仍明确拒绝，
 不开放任意用户扩展。
 
 ### 声明形态与分阶段边界
@@ -150,9 +152,8 @@ type_parameter       = Identifier, [ ":", type_ref ] ;
 - 类型参数可无上界，也可用单个 `: type_ref` 指定一个内联上界。v1 不接受多上界、默认类型
   实参、`where`、star projection 或声明处 / 使用处型变；重复名称、上界合法性及默认上界
   `Any` 属于 Phase 2。变量与常量声明不接受类型参数表。
-- 除 `const val` 这个不可拆分的固定声明前缀外，本入口不接受 `public` / `internal` /
-  `private`、`extern`、`operator`、`override` 或软词 `infix` 等修饰符，也不定义其顺序。它不
-  解析上述受限标准扩展以外的 extension receiver、匿名函数声明、class-family 成员上下文、控制流或声明自身的解构
+- 独立声明入口复用[Class Family 声明](08-class-family-members.md#class-family-声明)的完整 `simple_declaration`（接受单一可见性修饰符及 class-family 声明），但仍拒绝 `extern`、`operator`、`override`（顶层）或软词 `infix` 等未启用修饰符。它不
+  解析上述受限标准扩展以外的 extension receiver、匿名函数声明、控制流或声明自身的解构
   pattern。这里约束的是 declaration shape：initializer / expression body 可包含
   [lambda expression](07-calls-lambdas-closures.md#lambda-literal)，其中的 call 可包含
   [命名 / 模式实参](07-calls-lambdas-closures.md#typed-call-argument)；不得继续用本条把合法

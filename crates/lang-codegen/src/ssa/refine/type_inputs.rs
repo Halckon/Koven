@@ -18,6 +18,18 @@ pub(in crate::ssa) fn prepare_types(
                 .filter(|&ty| ty != proof.resource),
         ) {
             let inner = types.intern(module, inputs.typed, ty, inputs.span)?;
+            if let Some(carrier) = proof.edge.inline_carrier.filter(|_| ty == proof.resource) {
+                if module
+                    .inline_nullable(carrier)
+                    .is_none_or(|(expected, _)| expected != inner)
+                {
+                    return Err(crate::ssa::lowering_support::error(
+                        crate::ssa::lowering_support::LoweringErrorKind::InvalidModel,
+                        inputs.span,
+                    ));
+                }
+                continue;
+            }
             module.add_nullable_handle_type(inner).map_err(|_| {
                 crate::ssa::lowering_support::error(
                     crate::ssa::lowering_support::LoweringErrorKind::InvalidModel,
