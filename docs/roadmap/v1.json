@@ -1789,7 +1789,7 @@
       ],
       "title": "main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1",
       "decision": "D9",
-      "note": "依赖 E4 与 L1。SPEC-0858/0859 接通内建 Result<Unit, String>；SPEC-0861 的直接类与 Copyable 枚举错误已在两宿主验收；MoveOnly 枚举错误的入口、共享 formatter 和活跃载荷析构通过两宿主定向回归。SPEC-0825 的普通返回保留活动 Result 的原载体和入口清理顺序。SPEC-0830 复用已交付的活动 Err 字段共享 loan 接通错误类的显式 Display 方法，格式化后保留原载体交给进程入口。SPEC-0846 接通八种整数、Boolean 和 Char 错误的既有 Display。",
+      "note": "依赖 E4 与 L1。SPEC-0858/0859 接通内建 Result<Unit, String>；SPEC-0861 的直接类与 Copyable 枚举错误已在两宿主验收；MoveOnly 枚举错误的入口、共享 formatter 和活跃载荷析构通过两宿主定向回归。SPEC-0825 的普通返回保留活动 Result 的原载体和入口清理顺序。SPEC-0830 复用已交付的活动 Err 字段共享 loan 接通错误类的显式 Display 方法，格式化后保留原载体交给进程入口。SPEC-0846 接通八种整数、Boolean 和 Char 错误的既有 Display。 SPEC-0938（Guide v0.78）让标准错误类型 IoError、TextError、ParseError 实现 Display，可直接作 E。",
       "specs": [
         "0858",
         "0859",
@@ -1797,7 +1797,8 @@
         "0864",
         "0732",
         "0830",
-        "0846"
+        "0846",
+        "0938"
       ],
       "links": [
         "proposals/v1-freeze-decisions.md"
@@ -1967,7 +1968,7 @@
         6
       ],
       "title": "v1.0 发行：双宿主安装包、使用材料与已知限制",
-      "note": "SPEC-0898/ADR-0044：project.toml 增加 language-version（v1 只接受 \"1\"）。",
+      "note": "SPEC-0898/ADR-0044：project.toml 增加 language-version（v1 只接受 \"1\"）。 SPEC-0944 新增可实测的已知限制页 docs/tutorials/known-limitations.md，CI 逐条复现并校验绕行写法。",
       "specs": [
         "0272",
         "0722",
@@ -1984,7 +1985,8 @@
         "0851",
         "0853",
         "0854",
-        "0856"
+        "0856",
+        "0944"
       ],
       "links": [
         "proposals/measurement-distribution.md",

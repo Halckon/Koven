@@ -36,5 +36,6 @@
 - SSA 用例 `nullable_scalar_class_field_refines_with_the_inline_presence_layout` 核对普通 Unit
   进入 Refine。该用例同时核对 payload 字段为无 niche 的 `InlineNullable<i64>`，以及 LLVM 校验通过。
   既有边界用例把 `Int?` 字段从拒绝列表移到正向布局断言，Rc、Box、枚举与泛型的可空字段仍拒绝。
+- 合入含 SPEC-0944 的 main 后，删除[已知限制页](../../tutorials/known-limitations.md)的 `nullable-scalar-field` 条目及清单行。该条原限制源码经本分支 `kovenc run` 输出 `a` 并退出 0；`scripts/check_known_limitations.py` 用本分支 kovenc 复现其余 3 条。
 - 本地 macOS arm64 的定向测试、fmt、clippy、conformance 门禁与文档门禁结果记录在 PR 中。
   正式双宿主 CI 待验。
