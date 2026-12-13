@@ -165,9 +165,24 @@ struct Builder<'a> {
     lambdas: Vec<(BlockId, Input)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
     owned_captures: Vec<LocalId>,
-    /// 正在求值实参的调用（由外向内）：创建时的循环层数与已求值的 own 跟踪实参。实参中的跳转
-    /// 离开时，前端认为这些实参已被取走（`continue` 后下一轮 L0131）。
-    pending: Vec<(usize, Vec<koven_offline_kernel::input::Argument>)>,
+    /// 正在求值实参的调用（由外向内）。实参中的跳转离开时，已求值的操作数照常交给内核检查
+    /// （见 `abandon_pending`）。
+    pending: Vec<PendingCall>,
+}
+
+/// 正在求值实参的调用：创建时的循环层数、调用区间，以及已求值的跟踪操作数（同 `CallUnit`）。
+struct PendingCall {
+    loops: usize,
+    span: Span,
+    /// receiver 在全部实参之后才检查（下标赋值）。
+    late_receiver: bool,
+    /// 晚检查的 receiver 产生的操作数个数（0 或 1），跳转时不在部分调用中。
+    skip: usize,
+    /// 当前操作数求值期间开启的隐藏共享借用。
+    held: Vec<koven_offline_kernel::input::BorrowId>,
+    parameters: Vec<Parameter>,
+    arguments: Vec<koven_offline_kernel::input::Argument>,
+    reserved_receiver: bool,
 }
 
 // 语料统计改用 `project_range`；按名称选择只供集成测试使用。
