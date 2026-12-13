@@ -1,8 +1,8 @@
-# Koven v0.79：一致性、Phase 与实施边界
+# Koven v0.80：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.79） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.80） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.79 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.80 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -444,3 +444,7 @@ v0.79 继承 v0.78，启用[网络 owner 与 `koven.net`](13-program-runtime-sta
 的最小表面：`IpAddr`、`SocketAddr`、`NetErrorKind`、`NetError` 与 `TcpListener` 的 bind、localAddr、close。
 socket 系统调用只经 runtime 平台适配层，不开放用户 FFI。TCP 连接与读写、UDP、主机名解析、IPv6 scope
 与超时不在本版；只在部分分支 close 的 owner 仍按现行所有权规则处理，本版不放宽。
+
+## v0.80 启用边界
+
+Phase 5 提供测试模式标准源，Phase 6 提供[用户项目测试](13-program-runtime-standard-library.md#用户项目测试)。沿用已授权的名称、类型、所有权和原生入口合同。
