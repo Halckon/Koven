@@ -6,7 +6,7 @@
 
 ## v0.2 评审与修订
 
-输入为《Koven 借鉴 MoonBit 的 AI Native 工具链提案》v0.2（2026-12-05）。其[固定提交](https://github.com/Halckon/Koven/commit/52e0ff1edaf440456c257fc5b4d05f2bae73019f)使用 Guide v0.47。初次在 [2e2f0219](https://github.com/Halckon/Koven/commit/2e2f02196b294d6320e14efc1285523d7315e70d)、Guide v0.75 重做试点。双文件校准基于 [5034c770e](https://github.com/Halckon/Koven/commit/5034c770e2608dfb5cdaea9f186006a81da8ed3f) 和 [Guide v0.79](../guide/README.md)。借鉴 MoonBit 让脚本能定位语义对象与查询规则的用法，Koven 每个答案仍由对应的前端、LSP 或执行入口产生。[MoonBit Agent IDE](https://docs.moonbitlang.com/en/stable/toolchain/moonide/index.html)
+输入为《Koven 借鉴 MoonBit 的 AI Native 工具链提案》v0.2（2026-12-05）。其[固定提交](https://github.com/Halckon/Koven/commit/52e0ff1edaf440456c257fc5b4d05f2bae73019f)使用 Guide v0.47。初次在 [2e2f0219](https://github.com/Halckon/Koven/commit/2e2f02196b294d6320e14efc1285523d7315e70d)、Guide v0.75 重做试点。双文件校准基于 [5034c770e](https://github.com/Halckon/Koven/commit/5034c770e2608dfb5cdaea9f186006a81da8ed3f) 和 Guide v0.79。同步 [d64cd737f](https://github.com/Halckon/Koven/commit/d64cd737f062806d5a932bb386b8e128a7b99272) 后，按 [Guide v0.80](../guide/README.md) 补入项目测试入口。借鉴 MoonBit 让脚本能定位语义对象与查询规则的用法，Koven 每个答案仍由对应的前端、LSP 或执行入口产生。[MoonBit Agent IDE](https://docs.moonbitlang.com/en/stable/toolchain/moonide/index.html)
 
 | 影响判断的发现 | 本版修订 |
 |---|---|
@@ -23,6 +23,9 @@
 | 定义在哪里、谁在引用、推断出的类型是什么？ | stdio `lang-lsp` 的 definition / references / hover；`kovenc source-set --project project.toml` | 把 source-set 命令输出的对象放进 LSP 的 `initializationOptions.koven.sourceSet`，可跨文件导航。查询未保存编辑时使用同一会话的 overlay。CLI 的 UTF-8 半开字节、1 基 Unicode 标量行列和 LSP 的 0 基 UTF-16 行列分别处理。[工具架构](../architecture/tooling.md) |
 | 修改是否动了调用方依赖的签名？ | `kovenc doc file.ko` 的 `functions[].signature` 和参数模式 | 只读顶层普通函数的语法声明。该版本输出的 `guideVersion` 固定为 `0.45`，不能作为当前 Guide 身份或来源验证。前端检查负责判定函数体。[声明导出](../../crates/lang-cli/src/doc.rs) |
 | 格式是否满足要求、返回的是哪个值？ | `kovenc format --check file.ko`；`kovenc run file.ko --entry entry` | 分别使用格式检查和有可区分输入的运行样本。仅根据返回值无法测出复制或分配。 |
+| 项目测试实际运行了吗？ | `kovenc --message-format=json test --project project.toml --list`，再去掉 `--list` 执行；可加 `--filter <text>` | stdout 为 `koven.test-event` v1 JSONL，stderr 单独保留诊断。只有退出 0、末条 summary 为 `mode=run` 且 `status=passed`，并核对实际通过的测试名覆盖预期选集，才能判为这些测试通过。[项目测试合同](../guide/13-program-runtime-standard-library.md#用户项目测试) |
+
+对[日志审计示例](../../crates/lang-cli/tests/fixtures/kovenc-test/project.toml)，列举两项时退出 0，但 `not_run=2`。用 `--filter LogFile` 只执行 `audit.testLogFile`，另一项计入 `filtered_out`。筛选未命中时，执行返回 1 和 `no-tests`；选集确定前的语言诊断也可能返回 1，但 stdout 不会产生测试事件。Agent 应结合退出状态、终结事件、逐例结果与 stderr 决定下一步。执行会运行用户项目代码，只在授权范围内进行。
 
 ### 一条错误能说明什么
 
