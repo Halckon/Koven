@@ -32,6 +32,8 @@ mod nominal_arity_spans;
 
 #[path = "type_checking/destructuring_termination.rs"]
 mod destructuring_termination;
+#[path = "type_checking/safe_member.rs"]
+mod safe_member;
 
 #[path = "type_checking/enum_type_position.rs"]
 mod enum_type_position;

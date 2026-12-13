@@ -8,12 +8,18 @@ mod null_only_assertion;
 mod nullable_elvis;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
+#[path = "native_cli/safe_member.rs"]
+mod safe_member;
 
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
 
+#[path = "native_cli/borrowed_class_field_argument.rs"]
+mod borrowed_class_field_argument;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/resource_member_observation.rs"]
+mod resource_member_observation;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;
@@ -65,6 +71,8 @@ mod recursive_class_refine;
 
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
+#[path = "native_cli/nullable_channel.rs"]
+mod nullable_channel;
 #[path = "native_cli/nullable_integer_equality.rs"]
 mod nullable_integer_equality;
 #[path = "native_cli/nullable_map_values.rs"]
@@ -99,10 +107,16 @@ mod io_stdout;
 mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
+#[path = "native_cli/net_listener.rs"]
+mod net_listener;
+#[path = "native_cli/net_values.rs"]
+mod net_values;
 #[path = "native_cli/propagation_operands.rs"]
 mod propagation_operands;
 #[path = "native_cli/rc_string_operand.rs"]
 mod rc_string_operand;
+#[path = "native_cli/std_errors_display.rs"]
+mod std_errors_display;
 #[path = "native_cli/text_queries.rs"]
 mod text_queries;
 #[path = "native_cli/text_to_char_array.rs"]
@@ -149,6 +163,8 @@ mod resource_scope_drop;
 mod channel_frontend;
 #[path = "native_cli/channel_native.rs"]
 mod channel_native;
+#[path = "native_cli/enum_payload_consume.rs"]
+mod enum_payload_consume;
 #[path = "native_cli/lambda_return_inference.rs"]
 mod lambda_return_inference;
 #[path = "native_cli/thread_frontend.rs"]

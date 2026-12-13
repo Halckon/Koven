@@ -44,12 +44,14 @@ class GeneratedOwnerCiTests(unittest.TestCase):
         self.assertEqual([COMMAND], commands)
         return commands[0]
 
-    def test_full_batch_is_unconditional_in_existing_two_host_job(self):
+    def test_full_batch_is_unconditional_on_every_required_host(self):
         self.assertIn("name: Targeted Tests (${{ matrix.os }})", self.job)
-        self.assertIn("os: [macos-15, ubuntu-26.04]", self.job)
-        self.assertEqual(4, self.workflow.count("os: [macos-15, ubuntu-26.04]"))
-        self.assertEqual(4, self.workflow.count("fail-fast: false"))
-        self.assertNotIn("schedule:", section(self.workflow, "on", ""))
+        self.assertIn(
+            "os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && "
+            "'[\"ubuntu-26.04\",\"macos-15\"]' || '[\"ubuntu-26.04\"]') }}", self.job)
+        self.assertIn("fail-fast: false", self.job)
+        self.assertIn("schedule:", section(self.workflow, "on", ""))
+        self.assertIn("github.event_name == 'schedule'", self.job)
         self.assertNotIn("continue-on-error", self.job)
         run = step(self.job, RUN_STEP)
         self.assertNotRegex(run, r"(?m)^        if:")
@@ -108,15 +110,23 @@ class GeneratedOwnerCiTests(unittest.TestCase):
         jobs.update({name: {"result": "skipped"} for name in
                      ("editors", "preview-macos-produce", "preview-macos-consume",
                       "preview-linux-produce", "preview-linux-consume")})
-        jobs["changes"] = {"result": "success", "outputs":
-                           {"docs": "true", "rust": "true", "editors": "false", "preview": "false"}}
-        self.assertEqual([], check_ci_results.check_results(jobs, "pull_request", "refs/pull/1/merge"))
-        for result in (None, "skipped", "failure", "cancelled"):
-            with self.subTest(result=result):
-                changed = {key: value for key, value in jobs.items() if key != "test"}
-                if result is not None:
-                    changed["test"] = {"result": result}
-                self.assertTrue(check_ci_results.check_results(changed, "pull_request", "refs/pull/1/merge"))
+        for macos in ("false", "true"):
+            with self.subTest(macos=macos):
+                jobs["changes"] = {"result": "success", "outputs":
+                                   {"docs": "true", "rust": "true", "editors": "false", "preview": "false",
+                                    "host_policy_version": "1", "macos": macos}}
+                jobs["test-macos-d10-e2"] = (
+                    {"result": "success", "outputs": {"d10": "success", "e2": "success"}}
+                    if macos == "true" else {"result": "skipped"}
+                )
+                self.assertEqual([], check_ci_results.check_results(jobs, "pull_request", "refs/pull/1/merge"))
+                for result in (None, "skipped", "failure", "cancelled"):
+                    with self.subTest(result=result):
+                        changed = {key: value for key, value in jobs.items() if key != "test"}
+                        if result is not None:
+                            changed["test"] = {"result": result}
+                        self.assertNotEqual([], check_ci_results.check_results(
+                            changed, "pull_request", "refs/pull/1/merge"))
 
     def test_workflow_shell_preserves_driver_exit_and_raw_artifact_directory(self):
         command = self.command()

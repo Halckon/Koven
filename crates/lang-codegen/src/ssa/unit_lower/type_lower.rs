@@ -310,6 +310,11 @@ impl UnitTypeLowering {
                 constructor: IntrinsicTypeConstructor::Box,
                 arguments,
             } => self.intern_box(module, ty, &arguments, span)?,
+            // SPEC-0927：`NetHandle` 是不带类型实参的宿主描述符 token。
+            UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::NetHandle,
+                ..
+            } => module.intern_type(SsaTypeKind::NetHandle),
             // SPEC-0918：`Thread<T>` 的句柄布局只依赖结果类型。
             UnitTypeKind::Intrinsic {
                 constructor: IntrinsicTypeConstructor::Thread,

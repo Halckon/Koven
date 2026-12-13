@@ -6,9 +6,38 @@ use crate::{
     name_resolution::SourceUnitId,
     parser::CallArgument,
     source::Span,
-    type_checking::{CompilationUnitTypeError, TypeCheckingError, UnitExpressionId, UnitTypeId},
+    type_checking::{
+        CompilationUnitTypeError, ParameterMode, TypeCheckingError, UnitExpressionId, UnitTypeId,
+        argument_mapping::{MappedParameter, map_arguments},
+    },
 };
 impl BodyChecker<'_> {
+    pub(super) fn validate_map_arguments(
+        &mut self,
+        expected: &[(ParameterMode, UnitTypeId)],
+        arguments: &[CallArgument],
+        call_span: Span,
+    ) -> Result<bool, CompilationUnitTypeError> {
+        let parameters: Vec<_> = expected
+            .iter()
+            .map(|&(mode, ty)| MappedParameter {
+                name: None,
+                mode,
+                ty,
+                span: None,
+            })
+            .collect();
+        match map_arguments(self.sources, &parameters, arguments, call_span, |_| {
+            Ok(false)
+        })? {
+            Ok(_) => Ok(true),
+            Err(error) => {
+                self.emit_mapping_error(error)?;
+                Ok(false)
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_map_require_call(
         &mut self,
@@ -24,12 +53,11 @@ impl BodyChecker<'_> {
         source_span: Span,
         return_type: UnitTypeId,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
-        if arguments.len() != 1 {
-            self.emit(
-                codes::CALL_ARGUMENT_ARITY,
-                "Map.requireValue expects exactly 1 argument",
-                call_span,
-            )?;
+        if !self.validate_map_arguments(
+            &[(ParameterMode::Borrow, key_type)],
+            arguments,
+            call_span,
+        )? {
             return CallOperandFlow::check_rejected_after_receiver(
                 self,
                 source,

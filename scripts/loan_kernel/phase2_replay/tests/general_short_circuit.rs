@@ -233,10 +233,6 @@ fn shapes_the_branches_do_not_cover_stay_out_of_scope() {
         "fun f(own l: List<R>, c: Boolean) { for (r in l) { val b = c && takeb(r) } }",
         // L0131、L0135：同一调用中先保留根，后续操作数再触及它。
         "fun f(own h: R, c: Boolean) { two(h, c && look(h)) }",
-        // `?:` 的结果可能是跟踪值。
-        "fun f(own h: R?, own k: R, c: Boolean) { val x = h ?: k }",
-        // L0131 "k" @56：即使在 Borrow 实参位置，`?:` 也会移出被选中的臂；只读取会静默接受。
-        "fun f(own h: R?, own k: R) { val b = look(h ?: k); take(k) }",
     ] {
         assert!(
             project(&format!("{PRE}{function}\n"), "f").is_err(),
@@ -246,22 +242,51 @@ fn shapes_the_branches_do_not_cover_stay_out_of_scope() {
 }
 
 #[test]
-fn non_null_and_elvis_operands_stay_out_of_scope_in_read_positions() {
-    // 前端在成员 receiver、Borrow 实参、条件与字符串插值中同样把 `h!!` 与 `?:` 的臂视为移出，
-    // 随后再用 `h` 报 L0131；只投影读取会静默接受（第四切片复审发现，前两例是主干已有的写法）。
-    for function in [
-        "fun f(own h: R?, c: Boolean) { look(h!!); lookn(h) }",
-        "fun f(own h: R?, c: Boolean) { look(h ?: R(1)); lookn(h) }",
-        "fun f(own h: R?, c: Boolean) { if (h!!.id > 0) { }; lookn(h) }",
-        "fun f(own h: R?, c: Boolean) { val s = \"${h!!.id}\"; lookn(h) }",
-        "fun f(own h: R?, c: Boolean) { val b = (h!!.id > 0) && c; lookn(h) }",
-        "fun f(own h: R?, c: Boolean) { while (c && h!!.id > 0) { } }",
-        "fun f(own h: R?, c: Boolean) { val b = c || look(h!!); lookn(h) }",
-        "fun f(own h: R?, c: Boolean) { val b = c && (h ?: R(1)).id > 0; lookn(h) }",
+fn non_null_and_elvis_operands_are_consumed_in_read_positions() {
+    // Guide 09：成员 receiver、Borrow 实参、条件与字符串插值中的 `h!!` 与 `?:` 同样整体消费 `h`，
+    // 被选中的臂同样被消费；随后再用报 L0131（剩余分组 4）。期望值经前端核对。
+    for (function, expected) in [
+        (
+            "fun f(own h: R?, own k: R, c: Boolean) { val x = h ?: k }",
+            None,
+        ),
+        (
+            "fun f(own h: R?, own k: R) { val b = look(h ?: k); take(k) }",
+            Some(("MOVE_UNAVAILABLE", 56)),
+        ),
+        (
+            "fun f(own h: R?, c: Boolean) { look(h!!); lookn(h) }",
+            Some(("LOAN_UNAVAILABLE", 48)),
+        ),
+        (
+            "fun f(own h: R?, c: Boolean) { look(h ?: R(1)); lookn(h) }",
+            Some(("LOAN_UNAVAILABLE", 54)),
+        ),
+        (
+            "fun f(own h: R?, c: Boolean) { if (h!!.id > 0) { }; lookn(h) }",
+            Some(("LOAN_UNAVAILABLE", 58)),
+        ),
+        (
+            "fun f(own h: R?, c: Boolean) { val s = \"${h!!.id}\"; lookn(h) }",
+            Some(("LOAN_UNAVAILABLE", 58)),
+        ),
+        (
+            "fun f(own h: R?, c: Boolean) { val b = (h!!.id > 0) && c; lookn(h) }",
+            Some(("LOAN_UNAVAILABLE", 64)),
+        ),
+        (
+            "fun f(own h: R?, c: Boolean) { while (c && h!!.id > 0) { } }",
+            Some(("MOVE_UNAVAILABLE", 43)),
+        ),
+        (
+            "fun f(own h: R?, c: Boolean) { val b = c || look(h!!); lookn(h) }",
+            Some(("LOAN_UNAVAILABLE", 61)),
+        ),
+        (
+            "fun f(own h: R?, c: Boolean) { val b = c && (h ?: R(1)).id > 0; lookn(h) }",
+            Some(("LOAN_UNAVAILABLE", 70)),
+        ),
     ] {
-        assert!(
-            project(&format!("{PRE}{function}\n"), "f").is_err(),
-            "{function}"
-        );
+        assert_eq!(judged(function), expected, "{function}");
     }
 }

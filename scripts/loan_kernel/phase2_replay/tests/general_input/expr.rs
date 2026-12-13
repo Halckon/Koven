@@ -1,28 +1,21 @@
 //! 表达式投影：求值次序上的读取、移交与调用；控制流见 `control`。
+use super::control::Rhs;
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, Edge, Mode, Op, Parameter, Span, TypeClass};
+use koven_offline_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span, TypeClass};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitReferenceTarget,
     parser::{AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart},
     type_checking::{
-        CallableResultSource, Copyability, ParameterMode, RcOperationKind, UnitCallReceiverOrigin,
-        UnitCallTarget, UnitExpressionId, UnitTypeId,
+        CallableResultSource, Copyability, ParameterMode, UnitCallReceiverOrigin, UnitCallTarget,
+        UnitExpressionId, UnitTypeId,
     },
 };
 
-/// 已共享保留的根被后续操作数再次触及：该操作数求值前的块位置与涉及的根。
-struct SharedReuse {
-    block: usize,
-    blocks: usize,
-    from: usize,
-    roots: Vec<usize>,
-}
-
 /// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
 /// 由 Phase 2 表达式与模式构造无调用点标记的操作数。
-fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
+pub(super) fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
     Operand {
         value: value.expression(),
         mode,
@@ -33,20 +26,20 @@ fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
     }
 }
 
-struct Operand {
-    value: ExpressionId,
-    mode: ParameterMode,
+pub(super) struct Operand {
+    pub(super) value: ExpressionId,
+    pub(super) mode: ParameterMode,
     /// 调用点显式 `&` 的起点；前端的独占借用诊断从这里开始。
-    marker: Option<usize>,
+    pub(super) marker: Option<usize>,
     /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
     /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
-    receiver: bool,
+    pub(super) receiver: bool,
     /// 是否为方法调用（用户方法或内建操作）的 receiver：Inout 时按 Guide 10 两阶段借用投影。索引赋值
     /// `m[k] = v` 的 receiver 不是方法调用，不适用。
-    two_phase: bool,
+    pub(super) two_phase: bool,
     /// 无 receiver、指向源码声明的一般调用的实参：外层调用与形参类型。只有这里的借用调用
     /// 结果可作 Borrow 实参投影；内建操作与方法调用中的同类写法前端报 L0163/L0164。
-    borrow_argument: Option<(ExpressionId, UnitTypeId)>,
+    pub(super) borrow_argument: Option<(ExpressionId, UnitTypeId)>,
 }
 
 impl Builder<'_> {
@@ -106,27 +99,6 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 同 `touches`，但不计 Copyable 跟踪槽：对它们的移出是复制（K4），不改变可用性。
-    fn touches_moved(&self, expr: ExpressionId) -> Result<bool, String> {
-        let span = self.src.expression(expr)?.span();
-        for (id, node) in self.src.ast.expressions().iter() {
-            let inner = node.span();
-            if span.start() <= inner.start()
-                && inner.end() <= span.end()
-                && match self.name(id)? {
-                    Some(Val::Place(local, _)) => {
-                        self.types[self.locals[local].ty] != TypeClass::Copyable
-                    }
-                    Some(Val::Borrowed | Val::Loan(..)) => true,
-                    _ => false,
-                }
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// 子树中是否出现对给定跟踪槽的名称引用。
     fn mentions(&self, expr: ExpressionId, locals: &[usize]) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
@@ -143,7 +115,7 @@ impl Builder<'_> {
     }
 
     /// 子树中是否出现 `?` 传播。
-    fn propagates(&self, expr: ExpressionId) -> Result<bool, String> {
+    pub(super) fn propagates(&self, expr: ExpressionId) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
         Ok(self.src.ast.expressions().iter().any(|(_, node)| {
             let inner = node.span();
@@ -191,19 +163,6 @@ impl Builder<'_> {
         let mut current = expr;
         while let Expression::Group { expression } = self.src.expression(current)?.payload() {
             current = *expression;
-        }
-        // `!!` 与 `?:` 在值位置移出其左操作数；投影只把它们当作读取，触及移动专属的跟踪值时报告
-        // 范围外（Copyable 跟踪槽的移出是复制）。
-        if matches!(
-            self.src.expression(current)?.payload(),
-            Expression::NonNullAssert { .. }
-                | Expression::Binary {
-                    operator: BinaryOperator::Elvis,
-                    ..
-                }
-        ) && self.touches_moved(current)?
-        {
-            return Err("general: non-null or elvis operand moves a tracked value".into());
         }
         // 不论根是跟踪值还是临时值（调用、构造、控制表达式的结果），前端对移出移动专属字段报
         // L0132、元素报 L0136。
@@ -300,6 +259,7 @@ impl Builder<'_> {
             return Ok(val);
         }
         let node = self.src.expression(expr)?;
+        self.reject_deferred_call(expr)?;
         let span = bytes(node.span());
         match node.payload() {
             Expression::Name
@@ -324,20 +284,13 @@ impl Builder<'_> {
                 }
                 self.reject_hidden_borrow_calls(expr)?;
                 // 闭包捕获 L3：体作为独立的 callable 单独投影。
-                self.project_lambda_body(expr)?;
+                self.project_lambda_body(expr, &[])?;
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
-            Expression::NonNullAssert { operand, .. } => {
-                // 前端在读取位置（成员 receiver、Borrow 实参、条件）同样把 `!!` 的操作数移出。
-                if self.touches_moved(*operand)? {
-                    return Err("general: non-null or elvis operand moves a tracked value".into());
-                }
-                // 被包住的若是移动专属字段或元素（根可以是临时值），即部分移出（L0132、L0136）。
-                if self.component(*operand)? {
-                    return Err("general: moves a component of a value".into());
-                }
-                self.read_expr(*operand)?
-            }
+            // Guide 09：`!!` 是 Value extraction，读取位置（成员 receiver、Borrow 实参、条件）同样
+            // 整体消费操作数；Copyable 跟踪槽的移出是复制。移动专属字段或元素（L0132、L0136）与借用
+            // 形参（L0133）不能整体交出，由 `consume` 报告范围外。
+            Expression::NonNullAssert { operand, .. } => self.consume(*operand)?,
             // `as` / `as?` 的类型在现行 Guide 中延后，完整流水线以 L0165 拒绝，所有权语义也未定义；
             // 前端单独的所有权分析会把它当作读取而接受，对照没有意义。
             Expression::Cast { .. } => return Err("general: cast (rejected as L0165)".into()),
@@ -349,17 +302,18 @@ impl Builder<'_> {
                 ..
             } => {
                 let (left, right, operator) = (*left, *right, *operator);
-                if operator == BinaryOperator::Elvis
-                    && (self.touches_moved(left)? || self.touches_moved(right)?)
-                {
-                    // `?:` 即使在读取位置也会移出被选中的臂（前端 L0131），各臂交出的值去向未建模。
-                    return Err("general: non-null or elvis operand moves a tracked value".into());
+                if operator == BinaryOperator::Elvis {
+                    self.elvis(expr, left, right)?;
+                    return Ok(Val::Other);
                 }
                 self.read_expr(left)?;
-                if matches!(
-                    operator,
-                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
-                ) {
+                let and = operator == BinaryOperator::LogicalAnd;
+                let rhs = if and || operator == BinaryOperator::LogicalOr {
+                    self.short_circuit_rhs(expr, left, and)?
+                } else {
+                    Rhs::Always
+                };
+                if rhs == Rhs::Conditional {
                     // 右操作数只在部分路径上求值：投影为条件分支，汇合后由内核合流（前端同样按
                     // 路径合流，右操作数中的移动在汇合后是“可能已移动”）。结果是 Boolean，不跟踪。
                     let (evaluated, join) = (self.block(), self.block());
@@ -368,8 +322,11 @@ impl Builder<'_> {
                     self.read_expr(right)?;
                     self.finish(Edge::Goto(join));
                     self.current = join;
-                } else {
+                } else if rhs == Rhs::Always {
                     self.read_expr(right)?;
+                } else if self.mentions_closure_hold(right)? {
+                    // 不求值的右操作数中提到的闭包局部：前端按实际访问结束持有，宿主按语法提及。
+                    return Err("general: skipped operand mentions a closure local".into());
                 }
             }
             Expression::Member {
@@ -594,6 +551,8 @@ impl Builder<'_> {
             }
         } else if let Some(found) = self.intrinsic_operands(id, &arguments)? {
             operands = found;
+        } else if let Some(reads) = self.unselected_reads(expr)? {
+            return reads.into_iter().try_for_each(|read| self.read_expr(read));
         } else {
             return Err(format!(
                 "general: call without a selected target {}",
@@ -601,173 +560,6 @@ impl Builder<'_> {
             ));
         }
         self.call_operands(operands, span)
-    }
-
-    /// 内建容器、Map、整数、String 与 Rc 操作没有一般调用事实；按 Guide 第 04、12、13 章的参数契约
-    /// 给出 receiver 与实参的模式。未覆盖的内建操作返回 None。
-    fn intrinsic_operands(
-        &self,
-        id: UnitExpressionId,
-        arguments: &[lang_frontend::parser::CallArgument],
-    ) -> Result<Option<Vec<Operand>>, String> {
-        use ParameterMode::{Borrow, Inout, Value};
-        let typed = self.src.typed;
-        let (receiver, rest): (Option<Operand>, Vec<Operand>) =
-            if let Some(found) = typed.container_construction(id) {
-                if found.parameter_modes().len() != arguments.len() {
-                    return Err("general: construction arguments differ from its fact".into());
-                }
-                let rest = arguments
-                    .iter()
-                    .zip(found.parameter_modes())
-                    .map(|(argument, mode)| Operand {
-                        value: argument.value,
-                        mode: *mode,
-                        marker: None,
-                        receiver: false,
-                        two_phase: false,
-                        borrow_argument: None,
-                    })
-                    .collect();
-                (None, rest)
-            } else if typed.map_construction(id).is_some() {
-                (None, Vec::new())
-            } else if let Some(found) = typed.map_put(id) {
-                let rest = vec![operand(found.key(), Value), operand(found.value(), Value)];
-                (Some(operand(found.receiver(), Inout)), rest)
-            } else if let Some(found) = typed.map_get(id) {
-                (
-                    Some(operand(found.receiver(), Borrow)),
-                    vec![operand(found.key(), Borrow)],
-                )
-            } else if let Some(found) = typed.map_require_value(id) {
-                // Guide 12：`requireValue(key): borrow V from this` 交出借用结果，只在其延续已投影的
-                // 位置（借用局部初值）放行；其余延续由前端以 L0163/L0164 限制，报告范围外。
-                if self.allowed_borrow_call != Some(found.expression().expression()) {
-                    return Err("general: borrowed call result outside a proven return".into());
-                }
-                (
-                    Some(operand(found.receiver(), Borrow)),
-                    vec![operand(found.key(), Borrow)],
-                )
-            } else if let Some(found) = typed.map_contains(id) {
-                (
-                    Some(operand(found.receiver(), Borrow)),
-                    vec![operand(found.key(), Borrow)],
-                )
-            } else if let Some(found) = typed.map_remove(id) {
-                (
-                    Some(operand(found.receiver(), Inout)),
-                    vec![operand(found.key(), Borrow)],
-                )
-            } else if let Some(found) = typed.container_append(id) {
-                (
-                    Some(operand(found.receiver(), Inout)),
-                    vec![operand(found.element(), Value)],
-                )
-            } else if let Some(found) = typed.container_clear(id) {
-                (Some(operand(found.receiver(), Inout)), Vec::new())
-            } else if let Some(found) = typed.container_remove_at(id) {
-                (
-                    Some(operand(found.receiver(), Inout)),
-                    vec![operand(found.index(), Borrow)],
-                )
-            } else if let Some(found) = typed.container_remove_last(id) {
-                (Some(operand(found.receiver(), Inout)), Vec::new())
-            } else if let Some(found) = typed.container_remove_first(id) {
-                (Some(operand(found.receiver(), Inout)), Vec::new())
-            } else if let Some(found) = typed.container_insert_at(id) {
-                let rest = vec![
-                    operand(found.index(), Borrow),
-                    operand(found.element(), Value),
-                ];
-                (Some(operand(found.receiver(), Inout)), rest)
-            } else if let Some(found) = typed.string_operation(id) {
-                if found.result_mode() != Value {
-                    return Err("general: string operation without an owned result".into());
-                }
-                (
-                    Some(operand(found.receiver(), found.receiver_mode())),
-                    Vec::new(),
-                )
-            } else if let Some(found) = typed.map_consume(id) {
-                // Guide 12：`consume()` 整体移交 owned 本地根，源 binding 之后不可用；形参、
-                // 字段、临时值等其他 receiver 由前端拒绝（L0130、L0132），报告范围外。
-                let receiver = found.receiver().expression();
-                if !matches!(self.name(receiver)?,
-                    Some(Val::Place(local, _)) if local >= self.parameters)
-                {
-                    return Err("general: consume of a receiver other than an owned local".into());
-                }
-                (Some(operand(found.receiver(), Value)), Vec::new())
-            } else if let Some(found) = typed.integer_operation(id) {
-                // Guide 04：整数转换与按位取反对 Copyable 整数 receiver 求值一次，按值复制；
-                // 字段 receiver 的读取沿用字段名上的诊断位置。
-                (Some(operand(found.receiver(), Value)), Vec::new())
-            } else if let Some(found) = typed.rc_operation(id) {
-                if found.kind() != RcOperationKind::Share {
-                    return Err("general: rc operation other than share".into());
-                }
-                (Some(operand(found.receiver(), Borrow)), Vec::new())
-            } else {
-                return Ok(None);
-            };
-        // 实参必须与语法实参逐一按源码顺序对应，不能有被事实遗漏而静默丢弃的实参。
-        let syntax: Vec<ExpressionId> = arguments.iter().map(|argument| argument.value).collect();
-        let covered: Vec<ExpressionId> = rest.iter().map(|operand| operand.value).collect();
-        if syntax != covered
-            || arguments
-                .iter()
-                .any(|argument| argument.mode_marker.is_some())
-        {
-            return Err("general: intrinsic arguments differ from its fact".into());
-        }
-        let receiver = receiver.map(|receiver| Operand {
-            two_phase: true,
-            ..receiver
-        });
-        Ok(Some(receiver.into_iter().chain(rest).collect()))
-    }
-
-    /// 后续操作数求值期间发出的操作对已共享保留的根只能是 Shared 实参；控制流分块或其他访问
-    /// （移出、Inout、借用局部建立等）会因求值顺序调换而改变判定，报告范围外。
-    fn verify_shared_reuse(&self, check: Option<SharedReuse>) -> Result<(), String> {
-        let Some(check) = check else {
-            return Ok(());
-        };
-        let reserved = "general: operand touches a root reserved by the same call";
-        // 只扫描当前块；分支块里的访问看不到，所以操作数内部分块一律报告范围外（承重检查）。
-        if self.current != check.block || self.blocks.len() != check.blocks {
-            return Err(reserved.into());
-        }
-        for step in &self.blocks[check.block].statements[check.from..] {
-            let shared_only = match &step.op {
-                // 字段复制（带字段的 Own 实参）也是只读访问。
-                Op::CallUnit {
-                    callee, arguments, ..
-                } => arguments
-                    .iter()
-                    .zip(&self.callees[*callee])
-                    .all(|(argument, parameter)| {
-                        !check.roots.contains(&argument.local)
-                            || parameter.mode == Mode::Shared
-                            || parameter.mode == Mode::Own && argument.field.is_some()
-                    }),
-                Op::BorrowUse(_) => true,
-                // 以下两臂对根的放行与拒绝是防御性的：现有投影在这些操作触及根之前已由其他规则
-                // 报告范围外（构造、赋值、lambda），尚无可构造的源码到达这里。
-                Op::StorageLive(local)
-                | Op::StorageDead(local)
-                | Op::Init(local)
-                | Op::ReplaceFresh(local)
-                | Op::Move(local) => !check.roots.contains(local),
-                _ => false,
-            };
-            if !shared_only {
-                return Err(reserved.into());
-            }
-        }
-        Ok(())
     }
 
     /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
@@ -781,17 +573,20 @@ impl Builder<'_> {
     fn call_operands_in_frame(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
         let mut parameters: Vec<Parameter> = Vec::new();
         let mut taken: Vec<Argument> = Vec::new();
-        let mut shared_check: Option<SharedReuse> = None;
+        let mut held: Vec<BorrowId> = Vec::new();
         // 成员折算成整根共享借用的根，以及按字段独占借用的根。两者同在一个根上时，折算会让内核
         // 把前端可证明不重叠的访问（`h.left.peek(&h.right)`）判为冲突；多级字段与字段 receiver
         // 建模前报告范围外。
         let mut folded = Vec::new();
+        // 经字段折算的实参在 `taken` 中的位置：按整根保留会与兄弟字段的访问误冲突，被后续操作数触及时
+        // 报告范围外。
+        let mut folded_at = Vec::new();
         let mut exclusive_fields = Vec::new();
         // 第一个实参是跟踪槽的 Inout receiver（Guide 10 两阶段）：实参求值期间 Reserved，由内核按
         // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
         let mut reserved_receiver = false;
         for operand in operands {
-            self.verify_shared_reuse(shared_check.take())?;
+            self.release_reserved(std::mem::take(&mut held));
             if operand.mode == ParameterMode::Borrow
                 && self.immediate_lambda(operand.value, &mut parameters, &mut taken)?
             {
@@ -857,36 +652,38 @@ impl Builder<'_> {
                     receiver: false,
                 });
                 folded.push(local);
+                // 根本身的下标（`l[0]`）借元素即保留整个容器，按整根保留是精确的。
+                let inner = self.ungroup(operand.value)?;
+                let direct = matches!(self.src.expression(inner)?.payload(),
+                    Expression::Index { receiver, .. }
+                        if matches!(self.src.expression(self.ungroup(*receiver)?)?.payload(), Expression::Name));
+                if !direct {
+                    folded_at.push(taken.len() - 1);
+                }
                 continue;
             }
-            // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。
-            // 后续操作数再触及这些根时求值顺序会被调换。只有前面对该根的保留都是 Shared、且该操作数
-            // 对它只作 Shared 实参时（`observe(view(s), view(s))`），调换不改变任何判定，照常投影；
-            // 其余报告为范围外。
+            // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。前面对该根
+            // 的保留都是 Shared（或两阶段 receiver）时，以隐藏共享借用覆盖本操作数的求值（见
+            // `reservation`）；Own/Inout 保留之后再触及该根报告范围外。
             if self.name(operand.value)?.is_none() {
-                let mut roots = Vec::new();
+                let mut reserved: Vec<Argument> = Vec::new();
                 // 先查每个被触及的保留的模式，再去重：同一根先 Shared、后 Own/Inout 保留时也要拒绝。
                 for (index, (parameter, argument)) in parameters.iter().zip(&taken).enumerate() {
                     if !self.mentions(operand.value, &[argument.local])? {
                         continue;
                     }
-                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0) {
+                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0)
+                        || folded_at.contains(&index)
+                    {
                         return Err(
                             "general: operand touches a root reserved by the same call".into()
                         );
                     }
-                    if !roots.contains(&argument.local) {
-                        roots.push(argument.local);
-                    }
+                    // 同一根的重复保留各开一笔共享借用，互不冲突。
+                    reserved.push(*argument);
                 }
-                if !roots.is_empty() {
-                    shared_check = Some(SharedReuse {
-                        block: self.current,
-                        blocks: self.blocks.len(),
-                        from: self.blocks[self.current].statements.len(),
-                        roots,
-                    });
-                }
+                let at = bytes(self.src.expression(operand.value)?.span());
+                held = self.hold_reserved(&reserved, at);
             }
             if operand.mode == ParameterMode::Borrow
                 && let Some((outer, parameter)) = operand.borrow_argument
@@ -963,7 +760,7 @@ impl Builder<'_> {
                 Val::Borrowed | Val::Other => {}
             }
         }
-        self.verify_shared_reuse(shared_check)?;
+        self.release_reserved(held);
         if folded.iter().any(|root| exclusive_fields.contains(root)) {
             return Err("general: folded member and exclusive field on one root".into());
         }

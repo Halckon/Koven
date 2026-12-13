@@ -15,13 +15,14 @@
 | `crates/lang-cli-kernel/` | `lang-cli` 零外部/零 LLVM 依赖的纯算法共享内核，供 CLI 与 F6 证明共用 |
 | `crates/lang-lsp/` | LSP 协议、位置适配、复用 frontend 诊断；不复制检查器 |
 | `crates/lang-std/` | `koven/**/*.ko` 标准库实现真源；Rust target 只承载 Cargo 边界 |
-| `docs/guide/` | 现行语言语义与强制 Phase 规范；唯一真源，当前 v0.75 |
+| `docs/guide/` | 现行语言语义与强制 Phase 规范；唯一真源，当前 v0.79 |
 | `docs/compiler-specs/` | 现行编译器内部表示、算法与资源合同；不改写 Guide |
 | `docs/architecture/` | 当前实现事实快照 |
 | `docs/development/` | 开发、验证与交付规则 |
 | `docs/specs/`、`docs/adr/` | 一次变更的合同；guide 留白处的长期决策记录 |
 | `docs/proposals/`、`docs/archive/` | 未启用候选设计与只读历史；默认不读取 |
 | `editors/` | tree-sitter / textmate 编辑器支持 |
+| `bench/` | [用户程序性能基准](bench/README.md)、运行负载与预期输出；验收程序复用 conformance |
 | `scripts/` | `check_docs.py` 文档结构门禁及其测试 |
 
 每个 crate 目录都有自己的 `AGENTS.md`（按任务读取路由 + 边界规则）；crate 依赖保持
@@ -31,7 +32,7 @@
 
 1. 用户当前要求决定本次授权范围。
 2. 本文件及作用域更近的 `AGENTS.md` 规定工作方式。
-3. [现行 Koven v0.75 规范](docs/guide/README.md)规定语言语义与强制 Phase 边界。
+3. [现行 Koven v0.79 规范](docs/guide/README.md)规定语言语义与强制 Phase 边界。
 4. [Compiler Contracts](docs/compiler-specs/README.md) 规定内部工程合同，不改变 Guide 的语言与 Phase 权威。
 5. 已批准 Spec 规定一次交付；accepted ADR 记录 guide 留白处的长期架构决定。
 6. 代码、测试和 [Architecture](docs/architecture/README.md)证明当前实现事实。
@@ -85,7 +86,7 @@
 4. 按 [测试与分层验收](docs/development/testing.md)选择直接行为、共享契约和下游检查；不以无关全量测试代替定向证据。
 5. 禁止并发运行争用同一 Cargo target 的本地门禁；不以 `cargo clean` 作为普通步骤。
 6. 同步当前事实到 Architecture、验收到 Spec；未运行的检查必须明确报告。
-7. **分支交付与 PR 闭环**：分支开发完成后，通过向 `main` 发起 Pull Request 触发全套 CI 门禁（包含改动文件过滤判定与合并前自动化测试）；完成 Spec 验收账本，将 Spec 状态由 active 归档至 archive 并同步 `docs/specs/inventory.md`，确认 CI 全绿且无未决状态后再合并回主干。
+7. **分支交付与 PR 闭环**：分支开发完成后，通过向 `main` 发起 Pull Request 触发[按变更选择宿主的 CI 门禁](docs/development/ci-host-policy.md)；完成 Spec 验收账本，将 Spec 状态由 active 归档至 archive 并同步 `docs/specs/inventory.md`，确认最新合并候选的 `CI Passed`、对应策略版本的证据和适用的独立门禁均通过后再合并；Linux-only 证据不得替代双平台发布验收。
 8. 语言语义变化必须先形成并明确启用新 guide；新功能需要 Spec，长期架构变化需要 ADR。
 
 纯文案、链接和历史归档不需要 Spec。完成的 Spec、被取代的记录和旧规范进入 archive；它们不再
