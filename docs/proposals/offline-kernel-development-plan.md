@@ -2169,3 +2169,15 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 现在只投影 receiver 为名称的元素赋值，并对 Nothing 类型的右值报告范围外。第二轮复审（约 340 个探针）指出，下标含 Nothing 子表达式时同理：例如 `xs[boom()] = 1` 与各臂都跳转的 `when`，前端在下标离开后不再检查冲突。现在这类下标在元素赋值和成员实参（`member_root`）中都报告范围外，成员实参的原有缺口也随之修复（`look(xs[boom()])`）。第三轮确认（156 个探针）指出，右值自身类型不是 Nothing、子表达式里却总会离开时同理（`xs[0] = ni(boom(), 0)`）。现在右值闸门也改为 `has_nothing`。这是保守做法：`if (c) return else 1` 这类有正常路径的右值，以及含 lambda 体内 `return` 的下标或右值，也会报告范围外。语料没有覆盖损失。在这两道闸门之下，receiver 的早检查与晚检查判定相同：右值总有正常后继，该路径上会做完整检查。早晚检查的变异因此是等价变异。其余三项变异测出。
 
 回归：`general_element_writes`。语料可对照 1612 → 1615，不一致 0，“writes into an untracked place”清零。
+
+### 顺序容器元素的独占借用（剩余分组 5：Place 与容器写入）
+
+`&xs[i]` 作为 Inout 实参时，投影成容器根的 Inout 借用（Guide 12：`mutate(&container[i])` 对 Array 与 MutableList 合法）。receiver 须是具名跟踪槽（可带括号），诊断位于 `&`。前端对 L0131 标在 receiver，与整根 `&x` 的既有主区间差异相同。
+
+以下形状报告范围外：
+- `val` 局部的元素独占借用：前端接受，Guide 10 的 mutable place 只含 `var` 与 Inout 根。
+- 同一调用中同根的其他实参（`mut2(&xs[0], &xs[1])`、`mutl(&xs[0], xs[1])`、`wmut(xs, &xs[0])`）：前端按逻辑索引区分元素，根级模型无法表达。
+- 字段与嵌套下标作 receiver（`&b.xs[0]`、`&xs[0][0]`）。
+- 下标触及跟踪值或含跳转：沿用成员实参的原有闸门。
+
+为控制 `expr.rs` 行数，元素赋值与元素借用的投影移到 `general_input/element.rs`。五项变异测出。回归：`general_element_borrows`。复审（122 个探针）确认的 Nothing 下标问题由上一节的 `has_nothing` 闸门一并覆盖。语料可对照 1615，不一致 0，“exclusive borrow of an untracked place”清零。
