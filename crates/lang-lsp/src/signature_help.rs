@@ -1,5 +1,6 @@
 //! `textDocument/signatureHelp` 实现：支持未闭合调用恢复、显式泛型调用、零字段构造器、可见性约束与具名实参高亮。
 
+mod docs;
 mod format;
 mod member_signatures;
 
@@ -161,6 +162,7 @@ pub(crate) fn signature_help_at(
                             )
                         })
                         .unwrap_or_default();
+                    let before = entries.len();
                     push_decl_signature_with_substitutions(
                         decl.name(),
                         sig,
@@ -170,6 +172,11 @@ pub(crate) fn signature_help_at(
                         &explicit_type_args,
                         &mut entries,
                     );
+                    for entry in &mut entries[before..] {
+                        if entry.doc_target.is_none() {
+                            entry.doc_target = Some(decl.name_span());
+                        }
+                    }
                 }
                 // Include sibling overloads in the same binding (same package & name, accessible).
                 if sig.callable().is_some() {
@@ -390,14 +397,16 @@ pub(crate) fn signature_help_at(
                             } else {
                                 BTreeMap::new()
                             };
-                            entries.push(fields_constructor_signature_entry_with_substitutions(
+                            let mut entry = fields_constructor_signature_entry_with_substitutions(
                                 case.name(),
                                 case.payloads(),
                                 typed,
                                 names,
                                 &subst,
                                 &text_subst,
-                            ));
+                            );
+                            entry.doc_target = Some(case.name_span());
+                            entries.push(entry);
                         }
                     }
                 }
@@ -486,6 +495,7 @@ pub(crate) fn signature_help_at(
                 && let Some(sig) = typed.signatures().declaration(decl.id())
             {
                 seen_decl_ids.push(decl.id());
+                let before = entries.len();
                 push_decl_signature_with_substitutions(
                     &visible_name,
                     sig,
@@ -495,6 +505,11 @@ pub(crate) fn signature_help_at(
                     &explicit_type_args,
                     &mut entries,
                 );
+                for entry in &mut entries[before..] {
+                    if entry.doc_target.is_none() {
+                        entry.doc_target = Some(decl.name_span());
+                    }
+                }
             }
         }
     }
@@ -517,6 +532,8 @@ pub(crate) fn signature_help_at(
         active_named_arg,
         &call_named_args,
     );
+
+    docs::attach_signature_docs(&mut entries, active_sources, parsed_files);
 
     Some(SignatureHelp {
         signatures: entries.into_iter().map(|e| e.info).collect(),
@@ -653,6 +670,7 @@ fn resolve_dot_callee_signatures(
                 && accessible
                 && let Some(sig) = typed.signatures().declaration(decl.id())
             {
+                let before = entries.len();
                 push_decl_signature_with_substitutions(
                     decl.name(),
                     sig,
@@ -662,6 +680,11 @@ fn resolve_dot_callee_signatures(
                     explicit_type_args,
                     entries,
                 );
+                for entry in &mut entries[before..] {
+                    if entry.doc_target.is_none() {
+                        entry.doc_target = Some(decl.name_span());
+                    }
+                }
             }
         }
         if !entries.is_empty() {

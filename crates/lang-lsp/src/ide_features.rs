@@ -1,6 +1,7 @@
 //! LSP IDE 语义查询：Hover、Inlay Hints 与 Rename 校验/准备。
 
 pub(crate) mod doc_comments;
+pub(crate) mod inlay_hint_resolve;
 mod member_hover;
 
 use std::collections::BTreeMap;
@@ -132,6 +133,7 @@ pub(crate) fn inlay_hints_for_source(
     snapshot: &UnitAnalysisSnapshot,
     source_unit: SourceUnitId,
     source_id: SourceId,
+    uri: &lsp_types::Uri,
     range: Range,
 ) -> Result<Vec<InlayHint>, PositionMappingError> {
     let Some(typed) = snapshot.typed() else {
@@ -139,6 +141,11 @@ pub(crate) fn inlay_hints_for_source(
     };
     let sources = snapshot.name_snapshot().sources();
     let names = snapshot.name_snapshot().names();
+    let parsed_file = snapshot
+        .name_snapshot()
+        .parsed_files()
+        .iter()
+        .find(|p| p.source_id() == source_id);
     let Ok(source_text) = sources.source_text(source_id) else {
         return Ok(Vec::new());
     };
@@ -191,15 +198,26 @@ pub(crate) fn inlay_hints_for_source(
         let Some(ty_text) = format_unit_type(ty_id, typed, names) else {
             continue;
         };
+        let text_edits = inlay_hint_resolve::safe_inlay_hint_text_edits(
+            symbol.kind(),
+            ty_id,
+            &ty_text,
+            pos,
+            typed,
+            names,
+            parsed_file,
+            sources,
+            source_unit,
+        );
         hints.push(InlayHint {
             position: pos,
             label: InlayHintLabel::String(format!(": {ty_text}")),
             kind: Some(InlayHintKind::TYPE),
-            text_edits: None,
+            text_edits,
             tooltip: None,
             padding_left: Some(false),
             padding_right: Some(false),
-            data: None,
+            data: Some(inlay_hint_resolve::inlay_hint_data(uri, span.start())),
         });
     }
     hints.sort_by_key(|h| (h.position.line, h.position.character));

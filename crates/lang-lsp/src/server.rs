@@ -24,9 +24,10 @@ use lsp_types::{
     request::{
         CodeActionRequest, Completion, DocumentDiagnosticRequest, DocumentHighlightRequest,
         DocumentSymbolRequest, FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation,
-        GotoTypeDefinition, HoverRequest, InlayHintRequest, PrepareRenameRequest, References,
-        Rename, Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
-        SemanticTokensFullRequest, SignatureHelpRequest, WorkspaceSymbolRequest,
+        GotoTypeDefinition, HoverRequest, InlayHintRequest, InlayHintResolveRequest,
+        PrepareRenameRequest, References, Rename, Request as LspRequest, SelectionRangeRequest,
+        SemanticTokensFullDeltaRequest, SemanticTokensFullRequest, SignatureHelpRequest,
+        WorkspaceSymbolRequest,
     },
 };
 
@@ -298,6 +299,9 @@ pub(crate) fn run_with_options(
                             &state,
                             options.diagnostic_context
                         ))
+                    }
+                    InlayHintResolveRequest::METHOD => {
+                        dispatch_json!(ide_p4_requests::inlay_hint_resolve_response(params, &state))
                     }
                     _ => {
                         send_response(

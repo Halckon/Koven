@@ -169,6 +169,7 @@ pub(super) fn inlay_hint_response(
                     &document.analysis,
                     source_unit,
                     document.source_id,
+                    &params.text_document.uri,
                     params.range,
                 )
                 .map_err(map_position_error)?
@@ -185,6 +186,7 @@ pub(super) fn inlay_hint_response(
                 &document.analysis,
                 source_unit,
                 document.source_id,
+                &params.text_document.uri,
                 params.range,
             )
             .map_err(map_position_error)?
