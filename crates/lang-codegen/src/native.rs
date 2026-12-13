@@ -165,6 +165,26 @@ pub fn emit_native_unit_object(
     emit_native_owned_unit_object(&unit, entry, output)
 }
 
+/// A test entry can be independent of the authenticated production caller.
+pub enum ResourceEntry {
+    /// Preserve the selected production process as the only planning root.
+    Process(NativeUnitEntry),
+    /// Plan authenticated resource callers alongside this zero-argument test.
+    Test(DeclarationId),
+}
+
+impl From<NativeUnitEntry> for ResourceEntry {
+    fn from(entry: NativeUnitEntry) -> Self {
+        Self::Process(entry)
+    }
+}
+
+impl From<DeclarationId> for ResourceEntry {
+    fn from(entry: DeclarationId) -> Self {
+        Self::Process(entry.into())
+    }
+}
+
 /// Explicit full-source Refine-only retry for an otherwise deferred ownership product.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_native_prepared_resource_unit_object(
@@ -174,7 +194,7 @@ pub fn emit_native_prepared_resource_unit_object(
     environment: &TypeEnvironment,
     typed: &ValidatedCompilationUnitTypes,
     owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
-    entry: impl Into<NativeUnitEntry>,
+    entry: impl Into<ResourceEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
     lang_frontend::type_checking::complete_compilation_unit_types(
@@ -204,12 +224,29 @@ pub fn emit_native_prepared_resource_unit_object(
             span: None,
         })
     })?;
-    let entry = entry.into();
-    validate_unit_entry(view.names(), view.types(), entry)?;
-    let (program, function) =
-        crate::ssa::unit_lower::lower_prepared_resource_unit(&view, entry.declaration())
-            .map_err(map_lowering_error)?;
-    let plan = native_unit_entry_plan(&program, entry, function)?;
+    let (entry, test) = match entry.into() {
+        ResourceEntry::Process(entry) => (entry, false),
+        ResourceEntry::Test(id) => (NativeUnitEntry::NoArguments(id), true),
+    };
+    if !test {
+        validate_unit_entry(view.names(), view.types(), entry)?;
+    }
+    let returned = process_entry::validate(view.names(), view.types(), entry)?;
+    let route = process_entry::resolve_display(
+        view.names(),
+        view.types(),
+        view.ownership(),
+        entry,
+        returned,
+    )?;
+    let (program, function, formatter) = crate::ssa::unit_lower::lower_prepared_resource_unit(
+        &view,
+        entry.declaration(),
+        test,
+        route.as_ref(),
+    )
+    .map_err(map_lowering_error)?;
+    let plan = process_entry::plan(&program, entry, function, returned, formatter)?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_object(&program, sources, plan, temporary.path())
         .map_err(|error| map_backend_error(sources, &program, error))?;
