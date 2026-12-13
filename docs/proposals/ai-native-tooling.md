@@ -2,11 +2,11 @@
 
 > **性质**：非规范工具链候选 · **状态**：未启用生产扩展，单文件试点结束，跨文件导航校准中 · **读取时机**：评审 Agent 开发工具、复跑诊断实验时 · **唯一真源**：本页记录候选方案，语言规则见 Guide，机器诊断见 ADR-0014
 
-**建议把设计、公开校准和实验工具放在 Koven 仓库内。** Agent 现在即可用 `kovenc check` 判断一次编辑是否通过前端，用 LSP 查找符号，用 `kovenc run` 检验行为。单文件片段视图在 18 对指定诊断任务中未带来额外命中。日常开发沿用现有命令，下一步验证项目导航在依赖编辑后的准确性。
+**建议把设计、公开校准和实验工具放在 Koven 仓库内。** Agent 现在即可用 `kovenc check` 判断一次编辑是否通过前端，用 LSP 查找符号，用 `kovenc run` 检验行为。单文件片段视图在 18 对指定诊断任务中未带来额外命中。日常开发沿用现有命令。跨文件导航需同时跟踪调用方和依赖文件的未保存编辑。
 
 ## v0.2 评审与修订
 
-输入为《Koven 借鉴 MoonBit 的 AI Native 工具链提案》v0.2（2026-12-05）。其[固定提交](https://github.com/Halckon/Koven/commit/52e0ff1edaf440456c257fc5b4d05f2bae73019f)使用 Guide v0.47。本轮在 [2e2f0219](https://github.com/Halckon/Koven/commit/2e2f02196b294d6320e14efc1285523d7315e70d)、[Guide v0.75](../guide/README.md) 重做试点。借鉴 MoonBit 让脚本能定位语义对象与查询规则的用法，Koven 每个答案仍由对应的前端、LSP 或执行入口产生。[MoonBit Agent IDE](https://docs.moonbitlang.com/en/stable/toolchain/moonide/index.html)
+输入为《Koven 借鉴 MoonBit 的 AI Native 工具链提案》v0.2（2026-12-05）。其[固定提交](https://github.com/Halckon/Koven/commit/52e0ff1edaf440456c257fc5b4d05f2bae73019f)使用 Guide v0.47。初次在 [2e2f0219](https://github.com/Halckon/Koven/commit/2e2f02196b294d6320e14efc1285523d7315e70d)、Guide v0.75 重做试点。双文件校准基于 [5034c770e](https://github.com/Halckon/Koven/commit/5034c770e2608dfb5cdaea9f186006a81da8ed3f) 和 [Guide v0.79](../guide/README.md)。借鉴 MoonBit 让脚本能定位语义对象与查询规则的用法，Koven 每个答案仍由对应的前端、LSP 或执行入口产生。[MoonBit Agent IDE](https://docs.moonbitlang.com/en/stable/toolchain/moonide/index.html)
 
 | 影响判断的发现 | 本版修订 |
 |---|---|
@@ -134,3 +134,17 @@ python3 scripts/agent_check.py --cli target/debug/kovenc "$pilot_dir/view.ko"
 四包校准还从三处调用反查定义，前两处必须指向 `lib.leaf`，第三处必须指向 `vendor.leaf`。两个定义具有相同签名、返回来源和文件内坐标，因此要同时比较 URI 和区间。
 
 另用已修复的三包具名调用项目检验导入变化。磁盘版本导入 `lib.leaf as pick`，版本 5 打开调用文件，版本 7 只把导入改成 `other.leaf as pick`。两处调用文本未变，但新函数返回值借自第二个参数。定义和引用应一起转移，调用文件收到两条精确覆盖调用表达式的 `L0162`。随后发送版本 6 的旧内容，导航结果须保持，三份文件都不得额外发布诊断。关闭调用文件后，定义和引用回到磁盘版本，各文件发布无版本号的空诊断。此实验使用显式 source-set 和全文同步，未覆盖文件监视或增量编辑。
+
+### 两个未保存文件与诊断失效
+
+接续上面的导入切换。保持调用文件 `app/Wrap.ko` 的内容和版本 7 不变，打开依赖 `other/Helper.ko` 的版本 7。两个版本号分别属于各自的 URI。依赖在首行加一个空行，将 `leaf` 的返回来源改为首参，同步适配其本地调用。使用 [ADR-0021](../adr/accepted/0021-lsp-explicit-source-set-protocol.md) 的显式文件集，按每次事件后的首个查询响应分隔诊断批次。
+
+| 事件 | 两处调用的目标（零基行号） | 调用文件的诊断 |
+|---|---|---|
+| 切换导入，调用文件版本 7 | `other.leaf` 第 1 行 | 两条 `L0162` |
+| 打开依赖版本 7 | `other.leaf` 第 2 行 | 发布空列表，清除两条错误 |
+| 收到依赖旧版本 6 | 仍在第 2 行 | 所有文件均无新发布 |
+| 关闭依赖，保留调用方编辑 | `other.leaf` 第 1 行 | 重新发布两条 `L0162` |
+| 关闭调用文件 | `lib.leaf` 第 1 行 | 恢复磁盘状态，发布无版本号的空列表 |
+
+Agent 应按 URI 替换已发布的诊断，即使该文件版本没变。依赖编辑可能移动定义，后续引用查询要使用新快照的坐标。校准逐次比较两个调用的定义、两个库的引用集合，以及三份文件的发布顺序、版本和诊断区间。

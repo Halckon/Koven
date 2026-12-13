@@ -170,7 +170,7 @@ kovenc --message-format=json check main.ko
 kovenc --message-format=json check --project project.toml
 ```
 
-Use `kovenc doc main.ko` to inspect the syntax of top-level function signatures. For cross-file definitions and references, pass the JSON object from `kovenc source-set --project project.toml` as `initializationOptions.koven.sourceSet` when starting a `lang-lsp` stdio session. [Machine diagnostics](docs/adr/accepted/0014-versioned-machine-diagnostics.md) · [LSP source-set protocol](docs/adr/accepted/0021-lsp-explicit-source-set-protocol.md)
+Use `kovenc doc main.ko` to inspect the syntax of top-level function signatures. For cross-file definitions and references, pass the JSON object from `kovenc source-set --project project.toml` as `initializationOptions.koven.sourceSet` when starting a `lang-lsp` stdio session. After a dependency edit, refresh definitions and references and consume the latest diagnostics, including empty lists. The caller’s document version can stay unchanged. [Machine diagnostics](docs/adr/accepted/0014-versioned-machine-diagnostics.md) · [LSP source-set protocol](docs/adr/accepted/0021-lsp-explicit-source-set-protocol.md)
 
 ---
 

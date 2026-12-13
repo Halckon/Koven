@@ -157,7 +157,7 @@ kovenc --message-format=json check main.ko
 kovenc --message-format=json check --project project.toml
 ```
 
-`kovenc doc main.ko` 可查看顶层函数的语法签名。跨文件查询定义与引用时，把 `kovenc source-set --project project.toml` 输出的 JSON 对象放入 `lang-lsp` 标准输入输出会话的 `initializationOptions.koven.sourceSet`。[机器诊断协议](docs/adr/accepted/0014-versioned-machine-diagnostics.md) · [LSP 源文件集协议](docs/adr/accepted/0021-lsp-explicit-source-set-protocol.md)
+`kovenc doc main.ko` 可查看顶层函数的语法签名。跨文件查询定义与引用时，把 `kovenc source-set --project project.toml` 输出的 JSON 对象放入 `lang-lsp` 标准输入输出会话的 `initializationOptions.koven.sourceSet`。依赖编辑后，即使调用文件版本没变，也要重新查询定义与引用，并用新发布的诊断替换旧结果。空列表表示应清除该文件的旧诊断。[机器诊断协议](docs/adr/accepted/0014-versioned-machine-diagnostics.md) · [LSP 源文件集协议](docs/adr/accepted/0021-lsp-explicit-source-set-protocol.md)
 
 ---
 

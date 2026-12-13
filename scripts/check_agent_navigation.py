@@ -133,46 +133,72 @@ def definition(call, request_id):
     return frame("textDocument/definition", query, request_id)
 
 
-def references(document, request_id):
-    query = {"textDocument": document, "position": {"line": 1, "character": 4},
+def references(document, request_id, line=1):
+    query = {"textDocument": document, "position": {"line": line, "character": 4},
              "context": {"includeDeclaration": True}}
     return frame("textDocument/references", query, request_id)
 
 
 def import_overlay(cli, lsp, manifest, source, expression):
-    """An import-only edit moves both calls without changing their spelling."""
+    """Keep the caller at v7 while an independent v7 overlay changes its diagnostics."""
     unit, uris = source_set(cli, manifest)
     app = {"uri": uris["app/Wrap.ko"]}
     lib = {"uri": uris["lib/Leaf.ko"]}
     other = {"uri": uris["other/Helper.ko"]}
     switched = source.replace("import lib.leaf", "import other.leaf")
-    opened = {"textDocument": {**app, "languageId": "koven", "version": 5, "text": source}}
+    # Move the definition and change its borrow source. Keep the local caller valid.
+    dependency = (
+        "\npackage other\n"
+        "fun leaf(spare: String, selected: String): borrow String from spare = spare\n"
+        "fun passthrough(source: String, second: String): borrow String from source = "
+        "leaf(spare = source, selected = second)\n"
+    )
 
-    def change(version, text):
+    def opened(document, version, text):
+        return frame("textDocument/didOpen", {"textDocument": {
+            **document, "languageId": "koven", "version": version, "text": text,
+        }})
+
+    def change(document, version, text):
         return frame("textDocument/didChange", {
-            "textDocument": {**app, "version": version}, "contentChanges": [{"text": text}],
+            "textDocument": {**document, "version": version}, "contentChanges": [{"text": text}],
         })
 
+    # Expected versions belong to individual URIs. Stale writes must publish nothing.
     states = [
-        ("disk", b"", False),
-        ("open", frame("textDocument/didOpen", opened), False),
-        ("rebind", change(7, switched), True),
-        ("stale", change(6, source), True),
-        ("close", frame("textDocument/didClose", {"textDocument": app}), False),
+        ("disk", b"", None, None),
+        ("open", opened(app, 5, source), 5, None),
+        ("rebind", change(app, 7, switched), 7, None),
+        ("stale caller", change(app, 6, source), 7, None),
+        ("dependency", opened(other, 7, dependency), 7, 7),
+        ("stale dependency", change(other, 6, "package other\n"), 7, 7),
+        ("close dependency", frame("textDocument/didClose", {"textDocument": other}), 7, None),
+        ("close caller", frame("textDocument/didClose", {"textDocument": app}), None, None),
     ]
     calls = [location(app, 3, 23), location(app, 4, 11)]
     frames = []
-    for index, (_, event, _) in enumerate(states):
+    for index, (_, event, _, dependency_version) in enumerate(states):
         first = 2 + index * 4
         frames.append(event)
         for offset, call in enumerate(calls):
             frames.append(definition(call, first + offset))
-        frames.extend([references(lib, first + 2), references(other, first + 3)])
+        line = 2 if dependency_version is not None else 1
+        frames.extend([references(lib, first + 2), references(other, first + 3, line)])
 
     replies, batches = session(lsp, manifest.parent, unit, frames, 1 + 4 * len(states))
-    for index, (state, _, rebound) in enumerate(states):
+    # ADR-0021: only accepted edits publish. Close restores unversioned base diagnostics.
+    errors = []
+    for call in calls:
+        start = call["range"]["start"]
+        end = {**start, "character": start["character"] + len(expression)}
+        errors.append({"code": "L0162", "range": {"start": start, "end": end}})
+
+    expected = {}
+    for index, (state, _, caller_version, dependency_version) in enumerate(states):
         first = 2 + index * 4
-        target = location(other if rebound else lib, 1, 4)
+        rebound = caller_version == 7
+        line = 2 if dependency_version is not None else 1
+        target = location(other, line, 4) if rebound else location(lib, 1, 4)
         if any(replies[first + offset] != target for offset in range(2)):
             raise ValueError(f"{state}: alias resolved to the wrong definition")
         column = 13 if rebound else 11
@@ -180,22 +206,16 @@ def import_overlay(cli, lsp, manifest, source, expression):
         check_references(state + " lib", replies[first + 2],
                          [location(lib, 1, 4)] + ([] if rebound else uses))
         check_references(state + " other", replies[first + 3],
-                         [location(other, 1, 4), location(other, 2, 77)] + (uses if rebound else []))
+                         [location(other, line, 4), location(other, line + 1, 77)] + (uses if rebound else []))
 
-    # ADR-0021: only accepted edits publish. Close restores unversioned base diagnostics.
-    errors = []
-    for call in calls:
-        start = call["range"]["start"]
-        end = {**start, "character": start["character"] + len(expression)}
-        errors.append({"code": "L0162", "range": {"start": start, "end": end}})
-    # The synchronous server publishes before the next query reply. Key each batch
-    # by that reply so a stale publication cannot compensate for a missing reset.
-    expected = {}
-    for first, version in [(2, None), (6, 5), (10, 7), (18, None)]:
+        # The synchronous server publishes before the next query reply (ADR-0021).
+        if state in ("stale caller", "stale dependency"):
+            continue
+        invalid = rebound and dependency_version is None
         expected[first] = [
-            {**app, "version": version, "diagnostics": errors if version == 7 else []},
+            {**app, "version": caller_version, "diagnostics": errors if invalid else []},
             {**lib, "version": None, "diagnostics": []},
-            {**other, "version": None, "diagnostics": []},
+            {**other, "version": dependency_version, "diagnostics": []},
         ]
     if batches.keys() != expected.keys() or not matches_fields(batches, expected):
         raise ValueError(f"unexpected import overlay diagnostics: {batches!r}")
@@ -333,7 +353,7 @@ def main():
         parser.exit(1, f"agent navigation failed: {error}\n")
     print("Agent navigation passed: source-set, alias, UTF-16, edit, stale version, "
           "close and project repairs. Same-signature alias isolation passed."
-          " Import overlay passed.")
+          " Import overlay passed. Two-document invalidation passed.")
 
 
 if __name__ == "__main__":
