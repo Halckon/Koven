@@ -88,9 +88,18 @@ impl Builder<'_> {
             && self.mentions_borrowed_closure(expr)?)
     }
 
-    /// 函数区间内以函数值为结果、自身不携带借用的 lambda，体内含有有捕获的普通 lambda 时报告
-    /// 范围外：体的结果是逃逸位置（L0137），宿主不投影无捕获 lambda 的体。
-    pub(super) fn reject_lambda_results(&self, function: SourceSpan) -> Result<(), String> {
+    /// 函数区间内以函数值为结果的 lambda，体内含有有捕获的普通 lambda 时报告范围外：体的结果是
+    /// 逃逸位置（L0137），宿主不投影体的结果。只有处在逃逸位置（Value 实参、return、表达式体
+    /// `body`）的有捕获普通 lambda 例外：`escape` 在其起点拒绝，前端也先报外层。
+    pub(super) fn reject_lambda_results(
+        &self,
+        function: SourceSpan,
+        body: Option<ExpressionId>,
+    ) -> Result<(), String> {
+        let mut escaping = self.escape_positions((function.start(), function.end()))?;
+        if let Some(body) = body {
+            escaping.push(self.ungroup(body)?);
+        }
         for (id, node) in self.src.ast.expressions().iter() {
             let span = node.span();
             if span.start() < function.start() || function.end() < span.end() {
@@ -99,7 +108,7 @@ impl Builder<'_> {
             let Expression::Lambda { move_span, .. } = node.payload() else {
                 continue;
             };
-            if move_span.is_none() && self.captures_anything(id)? {
+            if move_span.is_none() && escaping.contains(&id) && self.captures_anything(id)? {
                 continue;
             }
             let Some(ty) = self.src.typed.expression_type(self.src.id(id)) else {

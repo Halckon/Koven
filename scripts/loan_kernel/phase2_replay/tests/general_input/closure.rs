@@ -226,7 +226,10 @@ impl Builder<'_> {
     }
 
     /// 区间内的逃逸位置（括号透明）：Value 实参（不含 receiver）与 `return` 的返回值。
-    fn escape_positions(&self, (start, end): (usize, usize)) -> Result<Vec<ExpressionId>, String> {
+    pub(super) fn escape_positions(
+        &self,
+        (start, end): (usize, usize),
+    ) -> Result<Vec<ExpressionId>, String> {
         let mut found = Vec::new();
         for position in self.argument_positions((start, end), ParameterMode::Value)? {
             found.push(self.ungroup(position)?);

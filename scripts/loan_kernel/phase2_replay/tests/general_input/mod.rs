@@ -321,7 +321,7 @@ fn project_declaration(
             return Err("general: borrowed result declaration without a body".into());
         }
         let mut builder = Builder::new(src, source, bytes(node.span()), borrowed_receiver)?;
-        builder.reject_lambda_results(node.span())?;
+        builder.reject_lambda_results(node.span(), body.and_then(|body| body.err()))?;
         if let Some((result, type_ref)) = result {
             let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
             builder.borrow_return = Some(contract);

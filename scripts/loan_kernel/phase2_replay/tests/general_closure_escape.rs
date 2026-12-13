@@ -24,7 +24,8 @@ fun runk(g: () -> Unit) {}\n\
 fun two(own g: () -> Int, n: Int) {}\n\
 fun keepr(r: R): borrow R from r = r\n\
 fun runfi(g: (Int) -> () -> Int) {}\n\
-fun keepff(own g: () -> () -> Int) {}\n";
+fun keepff(own g: () -> () -> Int) {}\n\
+fun runfq(g: () -> () -> Int) {}\n";
 
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let source = format!("{PRE}{function}\n");
@@ -249,6 +250,11 @@ fn other_escape_shapes_stay_out_of_scope() {
         "fun f(): (Int) -> () -> Int = { x -> ({ x }) }",
         "fun f() { runfi({ x -> ({ x + 1 }) }) }",
         "fun f() { val h: (Int) -> () -> Int = { x -> val k = ({ x }); k } }",
+        // 有捕获、但不在逃逸位置的 lambda 以借用闭包为结果（前端 L0137 在体内的结果）。
+        "fun f(n: Int) { runfi({ x -> ({ n }) }) }",
+        "fun f(n: Int) { runfq({ ({ n }) }) }",
+        "fun f(n: Int) { runfq({ val g = { n }; g }) }",
+        "fun f(n: Int) { val x = { ({ n }) } }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
