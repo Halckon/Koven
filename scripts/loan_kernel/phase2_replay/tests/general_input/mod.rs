@@ -757,7 +757,10 @@ impl Builder<'_> {
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
+                // 条件每轮都求值，属于循环内（分量移出等闸门据此报告范围外）。
+                let outer = std::mem::replace(&mut self.enclosing_loop, true);
                 self.read_expr(*condition)?;
+                self.enclosing_loop = outer;
                 self.looped(header, *body, None)
             }
             Statement::For {

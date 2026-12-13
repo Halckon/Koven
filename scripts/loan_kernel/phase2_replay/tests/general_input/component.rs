@@ -54,7 +54,7 @@ impl Builder<'_> {
             _ => (true, bytes(node.span())),
         };
         let mut current = expr;
-        // 元素链的根带括号时，前端把 L0131 标在根名、L0136 标在整个下标表达式，起点不同。
+        // 元素链上任一层带括号时，前端把 L0131 标在根名、L0136 标在整个下标表达式，起点不同。
         let mut grouped_root = false;
         loop {
             current = match self.src.expression(current)?.payload() {
@@ -72,7 +72,7 @@ impl Builder<'_> {
                     if element && !self.touches(*index)? && !self.has_nothing(*index)? =>
                 {
                     let next = self.ungroup(*receiver)?;
-                    grouped_root = next != *receiver;
+                    grouped_root |= next != *receiver;
                     next
                 }
                 Expression::Name => break,

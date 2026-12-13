@@ -32,7 +32,8 @@ class L(val xs: MutableList<R>)\n\
 fun pick(own r: R): Int = 0\n\
 fun boom(): Nothing = boom()\n\
 value class W(val r: R)\n\
-fun eatw(own w: W) {}\n";
+fun eatw(own w: W) {}\n\
+fun eatxx(own xss: MutableList<MutableList<R>>) {}\n";
 
 fn judged(function: &str) -> Option<(&'static str, usize)> {
     let source = format!("{PRE}{function}\n");
@@ -210,6 +211,9 @@ fn other_component_shapes_stay_out_of_scope() {
         "fun f(own xs: MutableList<R>) { eat(xs[boom()]) }",
         // 括号根的元素链：根不可用时前端标在根名（L0131 @48 "xs"），其余标在整个下标表达式。
         "fun f(own xs: MutableList<R>) { eatx(xs); eat((xs)[0]) }",
+        // 括号在链中间（前端 L0131 @62 "xss"，标在根名）。
+        "fun f(own xss: MutableList<MutableList<R>>) { eatxx(xss); eat((xss[0])[1]) }",
+        "fun f(own xss: MutableList<MutableList<R>>) { eatxx(xss); eat(((xss[0]))[1]) }",
     ] {
         let source = format!("{PRE}{function}\n");
         assert_eq!(
@@ -227,6 +231,9 @@ fn component_moves_inside_loops_stay_out_of_scope() {
     for function in [
         "fun f(own h: H, own x: R, c: Boolean) { while (c) { eat(x); eat(h.r) } }",
         "fun f(own h: H, c: Boolean) { while (c) { eat(h.r) } }",
+        // while 条件每轮都求值：前端 L0132 @52 "r"，内核按流报回边上的 `x`。
+        "fun f(own h: H, own x: R) { while (pick(x) + pick(h.r) > 0) { } }",
+        "fun f(own x: R, own h: H) { while (pick(x) > 0 && pick(h.r) > 0) { } }",
     ] {
         let source = format!("{PRE}{function}\n");
         assert_eq!(
