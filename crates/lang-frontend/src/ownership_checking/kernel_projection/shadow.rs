@@ -40,10 +40,16 @@ pub enum ShadowOutcome {
     SpanDiffers {
         /// 内核主区间的起点字节。
         kernel: usize,
-        /// 函数区间内前端诊断主区间的起点字节，按源码顺序。
+        /// 函数区间内前端诊断（含前端不支持码）主区间的起点字节，按源码顺序。
         frontend: Vec<usize>,
     },
-    /// 投影或内核报告范围外，附原因；不作判定。
+    /// 投影成功但内核报告不支持或输入无效：投影产出了内核不接受的输入，计为分歧（离线语料对照
+    /// 的 `kernel_unsupported` / `kernel_invalid`）。
+    KernelFailed {
+        /// 内核给出的原因。
+        reason: String,
+    },
+    /// 投影报告范围外，附原因；不作判定。
     OutOfScope {
         /// 范围外原因。
         reason: String,
@@ -53,12 +59,15 @@ pub enum ShadowOutcome {
 }
 
 impl ShadowOutcome {
-    /// 是否为分歧（静默丢失、内核更严或区间不同）。
+    /// 是否为分歧（静默丢失、内核更严、区间不同或内核失败）。
     #[must_use]
     pub const fn is_divergence(&self) -> bool {
         matches!(
             self,
-            Self::SilentLoss { .. } | Self::KernelStricter { .. } | Self::SpanDiffers { .. }
+            Self::SilentLoss { .. }
+                | Self::KernelStricter { .. }
+                | Self::SpanDiffers { .. }
+                | Self::KernelFailed { .. }
         )
     }
 }
@@ -88,6 +97,8 @@ enum Kernel {
         at: usize,
     },
     OutOfScope(String),
+    /// 投影成功但内核不支持或判为无效。
+    Failed(String),
 }
 
 struct Pending {
@@ -166,10 +177,8 @@ fn kernel_result(projection: Result<Projection, String>) -> Kernel {
                 code,
                 at: span.start,
             },
-            Err(Failure::Unsupported(reason)) => {
-                Kernel::OutOfScope(format!("unsupported: {reason}"))
-            }
-            Err(Failure::Invalid(reason)) => Kernel::OutOfScope(format!("invalid: {reason}")),
+            Err(Failure::Unsupported(reason)) => Kernel::Failed(format!("unsupported: {reason}")),
+            Err(Failure::Invalid(reason)) => Kernel::Failed(format!("invalid: {reason}")),
         },
     }
 }
@@ -219,19 +228,21 @@ fn outcome(kernel: Kernel, inside: &[(usize, bool)]) -> ShadowOutcome {
     match kernel {
         Kernel::OutOfScope(reason) => ShadowOutcome::OutOfScope { reason },
         _ if frontend_unsupported => ShadowOutcome::FrontendUnsupported,
+        Kernel::Failed(reason) => ShadowOutcome::KernelFailed { reason },
         Kernel::Trivial | Kernel::Accept => match rejects.first() {
             None => ShadowOutcome::Agree { rejected: false },
             Some(&frontend) => ShadowOutcome::SilentLoss { frontend },
         },
+        // 与离线口径一致：区间比较包含前端不支持码的诊断起点。
         Kernel::Reject { code, at } => {
             if rejects.is_empty() {
                 ShadowOutcome::KernelStricter { code, kernel: at }
-            } else if rejects.contains(&at) {
+            } else if inside.iter().any(|(start, _)| *start == at) {
                 ShadowOutcome::Agree { rejected: true }
             } else {
                 ShadowOutcome::SpanDiffers {
                     kernel: at,
-                    frontend: rejects,
+                    frontend: inside.iter().map(|(start, _)| *start).collect(),
                 }
             }
         }

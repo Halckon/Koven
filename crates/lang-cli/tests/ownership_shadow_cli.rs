@@ -183,3 +183,27 @@ fn report_lists_out_of_scope_functions_in_source_order_deterministically() {
         expected
     );
 }
+
+#[test]
+fn a_user_file_whose_path_looks_standard_is_still_compared() {
+    // 单文件模式下源名就是命令行路径；按显示名排除标准源码会把这类用户文件整体漏掉，
+    // 摘要显示 functions=0 而看似"无分歧"。
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.0.join("koven-std")).expect("nested directory");
+    fs::write(
+        directory.0.join("koven-std/main.ko"),
+        format!("{PREAMBLE}fun twice(own r: R) {{ eat(r); eat(r) }}\nfun main() {{}}\n"),
+    )
+    .expect("source must be writable");
+    let output = Command::new(env!("CARGO_BIN_EXE_kovenc"))
+        .current_dir(&directory.0)
+        .args(["check", "koven-std/main.ko"])
+        .env(SHADOW, "1")
+        .output()
+        .expect("kovenc process must start");
+    assert!(
+        stderr(&output).starts_with("ownership-shadow: functions=3 agree=3 divergences=0"),
+        "{}",
+        stderr(&output)
+    );
+}

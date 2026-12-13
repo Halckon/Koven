@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use crate::unit_build::UnitBuildError;
 use lang_frontend::{
     analysis::{DISPLAY_PATH, UnitSourceDescriptor, append_builtin_display},
-    name_resolution::NameEnvironment,
+    name_resolution::{NameEnvironment, SourceUnitInput},
     source::{SourceError, SourceId, SourceMap},
     type_checking::TypeEnvironment,
 };
@@ -32,6 +32,64 @@ const FILE_TEXT: &str = include_str!("../../lang-std/koven/io/file.ko");
 const NET_PATH: &str = "koven/net/net.ko";
 const NET_TEXT: &str = include_str!("../../lang-std/koven/net/net.ko");
 const STANDARD_ROOT: &str = "koven-std";
+
+/// 全部标准源码的逻辑路径。
+const STANDARD_PATHS: [&str; 12] = [
+    RANGE_PATH,
+    RESULT_PATH,
+    TEXT_PATH,
+    DISPLAY_PATH,
+    IO_PATH,
+    PAIR_PATH,
+    STDOUT_PATH,
+    STDERR_PATH,
+    MATH_PATH,
+    CONCURRENT_PATH,
+    FILE_PATH,
+    NET_PATH,
+];
+
+/// 单元中的用户源码，按输入顺序。按身份而非显示名判断：逻辑路径与源码文本都等于某份内嵌
+/// 标准源码（`display` 文本由 frontend 生成，按其逻辑路径与 root 下的同组身份判断）的输入是标准
+/// 源码。用户文件只有逐字复制标准源码且使用同一逻辑路径时才会被排除；这样的文件与真正的标准
+/// 源码声明同一 package 与同名声明，在名称阶段即报错，不会走到所有权对照。
+pub(crate) fn user_source_ids(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+) -> Vec<SourceId> {
+    let embedded = |input: &SourceUnitInput<'_>| {
+        let text = sources.source_text(input.source_id()).ok();
+        match input.logical_path() {
+            Some(RANGE_PATH) => text == Some(RANGE_TEXT),
+            Some(RESULT_PATH) => text == Some(RESULT_TEXT),
+            Some(TEXT_PATH) => text == Some(TEXT_TEXT),
+            Some(IO_PATH) => text == Some(IO_TEXT),
+            Some(PAIR_PATH) => text == Some(PAIR_TEXT),
+            Some(STDOUT_PATH) => text == Some(STDOUT_TEXT),
+            Some(STDERR_PATH) => text == Some(STDERR_TEXT),
+            Some(MATH_PATH) => text == Some(MATH_TEXT),
+            Some(CONCURRENT_PATH) => text == Some(CONCURRENT_TEXT),
+            Some(FILE_PATH) => text == Some(FILE_TEXT),
+            Some(NET_PATH) => text == Some(NET_TEXT),
+            _ => false,
+        }
+    };
+    // 标准 root：持有嵌入文本标准源码的 root；display 与它们同 root 追加。
+    let standard_root = inputs
+        .iter()
+        .find(|input| embedded(input))
+        .and_then(|input| input.root_identity());
+    inputs
+        .iter()
+        .filter(|input| {
+            let display = input.logical_path() == Some(DISPLAY_PATH)
+                && standard_root.is_some()
+                && input.root_identity() == standard_root;
+            !embedded(input) && !display
+        })
+        .map(|input| input.source_id())
+        .collect()
+}
 
 // CLI caller 必须为 map 中每份既有 source 登记一个 descriptor；后续 single adapter 也须保持。
 // N 份既有 source 最多占用 N 个候选展示名；不把该私有边界推广为任意 SourceMap 的计数 API。
@@ -137,23 +195,9 @@ fn available_standard_root(descriptors: &[UnitSourceDescriptor]) -> String {
     let occupied = descriptors
         .iter()
         .filter(|source| {
-            matches!(
-                source.logical_path(),
-                Some(
-                    RANGE_PATH
-                        | RESULT_PATH
-                        | TEXT_PATH
-                        | DISPLAY_PATH
-                        | IO_PATH
-                        | PAIR_PATH
-                        | STDOUT_PATH
-                        | STDERR_PATH
-                        | MATH_PATH
-                        | CONCURRENT_PATH
-                        | FILE_PATH
-                        | NET_PATH
-                )
-            )
+            source
+                .logical_path()
+                .is_some_and(|path| STANDARD_PATHS.contains(&path))
         })
         .filter_map(UnitSourceDescriptor::root_identity)
         .collect::<BTreeSet<_>>();

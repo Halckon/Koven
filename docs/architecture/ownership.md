@@ -158,7 +158,7 @@ return cleanup。专用 unit native 已消费新增 pending Value operand，按�
 
 ## 所有权内核影子对照
 
-[ADR-0046](../adr/accepted/0046-lang-frontend-kernel-ownership-shadow.md)：`ownership_checking::kernel_projection` 把已通过名称与类型检查的顶层函数投影为 `lang-frontend-kernel` 的输入，无法证明的形态返回范围外原因；`kernel_projection::shadow` 在前端所有权检查取走 typed 产物之前算出内核结果，再与前端已产出的诊断按函数对照（一致、静默丢失、内核更严、区间不同、范围外、前端不支持）。前端仍是唯一判定者：对照结果不产生诊断。CLI 仅在 `KOVEN_OWNERSHIP_SHADOW=1` 时运行对照，在 stderr 输出报告；常量单元、未走到普通所有权检查的单元报告为未对照。离线语料对照 `scripts/loan_kernel/phase2_replay` 复用同一投影。
+[ADR-0046](../adr/accepted/0046-lang-frontend-kernel-ownership-shadow.md)：`ownership_checking::kernel_projection` 把已通过名称与类型检查的顶层函数投影为 `lang-frontend-kernel` 的输入，无法证明的形态返回范围外原因；`kernel_projection::shadow` 在前端所有权检查取走 typed 产物之前算出内核结果，再与前端已产出的诊断按函数对照（一致、静默丢失、内核更严、区间不同、范围外、前端不支持）。前端仍是唯一判定者：对照结果不产生诊断。CLI 仅在 `KOVEN_OWNERSHIP_SHADOW=1` 时运行对照，在 stderr 输出文本报告（`--message-format=json` 下同样是文本行，不是 JSON 记录）；标准源码按逻辑路径与内嵌文本识别并排除。常量单元、未走到普通所有权检查的单元报告为未对照；词法、语法或装配阶段即失败的输入不输出报告。报告基于名称 snapshot 上最后一次普通所有权检查；`build`/`run` 选中入口后的 process display 补全重检不参与对照。投影成功而内核判为不支持或无效计为分歧（`kernel-failed`）。离线语料对照 `scripts/loan_kernel/phase2_replay` 复用同一投影。
 
 ## 实现与测试位置
 

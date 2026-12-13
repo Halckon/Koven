@@ -4,7 +4,6 @@
 use std::fmt::Write as _;
 
 use lang_frontend::{
-    name_resolution::SourceUnitInput,
     ownership_checking::kernel_projection::shadow::{ShadowFunction, ShadowOutcome},
     source::{SourceId, SourceMap},
 };
@@ -18,19 +17,6 @@ pub(crate) type ShadowSlot = Option<Vec<ShadowFunction>>;
 /// 是否打开了影子对照。
 pub(crate) fn enabled() -> bool {
     std::env::var_os(ENV).is_some_and(|value| value == "1")
-}
-
-/// 单元中的用户源文件：标准源码以 `koven-std/` 显示名注册（见 `standard_sources`），不参与对照。
-pub(crate) fn user_sources(sources: &SourceMap, inputs: &[SourceUnitInput<'_>]) -> Vec<SourceId> {
-    inputs
-        .iter()
-        .map(|input| input.source_id())
-        .filter(|&id| {
-            sources
-                .source_name(id)
-                .is_ok_and(|name| !name.starts_with("koven-std/"))
-        })
-        .collect()
 }
 
 /// 把对照结果渲染为 stderr 文本：先一行摘要，再逐条列出分歧与范围外原因。
@@ -70,6 +56,7 @@ pub(crate) fn render(sources: &SourceMap, slot: &ShadowSlot) -> String {
                 )
             }
             ShadowOutcome::OutOfScope { reason } => format!("out-of-scope {reason}"),
+            ShadowOutcome::KernelFailed { reason } => format!("kernel-failed {reason}"),
         };
         let _ = writeln!(
             out,

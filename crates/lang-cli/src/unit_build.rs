@@ -264,8 +264,9 @@ mod process_display;
 mod resource_intake;
 use resource_intake::ResourceIntake;
 
-/// 打开影子对照（`KOVEN_OWNERSHIP_SHADOW=1`）时在检查结束后向 stderr 输出一次对照报告，
-/// 不论检查成功与否；检查结果与诊断不变。
+/// 打开影子对照（`KOVEN_OWNERSHIP_SHADOW=1`）时，名称 snapshot 建立后的前端检查结束时向
+/// stderr 输出一次对照报告（检查失败时也输出）；检查结果与诊断不变。词法、语法或装配阶段即失败
+/// 的输入不进入本函数，不输出报告。
 fn check_unit_frontend_for<'a>(
     snapshot: &'a UnitNameSnapshot,
     type_environment: &TypeEnvironment,
@@ -365,6 +366,12 @@ fn check_typed_unit<'a>(
     intake: ResourceIntake,
     shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    // 先清空上次（display completion 前）的结果：本次在所有权检查前失败或走常量分支时报告为
+    // 未对照，而不是沿用已被替换的结果。
+    let shadow = shadow.map(|slot| {
+        *slot = None;
+        slot
+    });
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     if !typed.diagnostics().is_empty() {
@@ -407,7 +414,7 @@ fn check_typed_unit<'a>(
         };
     // 影子对照须在所有权检查取走 typed 之前借用它算出内核结果。
     let shadow = shadow.map(|slot| {
-        let user = crate::ownership_shadow::user_sources(sources, &inputs);
+        let user = crate::standard_sources::user_source_ids(sources, &inputs);
         let verdicts =
             lang_frontend::ownership_checking::kernel_projection::shadow::kernel_verdicts(
                 sources,
