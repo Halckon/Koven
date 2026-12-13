@@ -8,7 +8,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn lower_instruction_net(
         &mut self,
-        call: NetCall<ValueId>,
+        call: NetCall<LoanId, ValueId>,
         results: &[ValueId],
     ) -> Result<(), LlvmAdapterError> {
         let [result] = results else {
@@ -34,20 +34,33 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             }
             // 描述符原样成为 i64 token；之后由 token 唯一负责关闭。
             NetCall::Adopt { descriptor } => self.int_value(descriptor)?,
-            NetCall::LocalAddr { descriptor, part } => {
-                let nets = self.dependencies.runtime.nets()?;
-                self.call_integer(
-                    nets.local_addr,
-                    &[
-                        self.int_value(descriptor)?.into(),
-                        self.int_value(part)?.into(),
-                    ],
-                    &name,
-                )?
-            }
             NetCall::Close { handle } => {
                 let nets = self.dependencies.runtime.nets()?;
                 self.call_integer(nets.close, &[self.int_value(handle)?.into()], &name)?
+            }
+            // 经 token loan 读出描述符，地址数组按原存储的数据指针与长度交给 helper；
+            // helper 不保留指针。
+            NetCall::LocalAddr { handle, raw } => {
+                let nets = self.dependencies.runtime.nets()?;
+                let descriptor = self
+                    .builder
+                    .build_load(
+                        self.context.i64_type(),
+                        self.access(PlaceAccess::Loan(handle))?,
+                        &format!("{name}.fd"),
+                    )?
+                    .into_int_value();
+                let (data, length) = self.byte_array_parts(raw, &name)?;
+                let length = self.builder.build_int_s_extend_or_bit_cast(
+                    length,
+                    self.context.i64_type(),
+                    &format!("{name}.length"),
+                )?;
+                self.call_integer(
+                    nets.local_addr,
+                    &[descriptor.into(), data.into(), length.into()],
+                    &name,
+                )?
             }
         };
         self.values.insert(*result, value.into());
@@ -57,7 +70,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     pub(super) fn lower_instruction_net(
         &mut self,
-        _: NetCall<ValueId>,
+        _: NetCall<LoanId, ValueId>,
         _: &[ValueId],
     ) -> Result<(), LlvmAdapterError> {
         Err(LlvmAdapterError::Unsupported(

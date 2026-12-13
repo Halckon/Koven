@@ -69,10 +69,13 @@ impl Checker<'_> {
         let (parameters, result) = kind.signature();
         let parameters = parameters
             .iter()
-            .map(|shape| MappedParameter {
+            .enumerate()
+            .map(|(index, shape)| MappedParameter {
                 name: None,
                 mode: if kind.consumes_operands() {
                     ParameterMode::Value
+                } else if kind.exclusive_operand(index) {
+                    ParameterMode::Inout
                 } else {
                     ParameterMode::Borrow
                 },

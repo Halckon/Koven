@@ -36,7 +36,8 @@ pub enum StandardPrimitiveKind {
     NetTcpOpen,
     /// SPEC-0927: 把 `NetTcpOpen` 刚返回的非负描述符收为 `NetHandle` token。
     NetAdopt,
-    /// SPEC-0927: 借用 token 读取本端地址的一个 64 位片段，失败返回负状态码。
+    /// SPEC-0927: `netLocalAddr(handle, &raw)`：共享借用 token、独占借用 `Array<UByte>`，一次
+    /// getsockname 把完整本端地址写入数组前缀；返回 0 或负状态码，状态与地址数据分开交回。
     NetLocalAddr,
     /// SPEC-0927: 消费 token，恰好一次调用宿主 close 并返回状态码。
     NetClose,
@@ -179,7 +180,7 @@ impl StandardPrimitiveKind {
             Self::CopySlice => (&[B(String), B(Int), B(Int)], B(String)),
             Self::NetTcpOpen => (&[B(Long), B(Long), B(Int)], B(Long)),
             Self::NetAdopt => (&[B(Long)], NetHandle),
-            Self::NetLocalAddr => (&[B(Long), B(Int)], B(Long)),
+            Self::NetLocalAddr => (&[NetHandle, Bytes], B(Int)),
             Self::NetClose => (&[NetHandle], B(Int)),
         }
     }
@@ -187,6 +188,11 @@ impl StandardPrimitiveKind {
     /// 只有 `NetClose` 消费其 token 形参；其余原语形参全部是共享借用。
     pub(crate) const fn consumes_operands(self) -> bool {
         matches!(self, Self::NetClose)
+    }
+
+    /// 第 `index` 个形参是否独占借用（`inout`）；只有 `NetLocalAddr` 的地址数组是。
+    pub(crate) const fn exclusive_operand(self, index: usize) -> bool {
+        matches!(self, Self::NetLocalAddr) && index == 1
     }
 
     pub(crate) fn is_authorized_source(
