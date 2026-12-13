@@ -172,3 +172,48 @@ fn resolve_single_doc_inlay_hint(
         &|target_su| (target_su == source_unit).then(|| uri.clone()),
     )
 }
+
+/// 处理 `completionItem/resolve`（SPEC-0392 §917）：补全完整声明头、包路径与 KDoc 文档。
+pub(super) fn completion_item_resolve_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<lsp_types::CompletionItem, RequestError> {
+    let item: lsp_types::CompletionItem = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let Some(uri_str) = item
+        .data
+        .as_ref()
+        .and_then(|d| d.get("uri"))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(item);
+    };
+    let Ok(uri) = uri_str.parse::<Uri>() else {
+        return Ok(item);
+    };
+    match state {
+        SessionState::Unit { session, fallback } => {
+            if let Some((snap, _, _)) = session.query_context(&uri) {
+                Ok(crate::completion::resolve::resolve_completion_item(
+                    item, snap,
+                ))
+            } else if let Some(doc) = fallback.get(uri.as_str()) {
+                Ok(crate::completion::resolve::resolve_completion_item(
+                    item,
+                    &doc.analysis,
+                ))
+            } else {
+                Ok(item)
+            }
+        }
+        SessionState::SingleDocument(documents) => {
+            let Some(doc) = documents.get(uri.as_str()) else {
+                return Ok(item);
+            };
+            Ok(crate::completion::resolve::resolve_completion_item(
+                item,
+                &doc.analysis,
+            ))
+        }
+    }
+}

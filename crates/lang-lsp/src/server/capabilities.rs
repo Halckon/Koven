@@ -42,6 +42,7 @@ pub(super) fn capabilities(
             },
         ))),
         completion_provider: Some(CompletionOptions {
+            resolve_provider: Some(true),
             trigger_characters: Some(vec![".".to_owned()]),
             ..CompletionOptions::default()
         }),

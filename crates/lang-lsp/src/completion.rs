@@ -1,8 +1,11 @@
 //! `textDocument/completion` 实现：支持真实输入 `.` 错误恢复、词法作用域与导入可见性。
 
+mod auto_import;
 mod companion_constants;
 pub(crate) mod intrinsic_members;
 mod member_completions;
+mod postfix;
+pub(crate) mod resolve;
 mod snippet_context;
 mod super_interface;
 
@@ -18,13 +21,10 @@ use lang_frontend::{
     source::{SourceId, SourceMap},
     type_checking::{BuiltinType, CompilationUnitTypes, NominalKind, UnitTypeKind},
 };
-use lsp_types::{
-    CompletionItem, CompletionItemKind, Documentation, InsertTextFormat, Range, TextEdit,
-};
+use lsp_types::{CompletionItem, CompletionItemKind, Documentation, InsertTextFormat};
 
 use self::member_completions::{add_nominal_instance_members, add_type_member_completions};
 use crate::{
-    code_actions::import_insertion_point,
     ide_features::{
         doc_comments::{doc_for_declaration, doc_for_name_span, markdown_documentation},
         format_unit_type,
@@ -52,6 +52,7 @@ pub(crate) fn completions_at(
 }
 
 /// 带客户端 `snippet_support` 选项计算补全候选。
+#[allow(dead_code)]
 pub(crate) fn completions_at_with_options(
     snapshot: &UnitAnalysisSnapshot,
     source_unit: SourceUnitId,
@@ -59,11 +60,58 @@ pub(crate) fn completions_at_with_options(
     offset: usize,
     snippet_support: bool,
 ) -> Vec<CompletionItem> {
-    let mut items = compute_completions(snapshot, source_unit, source_id, offset);
+    completions_at_inner(
+        snapshot,
+        source_unit,
+        source_id,
+        None,
+        offset,
+        snippet_support,
+    )
+}
+
+/// 带文档 URI 与 `snippet_support` 计算补全候选（附加 `completionItem/resolve` 元数据与后缀补全）。
+pub(crate) fn completions_at_with_uri(
+    snapshot: &UnitAnalysisSnapshot,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    uri: &lsp_types::Uri,
+    offset: usize,
+    snippet_support: bool,
+) -> Vec<CompletionItem> {
+    completions_at_inner(
+        snapshot,
+        source_unit,
+        source_id,
+        Some(uri),
+        offset,
+        snippet_support,
+    )
+}
+
+fn completions_at_inner(
+    snapshot: &UnitAnalysisSnapshot,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    doc_uri: Option<&lsp_types::Uri>,
+    offset: usize,
+    snippet_support: bool,
+) -> Vec<CompletionItem> {
+    let mut items = compute_completions(
+        snapshot,
+        source_unit,
+        source_id,
+        doc_uri,
+        offset,
+        snippet_support,
+    );
     if snippet_support
         && !snippet_context::should_suppress_call_snippet(snapshot, source_id, offset)
     {
         for item in &mut items {
+            if item.text_edit.is_some() {
+                continue;
+            }
             let is_payload_enum_ctor = item.kind == Some(CompletionItemKind::ENUM_MEMBER)
                 && item.detail.as_deref().is_some_and(|d| d.starts_with('('));
             let snippet_kind = if is_payload_enum_ctor {
@@ -96,7 +144,9 @@ fn compute_completions(
     snapshot: &UnitAnalysisSnapshot,
     source_unit: SourceUnitId,
     source_id: SourceId,
+    doc_uri: Option<&lsp_types::Uri>,
     offset: usize,
+    snippet_support: bool,
 ) -> Vec<CompletionItem> {
     let sources = snapshot.name_snapshot().sources();
     let Ok(text) = sources.source_text(source_id) else {
@@ -126,10 +176,9 @@ fn compute_completions(
 
     // Check if preceded by `.` or `?.` -> member / companion / enum / package completion.
     if let Some(dot) = before_prefix.last()
-        && matches!(
-            dot.kind(),
-            LexemeKind::Token(TokenKind::Symbol(Symbol::Dot | Symbol::QuestionDot))
-        )
+        && let LexemeKind::Token(TokenKind::Symbol(
+            dot_symbol @ (Symbol::Dot | Symbol::QuestionDot),
+        )) = dot.kind()
     {
         let receiver_tokens = &before_prefix[..before_prefix.len() - 1];
         if snapshot.typed().is_some() {
@@ -137,10 +186,13 @@ fn compute_completions(
                 snapshot,
                 source_unit,
                 source_id,
+                doc_uri,
                 text,
                 receiver_tokens,
+                dot_symbol,
                 clamped,
                 prefix,
+                snippet_support,
             );
         }
         // Pass 1: erase only `.<prefix>` so value receivers (`origin`, `obj.field`, `factory()`)
@@ -153,10 +205,13 @@ fn compute_completions(
                 &repaired,
                 repaired_su,
                 repaired_sid,
+                doc_uri,
                 text,
                 receiver_tokens,
+                dot_symbol,
                 clamped,
                 prefix,
+                snippet_support,
             );
         }
         // Pass 2: fallback for type/package receivers (`Color.`, `MyGreeter.`, `a.b.MyGreeter.`)
@@ -171,20 +226,26 @@ fn compute_completions(
                 &repaired,
                 repaired_su,
                 repaired_sid,
+                doc_uri,
                 text,
                 receiver_tokens,
+                dot_symbol,
                 clamped,
                 prefix,
+                snippet_support,
             );
         }
         return dot_completions(
             snapshot,
             source_unit,
             source_id,
+            doc_uri,
             text,
             receiver_tokens,
+            dot_symbol,
             clamped,
             prefix,
+            snippet_support,
         );
     }
 
@@ -195,10 +256,17 @@ fn compute_completions(
         && let Some((repaired, repaired_su, repaired_sid)) =
             recover_unit_snapshot(snapshot, source_unit, source_id, repaired_text)
     {
-        return scope_completions(&repaired, repaired_su, repaired_sid, clamped, prefix);
+        return scope_completions(
+            &repaired,
+            repaired_su,
+            repaired_sid,
+            doc_uri,
+            clamped,
+            prefix,
+        );
     }
 
-    scope_completions(snapshot, source_unit, source_id, clamped, prefix)
+    scope_completions(snapshot, source_unit, source_id, doc_uri, clamped, prefix)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -206,10 +274,13 @@ fn dot_completions(
     snapshot: &UnitAnalysisSnapshot,
     source_unit: SourceUnitId,
     source_id: SourceId,
+    doc_uri: Option<&lsp_types::Uri>,
     text: &str,
     receiver_tokens: &[Lexeme],
+    dot_symbol: Symbol,
     cursor_offset: usize,
     prefix: &str,
+    snippet_support: bool,
 ) -> Vec<CompletionItem> {
     let Some(recv_tok) = receiver_tokens.last() else {
         return Vec::new();
@@ -285,6 +356,13 @@ fn dot_completions(
                     doc,
                     "1",
                 );
+                if let (Some(uri), Some(item)) = (doc_uri, items.get_mut(decl.name())) {
+                    item.data = Some(resolve::completion_item_data(
+                        uri,
+                        decl.source_unit(),
+                        decl.name_span().start(),
+                    ));
+                }
             }
         }
     }
@@ -368,6 +446,21 @@ fn dot_completions(
             source_unit,
             cursor_offset,
             &prefix_lower,
+            &mut items,
+        );
+        postfix::add_postfix_completions(
+            typed,
+            snapshot.name_snapshot().sources(),
+            parsed_file,
+            source_id,
+            text,
+            receiver_tokens,
+            receiver_tokens,
+            dot_symbol,
+            ty_id,
+            cursor_offset,
+            &prefix_lower,
+            snippet_support,
             &mut items,
         );
         return items.into_values().collect();
@@ -458,6 +551,21 @@ fn dot_completions(
             source_unit,
             cursor_offset,
             &prefix_lower,
+            &mut items,
+        );
+        postfix::add_postfix_completions(
+            typed,
+            snapshot.name_snapshot().sources(),
+            parsed_file,
+            source_id,
+            text,
+            receiver_tokens,
+            receiver_tokens,
+            dot_symbol,
+            ty_id,
+            cursor_offset,
+            &prefix_lower,
+            snippet_support,
             &mut items,
         );
         return items.into_values().collect();
@@ -606,6 +714,7 @@ fn scope_completions(
     snapshot: &UnitAnalysisSnapshot,
     source_unit: SourceUnitId,
     source_id: SourceId,
+    doc_uri: Option<&lsp_types::Uri>,
     offset: usize,
     prefix: &str,
 ) -> Vec<CompletionItem> {
@@ -709,6 +818,13 @@ fn scope_completions(
             doc,
             rank,
         );
+        if let (Some(uri), Some(item)) = (doc_uri, items.get_mut(&visible_name)) {
+            item.data = Some(resolve::completion_item_data(
+                uri,
+                decl.source_unit(),
+                decl.name_span().start(),
+            ));
+        }
     }
 
     // 2a. Prelude builtins (`Display`, builtin functions, scalar types, capabilities, and intrinsics):
@@ -751,67 +867,16 @@ fn scope_completions(
     }
 
     // 2b. Cross-package unimported accessible declarations with `additionalTextEdits` auto-import.
-    // Keyed by FQN so distinct packages exporting the same short name are all offered while
-    // same-FQN overloads are deduplicated and already-in-scope names remain shadowed.
-    let mut auto_imports: BTreeMap<String, CompletionItem> = BTreeMap::new();
-    if !prefix_lower.is_empty()
-        && !snippet_context::is_inside_package_or_import_header(snapshot, source_id, offset)
-        && !snippet_context::is_declaration_name_position(snapshot, source_id, offset)
-        && let Ok(text) = sources.source_text(source_id)
-        && let Ok((insert_pos, insert_prefix, insert_suffix)) =
-            import_insertion_point(sources, source_id, parsed_file, text)
-    {
-        let embedded = names.builtin_display_source();
-        for decl in names.index().declarations() {
-            if Some(decl.name_span().source_id()) == embedded
-                || Some(decl.package()) == current_pkg
-                || !declaration_accessible(names, source_unit, decl)
-                || !matches_prefix(decl.name(), &prefix_lower)
-                || items.contains_key(decl.name())
-            {
-                continue;
-            }
-            let Some(pkg_name) = names
-                .index()
-                .packages()
-                .get(decl.package().index())
-                .and_then(|p| p.name())
-            else {
-                continue;
-            };
-            let fqn = if pkg_name.is_default() {
-                decl.name().to_owned()
-            } else {
-                format!("{}.{}", pkg_name.segments().join("."), decl.name())
-            };
-            if auto_imports.contains_key(&fqn) {
-                continue;
-            }
-            let base_detail = typed.and_then(|t| decl_detail(decl.id(), t, names));
-            let detail = match base_detail {
-                Some(d) => Some(format!("{d} (import {fqn})")),
-                None => Some(format!("import {fqn}")),
-            };
-            let edit = TextEdit::new(
-                Range::new(insert_pos, insert_pos),
-                format!("{insert_prefix}import {fqn}{insert_suffix}"),
-            );
-            let documentation =
-                doc_for_declaration(sources, parsed_files, decl).map(markdown_documentation);
-            auto_imports.insert(
-                fqn.clone(),
-                CompletionItem {
-                    label: decl.name().to_owned(),
-                    kind: Some(decl_completion_kind(decl, typed)),
-                    detail,
-                    documentation,
-                    sort_text: Some(format!("2z_{}_{fqn}", decl.name())),
-                    additional_text_edits: Some(vec![edit]),
-                    ..CompletionItem::default()
-                },
-            );
-        }
-    }
+    let auto_imports = auto_import::collect_auto_import_completions(
+        snapshot,
+        source_id,
+        parsed_file,
+        current_pkg,
+        doc_uri,
+        offset,
+        &prefix_lower,
+        &items,
+    );
 
     items
         .into_values()
@@ -819,7 +884,7 @@ fn scope_completions(
         .collect()
 }
 
-fn decl_detail(
+pub(super) fn decl_detail(
     decl_id: lang_frontend::name_resolution::DeclarationId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
@@ -869,7 +934,7 @@ pub(super) fn insert_item_with_doc(
         });
 }
 
-fn decl_completion_kind(
+pub(super) fn decl_completion_kind(
     decl: &UnitDeclaration,
     typed: Option<&CompilationUnitTypes>,
 ) -> CompletionItemKind {

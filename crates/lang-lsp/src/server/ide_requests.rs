@@ -378,16 +378,24 @@ pub(super) fn completion_response(
                 else {
                     return Ok(None);
                 };
-                completion::completions_at_with_options(snap, su, sid, offset, snippet_support)
+                completion::completions_at_with_uri(
+                    snap,
+                    su,
+                    sid,
+                    &pos.text_document.uri,
+                    offset,
+                    snippet_support,
+                )
             } else if let Some(document) = fallback.get(pos.text_document.uri.as_str()) {
                 let Some((source_unit, offset)) = single_document_offset(document, pos.position)?
                 else {
                     return Ok(None);
                 };
-                completion::completions_at_with_options(
+                completion::completions_at_with_uri(
                     &document.analysis,
                     source_unit,
                     document.source_id,
+                    &pos.text_document.uri,
                     offset,
                     snippet_support,
                 )
@@ -403,10 +411,11 @@ pub(super) fn completion_response(
             else {
                 return Ok(None);
             };
-            completion::completions_at_with_options(
+            completion::completions_at_with_uri(
                 &document.analysis,
                 source_unit,
                 document.source_id,
+                &pos.text_document.uri,
                 offset,
                 snippet_support,
             )

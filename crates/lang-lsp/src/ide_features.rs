@@ -2,6 +2,7 @@
 
 pub(crate) mod doc_comments;
 pub(crate) mod inlay_hint_resolve;
+mod keyword_literal_hover;
 mod member_hover;
 
 use std::collections::BTreeMap;
@@ -33,11 +34,16 @@ pub(crate) fn hover_at(
     source_unit: SourceUnitId,
     offset: usize,
 ) -> Result<Option<Hover>, PositionMappingError> {
+    let fallback = || match member_hover::intrinsic_member_hover_at(snapshot, source_unit, offset)?
+    {
+        Some(h) => Ok(Some(h)),
+        None => keyword_literal_hover::keyword_or_literal_hover_at(snapshot, source_unit, offset),
+    };
     let Some((ref_span, targets)) = snapshot.definitions().entry_at(source_unit, offset) else {
-        return member_hover::intrinsic_member_hover_at(snapshot, source_unit, offset);
+        return fallback();
     };
     if targets.is_empty() {
-        return member_hover::intrinsic_member_hover_at(snapshot, source_unit, offset);
+        return fallback();
     }
     let sources = snapshot.name_snapshot().sources();
     let names = snapshot.name_snapshot().names();
@@ -258,7 +264,7 @@ pub(crate) fn prepare_rename_at(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn describe_target(
+pub(crate) fn describe_target(
     names: &CompilationUnitNames,
     typed: Option<&CompilationUnitTypes>,
     parsed_files: &[ParsedFile],
