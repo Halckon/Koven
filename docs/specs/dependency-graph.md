@@ -194,6 +194,7 @@ subgraph Gactive["现行 active"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
   S0932["S0932<br/>MoveOnly Result 传播与借用 class 字段实参的 Refine 支持"]
   S0933["S0933<br/>条件分支消费资源接收者及 Result 错误退出"]
+  S0934["S0934<br/>普通 class 的字段返回清理与 String 插值借用"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
   S0937["S0937<br/>tour 补齐安全调用、文件读写与线程 channel"]
   S0938["S0938<br/>标准错误类型实现 Display"]
@@ -213,8 +214,10 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
 S0341 --> S0933
+S0341 --> S0934
 S0368 --> S0731
 S0368 --> S0785
+S0368 --> S0934
 S0392 --> S0788
 S0567 --> S0805
 S0567 --> S0807
@@ -615,6 +618,7 @@ ARCH --> S0941
 | SPEC-0931 | active | [0931-safe-member.md](active/0931-safe-member.md) |
 | SPEC-0932 | active | [0932-refine-result-class-and-field-reborrow.md](active/0932-refine-result-class-and-field-reborrow.md) |
 | SPEC-0933 | active | [0933-conditional-resource-result-propagation.md](active/0933-conditional-resource-result-propagation.md) |
+| SPEC-0934 | active | [0934-ordinary-class-return-and-string-interpolation.md](active/0934-ordinary-class-return-and-string-interpolation.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](active/0935-enum-payload-consume.md) |
 | SPEC-0937 | active | [0937-tour-refresh.md](active/0937-tour-refresh.md) |
 | SPEC-0938 | active | [0938-std-errors-display.md](active/0938-std-errors-display.md) |

@@ -188,3 +188,7 @@ frontend 只消费宿主明确提供的输入，不隐式读取文件系统。
 普通 Unit 路径按 [SPEC-0933](../specs/active/0933-conditional-resource-result-propagation.md) 校验条件分支的消费式接收者。Unit 认证精确调用、根绑定和 Move 事实；Refine 将同一错误载体的返回与其普通清理事实绑定，同时保留正常合流处的 owner carrier。此处不定义 Socket runtime 或新的进程入口合同。
 
 [SPEC-0943](../specs/active/0943-conditional-resource-observation.md) 将获取、借用观察和条件消费绑定到同一资源根。观察失败时调用方仍负责清理，消费失败时已交付资源；两条错误边不能共用无条件析构。
+
+### 普通类字段返回和插值
+
+[SPEC-0934](../specs/active/0934-ordinary-class-return-and-string-interpolation.md) 复用普通 Unit 的字段投影和清理事实。标量字段在两条路都可达的 `if` 分支内提前返回、且精确匹配原 owner 的已发布清理时才触发 Refine；直接 String 字段在插值片段追加完成之后结束临时投影借用，不结束来自调用方的父借用。
