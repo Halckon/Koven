@@ -1,0 +1,14 @@
+enum class Shape { Dot, Line(length: Int) }
+fun size(s: Shape): Int {
+    if (s is Shape.Line) return s.length
+    return 0
+}
+fun main(): Unit {
+    var i = 0
+    var total = 0
+    while (i < 2000000) {
+        total = total + size(Shape.Line(3))
+        i = i + 1
+    }
+    println("${total}")
+}

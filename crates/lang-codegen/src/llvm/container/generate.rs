@@ -57,8 +57,11 @@ pub(in crate::llvm) fn lower<'ctx>(
             callable,
         } => {
             let callable = closure::prepare(builder, module, types, ty, callable, name)?;
-            let index =
-                builder.build_alloca(context.i32_type(), &format!("{name}.index.storage"))?;
+            let index = super::super::stack_slot::entry_alloca(
+                builder,
+                context.i32_type(),
+                &format!("{name}.index.storage"),
+            )?;
             Prepared::Borrowed { callable, index }
         }
     };
