@@ -37,6 +37,15 @@ fun testCMustNotStart(): Unit {
     );
     let tmp = project.0.join("tmp");
     fs::create_dir(&tmp).unwrap();
+    // The host linker may also write to TMPDIR (e.g. xcrun_db on macOS).
+    let unrelated = tmp.join("host-cache");
+    fs::write(&unrelated, "keep").unwrap();
+    let run_entries = || {
+        fs::read_dir(&tmp)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("koven-"))
+    };
     let mut cli = Command::new(env!("CARGO_BIN_EXE_kovenc"))
         .args([
             "--message-format=json",
@@ -61,10 +70,8 @@ fun testCMustNotStart(): Unit {
         thread::sleep(Duration::from_millis(20));
     }
     let ready = marker.is_file();
-    let staging: Vec<_> = fs::read_dir(&tmp)
-        .unwrap()
+    let staging: Vec<_> = run_entries()
         .map(|entry| {
-            let entry = entry.unwrap();
             (
                 entry.path().join("test").is_file(),
                 entry.metadata().unwrap().permissions().mode() & 0o777,
@@ -113,8 +120,9 @@ fun testCMustNotStart(): Unit {
         "third native case ran"
     );
     assert_eq!(
-        fs::read_dir(&tmp).unwrap().count(),
+        run_entries().count(),
         0,
         "private artifacts survived CLI exit"
     );
+    assert_eq!(fs::read_to_string(unrelated).unwrap(), "keep");
 }
