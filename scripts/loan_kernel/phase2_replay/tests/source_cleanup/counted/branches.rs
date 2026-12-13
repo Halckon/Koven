@@ -1,5 +1,5 @@
 use super::{FRESH, INITIAL, REPLACE, SOURCE, host, project};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure,
     cleanup::{
         FlagWrite, flow_flags,

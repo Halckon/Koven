@@ -4,12 +4,14 @@
 
 ## Workspace 边界
 
-根 workspace 固定包含六个 member，依赖保持单向且无环：
+根 workspace 固定包含八个 member，依赖保持单向且无环：
 
 | Crate | 当前职责 | 直接 workspace 依赖 |
 |---|---|---|
-| `lang-frontend` | Source/Span、Lexer、Parser/AST、名称、类型、所有权、纯分析 snapshot、诊断、formatter | 无 |
-| `lang-codegen` | typed SSA、验证、frontend lowering、LLVM、object 生成 | `lang-frontend`、`inkwell` |
+| `lang-frontend` | Source/Span、Lexer、Parser/AST、名称、类型、所有权、纯分析 snapshot、诊断、formatter | `lang-frontend-kernel` |
+| `lang-frontend-kernel` | 零依赖的所有权纯判定内核（[ADR-0046](../adr/accepted/0046-lang-frontend-kernel-ownership-shadow.md)）；当前未接入生产判定 | 无 |
+| `lang-codegen` | typed SSA、验证、frontend lowering、LLVM、object 生成 | `lang-frontend`、`lang-codegen-kernel`、`inkwell` |
+| `lang-codegen-kernel` | 零 LLVM 依赖的 Codegen 纯算法内核，供 F6 证明共用 | 无 |
 | `lang-cli` | `kovenc` 命令、诊断渲染、project discovery、链接与运行 | `lang-frontend`、`lang-codegen`、`lang-cli-kernel` |
 | `lang-cli-kernel` | 零第三方/零 LLVM 依赖的 CLI 纯算法内核，供 CLI 与 F6 证明共用 | 无 |
 | `lang-lsp` | stdio LSP、单文档和 source-set 会话、诊断与 definition adapter | `lang-frontend` |
@@ -19,7 +21,7 @@
 `Cargo.lock` 为准。LLVM 只出现在 `lang-codegen` 内，frontend 类型和 AST 不暴露 LLVM 表示。
 
 `scripts/check_workspace_dependencies.py`从`cargo metadata --locked --offline --no-deps`核对
-六成员和五条允许内部直接声明边；normal/dev/build、target、optional和rename声明都参与检查。
+八成员和七条允许内部直接声明边；normal/dev/build、target、optional和rename声明都参与检查。
 非成员path、重复边和反向边被拒绝。它不声称验证transitive graph、patch、Cargo配置或lock freshness。
 
 ## 编译数据流

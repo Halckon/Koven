@@ -26,7 +26,8 @@
 ## 3. 范围与需求
 
 1. **新 crate**：
-   - `crates/lang-frontend-kernel` 承载 `scripts/loan_kernel/rust` 的源码与测试，删除离线副本；
+   - `crates/lang-frontend-kernel` 承载 `scripts/loan_kernel/rust` 的算法源码与不依赖外部语料的测试，算法源码只保留一份；
+   - 依赖差分语料或 Python 参考演算的测试与 example 留在 `scripts/loan_kernel/rust`，改为离线差分包 `koven-offline-kernel-replay`，经路径依赖新 crate；
    - 包名改为 `lang-frontend-kernel`，crate 级 `#![forbid(unsafe_code)]`，无任何依赖；
    - `lang-frontend` 新增唯一依赖边。
 2. **投影适配层**：
@@ -57,7 +58,7 @@
 
 ## 5. 验收标准
 
-- [ ] 内核原有测试全部迁入新 crate 并通过；`cargo clippy -p lang-frontend-kernel --all-targets -- -D warnings` 通过。
+- [ ] 内核原有测试在新 crate 与离线差分包中全部通过，总数不变；`cargo clippy -p lang-frontend-kernel --all-targets -- -D warnings` 通过。
 - [ ] `python3 scripts/check_workspace_dependencies.py` 报告 8 个成员、7 条边。
 - [ ] `phase2_replay` 全部测试经生产投影通过；语料对照的可对照数与不一致数不劣于迁移前（1620 例、0 不一致）。
 - [ ] 影子入口的 `lang-frontend` 定向测试：一致、三类分歧（以注入的测试内核结果构造）、范围外，以及报告排序的确定性。

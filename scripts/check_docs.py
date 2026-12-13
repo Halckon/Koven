@@ -40,6 +40,7 @@ CURRENT_GUIDE_RE = re.compile(r"<!--\s*current-guide:\s*(v[\d.]+)\s*-->")
 CURRENT_COMPILER_CONTRACTS_RE = re.compile(r"<!--\s*current-compiler-contracts\s*-->")
 SCOPED_AGENT_DIRS = (
     "lang-frontend",
+    "lang-frontend-kernel",
     "lang-codegen",
     "lang-codegen-kernel",
     "lang-cli",

@@ -28,12 +28,12 @@ use crate::host::{
     with_trusted_ranges,
 };
 use crate::output_host::Source;
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::input::{
     Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
     Statement as Step, TypeClass,
 };
-use koven_offline_kernel::ownership::check_flow;
+use lang_frontend_kernel::ownership::check_flow;
 use lang_frontend::type_checking::UnitTypeId;
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
@@ -109,7 +109,7 @@ enum Val {
     /// 移动专属但未跟踪的借用形参；消费它属于范围外。
     Borrowed,
     /// 以跟踪槽为根的借用局部及该次出现的区间；读取它是一次 BorrowUse。
-    Loan(koven_offline_kernel::input::BorrowId, Span),
+    Loan(lang_frontend_kernel::input::BorrowId, Span),
     /// 不涉及跟踪槽的值。
     Other,
 }
@@ -120,7 +120,7 @@ struct Loop {
     exit: BlockId,
     depth: usize,
     /// `for` 的隐藏 source 借用；`break` 在本轮作用域清理之后结束它。
-    provider: Option<koven_offline_kernel::input::BorrowId>,
+    provider: Option<lang_frontend_kernel::input::BorrowId>,
 }
 
 struct Builder<'a> {
@@ -186,9 +186,9 @@ struct PendingCall {
     /// 晚检查的 receiver 产生的操作数个数（0 或 1），跳转时不在部分调用中。
     skip: usize,
     /// 当前操作数求值期间开启的隐藏共享借用。
-    held: Vec<koven_offline_kernel::input::BorrowId>,
+    held: Vec<lang_frontend_kernel::input::BorrowId>,
     parameters: Vec<Parameter>,
-    arguments: Vec<koven_offline_kernel::input::Argument>,
+    arguments: Vec<lang_frontend_kernel::input::Argument>,
     reserved_receiver: bool,
 }
 
@@ -665,7 +665,7 @@ impl Builder<'_> {
             Op::CallUnit {
                 reserved_receiver: false,
                 callee,
-                arguments: vec![koven_offline_kernel::input::Argument {
+                arguments: vec![lang_frontend_kernel::input::Argument {
                     local,
                     span,
                     field: None,
@@ -833,7 +833,7 @@ impl Builder<'_> {
         &mut self,
         header: BlockId,
         body: StatementId,
-        provider: Option<koven_offline_kernel::input::BorrowId>,
+        provider: Option<lang_frontend_kernel::input::BorrowId>,
     ) -> Result<(), String> {
         let entry = self.block();
         let exit = self.block();

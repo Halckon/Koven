@@ -2,7 +2,7 @@
 //! 投影为内核的 `Op::MoveComponent`，由内核按借用冲突、根可用性、分量与根的种类给出拒绝。
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, FieldPlace, Op, TypeClass};
+use lang_frontend_kernel::input::{Argument, FieldPlace, Op, TypeClass};
 use lang_frontend::{
     ast::ExpressionId, parser::Expression, type_checking::UnitAggregateProjectionKind,
 };

@@ -3,7 +3,7 @@
 //! 在逃逸位置发出内核的 `Op::Escape`。
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, Local, Op, Root, TypeClass};
+use lang_frontend_kernel::input::{Argument, Local, Op, Root, TypeClass};
 use lang_frontend::{
     ast::ExpressionId, name_resolution::SymbolKind, parser::Expression, source::Span as SourceSpan,
     type_checking::UnitTypeKind,
@@ -222,7 +222,7 @@ impl Builder<'_> {
     }
 }
 
-fn whole(local: usize, span: koven_offline_kernel::input::Span) -> Argument {
+fn whole(local: usize, span: lang_frontend_kernel::input::Span) -> Argument {
     Argument {
         local,
         span,

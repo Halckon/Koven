@@ -4,7 +4,7 @@ mod backedge;
 use super::{
     Block, Edge, Input, Op, Slots, Source, Step, at_end, bytes, roots::close_slots, with_unary_body,
 };
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure,
     cleanup::trace::Replay,
     input::{BlockId, Span},

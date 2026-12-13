@@ -6,7 +6,7 @@
 //! receiver（K3，前端 `is_mutable_receiver_place`）。
 use super::Builder;
 use crate::host::bytes;
-use koven_offline_kernel::input::{Field, FieldAccess, FieldPlace, LocalId, Root, Span};
+use lang_frontend_kernel::input::{Field, FieldAccess, FieldPlace, LocalId, Root, Span};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},

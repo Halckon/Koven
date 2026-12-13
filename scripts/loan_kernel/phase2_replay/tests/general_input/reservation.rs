@@ -4,7 +4,7 @@
 //! 读取与操作数内的分支照常投影。隐藏借用在该操作数求值后、外层调用之前关闭；操作数内的跳转
 //! 按借用局部的规则随作用域关闭。
 use super::{Builder, borrow_local::Loan};
-use koven_offline_kernel::input::{Argument, BorrowId, Op, Span};
+use lang_frontend_kernel::input::{Argument, BorrowId, Op, Span};
 
 impl Builder<'_> {
     /// 在 `reserved` 的各根（或一级字段）上开启隐藏共享借用，返回其编号。`at` 是后续操作数的

@@ -3,7 +3,7 @@
 use super::Builder;
 use super::Val;
 use super::expr::{Operand, operand};
-use koven_offline_kernel::input::{Root, Span};
+use lang_frontend_kernel::input::{Root, Span};
 use lang_frontend::{
     ast::ExpressionId,
     parser::Expression,

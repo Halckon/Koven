@@ -146,6 +146,13 @@ version = "0.1.0"
 [[package]]
 name = "lang-frontend"
 version = "0.1.0"
+dependencies = [
+ "lang-frontend-kernel",
+]
+
+[[package]]
+name = "lang-frontend-kernel"
+version = "0.1.0"
 
 [[package]]
 name = "lang-lsp"

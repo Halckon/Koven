@@ -2,8 +2,8 @@
 mod initializer;
 pub(crate) mod join;
 use super::{Replay, ResolvedValue, bytes, message, type_class, with_source};
-use koven_offline_kernel::destructure::{Input, ValueUse};
-use koven_offline_kernel::input::Span;
+use lang_frontend_kernel::destructure::{Input, ValueUse};
+use lang_frontend_kernel::input::Span;
 use lang_frontend::{
     ast::StatementId,
     parser::{Expression, NameMarker, Statement},

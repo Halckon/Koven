@@ -6,7 +6,7 @@ mod source;
 use source::Source as Facts;
 
 use crate::host::{bytes, function, with_source};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure,
     input::{Argument, Span},
     receiver::{self, Effect},

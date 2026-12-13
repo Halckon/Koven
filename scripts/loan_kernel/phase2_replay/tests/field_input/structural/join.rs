@@ -2,7 +2,7 @@
 pub(crate) mod output;
 pub(crate) mod sink;
 use super::{Input, Replay, ResolvedValue, Span, bytes, message, with_source};
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::input::{
     self, Argument, Block, Edge, Local, Mode, Op, Parameter, Root, Statement as Step, TypeClass,
 };
 use lang_frontend::{

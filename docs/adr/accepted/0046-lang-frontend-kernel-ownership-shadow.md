@@ -35,7 +35,8 @@ J30 原定在细化层迁移完成后、并先有新 ADR 时才启动，目的�
 ### 新成员与依赖边
 
 - 新增第八个 workspace member `crates/lang-frontend-kernel/`（library crate）。
-- 内容由 `scripts/loan_kernel/rust` 迁入，包括中立输入、结构校验、所有权、清理与返回来源检查，以及内核自身测试。离线目录不保留副本。
+- 内容由 `scripts/loan_kernel/rust` 迁入：中立输入、结构校验、所有权、清理与返回来源检查，以及不依赖外部语料的测试。算法源码只保留这一份。
+- 依赖差分语料或 Python 参考演算的测试、测量与轨迹 example 留在 `scripts/loan_kernel/rust`，改为离线差分包 `koven-offline-kernel-replay`，经路径依赖新 crate。
 - 约束：零第三方依赖、零内部 workspace 依赖、无 I/O、crate 级 `#![forbid(unsafe_code)]`。
 - 新增唯一一条直接依赖边 `lang-frontend → lang-frontend-kernel`，合计七条，保持单向无环。
 - 同步更新 `scripts/check_workspace_dependencies.py`、`scripts/check_docs.py` 与 workspace 文档。

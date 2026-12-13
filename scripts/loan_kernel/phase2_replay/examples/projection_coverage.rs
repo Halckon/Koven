@@ -24,7 +24,7 @@ mod output_host;
 #[path = "../tests/whole_call_input/mod.rs"]
 mod whole_call_input;
 
-use koven_offline_kernel::{Failure, field_values, input::Input, ownership::check_flow};
+use lang_frontend_kernel::{Failure, field_values, input::Input, ownership::check_flow};
 use lang_frontend::{
     analysis::{
         UnitNameSnapshot, UnitSourceDescriptor, analyze_basic_unit_ownership, analyze_unit_names,

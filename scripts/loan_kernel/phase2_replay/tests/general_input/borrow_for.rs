@@ -6,7 +6,7 @@
 //! Borrow：移动专属的按借用形参处理，可读取、可作 Borrow 实参，交付或独占使用报告范围外；
 //! source 借用已在整个循环体保护根，元素不需要单独的内核借用。
 use super::{Builder, Val, borrow_local::Loan};
-use koven_offline_kernel::input::{Argument, BorrowId, Op, Span, TypeClass};
+use lang_frontend_kernel::input::{Argument, BorrowId, Op, Span, TypeClass};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
@@ -133,7 +133,7 @@ impl Builder<'_> {
     /// 在跟踪槽 `local`（`chain` 的一级字段）上开启 `for` 的隐藏 source 借用。
     fn open_provider(
         &mut self,
-        local: koven_offline_kernel::input::LocalId,
+        local: lang_frontend_kernel::input::LocalId,
         chain: ExpressionId,
         span: Span,
         at: Span,

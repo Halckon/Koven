@@ -2,7 +2,7 @@
 mod entry;
 pub(crate) mod standard;
 
-use koven_offline_kernel::input::{Span, TypeClass};
+use lang_frontend_kernel::input::{Span, TypeClass};
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor, analyze_unit_names},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration},

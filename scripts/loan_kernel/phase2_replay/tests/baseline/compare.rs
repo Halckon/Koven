@@ -1,6 +1,6 @@
 //! 独立构建前端快照。取得完整观测后的差异与无法取得观测的错误分开返回。
 use crate::host;
-use koven_offline_kernel::input::Span;
+use lang_frontend_kernel::input::Span;
 use lang_frontend::{
     analysis::{UnitSourceDescriptor, analyze_basic_unit_ownership, analyze_unit_names},
     diagnostic::{DiagnosticDetail, Severity},

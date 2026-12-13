@@ -4,8 +4,8 @@ mod factory;
 use super::output::Outputs;
 use super::{Block, Input, Mode, Op, Parameter, Source, Span, Step};
 use crate::host::{bytes, message, type_class};
-use koven_offline_kernel::cleanup::ResourceId;
-use koven_offline_kernel::input::{Argument, BlockId, Local, Root, TypeClass};
+use lang_frontend_kernel::cleanup::ResourceId;
+use lang_frontend_kernel::input::{Argument, BlockId, Local, Root, TypeClass};
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},

@@ -2,7 +2,7 @@
 use super::control::Rhs;
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::input::{
     Argument, BorrowId, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
 };
 use lang_frontend::{

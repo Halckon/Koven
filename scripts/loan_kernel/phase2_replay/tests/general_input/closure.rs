@@ -5,7 +5,7 @@
 use super::borrow_local::{ClosureHold, Loan};
 use super::lambda_body::Binding;
 use super::{Builder, Val};
-use koven_offline_kernel::input::{Argument, Mode, Op, Parameter, Root, Span, TypeClass};
+use lang_frontend_kernel::input::{Argument, Mode, Op, Parameter, Root, Span, TypeClass};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},

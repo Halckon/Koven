@@ -5,7 +5,7 @@
 //! 其余返回值一律报告范围外，不当作读取，否则前端拒绝的来源会被内核接受。
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::Root;
+use lang_frontend_kernel::input::Root;
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},

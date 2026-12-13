@@ -1,6 +1,6 @@
 //! 从已选函数、方法体和实参的交付模式，恢复一次预留期间实际发生的操作。
 use super::{Facts, Root};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     input::{Argument, Span},
     receiver::SharedEnd,
 };

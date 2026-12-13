@@ -1,6 +1,6 @@
 //! 将所选函数唯一一次直接调用的一级字段借用，投影为离线内核的输入。
 use crate::host::{bytes, function, message, type_class, with_source};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     field_reborrow::{Argument, FieldDecl, Input, Root},
     field_values::{Field, ValueParameter},
     input::{Mode, Span},

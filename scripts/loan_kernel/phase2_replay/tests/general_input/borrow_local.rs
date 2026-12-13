@@ -6,7 +6,7 @@
 //! 初值只承认字段链与满足来源条件的借用调用；循环体内的声明、类型转换与其余初值报告范围外。
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span, TypeClass};
+use lang_frontend_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span, TypeClass};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},

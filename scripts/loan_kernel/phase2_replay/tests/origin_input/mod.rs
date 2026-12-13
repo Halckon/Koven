@@ -9,7 +9,7 @@ pub(super) use project::{
 };
 
 use crate::host::{bytes, function, message, type_class, with_source};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     input::Mode,
     return_origin::{
         Field, FieldReturn, Formal, Forward, Input, Proof, Signature, UnitLengths,

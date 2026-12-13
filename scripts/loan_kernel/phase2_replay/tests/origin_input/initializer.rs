@@ -1,7 +1,7 @@
 //! 单个 caller 初始化表达式中的实际来源；查询不赋予局部所有权或借用寿命。
 use super::{BoundArguments, Callee, Source, with_origin};
 use crate::host::{bytes, function, message};
-use koven_offline_kernel::{input::Span, return_origin};
+use lang_frontend_kernel::{input::Span, return_origin};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitDeclaration, UnitSymbolId},

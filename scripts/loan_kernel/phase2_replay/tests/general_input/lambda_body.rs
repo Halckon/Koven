@@ -8,7 +8,7 @@
 //! 对其他 lambda 外符号的写入同样报告范围外（前端 L0135：捕获在 v1 闭包内不可变）。
 use super::{Builder, Source};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Edge, Op, Root};
+use lang_frontend_kernel::input::{Edge, Op, Root};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -117,7 +117,7 @@ impl Builder<'_> {
         &mut self,
         symbol: UnitSymbolId,
         binding: Binding,
-        span: koven_offline_kernel::input::Span,
+        span: lang_frontend_kernel::input::Span,
     ) -> Result<(), String> {
         let copyable = self.tracked_copyable(symbol)?;
         let Some(class) = self.move_only(symbol)?.or(copyable) else {

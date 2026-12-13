@@ -7,7 +7,7 @@
 //! 看不到它）。持有中的借用局部按字段判定重叠。
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, FieldPlace, LocalId, Op, Span, TypeClass};
+use lang_frontend_kernel::input::{Argument, FieldPlace, LocalId, Op, Span, TypeClass};
 use lang_frontend::ast::ExpressionId;
 
 impl Builder<'_> {

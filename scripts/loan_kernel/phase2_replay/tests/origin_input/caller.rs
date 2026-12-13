@@ -3,7 +3,7 @@ mod branches;
 use super::{Callee, Source, initializer::Binding, type_index, with_origin};
 use crate::host::{bytes, function, message, type_class};
 pub(crate) use branches::{ArmLocalPaths, arm_local_paths, branch_outcomes};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     input::{Argument, Mode, Span, TypeClass},
     return_origin::{
         self,
@@ -475,7 +475,7 @@ pub(crate) fn with_straight_caller<T>(
         &return_origin::Proof<'_>,
         &caller::Input,
         ArgumentOrder,
-    ) -> Result<T, koven_offline_kernel::Failure>,
+    ) -> Result<T, lang_frontend_kernel::Failure>,
 ) -> Result<T, String> {
     with_caller(
         source,

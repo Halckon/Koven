@@ -2,7 +2,7 @@
 pub(crate) mod structural;
 use crate::host::{bytes, function, message, type_class, with_source};
 use crate::output_host::{Source, main_output};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     field_values::{Field, Input, ValueParameter, ValueUse},
     input::{Mode, Span, TypeClass},
 };

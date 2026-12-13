@@ -1,6 +1,6 @@
 //! 将内核拒绝映射回同一份源码中的主区间、来源和所选形参。
 use super::{Projection, field_name};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     input::{Argument, Op, Span},
     ownership::{LinearRejection, linear_diagnostics},
 };

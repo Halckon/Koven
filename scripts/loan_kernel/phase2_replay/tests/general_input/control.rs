@@ -4,7 +4,7 @@
 use super::Builder;
 use crate::host::bytes;
 use crate::host::constant_facts;
-use koven_offline_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span};
+use lang_frontend_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span};
 use lang_frontend::{
     ast::ExpressionId,
     parser::{Expression, LiteralKind, WhenCondition, WhenEntry},

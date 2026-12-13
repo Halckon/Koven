@@ -3,7 +3,7 @@
 //! Own 实参与各类移交是复制，由内核按瞬时读取判定（不清空槽，只与已生效的独占借用冲突）。
 //! 无法投影的用法（如 lambda 捕获）沿用跟踪槽的范围外处理。
 use super::Builder;
-use koven_offline_kernel::input::TypeClass;
+use lang_frontend_kernel::input::TypeClass;
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},

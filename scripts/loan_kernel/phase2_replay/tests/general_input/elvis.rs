@@ -2,7 +2,7 @@
 //! 非空边提取（移动专属整体移出，Copyable 复制），null 边求值右操作数并交出结果。
 
 use super::{Builder, Val};
-use koven_offline_kernel::input::{Edge, Op, TypeClass};
+use lang_frontend_kernel::input::{Edge, Op, TypeClass};
 use lang_frontend::{
     ast::ExpressionId,
     parser::Expression,
