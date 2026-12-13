@@ -3,10 +3,9 @@
 //! 来源合同（L0162/L0164）由前端判定，根级内核不表达。投影只承认前端可证明来源的形状的子集：
 //! 返回值是根恰为 `p` 的字段链，或把这样的字段链交给被调函数 `from` 位置的单层借用调用。
 //! 其余返回值一律报告范围外，不当作读取，否则前端拒绝的来源会被内核接受。
+use super::source::bytes;
 use super::{Builder, Val};
-use crate::host::bytes;
-use lang_frontend_kernel::input::Root;
-use lang_frontend::{
+use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     parser::{
@@ -19,6 +18,7 @@ use lang_frontend::{
         UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
+use lang_frontend_kernel::input::Root;
 
 /// 作 Borrow 实参的借用调用（见 `borrow_argument`）。
 pub(super) struct BorrowArgument {
@@ -51,7 +51,7 @@ impl Builder<'_> {
     pub(super) fn borrow_return_contract(
         &self,
         result: FunctionResultSource,
-        type_ref: lang_frontend::ast::TypeRefId,
+        type_ref: crate::ast::TypeRefId,
         parameters: &[ValueParameter],
         text: &str,
     ) -> Result<BorrowReturn, String> {
@@ -92,7 +92,7 @@ impl Builder<'_> {
             return Err("general: borrowed result from an own or inout parameter".into());
         }
         let NameMarker::Present(at) = parameter.name else {
-            unreachable!("上面只匹配具名形参");
+            return Err("general: borrowed result from an unnamed parameter".into());
         };
         let source = self.src.symbol_at(at, SymbolKind::ValueParameter)?;
         Ok(BorrowReturn {
@@ -306,7 +306,7 @@ impl Builder<'_> {
     /// 函数体是否为前端意义上的直线：函数区间内没有 `if`、`when`、`return`、二元运算与循环。
     /// 前端以包含调用的最内层函数为准；投影只处理顶层函数，按整个函数区间判断只会更严。
     pub(super) fn straight_function(&self) -> Result<bool, String> {
-        let within = |inner: lang_frontend::source::Span| {
+        let within = |inner: crate::source::Span| {
             self.span.start <= inner.start() && inner.end() <= self.span.end
         };
         let branching = self.src.ast.expressions().iter().any(|(_, node)| {
@@ -398,7 +398,7 @@ impl Builder<'_> {
         index: usize,
     ) -> Result<Option<ExpressionId>, String> {
         let Expression::Call { arguments, .. } = self.src.expression(call)?.payload() else {
-            unreachable!("调用方已匹配 Call");
+            return Err("general: expected a call expression".into());
         };
         let Some(binding) = facts
             .arguments()

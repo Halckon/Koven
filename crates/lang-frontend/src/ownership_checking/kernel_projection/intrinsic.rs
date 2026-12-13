@@ -3,7 +3,7 @@
 
 use super::expr::{Operand, operand};
 use super::{Builder, Val};
-use lang_frontend::{
+use crate::{
     ast::ExpressionId,
     type_checking::{ParameterMode, RcOperationKind, UnitExpressionId},
 };
@@ -14,7 +14,7 @@ impl Builder<'_> {
     pub(super) fn intrinsic_operands(
         &self,
         id: UnitExpressionId,
-        arguments: &[lang_frontend::parser::CallArgument],
+        arguments: &[crate::parser::CallArgument],
     ) -> Result<Option<Vec<Operand>>, String> {
         use ParameterMode::{Borrow, Inout, Value};
         let typed = self.src.typed;

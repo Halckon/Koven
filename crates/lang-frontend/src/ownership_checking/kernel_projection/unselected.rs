@@ -2,7 +2,7 @@
 //! 按求值顺序读取 receiver 与实参。操作数本身是移动专属值时，交付方式（移动或借用）待最终目标，
 //! 报告范围外；其余操作数（Copyable 值、类型待定的临时值）按读取投影，其中的跟踪值在求值中照常判定。
 use super::{Builder, Val};
-use lang_frontend::{ast::ExpressionId, parser::Expression, type_checking::Copyability};
+use crate::{ast::ExpressionId, parser::Expression, type_checking::Copyability};
 
 impl Builder<'_> {
     /// 可按读取投影时，按求值顺序返回 receiver 与实参；其余情形返回 None。

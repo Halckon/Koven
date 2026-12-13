@@ -4,15 +4,15 @@
 //! 借用局部（或其仍被提到的派生借用）的语句之后关闭；否则在作用域的每个出口关闭，`return`
 //! 在返回值交付之后关闭。白名单是前端直线清单的真子集，判定过窄只会推迟关闭，使内核更严。
 //! 初值只承认字段链与满足来源条件的借用调用；循环体内的声明、类型转换与其余初值报告范围外。
+use super::source::bytes;
 use super::{Builder, Val};
-use crate::host::bytes;
-use lang_frontend_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span, TypeClass};
-use lang_frontend::{
+use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
     parser::{BinaryOperator, Expression, Item, Statement, StringPart, VariableKind},
     type_checking::UnitCallTarget,
 };
+use lang_frontend_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span, TypeClass};
 
 /// 一个以跟踪槽为根的借用局部。
 pub(super) struct Loan {

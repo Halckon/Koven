@@ -2,12 +2,12 @@
 //! 非空边提取（移动专属整体移出，Copyable 复制），null 边求值右操作数并交出结果。
 
 use super::{Builder, Val};
-use lang_frontend_kernel::input::{Edge, Op, TypeClass};
-use lang_frontend::{
+use crate::{
     ast::ExpressionId,
     parser::Expression,
     type_checking::{Copyability, UnitTypeId, UnitTypeKind},
 };
+use lang_frontend_kernel::input::{Edge, Op, TypeClass};
 
 impl Builder<'_> {
     /// 投影 Elvis。只接受前端 `elvis_selection` 建立了移出的形状（结果 Copyable，或左侧是移动专属、

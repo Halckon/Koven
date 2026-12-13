@@ -1,13 +1,13 @@
 //! 闭包逃逸（剩余分组 7）。Guide 07：有捕获的普通 lambda 是 borrowed closure，捕获它的 move
 //! closure 同样携带借用；二者都不得 return 或交给 Value 形参（L0137）。宿主识别携带借用的闭包值，
 //! 在逃逸位置发出内核的 `Op::Escape`。
+use super::source::bytes;
 use super::{Builder, Val};
-use crate::host::bytes;
-use lang_frontend_kernel::input::{Argument, Local, Op, Root, TypeClass};
-use lang_frontend::{
+use crate::{
     ast::ExpressionId, name_resolution::SymbolKind, parser::Expression, source::Span as SourceSpan,
     type_checking::UnitTypeKind,
 };
+use lang_frontend_kernel::input::{Argument, Local, Op, Root, TypeClass};
 
 impl Builder<'_> {
     /// 值交付到逃逸位置（return、Value 实参）之前调用：值若携带借用捕获，发出逃逸检查点。闭包

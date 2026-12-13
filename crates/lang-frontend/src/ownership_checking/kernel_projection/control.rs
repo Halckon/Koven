@@ -2,14 +2,14 @@
 //! `&&`/`||` 右操作数的执行（前端 `short_circuit_plan`），以及跳转离开时取走外层调用中已求值的
 //! own 实参。
 use super::Builder;
-use crate::host::bytes;
-use crate::host::constant_facts;
-use lang_frontend_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span};
-use lang_frontend::{
+use super::source::bytes;
+use super::source::constant_facts;
+use crate::{
     ast::ExpressionId,
     parser::{Expression, LiteralKind, WhenCondition, WhenEntry},
     type_checking::{ConstValue, Copyability},
 };
+use lang_frontend_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span};
 
 /// `&&`/`||` 右操作数的执行（前端 `UnitShortCircuitRhs`）。
 #[derive(Clone, Copy, PartialEq, Eq)]

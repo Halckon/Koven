@@ -6,16 +6,16 @@
 //! 可变局部，move 捕获为体拥有的不可变局部。move closure 体内移出移动专属捕获 Guide 未作规定
 //! （闭包可被多次调用），报告范围外。体内对捕获根的独占使用（mutating 捕获自身的直接赋值除外）与
 //! 对其他 lambda 外符号的写入同样报告范围外（前端 L0135：捕获在 v1 闭包内不可变）。
+use super::source::bytes;
 use super::{Builder, Source};
-use crate::host::bytes;
-use lang_frontend_kernel::input::{Edge, Op, Root};
-use lang_frontend::{
+use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
     parser::{Expression, Statement},
     source::Span as SourceSpan,
     type_checking::UnitTypeKind,
 };
+use lang_frontend_kernel::input::{Edge, Op, Root};
 
 /// 捕获在 lambda 体内的绑定（闭包捕获 L3b）。
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -1,11 +1,8 @@
 //! 表达式投影：求值次序上的读取、移交与调用；控制流见 `control`。
 use super::control::Rhs;
+use super::source::bytes;
 use super::{Builder, Val};
-use crate::host::bytes;
-use lang_frontend_kernel::input::{
-    Argument, BorrowId, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
-};
-use lang_frontend::{
+use crate::{
     ast::ExpressionId,
     name_resolution::UnitReferenceTarget,
     parser::{AssignmentOperator, BinaryOperator, Expression, ParameterModeMarker, StringPart},
@@ -13,6 +10,9 @@ use lang_frontend::{
         CallableResultSource, Copyability, ParameterMode, UnitCallReceiverOrigin, UnitCallTarget,
         UnitExpressionId, UnitTypeId,
     },
+};
+use lang_frontend_kernel::input::{
+    Argument, BorrowId, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
 };
 
 /// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
@@ -452,7 +452,7 @@ impl Builder<'_> {
             callee, arguments, ..
         } = self.src.expression(expr)?.payload()
         else {
-            unreachable!("调用方已匹配 Call");
+            return Err("general: expected a call expression".into());
         };
         let (callee, arguments) = (*callee, arguments.clone());
         let id = self.src.id(expr);

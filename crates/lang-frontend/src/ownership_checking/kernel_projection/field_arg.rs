@@ -5,14 +5,14 @@
 //! 报告范围外）。另判定根类型是否为普通 class，用于标出 handle 的 Inout
 //! receiver（K3，前端 `is_mutable_receiver_place`）。
 use super::Builder;
-use crate::host::bytes;
-use lang_frontend_kernel::input::{Field, FieldAccess, FieldPlace, LocalId, Root, Span};
-use lang_frontend::{
+use super::source::bytes;
+use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
     parser::{ClassifierKind, Expression, Item, NameMarker, VariableKind},
     type_checking::{NominalKind, UnitAggregateProjectionKind, UnitTypeKind},
 };
+use lang_frontend_kernel::input::{Field, FieldAccess, FieldPlace, LocalId, Root, Span};
 
 impl Builder<'_> {
     /// `expr` 为 `r.f`（`r` 是跟踪槽、`f` 是根类型在本文件主构造器中声明的字段）时，返回根、字段及其
@@ -112,7 +112,7 @@ impl Builder<'_> {
         &self,
         local: LocalId,
         symbol: UnitSymbolId,
-        declaration: lang_frontend::source::Span,
+        declaration: crate::source::Span,
     ) -> Result<Option<FieldAccess>, String> {
         let owner = self.type_ids[self.locals[local].ty];
         let Some(UnitTypeKind::Nominal {

@@ -5,13 +5,13 @@
 use super::borrow_local::{ClosureHold, Loan};
 use super::lambda_body::Binding;
 use super::{Builder, Val};
-use lang_frontend_kernel::input::{Argument, Mode, Op, Parameter, Root, Span, TypeClass};
-use lang_frontend::{
+use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
     parser::{Expression, Statement},
     type_checking::{ParameterMode, UnitCallReceiverOrigin},
 };
+use lang_frontend_kernel::input::{Argument, Mode, Op, Parameter, Root, Span, TypeClass};
 
 /// lambda 对一个外层符号的捕获：首次引用处解析出的值，以及体内是否直接给它赋值（mutating）。
 struct Capture {
@@ -413,7 +413,7 @@ impl Builder<'_> {
     }
 
     /// 区间是否落在某个循环语句内。
-    fn inside_loop(&self, inner: lang_frontend::source::Span) -> Result<bool, String> {
+    fn inside_loop(&self, inner: crate::source::Span) -> Result<bool, String> {
         Ok(self.src.ast.statements().iter().any(|(_, node)| {
             let span = node.span();
             matches!(

@@ -5,10 +5,10 @@
 //!
 //! 范围外：移动专属字段的写入（须回收旧值）；出现在调用实参求值之中的写入（内核的调用内活跃借用表
 //! 看不到它）。持有中的借用局部按字段判定重叠。
+use super::source::bytes;
 use super::{Builder, Val};
-use crate::host::bytes;
+use crate::ast::ExpressionId;
 use lang_frontend_kernel::input::{Argument, FieldPlace, LocalId, Op, Span, TypeClass};
-use lang_frontend::ast::ExpressionId;
 
 impl Builder<'_> {
     /// `target` 为跟踪槽的一级字段时投影这次写入并返回 true；其余形状返回 false，由调用方沿用原有处理。

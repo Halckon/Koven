@@ -2,7 +2,7 @@
 //! 只有表达式体或唯一的末尾 `return`，并把自己声明的来源原样交给已证明的生产者。递归环不能从
 //! 签名自举出证明；被调方不在当前文件时无从核对，一律不承认。
 use super::{Builder, borrow_return::ReturnSource};
-use lang_frontend::{
+use crate::{
     ast::ExpressionId,
     name_resolution::{DeclarationId, SymbolKind},
     parser::{
@@ -58,7 +58,7 @@ impl Builder<'_> {
         let source = match syntax.source {
             BorrowReturnSource::Parameter(NameMarker::Present(name)) => {
                 let text = |span| {
-                    let at = crate::host::bytes(span);
+                    let at = super::source::bytes(span);
                     &self.text[at.start..at.end]
                 };
                 let Some(at) = parameters.iter().find_map(|p| match p.name {

@@ -6,12 +6,12 @@
 //! Borrow：移动专属的按借用形参处理，可读取、可作 Borrow 实参，交付或独占使用报告范围外；
 //! source 借用已在整个循环体保护根，元素不需要单独的内核借用。
 use super::{Builder, Val, borrow_local::Loan};
-use lang_frontend_kernel::input::{Argument, BorrowId, Op, Span, TypeClass};
-use lang_frontend::{
+use crate::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
     parser::{BinaryOperator, Expression, NameMarker},
 };
+use lang_frontend_kernel::input::{Argument, BorrowId, Op, Span, TypeClass};
 
 impl Builder<'_> {
     /// 把移动专属的循环 binding 登记为借用值。
@@ -114,7 +114,7 @@ impl Builder<'_> {
         match self.name(root)? {
             Some(Val::Place(local, _)) => {
                 // 结果在全部实参之后交出：区间取调用末尾，与借用局部的调用初值相同。
-                let end = crate::host::bytes(self.src.expression(call)?.span()).end;
+                let end = super::source::bytes(self.src.expression(call)?.span()).end;
                 let span = Span {
                     start: end - 1,
                     end,

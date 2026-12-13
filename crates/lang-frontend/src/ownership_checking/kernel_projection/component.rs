@@ -1,11 +1,9 @@
 //! 分量移出（剩余分组 6）。Guide 08、12 禁止部分移动：被消费的表达式若是移动专属的字段或元素，
 //! 投影为内核的 `Op::MoveComponent`，由内核按借用冲突、根可用性、分量与根的种类给出拒绝。
+use super::source::bytes;
 use super::{Builder, Val};
-use crate::host::bytes;
+use crate::{ast::ExpressionId, parser::Expression, type_checking::UnitAggregateProjectionKind};
 use lang_frontend_kernel::input::{Argument, FieldPlace, Op, TypeClass};
-use lang_frontend::{
-    ast::ExpressionId, parser::Expression, type_checking::UnitAggregateProjectionKind,
-};
 
 impl Builder<'_> {
     /// 被消费的表达式（括号透明）若是移动专属的成员或元素，即部分移出：根为跟踪槽的纯字段链或纯
