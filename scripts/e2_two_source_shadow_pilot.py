@@ -2122,9 +2122,11 @@ def iso_duration_seconds(started: str | None, completed: str | None) -> float | 
     return round((t1 - t0).total_seconds(), 3)
 
 
-CI_EVIDENCE_MARKER_RE = re.compile(
-    r"^Code CI Evidence v1 PR([1-9][0-9]*) [0-9a-f]{40} [0-9a-f]{40} ([0-9a-f]{40}) [0-9a-f]{64}$"
-)
+# Historical metrics can read either marker; this is not a reuse decision.
+_CI_IDENTITY = r"PR([1-9][0-9]*) [0-9a-f]{40} [0-9a-f]{40} ([0-9a-f]{40}) [0-9a-f]{64}"
+CI_EVIDENCE_MARKER_RE = re.compile(rf"^Code CI Evidence v1 {_CI_IDENTITY}$")
+CI_TIER_MARKER_RE = re.compile(rf"^Code CI Evidence v2 {_CI_IDENTITY} p1-(?:linux|dual)$")
+MAC_SUITES = "Targeted Tests D10 & E2 (macos-15)"
 CI_ARTIFACT_MERGE_SHA_RE = re.compile(
     r"^(?:word-frequency|conformance|native-sanitizers|generated-owners)-(?:Linux|macOS)-([0-9a-f]{40})$"
 )
@@ -2205,7 +2207,8 @@ def fetch_workflow_metrics(
         if checked_out_sha and re.fullmatch(r"[0-9a-f]{40}", checked_out_sha):
             witness_shas: set[str] = set()
             for j in ci_jobs:
-                jm = CI_EVIDENCE_MARKER_RE.match(str(j.get("name") or ""))
+                name = str(j.get("name") or "")
+                jm = CI_EVIDENCE_MARKER_RE.fullmatch(name) or CI_TIER_MARKER_RE.fullmatch(name)
                 if jm:
                     witness_shas.add(jm.group(2))
             artifacts = api_get(f"actions/runs/{cand_id}/artifacts?per_page=100").get("artifacts", [])
@@ -2220,7 +2223,8 @@ def fetch_workflow_metrics(
                     [],
                 )
             has_completed_targeted = any(
-                str(j.get("name") or "").startswith(("Targeted Tests (", "Targeted Tests E2 ("))
+                (str(j.get("name") or "").startswith(("Targeted Tests (", "Targeted Tests E2 ("))
+                 or j.get("name") == MAC_SUITES)
                 and j.get("conclusion") == "success"
                 for j in ci_jobs
             )
@@ -2260,23 +2264,25 @@ def fetch_workflow_metrics(
                 selected_ci_jobs = jobs
                 break
 
-    used_legacy_shared_job = False
+    used_shared_job = False
     if selected_ci_run_id is not None:
-        dedicated_e2_hosts: set[str] = set()
+        separate_e2_hosts: set[str] = set()
         for job in selected_ci_jobs:
             name = str(job.get("name") or "")
-            if name.startswith("Targeted Tests E2 (") and name.endswith(")"):
-                dedicated_e2_hosts.add(name[len("Targeted Tests E2 (") : -1])
+            if name == MAC_SUITES:
+                separate_e2_hosts.add("macos-15")
+            elif name.startswith("Targeted Tests E2 (") and name.endswith(")"):
+                separate_e2_hosts.add(name[len("Targeted Tests E2 (") : -1])
 
         for job in selected_ci_jobs:
             name = str(job.get("name") or "")
             is_dedicated = name.startswith("Targeted Tests E2 (") and name.endswith(")")
             is_legacy = name.startswith("Targeted Tests (") and name.endswith(")")
-            if not is_dedicated and not is_legacy:
+            if not is_dedicated and not is_legacy and name != MAC_SUITES:
                 continue
             if is_legacy:
                 host_label = name[len("Targeted Tests (") : -1]
-                if host_label in dedicated_e2_hosts:
+                if host_label in separate_e2_hosts:
                     continue
             e2_step_sec = None
             has_e2_step = False
@@ -2287,8 +2293,8 @@ def fetch_workflow_metrics(
                     break
             if is_legacy and not has_e2_step:
                 continue
-            if is_legacy:
-                used_legacy_shared_job = True
+            if not is_dedicated:
+                used_shared_job = True
             ref_summary.append(
                 {
                     "ci_run_id": selected_ci_run_id,
@@ -2299,13 +2305,13 @@ def fetch_workflow_metrics(
                     "job_wall_seconds": iso_duration_seconds(job.get("started_at"), job.get("completed_at")),
                     "e2_step_reference_seconds": e2_step_sec,
                     "dedicated_e2_job": is_dedicated,
-                    "reference_only_prewarmed_shared_target": is_legacy,
+                    "reference_only_prewarmed_shared_target": not is_dedicated,
                 }
             )
 
     warning_msg = (
-        "Formal Targeted Tests E2 step runs after earlier composition/D10/E2 steps in a shared target dir; treat as reference only and never subtract directly from isolated cold runs."
-        if used_legacy_shared_job
+        "On shared jobs E2 follows D10 or legacy composition/D10/E2 steps in a shared target dir; treat as reference only and never subtract directly from isolated cold runs."
+        if used_shared_job
         else "Formal E2 steps run in dedicated Targeted Tests E2 jobs (separate from composition and D10, with E2 replay and E2 two-source Unit sharing that job's Rust cache/target); treat as reference only and never subtract directly from isolated cold runs."
     )
     return {

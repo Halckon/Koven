@@ -257,6 +257,7 @@ pub(crate) enum SsaTypeKind {
         element: SsaTypeId,
         end: ChannelEnd,
     },
+    NetHandle, // SPEC-0927 socket 描述符（i64，MoveOnly）；析构安静关闭，Close 取结果。
     ConcreteClosure {
         name: String,
         signature: CallableSignature,
@@ -434,7 +435,7 @@ mod error;
 pub(crate) use error::ModelError;
 #[path = "model/operation.rs"]
 mod operation;
-pub(crate) use operation::{FileCall, Operation, ScalarConstant, ScopedOwningBody};
+pub(crate) use operation::{FileCall, NetCall, Operation, ScalarConstant, ScopedOwningBody};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Instruction {

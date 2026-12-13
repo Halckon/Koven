@@ -9,6 +9,7 @@ mod channel;
 mod container;
 mod file;
 mod heap;
+mod net;
 mod numeric_conversion;
 mod place;
 mod scalar;
@@ -108,6 +109,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::Utf8ErrorOffset { .. }
             | Operation::StringEqual { .. } => self.lower_instruction_text(instruction, results)?,
             Operation::File(call) => self.lower_instruction_file(*call, &results)?,
+            Operation::Net(call) => self.lower_instruction_net(*call, &results)?,
             Operation::Constant(..)
             | Operation::FloatArithmetic { .. }
             | Operation::Binary { .. }

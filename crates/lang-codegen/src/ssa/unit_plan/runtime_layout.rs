@@ -346,7 +346,8 @@ pub(crate) fn resolve_nominal_runtime_field_types(
 }
 
 /// 递归 recipe 支持 `List`、单参数普通 class、直接 owner 参数，以及普通 class 的 `MutableList`。
-/// 顶层 nullable 另接受 String、direct owner parameter，或非泛型 ordinary class 中的非泛型 class；
+/// 顶层 nullable 另接受 String、direct owner parameter，或非泛型 ordinary class 中的非泛型
+/// class 与 value class（SPEC-0927：`NetError.endpoint: SocketAddr?`）；
 /// 其余 nullable recipe 不因类型闭合而自动放行；可空堆句柄的 payload 定义由 type mapper 完成。
 fn supported_nested_runtime_field_recipe(
     typed: &CompilationUnitTypes,
@@ -371,7 +372,7 @@ fn supported_nested_runtime_field_recipe(
                         .declaration(*declaration)
                         .and_then(|signature| signature.nominal())
                         .is_some_and(|nested| {
-                            nested.kind() == NominalKind::Class
+                            matches!(nested.kind(), NominalKind::Class | NominalKind::ValueClass)
                                 && nested.type_parameters().is_empty()
                         })
         );

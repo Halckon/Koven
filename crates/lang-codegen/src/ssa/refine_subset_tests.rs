@@ -15,12 +15,22 @@ use super::{
     unit_lower_test_support::{analyze, declaration, parsed},
 };
 
+mod borrowed_class_field_argument;
+mod c5_compatibility_baseline;
+mod c5_unused_result_local;
 mod computed_index_field;
+mod inout_array_actual;
+mod inout_array_assignment;
+mod inout_array_replace;
+mod interpolation_class_string;
 mod mixed_rc_contract;
 mod mixed_string_when;
 mod nested_indexed_copy;
 mod nullable_when;
+mod ordinary_class_return;
 mod owned_string_print;
+mod result_class_propagation;
+mod result_error_field;
 mod routing;
 mod scalar;
 

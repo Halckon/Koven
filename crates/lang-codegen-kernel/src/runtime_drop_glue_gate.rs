@@ -37,6 +37,8 @@ pub enum DropGlueTypeKind {
     Thread,
     /// SPEC-0919 channel endpoint: releases the shared state and drains queued elements.
     ChannelEndpoint,
+    /// SPEC-0927 socket handle: closes its descriptor; owns no heap memory or children.
+    NetHandle,
     /// Borrowed range view.
     RangeView,
     /// Shared reference target.
@@ -79,7 +81,8 @@ pub const fn classify_drop_glue_action(kind: DropGlueTypeKind) -> DropGlueAction
         DropGlueTypeKind::StringOwner => DropGlueAction::FreeLeaf,
         DropGlueTypeKind::ZeroSized
         | DropGlueTypeKind::FunctionPointer
-        | DropGlueTypeKind::CallableView => DropGlueAction::NoOp,
+        | DropGlueTypeKind::CallableView
+        | DropGlueTypeKind::NetHandle => DropGlueAction::NoOp,
         DropGlueTypeKind::ScopedOwningCallable | DropGlueTypeKind::Opaque => {
             DropGlueAction::Unsupported
         }
