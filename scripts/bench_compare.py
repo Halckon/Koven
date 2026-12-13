@@ -32,16 +32,41 @@ def statistics(values):
                 min=min(values), max=max(values))
 
 
-def noisy(metric, stats):
+def noise_rules(metric, stats):
     if not stats:
-        return False
+        return []
     spread = stats['max'] - stats['min']
     if metric == 'artifact_bytes':
-        return spread != 0
+        return ['size_changed'] if spread else []
     # RSS has no time-valued floor. Keep RSS in KiB throughout.
     floor_mad, floor_range = (5, 10) if metric.endswith('_ms') else (0, 0)
-    return (stats['mad'] > max(floor_mad, stats['median'] * 0.10) or
-            spread > max(floor_range, stats['median'] * 0.20))
+    rules = []
+    if stats['mad'] > max(floor_mad, stats['median'] * 0.10):
+        rules.append('mad')
+    if spread > max(floor_range, stats['median'] * 0.20):
+        rules.append('range')
+    return rules
+
+
+def timing_extrema(metric, values, stats, cycles, warm_count):
+    """Locate the first observed tie in the same ordered values used for statistics."""
+    source = {'check_wall_ms': 'check', 'build_wall_ms': 'build', 'build_cpu_ms': 'build',
+              'first_run_ms': 'first_run', 'run_wall_ms': 'warm_runs'}[metric]
+    per_cycle = warm_count if source == 'warm_runs' else 1
+    extrema = {}
+    for end in ('min', 'max'):
+        cycle_index, hot_index = divmod(values.index(stats[end]), per_cycle)
+        cycle = cycles[cycle_index]
+        entry = {'round': cycle['round']}
+        invocation = cycle[source]
+        if source == 'warm_runs':
+            entry['warm_run'] = hot_index + 1
+            invocation = invocation[hot_index]
+        # Historical wall-time observations do not require a companion CPU value.
+        cpu = invocation.get('cpu_ms')
+        entry['cpu_ms'] = cpu if type(cpu) in (int, float) and math.isfinite(cpu) and cpu >= 0 else None
+        extrema[end] = entry
+    return extrema
 
 
 def collect_sample(sample, warm_count):
@@ -153,6 +178,10 @@ def summarize(raw):
     if not isinstance(programs, dict) or not programs:
         raise ValueError('missing program identities')
     known_toolchain = validate_session_identity(raw)
+    linux = raw['host']['os'] == 'linux'
+    measurement = config.get('runtime_measurement', 'direct-wait4')
+    if measurement != 'direct-wait4' and not (linux and measurement == 'linux-fork-wait4'):
+        raise ValueError('unsupported runtime measurement for this host')
     if paired and rounds % 2:
         raise ValueError('A/B requires balanced AB/BA rounds')
     samples = raw['samples']
@@ -184,6 +213,7 @@ def summarize(raw):
         if type(program['runtime_aggregate']) is not bool:
             raise ValueError(f'{name}: invalid runtime_aggregate')
         collected = {side: {m: [] for m in METRICS} for side in sides}
+        cycles = {side: [] for side in sides}
         failures = {side: 0 for side in sides}
         for sample in groups[name]:
             r, side = sample['round'], sample['side']
@@ -194,24 +224,53 @@ def summarize(raw):
                 continue
             values = collect_sample(sample, warm_count if r else 0)
             if r:
+                cycles[side].append(sample)
                 for m, measurements in values.items():
                     collected[side][m].extend(measurements)
         metrics = {}
         for m in METRICS:
             row = {side: statistics(collected[side][m]) for side in sides}
-            row['noisy_sides'] = [side for side in sides if noisy(m, row[side])]
+            details = {}
+            for side in sides:
+                rules = noise_rules(m, row[side])
+                if rules:
+                    detail = {'rules': rules}
+                    if m.endswith('_ms'):
+                        detail.update(timing_extrema(m, collected[side][m], row[side], cycles[side], warm_count))
+                    details[side] = detail
+            row['noisy_sides'] = list(details)
+            if details:
+                row['noise_details'] = details
             if paired and row['base'] and row['head']:
                 row['delta'] = row['head']['median'] - row['base']['median']
             row['status'] = classify(m, program, row, any(failures.values()), rounds, known_toolchain, comparison)
+            if linux and m == 'run_peak_rss_kib' and not any(failures.values()):
+                if measurement == 'direct-wait4' or any(row[s]['min'] == 0 for s in sides):
+                    row['status'] = 'rss_unreliable'
             metrics[m] = row
         result['programs'][name] = dict(program, failures=failures, metrics=metrics)
     return result
 
 
-STATUS = {'calibration_drift': 'A/A 校准超过调查线', 'increase': '增加，触发调查', 'decrease': '减少，触发调查',
+STATUS = {'rss_unreliable': '运行 RSS 不可判读（旧启动器或零读数）',
+          'calibration_drift': 'A/A 校准超过调查线', 'increase': '增加，触发调查', 'decrease': '减少，触发调查',
           'within_threshold': '调查线以内', 'failed': '有失败，暂停判断',
           'noisy': '噪声超线，暂停判断', 'insufficient': '试采，轮数不足',
           'unknown_toolchain': '编译器构建信息未知，仅描述', 'descriptive': '仅描述', 'single': '单侧摘要'}
+
+
+def noise_note(side, detail):
+    parts = [side + ' ' + ' + '.join(detail['rules'])]
+    for end, label in (('min', '最小'), ('max', '最大')):
+        if end not in detail:
+            continue
+        event = detail[end]
+        location = f"第{event['round']}轮"
+        if 'warm_run' in event:
+            location += f"热跑{event['warm_run']}"
+        cpu = '未知' if event['cpu_ms'] is None else f"{event['cpu_ms']:g} ms"
+        parts.append(f'{label} {location}，CPU {cpu}')
+    return '，'.join(parts)
 
 
 def markdown(summary):
@@ -220,6 +279,8 @@ def markdown(summary):
     host = summary['host']
     lines = ['# Koven 性能采样', '', f"宿主 {host['os']} / {host['arch']}。各值按指标名标出的单位计。",
              '每格依次列出中位数、MAD、最小值、最大值、有效样本数。调查线为候选值。', '']
+    if 'runtime_measurement' in summary['config']:
+        lines.extend([f"运行测量方式 `{summary['config']['runtime_measurement']}`。", ''])
     if summary['comparison'] == 'same_binary':
         lines.extend(['两侧使用同一二进制。差值用于 A/A 噪声校准。', ''])
     for side in sides:
@@ -243,7 +304,9 @@ def markdown(summary):
             if paired:
                 cells.append(f'{row["delta"]:+g}' if 'delta' in row else '—')
             note = STATUS[row['status']]
-            if row['noisy_sides']:
+            if row.get('noise_details'):
+                note += '（' + ' / '.join(noise_note(s, d) for s, d in row['noise_details'].items()) + '）'
+            elif row['noisy_sides']:
                 note += '（' + ', '.join(row['noisy_sides']) + ' 超噪声线）'
             cells.append(note)
             lines.append('| ' + ' | '.join(cells) + ' |')
