@@ -75,7 +75,7 @@ pub(super) fn capabilities(
         diagnostic_provider: Some(DiagnosticServerCapabilities::Options(DiagnosticOptions {
             identifier: Some("koven".to_owned()),
             inter_file_dependencies: workspace_manifest,
-            workspace_diagnostics: false,
+            workspace_diagnostics: true,
             work_done_progress_options: Default::default(),
         })),
         semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(

@@ -27,7 +27,7 @@ use lsp_types::{
         GotoTypeDefinition, HoverRequest, InlayHintRequest, InlayHintResolveRequest,
         PrepareRenameRequest, References, Rename, Request as LspRequest, ResolveCompletionItem,
         SelectionRangeRequest, SemanticTokensFullDeltaRequest, SemanticTokensFullRequest,
-        SignatureHelpRequest, WorkspaceSymbolRequest,
+        SignatureHelpRequest, WorkspaceDiagnosticRequest, WorkspaceSymbolRequest,
     },
 };
 
@@ -295,6 +295,13 @@ pub(crate) fn run_with_options(
                     }
                     DocumentDiagnosticRequest::METHOD => {
                         dispatch_json!(ide_p4_requests::document_diagnostic_response(
+                            params,
+                            &state,
+                            options.diagnostic_context
+                        ))
+                    }
+                    WorkspaceDiagnosticRequest::METHOD => {
+                        dispatch_json!(ide_p4_requests::workspace_diagnostic_response(
                             params,
                             &state,
                             options.diagnostic_context

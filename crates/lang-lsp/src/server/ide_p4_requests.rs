@@ -1,9 +1,14 @@
 //! P4 / LSP 3.17 扩展请求分发：`textDocument/diagnostic`（Pull Diagnostics）等。
 
+use std::collections::BTreeMap;
+
 use lsp_types::{
     Diagnostic, DocumentDiagnosticParams, DocumentDiagnosticReport, DocumentDiagnosticReportResult,
     FullDocumentDiagnosticReport, RelatedFullDocumentDiagnosticReport,
     RelatedUnchangedDocumentDiagnosticReport, UnchangedDocumentDiagnosticReport, Uri,
+    WorkspaceDiagnosticParams, WorkspaceDiagnosticReport, WorkspaceDiagnosticReportResult,
+    WorkspaceDocumentDiagnosticReport, WorkspaceFullDocumentDiagnosticReport,
+    WorkspaceUnchangedDocumentDiagnosticReport,
 };
 
 use super::{OpenDocument, RequestError, SessionState};
@@ -40,6 +45,87 @@ pub(super) fn document_diagnostic_response(
                 items,
             },
         }),
+    ))
+}
+
+/// 处理 `workspace/diagnostic`（SPEC-0392 §920）：返回工作区/打开文档的增量 `Full` / `Unchanged` 诊断报告。
+pub(super) fn workspace_diagnostic_response(
+    params: serde_json::Value,
+    state: &SessionState,
+    enrich_diagnostics: bool,
+) -> Result<WorkspaceDiagnosticReportResult, RequestError> {
+    let params: WorkspaceDiagnosticParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let previous_by_uri: BTreeMap<String, String> = params
+        .previous_result_ids
+        .into_iter()
+        .map(|entry| (entry.uri.as_str().to_owned(), entry.value))
+        .collect();
+
+    let mut entries: Vec<(Uri, Option<i64>, Vec<Diagnostic>)> = Vec::new();
+    match state {
+        SessionState::Unit { session, fallback } => {
+            let publications = session
+                .publications()
+                .map_err(|err| RequestError::Internal(err.to_string()))?;
+            let mut seen = std::collections::BTreeSet::new();
+            for pub_entry in publications {
+                seen.insert(pub_entry.uri.as_str().to_owned());
+                entries.push((
+                    pub_entry.uri,
+                    pub_entry.version.map(i64::from),
+                    pub_entry.diagnostics,
+                ));
+            }
+            for (uri_str, doc) in fallback {
+                if seen.contains(uri_str) {
+                    continue;
+                }
+                if let Ok(uri) = uri_str.parse::<Uri>() {
+                    let diags = single_doc_diagnostics(&uri, doc, enrich_diagnostics)?;
+                    entries.push((uri, Some(i64::from(doc.version())), diags));
+                }
+            }
+        }
+        SessionState::SingleDocument(documents) => {
+            for (uri_str, doc) in documents {
+                if let Ok(uri) = uri_str.parse::<Uri>() {
+                    let diags = single_doc_diagnostics(&uri, doc, enrich_diagnostics)?;
+                    entries.push((uri, Some(i64::from(doc.version())), diags));
+                }
+            }
+        }
+    }
+
+    let items = entries
+        .into_iter()
+        .map(|(uri, version, diags)| {
+            let result_id = diagnostic_fingerprint(&diags);
+            if previous_by_uri.get(uri.as_str()).map(String::as_str) == Some(result_id.as_str()) {
+                WorkspaceDocumentDiagnosticReport::Unchanged(
+                    WorkspaceUnchangedDocumentDiagnosticReport {
+                        uri,
+                        version,
+                        unchanged_document_diagnostic_report: UnchangedDocumentDiagnosticReport {
+                            result_id,
+                        },
+                    },
+                )
+            } else {
+                WorkspaceDocumentDiagnosticReport::Full(WorkspaceFullDocumentDiagnosticReport {
+                    uri,
+                    version,
+                    full_document_diagnostic_report: FullDocumentDiagnosticReport {
+                        result_id: Some(result_id),
+                        items: diags,
+                    },
+                })
+            }
+        })
+        .collect();
+
+    Ok(WorkspaceDiagnosticReportResult::Report(
+        WorkspaceDiagnosticReport { items },
     ))
 }
 

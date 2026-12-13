@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     lexer::{Keyword, LexemeKind, TokenKind, lex},
-    parser::{Expression, Item, ParsedFile, Statement},
+    parser::{Expression, Item, NameMarker, ParsedFile, Statement},
     source::{SourceId, SourceMap, Span},
 };
 use lsp_types::{DocumentHighlight, DocumentHighlightKind};
@@ -107,7 +107,80 @@ pub(super) fn control_flow_highlights(
         return spans_to_highlights(sources, spans);
     }
 
+    // 3. Check `super` receiver keyword trigger (SPEC-0392 §921): highlight enclosing nominal
+    //    declaration name + all `super` keywords strictly within that nominal type.
+    let nominals = collect_nominal_scopes(parsed, source_id);
+    let super_trigger = parsed.ast().expressions().iter().find_map(|(_, node)| {
+        let Expression::SuperMember { keyword_span, .. } = node.payload() else {
+            return None;
+        };
+        (keyword_span.source_id() == source_id && span_contains_offset(*keyword_span, offset))
+            .then_some(*keyword_span)
+    });
+    if let Some(kw) = super_trigger
+        && let Some(target_idx) = innermost_nominal(&nominals, kw.start())
+        && let Some(name_span) = nominals[target_idx].name_span
+    {
+        let mut spans = vec![name_span];
+        for (_, node) in parsed.ast().expressions().iter() {
+            if let Expression::SuperMember { keyword_span, .. } = node.payload()
+                && keyword_span.source_id() == source_id
+                && !keyword_span.is_empty()
+                && innermost_nominal(&nominals, keyword_span.start()) == Some(target_idx)
+            {
+                spans.push(*keyword_span);
+            }
+        }
+        return spans_to_highlights(sources, spans);
+    }
+
     Ok(Vec::new())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NominalScope {
+    span: Span,
+    name_span: Option<Span>,
+}
+
+fn collect_nominal_scopes(parsed: &ParsedFile, source_id: SourceId) -> Vec<NominalScope> {
+    let mut out = Vec::new();
+    for (_, node) in parsed.ast().items().iter() {
+        let span = node.span();
+        if span.source_id() != source_id {
+            continue;
+        }
+        match node.payload() {
+            Item::Classifier(classifier) => {
+                let name_span = match classifier.name {
+                    NameMarker::Present(s) if !s.is_empty() => Some(s),
+                    _ => None,
+                };
+                out.push(NominalScope { span, name_span });
+            }
+            Item::Companion(_) => {
+                out.push(NominalScope {
+                    span,
+                    name_span: None,
+                });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn innermost_nominal(nominals: &[NominalScope], offset: usize) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for (idx, nom) in nominals.iter().enumerate() {
+        if nom.span.start() <= offset && offset <= nom.span.end() {
+            let len = nom.span.len();
+            if best.is_none_or(|(_, best_len)| len < best_len) {
+                best = Some((idx, len));
+            }
+        }
+    }
+    best.map(|(idx, _)| idx)
 }
 
 fn collect_callable_scopes(

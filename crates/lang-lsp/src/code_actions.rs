@@ -1,5 +1,6 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
+mod batch_922_refactors;
 mod interface_stubs;
 mod unused_imports;
 
@@ -345,6 +346,21 @@ pub(crate) fn code_actions(
                 ..CodeAction::default()
             }));
         }
+
+        batch_922_refactors::add_batch_922_refactors(
+            typed,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            &visible_types,
+            supports_document_changes,
+            &mut actions,
+        )?;
     }
 
     // 3. Source: Organize imports (drop unused/duplicate exact imports, sort deterministically).
