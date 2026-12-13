@@ -1,6 +1,7 @@
 //! Project 宿主输入、路径保护与共同 Unit 编排的薄适配。
 
 use std::{
+    collections::HashSet,
     error::Error,
     fmt, fs, io,
     path::{Path, PathBuf},
@@ -13,7 +14,7 @@ use lang_frontend::{
 };
 
 use crate::{
-    project::{ProjectLoadError, ProjectSourceSet, load_project_source_set},
+    project::{ProjectLoadError, ProjectMode, ProjectSourceSet, load_project_sources},
     unit_build::{UnitBuildError, UnitEntrySelection, emit_unit_object},
 };
 
@@ -83,6 +84,7 @@ pub(crate) struct PreparedProjectUnit {
     pub(crate) snapshot: UnitNameSnapshot,
     pub(crate) types: TypeEnvironment,
     pub(crate) user_pair: Option<[SourceId; 2]>,
+    pub(crate) test_sources: HashSet<SourceId>,
 }
 
 /// 加载显式 project source set，追加标准源并完成名称前缀；build/run 与 `check` 共用。
@@ -90,8 +92,26 @@ pub(crate) fn prepare_project_unit(
     manifest: &Path,
     protected_outputs: &[&Path],
 ) -> Result<PreparedProjectUnit, ProjectBuildError> {
-    let project = load_project_source_set(manifest).map_err(ProjectBuildError::Project)?;
-    validate_project_paths(manifest, &project, protected_outputs)?;
+    prepare_unit(manifest, protected_outputs, ProjectMode::Production)
+}
+
+/// 从同一次装载保留测试源身份，后续枚举与逐例发射可借用这份快照。
+pub(crate) fn prepare_test_project_unit(
+    manifest: &Path,
+) -> Result<PreparedProjectUnit, ProjectBuildError> {
+    prepare_unit(manifest, &[], ProjectMode::Test)
+}
+
+fn prepare_unit(
+    manifest: &Path,
+    protected_outputs: &[&Path],
+    mode: ProjectMode,
+) -> Result<PreparedProjectUnit, ProjectBuildError> {
+    let project = load_project_sources(manifest, mode).map_err(ProjectBuildError::Project)?;
+    if mode == ProjectMode::Production {
+        validate_project_paths(manifest, &project, protected_outputs)?;
+    }
+    let mut test_sources = HashSet::new();
     let mut sources = SourceMap::new();
     let mut descriptors = Vec::with_capacity(project.sources().len());
     for source in project.sources() {
@@ -110,6 +130,14 @@ pub(crate) fn prepare_project_unit(
         let source_id = sources
             .add_source_with_file_name(source_name, source.text(), file_name)
             .map_err(UnitBuildError::Source)?;
+        if mode == ProjectMode::Test
+            && project
+                .test_roots()
+                .binary_search_by(|root| root.identity().cmp(source.root_identity()))
+                .is_ok()
+        {
+            test_sources.insert(source_id);
+        }
         descriptors.push(UnitSourceDescriptor::new(
             source.root_identity(),
             source.logical_path(),
@@ -125,11 +153,12 @@ pub(crate) fn prepare_project_unit(
             None
         };
     let (mut name_environment, mut type_environment) = standard_environments();
-    crate::standard_sources::append_standard_sources(
+    crate::standard_sources::append_project_standard_sources(
         &mut sources,
         &mut descriptors,
         &mut name_environment,
         &mut type_environment,
+        mode,
     )?;
     let snapshot =
         analyze_unit_names(sources, descriptors, name_environment).map_err(UnitBuildError::from)?;
@@ -137,6 +166,7 @@ pub(crate) fn prepare_project_unit(
         snapshot,
         types: type_environment,
         user_pair,
+        test_sources,
     })
 }
 
@@ -200,7 +230,13 @@ fn validate_project_paths(
                     path: parent.to_path_buf(),
                     kind: error.kind(),
                 })?;
-            let inside_root = roots.iter().any(|root| canonical_parent.starts_with(root));
+            let inside_root = roots.iter().any(|root| canonical_parent.starts_with(root))
+                || project.test_roots().iter().any(|root| {
+                    let path = root.presentation_path();
+                    canonical_parent.starts_with(path)
+                        || fs::canonicalize(path)
+                            .is_ok_and(|physical| canonical_parent.starts_with(physical))
+                });
             if lang_cli_kernel::project_ko_output_guard::ko_output_enters_source_discovery(
                 is_ko,
                 inside_root,

@@ -62,6 +62,32 @@ unrelated
 "
     );
 
+    // The pair proof above covers exactly the two project sources. A third
+    // user file in a test root must not inherit it, even in list-only mode.
+    project.write(
+        "tests/app/Cases.ko",
+        "package app\nfun testSimple(): Unit {}\n",
+    );
+    let manifest_text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        format!("{manifest_text}test-roots = [\"tests\"]\n"),
+    )
+    .unwrap();
+    let listed = run([
+        OsStr::new("test"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+        OsStr::new("--list"),
+    ]);
+    assert_eq!(listed.status.code(), Some(2), "{listed:?}");
+    assert!(listed.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&listed.stderr)
+            .contains("ownership analysis contains deferred codegen facts"),
+        "{listed:?}"
+    );
+
     // Still two real user inputs and the same logic, but the ordinary project
     // retry is specifically bounded to the authenticated cross-file nominal.
     project.write(
