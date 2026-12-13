@@ -5,15 +5,17 @@ use std::collections::BTreeMap;
 use lang_frontend::{
     name_resolution::{CompilationUnitNames, SourceUnitId, UnitDeclaration},
     parser::ParsedFile,
+    source::SourceMap,
     type_checking::{
         BuiltinType, CompilationUnitTypes, UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
     },
 };
 use lsp_types::{CompletionItem, CompletionItemKind};
 
-use super::{insert_item, intrinsic_members, matches_prefix};
+use super::{insert_item, insert_item_with_doc, intrinsic_members, matches_prefix};
 use crate::{
     ide_features::{
+        doc_comments::{doc_for_name_span, markdown_documentation},
         format_unit_type_with_substitutions as format_subst_type, nominal_type_substitutions,
     },
     scope_query::is_inside_nominal_decl,
@@ -25,6 +27,7 @@ pub(super) fn add_type_member_completions(
     mut ty_id: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
+    sources: &SourceMap,
     parsed_files: &[ParsedFile],
     caller_unit: SourceUnitId,
     cursor_offset: usize,
@@ -93,6 +96,7 @@ pub(super) fn add_type_member_completions(
         arguments,
         typed,
         names,
+        sources,
         parsed_files,
         caller_unit,
         cursor_offset,
@@ -108,6 +112,7 @@ pub(super) fn add_nominal_instance_members(
     type_args: &[UnitTypeId],
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
+    sources: &SourceMap,
     parsed_files: &[ParsedFile],
     caller_unit: SourceUnitId,
     cursor_offset: usize,
@@ -143,11 +148,14 @@ pub(super) fn add_nominal_instance_members(
             inside_owner,
         ) && matches_prefix(member.name(), prefix_lower)
         {
-            insert_item(
+            let doc = doc_for_name_span(sources, parsed_files, member.name_span())
+                .map(markdown_documentation);
+            insert_item_with_doc(
                 items,
                 member.name(),
                 CompletionItemKind::METHOD,
                 Some(format_subst_callable(member, typed, names, &owner_subst)),
+                doc,
                 "1",
             );
         }
@@ -191,11 +199,14 @@ pub(super) fn add_nominal_instance_members(
                 inside_iface,
             ) && matches_prefix(member.name(), prefix_lower)
             {
-                insert_item(
+                let doc = doc_for_name_span(sources, parsed_files, member.name_span())
+                    .map(markdown_documentation);
+                insert_item_with_doc(
                     items,
                     member.name(),
                     CompletionItemKind::METHOD,
                     Some(format_subst_callable(member, typed, names, &iface_subst)),
+                    doc,
                     "2",
                 );
             }

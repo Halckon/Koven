@@ -2,6 +2,7 @@
 
 mod capabilities;
 mod ide_p3_requests;
+mod ide_p4_requests;
 mod ide_requests;
 mod notifications;
 
@@ -21,10 +22,10 @@ use lsp_types::{
         PublishDiagnostics,
     },
     request::{
-        CodeActionRequest, Completion, DocumentHighlightRequest, DocumentSymbolRequest,
-        FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation, GotoTypeDefinition,
-        HoverRequest, InlayHintRequest, PrepareRenameRequest, References, Rename,
-        Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
+        CodeActionRequest, Completion, DocumentDiagnosticRequest, DocumentHighlightRequest,
+        DocumentSymbolRequest, FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation,
+        GotoTypeDefinition, HoverRequest, InlayHintRequest, PrepareRenameRequest, References,
+        Rename, Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
         SemanticTokensFullRequest, SignatureHelpRequest, WorkspaceSymbolRequest,
     },
 };
@@ -289,6 +290,13 @@ pub(crate) fn run_with_options(
                             &state,
                             supports_document_changes,
                             supports_code_action_literals
+                        ))
+                    }
+                    DocumentDiagnosticRequest::METHOD => {
+                        dispatch_json!(ide_p4_requests::document_diagnostic_response(
+                            params,
+                            &state,
+                            options.diagnostic_context
                         ))
                     }
                     _ => {

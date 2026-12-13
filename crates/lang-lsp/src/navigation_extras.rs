@@ -1,5 +1,6 @@
 //! P3 导航与编辑辅助：`textDocument/documentHighlight`、`textDocument/foldingRange`、`textDocument/selectionRange` 与 `textDocument/typeDefinition`。
 
+mod control_flow_highlights;
 pub(crate) mod selection_range;
 
 use std::collections::BTreeSet;
@@ -94,6 +95,12 @@ pub(crate) fn document_highlights(
                 kind: Some(kind),
             });
         }
+    }
+
+    if out.is_empty()
+        && let Some(parsed) = parsed_file
+    {
+        out = control_flow_highlights::control_flow_highlights(parsed, sources, source_id, offset)?;
     }
 
     out.sort_by(|a, b| {

@@ -1,5 +1,6 @@
 //! LSP IDE 语义查询：Hover、Inlay Hints 与 Rename 校验/准备。
 
+pub(crate) mod doc_comments;
 mod member_hover;
 
 use std::collections::BTreeMap;
@@ -680,23 +681,7 @@ fn extract_declaration_header(text: &str, ast_span: Option<Span>, name_offset: u
 }
 
 fn extract_leading_doc_comment(text: &str, name_offset: usize) -> Option<String> {
-    let line_start = text[..name_offset].rfind('\n').map_or(0, |i| i + 1);
-    let before = &text[..line_start];
-    let mut doc_lines = Vec::new();
-    for raw in before.lines().rev() {
-        let trimmed = raw.trim();
-        if let Some(rest) = trimmed.strip_prefix("///") {
-            doc_lines.push(rest.trim_start().to_owned());
-        } else {
-            break;
-        }
-    }
-    if doc_lines.is_empty() {
-        None
-    } else {
-        doc_lines.reverse();
-        Some(doc_lines.join("\n"))
-    }
+    doc_comments::extract_leading_doc_comment(text, name_offset)
 }
 
 /// 为单个泛型 nominal 实例构造单层类型参数替换表（调用方按作用域边界分层传递以实现并行替换）。

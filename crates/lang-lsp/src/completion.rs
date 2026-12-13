@@ -15,15 +15,20 @@ use lang_frontend::{
         UnitDeclaration, UnitSymbolId,
     },
     parser::ParsedFile,
-    source::SourceId,
+    source::{SourceId, SourceMap},
     type_checking::{BuiltinType, CompilationUnitTypes, NominalKind, UnitTypeKind},
 };
-use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, Range, TextEdit};
+use lsp_types::{
+    CompletionItem, CompletionItemKind, Documentation, InsertTextFormat, Range, TextEdit,
+};
 
 use self::member_completions::{add_nominal_instance_members, add_type_member_completions};
 use crate::{
     code_actions::import_insertion_point,
-    ide_features::format_unit_type,
+    ide_features::{
+        doc_comments::{doc_for_declaration, doc_for_name_span, markdown_documentation},
+        format_unit_type,
+    },
     scope_query::{
         collect_qualifier_segments, declaration_accessible, enclosing_instance_nominal_decl,
         expression_type_ending_at, find_local_symbol_in_scope, find_receiver_expression_start,
@@ -266,11 +271,18 @@ fn dot_completions(
             let accessible = declaration_accessible(names, source_unit, decl);
             if matches_pkg && accessible && matches_prefix(decl.name(), &prefix_lower) {
                 let detail = typed.and_then(|t| decl_detail(decl.id(), t, names));
-                insert_item(
+                let doc = doc_for_declaration(
+                    snapshot.name_snapshot().sources(),
+                    snapshot.name_snapshot().parsed_files(),
+                    decl,
+                )
+                .map(markdown_documentation);
+                insert_item_with_doc(
                     &mut items,
                     decl.name(),
                     decl_completion_kind(decl, typed),
                     detail,
+                    doc,
                     "1",
                 );
             }
@@ -325,6 +337,7 @@ fn dot_completions(
         add_target_dot_completions(
             names,
             typed,
+            snapshot.name_snapshot().sources(),
             parsed_files,
             source_unit,
             cursor_offset,
@@ -350,6 +363,7 @@ fn dot_completions(
             ty_id,
             typed,
             names,
+            snapshot.name_snapshot().sources(),
             parsed_files,
             source_unit,
             cursor_offset,
@@ -368,6 +382,7 @@ fn dot_completions(
         add_target_dot_completions(
             names,
             typed,
+            snapshot.name_snapshot().sources(),
             parsed_files,
             source_unit,
             cursor_offset,
@@ -407,6 +422,7 @@ fn dot_completions(
                 add_target_dot_completions(
                     names,
                     typed,
+                    snapshot.name_snapshot().sources(),
                     parsed_files,
                     source_unit,
                     cursor_offset,
@@ -437,6 +453,7 @@ fn dot_completions(
             ty_id,
             typed,
             names,
+            snapshot.name_snapshot().sources(),
             parsed_files,
             source_unit,
             cursor_offset,
@@ -456,6 +473,7 @@ fn dot_completions(
             add_target_dot_completions(
                 names,
                 typed,
+                snapshot.name_snapshot().sources(),
                 parsed_files,
                 source_unit,
                 cursor_offset,
@@ -474,6 +492,7 @@ fn dot_completions(
 fn add_target_dot_completions(
     names: &CompilationUnitNames,
     typed: &CompilationUnitTypes,
+    sources: &SourceMap,
     parsed_files: &[ParsedFile],
     caller_unit: SourceUnitId,
     cursor_offset: usize,
@@ -495,11 +514,14 @@ fn add_target_dot_completions(
             if member_accessible(names, caller_unit, decl, member.visibility(), inside_decl)
                 && matches_prefix(member.name(), prefix_lower)
             {
-                insert_item(
+                let doc = doc_for_name_span(sources, parsed_files, member.name_span())
+                    .map(markdown_documentation);
+                insert_item_with_doc(
                     items,
                     member.name(),
                     CompletionItemKind::METHOD,
                     Some(format_callable_detail(member, typed, names)),
+                    doc,
                     "0",
                 );
             }
@@ -524,11 +546,14 @@ fn add_target_dot_completions(
                     typed,
                     names,
                 );
-                insert_item(
+                let doc = doc_for_name_span(sources, parsed_files, case.name_span())
+                    .map(markdown_documentation);
+                insert_item_with_doc(
                     items,
                     case.name(),
                     CompletionItemKind::ENUM_MEMBER,
                     Some(detail),
+                    doc,
                     "0",
                 );
             }
@@ -541,6 +566,7 @@ fn add_target_dot_completions(
                 &[],
                 typed,
                 names,
+                sources,
                 parsed_files,
                 caller_unit,
                 cursor_offset,
@@ -566,6 +592,7 @@ fn add_target_dot_completions(
             ty_id,
             typed,
             names,
+            sources,
             parsed_files,
             caller_unit,
             cursor_offset,
@@ -641,13 +668,17 @@ fn scope_completions(
                 );
             }
         }
+        let parsed_files = snapshot.name_snapshot().parsed_files();
         for member in nominal.members() {
             if matches_prefix(member.name(), &prefix_lower) {
-                insert_item(
+                let doc = doc_for_name_span(sources, parsed_files, member.name_span())
+                    .map(markdown_documentation);
+                insert_item_with_doc(
                     &mut items,
                     member.name(),
                     CompletionItemKind::METHOD,
                     Some(format_callable_detail(member, typed, names)),
+                    doc,
                     "0c",
                 );
             }
@@ -661,18 +692,21 @@ fn scope_completions(
         .iter()
         .find(|u| u.id() == source_unit)
         .map(|u| u.package());
+    let parsed_files = snapshot.name_snapshot().parsed_files();
     for (visible_name, decl) in visible_declarations(names, parsed_file, sources, source_unit) {
         if !matches_prefix(&visible_name, &prefix_lower) {
             continue;
         }
         let detail = typed.and_then(|t| decl_detail(decl.id(), t, names));
+        let doc = doc_for_declaration(sources, parsed_files, decl).map(markdown_documentation);
         let rank =
             crate::completion_kernel::declaration_rank_tag(Some(decl.package()) == current_pkg);
-        insert_item(
+        insert_item_with_doc(
             &mut items,
             &visible_name,
             decl_completion_kind(decl, typed),
             detail,
+            doc,
             rank,
         );
     }
@@ -762,12 +796,15 @@ fn scope_completions(
                 Range::new(insert_pos, insert_pos),
                 format!("{insert_prefix}import {fqn}{insert_suffix}"),
             );
+            let documentation =
+                doc_for_declaration(sources, parsed_files, decl).map(markdown_documentation);
             auto_imports.insert(
                 fqn.clone(),
                 CompletionItem {
                     label: decl.name().to_owned(),
                     kind: Some(decl_completion_kind(decl, typed)),
                     detail,
+                    documentation,
                     sort_text: Some(format!("2z_{}_{fqn}", decl.name())),
                     additional_text_edits: Some(vec![edit]),
                     ..CompletionItem::default()
@@ -809,12 +846,24 @@ pub(super) fn insert_item(
     detail: Option<String>,
     rank: &str,
 ) {
+    insert_item_with_doc(items, name, kind, detail, None, rank);
+}
+
+pub(super) fn insert_item_with_doc(
+    items: &mut BTreeMap<String, CompletionItem>,
+    name: &str,
+    kind: CompletionItemKind,
+    detail: Option<String>,
+    documentation: Option<Documentation>,
+    rank: &str,
+) {
     items
         .entry(name.to_owned())
         .or_insert_with(|| CompletionItem {
             label: name.to_owned(),
             kind: Some(kind),
             detail,
+            documentation,
             sort_text: Some(format!("{rank}_{name}")),
             ..CompletionItem::default()
         });
